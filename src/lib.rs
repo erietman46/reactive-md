@@ -4,15 +4,15 @@
 //! which uses MT19937 from the `rand_mt` crate through the `rand` crate
 //! (the FORTRAN code uses its own `randomnumber.f` / `ran_uniform.f`).
 
-pub mod system;
 pub mod accept;
-pub mod selectint;
 pub mod epart;
 pub mod etot;
-pub mod moves;
-pub mod swap;
-pub mod volume;
-pub mod init;
 pub mod fortran_io;
+pub mod init;
+pub mod moves;
 pub mod sample;
 pub mod sample_radial;
+pub mod selectint;
+pub mod swap;
+pub mod system;
+pub mod volume;

@@ -10,3 +10,4 @@ pub mod selectint;
 pub mod epart;
 pub mod etot;
 pub mod moves;
+pub mod swap;

@@ -11,3 +11,4 @@ pub mod epart;
 pub mod etot;
 pub mod moves;
 pub mod swap;
+pub mod volume;

@@ -5,6 +5,7 @@
 //! (the FORTRAN code uses its own `randomnumber.f` / `ran_uniform.f`).
 
 pub mod accept;
+pub mod coords;
 pub mod epart;
 pub mod input;
 pub mod etot;

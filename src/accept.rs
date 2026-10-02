@@ -15,6 +15,7 @@ pub fn accept<R: RngExt + ?Sized>(rng: &mut R, factor: f64) -> bool {
     }
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+chemfiles = "0.10.41"
 rand = "0.10.3"
 rand_mt = "6.0.3"
 serde = { version = "1.0.229", features = ["derive"] }

@@ -2,7 +2,15 @@
 //! ensemble (NVT, NpT, muVT, Gibbs) and check that it completes and
 //! produces the expected output files.
 
+use std::path::Path;
 use std::process::Command;
+
+/// Read a written coordinate file and return (box length, particle count).
+fn check_coordnew(path: &Path) -> (f64, usize) {
+    let (box_len, positions) =
+        mc::coords::read_box(path.to_str().unwrap()).expect("Coordnew must be readable");
+    (box_len, positions.len())
+}
 
 /// A small JSON input built from the given overrides.
 fn json(ensemble: &str, npart: usize, systems: &str, extra_component: &str) -> String {
@@ -39,7 +47,7 @@ fn box_json(len: &str, temp: &str, extra: &str) -> String {
     )
 }
 
-fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filename: bool) {
+fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filename: bool) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("mc_e2e_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -71,22 +79,6 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
         assert!(path.metadata().unwrap().len() > 0, "{name}: {f} is empty");
     }
 
-    // Coordnew must be readable back: box lengths, particle count and one
-    // coordinate line per particle.
-    let coordnew = std::fs::read_to_string(dir.join("Coordnew")).unwrap();
-    let mut lines = coordnew.lines();
-    let boxes: Vec<f64> = lines
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .map(|t| t.parse().unwrap())
-        .collect();
-    assert_eq!(boxes.len(), 2);
-    assert!(boxes[0] > 0.0 && boxes[1] > 0.0);
-    let npart: usize = lines.next().unwrap().trim().parse().unwrap();
-    let ncoords = lines.count();
-    assert_eq!(ncoords, npart, "{name}: Coordnew particle count mismatch");
-
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("The Simulation Is Running....."));
     assert!(stdout.contains("Iens"));
@@ -103,6 +95,7 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
         assert!(d < 1e-6, "{name}: energy drift {d}");
     }
     println!("{name}: ok");
+    dir
 }
 
 #[test]
@@ -121,12 +114,15 @@ fn nvt_ensemble() {
         "",
     );
     // Also covers the default Input.json filename (no CLI argument).
-    run_case(
+    let dir = run_case(
         "nvt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew", "Radial"],
+        &["Traject.xyz", "Results", "Coordnew.data", "Radial"],
         true,
     );
+    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.data"));
+    assert_eq!(npart, 8);
+    assert_eq!(box_len, 8.0);
 }
 
 #[test]
@@ -144,12 +140,15 @@ fn npt_ensemble() {
         ),
         "",
     );
-    run_case(
+    let dir = run_case(
         "npt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew", "Rho"],
+        &["Traject.xyz", "Results", "Coordnew.data", "Rho"],
         false,
     );
+    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.data"));
+    assert_eq!(npart, 32);
+    assert!(box_len > 5.0, "the box must stay larger than twice the cut-off");
 }
 
 #[test]
@@ -167,7 +166,25 @@ fn muvt_ensemble() {
         ),
         "",
     );
-    run_case("muvt", &input, &["Traject.xyz", "Results", "Coordnew"], false);
+    let dir = run_case(
+        "muvt",
+        &input,
+        &["Traject.xyz", "Results", "Coordnew.data"],
+        false,
+    );
+    let (_, npart) = check_coordnew(&dir.join("Coordnew.data"));
+    // The muVT simulation must have inserted particles.
+    let stdout = std::fs::read_to_string(dir.join("Results")).unwrap();
+    let final_density: f64 = stdout
+        .lines()
+        .last()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(final_density > 0.0, "particles must have been inserted");
 }
 
 #[test]
@@ -181,12 +198,15 @@ fn gibbs_ensemble() {
         box_json("8.0", "0.7", volume)
     );
     let input = json("Gibbs", 64, &systems, "");
-    run_case(
+    let dir = run_case(
         "gibbs",
         &input,
-        &["Traject.xyz", "Results", "Coordnew", "Rho"],
+        &["Traject.xyz", "Results", "Coordnew_1.data", "Coordnew_2.data", "Rho"],
         false,
     );
+    let (_, n1) = check_coordnew(&dir.join("Coordnew_1.data"));
+    let (_, n2) = check_coordnew(&dir.join("Coordnew_2.data"));
+    assert_eq!(n1 + n2, 64, "the two boxes must hold all particles");
 }
 
 #[test]
@@ -232,7 +252,7 @@ fn restart_from_coordold() {
         .unwrap();
     assert!(out.status.success(), "first run failed");
 
-    std::fs::copy(dir.join("Coordnew"), dir.join("Coordold")).unwrap();
+    std::fs::copy(dir.join("Coordnew.data"), dir.join("Coordold.data")).unwrap();
     let restart = input.replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
     std::fs::write(dir.join("Input.json"), restart).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))

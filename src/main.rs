@@ -3,8 +3,10 @@
 //!
 //! Input is a JSON file (RASPA3 style, see `src/input.rs`): `Input.json` in
 //! the working directory, or a path given as command line argument; output
-//! files `Traject.xyz`, `Results`, `Coordnew`, `Rho` and `Radial` are
-//! written to the working directory.
+//! files `Traject.xyz`, `Results`, `Rho` and `Radial` are written to the
+//! working directory, and the final coordinates are written as LAMMPS data
+//! files (`Coordnew.data`, or `Coordnew_1.data`/`Coordnew_2.data` in the
+//! Gibbs ensemble) through chemfiles.
 
 use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
@@ -13,6 +15,7 @@ use mc::system::{System, MAXPART};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
+use mc::coords;
 use mc::input::{Ensemble, Settings, SimulationInput};
 
 /// Load and validate the JSON input file. Without a command line argument
@@ -139,48 +142,30 @@ fn run(input: Settings) {
         println!("Read Coordinates From Disk");
         println!();
 
-        let text = std::fs::read_to_string("Coordold")
-            .unwrap_or_else(|_| panic!("Error Opening Coordold !!!"));
-        let mut lines = text.lines();
-        let boxes: Vec<f64> = lines
-            .next()
-            .unwrap_or_else(|| panic!("Error Reading Coordold !!!"))
-            .split_whitespace()
-            .map(|t| t.parse().unwrap())
-            .collect();
-        sys.box_ = [boxes[0], boxes[1]];
-        let npart: usize = lines
-            .next()
-            .unwrap_or_else(|| panic!("Error Reading Coordold !!!"))
-            .trim()
-            .parse()
-            .unwrap();
-
-        if npart > MAXPART {
-            panic!("Error Npart !!!");
+        // One LAMMPS data file per box: Coordold.data for a single box,
+        // Coordold_1.data / Coordold_2.data for the Gibbs ensemble.
+        sys.npart = 0;
+        sys.npbox = [0, 0];
+        for b in 0..nbox {
+            let path = coords::coord_file("Coordold", b, nbox);
+            let (box_len, positions) =
+                coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"));
+            sys.box_[b] = box_len;
+            sys.npbox[b] = positions.len();
+            for &pos in &positions {
+                if sys.npart >= MAXPART {
+                    panic!("Error Npart !!!");
+                }
+                sys.rx[sys.npart] = pos[0];
+                sys.ry[sys.npart] = pos[1];
+                sys.rz[sys.npart] = pos[2];
+                sys.ibox[sys.npart] = b;
+                sys.npart += 1;
+            }
         }
+
         if sys.box_[0].min(sys.box_[1]) < 5.0 {
             panic!("Boxes Too Small !!!");
-        }
-
-        sys.npart = npart;
-        sys.npbox = [0, 0];
-        for i in 0..npart {
-            let v: Vec<f64> = lines
-                .next()
-                .unwrap_or_else(|| panic!("Error Reading Coordold !!!"))
-                .split_whitespace()
-                .map(|t| t.parse().unwrap())
-                .collect();
-            sys.rx[i] = v[0];
-            sys.ry[i] = v[1];
-            sys.rz[i] = v[2];
-            let ibox = v[3] as usize;
-            if ibox == 2 && input.ensemble != Ensemble::Gibbs {
-                panic!("Particle In Wrong Box !!!");
-            }
-            sys.ibox[i] = ibox - 1;
-            sys.npbox[sys.ibox[i]] += 1;
         }
     }
 
@@ -366,23 +351,16 @@ fn run(input: Settings) {
     println!("Frac. Acc. Swap      : {}", avs[0] / 0.5f64.max(avs[1]));
     println!("Frac. Acc. Volume    : {}", avv[0] / 0.5f64.max(avv[1]));
 
-    // Write final coordinates.
-    let coordnew = File::create("Coordnew").unwrap();
-    let mut coordnew = BufWriter::new(coordnew);
-    writeln!(coordnew, "{} {}", sys.box_[0], sys.box_[1]).unwrap();
-    writeln!(coordnew, "{}", sys.npart).unwrap();
-    for i in 0..sys.npart {
-        writeln!(
-            coordnew,
-            "{}{}{}{:>5}",
-            fmt_e20(sys.rx[i]),
-            fmt_e20(sys.ry[i]),
-            fmt_e20(sys.rz[i]),
-            sys.ibox[i] + 1
-        )
-        .unwrap();
+    // Write final coordinates: one LAMMPS data file per box.
+    for b in 0..sys.nbox {
+        let positions: Vec<[f64; 3]> = (0..sys.npart)
+            .filter(|&i| sys.ibox[i] == b)
+            .map(|i| [sys.rx[i], sys.ry[i], sys.rz[i]])
+            .collect();
+        let path = coords::coord_file("Coordnew", b, sys.nbox);
+        coords::write_box(&path, sys.box_[b], &positions)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
-    coordnew.flush().unwrap();
 
     // Check energy calculation.
     for i in 0..sys.nbox {

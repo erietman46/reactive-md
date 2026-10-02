@@ -1,4 +1,6 @@
       Subroutine Accept(Factor,Laccept)
+C     Factor is input
+C     Laccept is output
       Implicit None
 
 C     Test Acceptance; Draw Random Number For This

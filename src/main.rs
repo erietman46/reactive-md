@@ -1,9 +1,10 @@
 //! Port of `FORTRAN/Source/mc.f` (Program Mc): Monte Carlo in the NpT, NVT,
 //! muVT, and Gibbs ensembles.
 //!
-//! Input is read from the file `Input` in the working directory (same layout
-//! as the FORTRAN program); output files `Traject.xyz`, `Results`,
-//! `Coordnew`, `Rho` and `Radial` are written to the working directory.
+//! Input is a JSON file (RASPA3 style, see `src/input.rs`): `Input.json` in
+//! the working directory, or a path given as command line argument; output
+//! files `Traject.xyz`, `Results`, `Coordnew`, `Rho` and `Radial` are
+//! written to the working directory.
 
 use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
@@ -12,95 +13,19 @@ use mc::system::{System, MAXPART};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
-/// Contents of the `Input` file.
-#[derive(Debug)]
-struct InputParams {
-    ncycle: i64,
-    ninit: i64,
-    npart: i64,
-    linit: bool,
-    temp: f64,
-    iensemble: i64,
-    pdisp: f64,
-    pswap: f64,
-    pvol: f64,
-    deltax: f64,
-    deltav: f64,
-    press: f64,
-    box1: f64,
-    box2: f64,
-}
+use mc::input::{Ensemble, Settings, SimulationInput};
 
-/// Parse the `Input` file. Mirrors the sequential `Read(21,*)` statements
-/// of mc.f: each data line is preceded by a header line.
-fn parse_input(text: &str) -> InputParams {
-    let mut lines = text.lines();
-
-    fn data_line<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-        // The header line is consumed by the preceding bare Read(21,*).
-        lines.next();
-        let line = lines.next().unwrap_or_else(|| panic!("Error Reading Input !!!"));
-        line.split_whitespace().collect()
-    }
-
-    let v = data_line(&mut lines);
-    if v.len() < 6 {
-        panic!("Error Reading Input !!!");
-    }
-    let ncycle = v[0].parse().unwrap_or_else(|_| panic!("Error Reading Ncycle !!!"));
-    let ninit = v[1].parse().unwrap_or_else(|_| panic!("Error Reading Ninit !!!"));
-    let npart = v[2].parse().unwrap_or_else(|_| panic!("Error Reading Npart !!!"));
-    let linit = parse_bool(v[3]);
-    let temp = v[4].parse().unwrap_or_else(|_| panic!("Error Reading Temp !!!"));
-    let iensemble = v[5]
-        .parse()
-        .unwrap_or_else(|_| panic!("Error Reading Iensemble !!!"));
-
-    let v = data_line(&mut lines);
-    if v.len() < 3 {
-        panic!("Error Reading Input !!!");
-    }
-    let pdisp = v[0].parse().unwrap_or_else(|_| panic!("Error Reading Pdisp !!!"));
-    let pswap = v[1].parse().unwrap_or_else(|_| panic!("Error Reading Pswap !!!"));
-    let pvol = v[2].parse().unwrap_or_else(|_| panic!("Error Reading Pvol !!!"));
-
-    let v = data_line(&mut lines);
-    if v.len() < 3 {
-        panic!("Error Reading Input !!!");
-    }
-    let deltax = v[0].parse().unwrap_or_else(|_| panic!("Error Reading Deltax !!!"));
-    let deltav = v[1].parse().unwrap_or_else(|_| panic!("Error Reading Deltav !!!"));
-    let press = v[2].parse().unwrap_or_else(|_| panic!("Error Reading Press !!!"));
-
-    let v = data_line(&mut lines);
-    if v.len() < 2 {
-        panic!("Error Reading Input !!!");
-    }
-    let box1 = v[0].parse().unwrap_or_else(|_| panic!("Error Reading Box !!!"));
-    let box2 = v[1].parse().unwrap_or_else(|_| panic!("Error Reading Box !!!"));
-
-    InputParams {
-        ncycle,
-        ninit,
-        npart,
-        linit,
-        temp,
-        iensemble,
-        pdisp,
-        pswap,
-        pvol,
-        deltax,
-        deltav,
-        press,
-        box1,
-        box2,
-    }
-}
-
-/// FORTRAN logical input: `.true.` / `.false.` (also accept t/f, true/false).
-fn parse_bool(s: &str) -> bool {
-    let t = s.trim().trim_matches('.');
-    matches!(t.to_ascii_lowercase().as_str(), "t" | "true")
+/// Load and validate the JSON input file. Without a command line argument
+/// the file `Input.json` in the working directory is read.
+fn load_input() -> Settings {
+    let path = std::env::args().nth(1).unwrap_or_else(|| "Input.json".to_string());
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
+    let input: SimulationInput = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("Error Reading {path} !!! {e}"));
+    input
+        .into_settings()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Seed the MT19937 from the wall clock, like `Call System_Clock(T1)` in
@@ -113,45 +38,20 @@ fn time_seed() -> u32 {
 }
 
 fn main() {
-    let text = std::fs::read_to_string("Input")
-        .unwrap_or_else(|_| panic!("Error Opening Input !!!"));
-    run(parse_input(&text));
+    run(load_input());
 }
 
 /// The Program Mc driver: everything after the input file is read.
-fn run(input: InputParams) {
+fn run(input: Settings) {
     let mut pdisp = input.pdisp;
     let mut pswap = input.pswap;
     let mut pvol = input.pvol;
     let mut press = input.press;
 
-    if input.temp <= 0.0 {
-        panic!("Error Temperature !!!");
-    }
-    if pdisp <= 0.0 {
-        pdisp = 0.0;
-    }
-    if pvol <= 0.0 {
-        pvol = 0.0;
-    }
-    if pswap <= 0.0 {
-        pswap = 0.0;
-    }
-    if input.deltax < 0.0 {
-        panic!("Error Deltax !!");
-    }
-    if input.deltav < 0.0 {
-        panic!("Error Deltav !!");
-    }
-    if input.ncycle < 100 {
-        panic!("Minimal 100 Cycles !!!");
-    }
-
     let nbox: usize;
 
-    // Iensemble = 1: Nvt, 2: Npt, 3: Muvt, 4: Gibbs.
-    match input.iensemble {
-        1 => {
+    match input.ensemble {
+        Ensemble::Nvt => {
             pswap = 0.0;
             pvol = 0.0;
             nbox = 1;
@@ -159,7 +59,7 @@ fn run(input: InputParams) {
             println!("Nvt Ensemble");
             println!();
         }
-        2 => {
+        Ensemble::Npt => {
             pswap = 0.0;
             nbox = 1;
             if press <= 0.0 {
@@ -171,7 +71,7 @@ fn run(input: InputParams) {
             println!("Pressure             : {press}");
             println!();
         }
-        3 => {
+        Ensemble::Muvt => {
             pvol = 0.0;
             nbox = 1;
             if press < 1.0e-100 {
@@ -184,13 +84,12 @@ fn run(input: InputParams) {
             println!("Mu                   : {}", (beta * press).ln() / beta);
             println!("Fugacity             : {press}");
         }
-        4 => {
+        Ensemble::Gibbs => {
             nbox = 2;
             println!();
             println!("Gibbs Ensemble");
             println!();
         }
-        _ => panic!("Error Ensemble !!!"),
     }
 
     let dummy = pdisp + pswap + pvol;
@@ -200,9 +99,9 @@ fn run(input: InputParams) {
 
     println!("Ncycle               : {}", input.ncycle);
     println!("Ninit                : {}", input.ninit);
-    println!("Linit                : {}", input.linit);
+    println!("Linit                : {}", input.initialize_from_scratch);
     println!("Temp                 : {}", input.temp);
-    println!("Iens                 : {}", input.iensemble);
+    println!("Iens                 : {}", input.ensemble.name());
     println!("Deltax               : {}", input.deltax);
     println!("Deltav               : {}", input.deltav);
     println!("Pdisp                : {pdisp}");
@@ -223,16 +122,13 @@ fn run(input: InputParams) {
     println!();
 
     sys.box_ = [input.box1, input.box2];
-    sys.npart = input.npart as usize;
+    sys.npart = input.npart;
 
-    if input.linit {
+    if input.initialize_from_scratch {
         println!();
         println!("Generate Initial Coordinates");
         println!();
 
-        if input.npart < 0 || input.npart as usize > MAXPART {
-            panic!("Error Npart !!!");
-        }
         if input.box1.min(input.box2) < 5.0 {
             panic!("Boxes Too Small !!!");
         }
@@ -280,7 +176,7 @@ fn run(input: InputParams) {
             sys.ry[i] = v[1];
             sys.rz[i] = v[2];
             let ibox = v[3] as usize;
-            if ibox == 2 && input.iensemble != 4 {
+            if ibox == 2 && input.ensemble != Ensemble::Gibbs {
                 panic!("Particle In Wrong Box !!!");
             }
             sys.ibox[i] = ibox - 1;
@@ -332,7 +228,7 @@ fn run(input: InputParams) {
 
     let mut radial = RadialSampler::new();
     let mut sampler = Sampler::new();
-    if input.iensemble == 1 {
+    if input.ensemble == Ensemble::Nvt {
         radial.reset(&sys);
     }
     sampler.reset();
@@ -351,16 +247,16 @@ fn run(input: InputParams) {
             // Select trial move at random.
             let rm = sys.random();
 
-            if rm < pvol && (input.iensemble == 2 || input.iensemble == 4) {
+            if rm < pvol && matches!(input.ensemble, Ensemble::Npt | Ensemble::Gibbs) {
                 // Volume change.
-                if input.iensemble == 2 {
+                if input.ensemble == Ensemble::Npt {
                     sys.volume_npt(&mut avv, input.deltav, press);
                 } else {
                     sys.volume_gibbs(&mut avv, input.deltav);
                 }
-            } else if rm < pswap && (input.iensemble == 3 || input.iensemble == 4) {
+            } else if rm < pswap && matches!(input.ensemble, Ensemble::Muvt | Ensemble::Gibbs) {
                 // Particle swap.
-                if input.iensemble == 4 {
+                if input.ensemble == Ensemble::Gibbs {
                     sys.swap_gibbs(&mut avs);
                 } else if sys.random() < 0.5 {
                     sys.swap_add(&mut avs, press);
@@ -373,7 +269,7 @@ fn run(input: InputParams) {
             }
 
             if icycle > input.ninit {
-                sampler.sample(&sys, input.iensemble as usize);
+                sampler.sample(&sys, input.ensemble.id());
             }
         }
 
@@ -413,10 +309,10 @@ fn run(input: InputParams) {
         }
 
         if icycle > input.ninit {
-            if input.iensemble == 1 {
+            if input.ensemble == Ensemble::Nvt {
                 radial.sample(&sys);
             }
-            sampler.sample_mu(&mut sys, input.iensemble as usize);
+            sampler.sample_mu(&mut sys, input.ensemble.id());
         }
 
         // Trajectory frame every Ncycle/100 cycles.
@@ -447,19 +343,16 @@ fn run(input: InputParams) {
     drop(traject);
     drop(results);
 
-    if input.iensemble == 1 {
+    if input.ensemble == Ensemble::Nvt {
         let radial_file = File::create("Radial").unwrap();
         radial.write(&sys, &mut BufWriter::new(radial_file));
     }
 
-    let mut rho_file = if input.iensemble == 4 || input.iensemble == 2 {
-        Some(BufWriter::new(File::create("Rho").unwrap()))
-    } else {
-        None
-    };
+    let mut rho_file = (input.ensemble == Ensemble::Gibbs || input.ensemble == Ensemble::Npt)
+        .then(|| BufWriter::new(File::create("Rho").unwrap()));
     sampler.write(
         &sys,
-        input.iensemble as usize,
+        input.ensemble.id(),
         &mut std::io::stdout(),
         rho_file
             .as_mut()
@@ -520,57 +413,5 @@ fn run(input: InputParams) {
         println!("{} {}", dd[0], sys.npbox[0]);
         println!("{} {}", dd[1], sys.npbox[1]);
         panic!("Error !!!");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const INPUT: &str = "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
-                        1000     100     256    .true.   0.7    1\n\
-                        Pdisp    Pswap   Pvol\n\
-                        1        1       0.03\n\
-                        Deltax   Deltav  Press/Fuga\n\
-                        0.5      40       0\n\
-                        Box(1)   Box(2)\n\
-                        8        8\n";
-
-    #[test]
-    fn parse_input_reads_the_example_file() {
-        let p = parse_input(INPUT);
-        assert_eq!(p.ncycle, 1000);
-        assert_eq!(p.ninit, 100);
-        assert_eq!(p.npart, 256);
-        assert!(p.linit);
-        assert_eq!(p.temp, 0.7);
-        assert_eq!(p.iensemble, 1);
-        assert_eq!(p.pdisp, 1.0);
-        assert_eq!(p.pswap, 1.0);
-        assert_eq!(p.pvol, 0.03);
-        assert_eq!(p.deltax, 0.5);
-        assert_eq!(p.deltav, 40.0);
-        assert_eq!(p.press, 0.0);
-        assert_eq!(p.box1, 8.0);
-        assert_eq!(p.box2, 8.0);
-    }
-
-    #[test]
-    fn parse_bool_accepts_fortran_logicals() {
-        assert!(parse_bool(".true."));
-        assert!(parse_bool("T"));
-        assert!(parse_bool(".t"));
-        assert!(parse_bool("true"));
-        assert!(!parse_bool(".false."));
-        assert!(!parse_bool("F"));
-        assert!(!parse_bool(".f."));
-        assert!(!parse_bool("false"));
-    }
-
-    #[test]
-    fn parse_input_reads_false_flag() {
-        let text = INPUT.replace(".true.", ".false.");
-        let p = parse_input(&text);
-        assert!(!p.linit);
     }
 }

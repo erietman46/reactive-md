@@ -1,19 +1,62 @@
-//! End-to-end tests: run the `mc` binary on small inputs for each ensemble
-//! (NVT, NpT, muVT, Gibbs) and check that it completes and produces the
-//! expected output files.
+//! End-to-end tests: run the `mc` binary on small JSON inputs for each
+//! ensemble (NVT, NpT, muVT, Gibbs) and check that it completes and
+//! produces the expected output files.
 
 use std::process::Command;
 
-fn run_case(name: &str, input: &str, expected_files: &[&str]) {
+/// A small JSON input built from the given overrides.
+fn json(ensemble: &str, npart: usize, systems: &str, extra_component: &str) -> String {
+    format!(
+        r#"{{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "{ensemble}",
+    "NumberOfCycles": 100,
+    "NumberOfInitializationCycles": 10,
+    "InitializeFromScratch": true,
+    "Systems": [
+{systems}
+    ],
+    "Components": [
+        {{
+            "Name": "LJ",
+            "CreateNumberOfMolecules": {npart},
+            "TranslationProbability": 1.0,
+            "SwapProbability": 1.0,
+            "MaximumDisplacement": 0.5{extra_component}
+        }}
+    ]
+}}"#
+    )
+}
+
+fn box_json(len: &str, temp: &str, extra: &str) -> String {
+    format!(
+        r#"        {{
+            "Type": "Box",
+            "BoxLengths": [{len}, {len}, {len}],
+            "ExternalTemperature": {temp}{extra}
+        }}"#
+    )
+}
+
+fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filename: bool) {
     let dir = std::env::temp_dir().join(format!("mc_e2e_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("Input"), input).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .output()
-        .unwrap();
+    let path = if use_default_filename {
+        dir.join("Input.json")
+    } else {
+        dir.join("input.json")
+    };
+    std::fs::write(&path, input).unwrap();
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mc"));
+    cmd.current_dir(&dir);
+    if !use_default_filename {
+        cmd.arg(&path);
+    }
+    let out = cmd.output().unwrap();
 
     assert!(
         out.status.success(),
@@ -32,7 +75,12 @@ fn run_case(name: &str, input: &str, expected_files: &[&str]) {
     // coordinate line per particle.
     let coordnew = std::fs::read_to_string(dir.join("Coordnew")).unwrap();
     let mut lines = coordnew.lines();
-    let boxes: Vec<f64> = lines.next().unwrap().split_whitespace().map(|t| t.parse().unwrap()).collect();
+    let boxes: Vec<f64> = lines
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|t| t.parse().unwrap())
+        .collect();
     assert_eq!(boxes.len(), 2);
     assert!(boxes[0] > 0.0 && boxes[1] > 0.0);
     let npart: usize = lines.next().unwrap().trim().parse().unwrap();
@@ -41,6 +89,7 @@ fn run_case(name: &str, input: &str, expected_files: &[&str]) {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("The Simulation Is Running....."));
+    assert!(stdout.contains("Iens"));
     // The final energy check reports the difference between the incremental
     // and the recomputed energy; with a correct port they are small.
     let diffs: Vec<f64> = stdout
@@ -58,65 +107,108 @@ fn run_case(name: &str, input: &str, expected_files: &[&str]) {
 
 #[test]
 fn nvt_ensemble() {
+    let input = json(
+        "NVT",
+        8,
+        &box_json(
+            "8.0",
+            "0.7",
+            r#",
+            "ExternalPressure": 0.0,
+            "VolumeChangeProbability": 0.03,
+            "MaximumVolumeChange": 40.0"#,
+        ),
+        "",
+    );
+    // Also covers the default Input.json filename (no CLI argument).
     run_case(
         "nvt",
-        "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
-         100     10      8      .true.   0.7    1\n\
-         Pdisp    Pswap   Pvol\n\
-         1        1       0.03\n\
-         Deltax   Deltav  Press/Fuga\n\
-         0.5      40       0\n\
-         Box(1)   Box(2)\n\
-         8        8\n",
+        &input,
         &["Traject.xyz", "Results", "Coordnew", "Radial"],
+        true,
     );
 }
 
 #[test]
 fn npt_ensemble() {
+    let input = json(
+        "NPT",
+        32,
+        &box_json(
+            "8.0",
+            "0.7",
+            r#",
+            "ExternalPressure": 0.05,
+            "VolumeChangeProbability": 0.1,
+            "MaximumVolumeChange": 5.0"#,
+        ),
+        "",
+    );
     run_case(
         "npt",
-        "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
-         100     10      32     .true.   0.7    2\n\
-         Pdisp    Pswap   Pvol\n\
-         1        1       0.1\n\
-         Deltax   Deltav  Press/Fuga\n\
-         0.5      5       0.05\n\
-         Box(1)   Box(2)\n\
-         8        8\n",
+        &input,
         &["Traject.xyz", "Results", "Coordnew", "Rho"],
+        false,
     );
 }
 
 #[test]
 fn muvt_ensemble() {
-    run_case(
-        "muvt",
-        "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
-         100     10      0      .true.   0.7    3\n\
-         Pdisp    Pswap   Pvol\n\
-         1        1       0.03\n\
-         Deltax   Deltav  Press/Fuga\n\
-         0.5      40       0.1\n\
-         Box(1)   Box(2)\n\
-         8        8\n",
-        &["Traject.xyz", "Results", "Coordnew"],
+    let input = json(
+        "MuVT",
+        0,
+        &box_json(
+            "8.0",
+            "0.7",
+            r#",
+            "ExternalPressure": 0.1,
+            "VolumeChangeProbability": 0.03,
+            "MaximumVolumeChange": 40.0"#,
+        ),
+        "",
     );
+    run_case("muvt", &input, &["Traject.xyz", "Results", "Coordnew"], false);
 }
 
 #[test]
 fn gibbs_ensemble() {
+    let volume = r#",
+            "VolumeChangeProbability": 0.1,
+            "MaximumVolumeChange": 10.0"#;
+    let systems = format!(
+        "{},\n{}",
+        box_json("8.0", "0.7", volume),
+        box_json("8.0", "0.7", volume)
+    );
+    let input = json("Gibbs", 64, &systems, "");
     run_case(
         "gibbs",
-        "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
-         100     10      64     .true.   0.7    4\n\
-         Pdisp    Pswap   Pvol\n\
-         1        1       0.1\n\
-         Deltax   Deltav  Press/Fuga\n\
-         0.5      10       0\n\
-         Box(1)   Box(2)\n\
-         8        8\n",
+        &input,
         &["Traject.xyz", "Results", "Coordnew", "Rho"],
+        false,
+    );
+}
+
+#[test]
+fn invalid_input_reports_the_validation_error() {
+    let dir = std::env::temp_dir().join("mc_e2e_invalid");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // 50 cycles is below the minimum of 100.
+    let input = json("NVT", 8, &box_json("8.0", "0.7", ""), "")
+        .replace("100,", "50,");
+    std::fs::write(dir.join("input.json"), input).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("input.json")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "must fail on an invalid input");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Minimal 100 Cycles !!!"),
+        "unexpected error: {stderr}"
     );
 }
 
@@ -127,15 +219,13 @@ fn restart_from_coordold() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    let input_linit = "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
-                       100     10      8      .true.   0.7    1\n\
-                       Pdisp    Pswap   Pvol\n\
-                       1        1       0.03\n\
-                       Deltax   Deltav  Press/Fuga\n\
-                       0.5      40       0\n\
-                       Box(1)   Box(2)\n\
-                       8        8\n";
-    std::fs::write(dir.join("Input"), input_linit).unwrap();
+    let input = json(
+        "NVT",
+        8,
+        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
+        "",
+    );
+    std::fs::write(dir.join("Input.json"), &input).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
         .output()
@@ -143,8 +233,8 @@ fn restart_from_coordold() {
     assert!(out.status.success(), "first run failed");
 
     std::fs::copy(dir.join("Coordnew"), dir.join("Coordold")).unwrap();
-    let input_restart = input_linit.replace(".true.", ".false.");
-    std::fs::write(dir.join("Input"), input_restart).unwrap();
+    let restart = input.replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
+    std::fs::write(dir.join("Input.json"), restart).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
         .output()

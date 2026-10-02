@@ -1,0 +1,25 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Ensemble": "NPT",
+  "NumberOfCycles": 1000,
+  "NumberOfInitializationCycles": 100,
+  "InitializeFromScratch": true,
+  "Systems": [
+    {
+      "Type": "Box",
+      "BoxLengths": [8.0, 8.0, 8.0],
+      "ExternalTemperature": 0.7,
+      "ExternalPressure": 0.1,
+      "VolumeChangeProbability": 0.03,
+      "MaximumVolumeChange": 40.0
+    }
+  ],
+  "Components": [
+    {
+      "Name": "LJ",
+      "CreateNumberOfMolecules": 256,
+      "TranslationProbability": 1.0,
+      "MaximumDisplacement": 0.5
+    }
+  ]
+}

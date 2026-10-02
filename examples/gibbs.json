@@ -1,0 +1,32 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Ensemble": "Gibbs",
+  "NumberOfCycles": 1000,
+  "NumberOfInitializationCycles": 100,
+  "InitializeFromScratch": true,
+  "Systems": [
+    {
+      "Type": "Box",
+      "BoxLengths": [8.0, 8.0, 8.0],
+      "ExternalTemperature": 0.7,
+      "VolumeChangeProbability": 0.03,
+      "MaximumVolumeChange": 40.0
+    },
+    {
+      "Type": "Box",
+      "BoxLengths": [8.0, 8.0, 8.0],
+      "ExternalTemperature": 0.7,
+      "VolumeChangeProbability": 0.03,
+      "MaximumVolumeChange": 40.0
+    }
+  ],
+  "Components": [
+    {
+      "Name": "LJ",
+      "CreateNumberOfMolecules": 256,
+      "TranslationProbability": 1.0,
+      "SwapProbability": 1.0,
+      "MaximumDisplacement": 0.5
+    }
+  ]
+}

@@ -1,0 +1,667 @@
+//! JSON input in the style of RASPA3 (iRASPA/RASPA3): PascalCase keys, a
+//! `Systems` array with per-system settings (box, temperature, pressure,
+//! volume moves) and a `Components` array with per-component creation
+//! counts and move probabilities. Deserialization is done with serde.
+//!
+//! The JSON input replaces the fixed-format FORTRAN `Input` file:
+//!
+//! | FORTRAN field | JSON field                | Location    |
+//! |--------------|---------------------------|-------------|
+//! | Iensemble    | Ensemble (NVT/NPT/MuVT/Gibbs) | top level |
+//! | Ncycle       | NumberOfCycles            | top level   |
+//! | Ninit        | NumberOfInitializationCycles | top level |
+//! | Linit        | InitializeFromScratch     | top level   |
+//! | Npart        | CreateNumberOfMolecules   | component   |
+//! | Temp         | ExternalTemperature       | system      |
+//! | Box(1/2)     | BoxLengths (cubic)        | system      |
+//! | Pdisp        | TranslationProbability    | component   |
+//! | Pswap        | SwapProbability           | component   |
+//! | Pvol         | VolumeChangeProbability   | system      |
+//! | Deltax       | MaximumDisplacement       | component   |
+//! | Deltav       | MaximumVolumeChange       | system      |
+//! | Press/Fuga   | ExternalPressure          | system      |
+
+use crate::system::MAXPART;
+use serde::Deserialize;
+
+/// The kind of simulation; like RASPA3's `"SimulationType"`.
+/// Only Monte Carlo is implemented by this code.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimulationType {
+    #[serde(rename = "MonteCarlo")]
+    MonteCarlo,
+}
+
+/// The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,
+/// 2 = Npt, 3 = Muvt, 4 = Gibbs).
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ensemble {
+    #[serde(rename = "NVT")]
+    Nvt,
+    #[serde(rename = "NPT")]
+    Npt,
+    #[serde(rename = "MuVT")]
+    Muvt,
+    Gibbs,
+}
+
+impl Ensemble {
+    /// The FORTRAN `Iensemble` code, used by the sampling routines.
+    pub fn id(self) -> usize {
+        match self {
+            Ensemble::Nvt => 1,
+            Ensemble::Npt => 2,
+            Ensemble::Muvt => 3,
+            Ensemble::Gibbs => 4,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Ensemble::Nvt => "NVT",
+            Ensemble::Npt => "NPT",
+            Ensemble::Muvt => "MuVT",
+            Ensemble::Gibbs => "Gibbs",
+        }
+    }
+
+    /// Number of simulation boxes: 2 for the Gibbs ensemble, 1 otherwise.
+    fn number_of_systems(self) -> usize {
+        match self {
+            Ensemble::Gibbs => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// The type of a system; like RASPA3 only a periodic box is supported.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub enum SystemType {
+    Box,
+}
+
+/// One simulation box.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct SystemInput {
+    #[serde(rename = "Type")]
+    pub system_type: SystemType,
+    /// Box lengths; must be cubic (the FORTRAN code has one length per box).
+    pub box_lengths: [f64; 3],
+    pub external_temperature: f64,
+    /// Pressure (NPT) or fugacity (MuVT); like the FORTRAN Press/Fuga field.
+    #[serde(default)]
+    pub external_pressure: f64,
+    #[serde(default)]
+    pub volume_change_probability: f64,
+    #[serde(default)]
+    pub maximum_volume_change: f64,
+}
+
+/// One molecular component. The simulation is single-component Lennard-Jones.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct ComponentInput {
+    pub name: String,
+    pub create_number_of_molecules: i64,
+    #[serde(default = "default_translation_probability")]
+    pub translation_probability: f64,
+    #[serde(default)]
+    pub swap_probability: f64,
+    pub maximum_displacement: f64,
+}
+
+fn default_translation_probability() -> f64 {
+    1.0
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// The `Input.json` file.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct SimulationInput {
+    pub simulation_type: SimulationType,
+    pub ensemble: Ensemble,
+    pub number_of_cycles: i64,
+    pub number_of_initialization_cycles: i64,
+    /// Generate an initial configuration (`Linit = .true.`); when false the
+    /// coordinates are read from the file `Coordold`.
+    #[serde(default = "default_true")]
+    pub initialize_from_scratch: bool,
+    pub systems: Vec<SystemInput>,
+    pub components: Vec<ComponentInput>,
+}
+
+impl SimulationInput {
+    /// Validate the input with the checks of `mc.f` (same messages) plus
+    /// the structural checks of the JSON format.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.systems.len() != self.ensemble.number_of_systems() {
+            return Err(format!(
+                "Error Ensemble !!! The {} ensemble needs {} system(s), got {}",
+                self.ensemble.name(),
+                self.ensemble.number_of_systems(),
+                self.systems.len()
+            ));
+        }
+        if self.components.len() != 1 {
+            return Err(format!(
+                "Error Components !!! Exactly one component is supported, got {}",
+                self.components.len()
+            ));
+        }
+
+        let temp0 = self.systems[0].external_temperature;
+        for sys in &self.systems {
+            if (sys.external_temperature - temp0).abs() > f64::EPSILON {
+                return Err(
+                    "Error Temperature !!! All systems must have the same ExternalTemperature"
+                        .to_string(),
+                );
+            }
+            if !(sys.box_lengths[0] == sys.box_lengths[1]
+                && sys.box_lengths[1] == sys.box_lengths[2])
+            {
+                return Err(
+                    "Error Box !!! Only cubic boxes are supported (BoxLengths must be equal)"
+                        .to_string(),
+                );
+            }
+        }
+
+        // Both boxes of the Gibbs ensemble must use identical volume moves.
+        if self.ensemble == Ensemble::Gibbs {
+            let s0 = &self.systems[0];
+            let s1 = &self.systems[1];
+            if s0.volume_change_probability != s1.volume_change_probability
+                || s0.maximum_volume_change != s1.maximum_volume_change
+            {
+                return Err(
+                    "Error Volume !!! VolumeChangeProbability and MaximumVolumeChange must be identical in both systems"
+                        .to_string(),
+                );
+            }
+        }
+
+        let sys0 = &self.systems[0];
+        let comp = &self.components[0];
+
+        if temp0 <= 0.0 {
+            return Err("Error Temperature !!!".to_string());
+        }
+        if comp.maximum_displacement < 0.0 {
+            return Err("Error Deltax !!".to_string());
+        }
+        if sys0.maximum_volume_change < 0.0 {
+            return Err("Error Deltav !!".to_string());
+        }
+        if self.number_of_cycles < 100 {
+            return Err("Minimal 100 Cycles !!!".to_string());
+        }
+        if self.ensemble == Ensemble::Muvt && sys0.external_pressure < 1.0e-100 {
+            return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
+        }
+        if comp.create_number_of_molecules < 0
+            || comp.create_number_of_molecules as usize > MAXPART
+        {
+            return Err("Error Npart !!!".to_string());
+        }
+
+        Ok(())
+    }
+
+    /// Convert the validated input into the settings the driver uses.
+    pub fn into_settings(self) -> Result<Settings, String> {
+        self.validate()?;
+        let sys0 = &self.systems[0];
+        let comp = &self.components[0];
+
+        // mc.f: If(P.Le.0.0d0) P = 0.0d0
+        let mut pdisp = comp.translation_probability;
+        let mut pswap = comp.swap_probability;
+        let mut pvol = sys0.volume_change_probability;
+        if pdisp <= 0.0 {
+            pdisp = 0.0;
+        }
+        if pswap <= 0.0 {
+            pswap = 0.0;
+        }
+        if pvol <= 0.0 {
+            pvol = 0.0;
+        }
+
+        Ok(Settings {
+            ncycle: self.number_of_cycles,
+            ninit: self.number_of_initialization_cycles,
+            npart: comp.create_number_of_molecules as usize,
+            initialize_from_scratch: self.initialize_from_scratch,
+            temp: sys0.external_temperature,
+            ensemble: self.ensemble,
+            pdisp,
+            pswap,
+            pvol,
+            deltax: comp.maximum_displacement,
+            deltav: sys0.maximum_volume_change,
+            press: sys0.external_pressure,
+            box1: sys0.box_lengths[0],
+            box2: self
+                .systems
+                .get(1)
+                .map(|s| s.box_lengths[0])
+                .unwrap_or(sys0.box_lengths[0]),
+        })
+    }
+}
+
+/// The driver settings derived from the JSON input (the previous
+/// fixed-format `Input` file contents).
+#[derive(Debug)]
+pub struct Settings {
+    pub ncycle: i64,
+    pub ninit: i64,
+    pub npart: usize,
+    pub initialize_from_scratch: bool,
+    pub temp: f64,
+    pub ensemble: Ensemble,
+    pub pdisp: f64,
+    pub pswap: f64,
+    pub pvol: f64,
+    pub deltax: f64,
+    pub deltav: f64,
+    pub press: f64,
+    pub box1: f64,
+    pub box2: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NVT: &str = r#"{
+        "SimulationType": "MonteCarlo",
+        "Ensemble": "NVT",
+        "NumberOfCycles": 1000,
+        "NumberOfInitializationCycles": 100,
+        "InitializeFromScratch": true,
+        "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7,
+                "ExternalPressure": 0.0,
+                "VolumeChangeProbability": 0.03,
+                "MaximumVolumeChange": 40.0
+            }
+        ],
+        "Components": [
+            {
+                "Name": "LJ",
+                "CreateNumberOfMolecules": 256,
+                "TranslationProbability": 1.0,
+                "SwapProbability": 1.0,
+                "MaximumDisplacement": 0.5
+            }
+        ]
+    }"#;
+
+    fn parse(text: &str) -> SimulationInput {
+        serde_json::from_str(text).expect("valid JSON")
+    }
+
+    #[test]
+    fn parse_nvt_example() {
+        let input = parse(NVT);
+        assert_eq!(input.simulation_type, SimulationType::MonteCarlo);
+        assert_eq!(input.ensemble, Ensemble::Nvt);
+        assert_eq!(input.number_of_cycles, 1000);
+        assert_eq!(input.number_of_initialization_cycles, 100);
+        assert!(input.initialize_from_scratch);
+        assert_eq!(input.systems.len(), 1);
+        assert_eq!(input.systems[0].system_type, SystemType::Box);
+        assert_eq!(input.systems[0].box_lengths, [8.0, 8.0, 8.0]);
+        assert_eq!(input.systems[0].external_temperature, 0.7);
+        assert_eq!(input.components.len(), 1);
+        assert_eq!(input.components[0].create_number_of_molecules, 256);
+        assert_eq!(input.components[0].translation_probability, 1.0);
+        assert_eq!(input.components[0].maximum_displacement, 0.5);
+        assert_eq!(input.systems[0].volume_change_probability, 0.03);
+        assert_eq!(input.systems[0].maximum_volume_change, 40.0);
+        input.validate().expect("valid input");
+    }
+
+    #[test]
+    fn into_settings_maps_the_fortran_fields() {
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.ncycle, 1000);
+        assert_eq!(settings.ninit, 100);
+        assert_eq!(settings.npart, 256);
+        assert!(settings.initialize_from_scratch);
+        assert_eq!(settings.temp, 0.7);
+        assert_eq!(settings.ensemble.id(), 1);
+        assert_eq!(settings.pdisp, 1.0);
+        assert_eq!(settings.pswap, 1.0);
+        assert_eq!(settings.pvol, 0.03);
+        assert_eq!(settings.deltax, 0.5);
+        assert_eq!(settings.deltav, 40.0);
+        assert_eq!(settings.press, 0.0);
+        assert_eq!(settings.box1, 8.0);
+        assert_eq!(settings.box2, 8.0);
+    }
+
+    #[test]
+    fn gibbs_needs_two_systems_and_uses_the_second_box() {
+        let text = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "Gibbs",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            },
+            {
+                "Type": "Box",
+                "BoxLengths": [9.0, 9.0, 9.0],
+                "ExternalTemperature": 0.7
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 256,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        let settings = parse(text).into_settings().expect("valid input");
+        assert_eq!(settings.ensemble, Ensemble::Gibbs);
+        assert_eq!(settings.ensemble.id(), 4);
+        assert_eq!(settings.box1, 8.0);
+        assert_eq!(settings.box2, 9.0);
+    }
+
+    #[test]
+    fn optional_fields_have_defaults() {
+        let text = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "NVT",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 8,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        let settings = parse(text).into_settings().expect("valid input");
+        assert!(settings.initialize_from_scratch); // default true
+        assert_eq!(settings.pdisp, 1.0); // default translation probability
+        assert_eq!(settings.pswap, 0.0);
+        assert_eq!(settings.pvol, 0.0);
+        assert_eq!(settings.deltav, 0.0);
+        assert_eq!(settings.press, 0.0);
+    }
+
+    #[test]
+    fn wrong_system_count_is_rejected() {
+        // NVT with two systems.
+        let two = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "NVT",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            },
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 256,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        expect_error(two, "The NVT ensemble needs 1 system");
+        // Gibbs with a single system.
+        let one = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "Gibbs",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 256,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        expect_error(one, "The Gibbs ensemble needs 2 system(s)");
+    }
+
+    #[test]
+    fn gibbs_with_mismatched_volume_settings_is_rejected() {
+        let text = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "Gibbs",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7,
+                "VolumeChangeProbability": 0.03
+            },
+            {
+                "Type": "Box",
+                "BoxLengths": [9.0, 9.0, 9.0],
+                "ExternalTemperature": 0.7,
+                "VolumeChangeProbability": 0.5
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 256,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        expect_error(text, "VolumeChangeProbability");
+    }
+
+    #[test]
+    fn multiple_components_are_rejected() {
+        let text = r#"{
+            "SimulationType": "MonteCarlo",
+            "Ensemble": "NVT",
+            "NumberOfCycles": 100,
+            "NumberOfInitializationCycles": 10,
+            "Systems": [
+                {
+                    "Type": "Box",
+                    "BoxLengths": [8.0, 8.0, 8.0],
+                    "ExternalTemperature": 0.7
+                }
+            ],
+            "Components": [
+                {
+                    "Name": "LJ",
+                    "CreateNumberOfMolecules": 8,
+                    "MaximumDisplacement": 0.5
+                },
+                {
+                    "Name": "Xe",
+                    "CreateNumberOfMolecules": 1,
+                    "MaximumDisplacement": 0.5
+                }
+            ]
+        }"#;
+        expect_error(text, "Exactly one component");
+    }
+
+    #[test]
+    fn non_cubic_boxes_are_rejected() {
+        let text = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "NVT",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 9.0],
+                "ExternalTemperature": 0.7
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 256,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        expect_error(text, "cubic");
+    }
+
+    #[test]
+    fn unequal_temperatures_are_rejected() {
+        let text = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "Gibbs",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            },
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.8
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 256,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        expect_error(text, "same ExternalTemperature");
+    }
+
+    fn expect_error(text: &str, needle: &str) {
+        let input = parse(text);
+        let err = input
+            .into_settings()
+            .expect_err("validation must fail")
+            .to_string();
+        assert!(err.contains(needle), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn mc_f_validation_messages_are_preserved() {
+        expect_error(&NVT.replace("0.7", "-0.7"), "Error Temperature !!!");
+        expect_error(&NVT.replace("0.5", "-0.5"), "Error Deltax !!");
+        expect_error(&NVT.replace("40.0", "-40.0"), "Error Deltav !!");
+        expect_error(&NVT.replace("1000,", "50,"), "Minimal 100 Cycles !!!");
+        expect_error(
+            &NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": 513"),
+            "Error Npart !!!",
+        );
+        expect_error(
+            &NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": -1"),
+            "Error Npart !!!",
+        );
+    }
+
+    #[test]
+    fn muvt_needs_a_fugacity() {
+        let text = NVT
+            .replace("\"NVT\"", "\"MuVT\"")
+            .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e-200");
+        expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
+        let ok = parse(&text.replace("1.0e-200", "0.1"));
+        let settings = ok.into_settings().expect("fugacity is high enough");
+        assert_eq!(settings.ensemble.id(), 3);
+        assert_eq!(settings.press, 0.1);
+    }
+
+    #[test]
+    fn unknown_ensemble_is_rejected_at_deserialization() {
+        let text = NVT.replace("\"NVT\"", "\"NVZ\"");
+        let err = serde_json::from_str::<SimulationInput>(&text);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn missing_required_field_is_rejected_at_deserialization() {
+        let text = r#"{
+            "SimulationType": "MonteCarlo",
+            "Ensemble": "NVT",
+            "NumberOfCycles": 100,
+            "Systems": [],
+            "Components": []
+        }"#;
+        assert!(serde_json::from_str::<SimulationInput>(text).is_err());
+    }
+
+    #[test]
+    fn example_inputs_parse_and_validate() {
+        let nvt = include_str!("../examples/nvt.json");
+        let settings = parse(nvt).into_settings().expect("nvt example");
+        assert_eq!(settings.ensemble, Ensemble::Nvt);
+        assert_eq!(settings.npart, 256);
+
+        let npt = include_str!("../examples/npt.json");
+        let settings = parse(npt).into_settings().expect("npt example");
+        assert_eq!(settings.ensemble, Ensemble::Npt);
+        assert_eq!(settings.press, 0.1);
+
+        let muvt = include_str!("../examples/muvt.json");
+        let settings = parse(muvt).into_settings().expect("muvt example");
+        assert_eq!(settings.ensemble, Ensemble::Muvt);
+
+        let gibbs = include_str!("../examples/gibbs.json");
+        let settings = parse(gibbs).into_settings().expect("gibbs example");
+        assert_eq!(settings.ensemble, Ensemble::Gibbs);
+        assert_eq!(settings.box2, 8.0);
+    }
+}

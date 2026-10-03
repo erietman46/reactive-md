@@ -5,7 +5,11 @@ use crate::system::Ensemble;
 
 impl Ensemble {
     /// Volume change in the NpT ensemble
-    /// (FORTRAN `Subroutine Volume_Npt(Av1,Av2,Delta,Press)`).
+    /// (FORTRAN `Subroutine Volume_Npt(Av1,Av2,Delta,Press)`). `delta` is
+    /// the maximum volume change in cubic Angstrom and `press` the
+    /// pressure in the internal unit `Kelvin / Angstrom^3` (convert a
+    /// Pascal pressure with
+    /// [`crate::units::pressure_pa_to_kelvin_per_a3`]).
     pub fn volume_npt(&mut self, av: &mut [f64; 2], delta: f64, press: f64) {
         let boxold = self.systems[0].box_.length();
         let volold = boxold.powi(3);
@@ -71,7 +75,8 @@ impl Ensemble {
     }
 
     /// Volume change in the Gibbs ensemble
-    /// (FORTRAN `Subroutine Volume_Gibbs(Av1,Av2,Delta)`).
+    /// (FORTRAN `Subroutine Volume_Gibbs(Av1,Av2,Delta)`). `delta` is the
+    /// maximum volume change in cubic Angstrom.
     pub fn volume_gibbs(&mut self, av: &mut [f64; 2], delta: f64) {
         let boxold = [self.systems[0].box_.length(), self.systems[1].box_.length()];
         let volold = [boxold[0].powi(3), boxold[1].powi(3)];

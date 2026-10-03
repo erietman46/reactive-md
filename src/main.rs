@@ -12,11 +12,16 @@
 //! `Coordnew.xyz` (per box like the restart file). The numeric output
 //! files `Results`, `Rho` and `Radial` are written to the working
 //! directory.
+//!
+//! Units are the RASPA3 unit system (see `src/units.rs`): lengths in
+//! Angstrom, temperature in Kelvin, pressure in Pascal, energies in
+//! Kelvin.
 
 use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
 use mc::sample_radial::RadialSampler;
 use mc::system::{Ensemble, MAXPART};
+use mc::units;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
@@ -55,6 +60,9 @@ fn run(input: Settings) {
     let mut pswap = input.pswap;
     let mut pvol = input.pvol;
     let mut press = input.press;
+    // The pressure of the moves in the internal unit Kelvin/Angstrom^3,
+    // so that P * V is an energy in Kelvin.
+    let mut press_internal = units::pressure_pa_to_kelvin_per_a3(press);
 
     // One simulation box (system) per entry of `box_lengths`: 2 for the
     // Gibbs ensemble, 1 for the others.
@@ -73,6 +81,7 @@ fn run(input: Settings) {
             pswap = 0.0;
             if press <= 0.0 {
                 press = 0.0;
+                press_internal = 0.0;
             }
             box_lengths = vec![input.box1];
             println!();
@@ -91,7 +100,7 @@ fn run(input: Settings) {
             println!("Muvt Ensemble");
             println!();
             let beta = 1.0 / input.temp;
-            println!("Mu                   : {}", (beta * press).ln() / beta);
+            println!("Mu                   : {}", (beta * press_internal).ln() / beta);
             println!("Fugacity             : {press}");
         }
         EnsembleKind::Gibbs => {
@@ -269,7 +278,7 @@ fn run(input: Settings) {
             if rm < pvol && matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
                 // Volume change.
                 if input.ensemble == EnsembleKind::Npt {
-                    ens.volume_npt(&mut avv, input.deltav, press);
+                    ens.volume_npt(&mut avv, input.deltav, press_internal);
                 } else {
                     ens.volume_gibbs(&mut avv, input.deltav);
                 }
@@ -278,9 +287,9 @@ fn run(input: Settings) {
                 if input.ensemble == EnsembleKind::Gibbs {
                     ens.swap_gibbs(&mut avs);
                 } else if ens.random() < 0.5 {
-                    ens.swap_add(&mut avs, press);
+                    ens.swap_add(&mut avs, press_internal);
                 } else {
-                    ens.swap_rem(&mut avs, press);
+                    ens.swap_rem(&mut avs, press_internal);
                 }
             } else {
                 // Particle displacement.
@@ -303,14 +312,14 @@ fn run(input: Settings) {
                 fmt_e20(s1.density()),
                 fmt_e20(s0.etotal / 0.5f64.max(s0.npart() as f64)),
                 fmt_e20(s1.etotal / 0.5f64.max(s1.npart() as f64)),
-                fmt_e20(
+                fmt_e20(units::kelvin_per_a3_to_pressure_pa(
                     s0.npart() as f64 / (ens.beta * s0.box_.volume())
                         + s0.vtotal / (3.0 * s0.box_.volume())
-                ),
-                fmt_e20(
+                )),
+                fmt_e20(units::kelvin_per_a3_to_pressure_pa(
                     s1.npart() as f64 / (ens.beta * s1.box_.volume())
                         + s1.vtotal / (3.0 * s1.box_.volume())
-                )
+                ))
             )
             .unwrap();
         } else {
@@ -321,10 +330,10 @@ fn run(input: Settings) {
                 fmt_e20(icycle as f64),
                 fmt_e20(s0.density()),
                 fmt_e20(s0.etotal / 0.5f64.max(s0.npart() as f64)),
-                fmt_e20(
+                fmt_e20(units::kelvin_per_a3_to_pressure_pa(
                     s0.npart() as f64 / (ens.beta * s0.box_.volume())
                         + s0.vtotal / (3.0 * s0.box_.volume())
-                )
+                ))
             )
             .unwrap();
         }

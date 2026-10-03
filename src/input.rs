@@ -23,6 +23,11 @@
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
 //! | —            | TrajectoryFile (.xyz/.pdb) | top level |
 //! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
+//!
+//! All values are in the RASPA3 unit system (see `src/units.rs`): lengths
+//! (BoxLengths, MaximumDisplacement, cut-off, sigma) in Angstrom, volume
+//! changes in cubic Angstrom, temperature in Kelvin, pressure and
+//! fugacity in Pascal, epsilon in Kelvin, mass in amu.
 
 use crate::coords::FileFormat;
 use crate::system::{Component, LennardJones, MAXPART};
@@ -92,14 +97,18 @@ pub enum SystemType {
 pub struct SystemInput {
     #[serde(rename = "Type")]
     pub system_type: SystemType,
-    /// Box lengths; must be cubic (the FORTRAN code has one length per box).
+    /// Box lengths in Angstrom; must be cubic (the FORTRAN code has one
+    /// length per box).
     pub box_lengths: [f64; 3],
+    /// Temperature in Kelvin.
     pub external_temperature: f64,
-    /// Pressure (NPT) or fugacity (MuVT); like the FORTRAN Press/Fuga field.
+    /// Pressure (NPT) or fugacity (MuVT) in Pascal; like the FORTRAN
+    /// Press/Fuga field.
     #[serde(default)]
     pub external_pressure: f64,
     #[serde(default)]
     pub volume_change_probability: f64,
+    /// Maximum volume change in cubic Angstrom.
     #[serde(default)]
     pub maximum_volume_change: f64,
 }
@@ -109,11 +118,11 @@ pub struct SystemInput {
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct LennardJonesInput {
-    /// Well depth `epsilon` (default 1.0).
+    /// Well depth `epsilon` in Kelvin (default 1.0).
     pub epsilon: f64,
-    /// Size parameter `sigma` (default 1.0).
+    /// Size parameter `sigma` in Angstrom (default 1.0).
     pub sigma: f64,
-    /// Cut-off radius (default 2.5, as `Rcut` in `mc.f`).
+    /// Cut-off radius in Angstrom (default 2.5, as `Rcut` in `mc.f`).
     pub cutoff: f64,
 }
 
@@ -139,16 +148,25 @@ impl From<LennardJonesInput> for LennardJones {
 pub struct ComponentInput {
     pub name: String,
     pub create_number_of_molecules: i64,
+    /// Mass of the particles in amu (unused by the Monte Carlo moves, but
+    /// part of the component definition).
+    #[serde(default = "default_mass")]
+    pub mass: f64,
     #[serde(default = "default_translation_probability")]
     pub translation_probability: f64,
     #[serde(default)]
     pub swap_probability: f64,
+    /// Maximum displacement in Angstrom.
     pub maximum_displacement: f64,
     /// The Lennard-Jones force field of the particles of this component;
-    /// when absent this is the pure LJ fluid (epsilon = sigma = 1,
-    /// cut-off 2.5).
+    /// when absent this is the pure LJ fluid (epsilon = 1 K,
+    /// sigma = 1 Angstrom, cut-off 2.5 Angstrom).
     #[serde(default)]
     pub lennard_jones: LennardJonesInput,
+}
+
+fn default_mass() -> f64 {
+    1.0
 }
 
 fn default_translation_probability() -> f64 {
@@ -372,6 +390,7 @@ impl SimulationInput {
 
         // The component template of the particles: name and force field.
         let mut component = Component::new(&comp.name);
+        component.mass = comp.mass;
         component.force_field = comp.lennard_jones.into();
 
         Ok(Settings {
@@ -951,11 +970,17 @@ mod tests {
         let settings = parse(nvt).into_settings().expect("nvt example");
         assert_eq!(settings.ensemble, EnsembleKind::Nvt);
         assert_eq!(settings.npart, 256);
+        // The examples use RASPA3 units: argon in a 23.4 A box at 87.3 K.
+        assert_eq!(settings.component.mass, 39.948);
+        assert_eq!(
+            settings.component.force_field,
+            LennardJones::new(119.8, 3.405, 8.5)
+        );
 
         let npt = include_str!("../examples/npt.json");
         let settings = parse(npt).into_settings().expect("npt example");
         assert_eq!(settings.ensemble, EnsembleKind::Npt);
-        assert_eq!(settings.press, 0.1);
+        assert_eq!(settings.press, 1.0e5);
 
         let muvt = include_str!("../examples/muvt.json");
         let settings = parse(muvt).into_settings().expect("muvt example");
@@ -964,6 +989,15 @@ mod tests {
         let gibbs = include_str!("../examples/gibbs.json");
         let settings = parse(gibbs).into_settings().expect("gibbs example");
         assert_eq!(settings.ensemble, EnsembleKind::Gibbs);
-        assert_eq!(settings.box2, 8.0);
+        assert_eq!(settings.box2, 23.4);
+    }
+
+    #[test]
+    fn mass_defaults_to_one_amu() {
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.component.mass, 1.0);
+        let text = NVT.replace("\"Name\": \"LJ\"", "\"Name\": \"LJ\",\n                \"Mass\": 39.948");
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(settings.component.mass, 39.948);
     }
 }

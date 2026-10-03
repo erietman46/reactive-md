@@ -11,6 +11,7 @@
 
 use crate::fortran_io::fmt_e20;
 use crate::system::Ensemble;
+use crate::units;
 use std::io::Write;
 
 /// `Parameter (Maxbin = 2000)`
@@ -21,6 +22,8 @@ pub const DELTA: f64 = 0.001;
 pub const IDELTA: f64 = 1.0 / DELTA;
 
 /// Accumulators for the simple averages (the `Save`d variables of sample.f).
+/// All running sums are in the internal units: energies in Kelvin,
+/// volumes in cubic Angstrom, pressures in `Kelvin / Angstrom^3`.
 pub struct Sampler {
     /// Running sums, `av1[k][j]` with `k`: 0 = E, 1 = P, 2 = Rho, 3 = V,
     /// 4 = N, and `j` the system (FORTRAN `Av1(5,2)`).
@@ -133,7 +136,7 @@ impl Sampler {
         writeln!(out).unwrap();
         writeln!(out, "<E>                  : {}", self.av1[0][0] / av2).unwrap();
         if iensemble != 3 {
-            writeln!(out, "<P>                  : {}", self.av1[1][0] / av2).unwrap();
+            writeln!(out, "<P>                  : {}", units::kelvin_per_a3_to_pressure_pa(self.av1[1][0] / av2)).unwrap();
         }
         writeln!(out, "<Rho>                : {}", self.av1[2][0] / av2).unwrap();
         writeln!(out, "<V>                  : {}", self.av1[3][0] / av2).unwrap();
@@ -166,7 +169,7 @@ impl Sampler {
             writeln!(out, "Averages Box 2").unwrap();
             writeln!(out).unwrap();
             writeln!(out, "<E>                  : {}", self.av1[0][1] / av2).unwrap();
-            writeln!(out, "<P>                  : {}", self.av1[1][1] / av2).unwrap();
+            writeln!(out, "<P>                  : {}", units::kelvin_per_a3_to_pressure_pa(self.av1[1][1] / av2)).unwrap();
             writeln!(out, "<Rho>                : {}", self.av1[2][1] / av2).unwrap();
             writeln!(out, "<V>                  : {}", self.av1[3][1] / av2).unwrap();
             writeln!(out, "<N>                  : {}", self.av1[4][1] / av2).unwrap();

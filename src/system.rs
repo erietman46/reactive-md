@@ -26,6 +26,10 @@
 //! The MT19937 random number generator is the one deliberate difference
 //! with the FORTRAN code: instead of `randomnumber.f` / `ran_uniform.f` we
 //! use the `rand_mt` crate through the `rand` crate.
+//!
+//! Units are the RASPA3 unit system (see [`crate::units`]): lengths in
+//! Angstrom, mass in amu, temperature in Kelvin, and energies in Kelvin
+//! through the Boltzmann constant.
 
 use crate::selectint::selectint;
 use rand::RngExt;
@@ -44,12 +48,12 @@ pub const MAXPART: usize = 512;
 /// of the FORTRAN code.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LennardJones {
-    /// Well depth `epsilon`.
+    /// Well depth `epsilon` in Kelvin.
     pub epsilon: f64,
-    /// Size parameter `sigma`.
+    /// Size parameter `sigma` in Angstrom.
     pub sigma: f64,
-    /// Cut-off radius: pairs at a larger distance do not interact, and
-    /// the pair potential is shifted to zero there.
+    /// Cut-off radius in Angstrom: pairs at a larger distance do not
+    /// interact, and the pair potential is shifted to zero there.
     pub cutoff: f64,
 }
 
@@ -103,9 +107,9 @@ impl LennardJones {
 pub struct Particle {
     /// Name of the component this particle belongs to.
     pub name: String,
-    /// Position `(x, y, z)`.
+    /// Position `(x, y, z)` in Angstrom.
     pub position: [f64; 3],
-    /// Mass (Lennard-Jones units: 1.0).
+    /// Mass in amu.
     pub mass: f64,
     /// The force field settings of this particle.
     pub force_field: LennardJones,
@@ -129,7 +133,7 @@ impl Particle {
 pub struct Component {
     /// Component name (used as the atom name in the coordinate files).
     pub name: String,
-    /// Mass (Lennard-Jones units: 1.0).
+    /// Mass in amu.
     pub mass: f64,
     /// The force field of the particles of this component.
     pub force_field: LennardJones,
@@ -201,9 +205,9 @@ pub struct System {
     /// The particles of this system, in one contiguous packed array
     /// (FORTRAN `Rx`/`Ry`/`Rz`/`Ibox` for this box).
     pub particles: Vec<Particle>,
-    /// Total energy of the system (`Etotal`).
+    /// Total energy of the system in Kelvin (`Etotal`).
     pub etotal: f64,
-    /// Total virial of the system (`Vtotal`).
+    /// Total virial of the system in Kelvin (`Vtotal`).
     pub vtotal: f64,
 }
 
@@ -236,7 +240,7 @@ impl System {
         self.particles.swap_remove(index)
     }
 
-    /// Number density: particles per unit of volume.
+    /// Number density: particles per cubic Angstrom.
     pub fn density(&self) -> f64 {
         self.npart() as f64 / self.box_.volume()
     }
@@ -259,7 +263,8 @@ pub struct Ensemble {
     pub systems: Vec<System>,
     /// The single simulated component: the template of every particle.
     pub component: Component,
-    /// 1 / temperature (`Beta`).
+    /// 1 / temperature in 1/Kelvin (`Beta`): with energies expressed in
+    /// Kelvin, `exp(-beta * U)` is dimensionless.
     pub beta: f64,
     /// Random number generator (MT19937 via the `rand_mt` crate).
     pub rng: Mt,

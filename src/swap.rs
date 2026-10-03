@@ -7,7 +7,10 @@ use crate::system::{Ensemble, MAXPART};
 
 impl Ensemble {
     /// Add a particle in the grand-canonical ensemble
-    /// (FORTRAN `Subroutine Swap_Add(Av1,Av2,Press)`).
+    /// (FORTRAN `Subroutine Swap_Add(Av1,Av2,Press)`). `press` is the
+    /// fugacity in the internal unit `Kelvin / Angstrom^3` (convert a
+    /// Pascal pressure with
+    /// [`crate::units::pressure_pa_to_kelvin_per_a3`]).
     pub fn swap_add(&mut self, av: &mut [f64; 2], press: f64) {
         if self.npart() + 1 > MAXPART {
             panic!("Error Swapadd, Maxpart !!!");
@@ -47,7 +50,8 @@ impl Ensemble {
     }
 
     /// Remove a particle in the grand-canonical ensemble
-    /// (FORTRAN `Subroutine Swap_Rem(Av1,Av2,Press)`).
+    /// (FORTRAN `Subroutine Swap_Rem(Av1,Av2,Press)`). `press` is the
+    /// fugacity in the internal unit `Kelvin / Angstrom^3`.
     pub fn swap_rem(&mut self, av: &mut [f64; 2], press: f64) {
         let npart = self.systems[0].npart();
         if npart == 0 {

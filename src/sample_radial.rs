@@ -5,7 +5,7 @@
 //! onto methods: 1 -> [`RadialSampler::reset`], 2 -> [`RadialSampler::sample`],
 //! 3 -> [`RadialSampler::write`].
 
-use crate::system::System;
+use crate::system::Ensemble;
 use std::io::Write;
 
 /// `Parameter(Maxx = 500)`: number of bins.
@@ -33,27 +33,28 @@ impl RadialSampler {
     }
 
     /// `Ichoise = 1`: reset the histogram; the bins cover `0..box/2`
-    /// with `Maxx - 1` bins.
-    pub fn reset(&mut self, sys: &System) {
+    /// with `Maxx - 1` bins (with respect to the first system).
+    pub fn reset(&mut self, ens: &Ensemble) {
         self.gg = [0.0; MAXX];
         self.ggt = 0.0;
-        let hbx = 0.5 * sys.box_[0];
+        let hbx = 0.5 * ens.systems[0].box_.length();
         self.delta = (MAXX as f64 - 1.0) / hbx;
     }
 
     /// `Ichoise = 2`: histogram all pairs of the current configuration
-    /// (minimum image with respect to box 1).
-    pub fn sample(&mut self, sys: &System) {
+    /// (minimum image with respect to the first system).
+    pub fn sample(&mut self, ens: &Ensemble) {
         self.ggt += 1.0;
 
-        let bx = sys.box_[0];
+        let sys = &ens.systems[0];
+        let bx = sys.box_.length();
         let hbx = 0.5 * bx;
 
-        for i in 0..sys.npart {
-            for j in i + 1..sys.npart {
-                let mut dx = sys.rx[i] - sys.rx[j];
-                let mut dy = sys.ry[i] - sys.ry[j];
-                let mut dz = sys.rz[i] - sys.rz[j];
+        for i in 0..sys.npart() {
+            for j in i + 1..sys.npart() {
+                let mut dx = sys.particles[i].position[0] - sys.particles[j].position[0];
+                let mut dy = sys.particles[i].position[1] - sys.particles[j].position[1];
+                let mut dz = sys.particles[i].position[2] - sys.particles[j].position[2];
 
                 if dx > hbx {
                     dx -= bx;
@@ -84,14 +85,16 @@ impl RadialSampler {
     }
 
     /// `Ichoise = 3`: write the radial distribution function to `out`.
-    pub fn write(&self, sys: &System, out: &mut dyn Write) {
-        let ggt = 1.0 / (self.ggt * sys.npart as f64);
+    pub fn write(&self, ens: &Ensemble, out: &mut dyn Write) {
+        let sys = &ens.systems[0];
+        let npart = sys.npart() as f64;
+        let ggt = 1.0 / (self.ggt * npart);
         let binsize = 1.0 / self.delta;
 
-        let bx = sys.box_[0];
+        let bx = sys.box_.length();
         // 16*atan(1)/3 = 4*pi/3 as in sample_radial.f.
-        let norm_pref = 16.0 * f64::atan(1.0) / 3.0 * ((sys.npart as f64 - 1.0) / bx.powi(3))
-            * binsize.powi(3);
+        let norm_pref =
+            16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / bx.powi(3)) * binsize.powi(3);
 
         for i in 1..MAXX {
             let norm = norm_pref * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
@@ -109,13 +112,13 @@ impl RadialSampler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::testing::test_system;
+    use crate::system::testing::test_ensemble;
 
     #[test]
     fn reset_computes_bin_size_from_box() {
         let mut r = RadialSampler::new();
-        let sys = test_system(2, 8.0, 1.0, 1);
-        r.reset(&sys);
+        let ens = test_ensemble(2, 8.0, 1.0, 1);
+        r.reset(&ens);
         assert_eq!(r.delta, 499.0 / 4.0);
         assert_eq!(r.ggt, 0.0);
         assert_eq!(r.gg, [0.0; MAXX]);
@@ -124,15 +127,11 @@ mod tests {
     #[test]
     fn single_pair_lands_in_expected_bin() {
         let mut r = RadialSampler::new();
-        let mut sys = test_system(2, 8.0, 1.0, 1);
-        sys.rx[0] = 1.0;
-        sys.ry[0] = 1.0;
-        sys.rz[0] = 1.0;
-        sys.rx[1] = 2.0; // distance 1.0
-        sys.ry[1] = 1.0;
-        sys.rz[1] = 1.0;
-        r.reset(&sys);
-        r.sample(&sys);
+        let mut ens = test_ensemble(2, 8.0, 1.0, 1);
+        ens.systems[0].particles[0].position = [1.0, 1.0, 1.0];
+        ens.systems[0].particles[1].position = [2.0, 1.0, 1.0]; // distance 1.0
+        r.reset(&ens);
+        r.sample(&ens);
         assert_eq!(r.ggt, 1.0);
         let binsize = 1.0 / r.delta;
         let a = (1.0 * r.delta) as usize;
@@ -146,15 +145,11 @@ mod tests {
     #[test]
     fn pairs_at_half_the_box_length_are_ignored() {
         let mut r = RadialSampler::new();
-        let mut sys = test_system(2, 8.0, 1.0, 1);
-        sys.rx[0] = 0.0;
-        sys.rx[1] = 4.0; // minimum image distance 4.0 == hbx
-        sys.ry[0] = 0.0;
-        sys.ry[1] = 0.0;
-        sys.rz[0] = 0.0;
-        sys.rz[1] = 0.0;
-        r.reset(&sys);
-        r.sample(&sys);
+        let mut ens = test_ensemble(2, 8.0, 1.0, 1);
+        ens.systems[0].particles[0].position = [0.0; 3];
+        ens.systems[0].particles[1].position = [4.0, 0.0, 0.0]; // minimum image distance 4.0 == hbx
+        r.reset(&ens);
+        r.sample(&ens);
         // The count condition is R2.Lt.Hbx (strictly), so this is zero.
         assert_eq!(r.gg.iter().sum::<f64>(), 0.0);
     }
@@ -162,18 +157,14 @@ mod tests {
     #[test]
     fn write_produces_expected_normalised_value() {
         let mut r = RadialSampler::new();
-        let mut sys = test_system(2, 8.0, 1.0, 1);
-        sys.rx[0] = 1.0;
-        sys.ry[0] = 1.0;
-        sys.rz[0] = 1.0;
-        sys.rx[1] = 2.0;
-        sys.ry[1] = 1.0;
-        sys.rz[1] = 1.0;
-        r.reset(&sys);
-        r.sample(&sys);
+        let mut ens = test_ensemble(2, 8.0, 1.0, 1);
+        ens.systems[0].particles[0].position = [1.0, 1.0, 1.0];
+        ens.systems[0].particles[1].position = [2.0, 1.0, 1.0];
+        r.reset(&ens);
+        r.sample(&ens);
 
         let mut out = Vec::new();
-        r.write(&sys, &mut out);
+        r.write(&ens, &mut out);
         let text = String::from_utf8(out).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), MAXX - 1);

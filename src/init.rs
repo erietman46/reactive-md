@@ -1,22 +1,32 @@
 //! Port of `FORTRAN/Source/init.f`: generate an initial configuration.
 
 use crate::accept::accept;
-use crate::selectint::selectint;
-use crate::system::System;
+use crate::system::{Ensemble, Particle};
 
-impl System {
+impl Ensemble {
     /// Generate an initial configuration: random particle positions
     /// followed by Monte Carlo displacements to remove initial overlaps
-    /// (FORTRAN `Subroutine Init`).
-    pub fn init(&mut self) {
-        // Fraction of the total volume of box 1.
-        let fac = self.box_[0].powi(3) / (self.box_[0].powi(3) + self.box_[1].powi(3));
+    /// (FORTRAN `Subroutine Init`). The systems are emptied first and the
+    /// `npart` particles are distributed over the boxes; every particle
+    /// gets the component name of the ensemble.
+    pub fn init(&mut self, npart: usize) {
+        let v0 = self.systems[0].box_.volume();
+        let v1 = self
+            .systems
+            .get(1)
+            .map(|s| s.box_.volume())
+            .unwrap_or(0.0);
 
-        self.npbox = [0, 0];
+        // Fraction of the total volume of box 1.
+        let fac = v0 / (v0 + v1);
+
+        for sys in &mut self.systems {
+            sys.particles.clear();
+        }
 
         // Generate random coordinates and place particles in a box.
-        for i in 0..self.npart {
-            self.ibox[i] = if self.nbox == 1 {
+        for _ in 0..npart {
+            let ib = if self.nbox() == 1 {
                 0
             } else if self.random() < fac {
                 0
@@ -24,54 +34,47 @@ impl System {
                 1
             };
 
-            let b = self.ibox[i];
-            self.npbox[b] += 1;
+            let bl = self.systems[ib].box_.length();
+            let position = [
+                self.random() * bl,
+                self.random() * bl,
+                self.random() * bl,
+            ];
 
-            self.rx[i] = self.box_[b] * self.random();
-            self.ry[i] = self.box_[b] * self.random();
-            self.rz[i] = self.box_[b] * self.random();
+            let name = self.component_name.clone();
+            self.systems[ib].add_particle(Particle::new(&name, position));
         }
 
         // Monte Carlo displacements to remove initial overlaps.
         // Note: like init.f, these moves are accepted with
         // exp(-0.5*(Unew-Uold)) (temperature 2).
-        for _ in 0..self.npart * 50 {
-            let ipart = selectint(&mut self.rng, self.npart);
-            let ib = self.ibox[ipart];
+        for _ in 0..npart * 50 {
+            let (isys, ipart) = self.select_particle();
 
-            let mut rxn = self.rx[ipart] + self.random() - 0.5;
-            let mut ryn = self.ry[ipart] + self.random() - 0.5;
-            let mut rzn = self.rz[ipart] + self.random() - 0.5;
+            // FORTRAN draws x, y and z displacements in that order.
+            let dx = self.random() - 0.5;
+            let dy = self.random() - 0.5;
+            let dz = self.random() - 0.5;
 
-            if rxn < 0.0 {
-                rxn += self.box_[ib];
-            } else if rxn > self.box_[ib] {
-                rxn -= self.box_[ib];
-            }
-            if ryn < 0.0 {
-                ryn += self.box_[ib];
-            } else if ryn > self.box_[ib] {
-                ryn -= self.box_[ib];
-            }
-            if rzn < 0.0 {
-                rzn += self.box_[ib];
-            } else if rzn > self.box_[ib] {
-                rzn -= self.box_[ib];
+            let bl = self.systems[isys].box_.length();
+
+            let old = self.systems[isys].particles[ipart].position;
+            let mut new = old;
+
+            for (c, d) in new.iter_mut().zip([dx, dy, dz]) {
+                *c += d;
+                if *c < 0.0 {
+                    *c += bl;
+                } else if *c > bl {
+                    *c -= bl;
+                }
             }
 
-            let xi = self.rx[ipart];
-            let yi = self.ry[ipart];
-            let zi = self.rz[ipart];
+            let (_, uold) = self.systems[isys].epart(old, Some(ipart));
+            let (_, unew) = self.systems[isys].epart(new, Some(ipart));
 
-            let (_virold, uold) = self.epart(ib, xi, yi, zi, Some(ipart));
-            let (_virnew, unew) = self.epart(ib, rxn, ryn, rzn, Some(ipart));
-
-            let laccept = accept(&mut self.rng, (-0.5 * (unew - uold)).exp());
-
-            if laccept {
-                self.rx[ipart] = rxn;
-                self.ry[ipart] = ryn;
-                self.rz[ipart] = rzn;
+            if accept(&mut self.rng, (-0.5 * (unew - uold)).exp()) {
+                self.systems[isys].particles[ipart].position = new;
             }
         }
     }
@@ -79,79 +82,85 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::test_system;
-    use crate::system::System;
+    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
+    use crate::system::Ensemble;
+
+    /// All particle positions of the ensemble, box by box.
+    fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
+        ens.systems
+            .iter()
+            .map(|sys| sys.particles.iter().map(|p| p.position).collect())
+            .collect()
+    }
 
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
-        let mut s = test_system(27, 8.0, 1.0, 42);
-        s.rx.fill(0.0); // forget the lattice: init overwrites everything
-        s.init();
-        assert_eq!(s.npbox, [27, 0]);
-        for i in 0..s.npart {
-            assert_eq!(s.ibox[i], 0);
-            assert!((0.0..=8.0).contains(&s.rx[i]), "rx[{}]={}", i, s.rx[i]);
-            assert!((0.0..=8.0).contains(&s.ry[i]));
-            assert!((0.0..=8.0).contains(&s.rz[i]));
+        let mut s = Ensemble::new(&[8.0], 1.0, 42, "LJ");
+        s.set_lj_cutoff();
+        s.init(27);
+        assert_eq!(s.nbox(), 1);
+        assert_eq!(s.systems[0].npart(), 27);
+        for p in &s.systems[0].particles {
+            for c in p.position {
+                assert!((0.0..=8.0).contains(&c));
+            }
         }
     }
 
     #[test]
     fn two_boxes_split_the_particles() {
-        let mut s = test_system(40, 8.0, 1.0, 7);
-        s.nbox = 2;
-        s.init();
-        assert_eq!(s.npbox[0] + s.npbox[1], 40);
-        let mut dd = [0usize; 2];
-        for i in 0..s.npart {
-            assert!(s.ibox[i] < 2);
-            dd[s.ibox[i]] += 1;
-            let b = s.ibox[i];
-            assert!((0.0..=8.0).contains(&s.rx[i]));
-            let _ = b;
+        let mut s = test_gibbs_ensemble(0, 0, 8.0, 1.0, 7);
+        s.init(40);
+        assert_eq!(s.npart(), 40);
+        assert!(s.systems[0].npart() > 0 && s.systems[1].npart() > 0);
+        for sys in &s.systems {
+            for p in &sys.particles {
+                for c in p.position {
+                    assert!((0.0..=8.0).contains(&c));
+                }
+            }
         }
-        assert_eq!(dd, s.npbox);
         // Both boxes are roughly equally likely (equal sizes).
-        assert!(s.npbox[0] > 0 && s.npbox[1] > 0);
+        assert!(s.systems[0].npart() + s.systems[1].npart() == 40);
     }
 
     #[test]
     fn deterministic_for_fixed_seed() {
-        let mut a = test_system(8, 8.0, 1.0, 99);
-        let mut b = test_system(8, 8.0, 1.0, 99);
-        a.init();
-        b.init();
-        assert_eq!(a.rx, b.rx);
-        assert_eq!(a.ry, b.ry);
-        assert_eq!(a.rz, b.rz);
-        assert_eq!(a.ibox, b.ibox);
-        assert_eq!(a.npbox, b.npbox);
+        let mut a = test_ensemble(0, 8.0, 1.0, 99);
+        let mut b = test_ensemble(0, 8.0, 1.0, 99);
+        a.init(8);
+        b.init(8);
+        assert_eq!(positions(&a), positions(&b));
+        assert_eq!(a.npart(), b.npart());
     }
 
     #[test]
     fn overlaps_are_reduced_by_the_equilibration_moves() {
-        let mut s = test_system(32, 8.0, 1.0, 42);
-        s.init();
+        let mut s = test_ensemble(0, 8.0, 1.0, 42);
+        s.init(32);
         // After 50*Npart equilibration moves at effective temperature 2,
         // no two particles may sit on top of each other.
-        for i in 0..s.npart {
-            for j in i + 1..s.npart {
-                let d2 = (s.rx[i] - s.rx[j]).powi(2)
-                    + (s.ry[i] - s.ry[j]).powi(2)
-                    + (s.rz[i] - s.rz[j]).powi(2);
-                assert!(d2 > 0.25, "particles {i} and {j} overlap");
+        for sys in &s.systems {
+            for i in 0..sys.npart() {
+                for j in i + 1..sys.npart() {
+                    let d2 = (sys.particles[i].position[0] - sys.particles[j].position[0])
+                        .powi(2)
+                        + (sys.particles[i].position[1] - sys.particles[j].position[1])
+                            .powi(2)
+                        + (sys.particles[i].position[2] - sys.particles[j].position[2])
+                            .powi(2);
+                    assert!(d2 > 0.25, "particles {i} and {j} overlap");
+                }
             }
         }
     }
 
     #[test]
     fn empty_system_initializes_cleanly() {
-        let mut s = System::new(1, 1.0, 1);
+        let mut s = Ensemble::new(&[8.0], 1.0, 1, "LJ");
         s.set_lj_cutoff();
-        s.box_ = [8.0, 8.0];
-        s.npart = 0;
-        s.init();
-        assert_eq!(s.npart, 0);
-        assert_eq!(s.npbox, [0, 0]);
+        s.init(0);
+        assert_eq!(s.npart(), 0);
+        assert_eq!(s.systems[0].npart(), 0);
     }
 }

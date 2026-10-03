@@ -20,7 +20,11 @@
 //! | Deltax       | MaximumDisplacement       | component   |
 //! | Deltav       | MaximumVolumeChange       | system      |
 //! | Press/Fuga   | ExternalPressure          | system      |
+//! | —            | RestartFile (.xyz/.pdb)  | top level   |
+//! | —            | TrajectoryFile (.xyz/.pdb) | top level |
+//! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
 
+use crate::coords::FileFormat;
 use crate::system::MAXPART;
 use serde::Deserialize;
 
@@ -35,7 +39,7 @@ pub enum SimulationType {
 /// The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,
 /// 2 = Npt, 3 = Muvt, 4 = Gibbs).
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ensemble {
+pub enum EnsembleKind {
     #[serde(rename = "NVT")]
     Nvt,
     #[serde(rename = "NPT")]
@@ -45,30 +49,30 @@ pub enum Ensemble {
     Gibbs,
 }
 
-impl Ensemble {
+impl EnsembleKind {
     /// The FORTRAN `Iensemble` code, used by the sampling routines.
     pub fn id(self) -> usize {
         match self {
-            Ensemble::Nvt => 1,
-            Ensemble::Npt => 2,
-            Ensemble::Muvt => 3,
-            Ensemble::Gibbs => 4,
+            EnsembleKind::Nvt => 1,
+            EnsembleKind::Npt => 2,
+            EnsembleKind::Muvt => 3,
+            EnsembleKind::Gibbs => 4,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Ensemble::Nvt => "NVT",
-            Ensemble::Npt => "NPT",
-            Ensemble::Muvt => "MuVT",
-            Ensemble::Gibbs => "Gibbs",
+            EnsembleKind::Nvt => "NVT",
+            EnsembleKind::Npt => "NPT",
+            EnsembleKind::Muvt => "MuVT",
+            EnsembleKind::Gibbs => "Gibbs",
         }
     }
 
     /// Number of simulation boxes: 2 for the Gibbs ensemble, 1 otherwise.
     fn number_of_systems(self) -> usize {
         match self {
-            Ensemble::Gibbs => 2,
+            EnsembleKind::Gibbs => 2,
             _ => 1,
         }
     }
@@ -120,18 +124,97 @@ fn default_true() -> bool {
     true
 }
 
+fn default_restart_file() -> String {
+    "Coordold.xyz".to_string()
+}
+
+fn default_trajectory_file() -> String {
+    "Traject.xyz".to_string()
+}
+
+fn default_final_coordinate_file() -> String {
+    "Coordnew.xyz".to_string()
+}
+
+/// A coordinate file with its format resolved: the path (always with
+/// extension) and the format to read or write it in. The three phases of a
+/// run (restart input, movie trajectory, final state) each have their own
+/// file, so a run can for example restart from an XYZ file and write a PDB
+/// trajectory and final state.
+#[derive(Debug)]
+pub struct FileSpec {
+    pub path: String,
+    pub format: FileFormat,
+}
+
+/// Resolve the format of one coordinate file: from its extension when
+/// recognizable, otherwise from the explicitly given format (which also
+/// completes the file name with the matching extension). Errors on a
+/// conflict between the two, and when neither determines the format.
+fn resolve_file(
+    file: &str,
+    explicit: Option<FileFormat>,
+    file_key: &str,
+    format_key: &str,
+) -> Result<FileSpec, String> {
+    match (FileFormat::from_path(file), explicit) {
+        (Some(from_extension), Some(explicit)) if from_extension != explicit => Err(format!(
+            "Error Format !!! {file_key} '{file}' has extension .{} ({}) but {format_key} is set to {}: remove {format_key} or make both agree",
+            from_extension.extension(),
+            from_extension.name(),
+            explicit.name()
+        )),
+        (Some(format), _) => Ok(FileSpec {
+            path: file.to_string(),
+            format,
+        }),
+        (None, Some(format)) => Ok(FileSpec {
+            path: format!("{file}.{}", format.extension()),
+            format,
+        }),
+        (None, None) => Err(format!(
+            "Error Format !!! Cannot determine the format of {file_key} '{file}': give the file a .xyz or .pdb extension, or set {format_key} to XYZ or PDB"
+        )),
+    }
+}
+
 /// The `Input.json` file.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct SimulationInput {
     pub simulation_type: SimulationType,
-    pub ensemble: Ensemble,
+    pub ensemble: EnsembleKind,
     pub number_of_cycles: i64,
     pub number_of_initialization_cycles: i64,
     /// Generate an initial configuration (`Linit = .true.`); when false the
     /// coordinates are read from the file `Coordold`.
     #[serde(default = "default_true")]
     pub initialize_from_scratch: bool,
+    /// File the initial coordinates are read from when
+    /// `InitializeFromScratch` is false; its extension (.xyz/.pdb)
+    /// selects the format. Default `Coordold.xyz`.
+    #[serde(default = "default_restart_file")]
+    pub restart_file: String,
+    /// Explicit format for `RestartFile` when its extension does not
+    /// determine one.
+    #[serde(default)]
+    pub restart_format: Option<FileFormat>,
+    /// Movie trajectory file; its extension (.xyz/.pdb) selects the
+    /// format. Default `Traject.xyz`.
+    #[serde(default = "default_trajectory_file")]
+    pub trajectory_file: String,
+    /// Explicit format for `TrajectoryFile` when its extension does not
+    /// determine one.
+    #[serde(default)]
+    pub trajectory_format: Option<FileFormat>,
+    /// File the final coordinates are written to; its extension
+    /// (.xyz/.pdb) selects the format. Default `Coordnew.xyz`.
+    #[serde(default = "default_final_coordinate_file")]
+    pub final_coordinate_file: String,
+    /// Explicit format for `FinalCoordinateFile` when its extension does
+    /// not determine one.
+    #[serde(default)]
+    pub final_coordinate_format: Option<FileFormat>,
     pub systems: Vec<SystemInput>,
     pub components: Vec<ComponentInput>,
 }
@@ -174,7 +257,7 @@ impl SimulationInput {
         }
 
         // Both boxes of the Gibbs ensemble must use identical volume moves.
-        if self.ensemble == Ensemble::Gibbs {
+        if self.ensemble == EnsembleKind::Gibbs {
             let s0 = &self.systems[0];
             let s1 = &self.systems[1];
             if s0.volume_change_probability != s1.volume_change_probability
@@ -196,13 +279,19 @@ impl SimulationInput {
         if comp.maximum_displacement < 0.0 {
             return Err("Error Deltax !!".to_string());
         }
+        if comp.name.trim().is_empty() {
+            return Err(
+                "Error Name !!! The component Name must not be empty (it is used as the atom name in the coordinate and trajectory files)"
+                    .to_string(),
+            );
+        }
         if sys0.maximum_volume_change < 0.0 {
             return Err("Error Deltav !!".to_string());
         }
         if self.number_of_cycles < 100 {
             return Err("Minimal 100 Cycles !!!".to_string());
         }
-        if self.ensemble == Ensemble::Muvt && sys0.external_pressure < 1.0e-100 {
+        if self.ensemble == EnsembleKind::Muvt && sys0.external_pressure < 1.0e-100 {
             return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
         }
         if comp.create_number_of_molecules < 0
@@ -239,6 +328,7 @@ impl SimulationInput {
             ninit: self.number_of_initialization_cycles,
             npart: comp.create_number_of_molecules as usize,
             initialize_from_scratch: self.initialize_from_scratch,
+            component_name: comp.name.clone(),
             temp: sys0.external_temperature,
             ensemble: self.ensemble,
             pdisp,
@@ -247,6 +337,24 @@ impl SimulationInput {
             deltax: comp.maximum_displacement,
             deltav: sys0.maximum_volume_change,
             press: sys0.external_pressure,
+            restart: resolve_file(
+                &self.restart_file,
+                self.restart_format,
+                "RestartFile",
+                "RestartFormat",
+            )?,
+            trajectory: resolve_file(
+                &self.trajectory_file,
+                self.trajectory_format,
+                "TrajectoryFile",
+                "TrajectoryFormat",
+            )?,
+            final_coordinates: resolve_file(
+                &self.final_coordinate_file,
+                self.final_coordinate_format,
+                "FinalCoordinateFile",
+                "FinalCoordinateFormat",
+            )?,
             box1: sys0.box_lengths[0],
             box2: self
                 .systems
@@ -265,14 +373,23 @@ pub struct Settings {
     pub ninit: i64,
     pub npart: usize,
     pub initialize_from_scratch: bool,
+    /// Name of the single component; used as the atom name in the
+    /// coordinate and trajectory files.
+    pub component_name: String,
     pub temp: f64,
-    pub ensemble: Ensemble,
+    pub ensemble: EnsembleKind,
     pub pdisp: f64,
     pub pswap: f64,
     pub pvol: f64,
     pub deltax: f64,
     pub deltav: f64,
     pub press: f64,
+    /// File the initial coordinates are read from.
+    pub restart: FileSpec,
+    /// Movie trajectory file.
+    pub trajectory: FileSpec,
+    /// File the final coordinates are written to.
+    pub final_coordinates: FileSpec,
     pub box1: f64,
     pub box2: f64,
 }
@@ -316,7 +433,7 @@ mod tests {
     fn parse_nvt_example() {
         let input = parse(NVT);
         assert_eq!(input.simulation_type, SimulationType::MonteCarlo);
-        assert_eq!(input.ensemble, Ensemble::Nvt);
+        assert_eq!(input.ensemble, EnsembleKind::Nvt);
         assert_eq!(input.number_of_cycles, 1000);
         assert_eq!(input.number_of_initialization_cycles, 100);
         assert!(input.initialize_from_scratch);
@@ -340,6 +457,7 @@ mod tests {
         assert_eq!(settings.ninit, 100);
         assert_eq!(settings.npart, 256);
         assert!(settings.initialize_from_scratch);
+        assert_eq!(settings.component_name, "LJ");
         assert_eq!(settings.temp, 0.7);
         assert_eq!(settings.ensemble.id(), 1);
         assert_eq!(settings.pdisp, 1.0);
@@ -380,7 +498,7 @@ mod tests {
     ]
 }"#;
         let settings = parse(text).into_settings().expect("valid input");
-        assert_eq!(settings.ensemble, Ensemble::Gibbs);
+        assert_eq!(settings.ensemble, EnsembleKind::Gibbs);
         assert_eq!(settings.ensemble.id(), 4);
         assert_eq!(settings.box1, 8.0);
         assert_eq!(settings.box2, 9.0);
@@ -644,24 +762,104 @@ mod tests {
     }
 
     #[test]
+    fn empty_component_name_is_rejected() {
+        let text = NVT.replace("\"Name\": \"LJ\"", "\"Name\": \"   \"");
+        expect_error(&text, "Error Name !!! The component Name must not be empty");
+    }
+
+    #[test]
+    fn coordinate_files_default_to_xyz() {
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.restart.path, "Coordold.xyz");
+        assert_eq!(settings.restart.format, FileFormat::Xyz);
+        assert_eq!(settings.trajectory.path, "Traject.xyz");
+        assert_eq!(settings.trajectory.format, FileFormat::Xyz);
+        assert_eq!(settings.final_coordinates.path, "Coordnew.xyz");
+        assert_eq!(settings.final_coordinates.format, FileFormat::Xyz);
+    }
+
+    #[test]
+    fn extensions_select_the_format_per_phase() {
+        // Start from an XYZ file, write a PDB trajectory and final state.
+        let text = NVT
+            .replace(
+                "\"InitializeFromScratch\": true,",
+                "\"InitializeFromScratch\": false,\n        \"RestartFile\": \"Coordold.xyz\",",
+            )
+            .replace(
+                "\"Systems\": [",
+                "\"TrajectoryFile\": \"Traject.pdb\",\n        \"FinalCoordinateFile\": \"Coordnew.pdb\",\n        \"Systems\": [",
+            );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(settings.restart.format, FileFormat::Xyz);
+        assert_eq!(settings.trajectory.format, FileFormat::Pdb);
+        assert_eq!(settings.trajectory.path, "Traject.pdb");
+        assert_eq!(settings.final_coordinates.format, FileFormat::Pdb);
+        assert_eq!(settings.final_coordinates.path, "Coordnew.pdb");
+    }
+
+    #[test]
+    fn explicit_format_completes_an_extensionless_file() {
+        let text = NVT.replace(
+            "\"InitializeFromScratch\": true,",
+            "\"InitializeFromScratch\": false,\n        \"RestartFile\": \"Coordold\",\n        \"RestartFormat\": \"PDB\",",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(settings.restart.path, "Coordold.pdb");
+        assert_eq!(settings.restart.format, FileFormat::Pdb);
+        // The other files are unaffected.
+        assert_eq!(settings.trajectory.format, FileFormat::Xyz);
+        assert_eq!(settings.final_coordinates.format, FileFormat::Xyz);
+    }
+
+    #[test]
+    fn conflicting_extension_and_format_are_rejected() {
+        let text = NVT.replace(
+            "\"InitializeFromScratch\": true,",
+            "\"InitializeFromScratch\": true,\n        \"TrajectoryFile\": \"Traject.xyz\",\n        \"TrajectoryFormat\": \"PDB\",",
+        );
+        expect_error(&text, "has extension .xyz (XYZ) but TrajectoryFormat is set to PDB");
+    }
+
+    #[test]
+    fn unknown_extension_without_format_is_rejected() {
+        let text = NVT.replace(
+            "\"InitializeFromScratch\": true,",
+            "\"InitializeFromScratch\": true,\n        \"FinalCoordinateFile\": \"Coordnew.dcd\",",
+        );
+        expect_error(&text, "Cannot determine the format of FinalCoordinateFile 'Coordnew.dcd'");
+        // The error tells the user what to do.
+        expect_error(&text, ".xyz or .pdb extension, or set FinalCoordinateFormat");
+    }
+
+    #[test]
+    fn unknown_format_tag_is_rejected_at_deserialization() {
+        let text = NVT.replace(
+            "\"InitializeFromScratch\": true,",
+            "\"InitializeFromScratch\": true,\n        \"TrajectoryFormat\": \"DCD\",",
+        );
+        assert!(serde_json::from_str::<SimulationInput>(&text).is_err());
+    }
+
+    #[test]
     fn example_inputs_parse_and_validate() {
         let nvt = include_str!("../examples/nvt.json");
         let settings = parse(nvt).into_settings().expect("nvt example");
-        assert_eq!(settings.ensemble, Ensemble::Nvt);
+        assert_eq!(settings.ensemble, EnsembleKind::Nvt);
         assert_eq!(settings.npart, 256);
 
         let npt = include_str!("../examples/npt.json");
         let settings = parse(npt).into_settings().expect("npt example");
-        assert_eq!(settings.ensemble, Ensemble::Npt);
+        assert_eq!(settings.ensemble, EnsembleKind::Npt);
         assert_eq!(settings.press, 0.1);
 
         let muvt = include_str!("../examples/muvt.json");
         let settings = parse(muvt).into_settings().expect("muvt example");
-        assert_eq!(settings.ensemble, Ensemble::Muvt);
+        assert_eq!(settings.ensemble, EnsembleKind::Muvt);
 
         let gibbs = include_str!("../examples/gibbs.json");
         let settings = parse(gibbs).into_settings().expect("gibbs example");
-        assert_eq!(settings.ensemble, Ensemble::Gibbs);
+        assert_eq!(settings.ensemble, EnsembleKind::Gibbs);
         assert_eq!(settings.box2, 8.0);
     }
 }

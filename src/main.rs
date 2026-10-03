@@ -2,21 +2,26 @@
 //! muVT, and Gibbs ensembles.
 //!
 //! Input is a JSON file (RASPA3 style, see `src/input.rs`): `Input.json` in
-//! the working directory, or a path given as command line argument; output
-//! files `Traject.xyz`, `Results`, `Rho` and `Radial` are written to the
-//! working directory, and the final coordinates are written as LAMMPS data
-//! files (`Coordnew.data`, or `Coordnew_1.data`/`Coordnew_2.data` in the
-//! Gibbs ensemble) through chemfiles.
+//! the working directory, or a path given as command line argument. The
+//! coordinate files are read and written through molio in the extended XYZ
+//! or the PDB format, chosen per phase from the file names in the input
+//! (`RestartFile`, `TrajectoryFile`, `FinalCoordinateFile`; their
+//! extensions select the format): the restart file `Coordold.xyz` (or
+//! `Coordold_1.xyz`/`Coordold_2.xyz` in the Gibbs ensemble), the movie
+//! trajectory `Traject.xyz`/`Traject.pdb`, and the final state
+//! `Coordnew.xyz` (per box like the restart file). The numeric output
+//! files `Results`, `Rho` and `Radial` are written to the working
+//! directory.
 
 use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
 use mc::sample_radial::RadialSampler;
-use mc::system::{System, MAXPART};
+use mc::system::{Ensemble, Particle, MAXPART};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
 use mc::coords;
-use mc::input::{Ensemble, Settings, SimulationInput};
+use mc::input::{EnsembleKind, Settings, SimulationInput};
 
 /// Load and validate the JSON input file. Without a command line argument
 /// the file `Input.json` in the working directory is read.
@@ -51,35 +56,37 @@ fn run(input: Settings) {
     let mut pvol = input.pvol;
     let mut press = input.press;
 
-    let nbox: usize;
+    // One simulation box (system) per entry of `box_lengths`: 2 for the
+    // Gibbs ensemble, 1 for the others.
+    let box_lengths: Vec<f64>;
 
     match input.ensemble {
-        Ensemble::Nvt => {
+        EnsembleKind::Nvt => {
             pswap = 0.0;
             pvol = 0.0;
-            nbox = 1;
+            box_lengths = vec![input.box1];
             println!();
             println!("Nvt Ensemble");
             println!();
         }
-        Ensemble::Npt => {
+        EnsembleKind::Npt => {
             pswap = 0.0;
-            nbox = 1;
             if press <= 0.0 {
                 press = 0.0;
             }
+            box_lengths = vec![input.box1];
             println!();
             println!("Npt Ensemble");
             println!();
             println!("Pressure             : {press}");
             println!();
         }
-        Ensemble::Muvt => {
+        EnsembleKind::Muvt => {
             pvol = 0.0;
-            nbox = 1;
             if press < 1.0e-100 {
                 panic!("Fugacity Too Low In Muvt Ensemble !!!");
             }
+            box_lengths = vec![input.box1];
             println!();
             println!("Muvt Ensemble");
             println!();
@@ -87,13 +94,15 @@ fn run(input: Settings) {
             println!("Mu                   : {}", (beta * press).ln() / beta);
             println!("Fugacity             : {press}");
         }
-        Ensemble::Gibbs => {
-            nbox = 2;
+        EnsembleKind::Gibbs => {
+            box_lengths = vec![input.box1, input.box2];
             println!();
             println!("Gibbs Ensemble");
             println!();
         }
     }
+
+    let nbox = box_lengths.len();
 
     let dummy = pdisp + pswap + pvol;
     pdisp /= dummy;
@@ -105,27 +114,46 @@ fn run(input: Settings) {
     println!("Linit                : {}", input.initialize_from_scratch);
     println!("Temp                 : {}", input.temp);
     println!("Iens                 : {}", input.ensemble.name());
+    println!("Component            : {}", input.component_name);
     println!("Deltax               : {}", input.deltax);
     println!("Deltav               : {}", input.deltav);
     println!("Pdisp                : {pdisp}");
     println!("Pswap                : {pswap}");
     println!("Pvol                 : {pvol}");
+    println!(
+        "Restart File         : {} ({})",
+        input.restart.path,
+        input.restart.format.name()
+    );
+    println!(
+        "Trajectory File      : {} ({})",
+        input.trajectory.path,
+        input.trajectory.format.name()
+    );
+    println!(
+        "Final Coord. File    : {} ({})",
+        input.final_coordinates.path,
+        input.final_coordinates.format.name()
+    );
+    if input.final_coordinates.format == mc::coords::FileFormat::Pdb {
+        println!(
+            "Warning !!! The final coordinates are written as PDB: coordinates are truncated to three decimals, so restarting from {} loses precision !!! Use a .xyz file for exact restarts",
+            input.final_coordinates.path
+        );
+    }
 
     // The swap probability is cumulative with the volume probability.
     pswap += pvol;
 
-    let mut sys = System::new(nbox, input.temp, time_seed());
-    sys.set_lj_cutoff();
+    let mut ens = Ensemble::new(&box_lengths, input.temp, time_seed(), &input.component_name);
+    ens.set_lj_cutoff();
 
     // Like ran_uniform.f: print ten random numbers when the RNG starts.
     println!();
     for _ in 0..10 {
-        println!("{}", sys.random());
+        println!("{}", ens.random());
     }
     println!();
-
-    sys.box_ = [input.box1, input.box2];
-    sys.npart = input.npart;
 
     if input.initialize_from_scratch {
         println!();
@@ -136,71 +164,71 @@ fn run(input: Settings) {
             panic!("Boxes Too Small !!!");
         }
 
-        sys.init();
+        ens.init(input.npart);
     } else {
         println!();
         println!("Read Coordinates From Disk");
         println!();
 
-        // One LAMMPS data file per box: Coordold.data for a single box,
-        // Coordold_1.data / Coordold_2.data for the Gibbs ensemble.
-        sys.npart = 0;
-        sys.npbox = [0, 0];
+        // One coordinate file per box: Coordold.xyz for a single box,
+        // Coordold_1.xyz / Coordold_2.xyz for the Gibbs ensemble (the
+        // extension follows the RestartFile given in the input).
         for b in 0..nbox {
-            let path = coords::coord_file("Coordold", b, nbox);
+            let path = coords::coord_file(&input.restart.path, b, nbox);
             let (box_len, positions) =
-                coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"));
-            sys.box_[b] = box_len;
-            sys.npbox[b] = positions.len();
+                coords::read_box(&path, input.restart.format).unwrap_or_else(|e| panic!("{e}"));
+            ens.systems[b].box_.set_length(box_len);
             for &pos in &positions {
-                if sys.npart >= MAXPART {
+                if ens.npart() >= MAXPART {
                     panic!("Error Npart !!!");
                 }
-                sys.rx[sys.npart] = pos[0];
-                sys.ry[sys.npart] = pos[1];
-                sys.rz[sys.npart] = pos[2];
-                sys.ibox[sys.npart] = b;
-                sys.npart += 1;
+                let name = ens.component_name.clone();
+                ens.systems[b].add_particle(Particle::new(&name, pos));
             }
         }
 
-        if sys.box_[0].min(sys.box_[1]) < 5.0 {
+        let min_len = ens
+            .systems
+            .iter()
+            .map(|sys| sys.box_.length())
+            .fold(f64::INFINITY, f64::min);
+        if min_len < 5.0 {
             panic!("Boxes Too Small !!!");
         }
     }
 
-    println!("Box 1                : {}", sys.box_[0]);
-    if sys.nbox == 2 {
-        println!("Box 2                : {}", sys.box_[1]);
+    println!("Box 1                : {}", ens.systems[0].box_.length());
+    if nbox == 2 {
+        println!("Box 2                : {}", ens.systems[1].box_.length());
     }
-    println!("Npart                : {}", sys.npart);
-    println!("Npbox 1              : {}", sys.npbox[0]);
-    if sys.nbox == 2 {
-        println!("Npbox 2              : {}", sys.npbox[1]);
+    println!("Npart                : {}", ens.npart());
+    println!("Npbox 1              : {}", ens.systems[0].npart());
+    if nbox == 2 {
+        println!("Npbox 2              : {}", ens.systems[1].npart());
     }
-    println!("<Rho1>               : {}", sys.npbox[0] as f64 / sys.box_[0].powi(3));
-    if sys.nbox == 2 {
-        println!("<Rho2>               : {}", sys.npbox[1] as f64 / sys.box_[1].powi(3));
+    println!("<Rho1>               : {}", ens.systems[0].density());
+    if nbox == 2 {
+        println!("<Rho2>               : {}", ens.systems[1].density());
     }
 
     if input.deltax > 0.25 * input.box1.min(input.box2) {
         panic!("Deltax Too Large !!!");
     }
 
-    for i in 0..sys.nbox {
-        let (v, e) = sys.etot(i);
-        sys.vtotal[i] = v;
-        sys.etotal[i] = e;
+    for sys in &mut ens.systems {
+        let (v, e) = sys.etot();
+        sys.vtotal = v;
+        sys.etotal = e;
     }
 
     println!();
-    println!("Initial Energy Box 1 : {}", sys.etotal[0]);
-    if sys.nbox == 2 {
-        println!("Initial Energy Box 2 : {}", sys.etotal[1]);
+    println!("Initial Energy Box 1 : {}", ens.systems[0].etotal);
+    if nbox == 2 {
+        println!("Initial Energy Box 2 : {}", ens.systems[1].etotal);
     }
-    println!("Initial Virial Box 1 : {}", sys.vtotal[0]);
-    if sys.nbox == 2 {
-        println!("Initial Virial Box 2 : {}", sys.vtotal[1]);
+    println!("Initial Virial Box 1 : {}", ens.systems[0].vtotal);
+    if nbox == 2 {
+        println!("Initial Virial Box 2 : {}", ens.systems[1].vtotal);
     }
     println!();
 
@@ -213,12 +241,17 @@ fn run(input: Settings) {
 
     let mut radial = RadialSampler::new();
     let mut sampler = Sampler::new();
-    if input.ensemble == Ensemble::Nvt {
-        radial.reset(&sys);
+    if input.ensemble == EnsembleKind::Nvt {
+        radial.reset(&ens);
     }
     sampler.reset();
 
-    let mut traject = BufWriter::new(File::create("Traject.xyz").unwrap());
+    let mut traject = coords::TrajectoryFile::create(
+        &input.trajectory.path,
+        input.trajectory.format,
+        &input.component_name,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let mut results = BufWriter::new(File::create("Results").unwrap());
 
     let mut avd = [0.0; 2]; // displacement (accepted, attempted)
@@ -226,117 +259,128 @@ fn run(input: Settings) {
     let mut avv = [0.0; 2]; // volume
 
     for icycle in 1..=input.ncycle {
-        let nmove = 20.max(sys.npart);
+        let nmove = 20.max(ens.npart());
 
         for _ in 0..nmove {
             // Select trial move at random.
-            let rm = sys.random();
+            let rm = ens.random();
 
-            if rm < pvol && matches!(input.ensemble, Ensemble::Npt | Ensemble::Gibbs) {
+            if rm < pvol && matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
                 // Volume change.
-                if input.ensemble == Ensemble::Npt {
-                    sys.volume_npt(&mut avv, input.deltav, press);
+                if input.ensemble == EnsembleKind::Npt {
+                    ens.volume_npt(&mut avv, input.deltav, press);
                 } else {
-                    sys.volume_gibbs(&mut avv, input.deltav);
+                    ens.volume_gibbs(&mut avv, input.deltav);
                 }
-            } else if rm < pswap && matches!(input.ensemble, Ensemble::Muvt | Ensemble::Gibbs) {
+            } else if rm < pswap && matches!(input.ensemble, EnsembleKind::Muvt | EnsembleKind::Gibbs) {
                 // Particle swap.
-                if input.ensemble == Ensemble::Gibbs {
-                    sys.swap_gibbs(&mut avs);
-                } else if sys.random() < 0.5 {
-                    sys.swap_add(&mut avs, press);
+                if input.ensemble == EnsembleKind::Gibbs {
+                    ens.swap_gibbs(&mut avs);
+                } else if ens.random() < 0.5 {
+                    ens.swap_add(&mut avs, press);
                 } else {
-                    sys.swap_rem(&mut avs, press);
+                    ens.swap_rem(&mut avs, press);
                 }
             } else {
                 // Particle displacement.
-                sys.move_particle(&mut avd, input.deltax);
+                ens.move_particle(&mut avd, input.deltax);
             }
 
             if icycle > input.ninit {
-                sampler.sample(&sys, input.ensemble.id());
+                sampler.sample(&ens, input.ensemble.id());
             }
         }
 
         // Write instantaneous values.
-        if sys.nbox == 2 {
+        if nbox == 2 {
+            let (s0, s1) = (&ens.systems[0], &ens.systems[1]);
             writeln!(
                 results,
                 "{}{}{}{}{}{}{}",
                 fmt_e20(icycle as f64),
-                fmt_e20(sys.npbox[0] as f64 / sys.box_[0].powi(3)),
-                fmt_e20(sys.npbox[1] as f64 / sys.box_[1].powi(3)),
-                fmt_e20(sys.etotal[0] / 0.5f64.max(sys.npbox[0] as f64)),
-                fmt_e20(sys.etotal[1] / 0.5f64.max(sys.npbox[1] as f64)),
+                fmt_e20(s0.density()),
+                fmt_e20(s1.density()),
+                fmt_e20(s0.etotal / 0.5f64.max(s0.npart() as f64)),
+                fmt_e20(s1.etotal / 0.5f64.max(s1.npart() as f64)),
                 fmt_e20(
-                    sys.npbox[0] as f64 / (sys.beta * sys.box_[0].powi(3))
-                        + sys.vtotal[0] / (3.0 * sys.box_[0].powi(3))
+                    s0.npart() as f64 / (ens.beta * s0.box_.volume())
+                        + s0.vtotal / (3.0 * s0.box_.volume())
                 ),
                 fmt_e20(
-                    sys.npbox[1] as f64 / (sys.beta * sys.box_[1].powi(3))
-                        + sys.vtotal[1] / (3.0 * sys.box_[1].powi(3))
+                    s1.npart() as f64 / (ens.beta * s1.box_.volume())
+                        + s1.vtotal / (3.0 * s1.box_.volume())
                 )
             )
             .unwrap();
         } else {
+            let s0 = &ens.systems[0];
             writeln!(
                 results,
                 "{}{}{}{}",
                 fmt_e20(icycle as f64),
-                fmt_e20(sys.npbox[0] as f64 / sys.box_[0].powi(3)),
-                fmt_e20(sys.etotal[0] / 0.5f64.max(sys.npbox[0] as f64)),
+                fmt_e20(s0.density()),
+                fmt_e20(s0.etotal / 0.5f64.max(s0.npart() as f64)),
                 fmt_e20(
-                    sys.npbox[0] as f64 / (sys.beta * sys.box_[0].powi(3))
-                        + sys.vtotal[0] / (3.0 * sys.box_[0].powi(3))
+                    s0.npart() as f64 / (ens.beta * s0.box_.volume())
+                        + s0.vtotal / (3.0 * s0.box_.volume())
                 )
             )
             .unwrap();
         }
 
         if icycle > input.ninit {
-            if input.ensemble == Ensemble::Nvt {
-                radial.sample(&sys);
+            if input.ensemble == EnsembleKind::Nvt {
+                radial.sample(&ens);
             }
-            sampler.sample_mu(&mut sys, input.ensemble.id());
+            sampler.sample_mu(&mut ens, input.ensemble.id());
         }
 
-        // Trajectory frame every Ncycle/100 cycles.
+        // Trajectory frame every Ncycle/100 cycles. Like the FORTRAN movie
+        // file the coordinates are scaled by 4 and the particles of box 2
+        // are shifted along x, so both Gibbs boxes are visible side by side.
         if icycle % (input.ncycle / 100) == 0 {
-            writeln!(traject, "{}", sys.npart).unwrap();
-            writeln!(traject).unwrap();
-
-            for j in 0..sys.npart {
-                let dummy = if sys.ibox[j] == 1 {
-                    4.0 * (sys.box_[0] + 2.0)
+            let mut positions: Vec<[f64; 3]> = Vec::new();
+            for sys in &ens.systems {
+                let dummy = if sys.id == 1 {
+                    4.0 * (ens.systems[0].box_.length() + 2.0)
                 } else {
                     0.0
                 };
-                writeln!(
-                    traject,
-                    "Ar  {:>15.5}{:>15.5}{:>15.5}",
-                    4.0 * sys.rx[j] + dummy,
-                    4.0 * sys.ry[j],
-                    4.0 * sys.rz[j]
-                )
-                .unwrap();
+                for p in &sys.particles {
+                    positions.push([
+                        4.0 * p.position[0] + dummy,
+                        4.0 * p.position[1],
+                        4.0 * p.position[2],
+                    ]);
+                }
             }
+            let lengths = if nbox == 2 {
+                let b0 = ens.systems[0].box_.length();
+                let b1 = ens.systems[1].box_.length();
+                let max = b0.max(b1);
+                [4.0 * (b0 + 2.0 + b1), 4.0 * max, 4.0 * max]
+            } else {
+                [4.0 * ens.systems[0].box_.length(); 3]
+            };
+            traject
+                .write_frame(lengths, &positions)
+                .unwrap_or_else(|e| panic!("{e}"));
         }
     }
 
-    traject.flush().unwrap();
     results.flush().unwrap();
     drop(traject);
     drop(results);
 
-    if input.ensemble == Ensemble::Nvt {
+    if input.ensemble == EnsembleKind::Nvt {
         let radial_file = File::create("Radial").unwrap();
-        radial.write(&sys, &mut BufWriter::new(radial_file));
+        radial.write(&ens, &mut BufWriter::new(radial_file));
     }
 
-    let mut rho_file = (input.ensemble == Ensemble::Gibbs || input.ensemble == Ensemble::Npt)
+    let mut rho_file = (input.ensemble == EnsembleKind::Gibbs || input.ensemble == EnsembleKind::Npt)
         .then(|| BufWriter::new(File::create("Rho").unwrap()));
     sampler.write(
-        &sys,
+        &ens,
         input.ensemble.id(),
         &mut std::io::stdout(),
         rho_file
@@ -351,45 +395,37 @@ fn run(input: Settings) {
     println!("Frac. Acc. Swap      : {}", avs[0] / 0.5f64.max(avs[1]));
     println!("Frac. Acc. Volume    : {}", avv[0] / 0.5f64.max(avv[1]));
 
-    // Write final coordinates: one LAMMPS data file per box.
-    for b in 0..sys.nbox {
-        let positions: Vec<[f64; 3]> = (0..sys.npart)
-            .filter(|&i| sys.ibox[i] == b)
-            .map(|i| [sys.rx[i], sys.ry[i], sys.rz[i]])
-            .collect();
-        let path = coords::coord_file("Coordnew", b, sys.nbox);
-        coords::write_box(&path, sys.box_[b], &positions)
-            .unwrap_or_else(|e| panic!("{e}"));
+    // Write final coordinates: one file per box, in the format of the
+    // FinalCoordinateFile given in the input.
+    for sys in &ens.systems {
+        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
+        let path = coords::coord_file(&input.final_coordinates.path, sys.id, nbox);
+        coords::write_box(
+            &path,
+            input.final_coordinates.format,
+            &input.component_name,
+            sys.box_.length(),
+            &positions,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
     }
 
     // Check energy calculation.
-    for i in 0..sys.nbox {
-        let (v, e) = sys.etot(i);
+    for sys in &ens.systems {
+        let (v, e) = sys.etot();
 
         println!();
-        println!("Box                  : {}", i + 1);
-        println!("Particles            : {}", sys.npbox[i]);
-        println!("Box                  : {}", sys.box_[i]);
-        println!("Volume               : {}", sys.box_[i].powi(3));
-        println!("Rho                  : {}", sys.npbox[i] as f64 / sys.box_[i].powi(3));
+        println!("Box                  : {}", sys.id + 1);
+        println!("Particles            : {}", sys.npart());
+        println!("Box                  : {}", sys.box_.length());
+        println!("Volume               : {}", sys.box_.volume());
+        println!("Rho                  : {}", sys.density());
         println!("Energy               : {e}");
-        println!("Energy Sim.          : {}", sys.etotal[i]);
-        println!("Diff                 : {}", (sys.etotal[i] - e).abs());
+        println!("Energy Sim.          : {}", sys.etotal);
+        println!("Diff                 : {}", (sys.etotal - e).abs());
         println!("Virial               : {v}");
-        println!("Virial Sim.          : {}", sys.vtotal[i]);
-        println!("Diff                 : {}", (sys.vtotal[i] - v).abs());
+        println!("Virial Sim.          : {}", sys.vtotal);
+        println!("Diff                 : {}", (sys.vtotal - v).abs());
         println!();
-    }
-
-    let mut dd = [0usize; 2];
-    for i in 0..sys.npart {
-        dd[sys.ibox[i]] += 1;
-    }
-
-    if dd[0] != sys.npbox[0] || dd[1] != sys.npbox[1] {
-        println!("Error !!!");
-        println!("{} {}", dd[0], sys.npbox[0]);
-        println!("{} {}", dd[1], sys.npbox[1]);
-        panic!("Error !!!");
     }
 }

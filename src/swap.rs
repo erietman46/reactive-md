@@ -152,7 +152,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
-    use crate::system::{Ensemble, LennardJones, MAXPART};
+    use crate::system::{Ensemble, ForceField, MAXPART};
 
     fn refresh(ens: &mut Ensemble) {
         for sys in &mut ens.systems {
@@ -176,7 +176,7 @@ mod tests {
         assert!(s.npart() > 0);
         for p in &s.systems[0].particles {
             assert_eq!(p.name, "LJ");
-            assert_eq!(p.force_field, LennardJones::default());
+            assert_eq!(p.force_field, ForceField::default());
             for c in p.position {
                 assert!((0.0..=8.0).contains(&c));
             }

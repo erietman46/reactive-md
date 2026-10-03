@@ -30,7 +30,7 @@
 //! fugacity in Pascal, epsilon in Kelvin, mass in amu.
 
 use crate::coords::FileFormat;
-use crate::system::{Component, LennardJones, MAXPART};
+use crate::system::{Component, ForceField, MAXPART};
 use serde::Deserialize;
 
 /// The kind of simulation; like RASPA3's `"SimulationType"`.
@@ -113,22 +113,23 @@ pub struct SystemInput {
     pub maximum_volume_change: f64,
 }
 
-/// The Lennard-Jones parameters of a component. All fields are optional
-/// and default to the pure Lennard-Jones fluid of the FORTRAN code.
+/// The parameters of a pair potential. All fields are optional and
+/// default to the pure Lennard-Jones fluid of the FORTRAN code:
+/// epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", default)]
-pub struct LennardJonesInput {
-    /// Well depth `epsilon` in Kelvin (default 1.0).
+pub struct PotentialParams {
+    /// Well depth `epsilon` in Kelvin.
     pub epsilon: f64,
-    /// Size parameter `sigma` in Angstrom (default 1.0).
+    /// Size parameter `sigma` in Angstrom.
     pub sigma: f64,
-    /// Cut-off radius in Angstrom (default 2.5, as `Rcut` in `mc.f`).
+    /// Cut-off radius in Angstrom.
     pub cutoff: f64,
 }
 
-impl Default for LennardJonesInput {
-    fn default() -> LennardJonesInput {
-        LennardJonesInput {
+impl Default for PotentialParams {
+    fn default() -> PotentialParams {
+        PotentialParams {
             epsilon: 1.0,
             sigma: 1.0,
             cutoff: 2.5,
@@ -136,9 +137,46 @@ impl Default for LennardJonesInput {
     }
 }
 
-impl From<LennardJonesInput> for LennardJones {
-    fn from(ff: LennardJonesInput) -> LennardJones {
-        LennardJones::new(ff.epsilon, ff.sigma, ff.cutoff)
+/// The pair potential of a component: Lennard-Jones (the default) or
+/// Wang-Frenkel, each with its [`PotentialParams`]. The potential is
+/// selected with the `Potential` key:
+///
+/// ```json
+/// "ForceField": {
+///     "Potential": "LennardJones",
+///     "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5
+/// }
+/// ```
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(tag = "Potential")]
+pub enum ForceFieldInput {
+    /// The 12-6 Lennard-Jones potential, shifted at the cut-off.
+    LennardJones(PotentialParams),
+    /// The Wang-Frenkel potential (finite ranged, no shift needed; the
+    /// cut-off must be larger than sigma).
+    WangFrenkel(PotentialParams),
+}
+
+impl Default for ForceFieldInput {
+    fn default() -> ForceFieldInput {
+        ForceFieldInput::LennardJones(PotentialParams::default())
+    }
+}
+
+impl From<ForceFieldInput> for ForceField {
+    fn from(ff: ForceFieldInput) -> ForceField {
+        let params = match ff {
+            ForceFieldInput::LennardJones(p) => p,
+            ForceFieldInput::WangFrenkel(p) => p,
+        };
+        match ff {
+            ForceFieldInput::LennardJones(_) => {
+                ForceField::lennard_jones(params.epsilon, params.sigma, params.cutoff)
+            }
+            ForceFieldInput::WangFrenkel(_) => {
+                ForceField::wang_frenkel(params.epsilon, params.sigma, params.cutoff)
+            }
+        }
     }
 }
 
@@ -158,11 +196,11 @@ pub struct ComponentInput {
     pub swap_probability: f64,
     /// Maximum displacement in Angstrom.
     pub maximum_displacement: f64,
-    /// The Lennard-Jones force field of the particles of this component;
-    /// when absent this is the pure LJ fluid (epsilon = 1 K,
-    /// sigma = 1 Angstrom, cut-off 2.5 Angstrom).
+    /// The force field of the particles of this component; when absent
+    /// this is the pure LJ fluid (epsilon = 1 K, sigma = 1 Angstrom,
+    /// cut-off 2.5 Angstrom).
     #[serde(default)]
-    pub lennard_jones: LennardJonesInput,
+    pub force_field: ForceFieldInput,
 }
 
 fn default_mass() -> f64 {
@@ -354,15 +392,23 @@ impl SimulationInput {
             return Err("Error Npart !!!".to_string());
         }
 
-        let ff = comp.lennard_jones;
-        if !(ff.epsilon > 0.0) {
-            return Err("Error Epsilon !!! The Lennard-Jones Epsilon must be positive".to_string());
+        let (params, is_wang_frenkel) = match comp.force_field {
+            ForceFieldInput::LennardJones(p) => (p, false),
+            ForceFieldInput::WangFrenkel(p) => (p, true),
+        };
+        if !(params.epsilon > 0.0) {
+            return Err("Error Epsilon !!! The Epsilon must be positive".to_string());
         }
-        if !(ff.sigma > 0.0) {
-            return Err("Error Sigma !!! The Lennard-Jones Sigma must be positive".to_string());
+        if !(params.sigma > 0.0) {
+            return Err("Error Sigma !!! The Sigma must be positive".to_string());
         }
-        if !(ff.cutoff > 0.0) {
-            return Err("Error Cutoff !!! The Lennard-Jones Cutoff must be positive".to_string());
+        if !(params.cutoff > 0.0) {
+            return Err("Error Cutoff !!! The Cutoff must be positive".to_string());
+        }
+        if is_wang_frenkel && !(params.cutoff > params.sigma) {
+            return Err(
+                "Error Cutoff !!! The Wang-Frenkel Cutoff must be larger than Sigma".to_string(),
+            );
         }
 
         Ok(())
@@ -391,7 +437,7 @@ impl SimulationInput {
         // The component template of the particles: name and force field.
         let mut component = Component::new(&comp.name);
         component.mass = comp.mass;
-        component.force_field = comp.lennard_jones.into();
+        component.force_field = comp.force_field.into();
 
         Ok(Settings {
             ncycle: self.number_of_cycles,
@@ -517,7 +563,7 @@ mod tests {
         assert_eq!(input.components[0].maximum_displacement, 0.5);
         assert_eq!(input.systems[0].volume_change_probability, 0.03);
         assert_eq!(input.systems[0].maximum_volume_change, 40.0);
-        assert_eq!(input.components[0].lennard_jones, LennardJonesInput::default());
+        assert_eq!(input.components[0].force_field, ForceFieldInput::default());
         input.validate().expect("valid input");
     }
 
@@ -525,19 +571,19 @@ mod tests {
     fn force_field_defaults_to_the_pure_lj_fluid() {
         let settings = parse(NVT).into_settings().expect("valid input");
         assert_eq!(settings.component.name, "LJ");
-        assert_eq!(settings.component.force_field, LennardJones::default());
+        assert_eq!(settings.component.force_field, ForceField::default());
     }
 
     #[test]
     fn custom_force_field_is_read_from_the_input() {
         let text = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Epsilon\": 0.5, \"Sigma\": 1.2, \"Cutoff\": 3.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Epsilon\": 0.5, \"Sigma\": 1.2, \"Cutoff\": 3.0 }",
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
             settings.component.force_field,
-            LennardJones::new(0.5, 1.2, 3.0)
+            ForceField::lennard_jones(0.5, 1.2, 3.0)
         );
     }
 
@@ -545,30 +591,61 @@ mod tests {
     fn force_field_fields_may_be_given_partially() {
         let text = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Sigma\": 1.5 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Sigma\": 1.5 }",
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
             settings.component.force_field,
-            LennardJones::new(1.0, 1.5, 2.5)
+            ForceField::lennard_jones(1.0, 1.5, 2.5)
         );
+    }
+
+    #[test]
+    fn wang_frenkel_potential_is_read_from_the_input() {
+        let text = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"WangFrenkel\", \"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 6.0 }",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(
+            settings.component.force_field,
+            ForceField::wang_frenkel(119.8, 3.405, 6.0)
+        );
+    }
+
+    #[test]
+    fn unknown_potential_is_rejected_at_deserialization() {
+        let text = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"Buckingham\" }",
+        );
+        assert!(serde_json::from_str::<SimulationInput>(&text).is_err());
+    }
+
+    #[test]
+    fn wang_frenkel_cutoff_must_exceed_sigma() {
+        let text = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"WangFrenkel\", \"Sigma\": 3.0, \"Cutoff\": 2.0 }",
+        );
+        expect_error(&text, "The Wang-Frenkel Cutoff must be larger than Sigma");
     }
 
     #[test]
     fn non_positive_force_field_parameters_are_rejected() {
         let eps = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Epsilon\": 0.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Epsilon\": 0.0 }",
         );
         expect_error(&eps, "Error Epsilon !!!");
         let sig = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Sigma\": -1.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Sigma\": -1.0 }",
         );
         expect_error(&sig, "Error Sigma !!!");
         let cut = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Cutoff\": 0.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Cutoff\": 0.0 }",
         );
         expect_error(&cut, "Error Cutoff !!!");
     }
@@ -974,7 +1051,7 @@ mod tests {
         assert_eq!(settings.component.mass, 39.948);
         assert_eq!(
             settings.component.force_field,
-            LennardJones::new(119.8, 3.405, 8.5)
+            ForceField::lennard_jones(119.8, 3.405, 8.5)
         );
 
         let npt = include_str!("../examples/npt.json");

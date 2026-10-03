@@ -1,6 +1,6 @@
 //! Port of `FORTRAN/Source/etot.f`: total energy of a box.
 
-use crate::system::{LennardJones, System};
+use crate::system::{ForceField, System};
 
 impl System {
     /// Compute the total energy and virial of this system.
@@ -16,12 +16,10 @@ impl System {
             for j in i + 1..self.particles.len() {
                 // Pair force field with the Lorentz-Berthelot combining
                 // rules.
-                let pair = LennardJones::combine(
+                let pair = ForceField::combine(
                     &self.particles[i].force_field,
                     &self.particles[j].force_field,
                 );
-                let rcutsq = pair.cutoff * pair.cutoff;
-                let ecut = pair.cutoff_energy();
 
                 let mut dx = self.particles[i].position[0] - self.particles[j].position[0];
                 let mut dy = self.particles[i].position[1] - self.particles[j].position[1];
@@ -46,12 +44,9 @@ impl System {
 
                 let r2 = dx * dx + dy * dy + dz * dz;
 
-                if r2 < rcutsq {
-                    let sr2 = pair.sigma * pair.sigma / r2; // (sigma/r)^2
-                    let sr6 = sr2 * sr2 * sr2; // (sigma/r)^6
-                    upot += 4.0 * pair.epsilon * sr6 * (sr6 - 1.0) - ecut;
-                    vir += 48.0 * pair.epsilon * sr6 * (sr6 - 0.5);
-                }
+                let (dvir, dupot) = pair.energy_virial(r2);
+                upot += dupot;
+                vir += dvir;
             }
         }
 
@@ -62,7 +57,7 @@ impl System {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
-    use crate::system::LennardJones;
+    use crate::system::{ForceField, LennardJones, WangFrenkel};
 
     #[test]
     fn single_pair() {
@@ -82,19 +77,35 @@ mod tests {
         let mut s = test_ensemble(2, 20.0, 1.0, 1);
         s.systems[0].particles[0].position = [0.0; 3];
         s.systems[0].particles[1].position = [2.0, 0.0, 0.0];
-        s.systems[0].particles[1].force_field = LennardJones::new(4.0, 2.0, 3.0);
+        s.systems[0].particles[1].force_field = ForceField::lennard_jones(4.0, 2.0, 3.0);
 
         let (vir, upot) = s.systems[0].etot();
 
-        let pair = LennardJones::combine(
+        let pair = ForceField::combine(
             &s.systems[0].particles[0].force_field,
             &s.systems[0].particles[1].force_field,
         );
-        let x = (pair.sigma / 2.0f64).powi(6);
-        assert!(
-            (upot - (4.0 * pair.epsilon * x * (x - 1.0) - pair.cutoff_energy())).abs() < 1e-12
-        );
-        assert!((vir - 48.0 * pair.epsilon * x * (x - 0.5)).abs() < 1e-12);
+        let lj = LennardJones::new(pair.epsilon(), pair.sigma(), pair.cutoff());
+        let x = (lj.sigma / 2.0f64).powi(6);
+        assert!((upot - (4.0 * lj.epsilon * x * (x - 1.0) - lj.cutoff_energy())).abs() < 1e-12);
+        assert!((vir - 48.0 * lj.epsilon * x * (x - 0.5)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn wang_frenkel_pairs_counted_by_etot() {
+        let mut s = test_ensemble(2, 20.0, 1.0, 1);
+        s.systems[0].particles[0].position = [0.0; 3];
+        s.systems[0].particles[1].position = [4.0, 0.0, 0.0];
+        let ff = ForceField::wang_frenkel(119.8, 3.405, 6.0);
+        s.systems[0].particles[0].force_field = ff;
+        s.systems[0].particles[1].force_field = ff;
+
+        let (vir, upot) = s.systems[0].etot();
+
+        let expected = WangFrenkel::new(119.8, 3.405, 6.0).energy_virial(4.0 * 4.0);
+        assert!((upot - expected.1).abs() < 1e-9);
+        assert!((vir - expected.0).abs() < 1e-9);
+        assert!(upot < 0.0);
     }
 
     #[test]

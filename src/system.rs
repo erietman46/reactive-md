@@ -102,6 +102,183 @@ impl LennardJones {
     }
 }
 
+/// The Wang-Frenkel pair potential (Wang, Ramirez-Hinestrosa, Dobnikar and
+/// Frenkel, PCCP 22, 10624 (2020), with the exponents `mu = nu = 1` as in
+/// LAMMPS' `pair_style wf/cut` and HOOMD-blue's `WangFrenkel`):
+///
+/// `U(r) = epsilon * alpha * ((sigma/r)^2 - 1) * ((rcut/r)^2 - 1)^2`
+///
+/// for `r < rcut` and zero otherwise. The normalization constant `alpha`
+/// is chosen so the minimum of the potential is exactly `-epsilon`
+/// (see [`WangFrenkel::alpha`]). Like the Lennard-Jones potential it is
+/// repulsive below `sigma` and attractive above, but it is finite ranged
+/// and goes to zero quadratically at the cut-off, so it needs no
+/// shifting. The well depth `epsilon` is in Kelvin, `sigma` and the
+/// cut-off in Angstrom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WangFrenkel {
+    /// Well depth `epsilon` in Kelvin: the potential minimum is
+    /// `-epsilon`.
+    pub epsilon: f64,
+    /// Size parameter `sigma` in Angstrom: the potential is zero at
+    /// `sigma`.
+    pub sigma: f64,
+    /// Cut-off radius in Angstrom (larger than `sigma`): the potential
+    /// and its derivative are zero there and beyond.
+    pub cutoff: f64,
+}
+
+impl WangFrenkel {
+    /// A Wang-Frenkel force field with the given `epsilon` (Kelvin),
+    /// `sigma` (Angstrom) and cut-off radius (Angstrom).
+    pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> WangFrenkel {
+        WangFrenkel {
+            epsilon,
+            sigma,
+            cutoff,
+        }
+    }
+
+    /// The normalization constant `alpha` (Wang 2020, LAMMPS `wf/cut`):
+    /// `alpha = 27 m / (4 (m - 1)^3)` with `m = (rcut/sigma)^2`, chosen
+    /// so the potential minimum is exactly `-epsilon`.
+    pub fn alpha(&self) -> f64 {
+        let m = self.cutoff * self.cutoff / (self.sigma * self.sigma);
+        27.0 * m / (4.0 * (m - 1.0).powi(3))
+    }
+
+    /// The position of the potential minimum:
+    /// `rmin = rcut * sqrt(3 / (1 + 2 (rcut/sigma)^2))`.
+    pub fn r_min(&self) -> f64 {
+        let m = self.cutoff * self.cutoff / (self.sigma * self.sigma);
+        self.cutoff * (3.0 / (1.0 + 2.0 * m)).sqrt()
+    }
+
+    /// The pair energy (vir, upot) in Kelvin at the squared distance `r2`
+    /// (Angstrom^2). The virial is `-r dU/dr`, like in the Lennard-Jones
+    /// routines. Returns `(0.0, 0.0)` at the cut-off and beyond.
+    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
+        let rcutsq = self.cutoff * self.cutoff;
+        if r2 < rcutsq {
+            let s2 = self.sigma * self.sigma / r2; // (sigma/r)^2
+            let c2 = rcutsq / r2; // (rcut/r)^2
+            let a = s2 - 1.0;
+            let b = c2 - 1.0;
+            let pref = self.epsilon * self.alpha();
+            (
+                pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
+                pref * a * b * b,
+            )
+        } else {
+            (0.0, 0.0)
+        }
+    }
+}
+
+/// The force field of a particle: the pair potential with its parameters.
+/// Every particle carries its own settings (see [`Particle`]); pair
+/// parameters follow the Lorentz-Berthelot combining rules (see
+/// [`ForceField::combine`]). The default is the pure Lennard-Jones fluid
+/// of the FORTRAN code.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ForceField {
+    /// The 12-6 Lennard-Jones potential, shifted at the cut-off.
+    LennardJones(LennardJones),
+    /// The Wang-Frenkel potential (see [`WangFrenkel`]).
+    WangFrenkel(WangFrenkel),
+}
+
+impl Default for ForceField {
+    /// The pure 1-1 Lennard-Jones fluid of the FORTRAN code.
+    fn default() -> ForceField {
+        ForceField::LennardJones(LennardJones::default())
+    }
+}
+
+impl ForceField {
+    /// A Lennard-Jones force field with the given `epsilon` (Kelvin),
+    /// `sigma` (Angstrom) and cut-off radius (Angstrom).
+    pub fn lennard_jones(epsilon: f64, sigma: f64, cutoff: f64) -> ForceField {
+        ForceField::LennardJones(LennardJones::new(epsilon, sigma, cutoff))
+    }
+
+    /// A Wang-Frenkel force field with the given `epsilon` (Kelvin),
+    /// `sigma` (Angstrom) and cut-off radius (Angstrom).
+    pub fn wang_frenkel(epsilon: f64, sigma: f64, cutoff: f64) -> ForceField {
+        ForceField::WangFrenkel(WangFrenkel::new(epsilon, sigma, cutoff))
+    }
+
+    /// The well depth `epsilon` in Kelvin.
+    pub fn epsilon(&self) -> f64 {
+        match self {
+            ForceField::LennardJones(lj) => lj.epsilon,
+            ForceField::WangFrenkel(wf) => wf.epsilon,
+        }
+    }
+
+    /// The size parameter `sigma` in Angstrom.
+    pub fn sigma(&self) -> f64 {
+        match self {
+            ForceField::LennardJones(lj) => lj.sigma,
+            ForceField::WangFrenkel(wf) => wf.sigma,
+        }
+    }
+
+    /// The cut-off radius in Angstrom.
+    pub fn cutoff(&self) -> f64 {
+        match self {
+            ForceField::LennardJones(lj) => lj.cutoff,
+            ForceField::WangFrenkel(wf) => wf.cutoff,
+        }
+    }
+
+    /// The pair force field of two particles, with the Lorentz-Berthelot
+    /// combining rules: `epsilon_ij = sqrt(epsilon_i * epsilon_j)`,
+    /// `sigma_ij = (sigma_i + sigma_j)/2` and the smaller of the two
+    /// cut-off radii. Mixing particles with different potential types is
+    /// not supported (the simulation is single-component).
+    pub fn combine(a: &ForceField, b: &ForceField) -> ForceField {
+        match (a, b) {
+            (ForceField::LennardJones(x), ForceField::LennardJones(y)) => {
+                ForceField::LennardJones(LennardJones::combine(x, y))
+            }
+            (ForceField::WangFrenkel(x), ForceField::WangFrenkel(y)) => {
+                ForceField::WangFrenkel(WangFrenkel {
+                    epsilon: (x.epsilon * y.epsilon).sqrt(),
+                    sigma: 0.5 * (x.sigma + y.sigma),
+                    cutoff: x.cutoff.min(y.cutoff),
+                })
+            }
+            _ => panic!(
+                "Mixing Lennard-Jones and Wang-Frenkel particles is not supported !!!"
+            ),
+        }
+    }
+
+    /// The pair energy and virial (vir, upot) in Kelvin at the squared
+    /// distance `r2` (Angstrom^2). The virial is `-r dU/dr`.
+    /// Returns `(0.0, 0.0)` beyond the cut-off.
+    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
+        match self {
+            ForceField::LennardJones(lj) => {
+                let rcutsq = lj.cutoff * lj.cutoff;
+                if r2 < rcutsq {
+                    let ecut = lj.cutoff_energy();
+                    let sr2 = lj.sigma * lj.sigma / r2; // (sigma/r)^2
+                    let sr6 = sr2 * sr2 * sr2; // (sigma/r)^6
+                    (
+                        48.0 * lj.epsilon * sr6 * (sr6 - 0.5),
+                        4.0 * lj.epsilon * sr6 * (sr6 - 1.0) - ecut,
+                    )
+                } else {
+                    (0.0, 0.0)
+                }
+            }
+            ForceField::WangFrenkel(wf) => wf.energy_virial(r2),
+        }
+    }
+}
+
 /// One particle: all particle-specific properties.
 #[derive(Debug, Clone)]
 pub struct Particle {
@@ -112,13 +289,13 @@ pub struct Particle {
     /// Mass in amu.
     pub mass: f64,
     /// The force field settings of this particle.
-    pub force_field: LennardJones,
+    pub force_field: ForceField,
 }
 
 impl Particle {
     /// A particle of component `name` at `position`, with unit mass and
     /// force field `force_field`.
-    pub fn new(name: &str, position: [f64; 3], force_field: LennardJones) -> Particle {
+    pub fn new(name: &str, position: [f64; 3], force_field: ForceField) -> Particle {
         Particle {
             name: name.to_string(),
             position,
@@ -136,7 +313,7 @@ pub struct Component {
     /// Mass in amu.
     pub mass: f64,
     /// The force field of the particles of this component.
-    pub force_field: LennardJones,
+    pub force_field: ForceField,
 }
 
 impl Component {
@@ -146,7 +323,7 @@ impl Component {
         Component {
             name: name.to_string(),
             mass: 1.0,
-            force_field: LennardJones::default(),
+            force_field: ForceField::default(),
         }
     }
 
@@ -250,7 +427,7 @@ impl System {
     pub fn max_cutoff(&self) -> f64 {
         self.particles
             .iter()
-            .map(|p| p.force_field.cutoff)
+            .map(|p| p.force_field.cutoff())
             .fold(0.0, f64::max)
     }
 }
@@ -409,25 +586,37 @@ mod tests {
 
     #[test]
     fn default_force_field_is_the_pure_lj_fluid() {
-        let ff = LennardJones::default();
-        assert_eq!(ff, LennardJones::new(1.0, 1.0, 2.5));
+        let ff = ForceField::default();
+        assert_eq!(ff, ForceField::lennard_jones(1.0, 1.0, 2.5));
     }
 
     #[test]
     fn combine_uses_lorentz_berthelot_rules() {
-        let a = LennardJones::new(4.0, 1.0, 3.0);
-        let b = LennardJones::new(9.0, 3.0, 2.5);
-        let pair = LennardJones::combine(&a, &b);
-        assert_eq!(pair.epsilon, 6.0);
-        assert_eq!(pair.sigma, 2.0);
-        assert_eq!(pair.cutoff, 2.5); // the smaller of the two
+        let a = ForceField::lennard_jones(4.0, 1.0, 3.0);
+        let b = ForceField::lennard_jones(9.0, 3.0, 2.5);
+        let pair = ForceField::combine(&a, &b);
+        assert_eq!(pair.epsilon(), 6.0);
+        assert_eq!(pair.sigma(), 2.0);
+        assert_eq!(pair.cutoff(), 2.5); // the smaller of the two
         // The rules are symmetric.
-        assert_eq!(pair, LennardJones::combine(&b, &a));
+        assert_eq!(pair, ForceField::combine(&b, &a));
         // A particle with itself gives its own parameters back.
-        let self_pair = LennardJones::combine(&a, &a);
-        assert_eq!(self_pair.epsilon, a.epsilon);
-        assert_eq!(self_pair.sigma, a.sigma);
-        assert_eq!(self_pair.cutoff, a.cutoff);
+        let self_pair = ForceField::combine(&a, &a);
+        assert_eq!(self_pair.epsilon(), a.epsilon());
+        assert_eq!(self_pair.sigma(), a.sigma());
+        assert_eq!(self_pair.cutoff(), a.cutoff());
+    }
+
+    #[test]
+    fn wang_frenkel_combine_uses_lorentz_berthelot_rules() {
+        let a = ForceField::wang_frenkel(4.0, 1.0, 3.0);
+        let b = ForceField::wang_frenkel(9.0, 3.0, 2.5);
+        let pair = ForceField::combine(&a, &b);
+        assert_eq!(pair, ForceField::wang_frenkel(6.0, 2.0, 2.5));
+        // Mixing potential types is rejected.
+        let lj = ForceField::lennard_jones(1.0, 1.0, 2.5);
+        let result = std::panic::catch_unwind(|| ForceField::combine(&a, &lj));
+        assert!(result.is_err());
     }
 
     #[test]
@@ -442,8 +631,74 @@ mod tests {
     }
 
     #[test]
+    fn wang_frenkel_minimum_is_minus_epsilon() {
+        // alpha and rmin as in Wang 2020 / the LAMMPS wf/cut docs:
+        // alpha = 27 m / (4 (m-1)^3), rmin = rcut sqrt(3/(1+2m)), m = (rcut/sigma)^2.
+        for &(sigma, cutoff) in &[(1.0, 1.5), (3.405, 8.5), (2.0, 2.4)] {
+            let wf = WangFrenkel::new(119.8, sigma, cutoff);
+            let m = cutoff * cutoff / (sigma * sigma);
+            assert_eq!(wf.alpha(), 27.0 * m / (4.0 * (m - 1.0).powi(3)));
+            assert_eq!(wf.r_min(), cutoff * (3.0 / (1.0 + 2.0 * m)).sqrt());
+            // The potential minimum is exactly -epsilon.
+            let (_, upot) = wf.energy_virial(wf.r_min() * wf.r_min());
+            assert!(
+                (upot + wf.epsilon).abs() < 1e-9 * wf.epsilon,
+                "minimum {upot} is not -{}",
+                wf.epsilon
+            );
+        }
+    }
+
+    #[test]
+    fn wang_frenkel_shape_virial_and_cutoff() {
+        let wf = WangFrenkel::new(119.8, 3.405, 6.0);
+        // Zero at sigma and at the cut-off, attractive in between,
+        // repulsive inside sigma.
+        assert_eq!(wf.energy_virial(wf.sigma * wf.sigma).1, 0.0);
+        assert_eq!(wf.energy_virial(wf.cutoff * wf.cutoff), (0.0, 0.0));
+        assert_eq!(wf.energy_virial(wf.cutoff * wf.cutoff * 1.1), (0.0, 0.0));
+        let (v_mid, u_mid) = wf.energy_virial(5.0 * 5.0);
+        assert!(u_mid < 0.0);
+        assert!(v_mid < 0.0, "at the minimum the virial is zero, and it is negative on the attractive slope");
+        let (v_in, u_in) = wf.energy_virial(2.0 * 2.0);
+        assert!(u_in > 0.0);
+        assert!(v_in > 0.0);
+        // The virial is -r dU/dr: check against a central difference.
+        for &r in &[2.0, 3.0, 4.0, 5.0, 5.9] {
+            let h = 1e-6 * r;
+            let um = wf.energy_virial((r - h) * (r - h)).1;
+            let up = wf.energy_virial((r + h) * (r + h)).1;
+            let fd = -r * (up - um) / (2.0 * h);
+            let (v, _) = wf.energy_virial(r * r);
+            assert!((v - fd).abs() < 1e-5 * fd.abs().max(1.0), "virial at r={r}");
+        }
+    }
+
+    #[test]
+    fn lennard_jones_energy_virial_matches_the_fortran_terms() {
+        let lj = LennardJones::default();
+        let (vir, upot) = lj_terms(&lj, 1.0);
+        assert_eq!(
+            ForceField::lennard_jones(lj.epsilon, lj.sigma, lj.cutoff).energy_virial(1.0),
+            (vir, upot)
+        );
+        // Beyond the cut-off.
+        assert_eq!(
+            ForceField::lennard_jones(1.0, 1.0, 2.5).energy_virial(2.6 * 2.6),
+            (0.0, 0.0)
+        );
+    }
+
+    /// The FORTRAN epart terms at squared distance `r2` (sigma = 1).
+    fn lj_terms(lj: &LennardJones, r2: f64) -> (f64, f64) {
+        let mut x = 1.0 / r2;
+        x = x * x * x; // 1/r^6
+        (48.0 * x * (x - 0.5), 4.0 * x * (x - 1.0) - lj.cutoff_energy())
+    }
+
+    #[test]
     fn particle_new_sets_the_properties() {
-        let ff = LennardJones::new(0.5, 2.0, 3.0);
+        let ff = ForceField::lennard_jones(0.5, 2.0, 3.0);
         let p = Particle::new("Xe", [1.0, 2.0, 3.0], ff);
         assert_eq!(p.name, "Xe");
         assert_eq!(p.position, [1.0, 2.0, 3.0]);
@@ -455,13 +710,13 @@ mod tests {
     fn component_makes_particles_in_its_own_image() {
         let mut component = Component::new("LJ");
         component.mass = 2.0;
-        component.force_field = LennardJones::new(0.5, 2.0, 3.0);
+        component.force_field = ForceField::lennard_jones(0.5, 2.0, 3.0);
         let p = component.make_particle([0.0; 3]);
         assert_eq!(p.name, "LJ");
         assert_eq!(p.mass, 2.0);
         assert_eq!(p.force_field, component.force_field);
         // The default component is the pure LJ fluid.
-        assert_eq!(Component::new("LJ").force_field, LennardJones::default());
+        assert_eq!(Component::new("LJ").force_field, ForceField::default());
     }
 
     #[test]
@@ -483,8 +738,8 @@ mod tests {
         assert_eq!(s.etotal, 0.0);
         assert_eq!(s.vtotal, 0.0);
         assert_eq!(s.max_cutoff(), 0.0);
-        s.add_particle(Particle::new("LJ", [0.0; 3], LennardJones::default()));
-        s.add_particle(Particle::new("LJ", [1.0; 3], LennardJones::new(1.0, 1.0, 3.0)));
+        s.add_particle(Particle::new("LJ", [0.0; 3], ForceField::default()));
+        s.add_particle(Particle::new("LJ", [1.0; 3], ForceField::lennard_jones(1.0, 1.0, 3.0)));
         assert_eq!(s.npart(), 2);
         assert_eq!(s.density(), 2.0 / 512.0);
         assert_eq!(s.max_cutoff(), 3.0);
@@ -494,7 +749,7 @@ mod tests {
     fn remove_particle_keeps_the_array_contiguous() {
         let mut s = System::new(0, 8.0);
         for i in 0..3 {
-            s.add_particle(Particle::new("LJ", [i as f64; 3], LennardJones::default()));
+            s.add_particle(Particle::new("LJ", [i as f64; 3], ForceField::default()));
         }
         let removed = s.remove_particle(0);
         assert_eq!(removed.position, [0.0; 3]);
@@ -514,7 +769,7 @@ mod tests {
         assert_eq!(e.systems[0].box_.length(), 8.0);
         assert_eq!(e.systems[1].box_.length(), 9.0);
         assert_eq!(e.component.name, "LJ");
-        assert_eq!(e.component.force_field, LennardJones::default());
+        assert_eq!(e.component.force_field, ForceField::default());
         assert_eq!(e.beta, 2.0);
     }
 
@@ -533,7 +788,7 @@ mod tests {
         let mut e = test_ensemble(0, 8.0, 1.0, 1);
         assert_eq!(e.max_cutoff(), 0.0);
         let particle =
-            Particle::new("LJ", [0.0; 3], LennardJones::new(1.0, 1.0, 4.0));
+            Particle::new("LJ", [0.0; 3], ForceField::lennard_jones(1.0, 1.0, 4.0));
         e.systems[0].add_particle(particle);
         assert_eq!(e.max_cutoff(), 4.0);
     }

@@ -191,8 +191,7 @@ fn muvt_ensemble() {
 }
 
 #[test]
-fn gibbs_ensemble() {
-    let volume = r#",
+fn gibbs_ensemble() {    let volume = r#",
             "VolumeChangeProbability": 0.1,
             "MaximumVolumeChange": 10.0"#;
     let systems = format!(
@@ -210,6 +209,36 @@ fn gibbs_ensemble() {
     let (_, n1) = check_coordnew(&dir.join("Coordnew_1.xyz"));
     let (_, n2) = check_coordnew(&dir.join("Coordnew_2.xyz"));
     assert_eq!(n1 + n2, 64, "the two boxes must hold all particles");
+}
+
+#[test]
+fn wang_frenkel_potential() {
+    // NVT with the Wang-Frenkel potential instead of Lennard-Jones.
+    let input = json(
+        "NVT",
+        8,
+        &box_json(
+            "20.0",
+            "300.0",
+            r#",
+            "ExternalPressure": 0.0"#,
+        ),
+        r#",
+            "ForceField": {
+                "Potential": "WangFrenkel",
+                "Epsilon": 119.8,
+                "Sigma": 3.405,
+                "Cutoff": 6.0
+            }"#,
+    );
+    let dir = run_case(
+        "wangfrenkel",
+        &input,
+        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        false,
+    );
+    let (_, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    assert_eq!(npart, 8);
 }
 
 #[test]

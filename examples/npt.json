@@ -25,7 +25,8 @@
       "CreateNumberOfMolecules": 256,
       "TranslationProbability": 1.0,
       "MaximumDisplacement": 2.0,
-      "LennardJones": {
+      "ForceField": {
+        "Potential": "LennardJones",
         "Epsilon": 119.8,
         "Sigma": 3.405,
         "Cutoff": 8.5

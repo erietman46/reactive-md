@@ -169,7 +169,7 @@ fn run(input: Settings) {
         println!();
 
         // The box must be at least twice the cut-off radius.
-        if input.box1.min(input.box2) < 2.0 * input.component.force_field.cutoff {
+        if input.box1.min(input.box2) < 2.0 * input.component.force_field.cutoff() {
             panic!("Boxes Too Small !!!");
         }
 
@@ -202,7 +202,7 @@ fn run(input: Settings) {
             .map(|sys| sys.box_.length())
             .fold(f64::INFINITY, f64::min);
         // The box must be at least twice the cut-off radius.
-        if min_len < 2.0 * input.component.force_field.cutoff {
+        if min_len < 2.0 * input.component.force_field.cutoff() {
             panic!("Boxes Too Small !!!");
         }
     }

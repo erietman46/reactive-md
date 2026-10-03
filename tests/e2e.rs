@@ -91,7 +91,8 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
         .lines()
         .filter(|l| l.starts_with("Diff"))
         .filter_map(|l| l.split(':').nth(1))
-        .filter_map(|t| t.trim().parse().ok())
+        .filter_map(|t| t.trim().split_whitespace().next())
+        .filter_map(|t| t.parse().ok())
         .collect();
     assert!(!diffs.is_empty(), "{name}: no Diff lines in output");
     for d in diffs {

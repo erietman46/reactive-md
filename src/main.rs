@@ -87,7 +87,7 @@ fn run(input: Settings) {
             println!();
             println!("Npt Ensemble");
             println!();
-            println!("Pressure             : {press}");
+            println!("Pressure             : {press} Pa");
             println!();
         }
         EnsembleKind::Muvt => {
@@ -100,8 +100,8 @@ fn run(input: Settings) {
             println!("Muvt Ensemble");
             println!();
             let beta = 1.0 / input.temp;
-            println!("Mu                   : {}", (beta * press_internal).ln() / beta);
-            println!("Fugacity             : {press}");
+            println!("Mu                   : {} K", (beta * press_internal).ln() / beta);
+            println!("Fugacity             : {press} Pa");
         }
         EnsembleKind::Gibbs => {
             box_lengths = vec![input.box1, input.box2];
@@ -121,11 +121,11 @@ fn run(input: Settings) {
     println!("Ncycle               : {}", input.ncycle);
     println!("Ninit                : {}", input.ninit);
     println!("Linit                : {}", input.initialize_from_scratch);
-    println!("Temp                 : {}", input.temp);
+    println!("Temp                 : {} K", input.temp);
     println!("Iens                 : {}", input.ensemble.name());
     println!("Component            : {}", input.component.name);
-    println!("Deltax               : {}", input.deltax);
-    println!("Deltav               : {}", input.deltav);
+    println!("Deltax               : {} A", input.deltax);
+    println!("Deltav               : {} A^3", input.deltav);
     println!("Pdisp                : {pdisp}");
     println!("Pswap                : {pswap}");
     println!("Pvol                 : {pvol}");
@@ -207,18 +207,18 @@ fn run(input: Settings) {
         }
     }
 
-    println!("Box 1                : {}", ens.systems[0].box_.length());
+    println!("Box 1                : {} A", ens.systems[0].box_.length());
     if nbox == 2 {
-        println!("Box 2                : {}", ens.systems[1].box_.length());
+        println!("Box 2                : {} A", ens.systems[1].box_.length());
     }
     println!("Npart                : {}", ens.npart());
     println!("Npbox 1              : {}", ens.systems[0].npart());
     if nbox == 2 {
         println!("Npbox 2              : {}", ens.systems[1].npart());
     }
-    println!("<Rho1>               : {}", ens.systems[0].density());
+    println!("<Rho1>               : {} A^-3", ens.systems[0].density());
     if nbox == 2 {
-        println!("<Rho2>               : {}", ens.systems[1].density());
+        println!("<Rho2>               : {} A^-3", ens.systems[1].density());
     }
 
     if input.deltax > 0.25 * input.box1.min(input.box2) {
@@ -232,13 +232,13 @@ fn run(input: Settings) {
     }
 
     println!();
-    println!("Initial Energy Box 1 : {}", ens.systems[0].etotal);
+    println!("Initial Energy Box 1 : {} K", ens.systems[0].etotal);
     if nbox == 2 {
-        println!("Initial Energy Box 2 : {}", ens.systems[1].etotal);
+        println!("Initial Energy Box 2 : {} K", ens.systems[1].etotal);
     }
-    println!("Initial Virial Box 1 : {}", ens.systems[0].vtotal);
+    println!("Initial Virial Box 1 : {} K", ens.systems[0].vtotal);
     if nbox == 2 {
-        println!("Initial Virial Box 2 : {}", ens.systems[1].vtotal);
+        println!("Initial Virial Box 2 : {} K", ens.systems[1].vtotal);
     }
     println!();
 
@@ -267,6 +267,17 @@ fn run(input: Settings) {
     let mut avd = [0.0; 2]; // displacement (accepted, attempted)
     let mut avs = [0.0; 2]; // swap
     let mut avv = [0.0; 2]; // volume
+
+    // One header line with the column units.
+    if nbox == 2 {
+        writeln!(
+            results,
+            "# Cycle | Rho[A^-3] box 1, box 2 | Energy/N[K] box 1, box 2 | Pressure[Pa] box 1, box 2"
+        )
+        .unwrap();
+    } else {
+        writeln!(results, "# Cycle | Rho[A^-3] | Energy/N[K] | Pressure[Pa]").unwrap();
+    }
 
     for icycle in 1..=input.ncycle {
         let nmove = 20.max(ens.npart());
@@ -427,15 +438,15 @@ fn run(input: Settings) {
         println!();
         println!("Box                  : {}", sys.id + 1);
         println!("Particles            : {}", sys.npart());
-        println!("Box                  : {}", sys.box_.length());
-        println!("Volume               : {}", sys.box_.volume());
-        println!("Rho                  : {}", sys.density());
-        println!("Energy               : {e}");
-        println!("Energy Sim.          : {}", sys.etotal);
-        println!("Diff                 : {}", (sys.etotal - e).abs());
-        println!("Virial               : {v}");
-        println!("Virial Sim.          : {}", sys.vtotal);
-        println!("Diff                 : {}", (sys.vtotal - v).abs());
+        println!("Box                  : {} A", sys.box_.length());
+        println!("Volume               : {} A^3", sys.box_.volume());
+        println!("Rho                  : {} A^-3", sys.density());
+        println!("Energy               : {e} K");
+        println!("Energy Sim.          : {} K", sys.etotal);
+        println!("Diff                 : {} K", (sys.etotal - e).abs());
+        println!("Virial               : {v} K");
+        println!("Virial Sim.          : {} K", sys.vtotal);
+        println!("Diff                 : {} K", (sys.vtotal - v).abs());
         println!();
     }
 }

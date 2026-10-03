@@ -96,6 +96,7 @@ impl RadialSampler {
         let norm_pref =
             16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / bx.powi(3)) * binsize.powi(3);
 
+        writeln!(out, "# r[A] | g(r)").unwrap();
         for i in 1..MAXX {
             let norm = norm_pref * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
             writeln!(
@@ -166,7 +167,11 @@ mod tests {
         let mut out = Vec::new();
         r.write(&ens, &mut out);
         let text = String::from_utf8(out).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
+        assert!(text.starts_with("# r[A] | g(r)"));
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect();
         assert_eq!(lines.len(), MAXX - 1);
 
         // Expected value for the bin containing r = 1.0.

@@ -134,30 +134,30 @@ impl Sampler {
         writeln!(out).unwrap();
         writeln!(out, "Averages Box 1").unwrap();
         writeln!(out).unwrap();
-        writeln!(out, "<E>                  : {}", self.av1[0][0] / av2).unwrap();
+        writeln!(out, "<E>                  : {} K", self.av1[0][0] / av2).unwrap();
         if iensemble != 3 {
-            writeln!(out, "<P>                  : {}", units::kelvin_per_a3_to_pressure_pa(self.av1[1][0] / av2)).unwrap();
+            writeln!(out, "<P>                  : {} Pa", units::kelvin_per_a3_to_pressure_pa(self.av1[1][0] / av2)).unwrap();
         }
-        writeln!(out, "<Rho>                : {}", self.av1[2][0] / av2).unwrap();
-        writeln!(out, "<V>                  : {}", self.av1[3][0] / av2).unwrap();
+        writeln!(out, "<Rho>                : {} A^-3", self.av1[2][0] / av2).unwrap();
+        writeln!(out, "<V>                  : {} A^3", self.av1[3][0] / av2).unwrap();
         writeln!(out, "<N>                  : {}", self.av1[4][0] / av2).unwrap();
         if iensemble != 3 {
             writeln!(
                 out,
-                "<Mu> (Widom)         : {}",
+                "<Mu> (Widom)         : {} K",
                 -(self.avmu1[0] / self.avmu2[0]).ln() / ens.beta
             )
             .unwrap();
             writeln!(
                 out,
-                "<Mu>_Excess (Widom)  : {}",
+                "<Mu>_Excess (Widom)  : {} K",
                 -(self.avmu1[0] / self.avmu2[0]).ln() / ens.beta
                     - (self.av1[2][0] / av2).ln() / ens.beta
             )
             .unwrap();
             writeln!(
                 out,
-                "<Mu>_IG              : {}",
+                "<Mu>_IG              : {} K",
                 (self.av1[2][0] / av2).ln() / ens.beta
             )
             .unwrap();
@@ -168,27 +168,27 @@ impl Sampler {
         if iensemble == 4 {
             writeln!(out, "Averages Box 2").unwrap();
             writeln!(out).unwrap();
-            writeln!(out, "<E>                  : {}", self.av1[0][1] / av2).unwrap();
-            writeln!(out, "<P>                  : {}", units::kelvin_per_a3_to_pressure_pa(self.av1[1][1] / av2)).unwrap();
-            writeln!(out, "<Rho>                : {}", self.av1[2][1] / av2).unwrap();
-            writeln!(out, "<V>                  : {}", self.av1[3][1] / av2).unwrap();
+            writeln!(out, "<E>                  : {} K", self.av1[0][1] / av2).unwrap();
+            writeln!(out, "<P>                  : {} Pa", units::kelvin_per_a3_to_pressure_pa(self.av1[1][1] / av2)).unwrap();
+            writeln!(out, "<Rho>                : {} A^-3", self.av1[2][1] / av2).unwrap();
+            writeln!(out, "<V>                  : {} A^3", self.av1[3][1] / av2).unwrap();
             writeln!(out, "<N>                  : {}", self.av1[4][1] / av2).unwrap();
             writeln!(
                 out,
-                "<Mu> (Widom)         : {}",
+                "<Mu> (Widom)         : {} K",
                 -(self.avmu1[1] / self.avmu2[1]).ln() / ens.beta
             )
             .unwrap();
             writeln!(
                 out,
-                "<Mu>_Excess (Widom)  : {}",
+                "<Mu>_Excess (Widom)  : {} K",
                 -(self.avmu1[1] / self.avmu2[1]).ln() / ens.beta
                     - (self.av1[2][1] / av2).ln() / ens.beta
             )
             .unwrap();
             writeln!(
                 out,
-                "<Mu>_IG              : {}",
+                "<Mu>_IG              : {} K",
                 (self.av1[2][1] / av2).ln() / ens.beta
             )
             .unwrap();
@@ -198,6 +198,7 @@ impl Sampler {
 
         if iensemble == 4 || iensemble == 2 {
             if let Some(rho) = rho_out.as_deref_mut() {
+                writeln!(rho, "# Rho[A^-3] | P(Rho) box 1 | P(Rho) box 2").unwrap();
                 for i in 0..MAXBIN {
                     writeln!(
                         rho,
@@ -322,7 +323,10 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Averages Box 2"));
         let rho_text = String::from_utf8(rho).unwrap();
-        let lines: Vec<&str> = rho_text.lines().collect();
+        let lines: Vec<&str> = rho_text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect();
         assert_eq!(lines.len(), MAXBIN);
         // First bin center is 0.5*Delta.
         assert!(lines[0].contains("0.5000000000E-03"));

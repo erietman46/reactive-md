@@ -20,7 +20,7 @@ impl Ensemble {
         let boxnew = volnew.powf(1.0 / 3.0);
         let df = boxnew / boxold;
 
-        if self.systems[0].rcutsq.sqrt() > 0.5 * boxnew {
+        if self.max_cutoff() > 0.5 * boxnew {
             panic!("Error Volume; Rcut Is Too Smal !!!");
         }
 
@@ -97,7 +97,7 @@ impl Ensemble {
             boxnew[i] = volnew[i].powf(1.0 / 3.0);
         }
 
-        if self.systems[0].rcutsq.sqrt() > 0.5 * boxnew[0].min(boxnew[1]) {
+        if self.max_cutoff() > 0.5 * boxnew[0].min(boxnew[1]) {
             panic!("Error Volume; Rcut Is Too Smal !!!");
         }
 

@@ -1,7 +1,7 @@
 //! Port of `FORTRAN/Source/init.f`: generate an initial configuration.
 
 use crate::accept::accept;
-use crate::system::{Ensemble, Particle};
+use crate::system::Ensemble;
 
 impl Ensemble {
     /// Generate an initial configuration: random particle positions
@@ -41,8 +41,8 @@ impl Ensemble {
                 self.random() * bl,
             ];
 
-            let name = self.component_name.clone();
-            self.systems[ib].add_particle(Particle::new(&name, position));
+            let particle = self.component.make_particle(position);
+            self.systems[ib].add_particle(particle);
         }
 
         // Monte Carlo displacements to remove initial overlaps.
@@ -70,8 +70,12 @@ impl Ensemble {
                 }
             }
 
-            let (_, uold) = self.systems[isys].epart(old, Some(ipart));
-            let (_, unew) = self.systems[isys].epart(new, Some(ipart));
+            // The probe is the particle itself: it interacts with its own
+            // force field.
+            let force_field = self.systems[isys].particles[ipart].force_field;
+
+            let (_, uold) = self.systems[isys].epart(old, Some(ipart), force_field);
+            let (_, unew) = self.systems[isys].epart(new, Some(ipart), force_field);
 
             if accept(&mut self.rng, (-0.5 * (unew - uold)).exp()) {
                 self.systems[isys].particles[ipart].position = new;
@@ -83,7 +87,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
-    use crate::system::Ensemble;
+    use crate::system::{Component, Ensemble};
 
     /// All particle positions of the ensemble, box by box.
     fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
@@ -95,8 +99,7 @@ mod tests {
 
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 42, "LJ");
-        s.set_lj_cutoff();
+        let mut s = Ensemble::new(&[8.0], 1.0, 42, &Component::new("LJ"));
         s.init(27);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
@@ -157,8 +160,7 @@ mod tests {
 
     #[test]
     fn empty_system_initializes_cleanly() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 1, "LJ");
-        s.set_lj_cutoff();
+        let mut s = Ensemble::new(&[8.0], 1.0, 1, &Component::new("LJ"));
         s.init(0);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);

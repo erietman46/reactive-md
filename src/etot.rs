@@ -1,6 +1,6 @@
 //! Port of `FORTRAN/Source/etot.f`: total energy of a box.
 
-use crate::system::System;
+use crate::system::{LennardJones, System};
 
 impl System {
     /// Compute the total energy and virial of this system.
@@ -14,6 +14,15 @@ impl System {
 
         for i in 0..self.particles.len() {
             for j in i + 1..self.particles.len() {
+                // Pair force field with the Lorentz-Berthelot combining
+                // rules.
+                let pair = LennardJones::combine(
+                    &self.particles[i].force_field,
+                    &self.particles[j].force_field,
+                );
+                let rcutsq = pair.cutoff * pair.cutoff;
+                let ecut = pair.cutoff_energy();
+
                 let mut dx = self.particles[i].position[0] - self.particles[j].position[0];
                 let mut dy = self.particles[i].position[1] - self.particles[j].position[1];
                 let mut dz = self.particles[i].position[2] - self.particles[j].position[2];
@@ -35,13 +44,13 @@ impl System {
                     dz += bx;
                 }
 
-                let mut r2 = dx * dx + dy * dy + dz * dz;
+                let r2 = dx * dx + dy * dy + dz * dz;
 
-                if r2 < self.rcutsq {
-                    r2 = 1.0 / r2;
-                    r2 = r2 * r2 * r2; // 1/r^6
-                    upot += 4.0 * r2 * (r2 - 1.0) - self.ecut;
-                    vir += 48.0 * r2 * (r2 - 0.5);
+                if r2 < rcutsq {
+                    let sr2 = pair.sigma * pair.sigma / r2; // (sigma/r)^2
+                    let sr6 = sr2 * sr2 * sr2; // (sigma/r)^6
+                    upot += 4.0 * pair.epsilon * sr6 * (sr6 - 1.0) - ecut;
+                    vir += 48.0 * pair.epsilon * sr6 * (sr6 - 0.5);
                 }
             }
         }
@@ -53,6 +62,7 @@ impl System {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
+    use crate::system::LennardJones;
 
     #[test]
     fn single_pair() {
@@ -60,9 +70,31 @@ mod tests {
         s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
         s.systems[0].particles[1].position = [2.0, 1.0, 1.0];
         let (vir, upot) = s.systems[0].etot();
-        let x = 1.0f64; // r = 1: 1/r^6 = 1
-        assert!((upot - (4.0 * x * (x - 1.0) - s.systems[0].ecut)).abs() < 1e-12);
+        let x = 1.0f64; // r = 1: (sigma/r)^6 = 1
+        assert!(
+            (upot - (4.0 * x * (x - 1.0) - LennardJones::default().cutoff_energy())).abs() < 1e-12
+        );
         assert!((vir - 48.0 * x * (x - 0.5)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn mixed_force_fields_combine_pairwise() {
+        let mut s = test_ensemble(2, 20.0, 1.0, 1);
+        s.systems[0].particles[0].position = [0.0; 3];
+        s.systems[0].particles[1].position = [2.0, 0.0, 0.0];
+        s.systems[0].particles[1].force_field = LennardJones::new(4.0, 2.0, 3.0);
+
+        let (vir, upot) = s.systems[0].etot();
+
+        let pair = LennardJones::combine(
+            &s.systems[0].particles[0].force_field,
+            &s.systems[0].particles[1].force_field,
+        );
+        let x = (pair.sigma / 2.0f64).powi(6);
+        assert!(
+            (upot - (4.0 * pair.epsilon * x * (x - 1.0) - pair.cutoff_energy())).abs() < 1e-12
+        );
+        assert!((vir - 48.0 * pair.epsilon * x * (x - 0.5)).abs() < 1e-12);
     }
 
     #[test]
@@ -84,7 +116,8 @@ mod tests {
         let mut sum_u = 0.0;
         let mut sum_v = 0.0;
         for i in 0..s.systems[0].npart() {
-            let (v, u) = s.systems[0].epart(s.systems[0].particles[i].position, Some(i));
+            let ff = s.systems[0].particles[i].force_field;
+            let (v, u) = s.systems[0].epart(s.systems[0].particles[i].position, Some(i), ff);
             sum_u += u;
             sum_v += v;
         }

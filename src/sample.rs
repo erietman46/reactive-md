@@ -81,6 +81,9 @@ impl Sampler {
         // Sample chemical potential.
         if iensemble != 3 {
             let nb = if iensemble == 4 { 2 } else { 1 };
+            // The Widom test particle is a particle of the component: it
+            // carries the force field of the component.
+            let force_field = ens.component.force_field;
             for j in 0..nb {
                 for _ in 0..ens.npart() {
                     let bl = ens.systems[j].box_.length();
@@ -90,7 +93,7 @@ impl Sampler {
                         ens.random() * bl,
                     ];
 
-                    let (_vir, up) = ens.systems[j].epart(position, None);
+                    let (_vir, up) = ens.systems[j].epart(position, None, force_field);
 
                     self.avmu1[j] += ens.systems[j].box_.volume()
                         / ((ens.systems[j].npart() + 1) as f64)

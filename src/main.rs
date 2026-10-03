@@ -16,7 +16,7 @@
 use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
 use mc::sample_radial::RadialSampler;
-use mc::system::{Ensemble, Particle, MAXPART};
+use mc::system::{Ensemble, MAXPART};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
@@ -114,7 +114,7 @@ fn run(input: Settings) {
     println!("Linit                : {}", input.initialize_from_scratch);
     println!("Temp                 : {}", input.temp);
     println!("Iens                 : {}", input.ensemble.name());
-    println!("Component            : {}", input.component_name);
+    println!("Component            : {}", input.component.name);
     println!("Deltax               : {}", input.deltax);
     println!("Deltav               : {}", input.deltav);
     println!("Pdisp                : {pdisp}");
@@ -145,8 +145,7 @@ fn run(input: Settings) {
     // The swap probability is cumulative with the volume probability.
     pswap += pvol;
 
-    let mut ens = Ensemble::new(&box_lengths, input.temp, time_seed(), &input.component_name);
-    ens.set_lj_cutoff();
+    let mut ens = Ensemble::new(&box_lengths, input.temp, time_seed(), &input.component);
 
     // Like ran_uniform.f: print ten random numbers when the RNG starts.
     println!();
@@ -160,7 +159,8 @@ fn run(input: Settings) {
         println!("Generate Initial Coordinates");
         println!();
 
-        if input.box1.min(input.box2) < 5.0 {
+        // The box must be at least twice the cut-off radius.
+        if input.box1.min(input.box2) < 2.0 * input.component.force_field.cutoff {
             panic!("Boxes Too Small !!!");
         }
 
@@ -182,8 +182,8 @@ fn run(input: Settings) {
                 if ens.npart() >= MAXPART {
                     panic!("Error Npart !!!");
                 }
-                let name = ens.component_name.clone();
-                ens.systems[b].add_particle(Particle::new(&name, pos));
+                let particle = ens.component.make_particle(pos);
+                ens.systems[b].add_particle(particle);
             }
         }
 
@@ -192,7 +192,8 @@ fn run(input: Settings) {
             .iter()
             .map(|sys| sys.box_.length())
             .fold(f64::INFINITY, f64::min);
-        if min_len < 5.0 {
+        // The box must be at least twice the cut-off radius.
+        if min_len < 2.0 * input.component.force_field.cutoff {
             panic!("Boxes Too Small !!!");
         }
     }
@@ -249,7 +250,7 @@ fn run(input: Settings) {
     let mut traject = coords::TrajectoryFile::create(
         &input.trajectory.path,
         input.trajectory.format,
-        &input.component_name,
+        &input.component.name,
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let mut results = BufWriter::new(File::create("Results").unwrap());
@@ -403,7 +404,7 @@ fn run(input: Settings) {
         coords::write_box(
             &path,
             input.final_coordinates.format,
-            &input.component_name,
+            &input.component.name,
             sys.box_.length(),
             &positions,
         )

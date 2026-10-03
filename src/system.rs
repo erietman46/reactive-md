@@ -7,11 +7,12 @@
 //!
 //! - [`Ensemble`]: the overarching simulation, holding one [`System`] per
 //!   simulation box plus the settings shared by all of them (temperature,
-//!   component name, RNG).
+//!   the simulated [`Component`], RNG).
 //! - [`System`]: one simulation box with its particles and its energy
 //!   and virial.
 //! - [`SimulationBox`]: the geometry of one box (lengths x, y, z).
-//! - [`Particle`]: all particle-specific properties (name, position, mass).
+//! - [`Particle`]: all particle-specific properties (name, position, mass,
+//!   force field).
 //!
 //! The particles of a system are kept in one contiguous, packed
 //! `Vec<Particle>` (an array of structs). That is less efficient to
@@ -33,6 +34,70 @@ use rand_mt::Mt;
 /// Maximum number of particles (`Parameter (Maxpart = 512)`).
 pub const MAXPART: usize = 512;
 
+/// The Lennard-Jones force field of a particle: the 12-6 potential, shifted
+/// to zero at the cut-off radius.
+///
+/// Every particle carries its own settings (see [`Particle`]), so the
+/// systems can in principle hold particles with different force fields;
+/// pair parameters follow the Lorentz-Berthelot combining rules (see
+/// [`LennardJones::combine`]). The default is the pure Lennard-Jones fluid
+/// of the FORTRAN code.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LennardJones {
+    /// Well depth `epsilon`.
+    pub epsilon: f64,
+    /// Size parameter `sigma`.
+    pub sigma: f64,
+    /// Cut-off radius: pairs at a larger distance do not interact, and
+    /// the pair potential is shifted to zero there.
+    pub cutoff: f64,
+}
+
+impl Default for LennardJones {
+    /// The pure 1-1 Lennard-Jones fluid of the FORTRAN code
+    /// (`Rcut = 2.5` in `mc.f`).
+    fn default() -> LennardJones {
+        LennardJones {
+            epsilon: 1.0,
+            sigma: 1.0,
+            cutoff: 2.5,
+        }
+    }
+}
+
+impl LennardJones {
+    /// A Lennard-Jones force field with the given `epsilon`, `sigma` and
+    /// cut-off radius.
+    pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> LennardJones {
+        LennardJones {
+            epsilon,
+            sigma,
+            cutoff,
+        }
+    }
+
+    /// The pair force field of two particles, with the Lorentz-Berthelot
+    /// combining rules: `epsilon_ij = sqrt(epsilon_i * epsilon_j)`,
+    /// `sigma_ij = (sigma_i + sigma_j)/2` and the smaller of the two
+    /// cut-off radii.
+    pub fn combine(a: &LennardJones, b: &LennardJones) -> LennardJones {
+        LennardJones {
+            epsilon: (a.epsilon * b.epsilon).sqrt(),
+            sigma: 0.5 * (a.sigma + b.sigma),
+            cutoff: a.cutoff.min(b.cutoff),
+        }
+    }
+
+    /// The shifted potential at the cut-off radius (`Ecut` in the FORTRAN
+    /// code): the value subtracted from every pair energy so that it is
+    /// zero at the cut-off.
+    pub fn cutoff_energy(&self) -> f64 {
+        let rcutsq = self.cutoff * self.cutoff;
+        let inv6 = self.sigma.powi(6) / rcutsq.powi(3); // (sigma/rcut)^6
+        4.0 * self.epsilon * inv6 * (inv6 - 1.0)
+    }
+}
+
 /// One particle: all particle-specific properties.
 #[derive(Debug, Clone)]
 pub struct Particle {
@@ -42,15 +107,53 @@ pub struct Particle {
     pub position: [f64; 3],
     /// Mass (Lennard-Jones units: 1.0).
     pub mass: f64,
+    /// The force field settings of this particle.
+    pub force_field: LennardJones,
 }
 
 impl Particle {
-    /// A particle of component `name` at `position`, with unit mass.
-    pub fn new(name: &str, position: [f64; 3]) -> Particle {
+    /// A particle of component `name` at `position`, with unit mass and
+    /// force field `force_field`.
+    pub fn new(name: &str, position: [f64; 3], force_field: LennardJones) -> Particle {
         Particle {
             name: name.to_string(),
             position,
             mass: 1.0,
+            force_field,
+        }
+    }
+}
+
+/// The single molecular component: the template of its particles.
+#[derive(Debug, Clone)]
+pub struct Component {
+    /// Component name (used as the atom name in the coordinate files).
+    pub name: String,
+    /// Mass (Lennard-Jones units: 1.0).
+    pub mass: f64,
+    /// The force field of the particles of this component.
+    pub force_field: LennardJones,
+}
+
+impl Component {
+    /// The component `name` with unit mass and the default Lennard-Jones
+    /// force field.
+    pub fn new(name: &str) -> Component {
+        Component {
+            name: name.to_string(),
+            mass: 1.0,
+            force_field: LennardJones::default(),
+        }
+    }
+
+    /// A particle of this component at `position`: it carries the name,
+    /// mass and force field of the component.
+    pub fn make_particle(&self, position: [f64; 3]) -> Particle {
+        Particle {
+            name: self.name.clone(),
+            position,
+            mass: self.mass,
+            force_field: self.force_field,
         }
     }
 }
@@ -98,10 +201,6 @@ pub struct System {
     /// The particles of this system, in one contiguous packed array
     /// (FORTRAN `Rx`/`Ry`/`Rz`/`Ibox` for this box).
     pub particles: Vec<Particle>,
-    /// Cut-off energy (`Ecut`): Lennard-Jones potential at the cut-off.
-    pub ecut: f64,
-    /// Cut-off radius squared (`Rcutsq`).
-    pub rcutsq: f64,
     /// Total energy of the system (`Etotal`).
     pub etotal: f64,
     /// Total virial of the system (`Vtotal`).
@@ -110,14 +209,11 @@ pub struct System {
 
 impl System {
     /// An empty system with id `id` and a cubic box of edge `length`.
-    /// The cut-off must be set with [`System::set_lj_cutoff`].
     pub fn new(id: usize, length: f64) -> System {
         System {
             id,
             box_: SimulationBox::new(length),
             particles: Vec::new(),
-            ecut: 0.0,
-            rcutsq: 0.0,
             etotal: 0.0,
             vtotal: 0.0,
         }
@@ -145,13 +241,13 @@ impl System {
         self.npart() as f64 / self.box_.volume()
     }
 
-    /// Set the cut-off radius and cut-off energy as in `mc.f`:
-    /// `Rcutsq = (2.5)^2`, `Ecut = 4*inv6*(inv6 - 1)` with `inv6 = 1/2.5^6`
-    /// (the shifted Lennard-Jones potential at the cut-off).
-    pub fn set_lj_cutoff(&mut self) {
-        self.rcutsq = 2.5f64 * 2.5;
-        let inv6 = 1.0 / self.rcutsq.powi(3);
-        self.ecut = 4.0 * inv6 * (inv6 - 1.0);
+    /// The largest cut-off radius among the particles of this system
+    /// (0.0 when the system is empty).
+    pub fn max_cutoff(&self) -> f64 {
+        self.particles
+            .iter()
+            .map(|p| p.force_field.cutoff)
+            .fold(0.0, f64::max)
     }
 }
 
@@ -161,8 +257,8 @@ pub struct Ensemble {
     /// The simulation boxes (`Nbox`: 2 for the Gibbs ensemble, 1 for the
     /// others); the number of boxes is `systems.len()`.
     pub systems: Vec<System>,
-    /// Name of the single component: the name of every particle.
-    pub component_name: String,
+    /// The single simulated component: the template of every particle.
+    pub component: Component,
     /// 1 / temperature (`Beta`).
     pub beta: f64,
     /// Random number generator (MT19937 via the `rand_mt` crate).
@@ -171,17 +267,20 @@ pub struct Ensemble {
 
 impl Ensemble {
     /// An ensemble with one empty system per entry of `box_lengths`, at
-    /// temperature `temp`, with RNG `seed` and a single component
-    /// `component_name`. The cut-off must be set with
-    /// [`Ensemble::set_lj_cutoff`].
-    pub fn new(nbox_lengths: &[f64], temp: f64, seed: u32, component_name: &str) -> Ensemble {
+    /// temperature `temp`, with RNG `seed`, simulating `component`.
+    pub fn new(
+        box_lengths: &[f64],
+        temp: f64,
+        seed: u32,
+        component: &Component,
+    ) -> Ensemble {
         Ensemble {
-            systems: nbox_lengths
+            systems: box_lengths
                 .iter()
                 .enumerate()
                 .map(|(id, &length)| System::new(id, length))
                 .collect(),
-            component_name: component_name.to_string(),
+            component: component.clone(),
             beta: 1.0 / temp,
             rng: Mt::new(seed),
         }
@@ -197,12 +296,10 @@ impl Ensemble {
         self.systems.iter().map(|s| s.npart()).sum()
     }
 
-    /// Set the Lennard-Jones cut-off of every system (see
-    /// [`System::set_lj_cutoff`]).
-    pub fn set_lj_cutoff(&mut self) {
-        for sys in &mut self.systems {
-            sys.set_lj_cutoff();
-        }
+    /// The largest cut-off radius among the particles of all systems
+    /// (0.0 when the ensemble is empty).
+    pub fn max_cutoff(&self) -> f64 {
+        self.systems.iter().map(|s| s.max_cutoff()).fold(0.0, f64::max)
     }
 
     /// Uniform random number in [0, 1): the port of `Randomnumber()` /
@@ -269,10 +366,10 @@ pub(crate) mod testing {
     /// A single-box ensemble with `npart` particles on a simple cubic
     /// lattice, box of edge `box_len`, temperature `temp`, RNG `seed`.
     pub fn test_ensemble(npart: usize, box_len: f64, temp: f64, seed: u32) -> Ensemble {
-        let mut e = Ensemble::new(&[box_len], temp, seed, "LJ");
-        e.set_lj_cutoff();
+        let mut e = Ensemble::new(&[box_len], temp, seed, &Component::new("LJ"));
         for position in lattice(npart, box_len) {
-            e.systems[0].add_particle(Particle::new("LJ", position));
+            let particle = e.component.make_particle(position);
+            e.systems[0].add_particle(particle);
         }
         e
     }
@@ -287,13 +384,14 @@ pub(crate) mod testing {
         temp: f64,
         seed: u32,
     ) -> Ensemble {
-        let mut e = Ensemble::new(&[box_len, box_len], temp, seed, "LJ");
-        e.set_lj_cutoff();
+        let mut e = Ensemble::new(&[box_len, box_len], temp, seed, &Component::new("LJ"));
         for position in lattice(n0, box_len) {
-            e.systems[0].add_particle(Particle::new("LJ", position));
+            let particle = e.component.make_particle(position);
+            e.systems[0].add_particle(particle);
         }
         for position in lattice(n1, box_len) {
-            e.systems[1].add_particle(Particle::new("LJ", position));
+            let particle = e.component.make_particle(position);
+            e.systems[1].add_particle(particle);
         }
         e
     }
@@ -305,11 +403,60 @@ mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
 
     #[test]
+    fn default_force_field_is_the_pure_lj_fluid() {
+        let ff = LennardJones::default();
+        assert_eq!(ff, LennardJones::new(1.0, 1.0, 2.5));
+    }
+
+    #[test]
+    fn combine_uses_lorentz_berthelot_rules() {
+        let a = LennardJones::new(4.0, 1.0, 3.0);
+        let b = LennardJones::new(9.0, 3.0, 2.5);
+        let pair = LennardJones::combine(&a, &b);
+        assert_eq!(pair.epsilon, 6.0);
+        assert_eq!(pair.sigma, 2.0);
+        assert_eq!(pair.cutoff, 2.5); // the smaller of the two
+        // The rules are symmetric.
+        assert_eq!(pair, LennardJones::combine(&b, &a));
+        // A particle with itself gives its own parameters back.
+        let self_pair = LennardJones::combine(&a, &a);
+        assert_eq!(self_pair.epsilon, a.epsilon);
+        assert_eq!(self_pair.sigma, a.sigma);
+        assert_eq!(self_pair.cutoff, a.cutoff);
+    }
+
+    #[test]
+    fn cutoff_energy_matches_fortran() {
+        // mc.f: Rcutsq = (2.5d0)**2, Ecut = Rcutsq**3; Ecut = 1/Ecut;
+        //      Ecut = 4*Ecut*(Ecut-1)
+        let ff = LennardJones::default();
+        let inv6 = 1.0f64 / 2.5f64.powi(6);
+        assert_eq!(ff.cutoff_energy(), 4.0 * inv6 * (inv6 - 1.0));
+        // The Lennard-Jones potential at the cut-off radius.
+        assert!((ff.cutoff_energy() - 4.0 * (inv6 * inv6 - inv6)).abs() < 1e-15);
+    }
+
+    #[test]
     fn particle_new_sets_the_properties() {
-        let p = Particle::new("LJ", [1.0, 2.0, 3.0]);
-        assert_eq!(p.name, "LJ");
+        let ff = LennardJones::new(0.5, 2.0, 3.0);
+        let p = Particle::new("Xe", [1.0, 2.0, 3.0], ff);
+        assert_eq!(p.name, "Xe");
         assert_eq!(p.position, [1.0, 2.0, 3.0]);
         assert_eq!(p.mass, 1.0);
+        assert_eq!(p.force_field, ff);
+    }
+
+    #[test]
+    fn component_makes_particles_in_its_own_image() {
+        let mut component = Component::new("LJ");
+        component.mass = 2.0;
+        component.force_field = LennardJones::new(0.5, 2.0, 3.0);
+        let p = component.make_particle([0.0; 3]);
+        assert_eq!(p.name, "LJ");
+        assert_eq!(p.mass, 2.0);
+        assert_eq!(p.force_field, component.force_field);
+        // The default component is the pure LJ fluid.
+        assert_eq!(Component::new("LJ").force_field, LennardJones::default());
     }
 
     #[test]
@@ -330,17 +477,19 @@ mod tests {
         assert_eq!(s.npart(), 0);
         assert_eq!(s.etotal, 0.0);
         assert_eq!(s.vtotal, 0.0);
-        s.add_particle(Particle::new("LJ", [0.0; 3]));
-        s.add_particle(Particle::new("LJ", [1.0; 3]));
+        assert_eq!(s.max_cutoff(), 0.0);
+        s.add_particle(Particle::new("LJ", [0.0; 3], LennardJones::default()));
+        s.add_particle(Particle::new("LJ", [1.0; 3], LennardJones::new(1.0, 1.0, 3.0)));
         assert_eq!(s.npart(), 2);
         assert_eq!(s.density(), 2.0 / 512.0);
+        assert_eq!(s.max_cutoff(), 3.0);
     }
 
     #[test]
     fn remove_particle_keeps_the_array_contiguous() {
         let mut s = System::new(0, 8.0);
         for i in 0..3 {
-            s.add_particle(Particle::new("LJ", [i as f64; 3]));
+            s.add_particle(Particle::new("LJ", [i as f64; 3], LennardJones::default()));
         }
         let removed = s.remove_particle(0);
         assert_eq!(removed.position, [0.0; 3]);
@@ -352,14 +501,15 @@ mod tests {
 
     #[test]
     fn ensemble_holds_one_system_per_box() {
-        let e = Ensemble::new(&[8.0, 9.0], 0.5, 42, "LJ");
+        let e = Ensemble::new(&[8.0, 9.0], 0.5, 42, &Component::new("LJ"));
         assert_eq!(e.nbox(), 2);
         assert_eq!(e.npart(), 0);
         assert_eq!(e.systems[0].id, 0);
         assert_eq!(e.systems[1].id, 1);
         assert_eq!(e.systems[0].box_.length(), 8.0);
         assert_eq!(e.systems[1].box_.length(), 9.0);
-        assert_eq!(e.component_name, "LJ");
+        assert_eq!(e.component.name, "LJ");
+        assert_eq!(e.component.force_field, LennardJones::default());
         assert_eq!(e.beta, 2.0);
     }
 
@@ -374,16 +524,13 @@ mod tests {
     }
 
     #[test]
-    fn lj_cutoff_matches_fortran() {
-        // mc.f: Rcutsq = (2.5d0)**2, Ecut = Rcutsq**3; Ecut = 1/Ecut;
-        //      Ecut = 4*Ecut*(Ecut-1)
-        let mut e = Ensemble::new(&[8.0], 1.0, 0, "LJ");
-        e.set_lj_cutoff();
-        assert_eq!(e.systems[0].rcutsq, 6.25);
-        let inv6 = 1.0f64 / 2.5f64.powi(6);
-        assert_eq!(e.systems[0].ecut, 4.0 * inv6 * (inv6 - 1.0));
-        // The Lennard-Jones potential at the cut-off radius.
-        assert!((e.systems[0].ecut - 4.0 * (inv6 * inv6 - inv6)).abs() < 1e-15);
+    fn max_cutoff_is_the_largest_over_all_particles() {
+        let mut e = test_ensemble(0, 8.0, 1.0, 1);
+        assert_eq!(e.max_cutoff(), 0.0);
+        let particle =
+            Particle::new("LJ", [0.0; 3], LennardJones::new(1.0, 1.0, 4.0));
+        e.systems[0].add_particle(particle);
+        assert_eq!(e.max_cutoff(), 4.0);
     }
 
     #[test]

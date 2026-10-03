@@ -25,7 +25,7 @@
 //! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
 
 use crate::coords::FileFormat;
-use crate::system::MAXPART;
+use crate::system::{Component, LennardJones, MAXPART};
 use serde::Deserialize;
 
 /// The kind of simulation; like RASPA3's `"SimulationType"`.
@@ -37,7 +37,8 @@ pub enum SimulationType {
 }
 
 /// The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,
-/// 2 = Npt, 3 = Muvt, 4 = Gibbs).
+/// 2 = Npt, 3 = Muvt, 4 = Gibbs). Named `EnsembleKind` because `Ensemble`
+/// is the simulation state struct in `crate::system`.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnsembleKind {
     #[serde(rename = "NVT")]
@@ -103,6 +104,35 @@ pub struct SystemInput {
     pub maximum_volume_change: f64,
 }
 
+/// The Lennard-Jones parameters of a component. All fields are optional
+/// and default to the pure Lennard-Jones fluid of the FORTRAN code.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct LennardJonesInput {
+    /// Well depth `epsilon` (default 1.0).
+    pub epsilon: f64,
+    /// Size parameter `sigma` (default 1.0).
+    pub sigma: f64,
+    /// Cut-off radius (default 2.5, as `Rcut` in `mc.f`).
+    pub cutoff: f64,
+}
+
+impl Default for LennardJonesInput {
+    fn default() -> LennardJonesInput {
+        LennardJonesInput {
+            epsilon: 1.0,
+            sigma: 1.0,
+            cutoff: 2.5,
+        }
+    }
+}
+
+impl From<LennardJonesInput> for LennardJones {
+    fn from(ff: LennardJonesInput) -> LennardJones {
+        LennardJones::new(ff.epsilon, ff.sigma, ff.cutoff)
+    }
+}
+
 /// One molecular component. The simulation is single-component Lennard-Jones.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
@@ -114,6 +144,11 @@ pub struct ComponentInput {
     #[serde(default)]
     pub swap_probability: f64,
     pub maximum_displacement: f64,
+    /// The Lennard-Jones force field of the particles of this component;
+    /// when absent this is the pure LJ fluid (epsilon = sigma = 1,
+    /// cut-off 2.5).
+    #[serde(default)]
+    pub lennard_jones: LennardJonesInput,
 }
 
 fn default_translation_probability() -> f64 {
@@ -183,7 +218,8 @@ fn resolve_file(
 #[serde(rename_all = "PascalCase")]
 pub struct SimulationInput {
     pub simulation_type: SimulationType,
-    pub ensemble: EnsembleKind,
+    #[serde(rename = "Ensemble")]
+    pub ensemble_kind: EnsembleKind,
     pub number_of_cycles: i64,
     pub number_of_initialization_cycles: i64,
     /// Generate an initial configuration (`Linit = .true.`); when false the
@@ -223,11 +259,11 @@ impl SimulationInput {
     /// Validate the input with the checks of `mc.f` (same messages) plus
     /// the structural checks of the JSON format.
     pub fn validate(&self) -> Result<(), String> {
-        if self.systems.len() != self.ensemble.number_of_systems() {
+        if self.systems.len() != self.ensemble_kind.number_of_systems() {
             return Err(format!(
                 "Error Ensemble !!! The {} ensemble needs {} system(s), got {}",
-                self.ensemble.name(),
-                self.ensemble.number_of_systems(),
+                self.ensemble_kind.name(),
+                self.ensemble_kind.number_of_systems(),
                 self.systems.len()
             ));
         }
@@ -257,7 +293,7 @@ impl SimulationInput {
         }
 
         // Both boxes of the Gibbs ensemble must use identical volume moves.
-        if self.ensemble == EnsembleKind::Gibbs {
+        if self.ensemble_kind == EnsembleKind::Gibbs {
             let s0 = &self.systems[0];
             let s1 = &self.systems[1];
             if s0.volume_change_probability != s1.volume_change_probability
@@ -291,13 +327,24 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Minimal 100 Cycles !!!".to_string());
         }
-        if self.ensemble == EnsembleKind::Muvt && sys0.external_pressure < 1.0e-100 {
+        if self.ensemble_kind == EnsembleKind::Muvt && sys0.external_pressure < 1.0e-100 {
             return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
         }
         if comp.create_number_of_molecules < 0
             || comp.create_number_of_molecules as usize > MAXPART
         {
             return Err("Error Npart !!!".to_string());
+        }
+
+        let ff = comp.lennard_jones;
+        if !(ff.epsilon > 0.0) {
+            return Err("Error Epsilon !!! The Lennard-Jones Epsilon must be positive".to_string());
+        }
+        if !(ff.sigma > 0.0) {
+            return Err("Error Sigma !!! The Lennard-Jones Sigma must be positive".to_string());
+        }
+        if !(ff.cutoff > 0.0) {
+            return Err("Error Cutoff !!! The Lennard-Jones Cutoff must be positive".to_string());
         }
 
         Ok(())
@@ -323,14 +370,18 @@ impl SimulationInput {
             pvol = 0.0;
         }
 
+        // The component template of the particles: name and force field.
+        let mut component = Component::new(&comp.name);
+        component.force_field = comp.lennard_jones.into();
+
         Ok(Settings {
             ncycle: self.number_of_cycles,
             ninit: self.number_of_initialization_cycles,
             npart: comp.create_number_of_molecules as usize,
             initialize_from_scratch: self.initialize_from_scratch,
-            component_name: comp.name.clone(),
+            component,
             temp: sys0.external_temperature,
-            ensemble: self.ensemble,
+            ensemble: self.ensemble_kind,
             pdisp,
             pswap,
             pvol,
@@ -373,9 +424,9 @@ pub struct Settings {
     pub ninit: i64,
     pub npart: usize,
     pub initialize_from_scratch: bool,
-    /// Name of the single component; used as the atom name in the
-    /// coordinate and trajectory files.
-    pub component_name: String,
+    /// The single simulated component: the name, mass and force field of
+    /// the particles.
+    pub component: Component,
     pub temp: f64,
     pub ensemble: EnsembleKind,
     pub pdisp: f64,
@@ -433,7 +484,7 @@ mod tests {
     fn parse_nvt_example() {
         let input = parse(NVT);
         assert_eq!(input.simulation_type, SimulationType::MonteCarlo);
-        assert_eq!(input.ensemble, EnsembleKind::Nvt);
+        assert_eq!(input.ensemble_kind, EnsembleKind::Nvt);
         assert_eq!(input.number_of_cycles, 1000);
         assert_eq!(input.number_of_initialization_cycles, 100);
         assert!(input.initialize_from_scratch);
@@ -447,7 +498,60 @@ mod tests {
         assert_eq!(input.components[0].maximum_displacement, 0.5);
         assert_eq!(input.systems[0].volume_change_probability, 0.03);
         assert_eq!(input.systems[0].maximum_volume_change, 40.0);
+        assert_eq!(input.components[0].lennard_jones, LennardJonesInput::default());
         input.validate().expect("valid input");
+    }
+
+    #[test]
+    fn force_field_defaults_to_the_pure_lj_fluid() {
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.component.name, "LJ");
+        assert_eq!(settings.component.force_field, LennardJones::default());
+    }
+
+    #[test]
+    fn custom_force_field_is_read_from_the_input() {
+        let text = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Epsilon\": 0.5, \"Sigma\": 1.2, \"Cutoff\": 3.0 }",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(
+            settings.component.force_field,
+            LennardJones::new(0.5, 1.2, 3.0)
+        );
+    }
+
+    #[test]
+    fn force_field_fields_may_be_given_partially() {
+        let text = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Sigma\": 1.5 }",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(
+            settings.component.force_field,
+            LennardJones::new(1.0, 1.5, 2.5)
+        );
+    }
+
+    #[test]
+    fn non_positive_force_field_parameters_are_rejected() {
+        let eps = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Epsilon\": 0.0 }",
+        );
+        expect_error(&eps, "Error Epsilon !!!");
+        let sig = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Sigma\": -1.0 }",
+        );
+        expect_error(&sig, "Error Sigma !!!");
+        let cut = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"LennardJones\": { \"Cutoff\": 0.0 }",
+        );
+        expect_error(&cut, "Error Cutoff !!!");
     }
 
     #[test]
@@ -457,7 +561,7 @@ mod tests {
         assert_eq!(settings.ninit, 100);
         assert_eq!(settings.npart, 256);
         assert!(settings.initialize_from_scratch);
-        assert_eq!(settings.component_name, "LJ");
+        assert_eq!(settings.component.name, "LJ");
         assert_eq!(settings.temp, 0.7);
         assert_eq!(settings.ensemble.id(), 1);
         assert_eq!(settings.pdisp, 1.0);

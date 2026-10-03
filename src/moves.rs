@@ -35,8 +35,12 @@ impl Ensemble {
             }
         }
 
-        let (virold, uold) = self.systems[isys].epart(old, Some(ipart));
-        let (virnew, unew) = self.systems[isys].epart(new, Some(ipart));
+        // The probe is the particle itself: it interacts with its own
+        // force field.
+        let force_field = self.systems[isys].particles[ipart].force_field;
+
+        let (virold, uold) = self.systems[isys].epart(old, Some(ipart), force_field);
+        let (virnew, unew) = self.systems[isys].epart(new, Some(ipart), force_field);
 
         let laccept = accept(&mut self.rng, (-self.beta * (unew - uold)).exp());
 

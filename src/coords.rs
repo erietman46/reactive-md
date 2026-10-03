@@ -1,41 +1,113 @@
-//! Coordinate file I/O through chemfiles in the LAMMPS Data format,
-//! replacing the homegrown `Coordold`/`Coordnew` text files.
+//! Coordinate file I/O through molio, in the extended XYZ or the PDB
+//! format, replacing the homegrown `Coordold`/`Coordnew` text files.
 //!
 //! The FORTRAN code stores all particles (of both boxes) in a single text
-//! file with a per-particle box index. LAMMPS data files describe a single
-//! simulation box, so the Gibbs ensemble uses one file per box:
-//! `Coordold_1.data` / `Coordold_2.data` and `Coordnew_1.data` /
-//! `Coordnew_2.data`; a single-box simulation uses `Coordold.data` /
-//! `Coordnew.data`.
+//! file with a per-particle box index. Both supported formats describe a
+//! single simulation box, so the Gibbs ensemble uses one file per box:
+//! `Coordold_1.xyz` / `Coordold_2.xyz` and `Coordnew_1.xyz` /
+//! `Coordnew_2.xyz`; a single-box simulation uses `Coordold.xyz` /
+//! `Coordnew.xyz` (or the `.pdb` equivalents). The box length is stored in
+//! the extended XYZ `Lattice` entry or the PDB `CRYST1` record.
+//!
+//! Which format is used for the three coordinate files of a run (restart
+//! input, movie trajectory, final state) is decided in `src/input.rs` from
+//! the file names given in the input file.
 
-use chemfiles::{Atom, Frame, Trajectory, UnitCell};
+use std::path::Path;
 
-/// Atom name written for the Lennard-Jones particles.
-const ATOM_NAME: &str = "Ar";
+use molio::atom::Atom;
+use molio::format::FormatKind;
+use molio::frame::Frame;
+use molio::trajectory::{Trajectory, TrajectoryWriter};
+use molio::unit_cell::{CellShape, UnitCell};
+use serde::Deserialize;
 
-/// The chemfiles format name of the LAMMPS data file format.
-const LAMMPS_DATA: &str = "LAMMPS Data";
+/// A coordinate file format. The format of a file is normally recognized
+/// from its extension; the input file can also state it explicitly (the
+/// `RestartFormat`, `TrajectoryFormat` and `FinalCoordinateFormat` keys).
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileFormat {
+    /// Extended XYZ: full-precision coordinates plus a `Lattice` entry.
+    #[default]
+    #[serde(rename = "XYZ")]
+    Xyz,
+    /// PDB: `CRYST1` box record, three decimals per coordinate.
+    #[serde(rename = "PDB")]
+    Pdb,
+}
 
-/// Coordinate file name for box `ibox` (0-based) of an `nbox`-box
-/// simulation: `Coordold.data` / `Coordnew.data` for one box,
-/// `Coordold_1.data`, `Coordold_2.data` for the Gibbs ensemble.
-pub fn coord_file(base: &str, ibox: usize, nbox: usize) -> String {
-    if nbox == 1 {
-        format!("{base}.data")
-    } else {
-        format!("{base}_{}.data", ibox + 1)
+impl FileFormat {
+    /// Short name used in messages and input values ("XYZ" / "PDB").
+    pub fn name(self) -> &'static str {
+        match self {
+            FileFormat::Xyz => "XYZ",
+            FileFormat::Pdb => "PDB",
+        }
+    }
+
+    /// File extension of this format ("xyz" / "pdb").
+    pub fn extension(self) -> &'static str {
+        match self {
+            FileFormat::Xyz => "xyz",
+            FileFormat::Pdb => "pdb",
+        }
+    }
+
+    /// Recognize the format from a file name extension (case
+    /// insensitive); `None` when the extension is missing or unknown.
+    pub fn from_path(path: &str) -> Option<Self> {
+        let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "xyz" => Some(FileFormat::Xyz),
+            "pdb" => Some(FileFormat::Pdb),
+            _ => None,
+        }
+    }
+
+    fn format_kind(self) -> FormatKind {
+        match self {
+            FileFormat::Xyz => FormatKind::XYZ,
+            FileFormat::Pdb => FormatKind::PDB,
+        }
     }
 }
 
-/// Read a simulation box from a LAMMPS data file. Returns the box length
+/// Coordinate file name for box `ibox` (0-based) of an `nbox`-box
+/// simulation: the given file as-is for one box, and the box number
+/// inserted before the extension for the Gibbs ensemble
+/// (`Coordold.xyz` becomes `Coordold_1.xyz` / `Coordold_2.xyz`).
+pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
+    if nbox == 1 {
+        return file.to_string();
+    }
+
+    let path = Path::new(file);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(file);
+    let name = match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) => format!("{stem}_{}.{ext}", ibox + 1),
+        None => format!("{stem}_{}", ibox + 1),
+    };
+    match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(dir) => dir.join(name).to_str().unwrap().to_string(),
+        None => name,
+    }
+}
+
+/// Read a simulation box from a coordinate file. Returns the box length
 /// (the cell must be cubic) and the atom positions.
-pub fn read_box(path: &str) -> Result<(f64, Vec<[f64; 3]>), String> {
-    let mut trajectory = Trajectory::open_with_format(path, 'r', LAMMPS_DATA)
+pub fn read_box(path: &str, format: FileFormat) -> Result<(f64, Vec<[f64; 3]>), String> {
+    let mut trajectory = Trajectory::open_with_format(path, format.format_kind())
         .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
-    let mut frame = Frame::new();
-    trajectory
-        .read(&mut frame)
-        .map_err(|e| format!("Error Reading {path} !!! {e}"))?;
+    let frame = trajectory
+        .read()
+        .map_err(|e| format!("Error Reading {path} !!! {e}"))?
+        .ok_or_else(|| format!("Error Reading {path} !!! No Frame Found"))?;
+
+    if frame.cell().shape == CellShape::Infinite {
+        return Err(format!(
+            "Error Box !!! No unit cell found in {path} !!! The box length is stored in the Lattice entry (XYZ) or CRYST1 record (PDB)"
+        ));
+    }
 
     let lengths = frame.cell().lengths();
     if !(lengths[0] == lengths[1] && lengths[1] == lengths[2]) {
@@ -47,21 +119,65 @@ pub fn read_box(path: &str) -> Result<(f64, Vec<[f64; 3]>), String> {
     Ok((lengths[0], frame.positions().to_vec()))
 }
 
-/// Write a simulation box (box length and atom positions) to a LAMMPS
-/// data file.
-pub fn write_box(path: &str, box_len: f64, positions: &[[f64; 3]]) -> Result<(), String> {
+/// Write a simulation box (box length and atom positions) to a coordinate
+/// file. `atom_name` is the name of the component the particles belong to
+/// (the `Name` field of the component in the input file).
+pub fn write_box(
+    path: &str,
+    format: FileFormat,
+    atom_name: &str,
+    box_len: f64,
+    positions: &[[f64; 3]],
+) -> Result<(), String> {
     let mut frame = Frame::new();
-    frame.set_cell(&UnitCell::new([box_len, box_len, box_len]));
+    frame.set_unit_cell(UnitCell::new_from_lengths([box_len, box_len, box_len].into()));
     for &pos in positions {
-        frame.add_atom(&Atom::new(ATOM_NAME), pos, None);
+        frame.add_atom(Atom::new(atom_name), pos);
     }
 
-    let mut trajectory = Trajectory::open_with_format(path, 'w', LAMMPS_DATA)
+    let mut trajectory = Trajectory::create_with_format(path, format.format_kind())
         .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
     trajectory
         .write(&frame)
         .map_err(|e| format!("Error Writing {path} !!! {e}"))?;
     Ok(())
+}
+
+/// The movie trajectory (`Traject.xyz` / `Traject.pdb`): one frame per
+/// sampled cycle. All atoms are written under the name of the component
+/// they belong to.
+pub struct TrajectoryFile {
+    writer: TrajectoryWriter,
+    atom_name: String,
+}
+
+impl TrajectoryFile {
+    /// Create a trajectory file at `path` in the given format, writing all
+    /// atoms with the given component name.
+    pub fn create(path: &str, format: FileFormat, atom_name: &str) -> Result<Self, String> {
+        let writer = Trajectory::create_with_format(path, format.format_kind())
+            .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+        Ok(Self {
+            writer,
+            atom_name: atom_name.to_string(),
+        })
+    }
+
+    /// Append one frame with the given cell lengths and positions.
+    pub fn write_frame(
+        &mut self,
+        lengths: [f64; 3],
+        positions: &[[f64; 3]],
+    ) -> Result<(), String> {
+        let mut frame = Frame::new();
+        frame.set_unit_cell(UnitCell::new_from_lengths(lengths.into()));
+        for &pos in positions {
+            frame.add_atom(Atom::new(&self.atom_name), pos);
+        }
+        self.writer
+            .write(&frame)
+            .map_err(|e| format!("Error Writing Trajectory !!! {e}"))
+    }
 }
 
 #[cfg(test)]
@@ -82,21 +198,35 @@ mod tests {
     }
 
     #[test]
+    fn formats_are_recognized_from_extensions() {
+        assert_eq!(FileFormat::from_path("Coordold.xyz"), Some(FileFormat::Xyz));
+        assert_eq!(FileFormat::from_path("Coordold.pdb"), Some(FileFormat::Pdb));
+        assert_eq!(FileFormat::from_path("Movie.PDB"), Some(FileFormat::Pdb));
+        assert_eq!(FileFormat::from_path("dir.d/Coordold.XYZ"), Some(FileFormat::Xyz));
+        assert_eq!(FileFormat::from_path("Coordold"), None);
+        assert_eq!(FileFormat::from_path("Coordold.dcd"), None);
+    }
+
+    #[test]
     fn file_names_follow_the_box_convention() {
-        assert_eq!(coord_file("Coordold", 0, 1), "Coordold.data");
-        assert_eq!(coord_file("Coordnew", 0, 1), "Coordnew.data");
-        assert_eq!(coord_file("Coordold", 0, 2), "Coordold_1.data");
-        assert_eq!(coord_file("Coordold", 1, 2), "Coordold_2.data");
-        assert_eq!(coord_file("Coordnew", 1, 2), "Coordnew_2.data");
+        assert_eq!(coord_file("Coordold.xyz", 0, 1), "Coordold.xyz");
+        assert_eq!(coord_file("Coordnew.pdb", 0, 1), "Coordnew.pdb");
+        assert_eq!(coord_file("Coordold.xyz", 0, 2), "Coordold_1.xyz");
+        assert_eq!(coord_file("Coordold.xyz", 1, 2), "Coordold_2.xyz");
+        assert_eq!(coord_file("Coordnew.pdb", 1, 2), "Coordnew_2.pdb");
+        assert_eq!(
+            coord_file("run/Coordold.xyz", 1, 2),
+            "run/Coordold_2.xyz"
+        );
     }
 
     #[test]
     fn round_trip_preserves_box_and_positions() {
         let path = temp_path("roundtrip");
         let positions = [[1.5, 2.5, 3.5], [4.0, 0.5, 7.25], [7.9, 7.9, 0.1]];
-        write_box(&path, 8.0, &positions).expect("write failed");
+        write_box(&path, FileFormat::Xyz, "LJ", 8.0, &positions).expect("write failed");
 
-        let (box_len, read_back) = read_box(&path).expect("read failed");
+        let (box_len, read_back) = read_box(&path, FileFormat::Xyz).expect("read failed");
         assert_eq!(box_len, 8.0);
         assert_eq!(read_back.len(), 3);
         for (got, want) in read_back.iter().zip(positions.iter()) {
@@ -108,22 +238,83 @@ mod tests {
     }
 
     #[test]
+    fn pdb_round_trips_with_three_decimals() {
+        let path = temp_path("roundtrip_pdb");
+        let positions = [[1.5, 2.5, 3.5], [4.0, 0.5, 7.25]];
+        write_box(&path, FileFormat::Pdb, "LJ", 8.0, &positions).expect("write failed");
+
+        let (box_len, read_back) = read_box(&path, FileFormat::Pdb).expect("read failed");
+        assert_eq!(box_len, 8.0);
+        assert_eq!(read_back.len(), 2);
+        for (got, want) in read_back.iter().zip(positions.iter()) {
+            for g in got.iter().zip(want.iter()) {
+                assert!((g.0 - g.1).abs() < 1e-3);
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn empty_box_round_trips() {
         let path = temp_path("empty");
-        write_box(&path, 6.5, &[]).expect("write failed");
-        let (box_len, read_back) = read_box(&path).expect("read failed");
+        write_box(&path, FileFormat::Xyz, "LJ", 6.5, &[]).expect("write failed");
+        let (box_len, read_back) = read_box(&path, FileFormat::Xyz).expect("read failed");
         assert_eq!(box_len, 6.5);
         assert!(read_back.is_empty());
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn written_file_is_lammps_data() {
-        let path = temp_path("lammps");
-        write_box(&path, 8.0, &[[1.0, 2.0, 3.0]]).expect("write failed");
+    fn written_file_is_extended_xyz() {
+        let path = temp_path("xyz");
+        write_box(&path, FileFormat::Xyz, "LJ", 8.0, &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+            .expect("write failed");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("LAMMPS"), "missing LAMMPS header");
-        assert!(text.contains("8.0 8.0 8.0"), "missing cubic cell");
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("2"), "missing atom count");
+        assert!(
+            lines.next().unwrap().contains("Lattice="),
+            "missing lattice entry"
+        );
+        assert!(
+            text.lines().nth(2).unwrap().starts_with("LJ "),
+            "atoms must carry the component name: {text}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pdb_file_has_cryst1_box_record() {
+        let path = temp_path("box_pdb");
+        write_box(&path, FileFormat::Pdb, "LJ", 8.0, &[[1.0, 2.0, 3.0]]).expect("write failed");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("CRYST1"), "missing box record");
+        assert!(
+            text.contains("    8.000    8.000    8.000"),
+            "missing cubic cell in CRYST1: {text}"
+        );
+        assert!(
+            text.contains("LJ"),
+            "atoms must carry the component name: {text}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn file_without_unit_cell_is_a_clear_error() {
+        let path = temp_path("nocell");
+        write_box(&path, FileFormat::Pdb, "LJ", 8.0, &[[1.0, 2.0, 3.0]]).expect("write failed");
+        // Strip the CRYST1 record to imitate a file written without a box.
+        let text = std::fs::read_to_string(&path).unwrap();
+        let without_cell = text
+            .lines()
+            .filter(|l| !l.starts_with("CRYST1"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&path, without_cell).unwrap();
+
+        let err = read_box(&path, FileFormat::Pdb).expect_err("missing cell must be rejected");
+        assert!(err.contains("No unit cell found"), "unexpected error: {err}");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -131,12 +322,13 @@ mod tests {
     fn non_cubic_cell_is_rejected() {
         let path = temp_path("noncubic");
         let mut frame = Frame::new();
-        frame.set_cell(&UnitCell::new([8.0, 9.0, 8.0]));
-        frame.add_atom(&Atom::new(ATOM_NAME), [1.0, 1.0, 1.0], None);
-        let mut trajectory = Trajectory::open_with_format(&path, 'w', LAMMPS_DATA).unwrap();
+        frame.set_unit_cell(UnitCell::new_from_lengths([8.0, 9.0, 8.0].into()));
+        frame.add_atom(Atom::new("LJ"), [1.0, 1.0, 1.0]);
+        let mut trajectory = Trajectory::create_with_format(&path, FormatKind::XYZ).unwrap();
         trajectory.write(&frame).unwrap();
+        drop(trajectory);
 
-        let err = read_box(&path).expect_err("non-cubic box must be rejected");
+        let err = read_box(&path, FileFormat::Xyz).expect_err("non-cubic box must be rejected");
         assert!(err.contains("cubic"), "unexpected error: {err}");
         let _ = std::fs::remove_file(&path);
     }
@@ -144,7 +336,46 @@ mod tests {
     #[test]
     fn missing_file_is_a_clear_error() {
         let path = temp_path("does_not_exist");
-        let err = read_box(&path).expect_err("missing file must be rejected");
+        let err = read_box(&path, FileFormat::Xyz).expect_err("missing file must be rejected");
         assert!(err.contains("Error Opening"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn trajectory_file_writes_multiple_frames_in_xyz() {
+        let path = temp_path("movie");
+        let mut trajectory = TrajectoryFile::create(&path, FileFormat::Xyz, "LJ").unwrap();
+        trajectory
+            .write_frame([8.0, 8.0, 8.0], &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+            .unwrap();
+        trajectory
+            .write_frame([8.5, 8.5, 8.5], &[[0.5, 0.5, 0.5]])
+            .unwrap();
+        drop(trajectory);
+
+        let mut reader = Trajectory::open_with_format(&path, FormatKind::XYZ).unwrap();
+        let frame = reader.read().unwrap().expect("first frame");
+        assert_eq!(frame.cell().lengths()[0], 8.0);
+        assert_eq!(frame.positions().len(), 2);
+        let frame = reader.read().unwrap().expect("second frame");
+        assert_eq!(frame.cell().lengths()[0], 8.5);
+        assert_eq!(frame.positions().len(), 1);
+        assert!(reader.read().unwrap().is_none(), "only two frames");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn trajectory_file_writes_pdb_with_box_record() {
+        let path = temp_path("movie_pdb");
+        let mut trajectory = TrajectoryFile::create(&path, FileFormat::Pdb, "LJ").unwrap();
+        trajectory
+            .write_frame([8.0, 8.0, 8.0], &[[1.0, 2.0, 3.0]])
+            .unwrap();
+        drop(trajectory);
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("MODEL"), "missing model record");
+        assert!(text.contains("CRYST1"), "missing box record");
+        assert!(text.contains("ENDMDL"), "missing end record");
+        let _ = std::fs::remove_file(&path);
     }
 }

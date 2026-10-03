@@ -4,6 +4,7 @@
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
   "InitializeFromScratch": true,
+  "TrajectoryFile": "Traject.pdb",
   "Systems": [
     {
       "Type": "Box",

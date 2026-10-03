@@ -3,6 +3,8 @@
   "Ensemble": "Gibbs",
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
+  "TrajectoryFile": "Traject.pdb",
+  "FinalCoordinateFile": "Coordnew.pdb",
   "InitializeFromScratch": true,
   "Systems": [
     {

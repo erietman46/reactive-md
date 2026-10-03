@@ -7,8 +7,11 @@ use std::process::Command;
 
 /// Read a written coordinate file and return (box length, particle count).
 fn check_coordnew(path: &Path) -> (f64, usize) {
+    let path_str = path.to_str().unwrap();
+    let format = mc::coords::FileFormat::from_path(path_str)
+        .unwrap_or_else(|| panic!("{path_str} must have a .xyz or .pdb extension"));
     let (box_len, positions) =
-        mc::coords::read_box(path.to_str().unwrap()).expect("Coordnew must be readable");
+        mc::coords::read_box(path_str, format).expect("Coordnew must be readable");
     (box_len, positions.len())
 }
 
@@ -117,10 +120,10 @@ fn nvt_ensemble() {
     let dir = run_case(
         "nvt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.data", "Radial"],
+        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
         true,
     );
-    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.data"));
+    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
     assert_eq!(npart, 8);
     assert_eq!(box_len, 8.0);
 }
@@ -143,10 +146,10 @@ fn npt_ensemble() {
     let dir = run_case(
         "npt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.data", "Rho"],
+        &["Traject.xyz", "Results", "Coordnew.xyz", "Rho"],
         false,
     );
-    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.data"));
+    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
     assert_eq!(npart, 32);
     assert!(box_len > 5.0, "the box must stay larger than twice the cut-off");
 }
@@ -169,10 +172,10 @@ fn muvt_ensemble() {
     let dir = run_case(
         "muvt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.data"],
+        &["Traject.xyz", "Results", "Coordnew.xyz"],
         false,
     );
-    let (_, npart) = check_coordnew(&dir.join("Coordnew.data"));
+    let (_, _npart) = check_coordnew(&dir.join("Coordnew.xyz"));
     // The muVT simulation must have inserted particles.
     let stdout = std::fs::read_to_string(dir.join("Results")).unwrap();
     let final_density: f64 = stdout
@@ -201,12 +204,129 @@ fn gibbs_ensemble() {
     let dir = run_case(
         "gibbs",
         &input,
-        &["Traject.xyz", "Results", "Coordnew_1.data", "Coordnew_2.data", "Rho"],
+        &["Traject.xyz", "Results", "Coordnew_1.xyz", "Coordnew_2.xyz", "Rho"],
         false,
     );
-    let (_, n1) = check_coordnew(&dir.join("Coordnew_1.data"));
-    let (_, n2) = check_coordnew(&dir.join("Coordnew_2.data"));
+    let (_, n1) = check_coordnew(&dir.join("Coordnew_1.xyz"));
+    let (_, n2) = check_coordnew(&dir.join("Coordnew_2.xyz"));
     assert_eq!(n1 + n2, 64, "the two boxes must hold all particles");
+}
+
+#[test]
+fn pdb_trajectory_and_final_state() {
+    let input = json(
+        "NVT",
+        8,
+        &box_json(
+            "8.0",
+            "0.7",
+            r#",
+            "ExternalPressure": 0.0,
+            "VolumeChangeProbability": 0.03,
+            "MaximumVolumeChange": 40.0"#,
+        ),
+        "",
+    )
+    .replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"Traject.pdb\",\n    \"FinalCoordinateFile\": \"Coordnew.pdb\",",
+    );
+    let dir = run_case(
+        "pdb",
+        &input,
+        &["Traject.pdb", "Results", "Coordnew.pdb"],
+        false,
+    );
+    let stdout = std::fs::read_to_string(dir.join("Traject.pdb")).unwrap();
+    assert!(stdout.contains("CRYST1"), "missing CRYST1 box record");
+    assert!(stdout.contains("MODEL"), "missing MODEL record");
+    check_coordnew(&dir.join("Coordnew.pdb"));
+}
+
+#[test]
+fn restart_from_pdb_into_xyz() {
+    // First run: start from scratch, write the final state as PDB.
+    let dir = std::env::temp_dir().join("mc_e2e_cross");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let first = json(
+        "NVT",
+        8,
+        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
+        "",
+    )
+    .replace(
+        "\"InitializeFromScratch\": true,",
+        "\"FinalCoordinateFile\": \"Coordnew.pdb\",\n    \"InitializeFromScratch\": true,",
+    );
+    std::fs::write(dir.join("Input.json"), &first).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "first run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    check_coordnew(&dir.join("Coordnew.pdb"));
+
+    // Second run: restart from that PDB file, write XYZ everywhere.
+    std::fs::copy(dir.join("Coordnew.pdb"), dir.join("Coordold.pdb")).unwrap();
+    let second = first
+        .replace(
+            "\"FinalCoordinateFile\": \"Coordnew.pdb\",",
+            "\"RestartFile\": \"Coordold.pdb\",\n    \"FinalCoordinateFile\": \"Coordnew.xyz\",",
+        )
+        .replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
+    std::fs::write(dir.join("Input.json"), &second).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "restart from PDB failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Read Coordinates From Disk"));
+    assert!(stdout.contains("Npbox 1              : 8"));
+    let (_, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    assert_eq!(npart, 8);
+}
+
+#[test]
+fn conflicting_format_tag_reports_a_clear_error() {
+    let dir = std::env::temp_dir().join("mc_e2e_conflict");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = json(
+        "NVT",
+        8,
+        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
+        "",
+    )
+    .replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"Traject.xyz\",\n    \"TrajectoryFormat\": \"PDB\",",
+    );
+    std::fs::write(dir.join("input.json"), input).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("input.json")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "must fail on a conflicting format");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("has extension .xyz (XYZ) but TrajectoryFormat is set to PDB"),
+        "unexpected error: {stderr}"
+    );
 }
 
 #[test]
@@ -252,7 +372,7 @@ fn restart_from_coordold() {
         .unwrap();
     assert!(out.status.success(), "first run failed");
 
-    std::fs::copy(dir.join("Coordnew.data"), dir.join("Coordold.data")).unwrap();
+    std::fs::copy(dir.join("Coordnew.xyz"), dir.join("Coordold.xyz")).unwrap();
     let restart = input.replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
     std::fs::write(dir.join("Input.json"), restart).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))

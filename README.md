@@ -52,8 +52,11 @@ report, and the memory checks below.
 ## Benchmarking
 
 ```sh
-cargo bench                                       # criterion statistics of the hot functions
+cargo bench                                       # criterion statistics + the FORTRAN comparison
+cargo bench --bench mc                            # only the criterion statistics of the hot functions
 cargo bench -- --test                            # one smoke iteration of each benchmark
+cargo bench --bench fortran_comparison            # only the FORTRAN-vs-Rust comparison
+cargo bench --bench fortran_comparison -- 5      # 5 runs per case (default 3)
 cargo test --test performance -- --nocapture     # timing report as a test (debug profile)
 ```
 
@@ -64,6 +67,25 @@ Benchmarked functions (`benches/mc.rs`, argon at liquid density,
 volume change) and `RadialSampler::sample`. The timing test prints
 us/call and Mpair-evals/s; its assertions only guard against
 catastrophic regressions.
+
+### FORTRAN comparison (`benches/fortran_comparison.rs`)
+
+A wall-clock comparison against the FORTRAN reference code over all
+four ensembles: 256 particles, 1000 cycles per case, matched inputs
+from `examples/fortran-comparison/` (each ensemble directory holds the
+fixed-format FORTRAN `Input` and the equivalent `Input.json` in the
+RASPA3 unit system - the FORTRAN code works in reduced Lennard-Jones
+units). Before every run both codes are compiled with optimizations:
+the FORTRAN sources with `gfortran -O3`, the Rust binary with
+`cargo build --release`. Without `gfortran` the bench skips itself
+with a message instead of failing. Every run happens in a fresh
+temporary directory, so neither program's output files collide.
+
+Reference result (3 runs, this repository as of the pair-potential
+table commit): rust/fortran = 1.08-1.25x (NVT 1.12x, NpT 1.15x, muVT
+1.15x, Gibbs 1.11x) - the port is within ~15% of the -O3 FORTRAN on
+every ensemble, with the remaining gap concentrated in the O(N^2)
+scans (see the performance TODO).
 
 ## Profiling
 
@@ -284,9 +306,12 @@ src/
 ├── units.rs         the unit system and ReducedUnits (FORTRAN comparison)
 ├── fortran_io.rs    the FORTRAN Ew.d output format
 └── main.rs          the driver (FORTRAN mc.f)
-benches/mc.rs        criterion benchmarks of the hot functions
-tests/               e2e, performance, flamegraph, memory, fortran_units
-examples/            example inputs for every ensemble (argon)
+benches/mc.rs              criterion benchmarks of the hot functions
+benches/flamegraph.rs      the in-process flamegraph of the hot loops
+benches/fortran_comparison.rs  wall-clock FORTRAN-vs-Rust comparison
+tests/                     e2e, performance, memory, fortran_units
+examples/                  example inputs for every ensemble (argon)
+examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
 ```
 
 ## Design decisions

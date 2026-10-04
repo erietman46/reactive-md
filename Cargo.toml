@@ -34,3 +34,10 @@ harness = false
 [[bench]]
 name = "flamegraph"
 harness = false
+
+# The FORTRAN-vs-Rust wall-clock comparison: compiles both codes with
+# optimizations, then runs the matched inputs of
+# examples/fortran-comparison/ (needs gfortran; skips itself without).
+[[bench]]
+name = "fortran_comparison"
+harness = false

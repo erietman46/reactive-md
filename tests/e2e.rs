@@ -67,13 +67,20 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
     if !use_default_filename {
         cmd.arg(&path);
     }
+    let start = std::time::Instant::now();
     let out = cmd.output().unwrap();
+    let elapsed = start.elapsed();
 
     assert!(
         out.status.success(),
         "{name} failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
+    );
+    // A generous wall-clock bound: only catastrophic slowdowns fail.
+    assert!(
+        elapsed.as_secs() < 300,
+        "{name} took {elapsed:.2?}, which is far too long"
     );
 
     for f in expected_files {
@@ -98,7 +105,7 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
     for d in diffs {
         assert!(d < 1e-6, "{name}: energy drift {d}");
     }
-    println!("{name}: ok");
+    println!("{name}: ok ({elapsed:.2?})");
     dir
 }
 
@@ -419,3 +426,4 @@ fn restart_from_coordold() {
     assert!(stdout.contains("Read Coordinates From Disk"));
     assert!(stdout.contains("Npbox 1              : 8"));
 }
+

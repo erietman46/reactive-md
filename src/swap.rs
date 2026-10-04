@@ -19,10 +19,8 @@ impl Ensemble {
             self.random() * bl,
         ];
 
-        // The probe is the particle to be inserted: it carries the force
-        // field of the component.
-        let force_field = self.component.force_field;
-        let (virnew, unew) = self.systems[0].epart(position, None, force_field);
+        // The probe is the particle to be inserted: species 0.
+        let (virnew, unew) = self.systems[0].epart(position, None, 0);
 
         // FORTRAN: Dexp(-Beta*Unew)*Beta*Press*(Box(1)**3)/Dble(1+Npart)
         let factor = (-self.beta * unew).exp() * self.beta * press * self.systems[0].box_.volume()
@@ -35,7 +33,7 @@ impl Ensemble {
         if laccept {
             av[0] += 1.0;
 
-            let particle = self.component.make_particle(position);
+            let particle = self.components[0].make_particle(position, 0);
             let sys = &mut self.systems[0];
 
             sys.etotal += unew;
@@ -60,10 +58,9 @@ impl Ensemble {
 
         av[1] += 1.0;
 
-        // The probe is the removed particle: it interacts with its own
-        // force field.
-        let force_field = self.systems[0].particles[ipart].force_field;
-        let (virold, uold) = self.systems[0].epart(position, Some(ipart), force_field);
+        // The probe is the removed particle, of its own species.
+        let species = self.systems[0].particles[ipart].species;
+        let (virold, uold) = self.systems[0].epart(position, Some(ipart), species);
 
         // FORTRAN: Dble(Npart)/((Box(1)**3)*Press*Beta*Dexp(-Beta*Uold))
         let factor = npart as f64
@@ -104,10 +101,10 @@ impl Ensemble {
 
         let position = self.systems[idel].particles[ipart].position;
 
-        // The probe is the swapped particle, which keeps its own force
-        // field in the receiving box.
-        let force_field = self.systems[idel].particles[ipart].force_field;
-        let (virdel, upotdel) = self.systems[idel].epart(position, Some(ipart), force_field);
+        // The probe is the swapped particle, of its own species, which it
+        // keeps in the receiving box.
+        let species = self.systems[idel].particles[ipart].species;
+        let (virdel, upotdel) = self.systems[idel].epart(position, Some(ipart), species);
 
         let bl = self.systems[iadd].box_.length();
         let new_position = [
@@ -116,7 +113,7 @@ impl Ensemble {
             self.random() * bl,
         ];
 
-        let (viradd, upotadd) = self.systems[iadd].epart(new_position, None, force_field);
+        let (viradd, upotadd) = self.systems[iadd].epart(new_position, None, species);
 
         // FORTRAN acceptance factor.
         let factor = (self.systems[idel].npart() as f64 * self.systems[iadd].box_.volume()

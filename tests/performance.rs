@@ -47,10 +47,10 @@ fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
     };
     let box_len = 23.4;
     let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
-    let mut ens = Ensemble::new(&lengths, 87.3, 42, &component);
+    let mut ens = Ensemble::new(&lengths, 87.3, 42, &[component.clone()]);
     for sys in ens.systems.iter_mut() {
         for position in lattice(nper_box, box_len) {
-            sys.add_particle(Particle::new("Ar", position, component.force_field));
+            sys.add_particle(Particle::new("Ar", position, component.force_field, 0));
         }
     }
     ens
@@ -72,9 +72,8 @@ fn performance_report_of_the_hot_functions() {
     // The pair energy of one particle: O(N) pair evaluations per call.
     {
         let ens = argon_ensemble(1, 256);
-        let ff = ens.component.force_field;
         let per_call = time(2000, || {
-            black_box(ens.systems[0].epart(black_box([12.34, 5.67, 8.90]), None, ff));
+            black_box(ens.systems[0].epart(black_box([12.34, 5.67, 8.90]), None, 0));
         });
         let npairs = 256;
         report.push_str(&format!(

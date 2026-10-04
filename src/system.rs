@@ -276,6 +276,132 @@ impl ForceField {
     }
 }
 
+/// The precomputed pair kernel of two species: the combined pair
+/// potential with all derived constants folded in, so the pair loop of
+/// `epart`/`etot` is plain arithmetic.
+///
+/// Built once per (species, species) combination by [`PairPotential::table`]
+/// from the components' force fields (Lorentz-Berthelot mixing); the hot
+/// loops used to recompute the mixing rules and the cut-off shift
+/// (`powi(6)`/`powi(3)`) for *every* pair interaction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PairPotential {
+    /// The 12-6 Lennard-Jones potential, shifted at the cut-off:
+    /// `U(r) = 4 eps ((s/r)^12 - (s/r)^6) - ecut` for `r^2 < rcutsq`.
+    LennardJones {
+        /// Well depth `epsilon` in Kelvin.
+        epsilon: f64,
+        /// `sigma^2` in Angstrom^2.
+        sigma2: f64,
+        /// Cut-off radius squared in Angstrom^2.
+        rcutsq: f64,
+        /// The shifted potential at the cut-off (`Ecut`).
+        ecut: f64,
+    },
+    /// The Wang-Frenkel potential (see [`WangFrenkel`]):
+    /// `U(r) = eps alpha ((s/r)^2 - 1)((rc/r)^2 - 1)^2` for
+    /// `r^2 < rcutsq`; no shift is needed (it vanishes at the cut-off).
+    WangFrenkel {
+        /// Well depth `epsilon` in Kelvin.
+        epsilon: f64,
+        /// The normalization constant `alpha` (see [`WangFrenkel::alpha`]).
+        alpha: f64,
+        /// `sigma^2` in Angstrom^2.
+        sigma2: f64,
+        /// Cut-off radius squared in Angstrom^2.
+        rcutsq: f64,
+    },
+}
+
+impl PairPotential {
+    /// The precomputed kernel of a (combined) pair force field.
+    pub fn of(ff: &ForceField) -> PairPotential {
+        match ff {
+            ForceField::LennardJones(lj) => PairPotential::LennardJones {
+                epsilon: lj.epsilon,
+                sigma2: lj.sigma * lj.sigma,
+                rcutsq: lj.cutoff * lj.cutoff,
+                ecut: lj.cutoff_energy(),
+            },
+            ForceField::WangFrenkel(wf) => PairPotential::WangFrenkel {
+                epsilon: wf.epsilon,
+                alpha: wf.alpha(),
+                sigma2: wf.sigma * wf.sigma,
+                rcutsq: wf.cutoff * wf.cutoff,
+            },
+        }
+    }
+
+    /// The pair-potential table of a set of species: entry `(i, j)` is
+    /// the kernel of species `i` and species `j`, combined with the
+    /// Lorentz-Berthelot mixing rules. Mixing potential types
+    /// (Lennard-Jones with Wang-Frenkel) is not supported.
+    pub fn table(components: &[Component]) -> Vec<Vec<PairPotential>> {
+        let mixed = |i: usize, j: usize| {
+            PairPotential::of(&ForceField::combine(
+                &components[i].force_field,
+                &components[j].force_field,
+            ))
+        };
+        (0..components.len())
+            .map(|i| (0..components.len()).map(|j| mixed(i, j)).collect())
+            .collect()
+    }
+
+    /// The pair energy and virial (vir, upot) in Kelvin at the squared
+    /// distance `r2` (Angstrom^2). The virial is `-r dU/dr`.
+    /// Returns `(0.0, 0.0)` beyond the cut-off.
+    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
+        match self {
+            PairPotential::LennardJones {
+                epsilon,
+                sigma2,
+                rcutsq,
+                ecut,
+            } => {
+                if r2 < *rcutsq {
+                    let sr2 = *sigma2 / r2; // (sigma/r)^2
+                    let sr6 = sr2 * sr2 * sr2; // (sigma/r)^6
+                    (
+                        48.0 * *epsilon * sr6 * (sr6 - 0.5),
+                        4.0 * *epsilon * sr6 * (sr6 - 1.0) - *ecut,
+                    )
+                } else {
+                    (0.0, 0.0)
+                }
+            }
+            PairPotential::WangFrenkel {
+                epsilon,
+                alpha,
+                sigma2,
+                rcutsq,
+            } => {
+                if r2 < *rcutsq {
+                    let s2 = *sigma2 / r2; // (sigma/r)^2
+                    let c2 = *rcutsq / r2; // (rcut/r)^2
+                    let a = s2 - 1.0;
+                    let b = c2 - 1.0;
+                    let pref = *epsilon * *alpha;
+                    (
+                        pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
+                        pref * a * b * b,
+                    )
+                } else {
+                    (0.0, 0.0)
+                }
+            }
+        }
+    }
+
+    /// The cut-off radius of the kernel in Angstrom.
+    pub fn cutoff(&self) -> f64 {
+        match self {
+            PairPotential::LennardJones { rcutsq, .. }
+            | PairPotential::WangFrenkel { rcutsq, .. } => rcutsq.sqrt(),
+        }
+    }
+}
+
 /// One particle: all particle-specific properties.
 #[derive(Debug, Clone)]
 pub struct Particle {
@@ -287,17 +413,22 @@ pub struct Particle {
     pub mass: f64,
     /// The force field settings of this particle.
     pub force_field: ForceField,
+    /// The index of the component (species) this particle belongs to,
+    /// into the ensemble's `components` and the systems'
+    /// `pair_potentials` table.
+    pub species: usize,
 }
 
 impl Particle {
-    /// A particle of component `name` at `position`, with unit mass and
-    /// force field `force_field`.
-    pub fn new(name: &str, position: [f64; 3], force_field: ForceField) -> Particle {
+    /// A particle of component `name` (species `species`) at
+    /// `position`, with unit mass and force field `force_field`.
+    pub fn new(name: &str, position: [f64; 3], force_field: ForceField, species: usize) -> Particle {
         Particle {
             name: name.to_string(),
             position,
             mass: 1.0,
             force_field,
+            species,
         }
     }
 }
@@ -324,14 +455,15 @@ impl Component {
         }
     }
 
-    /// A particle of this component at `position`: it carries the name,
-    /// mass and force field of the component.
-    pub fn make_particle(&self, position: [f64; 3]) -> Particle {
+    /// A particle of this component (species `species`) at `position`:
+    /// it carries the name, mass and force field of the component.
+    pub fn make_particle(&self, position: [f64; 3], species: usize) -> Particle {
         Particle {
             name: self.name.clone(),
             position,
             mass: self.mass,
             force_field: self.force_field,
+            species,
         }
     }
 }
@@ -384,6 +516,10 @@ pub struct System {
     /// the same cache behavior as a fixed-size array, without the
     /// FORTRAN `Parameter (Maxpart = 512)` limit).
     pub particles: Vec<Particle>,
+    /// The precomputed species pair-potential table (entry `(i, j)` is
+    /// the kernel of species `i` and `j`): the same table is shared by
+    /// every system, built once from the components at construction.
+    pub pair_potentials: Vec<Vec<PairPotential>>,
     /// Total energy of the system in Kelvin (`Etotal`).
     pub etotal: f64,
     /// Total virial of the system in Kelvin (`Vtotal`).
@@ -391,12 +527,14 @@ pub struct System {
 }
 
 impl System {
-    /// An empty system with id `id` and a cubic box of edge `length`.
-    pub fn new(id: usize, length: f64) -> System {
+    /// An empty system with id `id` and a cubic box of edge `length`,
+    /// simulating the species `components`.
+    pub fn new(id: usize, length: f64, components: &[Component]) -> System {
         System {
             id,
             box_: SimulationBox::new(length),
             particles: Vec::new(),
+            pair_potentials: PairPotential::table(components),
             etotal: 0.0,
             vtotal: 0.0,
         }
@@ -405,6 +543,14 @@ impl System {
     /// Number of particles in this system (`Npbox`).
     pub fn npart(&self) -> usize {
         self.particles.len()
+    }
+
+    /// Number of particles of `species` in this system.
+    pub fn npart_of_species(&self, species: usize) -> usize {
+        self.particles
+            .iter()
+            .filter(|p| p.species == species)
+            .count()
     }
 
     /// Add a particle to this system.
@@ -440,8 +586,10 @@ pub struct Ensemble {
     /// The simulation boxes (`Nbox`: 2 for the Gibbs ensemble, 1 for the
     /// others); the number of boxes is `systems.len()`.
     pub systems: Vec<System>,
-    /// The single simulated component: the template of every particle.
-    pub component: Component,
+    /// The simulated species: the templates of the particles. Index `i`
+    /// is the species index carried by the particles and the
+    /// pair-potential table.
+    pub components: Vec<Component>,
     /// 1 / temperature in 1/Kelvin (`Beta`): with energies expressed in
     /// Kelvin, `exp(-beta * U)` is dimensionless.
     pub beta: f64,
@@ -451,20 +599,22 @@ pub struct Ensemble {
 
 impl Ensemble {
     /// An ensemble with one empty system per entry of `box_lengths`, at
-    /// temperature `temp`, with RNG `seed`, simulating `component`.
+    /// temperature `temp`, with RNG `seed`, simulating the species
+    /// `components`. The species pair-potential table is precomputed
+    /// here, once.
     pub fn new(
         box_lengths: &[f64],
         temp: f64,
         seed: u32,
-        component: &Component,
+        components: &[Component],
     ) -> Ensemble {
         Ensemble {
             systems: box_lengths
                 .iter()
                 .enumerate()
-                .map(|(id, &length)| System::new(id, length))
+                .map(|(id, &length)| System::new(id, length, components))
                 .collect(),
-            component: component.clone(),
+            components: components.to_vec(),
             beta: 1.0 / temp,
             rng: Mt::new(seed),
         }
@@ -550,9 +700,9 @@ pub(crate) mod testing {
     /// A single-box ensemble with `npart` particles on a simple cubic
     /// lattice, box of edge `box_len`, temperature `temp`, RNG `seed`.
     pub fn test_ensemble(npart: usize, box_len: f64, temp: f64, seed: u32) -> Ensemble {
-        let mut e = Ensemble::new(&[box_len], temp, seed, &Component::new("LJ"));
+        let mut e = Ensemble::new(&[box_len], temp, seed, &[Component::new("LJ")]);
         for position in lattice(npart, box_len) {
-            let particle = e.component.make_particle(position);
+            let particle = e.components[0].make_particle(position, 0);
             e.systems[0].add_particle(particle);
         }
         e
@@ -568,13 +718,13 @@ pub(crate) mod testing {
         temp: f64,
         seed: u32,
     ) -> Ensemble {
-        let mut e = Ensemble::new(&[box_len, box_len], temp, seed, &Component::new("LJ"));
+        let mut e = Ensemble::new(&[box_len, box_len], temp, seed, &[Component::new("LJ")]);
         for position in lattice(n0, box_len) {
-            let particle = e.component.make_particle(position);
+            let particle = e.components[0].make_particle(position, 0);
             e.systems[0].add_particle(particle);
         }
         for position in lattice(n1, box_len) {
-            let particle = e.component.make_particle(position);
+            let particle = e.components[0].make_particle(position, 0);
             e.systems[1].add_particle(particle);
         }
         e
@@ -701,7 +851,7 @@ mod tests {
     #[test]
     fn particle_new_sets_the_properties() {
         let ff = ForceField::lennard_jones(0.5, 2.0, 3.0);
-        let p = Particle::new("Xe", [1.0, 2.0, 3.0], ff);
+        let p = Particle::new("Xe", [1.0, 2.0, 3.0], ff, 0);
         assert_eq!(p.name, "Xe");
         assert_eq!(p.position, [1.0, 2.0, 3.0]);
         assert_eq!(p.mass, 1.0);
@@ -713,7 +863,7 @@ mod tests {
         let mut component = Component::new("LJ");
         component.mass = 2.0;
         component.force_field = ForceField::lennard_jones(0.5, 2.0, 3.0);
-        let p = component.make_particle([0.0; 3]);
+        let p = component.make_particle([0.0; 3], 0);
         assert_eq!(p.name, "LJ");
         assert_eq!(p.mass, 2.0);
         assert_eq!(p.force_field, component.force_field);
@@ -734,14 +884,14 @@ mod tests {
 
     #[test]
     fn system_starts_empty_and_counts_particles() {
-        let mut s = System::new(1, 8.0);
+        let mut s = System::new(1, 8.0, &[Component::new("LJ")]);
         assert_eq!(s.id, 1);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.etotal, 0.0);
         assert_eq!(s.vtotal, 0.0);
         assert_eq!(s.max_cutoff(), 0.0);
-        s.add_particle(Particle::new("LJ", [0.0; 3], ForceField::default()));
-        s.add_particle(Particle::new("LJ", [1.0; 3], ForceField::lennard_jones(1.0, 1.0, 3.0)));
+        s.add_particle(Particle::new("LJ", [0.0; 3], ForceField::default(), 0));
+        s.add_particle(Particle::new("LJ", [1.0; 3], ForceField::lennard_jones(1.0, 1.0, 3.0), 0));
         assert_eq!(s.npart(), 2);
         assert_eq!(s.density(), 2.0 / 512.0);
         assert_eq!(s.max_cutoff(), 3.0);
@@ -749,9 +899,9 @@ mod tests {
 
     #[test]
     fn remove_particle_keeps_the_array_contiguous() {
-        let mut s = System::new(0, 8.0);
+        let mut s = System::new(0, 8.0, &[Component::new("LJ")]);
         for i in 0..3 {
-            s.add_particle(Particle::new("LJ", [i as f64; 3], ForceField::default()));
+            s.add_particle(Particle::new("LJ", [i as f64; 3], ForceField::default(), 0));
         }
         let removed = s.remove_particle(0);
         assert_eq!(removed.position, [0.0; 3]);
@@ -763,15 +913,16 @@ mod tests {
 
     #[test]
     fn ensemble_holds_one_system_per_box() {
-        let e = Ensemble::new(&[8.0, 9.0], 0.5, 42, &Component::new("LJ"));
+        let e = Ensemble::new(&[8.0, 9.0], 0.5, 42, &[Component::new("LJ")]);
         assert_eq!(e.nbox(), 2);
         assert_eq!(e.npart(), 0);
         assert_eq!(e.systems[0].id, 0);
         assert_eq!(e.systems[1].id, 1);
         assert_eq!(e.systems[0].box_.length(), 8.0);
         assert_eq!(e.systems[1].box_.length(), 9.0);
-        assert_eq!(e.component.name, "LJ");
-        assert_eq!(e.component.force_field, ForceField::default());
+        assert_eq!(e.components.len(), 1);
+        assert_eq!(e.components[0].name, "LJ");
+        assert_eq!(e.components[0].force_field, ForceField::default());
         assert_eq!(e.beta, 2.0);
     }
 
@@ -790,7 +941,7 @@ mod tests {
         let mut e = test_ensemble(0, 8.0, 1.0, 1);
         assert_eq!(e.max_cutoff(), 0.0);
         let particle =
-            Particle::new("LJ", [0.0; 3], ForceField::lennard_jones(1.0, 1.0, 4.0));
+            Particle::new("LJ", [0.0; 3], ForceField::lennard_jones(1.0, 1.0, 4.0), 0);
         e.systems[0].add_particle(particle);
         assert_eq!(e.max_cutoff(), 4.0);
     }

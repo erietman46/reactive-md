@@ -24,13 +24,12 @@ use common::argon_ensemble;
 
 fn bench_epart(c: &mut Criterion) {
     let ens = argon_ensemble(1, 256);
-    let ff = ens.component.force_field;
     c.bench_function("epart/256-particles", |b| {
         b.iter(|| {
             ens.systems[0].epart(
                 black_box([12.34, 5.67, 8.90]),
                 black_box(None),
-                black_box(ff),
+                black_box(0),
             )
         })
     });

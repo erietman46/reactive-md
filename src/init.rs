@@ -41,7 +41,7 @@ impl Ensemble {
                 self.random() * bl,
             ];
 
-            let particle = self.component.make_particle(position);
+            let particle = self.components[0].make_particle(position, 0);
             self.systems[ib].add_particle(particle);
         }
 
@@ -70,12 +70,12 @@ impl Ensemble {
                 }
             }
 
-            // The probe is the particle itself: it interacts with its own
+            // The probe is the particle itself, of its own species.
             // force field.
-            let force_field = self.systems[isys].particles[ipart].force_field;
+            let species = self.systems[isys].particles[ipart].species;
 
-            let (_, uold) = self.systems[isys].epart(old, Some(ipart), force_field);
-            let (_, unew) = self.systems[isys].epart(new, Some(ipart), force_field);
+            let (_, uold) = self.systems[isys].epart(old, Some(ipart), species);
+            let (_, unew) = self.systems[isys].epart(new, Some(ipart), species);
 
             if accept(&mut self.rng, (-0.5 * (unew - uold)).exp()) {
                 self.systems[isys].particles[ipart].position = new;
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 42, &Component::new("LJ"));
+        let mut s = Ensemble::new(&[8.0], 1.0, 42, &[Component::new("LJ")]);
         s.init(27);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn empty_system_initializes_cleanly() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 1, &Component::new("LJ"));
+        let mut s = Ensemble::new(&[8.0], 1.0, 1, &[Component::new("LJ")]);
         s.init(0);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);

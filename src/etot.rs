@@ -1,10 +1,13 @@
 //! Port of `FORTRAN/Source/etot.f`: total energy of a box.
 
-use crate::system::{ForceField, System};
+use crate::system::System;
 
 impl System {
     /// Compute the total energy and virial of this system.
     /// Returns `(vir, upot)`.
+    ///
+    /// The pair parameters come from the precomputed species table - no
+    /// mixing rules or cut-off constants are evaluated in this loop.
     pub fn etot(&self) -> (f64, f64) {
         let mut upot = 0.0;
         let mut vir = 0.0;
@@ -14,12 +17,9 @@ impl System {
 
         for i in 0..self.particles.len() {
             for j in i + 1..self.particles.len() {
-                // Pair force field with the Lorentz-Berthelot combining
-                // rules.
-                let pair = ForceField::combine(
-                    &self.particles[i].force_field,
-                    &self.particles[j].force_field,
-                );
+                // The precomputed kernel of the two species.
+                let pair =
+                    &self.pair_potentials[self.particles[i].species][self.particles[j].species];
 
                 let mut dx = self.particles[i].position[0] - self.particles[j].position[0];
                 let mut dy = self.particles[i].position[1] - self.particles[j].position[1];
@@ -57,7 +57,7 @@ impl System {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
-    use crate::system::{ForceField, LennardJones, WangFrenkel};
+    use crate::system::{Component, Ensemble, ForceField, LennardJones, WangFrenkel};
 
     #[test]
     fn single_pair() {
@@ -74,17 +74,25 @@ mod tests {
 
     #[test]
     fn mixed_force_fields_combine_pairwise() {
-        let mut s = test_ensemble(2, 20.0, 1.0, 1);
-        s.systems[0].particles[0].position = [0.0; 3];
-        s.systems[0].particles[1].position = [2.0, 0.0, 0.0];
-        s.systems[0].particles[1].force_field = ForceField::lennard_jones(4.0, 2.0, 3.0);
+        // Two species: etot must use the precomputed cross pair of the
+        // species table (Lorentz-Berthelot mixing).
+        let a = Component {
+            name: "A".to_string(),
+            mass: 1.0,
+            force_field: ForceField::lennard_jones(1.0, 1.0, 3.0),
+        };
+        let b = Component {
+            name: "B".to_string(),
+            mass: 2.0,
+            force_field: ForceField::lennard_jones(4.0, 2.0, 3.0),
+        };
+        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[a.clone(), b.clone()]);
+        s.systems[0].add_particle(a.make_particle([0.0; 3], 0));
+        s.systems[0].add_particle(b.make_particle([2.0, 0.0, 0.0], 1));
 
         let (vir, upot) = s.systems[0].etot();
 
-        let pair = ForceField::combine(
-            &s.systems[0].particles[0].force_field,
-            &s.systems[0].particles[1].force_field,
-        );
+        let pair = ForceField::combine(&a.force_field, &b.force_field);
         let lj = LennardJones::new(pair.epsilon(), pair.sigma(), pair.cutoff());
         let x = (lj.sigma / 2.0f64).powi(6);
         assert!((upot - (4.0 * lj.epsilon * x * (x - 1.0) - lj.cutoff_energy())).abs() < 1e-12);
@@ -93,12 +101,14 @@ mod tests {
 
     #[test]
     fn wang_frenkel_pairs_counted_by_etot() {
-        let mut s = test_ensemble(2, 20.0, 1.0, 1);
-        s.systems[0].particles[0].position = [0.0; 3];
-        s.systems[0].particles[1].position = [4.0, 0.0, 0.0];
-        let ff = ForceField::wang_frenkel(119.8, 3.405, 6.0);
-        s.systems[0].particles[0].force_field = ff;
-        s.systems[0].particles[1].force_field = ff;
+        let component = Component {
+            name: "Ar".to_string(),
+            mass: 39.948,
+            force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
+        };
+        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[component.clone()]);
+        s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
+        s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));
 
         let (vir, upot) = s.systems[0].etot();
 
@@ -127,8 +137,7 @@ mod tests {
         let mut sum_u = 0.0;
         let mut sum_v = 0.0;
         for i in 0..s.systems[0].npart() {
-            let ff = s.systems[0].particles[i].force_field;
-            let (v, u) = s.systems[0].epart(s.systems[0].particles[i].position, Some(i), ff);
+            let (v, u) = s.systems[0].epart(s.systems[0].particles[i].position, Some(i), s.systems[0].particles[i].species);
             sum_u += u;
             sum_v += v;
         }

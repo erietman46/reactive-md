@@ -48,12 +48,12 @@ fn pair_ensemble(r_star: f64, t_star: f64, box_star: f64) -> Ensemble {
         &[units.reduced_length_to_angstrom(box_star)],
         units.reduced_temperature_to_kelvin(t_star),
         1,
-        &component,
+        &[component.clone()],
     );
     let r = units.reduced_length_to_angstrom(r_star);
-    ens.systems[0].add_particle(Particle::new("Ar", [0.0; 3], component.force_field));
+    ens.systems[0].add_particle(Particle::new("Ar", [0.0; 3], component.force_field, 0));
     ens.systems[0]
-        .add_particle(Particle::new("Ar", [r, 0.0, 0.0], component.force_field));
+        .add_particle(Particle::new("Ar", [r, 0.0, 0.0], component.force_field, 0));
     ens
 }
 

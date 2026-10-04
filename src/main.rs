@@ -184,7 +184,7 @@ fn run(input: Settings) {
     // randomnumber.f / ran_uniform.f.
     let seed = input.random_seed.unwrap_or_else(time_seed);
 
-    let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &input.component);
+    let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &[input.component.clone()]);
 
     // Like ran_uniform.f: print ten random numbers when the RNG starts.
     println!();
@@ -218,7 +218,7 @@ fn run(input: Settings) {
                 coords::read_box(&path, input.restart.format).unwrap_or_else(|e| panic!("{e}"));
             ens.systems[b].box_.set_length(box_len);
             for &pos in &positions {
-                let particle = ens.component.make_particle(pos);
+                let particle = ens.components[0].make_particle(pos, 0);
                 ens.systems[b].add_particle(particle);
             }
         }

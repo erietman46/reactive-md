@@ -1,5 +1,12 @@
 //! Port of `FORTRAN/Source/swap_add.f`, `swap_rem.f` and `swap_gibbs.f`:
 //! particle swap moves for the grand-canonical (muVT) and Gibbs ensembles.
+//!
+//! The probes run through the Verlet machinery of `crate::verlet`: the
+//! removal and Gibbs-deletion probes are existing particles (gathered over
+//! their neighbor list), the insertion probes test arbitrary positions
+//! (the cell grid). Every accepted insertion or removal reorders the
+//! packed particle array, so the lists of the affected systems are
+//! invalidated and rebuilt on the next probe.
 
 use crate::accept::accept;
 use crate::selectint::selectint;
@@ -14,6 +21,11 @@ impl Ensemble {
             return 0;
         }
         selectint(&mut self.rng, self.components.len())
+    }
+
+    /// Ensure a fresh neighbor list of system `isys` for a swap probe.
+    fn ensure_list(&mut self, isys: usize) {
+        self.systems[isys].ensure_neighbor_list(self.max_displacement);
     }
 
     /// Add a particle in the grand-canonical ensemble
@@ -31,8 +43,10 @@ impl Ensemble {
             self.random() * bl,
         ];
 
-        // The probe is the particle to be inserted, of species `species`.
-        let (virnew, unew) = self.systems[0].epart(position, None, species);
+        // The probe is the particle to be inserted, of species `species`,
+        // at an arbitrary position: served by the cell grid.
+        self.ensure_list(0);
+        let (virnew, unew) = self.systems[0].epart_cells(position, species);
 
         // FORTRAN: Dexp(-Beta*Unew)*Beta*Press*(Box(1)**3)/Dble(1+Npart)
         // In a mixture the fugacity and the particle count are those of
@@ -77,9 +91,11 @@ impl Ensemble {
 
         av[1] += 1.0;
 
-        // The probe is the removed particle, of its own species.
+        // The probe is the removed particle, of its own species:
+        // gathered over its Verlet-list neighbors.
         let species = self.systems[0].particles[ipart].species;
-        let (virold, uold) = self.systems[0].epart(position, Some(ipart), species);
+        self.ensure_list(0);
+        let (virold, uold) = self.systems[0].epart_list(ipart, position, species);
 
         // FORTRAN: Dble(Npart)/((Box(1)**3)*Press*Beta*Dexp(-Beta*Uold))
         let factor = self.systems[0].npart_of_species(species) as f64
@@ -124,9 +140,13 @@ impl Ensemble {
         let position = self.systems[idel].particles[ipart].position;
 
         // The probe is the swapped particle, of its own species, which it
-        // keeps in the receiving box.
+        // keeps in the receiving box: the deletion probe is gathered over
+        // its Verlet-list neighbors in the donor box, the insertion probe
+        // tests an arbitrary position of the receiving box (cell grid).
         let species = self.systems[idel].particles[ipart].species;
-        let (virdel, upotdel) = self.systems[idel].epart(position, Some(ipart), species);
+        self.ensure_list(idel);
+        self.ensure_list(iadd);
+        let (virdel, upotdel) = self.systems[idel].epart_list(ipart, position, species);
 
         let bl = self.systems[iadd].box_.length();
         let new_position = [
@@ -135,7 +155,7 @@ impl Ensemble {
             self.random() * bl,
         ];
 
-        let (viradd, upotadd) = self.systems[iadd].epart(new_position, None, species);
+        let (viradd, upotadd) = self.systems[iadd].epart_cells(new_position, species);
 
         // FORTRAN acceptance factor; in a mixture the particle counts are
         // those of the swapped species.

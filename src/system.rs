@@ -32,6 +32,7 @@
 //! through the Boltzmann constant.
 
 use crate::selectint::selectint;
+use crate::verlet::VerletList;
 use rand::RngExt;
 use rand_mt::Mt;
 
@@ -520,6 +521,11 @@ pub struct System {
     /// the kernel of species `i` and `j`): the same table is shared by
     /// every system, built once from the components at construction.
     pub pair_potentials: Vec<Vec<PairPotential>>,
+    /// The Verlet neighbor list of this system (see `verlet.rs`):
+    /// derived, rebuildable state - the positions above stay the single
+    /// source of truth. Rebuilt lazily: a dirty or stale list is
+    /// rebuilt by the next `ensure_neighbor_list`.
+    pub verlet: VerletList,
     /// Total energy of the system in Kelvin (`Etotal`).
     pub etotal: f64,
     /// Total virial of the system in Kelvin (`Vtotal`).
@@ -535,6 +541,7 @@ impl System {
             box_: SimulationBox::new(length),
             particles: Vec::new(),
             pair_potentials: PairPotential::table(components),
+            verlet: VerletList::default(),
             etotal: 0.0,
             vtotal: 0.0,
         }
@@ -553,16 +560,26 @@ impl System {
             .count()
     }
 
-    /// Add a particle to this system.
+    /// Add a particle to this system. The Verlet list no longer
+    /// reflects the packed array, so it is marked dirty (see
+    /// `verlet.rs`).
     pub fn add_particle(&mut self, particle: Particle) {
+        // The Verlet list is index-based and this appends - it goes
+        // stale; the cell grid folds the new particle in O(1) instead.
+        self.verlet.valid = false;
         self.particles.push(particle);
+        self.note_inserted();
     }
 
     /// Remove the particle with local index `index`, moving the last
     /// particle into its slot so the array stays contiguous, and return
-    /// the removed particle.
+    /// the removed particle. The reordering invalidates the Verlet
+    /// list; the cell grid is relinked in O(1) (see `verlet.rs`).
     pub fn remove_particle(&mut self, index: usize) -> Particle {
-        self.particles.swap_remove(index)
+        self.verlet.valid = false;
+        let removed = self.particles.swap_remove(index);
+        self.note_removed(index);
+        removed
     }
 
     /// Number density: particles per cubic Angstrom.
@@ -593,6 +610,16 @@ pub struct Ensemble {
     /// 1 / temperature in 1/Kelvin (`Beta`): with energies expressed in
     /// Kelvin, `exp(-beta * U)` is dimensionless.
     pub beta: f64,
+    /// The maximum displacement of the trial moves
+    /// (`MaximumDisplacement` in Angstrom). It sets the Verlet-list
+    /// skin policy of the probes that do not displace themselves
+    /// (swap insertions and removals, the Widom insertions): the
+    /// displacement moves derive their policy from their own `delta`
+    /// argument. The default 0.5 is the equilibration displacement of
+    /// `init.f` (whose equilibration moves also run through the
+    /// list); the driver sets it from the input's
+    /// `MaximumDisplacement`.
+    pub max_displacement: f64,
     /// Random number generator (MT19937 via the `rand_mt` crate).
     pub rng: Mt,
 }
@@ -616,6 +643,7 @@ impl Ensemble {
                 .collect(),
             components: components.to_vec(),
             beta: 1.0 / temp,
+            max_displacement: 0.5,
             rng: Mt::new(seed),
         }
     }

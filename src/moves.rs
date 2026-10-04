@@ -1,4 +1,8 @@
 //! Port of `FORTRAN/Source/move.f`: displace a randomly selected particle.
+//!
+//! The pair energies of the trial come from the Verlet neighbor list
+//! (`crate::verlet`): the trial displacement stays inside the skin of
+//! the list, so no rebuild is forced by a trial itself.
 
 use crate::accept::accept;
 use crate::system::Ensemble;
@@ -35,11 +39,15 @@ impl Ensemble {
             }
         }
 
-        // The probe is the particle itself, of its own species.
+        // The probe is the particle itself, of its own species. The pair
+        // energy is gathered over the Verlet-list neighbors of the
+        // particle instead of all particles (the trial displacement
+        // stays inside the skin of the list, see `verlet.rs`).
         let species = self.systems[isys].particles[ipart].species;
 
-        let (virold, uold) = self.systems[isys].epart(old, Some(ipart), species);
-        let (virnew, unew) = self.systems[isys].epart(new, Some(ipart), species);
+        self.systems[isys].ensure_neighbor_list(delta);
+        let (virold, uold) = self.systems[isys].epart_list(ipart, old, species);
+        let (virnew, unew) = self.systems[isys].epart_list(ipart, new, species);
 
         let laccept = accept(&mut self.rng, (-self.beta * (unew - uold)).exp());
 
@@ -49,10 +57,16 @@ impl Ensemble {
         if laccept {
             av[0] += 1.0;
 
+            // The physical displacement is the trial offset (the wrap
+            // back into the box does not change any pair distance);
+            // one add per acceptance drives the rebuild trigger.
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+
             let sys = &mut self.systems[isys];
             sys.etotal += unew - uold;
             sys.vtotal += virnew - virold;
 
+            sys.note_accepted_move(ipart, dist);
             sys.particles[ipart].position = new;
         }
     }

@@ -22,6 +22,7 @@ impl Ensemble {
 
         for sys in &mut self.systems {
             sys.particles.clear();
+            sys.invalidate_neighbor_list();
         }
 
         // Generate random coordinates and place particles in a box.
@@ -74,13 +75,20 @@ impl Ensemble {
             }
 
             // The probe is the particle itself, of its own species.
-            // force field.
+            // force field. Like the production moves the pair energy
+            // is gathered over the Verlet-list neighbors of the
+            // particle (the equilibration displacement is 0.5 per axis,
+            // as it is in init.f).
             let species = self.systems[isys].particles[ipart].species;
 
-            let (_, uold) = self.systems[isys].epart(old, Some(ipart), species);
-            let (_, unew) = self.systems[isys].epart(new, Some(ipart), species);
+            const EQUIL_DELTA: f64 = 0.5;
+            self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
+            let (_, uold) = self.systems[isys].epart_list(ipart, old, species);
+            let (_, unew) = self.systems[isys].epart_list(ipart, new, species);
 
             if accept(&mut self.rng, (-0.5 * (unew - uold)).exp()) {
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                self.systems[isys].note_accepted_move(ipart, dist);
                 self.systems[isys].particles[ipart].position = new;
             }
         }

@@ -18,4 +18,5 @@ pub mod selectint;
 pub mod swap;
 pub mod system;
 pub mod units;
+pub mod verlet;
 pub mod volume;

@@ -103,6 +103,10 @@ impl Sampler {
         if iensemble != 3 {
             let nb = if iensemble == 4 { 2 } else { 1 };
             for j in 0..nb {
+                // The insertion probes test arbitrary positions: they
+                // are served by the cell grid of the Verlet list (see
+                // `verlet.rs`), which is ensured once per box here.
+                ens.systems[j].ensure_neighbor_list(ens.max_displacement);
                 for s in 0..ens.components.len() {
                     let ns: usize = ens
                         .systems
@@ -117,7 +121,7 @@ impl Sampler {
                             ens.random() * bl,
                         ];
 
-                        let (_vir, up) = ens.systems[j].epart(position, None, s);
+                        let (_vir, up) = ens.systems[j].epart_cells(position, s);
 
                         self.avmu1[s][j] += ens.systems[j].box_.volume()
                             / ((ens.systems[j].npart_of_species(s) + 1) as f64)

@@ -1,0 +1,1487 @@
+//! The cell-accelerated Verlet neighbor list (performance TODO item 3).
+//!
+//! `epart` scans all N particles of a system while only the ones within
+//! the cut-off contribute (~51 of 256 at liquid density). This module
+//! hosts, per [`System`], a Verlet list of all pairs closer than the
+//! list radius `rcut + skin`, so the pair energy of one particle reduces
+//! to a gather over its neighbors.
+//!
+//! The list lives on the [`System`] as `system.verlet` ([`VerletList`]):
+//!
+//! - two flat arrays in a CSR layout, not per-particle `Vec`s:
+//!   `neighbors` (neighbor indices, in cell-sorted order so the gather
+//!   stays cache-friendly) and `offsets` (start of each particle's
+//!   neighbors - the per-particle counter);
+//! - a per-particle `displacement_since_rebuild` accumulator of |delta r|
+//!   of accepted moves (one add per acceptance) and its running maximum,
+//!   which triggers a rebuild when it exceeds the skin threshold;
+//! - a flat cell grid (the rebuild engine): the list is rebuilt by a
+//!   counting sort of the particles into cells of half the list
+//!   radius, so a `(2*reach+1)^3` stencil (reach = ceil(radius/cell))
+//!   covers the whole list sphere while scanning ~2.5x less candidates
+//!   than the classic cells-of-the-radius layout (its 27-cell cube
+//!   wraps six sphere volumes around every particle). A pure cell list
+//!   would lose at this scale (the cells hold more candidates than
+//!   there are particles); the cells are only the rebuild engine, the
+//!   list is what the hot loop gathers over.
+//!
+//! The positions stay the ground truth: the list is *derived*, rebuildable
+//! state (never a second source of truth).
+//!
+//! # Skin correctness
+//!
+//! A list built with radius `rlist` is valid while every particle has
+//! moved at most `threshold` (its accumulated displacement since the
+//! rebuild) - so the pair-distance error of a probe of an existing
+//! particle is at most `d_i + d_j <= 2 x threshold`. A *displacement
+//! trial* probes particle `i` at `position + t`, where `|t|` can reach
+//! `tmax = sqrt(3) * MaximumDisplacement` (the trial draws one
+//! `[-delta, delta]` offset per axis), which adds one more term:
+//!
+//! `rlist = rcut + 2 * threshold + tmax`
+//!
+//! so trial moves at `r_old +- delta` stay valid against the list
+//! without rebuilds. (The bare `rcut + 2 * MaximumDisplacement` skin of
+//! the original proposal under-counts the trial norm by `sqrt(3) - 1`;
+//! the formula above is the exact bound.)
+//!
+//! # The skin-rebuild trade-off
+//!
+//! The threshold is the amortization knob: a small threshold means a
+//! short neighbor list but frequent rebuilds, a large one the opposite.
+//! Two constraints shape it:
+//!
+//! - the trigger is a *global* maximum, and the counters accumulate
+//!   one accepted move at a time on random particles - so rebuilds
+//!   happen after roughly `N * threshold / <|delta r|>` acceptances,
+//!   and a threshold below one full-size move (`sqrt(3) * delta`, the
+//!   largest a single acceptance can add) would rebuild after almost
+//!   every other acceptance;
+//! - a list radius beyond half the box is pointless (it would hold
+//!   every pair already), so the threshold is capped at
+//!   `(box/2 - rcut - tmax) / 2`.
+//!
+//! The default is [`VerletList::DEFAULT_SKIN_MOVES`] full-size moves,
+//! measured on the displacement sweeps of the benchmark workload (see
+//! the tuning note in the repository README).
+//!
+//! # When the list is not worth it
+//!
+//! The skin pushes the list radius to a fixed fraction of the box: a
+//! trial displacement of `delta` per axis needs a skin of at least
+//! `3 * sqrt(3) * delta` no matter what. When the sphere of the list
+//! radius holds more than [`MAX_LIST_FRACTION`] of the box volume -
+//! a quarter to a half of all particles, as happens for large
+//! displacements relative to the cut-off (the reduced-unit comparison
+//! cases: `delta = 0.5 sigma` against `rcut = 2.5 sigma`) or for small
+//! boxes - the gather saves less than the rebuild costs, and the
+//! measured sweep is *slower* than the plain full scan. There the
+//! list disables itself: [`System::ensure_neighbor_list`] leaves it
+//! invalid and [`System::epart_list`]/[`System::epart_cells`] fall
+//! back to the full scan of [`System::epart`], so the code runs at
+//! exactly its pre-list speed instead of a regression.
+//!
+//! An insertion probe (Widom, muVT/Gibbs swap) tests an arbitrary
+//! position with no displacement history of its own, so its error is
+//! just `d_j <= threshold` - well inside the same list sphere. It is
+//! served by the same cell grid ([`System::epart_cells`]): every
+//! particle that can interact with the probe was within
+//! `rcut + threshold <= radius <= reach * cell size` of it at build
+//! time, so the stencil around the probe finds it. Where the grid is
+//! too coarse to help (fewer than `2*reach+1` cells per dimension) the
+//! probe degenerates to the full scan of `epart`, which is what those
+//! sizes want anyway.
+//!
+//! # Invalidation
+//!
+//! Insertion and removal (muVT, Gibbs swaps) reorder the packed
+//! particle array, so they invalidate the index-based CSR list - but
+//! *not* the cell grid: [`System::note_inserted`] pushes the appended
+//! particle onto its cell chain and [`System::note_removed`] relinks
+//! the doubly linked chains in O(1) (the moved particle keeps its
+//! position and therefore its cell). A swap-heavy ensemble would
+//! otherwise rebuild per accepted swap - measured slower than the
+//! full scan - while with the live grid its probes run from the grid
+//! (a few times the list length, but far below the full scan) until
+//! the drift counters trigger the next rebuild anyway. Rebuilds are
+//! thus *geometry*-driven: a dirty grid (first build, accepted volume
+//! move) or drifted counters. An accepted volume move rescales every
+//! position uniformly - per-particle counters cannot see that the
+//! *pair* distances contracted - so it dirties list and grid as a
+//! whole. A rejected volume move restores the exact old positions,
+//! so it invalidates nothing.
+
+use crate::system::System;
+
+/// `sqrt(3)`: the norm of a trial displacement with per-axis maximum
+/// `delta` (all three axes at the extreme).
+const SQRT_3: f64 = 1.732_050_807_568_877_2;
+
+/// The largest fraction of the box volume the list sphere may cover
+/// before the list disables itself (see the module docs): with a
+/// quarter of the box inside the sphere the gather still saves more
+/// than a rebuild costs, with half of it (the small-box cap) the
+/// measured sweeps lose ~30% against the full scan.
+pub const MAX_LIST_FRACTION: f64 = 0.35;
+
+/// The stencil cube must cover less than this fraction of the box
+/// before the chain walk of the cell grid beats the contiguous full
+/// scan (a chain hop per candidate against a sequential read): with a
+/// large skin relative to the box - the physical-unit argon
+/// workloads, radius ~ 40% of the box - the 5x5x5 stencil holds
+/// nearly every particle, and the contiguous loops win.
+const MAX_STENCIL_FRACTION: f64 = 0.5;
+
+/// Push `j` into the neighbor array of the rebuild if `i` and `j` are
+/// closer than the list radius (minimum image). A free function so the
+/// rebuild can read the grid and push neighbors with disjoint borrows;
+/// the positions come from the SoA scratch of the rebuild.
+fn push_neighbor(
+    neighbors: &mut Vec<u32>,
+    soa: &[f64],
+    i: usize,
+    j: usize,
+    r2list: f64,
+    bl: f64,
+) {
+    let pi = [soa[3 * i], soa[3 * i + 1], soa[3 * i + 2]];
+    if image_distance2_soa(soa, j, pi, bl) < r2list {
+        neighbors.push(j as u32);
+    }
+}
+
+/// The minimum-image distance squared between a position in the SoA
+/// scratch layout `(x0, y0, z0, x1, ...)` and a packed position, in a
+/// cubic box of edge `bl`.
+fn image_distance2_soa(pos: &[f64], j: usize, b: [f64; 3], bl: f64) -> f64 {
+    let half = 0.5 * bl;
+    let mut dx = pos[3 * j] - b[0];
+    let mut dy = pos[3 * j + 1] - b[1];
+    let mut dz = pos[3 * j + 2] - b[2];
+    if dx > half {
+        dx -= bl;
+    } else if dx < -half {
+        dx += bl;
+    }
+    if dy > half {
+        dy -= bl;
+    } else if dy < -half {
+        dy += bl;
+    }
+    if dz > half {
+        dz -= bl;
+    } else if dz < -half {
+        dz += bl;
+    }
+    dx * dx + dy * dy + dz * dz
+}
+
+/// The Verlet neighbor list of one system (see the module docs). Built
+/// and owned by [`System`]; the particle positions remain the single
+/// source of truth, the list is derived state.
+#[derive(Debug, Clone)]
+pub struct VerletList {
+    /// The neighbor indices of all particles in a CSR layout: the
+    /// neighbors of particle `i` are `neighbors[offsets[i]..offsets[i+1]]`.
+    /// Stored in cell-sorted order (the order of the build-time cell
+    /// grid), so the `epart` gather stays cache-friendly.
+    pub neighbors: Vec<u32>,
+    /// The CSR offsets: `offsets[i]` is the start of the neighbors of
+    /// particle `i` in `neighbors` (`offsets.len() == npart + 1`).
+    pub offsets: Vec<u32>,
+    /// The accumulated |delta r| of accepted moves per particle since
+    /// the last rebuild (one `f64` add per acceptance).
+    pub displacement_since_rebuild: Vec<f64>,
+    /// The running maximum of `displacement_since_rebuild`: the
+    /// rebuild trigger, kept as a plain field so the check is O(1).
+    pub displacement_max: f64,
+    /// Whether the list reflects the current particles (`false` after
+    /// an insertion, a removal or an accepted volume move - the probes
+    /// then fall back to the cell grid or the full scan).
+    pub valid: bool,
+    /// Whether the cell grid reflects the current particles and
+    /// geometry: `false` until the first rebuild, after an accepted
+    /// volume move, and while the volume-fraction cutoff disables the
+    /// list. Insertions and removals do *not* dirty it - they update
+    /// it in O(1) ([`System::note_inserted`], [`System::note_removed`]),
+    /// so a swap-heavy ensemble keeps serving probes from the grid
+    /// instead of rebuilding the list per acceptance.
+    pub grid_valid: bool,
+    /// The list radius the current list was built with.
+    pub radius: f64,
+    /// The displacement threshold the current list is fresh for.
+    pub threshold: f64,
+    /// The skin width in full-size trial displacements
+    /// (`sqrt(3) * MaximumDisplacement`): the amortization knob of the
+    /// rebuild trigger (see the module docs). The default is
+    /// [`VerletList::DEFAULT_SKIN_MOVES`].
+    pub skin_moves: f64,
+    /// The number of rebuilds (statistics and testing).
+    pub rebuilds: u64,
+    /// Cells per dimension of the build-time cell grid
+    /// (`0` = no grid yet).
+    pub cell_nc: usize,
+    /// Stencil reach of the build-time cell grid in cells
+    /// (`ceil(radius/cell size)`): the grid stencil and the
+    /// [`System::epart_cells`] probe both scan the
+    /// `(2*reach+1)^3` cells around a position (`0` = no grid yet).
+    pub cell_reach: usize,
+    /// The head of the per-cell particle chain of the cell grid
+    /// (build-time positions; `-1` = empty cell). Length `nc^3`.
+    pub cell_head: Vec<i32>,
+    /// The next particle of the cell-grid chain of each particle
+    /// (`-1` = chain end).
+    pub cell_next: Vec<i32>,
+    /// The previous particle of the cell-grid chain of each particle
+    /// (`-1` = chain head): with `cell_next` a doubly linked list, so a
+    /// removal can relink its chain in O(1).
+    pub cell_prev: Vec<i32>,
+    /// The build-time cell of each particle: the grid places particles
+    /// by their position *at build time* (a drifted particle sits in
+    /// its build-time cell until the next rebuild - the stencil reach
+    /// covers the drift). Maintained in O(1) on insertion and removal.
+    pub particle_cell: Vec<u32>,
+    /// The positions in SoA layout `(x0, y0, z0, x1, ...)` of the
+    /// rebuild (build-time positions): the pair checks of the rebuild
+    /// then read sequentially instead of striding through the packed
+    /// particles. A reused buffer.
+    pub scratch_positions: Vec<f64>,
+}
+
+impl Default for VerletList {
+    fn default() -> VerletList {
+        VerletList {
+            neighbors: Vec::new(),
+            offsets: Vec::new(),
+            displacement_since_rebuild: Vec::new(),
+            displacement_max: 0.0,
+            valid: false,
+            grid_valid: false,
+            radius: 0.0,
+            threshold: 0.0,
+            skin_moves: VerletList::DEFAULT_SKIN_MOVES,
+            rebuilds: 0,
+            cell_nc: 0,
+            cell_reach: 0,
+            cell_head: Vec::new(),
+            cell_next: Vec::new(),
+            cell_prev: Vec::new(),
+            particle_cell: Vec::new(),
+            scratch_positions: Vec::new(),
+        }
+    }
+}
+
+impl VerletList {
+    /// The default skin width in full-size trial displacements
+    /// (`sqrt(3) * MaximumDisplacement`): measured on the criterion
+    /// displacement sweeps of the benchmark workload (argon at liquid
+    /// density, `cargo bench --bench mc`) as the best all-round
+    /// trade-off between list length and rebuild frequency - 1.6x the
+    /// full scan at 1024 particles and 1.75x at 2048. At 256 particles
+    /// the box caps the skin and the list covers half the box, so it
+    /// disables itself (see [`MAX_LIST_FRACTION`]). The ignored test
+    /// `skin_tuning_experiment` re-measures the trade-off.
+    pub const DEFAULT_SKIN_MOVES: f64 = 3.0;
+
+    /// The number of neighbors of particle `index`.
+    pub fn count(&self, index: usize) -> usize {
+        (self.offsets[index + 1] - self.offsets[index]) as usize
+    }
+
+    /// The neighbors of particle `index`.
+    pub fn neighbors_of(&self, index: usize) -> &[u32] {
+        &self.neighbors[self.offsets[index] as usize..self.offsets[index + 1] as usize]
+    }
+}
+
+impl System {
+    /// The largest cut-off radius among the species pairs of this
+    /// system (the pair table is small, so this is cheap). The list
+    /// radius is derived from it; no pair's cut-off exceeds it, since
+    /// Lorentz-Berthelot mixing takes the smaller of the two.
+    pub fn max_pair_cutoff(&self) -> f64 {
+        self.pair_potentials
+            .iter()
+            .flatten()
+            .map(|p| p.cutoff())
+            .fold(0.0, f64::max)
+    }
+
+    /// The Verlet list policy for trial displacements of at most
+    /// `delta` per axis: the threshold is `skin_moves` full-size moves
+    /// (`sqrt(3) * delta` each), capped so the list radius stays within
+    /// half the box (a fatter list would hold every pair already);
+    /// the radius follows from the exact skin bound
+    /// `rcut + 2 * threshold + sqrt(3) * delta` (see the module docs).
+    /// Returns `(radius, threshold)`.
+    pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
+        let rcut = self.max_pair_cutoff();
+        let tmax = SQRT_3 * delta;
+        let half = 0.5 * self.box_.length();
+        let cap = ((half - rcut - tmax) / 2.0).max(0.0);
+        let threshold = (self.verlet.skin_moves * tmax).min(cap);
+        (rcut + 2.0 * threshold + tmax, threshold)
+    }
+
+    /// The Verlet list radius of the current policy (see
+    /// [`System::verlet_policy`]).
+    pub fn verlet_radius(&self, delta: f64) -> f64 {
+        self.verlet_policy(delta).0
+    }
+
+    /// Ensure that a valid, fresh neighbor list exists for trial
+    /// displacements of at most `delta` per axis (the policy of
+    /// [`System::verlet_policy`]): rebuild if the list is dirty, if any
+    /// particle has drifted more than the threshold since the last
+    /// rebuild, or if the list was built for another radius.
+    pub fn ensure_neighbor_list(&mut self, delta: f64) {
+        let (radius, threshold) = self.verlet_policy(delta);
+
+        // Not worth it: the list sphere holds more than
+        // `MAX_LIST_FRACTION` of the box, the gather cannot pay for
+        // the rebuild. Leave list and grid invalid - the probes fall
+        // back to the full scan, the pre-list speed.
+        let bl = self.box_.length();
+        let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / bl.powi(3);
+        if fraction > MAX_LIST_FRACTION {
+            self.verlet.valid = false;
+            self.verlet.grid_valid = false;
+            return;
+        }
+
+        // The rebuild triggers are the *geometry* ones: a dirty grid
+        // (first build, accepted volume move, disabled) or drifted
+        // counters. A dirty list alone does not trigger: insertions and
+        // removals dirty it per acceptance (a swap-heavy ensemble
+        // rebuilds per accepted swap otherwise - measured slower than
+        // the full scan), so the list-serving probes fall back to the
+        // still-live cell grid until the drift budget runs out anyway.
+        let verlet = &self.verlet;
+        let stale = verlet.displacement_max > threshold;
+        let other_radius = (verlet.radius - radius).abs() > 1e-12;
+        if !verlet.grid_valid || stale || other_radius {
+            self.rebuild_neighbor_list(radius, threshold);
+        }
+    }
+
+    /// Mark list and grid as needing a rebuild (the next
+    /// [`System::ensure_neighbor_list`] rebuilds both). Called at the
+    /// start of [`Ensemble::init`](crate::system::Ensemble::init) and
+    /// after an accepted volume move - the two events that change the
+    /// geometry itself. Insertions and removals do *not* call this:
+    /// they update the live grid in O(1) instead
+    /// ([`System::note_inserted`], [`System::note_removed`]) and only
+    /// dirty the list.
+    pub fn invalidate_neighbor_list(&mut self) {
+        self.verlet.valid = false;
+        self.verlet.grid_valid = false;
+    }
+
+    /// Record the |delta r| of an accepted displacement of particle
+    /// `index`: one add per acceptance, and the running maximum is the
+    /// rebuild trigger.
+    pub fn note_accepted_move(&mut self, index: usize, distance: f64) {
+        let verlet = &mut self.verlet;
+        if let Some(d) = verlet.displacement_since_rebuild.get_mut(index) {
+            *d += distance;
+            verlet.displacement_max = verlet.displacement_max.max(*d);
+        }
+    }
+
+    /// Rebuild the list (and the cell grid it is built from) with the
+    /// policy `(radius, threshold)`. All buffers are reused: after the
+    /// first rebuilds this allocates nothing (see `tests/memory.rs`).
+    fn rebuild_neighbor_list(&mut self, radius: f64, threshold: f64) {
+        let bl = self.box_.length();
+        let System {
+            verlet, particles, ..
+        } = self;
+        let n = particles.len();
+
+        verlet.valid = true;
+        verlet.grid_valid = true;
+        verlet.radius = radius;
+        verlet.threshold = threshold;
+        verlet.displacement_max = 0.0;
+        verlet.displacement_since_rebuild.clear();
+        verlet.displacement_since_rebuild.resize(n, 0.0);
+        verlet.offsets.clear();
+        verlet.offsets.resize(n + 1, 0);
+        verlet.neighbors.clear();
+        verlet.rebuilds += 1;
+
+        if n == 0 {
+            verlet.cell_nc = 0;
+            verlet.cell_reach = 0;
+            verlet.cell_head.clear();
+            verlet.cell_next.clear();
+            verlet.cell_prev.clear();
+            verlet.particle_cell.clear();
+            return;
+        }
+
+        // The cell grid: half the list radius per cell, so a
+        // `(2*reach+1)^3` stencil (reach = ceil(radius/cell)) covers the
+        // list sphere while scanning ~2.5x fewer candidates than cells
+        // of the full radius (their 27-cell cube wraps six sphere
+        // volumes around every particle - the rebuild is O(N) in the
+        // candidates, so the wrapping is the cost). At most one cell
+        // per particle per dimension (more cells than particles is pure
+        // overhead), at least one.
+        let nc = if radius > 0.0 {
+            ((bl / (0.5 * radius)).floor() as usize).min(n).max(1)
+        } else {
+            1
+        };
+        let cell_size = bl / nc as f64;
+        // The stencil reach: the sphere of the list radius around any
+        // position in a cell reaches at most `reach` cells in every
+        // direction.
+        let reach = if radius > 0.0 {
+            (radius / cell_size).ceil() as usize
+        } else {
+            1
+        };
+        verlet.cell_reach = reach;
+        // The build-time positions in SoA layout: every distance check
+        // of the rebuild reads them sequentially.
+        verlet.scratch_positions.clear();
+        verlet.scratch_positions.reserve(3 * n);
+        for p in particles.iter() {
+            verlet.scratch_positions.extend_from_slice(&p.position);
+        }
+
+        verlet.cell_nc = nc;
+        let nc3 = nc * nc * nc;
+        verlet.cell_head.clear();
+        verlet.cell_head.resize(nc3, -1);
+        verlet.cell_next.clear();
+        verlet.cell_next.resize(n, -1);
+        verlet.cell_prev.clear();
+        verlet.cell_prev.resize(n, -1);
+        verlet.particle_cell.clear();
+        verlet.particle_cell.resize(n, 0);
+
+        // Doubly linked cell chains (build-time positions; every
+        // coordinate is kept inside the box, the clamp only guards
+        // rounding at the upper edge). The chains make the grid
+        // maintainable: an insertion pushes onto its cell's chain, a
+        // removal relinks in O(1) (see note_inserted/note_removed).
+        let inv_nc = nc as f64 / bl;
+        let nci = nc as i64;
+        let cell_index = |p: &[f64; 3]| -> usize {
+            let ix = ((p[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            let iy = ((p[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            let iz = ((p[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            ((ix * nci + iy) * nci + iz) as usize
+        };
+        for (i, p) in particles.iter().enumerate() {
+            let c = cell_index(&p.position) as u32;
+            let head = verlet.cell_head[c as usize];
+            verlet.particle_cell[i] = c;
+            verlet.cell_next[i] = head;
+            if head >= 0 {
+                verlet.cell_prev[head as usize] = i as i32;
+            }
+            verlet.cell_head[c as usize] = i as i32;
+        }
+
+        // Collect the neighbors of every particle from the cell stencil
+        // (periodic wrap). Two conditions send the fill back to one
+        // contiguous pass over all pairs: fewer than `2*reach+1` cells
+        // per dimension (the wrapped stencil would visit cells
+        // twice), and a stencil cube covering most of the box (the
+        // chain hops lose against the sequential SoA read) - both
+        // happen exactly where the list sphere covers most of the box
+        // anyway.
+        let r2list = radius * radius;
+        let soa = verlet.scratch_positions.as_slice();
+        let stencil = (2 * reach + 1) as i64;
+        // The chain stencil pays only where it covers a minority of
+        // the box; otherwise the contiguous pass below is faster (the
+        // chains still exist - the probes and the O(1) updates use
+        // them - only the list fill goes over all pairs).
+        let stencil_covers = (stencil as f64 / nc as f64).powi(3);
+        let use_stencil = stencil <= nc as i64 && stencil_covers < MAX_STENCIL_FRACTION;
+        let rch = reach as i64;
+
+        for i in 0..n {
+            verlet.offsets[i] = verlet.neighbors.len() as u32;
+            if !use_stencil {
+                for j in 0..n {
+                    if j != i {
+                        push_neighbor(&mut verlet.neighbors, soa, i, j, r2list, bl);
+                    }
+                }
+            } else {
+                let p = particles[i].position;
+                let cx = ((p[0] * inv_nc).floor() as i64).clamp(0, nc as i64 - 1);
+                let cy = ((p[1] * inv_nc).floor() as i64).clamp(0, nc as i64 - 1);
+                let cz = ((p[2] * inv_nc).floor() as i64).clamp(0, nc as i64 - 1);
+                for dz in -rch..=rch {
+                    let z = (cz + dz).rem_euclid(nc as i64);
+                    for dy in -rch..=rch {
+                        let y = (cy + dy).rem_euclid(nc as i64);
+                        for dx in -rch..=rch {
+                            let x = (cx + dx).rem_euclid(nc as i64);
+                            let c = ((x * nci + y) * nci + z) as usize;
+                            let mut k = verlet.cell_head[c];
+                            while k >= 0 {
+                                let k_usize = k as usize;
+                                if k_usize != i {
+                                    push_neighbor(
+                                        &mut verlet.neighbors,
+                                        soa,
+                                        i,
+                                        k_usize,
+                                        r2list,
+                                        bl,
+                                    );
+                                }
+                                k = verlet.cell_next[k_usize];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        verlet.offsets[n] = verlet.neighbors.len() as u32;
+    }
+
+    /// Fold a just-appended particle into the cell grid (O(1)): push it
+    /// onto the chain of the cell of its position, with a zero
+    /// displacement counter. Called by [`System::add_particle`]; only
+    /// does anything while the grid is live (between rebuilds the
+    /// wholesale rebuild picks every particle up anyway).
+    pub fn note_inserted(&mut self) {
+        let bl = self.box_.length();
+        let n = self.particles.len();
+        let System {
+            verlet, particles, ..
+        } = self;
+
+        // The counter always travels with the particle array, so the
+        // drift bookkeeping survives insertion and removal (the list
+        // itself is invalidated by the caller).
+        if n == verlet.displacement_since_rebuild.len() + 1 {
+            verlet.displacement_since_rebuild.push(0.0);
+        }
+
+        if !verlet.grid_valid || verlet.cell_nc == 0 {
+            return;
+        }
+        let nc = verlet.cell_nc;
+        let inv_nc = nc as f64 / bl;
+        let nci = nc as i64;
+        let p = particles[n - 1].position;
+        let ix = ((p[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let iy = ((p[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let iz = ((p[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let c = ((ix * nci + iy) * nci + iz) as usize;
+
+        let head = verlet.cell_head[c];
+        verlet.particle_cell.push(c as u32);
+        verlet.cell_next.push(head);
+        verlet.cell_prev.push(-1);
+        if head >= 0 {
+            verlet.cell_prev[head as usize] = (n - 1) as i32;
+        }
+        verlet.cell_head[c] = (n - 1) as i32;
+    }
+
+    /// Fold a just-removed particle out of the cell grid (O(1)):
+    /// [`System::remove_particle`] moved the last particle into slot
+    /// `index`, so the removed node is unlinked from its chain and the
+    /// moved node - which keeps its position and therefore its cell -
+    /// is relabelled from `n-1` to `index` in its chain. Called by
+    /// [`System::remove_particle`].
+    pub fn note_removed(&mut self, index: usize) {
+        let System { verlet, .. } = self;
+        let n = verlet.cell_next.len();
+
+        // The counter travels with the particle through the swap.
+        if index < verlet.displacement_since_rebuild.len() {
+            let last = verlet.displacement_since_rebuild.len() - 1;
+            verlet.displacement_since_rebuild.swap(index, last);
+            verlet.displacement_since_rebuild.pop();
+        }
+
+        if !verlet.grid_valid || n == 0 || verlet.cell_nc == 0 {
+            return;
+        }
+        let last = n - 1;
+
+        // Unlink the removed node from its chain.
+        let prev = verlet.cell_prev[index];
+        let next = verlet.cell_next[index];
+        if prev >= 0 {
+            verlet.cell_next[prev as usize] = next;
+        } else {
+            verlet.cell_head[verlet.particle_cell[index] as usize] = next;
+        }
+        if next >= 0 {
+            verlet.cell_prev[next as usize] = prev;
+        }
+
+        // Relabel the moved node (the old last particle, which keeps
+        // its position and cell) from `last` to `index`.
+        if index != last {
+            let mprev = verlet.cell_prev[last];
+            let mnext = verlet.cell_next[last];
+            if mprev >= 0 {
+                verlet.cell_next[mprev as usize] = index as i32;
+            } else {
+                verlet.cell_head[verlet.particle_cell[last] as usize] = index as i32;
+            }
+            if mnext >= 0 {
+                verlet.cell_prev[mnext as usize] = index as i32;
+            }
+            verlet.particle_cell[index] = verlet.particle_cell[last];
+            verlet.cell_next[index] = mnext;
+            verlet.cell_prev[index] = mprev;
+        }
+
+        verlet.particle_cell.truncate(last);
+        verlet.cell_next.truncate(last);
+        verlet.cell_prev.truncate(last);
+    }
+
+    /// The pair energy and virial of the particle with local index
+    /// `index` probed at `position` (its own position, or a trial
+    /// position of itself), gathered over its Verlet-list neighbors
+    /// instead of all particles. Returns `(vir, upot)`.
+    ///
+    /// The probe particle is excluded implicitly (it is not its own
+    /// neighbor). The caller must have ensured a fresh list for the
+    /// displacement policy of the probe ([`System::ensure_neighbor_list`]).
+    pub fn epart_list(&self, index: usize, position: [f64; 3], probe_species: usize) -> (f64, f64) {
+        // An invalid list (never built, invalidated by an insertion or
+        // removal, or disabled by the volume-fraction cutoff): the
+        // live cell grid - which insertions and removals keep current -
+        // and failing that the full scan, both excluding the probe.
+        if !self.verlet.valid {
+            return self.epart_grid(position, probe_species, Some(index));
+        }
+        debug_assert!(
+            self.verlet.displacement_max <= self.verlet.threshold,
+            "epart_list on a stale neighbor list"
+        );
+
+        let mut upot = 0.0;
+        let mut vir = 0.0;
+
+        let bx = self.box_.length();
+        let hbx = 0.5 * bx;
+
+        let table = &self.pair_potentials[probe_species];
+        let start = self.verlet.offsets[index] as usize;
+        let end = self.verlet.offsets[index + 1] as usize;
+
+        for &k in &self.verlet.neighbors[start..end] {
+            let p = &self.particles[k as usize];
+            let pair = &table[p.species];
+
+            let mut dx = p.position[0] - position[0];
+            let mut dy = p.position[1] - position[1];
+            let mut dz = p.position[2] - position[2];
+
+            // Minimum image convention.
+            if dx > hbx {
+                dx -= bx;
+            } else if dx < -hbx {
+                dx += bx;
+            }
+            if dy > hbx {
+                dy -= bx;
+            } else if dy < -hbx {
+                dy += bx;
+            }
+            if dz > hbx {
+                dz -= bx;
+            } else if dz < -hbx {
+                dz += bx;
+            }
+
+            let r2 = dx * dx + dy * dy + dz * dz;
+
+            let (dvir, dupot) = pair.energy_virial(r2);
+            upot += dupot;
+            vir += dvir;
+        }
+
+        (vir, upot)
+    }
+
+    /// The pair energy and virial at an arbitrary `position` for a
+    /// particle of species `probe_species` (a test insertion: Widom
+    /// probes, muVT and Gibbs swap insertions) - served by the cell
+    /// grid of the Verlet list ([`System::epart_grid`] without an
+    /// exclusion). Returns `(vir, upot)`.
+    pub fn epart_cells(&self, position: [f64; 3], probe_species: usize) -> (f64, f64) {
+        self.epart_grid(position, probe_species, None)
+    }
+
+    /// The pair energy and virial at an arbitrary `position` for a
+    /// particle of species `probe_species`, served by the cell grid:
+    /// every particle that can contribute was within
+    /// `rcut + threshold <= radius <= reach * cell size` of the probe
+    /// at build time, so the `(2*reach+1)^3`-cell stencil around the
+    /// probe finds it. `exclude` skips one particle index - the probe
+    /// of an existing particle (a displacement trial, a swap removal),
+    /// which is not its own neighbor. Returns `(vir, upot)`.
+    ///
+    /// With a dirty grid (nothing built yet, an accepted volume move,
+    /// or the volume-fraction cutoff) or fewer than `2*reach+1` cells
+    /// per dimension (the stencil would visit cells twice) the probe
+    /// falls back to the full scan of [`System::epart`] - exactly what
+    /// those system sizes want. The caller must have ensured a fresh
+    /// list first: the grid is fresh as long as the displacement
+    /// counters are inside the threshold.
+    pub fn epart_grid(
+        &self,
+        position: [f64; 3],
+        probe_species: usize,
+        exclude: Option<usize>,
+    ) -> (f64, f64) {
+        let nc = self.verlet.cell_nc;
+        let reach = self.verlet.cell_reach;
+        let stencil = (2 * reach + 1) as f64;
+        if !self.verlet.grid_valid
+            || reach == 0
+            || nc < 2 * reach + 1
+            || (stencil / nc as f64).powi(3) >= MAX_STENCIL_FRACTION
+        {
+            // Too coarse to help (or nothing built yet), or a stencil
+            // that covers most of the box (the chain hops lose to the
+            // sequential full scan): the full scan.
+            return self.epart(position, exclude, probe_species);
+        }
+        debug_assert!(
+            self.verlet.displacement_max <= self.verlet.threshold,
+            "epart_grid on a stale cell grid"
+        );
+
+        let mut upot = 0.0;
+        let mut vir = 0.0;
+
+        let bx = self.box_.length();
+        let hbx = 0.5 * bx;
+        let inv_nc = nc as f64 / bx;
+        let nci = nc as i64;
+        let rch = reach as i64;
+
+        let table = &self.pair_potentials[probe_species];
+
+        let cx = ((position[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let cy = ((position[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let cz = ((position[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+
+        for dz in -rch..=rch {
+            let z = (cz + dz).rem_euclid(nci);
+            for dy in -rch..=rch {
+                let y = (cy + dy).rem_euclid(nci);
+                for dx in -rch..=rch {
+                    let x = (cx + dx).rem_euclid(nci);
+                    let c = ((x * nci + y) * nci + z) as usize;
+                    let mut k = self.verlet.cell_head[c];
+                    while k >= 0 {
+                        let k_usize = k as usize;
+                        k = self.verlet.cell_next[k_usize];
+                        if Some(k_usize) == exclude {
+                            continue;
+                        }
+                        let p = &self.particles[k_usize];
+                        let pair = &table[p.species];
+
+                        let mut ddx = p.position[0] - position[0];
+                        let mut ddy = p.position[1] - position[1];
+                        let mut ddz = p.position[2] - position[2];
+
+                        // Minimum image convention.
+                        if ddx > hbx {
+                            ddx -= bx;
+                        } else if ddx < -hbx {
+                            ddx += bx;
+                        }
+                        if ddy > hbx {
+                            ddy -= bx;
+                        } else if ddy < -hbx {
+                            ddy += bx;
+                        }
+                        if ddz > hbx {
+                            ddz -= bx;
+                        } else if ddz < -hbx {
+                            ddz += bx;
+                        }
+
+                        let r2 = ddx * ddx + ddy * ddy + ddz * ddz;
+
+                        let (dvir, dupot) = pair.energy_virial(r2);
+                        upot += dupot;
+                        vir += dvir;
+                    }
+                }
+            }
+        }
+
+        (vir, upot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The minimum-image distance squared between two positions in a
+    /// cubic box of edge `bl` - the brute-force reference of the tests
+    /// below (the production code uses the SoA variant).
+    fn image_distance2(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
+        let half = 0.5 * bl;
+        let mut dx = b[0] - a[0];
+        let mut dy = b[1] - a[1];
+        let mut dz = b[2] - a[2];
+        if dx > half {
+            dx -= bl;
+        } else if dx < -half {
+            dx += bl;
+        }
+        if dy > half {
+            dy -= bl;
+        } else if dy < -half {
+            dy += bl;
+        }
+        if dz > half {
+            dz -= bl;
+        } else if dz < -half {
+            dz += bl;
+        }
+        dx * dx + dy * dy + dz * dz
+    }
+
+    use crate::system::testing::{test_ensemble, test_mixture_ensemble};
+    use crate::system::{Component, Ensemble, ForceField, Particle};
+    use rand::RngExt;
+    use rand_mt::Mt;
+
+    /// The liquid-argon box edge of `npart` particles at the density of
+    /// `examples/nvt.json` (256 particles in 23.4 A).
+    fn liquid_box(npart: usize) -> f64 {
+        23.4 * (npart as f64 / 256.0).cbrt()
+    }
+
+    /// An argon-like ensemble (as in `examples/*.json`) with `npart`
+    /// particles on a lattice in a cubic box of edge `box_len`.
+    fn argon(npart: usize, box_len: f64) -> Ensemble {
+        let component = Component {
+            name: "Ar".to_string(),
+            mass: 39.948,
+            force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
+        };
+        let mut ens = Ensemble::new(&[box_len], 87.3, 42, &[component.clone()]);
+        let n = (npart as f64).cbrt().ceil() as usize;
+        let step = box_len / n as f64;
+        let mut i = 0;
+        for ix in 0..n {
+            for iy in 0..n {
+                for iz in 0..n {
+                    if i < npart {
+                        let position = [
+                            (ix as f64 + 0.5) * step,
+                            (iy as f64 + 0.5) * step,
+                            (iz as f64 + 0.5) * step,
+                        ];
+                        ens.systems[0]
+                            .add_particle(Particle::new("Ar", position, component.force_field, 0));
+                        i += 1;
+                    }
+                }
+            }
+        }
+        ens
+    }
+
+    /// Jitter every position with the given seeded RNG (positions stay
+    /// inside the box).
+    fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
+        let bl = ens.systems[0].box_.length();
+        for p in &mut ens.systems[0].particles {
+            for c in &mut p.position {
+                *c = (*c + (rng.random::<f64>() - 0.5) * amp).rem_euclid(bl);
+            }
+        }
+    }
+
+    /// The brute-force neighbor set of particle `i` within `radius`
+    /// (minimum image), as a sorted vector.
+    fn brute_neighbors(sys: &System, i: usize, radius: f64) -> Vec<u32> {
+        let mut out = Vec::new();
+        for j in 0..sys.npart() {
+            if j != i
+                && image_distance2(sys.particles[i].position, sys.particles[j].position, sys.box_.length())
+                    < radius * radius
+            {
+                out.push(j as u32);
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    fn list_neighbors(sys: &System, i: usize) -> Vec<u32> {
+        let mut v = sys.verlet.neighbors_of(i).to_vec();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn radius_covers_cutoff_and_skin() {
+        let ens = argon(2, 60.0); // large box: the threshold is uncapped
+        let sys = &ens.systems[0];
+        assert_eq!(sys.max_pair_cutoff(), 8.5);
+        // The exact skin bound: radius = rcut + 2*threshold + tmax.
+        let (radius, threshold) = sys.verlet_policy(0.5);
+        assert_eq!(threshold, VerletList::DEFAULT_SKIN_MOVES * SQRT_3 * 0.5);
+        assert!((radius - (8.5 + 2.0 * threshold + SQRT_3 * 0.5)).abs() < 1e-12);
+        // A small box caps the threshold at half the box (the list
+        // radius never grows beyond it).
+        let small = argon(2, 23.4);
+        let (radius, threshold) = small.systems[0].verlet_policy(0.5);
+        assert!((radius - 0.5 * 23.4).abs() < 1e-12, "radius {radius}");
+        assert!((threshold - (0.5 * 23.4 - 8.5 - SQRT_3 * 0.5) / 2.0).abs() < 1e-12);
+        // The mix takes the smaller cut-off, so no pair exceeds the max.
+        let mixed = test_mixture_ensemble(&[(1, 1)], 20.0, 200.0, 1);
+        assert_eq!(mixed.systems[0].max_pair_cutoff(), 8.5);
+    }
+
+    #[test]
+    fn rebuild_matches_the_bruteforce_neighbors() {
+        // Both the degenerate grid (nc < 3, one pass over all pairs)
+        // and the real 27-cell stencil (a 60 A box gives 4 cells per
+        // dimension). Both boxes keep the list sphere under
+        // MAX_LIST_FRACTION, so the list is active.
+        for &(npart, box_len) in &[(256, 40.0), (1024, 60.0)] {
+            let mut ens = argon(npart, box_len);
+            jitter(&mut ens, &mut Mt::new(7), 2.0);
+            let radius = ens.systems[0].verlet_radius(0.5);
+            ens.systems[0].ensure_neighbor_list(0.5);
+            let sys = &ens.systems[0];
+            let v = &sys.verlet;
+            assert!(v.valid);
+            assert_eq!(v.offsets.len(), npart + 1);
+            // The CSR layout is consistent and self-excluding.
+            assert_eq!(v.offsets[0], 0);
+            for i in 0..npart {
+                assert!(v.offsets[i] <= v.offsets[i + 1]);
+                assert!(!v.neighbors_of(i).contains(&(i as u32)));
+                for &k in v.neighbors_of(i) {
+                    assert!((k as usize) < npart);
+                }
+            }
+            assert_eq!(v.offsets[npart] as usize, v.neighbors.len());
+            // Every particle's list equals the brute-force set ...
+            for i in 0..npart {
+                assert_eq!(list_neighbors(sys, i), brute_neighbors(sys, i, radius), "{i}");
+            }
+            // ... and the list is symmetric.
+            for i in 0..npart {
+                for &k in v.neighbors_of(i) {
+                    assert!(v.neighbors_of(k as usize).contains(&(i as u32)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn periodic_pairs_across_the_boundary_are_found() {
+        // The pure LJ component (rcut 2.5) in a 12 A box: the list
+        // sphere stays under the cutoff, so the list is active.
+        let mut ens = test_ensemble(2, 12.0, 1.0, 1);
+        ens.systems[0].particles[0].position = [0.1, 0.0, 0.0];
+        ens.systems[0].particles[1].position = [11.9, 0.0, 0.0]; // image distance 0.2
+        ens.systems[0].ensure_neighbor_list(0.0);
+        assert!(ens.systems[0].verlet.valid);
+        let sys = &ens.systems[0];
+        assert_eq!(list_neighbors(sys, 0), vec![1]);
+        assert_eq!(list_neighbors(sys, 1), vec![0]);
+    }
+
+    #[test]
+    fn epart_list_matches_the_full_scan() {
+        for &(npart, box_len) in &[(256, 40.0), (1024, liquid_box(1024))] {
+            let mut ens = argon(npart, box_len);
+            jitter(&mut ens, &mut Mt::new(11), 2.0);
+            assert!(ens.systems[0].verlet_policy(0.5).0.powi(3) * 4.19 / box_len.powi(3) < 0.35);
+            ens.systems[0].ensure_neighbor_list(0.5);
+            let sys = &ens.systems[0];
+            for i in 0..sys.npart() {
+                let species = sys.particles[i].species;
+                let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
+                let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+                assert!(
+                    (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                    "{npart} particles, {i}: list {u_l} vs full {u_f}"
+                );
+                assert!(
+                    (v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()),
+                    "{npart} particles, {i}: list {v_l} vs full {v_f}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn epart_list_of_a_mixture_uses_the_species_table() {
+        let mut ens = test_mixture_ensemble(&[(4, 4)], 20.0, 200.0, 3);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        let sys = &ens.systems[0];
+        for i in 0..sys.npart() {
+            let species = sys.particles[i].species;
+            let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
+            let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+            assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "particle {i}");
+            assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()), "particle {i}");
+        }
+    }
+
+    #[test]
+    fn trial_moves_stay_valid_within_the_skin() {
+        // The core property: while no particle has drifted more than the
+        // threshold, a probe of any particle at any trial offset up to
+        // sqrt(3)*delta must see exactly the pairs of the full scan -
+        // with rebuilds only through the displacement counters.
+        const DELTA: f64 = 0.5;
+        // A 60 A box keeps the list sphere well under the cutoff and
+        // gives a real 4x4x4 cell grid.
+        let mut ens = argon(256, 60.0);
+        jitter(&mut ens, &mut Mt::new(13), 2.0);
+        let mut rng = Mt::new(99);
+        let bl = ens.systems[0].box_.length();
+        let threshold = ens.systems[0].verlet_policy(DELTA).1;
+
+        for step in 0..4000 {
+            let i = (rng.random::<f64>() * 256.0) as usize % 256;
+            // Trial position: up to delta per axis (the displacement
+            // itself, before the wrap back into the box, is what the
+            // counters must track).
+            let old = ens.systems[0].particles[i].position;
+            let mut offsets = [0.0f64; 3];
+            let mut trial = old;
+            for (c, o) in trial.iter_mut().zip(&mut offsets) {
+                *o = (2.0 * rng.random::<f64>() - 1.0) * DELTA;
+                *c = (*c + *o).rem_euclid(bl);
+            }
+            let dist = (offsets[0] * offsets[0]
+                + offsets[1] * offsets[1]
+                + offsets[2] * offsets[2])
+                .sqrt();
+
+            ens.systems[0].ensure_neighbor_list(DELTA);
+            assert!(ens.systems[0].verlet.displacement_max <= threshold);
+            let sys = &ens.systems[0];
+            let species = sys.particles[i].species;
+            let (v_l, u_l) = sys.epart_list(i, trial, species);
+            let (v_f, u_f) = sys.epart(trial, Some(i), species);
+            assert!(
+                (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                "step {step}, particle {i}: list {u_l} vs full {u_f}"
+            );
+            assert!(
+                (v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()),
+                "step {step}, particle {i}: list {v_l} vs full {v_f}"
+            );
+            // "Accept" some moves; the counters must trigger rebuilds.
+            if rng.random::<f64>() < 0.5 {
+                ens.systems[0].particles[i].position = trial;
+                ens.systems[0].note_accepted_move(i, dist);
+                assert!(ens.systems[0].verlet.displacement_max >= dist - 1e-12);
+            }
+        }
+        // The counters did their job: rebuilds happened, but not
+        // every other move.
+        assert!(
+            ens.systems[0].verlet.rebuilds >= 1,
+            "no rebuild in 4000 moves"
+        );
+        assert!(
+            ens.systems[0].verlet.rebuilds < 100,
+            "{} rebuilds in 4000 moves",
+            ens.systems[0].verlet.rebuilds
+        );
+    }
+
+    #[test]
+    fn epart_cells_matches_the_full_scan() {
+        // Insertion probes at arbitrary positions: via the real cell
+        // stencil (1024 particles in a 60 A box, 8 cells per
+        // dimension), and via the full-scan fallback in small boxes
+        // (both the too-small grid and the disabled-by-cutoff list).
+        for &(npart, box_len) in &[(1024, 60.0), (256, 23.4), (2, 12.0)] {
+            let mut ens = argon(npart, box_len);
+            jitter(&mut ens, &mut Mt::new(17), 2.0);
+            ens.systems[0].ensure_neighbor_list(0.5);
+            let mut rng = Mt::new(21);
+            for _ in 0..200 {
+                let bl = ens.systems[0].box_.length();
+                let position = [
+                    rng.random::<f64>() * bl,
+                    rng.random::<f64>() * bl,
+                    rng.random::<f64>() * bl,
+                ];
+                let sys = &ens.systems[0];
+                let (v_c, u_c) = sys.epart_cells(position, 0);
+                let (v_f, u_f) = sys.epart(position, None, 0);
+                assert!(
+                    (u_c - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                    "{npart} particles: cells {u_c} vs full {u_f}"
+                );
+                assert!(
+                    (v_c - v_f).abs() < 1e-9 * (1.0 + v_f.abs()),
+                    "{npart} particles: cells {v_c} vs full {v_f}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
+        // 256 argon particles in the 23.4 A liquid box: the skin (the
+        // box caps it) pushes the list sphere to half the box volume,
+        // past MAX_LIST_FRACTION - the list must disable itself and the
+        // probes must run at full-scan correctness.
+        let mut ens = argon(256, 23.4);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(!ens.systems[0].verlet.valid, "the list must be off");
+        assert_eq!(ens.systems[0].verlet.rebuilds, 0);
+        let sys = &ens.systems[0];
+        for i in 0..sys.npart() {
+            let species = sys.particles[i].species;
+            let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
+            let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+            assert_eq!((u_l, v_l), (u_f, v_f), "the fallback must be exact");
+        }
+        let (v_c, u_c) = sys.epart_cells([3.0, 3.0, 3.0], 0);
+        let (v_f, u_f) = sys.epart([3.0, 3.0, 3.0], None, 0);
+        assert_eq!((u_c, v_c), (u_f, v_f));
+    }
+
+    #[test]
+    fn counters_accumulate_and_rebuild_resets() {
+        let mut ens = argon(8, 40.0);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert_eq!(ens.systems[0].verlet.rebuilds, 1);
+        assert_eq!(ens.systems[0].verlet.displacement_max, 0.0);
+
+        // One accepted move accumulates; a fresh list is not rebuilt.
+        let threshold = ens.systems[0].verlet_policy(0.5).1;
+        ens.systems[0].note_accepted_move(3, 0.3);
+        assert_eq!(ens.systems[0].verlet.displacement_since_rebuild[3], 0.3);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert_eq!(ens.systems[0].verlet.rebuilds, 1);
+        // Reaching the threshold exactly is still fresh ...
+        ens.systems[0].note_accepted_move(5, threshold - 0.3);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert_eq!(ens.systems[0].verlet.rebuilds, 1);
+        // ... beyond it the next ensure rebuilds and resets.
+        ens.systems[0].note_accepted_move(5, 0.4);
+        assert!(ens.systems[0].verlet.displacement_max > threshold);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert_eq!(ens.systems[0].verlet.rebuilds, 2);
+        assert_eq!(ens.systems[0].verlet.displacement_max, 0.0);
+        assert!(ens.systems[0]
+            .verlet
+            .displacement_since_rebuild
+            .iter()
+            .all(|&d| d == 0.0));
+    }
+
+    #[test]
+    fn insertion_removal_and_volume_change_invalidate() {
+        let mut ens = argon(16, 40.0);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid);
+        assert!(ens.systems[0].verlet.grid_valid);
+
+        // An insertion dirties the index-based list, but the grid folds
+        // the new particle in O(1) - and every probe stays correct.
+        ens.systems[0].add_particle(Particle::new(
+            "Ar",
+            [1.0, 1.0, 1.0],
+            ForceField::lennard_jones(119.8, 3.405, 8.5),
+            0,
+        ));
+        assert!(!ens.systems[0].verlet.valid);
+        assert!(ens.systems[0].verlet.grid_valid);
+        {
+            let sys = &ens.systems[0];
+            let n = sys.npart();
+            assert_eq!(sys.verlet.cell_next.len(), n);
+            for i in 0..n {
+                let species = sys.particles[i].species;
+                let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
+                let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+                assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "after insert {i}");
+                assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+            }
+        }
+
+        // The drift budget triggers the next rebuild, and it picks the
+        // inserted particle up.
+        let threshold = ens.systems[0].verlet_policy(0.5).1;
+        ens.systems[0].note_accepted_move(0, threshold + 0.1);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid);
+        assert!(ens.systems[0].verlet.grid_valid);
+        assert_eq!(ens.systems[0].verlet.offsets.len(), 18);
+
+        // A removal reorders the packed array: the list goes dirty, the
+        // grid relinks in O(1), the probes stay correct.
+        ens.systems[0].remove_particle(2);
+        assert!(!ens.systems[0].verlet.valid);
+        assert!(ens.systems[0].verlet.grid_valid);
+        {
+            let sys = &ens.systems[0];
+            let n = sys.npart();
+            assert_eq!(sys.verlet.cell_next.len(), n);
+            // Every chain node is reachable and every index appears
+            // exactly once (the relabel of the moved particle is the
+            // tricky part).
+            let mut seen = vec![false; n];
+            for c in 0..sys.verlet.cell_head.len() {
+                let mut k = sys.verlet.cell_head[c];
+                while k >= 0 {
+                    let k_usize = k as usize;
+                    assert!(!seen[k_usize], "particle {k_usize} in two cells");
+                    seen[k_usize] = true;
+                    k = sys.verlet.cell_next[k_usize];
+                }
+            }
+            assert!(seen.iter().all(|&s| s), "some particle left the grid");
+            for i in 0..n {
+                let species = sys.particles[i].species;
+                let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
+                let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+                assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "after remove {i}");
+                assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+            }
+        }
+        ens.systems[0].ensure_neighbor_list(0.5);
+        // A dirty list alone does not trigger a rebuild (the policy of
+        // the swap-heavy ensembles) ...
+        assert!(!ens.systems[0].verlet.valid);
+
+        // A uniform rescale: the counters cannot see the pair distances
+        // contract, so the move must invalidate list *and grid*, and
+        // the next ensure rebuilds.
+        let sys = &mut ens.systems[0];
+        for p in &mut sys.particles {
+            for c in &mut p.position {
+                *c *= 0.95;
+            }
+        }
+        sys.box_.set_length(sys.box_.length() * 0.95);
+        sys.invalidate_neighbor_list();
+        assert!(!ens.systems[0].verlet.valid);
+        assert!(!ens.systems[0].verlet.grid_valid);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid);
+        assert!(ens.systems[0].verlet.grid_valid);
+    }
+
+    #[test]
+    fn a_muvt_style_insertion_removal_cycle_stays_correct_on_the_grid() {
+        // The workload the live grid exists for: a long alternation of
+        // accepted insertions and removals (as in muVT/Gibbs), with the
+        // list staying dirty and every probe served from the grid. The
+        // energies must match the full scan throughout.
+        let mut ens = argon(32, 40.0);
+        ens.systems[0].ensure_neighbor_list(0.5);
+
+        let mut rng = Mt::new(5);
+        let bl = ens.systems[0].box_.length();
+        for step in 0..600 {
+            ens.systems[0].ensure_neighbor_list(0.5);
+            let sys = &mut ens.systems[0];
+            if step % 2 == 0 {
+                let position = [
+                    rng.random::<f64>() * bl,
+                    rng.random::<f64>() * bl,
+                    rng.random::<f64>() * bl,
+                ];
+                sys.add_particle(Particle::new(
+                    "Ar",
+                    position,
+                    ForceField::lennard_jones(119.8, 3.405, 8.5),
+                    0,
+                ));
+                // The insertion probe must see the whole system
+                // (grid + list dirty is fine).
+                let (v_c, u_c) = sys.epart_cells(position, 0);
+                let (v_f, u_f) = sys.epart(position, None, 0);
+                // An overlap (the probe on top of a particle) is inf on
+                // both paths - only finite values compare.
+                if u_f.is_finite() {
+                    assert!(
+                        (u_c - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                        "insert {step}: grid {u_c} vs full {u_f}"
+                    );
+                    assert!((v_c - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+                } else {
+                    assert_eq!(u_c, u_f, "insert {step}: the overlap must agree");
+                }
+            } else {
+                let n = sys.npart();
+                if n > 1 {
+                    let i = (rng.random::<f64>() * n as f64) as usize;
+                    let position = sys.particles[i].position;
+                    let species = sys.particles[i].species;
+                    // The removal probe (through the dirty list -> the
+                    // grid) must match the full scan.
+                    let (v_l, u_l) = sys.epart_list(i, position, species);
+                    let (v_f, u_f) = sys.epart(position, Some(i), species);
+                    assert!(
+                        (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                        "remove {step}: grid {u_l} vs full {u_f}"
+                    );
+                    assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+                    sys.remove_particle(i);
+                }
+            }
+            // Some displacement moves in between, so the drift budget
+            // also triggers rebuilds across the cycle.
+            let sys = &mut ens.systems[0];
+            let n = sys.npart();
+            if n > 1 {
+                let i = (rng.random::<f64>() * n as f64) as usize;
+                let old = sys.particles[i].position;
+                let trial = [
+                    (old[0] + 0.1).rem_euclid(bl),
+                    old[1],
+                    (old[2] + 0.1).rem_euclid(bl),
+                ];
+                sys.ensure_neighbor_list(0.5);
+                let species = sys.particles[i].species;
+                let (_, u_l) = sys.epart_list(i, trial, species);
+                let (_, u_f) = sys.epart(trial, Some(i), species);
+                assert!(
+                    (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                    "move {step}: {u_l} vs {u_f}"
+                );
+                sys.particles[i].position = trial;
+                sys.note_accepted_move(i, 0.1 * std::f64::consts::SQRT_2);
+            }
+        }
+        // The insert/remove churn never forced a rebuild per acceptance:
+        // rebuilds only from the drift budget.
+        assert!(
+            ens.systems[0].verlet.rebuilds < 60,
+            "{} rebuilds in 600 steps",
+            ens.systems[0].verlet.rebuilds
+        );
+    }
+
+    #[test]
+    fn empty_and_single_particle_systems_build_cleanly() {
+        // The pure LJ component (rcut 2.5) in a 40 A box: the list is
+        // active even for zero and one particles.
+        let mut ens = test_ensemble(0, 40.0, 1.0, 1);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid);
+        assert_eq!(ens.systems[0].epart_cells([4.0, 4.0, 4.0], 0), (0.0, 0.0));
+
+        let mut ens = test_ensemble(1, 40.0, 1.0, 1);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid);
+        assert_eq!(ens.systems[0].verlet.offsets, vec![0, 0]);
+        let (v, u) = ens.systems[0].epart_list(0, ens.systems[0].particles[0].position, 0);
+        assert_eq!((v, u), (0.0, 0.0));
+    }
+
+    #[test]
+    #[ignore] // tuning experiment: cargo test --release --lib -- --ignored --nocapture
+    fn skin_tuning_experiment() {
+        use crate::accept::accept;
+        let mut report = String::new();
+        for &npart in &[256usize, 1024, 2048] {
+            let box_len = liquid_box(npart);
+            // The full-scan reference: the same displacement sweep with
+            // every epart over all particles (the pre-list code), on
+            // the equilibrated configuration.
+            let mut ens = argon(npart, box_len);
+            let mut av = [0.0; 2];
+            for _ in 0..(20 * npart) {
+                ens.move_particle(&mut av, 0.5);
+            }
+            let full = {
+                let mut rng = Mt::new(7);
+                let t = std::time::Instant::now();
+                for _ in 0..(10 * npart) {
+                    let i = crate::selectint::selectint(&mut rng, npart);
+                    let bl = box_len;
+                    let mut trial = ens.systems[0].particles[i].position;
+                    for c in &mut trial {
+                        *c = (*c + (2.0 * rng.random::<f64>() - 1.0) * 0.5).rem_euclid(bl);
+                    }
+                    let old = ens.systems[0].particles[i].position;
+                    let (_, uo) = ens.systems[0].epart(old, Some(i), 0);
+                    let (_, un) = ens.systems[0].epart(trial, Some(i), 0);
+                    if accept(&mut rng, (-(un - uo) * 87.3).exp()) {
+                        ens.systems[0].particles[i].position = trial;
+                    }
+                }
+                t.elapsed().as_secs_f64() / (10 * npart) as f64
+            };
+            for &k in &[2.0f64, 3.0, 4.0, 6.0, 9.0] {
+                let mut ens = argon(npart, box_len);
+                ens.systems[0].verlet.skin_moves = k;
+                let mut av = [0.0; 2];
+                for _ in 0..(20 * npart) {
+                    ens.move_particle(&mut av, 0.5);
+                }
+                let r0 = ens.systems[0].verlet.rebuilds;
+                let t = std::time::Instant::now();
+                for _ in 0..(10 * npart) {
+                    ens.move_particle(&mut av, 0.5);
+                }
+                let per = t.elapsed().as_secs_f64() / (10 * npart) as f64;
+                let rebuilds = ens.systems[0].verlet.rebuilds - r0;
+                let moves = 10 * npart;
+                report.push_str(&format!(
+                    "{npart:>5} particles  skin {k:>3.0}: {per:>7.2} us/move  {rebuilds:>4} rebuilds/{moves}  ({:.2}x full scan)\n",
+                    full / per
+                ));
+            }
+            report.push_str(&format!("{npart:>5} particles  FULL SCAN: {full:.2} us/move\n"));
+        }
+        println!("\n=== skin tuning, equilibrated (release) ===\n{report}");
+    }
+
+    #[test]
+    fn a_sweep_through_move_particle_stays_consistent_with_etot() {
+        // The wired-in path: displacement sweeps update the incremental
+        // energies through the list; a full etot recomputation must
+        // agree (this is the e2e `Diff` check, at unit-test speed).
+        let mut ens = argon(128, 40.0);
+        let (v, e) = ens.systems[0].etot();
+        ens.systems[0].vtotal = v;
+        ens.systems[0].etotal = e;
+        let mut av = [0.0; 2];
+        for _ in 0..5000 {
+            ens.move_particle(&mut av, 0.5);
+        }
+        assert!(av[0] > 0.0);
+        assert!(ens.systems[0].verlet.valid);
+        assert!(ens.systems[0].verlet.rebuilds >= 1);
+        let (v, e) = ens.systems[0].etot();
+        assert!(
+            (e - ens.systems[0].etotal).abs() < 1e-6 * (1.0 + e.abs()),
+            "etotal {} vs recomputed {e}",
+            ens.systems[0].etotal
+        );
+        assert!(
+            (v - ens.systems[0].vtotal).abs() < 1e-6 * (1.0 + v.abs()),
+            "vtotal {} vs recomputed {v}",
+            ens.systems[0].vtotal
+        );
+    }
+}

@@ -210,6 +210,11 @@ fn run(input: Settings) {
 
     let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &input.components);
 
+    // The Verlet-list skin policy of the probes that do not displace
+    // themselves (swap insertions/removals, the Widom insertions) is
+    // derived from the maximum displacement of the trial moves.
+    ens.max_displacement = input.deltax;
+
     // Like ran_uniform.f: print ten random numbers when the RNG starts.
     println!();
     for _ in 0..10 {

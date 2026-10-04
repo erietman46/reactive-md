@@ -1,4 +1,11 @@
 //! Port of `FORTRAN/Source/volume_npt.f` and `volume_gibbs.f`: volume moves.
+//!
+//! The volume moves themselves compute `etot` (a full O(N^2) scan - no
+//! Verlet list involved), but an accepted move rescales every position
+//! uniformly, and per-particle displacement counters cannot see the
+//! pair distances contract: the Verlet lists of the moved systems are
+//! therefore invalidated as a whole (see `verlet.rs`). A rejected move
+//! restores the exact old positions and invalidates nothing.
 
 use crate::accept::accept;
 use crate::system::Ensemble;
@@ -64,6 +71,8 @@ impl Ensemble {
             let sys = &mut self.systems[0];
             sys.etotal = unew;
             sys.vtotal = virnew;
+            // Every pair distance was rescaled: the list is stale.
+            sys.invalidate_neighbor_list();
         } else {
             // Reject, restore coordinates.
             let sys = &mut self.systems[0];
@@ -143,6 +152,11 @@ impl Ensemble {
 
             self.systems[1].etotal = unew2;
             self.systems[1].vtotal = virnew2;
+
+            // Every pair distance was rescaled: both lists are stale.
+            for sys in &mut self.systems {
+                sys.invalidate_neighbor_list();
+            }
         } else {
             // Reject, restore coordinates.
             for (i, sys) in self.systems.iter_mut().enumerate() {

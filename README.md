@@ -413,7 +413,10 @@ of the code):
    ... as one column per (species, species) combination next to
    the `r[A]` column; a single component keeps the current
    unlabelled two-column format.
-
+5. **Benchmark or Test Verlet size list settings**: Add testing or benchmarking
+   such that `pub const MAX_LIST_FRACTION` and `const MAX_STENCIL_FRACTION` are 
+   tested and adjusted for optimal performance. After the test/benchmark, report
+   the output and make the code maintainer update the constants in the main code base.
 ## Code layout
 
 ```

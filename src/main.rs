@@ -16,6 +16,10 @@
 //! Units are the RASPA3 unit system (see `src/units.rs`): lengths in
 //! Angstrom, temperature in Kelvin, pressure in Pascal, energies in
 //! Kelvin.
+//!
+//! One deliberate difference with `mc.f`: the observables are sampled
+//! once per cycle of `Max(20, Npart)` trial moves (the RASPA
+//! convention), where `mc.f` samples after every single trial move.
 
 use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
@@ -327,10 +331,20 @@ fn run(input: Settings) {
                 // Particle displacement.
                 ens.move_particle(&mut avd, input.deltax);
             }
+        }
 
-            if icycle > input.ninit {
-                sampler.sample(&ens, input.ensemble.id());
+        // Sample the observables once per cycle - the natural ratio
+        // between cycling and sampling, as in RASPA. (mc.f calls
+        // Sample(2) after every trial move; that over-counts rejected
+        // configurations. Sampling draws no random numbers, so the
+        // sampled configurations themselves are unchanged.)
+        if icycle > input.ninit {
+            sampler.sample(&ens, input.ensemble.id());
+
+            if input.ensemble == EnsembleKind::Nvt {
+                radial.sample(&ens);
             }
+            sampler.sample_mu(&mut ens, input.ensemble.id());
         }
 
         // Write instantaneous values.
@@ -368,13 +382,6 @@ fn run(input: Settings) {
                 ))
             )
             .unwrap();
-        }
-
-        if icycle > input.ninit {
-            if input.ensemble == EnsembleKind::Nvt {
-                radial.sample(&ens);
-            }
-            sampler.sample_mu(&mut ens, input.ensemble.id());
         }
 
         // Trajectory frame every Ncycle/100 cycles. Like the FORTRAN movie

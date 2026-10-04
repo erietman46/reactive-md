@@ -136,6 +136,11 @@ examples/            example inputs for every ensemble (argon)
 - **Random-number stream.** MT19937 via the `rand_mt` crate replaces the
   FORTRAN generators; the draw order of every move is preserved, so the
   port reproduces the FORTRAN trajectories for the same seed.
+- **Sampling ratio.** The observables are sampled once per cycle of
+  `Max(20, Npart)` trial moves (the RASPA convention); `mc.f` samples
+  after every single trial move, which over-counts rejected
+  configurations. Sampling draws no random numbers, so the sampled
+  configurations are unchanged.
 - **Units.** RASPA3 physical units everywhere (Angstrom, Kelvin, Pascal,
   amu) instead of reduced LJ units; `units::ReducedUnits` converts
   between the two for comparisons with the FORTRAN outputs, and every

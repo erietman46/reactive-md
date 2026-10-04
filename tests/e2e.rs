@@ -427,3 +427,37 @@ fn restart_from_coordold() {
     assert!(stdout.contains("Npbox 1              : 8"));
 }
 
+#[cfg(feature = "profiling")]
+#[test]
+fn flamegraph_of_a_full_run() {
+    // The binary built with the `profiling` feature runs under the pprof
+    // sampling profiler and writes flamegraph.svg when the run ends.
+    let dir = std::env::temp_dir().join("mc_e2e_flamegraph");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let input = json(
+        "NVT",
+        8,
+        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
+        "",
+    );
+    std::fs::write(dir.join("Input.json"), &input).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "the profiled run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let svg = dir.join("flamegraph.svg");
+    assert!(svg.exists(), "the profiled run wrote no flamegraph.svg");
+    let bytes = svg.metadata().unwrap().len();
+    assert!(bytes > 1024, "flamegraph.svg is suspiciously small: {bytes} bytes");
+    println!("flamegraph of a full run: {} ({bytes} bytes)", svg.display());
+}

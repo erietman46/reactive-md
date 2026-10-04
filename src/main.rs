@@ -50,6 +50,27 @@ fn time_seed() -> u32 {
     (d.as_secs() as u32) ^ d.subsec_nanos()
 }
 
+/// With the `profiling` feature the driver runs under the pprof sampling
+/// profiler (`cargo run --features profiling`) and writes a flamegraph of
+/// the compute time to `flamegraph.svg` when the run ends.
+#[cfg(feature = "profiling")]
+fn main() {
+    let guard = pprof::ProfilerGuard::new(997).expect("cannot start the profiler !!!");
+
+    run(load_input());
+
+    if let Ok(report) = guard.report().build() {
+        let mut file = File::create("flamegraph.svg").expect("cannot create flamegraph.svg !!!");
+        report
+            .flamegraph(&mut file)
+            .expect("cannot write the flamegraph !!!");
+        println!("Flamegraph            : flamegraph.svg");
+    } else {
+        panic!("the profiler produced no report !!!");
+    }
+}
+
+#[cfg(not(feature = "profiling"))]
 fn main() {
     run(load_input());
 }

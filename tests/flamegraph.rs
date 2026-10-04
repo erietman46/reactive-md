@@ -1,0 +1,111 @@
+//! A flamegraph of the compute time, produced by the testing setup
+//! (`cargo test --test flamegraph -- --nocapture`): the hot simulation
+//! loops run under the pprof sampling profiler and the flamegraph is
+//! written to `target/flamegraph.svg`, ready for a browser.
+//!
+//! This file holds a single test on purpose: the sampling profiler is
+//! process-wide, and a dedicated test binary guarantees that only the
+//! simulation workload appears in the flamegraph.
+//!
+//! The same workload as the e2e runs (with the same code path):
+//! displacement sweeps, Gibbs swaps and volume moves, and the radial
+//! sampler. For a flamegraph of the full binary, including input and
+//! output, run `cargo run --features profiling` (the binary then writes
+//! `flamegraph.svg` at the end of the run), or `cargo test --features
+//! profiling` to have the e2e flamegraph test do it for you.
+
+use std::hint::black_box;
+
+use mc::sample_radial::RadialSampler;
+use mc::system::{Component, Ensemble, ForceField, Particle};
+use mc::units;
+
+/// The first `npart` points of a simple cubic lattice in a box of edge
+/// `box_len` (Angstrom).
+fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
+    let n = (npart as f64).cbrt().ceil() as usize;
+    let step = box_len / n as f64;
+    let mut positions = Vec::new();
+    for ix in 0..n {
+        for iy in 0..n {
+            for iz in 0..n {
+                if positions.len() < npart {
+                    positions.push([
+                        (ix as f64 + 0.5) * step,
+                        (iy as f64 + 0.5) * step,
+                        (iz as f64 + 0.5) * step,
+                    ]);
+                }
+            }
+        }
+    }
+    positions
+}
+
+/// An argon-like ensemble (as in `examples/*.json`) with `nper_box`
+/// particles on a lattice in each of its `nbox` boxes.
+fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
+    let component = Component {
+        name: "Ar".to_string(),
+        mass: 39.948,
+        force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
+    };
+    let box_len = 23.4;
+    let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
+    let mut ens = Ensemble::new(&lengths, 87.3, 42, &component);
+    for sys in ens.systems.iter_mut() {
+        for position in lattice(nper_box, box_len) {
+            sys.add_particle(Particle::new("Ar", position, component.force_field));
+        }
+    }
+    ens
+}
+
+#[test]
+fn flamegraph_of_the_simulation_workload() {
+    let guard = pprof::ProfilerGuard::new(997).expect("cannot start the profiler !!!");
+
+    // About a second of simulation work: NVT sweeps, a Gibbs ensemble
+    // with swaps and volume moves, and the radial sampler. (The debug
+    // profile is slow, so a few sweeps are plenty of samples.)
+    {
+        let mut ens = argon_ensemble(1, 256);
+        let mut av = [0.0; 2];
+        for _ in 0..5 {
+            for _ in 0..256 {
+                ens.move_particle(&mut av, 0.5);
+            }
+            black_box(ens.systems[0].etot());
+        }
+
+        let mut radial = RadialSampler::new();
+        radial.reset(&ens);
+        for _ in 0..3 {
+            radial.sample(&ens);
+        }
+
+        let mut gibbs = argon_ensemble(2, 128);
+        let press = units::pressure_pa_to_kelvin_per_a3(1.0e5);
+        for _ in 0..10 {
+            gibbs.swap_gibbs(&mut av);
+            gibbs.volume_gibbs(&mut av, 100.0);
+            black_box(press);
+        }
+    }
+
+    let report = guard
+        .report()
+        .build()
+        .expect("the profiler produced no report !!!");
+
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/target/flamegraph.svg");
+    let mut file = std::fs::File::create(path).expect("cannot create the flamegraph !!!");
+    report
+        .flamegraph(&mut file)
+        .expect("cannot write the flamegraph !!!");
+    drop(file);
+
+    let bytes = std::fs::metadata(path).unwrap().len();
+    assert!(bytes > 1024, "the flamegraph is suspiciously small: {bytes} bytes");
+    println!("\n=== flamegraph of the compute time: {path} ({bytes} bytes) ===");
+}

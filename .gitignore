@@ -1,4 +1,5 @@
 /target
+.envrc
 
 # Regenerated simulation outputs
 Results

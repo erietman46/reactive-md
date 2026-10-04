@@ -94,8 +94,12 @@ pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
 }
 
 /// Read a simulation box from a coordinate file. Returns the box length
-/// (the cell must be cubic) and the atom positions.
-pub fn read_box(path: &str, format: FileFormat) -> Result<(f64, Vec<[f64; 3]>), String> {
+/// (the cell must be cubic), the atom names and the atom positions; in a
+/// mixture the atom names identify the species of every particle.
+pub fn read_box_named(
+    path: &str,
+    format: FileFormat,
+) -> Result<(f64, Vec<String>, Vec<[f64; 3]>), String> {
     let mut trajectory = Trajectory::open_with_format(path, format.format_kind())
         .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
     let frame = trajectory
@@ -116,7 +120,53 @@ pub fn read_box(path: &str, format: FileFormat) -> Result<(f64, Vec<[f64; 3]>), 
         ));
     }
 
-    Ok((lengths[0], frame.positions().to_vec()))
+    // The extended-XYZ reader stores the label in `symbol` and leaves
+    // `name` empty; the PDB reader fills `name`.
+    let names: Vec<String> = frame
+        .topology()
+        .atoms
+        .iter()
+        .map(|atom| {
+            if atom.name.is_empty() {
+                atom.symbol.clone()
+            } else {
+                atom.name.clone()
+            }
+        })
+        .collect();
+
+    Ok((lengths[0], names, frame.positions().to_vec()))
+}
+
+/// Read a simulation box from a coordinate file. Returns the box length
+/// (the cell must be cubic) and the atom positions.
+pub fn read_box(path: &str, format: FileFormat) -> Result<(f64, Vec<[f64; 3]>), String> {
+    let (box_len, _names, positions) = read_box_named(path, format)?;
+    Ok((box_len, positions))
+}
+
+/// Write a simulation box (box length, atom names and positions) to a
+/// coordinate file. In a mixture every particle carries the name of its
+/// component.
+pub fn write_box_named(
+    path: &str,
+    format: FileFormat,
+    atom_names: &[String],
+    box_len: f64,
+    positions: &[[f64; 3]],
+) -> Result<(), String> {
+    let mut frame = Frame::new();
+    frame.set_unit_cell(UnitCell::new_from_lengths([box_len, box_len, box_len].into()));
+    for (name, &pos) in atom_names.iter().zip(positions.iter()) {
+        frame.add_atom(Atom::new(name), pos);
+    }
+
+    let mut trajectory = Trajectory::create_with_format(path, format.format_kind())
+        .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+    trajectory
+        .write(&frame)
+        .map_err(|e| format!("Error Writing {path} !!! {e}"))?;
+    Ok(())
 }
 
 /// Write a simulation box (box length and atom positions) to a coordinate
@@ -129,50 +179,37 @@ pub fn write_box(
     box_len: f64,
     positions: &[[f64; 3]],
 ) -> Result<(), String> {
-    let mut frame = Frame::new();
-    frame.set_unit_cell(UnitCell::new_from_lengths([box_len, box_len, box_len].into()));
-    for &pos in positions {
-        frame.add_atom(Atom::new(atom_name), pos);
-    }
-
-    let mut trajectory = Trajectory::create_with_format(path, format.format_kind())
-        .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
-    trajectory
-        .write(&frame)
-        .map_err(|e| format!("Error Writing {path} !!! {e}"))?;
-    Ok(())
+    let names = vec![atom_name.to_string(); positions.len()];
+    write_box_named(path, format, &names, box_len, positions)
 }
 
 /// The movie trajectory (`Traject.xyz` / `Traject.pdb`): one frame per
-/// sampled cycle. All atoms are written under the name of the component
-/// they belong to.
+/// sampled cycle. Every atom is written under the name of the component
+/// it belongs to, so a mixture is visible in the movie.
 pub struct TrajectoryFile {
     writer: TrajectoryWriter,
-    atom_name: String,
 }
 
 impl TrajectoryFile {
-    /// Create a trajectory file at `path` in the given format, writing all
-    /// atoms with the given component name.
-    pub fn create(path: &str, format: FileFormat, atom_name: &str) -> Result<Self, String> {
+    /// Create a trajectory file at `path` in the given format.
+    pub fn create(path: &str, format: FileFormat) -> Result<Self, String> {
         let writer = Trajectory::create_with_format(path, format.format_kind())
             .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
-        Ok(Self {
-            writer,
-            atom_name: atom_name.to_string(),
-        })
+        Ok(Self { writer })
     }
 
-    /// Append one frame with the given cell lengths and positions.
+    /// Append one frame with the given cell lengths, positions and atom
+    /// names.
     pub fn write_frame(
         &mut self,
         lengths: [f64; 3],
         positions: &[[f64; 3]],
+        atom_names: &[String],
     ) -> Result<(), String> {
         let mut frame = Frame::new();
         frame.set_unit_cell(UnitCell::new_from_lengths(lengths.into()));
-        for &pos in positions {
-            frame.add_atom(Atom::new(&self.atom_name), pos);
+        for (name, &pos) in atom_names.iter().zip(positions.iter()) {
+            frame.add_atom(Atom::new(name), pos);
         }
         self.writer
             .write(&frame)
@@ -341,14 +378,30 @@ mod tests {
     }
 
     #[test]
+    fn named_round_trip_preserves_the_atom_names() {
+        let path = temp_path("names");
+        let positions = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
+        let names: Vec<String> = ["Ar", "Xe", "Ar"].iter().map(|s| s.to_string()).collect();
+        write_box_named(&path, FileFormat::Xyz, &names, 8.0, &positions)
+            .expect("write failed");
+
+        let (box_len, read_names, read_back) =
+            read_box_named(&path, FileFormat::Xyz).expect("read failed");
+        assert_eq!(box_len, 8.0);
+        assert_eq!(read_names, names);
+        assert_eq!(read_back.len(), 3);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn trajectory_file_writes_multiple_frames_in_xyz() {
         let path = temp_path("movie");
-        let mut trajectory = TrajectoryFile::create(&path, FileFormat::Xyz, "LJ").unwrap();
+        let mut trajectory = TrajectoryFile::create(&path, FileFormat::Xyz).unwrap();
         trajectory
-            .write_frame([8.0, 8.0, 8.0], &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+            .write_frame([8.0, 8.0, 8.0], &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], &["LJ".to_string(), "LJ".to_string()])
             .unwrap();
         trajectory
-            .write_frame([8.5, 8.5, 8.5], &[[0.5, 0.5, 0.5]])
+            .write_frame([8.5, 8.5, 8.5], &[[0.5, 0.5, 0.5]], &["LJ".to_string()])
             .unwrap();
         drop(trajectory);
 
@@ -366,9 +419,9 @@ mod tests {
     #[test]
     fn trajectory_file_writes_pdb_with_box_record() {
         let path = temp_path("movie_pdb");
-        let mut trajectory = TrajectoryFile::create(&path, FileFormat::Pdb, "LJ").unwrap();
+        let mut trajectory = TrajectoryFile::create(&path, FileFormat::Pdb).unwrap();
         trajectory
-            .write_frame([8.0, 8.0, 8.0], &[[1.0, 2.0, 3.0]])
+            .write_frame([8.0, 8.0, 8.0], &[[1.0, 2.0, 3.0]], &["LJ".to_string()])
             .unwrap();
         drop(trajectory);
 

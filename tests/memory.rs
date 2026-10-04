@@ -195,7 +195,7 @@ fn allocations_and_leaks_of_the_simulation_loops() {
             c.force_field = ForceField::lennard_jones(119.8, 3.405, 8.5);
             c
         }]);
-        ens.init(256);
+        ens.init(&[256]);
 
         let mut av = [0.0; 2];
         for _ in 0..500 {

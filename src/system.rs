@@ -729,6 +729,40 @@ pub(crate) mod testing {
         }
         e
     }
+
+    /// A two-species (argon/xenon-like LJ) ensemble with `per_box[b]`
+    /// giving the (Ar, Xe) counts in box `b`: the mixture test setup.
+    pub fn test_mixture_ensemble(
+        per_box: &[(usize, usize)],
+        box_len: f64,
+        temp: f64,
+        seed: u32,
+    ) -> Ensemble {
+        let ar = Component {
+            name: "Ar".to_string(),
+            mass: 39.948,
+            force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
+        };
+        let xe = Component {
+            name: "Xe".to_string(),
+            mass: 131.29,
+            force_field: ForceField::lennard_jones(229.0, 4.1, 8.5),
+        };
+        let lengths: Vec<f64> = (0..per_box.len()).map(|_| box_len).collect();
+        let mut e = Ensemble::new(&lengths, temp, seed, &[ar, xe]);
+        for (b, &(nar, nxe)) in per_box.iter().enumerate() {
+            // Both species share one lattice: the first `nar` points are
+            // argon, the next `nxe` xenon (no overlapping pairs).
+            let positions = lattice(nar + nxe, box_len);
+            for (species, count) in [(0usize, nar), (1usize, nxe)] {
+                for &position in &positions[if species == 0 { 0 } else { nar }..][..count] {
+                    let particle = e.components[species].make_particle(position, species);
+                    e.systems[b].add_particle(particle);
+                }
+            }
+        }
+        e
+    }
 }
 
 #[cfg(test)]

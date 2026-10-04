@@ -30,10 +30,16 @@ pub struct Sampler {
     av1: [[f64; 2]; 5],
     /// Number of samples (FORTRAN `Av2`).
     av2: f64,
-    /// Widom insertion sums per system (FORTRAN `Avmu1(2)`).
-    avmu1: [f64; 2],
-    /// Number of Widom insertions per system (FORTRAN `Avmu2(2)`).
-    avmu2: [f64; 2],
+    /// Per-species particle-count sums, `avn[s][j]`: species, system.
+    /// The partial densities of a mixture (a single component reduces to
+    /// `av1[4]`).
+    avn: Vec<[f64; 2]>,
+    /// Widom insertion sums, `avmu1[s][j]`: species, system
+    /// (FORTRAN `Avmu1(2)`).
+    avmu1: Vec<[f64; 2]>,
+    /// Number of Widom insertions, `avmu2[s][j]`: species, system
+    /// (FORTRAN `Avmu2(2)`).
+    avmu2: Vec<[f64; 2]>,
     /// Density histogram (FORTRAN `Avrho1(Maxbin,2)`).
     avrho1: [[f64; MAXBIN]; 2],
     /// Number of density samples (FORTRAN `Avrho2`).
@@ -41,12 +47,14 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    pub fn new() -> Sampler {
+    /// A sampler for `n_species` components.
+    pub fn new(n_species: usize) -> Sampler {
         Sampler {
             av1: [[0.0; 2]; 5],
             av2: 0.0,
-            avmu1: [0.0; 2],
-            avmu2: [0.0; 2],
+            avn: vec![[0.0; 2]; n_species],
+            avmu1: vec![[0.0; 2]; n_species],
+            avmu2: vec![[0.0; 2]; n_species],
             avrho1: [[0.0; MAXBIN]; 2],
             avrho2: 0.0,
         }
@@ -57,8 +65,11 @@ impl Sampler {
         self.av2 = 0.0;
         self.avrho2 = 0.0;
         self.av1 = [[0.0; 2]; 5];
-        self.avmu1 = [0.0; 2];
-        self.avmu2 = [0.0; 2];
+        for s in 0..self.avn.len() {
+            self.avn[s] = [0.0; 2];
+            self.avmu1[s] = [0.0; 2];
+            self.avmu2[s] = [0.0; 2];
+        }
         self.avrho1 = [[0.0; MAXBIN]; 2];
     }
 
@@ -75,32 +86,44 @@ impl Sampler {
             self.av1[2][j] += sys.density();
             self.av1[3][j] += sys.box_.volume();
             self.av1[4][j] += sys.npart() as f64;
+            for s in 0..self.avn.len() {
+                self.avn[s][j] += sys.npart_of_species(s) as f64;
+            }
         }
     }
 
     /// `Ic = 3`: sample the chemical potential (Widom insertions) and,
     /// for the NpT and Gibbs ensembles, the density distribution.
     pub fn sample_mu(&mut self, ens: &mut Ensemble, iensemble: usize) {
-        // Sample chemical potential.
+        // Sample chemical potential; in a mixture every species gets its
+        // own chemical potential from insertions of that species. Like
+        // the FORTRAN `Do I=1,Npart` per box, the number of insertions of
+        // a species per box is its count over the whole ensemble (the
+        // single-component case is exactly `Do I=1,Npart`).
         if iensemble != 3 {
             let nb = if iensemble == 4 { 2 } else { 1 };
-            // The Widom test particle is a particle of the component:
-            // species 0.
             for j in 0..nb {
-                for _ in 0..ens.npart() {
-                    let bl = ens.systems[j].box_.length();
-                    let position = [
-                        ens.random() * bl,
-                        ens.random() * bl,
-                        ens.random() * bl,
-                    ];
+                for s in 0..ens.components.len() {
+                    let ns: usize = ens
+                        .systems
+                        .iter()
+                        .map(|sys| sys.npart_of_species(s))
+                        .sum();
+                    for _ in 0..ns {
+                        let bl = ens.systems[j].box_.length();
+                        let position = [
+                            ens.random() * bl,
+                            ens.random() * bl,
+                            ens.random() * bl,
+                        ];
 
-                    let (_vir, up) = ens.systems[j].epart(position, None, 0);
+                        let (_vir, up) = ens.systems[j].epart(position, None, s);
 
-                    self.avmu1[j] += ens.systems[j].box_.volume()
-                        / ((ens.systems[j].npart() + 1) as f64)
-                        * (-ens.beta * up).exp();
-                    self.avmu2[j] += 1.0;
+                        self.avmu1[s][j] += ens.systems[j].box_.volume()
+                            / ((ens.systems[j].npart_of_species(s) + 1) as f64)
+                            * (-ens.beta * up).exp();
+                        self.avmu2[s][j] += 1.0;
+                    }
                 }
             }
         }
@@ -116,6 +139,32 @@ impl Sampler {
                     self.avrho1[j][i] += 1.0;
                 }
             }
+        }
+    }
+
+    /// The `<Mu>` lines of one box: one triplet per species. A single
+    /// component keeps the unlabelled FORTRAN format; a mixture labels
+    /// each line with the component name, e.g. `<Mu[Ar] (Widom)>`.
+    fn write_mu_lines(&self, ens: &Ensemble, j: usize, out: &mut dyn Write) {
+        let single = ens.components.len() == 1;
+        for (s, comp) in ens.components.iter().enumerate() {
+            let tag = if single {
+                String::new()
+            } else {
+                format!("[{}]", comp.name)
+            };
+            // The ideal-gas part uses the partial density of the species.
+            let mu = -(self.avmu1[s][j] / self.avmu2[s][j]).ln() / ens.beta;
+            let mu_ig = ((self.avn[s][j] / self.av2) / (self.av1[3][j] / self.av2)).ln() / ens.beta;
+            writeln!(out, "{:<21}: {} K", format!("<Mu>{tag} (Widom)"), mu).unwrap();
+            writeln!(
+                out,
+                "{:<21}: {} K",
+                format!("<Mu>{tag}_Excess (Widom)"),
+                mu - mu_ig
+            )
+            .unwrap();
+            writeln!(out, "{:<21}: {} K", format!("<Mu>{tag}_IG"), mu_ig).unwrap();
         }
     }
 
@@ -141,25 +190,7 @@ impl Sampler {
         writeln!(out, "<V>                  : {} A^3", self.av1[3][0] / av2).unwrap();
         writeln!(out, "<N>                  : {}", self.av1[4][0] / av2).unwrap();
         if iensemble != 3 {
-            writeln!(
-                out,
-                "<Mu> (Widom)         : {} K",
-                -(self.avmu1[0] / self.avmu2[0]).ln() / ens.beta
-            )
-            .unwrap();
-            writeln!(
-                out,
-                "<Mu>_Excess (Widom)  : {} K",
-                -(self.avmu1[0] / self.avmu2[0]).ln() / ens.beta
-                    - (self.av1[2][0] / av2).ln() / ens.beta
-            )
-            .unwrap();
-            writeln!(
-                out,
-                "<Mu>_IG              : {} K",
-                (self.av1[2][0] / av2).ln() / ens.beta
-            )
-            .unwrap();
+            self.write_mu_lines(ens, 0, out);
         }
         writeln!(out).unwrap();
         writeln!(out).unwrap();
@@ -172,25 +203,7 @@ impl Sampler {
             writeln!(out, "<Rho>                : {} A^-3", self.av1[2][1] / av2).unwrap();
             writeln!(out, "<V>                  : {} A^3", self.av1[3][1] / av2).unwrap();
             writeln!(out, "<N>                  : {}", self.av1[4][1] / av2).unwrap();
-            writeln!(
-                out,
-                "<Mu> (Widom)         : {} K",
-                -(self.avmu1[1] / self.avmu2[1]).ln() / ens.beta
-            )
-            .unwrap();
-            writeln!(
-                out,
-                "<Mu>_Excess (Widom)  : {} K",
-                -(self.avmu1[1] / self.avmu2[1]).ln() / ens.beta
-                    - (self.av1[2][1] / av2).ln() / ens.beta
-            )
-            .unwrap();
-            writeln!(
-                out,
-                "<Mu>_IG              : {} K",
-                (self.av1[2][1] / av2).ln() / ens.beta
-            )
-            .unwrap();
+            self.write_mu_lines(ens, 1, out);
             writeln!(out).unwrap();
             writeln!(out).unwrap();
         }
@@ -216,11 +229,11 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
+    use crate::system::testing::{test_ensemble, test_gibbs_ensemble, test_mixture_ensemble};
 
     #[test]
     fn reset_zeroes_all_counters() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let ens = test_ensemble(4, 8.0, 1.0, 1);
         s.sample(&ens, 1);
         s.sample_mu(&mut test_ensemble(4, 8.0, 1.0, 1), 2);
@@ -234,7 +247,7 @@ mod tests {
 
     #[test]
     fn sample_accumulates_ensemble_averages() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let ens = test_ensemble(4, 8.0, 2.0, 1);
         let e = [ens.systems[0].etotal, 0.0];
         for k in 1..=10 {
@@ -251,7 +264,7 @@ mod tests {
 
     #[test]
     fn pressure_is_not_sampled_in_muvt() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let ens = test_ensemble(4, 8.0, 2.0, 1);
         s.sample(&ens, 3);
         assert_eq!(s.av1[1][0], 0.0);
@@ -260,28 +273,41 @@ mod tests {
 
     #[test]
     fn widom_sampling_inserts_npart_times() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let mut ens = test_ensemble(3, 8.0, 2.0, 1);
         s.sample_mu(&mut ens, 1);
-        assert_eq!(s.avmu2[0], 3.0);
-        assert_eq!(s.avmu2[1], 0.0);
-        assert!(s.avmu1[0] > 0.0);
-        assert!(s.avmu1[0].is_finite());
+        assert_eq!(s.avmu2[0][0], 3.0);
+        assert_eq!(s.avmu2[0][1], 0.0);
+        assert!(s.avmu1[0][0] > 0.0);
+        assert!(s.avmu1[0][0].is_finite());
     }
 
     #[test]
     fn widom_sampling_in_gibbs_samples_both_boxes() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let mut ens = test_gibbs_ensemble(3, 3, 8.0, 2.0, 1);
         s.sample_mu(&mut ens, 4);
         // One insertion attempt per particle, per box.
-        assert_eq!(s.avmu2[0], 6.0);
-        assert_eq!(s.avmu2[1], 6.0);
+        assert_eq!(s.avmu2[0][0], 6.0);
+        assert_eq!(s.avmu2[0][1], 6.0);
+    }
+
+    #[test]
+    fn widom_sampling_in_a_mixture_is_per_species() {
+        // 3 Ar + 1 Xe: each species gets its own insertions, as many as
+        // its ensemble count per box (the FORTRAN Do I=1,Npart rule).
+        let mut s = Sampler::new(2);
+        let mut ens = test_mixture_ensemble(&[(3, 1)], 8.0, 2.0, 3);
+        s.sample_mu(&mut ens, 1);
+        assert_eq!(s.avmu2[0][0], 3.0);
+        assert_eq!(s.avmu2[1][0], 1.0);
+        assert_eq!(s.avmu2[0][1], 0.0);
+        assert_eq!(s.avmu2[1][1], 0.0);
     }
 
     #[test]
     fn density_histogram_bins_the_density() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let mut ens = test_ensemble(4, 8.0, 2.0, 1);
         s.sample_mu(&mut ens, 2);
         assert_eq!(s.avrho2, 1.0);
@@ -295,7 +321,7 @@ mod tests {
 
     #[test]
     fn write_reports_the_averages() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let mut ens = test_ensemble(4, 8.0, 2.0, 1);
         for _ in 0..5 {
             s.sample(&ens, 1);
@@ -312,7 +338,7 @@ mod tests {
 
     #[test]
     fn write_gibbs_reports_both_boxes_and_rho_histogram() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(1);
         let mut ens = test_gibbs_ensemble(4, 4, 8.0, 2.0, 1);
         s.sample(&ens, 4);
         s.sample_mu(&mut ens, 4);

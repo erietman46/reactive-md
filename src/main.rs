@@ -88,6 +88,13 @@ fn run(input: Settings) {
     // The pressure of the moves in the internal unit Kelvin/Angstrom^3,
     // so that P * V is an energy in Kelvin.
     let mut press_internal = units::pressure_pa_to_kelvin_per_a3(press);
+    // The fugacity of each component (muVT) in the internal unit
+    // Kelvin/Angstrom^3.
+    let fugacities_internal: Vec<f64> = input
+        .fugacities
+        .iter()
+        .map(|&f| units::pressure_pa_to_kelvin_per_a3(f))
+        .collect();
 
     // One simulation box (system) per entry of `box_lengths`: 2 for the
     // Gibbs ensemble, 1 for the others.
@@ -117,16 +124,31 @@ fn run(input: Settings) {
         }
         EnsembleKind::Muvt => {
             pvol = 0.0;
-            if press < 1.0e-100 {
-                panic!("Fugacity Too Low In Muvt Ensemble !!!");
-            }
-            box_lengths = vec![input.box1];
-            println!();
-            println!("Muvt Ensemble");
-            println!();
             let beta = 1.0 / input.temp;
-            println!("Mu                   : {} K", (beta * press_internal).ln() / beta);
-            println!("Fugacity             : {press} Pa");
+            if input.components.len() == 1 {
+                if press < 1.0e-100 {
+                    panic!("Fugacity Too Low In Muvt Ensemble !!!");
+                }
+                box_lengths = vec![input.box1];
+                println!();
+                println!("Muvt Ensemble");
+                println!();
+                println!("Mu                   : {} K", (beta * press_internal).ln() / beta);
+                println!("Fugacity             : {press} Pa");
+            } else {
+                box_lengths = vec![input.box1];
+                println!();
+                println!("Muvt Ensemble ({} components)", input.components.len());
+                println!();
+                for (s, comp) in input.components.iter().enumerate() {
+                    println!(
+                        "Mu [{:<15}] : {} K",
+                        comp.name,
+                        (beta * fugacities_internal[s]).ln() / beta
+                    );
+                    println!("Fugacity [{:<12}] : {} Pa", comp.name, input.fugacities[s]);
+                }
+            }
         }
         EnsembleKind::Gibbs => {
             box_lengths = vec![input.box1, input.box2];
@@ -148,7 +170,9 @@ fn run(input: Settings) {
     println!("Linit                : {}", input.initialize_from_scratch);
     println!("Temp                 : {} K", input.temp);
     println!("Iens                 : {}", input.ensemble.name());
-    println!("Component            : {}", input.component.name);
+    for comp in &input.components {
+        println!("Component            : {}", comp.name);
+    }
     println!("Deltax               : {} A", input.deltax);
     println!("Deltav               : {} A^3", input.deltav);
     println!("Pdisp                : {pdisp}");
@@ -184,7 +208,7 @@ fn run(input: Settings) {
     // randomnumber.f / ran_uniform.f.
     let seed = input.random_seed.unwrap_or_else(time_seed);
 
-    let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &[input.component.clone()]);
+    let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &input.components);
 
     // Like ran_uniform.f: print ten random numbers when the RNG starts.
     println!();
@@ -193,17 +217,25 @@ fn run(input: Settings) {
     }
     println!();
 
+    // The largest cut-off of the components (all boxes must exceed twice
+    // this radius).
+    let max_cutoff = input
+        .components
+        .iter()
+        .map(|c| c.force_field.cutoff())
+        .fold(0.0, f64::max);
+
     if input.initialize_from_scratch {
         println!();
         println!("Generate Initial Coordinates");
         println!();
 
         // The box must be at least twice the cut-off radius.
-        if input.box1.min(input.box2) < 2.0 * input.component.force_field.cutoff() {
+        if input.box1.min(input.box2) < 2.0 * max_cutoff {
             panic!("Boxes Too Small !!!");
         }
 
-        ens.init(input.npart);
+        ens.init(&input.nparts);
     } else {
         println!();
         println!("Read Coordinates From Disk");
@@ -211,14 +243,23 @@ fn run(input: Settings) {
 
         // One coordinate file per box: Coordold.xyz for a single box,
         // Coordold_1.xyz / Coordold_2.xyz for the Gibbs ensemble (the
-        // extension follows the RestartFile given in the input).
+        // extension follows the RestartFile given in the input). The atom
+        // names in the file select the species of each particle.
         for b in 0..nbox {
             let path = coords::coord_file(&input.restart.path, b, nbox);
-            let (box_len, positions) =
-                coords::read_box(&path, input.restart.format).unwrap_or_else(|e| panic!("{e}"));
+            let (box_len, names, positions) =
+                coords::read_box_named(&path, input.restart.format)
+                    .unwrap_or_else(|e| panic!("{e}"));
             ens.systems[b].box_.set_length(box_len);
-            for &pos in &positions {
-                let particle = ens.components[0].make_particle(pos, 0);
+            for (name, &pos) in names.iter().zip(positions.iter()) {
+                let species = ens
+                    .components
+                    .iter()
+                    .position(|c| &c.name == name)
+                    .unwrap_or_else(|| {
+                        panic!("Error Name !!! Atom '{name}' in {path} matches no component")
+                    });
+                let particle = ens.components[species].make_particle(pos, species);
                 ens.systems[b].add_particle(particle);
             }
         }
@@ -229,7 +270,7 @@ fn run(input: Settings) {
             .map(|sys| sys.box_.length())
             .fold(f64::INFINITY, f64::min);
         // The box must be at least twice the cut-off radius.
-        if min_len < 2.0 * input.component.force_field.cutoff() {
+        if min_len < 2.0 * max_cutoff {
             panic!("Boxes Too Small !!!");
         }
     }
@@ -277,18 +318,14 @@ fn run(input: Settings) {
     println!();
 
     let mut radial = RadialSampler::new();
-    let mut sampler = Sampler::new();
+    let mut sampler = Sampler::new(input.components.len());
     if input.ensemble == EnsembleKind::Nvt {
         radial.reset(&ens);
     }
     sampler.reset();
 
-    let mut traject = coords::TrajectoryFile::create(
-        &input.trajectory.path,
-        input.trajectory.format,
-        &input.component.name,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let mut traject = coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
+        .unwrap_or_else(|e| panic!("{e}"));
     let mut results = BufWriter::new(File::create("Results").unwrap());
 
     let mut avd = [0.0; 2]; // displacement (accepted, attempted)
@@ -325,9 +362,9 @@ fn run(input: Settings) {
                 if input.ensemble == EnsembleKind::Gibbs {
                     ens.swap_gibbs(&mut avs);
                 } else if ens.random() < 0.5 {
-                    ens.swap_add(&mut avs, press_internal);
+                    ens.swap_add(&mut avs, &fugacities_internal);
                 } else {
-                    ens.swap_rem(&mut avs, press_internal);
+                    ens.swap_rem(&mut avs, &fugacities_internal);
                 }
             } else {
                 // Particle displacement.
@@ -394,6 +431,7 @@ fn run(input: Settings) {
         // are shifted along x, so both Gibbs boxes are visible side by side.
         if icycle % (input.ncycle / 100) == 0 {
             let mut positions: Vec<[f64; 3]> = Vec::new();
+            let mut names: Vec<String> = Vec::new();
             for sys in &ens.systems {
                 let dummy = if sys.id == 1 {
                     4.0 * (ens.systems[0].box_.length() + 2.0)
@@ -406,6 +444,7 @@ fn run(input: Settings) {
                         4.0 * p.position[1],
                         4.0 * p.position[2],
                     ]);
+                    names.push(p.name.clone());
                 }
             }
             let lengths = if nbox == 2 {
@@ -417,7 +456,7 @@ fn run(input: Settings) {
                 [4.0 * ens.systems[0].box_.length(); 3]
             };
             traject
-                .write_frame(lengths, &positions)
+                .write_frame(lengths, &positions, &names)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
     }
@@ -453,11 +492,12 @@ fn run(input: Settings) {
     // FinalCoordinateFile given in the input.
     for sys in &ens.systems {
         let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
+        let names: Vec<String> = sys.particles.iter().map(|p| p.name.clone()).collect();
         let path = coords::coord_file(&input.final_coordinates.path, sys.id, nbox);
-        coords::write_box(
+        coords::write_box_named(
             &path,
             input.final_coordinates.format,
-            &input.component.name,
+            &names,
             sys.box_.length(),
             &positions,
         )

@@ -43,7 +43,7 @@ fn main() {
         let mut ens = argon_ensemble(1, 256);
         let mut radial = RadialSampler::new();
         radial.reset(&ens);
-        let mut sampler = Sampler::new();
+        let mut sampler = Sampler::new(1);
         let mut gibbs = argon_ensemble(2, 128);
         let press = units::pressure_pa_to_kelvin_per_a3(1.0e5);
         let mut av = [0.0; 2];

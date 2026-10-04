@@ -6,12 +6,24 @@ use crate::selectint::selectint;
 use crate::system::Ensemble;
 
 impl Ensemble {
+    /// The species of a trial: 0 for a single-component system (no
+    /// random number drawn, preserving the FORTRAN stream), a random
+    /// species for a mixture.
+    fn select_species(&mut self) -> usize {
+        if self.components.len() == 1 {
+            return 0;
+        }
+        selectint(&mut self.rng, self.components.len())
+    }
+
     /// Add a particle in the grand-canonical ensemble
-    /// (FORTRAN `Subroutine Swap_Add(Av1,Av2,Press)`). `press` is the
-    /// fugacity in the internal unit `Kelvin / Angstrom^3` (convert a
-    /// Pascal pressure with
+    /// (FORTRAN `Subroutine Swap_Add(Av1,Av2,Press)`). `fugacity[s]` is
+    /// the fugacity of species `s` in the internal unit
+    /// `Kelvin / Angstrom^3` (convert a Pascal pressure with
     /// [`crate::units::pressure_pa_to_kelvin_per_a3`]).
-    pub fn swap_add(&mut self, av: &mut [f64; 2], press: f64) {
+    pub fn swap_add(&mut self, av: &mut [f64; 2], fugacity: &[f64]) {
+        let species = self.select_species();
+
         let bl = self.systems[0].box_.length();
         let position = [
             self.random() * bl,
@@ -19,12 +31,17 @@ impl Ensemble {
             self.random() * bl,
         ];
 
-        // The probe is the particle to be inserted: species 0.
-        let (virnew, unew) = self.systems[0].epart(position, None, 0);
+        // The probe is the particle to be inserted, of species `species`.
+        let (virnew, unew) = self.systems[0].epart(position, None, species);
 
         // FORTRAN: Dexp(-Beta*Unew)*Beta*Press*(Box(1)**3)/Dble(1+Npart)
-        let factor = (-self.beta * unew).exp() * self.beta * press * self.systems[0].box_.volume()
-            / (self.npart() + 1) as f64;
+        // In a mixture the fugacity and the particle count are those of
+        // the inserted species.
+        let factor = (-self.beta * unew).exp()
+            * self.beta
+            * fugacity[species]
+            * self.systems[0].box_.volume()
+            / (self.systems[0].npart_of_species(species) + 1) as f64;
         let laccept = accept(&mut self.rng, factor);
 
         av[1] += 1.0;
@@ -33,7 +50,7 @@ impl Ensemble {
         if laccept {
             av[0] += 1.0;
 
-            let particle = self.components[0].make_particle(position, 0);
+            let particle = self.components[species].make_particle(position, species);
             let sys = &mut self.systems[0];
 
             sys.etotal += unew;
@@ -44,9 +61,11 @@ impl Ensemble {
     }
 
     /// Remove a particle in the grand-canonical ensemble
-    /// (FORTRAN `Subroutine Swap_Rem(Av1,Av2,Press)`). `press` is the
-    /// fugacity in the internal unit `Kelvin / Angstrom^3`.
-    pub fn swap_rem(&mut self, av: &mut [f64; 2], press: f64) {
+    /// (FORTRAN `Subroutine Swap_Rem(Av1,Av2,Press)`). `fugacity[s]` is
+    /// the fugacity of species `s` in the internal unit `Kelvin /
+    /// Angstrom^3`. The removed particle is drawn from all particles, so
+    /// in a mixture its species is found afterwards.
+    pub fn swap_rem(&mut self, av: &mut [f64; 2], fugacity: &[f64]) {
         let npart = self.systems[0].npart();
         if npart == 0 {
             return;
@@ -63,8 +82,11 @@ impl Ensemble {
         let (virold, uold) = self.systems[0].epart(position, Some(ipart), species);
 
         // FORTRAN: Dble(Npart)/((Box(1)**3)*Press*Beta*Dexp(-Beta*Uold))
-        let factor = npart as f64
-            / (self.systems[0].box_.volume() * press * self.beta * (-self.beta * uold).exp());
+        let factor = self.systems[0].npart_of_species(species) as f64
+            / (self.systems[0].box_.volume()
+                * fugacity[species]
+                * self.beta
+                * (-self.beta * uold).exp());
         let laccept = accept(&mut self.rng, factor);
 
         // Accept or reject.
@@ -115,9 +137,12 @@ impl Ensemble {
 
         let (viradd, upotadd) = self.systems[iadd].epart(new_position, None, species);
 
-        // FORTRAN acceptance factor.
-        let factor = (self.systems[idel].npart() as f64 * self.systems[iadd].box_.volume()
-            / (self.systems[idel].box_.volume() * (self.systems[iadd].npart() + 1) as f64))
+        // FORTRAN acceptance factor; in a mixture the particle counts are
+        // those of the swapped species.
+        let factor = (self.systems[idel].npart_of_species(species) as f64
+            * self.systems[iadd].box_.volume()
+            / (self.systems[idel].box_.volume()
+                * (self.systems[iadd].npart_of_species(species) + 1) as f64))
             * (-self.beta * (upotadd - upotdel)).exp();
         let laccept = accept(&mut self.rng, factor);
 
@@ -144,7 +169,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
+    use crate::system::testing::{test_ensemble, test_gibbs_ensemble, test_mixture_ensemble};
     use crate::system::{Ensemble, ForceField};
 
     fn refresh(ens: &mut Ensemble) {
@@ -161,7 +186,7 @@ mod tests {
         refresh(&mut s);
         let mut av = [0.0; 2];
         for _ in 0..200 {
-            s.swap_add(&mut av, 10.0);
+            s.swap_add(&mut av, &[10.0]);
         }
         assert_eq!(av[1], 200.0);
         assert!(av[0] > 0.0, "with high fugacity particles must be added");
@@ -185,7 +210,7 @@ mod tests {
         // anymore (the FORTRAN code had Maxpart = 512).
         let mut s = test_ensemble(600, 40.0, 2.0, 1);
         let mut av = [0.0; 2];
-        s.swap_add(&mut av, 1.0);
+        s.swap_add(&mut av, &[1.0]);
         assert!(s.npart() > 600, "the 601st particle must be insertable");
         assert!(s.systems[0].npart() > 600);
     }
@@ -194,7 +219,7 @@ mod tests {
     fn swap_rem_on_empty_system_is_a_no_op() {
         let mut s = test_ensemble(0, 8.0, 2.0, 1);
         let mut av = [0.0; 2];
-        s.swap_rem(&mut av, 10.0);
+        s.swap_rem(&mut av, &[10.0]);
         assert_eq!(av, [0.0, 0.0]);
         assert_eq!(s.npart(), 0);
     }
@@ -206,7 +231,7 @@ mod tests {
         let mut av = [0.0; 2];
         let npart0 = s.npart();
         for _ in 0..200 {
-            s.swap_rem(&mut av, 10.0);
+            s.swap_rem(&mut av, &[10.0]);
         }
         assert_eq!(av[1], 200.0);
         assert!(av[0] > 0.0, "with high fugacity particles must be removed");
@@ -224,9 +249,9 @@ mod tests {
         let mut av = [0.0; 2];
         for _ in 0..500 {
             if s.npart() % 2 == 0 {
-                s.swap_add(&mut av, 1.0);
+                s.swap_add(&mut av, &[1.0]);
             } else {
-                s.swap_rem(&mut av, 1.0);
+                s.swap_rem(&mut av, &[1.0]);
             }
         }
         assert_eq!(av[1], 500.0);
@@ -284,5 +309,67 @@ mod tests {
         // Attempts only fail when the donor box is empty; with all particles
         // in box 0, at most the draws with Idel = 1 return immediately.
         assert!(av[1] <= 10.0);
+    }
+
+    #[test]
+    fn muvt_mixture_insertions_carry_their_species() {
+        // 4 Ar + 4 Xe at 200 K in a dilute box; a high fugacity for both
+        // species inserts both.
+        let mut s = test_mixture_ensemble(&[(4, 4)], 20.0, 200.0, 5);
+        refresh(&mut s);
+        let mut av = [0.0; 2];
+        for _ in 0..400 {
+            s.swap_add(&mut av, &[100.0, 100.0]);
+        }
+        assert!(av[0] > 0.0, "insertions must be accepted");
+        assert!(
+            s.systems[0].npart_of_species(0) > 4,
+            "Ar must be inserted"
+        );
+        assert!(
+            s.systems[0].npart_of_species(1) > 4,
+            "Xe must be inserted"
+        );
+        // Every inserted particle carries the name of its species.
+        for p in &s.systems[0].particles {
+            assert!(p.name == "Ar" || p.name == "Xe");
+        }
+        let (v, e) = s.systems[0].etot();
+        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
+        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+    }
+
+    #[test]
+    fn muvt_mixture_removal_uses_the_species_fugacity() {
+        // An Ar-only box at 200 K with a huge Ar fugacity: removals of Ar
+        // (whose acceptance is proportional to 1/f_Ar) must all be
+        // rejected.
+        let mut s = test_mixture_ensemble(&[(4, 0)], 8.0, 200.0, 7);
+        refresh(&mut s);
+        let mut av = [0.0; 2];
+        for _ in 0..200 {
+            s.swap_rem(&mut av, &[1.0e20, 10.0]);
+        }
+        assert_eq!(av[1], 200.0);
+        assert_eq!(av[0], 0.0, "no Ar removal can be accepted at f_Ar = 1e20");
+        assert_eq!(s.systems[0].npart(), 4);
+    }
+
+    #[test]
+    fn gibbs_mixture_swaps_conserve_the_species_counts() {
+        let mut s = test_mixture_ensemble(&[(4, 2), (2, 4)], 8.0, 2.0, 11);
+        refresh(&mut s);
+        let mut av = [0.0; 2];
+        for _ in 0..500 {
+            s.swap_gibbs(&mut av);
+        }
+        // Every species is conserved over the two boxes.
+        assert_eq!(s.systems[0].npart_of_species(0) + s.systems[1].npart_of_species(0), 6);
+        assert_eq!(s.systems[0].npart_of_species(1) + s.systems[1].npart_of_species(1), 6);
+        for sys in &s.systems {
+            let (v, e) = sys.etot();
+            assert!((e - sys.etotal).abs() < 1e-8 * (1.0 + e.abs()), "box {}", sys.id);
+            assert!((v - sys.vtotal).abs() < 1e-8 * (1.0 + v.abs()), "box {}", sys.id);
+        }
     }
 }

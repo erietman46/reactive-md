@@ -607,3 +607,180 @@ fn sample_frequency_reduces_the_number_of_samples() {
     let radial = std::fs::read_to_string(dir.join("Radial")).unwrap();
     assert!(radial.lines().count() > 100);
 }
+
+/// A binary Ar/Xe Lennard-Jones mixture (the components combine with the
+/// Lorentz-Berthelot rules).
+const AR_XE_COMPONENTS: &str = r#"[
+        {
+            "Name": "Ar",
+            "CreateNumberOfMolecules": {nar},
+            "TranslationProbability": 1.0,
+            "SwapProbability": 1.0,
+            "MaximumDisplacement": 0.5,
+            "Mass": 39.948,
+            "ForceField": {
+                "Potential": "LennardJones",
+                "Epsilon": 119.8,
+                "Sigma": 3.405,
+                "Cutoff": 8.5
+            }
+        },
+        {
+            "Name": "Xe",
+            "CreateNumberOfMolecules": {nxe},
+            "TranslationProbability": 1.0,
+            "SwapProbability": 1.0,
+            "MaximumDisplacement": 0.5,
+            "Mass": 131.29,
+            "ForceField": {
+                "Potential": "LennardJones",
+                "Epsilon": 229.0,
+                "Sigma": 4.1,
+                "Cutoff": 8.5
+            }
+        }
+    ]"#;
+
+/// The input of a mixture run: the given ensemble, systems block and
+/// component counts (the Ar/Xe force fields above).
+fn mixture_json(ensemble: &str, systems: &str, nar: usize, nxe: usize) -> String {
+    format!(
+        r#"{{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "{ensemble}",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "RandomSeed": 42,
+    "Systems":
+{systems},
+    "Components": {components}
+}}"#,
+        components = AR_XE_COMPONENTS
+            .replace("{nar}", &nar.to_string())
+            .replace("{nxe}", &nxe.to_string())
+    )
+}
+
+#[test]
+fn binary_mixture_nvt_and_restart() {
+    // NVT with two components; every particle keeps the name of its
+    // component in the coordinate and trajectory files.
+    let input = mixture_json(
+        "NVT",
+        r#"[
+        {
+            "Type": "Box",
+            "BoxLengths": [23.4, 23.4, 23.4],
+            "ExternalTemperature": 87.3,
+            "ExternalPressure": 0.0
+        }
+    ]"#,
+        128,
+        128,
+    );
+    let (dir, stdout) = run_case(
+        "mixture",
+        &input,
+        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        false,
+    );
+
+    // Both species are present in the final state, under their own name.
+    let coord = dir.join("Coordnew.xyz").to_str().unwrap().to_string();
+    let (_, names, positions) = mc::coords::read_box_named(&coord, mc::coords::FileFormat::Xyz)
+        .expect("Coordnew must be readable");
+    assert_eq!(positions.len(), 256);
+    assert_eq!(names.iter().filter(|n| n.as_str() == "Ar").count(), 128);
+    assert_eq!(names.iter().filter(|n| n.as_str() == "Xe").count(), 128);
+
+    // The averages report a chemical potential per species.
+    assert!(stdout.contains("<Mu>[Ar] (Widom)"));
+    assert!(stdout.contains("<Mu>[Xe] (Widom)"));
+
+    // The movie trajectory carries the species names too.
+    let traject = std::fs::read_to_string(dir.join("Traject.xyz")).unwrap();
+    assert!(traject.contains("Ar "), "no Ar in the trajectory");
+    assert!(traject.contains("Xe "), "no Xe in the trajectory");
+
+    // Restart from the mixture: the atom names map back to the species.
+    // The initial energy of the restart must equal the final energy of
+    // the first run - the proof that every particle got back its own
+    // force field (a swapped assignment would change the energy).
+    let final_energy = stdout
+        .lines()
+        .filter(|l| l.starts_with("Energy               : "))
+        .last()
+        .and_then(|l| l.split(':').nth(1))
+        .and_then(|t| t.trim().split_whitespace().next())
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+
+    std::fs::copy(dir.join("Coordnew.xyz"), dir.join("Coordold.xyz")).unwrap();
+    let restart = input.replace(
+        "\"RandomSeed\": 42,",
+        "\"RandomSeed\": 42,\n    \"InitializeFromScratch\": false,",
+    );
+    std::fs::write(dir.join("input.json"), restart).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("input.json")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "restart failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Read Coordinates From Disk"));
+    assert!(stdout.contains("Npbox 1              : 256"));
+    let restart_energy = stdout
+        .lines()
+        .find(|l| l.starts_with("Initial Energy Box 1 : "))
+        .and_then(|l| l.split(':').nth(1))
+        .and_then(|t| t.trim().split_whitespace().next())
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!(
+        (final_energy - restart_energy).abs() < 1e-6 * (1.0 + final_energy.abs()),
+        "species mapping on restart changed the energy: {final_energy} vs {restart_energy}"
+    );
+}
+
+#[test]
+fn muvt_mixture_inserts_both_species() {
+    // muVT with two components, each with its own fugacity: both species
+    // must be inserted from an empty box.
+    let systems = r#"[
+        {
+            "Type": "Box",
+            "BoxLengths": [20.0, 20.0, 20.0],
+            "ExternalTemperature": 300.0
+        }
+    ]"#;
+    let input = mixture_json("MuVT", systems, 0, 0)
+        .replace(
+            "\"Cutoff\": 8.5\n            }\n        },",
+            "\"Cutoff\": 8.5\n            },\n            \"Fugacity\": 1.0e6\n        },",
+        )
+        .replace(
+            "\"Cutoff\": 8.5\n            }\n        }",
+            "\"Cutoff\": 8.5\n            },\n            \"Fugacity\": 1.0e6\n        }",
+        );
+    let (dir, _stdout) = run_case("muvt_mixture", &input, &["Results", "Coordnew.xyz"], false);
+
+    let coord = dir.join("Coordnew.xyz").to_str().unwrap().to_string();
+    let (_, names, _) = mc::coords::read_box_named(&coord, mc::coords::FileFormat::Xyz)
+        .expect("Coordnew must be readable");
+    assert!(
+        names.iter().any(|n| n == "Ar"),
+        "Ar must be inserted: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == "Xe"),
+        "Xe must be inserted: {names:?}"
+    );
+}

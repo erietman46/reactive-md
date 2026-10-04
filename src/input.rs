@@ -20,6 +20,9 @@
 //! | Deltax       | MaximumDisplacement       | component   |
 //! | Deltav       | MaximumVolumeChange       | system      |
 //! | Press/Fuga   | ExternalPressure          | system      |
+//! | —            | Fugacity (per component, | component   |
+//! |              |  muVT mixtures)           |             |
+//! | —            | SampleFrequency (optional) | top level  |
 //! | —            | RandomSeed (optional)     | top level   |
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
 //! | —            | TrajectoryFile (.xyz/.pdb) | top level |
@@ -181,7 +184,9 @@ impl From<ForceFieldInput> for ForceField {
     }
 }
 
-/// One molecular component. The simulation is single-component Lennard-Jones.
+/// One molecular component. A run may have several components (a
+/// mixture); they share the move settings and combine with the
+/// Lorentz-Berthelot rules.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct ComponentInput {
@@ -202,6 +207,10 @@ pub struct ComponentInput {
     /// cut-off 2.5 Angstrom).
     #[serde(default)]
     pub force_field: ForceFieldInput,
+    /// The fugacity of this component in Pascal (muVT mixtures; a
+    /// single component may use the system's ExternalPressure instead).
+    #[serde(default)]
+    pub fugacity: Option<f64>,
 }
 
 fn default_mass() -> f64 {
@@ -337,11 +346,38 @@ impl SimulationInput {
                 self.systems.len()
             ));
         }
-        if self.components.len() != 1 {
-            return Err(format!(
-                "Error Components !!! Exactly one component is supported, got {}",
-                self.components.len()
-            ));
+        if self.components.is_empty() {
+            return Err("Error Components !!! At least one component is needed".to_string());
+        }
+
+        // Mixture rules: unique names, one potential type, shared move
+        // settings (the moves are global here).
+        for (i, comp) in self.components.iter().enumerate() {
+            for other in &self.components[i + 1..] {
+                if comp.name == other.name {
+                    return Err(format!(
+                        "Error Name !!! Duplicate component Name '{}' (names must be unique)",
+                        comp.name
+                    ));
+                }
+                if comp.translation_probability != other.translation_probability
+                    || comp.swap_probability != other.swap_probability
+                    || comp.maximum_displacement != other.maximum_displacement
+                {
+                    return Err(
+                        "Error Moves !!! TranslationProbability, SwapProbability and MaximumDisplacement must be identical in all components"
+                            .to_string(),
+                    );
+                }
+                if std::mem::discriminant(&comp.force_field)
+                    != std::mem::discriminant(&other.force_field)
+                {
+                    return Err(
+                        "Error ForceField !!! Mixing Lennard-Jones and Wang-Frenkel components is not supported"
+                            .to_string(),
+                    );
+                }
+            }
         }
 
         let temp0 = self.systems[0].external_temperature;
@@ -377,19 +413,9 @@ impl SimulationInput {
         }
 
         let sys0 = &self.systems[0];
-        let comp = &self.components[0];
 
         if temp0 <= 0.0 {
             return Err("Error Temperature !!!".to_string());
-        }
-        if comp.maximum_displacement < 0.0 {
-            return Err("Error Deltax !!".to_string());
-        }
-        if comp.name.trim().is_empty() {
-            return Err(
-                "Error Name !!! The component Name must not be empty (it is used as the atom name in the coordinate and trajectory files)"
-                    .to_string(),
-            );
         }
         if sys0.maximum_volume_change < 0.0 {
             return Err("Error Deltav !!".to_string());
@@ -400,32 +426,63 @@ impl SimulationInput {
         if self.sample_frequency < 1 {
             return Err("Error SampleFrequency !!! Must be at least 1".to_string());
         }
-        if self.ensemble_kind == EnsembleKind::Muvt && sys0.external_pressure < 1.0e-100 {
-            return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
-        }
-        // No upper bound: the particle arrays are heap-dynamic (the
-        // FORTRAN code had Maxpart = 512).
-        if comp.create_number_of_molecules < 0 {
-            return Err("Error Npart !!!".to_string());
+        // muVT: a single component takes its fugacity from the system's
+        // ExternalPressure (like the FORTRAN Fuga field), a mixture gives
+        // each component its own Fugacity.
+        if self.ensemble_kind == EnsembleKind::Muvt {
+            if self.components.len() == 1 {
+                if sys0.external_pressure < 1.0e-100 {
+                    return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
+                }
+            } else {
+                for comp in &self.components {
+                    let fuga = comp.fugacity.unwrap_or(0.0);
+                    if fuga < 1.0e-100 {
+                        return Err(format!(
+                            "Fugacity Too Low In Muvt Ensemble !!! Component '{}' needs a positive Fugacity (Pascal) in a mixture",
+                            comp.name
+                        ));
+                    }
+                }
+            }
         }
 
-        let (params, is_wang_frenkel) = match comp.force_field {
-            ForceFieldInput::LennardJones(p) => (p, false),
-            ForceFieldInput::WangFrenkel(p) => (p, true),
-        };
-        if !(params.epsilon > 0.0) {
-            return Err("Error Epsilon !!! The Epsilon must be positive".to_string());
-        }
-        if !(params.sigma > 0.0) {
-            return Err("Error Sigma !!! The Sigma must be positive".to_string());
-        }
-        if !(params.cutoff > 0.0) {
-            return Err("Error Cutoff !!! The Cutoff must be positive".to_string());
-        }
-        if is_wang_frenkel && !(params.cutoff > params.sigma) {
-            return Err(
-                "Error Cutoff !!! The Wang-Frenkel Cutoff must be larger than Sigma".to_string(),
-            );
+        // Per-component checks (the move settings were checked above).
+        for comp in &self.components {
+            if comp.maximum_displacement < 0.0 {
+                return Err("Error Deltax !!".to_string());
+            }
+            if comp.name.trim().is_empty() {
+                return Err(
+                    "Error Name !!! The component Name must not be empty (it is used as the atom name in the coordinate and trajectory files)"
+                        .to_string(),
+                );
+            }
+            // No upper bound: the particle arrays are heap-dynamic (the
+            // FORTRAN code had Maxpart = 512).
+            if comp.create_number_of_molecules < 0 {
+                return Err("Error Npart !!!".to_string());
+            }
+
+            let (params, is_wang_frenkel) = match comp.force_field {
+                ForceFieldInput::LennardJones(p) => (p, false),
+                ForceFieldInput::WangFrenkel(p) => (p, true),
+            };
+            if !(params.epsilon > 0.0) {
+                return Err("Error Epsilon !!! The Epsilon must be positive".to_string());
+            }
+            if !(params.sigma > 0.0) {
+                return Err("Error Sigma !!! The Sigma must be positive".to_string());
+            }
+            if !(params.cutoff > 0.0) {
+                return Err("Error Cutoff !!! The Cutoff must be positive".to_string());
+            }
+            if is_wang_frenkel && !(params.cutoff > params.sigma) {
+                return Err(
+                    "Error Cutoff !!! The Wang-Frenkel Cutoff must be larger than Sigma"
+                        .to_string(),
+                );
+            }
         }
 
         Ok(())
@@ -435,11 +492,11 @@ impl SimulationInput {
     pub fn into_settings(self) -> Result<Settings, String> {
         self.validate()?;
         let sys0 = &self.systems[0];
-        let comp = &self.components[0];
+        let first = &self.components[0];
 
         // mc.f: If(P.Le.0.0d0) P = 0.0d0
-        let mut pdisp = comp.translation_probability;
-        let mut pswap = comp.swap_probability;
+        let mut pdisp = first.translation_probability;
+        let mut pswap = first.swap_probability;
         let mut pvol = sys0.volume_change_probability;
         if pdisp <= 0.0 {
             pdisp = 0.0;
@@ -451,25 +508,50 @@ impl SimulationInput {
             pvol = 0.0;
         }
 
-        // The component template of the particles: name and force field.
-        let mut component = Component::new(&comp.name);
-        component.mass = comp.mass;
-        component.force_field = comp.force_field.into();
+        // One particle template per component: name, mass and force
+        // field. The move settings are shared (validated above).
+        let components: Vec<Component> = self
+            .components
+            .iter()
+            .map(|comp| {
+                let mut component = Component::new(&comp.name);
+                component.mass = comp.mass;
+                component.force_field = comp.force_field.into();
+                component
+            })
+            .collect();
+        let nparts: Vec<usize> = self
+            .components
+            .iter()
+            .map(|comp| comp.create_number_of_molecules as usize)
+            .collect();
+
+        // muVT: a single component uses the system's ExternalPressure as
+        // its fugacity; a mixture gives each component its own Fugacity.
+        let fugacities: Vec<f64> = match self.ensemble_kind {
+            EnsembleKind::Muvt if self.components.len() > 1 => self
+                .components
+                .iter()
+                .map(|comp| comp.fugacity.unwrap_or(0.0))
+                .collect(),
+            _ => self.components.iter().map(|_| sys0.external_pressure).collect(),
+        };
 
         Ok(Settings {
             ncycle: self.number_of_cycles,
             ninit: self.number_of_initialization_cycles,
             sample_frequency: self.sample_frequency,
-            npart: comp.create_number_of_molecules as usize,
+            nparts,
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
-            component,
+            components,
+            fugacities,
             temp: sys0.external_temperature,
             ensemble: self.ensemble_kind,
             pdisp,
             pswap,
             pvol,
-            deltax: comp.maximum_displacement,
+            deltax: first.maximum_displacement,
             deltav: sys0.maximum_volume_change,
             press: sys0.external_pressure,
             restart: resolve_file(
@@ -509,13 +591,17 @@ pub struct Settings {
     /// Sample the observables every `sample_frequency`-th cycle after
     /// equilibration (RASPA's `SampleEveryXCycles`); 1 = every cycle.
     pub sample_frequency: i64,
-    pub npart: usize,
+    /// The number of particles created per component (from scratch).
+    pub nparts: Vec<usize>,
     pub initialize_from_scratch: bool,
     /// Seed of the MT19937; `None` seeds from the wall clock.
     pub random_seed: Option<u32>,
-    /// The single simulated component: the name, mass and force field of
-    /// the particles.
-    pub component: Component,
+    /// The simulated components: name, mass and force field of each
+    /// particle species. Pairs combine with the Lorentz-Berthelot rules.
+    pub components: Vec<Component>,
+    /// The fugacity of each component in Pascal (muVT). A single
+    /// component falls back to the system's ExternalPressure.
+    pub fugacities: Vec<f64>,
     pub temp: f64,
     pub ensemble: EnsembleKind,
     pub pdisp: f64,
@@ -594,8 +680,8 @@ mod tests {
     #[test]
     fn force_field_defaults_to_the_pure_lj_fluid() {
         let settings = parse(NVT).into_settings().expect("valid input");
-        assert_eq!(settings.component.name, "LJ");
-        assert_eq!(settings.component.force_field, ForceField::default());
+        assert_eq!(settings.components[0].name, "LJ");
+        assert_eq!(settings.components[0].force_field, ForceField::default());
     }
 
     #[test]
@@ -642,7 +728,7 @@ mod tests {
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
-            settings.component.force_field,
+            settings.components[0].force_field,
             ForceField::lennard_jones(0.5, 1.2, 3.0)
         );
     }
@@ -655,7 +741,7 @@ mod tests {
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
-            settings.component.force_field,
+            settings.components[0].force_field,
             ForceField::lennard_jones(1.0, 1.5, 2.5)
         );
     }
@@ -668,7 +754,7 @@ mod tests {
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
-            settings.component.force_field,
+            settings.components[0].force_field,
             ForceField::wang_frenkel(119.8, 3.405, 6.0)
         );
     }
@@ -715,9 +801,9 @@ mod tests {
         let settings = parse(NVT).into_settings().expect("valid input");
         assert_eq!(settings.ncycle, 1000);
         assert_eq!(settings.ninit, 100);
-        assert_eq!(settings.npart, 256);
+        assert_eq!(settings.nparts[0], 256);
         assert!(settings.initialize_from_scratch);
-        assert_eq!(settings.component.name, "LJ");
+        assert_eq!(settings.components[0].name, "LJ");
         assert_eq!(settings.temp, 0.7);
         assert_eq!(settings.ensemble.id(), 1);
         assert_eq!(settings.pdisp, 1.0);
@@ -880,34 +966,92 @@ mod tests {
         expect_error(text, "VolumeChangeProbability");
     }
 
+    /// An NVT binary mixture: argon-like and xenon-like LJ components
+    /// (the fugacity of a non-muVT ensemble is unused).
+    const MIXTURE: &str = r#"{
+        "SimulationType": "MonteCarlo",
+        "Ensemble": "NVT",
+        "NumberOfCycles": 100,
+        "NumberOfInitializationCycles": 10,
+        "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            }
+        ],
+        "Components": [
+            {
+                "Name": "Ar",
+                "CreateNumberOfMolecules": 8,
+                "MaximumDisplacement": 0.5,
+                "ForceField": { "Potential": "LennardJones", "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5 }
+            },
+            {
+                "Name": "Xe",
+                "CreateNumberOfMolecules": 1,
+                "MaximumDisplacement": 0.5,
+                "ForceField": { "Potential": "LennardJones", "Epsilon": 229.0, "Sigma": 4.10, "Cutoff": 8.5 }
+            }
+        ]
+    }"#;
+
     #[test]
-    fn multiple_components_are_rejected() {
-        let text = r#"{
-            "SimulationType": "MonteCarlo",
-            "Ensemble": "NVT",
-            "NumberOfCycles": 100,
-            "NumberOfInitializationCycles": 10,
-            "Systems": [
-                {
-                    "Type": "Box",
-                    "BoxLengths": [8.0, 8.0, 8.0],
-                    "ExternalTemperature": 0.7
-                }
-            ],
-            "Components": [
-                {
-                    "Name": "LJ",
-                    "CreateNumberOfMolecules": 8,
-                    "MaximumDisplacement": 0.5
-                },
-                {
-                    "Name": "Xe",
-                    "CreateNumberOfMolecules": 1,
-                    "MaximumDisplacement": 0.5
-                }
-            ]
-        }"#;
-        expect_error(text, "Exactly one component");
+    fn mixtures_of_lennard_jones_components_are_supported() {
+        let settings = parse(MIXTURE).into_settings().expect("valid mixture");
+        assert_eq!(settings.components.len(), 2);
+        assert_eq!(settings.components[0].name, "Ar");
+        assert_eq!(settings.components[1].name, "Xe");
+        assert_eq!(settings.nparts, vec![8, 1]);
+        assert_eq!(
+            settings.components[0].force_field,
+            ForceField::lennard_jones(119.8, 3.405, 8.5)
+        );
+        assert_eq!(
+            settings.components[1].force_field,
+            ForceField::lennard_jones(229.0, 4.10, 8.5)
+        );
+    }
+
+    #[test]
+    fn muvt_mixtures_need_a_fugacity_per_component() {
+        let text = MIXTURE.replace("\"NVT\"", "\"MuVT\"");
+        // Without Fugacity fields the mixture is rejected.
+        expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
+        // With them it validates and each component keeps its own value.
+        let text = text
+            .replace(
+                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 }",
+                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 },\n                \"Fugacity\": 1.0e5",
+            )
+            .replace(
+                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 }",
+                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 },\n                \"Fugacity\": 2.0e5",
+            );
+        let settings = parse(&text).into_settings().expect("valid muVT mixture");
+        assert_eq!(settings.fugacities, vec![1.0e5, 2.0e5]);
+    }
+
+    #[test]
+    fn mixture_rule_violations_are_rejected() {
+        // Duplicate names.
+        expect_error(
+            &MIXTURE.replace("\"Name\": \"Xe\"", "\"Name\": \"Ar\""),
+            "Duplicate component Name 'Ar'",
+        );
+        // The moves are global: different move settings are rejected.
+        expect_error(
+            &MIXTURE.replace("\"CreateNumberOfMolecules\": 1,", "\"CreateNumberOfMolecules\": 1,\n                \"TranslationProbability\": 0.5,"),
+            "must be identical in all components",
+        );
+        // Mixing potential types is not supported (one pair kernel).
+        expect_error(
+            &MIXTURE.replace(
+                "\"Potential\": \"LennardJones\", \"Epsilon\": 229.0",
+                "\"Potential\": \"WangFrenkel\", \"Epsilon\": 229.0",
+            ),
+            "Mixing Lennard-Jones and Wang-Frenkel components",
+        );
     }
 
     #[test]
@@ -1000,6 +1144,8 @@ mod tests {
         let settings = ok.into_settings().expect("fugacity is high enough");
         assert_eq!(settings.ensemble.id(), 3);
         assert_eq!(settings.press, 0.1);
+        // A single component takes its fugacity from ExternalPressure.
+        assert_eq!(settings.fugacities, vec![0.1]);
     }
 
     #[test]
@@ -1106,11 +1252,11 @@ mod tests {
         let nvt = include_str!("../examples/nvt.json");
         let settings = parse(nvt).into_settings().expect("nvt example");
         assert_eq!(settings.ensemble, EnsembleKind::Nvt);
-        assert_eq!(settings.npart, 256);
+        assert_eq!(settings.nparts[0], 256);
         // The examples use RASPA3 units: argon in a 23.4 A box at 87.3 K.
-        assert_eq!(settings.component.mass, 39.948);
+        assert_eq!(settings.components[0].mass, 39.948);
         assert_eq!(
-            settings.component.force_field,
+            settings.components[0].force_field,
             ForceField::lennard_jones(119.8, 3.405, 8.5)
         );
 
@@ -1132,9 +1278,9 @@ mod tests {
     #[test]
     fn mass_defaults_to_one_amu() {
         let settings = parse(NVT).into_settings().expect("valid input");
-        assert_eq!(settings.component.mass, 1.0);
+        assert_eq!(settings.components[0].mass, 1.0);
         let text = NVT.replace("\"Name\": \"LJ\"", "\"Name\": \"LJ\",\n                \"Mass\": 39.948");
         let settings = parse(&text).into_settings().expect("valid input");
-        assert_eq!(settings.component.mass, 39.948);
+        assert_eq!(settings.components[0].mass, 39.948);
     }
 }

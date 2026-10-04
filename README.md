@@ -13,9 +13,9 @@ cargo build --release
 ```
 
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
-`examples/npt.json`, `examples/muvt.json` and `examples/gibbs.json`
-(argon: epsilon = 119.8 K, sigma = 3.405 A, 39.948 amu) and the field
-table in `src/input.rs`. A run writes:
+`examples/npt.json`, `examples/muvt.json`, `examples/gibbs.json` and
+`examples/mixture.json` (argon: epsilon = 119.8 K, sigma = 3.405 A,
+39.948 amu) and the field table in `src/input.rs`. A run writes:
 
 | File            | Content                                              | Units                |
 |-----------------|------------------------------------------------------|----------------------|
@@ -137,32 +137,39 @@ the curve flattens):
 | 4 | Per-system positions + SIMD | medium-high / high | ~2-3x on the pair math; the full scans are ~23% | release profile, N >= 256, largest at big N |
 | 5 | rayon parallelism | medium / medium | ~3-5x on the sampling side | N >= 1000-2000 only |
 
+Items 1 and 2 are **done**:
+
+1. *Precomputed species pair-potential table* (see the design decisions
+   below): `PairPotential::table(components)` builds the
+   Lorentz-Berthelot parameters of every species pair once, together
+   with the derived constants (`rcutsq`, the LJ shift `ecut`, the WF
+   `alpha`, `sigma^2`); the pair loops reduce to plain arithmetic. It
+   now also carries the mixed-species parameters, so the mixture
+   support below costs nothing extra. Measured effect on the e2e runs
+   (debug profile, 256 particles, 1000 cycles): NVT 3.19 -> 2.72 s,
+   NpT 5.97 -> 5.49 s, muVT 3.25 -> 2.76 s, Gibbs 4.07 -> 3.69 s
+   (FORTRAN -O3 reference: 2.27/4.55/2.20/3.05 s).
+2. *`SampleFrequency` input field* (default 1 = every cycle, so the
+   statistics are unchanged unless asked for): sample the observables
+   every N-th cycle after equilibration - the statistics-vs-time lever
+   for the sampling block, at zero code risk.
+
+The remaining items, in priority order:
+
 The earlier "inline the pair kernels" item is retired: the release
 flamegraph shows the compiler already inlines the pair kernels into the
 `epart` loop (they have no frames of their own) - the remaining per-pair
 cost is real work, and removing it is exactly item 1.
 
-1. **Precompute the pair force field** (biggest win, ~30-40% of
-   `epart`): every pair of a single-component system has *identical*
-   parameters, yet the pair parameters are recomputed for every pair
-   interaction - in release the Lorentz-Berthelot `combine` is inlined
-   into the loop but still executes per pair, and the per-pair
-   `cutoff_energy` (`powi(6)` and `powi(3)`) is the visible hot kernel
-   of the whole run. Build the pair parameters once per `epart`/`etot`
-   call - or cache them per (component, component) pair for the future
-   mixture case - together with the derived constants (`rcutsq`, the
-   LJ shift `ecut`, the WF `alpha`, `sigma^2`). The pair loop then
-   reduces to plain arithmetic.
-2. **A sampling-frequency knob** (trivial, but a statistics trade-off
-   rather than a code optimization): in the release profile the
-   sampling block is nearly half the run - the Widom insertions ~26%
-   and the radial histogram ~20% - and consecutive configurations are
-   correlated anyway. A RASPA-style `SampleFrequency` input field
-   (default 1, so the statistics are unchanged unless asked for) would
-   let long runs trade g(r)/mu statistics for time at zero code risk.
-   Note that the radial histogram needs *all* pairs up to half the box,
-   so the Verlet list (item 3) does not help it - this knob is its
-   only lever.
+1. **Precompute the pair force field** - *implemented* (see above): the
+   species pair-potential table. The pair loops now read their
+   parameters from it, so this item only remains as the record of the
+   measured gains. For mixtures the table has one entry per species
+   pair, filled with the Lorentz-Berthelot rules.
+2. **A sampling-frequency knob** - *implemented* (see above): the
+   `SampleFrequency` input field. The radial histogram needs *all*
+   pairs up to half the box, so the Verlet list (item 3) does not help
+   it - this knob is its only lever.
 3. **Cell-accelerated Verlet list** (~3x on `epart` - the 75% path -
    so ~2x overall at N = 256, and 4-6x at N >= 1000): `epart` scans all
    N particles while only the ones within the cut-off contribute (~51
@@ -286,7 +293,7 @@ examples/            example inputs for every ensemble (argon)
 
 - **Object-oriented state.** The FORTRAN common block `/Mycomms/` (flat
   `Rx`/`Ry`/`Rz`/`Ibox` arrays indexed by box) became
-  `Ensemble { systems, component, beta, rng }`, one `System` per
+  `Ensemble { systems, components, beta, rng }`, one `System` per
   simulation box holding a single `SimulationBox` and its particles in
   one contiguous packed `Vec<Particle>`. Less vectorizable than flat
   arrays, but easier to maintain; the hot loops are verified to be
@@ -296,16 +303,33 @@ examples/            example inputs for every ensemble (argon)
   cut-off, exactly as in `mc.f`) or the Wang-Frenkel potential (Wang et
   al., PCCP 22, 10624 (2020); mu = nu = 1 as in LAMMPS' `wf/cut` and
   HOOMD-blue). Pairs combine with the Lorentz-Berthelot rules.
+- **Mixtures.** Multiple components are supported: each `Components`
+  entry brings its own force field, mass and creation count, and pairs
+  combine with the Lorentz-Berthelot rules through a precomputed
+  per-species-pair table (`PairPotential::table`, one entry per species
+  pair with the derived constants `rcutsq`/`ecut`/`alpha`/`sigma^2`).
+  The moves stay global (shared `TranslationProbability`,
+  `SwapProbability`, `MaximumDisplacement`), the muVT fugacity and the
+  Gibbs/muVT swap acceptance are per species (`N_s` of that species,
+  its fugacity), and the Widom chemical potential is sampled per
+  species (`<Mu>[Ar] (Widom)`, ...; a single component keeps the
+  unlabelled `<Mu> (Widom)` format). The atom names in the coordinate
+  files identify the species, so a restart maps every particle back to
+  its force field. A muVT mixture needs a `Fugacity` per component; a
+  single component may keep using the system's `ExternalPressure`.
 - **Random-number stream.** MT19937 via the `rand_mt` crate replaces the
   FORTRAN generators; the draw order of every move is preserved, so the
-  port reproduces the FORTRAN trajectories for the same seed. Runs are
+  port reproduces the FORTRAN trajectories for the same seed (a mixture
+  draws its species selection only when there is more than one). Runs are
   seeded from the wall clock (like the FORTRAN `System_Clock`), or
   reproducibly with the optional `RandomSeed` input field.
 - **Sampling ratio.** The observables are sampled once per cycle of
   `Max(20, Npart)` trial moves (the RASPA convention); `mc.f` samples
   after every single trial move, which over-counts rejected
   configurations. Sampling draws no random numbers, so the sampled
-  configurations are unchanged.
+  configurations are unchanged. The optional `SampleFrequency` input
+  field (default 1) samples every N-th cycle after equilibration - the
+  statistics-vs-time trade-off (see the performance TODO).
 - **Units.** RASPA3 physical units everywhere (Angstrom, Kelvin, Pascal,
   amu) instead of reduced LJ units; `units::ReducedUnits` converts
   between the two for comparisons with the FORTRAN outputs, and every

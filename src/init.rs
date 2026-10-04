@@ -6,10 +6,10 @@ use crate::system::Ensemble;
 impl Ensemble {
     /// Generate an initial configuration: random particle positions
     /// followed by Monte Carlo displacements to remove initial overlaps
-    /// (FORTRAN `Subroutine Init`). The systems are emptied first and the
-    /// `npart` particles are distributed over the boxes; every particle
-    /// gets the component name of the ensemble.
-    pub fn init(&mut self, npart: usize) {
+    /// (FORTRAN `Subroutine Init`). The systems are emptied first and
+    /// `counts[s]` particles of species `s` are distributed over the
+    /// boxes; every particle gets the component of its species.
+    pub fn init(&mut self, counts: &[usize]) {
         let v0 = self.systems[0].box_.volume();
         let v1 = self
             .systems
@@ -25,24 +25,27 @@ impl Ensemble {
         }
 
         // Generate random coordinates and place particles in a box.
-        for _ in 0..npart {
-            let ib = if self.nbox() == 1 {
-                0
-            } else if self.random() < fac {
-                0
-            } else {
-                1
-            };
+        let npart: usize = counts.iter().sum();
+        for (species, &count) in counts.iter().enumerate() {
+            for _ in 0..count {
+                let ib = if self.nbox() == 1 {
+                    0
+                } else if self.random() < fac {
+                    0
+                } else {
+                    1
+                };
 
-            let bl = self.systems[ib].box_.length();
-            let position = [
-                self.random() * bl,
-                self.random() * bl,
-                self.random() * bl,
-            ];
+                let bl = self.systems[ib].box_.length();
+                let position = [
+                    self.random() * bl,
+                    self.random() * bl,
+                    self.random() * bl,
+                ];
 
-            let particle = self.components[0].make_particle(position, 0);
-            self.systems[ib].add_particle(particle);
+                let particle = self.components[species].make_particle(position, species);
+                self.systems[ib].add_particle(particle);
+            }
         }
 
         // Monte Carlo displacements to remove initial overlaps.
@@ -100,7 +103,7 @@ mod tests {
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
         let mut s = Ensemble::new(&[8.0], 1.0, 42, &[Component::new("LJ")]);
-        s.init(27);
+        s.init(&[27]);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
         for p in &s.systems[0].particles {
@@ -113,7 +116,7 @@ mod tests {
     #[test]
     fn two_boxes_split_the_particles() {
         let mut s = test_gibbs_ensemble(0, 0, 8.0, 1.0, 7);
-        s.init(40);
+        s.init(&[40]);
         assert_eq!(s.npart(), 40);
         assert!(s.systems[0].npart() > 0 && s.systems[1].npart() > 0);
         for sys in &s.systems {
@@ -131,8 +134,8 @@ mod tests {
     fn deterministic_for_fixed_seed() {
         let mut a = test_ensemble(0, 8.0, 1.0, 99);
         let mut b = test_ensemble(0, 8.0, 1.0, 99);
-        a.init(8);
-        b.init(8);
+        a.init(&[8]);
+        b.init(&[8]);
         assert_eq!(positions(&a), positions(&b));
         assert_eq!(a.npart(), b.npart());
     }
@@ -140,7 +143,7 @@ mod tests {
     #[test]
     fn overlaps_are_reduced_by_the_equilibration_moves() {
         let mut s = test_ensemble(0, 8.0, 1.0, 42);
-        s.init(32);
+        s.init(&[32]);
         // After 50*Npart equilibration moves at effective temperature 2,
         // no two particles may sit on top of each other.
         for sys in &s.systems {
@@ -161,7 +164,7 @@ mod tests {
     #[test]
     fn empty_system_initializes_cleanly() {
         let mut s = Ensemble::new(&[8.0], 1.0, 1, &[Component::new("LJ")]);
-        s.init(0);
+        s.init(&[0]);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
     }

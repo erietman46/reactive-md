@@ -107,14 +107,14 @@ fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
 }
 
 /// An argon-like ensemble (as in `examples/*.json`) with `nper_box`
-/// particles on a lattice in each of its `nbox` boxes.
-fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
+/// particles on a lattice in each of its `nbox` boxes, in a cubic box
+/// of edge `box_len`.
+fn argon_ensemble_in(box_len: f64, nbox: usize, nper_box: usize) -> Ensemble {
     let component = Component {
         name: "Ar".to_string(),
         mass: 39.948,
         force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
     };
-    let box_len = 23.4;
     let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
     let mut ens = Ensemble::new(&lengths, 87.3, 42, &[component.clone()]);
     for sys in ens.systems.iter_mut() {
@@ -123,6 +123,11 @@ fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
         }
     }
     ens
+}
+
+/// The 23.4 A liquid box of `examples/nvt.json`.
+fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
+    argon_ensemble_in(23.4, nbox, nper_box)
 }
 
 #[test]
@@ -138,8 +143,26 @@ fn allocations_and_leaks_of_the_simulation_loops() {
 
     // --- The hot loop: displacement moves must not allocate at all. ---
     {
-        let mut ens = argon_ensemble(1, 256);
+        // A 40 A box keeps the list sphere under the volume-fraction
+        // cutoff of verlet.rs, so the list is active (in the 23.4 A
+        // liquid box the skin covers half the box and the list would
+        // disable itself).
+        let mut ens = argon_ensemble_in(40.0, 1, 256);
         let mut av = [0.0; 2];
+        // Warm-up: the Verlet neighbor list (performance TODO item 3)
+        // allocates its CSR arrays, its cell grid, its SoA scratch and
+        // its displacement counters on the first rebuilds. The warm-up
+        // loop sizes all the buffers; the rebuilds themselves then only
+        // reuse them (clear + refill) - that reuse is what the
+        // assertion checks.
+        for _ in 0..600 {
+            ens.move_particle(&mut av, black_box(0.5));
+        }
+        let rebuilds = ens.systems[0].verlet.rebuilds;
+        assert!(
+            ens.systems[0].verlet.valid && rebuilds >= 2,
+            "the warm-up must have left an active, rebuilt list"
+        );
         let a0 = total_allocations();
         for _ in 0..2000 {
             ens.move_particle(&mut av, black_box(0.5));
@@ -147,7 +170,8 @@ fn allocations_and_leaks_of_the_simulation_loops() {
         let allocated = total_allocations() - a0;
         assert_eq!(
             allocated, 0,
-            "the displacement moves allocated {allocated} times; the hot loop must be allocation-free"
+            "the displacement moves allocated {allocated} times; the hot loop \
+             (including {rebuilds} warm rebuilds) must be allocation-free"
         );
         black_box(&ens);
     }

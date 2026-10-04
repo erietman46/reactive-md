@@ -26,14 +26,16 @@ pub fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
 }
 
 /// An argon-like ensemble (as in `examples/*.json`) with `nper_box`
-/// particles on a lattice in each of its `nbox` boxes.
+/// particles on a lattice in each of its `nbox` boxes. The box edge
+/// scales with the particle count so the density stays that of
+/// `examples/nvt.json` (256 particles in 23.4 A).
 pub fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
     let component = Component {
         name: "Ar".to_string(),
         mass: 39.948,
         force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
     };
-    let box_len = 23.4;
+    let box_len = 23.4 * (nper_box as f64 / 256.0).cbrt();
     let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
     let mut ens = Ensemble::new(&lengths, 87.3, 42, &[component.clone()]);
     for sys in ens.systems.iter_mut() {

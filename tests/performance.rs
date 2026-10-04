@@ -38,14 +38,14 @@ fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
 }
 
 /// An argon-like ensemble (as in `examples/*.json`) with `nper_box`
-/// particles on a lattice in each of its `nbox` boxes.
-fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
+/// particles on a lattice in each of its `nbox` boxes, in a cubic box
+/// of edge `box_len`.
+fn argon_ensemble_in(box_len: f64, nbox: usize, nper_box: usize) -> Ensemble {
     let component = Component {
         name: "Ar".to_string(),
         mass: 39.948,
         force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
     };
-    let box_len = 23.4;
     let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
     let mut ens = Ensemble::new(&lengths, 87.3, 42, &[component.clone()]);
     for sys in ens.systems.iter_mut() {
@@ -54,6 +54,11 @@ fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
         }
     }
     ens
+}
+
+/// The 23.4 A liquid box of `examples/nvt.json`.
+fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
+    argon_ensemble_in(23.4, nbox, nper_box)
 }
 
 /// Time `iters` calls of `f`, returning (seconds per call, iters).
@@ -85,6 +90,44 @@ fn performance_report_of_the_hot_functions() {
         assert!(per_call < 0.05, "epart took {per_call:.4} s per call");
     }
 
+    // The same probe gathered over the Verlet neighbor list (the hot
+    // path of the displacement moves since performance TODO item 3).
+    // The 23.4 A liquid box caps the skin to half the box volume, where
+    // the list disables itself (verlet.rs), so a 40 A box is used
+    // here - the box size at which the list is active.
+    {
+        let mut ens = argon_ensemble_in(40.0, 1, 256);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid, "the list must be active");
+        let neighbors = ens.systems[0].verlet.neighbors.len() / 256;
+        let per_call = time(2000, || {
+            black_box(ens.systems[0].epart_list(black_box(0), black_box([12.34, 5.67, 8.90]), 0));
+        });
+        report.push_str(&format!(
+            "epart-list (256 particles, {neighbors} neighbors): {:8.1} us/call  {:8.1} Mpair-evals/s\n",
+            per_call * 1e6,
+            neighbors as f64 / per_call / 1e6
+        ));
+        assert!(per_call < 0.05, "epart_list took {per_call:.4} s per call");
+    }
+
+    // A full Verlet-list rebuild (the cell-grid counting sort plus the
+    // neighbor collection).
+    {
+        let mut ens = argon_ensemble_in(40.0, 1, 256);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid, "the list must be active");
+        let per_rebuild = time(200, || {
+            ens.systems[0].invalidate_neighbor_list();
+            ens.systems[0].ensure_neighbor_list(0.5);
+        });
+        report.push_str(&format!(
+            "verlet rebuild (256 particles): {:8.1} us\n",
+            per_rebuild * 1e6
+        ));
+        assert!(per_rebuild < 0.05, "a rebuild took {per_rebuild:.4} s");
+    }
+
     // The total energy of a box: O(N^2)/2 pair evaluations per call.
     {
         let ens = argon_ensemble(1, 256);
@@ -100,7 +143,8 @@ fn performance_report_of_the_hot_functions() {
         assert!(per_call < 5.0, "etot took {per_call:.4} s per call");
     }
 
-    // One NVT displacement sweep: 256 trial moves.
+    // One NVT displacement sweep: 256 trial moves (through the Verlet
+    // neighbor list, with amortized rebuilds).
     {
         let mut ens = argon_ensemble(1, 256);
         let mut av = [0.0; 2];

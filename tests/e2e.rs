@@ -6,9 +6,11 @@
 //! `examples/*.json`: argon (epsilon = 119.8 K, sigma = 3.405 A,
 //! cut-off 8.5 A, 39.948 amu), 1000 cycles of which the first 100
 //! equilibrate (each cycle is Max(20, Npart) trial moves followed by
-//! sampling the observables), with 256 argon particles everywhere, and
-//! a fixed RandomSeed so every case is deterministic: the same input
-//! always gives the same run. The NVT-family cases run liquid argon (a 23.4 A box at 87.3 K, as
+//! sampling the observables), with 256 argon particles everywhere
+//! (one NVT case runs 1024 particles in a scaled box to exercise the
+//! Verlet neighbor list through the binary), and a fixed RandomSeed
+//! so every case is deterministic: the same input always gives the
+//! same run. The NVT-family cases run liquid argon (a 23.4 A box at 87.3 K, as
 //! `examples/nvt.json`); the NpT case expands argon at 300 K and 1 bar;
 //! the muVT case fills a box at 300 K and a 500 bar fugacity; the Gibbs
 //! case runs 256 particles over two boxes above the critical point.
@@ -187,6 +189,48 @@ fn nvt_ensemble() {
         "<E> = {e} K per particle is not a liquid argon energy"
     );
     // And a pressure of the order of the equation of state.
+    let p = report_value(&stdout, "<P>");
+    assert!(
+        (-1.0e8..1.0e9).contains(&p),
+        "<P> = {p} Pa is out of the physical range"
+    );
+}
+
+#[test]
+fn nvt_ensemble_large_system_1024() {
+    // The same liquid argon at four times the particles (box
+    // 23.4 * 4^(1/3) = 37.145 A): the displacement moves now run
+    // through the Verlet neighbor list (performance TODO item 3) at a
+    // size where it pays. The physics assertions are those of the
+    // 256-particle case; the energy drift check (`Diff`) additionally
+    // guards the list against missing pairs.
+    let input = json(
+        "NVT",
+        1024,
+        &box_json("37.145", LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    // 250 cycles of 1024 moves keep the debug-profile runtime of the
+    // test in line with the 256-particle cases.
+    .replace("\"NumberOfCycles\": 1000,", "\"NumberOfCycles\": 250,")
+    .replace(
+        "\"NumberOfInitializationCycles\": 100,",
+        "\"NumberOfInitializationCycles\": 25,",
+    );
+    let (dir, stdout) = run_case(
+        "nvt-1024",
+        &input,
+        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        true,
+    );
+    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    assert_eq!(npart, 1024);
+    assert_eq!(box_len, 37.145);
+    let e = report_value(&stdout, "<E>") / npart as f64;
+    assert!(
+        (-1000.0..-300.0).contains(&e),
+        "<E> = {e} K per particle is not a liquid argon energy"
+    );
     let p = report_value(&stdout, "<P>");
     assert!(
         (-1.0e8..1.0e9).contains(&p),

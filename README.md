@@ -131,24 +131,39 @@ the curve flattens):
 
 | # | Improvement | Effort / risk | Expected gain | Matters from |
 |---|--------------|---------------|---------------|--------------|
-| 1 | Precompute the pair force field | small / low | ~25-30% of `epart` | every system size |
-| 2 | Inline the pair kernels | trivial / low | unknown, measure first | every system size (release profile) |
+| 1 | Precompute the pair force field | small / low | ~30-40% of `epart` - the release hot kernel | every system size |
+| 2 | Sampling-frequency knob (radial, Widom) | trivial / none - a statistics trade-off | up to ~15-20% (the sampling block is ~46% in release) | every size |
 | 3 | Cell-accelerated Verlet list | medium / medium | ~2x overall at N = 256, 4-6x at N >= 1000 | N ~ 256, growing with N |
-| 4 | Per-system positions + SIMD | medium-high / high | ~2-3x on the pair math | release profile, N >= 256, largest at big N |
+| 4 | Per-system positions + SIMD | medium-high / high | ~2-3x on the pair math; the full scans are ~23% | release profile, N >= 256, largest at big N |
 | 5 | rayon parallelism | medium / medium | ~3-5x on the sampling side | N >= 1000-2000 only |
 
-1. **Precompute the pair force field** (biggest win, ~25-30% of
+The earlier "inline the pair kernels" item is retired: the release
+flamegraph shows the compiler already inlines the pair kernels into the
+`epart` loop (they have no frames of their own) - the remaining per-pair
+cost is real work, and removing it is exactly item 1.
+
+1. **Precompute the pair force field** (biggest win, ~30-40% of
    `epart`): every pair of a single-component system has *identical*
-   parameters, yet `ForceField::combine` runs per pair interaction.
-   Build the pair parameters once per `epart`/`etot` call - or cache
-   them per (component, component) pair for the future mixture case -
-   together with the derived constants (`rcutsq`, the LJ shift `ecut`,
-   the WF `alpha`, `sigma^2`). The pair loop then reduces to plain
-   arithmetic.
-2. **Inline the pair kernels** (cheap, try before the rest): mark
-   `ForceField::combine`/`energy_virial` `#[inline]` so the optimizer
-   can fold the per-pair constants into the `epart`/`etot` loops.
-3. **Cell-accelerated Verlet list** (~3x on `epart` - the 77% path -
+   parameters, yet the pair parameters are recomputed for every pair
+   interaction - in release the Lorentz-Berthelot `combine` is inlined
+   into the loop but still executes per pair, and the per-pair
+   `cutoff_energy` (`powi(6)` and `powi(3)`) is the visible hot kernel
+   of the whole run. Build the pair parameters once per `epart`/`etot`
+   call - or cache them per (component, component) pair for the future
+   mixture case - together with the derived constants (`rcutsq`, the
+   LJ shift `ecut`, the WF `alpha`, `sigma^2`). The pair loop then
+   reduces to plain arithmetic.
+2. **A sampling-frequency knob** (trivial, but a statistics trade-off
+   rather than a code optimization): in the release profile the
+   sampling block is nearly half the run - the Widom insertions ~26%
+   and the radial histogram ~20% - and consecutive configurations are
+   correlated anyway. A RASPA-style `SampleFrequency` input field
+   (default 1, so the statistics are unchanged unless asked for) would
+   let long runs trade g(r)/mu statistics for time at zero code risk.
+   Note that the radial histogram needs *all* pairs up to half the box,
+   so the Verlet list (item 3) does not help it - this knob is its
+   only lever.
+3. **Cell-accelerated Verlet list** (~3x on `epart` - the 75% path -
    so ~2x overall at N = 256, and 4-6x at N >= 1000): `epart` scans all
    N particles while only the ones within the cut-off contribute (~51
    of 256 at liquid density; ~88 within a skin of rcut + 0.5 sigma).
@@ -177,7 +192,8 @@ the curve flattens):
 4. **Per-system position array + SIMD** (~2-3x on the remaining pair
    math in the release profile, plus the O(N^2) scans): two different
    loops want different things.
-   - The full scans (`etot`, `RadialSampler::sample`, 21% of the time)
+   - The full scans (`etot`, `RadialSampler::sample`, ~23% of the time
+     in release)
      benefit most from dense contiguous positions: a
      `Vec<[f64; 3]>` packs ~4x more particles per cache line than the
      current `Vec<Particle>` stride, and these branch-light loops
@@ -197,8 +213,9 @@ the curve flattens):
      `Particle` to name/mass/force-field accessed by index - a
      deliberate departure from the "particle owns everything" design,
      to be documented as such.
-   Steps 1-4 compound to an estimated 5-8x at N = 256; after that,
-   radial and the output I/O become the next ceiling.
+   Steps 1, 3 and 4 compound to an estimated 5-8x at N = 256 (item 2
+   trades statistics, not code speed); after that, radial and the
+   output I/O become the next ceiling.
 5. **Parallelism with rayon** - *only critical above ~1000-2000
    particles*; below that it is net negative. rayon's per-task
    overhead is on the order of microseconds - more than a whole

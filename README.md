@@ -110,8 +110,18 @@ of the whole run, its `sqrt` alone ~9%), `LennardJones::cutoff_energy`
 (`powi(6)` and `powi(3)` per pair, ~3%), plus the OO loop bookkeeping
 (enumerate/Option/Vec indexing, ~10% in the debug profile).
 
-Improvements, in recommended phasing (each step its own commit, proven
-with a `cargo bench` before/after; stop when the curve flattens):
+Improvements, prioritized by ease and risk of implementation, expected
+gain, and the system size from which they start to matter (each step
+its own commit, proven with a `cargo bench` before/after; stop when
+the curve flattens):
+
+| # | Improvement | Effort / risk | Expected gain | Matters from |
+|---|--------------|---------------|---------------|--------------|
+| 1 | Precompute the pair force field | small / low | ~25-30% of `epart` | every system size |
+| 2 | Inline the pair kernels | trivial / low | unknown, measure first | every system size (release profile) |
+| 3 | Cell-accelerated Verlet list | medium / medium | ~2x overall at N = 256, 4-6x at N >= 1000 | N ~ 256, growing with N |
+| 4 | Per-system positions + SIMD | medium-high / high | ~2-3x on the pair math | release profile, N >= 256, largest at big N |
+| 5 | rayon parallelism | medium / medium | ~3-5x on the sampling side | N >= 1000-2000 only |
 
 1. **Precompute the pair force field** (biggest win, ~25-30% of
    `epart`): every pair of a single-component system has *identical*
@@ -175,10 +185,39 @@ with a `cargo bench` before/after; stop when the curve flattens):
      to be documented as such.
    Steps 1-4 compound to an estimated 5-8x at N = 256; after that,
    radial and the output I/O become the next ceiling.
-5. **Parallelism**: the boxes of the Gibbs ensemble are independent for
-   `etot`/`epart`, and the pair loops themselves can be split over
-   threads (rayon) from ~1000 particles up; the Markov chain itself
-   stays serial.
+5. **Parallelism with rayon** - *only critical above ~1000-2000
+   particles*; below that it is net negative. rayon's per-task
+   overhead is on the order of microseconds - more than a whole
+   256-particle `epart` costs in the release profile - and the serial
+   optimizations 1-4 shrink the per-call costs further, pushing the
+   crossover out. The code shape cooperates: `epart` and `etot` are
+   `&self` (pure read-only folds over plain `Send + Sync` data). Two
+   rules keep it correct and reproducible:
+   - the Markov chain itself stays serial - every trial move reads the
+     configuration the previous accepted move produced; only the work
+     *inside* one energy evaluation is parallelized, never across
+     moves;
+   - reproducibility: parallel paths never draw from the shared MT19937
+     (draw all random numbers serially first - e.g. all Widom
+     coordinates - then evaluate in parallel), and reductions use a
+     *fixed* index-range chunking with the partial sums combined in
+     index order, so the results are bit-identical regardless of
+     scheduling or thread count. (Adaptive work-stealing sums in
+     non-deterministic order, and a last-ulp energy difference can
+     flip a marginal acceptance and silently diverge the trajectory.)
+   What parallelizes, in implementation order, behind a `parallel`
+   cargo feature (default off, so the default build stays
+   dependency-free and bit-deterministic):
+   - `RadialSampler::sample` (14% of the time): an all-pairs read-only
+     fold with no random numbers - trivial and hazard-free;
+   - the Widom insertions of `sample_mu` (28%): independent probes of
+     the same frozen configuration, with pre-drawn positions;
+   - the two `etot` calls of a Gibbs volume move: `rayon::join` (~7%);
+   - the pair loops inside `epart`/`etot` at large N: fixed-chunk
+     folds.
+   Expected ~3-5x on the sampling side at N >= 1000 on a typical
+   8-core machine; the move chain itself stays 1x, so the overall
+   speedup saturates around 2-3x.
 
 The percentages are from the debug profile of the test workload; use
 `cargo bench` for release-profile numbers.

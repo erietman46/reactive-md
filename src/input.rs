@@ -30,7 +30,7 @@
 //! fugacity in Pascal, epsilon in Kelvin, mass in amu.
 
 use crate::coords::FileFormat;
-use crate::system::{Component, ForceField, MAXPART};
+use crate::system::{Component, ForceField};
 use serde::Deserialize;
 
 /// The kind of simulation; like RASPA3's `"SimulationType"`.
@@ -386,9 +386,9 @@ impl SimulationInput {
         if self.ensemble_kind == EnsembleKind::Muvt && sys0.external_pressure < 1.0e-100 {
             return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
         }
-        if comp.create_number_of_molecules < 0
-            || comp.create_number_of_molecules as usize > MAXPART
-        {
+        // No upper bound: the particle arrays are heap-dynamic (the
+        // FORTRAN code had Maxpart = 512).
+        if comp.create_number_of_molecules < 0 {
             return Err("Error Npart !!!".to_string());
         }
 
@@ -920,10 +920,10 @@ mod tests {
         expect_error(&NVT.replace("0.5", "-0.5"), "Error Deltax !!");
         expect_error(&NVT.replace("40.0", "-40.0"), "Error Deltav !!");
         expect_error(&NVT.replace("1000,", "50,"), "Minimal 100 Cycles !!!");
-        expect_error(
-            &NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": 513"),
-            "Error Npart !!!",
-        );
+        // Beyond the old FORTRAN Maxpart = 512: the particle arrays are
+        // heap-dynamic, so this now validates.
+        let large = NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": 513");
+        parse(&large).validate().unwrap();
         expect_error(
             &NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": -1"),
             "Error Npart !!!",

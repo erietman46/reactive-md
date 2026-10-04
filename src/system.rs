@@ -35,9 +35,6 @@ use crate::selectint::selectint;
 use rand::RngExt;
 use rand_mt::Mt;
 
-/// Maximum number of particles (`Parameter (Maxpart = 512)`).
-pub const MAXPART: usize = 512;
-
 /// The Lennard-Jones force field of a particle: the 12-6 potential, shifted
 /// to zero at the cut-off radius.
 ///
@@ -381,6 +378,11 @@ pub struct System {
     pub box_: SimulationBox,
     /// The particles of this system, in one contiguous packed array
     /// (FORTRAN `Rx`/`Ry`/`Rz`/`Ibox` for this box).
+    ///
+    /// The array lives on the heap and grows dynamically (geometrically,
+    /// so appends are amortized O(1) and the buffer stays contiguous -
+    /// the same cache behavior as a fixed-size array, without the
+    /// FORTRAN `Parameter (Maxpart = 512)` limit).
     pub particles: Vec<Particle>,
     /// Total energy of the system in Kelvin (`Etotal`).
     pub etotal: f64,

@@ -24,7 +24,7 @@
 use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
 use mc::sample_radial::RadialSampler;
-use mc::system::{Ensemble, MAXPART};
+use mc::system::Ensemble;
 use mc::units;
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -213,9 +213,6 @@ fn run(input: Settings) {
                 coords::read_box(&path, input.restart.format).unwrap_or_else(|e| panic!("{e}"));
             ens.systems[b].box_.set_length(box_len);
             for &pos in &positions {
-                if ens.npart() >= MAXPART {
-                    panic!("Error Npart !!!");
-                }
                 let particle = ens.component.make_particle(pos);
                 ens.systems[b].add_particle(particle);
             }

@@ -3,7 +3,7 @@
 
 use crate::accept::accept;
 use crate::selectint::selectint;
-use crate::system::{Ensemble, MAXPART};
+use crate::system::Ensemble;
 
 impl Ensemble {
     /// Add a particle in the grand-canonical ensemble
@@ -12,10 +12,6 @@ impl Ensemble {
     /// Pascal pressure with
     /// [`crate::units::pressure_pa_to_kelvin_per_a3`]).
     pub fn swap_add(&mut self, av: &mut [f64; 2], press: f64) {
-        if self.npart() + 1 > MAXPART {
-            panic!("Error Swapadd, Maxpart !!!");
-        }
-
         let bl = self.systems[0].box_.length();
         let position = [
             self.random() * bl,
@@ -152,7 +148,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
-    use crate::system::{Ensemble, ForceField, MAXPART};
+    use crate::system::{Ensemble, ForceField};
 
     fn refresh(ens: &mut Ensemble) {
         for sys in &mut ens.systems {
@@ -187,13 +183,14 @@ mod tests {
     }
 
     #[test]
-    fn swap_add_panics_at_maxpart() {
-        let mut s = test_ensemble(MAXPART, 8.0, 2.0, 1);
+    fn swap_add_grows_beyond_the_old_fortran_maxpart() {
+        // The particle array is heap-dynamic: there is no fixed limit
+        // anymore (the FORTRAN code had Maxpart = 512).
+        let mut s = test_ensemble(600, 40.0, 2.0, 1);
         let mut av = [0.0; 2];
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            s.swap_add(&mut av, 10.0);
-        }));
-        assert!(result.is_err());
+        s.swap_add(&mut av, 1.0);
+        assert!(s.npart() > 600, "the 601st particle must be insertable");
+        assert!(s.systems[0].npart() > 600);
     }
 
     #[test]

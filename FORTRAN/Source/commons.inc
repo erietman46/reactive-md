@@ -13,7 +13,7 @@ C     Vtotal   = Total Virial Of A Box
 
       Integer Maxpart
 
-      Parameter (Maxpart = 512)
+      Parameter (Maxpart = 4096)
 
       Integer Npart,Ibox(Maxpart),Npbox(2),Nbox
 

@@ -1,0 +1,15 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Ensemble": "MuVT",
+  "RandomSeed": 42,
+  "NumberOfCycles": 100,
+  "NumberOfInitializationCycles": 10,
+  "InitializeFromScratch": true,
+  "Systems": [ { "Type": "Box", "BoxLengths": [16.0, 16.0, 16.0], "ExternalTemperature": 0.7, "ExternalPressure": 6.903245e5, "VolumeChangeProbability": 0.03, "MaximumVolumeChange": 40.0 } ],
+  "Components": [
+    { "Name": "LJ", "Mass": 1.0, "CreateNumberOfMolecules": 2048,
+      "TranslationProbability": 1.0, "SwapProbability": 1.0,
+      "MaximumDisplacement": 0.05,
+      "ForceField": { "Potential": "LennardJones", "Epsilon": 1.0, "Sigma": 1.0, "Cutoff": 2.5 } }
+  ]
+}

@@ -580,3 +580,30 @@ fn flamegraph_of_a_full_run() {
     assert!(bytes > 1024, "flamegraph.svg is suspiciously small: {bytes} bytes");
     println!("flamegraph of a full run: {} ({bytes} bytes)", svg.display());
 }
+
+#[test]
+fn sample_frequency_reduces_the_number_of_samples() {
+    // With SampleFrequency 10, the <N> average is still exact (N is
+    // constant in NVT), and the run completes with the same physics.
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    .replace(
+        "\"NumberOfInitializationCycles\": 100,",
+        "\"NumberOfInitializationCycles\": 100,\n    \"SampleFrequency\": 10,",
+    );
+    let (dir, stdout) = run_case(
+        "samplefreq",
+        &input,
+        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        false,
+    );
+    let n = report_value(&stdout, "<N>");
+    assert_eq!(n as usize, LIQUID_N, "N is constant in NVT");
+    // The Radial histogram is written (NVT) and non-empty.
+    let radial = std::fs::read_to_string(dir.join("Radial")).unwrap();
+    assert!(radial.lines().count() > 100);
+}

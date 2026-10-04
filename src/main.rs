@@ -339,8 +339,11 @@ fn run(input: Settings) {
         // between cycling and sampling, as in RASPA. (mc.f calls
         // Sample(2) after every trial move; that over-counts rejected
         // configurations. Sampling draws no random numbers, so the
-        // sampled configurations themselves are unchanged.)
-        if icycle > input.ninit {
+        // sampled configurations themselves are unchanged.) With
+        // SampleFrequency N, only every N-th cycle is sampled - a
+        // statistics-vs-time trade-off (consecutive configurations are
+        // correlated anyway).
+        if icycle > input.ninit && (icycle - input.ninit) % input.sample_frequency == 0 {
             sampler.sample(&ens, input.ensemble.id());
 
             if input.ensemble == EnsembleKind::Nvt {

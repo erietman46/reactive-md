@@ -216,6 +216,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_sample_frequency() -> i64 {
+    1
+}
+
 fn default_restart_file() -> String {
     "Coordold.xyz".to_string()
 }
@@ -279,6 +283,11 @@ pub struct SimulationInput {
     pub ensemble_kind: EnsembleKind,
     pub number_of_cycles: i64,
     pub number_of_initialization_cycles: i64,
+    /// Sample the observables every N-th cycle after equilibration
+    /// (RASPA's `SampleEveryXCycles`); the default of 1 samples every
+    /// cycle, so the statistics are unchanged unless asked for.
+    #[serde(default = "default_sample_frequency")]
+    pub sample_frequency: i64,
     /// Seed of the MT19937 random number generator. When absent the
     /// run is seeded from the wall clock (like the FORTRAN code).
     #[serde(default)]
@@ -388,6 +397,9 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Minimal 100 Cycles !!!".to_string());
         }
+        if self.sample_frequency < 1 {
+            return Err("Error SampleFrequency !!! Must be at least 1".to_string());
+        }
         if self.ensemble_kind == EnsembleKind::Muvt && sys0.external_pressure < 1.0e-100 {
             return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
         }
@@ -447,6 +459,7 @@ impl SimulationInput {
         Ok(Settings {
             ncycle: self.number_of_cycles,
             ninit: self.number_of_initialization_cycles,
+            sample_frequency: self.sample_frequency,
             npart: comp.create_number_of_molecules as usize,
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
@@ -493,6 +506,9 @@ impl SimulationInput {
 pub struct Settings {
     pub ncycle: i64,
     pub ninit: i64,
+    /// Sample the observables every `sample_frequency`-th cycle after
+    /// equilibration (RASPA's `SampleEveryXCycles`); 1 = every cycle.
+    pub sample_frequency: i64,
     pub npart: usize,
     pub initialize_from_scratch: bool,
     /// Seed of the MT19937; `None` seeds from the wall clock.
@@ -580,6 +596,28 @@ mod tests {
         let settings = parse(NVT).into_settings().expect("valid input");
         assert_eq!(settings.component.name, "LJ");
         assert_eq!(settings.component.force_field, ForceField::default());
+    }
+
+    #[test]
+    fn sample_frequency_defaults_to_every_cycle() {
+        // Default: sample every cycle (statistics unchanged).
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.sample_frequency, 1);
+        // Explicit: every 10th cycle.
+        let text = NVT.replace(
+            "\"NumberOfInitializationCycles\": 100,",
+            "\"NumberOfInitializationCycles\": 100,\n    \"SampleFrequency\": 10,",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(settings.sample_frequency, 10);
+        // Below 1 is rejected.
+        expect_error(
+            &NVT.replace(
+                "\"NumberOfInitializationCycles\": 100,",
+                "\"NumberOfInitializationCycles\": 100,\n    \"SampleFrequency\": 0,",
+            ),
+            "Error SampleFrequency !!!",
+        );
     }
 
     #[test]

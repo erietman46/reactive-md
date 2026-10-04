@@ -1,9 +1,40 @@
-//! End-to-end tests: run the `mc` binary on small JSON inputs for each
-//! ensemble (NVT, NpT, muVT, Gibbs) and check that it completes and
-//! produces the expected output files.
+//! End-to-end tests: run the `mc` binary on JSON inputs for each ensemble
+//! (NVT, NpT, muVT, Gibbs) and check that it completes, produces the
+//! expected output files, and behaves physically.
+//!
+//! The setups are small but realistic simulations, the same shape as
+//! `examples/*.json`: argon (epsilon = 119.8 K, sigma = 3.405 A,
+//! cut-off 8.5 A, 39.948 amu), 1000 cycles of which the first 100
+//! equilibrate (each cycle is Max(20, Npart) trial moves followed by
+//! sampling the observables), with 256 argon particles everywhere.
+//! The NVT-family cases run liquid argon (a 23.4 A box at 87.3 K, as
+//! `examples/nvt.json`); the NpT case expands argon at 300 K and 1 bar;
+//! the muVT case fills a box at 300 K and a 500 bar fugacity; the Gibbs
+//! case runs 256 particles over two boxes above the critical point.
 
 use std::path::Path;
 use std::process::Command;
+
+/// The Lennard-Jones force field of argon.
+const ARGON_LJ: &str = r#",
+            "Mass": 39.948,
+            "ForceField": {
+                "Potential": "LennardJones",
+                "Epsilon": 119.8,
+                "Sigma": 3.405,
+                "Cutoff": 8.5
+            }"#;
+
+/// 256 argon particles: the particle count of every case, as in
+/// `examples/*.json`.
+const NPART: usize = 256;
+
+/// Liquid argon at its boiling point: 256 particles at a density of
+/// 0.0198 A^-3 (rho* = 0.78) in a cubic box of 23.4 A, at 87.3 K - the
+/// same setup as `examples/nvt.json`.
+const LIQUID_N: usize = 256;
+const LIQUID_BOX: &str = "23.4";
+const LIQUID_TEMP: &str = "87.3";
 
 /// Read a written coordinate file and return (box length, particle count).
 fn check_coordnew(path: &Path) -> (f64, usize) {
@@ -15,21 +46,33 @@ fn check_coordnew(path: &Path) -> (f64, usize) {
     (box_len, positions.len())
 }
 
-/// A small JSON input built from the given overrides.
+/// A value from the `Averages` report, e.g. `<E>` or `<P>`.
+fn report_value(stdout: &str, key: &str) -> f64 {
+    stdout
+        .lines()
+        .find(|l| l.starts_with(key))
+        .and_then(|l| l.split(':').nth(1))
+        .and_then(|t| t.trim().split_whitespace().next())
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_else(|| panic!("no {key} value in the averages report"))
+}
+
+/// A JSON input built from the given overrides: 1000 cycles, the first
+/// 100 of which equilibrate.
 fn json(ensemble: &str, npart: usize, systems: &str, extra_component: &str) -> String {
     format!(
         r#"{{
     "SimulationType": "MonteCarlo",
     "Ensemble": "{ensemble}",
-    "NumberOfCycles": 100,
-    "NumberOfInitializationCycles": 10,
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
     "InitializeFromScratch": true,
     "Systems": [
 {systems}
     ],
     "Components": [
         {{
-            "Name": "LJ",
+            "Name": "Ar",
             "CreateNumberOfMolecules": {npart},
             "TranslationProbability": 1.0,
             "SwapProbability": 1.0,
@@ -40,6 +83,7 @@ fn json(ensemble: &str, npart: usize, systems: &str, extra_component: &str) -> S
     )
 }
 
+/// One argon system: a cubic box of edge `len` A at `temp` K.
 fn box_json(len: &str, temp: &str, extra: &str) -> String {
     format!(
         r#"        {{
@@ -50,7 +94,14 @@ fn box_json(len: &str, temp: &str, extra: &str) -> String {
     )
 }
 
-fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filename: bool) -> std::path::PathBuf {
+/// Run the binary on `input`, check the outputs, and return the run
+/// directory and the standard output.
+fn run_case(
+    name: &str,
+    input: &str,
+    expected_files: &[&str],
+    use_default_filename: bool,
+) -> (std::path::PathBuf, String) {
     let dir = std::env::temp_dir().join(format!("mc_e2e_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -71,10 +122,10 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
     let out = cmd.output().unwrap();
     let elapsed = start.elapsed();
 
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(
         out.status.success(),
-        "{name} failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
+        "{name} failed\nstdout:\n{stdout}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     // A generous wall-clock bound: only catastrophic slowdowns fail.
@@ -89,7 +140,6 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
         assert!(path.metadata().unwrap().len() > 0, "{name}: {f} is empty");
     }
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("The Simulation Is Running....."));
     assert!(stdout.contains("Iens"));
     // The final energy check reports the difference between the incremental
@@ -106,88 +156,105 @@ fn run_case(name: &str, input: &str, expected_files: &[&str], use_default_filena
         assert!(d < 1e-6, "{name}: energy drift {d}");
     }
     println!("{name}: ok ({elapsed:.2?})");
-    dir
+    (dir, stdout)
 }
 
 #[test]
 fn nvt_ensemble() {
     let input = json(
         "NVT",
-        8,
-        &box_json(
-            "8.0",
-            "0.7",
-            r#",
-            "ExternalPressure": 0.0,
-            "VolumeChangeProbability": 0.03,
-            "MaximumVolumeChange": 40.0"#,
-        ),
-        "",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
     );
     // Also covers the default Input.json filename (no CLI argument).
-    let dir = run_case(
+    let (dir, stdout) = run_case(
         "nvt",
         &input,
         &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
         true,
     );
     let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
-    assert_eq!(npart, 8);
-    assert_eq!(box_len, 8.0);
+    assert_eq!(npart, LIQUID_N);
+    assert_eq!(box_len, LIQUID_BOX.parse::<f64>().unwrap());
+    // Behaviour: liquid argon at 87.3 K has a cohesive energy of
+    // roughly -5 epsilon per particle.
+    let e = report_value(&stdout, "<E>") / npart as f64;
+    assert!(
+        (-1000.0..-300.0).contains(&e),
+        "<E> = {e} K per particle is not a liquid argon energy"
+    );
+    // And a pressure of the order of the equation of state.
+    let p = report_value(&stdout, "<P>");
+    assert!(
+        (-1.0e8..1.0e9).contains(&p),
+        "<P> = {p} Pa is out of the physical range"
+    );
 }
 
 #[test]
 fn npt_ensemble() {
+    // Argon at 300 K and 1 bar, started from a dense 20 A box: the
+    // equilibrium is a gas at a much larger volume, so the box expands
+    // (shrinking below twice the cut-off would abort the run). The
+    // volume probability is small because a volume move costs O(N^2).
     let input = json(
         "NPT",
-        32,
+        NPART,
         &box_json(
-            "8.0",
-            "0.7",
+            "20.0",
+            "300.0",
             r#",
-            "ExternalPressure": 6.903245e5,
-            "VolumeChangeProbability": 0.1,
-            "MaximumVolumeChange": 5.0"#,
+            "ExternalPressure": 1.0e5,
+            "VolumeChangeProbability": 0.01,
+            "MaximumVolumeChange": 500.0"#,
         ),
-        "",
+        ARGON_LJ,
     );
-    let dir = run_case(
+    let (dir, _) = run_case(
         "npt",
         &input,
         &["Traject.xyz", "Results", "Coordnew.xyz", "Rho"],
         false,
     );
     let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
-    assert_eq!(npart, 32);
-    assert!(box_len > 5.0, "the box must stay larger than twice the cut-off");
+    assert_eq!(npart, NPART);
+    // Behaviour: the box expands towards the gas at 300 K and 1 bar.
+    assert!(
+        box_len > 25.0,
+        "the box did not expand towards the gas phase: {box_len} A"
+    );
 }
 
 #[test]
 fn muvt_ensemble() {
+    // Argon at 300 K and a fugacity of 500 bar: the box fills with a
+    // few hundred atoms - the equilibrium between insertion and removal.
     let input = json(
         "MuVT",
         0,
         &box_json(
-            "8.0",
-            "0.7",
+            "23.4",
+            "300.0",
             r#",
-            "ExternalPressure": 1.380649e6,
+            "ExternalPressure": 5.0e7,
             "VolumeChangeProbability": 0.03,
-            "MaximumVolumeChange": 40.0"#,
+            "MaximumVolumeChange": 500.0"#,
         ),
-        "",
+        ARGON_LJ,
     );
-    let dir = run_case(
+    let (dir, _) = run_case(
         "muvt",
         &input,
         &["Traject.xyz", "Results", "Coordnew.xyz"],
         false,
     );
-    let (_, _npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    let (_, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
     // The muVT simulation must have inserted particles.
     let stdout = std::fs::read_to_string(dir.join("Results")).unwrap();
     let final_density: f64 = stdout
         .lines()
+        .filter(|l| !l.starts_with('#'))
         .last()
         .unwrap()
         .split_whitespace()
@@ -195,28 +262,51 @@ fn muvt_ensemble() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!(final_density > 0.0, "particles must have been inserted");
+    assert!(
+        final_density > 1.0e-3 && npart > 50,
+        "an equilibrium of a few hundred particles is expected: density {final_density} A^-3, {npart} particles"
+    );
 }
 
 #[test]
-fn gibbs_ensemble() {    let volume = r#",
-            "VolumeChangeProbability": 0.1,
-            "MaximumVolumeChange": 10.0"#;
+fn gibbs_ensemble() {
+    // Gibbs above the critical point of argon (Tc = 150.7 K): both
+    // boxes keep about half of the 256 particles, so the volumes stay
+    // near equilibrium and cannot diffuse below the twice-the-cut-off
+    // limit. (Below Tc the vapor box empties, and its volume then
+    // random-walks into that limit at these run lengths.)
+    let volume = r#",
+            "VolumeChangeProbability": 0.05,
+            "MaximumVolumeChange": 500.0"#;
     let systems = format!(
         "{},\n{}",
-        box_json("8.0", "0.7", volume),
-        box_json("8.0", "0.7", volume)
+        box_json("30.0", "200.0", volume),
+        box_json("30.0", "200.0", volume)
     );
-    let input = json("Gibbs", 64, &systems, "");
-    let dir = run_case(
+    let input = json("Gibbs", NPART, &systems, ARGON_LJ);
+    let (dir, _) = run_case(
         "gibbs",
         &input,
         &["Traject.xyz", "Results", "Coordnew_1.xyz", "Coordnew_2.xyz", "Rho"],
         false,
     );
-    let (_, n1) = check_coordnew(&dir.join("Coordnew_1.xyz"));
-    let (_, n2) = check_coordnew(&dir.join("Coordnew_2.xyz"));
-    assert_eq!(n1 + n2, 64, "the two boxes must hold all particles");
+    let (box1, n1) = check_coordnew(&dir.join("Coordnew_1.xyz"));
+    let (box2, n2) = check_coordnew(&dir.join("Coordnew_2.xyz"));
+    assert_eq!(n1 + n2, NPART, "the two boxes must hold all particles");
+    // Both boxes must stay larger than twice the cut-off radius.
+    assert!(box1 > 17.0 && box2 > 17.0, "boxes too small: {box1}, {box2}");
+    // The total volume is conserved by construction; the boxes exchange
+    // volume between them.
+    assert!(
+        (box1.powi(3) + box2.powi(3) - 2.0 * 30.0f64.powi(3)).abs() < 1.0,
+        "the total volume must be conserved"
+    );
+    // Behaviour: above the critical point the particles split about
+    // evenly over the two boxes.
+    assert!(
+        n1 > 10 && n2 > 10,
+        "both boxes must hold particles: {n1} and {n2}"
+    );
 }
 
 #[test]
@@ -224,14 +314,10 @@ fn wang_frenkel_potential() {
     // NVT with the Wang-Frenkel potential instead of Lennard-Jones.
     let input = json(
         "NVT",
-        8,
-        &box_json(
-            "20.0",
-            "300.0",
-            r#",
-            "ExternalPressure": 0.0"#,
-        ),
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
         r#",
+            "Mass": 39.948,
             "ForceField": {
                 "Potential": "WangFrenkel",
                 "Epsilon": 119.8,
@@ -239,36 +325,38 @@ fn wang_frenkel_potential() {
                 "Cutoff": 6.0
             }"#,
     );
-    let dir = run_case(
+    let (dir, stdout) = run_case(
         "wangfrenkel",
         &input,
         &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
         false,
     );
-    let (_, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
-    assert_eq!(npart, 8);
+    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    assert_eq!(npart, LIQUID_N);
+    assert_eq!(box_len, LIQUID_BOX.parse::<f64>().unwrap());
+    // Behaviour: the Wang-Frenkel well is also attractive at liquid
+    // density (shorter ranged than Lennard-Jones, so somewhat less
+    // cohesive).
+    let e = report_value(&stdout, "<E>") / npart as f64;
+    assert!(
+        (-900.0..-20.0).contains(&e),
+        "<E> = {e} K per particle is not a physical Wang-Frenkel energy"
+    );
 }
 
 #[test]
 fn pdb_trajectory_and_final_state() {
     let input = json(
         "NVT",
-        8,
-        &box_json(
-            "8.0",
-            "0.7",
-            r#",
-            "ExternalPressure": 0.0,
-            "VolumeChangeProbability": 0.03,
-            "MaximumVolumeChange": 40.0"#,
-        ),
-        "",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
     )
     .replace(
         "\"SimulationType\": \"MonteCarlo\",",
         "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"Traject.pdb\",\n    \"FinalCoordinateFile\": \"Coordnew.pdb\",",
     );
-    let dir = run_case(
+    let (dir, _) = run_case(
         "pdb",
         &input,
         &["Traject.pdb", "Results", "Coordnew.pdb"],
@@ -289,9 +377,9 @@ fn restart_from_pdb_into_xyz() {
 
     let first = json(
         "NVT",
-        8,
-        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
-        "",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
     )
     .replace(
         "\"InitializeFromScratch\": true,",
@@ -331,9 +419,9 @@ fn restart_from_pdb_into_xyz() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("Read Coordinates From Disk"));
-    assert!(stdout.contains("Npbox 1              : 8"));
+    assert!(stdout.contains(&format!("Npbox 1              : {LIQUID_N}")));
     let (_, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
-    assert_eq!(npart, 8);
+    assert_eq!(npart, LIQUID_N);
 }
 
 #[test]
@@ -343,9 +431,9 @@ fn conflicting_format_tag_reports_a_clear_error() {
     std::fs::create_dir_all(&dir).unwrap();
     let input = json(
         "NVT",
-        8,
-        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
-        "",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
     )
     .replace(
         "\"SimulationType\": \"MonteCarlo\",",
@@ -372,8 +460,13 @@ fn invalid_input_reports_the_validation_error() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // 50 cycles is below the minimum of 100.
-    let input = json("NVT", 8, &box_json("8.0", "0.7", ""), "")
-        .replace("100,", "50,");
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    .replace("1000,", "50,");
     std::fs::write(dir.join("input.json"), input).unwrap();
 
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
@@ -391,16 +484,16 @@ fn invalid_input_reports_the_validation_error() {
 
 #[test]
 fn restart_from_coordold() {
-    // Run a short NVT simulation, then restart from its Coordnew.
+    // Run a simulation, then restart from its Coordnew.
     let dir = std::env::temp_dir().join("mc_e2e_restart");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
     let input = json(
         "NVT",
-        8,
-        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
-        "",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
     );
     std::fs::write(dir.join("Input.json"), &input).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
@@ -424,7 +517,7 @@ fn restart_from_coordold() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("Read Coordinates From Disk"));
-    assert!(stdout.contains("Npbox 1              : 8"));
+    assert!(stdout.contains(&format!("Npbox 1              : {LIQUID_N}")));
 }
 
 #[cfg(feature = "profiling")]
@@ -438,9 +531,9 @@ fn flamegraph_of_a_full_run() {
 
     let input = json(
         "NVT",
-        8,
-        &box_json("8.0", "0.7", r#", "ExternalPressure": 0.0"#),
-        "",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
     );
     std::fs::write(dir.join("Input.json"), &input).unwrap();
 

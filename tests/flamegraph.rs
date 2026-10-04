@@ -7,15 +7,18 @@
 //! process-wide, and a dedicated test binary guarantees that only the
 //! simulation workload appears in the flamegraph.
 //!
-//! The same workload as the e2e runs (with the same code path):
-//! displacement sweeps, Gibbs swaps and volume moves, and the radial
-//! sampler. For a flamegraph of the full binary, including input and
-//! output, run `cargo run --features profiling` (the binary then writes
-//! `flamegraph.svg` at the end of the run), or `cargo test --features
-//! profiling` to have the e2e flamegraph test do it for you.
+//! The same workload as the e2e runs, at the natural ratio of the driver:
+//! one cycle is Max(20, Npart) trial moves, then the observables are
+//! sampled once (averages, radial distribution, Widom insertions), plus
+//! Gibbs swaps and volume moves. For a flamegraph of the full binary,
+//! including input and output, run `cargo run --features profiling` (the
+//! binary then writes `flamegraph.svg` at the end of the run), or
+//! `cargo test --features profiling` to have the e2e flamegraph test do
+//! it for you.
 
 use std::hint::black_box;
 
+use mc::sample::Sampler;
 use mc::sample_radial::RadialSampler;
 use mc::system::{Component, Ensemble, ForceField, Particle};
 use mc::units;
@@ -65,28 +68,32 @@ fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
 fn flamegraph_of_the_simulation_workload() {
     let guard = pprof::ProfilerGuard::new(997).expect("cannot start the profiler !!!");
 
-    // About a second of simulation work: NVT sweeps, a Gibbs ensemble
-    // with swaps and volume moves, and the radial sampler. (The debug
-    // profile is slow, so a few sweeps are plenty of samples.)
+    // Two and a half seconds of simulation work, so that the ~1 kHz
+    // sampler collects a few thousand samples in both the debug and the
+    // release profile. The workload follows the driver at its natural
+    // ratio: one cycle is Max(20, Npart) trial moves, then the
+    // observables are sampled once (averages, radial distribution and
+    // the Widom insertions of the chemical potential).
     {
         let mut ens = argon_ensemble(1, 256);
+        let mut radial = RadialSampler::new();
+        radial.reset(&ens);
+        let mut sampler = Sampler::new();
+        let mut gibbs = argon_ensemble(2, 128);
+        let press = units::pressure_pa_to_kelvin_per_a3(1.0e5);
         let mut av = [0.0; 2];
-        for _ in 0..5 {
+
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_millis(2500) {
+            // One NVT cycle: 256 trial moves, then the observables.
             for _ in 0..256 {
                 ens.move_particle(&mut av, 0.5);
             }
-            black_box(ens.systems[0].etot());
-        }
-
-        let mut radial = RadialSampler::new();
-        radial.reset(&ens);
-        for _ in 0..3 {
+            sampler.sample(&ens, 1);
             radial.sample(&ens);
-        }
+            sampler.sample_mu(&mut ens, 1);
 
-        let mut gibbs = argon_ensemble(2, 128);
-        let press = units::pressure_pa_to_kelvin_per_a3(1.0e5);
-        for _ in 0..10 {
+            // One Gibbs cycle: a particle swap and a volume change.
             gibbs.swap_gibbs(&mut av);
             gibbs.volume_gibbs(&mut av, 100.0);
             black_box(press);

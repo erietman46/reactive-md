@@ -71,9 +71,14 @@ catastrophic regressions.
 cargo bench --bench flamegraph                   # release profile: writes target/flamegraph.svg
 cargo bench --profile dev --bench flamegraph     # the debug-profile variant
 cargo run --release --features profiling         # a run writes flamegraph.svg in the cwd
-cargo test --features profiling --test e2e -- --nocapture  # e2e: flamegraph of a full run (debug)
-cargo bench --features profiling --test e2e     # e2e: flamegraph of a full run (release)
+cargo test --features profiling --test e2e -- --nocapture           # e2e flamegraph (debug)
+cargo test --release --features profiling --test e2e -- --nocapture  # e2e flamegraph (release)
 ```
+
+(Note: `cargo bench --test e2e` runs nothing - it puts the test harness
+into bench mode, in which every `#[test]` is reported as ignored and
+only legacy `#[bench]` items would run. Use `cargo test --release` for
+release-profile test runs.)
 
 The flamegraph bench runs the hot loops in-process under the pprof
 sampling profiler (~1 kHz) and writes an SVG ready for a browser; as a

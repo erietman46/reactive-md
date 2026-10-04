@@ -47,7 +47,7 @@ cargo test --test fortran_units -- --nocapture    # reduced-unit comparison with
 
 The suite is: unit tests per module, e2e runs of the binary for every
 ensemble (with timing), the FORTRAN-unit comparisons, the performance
-report, the flamegraph, and the memory checks below.
+report, and the memory checks below.
 
 ## Benchmarking
 
@@ -68,15 +68,19 @@ catastrophic regressions.
 ## Profiling
 
 ```sh
-cargo test --test flamegraph -- --nocapture       # writes target/flamegraph.svg
-cargo run --features profiling                    # a run writes flamegraph.svg in the cwd
-cargo test --features profiling --test e2e -- --nocapture  # e2e: flamegraph of a full run
+cargo bench --bench flamegraph                   # release profile: writes target/flamegraph.svg
+cargo bench --profile dev --bench flamegraph     # the debug-profile variant
+cargo run --release --features profiling         # a run writes flamegraph.svg in the cwd
+cargo test --features profiling --test e2e -- --nocapture  # e2e: flamegraph of a full run (debug)
+cargo bench --features profiling --test e2e     # e2e: flamegraph of a full run (release)
 ```
 
-The flamegraph test runs the hot loops in-process under the pprof
-sampling profiler (~1 kHz) and writes an SVG ready for a browser; it is
-a dedicated single-test binary so only the simulation shows up in the
-profile. With the `profiling` feature the driver itself is profiled.
+The flamegraph bench runs the hot loops in-process under the pprof
+sampling profiler (~1 kHz) and writes an SVG ready for a browser; as a
+bench it builds with the release profile by default (line tables are
+enabled in Cargo.toml so the profiler can resolve function names), and
+it is a dedicated bench binary so only the simulation shows up in the
+profile. With the `profiling` feature the binary itself is profiled.
 
 ## Memory checks
 
@@ -93,22 +97,27 @@ simulation.
 
 ## Performance TODO
 
-From the flamegraph of the testing workload (`cargo test --test flamegraph`,
-~600 profiler samples; the workload follows the driver at its natural
-ratio). The compute time splits as:
+From the flamegraph of the benchmarking workload
+(`cargo bench --bench flamegraph`, ~625 profiler samples, release
+profile; the workload follows the driver at its natural ratio). The
+compute time splits as:
 
 ```
-epart  ~77%  (49% via the displacement moves, 28% via the Widom
+epart  ~75%  (49% via the displacement moves, 26% via the Widom
               insertions of sample_mu)
-radial ~14%  (RadialSampler::sample, O(N^2) pair histogram)
-etot    ~7%  (the inner loop of the volume moves)
+radial ~20%  (RadialSampler::sample, O(N^2) pair histogram)
+etot    ~3%  (the inner loop of the volume moves)
 ```
 
-and inside `epart` roughly a third of the time is *per-pair recomputation
-of constants*: `ForceField::combine` (the Lorentz-Berthelot rules, ~25%
-of the whole run, its `sqrt` alone ~9%), `LennardJones::cutoff_energy`
-(`powi(6)` and `powi(3)` per pair, ~3%), plus the OO loop bookkeeping
-(enumerate/Option/Vec indexing, ~10% in the debug profile).
+and inside `epart` the release profile shows the visible hot kernel to
+be `ForceField::energy_virial` -> `LennardJones::cutoff_energy` ->
+`f64::powi`: the per-pair recomputation of the cut-off shift
+(`powi(6)` and `powi(3)` per pair). The Lorentz-Berthelot
+`ForceField::combine` is inlined into the `epart` loop in release (no
+separate frame) but still executes per pair - in the debug profile,
+where the frames are visible, it accounts for ~25% of the whole run
+(its `sqrt` alone ~9%), plus the OO loop bookkeeping
+(enumerate/Option/Vec indexing, ~10%).
 
 Improvements, prioritized by ease and risk of implementation, expected
 gain, and the system size from which they start to matter (each step
@@ -219,8 +228,9 @@ the curve flattens):
    8-core machine; the move chain itself stays 1x, so the overall
    speedup saturates around 2-3x.
 
-The percentages are from the debug profile of the test workload; use
-`cargo bench` for release-profile numbers.
+The percentages are from the release profile of the bench workload;
+use `cargo bench --profile dev --bench flamegraph` for the debug
+variant, and `cargo bench` for the per-function release statistics.
 
 ## Code layout
 

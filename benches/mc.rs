@@ -16,49 +16,11 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use mc::sample_radial::RadialSampler;
-use mc::system::{Component, Ensemble, ForceField, Particle};
 use mc::units;
 
-/// The first `npart` points of a simple cubic lattice in a box of edge
-/// `box_len` (Angstrom).
-fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
-    let n = (npart as f64).cbrt().ceil() as usize;
-    let step = box_len / n as f64;
-    let mut positions = Vec::new();
-    for ix in 0..n {
-        for iy in 0..n {
-            for iz in 0..n {
-                if positions.len() < npart {
-                    positions.push([
-                        (ix as f64 + 0.5) * step,
-                        (iy as f64 + 0.5) * step,
-                        (iz as f64 + 0.5) * step,
-                    ]);
-                }
-            }
-        }
-    }
-    positions
-}
+mod common;
 
-/// An argon-like ensemble (as in `examples/*.json`) with `nper_box`
-/// particles on a lattice in each of its `nbox` boxes.
-fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
-    let component = Component {
-        name: "Ar".to_string(),
-        mass: 39.948,
-        force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
-    };
-    let box_len = 23.4;
-    let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
-    let mut ens = Ensemble::new(&lengths, 87.3, 42, &component);
-    for sys in ens.systems.iter_mut() {
-        for position in lattice(nper_box, box_len) {
-            sys.add_particle(Particle::new("Ar", position, component.force_field));
-        }
-    }
-    ens
-}
+use common::argon_ensemble;
 
 fn bench_epart(c: &mut Criterion) {
     let ens = argon_ensemble(1, 256);

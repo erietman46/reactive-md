@@ -16,11 +16,21 @@ serde_json = "1.0.151"
 [features]
 profiling = ["dep:pprof"]
 
+# Line tables for the release/bench builds: the sampling profiler
+# (cargo bench --bench flamegraph, cargo run --features profiling)
+# needs them to resolve function names. No effect on optimization.
+[profile.release]
+debug = 1
+
 [dev-dependencies]
 criterion = "0.8"
-# Used by tests/flamegraph.rs (in-process flamegraph of the hot loops).
+# Used by benches/flamegraph.rs (in-process flamegraph of the hot loops).
 pprof = { version = "0.15", default-features = false, features = ["flamegraph"] }
 
 [[bench]]
 name = "mc"
+harness = false
+
+[[bench]]
+name = "flamegraph"
 harness = false

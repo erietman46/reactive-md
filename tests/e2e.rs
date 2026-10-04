@@ -6,8 +6,9 @@
 //! `examples/*.json`: argon (epsilon = 119.8 K, sigma = 3.405 A,
 //! cut-off 8.5 A, 39.948 amu), 1000 cycles of which the first 100
 //! equilibrate (each cycle is Max(20, Npart) trial moves followed by
-//! sampling the observables), with 256 argon particles everywhere.
-//! The NVT-family cases run liquid argon (a 23.4 A box at 87.3 K, as
+//! sampling the observables), with 256 argon particles everywhere, and
+//! a fixed RandomSeed so every case is deterministic: the same input
+//! always gives the same run. The NVT-family cases run liquid argon (a 23.4 A box at 87.3 K, as
 //! `examples/nvt.json`); the NpT case expands argon at 300 K and 1 bar;
 //! the muVT case fills a box at 300 K and a 500 bar fugacity; the Gibbs
 //! case runs 256 particles over two boxes above the critical point.
@@ -64,6 +65,7 @@ fn json(ensemble: &str, npart: usize, systems: &str, extra_component: &str) -> S
         r#"{{
     "SimulationType": "MonteCarlo",
     "Ensemble": "{ensemble}",
+    "RandomSeed": 42,
     "NumberOfCycles": 1000,
     "NumberOfInitializationCycles": 100,
     "InitializeFromScratch": true,
@@ -190,6 +192,30 @@ fn nvt_ensemble() {
         (-1.0e8..1.0e9).contains(&p),
         "<P> = {p} Pa is out of the physical range"
     );
+}
+
+#[test]
+fn same_seed_reproduces_the_same_run() {
+    // Two runs with the same RandomSeed must produce identical output:
+    // the whole trajectory, and therefore the whole Results file and
+    // the final coordinates.
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    );
+
+    let (first, _) = run_case("repro1", &input, &["Results", "Coordnew.xyz"], false);
+    let results1 = std::fs::read_to_string(first.join("Results")).unwrap();
+    let coords1 = std::fs::read_to_string(first.join("Coordnew.xyz")).unwrap();
+
+    let (second, _) = run_case("repro2", &input, &["Results", "Coordnew.xyz"], false);
+    let results2 = std::fs::read_to_string(second.join("Results")).unwrap();
+    let coords2 = std::fs::read_to_string(second.join("Coordnew.xyz")).unwrap();
+
+    assert_eq!(results1, results2, "the same seed must give the same run");
+    assert_eq!(coords1, coords2);
 }
 
 #[test]

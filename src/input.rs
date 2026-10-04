@@ -20,6 +20,7 @@
 //! | Deltax       | MaximumDisplacement       | component   |
 //! | Deltav       | MaximumVolumeChange       | system      |
 //! | Press/Fuga   | ExternalPressure          | system      |
+//! | —            | RandomSeed (optional)     | top level   |
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
 //! | —            | TrajectoryFile (.xyz/.pdb) | top level |
 //! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
@@ -278,6 +279,10 @@ pub struct SimulationInput {
     pub ensemble_kind: EnsembleKind,
     pub number_of_cycles: i64,
     pub number_of_initialization_cycles: i64,
+    /// Seed of the MT19937 random number generator. When absent the
+    /// run is seeded from the wall clock (like the FORTRAN code).
+    #[serde(default)]
+    pub random_seed: Option<u32>,
     /// Generate an initial configuration (`Linit = .true.`); when false the
     /// coordinates are read from the file `Coordold`.
     #[serde(default = "default_true")]
@@ -444,6 +449,7 @@ impl SimulationInput {
             ninit: self.number_of_initialization_cycles,
             npart: comp.create_number_of_molecules as usize,
             initialize_from_scratch: self.initialize_from_scratch,
+            random_seed: self.random_seed,
             component,
             temp: sys0.external_temperature,
             ensemble: self.ensemble_kind,
@@ -489,6 +495,8 @@ pub struct Settings {
     pub ninit: i64,
     pub npart: usize,
     pub initialize_from_scratch: bool,
+    /// Seed of the MT19937; `None` seeds from the wall clock.
+    pub random_seed: Option<u32>,
     /// The single simulated component: the name, mass and force field of
     /// the particles.
     pub component: Component,
@@ -572,6 +580,20 @@ mod tests {
         let settings = parse(NVT).into_settings().expect("valid input");
         assert_eq!(settings.component.name, "LJ");
         assert_eq!(settings.component.force_field, ForceField::default());
+    }
+
+    #[test]
+    fn random_seed_defaults_to_the_wall_clock() {
+        // Without RandomSeed the run is seeded from the wall clock.
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.random_seed, None);
+        // With RandomSeed the runs are reproducible.
+        let text = NVT.replace(
+            "\"SimulationType\": \"MonteCarlo\",",
+            "\"SimulationType\": \"MonteCarlo\",\n    \"RandomSeed\": 42,",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(settings.random_seed, Some(42));
     }
 
     #[test]

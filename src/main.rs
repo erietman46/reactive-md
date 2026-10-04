@@ -179,7 +179,12 @@ fn run(input: Settings) {
     // The swap probability is cumulative with the volume probability.
     pswap += pvol;
 
-    let mut ens = Ensemble::new(&box_lengths, input.temp, time_seed(), &input.component);
+    // The RNG seed: from the input when given (reproducible runs),
+    // otherwise from the wall clock, like `Call System_Clock(T1)` in
+    // randomnumber.f / ran_uniform.f.
+    let seed = input.random_seed.unwrap_or_else(time_seed);
+
+    let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &input.component);
 
     // Like ran_uniform.f: print ten random numbers when the RNG starts.
     println!();

@@ -276,7 +276,9 @@ examples/            example inputs for every ensemble (argon)
   HOOMD-blue). Pairs combine with the Lorentz-Berthelot rules.
 - **Random-number stream.** MT19937 via the `rand_mt` crate replaces the
   FORTRAN generators; the draw order of every move is preserved, so the
-  port reproduces the FORTRAN trajectories for the same seed.
+  port reproduces the FORTRAN trajectories for the same seed. Runs are
+  seeded from the wall clock (like the FORTRAN `System_Clock`), or
+  reproducibly with the optional `RandomSeed` input field.
 - **Sampling ratio.** The observables are sampled once per cycle of
   `Max(20, Npart)` trial moves (the RASPA convention); `mc.f` samples
   after every single trial move, which over-counts rejected

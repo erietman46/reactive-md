@@ -1,4 +1,10 @@
 /target
 
-.envrc
-.venv/
+# Regenerated simulation outputs
+Results
+Rho
+Radial
+flamegraph.svg
+Traject.*
+Coordold*
+Coordnew*

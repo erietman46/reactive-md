@@ -110,7 +110,8 @@ of the whole run, its `sqrt` alone ~9%), `LennardJones::cutoff_energy`
 (`powi(6)` and `powi(3)` per pair, ~3%), plus the OO loop bookkeeping
 (enumerate/Option/Vec indexing, ~10% in the debug profile).
 
-Improvements, in expected-gain order:
+Improvements, in recommended phasing (each step its own commit, proven
+with a `cargo bench` before/after; stop when the curve flattens):
 
 1. **Precompute the pair force field** (biggest win, ~25-30% of
    `epart`): every pair of a single-component system has *identical*
@@ -123,27 +124,57 @@ Improvements, in expected-gain order:
 2. **Inline the pair kernels** (cheap, try before the rest): mark
    `ForceField::combine`/`energy_virial` `#[inline]` so the optimizer
    can fold the per-pair constants into the `epart`/`etot` loops.
-3. **Neighbor (Verlet) lists or cell lists** (~4-5x for `epart` at 256
-   particles, more at larger N): `epart` scans all N particles but only
-   the ones within the cut-off contribute (~50 of 256 at liquid
-   density). A Verlet list with a skin - rebuilt when a particle moved
-   more than skin/2, and on swaps, insertions and volume scaling - or a
-   cell grid indexed by position cuts the inner loop from O(N) to
-   O(neighbors).
-4. **Vectorization (SIMD)**: the packed array-of-structs layout
-   (`Vec<Particle>`) is cache-friendly for the sequential pair scan but
-   SIMD-unfriendly - the positions are strided by name, mass and force
-   field. Options, in increasing invasiveness:
-   - split the hot positions into their own `Vec<[f64; 3]>` per system
-     (a hybrid AoS/SoA): contiguous position triples for the pair loop,
-     the particles keep the rest;
-   - full SoA with index-based access;
-   - explicit SIMD (`std::simd` or auto-vectorization): process 4 or 8
-     pairs at once with a cut-off mask, which needs the minimum-image +
-   branchy Lennard-Jones loop restructured into mask-friendly form.
-   The OO style is kept deliberately - SoA buys on the order of 2-4x on
-   the pair loops at the cost of readability, so this is only worth it
-   after 1-3.
+3. **Cell-accelerated Verlet list** (~3x on `epart` - the 77% path -
+   so ~2x overall at N = 256, and 4-6x at N >= 1000): `epart` scans all
+   N particles while only the ones within the cut-off contribute (~51
+   of 256 at liquid density; ~88 within a skin of rcut + 0.5 sigma).
+   Design, in the flat-and-packed spirit of the code:
+   - the list lives on the `System` as two flat arrays (a CSR layout),
+     not per-particle `Vec`s: `neighbors: Vec<u32>` (neighbor indices)
+     and `neighbor_offsets: Vec<u32>` (start of each particle's
+     neighbors - the per-particle counter);
+   - a per-particle `displacement_since_rebuild: Vec<f64>` accumulates
+     |delta r| of accepted moves (one f64 add per acceptance) and
+     triggers a rebuild when its maximum exceeds skin/2;
+   - the skin is `rcut + 2 * MaximumDisplacement`, so trial moves at
+     r_old +- delta stay valid against the list without rebuilds;
+   - rebuilds use a flat cell grid so they cost O(N) - a *pure* cell
+     list would lose at this scale (27 cells of size rcut hold ~340
+     candidates > 256 particles), cells are only the rebuild engine;
+   - invalidation: insertion/removal (muVT, Gibbs swaps) marks the
+     list dirty; an accepted volume move multiplies the displacement
+     counters by the scale factor (exact for uniform scaling);
+   - the neighbor indices are stored in cell-sorted order, so the
+     `epart` gather stays cache-friendly;
+   - Widom insertions probe arbitrary positions and keep the full scan
+     until N grows past ~1000.
+   The memory test's "hot loop allocates nothing" claim requires the
+   rebuild to reuse its buffers.
+4. **Per-system position array + SIMD** (~2-3x on the remaining pair
+   math in the release profile, plus the O(N^2) scans): two different
+   loops want different things.
+   - The full scans (`etot`, `RadialSampler::sample`, 21% of the time)
+     benefit most from dense contiguous positions: a
+     `Vec<[f64; 3]>` packs ~4x more particles per cache line than the
+     current `Vec<Particle>` stride, and these branch-light loops
+     autovectorize.
+   - After step 3, `epart` becomes an indexed *gather* over the
+     neighbor list - there the layout matters less than the spatial
+     order of the indices (step 3), and the win is explicit SIMD
+     (`std::simd`) over the gathered lanes with a cut-off mask (process
+     4-8 pairs per instruction, minimum image and the Lennard-Jones
+     terms restructured into mask-friendly form).
+   - Design rule: the neighbor list is *derived* state (rebuildable,
+     no second source of truth) - an acceptable OO break. Positions are
+     *primary* state: do not duplicate them (a `Particle.position`
+     next to a `System.positions` is two sources of truth and a
+     silent-physics-bug farm). If positions move to the system, make
+     `System.positions` the single source of truth and reduce
+     `Particle` to name/mass/force-field accessed by index - a
+     deliberate departure from the "particle owns everything" design,
+     to be documented as such.
+   Steps 1-4 compound to an estimated 5-8x at N = 256; after that,
+   radial and the output I/O become the next ceiling.
 5. **Parallelism**: the boxes of the Gibbs ensemble are independent for
    `etot`/`epart`, and the pair loops themselves can be split over
    threads (rayon) from ~1000 particles up; the Markov chain itself

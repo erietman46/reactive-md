@@ -45,9 +45,12 @@ cargo test --test e2e -- --nocapture              # end-to-end per ensemble, wit
 cargo test --test fortran_units -- --nocapture    # reduced-unit comparison with the FORTRAN outputs
 ```
 
-The suite is: unit tests per module, e2e runs of the binary for every
-ensemble (with timing), the FORTRAN-unit comparisons, the performance
-report, and the memory checks below.
+The suite is: unit tests per module (including the Verlet-list tests
+of `src/verlet.rs` and the ignored `skin_tuning_experiment` that
+re-measures its skin default), e2e runs of the binary for every
+ensemble at 256 particles and NVT at 1024 (with timing), the
+FORTRAN-unit comparisons, the performance report, and the memory
+checks below.
 
 ## Benchmarking
 
@@ -60,32 +63,59 @@ cargo bench --bench fortran_comparison -- 5      # 5 runs per case (default 3)
 cargo test --test performance -- --nocapture     # timing report as a test (debug profile)
 ```
 
-Benchmarked functions (`benches/mc.rs`, argon at liquid density,
-256 particles): `System::epart` (O(N), the inner loop of the moves),
-`System::etot` (O(N^2), the inner loop of the volume moves), a
-256-trial displacement sweep, a Gibbs sweep (one particle swap + one
-volume change) and `RadialSampler::sample`. The timing test prints
-us/call and Mpair-evals/s; its assertions only guard against
-catastrophic regressions.
+Benchmarked functions (`benches/mc.rs`, argon at liquid density, at
+256, 1024 and 2048 particles): `System::epart` (the O(N) full scan),
+`System::epart_list` (the Verlet-list gather of the displacement
+moves, `verlet.rs`), `verlet-rebuild` (one full list rebuild),
+`System::etot` (O(N^2), the inner loop of the volume moves), an
+N-trial displacement sweep, Gibbs sweeps (2x128 and 2x512 particles)
+and `RadialSampler::sample`. The timing test prints us/call and
+Mpair-evals/s; its assertions only guard against catastrophic
+regressions. Note that at 256 particles (and in the reduced-unit
+comparison cases) the neighbor list disables itself by its
+volume-fraction cutoff, so its benches there measure the full-scan
+fallback.
 
 ### FORTRAN comparison (`benches/fortran_comparison.rs`)
 
 A wall-clock comparison against the FORTRAN reference code over all
-four ensembles: 256 particles, 1000 cycles per case, matched inputs
-from `examples/fortran-comparison/` (each ensemble directory holds the
-fixed-format FORTRAN `Input` and the equivalent `Input.json` in the
-RASPA3 unit system - the FORTRAN code works in reduced Lennard-Jones
-units). Before every run both codes are compiled with optimizations:
-the FORTRAN sources with `gfortran -O3`, the Rust binary with
-`cargo build --release`. Without `gfortran` the bench skips itself
-with a message instead of failing. Every run happens in a fresh
-temporary directory, so neither program's output files collide.
+four ensembles, with matched inputs from `examples/fortran-comparison/`
+in two deliberately distinct cases:
 
-Reference result (3 runs, this repository as of the pair-potential
-table commit): rust/fortran = 1.08-1.25x (NVT 1.12x, NpT 1.15x, muVT
-1.15x, Gibbs 1.11x) - the port is within ~15% of the -O3 FORTRAN on
-every ensemble, with the remaining gap concentrated in the O(N^2)
-scans (see the performance TODO).
+- `<ensemble>/` - the course baseline: 256 particles, a 0.5 sigma
+  displacement against the 2.5 sigma cut-off, 1000 cycles. The list
+  sphere covers more than `MAX_LIST_FRACTION` of the box here, so the
+  port runs its full-scan fallback: this case measures the pre-list
+  port against the FORTRAN reference.
+- `<ensemble>-verlet/` - the Verlet-regime case: 2048 particles at the
+  same density (box 16), a 0.05 sigma displacement, 100 cycles (each
+  cycle is `Max(20, Npart)` trial moves; the NpT and Gibbs cases use a
+  30x lower volume probability - each volume move costs O(N^2), which
+  would dominate the wall clock otherwise). The slim skin keeps the
+  list on, so every pair probe of the port gathers over its neighbors
+  while the FORTRAN code scans all particles.
+
+Each directory holds the fixed-format FORTRAN `Input` and the
+equivalent `Input.json` in the RASPA3 unit system (the FORTRAN
+code works in reduced Lennard-Jones units); the FORTRAN
+`Parameter (Maxpart = 4096)` accommodates all sizes. Before every run
+both codes are compiled with optimizations: the FORTRAN sources with
+`gfortran -O3`, the Rust binary with `cargo build --release`. Without
+`gfortran` the bench skips itself with a message instead of failing.
+Every run happens in a fresh temporary directory, so neither
+program's output files collide. A case filter keeps single-case runs
+tractable: `cargo bench --bench fortran_comparison -- 3 nvt-verlet`.
+
+Reference result (3 runs, laptop on battery): the two cases split
+exactly along the neighbor list. The baseline (256 particles, 0.5 sigma
+displacement - the list off): rust/fortran = 1.15-1.19x (nvt 1.15, npt
+1.15, muvt 1.19, gibbs 1.16), the pre-list port. The Verlet case
+(2048 particles, 0.05 sigma displacement - the list on):
+rust/fortran = 0.41-0.69x (nvt 0.58, npt 0.69, muvt 0.52, gibbs
+0.41) - the port is 1.4-2.4x *faster* than the -O3 FORTRAN reference,
+with Gibbs gaining the most: its accepted swaps probe through the
+live cell grid (no list rebuilds), while every FORTRAN `epart` scans
+both boxes through the `Ibox` filter.
 
 ## Profiling
 
@@ -153,15 +183,15 @@ the curve flattens):
 
 | # | Improvement | Effort / risk | Expected gain | Matters from |
 |---|--------------|---------------|---------------|--------------|
-| 1 | Precompute the pair force field | small / low | ~30-40% of `epart` - the release hot kernel | every system size |
-| 2 | Sampling-frequency knob (radial, Widom) | trivial / none - a statistics trade-off | up to ~15-20% (the sampling block is ~46% in release) | every size |
-| 3 | Cell-accelerated Verlet list | medium / medium | ~2x overall at N = 256, 4-6x at N >= 1000 | N ~ 256, growing with N |
+| ~~1~~ | ~~Precompute the pair force field~~ | ~~small / low~~ | ~~30-40% of `epart` - the release hot kernel~~ | ~~every system size~~ |
+| ~~2~~ | ~~Sampling-frequency knob (radial, Widom)~~ | ~~trivial / none - a statistics trade-off~~ | ~~up to ~15-20% (the sampling block is ~46% in release)~~ | ~~every size~~ |
+| ~~3~~ | ~~Cell-accelerated Verlet list~~ | ~~medium / medium~~ | ~~2x overall at N = 256, 4-6x at N >= 1000~~ | ~~N ~ 256, growing with N~~ |
 | 4 | Per-system positions + SIMD | medium-high / high | ~2-3x on the pair math; the full scans are ~23% | release profile, N >= 256, largest at big N |
 | 5 | rayon parallelism | medium / medium | ~3-5x on the sampling side | N >= 1000-2000 only |
 
-Items 1 and 2 are **done**:
+Items 1, 2 and 3 are **done** (struck through; kept as the record of what was measured):
 
-1. *Precomputed species pair-potential table* (see the design decisions
+1. ~~*Precomputed species pair-potential table*~~ (see the design decisions
    below): `PairPotential::table(components)` builds the
    Lorentz-Berthelot parameters of every species pair once, together
    with the derived constants (`rcutsq`, the LJ shift `ecut`, the WF
@@ -171,53 +201,103 @@ Items 1 and 2 are **done**:
    (debug profile, 256 particles, 1000 cycles): NVT 3.19 -> 2.72 s,
    NpT 5.97 -> 5.49 s, muVT 3.25 -> 2.76 s, Gibbs 4.07 -> 3.69 s
    (FORTRAN -O3 reference: 2.27/4.55/2.20/3.05 s).
-2. *`SampleFrequency` input field* (default 1 = every cycle, so the
+2. ~~*`SampleFrequency` input field*~~ (default 1 = every cycle, so the
    statistics are unchanged unless asked for): sample the observables
    every N-th cycle after equilibration - the statistics-vs-time lever
    for the sampling block, at zero code risk.
 
-The remaining items, in priority order:
+The item-by-item notes - items 1 to 3 are done (struck through),
+items 4 and 5 remain open:
 
 The earlier "inline the pair kernels" item is retired: the release
 flamegraph shows the compiler already inlines the pair kernels into the
 `epart` loop (they have no frames of their own) - the remaining per-pair
 cost is real work, and removing it is exactly item 1.
 
-1. **Precompute the pair force field** - *implemented* (see above): the
+1. ~~**Precompute the pair force field**~~ - *implemented* (see above): the
    species pair-potential table. The pair loops now read their
    parameters from it, so this item only remains as the record of the
    measured gains. For mixtures the table has one entry per species
    pair, filled with the Lorentz-Berthelot rules.
-2. **A sampling-frequency knob** - *implemented* (see above): the
+2. ~~**A sampling-frequency knob**~~ - *implemented* (see above): the
    `SampleFrequency` input field. The radial histogram needs *all*
    pairs up to half the box, so the Verlet list (item 3) does not help
    it - this knob is its only lever.
-3. **Cell-accelerated Verlet list** (~3x on `epart` - the 75% path -
-   so ~2x overall at N = 256, and 4-6x at N >= 1000): `epart` scans all
-   N particles while only the ones within the cut-off contribute (~51
-   of 256 at liquid density; ~88 within a skin of rcut + 0.5 sigma).
-   Design, in the flat-and-packed spirit of the code:
-   - the list lives on the `System` as two flat arrays (a CSR layout),
-     not per-particle `Vec`s: `neighbors: Vec<u32>` (neighbor indices)
-     and `neighbor_offsets: Vec<u32>` (start of each particle's
-     neighbors - the per-particle counter);
+3. ~~**Cell-accelerated Verlet list**~~ - *implemented* (`src/verlet.rs`, the
+   design record below; the measured numbers replace the original
+   ~3x/2x/4-6x estimates): the pair probes no longer scan all N
+   particles but gather over the precomputed neighbors of the probed
+   particle. What was built, in the flat-and-packed spirit of the code:
+   - the list lives on the `System` (`system.verlet`, a
+     [`VerletList`]) as two flat arrays in a CSR layout, not
+     per-particle `Vec`s: `neighbors: Vec<u32>` (neighbor indices, in
+     cell-sorted order so the `epart` gather stays cache-friendly) and
+     `offsets: Vec<u32>` (start of each particle's neighbors - the
+     per-particle counter);
    - a per-particle `displacement_since_rebuild: Vec<f64>` accumulates
-     |delta r| of accepted moves (one f64 add per acceptance) and
-     triggers a rebuild when its maximum exceeds skin/2;
-   - the skin is `rcut + 2 * MaximumDisplacement`, so trial moves at
-     r_old +- delta stay valid against the list without rebuilds;
-   - rebuilds use a flat cell grid so they cost O(N) - a *pure* cell
-     list would lose at this scale (27 cells of size rcut hold ~340
-     candidates > 256 particles), cells are only the rebuild engine;
-   - invalidation: insertion/removal (muVT, Gibbs swaps) marks the
-     list dirty; an accepted volume move multiplies the displacement
-     counters by the scale factor (exact for uniform scaling);
-   - the neighbor indices are stored in cell-sorted order, so the
-     `epart` gather stays cache-friendly;
-   - Widom insertions probe arbitrary positions and keep the full scan
-     until N grows past ~1000.
-   The memory test's "hot loop allocates nothing" claim requires the
-   rebuild to reuse its buffers.
+     |delta r| of accepted moves (one `f64` add per acceptance); its
+     running maximum (`displacement_max`) is the rebuild trigger;
+   - rebuilds use a flat cell grid (a doubly linked chain per cell,
+     cells of half the list radius so a `5x5x5` stencil covers the
+     list sphere with ~2.5x less candidate scanning than the classic
+     cells-of-the-radius layout) plus a reusable SoA position scratch,
+     so every distance check of the rebuild reads sequentially - a
+     *pure* cell list would lose at this scale, the cells are only the
+     rebuild engine (and the fallback probe engine, below);
+   - invalidation: insertions and removals (muVT, Gibbs swaps) reorder
+     the packed array, so they dirty the index-based list - but *not*
+     the grid, which they update in O(1) (a doubly linked cell chain:
+     an insertion pushes onto its cell, a removal relinks around the
+     hole and relabels the moved particle). Measured, this matters:
+     rebuilding per accepted swap made the swap-heavy ensembles
+     *slower* than the full scan (gibbs 38.5 s vs 12 s FORTRAN); with
+     the live grid a dirty list only means its probes fall back to
+     the grid until the drift counters trigger the next (rare)
+     rebuild - gibbs dropped to 5.4 s. An accepted volume move marks
+     list and grid dirty as a whole (a uniform rescale contracts
+     *pair* distances, which per-particle counters cannot see - the
+     proposal's "multiply the counters by the scale factor"
+     under-counts new pairs on contraction, so it was not used); a
+     rejected volume move restores the exact positions and
+     invalidates nothing;
+   - Widom and swap insertions probe arbitrary positions through the
+     same cell grid (`epart_cells`), which degenerates to the full
+     scan where the grid is too coarse to help.
+   Two corrections to the proposal came out of the implementation:
+   - the exact skin bound is `rlist = rcut + 2*threshold +
+     sqrt(3)*MaximumDisplacement` (a trial draws `[-delta, delta]` per
+     axis, so its norm reaches `sqrt(3)*delta` - the bare
+     `rcut + 2*MaximumDisplacement` under-counts it); the threshold
+     defaults to `VerletList::DEFAULT_SKIN_MOVES` = 3 full-size moves
+     (`3*sqrt(3)*delta`), measured by the ignored
+     `skin_tuning_experiment` test on the benchmark sweeps;
+   - where the skin sphere holds more than `MAX_LIST_FRACTION` = 35%
+     of the box volume, the list *disables itself* and the probes fall
+     back to the full scan: with half the box in the sphere (the
+     small-box cap, and the reduced-unit comparison cases whose
+     `delta = 0.5 sigma` displacements dwarf their `rcut = 2.5 sigma`)
+     the measured sweeps are ~30% *slower* than the plain full scan,
+     so the fallback is a net win there.
+   Measured (release, criterion, liquid argon at the density of
+   `examples/nvt.json`; the pre-list baseline first, then with the
+   list; the "after" numbers re-measured on battery, the baseline on
+   mains - treat the ratios as ~1.3x pessimistic): one 1024-particle
+   displacement sweep 11.18 -> ~12 ms, 2048 particles 34.5 -> ~25 ms
+   (1.4x); a single `epart` probe is 5-10x faster through the list
+   (5.5 -> 1.1 us at 1024, 10.9 -> 1.1 us at 2048); a full rebuild
+   costs ~8.5/22 ms and happens every few thousand moves; at 256
+   particles the list is disabled by the cutoff and the sweep matches
+   the full scan (the per-move policy check). The swap-heavy
+   ensembles are where the live cell grid pays, not the drift
+   rebuilds: before the O(1) insertion/removal updates, a
+   2048-particle Gibbs run in the Verlet regime took 38.5 s
+   (rebuilding the list per accepted swap, *slower* than the full
+   scan); with the live grid it takes 5.4 s - 2.4x faster than the
+   FORTRAN reference (see the FORTRAN comparison above). The
+   memory test's "hot loop allocates nothing" claim holds with the
+   list active: the rebuild reuses its buffers after a warm-up.
+   The remaining `epart` cost is now the AoS gather over `Particle`s -
+   exactly item 4 (per-system SoA positions + SIMD).
 4. **Per-system position array + SIMD** (~2-3x on the remaining pair
    math in the release profile, plus the O(N^2) scans): two different
    loops want different things.
@@ -283,6 +363,57 @@ The percentages are from the release profile of the bench workload;
 use `cargo bench --profile dev --bench flamegraph` for the debug
 variant, and `cargo bench` for the per-function release statistics.
 
+## Feature TODO
+
+Features to add to the simulation itself (not implemented yet; each
+item its own commit with its own tests, in the flat-and-packed spirit
+of the code):
+
+1. **Bonded molecules** (for force fields with a natural bonding
+   direction, where a pair minimum forms a *bond*):
+   - a per-particle *coordination counter* as a `f64`: with a
+     naturally bonding force field the coordination is a continuous
+     quantity (the sum of the bond weights of the pairs inside the
+     bonding shell), not an integer count - hence float, not int;
+   - a `bonded: bool` per particle (`coordination == 1`: exactly one
+     bond formed);
+   - `bonded_particles: usize` - the index of the bond partner,
+     maintained under the packed particle array's swap-remove
+     reordering (like the Verlet list: the positions stay the ground
+     truth, the bond bookkeeping is derived state);
+   - a **rotation move** for bonded molecules: displace the bonded
+     partner of a molecule on a sphere/cone of the bond length around
+     its partner, with the same Metropolis acceptance as the
+     displacement move - the plain displacement move samples a
+     bonded partner's orientation poorly once the bond holds it near
+     its partner.
+2. **Three-body force fields** (the step towards water and other
+   orientation-dependent systems):
+   - a *mathematical* implementation: an analytic three-body term
+     `U3(r_ij, r_ik, theta_ijk)` (Stillinger-Weber style) evaluated
+     per triple inside a three-body cut-off;
+   - a *tabulated* implementation: the same term pre-tabulated over
+     `(r_ij, r_ik, theta)` with an interpolation, the way expensive
+     three-body kernels are handled in production codes.
+   The pair Verlet list already enumerates the partners a triple
+   lives in: one probed particle, two neighbors of its list, one
+   extra angle term - and the list's fallback paths keep the
+   triple loops honest wherever the list is disabled.
+3. **Independent before/after energy check**: at the start and at
+   the end of a run, recompute the total energy with the plain
+   O(N^2) loop (`etot`, explicitly *without* the Verlet-list
+   optimization) and report it against the incrementally updated
+   bookkeeping - a list-independent audit that every optimization
+   of the pair loops (items 1-4 of the performance TODO, and the
+   three-body kernels) must reproduce bit-for-bit within its
+   rounding.
+4. **Mixture support in the `Radial` output**: the radial
+   distribution function of a mixture per species pair - the
+   partial distribution functions `g_ii(r)`, `g_ij(r)`, `g_jj(r)`,
+   ... as one column per (species, species) combination next to
+   the `r[A]` column; a single component keeps the current
+   unlabelled two-column format.
+
 ## Code layout
 
 ```
@@ -300,6 +431,8 @@ src/
 ├── sample.rs        ensemble averages, Widom mu  (FORTRAN sample.f)
 ├── sample_radial.rs radial distribution function (FORTRAN sample_radial.f)
 ├── selectint.rs     random integer selection     (FORTRAN selectint.f)
+├── verlet.rs        the cell-accelerated Verlet neighbor list,
+│                    hosted per system (performance TODO item 3)
 ├── accept.rs        Metropolis acceptance test   (FORTRAN accept.f)
 ├── coords.rs        coordinate I/O via molio (extended XYZ and PDB)
 ├── input.rs         RASPA3-style JSON input and validation
@@ -342,6 +475,16 @@ examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
   files identify the species, so a restart maps every particle back to
   its force field. A muVT mixture needs a `Fugacity` per component; a
   single component may keep using the system's `ExternalPressure`.
+- **Verlet neighbor list.** The pair probes of the moves run through
+  a per-system Verlet list (`src/verlet.rs`): a CSR layout of
+  neighbor indices plus a cell grid, all derived state - the particle
+  positions stay the single source of truth, the list is rebuildable
+  and never a second source of truth. A skin around the cut-off keeps
+  the list valid across trial displacements, per-particle displacement
+  counters trigger the rebuilds, and where the skin sphere would hold
+  more than a set fraction of the box the list disables itself and
+  the probes fall back to the plain full scan (measured to be faster
+  there) - see the performance TODO, item 3.
 - **Random-number stream.** MT19937 via the `rand_mt` crate replaces the
   FORTRAN generators; the draw order of every move is preserved, so the
   port reproduces the FORTRAN trajectories for the same seed (a mixture

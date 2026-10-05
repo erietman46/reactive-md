@@ -127,9 +127,10 @@ in two deliberately distinct cases:
 Each directory holds the fixed-format FORTRAN `Input` and the
 equivalent `input.json` in the RASPA3 unit system (the FORTRAN
 code works in reduced Lennard-Jones units); the FORTRAN
-`Parameter (Maxpart = 4096)` accommodates all sizes. Before every run
-both codes are compiled with optimizations: the FORTRAN sources with
-`gfortran -O3`, the Rust binary with `cargo build --release`. Without
+`Parameter (Maxpart = 4096)` accommodates all sizes. Both codes are
+compiled with optimizations: the FORTRAN sources with `gfortran -O3`
+before every run, the Rust binary by `cargo bench` itself (the bench
+profile, passed to the bench as `CARGO_BIN_EXE_mc`). Without
 `gfortran` the bench skips itself with a message instead of failing.
 Every run happens in a fresh temporary directory, so neither
 program's output files collide. A case filter keeps single-case runs

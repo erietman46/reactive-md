@@ -12,11 +12,12 @@
 //! The smoke invocation `cargo bench -- --test` (the flag criterion
 //! uses) runs one run per case.
 //!
-//! Both sides are compiled with optimizations before every run of this
-//! bench: the FORTRAN sources with `gfortran -O3`, the Rust `mc` binary
-//! with `cargo build --release` (this bench itself is compiled in the
-//! optimized bench profile by cargo). When `gfortran` is not installed
-//! the bench skips itself with a message instead of failing.
+//! Both sides are compiled with optimizations: the FORTRAN sources with
+//! `gfortran -O3` before every run of this bench, the Rust `mc` binary by
+//! `cargo bench` itself - cargo builds the package's binary for every
+//! bench target, in the optimized bench profile, and passes its path as
+//! `CARGO_BIN_EXE_mc`. When `gfortran` is not installed the bench skips
+//! itself with a message instead of failing.
 //!
 //! The matched input pairs live in `examples/fortran-comparison/`: each
 //! case directory holds the fixed-format FORTRAN `Input` and the
@@ -109,24 +110,6 @@ fn build_fortran(root: &Path, work: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Compile the Rust binary with optimizations (the release profile).
-fn build_rust(root: &Path) -> PathBuf {
-    let status = Command::new("cargo")
-        .arg("build")
-        .arg("--release")
-        .current_dir(root)
-        .status()
-        .expect("cargo must be runnable");
-    assert!(status.success(), "cargo build --release failed");
-
-    let target_dir = std::env::var("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| root.join("target"));
-    let binary = target_dir.join("release").join("mc");
-    assert!(binary.exists(), "the release binary is missing at {binary:?}");
-    binary
-}
-
 /// A fresh working directory for one run.
 fn run_dir(work: &Path, name: impl AsRef<Path>) -> PathBuf {
     let dir = work.join(name);
@@ -179,8 +162,9 @@ fn main() {
         }
     };
 
-    println!("Compiling the Rust binary (cargo build --release) ...");
-    let rust = build_rust(&root);
+    // The Rust binary: built by `cargo bench` with this bench (bench
+    // profile = release optimizations), no second cargo build needed.
+    let rust = PathBuf::from(env!("CARGO_BIN_EXE_mc"));
 
     println!();
     println!("Wall time per run (ms), {runs} run(s) per case:");

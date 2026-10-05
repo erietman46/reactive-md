@@ -256,13 +256,19 @@ cost is real work, and removing it is exactly item 1.
      *slower* than the full scan (gibbs 38.5 s vs 12 s FORTRAN); with
      the live grid a dirty list only means its probes fall back to
      the grid until the drift counters trigger the next (rare)
-     rebuild - gibbs dropped to 5.4 s. An accepted volume move marks
-     list and grid dirty as a whole (a uniform rescale contracts
-     *pair* distances, which per-particle counters cannot see - the
-     proposal's "multiply the counters by the scale factor"
-     under-counts new pairs on contraction, so it was not used); a
-     rejected volume move restores the exact positions and
-     invalidates nothing;
+     rebuild - gibbs dropped to 5.4 s. An accepted volume move no
+     longer invalidates: a uniform rescale preserves the list
+     membership (every pair distance scales by `df`, the cell
+     assignment is invariant), so the move folds its rescale into
+     the drift budget - the net volume scale times the list radius
+     bounds the closest a non-list pair can have been pulled, and
+     the volume-move `etot` gathers over the list
+     (`System::etot_list`, falling back to the grid gather and then
+     the full scan where the budget cannot cover the rescale; the
+     earlier wholesale invalidation measured 42.9% of a
+     Gibbs-verlet run in the two O(N^2) `etot` calls, now ~2.8x
+     faster end-to-end on that input); a rejected volume move
+     restores the exact positions and invalidates nothing;
    - Widom and swap insertions probe arbitrary positions through the
      same cell grid (`epart_cells`), which degenerates to the full
      scan where the grid is too coarse to help.
@@ -478,10 +484,13 @@ src/
 │                    cut-off, exactly as in mc.f)
 │   └── wangfrenkel.rs   the Wang-Frenkel potential (mu = nu = 1)
 ├── epart.rs         pair energy of one particle  (FORTRAN epart.f)
-├── etot.rs          total energy of a box        (FORTRAN etot.f)
+├── etot.rs          total energy of a box        (FORTRAN etot.f);
+│                    the list/grid-accelerated sibling etot_list
+│                    (the volume moves) lives in verlet.rs
 ├── moves.rs         displacement move           (FORTRAN move.f)
 ├── swap.rs          muVT and Gibbs swap moves    (FORTRAN swap_*.f)
-├── volume.rs        NpT and Gibbs volume moves  (FORTRAN volume_*.f)
+├── volume.rs        NpT and Gibbs volume moves  (FORTRAN volume_*.f);
+│                    the new-energy probe runs through the Verlet list
 ├── init.rs          initial configuration        (FORTRAN init.f)
 ├── sample.rs        ensemble averages, Widom mu  (FORTRAN sample.f)
 ├── sample_radial.rs radial distribution function (FORTRAN sample_radial.f)
@@ -539,7 +548,18 @@ examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
   counters trigger the rebuilds, and where the skin sphere would hold
   more than a set fraction of the box the list disables itself and
   the probes fall back to the plain full scan (measured to be faster
-  there) - see the performance TODO, item 3.
+  there) - see the performance TODO, item 3. The total energies of the
+  volume moves run through the list as well
+  (`System::etot_list(scale)`): a uniform rescale scales every pair
+  distance but preserves the list membership, so the gather is exact
+  while `scale * (volume_scale * radius - 2 * displacement_max) >=
+  rcut` - accepted volume moves fold their rescale into the drift
+  budget (`note_volume_accepted`: the net volume scale and the
+  rescaled displacement counters) instead of invalidating, a dirty
+  index-list falls back to the same gather over the live cell grid,
+  and everything else falls back to the plain full scan. The driver's
+  start and end-of-run audits keep the plain O(N^2) `etot` - the
+  exact, list-independent check.
 - **Random-number stream.** MT19937 via the `rand_mt` crate replaces the
   FORTRAN generators; the draw order of every move is preserved, so the
   port reproduces the FORTRAN trajectories for the same seed (a mixture

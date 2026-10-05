@@ -104,12 +104,48 @@
 //! full scan - while with the live grid its probes run from the grid
 //! (a few times the list length, but far below the full scan) until
 //! the drift counters trigger the next rebuild anyway. Rebuilds are
-//! thus *geometry*-driven: a dirty grid (first build, accepted volume
-//! move) or drifted counters. An accepted volume move rescales every
-//! position uniformly - per-particle counters cannot see that the
-//! *pair* distances contracted - so it dirties list and grid as a
-//! whole. A rejected volume move restores the exact old positions,
-//! so it invalidates nothing.
+//! thus *geometry*-driven: a dirty grid (first build, disabled) or a
+//! spent drift budget.
+//!
+//! # Volume moves
+//!
+//! An accepted volume move no longer invalidates anything: a uniform
+//! rescale preserves the *membership* of the list and the grid. It
+//! scales every pair distance by `df` (the minimum image of a
+//! uniformly rescaled periodic box is the rescaled minimum image), it
+//! leaves the cell assignment untouched (`floor(p * nc / L)` is
+//! invariant when position and box length scale together), and the
+//! cell sizes scale with the box, so the stencil still covers the
+//! (rescaled) list sphere. What the rescale does spend is the *skin
+//! budget*: with `s` the net linear scale since the last rebuild
+//! ([`VerletList::volume_scale_since_rebuild`]) and the displacement
+//! counters an upper bound of the per-particle drift, a pair that is
+//! *not* in the list sits at least
+//!
+//! `s * radius - 2 * displacement_max`
+//!
+//! apart at the current geometry. Every probe is therefore valid as
+//! long as that bound stays above what the probe must see:
+//!
+//! - a trial displacement (its own offset adds `sqrt(3) * delta`):
+//!   `s * radius - 2 * displacement_max >= radius - 2 * threshold`
+//!   (with `s = 1` the plain displacement-maximum check);
+//! - a total energy of a uniformly rescaled configuration with scale
+//!   `scale` ([`System::etot_list`], the volume moves): every
+//!   contributing pair is in the list as long as
+//!   `scale * (s * radius - 2 * displacement_max) >= rcut`.
+//!
+//! [`System::ensure_neighbor_list`] rebuilds when the first bound is
+//! spent; [`System::note_volume_accepted`] multiplies `s` and every
+//! displacement counter by `df` of the accepted move (a counter stays
+//! a valid upper bound of the true drift: the offsets it accumulated
+//! are scaled with the positions), so the volume drift eats the same
+//! budget as the displacement drift and the rebuild stays
+//! geometry-driven. A rejected volume move restores the exact old
+//! positions and changes nothing. Where the bound cannot cover the
+//! proposed rescale, [`System::etot_list`] falls back to the exact
+//! full scan of [`System::etot`] - the driver's start and end audits
+//! always use that plain scan.
 
 use crate::system::System;
 
@@ -199,17 +235,26 @@ pub struct VerletList {
     /// The running maximum of `displacement_since_rebuild`: the
     /// rebuild trigger, kept as a plain field so the check is O(1).
     pub displacement_max: f64,
+    /// The net linear scale applied to the geometry since the last
+    /// rebuild (`1.0` = unchanged): multiplied by the scale of every
+    /// accepted volume move ([`System::note_volume_accepted`]), reset
+    /// by the rebuild. Together with the (rescaled) displacement
+    /// counters it bounds how far the build-time geometry has drifted -
+    /// the validity bound of every list probe (see the module docs).
+    pub volume_scale_since_rebuild: f64,
     /// Whether the list reflects the current particles (`false` after
-    /// an insertion, a removal or an accepted volume move - the probes
-    /// then fall back to the cell grid or the full scan).
+    /// an insertion or a removal - the probes then fall back to the
+    /// cell grid or the full scan).
     pub valid: bool,
     /// Whether the cell grid reflects the current particles and
-    /// geometry: `false` until the first rebuild, after an accepted
-    /// volume move, and while the volume-fraction cutoff disables the
-    /// list. Insertions and removals do *not* dirty it - they update
-    /// it in O(1) ([`System::note_inserted`], [`System::note_removed`]),
-    /// so a swap-heavy ensemble keeps serving probes from the grid
-    /// instead of rebuilding the list per acceptance.
+    /// geometry: `false` until the first rebuild and while the
+    /// volume-fraction cutoff disables the list. Insertions and
+    /// removals do *not* dirty it - they update it in O(1)
+    /// ([`System::note_inserted`], [`System::note_removed`]) - and an
+    /// accepted volume move does not either (the cell assignment is
+    /// invariant under a uniform rescale), so a swap-heavy ensemble
+    /// keeps serving probes from the grid instead of rebuilding the
+    /// list per acceptance.
     pub grid_valid: bool,
     /// The list radius the current list was built with.
     pub radius: f64,
@@ -271,6 +316,7 @@ impl Default for VerletList {
             offsets: Vec::new(),
             displacement_since_rebuild: Vec::new(),
             displacement_max: 0.0,
+            volume_scale_since_rebuild: 1.0,
             valid: false,
             grid_valid: false,
             radius: 0.0,
@@ -369,14 +415,20 @@ impl System {
         }
 
         // The rebuild triggers are the *geometry* ones: a dirty grid
-        // (first build, accepted volume move, disabled) or drifted
-        // counters. A dirty list alone does not trigger: insertions and
-        // removals dirty it per acceptance (a swap-heavy ensemble
-        // rebuilds per accepted swap otherwise - measured slower than
-        // the full scan), so the list-serving probes fall back to the
+        // (first build, disabled) or a spent drift budget. The budget
+        // is the generalized skin bound of the module docs - the
+        // displacement counters and the net volume scale since the
+        // rebuild both eat it, and with no volume change (`s = 1`) it
+        // reduces to the plain displacement-maximum check. A dirty
+        // list alone does not trigger: insertions and removals dirty
+        // it per acceptance (a swap-heavy ensemble rebuilds per
+        // accepted swap otherwise - measured slower than the full
+        // scan), so the list-serving probes fall back to the
         // still-live cell grid until the drift budget runs out anyway.
         let verlet = &self.verlet;
-        let stale = verlet.displacement_max > threshold;
+        let stale = verlet.volume_scale_since_rebuild * verlet.radius
+            - 2.0 * verlet.displacement_max
+            < verlet.radius - 2.0 * verlet.threshold;
         let other_radius = (verlet.radius - radius).abs() > 1e-12;
         if !verlet.grid_valid || stale || other_radius {
             self.rebuild_neighbor_list(radius, threshold);
@@ -385,12 +437,14 @@ impl System {
 
     /// Mark list and grid as needing a rebuild (the next
     /// [`System::ensure_neighbor_list`] rebuilds both). Called at the
-    /// start of [`Ensemble::init`](crate::system::Ensemble::init) and
-    /// after an accepted volume move - the two events that change the
-    /// geometry itself. Insertions and removals do *not* call this:
-    /// they update the live grid in O(1) instead
+    /// start of [`Ensemble::init`](crate::system::Ensemble::init) -
+    /// the one event outside the moves that changes the geometry
+    /// itself. Insertions and removals do *not* call this: they update
+    /// the live grid in O(1) instead
     /// ([`System::note_inserted`], [`System::note_removed`]) and only
-    /// dirty the list.
+    /// dirty the list. Accepted volume moves do not call it either:
+    /// they fold their rescale into the drift budget
+    /// ([`System::note_volume_accepted`]).
     pub fn invalidate_neighbor_list(&mut self) {
         self.verlet.valid = false;
         self.verlet.grid_valid = false;
@@ -405,6 +459,29 @@ impl System {
             *d += distance;
             verlet.displacement_max = verlet.displacement_max.max(*d);
         }
+    }
+
+    /// Record an accepted volume move of linear scale `df` (the new box
+    /// length over the old): the rescale is folded into the drift
+    /// budget instead of invalidating the list - the net volume scale
+    /// since the rebuild and every displacement counter are multiplied
+    /// by `df` (a counter stays a valid upper bound of the true drift:
+    /// the offsets it accumulated are scaled with the positions), and
+    /// the new running maximum is recomputed. The list and the cell
+    /// grid stay valid: the pair distances scale with the box, and the
+    /// cell assignment is invariant under a uniform rescale (see the
+    /// module docs). Costs O(N), once per accepted volume move.
+    pub fn note_volume_accepted(&mut self, df: f64) {
+        let verlet = &mut self.verlet;
+        verlet.volume_scale_since_rebuild *= df;
+        let mut max = 0.0;
+        for d in &mut verlet.displacement_since_rebuild {
+            *d *= df;
+            if *d > max {
+                max = *d;
+            }
+        }
+        verlet.displacement_max = max;
     }
 
     /// Rebuild the list (and the cell grid it is built from) with the
@@ -422,6 +499,7 @@ impl System {
         verlet.radius = radius;
         verlet.threshold = threshold;
         verlet.displacement_max = 0.0;
+        verlet.volume_scale_since_rebuild = 1.0;
         verlet.displacement_since_rebuild.clear();
         verlet.displacement_since_rebuild.resize(n, 0.0);
         verlet.offsets.clear();
@@ -681,8 +759,13 @@ impl System {
         if !self.verlet.valid {
             return self.epart_grid(position, probe_species, Some(index));
         }
+        // The generalized freshness bound of the module docs (with no
+        // volume change since the rebuild this is the plain
+        // displacement-maximum check).
         debug_assert!(
-            self.verlet.displacement_max <= self.verlet.threshold,
+            self.verlet.volume_scale_since_rebuild * self.verlet.radius
+                - 2.0 * self.verlet.displacement_max
+                >= self.verlet.radius - 2.0 * self.verlet.threshold,
             "epart_list on a stale neighbor list"
         );
 
@@ -776,7 +859,9 @@ impl System {
             return self.epart(position, exclude, probe_species);
         }
         debug_assert!(
-            self.verlet.displacement_max <= self.verlet.threshold,
+            self.verlet.volume_scale_since_rebuild * self.verlet.radius
+                - 2.0 * self.verlet.displacement_max
+                >= self.verlet.radius - 2.0 * self.verlet.threshold,
             "epart_grid on a stale cell grid"
         );
 
@@ -838,6 +923,200 @@ impl System {
                         let (dvir, dupot) = pair.energy_virial(r2);
                         upot += dupot;
                         vir += dvir;
+                    }
+                }
+            }
+        }
+
+        (vir, upot)
+    }
+
+    /// The total energy and virial of this system gathered over the
+    /// Verlet neighbor list instead of scanning all pairs: every
+    /// unordered in-list pair is evaluated once (the list is symmetric,
+    /// so the `j < i` half is skipped) through the precomputed species
+    /// kernel - the list-accelerated sibling of [`System::etot`].
+    ///
+    /// `scale` is the linear scale factor of the configuration probed
+    /// relative to the current one. The volume moves rescale the
+    /// positions (and the box) in place *before* computing the new
+    /// energy, so they pass their `df`; for the current configuration
+    /// pass `1.0`.
+    ///
+    /// Validity (the module docs): a pair *not* in the list is at least
+    /// `volume_scale_since_rebuild * radius - 2 * displacement_max`
+    /// apart at the current geometry, so every pair that can contribute
+    /// after the extra uniform rescale is covered as long as
+    /// `scale * (that bound) >= rcut`. Three tiers, fastest first:
+    ///
+    /// 1. a *valid* list (swap-heavy ensembles dirty the index-based
+    ///    list per accepted swap) serves the gather directly;
+    /// 2. a *live* cell grid serves the same gather through its
+    ///    stencil - the grid covers arbitrary probe positions (the
+    ///    insertion probes rely on exactly that) under the same bound,
+    ///    and it stays current through insertions and removals;
+    /// 3. otherwise the exact full scan of [`System::etot`] - the same
+    ///    fallback discipline as the other probes, so the caller never
+    ///    has to worry.
+    pub fn etot_list(&self, scale: f64) -> (f64, f64) {
+        let verlet = &self.verlet;
+        let rcut = self.max_pair_cutoff();
+        let covers = scale
+            * (verlet.volume_scale_since_rebuild * verlet.radius
+                - 2.0 * verlet.displacement_max)
+            >= rcut;
+        if !covers || verlet.radius <= 0.0 {
+            // The rescale is more than the skin budget can see (or no
+            // list was ever built): the exact full scan.
+            return self.etot();
+        }
+        if verlet.valid {
+            return self.etot_gather_list();
+        }
+        self.etot_gather_grid()
+    }
+
+    /// The total energy gathered over the CSR neighbor list (the list
+    /// is valid and its bound covers the probed rescale). Each
+    /// unordered pair once.
+    fn etot_gather_list(&self) -> (f64, f64) {
+        let verlet = &self.verlet;
+        let mut upot = 0.0;
+        let mut vir = 0.0;
+
+        let bx = self.box_.length();
+        let hbx = 0.5 * bx;
+        let n = self.particles.len();
+
+        for i in 0..n {
+            let table = &self.pair_potentials[self.particles[i].species];
+            let start = verlet.offsets[i] as usize;
+            let end = verlet.offsets[i + 1] as usize;
+            for &k in &verlet.neighbors[start..end] {
+                let j = k as usize;
+                // The list stores both orders: each pair once.
+                if j < i {
+                    continue;
+                }
+                let p = &self.particles[j];
+                let pair = &table[p.species];
+
+                let mut dx = p.position[0] - self.particles[i].position[0];
+                let mut dy = p.position[1] - self.particles[i].position[1];
+                let mut dz = p.position[2] - self.particles[i].position[2];
+
+                // Minimum image convention.
+                if dx > hbx {
+                    dx -= bx;
+                } else if dx < -hbx {
+                    dx += bx;
+                }
+                if dy > hbx {
+                    dy -= bx;
+                } else if dy < -hbx {
+                    dy += bx;
+                }
+                if dz > hbx {
+                    dz -= bx;
+                } else if dz < -hbx {
+                    dz += bx;
+                }
+
+                let r2 = dx * dx + dy * dy + dz * dz;
+
+                let (dvir, dupot) = pair.energy_virial(r2);
+                upot += dupot;
+                vir += dvir;
+            }
+        }
+
+        (vir, upot)
+    }
+
+    /// The total energy gathered over the cell-grid stencil (the grid
+    /// is live and the bound covers the probed rescale): the
+    /// insertion-probe engine of [`System::epart_grid`], walked for
+    /// every particle with each unordered pair counted once. Falls
+    /// back to the exact full scan where the grid is too coarse to
+    /// help (the same conditions as `epart_grid`).
+    fn etot_gather_grid(&self) -> (f64, f64) {
+        let verlet = &self.verlet;
+        let nc = verlet.cell_nc;
+        let reach = verlet.cell_reach;
+        let stencil = (2 * reach + 1) as f64;
+        if !verlet.grid_valid
+            || reach == 0
+            || nc < 2 * reach + 1
+            || (stencil / nc as f64).powi(3) >= verlet.max_stencil_fraction
+        {
+            // Too coarse to help (or nothing built): the exact scan.
+            return self.etot();
+        }
+
+        let mut upot = 0.0;
+        let mut vir = 0.0;
+
+        let bx = self.box_.length();
+        let hbx = 0.5 * bx;
+        let inv_nc = nc as f64 / bx;
+        let nci = nc as i64;
+        let rch = reach as i64;
+        let n = self.particles.len();
+
+        for i in 0..n {
+            let table = &self.pair_potentials[self.particles[i].species];
+            let p = &self.particles[i];
+            let cx = ((p.position[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            let cy = ((p.position[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            let cz = ((p.position[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+
+            for dz in -rch..=rch {
+                let z = (cz + dz).rem_euclid(nci);
+                for dy in -rch..=rch {
+                    let y = (cy + dy).rem_euclid(nci);
+                    for dx in -rch..=rch {
+                        let x = (cx + dx).rem_euclid(nci);
+                        let c = ((x * nci + y) * nci + z) as usize;
+                        let mut k = verlet.cell_head[c];
+                        while k >= 0 {
+                            let j = k as usize;
+                            k = verlet.cell_next[j];
+                            // The stencil holds both orders of every
+                            // pair: each pair once, and never the
+                            // particle itself.
+                            if j <= i {
+                                continue;
+                            }
+                            let q = &self.particles[j];
+                            let pair = &table[q.species];
+
+                            let mut ddx = q.position[0] - p.position[0];
+                            let mut ddy = q.position[1] - p.position[1];
+                            let mut ddz = q.position[2] - p.position[2];
+
+                            // Minimum image convention.
+                            if ddx > hbx {
+                                ddx -= bx;
+                            } else if ddx < -hbx {
+                                ddx += bx;
+                            }
+                            if ddy > hbx {
+                                ddy -= bx;
+                            } else if ddy < -hbx {
+                                ddy += bx;
+                            }
+                            if ddz > hbx {
+                                ddz -= bx;
+                            } else if ddz < -hbx {
+                                ddz += bx;
+                            }
+
+                            let r2 = ddx * ddx + ddy * ddy + ddz * ddz;
+
+                            let (dvir, dupot) = pair.energy_virial(r2);
+                            upot += dupot;
+                            vir += dvir;
+                        }
                     }
                 }
             }
@@ -1289,9 +1568,11 @@ mod tests {
         // the swap-heavy ensembles) ...
         assert!(!ens.systems[0].verlet.valid);
 
-        // A uniform rescale: the counters cannot see the pair distances
-        // contract, so the move must invalidate list *and grid*, and
-        // the next ensure rebuilds.
+        // A uniform rescale, as an accepted volume move applies it: it
+        // folds into the drift budget instead of invalidating - the
+        // list stays (here: still dirty from the removal, servable
+        // through the grid), the grid stays live, and the bookkeeping
+        // tracks the geometry.
         let sys = &mut ens.systems[0];
         for p in &mut sys.particles {
             for c in &mut p.position {
@@ -1299,12 +1580,41 @@ mod tests {
             }
         }
         sys.box_.set_length(sys.box_.length() * 0.95);
-        sys.invalidate_neighbor_list();
-        assert!(!ens.systems[0].verlet.valid);
-        assert!(!ens.systems[0].verlet.grid_valid);
+        {
+            // The total energy of the rescaled configuration, probed
+            // at the move's scale (before the fold, as the volume move
+            // does): through the grid tier (the list is dirty) it must
+            // match the exact scan.
+            let sys = &ens.systems[0];
+            let (v_g, u_g) = sys.etot_list(0.95);
+            let (v_f, u_f) = sys.etot();
+            assert!((u_g - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
+            assert!((v_g - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+        }
+        // Accept the rescale: fold it into the drift budget.
+        ens.systems[0].note_volume_accepted(0.95);
+        assert!(!ens.systems[0].verlet.valid, "still dirty from the removal");
+        assert!(ens.systems[0].verlet.grid_valid, "the rescale keeps the grid live");
+        assert!((ens.systems[0].verlet.volume_scale_since_rebuild - 0.95).abs() < 1e-12);
+        {
+            // Probes stay exact through the rescaled grid.
+            let sys = &ens.systems[0];
+            for i in 0..sys.npart() {
+                let species = sys.particles[i].species;
+                let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
+                let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+                assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "after rescale {i}");
+                assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+            }
+        }
+        // A drift-triggered rebuild picks the rescaled geometry up and
+        // resets the volume bookkeeping.
+        let threshold = ens.systems[0].verlet_policy(0.5).1;
+        ens.systems[0].note_accepted_move(0, threshold + 0.1);
         ens.systems[0].ensure_neighbor_list(0.5);
         assert!(ens.systems[0].verlet.valid);
         assert!(ens.systems[0].verlet.grid_valid);
+        assert_eq!(ens.systems[0].verlet.volume_scale_since_rebuild, 1.0);
     }
 
     #[test]
@@ -1665,6 +1975,115 @@ mod tests {
         println!(
             "The optimal MAX_STENCIL_FRACTION is the break-even cover%: the largest\n\
              coverage whose row still has st/con < 1 (and st/full < 1 for the probes)."
+        );
+    }
+
+    #[test]
+    fn etot_list_matches_the_full_scan() {
+        // The list-accelerated total energy against the exact one, on
+        // every tier: a fresh list, a drifted-but-fresh list, the
+        // dirty-list/grid tier (an insertion), and the disabled list
+        // (the fallback must be the exact scan, bit for bit).
+        let mut ens = argon(64, 60.0);
+        jitter(&mut ens, &mut Mt::new(9), 2.0);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        let sys = &ens.systems[0];
+        let (v_l, u_l) = sys.etot_list(1.0);
+        let (v_f, u_f) = sys.etot();
+        assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
+        assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+
+        // A drifted-but-fresh list (accepted displacement moves eat the
+        // skin budget).
+        let mut ens = argon(64, 60.0);
+        jitter(&mut ens, &mut Mt::new(9), 2.0);
+        let mut av = [0.0; 2];
+        for _ in 0..1000 {
+            ens.move_particle(&mut av, 0.5);
+        }
+        let sys = &ens.systems[0];
+        let (v_l, u_l) = sys.etot_list(1.0);
+        let (v_f, u_f) = sys.etot();
+        assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
+        assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+
+        // The grid tier: an insertion dirties the list, the live grid
+        // serves the total energy.
+        let mut ens = argon(64, 60.0);
+        jitter(&mut ens, &mut Mt::new(9), 2.0);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        ens.systems[0].add_particle(Particle::new(
+            "Ar",
+            [3.0, 3.0, 3.0],
+            ForceField::lennard_jones(119.8, 3.405, 8.5),
+            0,
+        ));
+        assert!(!ens.systems[0].verlet.valid);
+        assert!(ens.systems[0].verlet.grid_valid);
+        let sys = &ens.systems[0];
+        let (v_g, u_g) = sys.etot_list(1.0);
+        let (v_f, u_f) = sys.etot();
+        assert!((u_g - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
+        assert!((v_g - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+
+        // The disabled list: the exact fallback, bit for bit.
+        let mut small = argon(256, 23.4);
+        small.systems[0].ensure_neighbor_list(0.5);
+        assert!(!small.systems[0].verlet.valid);
+        assert_eq!(small.systems[0].etot_list(1.0), small.systems[0].etot());
+    }
+
+    #[test]
+    fn volume_rescale_walk_stays_exact() {
+        // The stress walk of the volume-move bound: step-by-step
+        // contractions (as accepted volume moves produce them), each
+        // probed through the list at its own scale. Whenever the skin
+        // budget covers the rescale the gather must reproduce the
+        // exact full scan; whenever it does not, etot_list falls back
+        // to it. Either way the energies agree - and the plain probes
+        // stay exact throughout (the generalization of the displacement
+        // freshness).
+        let mut ens = argon(16, 100.0);
+        jitter(&mut ens, &mut Mt::new(4), 5.0);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        assert!(ens.systems[0].verlet.valid);
+        let rebuilds0 = ens.systems[0].verlet.rebuilds;
+        let df = 0.97;
+        for _ in 0..40 {
+            let sys = &mut ens.systems[0];
+            for p in &mut sys.particles {
+                for c in &mut p.position {
+                    *c *= df;
+                }
+            }
+            sys.box_.set_length(sys.box_.length() * df);
+            // The total energy of the rescaled configuration, list vs
+            // exact: the serviceability bound decides which tier
+            // runs, the answer must not care.
+            let (v_l, u_l) = sys.etot_list(df);
+            let (v_e, u_e) = sys.etot();
+            assert!((u_l - u_e).abs() < 1e-9 * (1.0 + u_e.abs()));
+            assert!((v_l - v_e).abs() < 1e-9 * (1.0 + v_e.abs()));
+            // Accept the rescale, then keep the plain probes honest.
+            sys.note_volume_accepted(df);
+            sys.ensure_neighbor_list(0.5);
+            let sys = &ens.systems[0];
+            for i in 0..sys.npart() {
+                let species = sys.particles[i].species;
+                let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
+                let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+                assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "probe {i}");
+                assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()), "probe {i}");
+            }
+        }
+        // The cumulative contraction spent the skin budget repeatedly:
+        // the drift-driven rebuilds fired (the walk contracts from
+        // 100 A to ~30 A, staying inside the active-list regime most
+        // of the way).
+        assert!(
+            ens.systems[0].verlet.rebuilds > rebuilds0,
+            "{} rebuilds in 40 accepted contractions",
+            ens.systems[0].verlet.rebuilds - rebuilds0
         );
     }
 

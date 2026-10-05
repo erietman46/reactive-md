@@ -1,11 +1,18 @@
 //! Port of `FORTRAN/Source/volume_npt.f` and `volume_gibbs.f`: volume moves.
 //!
-//! The volume moves themselves compute `etot` (a full O(N^2) scan - no
-//! Verlet list involved), but an accepted move rescales every position
-//! uniformly, and per-particle displacement counters cannot see the
-//! pair distances contract: the Verlet lists of the moved systems are
-//! therefore invalidated as a whole (see `verlet.rs`). A rejected move
-//! restores the exact old positions and invalidates nothing.
+//! The new total energy of the rescaled configuration comes from the
+//! Verlet neighbor list ([`System::etot_list`]): a uniform rescale
+//! preserves the list membership (every pair distance scales by `df`),
+//! so the list serves the probe as long as its skin budget covers the
+//! rescale - and falls back to the plain O(N^2) [`System::etot`] where
+//! it does not (or where the list is off, as in the small boxes). The
+//! "before" energy is the running incremental bookkeeping
+//! (`System::etotal`), never recomputed. An accepted move folds its
+//! rescale into the drift budget ([`System::note_volume_accepted`])
+//! instead of invalidating the list; a rejected move restores the
+//! exact old positions and changes nothing. The driver's start and
+//! end-of-run audits (`src/main.rs`) use the plain `etot` - the exact,
+//! list-independent check (see the module docs of `verlet.rs`).
 
 use crate::accept::accept;
 use crate::system::Ensemble;
@@ -52,8 +59,9 @@ impl Ensemble {
             }
         }
 
-        // Compute new energy.
-        let (virnew, unew) = self.systems[0].etot();
+        // Compute new energy: through the Verlet list when its skin
+        // covers the rescale, the exact full scan otherwise.
+        let (virnew, unew) = self.systems[0].etot_list(df);
 
         let factor = (-self.beta
             * (unew - self.systems[0].etotal
@@ -71,8 +79,10 @@ impl Ensemble {
             let sys = &mut self.systems[0];
             sys.etotal = unew;
             sys.vtotal = virnew;
-            // Every pair distance was rescaled: the list is stale.
-            sys.invalidate_neighbor_list();
+            // The rescale eats the skin budget like a displacement
+            // drift: the list stays valid, the drift bookkeeping
+            // tracks the new geometry.
+            sys.note_volume_accepted(df);
         } else {
             // Reject, restore coordinates.
             let sys = &mut self.systems[0];
@@ -130,9 +140,10 @@ impl Ensemble {
             }
         }
 
-        // Compute new energies.
-        let (virnew1, unew1) = self.systems[0].etot();
-        let (virnew2, unew2) = self.systems[1].etot();
+        // Compute new energies: through the Verlet lists when their
+        // skins cover the rescales, the exact full scan otherwise.
+        let (virnew1, unew1) = self.systems[0].etot_list(df[0]);
+        let (virnew2, unew2) = self.systems[1].etot_list(df[1]);
 
         let factor = (-self.beta
             * (unew1 + unew2 - self.systems[0].etotal - self.systems[1].etotal)
@@ -153,9 +164,11 @@ impl Ensemble {
             self.systems[1].etotal = unew2;
             self.systems[1].vtotal = virnew2;
 
-            // Every pair distance was rescaled: both lists are stale.
-            for sys in &mut self.systems {
-                sys.invalidate_neighbor_list();
+            // The rescales eat the skin budgets like displacement
+            // drifts: the lists stay valid, the drift bookkeeping
+            // tracks the new geometry.
+            for (i, sys) in self.systems.iter_mut().enumerate() {
+                sys.note_volume_accepted(df[i]);
             }
         } else {
             // Reject, restore coordinates.
@@ -314,5 +327,77 @@ mod tests {
             ],
             [8.0, 8.0]
         );
+    }
+
+    #[test]
+    fn npt_volume_moves_with_an_active_list_stay_consistent() {
+        // A large box keeps the list active (the small boxes of the
+        // tests above run the disabled-list fallback): the volume
+        // probes run through the list, accepted rescales fold into the
+        // drift budget instead of invalidating, and the incremental
+        // bookkeeping matches the exact full scan throughout.
+        let mut s = test_ensemble(64, 24.0, 0.7, 42);
+        s.systems[0].ensure_neighbor_list(0.5);
+        assert!(s.systems[0].verlet.valid);
+        refresh(&mut s);
+        let mut avd = [0.0; 2];
+        let mut avv = [0.0; 2];
+        for _ in 0..400 {
+            // The driver mix: displacement moves, then a volume move.
+            for _ in 0..10 {
+                s.move_particle(&mut avd, 0.5);
+            }
+            s.volume_npt(&mut avv, 200.0, 0.0);
+            let sys = &s.systems[0];
+            let (v, e) = sys.etot();
+            assert!(
+                (e - sys.etotal).abs() < 1e-6 * (1.0 + e.abs()),
+                "energy bookkeeping {} vs recomputed {e}",
+                sys.etotal
+            );
+            assert!(
+                (v - sys.vtotal).abs() < 1e-6 * (1.0 + v.abs()),
+                "virial bookkeeping {} vs recomputed {v}",
+                sys.vtotal
+            );
+        }
+        assert!(avv[1] > 0.0);
+        assert!(avv[0] > 0.0, "some volume moves must be accepted");
+    }
+
+    #[test]
+    fn gibbs_volume_moves_with_active_lists_stay_consistent() {
+        // The Gibbs volume move rescales both boxes per attempt (the
+        // total volume is conserved): both lists serve their box's
+        // probe, both stay valid across accepted moves, and both
+        // bookkeepings match the exact full scans.
+        let mut s = test_gibbs_ensemble(64, 64, 24.0, 0.7, 42);
+        for sys in &mut s.systems {
+            sys.ensure_neighbor_list(0.5);
+        }
+        refresh(&mut s);
+        let mut av = [0.0; 2];
+        for _ in 0..300 {
+            s.volume_gibbs(&mut av, 200.0);
+            for sys in &s.systems {
+                let (v, e) = sys.etot();
+                assert!(
+                    (e - sys.etotal).abs() < 1e-6 * (1.0 + e.abs()),
+                    "box {}: energy bookkeeping {} vs recomputed {e}",
+                    sys.id,
+                    sys.etotal
+                );
+                assert!(
+                    (v - sys.vtotal).abs() < 1e-6 * (1.0 + v.abs()),
+                    "box {}: virial bookkeeping {} vs recomputed {v}",
+                    sys.id,
+                    sys.vtotal
+                );
+            }
+        }
+        assert!(av[0] > 0.0, "some volume moves must be accepted");
+        for sys in &s.systems {
+            assert!(sys.verlet.valid, "box {} list must stay valid", sys.id);
+        }
     }
 }

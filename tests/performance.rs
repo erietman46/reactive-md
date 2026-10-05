@@ -12,7 +12,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use mc::sample_radial::RadialSampler;
-use mc::system::{Component, Ensemble, ForceField, Particle};
+use mc::forcefields::ForceField;
+use mc::system::{Component, Ensemble, Particle};
 use mc::units;
 
 /// The first `npart` points of a simple cubic lattice in a box of edge

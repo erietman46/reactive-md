@@ -66,9 +66,9 @@ impl System {
 
 #[cfg(test)]
 mod tests {
+    use crate::forcefields::{ForceField, LennardJones, WangFrenkel};
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::{Component, Ensemble};
-    use crate::system::{ForceField, LennardJones, WangFrenkel};
 
     /// Lennard-Jones pair potential and virial as computed by epart.f for
     /// the default (unit) force field.

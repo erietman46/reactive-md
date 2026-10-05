@@ -57,7 +57,8 @@ impl System {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
-    use crate::system::{Component, Ensemble, ForceField, LennardJones, WangFrenkel};
+    use crate::forcefields::{ForceField, LennardJones, WangFrenkel};
+    use crate::system::{Component, Ensemble};
 
     #[test]
     fn single_pair() {

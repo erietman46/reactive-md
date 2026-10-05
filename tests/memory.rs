@@ -17,7 +17,8 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use mc::system::{Component, Ensemble, ForceField, Particle};
+use mc::forcefields::ForceField;
+use mc::system::{Component, Ensemble, Particle};
 
 /// Bytes currently allocated.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);

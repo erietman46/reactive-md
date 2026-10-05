@@ -425,6 +425,12 @@ src/
 │                    packed Vec<Particle> per System; Particle carries its
 │                    ForceField (LennardJones | WangFrenkel); Component is
 │                    the particle template
+├── forcefields/     the pair potentials, one module per implementation
+│   ├── mod.rs       the ForceField enum (dispatch, Lorentz-Berthelot
+│                    combining) and the precomputed PairPotential kernel
+│   ├── lennardjones.rs  the 12-6 Lennard-Jones potential (shifted at the
+│                    cut-off, exactly as in mc.f)
+│   └── wangfrenkel.rs   the Wang-Frenkel potential (mu = nu = 1)
 ├── epart.rs         pair energy of one particle  (FORTRAN epart.f)
 ├── etot.rs          total energy of a box        (FORTRAN etot.f)
 ├── moves.rs         displacement move           (FORTRAN move.f)

@@ -190,7 +190,8 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble, test_mixture_ensemble};
-    use crate::system::{Ensemble, ForceField};
+    use crate::forcefields::ForceField;
+    use crate::system::Ensemble;
 
     fn refresh(ens: &mut Ensemble) {
         for sys in &mut ens.systems {

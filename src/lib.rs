@@ -7,6 +7,7 @@
 pub mod accept;
 pub mod coords;
 pub mod epart;
+pub mod forcefields;
 pub mod input;
 pub mod etot;
 pub mod fortran_io;

@@ -14,7 +14,8 @@
 //! reduced-unit values the FORTRAN code would print, computed with its
 //! own (sigma = epsilon = 1) formulas.
 
-use mc::system::{Component, Ensemble, ForceField, Particle};
+use mc::forcefields::ForceField;
+use mc::system::{Component, Ensemble, Particle};
 use mc::units::{kelvin_per_a3_to_pressure_pa, ReducedUnits};
 
 /// Argon-like Lennard-Jones parameters, as in `examples/*.json`.

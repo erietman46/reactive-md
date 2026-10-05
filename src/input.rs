@@ -34,7 +34,8 @@
 //! fugacity in Pascal, epsilon in Kelvin, mass in amu.
 
 use crate::coords::FileFormat;
-use crate::system::{Component, ForceField};
+use crate::forcefields::ForceField;
+use crate::system::Component;
 use serde::Deserialize;
 
 /// The kind of simulation; like RASPA3's `"SimulationType"`.

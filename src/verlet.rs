@@ -860,7 +860,8 @@ mod tests {
     }
 
     use crate::system::testing::{test_ensemble, test_mixture_ensemble};
-    use crate::system::{Component, Ensemble, ForceField, Particle};
+    use crate::forcefields::ForceField;
+    use crate::system::{Component, Ensemble, Particle};
     use rand::RngExt;
     use rand_mt::Mt;
 

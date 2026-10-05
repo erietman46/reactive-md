@@ -7,7 +7,7 @@
 //!
 //! | FORTRAN field | JSON field                | Location    |
 //! |--------------|---------------------------|-------------|
-//! | Iensemble    | Ensemble (NVT/NPT/MuVT/Gibbs) | top level |
+//! | Iensemble    | Ensemble (NVT/NPT/Gibbs; MuVT disabled) | top level |
 //! | Ncycle       | NumberOfCycles            | top level   |
 //! | Ninit        | NumberOfInitializationCycles | top level |
 //! | Linit        | InitializeFromScratch     | top level   |
@@ -56,8 +56,9 @@ pub enum EnsembleKind {
     Nvt,
     #[serde(rename = "NPT")]
     Npt,
-    #[serde(rename = "MuVT")]
-    Muvt,
+    // muVT disabled: the grand-canonical ensemble: an input with "Ensemble": "MuVT" is rejected.
+    // #[serde(rename = "MuVT")]
+    // Muvt,
     Gibbs,
 }
 
@@ -67,7 +68,8 @@ impl EnsembleKind {
         match self {
             EnsembleKind::Nvt => 1,
             EnsembleKind::Npt => 2,
-            EnsembleKind::Muvt => 3,
+            // muVT disabled: the grand-canonical ensemble.
+            // EnsembleKind::Muvt => 3,
             EnsembleKind::Gibbs => 4,
         }
     }
@@ -76,7 +78,8 @@ impl EnsembleKind {
         match self {
             EnsembleKind::Nvt => "NVT",
             EnsembleKind::Npt => "NPT",
-            EnsembleKind::Muvt => "MuVT",
+            // muVT disabled: the grand-canonical ensemble.
+            // EnsembleKind::Muvt => "MuVT",
             EnsembleKind::Gibbs => "Gibbs",
         }
     }
@@ -470,26 +473,27 @@ impl SimulationInput {
         if self.sample_frequency < 1 {
             return Err("Error SampleFrequency !!! Must be at least 1".to_string());
         }
-        // muVT: a single component takes its fugacity from the system's
-        // ExternalPressure (like the FORTRAN Fuga field), a mixture gives
-        // each component its own Fugacity.
-        if self.ensemble_kind == EnsembleKind::Muvt {
-            if self.components.len() == 1 {
-                if sys0.external_pressure < 1.0e-100 {
-                    return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
-                }
-            } else {
-                for comp in &self.components {
-                    let fuga = comp.fugacity.unwrap_or(0.0);
-                    if fuga < 1.0e-100 {
-                        return Err(format!(
-                            "Fugacity Too Low In Muvt Ensemble !!! Component '{}' needs a positive Fugacity (Pascal) in a mixture",
-                            comp.name
-                        ));
-                    }
-                }
-            }
-        }
+        // muVT disabled: the muVT fugacity checks.
+        // // muVT: a single component takes its fugacity from the system's
+        // // ExternalPressure (like the FORTRAN Fuga field), a mixture gives
+        // // each component its own Fugacity.
+        // if self.ensemble_kind == EnsembleKind::Muvt {
+        //     if self.components.len() == 1 {
+        //         if sys0.external_pressure < 1.0e-100 {
+        //             return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
+        //         }
+        //     } else {
+        //         for comp in &self.components {
+        //             let fuga = comp.fugacity.unwrap_or(0.0);
+        //             if fuga < 1.0e-100 {
+        //                 return Err(format!(
+        //                     "Fugacity Too Low In Muvt Ensemble !!! Component '{}' needs a positive Fugacity (Pascal) in a mixture",
+        //                     comp.name
+        //                 ));
+        //             }
+        //         }
+        //     }
+        // }
 
         // Per-component checks (the move settings were checked above).
         for comp in &self.components {
@@ -572,14 +576,16 @@ impl SimulationInput {
 
         // muVT: a single component uses the system's ExternalPressure as
         // its fugacity; a mixture gives each component its own Fugacity.
-        let fugacities: Vec<f64> = match self.ensemble_kind {
-            EnsembleKind::Muvt if self.components.len() > 1 => self
-                .components
-                .iter()
-                .map(|comp| comp.fugacity.unwrap_or(0.0))
-                .collect(),
-            _ => self.components.iter().map(|_| sys0.external_pressure).collect(),
-        };
+        let fugacities: Vec<f64> = self.components.iter().map(|_| sys0.external_pressure).collect();
+        // muVT disabled: the original, with the per-component muVT fugacities:
+        // let fugacities: Vec<f64> = match self.ensemble_kind {
+        //     EnsembleKind::Muvt if self.components.len() > 1 => self
+        //         .components
+        //         .iter()
+        //         .map(|comp| comp.fugacity.unwrap_or(0.0))
+        //         .collect(),
+        //     _ => self.components.iter().map(|_| sys0.external_pressure).collect(),
+        // };
 
         Ok(Settings {
             ncycle: self.number_of_cycles,
@@ -765,6 +771,15 @@ mod tests {
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(settings.random_seed, Some(42));
+    }
+
+    #[test]
+    fn muvt_is_disabled() {
+        // muVT disabled: the MuVT ensemble is commented out, so the input
+        // value is rejected when the file is read.
+        let text = NVT.replace("\"NVT\"", "\"MuVT\"");
+        let err = serde_json::from_str::<SimulationInput>(&text).unwrap_err();
+        assert!(err.to_string().contains("unknown variant `MuVT`"), "{err}");
     }
 
     #[test]
@@ -1085,24 +1100,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn muvt_mixtures_need_a_fugacity_per_component() {
-        let text = MIXTURE.replace("\"NVT\"", "\"MuVT\"");
-        // Without Fugacity fields the mixture is rejected.
-        expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
-        // With them it validates and each component keeps its own value.
-        let text = text
-            .replace(
-                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 }",
-                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 },\n                \"Fugacity\": 1.0e5",
-            )
-            .replace(
-                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 }",
-                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 },\n                \"Fugacity\": 2.0e5",
-            );
-        let settings = parse(&text).into_settings().expect("valid muVT mixture");
-        assert_eq!(settings.fugacities, vec![1.0e5, 2.0e5]);
-    }
+    // muVT disabled: test of the muVT fugacity input.
+    // #[test]
+    // fn muvt_mixtures_need_a_fugacity_per_component() {
+    //     let text = MIXTURE.replace("\"NVT\"", "\"MuVT\"");
+    //     // Without Fugacity fields the mixture is rejected.
+    //     expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
+    //     // With them it validates and each component keeps its own value.
+    //     let text = text
+    //         .replace(
+    //             "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 }",
+    //             "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 },\n                \"Fugacity\": 1.0e5",
+    //         )
+    //         .replace(
+    //             "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 }",
+    //             "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 },\n                \"Fugacity\": 2.0e5",
+    //         );
+    //     let settings = parse(&text).into_settings().expect("valid muVT mixture");
+    //     assert_eq!(settings.fugacities, vec![1.0e5, 2.0e5]);
+    // }
 
     #[test]
     fn mixture_rule_violations_are_rejected() {
@@ -1206,19 +1222,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn muvt_needs_a_fugacity() {
-        let text = NVT
-            .replace("\"NVT\"", "\"MuVT\"")
-            .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e-200");
-        expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
-        let ok = parse(&text.replace("1.0e-200", "0.1"));
-        let settings = ok.into_settings().expect("fugacity is high enough");
-        assert_eq!(settings.ensemble.id(), 3);
-        assert_eq!(settings.press, 0.1);
-        // A single component takes its fugacity from ExternalPressure.
-        assert_eq!(settings.fugacities, vec![0.1]);
-    }
+    // muVT disabled: test of the muVT fugacity input.
+    // #[test]
+    // fn muvt_needs_a_fugacity() {
+    //     let text = NVT
+    //         .replace("\"NVT\"", "\"MuVT\"")
+    //         .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e-200");
+    //     expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
+    //     let ok = parse(&text.replace("1.0e-200", "0.1"));
+    //     let settings = ok.into_settings().expect("fugacity is high enough");
+    //     assert_eq!(settings.ensemble.id(), 3);
+    //     assert_eq!(settings.press, 0.1);
+    //     // A single component takes its fugacity from ExternalPressure.
+    //     assert_eq!(settings.fugacities, vec![0.1]);
+    // }
 
     #[test]
     fn unknown_ensemble_is_rejected_at_deserialization() {
@@ -1337,9 +1354,10 @@ mod tests {
         assert_eq!(settings.ensemble, EnsembleKind::Npt);
         assert_eq!(settings.press, 1.0e5);
 
-        let muvt = include_str!("../examples/muvt.json");
-        let settings = parse(muvt).into_settings().expect("muvt example");
-        assert_eq!(settings.ensemble, EnsembleKind::Muvt);
+        // muVT disabled: the muVT example is not a valid input any more.
+        // let muvt = include_str!("../examples/muvt.json");
+        // let settings = parse(muvt).into_settings().expect("muvt example");
+        // assert_eq!(settings.ensemble, EnsembleKind::Muvt);
 
         let gibbs = include_str!("../examples/gibbs.json");
         let settings = parse(gibbs).into_settings().expect("gibbs example");

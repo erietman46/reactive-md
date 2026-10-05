@@ -97,13 +97,14 @@ fn run(input: Settings) {
     // The pressure of the moves in the internal unit Kelvin/Angstrom^3,
     // so that P * V is an energy in Kelvin.
     let mut press_internal = units::pressure_pa_to_kelvin_per_a3(press);
-    // The fugacity of each component (muVT) in the internal unit
-    // Kelvin/Angstrom^3.
-    let fugacities_internal: Vec<f64> = input
-        .fugacities
-        .iter()
-        .map(|&f| units::pressure_pa_to_kelvin_per_a3(f))
-        .collect();
+    // muVT disabled: the muVT fugacities (only the muVT moves used them).
+    // // The fugacity of each component (muVT) in the internal unit
+    // // Kelvin/Angstrom^3.
+    // let fugacities_internal: Vec<f64> = input
+    //     .fugacities
+    //     .iter()
+    //     .map(|&f| units::pressure_pa_to_kelvin_per_a3(f))
+    //     .collect();
 
     // One simulation box (system) per entry of `box_lengths`: 2 for the
     // Gibbs ensemble, 1 for the others.
@@ -131,34 +132,35 @@ fn run(input: Settings) {
             println!("Pressure             : {press} Pa");
             println!();
         }
-        EnsembleKind::Muvt => {
-            pvol = 0.0;
-            let beta = 1.0 / input.temp;
-            if input.components.len() == 1 {
-                if press < 1.0e-100 {
-                    panic!("Fugacity Too Low In Muvt Ensemble !!!");
-                }
-                box_lengths = vec![input.box1];
-                println!();
-                println!("Muvt Ensemble");
-                println!();
-                println!("Mu                   : {} K", (beta * press_internal).ln() / beta);
-                println!("Fugacity             : {press} Pa");
-            } else {
-                box_lengths = vec![input.box1];
-                println!();
-                println!("Muvt Ensemble ({} components)", input.components.len());
-                println!();
-                for (s, comp) in input.components.iter().enumerate() {
-                    println!(
-                        "Mu [{:<15}] : {} K",
-                        comp.name,
-                        (beta * fugacities_internal[s]).ln() / beta
-                    );
-                    println!("Fugacity [{:<12}] : {} Pa", comp.name, input.fugacities[s]);
-                }
-            }
-        }
+        // muVT disabled: the grand-canonical ensemble (the MuVT input value is rejected, see src/input.rs).
+        // EnsembleKind::Muvt => {
+        //     pvol = 0.0;
+        //     let beta = 1.0 / input.temp;
+        //     if input.components.len() == 1 {
+        //         if press < 1.0e-100 {
+        //             panic!("Fugacity Too Low In Muvt Ensemble !!!");
+        //         }
+        //         box_lengths = vec![input.box1];
+        //         println!();
+        //         println!("Muvt Ensemble");
+        //         println!();
+        //         println!("Mu                   : {} K", (beta * press_internal).ln() / beta);
+        //         println!("Fugacity             : {press} Pa");
+        //     } else {
+        //         box_lengths = vec![input.box1];
+        //         println!();
+        //         println!("Muvt Ensemble ({} components)", input.components.len());
+        //         println!();
+        //         for (s, comp) in input.components.iter().enumerate() {
+        //             println!(
+        //                 "Mu [{:<15}] : {} K",
+        //                 comp.name,
+        //                 (beta * fugacities_internal[s]).ln() / beta
+        //             );
+        //             println!("Fugacity [{:<12}] : {} Pa", comp.name, input.fugacities[s]);
+        //         }
+        //     }
+        // }
         EnsembleKind::Gibbs => {
             box_lengths = vec![input.box1, input.box2];
             println!();
@@ -391,15 +393,20 @@ fn run(input: Settings) {
                 } else {
                     ens.volume_gibbs(&mut avv, input.deltav);
                 }
-            } else if rm < pswap && matches!(input.ensemble, EnsembleKind::Muvt | EnsembleKind::Gibbs) {
-                // Particle swap.
-                if input.ensemble == EnsembleKind::Gibbs {
-                    ens.swap_gibbs(&mut avs);
-                } else if ens.random() < 0.5 {
-                    ens.swap_add(&mut avs, &fugacities_internal);
-                } else {
-                    ens.swap_rem(&mut avs, &fugacities_internal);
-                }
+            } else if rm < pswap && input.ensemble == EnsembleKind::Gibbs {
+                // Particle swap (Gibbs).
+                ens.swap_gibbs(&mut avs);
+                // muVT disabled: the original branch, with the grand-canonical
+                // insertion/removal moves:
+                // } else if rm < pswap && matches!(input.ensemble, EnsembleKind::Muvt | EnsembleKind::Gibbs) {
+                // // Particle swap.
+                // if input.ensemble == EnsembleKind::Gibbs {
+                //     ens.swap_gibbs(&mut avs);
+                // } else if ens.random() < 0.5 {
+                //     ens.swap_add(&mut avs, &fugacities_internal);
+                // } else {
+                //     ens.swap_rem(&mut avs, &fugacities_internal);
+                // }
             } else {
                 // Particle displacement.
                 ens.move_particle(&mut avd, input.deltax);

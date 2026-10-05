@@ -48,13 +48,14 @@ use std::time::Instant;
 /// baseline (`<ensemble>/`) and the Verlet-regime case
 /// (`<ensemble>-verlet/`), see the module docs. The name is also the
 /// directory under `examples/fortran-comparison/`.
-const CASES: [&str; 8] = [
+const CASES: [&str; 6] = [
     "nvt",
     "nvt-verlet",
     "npt",
     "npt-verlet",
-    "muvt",
-    "muvt-verlet",
+    // muVT disabled: the grand-canonical comparison cases.
+    // "muvt",
+    // "muvt-verlet",
     "gibbs",
     "gibbs-verlet",
 ];

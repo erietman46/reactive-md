@@ -5,6 +5,12 @@ Gibbs-ensemble Monte Carlo course code): single-component Lennard-Jones
 or Wang-Frenkel particles in cubic boxes, with displacement, particle
 swap and volume moves, and the matching ensemble averages.
 
+> **muVT disabled.** The grand-canonical (muVT) ensemble is currently
+> commented out: an input with `"Ensemble": "MuVT"` is rejected, and
+> `examples/muvt.json` and the `muvt` FORTRAN-comparison cases no longer
+> run. Every disabled block is marked - `grep -rn "muVT disabled" src tests benches`
+> lists them for re-enabling.
+
 ## Usage
 
 ```sh

@@ -6,11 +6,21 @@
 //! cargo bench --bench fortran_comparison -- 5         # 5 runs per case
 //! cargo bench --bench fortran_comparison -- 3 nvt     # only the nvt cases
 //! cargo bench --bench fortran_comparison -- 3 nvt-verlet # one case
+//! cargo bench --bench fortran_comparison --features profiling # + flamegraphs
 //! MC_FORTRAN_RUNS=5 cargo bench --bench fortran_comparison
 //! ```
 //!
 //! The smoke invocation `cargo bench -- --test` (the flag criterion
 //! uses) runs one run per case.
+//!
+//! With the `profiling` feature the `mc` binary runs under the pprof
+//! sampling profiler and writes a `flamegraph.svg` of every run into its
+//! working directory; this bench keeps the first run of each case and
+//! stores only that as `flamegraph.svg` next to the case's `input.json`
+//! (in `examples/fortran-comparison/<case>/`). Without the feature no
+//! profiler runs and no flamegraph is written. Note that with the
+//! feature the Rust wall times include the sampling overhead, so for
+//! honest timings run the bench without it.
 //!
 //! Both sides are compiled with optimizations: the FORTRAN sources with
 //! `gfortran -O3` before every run of this bench, the Rust `mc` binary by
@@ -229,6 +239,15 @@ fn main() {
     // profile = release optimizations), no second cargo build needed.
     let rust = PathBuf::from(env!("CARGO_BIN_EXE_mc"));
 
+    // With the `profiling` feature that binary runs under the pprof
+    // sampling profiler and writes a flamegraph.svg of every run into
+    // its working directory; the first run of each case is stored
+    // below. Without the feature there is no profiler, so no flamegraph.
+    #[cfg(feature = "profiling")]
+    println!("flamegraph: the first Rust run of each case is stored as flamegraph.svg next to its input.json");
+    #[cfg(not(feature = "profiling"))]
+    println!("flamegraph: skipped (run with --features profiling to record one per case)");
+
     println!();
     println!("Wall time per run (ms), {runs} run(s) per case:");
     println!();
@@ -261,6 +280,17 @@ fn main() {
             std::fs::write(dir.join("input.json"), &json).unwrap();
             let ms = run_timed(Command::new(&rust).current_dir(&dir).arg("input.json"));
             r_times.push(ms);
+
+            // With the `profiling` feature the binary wrote a
+            // flamegraph.svg of this run into its working directory:
+            // keep the first run of each case, and store only that
+            // (none of the run's other output files) at the location
+            // of the input file.
+            #[cfg(feature = "profiling")]
+            if run == 0 {
+                std::fs::copy(dir.join("flamegraph.svg"), input_dir.join("flamegraph.svg"))
+                    .unwrap_or_else(|e| panic!("cannot store the flamegraph of {case}: {e}"));
+            }
 
             println!(
                 "{case:>12}: fortran {ms_f:>6} s   rust {ms_r:>6} s",

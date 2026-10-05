@@ -89,6 +89,7 @@ cargo bench --bench mc                            # only the criterion statistic
 cargo bench -- --test                            # one smoke iteration of each benchmark
 cargo bench --bench fortran_comparison            # only the FORTRAN-vs-Rust comparison
 cargo bench --bench fortran_comparison -- 5      # 5 runs per case (default 3)
+cargo bench --bench fortran_comparison --features profiling # + one flamegraph per case
 cargo test --test performance -- --nocapture     # timing report as a test (debug profile)
 ```
 
@@ -140,6 +141,10 @@ profile, passed to the bench as `CARGO_BIN_EXE_mc`). Without
 Every run happens in a fresh temporary directory, so neither
 program's output files collide. A case filter keeps single-case runs
 tractable: `cargo bench --bench fortran_comparison -- 3 nvt-verlet`.
+With `--features profiling` the first Rust run of each case is also
+profiled, and its flamegraph is stored as `flamegraph.svg` next to the
+case's `input.json` (see Profiling); without the feature the bench
+prints a skip note and its timings stay profiler-free.
 
 Reference result (3 runs, laptop on battery): the two cases split
 exactly along the neighbor list. The baseline (256 particles, 0.5 sigma
@@ -161,6 +166,7 @@ JSON fixed that, and 0.37x is the matched re-run, 3 runs.)
 cargo bench --bench flamegraph                   # release profile: writes target/flamegraph.svg
 cargo bench --profile dev --bench flamegraph     # the debug-profile variant
 cargo run --release --features profiling         # a run writes flamegraph.svg in the cwd
+cargo bench --bench fortran_comparison --features profiling # one flamegraph per comparison case
 cargo test --features profiling --test e2e -- --nocapture           # e2e flamegraph (debug)
 cargo test --release --features profiling --test e2e -- --nocapture  # e2e flamegraph (release)
 ```
@@ -171,9 +177,16 @@ Where each flamegraph goes:
 |---------|-----------------|
 | `cargo bench --bench flamegraph` (either profile) | `target/flamegraph.svg` in the repository (fixed path, also with `CARGO_TARGET_DIR` set) |
 | `cargo run --features profiling` | `flamegraph.svg` in the directory the run starts in |
+| `cargo bench --bench fortran_comparison --features profiling` | `examples/fortran-comparison/<case>/flamegraph.svg`, the first Rust run of each case |
 | `cargo test --features profiling --test e2e` | `/tmp/mc_e2e_flamegraph/flamegraph.svg` (the system temp dir) |
 
-The FORTRAN comparison bench writes no flamegraph.
+The FORTRAN comparison bench writes its flamegraphs only with the
+`profiling` feature, which builds the compared Rust binary with the
+profiler - every Rust run then carries the sampling overhead, so for
+honest timings run the bench without the feature. Without it the bench
+profiles nothing and prints how to enable it. The stored
+`flamegraph.svg` next to each `input.json` is gitignored
+(`flamegraph.svg` in `.gitignore`), like the runs' other output files.
 
 (Note: `cargo bench --test e2e` runs nothing - it puts the test harness
 into bench mode, in which every `#[test]` is reported as ignored and

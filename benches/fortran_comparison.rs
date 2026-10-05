@@ -19,12 +19,13 @@
 //! `CARGO_BIN_EXE_mc`. When `gfortran` is not installed the bench skips
 //! itself with a message instead of failing.
 //!
-//! The matched input pairs live in `examples/fortran-comparison/`: each
-//! case directory holds the fixed-format FORTRAN `Input` and the
-//! equivalent RASPA3-style `input.json` (the same run in the RASPA3 unit
-//! system; the FORTRAN code works in reduced Lennard-Jones units). The
-//! cases are deliberately distinct in whether the Rust port's Verlet
-//! neighbor list engages:
+//! The cases live in `examples/fortran-comparison/`: each case directory
+//! holds one RASPA3-style `input.json`, the single source of the run. The
+//! fixed-format FORTRAN `Input` is generated from it for every run
+//! ([`fortran_input`]: the same run converted to the reduced
+//! Lennard-Jones units of the FORTRAN code), so an edit of `input.json`
+//! changes both sides. The cases are deliberately distinct in whether the
+//! Rust port's Verlet neighbor list engages:
 //!
 //! - `<ensemble>/` - the course baseline: 256 particles, a 0.5 sigma
 //!   displacement against the 2.5 sigma cut-off, 1000 cycles. The list
@@ -41,6 +42,9 @@
 //! programs write their output files without interfering with each
 //! other or with the repository.
 
+use mc::forcefields::ForceField;
+use mc::input::SimulationInput;
+use mc::units::ReducedUnits;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -64,6 +68,65 @@ const CASES: [&str; 6] = [
 /// The directory of the matched input pair of one case.
 fn input_dir(root: &Path, case: &str) -> PathBuf {
     root.join("examples").join("fortran-comparison").join(case)
+}
+
+/// The FORTRAN `Input` file of the run described by the RASPA3-style
+/// `json`: the same run in the reduced Lennard-Jones units of the FORTRAN
+/// code (`epsilon` and `sigma` of the component are the energy and length
+/// units). The FORTRAN code fixes what the JSON could vary - one
+/// Lennard-Jones component, the cut-off `Rcut = 2.5 sigma`, a start from
+/// scratch - so any other input is rejected instead of silently comparing
+/// two different runs. `case` names the input in the messages.
+fn fortran_input(json: &str, case: &str) -> String {
+    let input: SimulationInput = serde_json::from_str(json)
+        .unwrap_or_else(|e| panic!("{case}/input.json: {e}"));
+    let s = input
+        .into_settings()
+        .unwrap_or_else(|e| panic!("{case}/input.json: {e}"));
+
+    assert_eq!(
+        s.components.len(),
+        1,
+        "{case}/input.json: the FORTRAN code simulates a single component"
+    );
+    let ForceField::LennardJones(lj) = s.components[0].force_field else {
+        panic!("{case}/input.json: the FORTRAN code only has the Lennard-Jones potential");
+    };
+    assert!(
+        (lj.cutoff / lj.sigma - 2.5).abs() < 1e-9,
+        "{case}/input.json: the FORTRAN code fixes Rcut = 2.5 sigma, the input has Cutoff = {} A = {} sigma",
+        lj.cutoff,
+        lj.cutoff / lj.sigma
+    );
+    assert!(
+        s.initialize_from_scratch,
+        "{case}/input.json: the comparison starts from scratch (InitializeFromScratch: true)"
+    );
+
+    let u = ReducedUnits::new(lj.epsilon, lj.sigma);
+    format!(
+        "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
+         {}   {}   {}   .true.   {}   {}\n\
+         Pdisp    Pswap   Pvol\n\
+         {}   {}   {}\n\
+         Deltax   Deltav  Press/Fuga\n\
+         {}   {}   {}\n\
+         Box(1)   Box(2)\n\
+         {}   {}\n",
+        s.ncycle,
+        s.ninit,
+        s.nparts[0],
+        u.kelvin_to_reduced_temperature(s.temp),
+        s.ensemble.id(),
+        s.pdisp,
+        s.pswap,
+        s.pvol,
+        u.angstrom_to_reduced_length(s.deltax),
+        u.angstrom3_to_reduced_volume(s.deltav),
+        u.pa_to_reduced_pressure(s.press),
+        u.angstrom_to_reduced_length(s.box1),
+        u.angstrom_to_reduced_length(s.box2),
+    )
 }
 
 /// Run `cmd`, panic with its output on failure, and return the elapsed
@@ -178,19 +241,24 @@ fn main() {
             continue;
         }
         let input_dir = input_dir(&root, case);
+        // The one source of the case; the FORTRAN Input is derived from it.
+        let json = std::fs::read_to_string(input_dir.join("input.json"))
+            .unwrap_or_else(|e| panic!("cannot read {case}/input.json: {e}"));
+        let fortran_in = fortran_input(&json, case);
         let mut f_times = Vec::new();
         let mut r_times = Vec::new();
 
         for run in 0..runs {
-            // The FORTRAN run: it reads `Input` from its working directory.
+            // The FORTRAN run: it reads `Input` (generated from input.json)
+            // from its working directory.
             let dir = run_dir(&work, format!("f-{case}-{run}"));
-            std::fs::copy(input_dir.join("Input"), dir.join("Input")).unwrap();
+            std::fs::write(dir.join("Input"), &fortran_in).unwrap();
             let ms = run_timed(Command::new(&fortran).current_dir(&dir));
             f_times.push(ms);
 
             // The Rust run: the same case as JSON, run by the release binary.
             let dir = run_dir(&work, format!("r-{case}-{run}"));
-            std::fs::copy(input_dir.join("input.json"), dir.join("input.json")).unwrap();
+            std::fs::write(dir.join("input.json"), &json).unwrap();
             let ms = run_timed(Command::new(&rust).current_dir(&dir).arg("input.json"));
             r_times.push(ms);
 
@@ -241,12 +309,11 @@ fn main() {
     println!();
     println!("  For real simulations the -verlet case is the realistic regime: production MC");
     println!("  codes tune displacements to a few percent of the cut-off (argon: 0.5 A against");
-    println!("  8.5 A), which is where neighbor lists pay - measured 1.4-2.4x faster than the");
+    println!("  8.5 A), which is where neighbor lists pay - measured 1.7-2.7x faster than the");
     println!("  FORTRAN reference in these cases. The 0.5 sigma step of the baseline (20% of");
     println!("  its cut-off) is a course-code setting that lies outside any neighbor-list");
     println!("  regime; there the honest comparison is the full scan against the full scan.");
     println!();
+    // Kept for inspection - the generated FORTRAN Input files included.
     println!("The raw output files of every run: {}", work.display());
-
-    let _ = std::fs::remove_dir_all(&work);
 }

@@ -1,8 +1,0 @@
-Ncycle   Ninit   Npart   Linit   Temp   Iensemble
-100     10     2048    .true.   0.7    1
-Pdisp    Pswap   Pvol
-1        1       0.03
-Deltax   Deltav  Press/Fuga
-0.05     40       0.0
-Box(1)   Box(2)
-16.0     16.0

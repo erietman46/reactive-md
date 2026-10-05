@@ -5,7 +5,7 @@
   "NumberOfCycles": 100,
   "NumberOfInitializationCycles": 10,
   "InitializeFromScratch": true,
-  "Systems": [ { "Type": "Box", "BoxLengths": [16.0, 16.0, 16.0], "ExternalTemperature": 0.7, "ExternalPressure": 1.380649e3, "VolumeChangeProbability": 0.001, "MaximumVolumeChange": 40.0 } ],
+  "Systems": [ { "Type": "Box", "BoxLengths": [16.0, 16.0, 16.0], "ExternalTemperature": 0.7, "ExternalPressure": 1.380649e5, "VolumeChangeProbability": 0.001, "MaximumVolumeChange": 40.0 } ],
   "Components": [
     { "Name": "LJ", "Mass": 1.0, "CreateNumberOfMolecules": 2048,
       "TranslationProbability": 1.0, "SwapProbability": 1.0,

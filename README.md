@@ -124,9 +124,14 @@ in two deliberately distinct cases:
   list on, so every pair probe of the port gathers over its neighbors
   while the FORTRAN code scans all particles.
 
-Each directory holds the fixed-format FORTRAN `Input` and the
-equivalent `input.json` in the RASPA3 unit system (the FORTRAN
-code works in reduced Lennard-Jones units); the FORTRAN
+Each directory holds a single `input.json` (RASPA3 unit system), the
+one file to edit: the bench generates the fixed-format FORTRAN `Input`
+from it for every run, converted to the reduced Lennard-Jones units of
+the FORTRAN code (epsilon and sigma of the component are the units).
+Inputs the FORTRAN code cannot run - more than one component, a
+non-Lennard-Jones potential, a cut-off other than 2.5 sigma, a restart
+instead of a start from scratch - stop the bench with a message. The
+generated `Input` files stay in the printed run directory. The FORTRAN
 `Parameter (Maxpart = 4096)` accommodates all sizes. Both codes are
 compiled with optimizations: the FORTRAN sources with `gfortran -O3`
 before every run, the Rust binary by `cargo bench` itself (the bench
@@ -141,11 +146,14 @@ exactly along the neighbor list. The baseline (256 particles, 0.5 sigma
 displacement - the list off): rust/fortran = 1.15-1.19x (nvt 1.15, npt
 1.15, muvt 1.19, gibbs 1.16), the pre-list port. The Verlet case
 (2048 particles, 0.05 sigma displacement - the list on):
-rust/fortran = 0.41-0.69x (nvt 0.58, npt 0.69, muvt 0.52, gibbs
-0.41) - the port is 1.4-2.4x *faster* than the -O3 FORTRAN reference,
-with Gibbs gaining the most: its accepted swaps probe through the
+rust/fortran = 0.37-0.58x (nvt 0.58, npt 0.37, muvt 0.52, gibbs
+0.41) - the port is 1.7-2.7x *faster* than the -O3 FORTRAN reference,
+with Gibbs gaining strongly: its accepted swaps probe through the
 live cell grid (no list rebuilds), while every FORTRAN `epart` scans
-both boxes through the `Ibox` filter.
+both boxes through the `Ibox` filter. (The npt-verlet figure was 0.69x
+until its two hand-kept input files were found to disagree - P* = 0.01
+for FORTRAN, 0.0001 for Rust; generating the FORTRAN `Input` from the
+JSON fixed that, and 0.37x is the matched re-run, 3 runs.)
 
 ## Profiling
 

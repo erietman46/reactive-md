@@ -124,7 +124,7 @@ const SQRT_3: f64 = 1.732_050_807_568_877_2;
 /// measured sweeps lose ~30% against the full scan. The default of
 /// every list ([`VerletList::max_list_fraction`]); the ignored
 /// `list_fraction_tuning_experiment` re-measures the break-even.
-pub const MAX_LIST_FRACTION: f64 = 0.35;
+pub const MAX_LIST_FRACTION: f64 = 0.4;
 
 /// The stencil cube must cover less than this fraction of the box
 /// before the chain walk of the cell grid beats the contiguous full
@@ -134,7 +134,7 @@ pub const MAX_LIST_FRACTION: f64 = 0.35;
 /// nearly every particle, and the contiguous loops win. The default of
 /// every list ([`VerletList::max_stencil_fraction`]); the ignored
 /// `stencil_fraction_tuning_experiment` re-measures the break-even.
-pub const MAX_STENCIL_FRACTION: f64 = 0.5;
+pub const MAX_STENCIL_FRACTION: f64 = 0.6;
 
 /// Push `j` into the neighbor array of the rebuild if `i` and `j` are
 /// closer than the list radius (minimum image). A free function so the

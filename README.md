@@ -46,11 +46,14 @@ cargo test --test fortran_units -- --nocapture    # reduced-unit comparison with
 ```
 
 The suite is: unit tests per module (including the Verlet-list tests
-of `src/verlet.rs` and the ignored `skin_tuning_experiment` that
-re-measures its skin default), e2e runs of the binary for every
-ensemble at 256 particles and NVT at 1024 (with timing), the
-FORTRAN-unit comparisons, the performance report, and the memory
-checks below.
+of `src/verlet.rs` and the ignored tuning experiments that re-measure
+its defaults - `skin_tuning_experiment` for the skin width,
+`list_fraction_tuning_experiment` and
+`stencil_fraction_tuning_experiment` for the two size fractions, run
+with `cargo test --release --lib -- --ignored --nocapture`), e2e runs
+of the binary for every ensemble at 256 particles and NVT at 1024
+(with timing), the FORTRAN-unit comparisons, the performance report,
+and the memory checks below.
 
 ## Benchmarking
 
@@ -413,10 +416,53 @@ of the code):
    ... as one column per (species, species) combination next to
    the `r[A]` column; a single component keeps the current
    unlabelled two-column format.
-5. **Benchmark or Test Verlet size list settings**: Add testing or benchmarking
+5. ~~**Benchmark or Test Verlet size list settings**: Add testing or benchmarking
    such that `pub const MAX_LIST_FRACTION` and `const MAX_STENCIL_FRACTION` are 
    tested and adjusted for optimal performance. After the test/benchmark, report
-   the output and make the code maintainer update the constants in the main code base.
+   the output and make the code maintainer update the constants in the main code base.~~
+
+Item 5 is **done** (struck through; kept as the record of what was
+measured):
+
+5. ~~*Verlet size-list settings tuning*~~ - *implemented*: the two size
+   constants are per-list tunables - `VerletList::max_list_fraction`
+   (default `MAX_LIST_FRACTION` = 0.35) and
+   `VerletList::max_stencil_fraction` (default `MAX_STENCIL_FRACTION`
+   = 0.5, now `pub`) - so a tuning run sweeps them without
+   recompiling; the compiled constants stay the defaults and the
+   recommendation. Two ignored experiments in `src/verlet.rs` (run
+   with `cargo test --release --lib -- --ignored --nocapture`, like
+   `skin_tuning_experiment`) measure the break-even each constant
+   guards, on the equilibrated benchmark workload (liquid argon,
+   `delta = 0.5`) with the candidate forced on and off across
+   geometries; their printed tables are the report for the maintainer,
+   who updates the constants.
+
+   - `list_fraction_tuning_experiment` - the displacement sweep with
+     the list forced on (`max_list_fraction = 1`) vs off (`0` = the
+     full scan), across skin widths whose list sphere spans 4-52% of
+     the box, at 256, 1024 and 2048 particles. Measured (one WSL run,
+     single-timing noise ~10%): the list pays below ~35% sphere
+     coverage (0.43-0.74x the full scan at 1024/2048) and loses at
+     the 52% small-box cap (1.05-1.39x; at 256 particles it loses at
+     every skin, 1.1-1.7x). No measured winning point above 35%:
+     `MAX_LIST_FRACTION = 0.35` sits exactly at the last measured
+     win - keep it.
+   - `stencil_fraction_tuning_experiment` - the list rebuild and a
+     batch of insertion probes (`epart_cells`) with the cell stencil
+     forced on (`max_stencil_fraction = 1`) vs off (`0` = the
+     contiguous fill / the full scan), across stencil coverages of
+     17-100% of the box at 1024 and 2048 particles. Measured: the
+     chain stencil wins at every reachable coverage (0.28-0.94x the
+     contiguous rebuild fill, 0.40-0.92x the full-scan probe,
+     clearest at 2048 particles and low coverage); coverages above
+     100% are unreachable (the `stencil <= nc` wrap guard disables
+     the stencil there anyway - those rows measure noise). The
+     current 0.5 forgoes the stencil at the default skin's 57.9%
+     coverage at 2048 particles, where the stencil still wins
+     (0.83x rebuild, 0.72x probes): raising `MAX_STENCIL_FRACTION`
+     to ~0.9 is the candidate adjustment for the maintainer's own
+     hardware.
 ## Code layout
 
 ```

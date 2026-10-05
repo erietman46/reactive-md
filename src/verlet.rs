@@ -121,7 +121,9 @@ const SQRT_3: f64 = 1.732_050_807_568_877_2;
 /// before the list disables itself (see the module docs): with a
 /// quarter of the box inside the sphere the gather still saves more
 /// than a rebuild costs, with half of it (the small-box cap) the
-/// measured sweeps lose ~30% against the full scan.
+/// measured sweeps lose ~30% against the full scan. The default of
+/// every list ([`VerletList::max_list_fraction`]); the ignored
+/// `list_fraction_tuning_experiment` re-measures the break-even.
 pub const MAX_LIST_FRACTION: f64 = 0.35;
 
 /// The stencil cube must cover less than this fraction of the box
@@ -129,8 +131,10 @@ pub const MAX_LIST_FRACTION: f64 = 0.35;
 /// scan (a chain hop per candidate against a sequential read): with a
 /// large skin relative to the box - the physical-unit argon
 /// workloads, radius ~ 40% of the box - the 5x5x5 stencil holds
-/// nearly every particle, and the contiguous loops win.
-const MAX_STENCIL_FRACTION: f64 = 0.5;
+/// nearly every particle, and the contiguous loops win. The default of
+/// every list ([`VerletList::max_stencil_fraction`]); the ignored
+/// `stencil_fraction_tuning_experiment` re-measures the break-even.
+pub const MAX_STENCIL_FRACTION: f64 = 0.5;
 
 /// Push `j` into the neighbor array of the rebuild if `i` and `j` are
 /// closer than the list radius (minimum image). A free function so the
@@ -216,6 +220,18 @@ pub struct VerletList {
     /// rebuild trigger (see the module docs). The default is
     /// [`VerletList::DEFAULT_SKIN_MOVES`].
     pub skin_moves: f64,
+    /// The largest fraction of the box volume the list sphere may
+    /// cover before the list disables itself (see
+    /// [`MAX_LIST_FRACTION`]): a field so the tuning experiment can
+    /// sweep it; the compiled constant is the default and the
+    /// recommended value.
+    pub max_list_fraction: f64,
+    /// The stencil cube must cover less than this fraction of the box
+    /// before the chain walk of the cell grid beats the contiguous
+    /// scan (see [`MAX_STENCIL_FRACTION`]): a field so the tuning
+    /// experiment can sweep it; the compiled constant is the default
+    /// and the recommended value.
+    pub max_stencil_fraction: f64,
     /// The number of rebuilds (statistics and testing).
     pub rebuilds: u64,
     /// Cells per dimension of the build-time cell grid
@@ -260,6 +276,8 @@ impl Default for VerletList {
             radius: 0.0,
             threshold: 0.0,
             skin_moves: VerletList::DEFAULT_SKIN_MOVES,
+            max_list_fraction: MAX_LIST_FRACTION,
+            max_stencil_fraction: MAX_STENCIL_FRACTION,
             rebuilds: 0,
             cell_nc: 0,
             cell_reach: 0,
@@ -339,12 +357,12 @@ impl System {
         let (radius, threshold) = self.verlet_policy(delta);
 
         // Not worth it: the list sphere holds more than
-        // `MAX_LIST_FRACTION` of the box, the gather cannot pay for
+        // `max_list_fraction` of the box, the gather cannot pay for
         // the rebuild. Leave list and grid invalid - the probes fall
         // back to the full scan, the pre-list speed.
         let bl = self.box_.length();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / bl.powi(3);
-        if fraction > MAX_LIST_FRACTION {
+        if fraction > self.verlet.max_list_fraction {
             self.verlet.valid = false;
             self.verlet.grid_valid = false;
             return;
@@ -503,7 +521,7 @@ impl System {
         // chains still exist - the probes and the O(1) updates use
         // them - only the list fill goes over all pairs).
         let stencil_covers = (stencil as f64 / nc as f64).powi(3);
-        let use_stencil = stencil <= nc as i64 && stencil_covers < MAX_STENCIL_FRACTION;
+        let use_stencil = stencil <= nc as i64 && stencil_covers < verlet.max_stencil_fraction;
         let rch = reach as i64;
 
         for i in 0..n {
@@ -750,7 +768,7 @@ impl System {
         if !self.verlet.grid_valid
             || reach == 0
             || nc < 2 * reach + 1
-            || (stencil / nc as f64).powi(3) >= MAX_STENCIL_FRACTION
+            || (stencil / nc as f64).powi(3) >= self.verlet.max_stencil_fraction
         {
             // Too coarse to help (or nothing built yet), or a stencil
             // that covers most of the box (the chain hops lose to the
@@ -1455,6 +1473,199 @@ mod tests {
             report.push_str(&format!("{npart:>5} particles  FULL SCAN: {full:.2} us/move\n"));
         }
         println!("\n=== skin tuning, equilibrated (release) ===\n{report}");
+    }
+
+    #[test]
+    #[ignore] // tuning experiment: cargo test --release --lib -- --ignored --nocapture
+    fn list_fraction_tuning_experiment() {
+        // The break-even of `MAX_LIST_FRACTION` (feature TODO 5): the
+        // fraction of the box inside the list sphere is set by the skin
+        // and the box size; the skin sweep below spans it from ~5% up to
+        // the small-box cap (half the box, the largest sphere the
+        // policy allows). For every geometry the displacement sweep
+        // runs once with the list forced on (`max_list_fraction = 1`)
+        // and once with it forced off (`0` - the probes fall back to
+        // the full scan). The fraction where the two per-move times
+        // cross is the optimal constant: below it the gather pays for
+        // the rebuilds, above it the full scan wins. The report goes to
+        // the maintainer, who updates `MAX_LIST_FRACTION`.
+        let mut report = String::new();
+        report.push_str(&format!(
+            "{:>5} {:>4} {:>8} {:>9} {:>9} {:>7} {:>10}\n",
+            "N", "skin", "sphere%", "list on", "list off", "on/off", "rebuilds"
+        ));
+        for &npart in &[256usize, 1024, 2048] {
+            let box_len = liquid_box(npart);
+            // One equilibrated configuration per size, restored per
+            // candidate: every candidate starts from the same
+            // configuration and draws the same random stream.
+            let mut base = argon(npart, box_len);
+            let mut av = [0.0; 2];
+            for _ in 0..(20 * npart) {
+                base.move_particle(&mut av, 0.5);
+            }
+            let positions: Vec<[f64; 3]> =
+                base.systems[0].particles.iter().map(|p| p.position).collect();
+            for &k in &[0.5f64, 1.0, 2.0, 3.0, 4.0, 6.0, 9.0] {
+                // The fraction of the box the list sphere covers under
+                // this skin (the quantity the constant compares
+                // against).
+                let mut scratch = argon(npart, box_len);
+                scratch.systems[0].verlet.skin_moves = k;
+                let (radius, _) = scratch.systems[0].verlet_policy(0.5);
+                let fraction =
+                    (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box_len.powi(3);
+
+                let sweep = |list_fraction: f64| -> (f64, u64) {
+                    let mut ens = argon(npart, box_len);
+                    for (p, &pos) in ens.systems[0].particles.iter_mut().zip(&positions) {
+                        p.position = pos;
+                    }
+                    ens.systems[0].verlet.skin_moves = k;
+                    ens.systems[0].verlet.max_list_fraction = list_fraction;
+                    let moves = 10 * npart;
+                    let mut av = [0.0; 2];
+                    let r0 = ens.systems[0].verlet.rebuilds;
+                    let t = std::time::Instant::now();
+                    for _ in 0..moves {
+                        ens.move_particle(&mut av, 0.5);
+                    }
+                    let per = t.elapsed().as_secs_f64() / moves as f64 * 1e6;
+                    (per, ens.systems[0].verlet.rebuilds - r0)
+                };
+                let (on, rebuilds) = sweep(1.0);
+                let (off, _) = sweep(0.0);
+                report.push_str(&format!(
+                    "{npart:>5} {k:>4.1} {:>6.1}% {on:>8.2} {off:>8.2} {:>6.2}x {rebuilds:>10}\n",
+                    fraction * 100.0,
+                    on / off
+                ));
+            }
+        }
+        println!(
+            "\n=== MAX_LIST_FRACTION tuning: displacement sweep, list forced on vs off (release) ===\n{report}"
+        );
+        println!(
+            "The optimal MAX_LIST_FRACTION is the break-even sphere%: the largest\n\
+             fraction whose row still has on/off < 1 (the list paying for itself)."
+        );
+    }
+
+    #[test]
+    #[ignore] // tuning experiment: cargo test --release --lib -- --ignored --nocapture
+    fn stencil_fraction_tuning_experiment() {
+        // The break-even of `MAX_STENCIL_FRACTION` (feature TODO 5): the
+        // fraction of the box covered by the `(2*reach+1)^3` cell
+        // stencil is set by the skin and the box size; the skin sweep
+        // below spans it. For every geometry, with the list on, both
+        // stencil-driven paths are timed with the stencil forced on
+        // (`max_stencil_fraction = 1`) and forced off (`0` - the
+        // rebuild fill goes over all pairs contiguously, the probes
+        // fall back to the full scan):
+        // - the rebuild (invalidate + ensure, the list fill), and
+        // - a batch of insertion probes (`epart_cells`, the Widom and
+        //   swap path) at pre-drawn positions.
+        // The coverage where the chain stencil stops paying is the
+        // optimal constant. The report goes to the maintainer, who
+        // updates `MAX_STENCIL_FRACTION`.
+        let mut report = String::new();
+        report.push_str(&format!(
+            "{:>5} {:>4} {:>8} {:>15} {:>15} {:>7} {:>15} {:>15} {:>7}\n",
+            "N",
+            "skin",
+            "cover%",
+            "rebuild sten",
+            "rebuild contig",
+            "st/con",
+            "probe sten",
+            "probe full",
+            "st/full"
+        ));
+        for &npart in &[1024usize, 2048] {
+            let box_len = liquid_box(npart);
+            // One equilibrated configuration per size, restored per
+            // candidate (as in the list-fraction experiment).
+            let mut base = argon(npart, box_len);
+            let mut av = [0.0; 2];
+            for _ in 0..(20 * npart) {
+                base.move_particle(&mut av, 0.5);
+            }
+            let positions: Vec<[f64; 3]> =
+                base.systems[0].particles.iter().map(|p| p.position).collect();
+            // The insertion-probe positions: one per particle,
+            // pre-drawn (the probes draw no random numbers).
+            let mut rng = Mt::new(11);
+            let probes: Vec<[f64; 3]> = (0..npart)
+                .map(|_| {
+                    [
+                        rng.random::<f64>() * box_len,
+                        rng.random::<f64>() * box_len,
+                        rng.random::<f64>() * box_len,
+                    ]
+                })
+                .collect();
+            for &k in &[0.5f64, 1.0, 2.0, 3.0, 4.0, 6.0] {
+                let mut coverage = 0.0;
+                let mut times = [[0.0f64; 2]; 2]; // [rebuild, probe][stencil, contig]
+                for (setting, &stencil_on) in [1.0f64, 0.0].iter().enumerate() {
+                    let mut ens = argon(npart, box_len);
+                    for (p, &pos) in ens.systems[0].particles.iter_mut().zip(&positions) {
+                        p.position = pos;
+                    }
+                    ens.systems[0].verlet.skin_moves = k;
+                    // The list stays on in both settings: only the
+                    // stencil decisions (the rebuild fill and the
+                    // grid probes) change.
+                    ens.systems[0].verlet.max_list_fraction = 1.0;
+                    ens.systems[0].verlet.max_stencil_fraction = stencil_on;
+
+                    // The rebuild: invalidate + ensure, timed. One
+                    // warm-up first (the first build allocates the
+                    // reusable buffers).
+                    ens.systems[0].invalidate_neighbor_list();
+                    ens.systems[0].ensure_neighbor_list(0.5);
+                    let t = std::time::Instant::now();
+                    for _ in 0..5 {
+                        ens.systems[0].invalidate_neighbor_list();
+                        ens.systems[0].ensure_neighbor_list(0.5);
+                    }
+                    times[0][setting] = t.elapsed().as_secs_f64() / 5.0 * 1e3; // ms
+
+                    // The insertion probes over the live grid.
+                    let t = std::time::Instant::now();
+                    for &p in &probes {
+                        ens.systems[0].epart_cells(p, 0);
+                    }
+                    times[1][setting] = t.elapsed().as_secs_f64() / probes.len() as f64 * 1e6; // us
+
+                    if setting == 0 {
+                        // The stencil coverage of this geometry, from
+                        // the built grid.
+                        let nc = ens.systems[0].verlet.cell_nc;
+                        let reach = ens.systems[0].verlet.cell_reach;
+                        coverage = ((2 * reach + 1) as f64 / nc as f64).powi(3);
+                    }
+                }
+                report.push_str(&format!(
+                    "{npart:>5} {k:>4.1} {:>6.1}% {:>13.2} {:>13.2} {:>6.2}x {:>13.2} {:>13.2} {:>6.2}x\n",
+                    coverage * 100.0,
+                    times[0][0],
+                    times[0][1],
+                    times[0][0] / times[0][1],
+                    times[1][0],
+                    times[1][1],
+                    times[1][0] / times[1][1],
+                ));
+            }
+        }
+        println!(
+            "\n=== MAX_STENCIL_FRACTION tuning: rebuild fill and insertion probes,\n\
+             cell stencil forced on vs off (release) ===\n{report}"
+        );
+        println!(
+            "The optimal MAX_STENCIL_FRACTION is the break-even cover%: the largest\n\
+             coverage whose row still has st/con < 1 (and st/full < 1 for the probes)."
+        );
     }
 
     #[test]

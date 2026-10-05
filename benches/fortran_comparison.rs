@@ -20,7 +20,7 @@
 //!
 //! The matched input pairs live in `examples/fortran-comparison/`: each
 //! case directory holds the fixed-format FORTRAN `Input` and the
-//! equivalent RASPA3-style `Input.json` (the same run in the RASPA3 unit
+//! equivalent RASPA3-style `input.json` (the same run in the RASPA3 unit
 //! system; the FORTRAN code works in reduced Lennard-Jones units). The
 //! cases are deliberately distinct in whether the Rust port's Verlet
 //! neighbor list engages:
@@ -205,8 +205,8 @@ fn main() {
 
             // The Rust run: the same case as JSON, run by the release binary.
             let dir = run_dir(&work, format!("r-{case}-{run}"));
-            std::fs::copy(input_dir.join("Input.json"), dir.join("Input.json")).unwrap();
-            let ms = run_timed(Command::new(&rust).current_dir(&dir).arg("Input.json"));
+            std::fs::copy(input_dir.join("input.json"), dir.join("input.json")).unwrap();
+            let ms = run_timed(Command::new(&rust).current_dir(&dir).arg("input.json"));
             r_times.push(ms);
 
             println!(

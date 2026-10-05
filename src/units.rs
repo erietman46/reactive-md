@@ -15,8 +15,8 @@
 //! The FORTRAN reference code works in reduced Lennard-Jones units
 //! (length in sigma, energy and temperature in epsilon, pressure in
 //! epsilon/sigma^3). To compare its outputs against this code's outputs,
-//! convert them with [`ReducedUnits`]: the `Results` file columns
-//! (density, energy per particle, pressure), the `Radial` distances and
+//! convert them with [`ReducedUnits`]: the `results` file columns
+//! (density, energy per particle, pressure), the `radial` distances and
 //! the averages of `sample.f` all map onto the conversions below.
 
 /// Boltzmann constant `kB` in J/K (SI defining constant).

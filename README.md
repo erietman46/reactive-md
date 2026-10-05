@@ -9,7 +9,7 @@ swap and volume moves, and the matching ensemble averages.
 
 ```sh
 cargo build --release
-./target/release/mc [path/to/Input.json]   # default: Input.json in the cwd
+./target/release/mc [path/to/input.json]   # default: input.json in the cwd
 ```
 
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
@@ -19,11 +19,11 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 
 | File            | Content                                              | Units                |
 |-----------------|------------------------------------------------------|----------------------|
-| `Results`       | per cycle: density, energy per particle, pressure     | A^-3, K, Pa          |
-| `Rho`           | density histogram (NpT and Gibbs)                    | A^-3                 |
-| `Radial`        | radial distribution function g(r) (NVT)              | r in A, g dimensionless |
-| `Traject.xyz`   | movie trajectory (XYZ or PDB, via molio)             | A                    |
-| `Coordnew*.xyz` | final coordinates, one file per box                  | A                    |
+| `results`       | per cycle: density, energy per particle, pressure     | A^-3, K, Pa          |
+| `rho`           | density histogram (NpT and Gibbs)                    | A^-3                 |
+| `radial`        | radial distribution function g(r) (NVT)              | r in A, g dimensionless |
+| `traject.xyz`   | movie trajectory (XYZ or PDB, via molio)             | A                    |
+| `coordnew*.xyz` | final coordinates, one file per box                  | A                    |
 
 ## Units
 
@@ -99,7 +99,7 @@ in two deliberately distinct cases:
   while the FORTRAN code scans all particles.
 
 Each directory holds the fixed-format FORTRAN `Input` and the
-equivalent `Input.json` in the RASPA3 unit system (the FORTRAN
+equivalent `input.json` in the RASPA3 unit system (the FORTRAN
 code works in reduced Lennard-Jones units); the FORTRAN
 `Parameter (Maxpart = 4096)` accommodates all sizes. Before every run
 both codes are compiled with optimizations: the FORTRAN sources with
@@ -416,7 +416,7 @@ of the code):
    of the pair loops (items 1-4 of the performance TODO, and the
    three-body kernels) must reproduce bit-for-bit within its
    rounding.
-4. **Mixture support in the `Radial` output**: the radial
+4. **Mixture support in the `radial` output**: the radial
    distribution function of a mixture per species pair - the
    partial distribution functions `g_ii(r)`, `g_ij(r)`, `g_jj(r)`,
    ... as one column per (species, species) combination next to

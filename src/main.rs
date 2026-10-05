@@ -1,16 +1,16 @@
 //! Port of `FORTRAN/Source/mc.f` (Program Mc): Monte Carlo in the NpT, NVT,
 //! muVT, and Gibbs ensembles.
 //!
-//! Input is a JSON file (RASPA3 style, see `src/input.rs`): `Input.json` in
+//! Input is a JSON file (RASPA3 style, see `src/input.rs`): `input.json` in
 //! the working directory, or a path given as command line argument. The
 //! coordinate files are read and written through molio in the extended XYZ
 //! or the PDB format, chosen per phase from the file names in the input
 //! (`RestartFile`, `TrajectoryFile`, `FinalCoordinateFile`; their
-//! extensions select the format): the restart file `Coordold.xyz` (or
-//! `Coordold_1.xyz`/`Coordold_2.xyz` in the Gibbs ensemble), the movie
-//! trajectory `Traject.xyz`/`Traject.pdb`, and the final state
-//! `Coordnew.xyz` (per box like the restart file). The numeric output
-//! files `Results`, `Rho` and `Radial` are written to the working
+//! extensions select the format): the restart file `coordold.xyz` (or
+//! `coordold_1.xyz`/`coordold_2.xyz` in the Gibbs ensemble), the movie
+//! trajectory `traject.xyz`/`traject.pdb`, and the final state
+//! `coordnew.xyz` (per box like the restart file). The numeric output
+//! files `results`, `rho` and `radial` are written to the working
 //! directory.
 //!
 //! Units are the RASPA3 unit system (see `src/units.rs`): lengths in
@@ -33,9 +33,9 @@ use mc::coords;
 use mc::input::{EnsembleKind, Settings, SimulationInput};
 
 /// Load and validate the JSON input file. Without a command line argument
-/// the file `Input.json` in the working directory is read.
+/// the file `input.json` in the working directory is read.
 fn load_input() -> Settings {
-    let path = std::env::args().nth(1).unwrap_or_else(|| "Input.json".to_string());
+    let path = std::env::args().nth(1).unwrap_or_else(|| "input.json".to_string());
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
     let input: SimulationInput = serde_json::from_str(&text)
@@ -246,8 +246,8 @@ fn run(input: Settings) {
         println!("Read Coordinates From Disk");
         println!();
 
-        // One coordinate file per box: Coordold.xyz for a single box,
-        // Coordold_1.xyz / Coordold_2.xyz for the Gibbs ensemble (the
+        // One coordinate file per box: coordold.xyz for a single box,
+        // coordold_1.xyz / coordold_2.xyz for the Gibbs ensemble (the
         // extension follows the RestartFile given in the input). The atom
         // names in the file select the species of each particle.
         for b in 0..nbox {
@@ -331,7 +331,7 @@ fn run(input: Settings) {
 
     let mut traject = coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut results = BufWriter::new(File::create("Results").unwrap());
+    let mut results = BufWriter::new(File::create("results").unwrap());
 
     let mut avd = [0.0; 2]; // displacement (accepted, attempted)
     let mut avs = [0.0; 2]; // swap
@@ -471,12 +471,12 @@ fn run(input: Settings) {
     drop(results);
 
     if input.ensemble == EnsembleKind::Nvt {
-        let radial_file = File::create("Radial").unwrap();
+        let radial_file = File::create("radial").unwrap();
         radial.write(&ens, &mut BufWriter::new(radial_file));
     }
 
     let mut rho_file = (input.ensemble == EnsembleKind::Gibbs || input.ensemble == EnsembleKind::Npt)
-        .then(|| BufWriter::new(File::create("Rho").unwrap()));
+        .then(|| BufWriter::new(File::create("rho").unwrap()));
     sampler.write(
         &ens,
         input.ensemble.id(),

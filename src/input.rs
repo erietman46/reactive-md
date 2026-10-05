@@ -231,15 +231,15 @@ fn default_sample_frequency() -> i64 {
 }
 
 fn default_restart_file() -> String {
-    "Coordold.xyz".to_string()
+    "coordold.xyz".to_string()
 }
 
 fn default_trajectory_file() -> String {
-    "Traject.xyz".to_string()
+    "traject.xyz".to_string()
 }
 
 fn default_final_coordinate_file() -> String {
-    "Coordnew.xyz".to_string()
+    "coordnew.xyz".to_string()
 }
 
 /// A coordinate file with its format resolved: the path (always with
@@ -284,7 +284,7 @@ fn resolve_file(
     }
 }
 
-/// The `Input.json` file.
+/// The `input.json` file.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct SimulationInput {
@@ -303,12 +303,12 @@ pub struct SimulationInput {
     #[serde(default)]
     pub random_seed: Option<u32>,
     /// Generate an initial configuration (`Linit = .true.`); when false the
-    /// coordinates are read from the file `Coordold`.
+    /// coordinates are read from the file `coordold`.
     #[serde(default = "default_true")]
     pub initialize_from_scratch: bool,
     /// File the initial coordinates are read from when
     /// `InitializeFromScratch` is false; its extension (.xyz/.pdb)
-    /// selects the format. Default `Coordold.xyz`.
+    /// selects the format. Default `coordold.xyz`.
     #[serde(default = "default_restart_file")]
     pub restart_file: String,
     /// Explicit format for `RestartFile` when its extension does not
@@ -316,7 +316,7 @@ pub struct SimulationInput {
     #[serde(default)]
     pub restart_format: Option<FileFormat>,
     /// Movie trajectory file; its extension (.xyz/.pdb) selects the
-    /// format. Default `Traject.xyz`.
+    /// format. Default `traject.xyz`.
     #[serde(default = "default_trajectory_file")]
     pub trajectory_file: String,
     /// Explicit format for `TrajectoryFile` when its extension does not
@@ -324,7 +324,7 @@ pub struct SimulationInput {
     #[serde(default)]
     pub trajectory_format: Option<FileFormat>,
     /// File the final coordinates are written to; its extension
-    /// (.xyz/.pdb) selects the format. Default `Coordnew.xyz`.
+    /// (.xyz/.pdb) selects the format. Default `coordnew.xyz`.
     #[serde(default = "default_final_coordinate_file")]
     pub final_coordinate_file: String,
     /// Explicit format for `FinalCoordinateFile` when its extension does
@@ -1177,11 +1177,11 @@ mod tests {
     #[test]
     fn coordinate_files_default_to_xyz() {
         let settings = parse(NVT).into_settings().expect("valid input");
-        assert_eq!(settings.restart.path, "Coordold.xyz");
+        assert_eq!(settings.restart.path, "coordold.xyz");
         assert_eq!(settings.restart.format, FileFormat::Xyz);
-        assert_eq!(settings.trajectory.path, "Traject.xyz");
+        assert_eq!(settings.trajectory.path, "traject.xyz");
         assert_eq!(settings.trajectory.format, FileFormat::Xyz);
-        assert_eq!(settings.final_coordinates.path, "Coordnew.xyz");
+        assert_eq!(settings.final_coordinates.path, "coordnew.xyz");
         assert_eq!(settings.final_coordinates.format, FileFormat::Xyz);
     }
 
@@ -1191,28 +1191,28 @@ mod tests {
         let text = NVT
             .replace(
                 "\"InitializeFromScratch\": true,",
-                "\"InitializeFromScratch\": false,\n        \"RestartFile\": \"Coordold.xyz\",",
+                "\"InitializeFromScratch\": false,\n        \"RestartFile\": \"coordold.xyz\",",
             )
             .replace(
                 "\"Systems\": [",
-                "\"TrajectoryFile\": \"Traject.pdb\",\n        \"FinalCoordinateFile\": \"Coordnew.pdb\",\n        \"Systems\": [",
+                "\"TrajectoryFile\": \"traject.pdb\",\n        \"FinalCoordinateFile\": \"coordnew.pdb\",\n        \"Systems\": [",
             );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(settings.restart.format, FileFormat::Xyz);
         assert_eq!(settings.trajectory.format, FileFormat::Pdb);
-        assert_eq!(settings.trajectory.path, "Traject.pdb");
+        assert_eq!(settings.trajectory.path, "traject.pdb");
         assert_eq!(settings.final_coordinates.format, FileFormat::Pdb);
-        assert_eq!(settings.final_coordinates.path, "Coordnew.pdb");
+        assert_eq!(settings.final_coordinates.path, "coordnew.pdb");
     }
 
     #[test]
     fn explicit_format_completes_an_extensionless_file() {
         let text = NVT.replace(
             "\"InitializeFromScratch\": true,",
-            "\"InitializeFromScratch\": false,\n        \"RestartFile\": \"Coordold\",\n        \"RestartFormat\": \"PDB\",",
+            "\"InitializeFromScratch\": false,\n        \"RestartFile\": \"coordold\",\n        \"RestartFormat\": \"PDB\",",
         );
         let settings = parse(&text).into_settings().expect("valid input");
-        assert_eq!(settings.restart.path, "Coordold.pdb");
+        assert_eq!(settings.restart.path, "coordold.pdb");
         assert_eq!(settings.restart.format, FileFormat::Pdb);
         // The other files are unaffected.
         assert_eq!(settings.trajectory.format, FileFormat::Xyz);
@@ -1223,7 +1223,7 @@ mod tests {
     fn conflicting_extension_and_format_are_rejected() {
         let text = NVT.replace(
             "\"InitializeFromScratch\": true,",
-            "\"InitializeFromScratch\": true,\n        \"TrajectoryFile\": \"Traject.xyz\",\n        \"TrajectoryFormat\": \"PDB\",",
+            "\"InitializeFromScratch\": true,\n        \"TrajectoryFile\": \"traject.xyz\",\n        \"TrajectoryFormat\": \"PDB\",",
         );
         expect_error(&text, "has extension .xyz (XYZ) but TrajectoryFormat is set to PDB");
     }
@@ -1232,9 +1232,9 @@ mod tests {
     fn unknown_extension_without_format_is_rejected() {
         let text = NVT.replace(
             "\"InitializeFromScratch\": true,",
-            "\"InitializeFromScratch\": true,\n        \"FinalCoordinateFile\": \"Coordnew.dcd\",",
+            "\"InitializeFromScratch\": true,\n        \"FinalCoordinateFile\": \"coordnew.dcd\",",
         );
-        expect_error(&text, "Cannot determine the format of FinalCoordinateFile 'Coordnew.dcd'");
+        expect_error(&text, "Cannot determine the format of FinalCoordinateFile 'coordnew.dcd'");
         // The error tells the user what to do.
         expect_error(&text, ".xyz or .pdb extension, or set FinalCoordinateFormat");
     }

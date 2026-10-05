@@ -45,7 +45,7 @@ fn check_coordnew(path: &Path) -> (f64, usize) {
     let format = mc::coords::FileFormat::from_path(path_str)
         .unwrap_or_else(|| panic!("{path_str} must have a .xyz or .pdb extension"));
     let (box_len, positions) =
-        mc::coords::read_box(path_str, format).expect("Coordnew must be readable");
+        mc::coords::read_box(path_str, format).expect("coordnew must be readable");
     (box_len, positions.len())
 }
 
@@ -111,7 +111,7 @@ fn run_case(
     std::fs::create_dir_all(&dir).unwrap();
 
     let path = if use_default_filename {
-        dir.join("Input.json")
+        dir.join("input.json")
     } else {
         dir.join("input.json")
     };
@@ -171,14 +171,14 @@ fn nvt_ensemble() {
         &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
         ARGON_LJ,
     );
-    // Also covers the default Input.json filename (no CLI argument).
+    // Also covers the default input.json filename (no CLI argument).
     let (dir, stdout) = run_case(
         "nvt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        &["traject.xyz", "results", "coordnew.xyz", "radial"],
         true,
     );
-    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, LIQUID_N);
     assert_eq!(box_len, LIQUID_BOX.parse::<f64>().unwrap());
     // Behaviour: liquid argon at 87.3 K has a cohesive energy of
@@ -220,10 +220,10 @@ fn nvt_ensemble_large_system_1024() {
     let (dir, stdout) = run_case(
         "nvt-1024",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        &["traject.xyz", "results", "coordnew.xyz", "radial"],
         true,
     );
-    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, 1024);
     assert_eq!(box_len, 37.145);
     let e = report_value(&stdout, "<E>") / npart as f64;
@@ -241,7 +241,7 @@ fn nvt_ensemble_large_system_1024() {
 #[test]
 fn same_seed_reproduces_the_same_run() {
     // Two runs with the same RandomSeed must produce identical output:
-    // the whole trajectory, and therefore the whole Results file and
+    // the whole trajectory, and therefore the whole results file and
     // the final coordinates.
     let input = json(
         "NVT",
@@ -250,13 +250,13 @@ fn same_seed_reproduces_the_same_run() {
         ARGON_LJ,
     );
 
-    let (first, _) = run_case("repro1", &input, &["Results", "Coordnew.xyz"], false);
-    let results1 = std::fs::read_to_string(first.join("Results")).unwrap();
-    let coords1 = std::fs::read_to_string(first.join("Coordnew.xyz")).unwrap();
+    let (first, _) = run_case("repro1", &input, &["results", "coordnew.xyz"], false);
+    let results1 = std::fs::read_to_string(first.join("results")).unwrap();
+    let coords1 = std::fs::read_to_string(first.join("coordnew.xyz")).unwrap();
 
-    let (second, _) = run_case("repro2", &input, &["Results", "Coordnew.xyz"], false);
-    let results2 = std::fs::read_to_string(second.join("Results")).unwrap();
-    let coords2 = std::fs::read_to_string(second.join("Coordnew.xyz")).unwrap();
+    let (second, _) = run_case("repro2", &input, &["results", "coordnew.xyz"], false);
+    let results2 = std::fs::read_to_string(second.join("results")).unwrap();
+    let coords2 = std::fs::read_to_string(second.join("coordnew.xyz")).unwrap();
 
     assert_eq!(results1, results2, "the same seed must give the same run");
     assert_eq!(coords1, coords2);
@@ -284,10 +284,10 @@ fn npt_ensemble() {
     let (dir, _) = run_case(
         "npt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.xyz", "Rho"],
+        &["traject.xyz", "results", "coordnew.xyz", "rho"],
         false,
     );
-    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, NPART);
     // Behaviour: the box expands towards the gas at 300 K and 1 bar.
     assert!(
@@ -316,12 +316,12 @@ fn muvt_ensemble() {
     let (dir, _) = run_case(
         "muvt",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.xyz"],
+        &["traject.xyz", "results", "coordnew.xyz"],
         false,
     );
-    let (_, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    let (_, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     // The muVT simulation must have inserted particles.
-    let stdout = std::fs::read_to_string(dir.join("Results")).unwrap();
+    let stdout = std::fs::read_to_string(dir.join("results")).unwrap();
     let final_density: f64 = stdout
         .lines()
         .filter(|l| !l.starts_with('#'))
@@ -357,11 +357,11 @@ fn gibbs_ensemble() {
     let (dir, _) = run_case(
         "gibbs",
         &input,
-        &["Traject.xyz", "Results", "Coordnew_1.xyz", "Coordnew_2.xyz", "Rho"],
+        &["traject.xyz", "results", "coordnew_1.xyz", "coordnew_2.xyz", "rho"],
         false,
     );
-    let (box1, n1) = check_coordnew(&dir.join("Coordnew_1.xyz"));
-    let (box2, n2) = check_coordnew(&dir.join("Coordnew_2.xyz"));
+    let (box1, n1) = check_coordnew(&dir.join("coordnew_1.xyz"));
+    let (box2, n2) = check_coordnew(&dir.join("coordnew_2.xyz"));
     assert_eq!(n1 + n2, NPART, "the two boxes must hold all particles");
     // Both boxes must stay larger than twice the cut-off radius.
     assert!(box1 > 17.0 && box2 > 17.0, "boxes too small: {box1}, {box2}");
@@ -398,10 +398,10 @@ fn wang_frenkel_potential() {
     let (dir, stdout) = run_case(
         "wangfrenkel",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        &["traject.xyz", "results", "coordnew.xyz", "radial"],
         false,
     );
-    let (box_len, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, LIQUID_N);
     assert_eq!(box_len, LIQUID_BOX.parse::<f64>().unwrap());
     // Behaviour: the Wang-Frenkel well is also attractive at liquid
@@ -424,18 +424,18 @@ fn pdb_trajectory_and_final_state() {
     )
     .replace(
         "\"SimulationType\": \"MonteCarlo\",",
-        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"Traject.pdb\",\n    \"FinalCoordinateFile\": \"Coordnew.pdb\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"traject.pdb\",\n    \"FinalCoordinateFile\": \"coordnew.pdb\",",
     );
     let (dir, _) = run_case(
         "pdb",
         &input,
-        &["Traject.pdb", "Results", "Coordnew.pdb"],
+        &["traject.pdb", "results", "coordnew.pdb"],
         false,
     );
-    let stdout = std::fs::read_to_string(dir.join("Traject.pdb")).unwrap();
+    let stdout = std::fs::read_to_string(dir.join("traject.pdb")).unwrap();
     assert!(stdout.contains("CRYST1"), "missing CRYST1 box record");
     assert!(stdout.contains("MODEL"), "missing MODEL record");
-    check_coordnew(&dir.join("Coordnew.pdb"));
+    check_coordnew(&dir.join("coordnew.pdb"));
 }
 
 #[test]
@@ -453,9 +453,9 @@ fn restart_from_pdb_into_xyz() {
     )
     .replace(
         "\"InitializeFromScratch\": true,",
-        "\"FinalCoordinateFile\": \"Coordnew.pdb\",\n    \"InitializeFromScratch\": true,",
+        "\"FinalCoordinateFile\": \"coordnew.pdb\",\n    \"InitializeFromScratch\": true,",
     );
-    std::fs::write(dir.join("Input.json"), &first).unwrap();
+    std::fs::write(dir.join("input.json"), &first).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
         .output()
@@ -466,17 +466,17 @@ fn restart_from_pdb_into_xyz() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    check_coordnew(&dir.join("Coordnew.pdb"));
+    check_coordnew(&dir.join("coordnew.pdb"));
 
     // Second run: restart from that PDB file, write XYZ everywhere.
-    std::fs::copy(dir.join("Coordnew.pdb"), dir.join("Coordold.pdb")).unwrap();
+    std::fs::copy(dir.join("coordnew.pdb"), dir.join("coordold.pdb")).unwrap();
     let second = first
         .replace(
-            "\"FinalCoordinateFile\": \"Coordnew.pdb\",",
-            "\"RestartFile\": \"Coordold.pdb\",\n    \"FinalCoordinateFile\": \"Coordnew.xyz\",",
+            "\"FinalCoordinateFile\": \"coordnew.pdb\",",
+            "\"RestartFile\": \"coordold.pdb\",\n    \"FinalCoordinateFile\": \"coordnew.xyz\",",
         )
         .replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
-    std::fs::write(dir.join("Input.json"), &second).unwrap();
+    std::fs::write(dir.join("input.json"), &second).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
         .output()
@@ -490,7 +490,7 @@ fn restart_from_pdb_into_xyz() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("Read Coordinates From Disk"));
     assert!(stdout.contains(&format!("Npbox 1              : {LIQUID_N}")));
-    let (_, npart) = check_coordnew(&dir.join("Coordnew.xyz"));
+    let (_, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, LIQUID_N);
 }
 
@@ -507,7 +507,7 @@ fn conflicting_format_tag_reports_a_clear_error() {
     )
     .replace(
         "\"SimulationType\": \"MonteCarlo\",",
-        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"Traject.xyz\",\n    \"TrajectoryFormat\": \"PDB\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"traject.xyz\",\n    \"TrajectoryFormat\": \"PDB\",",
     );
     std::fs::write(dir.join("input.json"), input).unwrap();
 
@@ -554,7 +554,7 @@ fn invalid_input_reports_the_validation_error() {
 
 #[test]
 fn restart_from_coordold() {
-    // Run a simulation, then restart from its Coordnew.
+    // Run a simulation, then restart from its coordnew.
     let dir = std::env::temp_dir().join("mc_e2e_restart");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -565,16 +565,16 @@ fn restart_from_coordold() {
         &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
         ARGON_LJ,
     );
-    std::fs::write(dir.join("Input.json"), &input).unwrap();
+    std::fs::write(dir.join("input.json"), &input).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
         .output()
         .unwrap();
     assert!(out.status.success(), "first run failed");
 
-    std::fs::copy(dir.join("Coordnew.xyz"), dir.join("Coordold.xyz")).unwrap();
+    std::fs::copy(dir.join("coordnew.xyz"), dir.join("coordold.xyz")).unwrap();
     let restart = input.replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
-    std::fs::write(dir.join("Input.json"), restart).unwrap();
+    std::fs::write(dir.join("input.json"), restart).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
         .output()
@@ -605,7 +605,7 @@ fn flamegraph_of_a_full_run() {
         &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
         ARGON_LJ,
     );
-    std::fs::write(dir.join("Input.json"), &input).unwrap();
+    std::fs::write(dir.join("input.json"), &input).unwrap();
 
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
@@ -642,13 +642,13 @@ fn sample_frequency_reduces_the_number_of_samples() {
     let (dir, stdout) = run_case(
         "samplefreq",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        &["traject.xyz", "results", "coordnew.xyz", "radial"],
         false,
     );
     let n = report_value(&stdout, "<N>");
     assert_eq!(n as usize, LIQUID_N, "N is constant in NVT");
     // The Radial histogram is written (NVT) and non-empty.
-    let radial = std::fs::read_to_string(dir.join("Radial")).unwrap();
+    let radial = std::fs::read_to_string(dir.join("radial")).unwrap();
     assert!(radial.lines().count() > 100);
 }
 
@@ -725,14 +725,14 @@ fn binary_mixture_nvt_and_restart() {
     let (dir, stdout) = run_case(
         "mixture",
         &input,
-        &["Traject.xyz", "Results", "Coordnew.xyz", "Radial"],
+        &["traject.xyz", "results", "coordnew.xyz", "radial"],
         false,
     );
 
     // Both species are present in the final state, under their own name.
-    let coord = dir.join("Coordnew.xyz").to_str().unwrap().to_string();
+    let coord = dir.join("coordnew.xyz").to_str().unwrap().to_string();
     let (_, names, positions) = mc::coords::read_box_named(&coord, mc::coords::FileFormat::Xyz)
-        .expect("Coordnew must be readable");
+        .expect("coordnew must be readable");
     assert_eq!(positions.len(), 256);
     assert_eq!(names.iter().filter(|n| n.as_str() == "Ar").count(), 128);
     assert_eq!(names.iter().filter(|n| n.as_str() == "Xe").count(), 128);
@@ -742,7 +742,7 @@ fn binary_mixture_nvt_and_restart() {
     assert!(stdout.contains("<Mu>[Xe] (Widom)"));
 
     // The movie trajectory carries the species names too.
-    let traject = std::fs::read_to_string(dir.join("Traject.xyz")).unwrap();
+    let traject = std::fs::read_to_string(dir.join("traject.xyz")).unwrap();
     assert!(traject.contains("Ar "), "no Ar in the trajectory");
     assert!(traject.contains("Xe "), "no Xe in the trajectory");
 
@@ -760,7 +760,7 @@ fn binary_mixture_nvt_and_restart() {
         .parse::<f64>()
         .unwrap();
 
-    std::fs::copy(dir.join("Coordnew.xyz"), dir.join("Coordold.xyz")).unwrap();
+    std::fs::copy(dir.join("coordnew.xyz"), dir.join("coordold.xyz")).unwrap();
     let restart = input.replace(
         "\"RandomSeed\": 42,",
         "\"RandomSeed\": 42,\n    \"InitializeFromScratch\": false,",
@@ -814,11 +814,11 @@ fn muvt_mixture_inserts_both_species() {
             "\"Cutoff\": 8.5\n            }\n        }",
             "\"Cutoff\": 8.5\n            },\n            \"Fugacity\": 1.0e6\n        }",
         );
-    let (dir, _stdout) = run_case("muvt_mixture", &input, &["Results", "Coordnew.xyz"], false);
+    let (dir, _stdout) = run_case("muvt_mixture", &input, &["results", "coordnew.xyz"], false);
 
-    let coord = dir.join("Coordnew.xyz").to_str().unwrap().to_string();
+    let coord = dir.join("coordnew.xyz").to_str().unwrap().to_string();
     let (_, names, _) = mc::coords::read_box_named(&coord, mc::coords::FileFormat::Xyz)
-        .expect("Coordnew must be readable");
+        .expect("coordnew must be readable");
     assert!(
         names.iter().any(|n| n == "Ar"),
         "Ar must be inserted: {names:?}"

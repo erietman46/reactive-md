@@ -1,12 +1,12 @@
 //! Coordinate file I/O through molio, in the extended XYZ or the PDB
-//! format, replacing the homegrown `Coordold`/`Coordnew` text files.
+//! format, replacing the homegrown `coordold`/`coordnew` text files.
 //!
 //! The FORTRAN code stores all particles (of both boxes) in a single text
 //! file with a per-particle box index. Both supported formats describe a
 //! single simulation box, so the Gibbs ensemble uses one file per box:
-//! `Coordold_1.xyz` / `Coordold_2.xyz` and `Coordnew_1.xyz` /
-//! `Coordnew_2.xyz`; a single-box simulation uses `Coordold.xyz` /
-//! `Coordnew.xyz` (or the `.pdb` equivalents). The box length is stored in
+//! `coordold_1.xyz` / `coordold_2.xyz` and `coordnew_1.xyz` /
+//! `coordnew_2.xyz`; a single-box simulation uses `coordold.xyz` /
+//! `coordnew.xyz` (or the `.pdb` equivalents). The box length is stored in
 //! the extended XYZ `Lattice` entry or the PDB `CRYST1` record.
 //!
 //! Which format is used for the three coordinate files of a run (restart
@@ -75,7 +75,7 @@ impl FileFormat {
 /// Coordinate file name for box `ibox` (0-based) of an `nbox`-box
 /// simulation: the given file as-is for one box, and the box number
 /// inserted before the extension for the Gibbs ensemble
-/// (`Coordold.xyz` becomes `Coordold_1.xyz` / `Coordold_2.xyz`).
+/// (`coordold.xyz` becomes `coordold_1.xyz` / `coordold_2.xyz`).
 pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
     if nbox == 1 {
         return file.to_string();
@@ -183,7 +183,7 @@ pub fn write_box(
     write_box_named(path, format, &names, box_len, positions)
 }
 
-/// The movie trajectory (`Traject.xyz` / `Traject.pdb`): one frame per
+/// The movie trajectory (`traject.xyz` / `traject.pdb`): one frame per
 /// sampled cycle. Every atom is written under the name of the component
 /// it belongs to, so a mixture is visible in the movie.
 pub struct TrajectoryFile {
@@ -236,24 +236,24 @@ mod tests {
 
     #[test]
     fn formats_are_recognized_from_extensions() {
-        assert_eq!(FileFormat::from_path("Coordold.xyz"), Some(FileFormat::Xyz));
-        assert_eq!(FileFormat::from_path("Coordold.pdb"), Some(FileFormat::Pdb));
+        assert_eq!(FileFormat::from_path("coordold.xyz"), Some(FileFormat::Xyz));
+        assert_eq!(FileFormat::from_path("coordold.pdb"), Some(FileFormat::Pdb));
         assert_eq!(FileFormat::from_path("Movie.PDB"), Some(FileFormat::Pdb));
-        assert_eq!(FileFormat::from_path("dir.d/Coordold.XYZ"), Some(FileFormat::Xyz));
-        assert_eq!(FileFormat::from_path("Coordold"), None);
-        assert_eq!(FileFormat::from_path("Coordold.dcd"), None);
+        assert_eq!(FileFormat::from_path("dir.d/coordold.XYZ"), Some(FileFormat::Xyz));
+        assert_eq!(FileFormat::from_path("coordold"), None);
+        assert_eq!(FileFormat::from_path("coordold.dcd"), None);
     }
 
     #[test]
     fn file_names_follow_the_box_convention() {
-        assert_eq!(coord_file("Coordold.xyz", 0, 1), "Coordold.xyz");
-        assert_eq!(coord_file("Coordnew.pdb", 0, 1), "Coordnew.pdb");
-        assert_eq!(coord_file("Coordold.xyz", 0, 2), "Coordold_1.xyz");
-        assert_eq!(coord_file("Coordold.xyz", 1, 2), "Coordold_2.xyz");
-        assert_eq!(coord_file("Coordnew.pdb", 1, 2), "Coordnew_2.pdb");
+        assert_eq!(coord_file("coordold.xyz", 0, 1), "coordold.xyz");
+        assert_eq!(coord_file("coordnew.pdb", 0, 1), "coordnew.pdb");
+        assert_eq!(coord_file("coordold.xyz", 0, 2), "coordold_1.xyz");
+        assert_eq!(coord_file("coordold.xyz", 1, 2), "coordold_2.xyz");
+        assert_eq!(coord_file("coordnew.pdb", 1, 2), "coordnew_2.pdb");
         assert_eq!(
-            coord_file("run/Coordold.xyz", 1, 2),
-            "run/Coordold_2.xyz"
+            coord_file("run/coordold.xyz", 1, 2),
+            "run/coordold_2.xyz"
         );
     }
 

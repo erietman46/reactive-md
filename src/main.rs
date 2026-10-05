@@ -54,6 +54,13 @@ fn time_seed() -> u32 {
     (d.as_secs() as u32) ^ d.subsec_nanos()
 }
 
+/// The relative difference `|sim - exact| / |exact|` in percent: 0 when
+/// both agree exactly (also for an empty box, where both are 0).
+fn diff_percent(sim: f64, exact: f64) -> f64 {
+    let diff = (sim - exact).abs();
+    if diff == 0.0 { 0.0 } else { 100.0 * diff / exact.abs() }
+}
+
 /// With the `profiling` feature the driver runs under the pprof sampling
 /// profiler (`cargo run --features profiling`) and writes a flamegraph of
 /// the compute time to `flamegraph.svg` when the run ends.
@@ -519,12 +526,12 @@ fn run(input: Settings) {
         println!("Box                  : {} A", sys.box_.length());
         println!("Volume               : {} A^3", sys.box_.volume());
         println!("Rho                  : {} A^-3", sys.density());
-        println!("Energy               : {e} K");
-        println!("Energy Sim.          : {} K", sys.etotal);
-        println!("Diff                 : {} K", (sys.etotal - e).abs());
-        println!("Virial               : {v} K");
-        println!("Virial Sim.          : {} K", sys.vtotal);
-        println!("Diff                 : {} K", (sys.vtotal - v).abs());
+        println!("Energy               : {e:.6e} K");
+        println!("Energy Sim.          : {:.6e} K", sys.etotal);
+        println!("Energy Diff (%)      : {:.6e} %", diff_percent(sys.etotal, e));
+        println!("Virial               : {v:.6e} K");
+        println!("Virial Sim.          : {:.6e} K", sys.vtotal);
+        println!("Virial Diff (%)      : {:.6e} %", diff_percent(sys.vtotal, v));
         println!();
     }
 }

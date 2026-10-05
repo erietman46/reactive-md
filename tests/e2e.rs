@@ -150,7 +150,7 @@ fn run_case(
     // and the recomputed energy; with a correct port they are small.
     let diffs: Vec<f64> = stdout
         .lines()
-        .filter(|l| l.starts_with("Diff"))
+        .filter(|l| l.starts_with("Energy Diff") || l.starts_with("Virial Diff"))
         .filter_map(|l| l.split(':').nth(1))
         .filter_map(|t| t.trim().split_whitespace().next())
         .filter_map(|t| t.parse().ok())

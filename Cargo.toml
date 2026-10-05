@@ -6,11 +6,11 @@ edition = "2024"
 [dependencies]
 # The output.h5 file (OutputFormat "HDF5"/"Both"): a pure-Rust HDF5
 # writer, so no HDF5 C library has to be installed.
-hdf5-pure = { version = "0.47", default-features = false, features = ["std", "checksum"] }
+hdf5-pure = { version = "0.47.0", default-features = false, features = ["std", "checksum"] }
 molio = "0.4.2"
 # Sampling profiler for the `profiling` feature: run the binary with
 # `cargo run --features profiling` and it writes flamegraph.svg.
-pprof = { version = "0.15", optional = true, default-features = false, features = ["flamegraph"] }
+pprof = { version = "0.15.0", optional = true, default-features = false, features = ["flamegraph"] }
 rand = "0.10.3"
 rand_mt = "6.1.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -26,9 +26,9 @@ profiling = ["dep:pprof"]
 debug = 1
 
 [dev-dependencies]
-criterion = "0.8"
+criterion = "0.8.2"
 # Used by benches/flamegraph.rs (in-process flamegraph of the hot loops).
-pprof = { version = "0.15", default-features = false, features = ["flamegraph"] }
+pprof = { version = "0.15.0", default-features = false, features = ["flamegraph"] }
 
 [[bench]]
 name = "mc"

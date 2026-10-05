@@ -9,7 +9,6 @@
 //! - `Ic = 3` -> [`Sampler::sample_mu`]
 //! - `Ic = 4` -> [`Sampler::write`]
 
-use crate::fortran_io::fmt_e20;
 use crate::system::Ensemble;
 use crate::units;
 use std::io::Write;
@@ -214,16 +213,19 @@ impl Sampler {
 
         if iensemble == 4 || iensemble == 2 {
             if let Some(rho) = rho_out.as_deref_mut() {
-                writeln!(rho, "# Rho[A^-3] | P(Rho) box 1 | P(Rho) box 2").unwrap();
+                // CSV: the bin centre and one probability column per box.
+                let nbox = ens.nbox();
+                if nbox == 2 {
+                    writeln!(rho, "rho[A^-3],p_box1,p_box2").unwrap();
+                } else {
+                    writeln!(rho, "rho[A^-3],p").unwrap();
+                }
                 for i in 0..MAXBIN {
-                    writeln!(
-                        rho,
-                        "{}{}{}",
-                        fmt_e20((i as f64 + 0.5) * DELTA),
-                        fmt_e20(self.avrho1[0][i] / self.avrho2),
-                        fmt_e20(self.avrho1[1][i] / self.avrho2)
-                    )
-                    .unwrap();
+                    let mut row = format!("{:e}", (i as f64 + 0.5) * DELTA);
+                    for j in 0..nbox {
+                        row.push_str(&format!(",{:e}", self.avrho1[j][i] / self.avrho2));
+                    }
+                    writeln!(rho, "{row}").unwrap();
                 }
             }
         }
@@ -352,16 +354,16 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Averages Box 2"));
         let rho_text = String::from_utf8(rho).unwrap();
-        let lines: Vec<&str> = rho_text
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .collect();
+        let mut all = rho_text.lines();
+        assert_eq!(all.next(), Some("rho[A^-3],p_box1,p_box2"));
+        let lines: Vec<&str> = all.collect();
         assert_eq!(lines.len(), MAXBIN);
         // First bin center is 0.5*Delta.
-        assert!(lines[0].contains("0.5000000000E-03"));
+        let first: f64 = lines[0].split(',').next().unwrap().parse().unwrap();
+        assert_eq!(first, 0.5 * DELTA);
         // The sampled density 4/512 = 0.0078125 lands in bin 7 (0.007..0.008).
         let fields: Vec<f64> = lines[7]
-            .split_whitespace()
+            .split(',')
             .map(|t| t.parse().unwrap())
             .collect();
         assert_eq!(fields[0], 7.5e-3);

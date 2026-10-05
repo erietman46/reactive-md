@@ -19,11 +19,16 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 
 | File            | Content                                              | Units                |
 |-----------------|------------------------------------------------------|----------------------|
-| `results`       | per cycle: density, energy per particle, pressure     | A^-3, K, Pa          |
-| `rho`           | density histogram (NpT and Gibbs)                    | A^-3                 |
-| `radial`        | radial distribution function g(r) (NVT)              | r in A, g dimensionless |
+| `results.csv`   | per cycle: density, energy per particle, pressure     | A^-3, K, Pa          |
+| `rho.csv`       | density histogram (NpT and Gibbs)                    | A^-3                 |
+| `radial.csv`    | radial distribution function g(r) (NVT)              | r in A, g dimensionless |
 | `traject.xyz`   | movie trajectory (XYZ or PDB, via molio)             | A                    |
 | `coordnew*.xyz` | final coordinates, one file per box                  | A                    |
+
+The three `.csv` files have one header row with one name per column
+(units in brackets; Gibbs runs get `_box1`/`_box2` columns), e.g.
+`pandas.read_csv("results.csv")` or
+`numpy.loadtxt("results.csv", delimiter=",", skiprows=1)`.
 
 ## Units
 
@@ -416,7 +421,7 @@ of the code):
    of the pair loops (items 1-4 of the performance TODO, and the
    three-body kernels) must reproduce bit-for-bit within its
    rounding.
-4. **Mixture support in the `radial` output**: the radial
+4. **Mixture support in the `radial.csv` output**: the radial
    distribution function of a mixture per species pair - the
    partial distribution functions `g_ii(r)`, `g_ij(r)`, `g_jj(r)`,
    ... as one column per (species, species) combination next to
@@ -501,7 +506,6 @@ src/
 ├── coords.rs        coordinate I/O via molio (extended XYZ and PDB)
 ├── input.rs         RASPA3-style JSON input and validation
 ├── units.rs         the unit system and ReducedUnits (FORTRAN comparison)
-├── fortran_io.rs    the FORTRAN Ew.d output format
 └── main.rs          the driver (FORTRAN mc.f)
 benches/mc.rs              criterion benchmarks of the hot functions
 benches/flamegraph.rs      the in-process flamegraph of the hot loops

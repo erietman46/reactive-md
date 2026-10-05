@@ -96,12 +96,12 @@ impl RadialSampler {
         let norm_pref =
             16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / bx.powi(3)) * binsize.powi(3);
 
-        writeln!(out, "# r[A] | g(r)").unwrap();
+        writeln!(out, "r[A],g(r)").unwrap();
         for i in 1..MAXX {
             let norm = norm_pref * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
             writeln!(
                 out,
-                "{} {}",
+                "{:e},{:e}",
                 (i as f64 - 0.5) * binsize,
                 self.gg[i - 1] * ggt / norm
             )
@@ -167,11 +167,8 @@ mod tests {
         let mut out = Vec::new();
         r.write(&ens, &mut out);
         let text = String::from_utf8(out).unwrap();
-        assert!(text.starts_with("# r[A] | g(r)"));
-        let lines: Vec<&str> = text
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .collect();
+        assert!(text.starts_with("r[A],g(r)\n"));
+        let lines: Vec<&str> = text.lines().skip(1).collect();
         assert_eq!(lines.len(), MAXX - 1);
 
         // Expected value for the bin containing r = 1.0.
@@ -182,7 +179,7 @@ mod tests {
         let expected = 2.0 * (1.0 / (1.0 * 2.0)) / norm;
 
         let (r_written, g_written): (f64, f64) = {
-            let mut it = lines[a].split_whitespace();
+            let mut it = lines[a].split(',');
             (
                 it.next().unwrap().parse().unwrap(),
                 it.next().unwrap().parse().unwrap(),
@@ -192,7 +189,7 @@ mod tests {
         assert!((g_written - expected).abs() < 1e-9 * expected.abs());
 
         // Bins without pairs are zero.
-        let zero_line = lines[0].split_whitespace().nth(1).unwrap();
+        let zero_line = lines[0].split(',').nth(1).unwrap();
         assert_eq!(zero_line.parse::<f64>().unwrap(), 0.0);
     }
 }

@@ -10,7 +10,8 @@
 //! `coordold_1.xyz`/`coordold_2.xyz` in the Gibbs ensemble), the movie
 //! trajectory `traject.xyz`/`traject.pdb`, and the final state
 //! `coordnew.xyz` (per box like the restart file). The numeric output
-//! files `results`, `rho` and `radial` are written to the working
+//! files `results.csv`, `rho.csv` and `radial.csv` (CSV with one named
+//! column per quantity, units in the names) are written to the working
 //! directory.
 //!
 //! Units are the RASPA3 unit system (see `src/units.rs`): lengths in
@@ -21,7 +22,6 @@
 //! once per cycle of `Max(20, Npart)` trial moves (the RASPA
 //! convention), where `mc.f` samples after every single trial move.
 
-use mc::fortran_io::fmt_e20;
 use mc::sample::Sampler;
 use mc::sample_radial::RadialSampler;
 use mc::system::Ensemble;
@@ -338,21 +338,21 @@ fn run(input: Settings) {
 
     let mut traject = coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut results = BufWriter::new(File::create("results").unwrap());
+    let mut results = BufWriter::new(File::create("results.csv").unwrap());
 
     let mut avd = [0.0; 2]; // displacement (accepted, attempted)
     let mut avs = [0.0; 2]; // swap
     let mut avv = [0.0; 2]; // volume
 
-    // One header line with the column units.
+    // CSV: one header name (with its unit) per column, one row per cycle.
     if nbox == 2 {
         writeln!(
             results,
-            "# Cycle | Rho[A^-3] box 1, box 2 | Energy/N[K] box 1, box 2 | Pressure[Pa] box 1, box 2"
+            "cycle,rho_box1[A^-3],rho_box2[A^-3],energy_per_particle_box1[K],energy_per_particle_box2[K],pressure_box1[Pa],pressure_box2[Pa]"
         )
         .unwrap();
     } else {
-        writeln!(results, "# Cycle | Rho[A^-3] | Energy/N[K] | Pressure[Pa]").unwrap();
+        writeln!(results, "cycle,rho[A^-3],energy_per_particle[K],pressure[Pa]").unwrap();
     }
 
     for icycle in 1..=input.ncycle {
@@ -401,42 +401,30 @@ fn run(input: Settings) {
             sampler.sample_mu(&mut ens, input.ensemble.id());
         }
 
-        // Write instantaneous values.
-        if nbox == 2 {
-            let (s0, s1) = (&ens.systems[0], &ens.systems[1]);
-            writeln!(
-                results,
-                "{}{}{}{}{}{}{}",
-                fmt_e20(icycle as f64),
-                fmt_e20(s0.density()),
-                fmt_e20(s1.density()),
-                fmt_e20(s0.etotal / 0.5f64.max(s0.npart() as f64)),
-                fmt_e20(s1.etotal / 0.5f64.max(s1.npart() as f64)),
-                fmt_e20(units::kelvin_per_a3_to_pressure_pa(
-                    s0.npart() as f64 / (ens.beta * s0.box_.volume())
-                        + s0.vtotal / (3.0 * s0.box_.volume())
-                )),
-                fmt_e20(units::kelvin_per_a3_to_pressure_pa(
-                    s1.npart() as f64 / (ens.beta * s1.box_.volume())
-                        + s1.vtotal / (3.0 * s1.box_.volume())
-                ))
-            )
-            .unwrap();
-        } else {
-            let s0 = &ens.systems[0];
-            writeln!(
-                results,
-                "{}{}{}{}",
-                fmt_e20(icycle as f64),
-                fmt_e20(s0.density()),
-                fmt_e20(s0.etotal / 0.5f64.max(s0.npart() as f64)),
-                fmt_e20(units::kelvin_per_a3_to_pressure_pa(
-                    s0.npart() as f64 / (ens.beta * s0.box_.volume())
-                        + s0.vtotal / (3.0 * s0.box_.volume())
-                ))
-            )
-            .unwrap();
+        // Write instantaneous values: density, energy per particle and
+        // pressure of every box.
+        let mut row = icycle.to_string();
+        for column in [
+            ens.systems.iter().map(|s| s.density()).collect::<Vec<_>>(),
+            ens.systems
+                .iter()
+                .map(|s| s.etotal / 0.5f64.max(s.npart() as f64))
+                .collect(),
+            ens.systems
+                .iter()
+                .map(|s| {
+                    units::kelvin_per_a3_to_pressure_pa(
+                        s.npart() as f64 / (ens.beta * s.box_.volume())
+                            + s.vtotal / (3.0 * s.box_.volume()),
+                    )
+                })
+                .collect(),
+        ] {
+            for x in column {
+                row.push_str(&format!(",{x:e}"));
+            }
         }
+        writeln!(results, "{row}").unwrap();
 
         // Trajectory frame every Ncycle/100 cycles. Like the FORTRAN movie
         // file the coordinates are scaled by 4 and the particles of box 2
@@ -478,12 +466,12 @@ fn run(input: Settings) {
     drop(results);
 
     if input.ensemble == EnsembleKind::Nvt {
-        let radial_file = File::create("radial").unwrap();
+        let radial_file = File::create("radial.csv").unwrap();
         radial.write(&ens, &mut BufWriter::new(radial_file));
     }
 
     let mut rho_file = (input.ensemble == EnsembleKind::Gibbs || input.ensemble == EnsembleKind::Npt)
-        .then(|| BufWriter::new(File::create("rho").unwrap()));
+        .then(|| BufWriter::new(File::create("rho.csv").unwrap()));
     sampler.write(
         &ens,
         input.ensemble.id(),

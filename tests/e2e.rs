@@ -175,7 +175,7 @@ fn nvt_ensemble() {
     let (dir, stdout) = run_case(
         "nvt",
         &input,
-        &["traject.xyz", "results", "coordnew.xyz", "radial"],
+        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
         true,
     );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -220,7 +220,7 @@ fn nvt_ensemble_large_system_1024() {
     let (dir, stdout) = run_case(
         "nvt-1024",
         &input,
-        &["traject.xyz", "results", "coordnew.xyz", "radial"],
+        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
         true,
     );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -250,12 +250,12 @@ fn same_seed_reproduces_the_same_run() {
         ARGON_LJ,
     );
 
-    let (first, _) = run_case("repro1", &input, &["results", "coordnew.xyz"], false);
-    let results1 = std::fs::read_to_string(first.join("results")).unwrap();
+    let (first, _) = run_case("repro1", &input, &["results.csv", "coordnew.xyz"], false);
+    let results1 = std::fs::read_to_string(first.join("results.csv")).unwrap();
     let coords1 = std::fs::read_to_string(first.join("coordnew.xyz")).unwrap();
 
-    let (second, _) = run_case("repro2", &input, &["results", "coordnew.xyz"], false);
-    let results2 = std::fs::read_to_string(second.join("results")).unwrap();
+    let (second, _) = run_case("repro2", &input, &["results.csv", "coordnew.xyz"], false);
+    let results2 = std::fs::read_to_string(second.join("results.csv")).unwrap();
     let coords2 = std::fs::read_to_string(second.join("coordnew.xyz")).unwrap();
 
     assert_eq!(results1, results2, "the same seed must give the same run");
@@ -284,7 +284,7 @@ fn npt_ensemble() {
     let (dir, _) = run_case(
         "npt",
         &input,
-        &["traject.xyz", "results", "coordnew.xyz", "rho"],
+        &["traject.xyz", "results.csv", "coordnew.xyz", "rho.csv"],
         false,
     );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -316,18 +316,18 @@ fn muvt_ensemble() {
     let (dir, _) = run_case(
         "muvt",
         &input,
-        &["traject.xyz", "results", "coordnew.xyz"],
+        &["traject.xyz", "results.csv", "coordnew.xyz"],
         false,
     );
     let (_, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     // The muVT simulation must have inserted particles.
-    let stdout = std::fs::read_to_string(dir.join("results")).unwrap();
+    let stdout = std::fs::read_to_string(dir.join("results.csv")).unwrap();
     let final_density: f64 = stdout
         .lines()
-        .filter(|l| !l.starts_with('#'))
+        .skip(1)
         .last()
         .unwrap()
-        .split_whitespace()
+        .split(',')
         .nth(1)
         .unwrap()
         .parse()
@@ -357,7 +357,7 @@ fn gibbs_ensemble() {
     let (dir, _) = run_case(
         "gibbs",
         &input,
-        &["traject.xyz", "results", "coordnew_1.xyz", "coordnew_2.xyz", "rho"],
+        &["traject.xyz", "results.csv", "coordnew_1.xyz", "coordnew_2.xyz", "rho.csv"],
         false,
     );
     let (box1, n1) = check_coordnew(&dir.join("coordnew_1.xyz"));
@@ -398,7 +398,7 @@ fn wang_frenkel_potential() {
     let (dir, stdout) = run_case(
         "wangfrenkel",
         &input,
-        &["traject.xyz", "results", "coordnew.xyz", "radial"],
+        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
         false,
     );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -429,7 +429,7 @@ fn pdb_trajectory_and_final_state() {
     let (dir, _) = run_case(
         "pdb",
         &input,
-        &["traject.pdb", "results", "coordnew.pdb"],
+        &["traject.pdb", "results.csv", "coordnew.pdb"],
         false,
     );
     let stdout = std::fs::read_to_string(dir.join("traject.pdb")).unwrap();
@@ -642,13 +642,13 @@ fn sample_frequency_reduces_the_number_of_samples() {
     let (dir, stdout) = run_case(
         "samplefreq",
         &input,
-        &["traject.xyz", "results", "coordnew.xyz", "radial"],
+        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
         false,
     );
     let n = report_value(&stdout, "<N>");
     assert_eq!(n as usize, LIQUID_N, "N is constant in NVT");
     // The Radial histogram is written (NVT) and non-empty.
-    let radial = std::fs::read_to_string(dir.join("radial")).unwrap();
+    let radial = std::fs::read_to_string(dir.join("radial.csv")).unwrap();
     assert!(radial.lines().count() > 100);
 }
 
@@ -725,7 +725,7 @@ fn binary_mixture_nvt_and_restart() {
     let (dir, stdout) = run_case(
         "mixture",
         &input,
-        &["traject.xyz", "results", "coordnew.xyz", "radial"],
+        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
         false,
     );
 
@@ -814,7 +814,7 @@ fn muvt_mixture_inserts_both_species() {
             "\"Cutoff\": 8.5\n            }\n        }",
             "\"Cutoff\": 8.5\n            },\n            \"Fugacity\": 1.0e6\n        }",
         );
-    let (dir, _stdout) = run_case("muvt_mixture", &input, &["results", "coordnew.xyz"], false);
+    let (dir, _stdout) = run_case("muvt_mixture", &input, &["results.csv", "coordnew.xyz"], false);
 
     let coord = dir.join("coordnew.xyz").to_str().unwrap().to_string();
     let (_, names, _) = mc::coords::read_box_named(&coord, mc::coords::FileFormat::Xyz)

@@ -165,6 +165,16 @@ cargo test --features profiling --test e2e -- --nocapture           # e2e flameg
 cargo test --release --features profiling --test e2e -- --nocapture  # e2e flamegraph (release)
 ```
 
+Where each flamegraph goes:
+
+| Command | Flamegraph file |
+|---------|-----------------|
+| `cargo bench --bench flamegraph` (either profile) | `target/flamegraph.svg` in the repository (fixed path, also with `CARGO_TARGET_DIR` set) |
+| `cargo run --features profiling` | `flamegraph.svg` in the directory the run starts in |
+| `cargo test --features profiling --test e2e` | `/tmp/mc_e2e_flamegraph/flamegraph.svg` (the system temp dir) |
+
+The FORTRAN comparison bench writes no flamegraph.
+
 (Note: `cargo bench --test e2e` runs nothing - it puts the test harness
 into bench mode, in which every `#[test]` is reported as ignored and
 only legacy `#[bench]` items would run. Use `cargo test --release` for

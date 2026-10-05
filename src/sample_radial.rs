@@ -6,7 +6,7 @@
 //! 3 -> [`RadialSampler::write`].
 
 use crate::system::Ensemble;
-use std::io::Write;
+use crate::table::Table;
 
 /// `Parameter(Maxx = 500)`: number of bins.
 pub const MAXX: usize = 500;
@@ -84,8 +84,9 @@ impl RadialSampler {
         }
     }
 
-    /// `Ichoise = 3`: write the radial distribution function to `out`.
-    pub fn write(&self, ens: &Ensemble, out: &mut dyn Write) {
+    /// `Ichoise = 3`: the radial distribution function, one row per bin
+    /// (`r[A]` the bin centre, `g(r)`).
+    pub fn table(&self, ens: &Ensemble) -> Table {
         let sys = &ens.systems[0];
         let npart = sys.npart() as f64;
         let ggt = 1.0 / (self.ggt * npart);
@@ -96,17 +97,12 @@ impl RadialSampler {
         let norm_pref =
             16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / bx.powi(3)) * binsize.powi(3);
 
-        writeln!(out, "r[A],g(r)").unwrap();
+        let mut table = Table::new(&["r[A]", "g(r)"]);
         for i in 1..MAXX {
             let norm = norm_pref * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
-            writeln!(
-                out,
-                "{:e},{:e}",
-                (i as f64 - 0.5) * binsize,
-                self.gg[i - 1] * ggt / norm
-            )
-            .unwrap();
+            table.push_row(&[(i as f64 - 0.5) * binsize, self.gg[i - 1] * ggt / norm]);
         }
+        table
     }
 }
 
@@ -165,9 +161,9 @@ mod tests {
         r.sample(&ens);
 
         let mut out = Vec::new();
-        r.write(&ens, &mut out);
+        r.table(&ens).write_csv(&mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.starts_with("r[A],g(r)\n"));
+        assert!(text.starts_with("r_A,g(r)\n"));
         let lines: Vec<&str> = text.lines().skip(1).collect();
         assert_eq!(lines.len(), MAXX - 1);
 

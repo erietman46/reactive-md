@@ -10,9 +10,10 @@
 //! `coordold_1.xyz`/`coordold_2.xyz` in the Gibbs ensemble), the movie
 //! trajectory `traject.xyz`/`traject.pdb`, and the final state
 //! `coordnew.xyz` (per box like the restart file). The numeric output
-//! files `results.csv`, `rho.csv` and `radial.csv` (CSV with one named
-//! column per quantity, units in the names) are written to the working
-//! directory.
+//! tables `results`, `rho` and `radial` are written to the working
+//! directory as `results.csv`/`rho.csv`/`radial.csv` (one named column per
+//! quantity, units in the names) and/or as groups of `output.h5`, as the
+//! input's `OutputFormat` selects (default both).
 //!
 //! Units are the RASPA3 unit system (see `src/units.rs`): lengths in
 //! Angstrom, temperature in Kelvin, pressure in Pascal, energies in
@@ -25,6 +26,7 @@
 use mc::sample::Sampler;
 use mc::sample_radial::RadialSampler;
 use mc::system::Ensemble;
+use mc::table::Table;
 use mc::units;
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -196,6 +198,10 @@ fn run(input: Settings) {
         input.trajectory.format.name()
     );
     println!(
+        "Output Format        : {}",
+        input.output_format.name()
+    );
+    println!(
         "Final Coord. File    : {} ({})",
         input.final_coordinates.path,
         input.final_coordinates.format.name()
@@ -338,21 +344,37 @@ fn run(input: Settings) {
 
     let mut traject = coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut results = BufWriter::new(File::create("results.csv").unwrap());
+    // results.csv only with a CSV OutputFormat.
+    let mut results = input
+        .output_format
+        .csv()
+        .then(|| BufWriter::new(File::create("results.csv").unwrap()));
 
     let mut avd = [0.0; 2]; // displacement (accepted, attempted)
     let mut avs = [0.0; 2]; // swap
     let mut avv = [0.0; 2]; // volume
 
-    // CSV: one header name (with its unit) per column, one row per cycle.
-    if nbox == 2 {
-        writeln!(
-            results,
-            "cycle,rho_box1[A^-3],rho_box2[A^-3],energy_per_particle_box1[K],energy_per_particle_box2[K],pressure_box1[Pa],pressure_box2[Pa]"
-        )
-        .unwrap();
+    // The per-cycle table: one named column (with its unit) per quantity
+    // and box. results.csv is streamed row by row (watchable during a
+    // run); the table also keeps the rows for the HDF5 output.
+    let names: Vec<String> = if nbox == 2 {
+        [
+            "rho_box1[A^-3]", "rho_box2[A^-3]",
+            "energy_per_particle_box1[K]", "energy_per_particle_box2[K]",
+            "pressure_box1[Pa]", "pressure_box2[Pa]",
+        ]
+        .iter()
+        .map(|n| n.to_string())
+        .collect()
     } else {
-        writeln!(results, "cycle,rho[A^-3],energy_per_particle[K],pressure[Pa]").unwrap();
+        ["rho[A^-3]", "energy_per_particle[K]", "pressure[Pa]"]
+            .iter()
+            .map(|n| n.to_string())
+            .collect()
+    };
+    let mut results_table = Table::new(&[&["cycle".to_string()], names.as_slice()].concat());
+    if let Some(f) = results.as_mut() {
+        writeln!(f, "{}", results_table.csv_header()).unwrap();
     }
 
     for icycle in 1..=input.ncycle {
@@ -403,28 +425,19 @@ fn run(input: Settings) {
 
         // Write instantaneous values: density, energy per particle and
         // pressure of every box.
-        let mut row = icycle.to_string();
-        for column in [
-            ens.systems.iter().map(|s| s.density()).collect::<Vec<_>>(),
-            ens.systems
-                .iter()
-                .map(|s| s.etotal / 0.5f64.max(s.npart() as f64))
-                .collect(),
-            ens.systems
-                .iter()
-                .map(|s| {
-                    units::kelvin_per_a3_to_pressure_pa(
-                        s.npart() as f64 / (ens.beta * s.box_.volume())
-                            + s.vtotal / (3.0 * s.box_.volume()),
-                    )
-                })
-                .collect(),
-        ] {
-            for x in column {
-                row.push_str(&format!(",{x:e}"));
-            }
+        let mut row = vec![icycle as f64];
+        row.extend(ens.systems.iter().map(|s| s.density()));
+        row.extend(ens.systems.iter().map(|s| s.etotal / 0.5f64.max(s.npart() as f64)));
+        row.extend(ens.systems.iter().map(|s| {
+            units::kelvin_per_a3_to_pressure_pa(
+                s.npart() as f64 / (ens.beta * s.box_.volume())
+                    + s.vtotal / (3.0 * s.box_.volume()),
+            )
+        }));
+        if let Some(f) = results.as_mut() {
+            writeln!(f, "{}", Table::csv_row(&row)).unwrap();
         }
-        writeln!(results, "{row}").unwrap();
+        results_table.push_row(&row);
 
         // Trajectory frame every Ncycle/100 cycles. Like the FORTRAN movie
         // file the coordinates are scaled by 4 and the particles of box 2
@@ -461,27 +474,38 @@ fn run(input: Settings) {
         }
     }
 
-    results.flush().unwrap();
+    if let Some(f) = results.as_mut() {
+        f.flush().unwrap();
+    }
     drop(traject);
     drop(results);
 
-    if input.ensemble == EnsembleKind::Nvt {
-        let radial_file = File::create("radial.csv").unwrap();
-        radial.write(&ens, &mut BufWriter::new(radial_file));
-    }
+    sampler.write(&ens, input.ensemble.id(), &mut std::io::stdout());
 
-    let mut rho_file = (input.ensemble == EnsembleKind::Gibbs || input.ensemble == EnsembleKind::Npt)
-        .then(|| BufWriter::new(File::create("rho.csv").unwrap()));
-    sampler.write(
-        &ens,
-        input.ensemble.id(),
-        &mut std::io::stdout(),
-        rho_file
-            .as_mut()
-            .map(|f| f as &mut dyn Write),
-    );
-    if let Some(mut f) = rho_file {
-        f.flush().unwrap();
+    // The end-of-run tables: g(r) (NVT) and the density histogram (NpT
+    // and Gibbs) as CSV, and - for an HDF5 OutputFormat - all tables
+    // with the per-cycle results in output.h5, one group per table.
+    let mut tables = vec![("results", results_table)];
+    if input.ensemble == EnsembleKind::Nvt {
+        tables.push(("radial", radial.table(&ens)));
+    }
+    if matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
+        tables.push(("rho", sampler.rho_table(&ens)));
+    }
+    if input.output_format.csv() {
+        // results.csv was streamed during the run.
+        for (name, table) in &tables[1..] {
+            let mut f = BufWriter::new(File::create(format!("{name}.csv")).unwrap());
+            table.write_csv(&mut f).unwrap();
+        }
+    }
+    if input.output_format.hdf5() {
+        let mut h5 = hdf5_pure::FileBuilder::new();
+        for (name, table) in &tables {
+            table.add_to_hdf5(&mut h5, name);
+        }
+        h5.write("output.h5")
+            .unwrap_or_else(|e| panic!("Error Writing output.h5 !!! {e}"));
     }
 
     println!("Frac. Acc. Displ.    : {}", avd[0] / 0.5f64.max(avd[1]));

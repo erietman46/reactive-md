@@ -24,6 +24,7 @@
 //! |              |  muVT mixtures)           |             |
 //! | —            | SampleFrequency (optional) | top level  |
 //! | —            | RandomSeed (optional)     | top level   |
+//! | —            | OutputFormat (CSV/HDF5/Both, default Both) | top level |
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
 //! | —            | TrajectoryFile (.xyz/.pdb) | top level |
 //! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
@@ -284,6 +285,44 @@ fn resolve_file(
     }
 }
 
+/// The file format(s) of the tabular outputs `results`, `rho` and
+/// `radial` (`OutputFormat`): CSV files, one `output.h5` file, or both
+/// (the default). Lowercase spellings are accepted too.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputFormat {
+    /// `results.csv`, `rho.csv`, `radial.csv`.
+    #[serde(rename = "CSV", alias = "csv")]
+    Csv,
+    /// `output.h5`, one group per table.
+    #[serde(rename = "HDF5", alias = "hdf5")]
+    Hdf5,
+    /// Both the CSV files and `output.h5`.
+    #[default]
+    #[serde(rename = "Both", alias = "both")]
+    Both,
+}
+
+impl OutputFormat {
+    /// Whether the CSV files are written.
+    pub fn csv(self) -> bool {
+        self != OutputFormat::Hdf5
+    }
+
+    /// Whether `output.h5` is written.
+    pub fn hdf5(self) -> bool {
+        self != OutputFormat::Csv
+    }
+
+    /// The input value ("CSV" / "HDF5" / "Both").
+    pub fn name(self) -> &'static str {
+        match self {
+            OutputFormat::Csv => "CSV",
+            OutputFormat::Hdf5 => "HDF5",
+            OutputFormat::Both => "Both",
+        }
+    }
+}
+
 /// The `input.json` file.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
@@ -302,6 +341,10 @@ pub struct SimulationInput {
     /// run is seeded from the wall clock (like the FORTRAN code).
     #[serde(default)]
     pub random_seed: Option<u32>,
+    /// The format(s) of the `results`/`rho`/`radial` outputs; default
+    /// both CSV and HDF5.
+    #[serde(default)]
+    pub output_format: OutputFormat,
     /// Generate an initial configuration (`Linit = .true.`); when false the
     /// coordinates are read from the file `coordold`.
     #[serde(default = "default_true")]
@@ -545,6 +588,7 @@ impl SimulationInput {
             nparts,
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
+            output_format: self.output_format,
             components,
             fugacities,
             temp: sys0.external_temperature,
@@ -597,6 +641,8 @@ pub struct Settings {
     pub initialize_from_scratch: bool,
     /// Seed of the MT19937; `None` seeds from the wall clock.
     pub random_seed: Option<u32>,
+    /// The format(s) of the `results`/`rho`/`radial` outputs.
+    pub output_format: OutputFormat,
     /// The simulated components: name, mass and force field of each
     /// particle species. Pairs combine with the Lorentz-Berthelot rules.
     pub components: Vec<Component>,
@@ -719,6 +765,31 @@ mod tests {
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(settings.random_seed, Some(42));
+    }
+
+    #[test]
+    fn output_format_defaults_to_both_and_accepts_either_case() {
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.output_format, OutputFormat::Both);
+        for (value, expected) in [
+            ("CSV", OutputFormat::Csv),
+            ("csv", OutputFormat::Csv),
+            ("HDF5", OutputFormat::Hdf5),
+            ("hdf5", OutputFormat::Hdf5),
+            ("Both", OutputFormat::Both),
+        ] {
+            let text = NVT.replace(
+                "\"SimulationType\": \"MonteCarlo\",",
+                &format!("\"SimulationType\": \"MonteCarlo\",\n    \"OutputFormat\": \"{value}\","),
+            );
+            let settings = parse(&text).into_settings().expect("valid input");
+            assert_eq!(settings.output_format, expected, "{value}");
+        }
+        let bad = NVT.replace(
+            "\"SimulationType\": \"MonteCarlo\",",
+            "\"SimulationType\": \"MonteCarlo\",\n    \"OutputFormat\": \"NetCDF\",",
+        );
+        assert!(serde_json::from_str::<SimulationInput>(&bad).is_err());
     }
 
     #[test]

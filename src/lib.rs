@@ -17,6 +17,7 @@ pub mod sample_radial;
 pub mod selectint;
 pub mod swap;
 pub mod system;
+pub mod table;
 pub mod units;
 pub mod verlet;
 pub mod volume;

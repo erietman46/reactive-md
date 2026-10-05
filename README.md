@@ -22,13 +22,28 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 | `results.csv`   | per cycle: density, energy per particle, pressure     | A^-3, K, Pa          |
 | `rho.csv`       | density histogram (NpT and Gibbs)                    | A^-3                 |
 | `radial.csv`    | radial distribution function g(r) (NVT)              | r in A, g dimensionless |
+| `output.h5`     | the three tables above as HDF5 groups                | as above, `unit` attributes |
 | `traject.xyz`   | movie trajectory (XYZ or PDB, via molio)             | A                    |
 | `coordnew*.xyz` | final coordinates, one file per box                  | A                    |
 
-The three `.csv` files have one header row with one name per column
-(units in brackets; Gibbs runs get `_box1`/`_box2` columns), e.g.
-`pandas.read_csv("results.csv")` or
-`numpy.loadtxt("results.csv", delimiter=",", skiprows=1)`.
+The tables `results`, `rho` and `radial` are written as `.csv` files
+and/or as groups of `output.h5`, chosen with the optional input field
+`"OutputFormat"`: `"CSV"`, `"HDF5"` or `"Both"` (the default; lowercase
+is accepted too). Both formats use the same column names, with the unit
+as a suffix - one header row per `.csv` file, one 1-D dataset per column
+in the group of the same name in `output.h5` (written by the pure-Rust
+`hdf5-pure` crate, no HDF5 C library needed). Gibbs runs get
+`_box1`/`_box2` before the unit (`pressure_box1_Pa`).
+
+| Table     | Columns                                                        |
+|-----------|----------------------------------------------------------------|
+| `results` | `cycle`, `rho_A^-3`, `energy_per_particle_K`, `pressure_Pa`   |
+| `rho`     | `rho_A^-3` (bin centre), `p` or `p_box1`/`p_box2` (probability per bin) |
+| `radial`  | `r_A` (bin centre), `g(r)` (dimensionless)                     |
+
+In `output.h5` every dataset with a unit also carries it as the `unit`
+attribute. In Python: `pandas.read_csv("results.csv")["pressure_Pa"]`,
+or `h5py.File("output.h5")["results/pressure_Pa"][:]`.
 
 ## Units
 
@@ -499,6 +514,7 @@ src/
 ├── init.rs          initial configuration        (FORTRAN init.f)
 ├── sample.rs        ensemble averages, Widom mu  (FORTRAN sample.f)
 ├── sample_radial.rs radial distribution function (FORTRAN sample_radial.f)
+├── table.rs         named-column tables: the CSV and HDF5 (output.h5) writers
 ├── selectint.rs     random integer selection     (FORTRAN selectint.f)
 ├── verlet.rs        the cell-accelerated Verlet neighbor list,
 │                    hosted per system (performance TODO item 3)

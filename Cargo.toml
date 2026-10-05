@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# The output.h5 file (OutputFormat "HDF5"/"Both"): a pure-Rust HDF5
+# writer, so no HDF5 C library has to be installed.
+hdf5-pure = { version = "0.47", default-features = false, features = ["std", "checksum"] }
 molio = "0.4.2"
 # Sampling profiler for the `profiling` feature: run the binary with
 # `cargo run --features profiling` and it writes flamegraph.svg.

@@ -828,3 +828,57 @@ fn muvt_mixture_inserts_both_species() {
         "Xe must be inserted: {names:?}"
     );
 }
+
+#[test]
+fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
+    // The same seeded NVT run twice: OutputFormat CSV writes only the
+    // .csv tables, HDF5 only output.h5 - and every HDF5 column holds
+    // exactly the numbers of the matching CSV column.
+    let base = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    );
+    let with_format = |format: &str| {
+        base.replace(
+            "\"RandomSeed\": 42,",
+            &format!("\"RandomSeed\": 42,\n    \"OutputFormat\": \"{format}\","),
+        )
+    };
+
+    let (csv_dir, _) = run_case("format_csv", &with_format("CSV"), &["results.csv", "radial.csv"], false);
+    assert!(!csv_dir.join("output.h5").exists(), "CSV must not write output.h5");
+
+    let (h5_dir, _) = run_case("format_hdf5", &with_format("hdf5"), &["output.h5"], false);
+    for f in ["results.csv", "radial.csv"] {
+        assert!(!h5_dir.join(f).exists(), "HDF5 must not write {f}");
+    }
+
+    let h5 = hdf5_pure::File::open(h5_dir.join("output.h5")).unwrap();
+    for table in ["results", "radial"] {
+        let text = std::fs::read_to_string(csv_dir.join(format!("{table}.csv"))).unwrap();
+        let mut lines = text.lines();
+        let names: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let rows: Vec<Vec<f64>> = lines
+            .map(|l| l.split(',').map(|t| t.parse().unwrap()).collect())
+            .collect();
+        for (k, name) in names.iter().enumerate() {
+            let column: Vec<f64> = rows.iter().map(|r| r[k]).collect();
+            // The HDF5 datasets carry the CSV header names.
+            let dataset = h5.dataset(&format!("{table}/{name}")).unwrap();
+            assert_eq!(dataset.read_f64().unwrap(), column, "{table}/{name}");
+        }
+    }
+    // The units live in the `unit` attribute of the HDF5 datasets.
+    for (path, unit) in [
+        ("results/rho_A^-3", "A^-3"),
+        ("results/energy_per_particle_K", "K"),
+        ("results/pressure_Pa", "Pa"),
+        ("radial/r_A", "A"),
+    ] {
+        let attrs = h5.dataset(path).unwrap().attrs().unwrap();
+        assert_eq!(attrs["unit"], hdf5_pure::AttrValue::String(unit.into()), "{path}");
+    }
+    assert!(!h5.dataset("results/cycle").unwrap().attrs().unwrap().contains_key("unit"));
+}

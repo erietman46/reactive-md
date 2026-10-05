@@ -10,6 +10,7 @@
 //! - `Ic = 4` -> [`Sampler::write`]
 
 use crate::system::Ensemble;
+use crate::table::Table;
 use crate::units;
 use std::io::Write;
 
@@ -171,15 +172,9 @@ impl Sampler {
         }
     }
 
-    /// `Ic = 4`: write the averages to `out` and, for the NpT and Gibbs
-    /// ensembles, the density histogram to `rho_out`.
-    pub fn write(
-        &self,
-        ens: &Ensemble,
-        iensemble: usize,
-        out: &mut dyn Write,
-        mut rho_out: Option<&mut dyn Write>,
-    ) {
+    /// `Ic = 4`: write the averages to `out` (the density histogram of
+    /// the NpT and Gibbs ensembles is [`Sampler::rho_table`]).
+    pub fn write(&self, ens: &Ensemble, iensemble: usize, out: &mut dyn Write) {
         let av2 = self.av2;
         writeln!(out).unwrap();
         writeln!(out).unwrap();
@@ -210,25 +205,27 @@ impl Sampler {
             writeln!(out).unwrap();
             writeln!(out).unwrap();
         }
+    }
 
-        if iensemble == 4 || iensemble == 2 {
-            if let Some(rho) = rho_out.as_deref_mut() {
-                // CSV: the bin centre and one probability column per box.
-                let nbox = ens.nbox();
-                if nbox == 2 {
-                    writeln!(rho, "rho[A^-3],p_box1,p_box2").unwrap();
-                } else {
-                    writeln!(rho, "rho[A^-3],p").unwrap();
-                }
-                for i in 0..MAXBIN {
-                    let mut row = format!("{:e}", (i as f64 + 0.5) * DELTA);
-                    for j in 0..nbox {
-                        row.push_str(&format!(",{:e}", self.avrho1[j][i] / self.avrho2));
-                    }
-                    writeln!(rho, "{row}").unwrap();
-                }
+    /// The density histogram of the NpT and Gibbs ensembles: the bin
+    /// centre and the probability of each box (`p` for a single box,
+    /// `p_box1`/`p_box2` for Gibbs), one row per bin.
+    pub fn rho_table(&self, ens: &Ensemble) -> Table {
+        let nbox = ens.nbox();
+        let mut table = if nbox == 2 {
+            Table::new(&["rho[A^-3]", "p_box1", "p_box2"])
+        } else {
+            Table::new(&["rho[A^-3]", "p"])
+        };
+        let mut row = vec![0.0; 1 + nbox];
+        for i in 0..MAXBIN {
+            row[0] = (i as f64 + 0.5) * DELTA;
+            for j in 0..nbox {
+                row[1 + j] = self.avrho1[j][i] / self.avrho2;
             }
+            table.push_row(&row);
         }
+        table
     }
 }
 
@@ -244,7 +241,8 @@ mod tests {
         s.sample(&ens, 1);
         s.sample_mu(&mut test_ensemble(4, 8.0, 1.0, 1), 2);
         s.reset();
-        s.write(&ens, 2, &mut std::io::sink(), Some(&mut std::io::sink()));
+        s.write(&ens, 2, &mut std::io::sink());
+        s.rho_table(&ens);
         // Nothing panicked and the counters are zero again.
         assert_eq!(s.av2, 0.0);
         assert_eq!(s.avrho2, 0.0);
@@ -334,7 +332,7 @@ mod tests {
             s.sample_mu(&mut ens, 1);
         }
         let mut out = Vec::new();
-        s.write(&ens, 1, &mut out, None);
+        s.write(&ens, 1, &mut out);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Averages Box 1"));
         assert!(text.contains("<E>                  : "));
@@ -350,12 +348,13 @@ mod tests {
         s.sample_mu(&mut ens, 4);
         let mut out = Vec::new();
         let mut rho = Vec::new();
-        s.write(&ens, 4, &mut out, Some(&mut rho));
+        s.write(&ens, 4, &mut out);
+        s.rho_table(&ens).write_csv(&mut rho).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Averages Box 2"));
         let rho_text = String::from_utf8(rho).unwrap();
         let mut all = rho_text.lines();
-        assert_eq!(all.next(), Some("rho[A^-3],p_box1,p_box2"));
+        assert_eq!(all.next(), Some("rho_A^-3,p_box1,p_box2"));
         let lines: Vec<&str> = all.collect();
         assert_eq!(lines.len(), MAXBIN);
         // First bin center is 0.5*Delta.

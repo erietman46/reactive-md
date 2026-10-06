@@ -289,17 +289,17 @@ fn insertion_removal_and_volume_change_invalidate() {
         // Every chain node is reachable and every index appears
         // exactly once (the relabel of the moved particle is the
         // tricky part).
-        let mut seen = vec![false; n];
+        let mut visited = vec![false; n];
         for c in 0..sys.verlet.cell_head.len() {
             let mut k = sys.verlet.cell_head[c];
             while k >= 0 {
                 let k_usize = k as usize;
-                assert!(!seen[k_usize], "particle {k_usize} in two cells");
-                seen[k_usize] = true;
+                assert!(!visited[k_usize], "particle {k_usize} in two cells");
+                visited[k_usize] = true;
                 k = sys.verlet.cell_next[k_usize];
             }
         }
-        assert!(seen.iter().all(|&s| s), "some particle left the grid");
+        assert!(visited.iter().all(|&s| s), "some particle left the grid");
         for i in 0..n {
             let species = sys.particles[i].species;
             let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
@@ -988,21 +988,21 @@ fn check_against_a_fresh_rebuild(
         // exactly one cell ...
         let n = sys.npart();
         assert_eq!(v.cell_next.len(), n, "seed {seed}, step {step}");
-        let mut seen = vec![false; n];
+        let mut visited = vec![false; n];
         for c in 0..v.cell_head.len() {
             let mut k = v.cell_head[c];
             while k >= 0 {
                 let ku = k as usize;
                 assert!(
-                    !seen[ku],
+                    !visited[ku],
                     "seed {seed}, step {step}: particle {ku} in two cells"
                 );
-                seen[ku] = true;
+                visited[ku] = true;
                 k = v.cell_next[ku];
             }
         }
         assert!(
-            seen.iter().all(|&s| s),
+            visited.iter().all(|&s| s),
             "seed {seed}, step {step}: a particle left the grid"
         );
         // ... and its probes match the full scan (a sample per
@@ -1129,7 +1129,7 @@ fn a_checked_rebuild_after_every_move_matches_the_maintained_lists() {
     // be replayed exactly), then fresh wall-clock seeds: every run
     // explores new trajectories on top of the fixed coverage.
     let clock = clock_seed();
-    let seeds = [3u32, 17, 987654321, clock, clock.rotate_left(16)];
+    let seeds = [3u32, 17, 987_654_321, clock, clock.rotate_left(16)];
     for &seed in &seeds {
         // The single-box leg: the list stays valid, so the
         // per-move pair check is dense.

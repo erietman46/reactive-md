@@ -43,6 +43,11 @@ impl Ensemble {
     /// pressure in the internal unit `Kelvin / Angstrom^3` (convert a
     /// Pascal pressure with
     /// [`crate::units::pressure_pa_to_kelvin_per_a3`]).
+    ///
+    /// # Panics
+    ///
+    /// If the trial box shrinks below twice the largest cut-off
+    /// (`Error Volume; Rcut Is Too Smal !!!`, the FORTRAN message).
     pub fn volume_npt(&mut self, av: &mut [f64; 2], delta: f64, press: f64) {
         let boxold = self.systems[0].box_.length();
         let volold = boxold.powi(3);

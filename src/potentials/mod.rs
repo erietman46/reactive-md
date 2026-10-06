@@ -104,6 +104,12 @@ impl ForceField {
     /// `sigma_ij = (sigma_i + sigma_j)/2` and the smaller of the two
     /// cut-off radii. Mixing particles with different potential types is
     /// not supported (the simulation is single-component).
+    ///
+    /// # Panics
+    ///
+    /// If the two force fields are of different potential types, or two
+    /// Kick potentials with different parameters: mixing them is not
+    /// supported.
     pub fn combine(a: &ForceField, b: &ForceField) -> ForceField {
         match (a, b) {
             (ForceField::LennardJones(x), ForceField::LennardJones(y)) => {

@@ -263,13 +263,23 @@ pub struct SimulationInput {
 
 impl SimulationInput {
     /// The JSON schema of `input.json`, pretty printed.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: the schema of the input structs always
+    /// serializes (a bug if it does not).
     pub fn schema() -> String {
         let schema = schemars::schema_for!(SimulationInput);
         serde_json::to_string_pretty(&schema).expect("the schema serializes") + "\n"
     }
 
-    /// Validate the input with the checks of `mc.f` (same messages) plus
-    /// the structural checks of the JSON format.
+    /// Validate the input with the checks of `mc.f` plus the structural
+    /// checks of the JSON format.
+    ///
+    /// # Errors
+    ///
+    /// One `Error ...` message per failed check - the same messages as
+    /// `mc.f`, plus the structural ones.
     // The comparisons are exact on purpose: the input values must be
     // identical, not close. Reads top to bottom like mc.f.
     #[allow(clippy::float_cmp)]
@@ -427,6 +437,11 @@ impl SimulationInput {
     }
 
     /// Convert the validated input into the settings the driver uses.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`SimulationInput::validate`] rejects, plus the
+    /// force-field errors of the conversion.
     pub fn into_settings(self) -> Result<Settings, String> {
         self.validate()?;
         let sys0 = &self.systems[0];
@@ -840,6 +855,8 @@ mod tests {
     /// dispersion minimum at 3.5 A) without the bond-well shape.
     const KICK: &str = r#""BondDistance": 1.7, "BondDepth": 12027.22, "BarrierSigma": 2.6, "BarrierHeight": 1202.722, "Epsilon": 120.2722, "Sigma": 3.031088913245535, "Cutoff": 6.06217782649107, "CoordinationStrength": 5000.0, "SwitchCutoff": 2.8, "SwitchWidth": 1.0, "PenaltyWidth": 0.05"#;
 
+    // The cut-off of the explorer page's default Kick geometry, verbatim.
+    #[allow(clippy::unreadable_literal)]
     #[test]
     fn kick_potentials_are_read_with_their_own_parameters() {
         for (potential, bond) in [

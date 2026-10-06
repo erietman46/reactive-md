@@ -61,16 +61,14 @@ cast_possible_truncation = "allow"
 cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
-# Reference values are copied verbatim (explorer page, FORTRAN).
-unreadable_literal = "allow"
 # Physics notation (r, u, e, x, rc, rf, ...) and FORTRAN names in docs.
 many_single_char_names = "allow"
-similar_names = "allow"
 doc_markdown = "allow"
-# Not a published library: no must_use / errors / panics doc sections.
+# Not a published library: no must_use attributes.
 must_use_candidate = "allow"
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
-# float_cmp, too_many_lines and large_stack_arrays are guidelines: the
-# deliberate sites carry a local `#[allow]` (the test environments allow
-# float_cmp wholesale: `cfg_attr(test, ...)` in lib.rs, the tests/ files).
+# Everything else is a guideline - unreadable_literal (the reference
+# constants of units.rs and the test values), float_cmp, too_many_lines,
+# large_stack_arrays, similar_names, missing_errors_doc,
+# missing_panics_doc: the deliberate sites carry a local `#[allow]`,
+# the test environments allow float_cmp wholesale (`cfg_attr(test, ...)`
+# in lib.rs, the tests/ files).

@@ -28,6 +28,10 @@ impl Table {
     }
 
     /// Append one row (one value per column).
+    ///
+    /// # Panics
+    ///
+    /// If the row does not have one value per column.
     pub fn push_row(&mut self, row: &[f64]) {
         assert_eq!(
             row.len(),
@@ -69,6 +73,10 @@ impl Table {
     }
 
     /// Write the whole table as CSV.
+    ///
+    /// # Errors
+    ///
+    /// The I/O errors of `out`.
     pub fn write_csv(&self, out: &mut dyn Write) -> io::Result<()> {
         writeln!(out, "{}", self.csv_header())?;
         let mut row = vec![0.0; self.columns.len()];

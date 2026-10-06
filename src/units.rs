@@ -19,6 +19,10 @@
 //! (density, energy per particle, pressure), the `radial` distances and
 //! the averages of `sample.f` all map onto the conversions below.
 
+// The defining constants and conversion factors are copied verbatim
+// (CODATA, RASPA3), and so are the FORTRAN reference values of the tests.
+#![allow(clippy::unreadable_literal)]
+
 /// Boltzmann constant `kB` in J/K (SI defining constant).
 pub const KB: f64 = 1.380649e-23;
 

@@ -80,6 +80,10 @@ pub type NamedBox = (f64, Vec<String>, Vec<[f64; 3]>);
 /// simulation: the given file as-is for one box, and the box number
 /// inserted before the extension for the Gibbs ensemble
 /// (`coordold.xyz` becomes `coordold_1.xyz` / `coordold_2.xyz`).
+///
+/// # Panics
+///
+/// If the directory part of the file name is not valid UTF-8.
 pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
     if nbox == 1 {
         return file.to_string();
@@ -100,6 +104,11 @@ pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
 /// Read a simulation box from a coordinate file. Returns the box length
 /// (the cell must be cubic), the atom names and the atom positions; in a
 /// mixture the atom names identify the species of every particle.
+///
+/// # Errors
+///
+/// `Error Opening/Reading {path} !!! ...`: an unreadable file, no frame,
+/// no unit cell, or a non-cubic cell.
 // The cubic-cell check is exact on purpose: the cell must be a cube, not
 // close to one.
 #[allow(clippy::float_cmp)]
@@ -144,6 +153,10 @@ pub fn read_box_named(path: &str, format: FileFormat) -> Result<NamedBox, String
 
 /// Read a simulation box from a coordinate file. Returns the box length
 /// (the cell must be cubic) and the atom positions.
+///
+/// # Errors
+///
+/// Propagated from [`read_box_named`].
 pub fn read_box(path: &str, format: FileFormat) -> Result<(f64, Vec<[f64; 3]>), String> {
     let (box_len, _names, positions) = read_box_named(path, format)?;
     Ok((box_len, positions))
@@ -152,6 +165,11 @@ pub fn read_box(path: &str, format: FileFormat) -> Result<(f64, Vec<[f64; 3]>), 
 /// Write a simulation box (box length, atom names and positions) to a
 /// coordinate file. In a mixture every particle carries the name of its
 /// component.
+///
+/// # Errors
+///
+/// `Error Opening/Writing {path} !!! ...`: the file cannot be created
+/// or the frame cannot be written.
 pub fn write_box_named(
     path: &str,
     format: FileFormat,
@@ -166,6 +184,10 @@ pub fn write_box_named(
 /// Write a simulation box (box length and atom positions) to a coordinate
 /// file. `atom_name` is the name of the component the particles belong to
 /// (the `Name` field of the component in the input file).
+///
+/// # Errors
+///
+/// Propagated from [`write_box_named`].
 pub fn write_box(
     path: &str,
     format: FileFormat,
@@ -188,6 +210,10 @@ pub struct TrajectoryFile {
 
 impl TrajectoryFile {
     /// Create a trajectory file at `path` in the given format.
+    ///
+    /// # Errors
+    ///
+    /// `Error Opening {path} !!! ...`: the file cannot be created.
     pub fn create(path: &str, format: FileFormat) -> Result<Self, String> {
         let writer = Trajectory::create_with_format(path, format.format_kind())
             .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
@@ -199,6 +225,10 @@ impl TrajectoryFile {
 
     /// Append one frame with the given cell lengths, positions and atom
     /// names.
+    ///
+    /// # Errors
+    ///
+    /// `Error Writing {path} !!! ...`: the frame cannot be written.
     pub fn write_frame(
         &mut self,
         lengths: [f64; 3],

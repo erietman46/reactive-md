@@ -324,6 +324,9 @@ impl System {
 }
 
 #[cfg(test)]
+// The switch and penalty reference values are copied verbatim from the
+// explorer page's JavaScript.
+#[allow(clippy::unreadable_literal)]
 mod tests {
     use super::*;
     use crate::potentials::ForceField;

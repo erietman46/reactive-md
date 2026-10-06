@@ -28,6 +28,11 @@ impl Ensemble {
     /// Volume change in the Gibbs ensemble
     /// (FORTRAN `Subroutine Volume_Gibbs(Av1,Av2,Delta)`). `delta` is the
     /// maximum volume change in cubic Angstrom.
+    ///
+    /// # Panics
+    ///
+    /// If a trial box shrinks below twice the largest cut-off
+    /// (`Error Volume; Rcut Is Too Smal !!!`, the FORTRAN message).
     pub fn volume_gibbs(&mut self, av: &mut [f64; 2], delta: f64) {
         let boxold = [self.systems[0].box_.length(), self.systems[1].box_.length()];
         let volold = [boxold[0].powi(3), boxold[1].powi(3)];

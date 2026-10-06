@@ -176,7 +176,12 @@ impl ForceFieldInput {
         )
     }
 
-    /// The force field of the simulation; errors on invalid parameters.
+    /// The force field of the simulation.
+    ///
+    /// # Errors
+    ///
+    /// `Error Epsilon/Sigma/Cutoff !!! ...`: a non-finite or non-positive
+    /// parameter, or a Wang-Frenkel cut-off not beyond sigma.
     pub fn to_force_field(&self) -> Result<ForceField, String> {
         match *self {
             ForceFieldInput::LennardJones(p) => {

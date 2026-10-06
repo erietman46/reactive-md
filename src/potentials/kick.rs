@@ -71,7 +71,12 @@ impl Kick {
     /// explorer page: the middle of the range that keeps both Hermite
     /// segments monotonic (searched on the page's grid in kJ/mol, so the
     /// value matches the page). The dispersion well is the Wang-Frenkel
-    /// well `(eps_f, sigma_f, r_c)`. Errors on an inconsistent geometry.
+    /// well `(eps_f, sigma_f, r_c)`.
+    ///
+    /// # Errors
+    ///
+    /// `Error Kick !!! ...`: a non-positive parameter or an inconsistent
+    /// geometry (a bond outside the switch, a cut-off not beyond sigma).
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_lines)]
     pub fn new(
@@ -367,6 +372,9 @@ fn wf_curvature(wf: &WangFrenkel, r: f64) -> f64 {
 }
 
 #[cfg(test)]
+// The reference values (r, u, du/dr) are copied verbatim from the
+// explorer page's JavaScript.
+#[allow(clippy::unreadable_literal)]
 pub(crate) mod tests {
     use super::*;
 

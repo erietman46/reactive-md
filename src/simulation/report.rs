@@ -70,6 +70,10 @@ pub fn print_settings(input: &Settings, pdisp: f64, pswap: f64, pvol: f64) {
 /// Write one trajectory frame. Like the FORTRAN movie file the
 /// coordinates are scaled by 4 and the particles of box 2 are shifted
 /// along x, so both Gibbs boxes are visible side by side.
+///
+/// # Panics
+///
+/// If writing the frame fails.
 pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemble) {
     let nbox = ens.nbox();
     let mut positions: Vec<[f64; 3]> = Vec::new();
@@ -105,6 +109,10 @@ pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemb
 /// Write the end-of-run tables as CSV (all but `results`, which was
 /// streamed during the run) and/or as the groups of `output.h5`, as
 /// `format` selects.
+///
+/// # Panics
+///
+/// If a CSV file or `output.h5` cannot be created or written.
 pub fn write_tables(tables: &[(&str, Table)], format: OutputFormat) {
     if format.csv() {
         // results.csv was streamed during the run.
@@ -125,6 +133,10 @@ pub fn write_tables(tables: &[(&str, Table)], format: OutputFormat) {
 
 /// Write the final coordinates: one file per box, in the format of the
 /// FinalCoordinateFile given in the input.
+///
+/// # Panics
+///
+/// If writing a coordinate file fails.
 pub fn write_final_coordinates(ens: &Ensemble, file: &FileSpec) {
     let nbox = ens.nbox();
     for sys in &ens.systems {

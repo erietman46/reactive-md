@@ -47,6 +47,15 @@ fn time_seed() -> u32 {
     (d.as_secs() as u32) ^ d.subsec_nanos()
 }
 
+/// Run the simulation of `input`: the setup, the cycle loop, the report
+/// (the FORTRAN main program). Reads the restart files when asked to,
+/// writes the outputs selected in the input.
+///
+/// # Panics
+///
+/// On the I/O errors of the input and output files (the restart
+/// coordinates, `results.csv`, the final coordinates), and on an atom
+/// name in a restart file that matches no component.
 // The run driver: the cycle loop reads top to bottom, one phase after
 // the other, like the FORTRAN main program.
 #[allow(clippy::too_many_lines)]

@@ -32,15 +32,25 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 |-----------------|------------------------------------------------------|----------------------|
 | `results.csv`   | per cycle: density, energy per particle, pressure     | A^-3, K, Pa          |
 | `rho.csv`       | density histogram (NpT and Gibbs)                    | A^-3                 |
-| `radial.csv`    | radial distribution function g(r) (NVT)              | r in A, g dimensionless |
-| `output.h5`     | the three tables above as HDF5 groups                | as above, `unit` attributes |
+| `radial.csv`    | radial distribution function g(r) to the cut-off (optional `WriteRadial`, any ensemble) | r in A, g dimensionless |
+| `radial_long.csv` | full-range g(r) to half the box (optional `WriteRadialLong`, fixed-box ensembles only) | r in A, g dimensionless |
+| `output.h5`     | the tables above as HDF5 groups                | as above, `unit` attributes |
 | `traject.xyz`   | movie trajectory (XYZ or PDB, via molio)             | A                    |
 | `coordnew*.xyz` | final coordinates, one file per box                  | A                    |
 
 The tables `results`, `rho` and `radial` are written as `.csv` files
 and/or as groups of `output.h5`, chosen with the optional input field
 `"OutputFormat"`: `"CSV"`, `"HDF5"` or `"Both"` (the default; lowercase
-is accepted too). Both formats use the same column names, with the unit
+is accepted too). Both radial tables are opt-in input options:
+`"WriteRadial": true` histograms the pairs of box 1 up to the largest
+pair cut-off - valid in every ensemble (the cut-off does not depend on
+the box, also under volume moves and insertions/removals) and gathered
+from the Verlet neighbor list / cell grid (see `src/neighbors/`);
+`"WriteRadialLong": true` adds the full-range `radial_long` table, the
+FORTRAN range up to half the box over all pairs - only the fixed-box
+ensembles (NVT, MuVT) pass validation, and enabling both is legal but
+warned about (the long histogram already contains the cut-off range).
+Both formats use the same column names, with the unit
 as a suffix - one header row per `.csv` file, one 1-D dataset per column
 in the group of the same name in `output.h5` (written by the pure-Rust
 `hdf5-pure` crate, no HDF5 C library needed). Gibbs runs get
@@ -51,6 +61,7 @@ in the group of the same name in `output.h5` (written by the pure-Rust
 | `results` | `cycle`, `rho_A^-3`, `energy_per_particle_K`, `pressure_Pa`   |
 | `rho`     | `rho_A^-3` (bin centre), `p` or `p_box1`/`p_box2` (probability per bin) |
 | `radial`  | `r_A` (bin centre), `g(r)` (dimensionless)                     |
+| `radial_long` | `r_A` (bin centre), `g(r)` (dimensionless)                 |
 
 In `output.h5` every dataset with a unit also carries it as the `unit`
 attribute. In Python: `pandas.read_csv("results.csv")["pressure_Pa"]`,
@@ -286,9 +297,13 @@ cost is real work, and removing it is exactly item 1.
    measured gains. For mixtures the table has one entry per species
    pair, filled with the Lorentz-Berthelot rules.
 2. ~~**A sampling-frequency knob**~~ - *implemented* (see above): the
-   `SampleFrequency` input field. The radial histogram needs *all*
-   pairs up to half the box, so the Verlet list (item 3) does not help
-   it - this knob is its only lever.
+   `SampleFrequency` input field. The radial histogram needed *all*
+   pairs up to half the box - the Verlet list (item 3) could not help
+   it, so this knob was its only lever. Since the default `radial`
+   range shrank to the cut-off (with the optional `WriteRadialLong`
+   keeping the full range), the histogram runs on the neighbor list /
+   cell grid like the energy probes, and this knob trades statistics
+   on top.
 3. ~~**Cell-accelerated Verlet list**~~ - *implemented* (`src/neighbors/`, the
    design record below; the measured numbers replace the original
    ~3x/2x/4-6x estimates): the pair probes no longer scan all N
@@ -581,7 +596,8 @@ src/
 │                        feature muvt               (FORTRAN swap_add.f, swap_rem.f)
 ├── sampling/
 │   ├── averages.rs      ensemble averages, Widom mu        (FORTRAN sample.f)
-│   └── radial.rs        radial distribution function       (FORTRAN sample_radial.f)
+│   ├── radial.rs        radial distribution function       (FORTRAN sample_radial.f, cut-off range, list/grid-accelerated)
+│   └── radial_long.rs   full-range radial distribution function (sample_radial.f, half the box, optional WriteRadialLong)
 ├── io/
 │   ├── coords.rs        coordinate I/O via molio (extended XYZ and PDB)
 │   └── table.rs         named-column tables: the CSV and HDF5 (output.h5) writers

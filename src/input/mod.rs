@@ -25,6 +25,8 @@
 //! | —            | SampleFrequency (optional) | top level  |
 //! | —            | RandomSeed (optional)     | top level   |
 //! | —            | OutputFormat (CSV/HDF5/Both, default Both) | top level |
+//! | —            | WriteRadial (optional, default false; the `radial` table, any ensemble) | top level |
+//! | —            | WriteRadialLong (optional, default false; the extra full-range `radial_long` table, fixed-box ensembles only) | top level |
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
 //! | —            | TrajectoryFile (.xyz/.pdb) | top level |
 //! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
@@ -203,6 +205,24 @@ pub struct SimulationInput {
     /// both CSV and HDF5.
     #[serde(default)]
     pub output_format: OutputFormat,
+    /// Write the radial distribution function (the `radial` output):
+    /// the histogram of the pairs of box 1 inside the largest pair
+    /// cut-off. The cut-off does not depend on the box, so this is
+    /// valid in every ensemble - including the ones with volume moves
+    /// (NPT, Gibbs) and insertions/removals (MuVT); the table is
+    /// normalized with the final box and particle count.
+    #[serde(default)]
+    pub write_radial: bool,
+    /// Write the long-range radial distribution function (up to half
+    /// the box, the FORTRAN range) as the extra `radial_long` output
+    /// next to the default `radial` table. The bins are laid out
+    /// against half the box, so this needs an ensemble with a fixed
+    /// box (NVT, MuVT): in NPT and Gibbs the volume moves change the
+    /// range and the input is rejected. Legal together with
+    /// `WriteRadial` (a warning - the long histogram already contains
+    /// the cut-off range), but rarely worth the double cost.
+    #[serde(default)]
+    pub write_radial_long: bool,
     /// Generate an initial configuration (`Linit = .true.`); when false the
     /// coordinates are read from the file `coordold`.
     #[serde(default = "default_true")]
@@ -328,6 +348,18 @@ impl SimulationInput {
         if self.sample_frequency < 1 {
             return Err("Error SampleFrequency !!! Must be at least 1".to_string());
         }
+        // The long-range histogram bins cover half the box from reset
+        // to write, so it needs an ensemble whose box stays fixed. The
+        // cut-off-range `WriteRadial` is valid in every ensemble (the
+        // cut-off does not depend on the box).
+        if self.write_radial_long
+            && !(self.ensemble_kind == EnsembleKind::Nvt || self.ensemble_kind.is_muvt())
+        {
+            return Err(format!(
+                "Error RadialLong !!! WriteRadialLong needs a fixed box (NVT or MuVT), not the {} ensemble: its volume moves change the histogram range",
+                self.ensemble_kind.name()
+            ));
+        }
         // muVT: a single component takes its fugacity from the system's
         // ExternalPressure (like the FORTRAN Fuga field), a mixture gives
         // each component its own Fugacity.
@@ -451,6 +483,8 @@ impl SimulationInput {
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
             output_format: self.output_format,
+            write_radial: self.write_radial,
+            write_radial_long: self.write_radial_long,
             components,
             fugacities,
             temp: sys0.external_temperature,
@@ -505,6 +539,13 @@ pub struct Settings {
     pub random_seed: Option<u32>,
     /// The format(s) of the `results`/`rho`/`radial` outputs.
     pub output_format: OutputFormat,
+    /// Write the radial distribution function (`radial`, the pairs of
+    /// box 1 inside the largest pair cut-off); valid in every ensemble.
+    pub write_radial: bool,
+    /// Write the long-range radial distribution function (`radial_long`,
+    /// up to half the box) next to the default cut-off-range `radial`
+    /// table; only the fixed-box ensembles (NVT, MuVT) pass validation.
+    pub write_radial_long: bool,
     /// The simulated components: name, mass and force field of each
     /// particle species. Pairs combine with the Lorentz-Berthelot rules.
     pub components: Vec<Component>,
@@ -663,6 +704,101 @@ mod tests {
             "\"SimulationType\": \"MonteCarlo\",\n    \"OutputFormat\": \"NetCDF\",",
         );
         assert!(serde_json::from_str::<SimulationInput>(&bad).is_err());
+    }
+
+    #[test]
+    fn radial_outputs_are_off_by_default_and_opt_in() {
+        // The default run writes no radial table.
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert!(!settings.write_radial);
+        assert!(!settings.write_radial_long);
+        // Each is an input option (any ensemble for WriteRadial).
+        let with = |field: &str| {
+            NVT.replace(
+                "\"SimulationType\": \"MonteCarlo\",",
+                &format!("\"SimulationType\": \"MonteCarlo\",\n    \"{field}\": true,"),
+            )
+        };
+        let settings = parse(&with("WriteRadial")).into_settings().expect("valid input");
+        assert!(settings.write_radial);
+        let settings = parse(&with("WriteRadialLong"))
+            .into_settings()
+            .expect("valid input");
+        assert!(settings.write_radial_long);
+        // Both on at once is legal (the driver warns, then continues).
+        let both = with("WriteRadial").replace(
+            "\"WriteRadial\": true,",
+            "\"WriteRadial\": true,\n    \"WriteRadialLong\": true,",
+        );
+        let settings = parse(&both).into_settings().expect("valid input");
+        assert!(settings.write_radial && settings.write_radial_long);
+    }
+
+    #[test]
+    fn radial_long_needs_a_fixed_box() {
+        // NVT: the box is fixed, the long range is valid.
+        let nvt = NVT.replace(
+            "\"SimulationType\": \"MonteCarlo\",",
+            "\"SimulationType\": \"MonteCarlo\",\n    \"WriteRadialLong\": true,",
+        );
+        parse(&nvt).into_settings().expect("NVT has a fixed box");
+        // NPT: the volume moves change the box - rejected.
+        expect_error(&nvt.replace("\"NVT\"", "\"NPT\""), "Error RadialLong !!!");
+        // Gibbs: same, in both boxes.
+        let gibbs = r#"{
+    "SimulationType": "MonteCarlo",
+    "Ensemble": "Gibbs",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "WriteRadialLong": true,
+    "Systems": [
+            {
+                "Type": "Box",
+                "BoxLengths": [8.0, 8.0, 8.0],
+                "ExternalTemperature": 0.7
+            },
+            {
+                "Type": "Box",
+                "BoxLengths": [9.0, 9.0, 9.0],
+                "ExternalTemperature": 0.7
+            }
+    ],
+    "Components": [
+        {
+            "Name": "LJ",
+            "CreateNumberOfMolecules": 256,
+            "MaximumDisplacement": 0.5
+        }
+    ]
+}"#;
+        expect_error(gibbs, "Error RadialLong !!!");
+        // The cut-off-range WriteRadial stays valid in the volume-move
+        // ensembles: the cut-off does not depend on the box.
+        let npt = nvt
+            .replace("\"WriteRadialLong\": true,", "\"WriteRadial\": true,")
+            .replace("\"NVT\"", "\"NPT\"");
+        parse(&npt).into_settings().expect("WriteRadial fits any ensemble");
+        let gibbs_radial = gibbs.replace("\"WriteRadialLong\": true,", "\"WriteRadial\": true,");
+        parse(&gibbs_radial)
+            .into_settings()
+            .expect("WriteRadial fits any ensemble");
+    }
+
+    #[test]
+    #[cfg(feature = "muvt")]
+    fn radial_long_is_valid_in_muvt() {
+        // muVT keeps its box fixed, so the long range is valid there.
+        // The single component takes its fugacity from the system's
+        // ExternalPressure.
+        let text = NVT
+            .replace("\"NVT\"", "\"MuVT\"")
+            .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e5")
+            .replace(
+                "\"SimulationType\": \"MonteCarlo\",",
+                "\"SimulationType\": \"MonteCarlo\",\n    \"WriteRadialLong\": true,",
+            );
+        let settings = parse(&text).into_settings().expect("MuVT has a fixed box");
+        assert!(settings.write_radial_long);
     }
 
     #[test]

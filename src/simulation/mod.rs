@@ -11,7 +11,9 @@
 //! `coordold_1.xyz`/`coordold_2.xyz` in the Gibbs ensemble), the movie
 //! trajectory `traject.xyz`/`traject.pdb`, and the final state
 //! `coordnew.xyz` (per box like the restart file). The numeric output
-//! tables `results`, `rho` and `radial` are written to the working
+//! tables `results`, `rho` and `radial` (plus the optional `radial_long`;
+//! both radial tables are opt-in via `WriteRadial` / `WriteRadialLong`,
+//! the long one only for the fixed-box ensembles) are written to the working
 //! directory as `results.csv`/`rho.csv`/`radial.csv` (one named column per
 //! quantity, units in the names) and/or as groups of `output.h5`, as the
 //! input's `OutputFormat` selects (default both).
@@ -30,7 +32,7 @@ pub mod report;
 use crate::input::{EnsembleKind, Settings};
 use crate::io::coords;
 use crate::io::table::Table;
-use crate::sampling::{RadialSampler, Sampler};
+use crate::sampling::{RadialLongSampler, RadialSampler, Sampler};
 use crate::system::Ensemble;
 use crate::units;
 use std::fs::File;
@@ -134,6 +136,14 @@ pub fn run(input: Settings) {
     pvol /= dummy;
 
     report::print_settings(&input, pdisp, pswap, pvol);
+
+    // Both radial outputs on at once is legal but redundant: the long
+    // histogram already contains the cut-off range of the default
+    // one. Warn, then continue - the user asked for both.
+    if input.write_radial && input.write_radial_long {
+        println!();
+        println!("Warning !!! WriteRadial and WriteRadialLong are both enabled: the RadialLong histogram already covers the Radial range up to the cut-off, so the extra statistics rarely pay for the double sampling cost. Continuing with both.");
+    }
 
     // The swap probability is cumulative with the volume probability.
     pswap += pvol;
@@ -257,10 +267,22 @@ pub fn run(input: Settings) {
     println!();
     println!();
 
-    let mut radial = RadialSampler::new();
+    // The radial distribution function, both opt-in outputs:
+    // WriteRadial histograms the pairs of box 1 inside the largest
+    // pair cut-off - valid in every ensemble (the cut-off does not
+    // depend on the box, a too small box is rejected at input anyway)
+    // and served by the Verlet list / cell grid; WriteRadialLong adds
+    // the full-range (half the box, all pairs) histogram of the
+    // FORTRAN code, restricted by the input validation to the
+    // fixed-box ensembles (NVT, MuVT).
+    let mut radial = input.write_radial.then(RadialSampler::new);
+    let mut radial_long = input.write_radial_long.then(RadialLongSampler::new);
     let mut sampler = Sampler::new(input.components.len());
-    if input.ensemble == EnsembleKind::Nvt {
-        radial.reset(&ens);
+    if let Some(r) = radial.as_mut() {
+        r.reset(&ens);
+    }
+    if let Some(r) = radial_long.as_mut() {
+        r.reset(&ens);
     }
     sampler.reset();
 
@@ -342,8 +364,17 @@ pub fn run(input: Settings) {
         if icycle > input.ninit && (icycle - input.ninit) % input.sample_frequency == 0 {
             sampler.sample(&ens, input.ensemble.id());
 
-            if input.ensemble == EnsembleKind::Nvt {
-                radial.sample(&ens);
+            // The radial histograms (opt-in; any ensemble - the
+            // cut-off range does not depend on the box).
+            if let Some(r) = radial.as_mut() {
+                // The accelerated histogram reads the Verlet list /
+                // the cell grid: the moves kept them fresh, so this
+                // is the same O(1) check the probes do.
+                ens.systems[0].ensure_neighbor_list(input.deltax);
+                r.sample(&ens);
+            }
+            if let Some(r) = radial_long.as_mut() {
+                r.sample(&ens);
             }
             sampler.sample_mu(&mut ens, input.ensemble.id());
         }
@@ -382,8 +413,11 @@ pub fn run(input: Settings) {
     // and Gibbs) as CSV, and - for an HDF5 OutputFormat - all tables
     // with the per-cycle results in output.h5, one group per table.
     let mut tables = vec![("results", results_table)];
-    if input.ensemble == EnsembleKind::Nvt {
-        tables.push(("radial", radial.table(&ens)));
+    if let Some(r) = &radial {
+        tables.push(("radial", r.table(&ens)));
+    }
+    if let Some(r) = &radial_long {
+        tables.push(("radial_long", r.table(&ens)));
     }
     if matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
         tables.push(("rho", sampler.rho_table(&ens)));

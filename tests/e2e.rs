@@ -175,9 +175,12 @@ fn nvt_ensemble() {
     let (dir, stdout) = run_case(
         "nvt",
         &input,
-        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
+        &["traject.xyz", "results.csv", "coordnew.xyz"],
         true,
     );
+    // The radial tables are opt-in: without WriteRadial none is written.
+    assert!(!dir.join("radial.csv").exists(), "radial.csv must be opt-in");
+    assert!(!dir.join("radial_long.csv").exists(), "radial_long.csv must be opt-in");
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, LIQUID_N);
     assert_eq!(box_len, LIQUID_BOX.parse::<f64>().unwrap());
@@ -220,7 +223,7 @@ fn nvt_ensemble_large_system_1024() {
     let (dir, stdout) = run_case(
         "nvt-1024",
         &input,
-        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
+        &["traject.xyz", "results.csv", "coordnew.xyz"],
         true,
     );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -268,6 +271,9 @@ fn npt_ensemble() {
     // equilibrium is a gas at a much larger volume, so the box expands
     // (shrinking below twice the cut-off would abort the run). The
     // volume probability is small because a volume move costs O(N^2).
+    // WriteRadial is on: the cut-off range does not depend on the box,
+    // so the histogram survives the volume moves - the radial output
+    // fits any ensemble.
     let input = json(
         "NPT",
         NPART,
@@ -280,11 +286,21 @@ fn npt_ensemble() {
             "MaximumVolumeChange": 500.0"#,
         ),
         ARGON_LJ,
+    )
+    .replace(
+        "\"NumberOfInitializationCycles\": 100,",
+        "\"NumberOfInitializationCycles\": 100,\n    \"WriteRadial\": true,",
     );
     let (dir, _) = run_case(
         "npt",
         &input,
-        &["traject.xyz", "results.csv", "coordnew.xyz", "rho.csv"],
+        &[
+            "traject.xyz",
+            "results.csv",
+            "coordnew.xyz",
+            "rho.csv",
+            "radial.csv",
+        ],
         false,
     );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -399,7 +415,7 @@ fn wang_frenkel_potential() {
     let (dir, stdout) = run_case(
         "wangfrenkel",
         &input,
-        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
+        &["traject.xyz", "results.csv", "coordnew.xyz"],
         false,
     );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -638,19 +654,140 @@ fn sample_frequency_reduces_the_number_of_samples() {
     )
     .replace(
         "\"NumberOfInitializationCycles\": 100,",
-        "\"NumberOfInitializationCycles\": 100,\n    \"SampleFrequency\": 10,",
+        "\"NumberOfInitializationCycles\": 100,\n    \"WriteRadial\": true,\n    \"SampleFrequency\": 10,",
     );
     let (dir, stdout) = run_case(
         "samplefreq",
         &input,
-        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
+        &[
+            "traject.xyz",
+            "results.csv",
+            "coordnew.xyz",
+            "radial.csv",
+        ],
         false,
     );
     let n = report_value(&stdout, "<N>");
     assert_eq!(n as usize, LIQUID_N, "N is constant in NVT");
-    // The Radial histogram is written (NVT) and non-empty.
+    // The Radial histogram is written (opt-in via WriteRadial) and non-empty.
     let radial = std::fs::read_to_string(dir.join("radial.csv")).unwrap();
     assert!(radial.lines().count() > 100);
+}
+
+/// The largest `r` value (the last row, first column) of a radial table.
+fn last_r(table: &str) -> f64 {
+    table
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn write_radial_and_radial_long_are_optional_outputs() {
+    // The `radial` histogram covers the cut-off (8.5 A), the
+    // `WriteRadialLong` one the full FORTRAN range (half the box,
+    // 11.7 A). Each is opt-in; both on at once is legal (warned
+    // about, then calculated).
+    let base = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    );
+    let with_options = |options: &str| {
+        base.replace(
+            "\"NumberOfInitializationCycles\": 100,",
+            &format!("\"NumberOfInitializationCycles\": 100,\n    {options}"),
+        )
+    };
+
+    // WriteRadial alone: the cut-off range, no long table.
+    let (dir, stdout) = run_case(
+        "radial",
+        &with_options("\"WriteRadial\": true,"),
+        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
+        false,
+    );
+    assert!(stdout.contains("Write Radial         : true"));
+    assert!(stdout.contains("Write Radial Long    : false"));
+    assert!(!dir.join("radial_long.csv").exists(), "radial_long must be opt-in");
+    let radial = std::fs::read_to_string(dir.join("radial.csv")).unwrap();
+    assert!(radial.lines().count() > 100);
+    assert!(last_r(&radial) < 8.5, "radial r_max = {}", last_r(&radial));
+
+    // Both: warned about, then both tables are written; the long
+    // range reaches half the box.
+    let (dir, stdout) = run_case(
+        "radial_long",
+        &with_options("\"WriteRadial\": true,\n    \"WriteRadialLong\": true,"),
+        &[
+            "traject.xyz",
+            "results.csv",
+            "coordnew.xyz",
+            "radial.csv",
+            "radial_long.csv",
+        ],
+        false,
+    );
+    assert!(
+        stdout.contains("Warning !!! WriteRadial and WriteRadialLong are both enabled"),
+        "both radial outputs must warn"
+    );
+    let radial = std::fs::read_to_string(dir.join("radial.csv")).unwrap();
+    let radial_long = std::fs::read_to_string(dir.join("radial_long.csv")).unwrap();
+    // Both tables have the same number of bins.
+    assert!(radial.lines().count() > 100);
+    assert_eq!(radial.lines().count(), radial_long.lines().count());
+    // The default range ends at the cut-off, the long one at half the box.
+    assert!(last_r(&radial) < 8.5, "radial r_max = {}", last_r(&radial));
+    assert!(
+        last_r(&radial_long) > 11.0 && last_r(&radial_long) < 11.7,
+        "radial_long r_max = {}",
+        last_r(&radial_long)
+    );
+}
+
+#[test]
+fn radial_long_needs_a_fixed_box() {
+    // WriteRadialLong in NPT: the volume moves change the box, so the
+    // input is rejected - nothing runs.
+    let input = json(
+        "NPT",
+        NPART,
+        &box_json(
+            "20.0",
+            "300.0",
+            r#",
+            "ExternalPressure": 1.0e5,
+            "VolumeChangeProbability": 0.01,
+            "MaximumVolumeChange": 500.0"#,
+        ),
+        ARGON_LJ,
+    )
+    .replace(
+        "\"NumberOfInitializationCycles\": 100,",
+        "\"NumberOfInitializationCycles\": 100,\n    \"WriteRadialLong\": true,",
+    );
+    let dir = std::env::temp_dir().join("mc_e2e_radial_long_npt");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("input.json"), &input).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("input.json")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "NPT must reject WriteRadialLong");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Error RadialLong !!!"),
+        "unexpected error: {stderr}"
+    );
 }
 
 /// A binary Ar/Xe Lennard-Jones mixture (the components combine with the
@@ -726,7 +863,7 @@ fn binary_mixture_nvt_and_restart() {
     let (dir, stdout) = run_case(
         "mixture",
         &input,
-        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
+        &["traject.xyz", "results.csv", "coordnew.xyz"],
         false,
     );
 
@@ -847,7 +984,9 @@ fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
     let with_format = |format: &str| {
         base.replace(
             "\"RandomSeed\": 42,",
-            &format!("\"RandomSeed\": 42,\n    \"OutputFormat\": \"{format}\","),
+            &format!(
+                "\"RandomSeed\": 42,\n    \"OutputFormat\": \"{format}\",\n    \"WriteRadial\": true,"
+            ),
         )
     };
 

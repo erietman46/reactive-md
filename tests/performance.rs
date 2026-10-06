@@ -11,7 +11,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use mc::sampling::RadialSampler;
+use mc::sampling::{RadialLongSampler, RadialSampler};
 use mc::potentials::ForceField;
 use mc::system::{Component, Ensemble, Particle};
 use mc::units;
@@ -179,19 +179,34 @@ fn performance_report_of_the_hot_functions() {
         assert!(per_sweep < 60.0, "a Gibbs sweep took {per_sweep:.4} s");
     }
 
-    // The radial distribution: histogram all pairs.
+    // The radial distribution: the cut-off histogram from the Verlet
+    // list (the accelerated default; a 40 A box keeps the list active),
+    // and the long range (all pairs, the O(N^2) full scan).
     {
-        let ens = argon_ensemble(1, 256);
+        let mut ens = argon_ensemble_in(40.0, 1, 256);
         let mut radial = RadialSampler::new();
+        radial.reset(&ens);
+        ens.systems[0].ensure_neighbor_list(0.5);
+        let per_call = time(20, || {
+            black_box(radial.sample(&ens));
+        });
+        report.push_str(&format!(
+            "radial (256 particles, list): {:8.1} ms/sample\n",
+            per_call * 1e3
+        ));
+        assert!(per_call < 10.0, "radial took {per_call:.4} s per sample");
+
+        let ens = argon_ensemble(1, 256);
+        let mut radial = RadialLongSampler::new();
         radial.reset(&ens);
         let per_call = time(20, || {
             black_box(radial.sample(&ens));
         });
         report.push_str(&format!(
-            "radial (256 particles): {:8.1} ms/sample\n",
+            "radial (256 particles, long): {:8.1} ms/sample\n",
             per_call * 1e3
         ));
-        assert!(per_call < 10.0, "radial took {per_call:.4} s per sample");
+        assert!(per_call < 10.0, "radial long took {per_call:.4} s per sample");
     }
 
     println!("\n=== performance report (debug profile; run `cargo bench` for statistics) ===");

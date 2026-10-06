@@ -52,6 +52,8 @@ pub fn print_settings(input: &Settings, pdisp: f64, pswap: f64, pvol: f64) {
         input.trajectory.format.name()
     );
     println!("Output Format        : {}", input.output_format.name());
+    println!("Write Radial         : {}", input.write_radial);
+    println!("Write Radial Long    : {}", input.write_radial_long);
     println!(
         "Final Coord. File    : {} ({})",
         input.final_coordinates.path,

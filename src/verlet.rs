@@ -2115,4 +2115,435 @@ mod tests {
             ens.systems[0].vtotal
         );
     }
+
+    // The trajectory test of the whole invalidation workflow against a
+    // reference rebuild after every trial move
+    // (`a_checked_rebuild_after_every_move_matches_the_maintained_lists`
+    // and its helpers).
+
+    /// The maximum displacement per axis of the trajectory legs below
+    /// (the policy both the moves and the per-move check derive the
+    /// list radius from).
+    const CHECK_DELTA: f64 = 0.5;
+    /// The maximum volume change of the trajectory volume moves (A^3):
+    /// tiny against the 40 A box, so accepted rescales fold into the
+    /// skin budget instead of invalidating - exactly the workflow
+    /// under test.
+    const CHECK_DELTA_V: f64 = 600.0;
+    /// The box edge of the trajectory legs. The 8.5 A cut-off with the
+    /// default skin puts ~20% of this box in the list sphere, far
+    /// under `MAX_LIST_FRACTION`: the list stays active through the
+    /// volume moves.
+    const CHECK_BOX: f64 = 40.0;
+
+    /// A wall-clock seed (the `System_Clock` seeding of the driver):
+    /// the trajectory test mixes fixed, reproducible seeds with fresh
+    /// ones per run, so repeated runs keep exploring new trajectories.
+    /// Every assertion names its seed, so a find that only a clock-seed
+    /// run hits can be replayed deterministically by pinning that
+    /// seed.
+    fn clock_seed() -> u32 {
+        let d = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        (d.as_secs() as u32) ^ d.subsec_nanos()
+    }
+
+    /// An argon ensemble like [`argon`], but with per-run seeds and any
+    /// number of boxes: `counts[b]` particles on a jittered simple
+    /// cubic lattice in box `b`. The trajectory RNG is seeded `seed`,
+    /// the jitter draws from its own stream derived from it, so the
+    /// whole run - the start box and the trajectory - depends on the
+    /// seed alone.
+    fn argon_boxes(counts: &[usize], box_len: f64, seed: u32) -> Ensemble {
+        let component = Component {
+            name: "Ar".to_string(),
+            mass: 39.948,
+            force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
+        };
+        let lengths: Vec<f64> = counts.iter().map(|_| box_len).collect();
+        let mut ens = Ensemble::new(&lengths, 87.3, seed, &[component.clone()]);
+        let mut jitter = Mt::new(seed.rotate_left(13) | 1);
+        for (b, &npart) in counts.iter().enumerate() {
+            let n = (npart as f64).cbrt().ceil() as usize;
+            let step = box_len / n as f64;
+            let mut i = 0;
+            for ix in 0..n {
+                for iy in 0..n {
+                    for iz in 0..n {
+                        if i < npart {
+                            let mut position = [
+                                (ix as f64 + 0.5) * step,
+                                (iy as f64 + 0.5) * step,
+                                (iz as f64 + 0.5) * step,
+                            ];
+                            for c in &mut position {
+                                *c = (*c + (jitter.random::<f64>() - 0.5) * 2.0)
+                                    .rem_euclid(box_len);
+                            }
+                            ens.systems[b].add_particle(Particle::new(
+                                "Ar",
+                                position,
+                                component.force_field,
+                                0,
+                            ));
+                            i += 1;
+                        }
+                    }
+                }
+            }
+        }
+        ens
+    }
+
+    /// The pre-move state of one system: what the event classification
+    /// of the move that follows compares against.
+    struct Before {
+        npart: usize,
+        bl: f64,
+        valid: bool,
+        scale: f64,
+        rebuilds: u64,
+    }
+
+    fn before_of(sys: &System) -> Before {
+        Before {
+            npart: sys.npart(),
+            bl: sys.box_.length(),
+            valid: sys.verlet.valid,
+            scale: sys.verlet.volume_scale_since_rebuild,
+            rebuilds: sys.verlet.rebuilds,
+        }
+    }
+
+    /// What one trajectory leg exercised: the per-move check counts its
+    /// tiers, so the test can assert the coverage it promised - a leg
+    /// that silently degrades to no rebuilds or no dirty windows fails
+    /// instead of testing nothing.
+    #[derive(Default)]
+    struct Trajectory {
+        servable_checks: usize,
+        dirty_checks: usize,
+        rebuilds: u64,
+        folds: usize,
+    }
+
+    /// The implemented invalidation workflow, asserted from the state
+    /// change one move produced in one system:
+    /// - an accepted swap dirties the index-based list (the packed
+    ///   particle array reordered under it) and leaves the grid live;
+    /// - a drift-triggered rebuild leaves a valid list with zeroed
+    ///   drift counters and a reset volume budget;
+    /// - an accepted volume move never invalidates: the rescale folds
+    ///   into the drift budget (the net scale times the counters).
+    fn check_workflow_event(
+        sys: &System,
+        was: &Before,
+        stats: &mut Trajectory,
+        seed: u32,
+        step: usize,
+    ) {
+        let v = &sys.verlet;
+        assert!(
+            v.grid_valid,
+            "seed {seed}, step {step}: only init invalidates the grid wholesale"
+        );
+        let swapped = sys.npart() != was.npart;
+        let rescaled = (sys.box_.length() - was.bl).abs() > 1e-12;
+        let rebuilt = v.rebuilds != was.rebuilds;
+        if swapped {
+            // (A swap whose ensure rebuilt first and then accepted
+            // counts here too: the acceptance re-dirtied the fresh
+            // list.)
+            assert!(
+                !v.valid,
+                "seed {seed}, step {step}: an accepted swap must dirty the list"
+            );
+        } else if rebuilt {
+            assert!(
+                v.valid,
+                "seed {seed}, step {step}: a rebuild must leave a valid list"
+            );
+            // The rebuild ran at the move's own ensure, before the
+            // probe: at most one accepted displacement's drift
+            // (sqrt(3)*delta) can have accumulated since.
+            assert!(
+                v.displacement_max <= SQRT_3 * CHECK_DELTA + 1e-12,
+                "seed {seed}, step {step}: {} since the in-move rebuild",
+                v.displacement_max
+            );
+            assert_eq!(
+                v.volume_scale_since_rebuild, 1.0,
+                "seed {seed}, step {step}"
+            );
+            stats.rebuilds += 1;
+        }
+        if rescaled {
+            assert_eq!(
+                v.valid, was.valid,
+                "seed {seed}, step {step}: a rescale folds into the budget, it never invalidates"
+            );
+            let df = sys.box_.length() / was.bl;
+            assert!(
+                (v.volume_scale_since_rebuild - was.scale * df).abs() < 1e-12,
+                "seed {seed}, step {step}: the fold must scale the budget by {df}"
+            );
+            stats.folds += 1;
+        }
+    }
+
+    /// The per-move "checking rebuild": a reference neighbor list
+    /// rebuilt from scratch after every trial move - the brute-force
+    /// pairs, the same reference the
+    /// `rebuild_matches_the_bruteforce_neighbors` test validates the
+    /// production rebuild against, and so the stronger, independent
+    /// checker - compared against what the system actually maintains.
+    ///
+    /// While the list is servable (the freshness bound `epart_list`
+    /// debug-asserts), the two must agree on every pair a full-size
+    /// trial probe can reach: the maintained entries within
+    /// `radius - 2*threshold` are exactly the checked pairs within it.
+    /// (The raw arrays deliberately differ beyond that - the skin is
+    /// the amortization: extra entries the probe filters by its
+    /// cut-offs, a rebuild only when the budget is spent.) While the
+    /// list is dirty - an accepted swap reordered the particle array -
+    /// the live cell grid serves instead: its chains must hold every
+    /// particle exactly once, and its probes must match the full
+    /// scan. A valid-but-spent list (the acceptance just ate the last
+    /// of the budget; the next move's ensure rebuilds before any
+    /// probe) is the production contract, left alone here.
+    fn check_against_a_fresh_rebuild(
+        sys: &System,
+        stats: &mut Trajectory,
+        rng: &mut Mt,
+        seed: u32,
+        step: usize,
+    ) {
+        let v = &sys.verlet;
+        // This geometry keeps the list sphere far under
+        // MAX_LIST_FRACTION: the disabled tier must never engage.
+        assert!(
+            v.grid_valid,
+            "seed {seed}, step {step}: the list must stay active in this geometry"
+        );
+        let servable = v.valid
+            && v.volume_scale_since_rebuild * v.radius - 2.0 * v.displacement_max
+                >= v.radius - 2.0 * v.threshold;
+        if servable {
+            // Every pair a trial probe at a full displacement can
+            // reach, against the maintained list.
+            let reach = v.radius - 2.0 * v.threshold;
+            let bl = sys.box_.length();
+            for i in 0..sys.npart() {
+                let pi = sys.particles[i].position;
+                let mut served: Vec<u32> = v
+                    .neighbors_of(i)
+                    .iter()
+                    .filter(|&&k| {
+                        image_distance2(pi, sys.particles[k as usize].position, bl)
+                            < reach * reach
+                    })
+                    .copied()
+                    .collect();
+                served.sort_unstable();
+                assert_eq!(
+                    served,
+                    brute_neighbors(sys, i, reach),
+                    "seed {seed}, step {step}, particle {i}: the list must serve \
+                     exactly the pairs of the checked rebuild"
+                );
+            }
+            stats.servable_checks += 1;
+        } else if !v.valid {
+            // The dirty tier: the grid serves. Every particle sits in
+            // exactly one cell ...
+            let n = sys.npart();
+            assert_eq!(v.cell_next.len(), n, "seed {seed}, step {step}");
+            let mut seen = vec![false; n];
+            for c in 0..v.cell_head.len() {
+                let mut k = v.cell_head[c];
+                while k >= 0 {
+                    let ku = k as usize;
+                    assert!(
+                        !seen[ku],
+                        "seed {seed}, step {step}: particle {ku} in two cells"
+                    );
+                    seen[ku] = true;
+                    k = v.cell_next[ku];
+                }
+            }
+            assert!(
+                seen.iter().all(|&s| s),
+                "seed {seed}, step {step}: a particle left the grid"
+            );
+            // ... and its probes match the full scan (a sample per
+            // move; the whole-box pair check runs in the servable
+            // windows, which the swap acceptances keep short).
+            for _ in 0..8 {
+                if n == 0 {
+                    break;
+                }
+                let i = (rng.random::<f64>() * n as f64) as usize % n;
+                let species = sys.particles[i].species;
+                let position = sys.particles[i].position;
+                let (vr, ur) = sys.epart_list(i, position, species); // dirty: the grid path
+                let (vf, uf) = sys.epart(position, Some(i), species);
+                assert!(
+                    (ur - uf).abs() < 1e-9 * (1.0 + uf.abs()),
+                    "seed {seed}, step {step}, probe {i}: grid {ur} vs full {uf}"
+                );
+                assert!(
+                    (vr - vf).abs() < 1e-9 * (1.0 + vf.abs()),
+                    "seed {seed}, step {step}, probe {i}: grid {vr} vs full {vf}"
+                );
+            }
+            stats.dirty_checks += 1;
+        }
+    }
+
+    /// The single-box leg: displacement and NpT volume moves - no
+    /// insertions or removals, so the list stays valid and the
+    /// per-move pair check runs on almost every step. 1200 steps
+    /// (600 displacements, 600 volume moves), 32 particles.
+    fn npt_trajectory(seed: u32) -> Trajectory {
+        let mut ens = argon_boxes(&[32], CHECK_BOX, seed);
+        ens.max_displacement = CHECK_DELTA;
+        // The list building against the existing (jittered) box.
+        for sys in &mut ens.systems {
+            sys.ensure_neighbor_list(CHECK_DELTA);
+            assert!(sys.verlet.valid, "seed {seed}: the list must be active");
+        }
+        let press = crate::units::pressure_pa_to_kelvin_per_a3(1.0e5);
+        let mut av_move = [0.0; 2];
+        let mut av_vol = [0.0; 2];
+        let mut stats = Trajectory::default();
+        let mut probe_rng = Mt::new(seed.rotate_left(7) | 1);
+        let npart = ens.npart();
+        for step in 0..1200 {
+            let was: Vec<Before> = ens.systems.iter().map(before_of).collect();
+            if step % 2 == 0 {
+                ens.move_particle(&mut av_move, CHECK_DELTA);
+            } else {
+                ens.volume_npt(&mut av_vol, CHECK_DELTA_V, press);
+            }
+            assert_eq!(ens.npart(), npart, "seed {seed}, step {step}");
+            for (b, sys) in ens.systems.iter().enumerate() {
+                check_workflow_event(sys, &was[b], &mut stats, seed, step);
+                check_against_a_fresh_rebuild(sys, &mut stats, &mut probe_rng, seed, step);
+            }
+        }
+        // Every move option of the leg engaged.
+        assert_eq!(av_move[1], 600.0, "seed {seed}");
+        assert!(av_move[0] > 0.0, "seed {seed}: no displacement accepted");
+        assert_eq!(av_vol[1], 600.0, "seed {seed}");
+        assert!(av_vol[0] > 0.0, "seed {seed}: no volume move accepted");
+        stats
+    }
+
+    /// The Gibbs leg: displacement, particle-swap and volume moves -
+    /// all the active move options - on a two-box ensemble, so the
+    /// swap acceptances dirty the list and the grid tier serves until
+    /// the drift budget triggers the next rebuild. 1500 steps (900
+    /// displacements, 300 swaps, 300 volume moves), 24 + 24 particles.
+    fn gibbs_trajectory(seed: u32) -> Trajectory {
+        let mut ens = argon_boxes(&[24, 24], CHECK_BOX, seed);
+        ens.max_displacement = CHECK_DELTA;
+        // The list building against the existing (jittered) boxes.
+        for sys in &mut ens.systems {
+            sys.ensure_neighbor_list(CHECK_DELTA);
+            assert!(sys.verlet.valid, "seed {seed}: the list must be active");
+        }
+        let mut av_move = [0.0; 2];
+        let mut av_swap = [0.0; 2];
+        let mut av_vol = [0.0; 2];
+        let mut stats = Trajectory::default();
+        let mut probe_rng = Mt::new(seed.rotate_left(11) | 1);
+        let npart = ens.npart();
+        for step in 0..1500 {
+            let was: Vec<Before> = ens.systems.iter().map(before_of).collect();
+            match step % 5 {
+                0..=2 => ens.move_particle(&mut av_move, CHECK_DELTA),
+                3 => ens.swap_gibbs(&mut av_swap),
+                _ => ens.volume_gibbs(&mut av_vol, CHECK_DELTA_V),
+            }
+            assert_eq!(
+                ens.npart(), npart,
+                "seed {seed}, step {step}: swaps conserve particles"
+            );
+            for (b, sys) in ens.systems.iter().enumerate() {
+                check_workflow_event(sys, &was[b], &mut stats, seed, step);
+                check_against_a_fresh_rebuild(sys, &mut stats, &mut probe_rng, seed, step);
+            }
+        }
+        // Every move option of the leg engaged. (An empty donor box
+        // returns before the Metropolis test, so the swap attempts are
+        // a floor, not an exact count.)
+        assert_eq!(av_move[1], 900.0, "seed {seed}");
+        assert!(av_move[0] > 0.0, "seed {seed}: no displacement accepted");
+        assert!(av_swap[1] >= 250.0, "seed {seed}: the swaps barely ran");
+        assert!(
+            av_swap[0] > 0.0,
+            "seed {seed}: no swap accepted - the dirty tier never engaged"
+        );
+        assert_eq!(av_vol[1], 300.0, "seed {seed}");
+        assert!(
+            av_vol[0] > 0.0,
+            "seed {seed}: no volume move accepted - the fold never engaged"
+        );
+        stats
+    }
+
+    #[test]
+    fn a_checked_rebuild_after_every_move_matches_the_maintained_lists() {
+        // Deterministic seeds first (a failure names its seed and can
+        // be replayed exactly), then fresh wall-clock seeds: every run
+        // explores new trajectories on top of the fixed coverage.
+        let clock = clock_seed();
+        let seeds = [3u32, 17, 987654321, clock, clock.rotate_left(16)];
+        for &seed in &seeds {
+            // The single-box leg: the list stays valid, so the
+            // per-move pair check is dense.
+            let npt = npt_trajectory(seed);
+            assert!(
+                npt.servable_checks > 900,
+                "seed {seed}: the pair check ran on {} of 1200 steps",
+                npt.servable_checks
+            );
+            assert!(
+                npt.rebuilds >= 1,
+                "seed {seed}: no drift-triggered rebuild in 600 displacement moves"
+            );
+            assert!(npt.folds > 0, "seed {seed}: no accepted volume move");
+            assert_eq!(
+                npt.dirty_checks, 0,
+                "seed {seed}: no swaps here, the list must never go dirty"
+            );
+
+            // The Gibbs leg: all move options, the dirty tier and the
+            // drift-triggered rebuilds alternating.
+            let gibbs = gibbs_trajectory(seed);
+            assert!(
+                gibbs.servable_checks > 0,
+                "seed {seed}: the pair check never ran on a servable list"
+            );
+            assert!(
+                gibbs.dirty_checks > 0,
+                "seed {seed}: no dirty window - the swap workflow never engaged"
+            );
+            assert!(gibbs.rebuilds >= 1, "seed {seed}: no rebuild");
+            assert!(gibbs.folds > 0, "seed {seed}: no fold");
+
+            println!(
+                "seed {seed:>10}: npt {} servable / {} rebuilds / {} folds; \
+                 gibbs {} servable / {} dirty / {} rebuilds / {} folds",
+                npt.servable_checks,
+                npt.rebuilds,
+                npt.folds,
+                gibbs.servable_checks,
+                gibbs.dirty_checks,
+                gibbs.rebuilds,
+                gibbs.folds
+            );
+        }
+    }
 }

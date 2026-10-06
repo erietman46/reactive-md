@@ -20,6 +20,10 @@
 //! | `random`      | random integers and uniform draws (MT19937)          |
 //! | `units`       | the unit system and reduced units                    |
 
+// Exact float comparisons are the norm in the tests (bit-identical checks,
+// reference values); in src/ each deliberate site carries a local `#[allow]`.
+#![cfg_attr(test, allow(clippy::float_cmp))]
+
 pub mod coordination;
 pub mod energy;
 pub mod input;

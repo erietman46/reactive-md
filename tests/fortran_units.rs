@@ -14,6 +14,9 @@
 //! reduced-unit values the FORTRAN code would print, computed with its
 //! own (sigma = epsilon = 1) formulas.
 
+// Exact float comparisons are intended here (reference values, bit-identical checks).
+#![allow(clippy::float_cmp)]
+
 use mc::potentials::ForceField;
 use mc::system::{Component, Ensemble, Particle};
 use mc::units::{ReducedUnits, kelvin_per_a3_to_pressure_pa};

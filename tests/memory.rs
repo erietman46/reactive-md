@@ -12,6 +12,9 @@
 //!   every byte when dropped (no leaks),
 //! - the peak memory of a 256-particle simulation stays small.
 
+// Exact float comparisons are intended here (reference values, bit-identical checks).
+#![allow(clippy::float_cmp)]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};

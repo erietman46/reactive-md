@@ -48,6 +48,8 @@ pub struct Sampler {
 
 impl Sampler {
     /// A sampler for `n_species` components.
+    // The density histogram (MAXBIN bins) lives on the stack by design.
+    #[allow(clippy::large_stack_arrays)]
     pub fn new(n_species: usize) -> Sampler {
         Sampler {
             av1: [[0.0; 2]; 5],
@@ -61,6 +63,8 @@ impl Sampler {
     }
 
     /// `Ic = 1`: set counters to zero.
+    // The density histogram (MAXBIN bins) lives on the stack by design.
+    #[allow(clippy::large_stack_arrays)]
     pub fn reset(&mut self) {
         self.av2 = 0.0;
         self.avrho2 = 0.0;

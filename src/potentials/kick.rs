@@ -73,6 +73,7 @@ impl Kick {
     /// value matches the page). The dispersion well is the Wang-Frenkel
     /// well `(eps_f, sigma_f, r_c)`. Errors on an inconsistent geometry.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     pub fn new(
         bond: KickBond,
         bond_distance: f64,

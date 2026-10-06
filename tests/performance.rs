@@ -8,6 +8,9 @@
 //! The workload is argon at liquid density: 256 particles in a 23.4 A
 //! box (128 per box for the Gibbs ensemble).
 
+// Exact float comparisons are intended here (reference values, bit-identical checks).
+#![allow(clippy::float_cmp)]
+
 use std::fmt::Write;
 use std::hint::black_box;
 use std::time::Instant;
@@ -28,6 +31,8 @@ fn time<F: FnMut()>(iters: usize, mut f: F) -> f64 {
     start.elapsed().as_secs_f64() / iters as f64
 }
 
+// The report reads top to bottom, one benchmark after the other.
+#[allow(clippy::too_many_lines)]
 #[test]
 fn performance_report_of_the_hot_functions() {
     let mut report = String::new();

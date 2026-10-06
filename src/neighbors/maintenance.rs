@@ -210,6 +210,8 @@ impl VerletList {
     /// Rebuild the list (and the cell grid it is built from) with the
     /// policy `(radius, threshold)`. All buffers are reused: after the
     /// first rebuilds this allocates nothing (see `tests/memory.rs`).
+    // Reads top to bottom: gather the cells, walk the chains, fill the CSR.
+    #[allow(clippy::too_many_lines)]
     fn rebuild(&mut self, particles: &[Particle], bl: f64, radius: f64, threshold: f64) {
         let verlet = self;
         let n = particles.len();

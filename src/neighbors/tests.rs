@@ -234,6 +234,8 @@ fn counters_accumulate_and_rebuild_resets() {
 }
 
 #[test]
+// The whole lifecycle in one test, top to bottom.
+#[allow(clippy::too_many_lines)]
 fn insertion_removal_and_volume_change_invalidate() {
     let mut ens = argon(16, 40.0);
     ens.systems[0].ensure_neighbor_list(0.5);

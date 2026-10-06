@@ -47,6 +47,9 @@ fn time_seed() -> u32 {
     (d.as_secs() as u32) ^ d.subsec_nanos()
 }
 
+// The run driver: the cycle loop reads top to bottom, one phase after
+// the other, like the FORTRAN main program.
+#[allow(clippy::too_many_lines)]
 pub fn run(input: &Settings) {
     let mut pdisp = input.pdisp;
     let mut pswap = input.pswap;

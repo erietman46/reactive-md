@@ -203,6 +203,8 @@ fn run_dir(work: &Path, name: impl AsRef<Path>) -> PathBuf {
     dir
 }
 
+// The comparison harness reads top to bottom, one case after the other.
+#[allow(clippy::too_many_lines)]
 fn main() {
     // The number of runs per case: the command line argument of this
     // bench, the MC_FORTRAN_RUNS environment variable, or 3. The

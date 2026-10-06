@@ -100,6 +100,9 @@ pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
 /// Read a simulation box from a coordinate file. Returns the box length
 /// (the cell must be cubic), the atom names and the atom positions; in a
 /// mixture the atom names identify the species of every particle.
+// The cubic-cell check is exact on purpose: the cell must be a cube, not
+// close to one.
+#[allow(clippy::float_cmp)]
 pub fn read_box_named(path: &str, format: FileFormat) -> Result<NamedBox, String> {
     let mut trajectory = Trajectory::open_with_format(path, format.format_kind())
         .map_err(|e| format!("Error Opening {path} !!! {e}"))?;

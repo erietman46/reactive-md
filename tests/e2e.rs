@@ -15,6 +15,9 @@
 //! the muVT case fills a box at 300 K and a 500 bar fugacity; the Gibbs
 //! case runs 256 particles over two boxes above the critical point.
 
+// Exact float comparisons are intended here (reference values, bit-identical checks).
+#![allow(clippy::float_cmp)]
+
 use std::path::Path;
 use std::process::Command;
 

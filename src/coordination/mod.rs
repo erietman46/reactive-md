@@ -155,6 +155,9 @@ impl System {
     /// Trial of a displacement of particle `i` from `old` to `new`: the
     /// trial counts of `i` and of every neighbor whose count changes, and
     /// the change of `E_c`. The move has ensured the neighbor list.
+    // The switch is exactly 0 or 1 outside its range, so the changed-count
+    // check is an exact comparison on purpose.
+    #[allow(clippy::float_cmp)]
     pub fn coordination_trial_move(&mut self, i: usize, old: [f64; 3], new: [f64; 3]) -> f64 {
         let Some(pen) = self.coordination else {
             return 0.0;

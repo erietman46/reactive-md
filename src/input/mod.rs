@@ -270,6 +270,10 @@ impl SimulationInput {
 
     /// Validate the input with the checks of `mc.f` (same messages) plus
     /// the structural checks of the JSON format.
+    // The comparisons are exact on purpose: the input values must be
+    // identical, not close. Reads top to bottom like mc.f.
+    #[allow(clippy::float_cmp)]
+    #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> Result<(), String> {
         if self.systems.len() != self.ensemble_kind.number_of_systems() {
             return Err(format!(

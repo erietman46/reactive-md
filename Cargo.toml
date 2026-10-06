@@ -61,8 +61,6 @@ cast_possible_truncation = "allow"
 cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
-# Exact float comparisons are intended (bit-identical checks, test values).
-float_cmp = "allow"
 # Reference values are copied verbatim (explorer page, FORTRAN).
 unreadable_literal = "allow"
 # Physics notation (r, u, e, x, rc, rf, ...) and FORTRAN names in docs.
@@ -73,7 +71,6 @@ doc_markdown = "allow"
 must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
-# The run driver and the long tests read top to bottom.
-too_many_lines = "allow"
-# The RDF histogram (500 bins) lives on the stack by design.
-large_stack_arrays = "allow"
+# float_cmp, too_many_lines and large_stack_arrays are guidelines: the
+# deliberate sites carry a local `#[allow]` (the test environments allow
+# float_cmp wholesale: `cfg_attr(test, ...)` in lib.rs, the tests/ files).

@@ -137,11 +137,11 @@ pub struct ComponentInput {
     /// particle. Also the skin of the Verlet neighbor list, so it must
     /// stay at or below a quarter of the smallest box edge.
     pub maximum_displacement: f64,
-    /// The pair potential of the particles of this component
-    /// (Lennard-Jones, Wang-Frenkel, or the two Kick potentials, with
-    /// their parameters - see `ForceField`). Absent: the pure
-    /// Lennard-Jones fluid (epsilon = 1 K, sigma = 1 Angstrom, cut-off
-    /// 2.5 Angstrom).
+    /// The pair potential of the particles of this component, chosen
+    /// with the `Potential` key: Lennard-Jones, Wang-Frenkel, or one of
+    /// the two reactive Kick potentials (each with its own parameters).
+    /// Absent: the pure Lennard-Jones fluid (epsilon = 1 K, sigma = 1
+    /// Angstrom, cut-off 2.5 Angstrom).
     #[serde(default)]
     pub force_field: ForceFieldInput,
     /// The fugacity of this component in Pascal (muVT mixtures): the
@@ -229,7 +229,7 @@ pub struct SimulationInput {
     /// The kind of simulation; only Monte Carlo.
     pub simulation_type: SimulationType,
     /// The statistical-mechanical ensemble: how many boxes are simulated
-    /// and which trial moves run (see `Ensemble`).
+    /// and which trial moves run (every choice lists its own moves).
     #[serde(rename = "Ensemble")]
     pub ensemble_kind: EnsembleKind,
     /// The length of the run in cycles: one cycle performs

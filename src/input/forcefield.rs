@@ -65,9 +65,14 @@ impl Default for PotentialParams {
     }
 }
 
-/// The parameters of the KickMorse potential (Morse bond well). The
-/// shared fields repeat in [`KickWfParams`]: serde's `flatten` would
-/// switch off `deny_unknown_fields`.
+/// The parameters of the KickMorse potential: the Morse bond well
+/// (`BondDistance`, `BondDepth`, `BondBeta`), the barrier
+/// (`BarrierSigma`, `BarrierHeight`, `BarrierCurvature`), the
+/// dispersion well (`Epsilon`, `Sigma`, `Cutoff`) and the coordination
+/// penalty (`CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`,
+/// `PenaltyWidth`).
+// The fields shared with KickWfParams are repeated there on purpose:
+// serde's `flatten` would switch off `deny_unknown_fields`.
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct KickMorseParams {
@@ -114,7 +119,12 @@ pub struct KickMorseParams {
     pub penalty_width: f64,
 }
 
-/// The parameters of the KickWF potential (Wang-Frenkel bond well).
+/// The parameters of the KickWF potential: the Wang-Frenkel bond well
+/// (`BondDistance`, `BondDepth`, `BondCutoffRatio`), the barrier
+/// (`BarrierSigma`, `BarrierHeight`, `BarrierCurvature`), the
+/// dispersion well (`Epsilon`, `Sigma`, `Cutoff`) and the coordination
+/// penalty (`CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`,
+/// `PenaltyWidth`).
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct KickWfParams {
@@ -195,8 +205,11 @@ macro_rules! kick_common {
     };
 }
 
-/// The pair potential of a component, selected with the `Potential` key,
-/// with its own `Parameters` (see the module docs).
+/// The pair potential of a component: the potential named by the
+/// `Potential` key, with its parameters under `Parameters`. Every
+/// potential accepts exactly its own parameter names - an unknown name
+/// is an error, so a misspelled parameter never silently falls back to
+/// a default.
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(tag = "Potential", content = "Parameters", deny_unknown_fields)]
 pub enum ForceFieldInput {
@@ -204,17 +217,22 @@ pub enum ForceFieldInput {
     /// attractive well, shifted so the pair energy is zero at the
     /// cut-off.
     LennardJones(PotentialParams),
-    /// The Wang-Frenkel potential: the same well shape as
-    /// Lennard-Jones, scaled to be exactly zero at its cut-off (finite
-    /// ranged, no shift needed; the cut-off must be larger than sigma).
+    /// The Wang-Frenkel potential: a Lennard-Jones-shaped well scaled
+    /// to be exactly zero at its cut-off (finite-ranged, no shift
+    /// needed; the cut-off must be larger than `Sigma`).
     WangFrenkel(PotentialParams),
-    /// The Kick potential with a Morse bond well: a short-ranged bond
-    /// and a long-ranged dispersion well separated by a barrier, plus
+    /// The reactive Kick potential: a short-ranged bond well and a
+    /// long-ranged dispersion well separated by an energy barrier, plus
     /// the coordination penalty that lets every particle form exactly
-    /// one bond (single component only).
+    /// one bond. The bond well is a Morse well (its width is set by
+    /// `BondBeta`). Single component only.
     KickMorse(KickMorseParams),
-    /// The Kick potential with a Wang-Frenkel bond well (see
-    /// `KickMorse`; single component only).
+    /// The reactive Kick potential: a short-ranged bond well and a
+    /// long-ranged dispersion well separated by an energy barrier, plus
+    /// the coordination penalty that lets every particle form exactly
+    /// one bond. The bond well is a Wang-Frenkel well (finite-ranged:
+    /// its cut-off lies at `BondCutoffRatio` x `BondDistance`).
+    /// Single component only.
     #[serde(rename = "KickWF")]
     KickWf(KickWfParams),
 }

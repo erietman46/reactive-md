@@ -183,30 +183,22 @@ impl Sampler {
         let av2 = self.av2;
         writeln!(out).unwrap();
         writeln!(out).unwrap();
-        writeln!(out, "Averages Box 1").unwrap();
-        writeln!(out).unwrap();
-        writeln!(out, "<E>                  : {} K", self.av1[0][0] / av2).unwrap();
-        if iensemble != 3 {
-            writeln!(out, "<P>                  : {} Pa", units::kelvin_per_a3_to_pressure_pa(self.av1[1][0] / av2)).unwrap();
-        }
-        writeln!(out, "<Rho>                : {} A^-3", self.av1[2][0] / av2).unwrap();
-        writeln!(out, "<V>                  : {} A^3", self.av1[3][0] / av2).unwrap();
-        writeln!(out, "<N>                  : {}", self.av1[4][0] / av2).unwrap();
-        if iensemble != 3 {
-            self.write_mu_lines(ens, 0, out);
-        }
-        writeln!(out).unwrap();
-        writeln!(out).unwrap();
-
-        if iensemble == 4 {
-            writeln!(out, "Averages Box 2").unwrap();
+        // Box 2 only in the Gibbs ensemble (`iensemble == 4`); the NVT
+        // ensemble (`iensemble == 3`) has no pressure and chemical potential.
+        let nbox = if iensemble == 4 { 2 } else { 1 };
+        for b in 0..nbox {
+            writeln!(out, "Averages Box {}", b + 1).unwrap();
             writeln!(out).unwrap();
-            writeln!(out, "<E>                  : {} K", self.av1[0][1] / av2).unwrap();
-            writeln!(out, "<P>                  : {} Pa", units::kelvin_per_a3_to_pressure_pa(self.av1[1][1] / av2)).unwrap();
-            writeln!(out, "<Rho>                : {} A^-3", self.av1[2][1] / av2).unwrap();
-            writeln!(out, "<V>                  : {} A^3", self.av1[3][1] / av2).unwrap();
-            writeln!(out, "<N>                  : {}", self.av1[4][1] / av2).unwrap();
-            self.write_mu_lines(ens, 1, out);
+            writeln!(out, "<E>                  : {} K", self.av1[0][b] / av2).unwrap();
+            if iensemble != 3 {
+                writeln!(out, "<P>                  : {} Pa", units::kelvin_per_a3_to_pressure_pa(self.av1[1][b] / av2)).unwrap();
+            }
+            writeln!(out, "<Rho>                : {} A^-3", self.av1[2][b] / av2).unwrap();
+            writeln!(out, "<V>                  : {} A^3", self.av1[3][b] / av2).unwrap();
+            writeln!(out, "<N>                  : {}", self.av1[4][b] / av2).unwrap();
+            if iensemble != 3 {
+                self.write_mu_lines(ens, b, out);
+            }
             writeln!(out).unwrap();
             writeln!(out).unwrap();
         }
@@ -261,7 +253,7 @@ mod tests {
         let e = [ens.systems[0].etotal, 0.0];
         for k in 1..=10 {
             s.sample(&ens, 1);
-            assert_eq!(s.av2, k as f64);
+            assert_eq!(s.av2, f64::from(k));
         }
         assert!((s.av1[0][0] - 10.0 * e[0]).abs() < 1e-12);
         assert_eq!(s.av1[4][0], 40.0);

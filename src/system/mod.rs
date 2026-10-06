@@ -194,7 +194,7 @@ mod tests {
     fn remove_particle_keeps_the_array_contiguous() {
         let mut s = System::new(0, 8.0, &[Component::new("LJ")]);
         for i in 0..3 {
-            s.add_particle(Particle::new("LJ", [i as f64; 3], ForceField::default(), 0));
+            s.add_particle(Particle::new("LJ", [f64::from(i); 3], ForceField::default(), 0));
         }
         let removed = s.remove_particle(0);
         assert_eq!(removed.position, [0.0; 3]);

@@ -272,7 +272,7 @@ pub struct VerletList {
     /// and the recommended value.
     pub max_stencil_fraction: f64,
     /// The number of rebuilds (statistics and testing).
-    pub rebuilds: u64,
+    pub rebuilds: usize,
     /// Cells per dimension of the build-time cell grid
     /// (`0` = no grid yet).
     pub cell_nc: usize,

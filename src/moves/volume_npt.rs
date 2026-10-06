@@ -58,9 +58,7 @@ impl Ensemble {
         let boxnew = volnew.powf(1.0 / 3.0);
         let df = boxnew / boxold;
 
-        if self.max_cutoff() > 0.5 * boxnew {
-            panic!("Error Volume; Rcut Is Too Smal !!!");
-        }
+        assert!(self.max_cutoff() <= 0.5 * boxnew, "Error Volume; Rcut Is Too Smal !!!");
 
         // Transform coordinates; keep the old positions for rejection.
         let old_positions: Vec<[f64; 3]> = self
@@ -125,7 +123,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
+    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::npt_volume_factor;
     use crate::moves::testing::{first_draw, refresh, seed_with_first_draw_below};
     use crate::system::testing::test_ensemble;
@@ -158,8 +156,8 @@ mod tests {
         // Volnew**(1/3) of an exact cube has rounding of order 1e-14.
         assert!((s.systems[0].box_.length() - 8.0).abs() < 1e-12);
         for (p, &b) in s.systems[0].particles.iter().zip(&before) {
-            for c in 0..3 {
-                assert!((p.position[c] - b[c]).abs() < 1e-12);
+            for (x, y) in p.position.iter().zip(b) {
+                assert!((x - y).abs() < 1e-12);
             }
         }
     }
@@ -193,9 +191,7 @@ mod tests {
         assert_eq!(av[1], 200.0);
         assert!(av[0] > 0.0);
         assert!(s.systems[0].box_.length() > 5.0);
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "NpT volume");
     }
 
     #[test]
@@ -233,18 +229,7 @@ mod tests {
                 s.move_particle(&mut avd, 0.5);
             }
             s.volume_npt(&mut avv, 200.0, 0.0);
-            let sys = &s.systems[0];
-            let (v, e) = sys.etot();
-            assert!(
-                (e - sys.etotal).abs() < 1e-6 * (1.0 + e.abs()),
-                "energy bookkeeping {} vs recomputed {e}",
-                sys.etotal
-            );
-            assert!(
-                (v - sys.vtotal).abs() < 1e-6 * (1.0 + v.abs()),
-                "virial bookkeeping {} vs recomputed {v}",
-                sys.vtotal
-            );
+            check_running_energy(&s, 1e-6, "NpT volume");
         }
         assert!(avv[1] > 0.0);
         assert!(avv[0] > 0.0, "some volume moves must be accepted");

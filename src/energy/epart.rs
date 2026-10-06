@@ -147,14 +147,14 @@ impl System {
 
         let bx = self.box_.length();
         let inv_nc = nc as f64 / bx;
-        let nci = nc as i64;
-        let rch = reach as i64;
+        let nci = nc as isize;
+        let rch = reach as isize;
 
         let table = &self.pair_potentials[probe_species];
 
-        let cx = ((position[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
-        let cy = ((position[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
-        let cz = ((position[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let cx = ((position[0] * inv_nc).floor() as isize).clamp(0, nci - 1);
+        let cy = ((position[1] * inv_nc).floor() as isize).clamp(0, nci - 1);
+        let cz = ((position[2] * inv_nc).floor() as isize).clamp(0, nci - 1);
 
         for dz in -rch..=rch {
             let z = (cz + dz).rem_euclid(nci);
@@ -223,14 +223,12 @@ mod tests {
 
     #[test]
     fn pair_kernel_matches_the_reference_force_field() {
-        // epart uses the precomputed species table; its kernel must be
-        // identical to the reference ForceField::energy_virial.
+        // epart uses the precomputed species table; for a single species
+        // its entry is the kernel of the particles' own force field.
         let s = test_ensemble(2, 8.0, 1.0, 1);
         for i in 0..2 {
-            let ff = s.systems[0].particles[i].force_field.clone();
-            let reference = ff.energy_virial(1.0);
-            let kernel = s.systems[0].pair_potentials[0][0].energy_virial(1.0);
-            assert_eq!(kernel, reference, "particle {i}");
+            let ff = &s.systems[0].particles[i].force_field;
+            assert_eq!(s.systems[0].pair_potentials[0][0], crate::potentials::PairPotential::of(ff), "particle {i}");
         }
     }
 
@@ -242,7 +240,7 @@ mod tests {
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[component.clone()]);
+        let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
 
         let r = 4.0;

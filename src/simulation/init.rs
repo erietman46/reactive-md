@@ -33,6 +33,10 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
     2.0 * a / (2.0 * a + 1.0 + (4.0 * a + 1.0).sqrt())
 }
 
+/// The maximum displacement per axis of the overlap-removal moves (0.5,
+/// as in init.f).
+const EQUIL_DELTA: f64 = 0.5;
+
 impl Ensemble {
     /// Generate an initial configuration: random particle positions
     /// followed by Monte Carlo displacements to remove initial overlaps
@@ -45,8 +49,7 @@ impl Ensemble {
         let v1 = self
             .systems
             .get(1)
-            .map(|s| s.box_.volume())
-            .unwrap_or(0.0);
+            .map_or(0.0, |s| s.box_.volume());
 
         // Fraction of the total volume of box 1.
         let fac = v0 / (v0 + v1);
@@ -65,13 +68,8 @@ impl Ensemble {
         let npart: usize = counts.iter().sum();
         for (species, &count) in counts.iter().enumerate() {
             for _ in 0..count {
-                let ib = if self.nbox() == 1 {
-                    0
-                } else if self.random() < fac {
-                    0
-                } else {
-                    1
-                };
+                // One box draws no random number (as in init.f).
+                let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
 
                 let bl = self.systems[ib].box_.length();
                 let position = [
@@ -117,7 +115,6 @@ impl Ensemble {
             // as it is in init.f).
             let species = self.systems[isys].particles[ipart].species;
 
-            const EQUIL_DELTA: f64 = 0.5;
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
             let (_, uold) = self.systems[isys].epart_list(ipart, old, species);
             let (_, unew) = self.systems[isys].epart_list(ipart, new, species);
@@ -142,7 +139,7 @@ impl Ensemble {
     fn init_kick(&mut self, kick: &Kick, npart: usize, fac: f64) {
         let mut per_box = vec![0usize; self.nbox()];
         for _ in 0..npart {
-            let ib = if self.nbox() == 1 || self.random() < fac { 0 } else { 1 };
+            let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
             per_box[ib] += 1;
         }
         let d_min = kick.coordination.reach().max(kick.barrier_distance);
@@ -231,7 +228,7 @@ mod tests {
             }
         }
         // Both boxes are roughly equally likely (equal sizes).
-        assert!(s.systems[0].npart() + s.systems[1].npart() == 40);
+        assert_eq!(s.systems[0].npart() + s.systems[1].npart(), 40);
     }
 
     #[test]
@@ -277,7 +274,7 @@ mod tests {
         let h = kick.barrier_distance / 4000.0;
         let k: f64 = (0..4000)
             .map(|i| {
-                let r = (i as f64 + 0.5) * h;
+                let r = (f64::from(i) + 0.5) * h;
                 4.0 * std::f64::consts::PI * r * r * (-kick.energy_derivative(r).0 / 300.0).exp() * h
             })
             .sum();

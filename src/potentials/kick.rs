@@ -85,37 +85,70 @@ impl Kick {
         dispersion_cutoff: f64,
         coordination: CoordinationPenalty,
     ) -> Result<Kick, String> {
-        let positive = [
+        // First every input must be a number (not NaN, not infinite): all
+        // checks below are then plain comparisons.
+        let bond_shape = match bond {
+            KickBond::Morse { beta } => ("BondBeta", beta),
+            KickBond::WangFrenkel { cutoff_ratio } => ("BondCutoffRatio", cutoff_ratio),
+        };
+        let inputs = [
+            ("BondDistance", bond_distance),
+            ("BondDepth", bond_depth),
+            bond_shape,
+            ("BarrierSigma", barrier_distance),
+            ("BarrierHeight", barrier_height),
+            ("BarrierCurvature", barrier_curvature.unwrap_or(1.0)),
+            ("Epsilon", dispersion_depth),
+            ("Sigma", dispersion_sigma),
+            ("Cutoff", dispersion_cutoff),
+            ("CoordinationStrength", coordination.lambda),
+            ("SwitchCutoff", coordination.cutoff),
+            ("SwitchWidth", coordination.width),
+            ("PenaltyWidth", coordination.delta),
+        ];
+        for (name, value) in inputs {
+            if !value.is_finite() {
+                return Err(format!("Error Kick !!! {name} must be a finite number, not {value}"));
+            }
+        }
+        // Then the signs and sizes of the single parameters.
+        for (name, value) in [
             ("BondDistance", bond_distance),
             ("BondDepth", bond_depth),
             ("Epsilon", dispersion_depth),
             ("Sigma", dispersion_sigma),
-        ];
-        for (name, value) in positive {
-            if !(value > 0.0) {
+        ] {
+            if value <= 0.0 {
                 return Err(format!("Error Kick !!! {name} must be positive"));
             }
         }
         match bond {
-            KickBond::Morse { beta } if !(beta > 0.0) => {
+            KickBond::Morse { beta } if beta <= 0.0 => {
                 return Err("Error Kick !!! BondBeta must be positive".to_string());
             }
-            KickBond::WangFrenkel { cutoff_ratio } if !(cutoff_ratio > 1.0) => {
+            KickBond::WangFrenkel { cutoff_ratio } if cutoff_ratio <= 1.0 => {
                 return Err("Error Kick !!! BondCutoffRatio must be larger than 1".to_string());
             }
             _ => {}
         }
-        if !(dispersion_cutoff > dispersion_sigma) {
+        if coordination.lambda < 0.0 {
+            return Err("Error Kick !!! CoordinationStrength must not be negative".to_string());
+        }
+        if coordination.width <= 0.0 || coordination.delta <= 0.0 {
+            return Err("Error Kick !!! SwitchWidth and PenaltyWidth must be positive".to_string());
+        }
+        // Then how they relate: the wells and the barrier between them.
+        if dispersion_cutoff <= dispersion_sigma {
             return Err("Error Kick !!! The Cutoff must be larger than Sigma".to_string());
         }
         let x = dispersion_cutoff / dispersion_sigma;
         let dispersion_distance = dispersion_cutoff * (3.0 / (1.0 + 2.0 * x * x)).sqrt();
-        if !(bond_distance < barrier_distance && barrier_distance < dispersion_distance) {
+        if bond_distance >= barrier_distance || barrier_distance >= dispersion_distance {
             return Err(format!(
                 "Error Kick !!! Need BondDistance < BarrierSigma < {dispersion_distance} A (the dispersion minimum, from Sigma and Cutoff)"
             ));
         }
-        if !(barrier_height > -bond_depth && barrier_height > -dispersion_depth) {
+        if barrier_height <= -bond_depth || barrier_height <= -dispersion_depth {
             return Err(
                 "Error Kick !!! The BarrierHeight must lie above both wells (> -BondDepth and > -Epsilon)".to_string(),
             );
@@ -154,7 +187,7 @@ impl Kick {
                 "Error Kick !!! No BarrierCurvature keeps both Hermite segments monotonic: move the barrier or the wells",
             )?,
         };
-        if !(kick.barrier_curvature > 0.0) {
+        if kick.barrier_curvature <= 0.0 {
             return Err("Error Kick !!! BarrierCurvature must be positive".to_string());
         }
         if !kick.monotonic(kick.barrier_curvature) {
@@ -163,7 +196,7 @@ impl Kick {
                 kick.barrier_curvature
             ));
         }
-        if !(coordination.reach() <= kick.cutoff()) {
+        if coordination.reach() > kick.cutoff() {
             return Err(format!(
                 "Error Kick !!! The SwitchCutoff {} A lies beyond the Cutoff {} A",
                 coordination.reach(),
@@ -171,7 +204,7 @@ impl Kick {
             ));
         }
         // A bonded pair counts fully: s(r_b) = 1.
-        if !(coordination.start() >= bond_distance) {
+        if coordination.start() < bond_distance {
             return Err(format!(
                 "Error Kick !!! SwitchCutoff - SwitchWidth = {} A lies inside the BondDistance {bond_distance} A: a bond must count fully (s(r_b) = 1)",
                 coordination.start()
@@ -281,7 +314,7 @@ impl Kick {
                 break;
             }
         }
-        Some(0.5 * (lo? + hi?))
+        Some(f64::midpoint(lo?, hi?))
     }
 }
 
@@ -401,7 +434,7 @@ pub(crate) mod tests {
     fn automatic_barrier_curvature_matches_the_explorer_page() {
         // The page's monotonic range at its defaults: 0.001 .. 316.2278 kJ/mol/A^2.
         let kick = page_kick(KickBond::Morse { beta: 2.5 }, None);
-        let expected = 0.5 * (0.001 + 316.22776601683796) * KELVIN_PER_KJ_PER_MOL;
+        let expected = f64::midpoint(0.001, 316.22776601683796) * KELVIN_PER_KJ_PER_MOL;
         assert!((kick.barrier_curvature / expected - 1.0).abs() < 1e-12);
     }
 
@@ -464,6 +497,13 @@ pub(crate) mod tests {
         // A switch reaching beyond the cut-off.
         let wide = CoordinationPenalty::new(1.0, 7.0, 1.0, 0.05);
         assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, c, wide).is_err());
+        // Not a number, anywhere: NaN slips through every `<=` check,
+        // so it is screened first.
+        assert!(Kick::new(morse, f64::NAN, 100.0, 2.6, 10.0, None, 1.0, s, c, pen).is_err());
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, f64::NAN, None, 1.0, s, c, pen).is_err());
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, Some(f64::INFINITY), 1.0, s, c, pen).is_err());
+        let nan = CoordinationPenalty::new(1.0, 2.8, 1.0, f64::NAN);
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, c, nan).is_err());
         // A switch starting inside the bond length: s(r_b) < 1.
         let early = CoordinationPenalty::new(1.0, 2.8, 1.2, 0.05);
         assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, c, early).is_err());

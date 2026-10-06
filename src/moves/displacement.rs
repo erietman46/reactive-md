@@ -89,7 +89,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use crate::system::distance;
-    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
+    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use rand::RngExt;
     use rand_mt::Mt;
     use super::displacement_factor;
@@ -149,17 +149,7 @@ mod tests {
         assert_eq!(av[1], 500.0);
         assert!(av[0] > 0.0);
         // Incrementally updated energies must match a full recomputation.
-        let (v, e) = s.systems[0].etot();
-        assert!(
-            (e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()),
-            "etotal {} vs recomputed {e}",
-            s.systems[0].etotal
-        );
-        assert!(
-            (v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()),
-            "vtotal {} vs recomputed {v}",
-            s.systems[0].vtotal
-        );
+        check_running_energy(&s, 1e-8, "displacement");
         // Coordinates stay inside the box.
         for sys in &s.systems {
             for p in &sys.particles {
@@ -176,7 +166,7 @@ mod tests {
         let mut av = [0.0; 2];
         for n in 1..=100 {
             s.move_particle(&mut av, 2.0);
-            assert_eq!(av[1], n as f64);
+            assert_eq!(av[1], f64::from(n));
         }
     }
 
@@ -196,8 +186,8 @@ mod tests {
         };
         let integral = |w: &mut dyn FnMut(f64) -> f64, a: f64, b: f64| {
             let n = 3000;
-            let h = (b - a) / n as f64;
-            (0..n).map(|i| w(a + (i as f64 + 0.5) * h)).sum::<f64>() * h
+            let h = (b - a) / f64::from(n);
+            (0..n).map(|i| w(a + (f64::from(i) + 0.5) * h)).sum::<f64>() * h
         };
         let exact = integral(&mut weight, 0.0, 1.5) / integral(&mut weight, 0.0, 3.0);
 
@@ -260,8 +250,8 @@ mod tests {
         };
         let integral = |w: &mut dyn FnMut(f64) -> f64, a: f64, b: f64| {
             let n = 6000;
-            let h = (b - a) / n as f64;
-            (0..n).map(|i| w(a + (i as f64 + 0.5) * h)).sum::<f64>() * h
+            let h = (b - a) / f64::from(n);
+            (0..n).map(|i| w(a + (f64::from(i) + 0.5) * h)).sum::<f64>() * h
         };
         let exact = integral(&mut weight, 0.0, 2.6) / integral(&mut weight, 0.0, 6.5);
 
@@ -309,8 +299,8 @@ mod tests {
             for i in 1..3 {
                 sys.particles[i].position = [0; 3].map(|_| rng.random::<f64>() * box_len);
             }
-            let e = sys.etot().1 + sys.coordination_reset();
-            let w = (-probe.beta * e).exp();
+            sys.reset_energy();
+            let w = (-probe.beta * sys.etotal).exp();
             w_sum += w;
             if trimer(&probe.systems[0]) {
                 w_trimer += w;

@@ -147,7 +147,7 @@ fn fortran_input(json: &str, case: &str) -> String {
 /// wall time in milliseconds.
 fn run_timed(cmd: &mut Command) -> u128 {
     let start = Instant::now();
-    let out = cmd.output().unwrap_or_else(|e| panic!("cannot run {:?}: {e}", cmd));
+    let out = cmd.output().unwrap_or_else(|e| panic!("cannot run {cmd:?}: {e}"));
     let elapsed = start.elapsed().as_millis();
     assert!(
         out.status.success(),
@@ -203,9 +203,7 @@ fn main() {
     let runs: usize = if args.iter().any(|a| a == "--test") {
         1
     } else {
-        args.iter()
-            .filter_map(|a| a.parse::<usize>().ok())
-            .next()
+        args.iter().find_map(|a| a.parse::<usize>().ok())
             .or_else(|| {
                 std::env::var("MC_FORTRAN_RUNS")
                     .ok()
@@ -231,12 +229,9 @@ fn main() {
     std::fs::create_dir_all(&work).unwrap();
 
     println!("Compiling the FORTRAN reference (gfortran -O3) ...");
-    let fortran = match build_fortran(&root, &work) {
-        Some(f) => f,
-        None => {
-            println!("skipped: gfortran is not installed (this bench needs it)");
-            return;
-        }
+    let Some(fortran) = build_fortran(&root, &work) else {
+        println!("skipped: gfortran is not installed (this bench needs it)");
+        return;
     };
 
     // The Rust binary: built by `cargo bench` with this bench (bench
@@ -313,7 +308,7 @@ fn main() {
     if times.is_empty() {
         println!(
             "no case ran: the filter {} matches no case",
-            filter.map(|f| f.as_str()).unwrap_or("<none>")
+            filter.map_or("<none>", std::string::String::as_str)
         );
     }
     for (ensemble, f_times, r_times) in &times {
@@ -323,8 +318,8 @@ fn main() {
         println!(
             "{:<12} {:>11.0} s {:>11.0} s {:>13.2}x",
             ensemble,
-            avg_f as f64 / 1000.0,
-            avg_r as f64 / 1000.0,
+            avg_f / 1000.0,
+            avg_r / 1000.0,
             avg_r / avg_f
         );
     }

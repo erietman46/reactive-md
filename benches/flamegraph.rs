@@ -78,8 +78,6 @@ fn main() {
     drop(file);
 
     let bytes = std::fs::metadata(path).unwrap().len();
-    if bytes <= 1024 {
-        panic!("the flamegraph is suspiciously small: {bytes} bytes");
-    }
+    assert!(bytes > 1024, "the flamegraph is suspiciously small: {bytes} bytes");
     println!("\n=== flamegraph of the compute time: {path} ({bytes} bytes) ===");
 }

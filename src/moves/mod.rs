@@ -39,12 +39,10 @@ mod testing {
     use rand::RngExt;
     use rand_mt::Mt;
 
-    /// Fill etotal/vtotal of every system from a fresh etot calculation.
+    /// Start the running energy of every system from full scans.
     pub(super) fn refresh(ens: &mut Ensemble) {
         for sys in &mut ens.systems {
-            let (v, e) = sys.etot();
-            sys.vtotal = v;
-            sys.etotal = e;
+            sys.reset_energy();
         }
     }
 

@@ -59,13 +59,28 @@ impl WangFrenkel {
     /// (Angstrom^2). The virial is `-r dU/dr`, like in the Lennard-Jones
     /// routines. Returns `(0.0, 0.0)` at the cut-off and beyond.
     pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
-        let rcutsq = self.cutoff * self.cutoff;
+        WangFrenkel::kernel(
+            self.epsilon,
+            self.alpha(),
+            self.sigma * self.sigma,
+            self.cutoff * self.cutoff,
+            r2,
+        )
+    }
+
+    /// The pair energy and virial `(vir, upot)` at the squared distance
+    /// `r2` from the precomputed constants (`alpha`, `sigma^2`, the
+    /// squared cut-off): the one place of the formula, used by
+    /// [`WangFrenkel::energy_virial`] and the pair kernel of the hot
+    /// loops. `(0, 0)` at the cut-off and beyond.
+    #[inline]
+    pub fn kernel(epsilon: f64, alpha: f64, sigma2: f64, rcutsq: f64, r2: f64) -> (f64, f64) {
         if r2 < rcutsq {
-            let s2 = self.sigma * self.sigma / r2; // (sigma/r)^2
+            let s2 = sigma2 / r2; // (sigma/r)^2
             let c2 = rcutsq / r2; // (rcut/r)^2
             let a = s2 - 1.0;
             let b = c2 - 1.0;
-            let pref = self.epsilon * self.alpha();
+            let pref = epsilon * alpha;
             (
                 pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
                 pref * a * b * b,

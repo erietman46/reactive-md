@@ -176,7 +176,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
+    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::{muvt_insertion_factor, muvt_removal_factor};
     use crate::potentials::ForceField;
     use crate::moves::testing::refresh;
@@ -220,9 +220,7 @@ mod tests {
                 assert!((0.0..=8.0).contains(&c));
             }
         }
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]
@@ -256,11 +254,9 @@ mod tests {
         }
         assert_eq!(av[1], 200.0);
         assert!(av[0] > 0.0, "with high fugacity particles must be removed");
-        assert_eq!(s.npart() + 0, npart0 - (av[0] as usize));
+        assert_eq!(s.npart(), npart0 - (av[0] as usize));
         assert_eq!(s.systems[0].npart(), s.npart());
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]
@@ -269,7 +265,7 @@ mod tests {
         refresh(&mut s);
         let mut av = [0.0; 2];
         for _ in 0..500 {
-            if s.npart() % 2 == 0 {
+            if s.npart().is_multiple_of(2) {
                 s.swap_add(&mut av, &[1.0]);
             } else {
                 s.swap_rem(&mut av, &[1.0]);
@@ -277,9 +273,7 @@ mod tests {
         }
         assert_eq!(av[1], 500.0);
         assert_eq!(s.systems[0].npart(), s.npart());
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]
@@ -305,9 +299,7 @@ mod tests {
         for p in &s.systems[0].particles {
             assert!(p.name == "Ar" || p.name == "Xe");
         }
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]

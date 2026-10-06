@@ -14,20 +14,20 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use mc::potentials::ForceField;
-use mc::system::{Component, Ensemble, Particle};
+use mc::system::{Component, Ensemble};
 
 /// Bytes currently allocated.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 /// Peak of the currently allocated bytes.
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 /// Total number of allocations.
-static TOTAL_ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+static TOTAL_ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 /// Total number of allocated bytes.
-static TOTAL_BYTES: AtomicU64 = AtomicU64::new(0);
+static TOTAL_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// A counting wrapper around the system allocator.
 struct Counting;
@@ -40,7 +40,7 @@ unsafe impl GlobalAlloc for Counting {
             let now = CURRENT.fetch_add(size, Ordering::Relaxed) + size;
             PEAK.fetch_max(now, Ordering::Relaxed);
             TOTAL_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-            TOTAL_BYTES.fetch_add(size as u64, Ordering::Relaxed);
+            TOTAL_BYTES.fetch_add(size, Ordering::Relaxed);
         }
         ptr
     }
@@ -64,7 +64,7 @@ unsafe impl GlobalAlloc for Counting {
                 CURRENT.fetch_sub(old_size - new_size, Ordering::Relaxed);
             }
             TOTAL_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-            TOTAL_BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
+            TOTAL_BYTES.fetch_add(new_size, Ordering::Relaxed);
         }
         new_ptr
     }
@@ -77,59 +77,17 @@ fn current_bytes() -> usize {
     CURRENT.load(Ordering::Relaxed)
 }
 
-fn total_allocations() -> u64 {
+fn total_allocations() -> usize {
     TOTAL_ALLOCATIONS.load(Ordering::Relaxed)
 }
 
-fn total_bytes() -> u64 {
+fn total_bytes() -> usize {
     TOTAL_BYTES.load(Ordering::Relaxed)
 }
 
-/// The first `npart` points of a simple cubic lattice in a box of edge
-/// `box_len` (Angstrom).
-fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
-    let n = (npart as f64).cbrt().ceil() as usize;
-    let step = box_len / n as f64;
-    let mut positions = Vec::new();
-    for ix in 0..n {
-        for iy in 0..n {
-            for iz in 0..n {
-                if positions.len() < npart {
-                    positions.push([
-                        (ix as f64 + 0.5) * step,
-                        (iy as f64 + 0.5) * step,
-                        (iz as f64 + 0.5) * step,
-                    ]);
-                }
-            }
-        }
-    }
-    positions
-}
-
-/// An argon-like ensemble (as in `examples/*.json`) with `nper_box`
-/// particles on a lattice in each of its `nbox` boxes, in a cubic box
-/// of edge `box_len`.
-fn argon_ensemble_in(box_len: f64, nbox: usize, nper_box: usize) -> Ensemble {
-    let component = Component {
-        name: "Ar".to_string(),
-        mass: 39.948,
-        force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
-    };
-    let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
-    let mut ens = Ensemble::new(&lengths, 87.3, 42, &[component.clone()]);
-    for sys in ens.systems.iter_mut() {
-        for position in lattice(nper_box, box_len) {
-            sys.add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
-        }
-    }
-    ens
-}
-
-/// The 23.4 A liquid box of `examples/nvt.json`.
-fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
-    argon_ensemble_in(23.4, nbox, nper_box)
-}
+#[path = "../benches/common/mod.rs"]
+mod common;
+use common::{argon_ensemble, argon_ensemble_in};
 
 #[test]
 fn allocations_and_leaks_of_the_simulation_loops() {
@@ -198,13 +156,13 @@ fn allocations_and_leaks_of_the_simulation_loops() {
         }
         let allocated = total_allocations() - a0;
         // Each move snapshots the old positions once (a Vec<[f64; 3]>).
-        let per_move = allocated as f64 / moves as f64;
+        let per_move = allocated as f64 / f64::from(moves);
         assert!(
             per_move <= 2.0,
             "the volume moves allocated {per_move:.1} times per move (expected only the position snapshot)"
         );
         volume_per_move = per_move;
-        volume_ms = start.elapsed().as_secs_f64() * 1e3 / moves as f64;
+        volume_ms = start.elapsed().as_secs_f64() * 1e3 / f64::from(moves);
     }
     assert_eq!(
         current_bytes(),

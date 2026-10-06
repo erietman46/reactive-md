@@ -88,6 +88,8 @@ pub struct SystemInput {
 #[serde(rename_all = "PascalCase")]
 pub struct ComponentInput {
     pub name: String,
+    /// Signed on purpose: a negative count gets the FORTRAN message
+    /// (`Error Npart !!!`); the settings carry it as `usize`.
     pub create_number_of_molecules: i64,
     /// Mass of the particles in amu (unused by the Monte Carlo moves, but
     /// part of the component definition).
@@ -122,7 +124,7 @@ fn default_true() -> bool {
     true
 }
 
-fn default_sample_frequency() -> i64 {
+fn default_sample_frequency() -> usize {
     1
 }
 
@@ -188,13 +190,13 @@ pub struct SimulationInput {
     pub simulation_type: SimulationType,
     #[serde(rename = "Ensemble")]
     pub ensemble_kind: EnsembleKind,
-    pub number_of_cycles: i64,
-    pub number_of_initialization_cycles: i64,
+    pub number_of_cycles: usize,
+    pub number_of_initialization_cycles: usize,
     /// Sample the observables every N-th cycle after equilibration
     /// (RASPA's `SampleEveryXCycles`); the default of 1 samples every
     /// cycle, so the statistics are unchanged unless asked for.
     #[serde(default = "default_sample_frequency")]
-    pub sample_frequency: i64,
+    pub sample_frequency: usize,
     /// Seed of the MT19937 random number generator. When absent the
     /// run is seeded from the wall clock (like the FORTRAN code).
     #[serde(default)]
@@ -471,8 +473,7 @@ impl SimulationInput {
             box2: self
                 .systems
                 .get(1)
-                .map(|s| s.box_lengths[0])
-                .unwrap_or(sys0.box_lengths[0]),
+                .map_or(sys0.box_lengths[0], |s| s.box_lengths[0]),
         })
     }
 }
@@ -481,11 +482,11 @@ impl SimulationInput {
 /// fixed-format `Input` file contents).
 #[derive(Debug)]
 pub struct Settings {
-    pub ncycle: i64,
-    pub ninit: i64,
+    pub ncycle: usize,
+    pub ninit: usize,
     /// Sample the observables every `sample_frequency`-th cycle after
     /// equilibration (RASPA's `SampleEveryXCycles`); 1 = every cycle.
-    pub sample_frequency: i64,
+    pub sample_frequency: usize,
     /// The number of particles created per component (from scratch).
     pub nparts: Vec<usize>,
     pub initialize_from_scratch: bool,
@@ -1133,8 +1134,7 @@ mod tests {
         let input = parse(text);
         let err = input
             .into_settings()
-            .expect_err("validation must fail")
-            .to_string();
+            .expect_err("validation must fail").clone();
         assert!(err.contains(needle), "unexpected error: {err}");
     }
 

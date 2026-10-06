@@ -3,10 +3,11 @@
 
 use crate::system::System;
 use super::*;
+use std::fmt::Write;
 use crate::system::distance2 as image_distance2;
 
 
-use crate::system::testing::{argon, jitter, liquid_box, test_ensemble, test_mixture_ensemble};
+use crate::system::testing::{argon, check_running_energy, jitter, lattice, liquid_box, test_ensemble, test_mixture_ensemble};
 use crate::potentials::ForceField;
 use crate::system::{Component, Ensemble, Particle};
 use rand::RngExt;
@@ -458,7 +459,7 @@ fn empty_and_single_particle_systems_build_cleanly() {
 }
 
 #[test]
-#[ignore] // tuning experiment: cargo test --release --lib -- --ignored --nocapture
+#[ignore = "tuning experiment: cargo test --release --lib -- --ignored --nocapture"]
 fn skin_tuning_experiment() {
     use crate::moves::accept::accept;
     let mut report = String::new();
@@ -506,18 +507,19 @@ fn skin_tuning_experiment() {
             let per = t.elapsed().as_secs_f64() / (10 * npart) as f64;
             let rebuilds = ens.systems[0].verlet.rebuilds - r0;
             let moves = 10 * npart;
-            report.push_str(&format!(
-                "{npart:>5} particles  skin {k:>3.0}: {per:>7.2} us/move  {rebuilds:>4} rebuilds/{moves}  ({:.2}x full scan)\n",
+            writeln!(
+                report,
+                "{npart:>5} particles  skin {k:>3.0}: {per:>7.2} us/move  {rebuilds:>4} rebuilds/{moves}  ({:.2}x full scan)",
                 full / per
-            ));
+            ).unwrap();
         }
-        report.push_str(&format!("{npart:>5} particles  FULL SCAN: {full:.2} us/move\n"));
+        writeln!(report, "{npart:>5} particles  FULL SCAN: {full:.2} us/move").unwrap();
     }
     println!("\n=== skin tuning, equilibrated (release) ===\n{report}");
 }
 
 #[test]
-#[ignore] // tuning experiment: cargo test --release --lib -- --ignored --nocapture
+#[ignore = "tuning experiment: cargo test --release --lib -- --ignored --nocapture"]
 fn list_fraction_tuning_experiment() {
     // The break-even of `MAX_LIST_FRACTION` (feature TODO 5): the
     // fraction of the box inside the list sphere is set by the skin
@@ -531,10 +533,11 @@ fn list_fraction_tuning_experiment() {
     // the rebuilds, above it the full scan wins. The report goes to
     // the maintainer, who updates `MAX_LIST_FRACTION`.
     let mut report = String::new();
-    report.push_str(&format!(
-        "{:>5} {:>4} {:>8} {:>9} {:>9} {:>7} {:>10}\n",
+    writeln!(
+        report,
+        "{:>5} {:>4} {:>8} {:>9} {:>9} {:>7} {:>10}",
         "N", "skin", "sphere%", "list on", "list off", "on/off", "rebuilds"
-    ));
+    ).unwrap();
     for &npart in &[256usize, 1024, 2048] {
         let box_len = liquid_box(npart);
         // One equilibrated configuration per size, restored per
@@ -557,7 +560,7 @@ fn list_fraction_tuning_experiment() {
             let fraction =
                 (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box_len.powi(3);
 
-            let sweep = |list_fraction: f64| -> (f64, u64) {
+            let sweep = |list_fraction: f64| -> (f64, usize) {
                 let mut ens = argon(npart, box_len);
                 for (p, &pos) in ens.systems[0].particles.iter_mut().zip(&positions) {
                     p.position = pos;
@@ -576,11 +579,12 @@ fn list_fraction_tuning_experiment() {
             };
             let (on, rebuilds) = sweep(1.0);
             let (off, _) = sweep(0.0);
-            report.push_str(&format!(
-                "{npart:>5} {k:>4.1} {:>6.1}% {on:>8.2} {off:>8.2} {:>6.2}x {rebuilds:>10}\n",
+            writeln!(
+                report,
+                "{npart:>5} {k:>4.1} {:>6.1}% {on:>8.2} {off:>8.2} {:>6.2}x {rebuilds:>10}",
                 fraction * 100.0,
                 on / off
-            ));
+            ).unwrap();
         }
     }
     println!(
@@ -593,7 +597,7 @@ fn list_fraction_tuning_experiment() {
 }
 
 #[test]
-#[ignore] // tuning experiment: cargo test --release --lib -- --ignored --nocapture
+#[ignore = "tuning experiment: cargo test --release --lib -- --ignored --nocapture"]
 fn stencil_fraction_tuning_experiment() {
     // The break-even of `MAX_STENCIL_FRACTION` (feature TODO 5): the
     // fraction of the box covered by the `(2*reach+1)^3` cell
@@ -610,8 +614,9 @@ fn stencil_fraction_tuning_experiment() {
     // optimal constant. The report goes to the maintainer, who
     // updates `MAX_STENCIL_FRACTION`.
     let mut report = String::new();
-    report.push_str(&format!(
-        "{:>5} {:>4} {:>8} {:>15} {:>15} {:>7} {:>15} {:>15} {:>7}\n",
+    writeln!(
+        report,
+        "{:>5} {:>4} {:>8} {:>15} {:>15} {:>7} {:>15} {:>15} {:>7}",
         "N",
         "skin",
         "cover%",
@@ -621,7 +626,7 @@ fn stencil_fraction_tuning_experiment() {
         "probe sten",
         "probe full",
         "st/full"
-    ));
+    ).unwrap();
     for &npart in &[1024usize, 2048] {
         let box_len = liquid_box(npart);
         // One equilibrated configuration per size, restored per
@@ -687,8 +692,9 @@ fn stencil_fraction_tuning_experiment() {
                     coverage = ((2 * reach + 1) as f64 / nc as f64).powi(3);
                 }
             }
-            report.push_str(&format!(
-                "{npart:>5} {k:>4.1} {:>6.1}% {:>13.2} {:>13.2} {:>6.2}x {:>13.2} {:>13.2} {:>6.2}x\n",
+            writeln!(
+                report,
+                "{npart:>5} {k:>4.1} {:>6.1}% {:>13.2} {:>13.2} {:>6.2}x {:>13.2} {:>13.2} {:>6.2}x",
                 coverage * 100.0,
                 times[0][0],
                 times[0][1],
@@ -696,7 +702,7 @@ fn stencil_fraction_tuning_experiment() {
                 times[1][0],
                 times[1][1],
                 times[1][0] / times[1][1],
-            ));
+            ).unwrap();
         }
     }
     println!(
@@ -715,9 +721,7 @@ fn a_sweep_through_move_particle_stays_consistent_with_etot() {
     // energies through the list; a full etot recomputation must
     // agree (this is the e2e `Diff` check, at unit-test speed).
     let mut ens = argon(128, 40.0);
-    let (v, e) = ens.systems[0].etot();
-    ens.systems[0].vtotal = v;
-    ens.systems[0].etotal = e;
+    ens.systems[0].reset_energy();
     let mut av = [0.0; 2];
     for _ in 0..5000 {
         ens.move_particle(&mut av, 0.5);
@@ -725,17 +729,7 @@ fn a_sweep_through_move_particle_stays_consistent_with_etot() {
     assert!(av[0] > 0.0);
     assert!(ens.systems[0].verlet.valid);
     assert!(ens.systems[0].verlet.rebuilds >= 1);
-    let (v, e) = ens.systems[0].etot();
-    assert!(
-        (e - ens.systems[0].etotal).abs() < 1e-6 * (1.0 + e.abs()),
-        "etotal {} vs recomputed {e}",
-        ens.systems[0].etotal
-    );
-    assert!(
-        (v - ens.systems[0].vtotal).abs() < 1e-6 * (1.0 + v.abs()),
-        "vtotal {} vs recomputed {v}",
-        ens.systems[0].vtotal
-    );
+    check_running_energy(&ens, 1e-6, "displacement sweep");
 }
 
 // The trajectory test of the whole invalidation workflow against a
@@ -784,35 +778,14 @@ fn argon_boxes(counts: &[usize], box_len: f64, seed: u32) -> Ensemble {
         force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
     };
     let lengths: Vec<f64> = counts.iter().map(|_| box_len).collect();
-    let mut ens = Ensemble::new(&lengths, 87.3, seed, &[component.clone()]);
+    let mut ens = Ensemble::new(&lengths, 87.3, seed, std::slice::from_ref(&component));
     let mut jitter = Mt::new(seed.rotate_left(13) | 1);
     for (b, &npart) in counts.iter().enumerate() {
-        let n = (npart as f64).cbrt().ceil() as usize;
-        let step = box_len / n as f64;
-        let mut i = 0;
-        for ix in 0..n {
-            for iy in 0..n {
-                for iz in 0..n {
-                    if i < npart {
-                        let mut position = [
-                            (ix as f64 + 0.5) * step,
-                            (iy as f64 + 0.5) * step,
-                            (iz as f64 + 0.5) * step,
-                        ];
-                        for c in &mut position {
-                            *c = (*c + (jitter.random::<f64>() - 0.5) * 2.0)
-                                .rem_euclid(box_len);
-                        }
-                        ens.systems[b].add_particle(Particle::new(
-                            "Ar",
-                            position,
-                            component.force_field.clone(),
-                            0,
-                        ));
-                        i += 1;
-                    }
-                }
+        for mut position in lattice(npart, box_len) {
+            for c in &mut position {
+                *c = (*c + (jitter.random::<f64>() - 0.5) * 2.0).rem_euclid(box_len);
             }
+            ens.systems[b].add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
         }
     }
     ens
@@ -825,7 +798,7 @@ struct Before {
     bl: f64,
     valid: bool,
     scale: f64,
-    rebuilds: u64,
+    rebuilds: usize,
 }
 
 fn before_of(sys: &System) -> Before {
@@ -846,7 +819,7 @@ fn before_of(sys: &System) -> Before {
 struct Trajectory {
     servable_checks: usize,
     dirty_checks: usize,
-    rebuilds: u64,
+    rebuilds: usize,
     folds: usize,
 }
 

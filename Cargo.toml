@@ -49,3 +49,29 @@ harness = false
 [[bench]]
 name = "fortran_comparison"
 harness = false
+
+# Clippy: the pedantic group, minus the lints that do not fit this numeric
+# code (`cargo clippy` checks it; no `-W clippy::pedantic` needed).
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Index <-> f64 conversions and the like are deliberate throughout.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+# Exact float comparisons are intended (bit-identical checks, test values).
+float_cmp = "allow"
+# Reference values are copied verbatim (explorer page, FORTRAN).
+unreadable_literal = "allow"
+# Physics notation (r, u, e, x, rc, rf, ...) and FORTRAN names in docs.
+many_single_char_names = "allow"
+similar_names = "allow"
+doc_markdown = "allow"
+# Not a published library: no must_use / errors / panics doc sections.
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# The run driver and the long tests read top to bottom.
+too_many_lines = "allow"
+# The RDF histogram (500 bins) lives on the stack by design.
+large_stack_arrays = "allow"

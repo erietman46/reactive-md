@@ -76,10 +76,10 @@ impl System {
     /// grid around `position`.
     fn for_each_in_stencil(&self, position: [f64; 3], mut f: impl FnMut(usize)) {
         let v = &self.verlet_coord;
-        let nci = v.cell_nc as i64;
-        let rch = v.cell_reach as i64;
+        let nci = v.cell_nc as isize;
+        let rch = v.cell_reach as isize;
         let inv_nc = v.cell_nc as f64 / self.box_.length();
-        let cell = |x: f64| ((x * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let cell = |x: f64| ((x * inv_nc).floor() as isize).clamp(0, nci - 1);
         let (cx, cy, cz) = (cell(position[0]), cell(position[1]), cell(position[2]));
         for dz in -rch..=rch {
             let z = (cz + dz).rem_euclid(nci);

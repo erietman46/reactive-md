@@ -112,6 +112,7 @@ pub struct KickWfParams {
 
 /// The parameters both Kick potentials share: barrier, dispersion well
 /// and coordination penalty.
+#[derive(Clone, Copy)]
 struct KickCommon {
     barrier_sigma: f64,
     barrier_height: f64,
@@ -200,16 +201,19 @@ impl ForceFieldInput {
 
 impl PotentialParams {
     fn check(&self, wang_frenkel: bool) -> Result<(), String> {
-        if !(self.epsilon > 0.0) {
-            return Err("Error Epsilon !!! The Epsilon must be positive".to_string());
+        let params = [("Epsilon", self.epsilon), ("Sigma", self.sigma), ("Cutoff", self.cutoff)];
+        // A number first (not NaN, not infinite), then its sign.
+        for (name, value) in params {
+            if !value.is_finite() {
+                return Err(format!("Error {name} !!! The {name} must be a finite number, not {value}"));
+            }
         }
-        if !(self.sigma > 0.0) {
-            return Err("Error Sigma !!! The Sigma must be positive".to_string());
+        for (name, value) in params {
+            if value <= 0.0 {
+                return Err(format!("Error {name} !!! The {name} must be positive"));
+            }
         }
-        if !(self.cutoff > 0.0) {
-            return Err("Error Cutoff !!! The Cutoff must be positive".to_string());
-        }
-        if wang_frenkel && !(self.cutoff > self.sigma) {
+        if wang_frenkel && self.cutoff <= self.sigma {
             return Err(
                 "Error Cutoff !!! The Wang-Frenkel Cutoff must be larger than Sigma".to_string(),
             );
@@ -221,12 +225,6 @@ impl PotentialParams {
 /// A Kick force field from its parameters.
 fn kick(bond: KickBond, bond_distance: f64, bond_depth: f64, c: KickCommon) -> Result<ForceField, String> {
     let penalty = CoordinationPenalty::new(c.coordination_strength, c.switch_cutoff, c.switch_width, c.penalty_width);
-    if !(penalty.lambda >= 0.0) {
-        return Err("Error Kick !!! CoordinationStrength must not be negative".to_string());
-    }
-    if !(penalty.width > 0.0 && penalty.delta > 0.0) {
-        return Err("Error Kick !!! SwitchWidth and PenaltyWidth must be positive".to_string());
-    }
     let kick = Kick::new(
         bond,
         bond_distance,

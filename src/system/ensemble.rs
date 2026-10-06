@@ -64,13 +64,13 @@ impl Ensemble {
 
     /// Total number of particles over all systems (`Npart`).
     pub fn npart(&self) -> usize {
-        self.systems.iter().map(|s| s.npart()).sum()
+        self.systems.iter().map(super::System::npart).sum()
     }
 
     /// The largest cut-off radius among the particles of all systems
     /// (0.0 when the ensemble is empty).
     pub fn max_cutoff(&self) -> f64 {
-        self.systems.iter().map(|s| s.max_cutoff()).fold(0.0, f64::max)
+        self.systems.iter().map(super::System::max_cutoff).fold(0.0, f64::max)
     }
 
     /// Map a global particle index (counted over all systems) to
@@ -86,7 +86,7 @@ impl Ensemble {
         // Unreachable for global < self.npart().
         (
             self.systems.len() - 1,
-            self.systems.last().map(|s| s.npart()).unwrap_or(0),
+            self.systems.last().map_or(0, super::System::npart),
         )
     }
 

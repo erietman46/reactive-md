@@ -49,7 +49,7 @@ fn pair_ensemble(r_star: f64, t_star: f64, box_star: f64) -> Ensemble {
         &[units.reduced_length_to_angstrom(box_star)],
         units.reduced_temperature_to_kelvin(t_star),
         1,
-        &[component.clone()],
+        std::slice::from_ref(&component),
     );
     let r = units.reduced_length_to_angstrom(r_star);
     ens.systems[0].add_particle(Particle::new("Ar", [0.0; 3], component.force_field.clone(), 0));
@@ -93,8 +93,7 @@ fn density_matches_the_fortran_output() {
 
     assert!(
         (units.per_angstrom3_to_reduced_density(rho) - rho_star).abs() < 1e-12,
-        "rho {} A^-3 vs FORTRAN {rho_star}",
-        rho
+        "rho {rho} A^-3 vs FORTRAN {rho_star}"
     );
     assert!((units.reduced_density_to_per_angstrom3(rho_star) - rho).abs() < 1e-12);
 }

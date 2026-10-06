@@ -57,7 +57,7 @@ fn report_value(stdout: &str, key: &str) -> f64 {
         .lines()
         .find(|l| l.starts_with(key))
         .and_then(|l| l.split(':').nth(1))
-        .and_then(|t| t.trim().split_whitespace().next())
+        .and_then(|t| t.split_whitespace().next())
         .and_then(|t| t.parse().ok())
         .unwrap_or_else(|| panic!("no {key} value in the averages report"))
 }
@@ -100,6 +100,39 @@ fn box_json(len: &str, temp: &str, extra: &str) -> String {
     )
 }
 
+/// A fresh, empty run directory `mc_e2e_{name}` in the temp directory.
+fn fresh_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("mc_e2e_{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Write `input` as `input.json` into `dir` and run the binary there,
+/// passing `input.json` as its argument when `with_arg` (else it finds
+/// the default file name itself).
+fn run_mc(dir: &std::path::Path, input: &str, with_arg: bool) -> std::process::Output {
+    std::fs::write(dir.join("input.json"), input).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mc"));
+    cmd.current_dir(dir);
+    if with_arg {
+        cmd.arg("input.json");
+    }
+    cmd.output().unwrap()
+}
+
+/// Assert that a run succeeded (else show its output) and return its
+/// standard output.
+fn assert_ok(out: &std::process::Output, what: &str) -> String {
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success(),
+        "{what} failed\nstdout:\n{stdout}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    stdout
+}
+
 /// Run the binary on `input`, check the outputs, and return the run
 /// directory and the standard output.
 fn run_case(
@@ -108,32 +141,11 @@ fn run_case(
     expected_files: &[&str],
     use_default_filename: bool,
 ) -> (std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!("mc_e2e_{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-
-    let path = if use_default_filename {
-        dir.join("input.json")
-    } else {
-        dir.join("input.json")
-    };
-    std::fs::write(&path, input).unwrap();
-
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mc"));
-    cmd.current_dir(&dir);
-    if !use_default_filename {
-        cmd.arg(&path);
-    }
+    let dir = fresh_dir(name);
     let start = std::time::Instant::now();
-    let out = cmd.output().unwrap();
+    let out = run_mc(&dir, input, !use_default_filename);
     let elapsed = start.elapsed();
-
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(
-        out.status.success(),
-        "{name} failed\nstdout:\n{stdout}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stdout = assert_ok(&out, name);
     // A generous wall-clock bound: only catastrophic slowdowns fail.
     assert!(
         elapsed.as_secs() < 300,
@@ -154,7 +166,7 @@ fn run_case(
         .lines()
         .filter(|l| l.starts_with("Energy Diff") || l.starts_with("Virial Diff"))
         .filter_map(|l| l.split(':').nth(1))
-        .filter_map(|t| t.trim().split_whitespace().next())
+        .filter_map(|t| t.split_whitespace().next())
         .filter_map(|t| t.parse().ok())
         .collect();
     assert!(!diffs.is_empty(), "{name}: no Diff lines in output");
@@ -446,9 +458,7 @@ fn pdb_trajectory_and_final_state() {
 #[test]
 fn restart_from_pdb_into_xyz() {
     // First run: start from scratch, write the final state as PDB.
-    let dir = std::env::temp_dir().join("mc_e2e_cross");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fresh_dir("cross");
 
     let first = json(
         "NVT",
@@ -460,17 +470,8 @@ fn restart_from_pdb_into_xyz() {
         "\"InitializeFromScratch\": true,",
         "\"FinalCoordinateFile\": \"coordnew.pdb\",\n    \"InitializeFromScratch\": true,",
     );
-    std::fs::write(dir.join("input.json"), &first).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "first run failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = run_mc(&dir, &first, false);
+    assert_ok(&out, "first run");
     check_coordnew(&dir.join("coordnew.pdb"));
 
     // Second run: restart from that PDB file, write XYZ everywhere.
@@ -481,18 +482,8 @@ fn restart_from_pdb_into_xyz() {
             "\"RestartFile\": \"coordold.pdb\",\n    \"FinalCoordinateFile\": \"coordnew.xyz\",",
         )
         .replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
-    std::fs::write(dir.join("input.json"), &second).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "restart from PDB failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let out = run_mc(&dir, &second, false);
+    let stdout = assert_ok(&out, "restart from PDB");
     assert!(stdout.contains("Read Coordinates From Disk"));
     assert!(stdout.contains(&format!("Npbox 1              : {LIQUID_N}")));
     let (_, npart) = check_coordnew(&dir.join("coordnew.xyz"));
@@ -501,9 +492,7 @@ fn restart_from_pdb_into_xyz() {
 
 #[test]
 fn conflicting_format_tag_reports_a_clear_error() {
-    let dir = std::env::temp_dir().join("mc_e2e_conflict");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fresh_dir("conflict");
     let input = json(
         "NVT",
         LIQUID_N,
@@ -514,13 +503,7 @@ fn conflicting_format_tag_reports_a_clear_error() {
         "\"SimulationType\": \"MonteCarlo\",",
         "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": \"traject.xyz\",\n    \"TrajectoryFormat\": \"PDB\",",
     );
-    std::fs::write(dir.join("input.json"), input).unwrap();
-
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .arg("input.json")
-        .output()
-        .unwrap();
+    let out = run_mc(&dir, &input, true);
     assert!(!out.status.success(), "must fail on a conflicting format");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -531,9 +514,7 @@ fn conflicting_format_tag_reports_a_clear_error() {
 
 #[test]
 fn invalid_input_reports_the_validation_error() {
-    let dir = std::env::temp_dir().join("mc_e2e_invalid");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fresh_dir("invalid");
     // 50 cycles is below the minimum of 100.
     let input = json(
         "NVT",
@@ -542,13 +523,7 @@ fn invalid_input_reports_the_validation_error() {
         ARGON_LJ,
     )
     .replace("1000,", "50,");
-    std::fs::write(dir.join("input.json"), input).unwrap();
-
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .arg("input.json")
-        .output()
-        .unwrap();
+    let out = run_mc(&dir, &input, true);
     assert!(!out.status.success(), "must fail on an invalid input");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -560,9 +535,7 @@ fn invalid_input_reports_the_validation_error() {
 #[test]
 fn restart_from_coordold() {
     // Run a simulation, then restart from its coordnew.
-    let dir = std::env::temp_dir().join("mc_e2e_restart");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fresh_dir("restart");
 
     let input = json(
         "NVT",
@@ -570,27 +543,13 @@ fn restart_from_coordold() {
         &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
         ARGON_LJ,
     );
-    std::fs::write(dir.join("input.json"), &input).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "first run failed");
+    let out = run_mc(&dir, &input, false);
+    assert_ok(&out, "first run");
 
     std::fs::copy(dir.join("coordnew.xyz"), dir.join("coordold.xyz")).unwrap();
     let restart = input.replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
-    std::fs::write(dir.join("input.json"), restart).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "restart failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let out = run_mc(&dir, &restart, false);
+    let stdout = assert_ok(&out, "restart");
     assert!(stdout.contains("Read Coordinates From Disk"));
     assert!(stdout.contains(&format!("Npbox 1              : {LIQUID_N}")));
 }
@@ -600,9 +559,7 @@ fn restart_from_coordold() {
 fn flamegraph_of_a_full_run() {
     // The binary built with the `profiling` feature runs under the pprof
     // sampling profiler and writes flamegraph.svg when the run ends.
-    let dir = std::env::temp_dir().join("mc_e2e_flamegraph");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fresh_dir("flamegraph");
 
     let input = json(
         "NVT",
@@ -610,18 +567,8 @@ fn flamegraph_of_a_full_run() {
         &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
         ARGON_LJ,
     );
-    std::fs::write(dir.join("input.json"), &input).unwrap();
-
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "the profiled run failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = run_mc(&dir, &input, false);
+    assert_ok(&out, "the profiled run");
 
     let svg = dir.join("flamegraph.svg");
     assert!(svg.exists(), "the profiled run wrote no flamegraph.svg");
@@ -761,10 +708,9 @@ fn binary_mixture_nvt_and_restart() {
     // force field (a swapped assignment would change the energy).
     let final_energy = stdout
         .lines()
-        .filter(|l| l.starts_with("Energy               : "))
-        .last()
+        .rfind(|l| l.starts_with("Energy               : "))
         .and_then(|l| l.split(':').nth(1))
-        .and_then(|t| t.trim().split_whitespace().next())
+        .and_then(|t| t.split_whitespace().next())
         .unwrap()
         .parse::<f64>()
         .unwrap();
@@ -774,26 +720,15 @@ fn binary_mixture_nvt_and_restart() {
         "\"RandomSeed\": 42,",
         "\"RandomSeed\": 42,\n    \"InitializeFromScratch\": false,",
     );
-    std::fs::write(dir.join("input.json"), restart).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .arg("input.json")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "restart failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let out = run_mc(&dir, &restart, true);
+    let stdout = assert_ok(&out, "restart");
     assert!(stdout.contains("Read Coordinates From Disk"));
     assert!(stdout.contains("Npbox 1              : 256"));
     let restart_energy = stdout
         .lines()
         .find(|l| l.starts_with("Initial Energy Box 1 : "))
         .and_then(|l| l.split(':').nth(1))
-        .and_then(|t| t.trim().split_whitespace().next())
+        .and_then(|t| t.split_whitespace().next())
         .unwrap()
         .parse::<f64>()
         .unwrap();

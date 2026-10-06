@@ -33,7 +33,7 @@ impl System {
         self.pair_potentials
             .iter()
             .flatten()
-            .map(|p| p.cutoff())
+            .map(super::super::potentials::PairPotential::cutoff)
             .fold(0.0, f64::max)
     }
 
@@ -269,7 +269,7 @@ impl VerletList {
         // of the rebuild reads them sequentially.
         verlet.scratch_positions.clear();
         verlet.scratch_positions.reserve(3 * n);
-        for p in particles.iter() {
+        for p in particles {
             verlet.scratch_positions.extend_from_slice(&p.position);
         }
 
@@ -290,11 +290,11 @@ impl VerletList {
         // maintainable: an insertion pushes onto its cell's chain, a
         // removal relinks in O(1) (see note_inserted/note_removed).
         let inv_nc = nc as f64 / bl;
-        let nci = nc as i64;
+        let nci = nc as isize;
         let cell_index = |p: &[f64; 3]| -> usize {
-            let ix = ((p[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
-            let iy = ((p[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
-            let iz = ((p[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            let ix = ((p[0] * inv_nc).floor() as isize).clamp(0, nci - 1);
+            let iy = ((p[1] * inv_nc).floor() as isize).clamp(0, nci - 1);
+            let iz = ((p[2] * inv_nc).floor() as isize).clamp(0, nci - 1);
             ((ix * nci + iy) * nci + iz) as usize
         };
         for (i, p) in particles.iter().enumerate() {
@@ -318,34 +318,28 @@ impl VerletList {
         // anyway.
         let r2list = radius * radius;
         let soa = verlet.scratch_positions.as_slice();
-        let stencil = (2 * reach + 1) as i64;
+        let stencil = (2 * reach + 1) as isize;
         // The chain stencil pays only where it covers a minority of
         // the box; otherwise the contiguous pass below is faster (the
         // chains still exist - the probes and the O(1) updates use
         // them - only the list fill goes over all pairs).
         let stencil_covers = (stencil as f64 / nc as f64).powi(3);
-        let use_stencil = stencil <= nc as i64 && stencil_covers < verlet.max_stencil_fraction;
-        let rch = reach as i64;
+        let use_stencil = stencil <= nc as isize && stencil_covers < verlet.max_stencil_fraction;
+        let rch = reach as isize;
 
-        for i in 0..n {
+        for (i, particle) in particles.iter().enumerate() {
             verlet.offsets[i] = verlet.neighbors.len() as u32;
-            if !use_stencil {
-                for j in 0..n {
-                    if j != i {
-                        push_neighbor(&mut verlet.neighbors, soa, i, j, r2list, bl);
-                    }
-                }
-            } else {
-                let p = particles[i].position;
-                let cx = ((p[0] * inv_nc).floor() as i64).clamp(0, nc as i64 - 1);
-                let cy = ((p[1] * inv_nc).floor() as i64).clamp(0, nc as i64 - 1);
-                let cz = ((p[2] * inv_nc).floor() as i64).clamp(0, nc as i64 - 1);
+            if use_stencil {
+                let p = particle.position;
+                let cx = ((p[0] * inv_nc).floor() as isize).clamp(0, nc as isize - 1);
+                let cy = ((p[1] * inv_nc).floor() as isize).clamp(0, nc as isize - 1);
+                let cz = ((p[2] * inv_nc).floor() as isize).clamp(0, nc as isize - 1);
                 for dz in -rch..=rch {
-                    let z = (cz + dz).rem_euclid(nc as i64);
+                    let z = (cz + dz).rem_euclid(nc as isize);
                     for dy in -rch..=rch {
-                        let y = (cy + dy).rem_euclid(nc as i64);
+                        let y = (cy + dy).rem_euclid(nc as isize);
                         for dx in -rch..=rch {
-                            let x = (cx + dx).rem_euclid(nc as i64);
+                            let x = (cx + dx).rem_euclid(nc as isize);
                             let c = ((x * nci + y) * nci + z) as usize;
                             let mut k = verlet.cell_head[c];
                             while k >= 0 {
@@ -363,6 +357,12 @@ impl VerletList {
                                 k = verlet.cell_next[k_usize];
                             }
                         }
+                    }
+                }
+            } else {
+                for j in 0..n {
+                    if j != i {
+                        push_neighbor(&mut verlet.neighbors, soa, i, j, r2list, bl);
                     }
                 }
             }
@@ -392,11 +392,11 @@ impl VerletList {
         }
         let nc = verlet.cell_nc;
         let inv_nc = nc as f64 / bl;
-        let nci = nc as i64;
+        let nci = nc as isize;
         let p = particles[n - 1].position;
-        let ix = ((p[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
-        let iy = ((p[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
-        let iz = ((p[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let ix = ((p[0] * inv_nc).floor() as isize).clamp(0, nci - 1);
+        let iy = ((p[1] * inv_nc).floor() as isize).clamp(0, nci - 1);
+        let iz = ((p[2] * inv_nc).floor() as isize).clamp(0, nci - 1);
         let c = ((ix * nci + iy) * nci + iz) as usize;
 
         let head = verlet.cell_head[c];

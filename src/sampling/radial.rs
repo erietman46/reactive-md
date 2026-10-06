@@ -87,6 +87,12 @@ impl RadialSampler {
     }
 }
 
+impl Default for RadialSampler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

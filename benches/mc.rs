@@ -42,7 +42,7 @@ fn bench_epart(c: &mut Criterion) {
                     black_box(None),
                     black_box(0),
                 )
-            })
+            });
         });
     }
 }
@@ -59,7 +59,7 @@ fn bench_epart_list(c: &mut Criterion) {
                     black_box([12.34, 5.67, 8.90]),
                     black_box(0),
                 )
-            })
+            });
         });
         println!(
             "epart-list/{n}-particles: {neighbors} neighbors per particle (skin {} moves)",
@@ -76,7 +76,7 @@ fn bench_rebuild(c: &mut Criterion) {
             b.iter(|| {
                 ens.systems[0].invalidate_neighbor_list();
                 ens.systems[0].ensure_neighbor_list(0.5);
-            })
+            });
         });
     }
 }
@@ -85,7 +85,7 @@ fn bench_etot(c: &mut Criterion) {
     for &n in &SIZES {
         let ens = argon_ensemble(1, n);
         c.bench_function( format!("etot/{n}-particles").as_str(), |b| {
-            b.iter(|| ens.systems[0].etot())
+            b.iter(|| ens.systems[0].etot());
         });
     }
 }
@@ -99,7 +99,7 @@ fn bench_move_sweep(c: &mut Criterion) {
                 for _ in 0..n {
                     ens.move_particle(&mut av, black_box(0.5));
                 }
-            })
+            });
         });
     }
 }
@@ -114,7 +114,7 @@ fn bench_gibbs_sweep(c: &mut Criterion) {
                 ens.swap_gibbs(&mut av);
                 ens.volume_gibbs(&mut av, black_box(100.0));
                 let _ = black_box(press);
-            })
+            });
         });
     }
 }
@@ -124,7 +124,7 @@ fn bench_radial(c: &mut Criterion) {
     let mut radial = RadialSampler::new();
     radial.reset(&ens);
     c.bench_function("radial-sample/256-particles", |b| {
-        b.iter(|| radial.sample(&ens))
+        b.iter(|| radial.sample(&ens));
     });
 }
 

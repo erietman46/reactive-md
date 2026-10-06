@@ -8,7 +8,7 @@ use rand_mt::Mt;
 
 /// The first `npart` points of a simple cubic lattice in a box of
 /// edge `box_len`.
-fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
+pub fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
     let n = (npart as f64).cbrt().ceil() as usize;
     let step = box_len / n as f64;
     let mut positions = Vec::new();
@@ -109,25 +109,9 @@ pub fn argon(npart: usize, box_len: f64) -> Ensemble {
         mass: 39.948,
         force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
     };
-    let mut ens = Ensemble::new(&[box_len], 87.3, 42, &[component.clone()]);
-    let n = (npart as f64).cbrt().ceil() as usize;
-    let step = box_len / n as f64;
-    let mut i = 0;
-    for ix in 0..n {
-        for iy in 0..n {
-            for iz in 0..n {
-                if i < npart {
-                    let position = [
-                        (ix as f64 + 0.5) * step,
-                        (iy as f64 + 0.5) * step,
-                        (iz as f64 + 0.5) * step,
-                    ];
-                    ens.systems[0]
-                        .add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
-                    i += 1;
-                }
-            }
-        }
+    let mut ens = Ensemble::new(&[box_len], 87.3, 42, std::slice::from_ref(&component));
+    for position in lattice(npart, box_len) {
+        ens.systems[0].add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
     }
     ens
 }
@@ -196,30 +180,44 @@ pub fn test_kick_ensemble_of(component: Component, counts: &[usize], box_len: f6
             let particle = e.components[0].make_particle(position, 0);
             e.systems[b].add_particle(particle);
         }
-        let (v, u) = e.systems[b].etot();
-        e.systems[b].vtotal = v;
-        e.systems[b].etotal = u + e.systems[b].coordination_reset();
+        e.systems[b].reset_energy();
     }
     e
 }
 
-/// Check the running state of every box of a Kick ensemble against a full
-/// recomputation: energy (pair + coordination), coordination numbers, and
-/// no trial counts left over.
-pub fn check_kick_running_state(ens: &Ensemble, what: &str) {
+/// Check the running energy and virial of every box against a full
+/// recomputation (pair energy plus, for a Kick potential, the coordination
+/// penalty of a full count), to the relative tolerance `tol`.
+pub fn check_running_energy(ens: &Ensemble, tol: f64, what: &str) {
     for sys in &ens.systems {
-        let counts = sys.coordination_counts();
-        let e = sys.etot().1 + sys.coordination_energy(&counts);
+        let (v, u) = sys.etot();
+        let e = u + sys.coordination_energy(&sys.coordination_counts());
         assert!(
-            (sys.etotal - e).abs() < 1e-7 * (1.0 + e.abs()),
+            (sys.etotal - e).abs() < tol * (1.0 + e.abs()),
             "{what}, box {}: running energy {} vs full {e}",
             sys.id,
             sys.etotal
         );
+        assert!(
+            (sys.vtotal - v).abs() < tol * (1.0 + v.abs()),
+            "{what}, box {}: running virial {} vs full {v}",
+            sys.id,
+            sys.vtotal
+        );
+    }
+}
+
+/// Check the running state of every box of a Kick ensemble against a full
+/// recomputation: energy and virial, coordination numbers, and no trial
+/// counts left over.
+pub fn check_kick_running_state(ens: &Ensemble, what: &str) {
+    check_running_energy(ens, 1e-7, what);
+    for sys in &ens.systems {
+        let counts = sys.coordination_counts();
         for (i, (p, n)) in sys.particles.iter().zip(&counts).enumerate() {
             assert!((p.cn_old - n).abs() < 1e-9, "{what}, box {}: particle {i} n {} vs {n}", sys.id, p.cn_old);
             assert_eq!(p.cn_new, p.cn_old, "{what}: a trial count was left over");
         }
-        assert!(sys.cn_touched.is_empty());
+        assert_eq!(sys.cn_touched, [] as [usize; 0]);
     }
 }

@@ -6,6 +6,16 @@ use crate::system::System;
 use crate::system::distance2;
 
 impl System {
+    /// Start (or restart) the running energy from full scans: `vtotal`
+    /// and `etotal` from [`System::etot`], plus, for a Kick potential,
+    /// the coordination penalty of a full count (which also resets every
+    /// particle's coordination number and `vcoord`).
+    pub fn reset_energy(&mut self) {
+        let (v, e) = self.etot();
+        self.vtotal = v;
+        self.etotal = e + self.coordination_reset();
+    }
+
     /// Compute the total energy and virial of this system.
     /// Returns `(vir, upot)`.
     ///
@@ -138,16 +148,16 @@ impl System {
 
         let bx = self.box_.length();
         let inv_nc = nc as f64 / bx;
-        let nci = nc as i64;
-        let rch = reach as i64;
+        let nci = nc as isize;
+        let rch = reach as isize;
         let n = self.particles.len();
 
         for i in 0..n {
             let table = &self.pair_potentials[self.particles[i].species];
             let p = &self.particles[i];
-            let cx = ((p.position[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
-            let cy = ((p.position[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
-            let cz = ((p.position[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            let cx = ((p.position[0] * inv_nc).floor() as isize).clamp(0, nci - 1);
+            let cy = ((p.position[1] * inv_nc).floor() as isize).clamp(0, nci - 1);
+            let cz = ((p.position[2] * inv_nc).floor() as isize).clamp(0, nci - 1);
 
             for dz in -rch..=rch {
                 let z = (cz + dz).rem_euclid(nci);
@@ -240,7 +250,7 @@ mod tests {
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[component.clone()]);
+        let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));
 

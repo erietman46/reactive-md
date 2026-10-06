@@ -506,6 +506,6 @@ mod tests {
         assert_eq!(sys.coordination_trial_insert([1.0; 3]), (0.0, 0.0));
         assert_eq!(sys.coordination_trial_volume(1.0), 0.0);
         assert_eq!(sys.coordination_virial_full(), 0.0);
-        assert!(sys.cn_touched.is_empty());
+        assert_eq!(sys.cn_touched, [] as [usize; 0]);
     }
 }

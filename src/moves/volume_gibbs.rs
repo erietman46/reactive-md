@@ -53,9 +53,7 @@ impl Ensemble {
             boxnew[i] = volnew[i].powf(1.0 / 3.0);
         }
 
-        if self.max_cutoff() > 0.5 * boxnew[0].min(boxnew[1]) {
-            panic!("Error Volume; Rcut Is Too Smal !!!");
-        }
+        assert!(self.max_cutoff() <= 0.5 * boxnew[0].min(boxnew[1]), "Error Volume; Rcut Is Too Smal !!!");
 
         // Transform coordinates; keep the old positions for rejection.
         let old_positions: Vec<Vec<[f64; 3]>> = self
@@ -125,7 +123,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
+    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::gibbs_volume_factor;
     use crate::moves::testing::{first_draw, refresh};
     use crate::system::testing::test_gibbs_ensemble;
@@ -155,10 +153,8 @@ mod tests {
         assert!((vtot - vtot0).abs() < 1e-8 * vtot0);
         for sys in &s.systems {
             assert!(sys.box_.length() > 5.0);
-            let (v, e) = sys.etot();
-            assert!((e - sys.etotal).abs() < 1e-8 * (1.0 + e.abs()), "box {}", sys.id);
-            assert!((v - sys.vtotal).abs() < 1e-8 * (1.0 + v.abs()), "box {}", sys.id);
         }
+        check_running_energy(&s, 1e-8, "Gibbs volume");
     }
 
     #[test]
@@ -199,21 +195,7 @@ mod tests {
         let mut av = [0.0; 2];
         for _ in 0..300 {
             s.volume_gibbs(&mut av, 200.0);
-            for sys in &s.systems {
-                let (v, e) = sys.etot();
-                assert!(
-                    (e - sys.etotal).abs() < 1e-6 * (1.0 + e.abs()),
-                    "box {}: energy bookkeeping {} vs recomputed {e}",
-                    sys.id,
-                    sys.etotal
-                );
-                assert!(
-                    (v - sys.vtotal).abs() < 1e-6 * (1.0 + v.abs()),
-                    "box {}: virial bookkeeping {} vs recomputed {v}",
-                    sys.id,
-                    sys.vtotal
-                );
-            }
+            check_running_energy(&s, 1e-6, "Gibbs volume");
         }
         assert!(av[0] > 0.0, "some volume moves must be accepted");
         for sys in &s.systems {

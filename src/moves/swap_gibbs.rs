@@ -124,7 +124,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
+    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::gibbs_swap_factor;
     use crate::moves::testing::refresh;
     use crate::system::testing::{test_gibbs_ensemble, test_mixture_ensemble};
@@ -150,11 +150,7 @@ mod tests {
         assert!(av[1] <= 500.0);
         assert!(av[0] > 0.0, "some swaps must be accepted");
         assert_eq!(s.npart(), 8);
-        for sys in &s.systems {
-            let (v, e) = sys.etot();
-            assert!((e - sys.etotal).abs() < 1e-8 * (1.0 + e.abs()), "box {}", sys.id);
-            assert!((v - sys.vtotal).abs() < 1e-8 * (1.0 + v.abs()), "box {}", sys.id);
-        }
+        check_running_energy(&s, 1e-8, "Gibbs swap");
     }
 
     #[test]
@@ -199,11 +195,7 @@ mod tests {
         // Every species is conserved over the two boxes.
         assert_eq!(s.systems[0].npart_of_species(0) + s.systems[1].npart_of_species(0), 6);
         assert_eq!(s.systems[0].npart_of_species(1) + s.systems[1].npart_of_species(1), 6);
-        for sys in &s.systems {
-            let (v, e) = sys.etot();
-            assert!((e - sys.etotal).abs() < 1e-8 * (1.0 + e.abs()), "box {}", sys.id);
-            assert!((v - sys.vtotal).abs() < 1e-8 * (1.0 + v.abs()), "box {}", sys.id);
-        }
+        check_running_energy(&s, 1e-8, "Gibbs swap");
     }
 
     #[test]

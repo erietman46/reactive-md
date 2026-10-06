@@ -233,6 +233,14 @@ until its two hand-kept input files were found to disagree - P* = 0.01
 for FORTRAN, 0.0001 for Rust; generating the FORTRAN `Input` from the
 JSON fixed that, and 0.37x is the matched re-run, 3 runs.)
 
+## Lints
+
+`cargo clippy --all-targets` (add `--features muvt` for the muVT code)
+runs the pedantic group, minus the lints `Cargo.toml` allows with a
+reason (`[lints.clippy]`: the `as` casts, exact float comparisons,
+verbatim reference literals, physics names). Adding
+`-- -W clippy::pedantic` on the command line overrides that list.
+
 ## Profiling
 
 ```sh

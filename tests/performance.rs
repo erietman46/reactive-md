@@ -8,62 +8,19 @@
 //! The workload is argon at liquid density: 256 particles in a 23.4 A
 //! box (128 per box for the Gibbs ensemble).
 
+use std::fmt::Write;
 use std::hint::black_box;
 use std::time::Instant;
 
 use mc::sampling::RadialSampler;
-use mc::potentials::ForceField;
-use mc::system::{Component, Ensemble, Particle};
 use mc::units;
 
-/// The first `npart` points of a simple cubic lattice in a box of edge
-/// `box_len` (Angstrom).
-fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
-    let n = (npart as f64).cbrt().ceil() as usize;
-    let step = box_len / n as f64;
-    let mut positions = Vec::new();
-    for ix in 0..n {
-        for iy in 0..n {
-            for iz in 0..n {
-                if positions.len() < npart {
-                    positions.push([
-                        (ix as f64 + 0.5) * step,
-                        (iy as f64 + 0.5) * step,
-                        (iz as f64 + 0.5) * step,
-                    ]);
-                }
-            }
-        }
-    }
-    positions
-}
-
-/// An argon-like ensemble (as in `examples/*.json`) with `nper_box`
-/// particles on a lattice in each of its `nbox` boxes, in a cubic box
-/// of edge `box_len`.
-fn argon_ensemble_in(box_len: f64, nbox: usize, nper_box: usize) -> Ensemble {
-    let component = Component {
-        name: "Ar".to_string(),
-        mass: 39.948,
-        force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
-    };
-    let lengths: Vec<f64> = (0..nbox).map(|_| box_len).collect();
-    let mut ens = Ensemble::new(&lengths, 87.3, 42, &[component.clone()]);
-    for sys in ens.systems.iter_mut() {
-        for position in lattice(nper_box, box_len) {
-            sys.add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
-        }
-    }
-    ens
-}
-
-/// The 23.4 A liquid box of `examples/nvt.json`.
-fn argon_ensemble(nbox: usize, nper_box: usize) -> Ensemble {
-    argon_ensemble_in(23.4, nbox, nper_box)
-}
+#[path = "../benches/common/mod.rs"]
+mod common;
+use common::{argon_ensemble, argon_ensemble_in};
 
 /// Time `iters` calls of `f`, returning (seconds per call, iters).
-fn time<F: FnMut()>(iters: u32, mut f: F) -> f64 {
+fn time<F: FnMut()>(iters: usize, mut f: F) -> f64 {
     let start = Instant::now();
     for _ in 0..iters {
         f();
@@ -82,11 +39,12 @@ fn performance_report_of_the_hot_functions() {
             black_box(ens.systems[0].epart(black_box([12.34, 5.67, 8.90]), None, 0));
         });
         let npairs = 256;
-        report.push_str(&format!(
-            "epart  (256 particles): {:8.1} us/call  {:8.1} Mpair-evals/s\n",
+        writeln!(
+            report,
+            "epart  (256 particles): {:8.1} us/call  {:8.1} Mpair-evals/s",
             per_call * 1e6,
-            npairs as f64 / per_call / 1e6
-        ));
+            f64::from(npairs) / per_call / 1e6
+        ).unwrap();
         // Generous debug-profile bound: no catastrophic regression.
         assert!(per_call < 0.05, "epart took {per_call:.4} s per call");
     }
@@ -104,11 +62,12 @@ fn performance_report_of_the_hot_functions() {
         let per_call = time(2000, || {
             black_box(ens.systems[0].epart_list(black_box(0), black_box([12.34, 5.67, 8.90]), 0));
         });
-        report.push_str(&format!(
-            "epart-list (256 particles, {neighbors} neighbors): {:8.1} us/call  {:8.1} Mpair-evals/s\n",
+        writeln!(
+            report,
+            "epart-list (256 particles, {neighbors} neighbors): {:8.1} us/call  {:8.1} Mpair-evals/s",
             per_call * 1e6,
             neighbors as f64 / per_call / 1e6
-        ));
+        ).unwrap();
         assert!(per_call < 0.05, "epart_list took {per_call:.4} s per call");
     }
 
@@ -122,10 +81,11 @@ fn performance_report_of_the_hot_functions() {
             ens.systems[0].invalidate_neighbor_list();
             ens.systems[0].ensure_neighbor_list(0.5);
         });
-        report.push_str(&format!(
-            "verlet rebuild (256 particles): {:8.1} us\n",
+        writeln!(
+            report,
+            "verlet rebuild (256 particles): {:8.1} us",
             per_rebuild * 1e6
-        ));
+        ).unwrap();
         assert!(per_rebuild < 0.05, "a rebuild took {per_rebuild:.4} s");
     }
 
@@ -136,11 +96,12 @@ fn performance_report_of_the_hot_functions() {
             black_box(ens.systems[0].etot());
         });
         let npairs = 256 * 255 / 2;
-        report.push_str(&format!(
-            "etot   (256 particles): {:8.1} ms/call  {:8.1} Mpair-evals/s\n",
+        writeln!(
+            report,
+            "etot   (256 particles): {:8.1} ms/call  {:8.1} Mpair-evals/s",
             per_call * 1e3,
-            npairs as f64 / per_call / 1e6
-        ));
+            f64::from(npairs) / per_call / 1e6
+        ).unwrap();
         assert!(per_call < 5.0, "etot took {per_call:.4} s per call");
     }
 
@@ -154,17 +115,18 @@ fn performance_report_of_the_hot_functions() {
                 ens.move_particle(&mut av, black_box(0.5));
             }
         });
-        report.push_str(&format!(
-            "move   (256 trials)  : {:8.1} ms/sweep {:8.1} us/trial\n",
+        writeln!(
+            report,
+            "move   (256 trials)  : {:8.1} ms/sweep {:8.1} us/trial",
             per_sweep * 1e3,
             per_sweep * 1e6 / 256.0
-        ));
+        ).unwrap();
         assert!(per_sweep < 30.0, "a sweep took {per_sweep:.4} s");
     }
 
     // One Gibbs sweep: one particle swap and one volume change.
     {
-        let mut ens = argon_ensemble(2, 128);
+        let mut ens = argon_ensemble_in(23.4, 2, 128);
         let mut av = [0.0; 2];
         let press = units::pressure_pa_to_kelvin_per_a3(1.0e5);
         let per_sweep = time(10, || {
@@ -172,10 +134,11 @@ fn performance_report_of_the_hot_functions() {
             ens.volume_gibbs(&mut av, black_box(100.0));
             black_box(press);
         });
-        report.push_str(&format!(
-            "gibbs  (swap + volume): {:8.1} ms/sweep\n",
+        writeln!(
+            report,
+            "gibbs  (swap + volume): {:8.1} ms/sweep",
             per_sweep * 1e3
-        ));
+        ).unwrap();
         assert!(per_sweep < 60.0, "a Gibbs sweep took {per_sweep:.4} s");
     }
 
@@ -185,12 +148,13 @@ fn performance_report_of_the_hot_functions() {
         let mut radial = RadialSampler::new();
         radial.reset(&ens);
         let per_call = time(20, || {
-            black_box(radial.sample(&ens));
+            radial.sample(black_box(&ens));
         });
-        report.push_str(&format!(
-            "radial (256 particles): {:8.1} ms/sample\n",
+        writeln!(
+            report,
+            "radial (256 particles): {:8.1} ms/sample",
             per_call * 1e3
-        ));
+        ).unwrap();
         assert!(per_call < 10.0, "radial took {per_call:.4} s per sample");
     }
 

@@ -28,7 +28,7 @@ fn load_input() -> Settings {
 fn main() {
     let guard = pprof::ProfilerGuard::new(997).expect("cannot start the profiler !!!");
 
-    run(load_input());
+    run(&load_input());
 
     if let Ok(report) = guard.report().build() {
         let mut file = File::create("flamegraph.svg").expect("cannot create flamegraph.svg !!!");
@@ -43,5 +43,5 @@ fn main() {
 
 #[cfg(not(feature = "profiling"))]
 fn main() {
-    run(load_input());
+    run(&load_input());
 }

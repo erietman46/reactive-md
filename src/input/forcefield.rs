@@ -37,16 +37,21 @@ use crate::potentials::{ForceField, Kick, KickBond};
 use serde::Deserialize;
 
 /// The parameters of a Lennard-Jones or Wang-Frenkel potential. All
-/// fields are optional and default to the pure Lennard-Jones fluid of the
-/// FORTRAN code: epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.
+/// fields are optional and default to the pure Lennard-Jones fluid:
+/// epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", default, deny_unknown_fields)]
 pub struct PotentialParams {
-    /// Well depth `epsilon` in Kelvin.
+    /// The well depth in Kelvin: the energy scale of the pair
+    /// interaction (the pair energy at contact is `-epsilon`).
     pub epsilon: f64,
-    /// Size parameter `sigma` in Angstrom.
+    /// The size parameter in Angstrom: the distance at which the pair
+    /// energy crosses zero.
     pub sigma: f64,
-    /// Cut-off radius in Angstrom.
+    /// The cut-off radius in Angstrom: pairs further apart do not
+    /// interact. The Lennard-Jones energy is shifted so the pair energy
+    /// is exactly zero at the cut-off; the Wang-Frenkel potential is
+    /// finite-ranged by construction (and needs `Cutoff > Sigma`).
     pub cutoff: f64,
 }
 
@@ -66,23 +71,46 @@ impl Default for PotentialParams {
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct KickMorseParams {
+    /// The equilibrium distance of the bond well in Angstrom (where two
+    /// bonded particles sit).
     pub bond_distance: f64,
+    /// The depth of the bond well in Kelvin (the energy a bond gains).
     pub bond_depth: f64,
-    /// The Morse `beta` in 1/Angstrom.
+    /// The Morse width parameter in 1/Angstrom: larger values make the
+    /// bond well narrower.
     pub bond_beta: f64,
-    /// The position of the barrier top.
+    /// The position of the barrier top in Angstrom: bonded particles
+    /// must cross this barrier to separate.
     pub barrier_sigma: f64,
+    /// The height of the barrier in Kelvin.
     pub barrier_height: f64,
+    /// The curvature at the barrier top in K/Angstrom^2; when absent
+    /// the automatic choice of the potential explorer (the middle of
+    /// the range that keeps the barrier segments monotonic).
     #[serde(default)]
     pub barrier_curvature: Option<f64>,
-    /// The Wang-Frenkel dispersion well: depth, sigma, cut-off.
+    /// The Wang-Frenkel dispersion well: depth in Kelvin.
     pub epsilon: f64,
+    /// The Wang-Frenkel dispersion well: size in Angstrom.
     pub sigma: f64,
+    /// The Wang-Frenkel dispersion well: cut-off in Angstrom (the
+    /// cut-off of the whole potential - pairs further apart do not
+    /// interact).
     pub cutoff: f64,
-    /// The penalty strength `lambda_c` in Kelvin.
+    /// The strength of the coordination penalty in Kelvin: the energy
+    /// that pushes every particle towards exactly one bond.
     pub coordination_strength: f64,
+    /// The distance in Angstrom where the coordination switch reaches
+    /// zero: neighbours beyond it no longer count towards the
+    /// coordination number.
     pub switch_cutoff: f64,
+    /// The width of the coordination switch in Angstrom: it ramps from
+    /// one full neighbour at `SwitchCutoff - SwitchWidth` to none at
+    /// `SwitchCutoff`.
     pub switch_width: f64,
+    /// The width of the coordination penalty in coordination numbers:
+    /// how sharply the penalty rises as a particle approaches its
+    /// second bond.
     pub penalty_width: f64,
 }
 
@@ -90,23 +118,46 @@ pub struct KickMorseParams {
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct KickWfParams {
+    /// The equilibrium distance of the bond well in Angstrom (where two
+    /// bonded particles sit).
     pub bond_distance: f64,
+    /// The depth of the bond well in Kelvin (the energy a bond gains).
     pub bond_depth: f64,
-    /// `r_c / sigma_b` of the bond Wang-Frenkel well.
+    /// The cut-off ratio of the bond Wang-Frenkel well: its cut-off
+    /// lies at `BondCutoffRatio * BondDistance`.
     pub bond_cutoff_ratio: f64,
-    /// The position of the barrier top.
+    /// The position of the barrier top in Angstrom: bonded particles
+    /// must cross this barrier to separate.
     pub barrier_sigma: f64,
+    /// The height of the barrier in Kelvin.
     pub barrier_height: f64,
+    /// The curvature at the barrier top in K/Angstrom^2; when absent
+    /// the automatic choice of the potential explorer (the middle of
+    /// the range that keeps the barrier segments monotonic).
     #[serde(default)]
     pub barrier_curvature: Option<f64>,
-    /// The Wang-Frenkel dispersion well: depth, sigma, cut-off.
+    /// The Wang-Frenkel dispersion well: depth in Kelvin.
     pub epsilon: f64,
+    /// The Wang-Frenkel dispersion well: size in Angstrom.
     pub sigma: f64,
+    /// The Wang-Frenkel dispersion well: cut-off in Angstrom (the
+    /// cut-off of the whole potential - pairs further apart do not
+    /// interact).
     pub cutoff: f64,
-    /// The penalty strength `lambda_c` in Kelvin.
+    /// The strength of the coordination penalty in Kelvin: the energy
+    /// that pushes every particle towards exactly one bond.
     pub coordination_strength: f64,
+    /// The distance in Angstrom where the coordination switch reaches
+    /// zero: neighbours beyond it no longer count towards the
+    /// coordination number.
     pub switch_cutoff: f64,
+    /// The width of the coordination switch in Angstrom: it ramps from
+    /// one full neighbour at `SwitchCutoff - SwitchWidth` to none at
+    /// `SwitchCutoff`.
     pub switch_width: f64,
+    /// The width of the coordination penalty in coordination numbers:
+    /// how sharply the penalty rises as a particle approaches its
+    /// second bond.
     pub penalty_width: f64,
 }
 
@@ -149,14 +200,21 @@ macro_rules! kick_common {
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(tag = "Potential", content = "Parameters", deny_unknown_fields)]
 pub enum ForceFieldInput {
-    /// The 12-6 Lennard-Jones potential, shifted at the cut-off.
+    /// The 12-6 Lennard-Jones potential: a repulsive core and an
+    /// attractive well, shifted so the pair energy is zero at the
+    /// cut-off.
     LennardJones(PotentialParams),
-    /// The Wang-Frenkel potential (finite ranged, no shift needed; the
-    /// cut-off must be larger than sigma).
+    /// The Wang-Frenkel potential: the same well shape as
+    /// Lennard-Jones, scaled to be exactly zero at its cut-off (finite
+    /// ranged, no shift needed; the cut-off must be larger than sigma).
     WangFrenkel(PotentialParams),
-    /// The Kick potential with a Morse bond well.
+    /// The Kick potential with a Morse bond well: a short-ranged bond
+    /// and a long-ranged dispersion well separated by a barrier, plus
+    /// the coordination penalty that lets every particle form exactly
+    /// one bond (single component only).
     KickMorse(KickMorseParams),
-    /// The Kick potential with a Wang-Frenkel bond well.
+    /// The Kick potential with a Wang-Frenkel bond well (see
+    /// `KickMorse`; single component only).
     #[serde(rename = "KickWF")]
     KickWf(KickWfParams),
 }

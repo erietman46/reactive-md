@@ -3,28 +3,38 @@
 
 use serde::Deserialize;
 
-/// The kind of simulation; like RASPA3's `"SimulationType"`.
-/// Only Monte Carlo is implemented by this code.
+/// The kind of simulation; the field exists for RASPA3-style inputs, and
+/// only Monte Carlo is implemented.
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimulationType {
     #[serde(rename = "MonteCarlo")]
     MonteCarlo,
 }
 
-/// The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,
-/// 2 = Npt, 3 = Muvt, 4 = Gibbs). Named `EnsembleKind` because `Ensemble`
-/// is the simulation state struct in `crate::system`.
+/// The statistical-mechanical ensemble: how many boxes are simulated and
+/// which trial moves run (every move is accepted or rejected with the
+/// Metropolis test at the systems' `ExternalTemperature`).
+// Named `EnsembleKind` because `Ensemble` is the simulation state struct
+// in `crate::system`.
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnsembleKind {
+    /// One box of fixed volume: particle displacements only.
     #[serde(rename = "NVT")]
     Nvt,
+    /// One box coupled to a pressure bath: particle displacements plus
+    /// volume moves that drive the box towards `ExternalPressure`.
     #[serde(rename = "NPT")]
     Npt,
-    /// The grand-canonical ensemble; only with the cargo feature `muvt`
-    /// (without it an input with "Ensemble": "MuVT" is rejected).
+    /// The grand-canonical ensemble: particle displacements plus
+    /// insertions and removals that drive the particle count towards
+    /// the fugacity. Only with the cargo feature `muvt` (without it an
+    /// input with "Ensemble": "MuVT" is rejected).
     #[cfg(feature = "muvt")]
     #[serde(rename = "MuVT")]
     Muvt,
+    /// Two boxes sharing a fixed total volume: particle displacements
+    /// in both, particle swaps between them, and volume moves that
+    /// redistribute the total volume between them.
     Gibbs,
 }
 

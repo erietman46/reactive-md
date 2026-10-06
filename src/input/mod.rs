@@ -65,55 +65,89 @@ pub enum SystemType {
     Box,
 }
 
-/// One simulation box.
+/// One simulation box and its coupling to the outside world.
 #[derive(Deserialize, schemars::JsonSchema, Debug)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
+    /// The type of the system; only the periodic box of this code.
     #[serde(rename = "Type")]
     pub system_type: SystemType,
-    /// Box lengths in Angstrom; must be cubic (the FORTRAN code has one
-    /// length per box).
+    /// The edges of the periodic box in Angstrom; the three must be equal
+    /// (only cubic boxes are supported). Pair distances wrap at half the
+    /// box (the minimum image); the Gibbs ensemble needs exactly two
+    /// boxes, every other ensemble one.
     pub box_lengths: [f64; 3],
-    /// Temperature in Kelvin.
+    /// The temperature of the heat bath in Kelvin. It sets the Boltzmann
+    /// factor `exp(-dE / (kB T))` of the Metropolis acceptance test of
+    /// every move, and all boxes must share one temperature.
     pub external_temperature: f64,
-    /// Pressure (NPT) or fugacity (MuVT) in Pascal; like the FORTRAN
-    /// Press/Fuga field.
+    /// The pressure of the volume bath in Pascal. NPT: the target the
+    /// volume moves drive the box towards. muVT with a single component:
+    /// its fugacity. Unused by NVT (fixed volume) and Gibbs (the total
+    /// volume is fixed, the boxes exchange it between themselves).
     #[serde(default)]
     pub external_pressure: f64,
+    /// The relative weight of the volume moves against the particle
+    /// displacements (NPT, Gibbs); the move weights are normalized by
+    /// their sum, and 0 turns the volume moves off. Both boxes of a
+    /// Gibbs run must use the same value.
     #[serde(default)]
     pub volume_change_probability: f64,
-    /// Maximum volume change in cubic Angstrom.
+    /// The maximum volume change of a trial volume move in cubic
+    /// Angstrom: the trial volume is drawn uniformly within this range
+    /// around the current volume (a Gibbs move redistributes it between
+    /// the boxes, an NPT move draws it freely).
     #[serde(default)]
     pub maximum_volume_change: f64,
 }
 
-/// One molecular component. A run may have several components (a
-/// mixture); they share the move settings and combine with the
+/// One molecular component (one particle species): its name, how many
+/// particles the initial configuration gets, and its pair potential. A
+/// run may have several components (a mixture); all components share the
+/// move settings, and their pair potentials combine with the
 /// Lorentz-Berthelot rules.
 #[derive(Deserialize, schemars::JsonSchema, Debug)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ComponentInput {
+    /// The name of the species; it labels the component in the output and
+    /// is the atom name of its particles in the coordinate files (a
+    /// restart file is matched to the components by these names).
     pub name: String,
-    /// Signed on purpose: a negative count gets the FORTRAN message
-    /// (`Error Npart !!!`); the settings carry it as `usize`.
+    // Signed on purpose: a negative count gets its own error message
+    // (`Error Npart !!!`); the settings carry it as `usize`.
+    /// How many particles of this component the initial configuration
+    /// gets (when `InitializeFromScratch` is true).
     pub create_number_of_molecules: i64,
-    /// Mass of the particles in amu (unused by the Monte Carlo moves, but
-    /// part of the component definition).
+    /// The mass of the particles in amu; carried with the component
+    /// definition, unused by the Monte Carlo moves.
     #[serde(default = "default_mass")]
     pub mass: f64,
+    /// The relative weight of the displacement moves against the other
+    /// move types; the move weights are normalized by their sum. All
+    /// components must share this value.
     #[serde(default = "default_translation_probability")]
     pub translation_probability: f64,
+    /// The relative weight of the particle swap (Gibbs) or
+    /// insertion/removal (muVT) moves against the displacements; 0 (the
+    /// default) turns them off. All components must share this value.
     #[serde(default)]
     pub swap_probability: f64,
-    /// Maximum displacement in Angstrom.
+    /// The maximum displacement of a trial move in Angstrom: the trial
+    /// position is drawn uniformly within this range per axis around the
+    /// particle. Also the skin of the Verlet neighbor list, so it must
+    /// stay at or below a quarter of the smallest box edge.
     pub maximum_displacement: f64,
-    /// The force field of the particles of this component; when absent
-    /// this is the pure LJ fluid (epsilon = 1 K, sigma = 1 Angstrom,
-    /// cut-off 2.5 Angstrom).
+    /// The pair potential of the particles of this component
+    /// (Lennard-Jones, Wang-Frenkel, or the two Kick potentials, with
+    /// their parameters - see `ForceField`). Absent: the pure
+    /// Lennard-Jones fluid (epsilon = 1 K, sigma = 1 Angstrom, cut-off
+    /// 2.5 Angstrom).
     #[serde(default)]
     pub force_field: ForceFieldInput,
-    /// The fugacity of this component in Pascal (muVT mixtures; a
-    /// single component may use the system's ExternalPressure instead).
+    /// The fugacity of this component in Pascal (muVT mixtures): the
+    /// chemical potential the insertions and removals obey. A
+    /// single-component muVT run uses the system's `ExternalPressure`
+    /// instead.
     #[serde(default)]
     pub fugacity: Option<f64>,
 }
@@ -192,22 +226,35 @@ fn resolve_file(
 #[derive(Deserialize, schemars::JsonSchema, Debug)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SimulationInput {
+    /// The kind of simulation; only Monte Carlo.
     pub simulation_type: SimulationType,
+    /// The statistical-mechanical ensemble: how many boxes are simulated
+    /// and which trial moves run (see `Ensemble`).
     #[serde(rename = "Ensemble")]
     pub ensemble_kind: EnsembleKind,
+    /// The length of the run in cycles: one cycle performs
+    /// max(20, total particle count) trial moves and appends one row to
+    /// the `results` output. At least 100 cycles; the movie trajectory
+    /// gets a frame every hundredth of the run (100 frames).
     pub number_of_cycles: usize,
+    /// The number of equilibration cycles at the start of the run: the
+    /// observables (the averages, the radial histograms, the `results`
+    /// rows) start after them.
     pub number_of_initialization_cycles: usize,
-    /// Sample the observables every N-th cycle after equilibration
-    /// (RASPA's `SampleEveryXCycles`); the default of 1 samples every
-    /// cycle, so the statistics are unchanged unless asked for.
+    /// Sample the observables (averages, radial histograms) once every
+    /// N-th cycle after equilibration; 1 (the default) samples every
+    /// cycle. Fewer samples run faster; consecutive configurations are
+    /// correlated anyway.
     #[serde(default = "default_sample_frequency")]
     pub sample_frequency: usize,
-    /// Seed of the MT19937 random number generator. When absent the
-    /// run is seeded from the wall clock (like the FORTRAN code).
+    /// The seed of the MT19937 random number generator: every run with
+    /// the same seed repeats exactly (the seed drives the whole run -
+    /// the moves, the acceptances, the initial configuration). Absent:
+    /// seeded from the wall clock, so every run differs.
     #[serde(default)]
     pub random_seed: Option<u32>,
-    /// The format(s) of the `results`/`rho`/`radial` outputs; default
-    /// both CSV and HDF5.
+    /// Which files the tabular outputs (`results`, `rho`, `radial`) are
+    /// written to: CSV files, one `output.h5`, or both (the default).
     #[serde(default)]
     pub output_format: OutputFormat,
     /// Write the radial distribution function (the `radial` output):
@@ -228,11 +275,15 @@ pub struct SimulationInput {
     /// the cut-off range), but rarely worth the double cost.
     #[serde(default)]
     pub write_radial_long: bool,
-    /// Generate an initial configuration (`Linit = .true.`); when false the
-    /// coordinates are read from the file `coordold`.
+    /// Build the initial configuration (the default): place the
+    /// `CreateNumberOfMolecules` particles of each component at random
+    /// positions and remove the overlaps with a short run of
+    /// displacement moves (a Kick potential starts from its monomers
+    /// and dimers instead). When false, read the initial coordinates
+    /// from `RestartFile` instead.
     #[serde(default = "default_true")]
     pub initialize_from_scratch: bool,
-    /// File the initial coordinates are read from when
+    /// The file the initial coordinates are read from when
     /// `InitializeFromScratch` is false; its extension (.xyz/.pdb)
     /// selects the format. Default `coordold.xyz`.
     #[serde(default = "default_restart_file")]
@@ -241,23 +292,28 @@ pub struct SimulationInput {
     /// determine one.
     #[serde(default)]
     pub restart_format: Option<FileFormat>,
-    /// Movie trajectory file; its extension (.xyz/.pdb) selects the
-    /// format. Default `traject.xyz`.
+    /// The movie trajectory file: one frame every hundredth of the run
+    /// (100 frames in total), all boxes side by side. Its extension
+    /// (.xyz/.pdb) selects the format. Default `traject.xyz`.
     #[serde(default = "default_trajectory_file")]
     pub trajectory_file: String,
     /// Explicit format for `TrajectoryFile` when its extension does not
     /// determine one.
     #[serde(default)]
     pub trajectory_format: Option<FileFormat>,
-    /// File the final coordinates are written to; its extension
-    /// (.xyz/.pdb) selects the format. Default `coordnew.xyz`.
+    /// The file the final coordinates are written to (one file per box
+    /// in the Gibbs ensemble); its extension (.xyz/.pdb) selects the
+    /// format. Default `coordnew.xyz`.
     #[serde(default = "default_final_coordinate_file")]
     pub final_coordinate_file: String,
     /// Explicit format for `FinalCoordinateFile` when its extension does
     /// not determine one.
     #[serde(default)]
     pub final_coordinate_format: Option<FileFormat>,
+    /// The simulation boxes: one per ensemble, exactly two for Gibbs.
     pub systems: Vec<SystemInput>,
+    /// The molecular components: one entry per particle species; the
+    /// initial configuration gets `CreateNumberOfMolecules` of each.
     pub components: Vec<ComponentInput>,
 }
 

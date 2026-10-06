@@ -5,16 +5,18 @@
   "type": "object",
   "properties": {
     "Components": {
+      "description": "The molecular components: one entry per particle species; the\ninitial configuration gets `CreateNumberOfMolecules` of each.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ComponentInput"
       }
     },
     "Ensemble": {
+      "description": "The statistical-mechanical ensemble: how many boxes are simulated\nand which trial moves run (see `Ensemble`).",
       "$ref": "#/$defs/EnsembleKind"
     },
     "FinalCoordinateFile": {
-      "description": "File the final coordinates are written to; its extension\n(.xyz/.pdb) selects the format. Default `coordnew.xyz`.",
+      "description": "The file the final coordinates are written to (one file per box\nin the Gibbs ensemble); its extension (.xyz/.pdb) selects the\nformat. Default `coordnew.xyz`.",
       "type": "string",
       "default": "coordnew.xyz"
     },
@@ -30,26 +32,28 @@
       ]
     },
     "InitializeFromScratch": {
-      "description": "Generate an initial configuration (`Linit = .true.`); when false the\ncoordinates are read from the file `coordold`.",
+      "description": "Build the initial configuration (the default): place the\n`CreateNumberOfMolecules` particles of each component at random\npositions and remove the overlaps with a short run of\ndisplacement moves (a Kick potential starts from its monomers\nand dimers instead). When false, read the initial coordinates\nfrom `RestartFile` instead.",
       "type": "boolean",
       "default": true
     },
     "NumberOfCycles": {
+      "description": "The length of the run in cycles: one cycle performs\nmax(20, total particle count) trial moves and appends one row to\nthe `results` output. At least 100 cycles; the movie trajectory\ngets a frame every hundredth of the run (100 frames).",
       "type": "integer",
       "format": "uint",
       "minimum": 0
     },
     "NumberOfInitializationCycles": {
+      "description": "The number of equilibration cycles at the start of the run: the\nobservables (the averages, the radial histograms, the `results`\nrows) start after them.",
       "type": "integer",
       "format": "uint",
       "minimum": 0
     },
     "OutputFormat": {
-      "description": "The format(s) of the `results`/`rho`/`radial` outputs; default\nboth CSV and HDF5.",
+      "description": "Which files the tabular outputs (`results`, `rho`, `radial`) are\nwritten to: CSV files, one `output.h5`, or both (the default).",
       "$ref": "#/$defs/OutputFormat"
     },
     "RandomSeed": {
-      "description": "Seed of the MT19937 random number generator. When absent the\nrun is seeded from the wall clock (like the FORTRAN code).",
+      "description": "The seed of the MT19937 random number generator: every run with\nthe same seed repeats exactly (the seed drives the whole run -\nthe moves, the acceptances, the initial configuration). Absent:\nseeded from the wall clock, so every run differs.",
       "type": [
         "integer",
         "null"
@@ -59,7 +63,7 @@
       "minimum": 0
     },
     "RestartFile": {
-      "description": "File the initial coordinates are read from when\n`InitializeFromScratch` is false; its extension (.xyz/.pdb)\nselects the format. Default `coordold.xyz`.",
+      "description": "The file the initial coordinates are read from when\n`InitializeFromScratch` is false; its extension (.xyz/.pdb)\nselects the format. Default `coordold.xyz`.",
       "type": "string",
       "default": "coordold.xyz"
     },
@@ -75,23 +79,25 @@
       ]
     },
     "SampleFrequency": {
-      "description": "Sample the observables every N-th cycle after equilibration\n(RASPA's `SampleEveryXCycles`); the default of 1 samples every\ncycle, so the statistics are unchanged unless asked for.",
+      "description": "Sample the observables (averages, radial histograms) once every\nN-th cycle after equilibration; 1 (the default) samples every\ncycle. Fewer samples run faster; consecutive configurations are\ncorrelated anyway.",
       "type": "integer",
       "format": "uint",
       "default": 1,
       "minimum": 0
     },
     "SimulationType": {
+      "description": "The kind of simulation; only Monte Carlo.",
       "$ref": "#/$defs/SimulationType"
     },
     "Systems": {
+      "description": "The simulation boxes: one per ensemble, exactly two for Gibbs.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/SystemInput"
       }
     },
     "TrajectoryFile": {
-      "description": "Movie trajectory file; its extension (.xyz/.pdb) selects the\nformat. Default `traject.xyz`.",
+      "description": "The movie trajectory file: one frame every hundredth of the run\n(100 frames in total), all boxes side by side. Its extension\n(.xyz/.pdb) selects the format. Default `traject.xyz`.",
       "type": "string",
       "default": "traject.xyz"
     },
@@ -128,20 +134,20 @@
   ],
   "$defs": {
     "ComponentInput": {
-      "description": "One molecular component. A run may have several components (a\nmixture); they share the move settings and combine with the\nLorentz-Berthelot rules.",
+      "description": "One molecular component (one particle species): its name, how many\nparticles the initial configuration gets, and its pair potential. A\nrun may have several components (a mixture); all components share the\nmove settings, and their pair potentials combine with the\nLorentz-Berthelot rules.",
       "type": "object",
       "properties": {
         "CreateNumberOfMolecules": {
-          "description": "Signed on purpose: a negative count gets the FORTRAN message\n(`Error Npart !!!`); the settings carry it as `usize`.",
+          "description": "How many particles of this component the initial configuration\ngets (when `InitializeFromScratch` is true).",
           "type": "integer",
           "format": "int64"
         },
         "ForceField": {
-          "description": "The force field of the particles of this component; when absent\nthis is the pure LJ fluid (epsilon = 1 K, sigma = 1 Angstrom,\ncut-off 2.5 Angstrom).",
+          "description": "The pair potential of the particles of this component\n(Lennard-Jones, Wang-Frenkel, or the two Kick potentials, with\ntheir parameters - see `ForceField`). Absent: the pure\nLennard-Jones fluid (epsilon = 1 K, sigma = 1 Angstrom, cut-off\n2.5 Angstrom).",
           "$ref": "#/$defs/ForceFieldInput"
         },
         "Fugacity": {
-          "description": "The fugacity of this component in Pascal (muVT mixtures; a\nsingle component may use the system's ExternalPressure instead).",
+          "description": "The fugacity of this component in Pascal (muVT mixtures): the\nchemical potential the insertions and removals obey. A\nsingle-component muVT run uses the system's `ExternalPressure`\ninstead.",
           "type": [
             "number",
             "null"
@@ -150,25 +156,28 @@
           "default": null
         },
         "Mass": {
-          "description": "Mass of the particles in amu (unused by the Monte Carlo moves, but\npart of the component definition).",
+          "description": "The mass of the particles in amu; carried with the component\ndefinition, unused by the Monte Carlo moves.",
           "type": "number",
           "format": "double",
           "default": 1.0
         },
         "MaximumDisplacement": {
-          "description": "Maximum displacement in Angstrom.",
+          "description": "The maximum displacement of a trial move in Angstrom: the trial\nposition is drawn uniformly within this range per axis around the\nparticle. Also the skin of the Verlet neighbor list, so it must\nstay at or below a quarter of the smallest box edge.",
           "type": "number",
           "format": "double"
         },
         "Name": {
+          "description": "The name of the species; it labels the component in the output and\nis the atom name of its particles in the coordinate files (a\nrestart file is matched to the components by these names).",
           "type": "string"
         },
         "SwapProbability": {
+          "description": "The relative weight of the particle swap (Gibbs) or\ninsertion/removal (muVT) moves against the displacements; 0 (the\ndefault) turns them off. All components must share this value.",
           "type": "number",
           "format": "double",
           "default": 0.0
         },
         "TranslationProbability": {
+          "description": "The relative weight of the displacement moves against the other\nmove types; the move weights are normalized by their sum. All\ncomponents must share this value.",
           "type": "number",
           "format": "double",
           "default": 1.0
@@ -182,20 +191,27 @@
       ]
     },
     "EnsembleKind": {
-      "description": "The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,\n2 = Npt, 3 = Muvt, 4 = Gibbs). Named `EnsembleKind` because `Ensemble`\nis the simulation state struct in `crate::system`.",
+      "description": "The statistical-mechanical ensemble: how many boxes are simulated and\nwhich trial moves run (every move is accepted or rejected with the\nMetropolis test at the systems' `ExternalTemperature`).",
       "oneOf": [
         {
+          "description": "One box of fixed volume: particle displacements only.",
           "type": "string",
-          "enum": [
-            "NVT",
-            "NPT",
-            "Gibbs"
-          ]
+          "const": "NVT"
         },
         {
-          "description": "The grand-canonical ensemble; only with the cargo feature `muvt`\n(without it an input with \"Ensemble\": \"MuVT\" is rejected).",
+          "description": "One box coupled to a pressure bath: particle displacements plus\nvolume moves that drive the box towards `ExternalPressure`.",
+          "type": "string",
+          "const": "NPT"
+        },
+        {
+          "description": "The grand-canonical ensemble: particle displacements plus\ninsertions and removals that drive the particle count towards\nthe fugacity. Only with the cargo feature `muvt` (without it an\ninput with \"Ensemble\": \"MuVT\" is rejected).",
           "type": "string",
           "const": "MuVT"
+        },
+        {
+          "description": "Two boxes sharing a fixed total volume: particle displacements\nin both, particle swaps between them, and volume moves that\nredistribute the total volume between them.",
+          "type": "string",
+          "const": "Gibbs"
         }
       ]
     },
@@ -218,7 +234,7 @@
       "description": "The pair potential of a component, selected with the `Potential` key,\nwith its own `Parameters` (see the module docs).",
       "oneOf": [
         {
-          "description": "The 12-6 Lennard-Jones potential, shifted at the cut-off.",
+          "description": "The 12-6 Lennard-Jones potential: a repulsive core and an\nattractive well, shifted so the pair energy is zero at the\ncut-off.",
           "type": "object",
           "properties": {
             "Parameters": {
@@ -236,7 +252,7 @@
           ]
         },
         {
-          "description": "The Wang-Frenkel potential (finite ranged, no shift needed; the\ncut-off must be larger than sigma).",
+          "description": "The Wang-Frenkel potential: the same well shape as\nLennard-Jones, scaled to be exactly zero at its cut-off (finite\nranged, no shift needed; the cut-off must be larger than sigma).",
           "type": "object",
           "properties": {
             "Parameters": {
@@ -254,7 +270,7 @@
           ]
         },
         {
-          "description": "The Kick potential with a Morse bond well.",
+          "description": "The Kick potential with a Morse bond well: a short-ranged bond\nand a long-ranged dispersion well separated by a barrier, plus\nthe coordination penalty that lets every particle form exactly\none bond (single component only).",
           "type": "object",
           "properties": {
             "Parameters": {
@@ -272,7 +288,7 @@
           ]
         },
         {
-          "description": "The Kick potential with a Wang-Frenkel bond well.",
+          "description": "The Kick potential with a Wang-Frenkel bond well (see\n`KickMorse`; single component only).",
           "type": "object",
           "properties": {
             "Parameters": {
@@ -296,6 +312,7 @@
       "type": "object",
       "properties": {
         "BarrierCurvature": {
+          "description": "The curvature at the barrier top in K/Angstrom^2; when absent\nthe automatic choice of the potential explorer (the middle of\nthe range that keeps the barrier segments monotonic).",
           "type": [
             "number",
             "null"
@@ -304,54 +321,62 @@
           "default": null
         },
         "BarrierHeight": {
+          "description": "The height of the barrier in Kelvin.",
           "type": "number",
           "format": "double"
         },
         "BarrierSigma": {
-          "description": "The position of the barrier top.",
+          "description": "The position of the barrier top in Angstrom: bonded particles\nmust cross this barrier to separate.",
           "type": "number",
           "format": "double"
         },
         "BondBeta": {
-          "description": "The Morse `beta` in 1/Angstrom.",
+          "description": "The Morse width parameter in 1/Angstrom: larger values make the\nbond well narrower.",
           "type": "number",
           "format": "double"
         },
         "BondDepth": {
+          "description": "The depth of the bond well in Kelvin (the energy a bond gains).",
           "type": "number",
           "format": "double"
         },
         "BondDistance": {
+          "description": "The equilibrium distance of the bond well in Angstrom (where two\nbonded particles sit).",
           "type": "number",
           "format": "double"
         },
         "CoordinationStrength": {
-          "description": "The penalty strength `lambda_c` in Kelvin.",
+          "description": "The strength of the coordination penalty in Kelvin: the energy\nthat pushes every particle towards exactly one bond.",
           "type": "number",
           "format": "double"
         },
         "Cutoff": {
+          "description": "The Wang-Frenkel dispersion well: cut-off in Angstrom (the\ncut-off of the whole potential - pairs further apart do not\ninteract).",
           "type": "number",
           "format": "double"
         },
         "Epsilon": {
-          "description": "The Wang-Frenkel dispersion well: depth, sigma, cut-off.",
+          "description": "The Wang-Frenkel dispersion well: depth in Kelvin.",
           "type": "number",
           "format": "double"
         },
         "PenaltyWidth": {
+          "description": "The width of the coordination penalty in coordination numbers:\nhow sharply the penalty rises as a particle approaches its\nsecond bond.",
           "type": "number",
           "format": "double"
         },
         "Sigma": {
+          "description": "The Wang-Frenkel dispersion well: size in Angstrom.",
           "type": "number",
           "format": "double"
         },
         "SwitchCutoff": {
+          "description": "The distance in Angstrom where the coordination switch reaches\nzero: neighbours beyond it no longer count towards the\ncoordination number.",
           "type": "number",
           "format": "double"
         },
         "SwitchWidth": {
+          "description": "The width of the coordination switch in Angstrom: it ramps from\none full neighbour at `SwitchCutoff - SwitchWidth` to none at\n`SwitchCutoff`.",
           "type": "number",
           "format": "double"
         }
@@ -377,6 +402,7 @@
       "type": "object",
       "properties": {
         "BarrierCurvature": {
+          "description": "The curvature at the barrier top in K/Angstrom^2; when absent\nthe automatic choice of the potential explorer (the middle of\nthe range that keeps the barrier segments monotonic).",
           "type": [
             "number",
             "null"
@@ -385,54 +411,62 @@
           "default": null
         },
         "BarrierHeight": {
+          "description": "The height of the barrier in Kelvin.",
           "type": "number",
           "format": "double"
         },
         "BarrierSigma": {
-          "description": "The position of the barrier top.",
+          "description": "The position of the barrier top in Angstrom: bonded particles\nmust cross this barrier to separate.",
           "type": "number",
           "format": "double"
         },
         "BondCutoffRatio": {
-          "description": "`r_c / sigma_b` of the bond Wang-Frenkel well.",
+          "description": "The cut-off ratio of the bond Wang-Frenkel well: its cut-off\nlies at `BondCutoffRatio * BondDistance`.",
           "type": "number",
           "format": "double"
         },
         "BondDepth": {
+          "description": "The depth of the bond well in Kelvin (the energy a bond gains).",
           "type": "number",
           "format": "double"
         },
         "BondDistance": {
+          "description": "The equilibrium distance of the bond well in Angstrom (where two\nbonded particles sit).",
           "type": "number",
           "format": "double"
         },
         "CoordinationStrength": {
-          "description": "The penalty strength `lambda_c` in Kelvin.",
+          "description": "The strength of the coordination penalty in Kelvin: the energy\nthat pushes every particle towards exactly one bond.",
           "type": "number",
           "format": "double"
         },
         "Cutoff": {
+          "description": "The Wang-Frenkel dispersion well: cut-off in Angstrom (the\ncut-off of the whole potential - pairs further apart do not\ninteract).",
           "type": "number",
           "format": "double"
         },
         "Epsilon": {
-          "description": "The Wang-Frenkel dispersion well: depth, sigma, cut-off.",
+          "description": "The Wang-Frenkel dispersion well: depth in Kelvin.",
           "type": "number",
           "format": "double"
         },
         "PenaltyWidth": {
+          "description": "The width of the coordination penalty in coordination numbers:\nhow sharply the penalty rises as a particle approaches its\nsecond bond.",
           "type": "number",
           "format": "double"
         },
         "Sigma": {
+          "description": "The Wang-Frenkel dispersion well: size in Angstrom.",
           "type": "number",
           "format": "double"
         },
         "SwitchCutoff": {
+          "description": "The distance in Angstrom where the coordination switch reaches\nzero: neighbours beyond it no longer count towards the\ncoordination number.",
           "type": "number",
           "format": "double"
         },
         "SwitchWidth": {
+          "description": "The width of the coordination switch in Angstrom: it ramps from\none full neighbour at `SwitchCutoff - SwitchWidth` to none at\n`SwitchCutoff`.",
           "type": "number",
           "format": "double"
         }
@@ -474,23 +508,23 @@
       ]
     },
     "PotentialParams": {
-      "description": "The parameters of a Lennard-Jones or Wang-Frenkel potential. All\nfields are optional and default to the pure Lennard-Jones fluid of the\nFORTRAN code: epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.",
+      "description": "The parameters of a Lennard-Jones or Wang-Frenkel potential. All\nfields are optional and default to the pure Lennard-Jones fluid:\nepsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.",
       "type": "object",
       "properties": {
         "Cutoff": {
-          "description": "Cut-off radius in Angstrom.",
+          "description": "The cut-off radius in Angstrom: pairs further apart do not\ninteract. The Lennard-Jones energy is shifted so the pair energy\nis exactly zero at the cut-off; the Wang-Frenkel potential is\nfinite-ranged by construction (and needs `Cutoff > Sigma`).",
           "type": "number",
           "format": "double",
           "default": 2.5
         },
         "Epsilon": {
-          "description": "Well depth `epsilon` in Kelvin.",
+          "description": "The well depth in Kelvin: the energy scale of the pair\ninteraction (the pair energy at contact is `-epsilon`).",
           "type": "number",
           "format": "double",
           "default": 1.0
         },
         "Sigma": {
-          "description": "Size parameter `sigma` in Angstrom.",
+          "description": "The size parameter in Angstrom: the distance at which the pair\nenergy crosses zero.",
           "type": "number",
           "format": "double",
           "default": 1.0
@@ -499,18 +533,18 @@
       "additionalProperties": false
     },
     "SimulationType": {
-      "description": "The kind of simulation; like RASPA3's `\"SimulationType\"`.\nOnly Monte Carlo is implemented by this code.",
+      "description": "The kind of simulation; the field exists for RASPA3-style inputs, and\nonly Monte Carlo is implemented.",
       "type": "string",
       "enum": [
         "MonteCarlo"
       ]
     },
     "SystemInput": {
-      "description": "One simulation box.",
+      "description": "One simulation box and its coupling to the outside world.",
       "type": "object",
       "properties": {
         "BoxLengths": {
-          "description": "Box lengths in Angstrom; must be cubic (the FORTRAN code has one\nlength per box).",
+          "description": "The edges of the periodic box in Angstrom; the three must be equal\n(only cubic boxes are supported). Pair distances wrap at half the\nbox (the minimum image); the Gibbs ensemble needs exactly two\nboxes, every other ensemble one.",
           "type": "array",
           "items": {
             "type": "number",
@@ -520,26 +554,28 @@
           "minItems": 3
         },
         "ExternalPressure": {
-          "description": "Pressure (NPT) or fugacity (MuVT) in Pascal; like the FORTRAN\nPress/Fuga field.",
+          "description": "The pressure of the volume bath in Pascal. NPT: the target the\nvolume moves drive the box towards. muVT with a single component:\nits fugacity. Unused by NVT (fixed volume) and Gibbs (the total\nvolume is fixed, the boxes exchange it between themselves).",
           "type": "number",
           "format": "double",
           "default": 0.0
         },
         "ExternalTemperature": {
-          "description": "Temperature in Kelvin.",
+          "description": "The temperature of the heat bath in Kelvin. It sets the Boltzmann\nfactor `exp(-dE / (kB T))` of the Metropolis acceptance test of\nevery move, and all boxes must share one temperature.",
           "type": "number",
           "format": "double"
         },
         "MaximumVolumeChange": {
-          "description": "Maximum volume change in cubic Angstrom.",
+          "description": "The maximum volume change of a trial volume move in cubic\nAngstrom: the trial volume is drawn uniformly within this range\naround the current volume (a Gibbs move redistributes it between\nthe boxes, an NPT move draws it freely).",
           "type": "number",
           "format": "double",
           "default": 0.0
         },
         "Type": {
+          "description": "The type of the system; only the periodic box of this code.",
           "$ref": "#/$defs/SystemType"
         },
         "VolumeChangeProbability": {
+          "description": "The relative weight of the volume moves against the particle\ndisplacements (NPT, Gibbs); the move weights are normalized by\ntheir sum, and 0 turns the volume moves off. Both boxes of a\nGibbs run must use the same value.",
           "type": "number",
           "format": "double",
           "default": 0.0

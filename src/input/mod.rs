@@ -60,7 +60,7 @@ pub enum SystemType {
 
 /// One simulation box.
 #[derive(Deserialize, Debug)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
     #[serde(rename = "Type")]
     pub system_type: SystemType,
@@ -84,7 +84,7 @@ pub struct SystemInput {
 /// mixture); they share the move settings and combine with the
 /// Lorentz-Berthelot rules.
 #[derive(Deserialize, Debug)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ComponentInput {
     pub name: String,
     /// Signed on purpose: a negative count gets the FORTRAN message
@@ -183,7 +183,7 @@ fn resolve_file(
 
 /// The `input.json` file.
 #[derive(Deserialize, Debug)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SimulationInput {
     pub simulation_type: SimulationType,
     #[serde(rename = "Ensemble")]
@@ -1310,6 +1310,19 @@ mod tests {
             "\"InitializeFromScratch\": true,\n        \"TrajectoryFormat\": \"DCD\",",
         );
         assert!(serde_json::from_str::<SimulationInput>(&text).is_err());
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected_at_every_level() {
+        for (anchor, extra) in [
+            ("\"Ensemble\": \"NVT\",", "\"Typo\": 1,"),
+            ("\"Type\": \"Box\",", "\"Typo\": 1,"),
+            ("\"Name\": \"LJ\",", "\"Typo\": 1,"),
+        ] {
+            let text = NVT.replace(anchor, &format!("{anchor} {extra}"));
+            let err = serde_json::from_str::<SimulationInput>(&text).unwrap_err();
+            assert!(err.to_string().contains("unknown field `Typo`"), "{err}");
+        }
     }
 
     #[test]

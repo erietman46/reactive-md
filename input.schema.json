@@ -105,6 +105,16 @@
           "type": "null"
         }
       ]
+    },
+    "WriteRadial": {
+      "description": "Write the radial distribution function (the `radial` output):\nthe histogram of the pairs of box 1 inside the largest pair\ncut-off. The cut-off does not depend on the box, so this is\nvalid in every ensemble - including the ones with volume moves\n(NPT, Gibbs) and insertions/removals (MuVT); the table is\nnormalized with the final box and particle count.",
+      "type": "boolean",
+      "default": false
+    },
+    "WriteRadialLong": {
+      "description": "Write the long-range radial distribution function (up to half\nthe box, the FORTRAN range) as the extra `radial_long` output\nnext to the default `radial` table. The bins are laid out\nagainst half the box, so this needs an ensemble with a fixed\nbox (NVT, MuVT): in NPT and Gibbs the volume moves change the\nrange and the input is rejected. Legal together with\n`WriteRadial` (a warning - the long histogram already contains\nthe cut-off range), but rarely worth the double cost.",
+      "type": "boolean",
+      "default": false
     }
   },
   "additionalProperties": false,

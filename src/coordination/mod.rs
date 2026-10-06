@@ -28,6 +28,7 @@
 //! potential (`System::coordination` is `None`).
 
 use crate::system::System;
+use crate::system::distance;
 
 /// The coordination penalty: strength `lambda` (Kelvin), the switch
 /// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
@@ -90,17 +91,6 @@ impl CoordinationPenalty {
     pub fn energy(&self, n: f64) -> f64 {
         self.lambda * (self.penalty(n).0 - self.penalty(0.0).0)
     }
-}
-
-/// The minimum-image distance between two positions in a cubic box.
-pub(crate) fn distance(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
-    let mut r2 = 0.0;
-    for k in 0..3 {
-        let d = a[k] - b[k];
-        let d = d - bl * (d / bl).round();
-        r2 += d * d;
-    }
-    r2.sqrt()
 }
 
 impl System {

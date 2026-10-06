@@ -6,6 +6,7 @@
 //! 3 -> [`RadialSampler::table`].
 
 use crate::system::Ensemble;
+use crate::system::distance;
 use crate::io::table::Table;
 
 /// `Parameter(Maxx = 500)`: number of bins.
@@ -52,32 +53,12 @@ impl RadialSampler {
 
         for i in 0..sys.npart() {
             for j in i + 1..sys.npart() {
-                let mut dx = sys.particles[i].position[0] - sys.particles[j].position[0];
-                let mut dy = sys.particles[i].position[1] - sys.particles[j].position[1];
-                let mut dz = sys.particles[i].position[2] - sys.particles[j].position[2];
-
-                if dx > hbx {
-                    dx -= bx;
-                } else if dx < -hbx {
-                    dx += bx;
-                }
-                if dy > hbx {
-                    dy -= bx;
-                } else if dy < -hbx {
-                    dy += bx;
-                }
-                if dz > hbx {
-                    dz -= bx;
-                } else if dz < -hbx {
-                    dz += bx;
-                }
-
-                let r2 = (dx * dx + dy * dy + dz * dz).sqrt();
+                let r = distance(sys.particles[i].position, sys.particles[j].position, bx);
 
                 // Calculate in which bin this interaction is.
                 // Delta = 1/binsize, Maxx = number of bins.
-                if r2 < hbx {
-                    let a = (r2 * self.delta) as usize;
+                if r < hbx {
+                    let a = (r * self.delta) as usize;
                     self.gg[a] += 2.0;
                 }
             }

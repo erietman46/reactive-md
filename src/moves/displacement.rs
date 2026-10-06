@@ -88,6 +88,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
+    use crate::system::distance;
     use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
     use rand::RngExt;
     use rand_mt::Mt;
@@ -210,14 +211,7 @@ mod tests {
                 continue;
             }
             let [a, b] = [s.systems[0].particles[0].position, s.systems[0].particles[1].position];
-            let r = (0..3)
-                .map(|k| {
-                    let d = b[k] - a[k];
-                    let d = d - box_len * (d / box_len).round();
-                    d * d
-                })
-                .sum::<f64>()
-                .sqrt();
+            let r = distance(a, b, box_len);
             if r < 3.0 {
                 inside += 1.0;
                 if r < 1.5 {
@@ -280,14 +274,7 @@ mod tests {
                 continue;
             }
             let [a, b] = [s.systems[0].particles[0].position, s.systems[0].particles[1].position];
-            let r = (0..3)
-                .map(|k| {
-                    let d = b[k] - a[k];
-                    let d = d - box_len * (d / box_len).round();
-                    d * d
-                })
-                .sum::<f64>()
-                .sqrt();
+            let r = distance(a, b, box_len);
             if r < 6.5 {
                 inside += 1.0;
                 if r < 2.6 {

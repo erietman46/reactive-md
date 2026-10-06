@@ -3,6 +3,7 @@
 //! neighbor list and the cell grid of `crate::neighbors`.
 
 use crate::system::System;
+use crate::system::distance2;
 
 impl System {
     /// Compute the total energy and virial of this system.
@@ -15,7 +16,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
 
         for i in 0..self.particles.len() {
             for j in i + 1..self.particles.len() {
@@ -23,28 +23,7 @@ impl System {
                 let pair =
                     &self.pair_potentials[self.particles[i].species][self.particles[j].species];
 
-                let mut dx = self.particles[i].position[0] - self.particles[j].position[0];
-                let mut dy = self.particles[i].position[1] - self.particles[j].position[1];
-                let mut dz = self.particles[i].position[2] - self.particles[j].position[2];
-
-                // Minimum image convention.
-                if dx > hbx {
-                    dx -= bx;
-                } else if dx < -hbx {
-                    dx += bx;
-                }
-                if dy > hbx {
-                    dy -= bx;
-                } else if dy < -hbx {
-                    dy += bx;
-                }
-                if dz > hbx {
-                    dz -= bx;
-                } else if dz < -hbx {
-                    dz += bx;
-                }
-
-                let r2 = dx * dx + dy * dy + dz * dz;
+                let r2 = distance2(self.particles[i].position, self.particles[j].position, bx);
 
                 let (dvir, dupot) = pair.energy_virial(r2);
                 upot += dupot;
@@ -113,7 +92,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
         let n = self.particles.len();
 
         for i in 0..n {
@@ -129,28 +107,7 @@ impl System {
                 let p = &self.particles[j];
                 let pair = &table[p.species];
 
-                let mut dx = p.position[0] - self.particles[i].position[0];
-                let mut dy = p.position[1] - self.particles[i].position[1];
-                let mut dz = p.position[2] - self.particles[i].position[2];
-
-                // Minimum image convention.
-                if dx > hbx {
-                    dx -= bx;
-                } else if dx < -hbx {
-                    dx += bx;
-                }
-                if dy > hbx {
-                    dy -= bx;
-                } else if dy < -hbx {
-                    dy += bx;
-                }
-                if dz > hbx {
-                    dz -= bx;
-                } else if dz < -hbx {
-                    dz += bx;
-                }
-
-                let r2 = dx * dx + dy * dy + dz * dz;
+                let r2 = distance2(p.position, self.particles[i].position, bx);
 
                 let (dvir, dupot) = pair.energy_virial(r2);
                 upot += dupot;
@@ -180,7 +137,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
         let inv_nc = nc as f64 / bx;
         let nci = nc as i64;
         let rch = reach as i64;
@@ -213,28 +169,7 @@ impl System {
                             let q = &self.particles[j];
                             let pair = &table[q.species];
 
-                            let mut ddx = q.position[0] - p.position[0];
-                            let mut ddy = q.position[1] - p.position[1];
-                            let mut ddz = q.position[2] - p.position[2];
-
-                            // Minimum image convention.
-                            if ddx > hbx {
-                                ddx -= bx;
-                            } else if ddx < -hbx {
-                                ddx += bx;
-                            }
-                            if ddy > hbx {
-                                ddy -= bx;
-                            } else if ddy < -hbx {
-                                ddy += bx;
-                            }
-                            if ddz > hbx {
-                                ddz -= bx;
-                            } else if ddz < -hbx {
-                                ddz += bx;
-                            }
-
-                            let r2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                            let r2 = distance2(q.position, p.position, bx);
 
                             let (dvir, dupot) = pair.energy_virial(r2);
                             upot += dupot;

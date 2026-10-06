@@ -48,7 +48,7 @@ pub(crate) mod testing;
 
 pub use ensemble::Ensemble;
 pub use particle::{Component, Particle};
-pub use simulation_box::SimulationBox;
+pub use simulation_box::{SimulationBox, distance, distance2};
 
 use crate::neighbors::VerletList;
 use crate::coordination::CoordinationPenalty;

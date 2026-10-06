@@ -3,32 +3,8 @@
 
 use crate::system::System;
 use super::*;
+use crate::system::distance2 as image_distance2;
 
-/// The minimum-image distance squared between two positions in a
-/// cubic box of edge `bl` - the brute-force reference of the tests
-/// below (the production code uses the SoA variant).
-fn image_distance2(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
-    let half = 0.5 * bl;
-    let mut dx = b[0] - a[0];
-    let mut dy = b[1] - a[1];
-    let mut dz = b[2] - a[2];
-    if dx > half {
-        dx -= bl;
-    } else if dx < -half {
-        dx += bl;
-    }
-    if dy > half {
-        dy -= bl;
-    } else if dy < -half {
-        dy += bl;
-    }
-    if dz > half {
-        dz -= bl;
-    } else if dz < -half {
-        dz += bl;
-    }
-    dx * dx + dy * dy + dz * dz
-}
 
 use crate::system::testing::{argon, jitter, liquid_box, test_ensemble, test_mixture_ensemble};
 use crate::potentials::ForceField;

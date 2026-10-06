@@ -3,6 +3,7 @@
 //! insertions and removals. See the module docs of `crate::neighbors`.
 
 use super::{SQRT_3, VerletList};
+use crate::system::distance2;
 use crate::system::{Particle, System};
 
 /// Push `j` into the neighbor array of the rebuild if `i` and `j` are
@@ -17,36 +18,10 @@ fn push_neighbor(
     r2list: f64,
     bl: f64,
 ) {
-    let pi = [soa[3 * i], soa[3 * i + 1], soa[3 * i + 2]];
-    if image_distance2_soa(soa, j, pi, bl) < r2list {
+    let at = |k: usize| [soa[3 * k], soa[3 * k + 1], soa[3 * k + 2]];
+    if distance2(at(j), at(i), bl) < r2list {
         neighbors.push(j as u32);
     }
-}
-
-/// The minimum-image distance squared between a position in the SoA
-/// scratch layout `(x0, y0, z0, x1, ...)` and a packed position, in a
-/// cubic box of edge `bl`.
-fn image_distance2_soa(pos: &[f64], j: usize, b: [f64; 3], bl: f64) -> f64 {
-    let half = 0.5 * bl;
-    let mut dx = pos[3 * j] - b[0];
-    let mut dy = pos[3 * j + 1] - b[1];
-    let mut dz = pos[3 * j + 2] - b[2];
-    if dx > half {
-        dx -= bl;
-    } else if dx < -half {
-        dx += bl;
-    }
-    if dy > half {
-        dy -= bl;
-    } else if dy < -half {
-        dy += bl;
-    }
-    if dz > half {
-        dz -= bl;
-    } else if dz < -half {
-        dz += bl;
-    }
-    dx * dx + dy * dy + dz * dz
 }
 
 impl System {

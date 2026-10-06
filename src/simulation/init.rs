@@ -3,7 +3,7 @@
 //! For a Kick potential the start is built from monomers and dimers
 //! instead (see `Ensemble::init_kick`).
 
-use crate::coordination::distance;
+use crate::system::distance;
 use crate::moves::accept::accept;
 use crate::potentials::{ForceField, Kick};
 use crate::system::Ensemble;

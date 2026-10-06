@@ -3,6 +3,7 @@
 //! `epart_cells` / `epart_grid` (the cell grid) of `crate::neighbors`.
 
 use crate::system::System;
+use crate::system::distance2;
 
 impl System {
     /// Compute the energy and virial at `position` in this system, for a
@@ -23,7 +24,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
 
         for (i, p) in self.particles.iter().enumerate() {
             // FORTRAN: If(Ibox(I).Eq.Ib.And.I.Ne.Ipart)
@@ -34,28 +34,7 @@ impl System {
             // The precomputed kernel of the two species.
             let pair = &self.pair_potentials[probe_species][p.species];
 
-            let mut dx = p.position[0] - position[0];
-            let mut dy = p.position[1] - position[1];
-            let mut dz = p.position[2] - position[2];
-
-            // Minimum image convention.
-            if dx > hbx {
-                dx -= bx;
-            } else if dx < -hbx {
-                dx += bx;
-            }
-            if dy > hbx {
-                dy -= bx;
-            } else if dy < -hbx {
-                dy += bx;
-            }
-            if dz > hbx {
-                dz -= bx;
-            } else if dz < -hbx {
-                dz += bx;
-            }
-
-            let r2 = dx * dx + dy * dy + dz * dz;
+            let r2 = distance2(p.position, position, bx);
 
             let (dvir, dupot) = pair.energy_virial(r2);
             upot += dupot;
@@ -98,7 +77,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
 
         let table = &self.pair_potentials[probe_species];
         let start = self.verlet.offsets[index] as usize;
@@ -108,28 +86,7 @@ impl System {
             let p = &self.particles[k as usize];
             let pair = &table[p.species];
 
-            let mut dx = p.position[0] - position[0];
-            let mut dy = p.position[1] - position[1];
-            let mut dz = p.position[2] - position[2];
-
-            // Minimum image convention.
-            if dx > hbx {
-                dx -= bx;
-            } else if dx < -hbx {
-                dx += bx;
-            }
-            if dy > hbx {
-                dy -= bx;
-            } else if dy < -hbx {
-                dy += bx;
-            }
-            if dz > hbx {
-                dz -= bx;
-            } else if dz < -hbx {
-                dz += bx;
-            }
-
-            let r2 = dx * dx + dy * dy + dz * dz;
+            let r2 = distance2(p.position, position, bx);
 
             let (dvir, dupot) = pair.energy_virial(r2);
             upot += dupot;
@@ -189,7 +146,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
         let inv_nc = nc as f64 / bx;
         let nci = nc as i64;
         let rch = reach as i64;
@@ -217,28 +173,7 @@ impl System {
                         let p = &self.particles[k_usize];
                         let pair = &table[p.species];
 
-                        let mut ddx = p.position[0] - position[0];
-                        let mut ddy = p.position[1] - position[1];
-                        let mut ddz = p.position[2] - position[2];
-
-                        // Minimum image convention.
-                        if ddx > hbx {
-                            ddx -= bx;
-                        } else if ddx < -hbx {
-                            ddx += bx;
-                        }
-                        if ddy > hbx {
-                            ddy -= bx;
-                        } else if ddy < -hbx {
-                            ddy += bx;
-                        }
-                        if ddz > hbx {
-                            ddz -= bx;
-                        } else if ddz < -hbx {
-                            ddz += bx;
-                        }
-
-                        let r2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                        let r2 = distance2(p.position, position, bx);
 
                         let (dvir, dupot) = pair.energy_virial(r2);
                         upot += dupot;

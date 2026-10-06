@@ -342,7 +342,7 @@ fn main() {
     println!("  8.5 A), which is where neighbor lists pay - measured 1.7-2.7x faster than the");
     println!("  FORTRAN reference in these cases. The 0.5 sigma step of the baseline (20% of");
     println!("  its cut-off) is a course-code setting that lies outside any neighbor-list");
-    println!("  regime; there the honest comparison is the full scan against the full scan.");
+    println!("  regime; there the honest comparison is the full scan against the verlet-list accelerated scan.");
     println!();
     // Kept for inspection - the generated FORTRAN Input files included.
     println!("The raw output files of every run: {}", work.display());

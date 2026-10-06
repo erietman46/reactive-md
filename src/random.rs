@@ -1,5 +1,8 @@
-//! Port of `FORTRAN/selectint.f`: select a random integer with the RNG.
+//! Random numbers: `selectint` (port of `FORTRAN/selectint.f`, a random
+//! integer) and `Ensemble::random` (a uniform draw, the role of the
+//! FORTRAN `ran_uniform.f`), both from the ensemble's MT19937 generator.
 
+use crate::system::Ensemble;
 use rand::RngExt;
 
 /// Select a random integer from the range `0..j` (FORTRAN: 1 to J, inclusive).
@@ -22,9 +25,18 @@ pub fn selectint<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
     }
 }
 
+impl Ensemble {
+    /// Uniform random number in [0, 1): the port of `Randomnumber()` /
+    /// `Ran_Uniform()`, now backed by MT19937.
+    pub fn random(&mut self) -> f64 {
+        self.rng.random()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::testing::test_ensemble;
     use rand_mt::Mt;
 
     #[test]
@@ -70,5 +82,29 @@ mod tests {
     fn zero_returns_zero_instead_of_looping() {
         let mut rng = Mt::new(4);
         assert_eq!(selectint(&mut rng, 0), 0);
+    }
+
+    #[test]
+    fn random_is_in_unit_interval_and_reproducible() {
+        let mut a = test_ensemble(0, 8.0, 1.0, 123);
+        let mut b = test_ensemble(0, 8.0, 1.0, 123);
+        for _ in 0..1000 {
+            let x = a.random();
+            let y = b.random();
+            assert_eq!(x, y);
+            assert!((0.0..1.0).contains(&x));
+        }
+        let mut c = test_ensemble(0, 8.0, 1.0, 124);
+        assert_ne!(a.random(), c.random());
+    }
+
+    #[test]
+    fn random_matches_direct_mt19937_stream() {
+        let mut e = test_ensemble(0, 8.0, 2.0, 7);
+        let mut mt = Mt::new(7);
+        for _ in 0..10 {
+            let direct: f64 = mt.random();
+            assert_eq!(e.random(), direct);
+        }
     }
 }

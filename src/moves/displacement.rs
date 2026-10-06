@@ -1,11 +1,17 @@
 //! Port of `FORTRAN/Source/move.f`: displace a randomly selected particle.
 //!
 //! The pair energies of the trial come from the Verlet neighbor list
-//! (`crate::verlet`): the trial displacement stays inside the skin of
+//! (`crate::neighbors`): the trial displacement stays inside the skin of
 //! the list, so no rebuild is forced by a trial itself.
 
-use crate::accept::accept;
+use crate::moves::accept::accept;
 use crate::system::Ensemble;
+
+/// Acceptance rule of a displacement: `exp(-beta (U_new - U_old))`.
+#[inline]
+pub fn displacement_factor(beta: f64, uold: f64, unew: f64) -> f64 {
+    (-beta * (unew - uold)).exp()
+}
 
 impl Ensemble {
     /// Displace a randomly selected particle. `av` accumulates the
@@ -42,14 +48,14 @@ impl Ensemble {
         // The probe is the particle itself, of its own species. The pair
         // energy is gathered over the Verlet-list neighbors of the
         // particle instead of all particles (the trial displacement
-        // stays inside the skin of the list, see `verlet.rs`).
+        // stays inside the skin of the list, see `crate::neighbors`).
         let species = self.systems[isys].particles[ipart].species;
 
         self.systems[isys].ensure_neighbor_list(delta);
         let (virold, uold) = self.systems[isys].epart_list(ipart, old, species);
         let (virnew, unew) = self.systems[isys].epart_list(ipart, new, species);
 
-        let laccept = accept(&mut self.rng, (-self.beta * (unew - uold)).exp());
+        let laccept = accept(&mut self.rng, displacement_factor(self.beta, uold, unew));
 
         av[1] += 1.0;
 
@@ -74,17 +80,10 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
+    use super::displacement_factor;
+    use crate::moves::testing::refresh;
     use crate::system::testing::test_ensemble;
     use crate::system::Ensemble;
-
-    /// Fill etotal/vtotal of every system from a fresh etot calculation.
-    fn refresh(ens: &mut Ensemble) {
-        for sys in &mut ens.systems {
-            let (v, e) = sys.etot();
-            sys.vtotal = v;
-            sys.etotal = e;
-        }
-    }
 
     /// All particle positions of the ensemble, box by box.
     fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
@@ -92,6 +91,13 @@ mod tests {
             .iter()
             .map(|sys| sys.particles.iter().map(|p| p.position).collect())
             .collect()
+    }
+
+    #[test]
+    fn acceptance_rule_is_the_boltzmann_factor_of_the_energy_change() {
+        assert_eq!(displacement_factor(0.5, 1.0, 3.0), (-1.0f64).exp());
+        assert_eq!(displacement_factor(0.5, 3.0, 1.0), 1.0f64.exp());
+        assert_eq!(displacement_factor(2.0, -4.0, -4.0), 1.0);
     }
 
     #[test]
@@ -160,5 +166,55 @@ mod tests {
             s.move_particle(&mut av, 2.0);
             assert_eq!(av[1], n as f64);
         }
+    }
+
+    #[test]
+    fn displacements_sample_the_boltzmann_pair_distribution() {
+        // Detailed balance check: two LJ particles (epsilon = T, sigma = 1,
+        // cut-off 2.5, box 6), so the minimum-image distance r < L/2 has
+        // P(r) ~ r^2 exp(-u(r)/T). Compared: the fraction of r < 1.5
+        // among r < 3, exact by a midpoint integral over the code's own
+        // pair energy.
+        let box_len = 6.0;
+        let mut pair = test_ensemble(2, box_len, 1.0, 1);
+        let mut weight = |r: f64| {
+            pair.systems[0].particles[0].position = [0.5, 0.5, 0.5];
+            pair.systems[0].particles[1].position = [0.5 + r, 0.5, 0.5];
+            r * r * (-pair.beta * pair.systems[0].etot().1).exp()
+        };
+        let integral = |w: &mut dyn FnMut(f64) -> f64, a: f64, b: f64| {
+            let n = 3000;
+            let h = (b - a) / n as f64;
+            (0..n).map(|i| w(a + (i as f64 + 0.5) * h)).sum::<f64>() * h
+        };
+        let exact = integral(&mut weight, 0.0, 1.5) / integral(&mut weight, 0.0, 3.0);
+
+        let mut s = test_ensemble(2, box_len, 1.0, 7);
+        refresh(&mut s);
+        let mut av = [0.0; 2];
+        let (mut near, mut inside) = (0.0, 0.0);
+        for step in 0..400_000 {
+            s.move_particle(&mut av, 1.0);
+            if step < 10_000 {
+                continue;
+            }
+            let [a, b] = [s.systems[0].particles[0].position, s.systems[0].particles[1].position];
+            let r = (0..3)
+                .map(|k| {
+                    let d = b[k] - a[k];
+                    let d = d - box_len * (d / box_len).round();
+                    d * d
+                })
+                .sum::<f64>()
+                .sqrt();
+            if r < 3.0 {
+                inside += 1.0;
+                if r < 1.5 {
+                    near += 1.0;
+                }
+            }
+        }
+        let sampled = near / inside;
+        assert!((sampled - exact).abs() < 0.015, "P(r < 1.5 | r < 3): sampled {sampled}, exact {exact}");
     }
 }

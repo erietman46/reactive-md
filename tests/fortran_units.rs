@@ -14,7 +14,7 @@
 //! reduced-unit values the FORTRAN code would print, computed with its
 //! own (sigma = epsilon = 1) formulas.
 
-use mc::forcefields::ForceField;
+use mc::potentials::ForceField;
 use mc::system::{Component, Ensemble, Particle};
 use mc::units::{kelvin_per_a3_to_pressure_pa, ReducedUnits};
 

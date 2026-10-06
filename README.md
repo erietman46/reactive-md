@@ -5,11 +5,16 @@ Gibbs-ensemble Monte Carlo course code): single-component Lennard-Jones
 or Wang-Frenkel particles in cubic boxes, with displacement, particle
 swap and volume moves, and the matching ensemble averages.
 
-> **muVT disabled.** The grand-canonical (muVT) ensemble is currently
-> commented out: an input with `"Ensemble": "MuVT"` is rejected, and
-> `examples/muvt.json` and the `muvt` FORTRAN-comparison cases no longer
-> run. Every disabled block is marked - `grep -rn "muVT disabled" src tests benches`
-> lists them for re-enabling.
+> **muVT is a cargo feature, off by default.** The grand-canonical (muVT)
+> ensemble is compiled only with `--features muvt`; without it an input
+> with `"Ensemble": "MuVT"` is rejected. With it, `examples/muvt.json`,
+> the muVT tests and the `muvt` FORTRAN-comparison cases run:
+>
+> ```sh
+> cargo run --release --features muvt -- examples/muvt.json
+> cargo test --features muvt
+> cargo bench --bench fortran_comparison --features muvt
+> ```
 
 ## Usage
 
@@ -21,7 +26,7 @@ cargo build --release
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 `examples/npt.json`, `examples/muvt.json`, `examples/gibbs.json` and
 `examples/mixture.json` (argon: epsilon = 119.8 K, sigma = 3.405 A,
-39.948 amu) and the field table in `src/input.rs`. A run writes:
+39.948 amu) and the field table in `src/input/mod.rs`. A run writes:
 
 | File            | Content                                              | Units                |
 |-----------------|------------------------------------------------------|----------------------|
@@ -72,7 +77,7 @@ cargo test --test fortran_units -- --nocapture    # reduced-unit comparison with
 ```
 
 The suite is: unit tests per module (including the Verlet-list tests
-of `src/verlet.rs` and the ignored tuning experiments that re-measure
+of `src/neighbors/` and the ignored tuning experiments that re-measure
 its defaults - `skin_tuning_experiment` for the skin width,
 `list_fraction_tuning_experiment` and
 `stencil_fraction_tuning_experiment` for the two size fractions, run
@@ -96,7 +101,7 @@ cargo test --test performance -- --nocapture     # timing report as a test (debu
 Benchmarked functions (`benches/mc.rs`, argon at liquid density, at
 256, 1024 and 2048 particles): `System::epart` (the O(N) full scan),
 `System::epart_list` (the Verlet-list gather of the displacement
-moves, `verlet.rs`), `verlet-rebuild` (one full list rebuild),
+moves, `src/neighbors/`), `verlet-rebuild` (one full list rebuild),
 `System::etot` (O(N^2), the inner loop of the volume moves), an
 N-trial displacement sweep, Gibbs sweeps (2x128 and 2x512 particles)
 and `RadialSampler::sample`. The timing test prints us/call and
@@ -284,7 +289,7 @@ cost is real work, and removing it is exactly item 1.
    `SampleFrequency` input field. The radial histogram needs *all*
    pairs up to half the box, so the Verlet list (item 3) does not help
    it - this knob is its only lever.
-3. ~~**Cell-accelerated Verlet list**~~ - *implemented* (`src/verlet.rs`, the
+3. ~~**Cell-accelerated Verlet list**~~ - *implemented* (`src/neighbors/`, the
    design record below; the measured numbers replace the original
    ~3x/2x/4-6x estimates): the pair probes no longer scan all N
    particles but gather over the precomputed neighbors of the probed
@@ -494,7 +499,7 @@ measured):
    `VerletList::max_stencil_fraction` (default `MAX_STENCIL_FRACTION`
    = 0.5, now `pub`) - so a tuning run sweeps them without
    recompiling; the compiled constants stay the defaults and the
-   recommendation. Two ignored experiments in `src/verlet.rs` (run
+   recommendation. Two ignored experiments in `src/neighbors/tests.rs` (run
    with `cargo test --release --lib -- --ignored --nocapture`, like
    `skin_tuning_experiment`) measure the break-even each constant
    guards, on the equilibrated benchmark workload (liquid argon,
@@ -531,36 +536,57 @@ measured):
 
 ```
 src/
-├── system.rs        the state: Ensemble of Systems, one SimulationBox and a
-│                    packed Vec<Particle> per System; Particle carries its
-│                    ForceField (LennardJones | WangFrenkel); Component is
-│                    the particle template
-├── forcefields/     the pair potentials, one module per implementation
-│   ├── mod.rs       the ForceField enum (dispatch, Lorentz-Berthelot
-│                    combining) and the precomputed PairPotential kernel
-│   ├── lennardjones.rs  the 12-6 Lennard-Jones potential (shifted at the
-│                    cut-off, exactly as in mc.f)
-│   └── wangfrenkel.rs   the Wang-Frenkel potential (mu = nu = 1)
-├── epart.rs         pair energy of one particle  (FORTRAN epart.f)
-├── etot.rs          total energy of a box        (FORTRAN etot.f);
-│                    the list/grid-accelerated sibling etot_list
-│                    (the volume moves) lives in verlet.rs
-├── moves.rs         displacement move           (FORTRAN move.f)
-├── swap.rs          muVT and Gibbs swap moves    (FORTRAN swap_*.f)
-├── volume.rs        NpT and Gibbs volume moves  (FORTRAN volume_*.f);
-│                    the new-energy probe runs through the Verlet list
-├── init.rs          initial configuration        (FORTRAN init.f)
-├── sample.rs        ensemble averages, Widom mu  (FORTRAN sample.f)
-├── sample_radial.rs radial distribution function (FORTRAN sample_radial.f)
-├── table.rs         named-column tables: the CSV and HDF5 (output.h5) writers
-├── selectint.rs     random integer selection     (FORTRAN selectint.f)
-├── verlet.rs        the cell-accelerated Verlet neighbor list,
-│                    hosted per system (performance TODO item 3)
-├── accept.rs        Metropolis acceptance test   (FORTRAN accept.f)
-├── coords.rs        coordinate I/O via molio (extended XYZ and PDB)
-├── input.rs         RASPA3-style JSON input and validation
-├── units.rs         the unit system and ReducedUnits (FORTRAN comparison)
-└── main.rs          the driver (FORTRAN mc.f)
+├── lib.rs               the module index
+├── main.rs              the binary: reads input.json, calls simulation::run
+├── simulation/          the driver                          (FORTRAN mc.f)
+│   ├── mod.rs           run(): setup and the cycle loop
+│   ├── init.rs          initial configuration              (FORTRAN init.f)
+│   └── report.rs        settings header, trajectory frames, CSV/HDF5
+│                        tables, final coordinates, end-of-run energy check
+├── input/               RASPA3-style JSON input and validation
+│   ├── mod.rs           SimulationInput, validate(), Settings
+│   ├── ensemble.rs      SimulationType, EnsembleKind
+│   ├── forcefield.rs    ForceFieldInput → ForceField
+│   └── output_format.rs OutputFormat (CSV / HDF5 / Both)
+├── system/              the simulation state, one type per file
+│   ├── mod.rs           System: one box with its packed Vec<Particle>
+│   ├── particle.rs      Particle, Component (the particle template)
+│   ├── simulation_box.rs  SimulationBox
+│   ├── ensemble.rs      Ensemble: the systems, components, beta, RNG
+│   └── testing.rs       test fixtures shared by the whole crate
+├── potentials/          the pair potentials, one module per potential
+│   ├── mod.rs           ForceField (dispatch, Lorentz-Berthelot combining)
+│   │                    and the precomputed PairPotential kernel
+│   ├── lennardjones.rs  12-6 Lennard-Jones (shifted at the cut-off, as mc.f)
+│   └── wangfrenkel.rs   Wang-Frenkel (mu = nu = 1)
+├── energy/              the energies: full scans and the fast list/grid probes
+│   ├── epart.rs         one particle: epart (full scan), epart_list,
+│   │                    epart_cells, epart_grid        (FORTRAN epart.f)
+│   └── etot.rs          whole box: etot (full scan), etot_list
+│                                                       (FORTRAN etot.f)
+├── neighbors/           building and maintaining the Verlet list and cell grid
+│   ├── mod.rs           VerletList and the policy constants
+│   ├── maintenance.rs   skin policy, rebuild, note_* bookkeeping
+│   └── tests.rs         list tests and the ignored tuning experiments
+├── moves/               the trial moves: one file per move, each with its
+│   │                    acceptance rule (#[inline] fn) and tests, including
+│   │                    a statistical detailed-balance test
+│   ├── mod.rs           module index and shared test helpers
+│   ├── accept.rs        Metropolis acceptance test         (FORTRAN accept.f)
+│   ├── displacement.rs  displacement move                  (FORTRAN move.f)
+│   ├── volume_npt.rs    NpT volume change                  (FORTRAN volume_npt.f)
+│   ├── volume_gibbs.rs  Gibbs volume exchange              (FORTRAN volume_gibbs.f)
+│   ├── swap_gibbs.rs    Gibbs particle swap                (FORTRAN swap_gibbs.f)
+│   └── swap_muvt.rs     muVT insertion/removal, only with the cargo
+│                        feature muvt               (FORTRAN swap_add.f, swap_rem.f)
+├── sampling/
+│   ├── averages.rs      ensemble averages, Widom mu        (FORTRAN sample.f)
+│   └── radial.rs        radial distribution function       (FORTRAN sample_radial.f)
+├── io/
+│   ├── coords.rs        coordinate I/O via molio (extended XYZ and PDB)
+│   └── table.rs         named-column tables: the CSV and HDF5 (output.h5) writers
+├── random.rs            selectint and Ensemble::random     (FORTRAN selectint.f)
+└── units.rs             the unit system and ReducedUnits (FORTRAN comparison)
 benches/mc.rs              criterion benchmarks of the hot functions
 benches/flamegraph.rs      the in-process flamegraph of the hot loops
 benches/fortran_comparison.rs  wall-clock FORTRAN-vs-Rust comparison
@@ -598,7 +624,7 @@ examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
   its force field. A muVT mixture needs a `Fugacity` per component; a
   single component may keep using the system's `ExternalPressure`.
 - **Verlet neighbor list.** The pair probes of the moves run through
-  a per-system Verlet list (`src/verlet.rs`): a CSR layout of
+  a per-system Verlet list (`src/neighbors/`): a CSR layout of
   neighbor indices plus a cell grid, all derived state - the particle
   positions stay the single source of truth, the list is rebuildable
   and never a second source of truth. A skin around the cut-off keeps

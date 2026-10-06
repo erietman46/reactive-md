@@ -10,7 +10,7 @@
 //! the extended XYZ `Lattice` entry or the PDB `CRYST1` record.
 //!
 //! Which format is used for the three coordinate files of a run (restart
-//! input, movie trajectory, final state) is decided in `src/input.rs` from
+//! input, movie trajectory, final state) is decided in `crate::input` from
 //! the file names given in the input file.
 
 use std::path::Path;

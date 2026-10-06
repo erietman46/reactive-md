@@ -52,7 +52,7 @@
 //! programs write their output files without interfering with each
 //! other or with the repository.
 
-use mc::forcefields::ForceField;
+use mc::potentials::ForceField;
 use mc::input::SimulationInput;
 use mc::units::ReducedUnits;
 use std::path::{Path, PathBuf};
@@ -62,15 +62,19 @@ use std::time::Instant;
 /// The cases with a matched FORTRAN/Rust input pair: the 256-particle
 /// baseline (`<ensemble>/`) and the Verlet-regime case
 /// (`<ensemble>-verlet/`), see the module docs. The name is also the
-/// directory under `examples/fortran-comparison/`.
-const CASES: [&str; 6] = [
+/// directory under `examples/fortran-comparison/`. The muVT cases run
+/// only with the cargo feature `muvt`
+/// (`cargo bench --bench fortran_comparison --features muvt`).
+#[cfg(not(feature = "muvt"))]
+const CASES: &[&str] = &["nvt", "nvt-verlet", "npt", "npt-verlet", "gibbs", "gibbs-verlet"];
+#[cfg(feature = "muvt")]
+const CASES: &[&str] = &[
     "nvt",
     "nvt-verlet",
     "npt",
     "npt-verlet",
-    // muVT disabled: the grand-canonical comparison cases.
-    // "muvt",
-    // "muvt-verlet",
+    "muvt",
+    "muvt-verlet",
     "gibbs",
     "gibbs-verlet",
 ];
@@ -255,7 +259,7 @@ fn main() {
     // The wall times, [ensemble][run], for the summary at the end.
     let mut times: Vec<(String, Vec<u128>, Vec<u128>)> = Vec::new();
 
-    for &case in &CASES {
+    for &case in CASES {
         if !selected(case) {
             continue;
         }

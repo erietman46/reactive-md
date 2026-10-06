@@ -1,0 +1,403 @@
+//! The driver of a simulation run: port of `FORTRAN/Source/mc.f`
+//! (Program Mc) after the input is read - the setup, the cycle loop of
+//! trial moves and sampling, and the output (`report.rs`). The initial
+//! configuration is generated in `init.rs` (FORTRAN `init.f`).
+//!
+//! the working directory, or a path given as command line argument. The
+//! coordinate files are read and written through molio in the extended XYZ
+//! or the PDB format, chosen per phase from the file names in the input
+//! (`RestartFile`, `TrajectoryFile`, `FinalCoordinateFile`; their
+//! extensions select the format): the restart file `coordold.xyz` (or
+//! `coordold_1.xyz`/`coordold_2.xyz` in the Gibbs ensemble), the movie
+//! trajectory `traject.xyz`/`traject.pdb`, and the final state
+//! `coordnew.xyz` (per box like the restart file). The numeric output
+//! tables `results`, `rho` and `radial` are written to the working
+//! directory as `results.csv`/`rho.csv`/`radial.csv` (one named column per
+//! quantity, units in the names) and/or as groups of `output.h5`, as the
+//! input's `OutputFormat` selects (default both).
+//!
+//! Units are the RASPA3 unit system (see `crate::units`): lengths in
+//! Angstrom, temperature in Kelvin, pressure in Pascal, energies in
+//! Kelvin.
+//!
+//! One deliberate difference with `mc.f`: the observables are sampled
+//! once per cycle of `Max(20, Npart)` trial moves (the RASPA
+//! convention), where `mc.f` samples after every single trial move.
+
+pub mod init;
+pub mod report;
+
+use crate::input::{EnsembleKind, Settings};
+use crate::io::coords;
+use crate::io::table::Table;
+use crate::sampling::{RadialSampler, Sampler};
+use crate::system::Ensemble;
+use crate::units;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+
+/// Seed the MT19937 from the wall clock, like `Call System_Clock(T1)` in
+/// randomnumber.f / ran_uniform.f.
+fn time_seed() -> u32 {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    (d.as_secs() as u32) ^ d.subsec_nanos()
+}
+
+pub fn run(input: Settings) {
+    let mut pdisp = input.pdisp;
+    let mut pswap = input.pswap;
+    let mut pvol = input.pvol;
+    let mut press = input.press;
+    // The pressure of the moves in the internal unit Kelvin/Angstrom^3,
+    // so that P * V is an energy in Kelvin.
+    let mut press_internal = units::pressure_pa_to_kelvin_per_a3(press);
+    // The fugacity of each component (muVT) in the internal unit
+    // Kelvin/Angstrom^3.
+    #[cfg(feature = "muvt")]
+    let fugacities_internal: Vec<f64> = input
+        .fugacities
+        .iter()
+        .map(|&f| units::pressure_pa_to_kelvin_per_a3(f))
+        .collect();
+
+    // One simulation box (system) per entry of `box_lengths`: 2 for the
+    // Gibbs ensemble, 1 for the others.
+    let box_lengths: Vec<f64>;
+
+    match input.ensemble {
+        EnsembleKind::Nvt => {
+            pswap = 0.0;
+            pvol = 0.0;
+            box_lengths = vec![input.box1];
+            println!();
+            println!("Nvt Ensemble");
+            println!();
+        }
+        EnsembleKind::Npt => {
+            pswap = 0.0;
+            if press <= 0.0 {
+                press = 0.0;
+                press_internal = 0.0;
+            }
+            box_lengths = vec![input.box1];
+            println!();
+            println!("Npt Ensemble");
+            println!();
+            println!("Pressure             : {press} Pa");
+            println!();
+        }
+        // The grand-canonical ensemble (cargo feature `muvt`).
+        #[cfg(feature = "muvt")]
+        EnsembleKind::Muvt => {
+            pvol = 0.0;
+            let beta = 1.0 / input.temp;
+            if input.components.len() == 1 {
+                if press < 1.0e-100 {
+                    panic!("Fugacity Too Low In Muvt Ensemble !!!");
+                }
+                box_lengths = vec![input.box1];
+                println!();
+                println!("Muvt Ensemble");
+                println!();
+                println!("Mu                   : {} K", (beta * press_internal).ln() / beta);
+                println!("Fugacity             : {press} Pa");
+            } else {
+                box_lengths = vec![input.box1];
+                println!();
+                println!("Muvt Ensemble ({} components)", input.components.len());
+                println!();
+                for (s, comp) in input.components.iter().enumerate() {
+                    println!(
+                        "Mu [{:<15}] : {} K",
+                        comp.name,
+                        (beta * fugacities_internal[s]).ln() / beta
+                    );
+                    println!("Fugacity [{:<12}] : {} Pa", comp.name, input.fugacities[s]);
+                }
+            }
+        }
+        EnsembleKind::Gibbs => {
+            box_lengths = vec![input.box1, input.box2];
+            println!();
+            println!("Gibbs Ensemble");
+            println!();
+        }
+    }
+
+    let nbox = box_lengths.len();
+
+    let dummy = pdisp + pswap + pvol;
+    pdisp /= dummy;
+    pswap /= dummy;
+    pvol /= dummy;
+
+    report::print_settings(&input, pdisp, pswap, pvol);
+
+    // The swap probability is cumulative with the volume probability.
+    pswap += pvol;
+
+    // The RNG seed: from the input when given (reproducible runs),
+    // otherwise from the wall clock, like `Call System_Clock(T1)` in
+    // randomnumber.f / ran_uniform.f.
+    let seed = input.random_seed.unwrap_or_else(time_seed);
+
+    let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &input.components);
+
+    // The Verlet-list skin policy of the probes that do not displace
+    // themselves (swap insertions/removals, the Widom insertions) is
+    // derived from the maximum displacement of the trial moves.
+    ens.max_displacement = input.deltax;
+
+    // Like ran_uniform.f: print ten random numbers when the RNG starts.
+    println!();
+    for _ in 0..10 {
+        println!("{}", ens.random());
+    }
+    println!();
+
+    // The largest cut-off of the components (all boxes must exceed twice
+    // this radius).
+    let max_cutoff = input
+        .components
+        .iter()
+        .map(|c| c.force_field.cutoff())
+        .fold(0.0, f64::max);
+
+    if input.initialize_from_scratch {
+        println!();
+        println!("Generate Initial Coordinates");
+        println!();
+
+        // The box must be at least twice the cut-off radius.
+        if input.box1.min(input.box2) < 2.0 * max_cutoff {
+            panic!("Boxes Too Small !!!");
+        }
+
+        ens.init(&input.nparts);
+    } else {
+        println!();
+        println!("Read Coordinates From Disk");
+        println!();
+
+        // One coordinate file per box: coordold.xyz for a single box,
+        // coordold_1.xyz / coordold_2.xyz for the Gibbs ensemble (the
+        // extension follows the RestartFile given in the input). The atom
+        // names in the file select the species of each particle.
+        for b in 0..nbox {
+            let path = coords::coord_file(&input.restart.path, b, nbox);
+            let (box_len, names, positions) =
+                coords::read_box_named(&path, input.restart.format)
+                    .unwrap_or_else(|e| panic!("{e}"));
+            ens.systems[b].box_.set_length(box_len);
+            for (name, &pos) in names.iter().zip(positions.iter()) {
+                let species = ens
+                    .components
+                    .iter()
+                    .position(|c| &c.name == name)
+                    .unwrap_or_else(|| {
+                        panic!("Error Name !!! Atom '{name}' in {path} matches no component")
+                    });
+                let particle = ens.components[species].make_particle(pos, species);
+                ens.systems[b].add_particle(particle);
+            }
+        }
+
+        let min_len = ens
+            .systems
+            .iter()
+            .map(|sys| sys.box_.length())
+            .fold(f64::INFINITY, f64::min);
+        // The box must be at least twice the cut-off radius.
+        if min_len < 2.0 * max_cutoff {
+            panic!("Boxes Too Small !!!");
+        }
+    }
+
+    println!("Box 1                : {} A", ens.systems[0].box_.length());
+    if nbox == 2 {
+        println!("Box 2                : {} A", ens.systems[1].box_.length());
+    }
+    println!("Npart                : {}", ens.npart());
+    println!("Npbox 1              : {}", ens.systems[0].npart());
+    if nbox == 2 {
+        println!("Npbox 2              : {}", ens.systems[1].npart());
+    }
+    println!("<Rho1>               : {} A^-3", ens.systems[0].density());
+    if nbox == 2 {
+        println!("<Rho2>               : {} A^-3", ens.systems[1].density());
+    }
+
+    if input.deltax > 0.25 * input.box1.min(input.box2) {
+        panic!("Deltax Too Large !!!");
+    }
+
+    for sys in &mut ens.systems {
+        let (v, e) = sys.etot();
+        sys.vtotal = v;
+        sys.etotal = e;
+    }
+
+    println!();
+    println!("Initial Energy Box 1 : {} K", ens.systems[0].etotal);
+    if nbox == 2 {
+        println!("Initial Energy Box 2 : {} K", ens.systems[1].etotal);
+    }
+    println!("Initial Virial Box 1 : {} K", ens.systems[0].vtotal);
+    if nbox == 2 {
+        println!("Initial Virial Box 2 : {} K", ens.systems[1].vtotal);
+    }
+    println!();
+
+    // Start of the simulation.
+    println!();
+    println!();
+    println!("The Simulation Is Running.....");
+    println!();
+    println!();
+
+    let mut radial = RadialSampler::new();
+    let mut sampler = Sampler::new(input.components.len());
+    if input.ensemble == EnsembleKind::Nvt {
+        radial.reset(&ens);
+    }
+    sampler.reset();
+
+    let mut traject = coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // results.csv only with a CSV OutputFormat.
+    let mut results = input
+        .output_format
+        .csv()
+        .then(|| BufWriter::new(File::create("results.csv").unwrap()));
+
+    let mut avd = [0.0; 2]; // displacement (accepted, attempted)
+    let mut avs = [0.0; 2]; // swap
+    let mut avv = [0.0; 2]; // volume
+
+    // The per-cycle table: one named column (with its unit) per quantity
+    // and box. results.csv is streamed row by row (watchable during a
+    // run); the table also keeps the rows for the HDF5 output.
+    let names: Vec<String> = if nbox == 2 {
+        [
+            "rho_box1[A^-3]", "rho_box2[A^-3]",
+            "energy_per_particle_box1[K]", "energy_per_particle_box2[K]",
+            "pressure_box1[Pa]", "pressure_box2[Pa]",
+        ]
+        .iter()
+        .map(|n| n.to_string())
+        .collect()
+    } else {
+        ["rho[A^-3]", "energy_per_particle[K]", "pressure[Pa]"]
+            .iter()
+            .map(|n| n.to_string())
+            .collect()
+    };
+    let mut results_table = Table::new(&[&["cycle".to_string()], names.as_slice()].concat());
+    if let Some(f) = results.as_mut() {
+        writeln!(f, "{}", results_table.csv_header()).unwrap();
+    }
+
+    for icycle in 1..=input.ncycle {
+        let nmove = 20.max(ens.npart());
+
+        for _ in 0..nmove {
+            // Select trial move at random.
+            let rm = ens.random();
+
+            if rm < pvol && matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
+                // Volume change.
+                if input.ensemble == EnsembleKind::Npt {
+                    ens.volume_npt(&mut avv, input.deltav, press_internal);
+                } else {
+                    ens.volume_gibbs(&mut avv, input.deltav);
+                }
+            } else if rm < pswap && input.ensemble == EnsembleKind::Gibbs {
+                // Particle swap (Gibbs).
+                ens.swap_gibbs(&mut avs);
+            } else if rm < pswap && input.ensemble.is_muvt() {
+                // Particle insertion or removal (muVT; never reached without
+                // the `muvt` feature, where no ensemble is muVT).
+                #[cfg(feature = "muvt")]
+                if ens.random() < 0.5 {
+                    ens.swap_add(&mut avs, &fugacities_internal);
+                } else {
+                    ens.swap_rem(&mut avs, &fugacities_internal);
+                }
+            } else {
+                // Particle displacement.
+                ens.move_particle(&mut avd, input.deltax);
+            }
+        }
+
+        // Sample the observables once per cycle - the natural ratio
+        // between cycling and sampling, as in RASPA. (mc.f calls
+        // Sample(2) after every trial move; that over-counts rejected
+        // configurations. Sampling draws no random numbers, so the
+        // sampled configurations themselves are unchanged.) With
+        // SampleFrequency N, only every N-th cycle is sampled - a
+        // statistics-vs-time trade-off (consecutive configurations are
+        // correlated anyway).
+        if icycle > input.ninit && (icycle - input.ninit) % input.sample_frequency == 0 {
+            sampler.sample(&ens, input.ensemble.id());
+
+            if input.ensemble == EnsembleKind::Nvt {
+                radial.sample(&ens);
+            }
+            sampler.sample_mu(&mut ens, input.ensemble.id());
+        }
+
+        // Write instantaneous values: density, energy per particle and
+        // pressure of every box.
+        let mut row = vec![icycle as f64];
+        row.extend(ens.systems.iter().map(|s| s.density()));
+        row.extend(ens.systems.iter().map(|s| s.etotal / 0.5f64.max(s.npart() as f64)));
+        row.extend(ens.systems.iter().map(|s| {
+            units::kelvin_per_a3_to_pressure_pa(
+                s.npart() as f64 / (ens.beta * s.box_.volume())
+                    + s.vtotal / (3.0 * s.box_.volume()),
+            )
+        }));
+        if let Some(f) = results.as_mut() {
+            writeln!(f, "{}", Table::csv_row(&row)).unwrap();
+        }
+        results_table.push_row(&row);
+
+        // Trajectory frame every Ncycle/100 cycles.
+        if icycle % (input.ncycle / 100) == 0 {
+            report::write_trajectory_frame(&mut traject, &ens);
+        }
+    }
+
+    if let Some(f) = results.as_mut() {
+        f.flush().unwrap();
+    }
+    drop(traject);
+    drop(results);
+
+    sampler.write(&ens, input.ensemble.id(), &mut std::io::stdout());
+
+    // The end-of-run tables: g(r) (NVT) and the density histogram (NpT
+    // and Gibbs) as CSV, and - for an HDF5 OutputFormat - all tables
+    // with the per-cycle results in output.h5, one group per table.
+    let mut tables = vec![("results", results_table)];
+    if input.ensemble == EnsembleKind::Nvt {
+        tables.push(("radial", radial.table(&ens)));
+    }
+    if matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
+        tables.push(("rho", sampler.rho_table(&ens)));
+    }
+    report::write_tables(&tables, input.output_format);
+
+    println!("Frac. Acc. Displ.    : {}", avd[0] / 0.5f64.max(avd[1]));
+    println!("Frac. Acc. Swap      : {}", avs[0] / 0.5f64.max(avs[1]));
+    println!("Frac. Acc. Volume    : {}", avv[0] / 0.5f64.max(avv[1]));
+
+    // Write final coordinates: one file per box, in the format of the
+    // FinalCoordinateFile given in the input.
+    report::write_final_coordinates(&ens, &input.final_coordinates);
+
+    // Check energy calculation.
+    report::energy_check(&ens);
+}

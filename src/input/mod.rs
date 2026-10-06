@@ -7,7 +7,7 @@
 //!
 //! | FORTRAN field | JSON field                | Location    |
 //! |--------------|---------------------------|-------------|
-//! | Iensemble    | Ensemble (NVT/NPT/Gibbs; MuVT disabled) | top level |
+//! | Iensemble    | Ensemble (NVT/NPT/Gibbs; MuVT with the `muvt` feature) | top level |
 //! | Ncycle       | NumberOfCycles            | top level   |
 //! | Ninit        | NumberOfInitializationCycles | top level |
 //! | Linit        | InitializeFromScratch     | top level   |
@@ -29,69 +29,27 @@
 //! | —            | TrajectoryFile (.xyz/.pdb) | top level |
 //! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
 //!
-//! All values are in the RASPA3 unit system (see `src/units.rs`): lengths
+//! All values are in the RASPA3 unit system (see `crate::units`): lengths
 //! (BoxLengths, MaximumDisplacement, cut-off, sigma) in Angstrom, volume
 //! changes in cubic Angstrom, temperature in Kelvin, pressure and
 //! fugacity in Pascal, epsilon in Kelvin, mass in amu.
 
-use crate::coords::FileFormat;
-use crate::forcefields::ForceField;
+//!
+//! Files: `ensemble.rs` (SimulationType, EnsembleKind), `forcefield.rs`
+//! (ForceFieldInput), `output_format.rs` (OutputFormat) and this file
+//! (the input file itself, its validation and the derived [`Settings`]).
+
+mod ensemble;
+mod forcefield;
+mod output_format;
+
+pub use ensemble::{EnsembleKind, SimulationType};
+pub use forcefield::{ForceFieldInput, PotentialParams};
+pub use output_format::OutputFormat;
+
+use crate::io::coords::FileFormat;
 use crate::system::Component;
 use serde::Deserialize;
-
-/// The kind of simulation; like RASPA3's `"SimulationType"`.
-/// Only Monte Carlo is implemented by this code.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SimulationType {
-    #[serde(rename = "MonteCarlo")]
-    MonteCarlo,
-}
-
-/// The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,
-/// 2 = Npt, 3 = Muvt, 4 = Gibbs). Named `EnsembleKind` because `Ensemble`
-/// is the simulation state struct in `crate::system`.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnsembleKind {
-    #[serde(rename = "NVT")]
-    Nvt,
-    #[serde(rename = "NPT")]
-    Npt,
-    // muVT disabled: the grand-canonical ensemble: an input with "Ensemble": "MuVT" is rejected.
-    // #[serde(rename = "MuVT")]
-    // Muvt,
-    Gibbs,
-}
-
-impl EnsembleKind {
-    /// The FORTRAN `Iensemble` code, used by the sampling routines.
-    pub fn id(self) -> usize {
-        match self {
-            EnsembleKind::Nvt => 1,
-            EnsembleKind::Npt => 2,
-            // muVT disabled: the grand-canonical ensemble.
-            // EnsembleKind::Muvt => 3,
-            EnsembleKind::Gibbs => 4,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            EnsembleKind::Nvt => "NVT",
-            EnsembleKind::Npt => "NPT",
-            // muVT disabled: the grand-canonical ensemble.
-            // EnsembleKind::Muvt => "MuVT",
-            EnsembleKind::Gibbs => "Gibbs",
-        }
-    }
-
-    /// Number of simulation boxes: 2 for the Gibbs ensemble, 1 otherwise.
-    fn number_of_systems(self) -> usize {
-        match self {
-            EnsembleKind::Gibbs => 2,
-            _ => 1,
-        }
-    }
-}
 
 /// The type of a system; like RASPA3 only a periodic box is supported.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,72 +80,6 @@ pub struct SystemInput {
     pub maximum_volume_change: f64,
 }
 
-/// The parameters of a pair potential. All fields are optional and
-/// default to the pure Lennard-Jones fluid of the FORTRAN code:
-/// epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct PotentialParams {
-    /// Well depth `epsilon` in Kelvin.
-    pub epsilon: f64,
-    /// Size parameter `sigma` in Angstrom.
-    pub sigma: f64,
-    /// Cut-off radius in Angstrom.
-    pub cutoff: f64,
-}
-
-impl Default for PotentialParams {
-    fn default() -> PotentialParams {
-        PotentialParams {
-            epsilon: 1.0,
-            sigma: 1.0,
-            cutoff: 2.5,
-        }
-    }
-}
-
-/// The pair potential of a component: Lennard-Jones (the default) or
-/// Wang-Frenkel, each with its [`PotentialParams`]. The potential is
-/// selected with the `Potential` key:
-///
-/// ```json
-/// "ForceField": {
-///     "Potential": "LennardJones",
-///     "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5
-/// }
-/// ```
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
-#[serde(tag = "Potential")]
-pub enum ForceFieldInput {
-    /// The 12-6 Lennard-Jones potential, shifted at the cut-off.
-    LennardJones(PotentialParams),
-    /// The Wang-Frenkel potential (finite ranged, no shift needed; the
-    /// cut-off must be larger than sigma).
-    WangFrenkel(PotentialParams),
-}
-
-impl Default for ForceFieldInput {
-    fn default() -> ForceFieldInput {
-        ForceFieldInput::LennardJones(PotentialParams::default())
-    }
-}
-
-impl From<ForceFieldInput> for ForceField {
-    fn from(ff: ForceFieldInput) -> ForceField {
-        let params = match ff {
-            ForceFieldInput::LennardJones(p) => p,
-            ForceFieldInput::WangFrenkel(p) => p,
-        };
-        match ff {
-            ForceFieldInput::LennardJones(_) => {
-                ForceField::lennard_jones(params.epsilon, params.sigma, params.cutoff)
-            }
-            ForceFieldInput::WangFrenkel(_) => {
-                ForceField::wang_frenkel(params.epsilon, params.sigma, params.cutoff)
-            }
-        }
-    }
-}
 
 /// One molecular component. A run may have several components (a
 /// mixture); they share the move settings and combine with the
@@ -288,43 +180,6 @@ fn resolve_file(
     }
 }
 
-/// The file format(s) of the tabular outputs `results`, `rho` and
-/// `radial` (`OutputFormat`): CSV files, one `output.h5` file, or both
-/// (the default). Lowercase spellings are accepted too.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OutputFormat {
-    /// `results.csv`, `rho.csv`, `radial.csv`.
-    #[serde(rename = "CSV", alias = "csv")]
-    Csv,
-    /// `output.h5`, one group per table.
-    #[serde(rename = "HDF5", alias = "hdf5")]
-    Hdf5,
-    /// Both the CSV files and `output.h5`.
-    #[default]
-    #[serde(rename = "Both", alias = "both")]
-    Both,
-}
-
-impl OutputFormat {
-    /// Whether the CSV files are written.
-    pub fn csv(self) -> bool {
-        self != OutputFormat::Hdf5
-    }
-
-    /// Whether `output.h5` is written.
-    pub fn hdf5(self) -> bool {
-        self != OutputFormat::Csv
-    }
-
-    /// The input value ("CSV" / "HDF5" / "Both").
-    pub fn name(self) -> &'static str {
-        match self {
-            OutputFormat::Csv => "CSV",
-            OutputFormat::Hdf5 => "HDF5",
-            OutputFormat::Both => "Both",
-        }
-    }
-}
 
 /// The `input.json` file.
 #[derive(Deserialize, Debug)]
@@ -473,27 +328,27 @@ impl SimulationInput {
         if self.sample_frequency < 1 {
             return Err("Error SampleFrequency !!! Must be at least 1".to_string());
         }
-        // muVT disabled: the muVT fugacity checks.
-        // // muVT: a single component takes its fugacity from the system's
-        // // ExternalPressure (like the FORTRAN Fuga field), a mixture gives
-        // // each component its own Fugacity.
-        // if self.ensemble_kind == EnsembleKind::Muvt {
-        //     if self.components.len() == 1 {
-        //         if sys0.external_pressure < 1.0e-100 {
-        //             return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
-        //         }
-        //     } else {
-        //         for comp in &self.components {
-        //             let fuga = comp.fugacity.unwrap_or(0.0);
-        //             if fuga < 1.0e-100 {
-        //                 return Err(format!(
-        //                     "Fugacity Too Low In Muvt Ensemble !!! Component '{}' needs a positive Fugacity (Pascal) in a mixture",
-        //                     comp.name
-        //                 ));
-        //             }
-        //         }
-        //     }
-        // }
+        // muVT: a single component takes its fugacity from the system's
+        // ExternalPressure (like the FORTRAN Fuga field), a mixture gives
+        // each component its own Fugacity.
+        #[cfg(feature = "muvt")]
+        if self.ensemble_kind == EnsembleKind::Muvt {
+            if self.components.len() == 1 {
+                if sys0.external_pressure < 1.0e-100 {
+                    return Err("Fugacity Too Low In Muvt Ensemble !!!".to_string());
+                }
+            } else {
+                for comp in &self.components {
+                    let fuga = comp.fugacity.unwrap_or(0.0);
+                    if fuga < 1.0e-100 {
+                        return Err(format!(
+                            "Fugacity Too Low In Muvt Ensemble !!! Component '{}' needs a positive Fugacity (Pascal) in a mixture",
+                            comp.name
+                        ));
+                    }
+                }
+            }
+        }
 
         // Per-component checks (the move settings were checked above).
         for comp in &self.components {
@@ -576,16 +431,17 @@ impl SimulationInput {
 
         // muVT: a single component uses the system's ExternalPressure as
         // its fugacity; a mixture gives each component its own Fugacity.
+        #[cfg(feature = "muvt")]
+        let fugacities: Vec<f64> = match self.ensemble_kind {
+            EnsembleKind::Muvt if self.components.len() > 1 => self
+                .components
+                .iter()
+                .map(|comp| comp.fugacity.unwrap_or(0.0))
+                .collect(),
+            _ => self.components.iter().map(|_| sys0.external_pressure).collect(),
+        };
+        #[cfg(not(feature = "muvt"))]
         let fugacities: Vec<f64> = self.components.iter().map(|_| sys0.external_pressure).collect();
-        // muVT disabled: the original, with the per-component muVT fugacities:
-        // let fugacities: Vec<f64> = match self.ensemble_kind {
-        //     EnsembleKind::Muvt if self.components.len() > 1 => self
-        //         .components
-        //         .iter()
-        //         .map(|comp| comp.fugacity.unwrap_or(0.0))
-        //         .collect(),
-        //     _ => self.components.iter().map(|_| sys0.external_pressure).collect(),
-        // };
 
         Ok(Settings {
             ncycle: self.number_of_cycles,
@@ -676,6 +532,7 @@ pub struct Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::potentials::ForceField;
 
     const NVT: &str = r#"{
         "SimulationType": "MonteCarlo",
@@ -774,9 +631,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "muvt"))]
     fn muvt_is_disabled() {
-        // muVT disabled: the MuVT ensemble is commented out, so the input
-        // value is rejected when the file is read.
+        // Without the cargo feature `muvt` the MuVT ensemble does not
+        // exist, so the input value is rejected when the file is read.
         let text = NVT.replace("\"NVT\"", "\"MuVT\"");
         let err = serde_json::from_str::<SimulationInput>(&text).unwrap_err();
         assert!(err.to_string().contains("unknown variant `MuVT`"), "{err}");
@@ -1100,25 +958,25 @@ mod tests {
         );
     }
 
-    // muVT disabled: test of the muVT fugacity input.
-    // #[test]
-    // fn muvt_mixtures_need_a_fugacity_per_component() {
-    //     let text = MIXTURE.replace("\"NVT\"", "\"MuVT\"");
-    //     // Without Fugacity fields the mixture is rejected.
-    //     expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
-    //     // With them it validates and each component keeps its own value.
-    //     let text = text
-    //         .replace(
-    //             "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 }",
-    //             "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 },\n                \"Fugacity\": 1.0e5",
-    //         )
-    //         .replace(
-    //             "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 }",
-    //             "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 },\n                \"Fugacity\": 2.0e5",
-    //         );
-    //     let settings = parse(&text).into_settings().expect("valid muVT mixture");
-    //     assert_eq!(settings.fugacities, vec![1.0e5, 2.0e5]);
-    // }
+    #[test]
+    #[cfg(feature = "muvt")]
+    fn muvt_mixtures_need_a_fugacity_per_component() {
+        let text = MIXTURE.replace("\"NVT\"", "\"MuVT\"");
+        // Without Fugacity fields the mixture is rejected.
+        expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
+        // With them it validates and each component keeps its own value.
+        let text = text
+            .replace(
+                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 }",
+                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 },\n                \"Fugacity\": 1.0e5",
+            )
+            .replace(
+                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 }",
+                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 },\n                \"Fugacity\": 2.0e5",
+            );
+        let settings = parse(&text).into_settings().expect("valid muVT mixture");
+        assert_eq!(settings.fugacities, vec![1.0e5, 2.0e5]);
+    }
 
     #[test]
     fn mixture_rule_violations_are_rejected() {
@@ -1222,20 +1080,20 @@ mod tests {
         );
     }
 
-    // muVT disabled: test of the muVT fugacity input.
-    // #[test]
-    // fn muvt_needs_a_fugacity() {
-    //     let text = NVT
-    //         .replace("\"NVT\"", "\"MuVT\"")
-    //         .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e-200");
-    //     expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
-    //     let ok = parse(&text.replace("1.0e-200", "0.1"));
-    //     let settings = ok.into_settings().expect("fugacity is high enough");
-    //     assert_eq!(settings.ensemble.id(), 3);
-    //     assert_eq!(settings.press, 0.1);
-    //     // A single component takes its fugacity from ExternalPressure.
-    //     assert_eq!(settings.fugacities, vec![0.1]);
-    // }
+    #[test]
+    #[cfg(feature = "muvt")]
+    fn muvt_needs_a_fugacity() {
+        let text = NVT
+            .replace("\"NVT\"", "\"MuVT\"")
+            .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e-200");
+        expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
+        let ok = parse(&text.replace("1.0e-200", "0.1"));
+        let settings = ok.into_settings().expect("fugacity is high enough");
+        assert_eq!(settings.ensemble.id(), 3);
+        assert_eq!(settings.press, 0.1);
+        // A single component takes its fugacity from ExternalPressure.
+        assert_eq!(settings.fugacities, vec![0.1]);
+    }
 
     #[test]
     fn unknown_ensemble_is_rejected_at_deserialization() {
@@ -1338,7 +1196,7 @@ mod tests {
 
     #[test]
     fn example_inputs_parse_and_validate() {
-        let nvt = include_str!("../examples/nvt.json");
+        let nvt = include_str!("../../examples/nvt.json");
         let settings = parse(nvt).into_settings().expect("nvt example");
         assert_eq!(settings.ensemble, EnsembleKind::Nvt);
         assert_eq!(settings.nparts[0], 256);
@@ -1349,17 +1207,19 @@ mod tests {
             ForceField::lennard_jones(119.8, 3.405, 8.5)
         );
 
-        let npt = include_str!("../examples/npt.json");
+        let npt = include_str!("../../examples/npt.json");
         let settings = parse(npt).into_settings().expect("npt example");
         assert_eq!(settings.ensemble, EnsembleKind::Npt);
         assert_eq!(settings.press, 1.0e5);
 
-        // muVT disabled: the muVT example is not a valid input any more.
-        // let muvt = include_str!("../examples/muvt.json");
-        // let settings = parse(muvt).into_settings().expect("muvt example");
-        // assert_eq!(settings.ensemble, EnsembleKind::Muvt);
+        #[cfg(feature = "muvt")]
+        {
+            let muvt = include_str!("../../examples/muvt.json");
+            let settings = parse(muvt).into_settings().expect("muvt example");
+            assert_eq!(settings.ensemble, EnsembleKind::Muvt);
+        }
 
-        let gibbs = include_str!("../examples/gibbs.json");
+        let gibbs = include_str!("../../examples/gibbs.json");
         let settings = parse(gibbs).into_settings().expect("gibbs example");
         assert_eq!(settings.ensemble, EnsembleKind::Gibbs);
         assert_eq!(settings.box2, 23.4);

@@ -11,8 +11,8 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use mc::sample_radial::RadialSampler;
-use mc::forcefields::ForceField;
+use mc::sampling::RadialSampler;
+use mc::potentials::ForceField;
 use mc::system::{Component, Ensemble, Particle};
 use mc::units;
 
@@ -94,7 +94,7 @@ fn performance_report_of_the_hot_functions() {
     // The same probe gathered over the Verlet neighbor list (the hot
     // path of the displacement moves since performance TODO item 3).
     // The 23.4 A liquid box caps the skin to half the box volume, where
-    // the list disables itself (verlet.rs), so a 40 A box is used
+    // the list disables itself (src/neighbors), so a 40 A box is used
     // here - the box size at which the list is active.
     {
         let mut ens = argon_ensemble_in(40.0, 1, 256);

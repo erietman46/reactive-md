@@ -69,7 +69,7 @@ impl LennardJones {
 #[cfg(test)]
 mod tests {
     use super::LennardJones;
-    use crate::forcefields::ForceField;
+    use crate::potentials::ForceField;
 
     #[test]
     fn cutoff_energy_matches_fortran() {

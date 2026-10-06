@@ -1,23 +1,32 @@
 //! Monte Carlo in the NpT, NVT, muVT, and Gibbs ensembles: a Rust port of
-//! the FORTRAN code in `FORTRAN/`. Each module mirrors one FORTRAN source
-//! file; the only deliberate difference is the random number generator,
-//! which uses MT19937 from the `rand_mt` crate through the `rand` crate
-//! (the FORTRAN code uses its own `randomnumber.f` / `ran_uniform.f`).
+//! the FORTRAN code in `FORTRAN/`. The modules are grouped by concern;
+//! each file header names the FORTRAN source it ports. The only
+//! deliberate difference is the random number generator, which uses
+//! MT19937 from the `rand_mt` crate through the `rand` crate (the FORTRAN
+//! code uses its own `randomnumber.f` / `ran_uniform.f`).
+//!
+//! | Module        | Concern                                              |
+//! |---------------|------------------------------------------------------|
+//! | `simulation`  | the driver: setup, cycle loop, report, initial configuration |
+//! | `input`       | reading and validating `input.json`                  |
+//! | `system`      | the simulation state: Ensemble, System, Particle, ... |
+//! | `potentials`  | the pair potentials (Lennard-Jones, Wang-Frenkel)    |
+//! | `energy`      | epart, etot: full scans and the list/grid probes     |
+//! | `neighbors`   | building and maintaining the Verlet list, cell grid  |
+//! | `moves`       | the trial moves, their acceptance rules, Metropolis  |
+//! | `sampling`    | ensemble averages, Widom mu, g(r)                    |
+//! | `io`          | coordinate files, CSV/HDF5 tables                    |
+//! | `random`      | random integers and uniform draws (MT19937)          |
+//! | `units`       | the unit system and reduced units                    |
 
-pub mod accept;
-pub mod coords;
-pub mod epart;
-pub mod forcefields;
+pub mod energy;
 pub mod input;
-pub mod etot;
-pub mod init;
+pub mod io;
 pub mod moves;
-pub mod sample;
-pub mod sample_radial;
-pub mod selectint;
-pub mod swap;
+pub mod neighbors;
+pub mod potentials;
+pub mod random;
+pub mod sampling;
+pub mod simulation;
 pub mod system;
-pub mod table;
 pub mod units;
-pub mod verlet;
-pub mod volume;

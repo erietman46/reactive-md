@@ -17,7 +17,12 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
 [features]
+default = []
 profiling = ["dep:pprof"]
+# The grand-canonical (muVT) ensemble: "Ensemble": "MuVT" in input.json
+# and the insertion/removal moves (src/moves/swap_muvt.rs). Off by
+# default: cargo run --features muvt / cargo test --features muvt.
+muvt = []
 
 # Line tables for the release/bench builds: the sampling profiler
 # (cargo bench --bench flamegraph, cargo run --features profiling)

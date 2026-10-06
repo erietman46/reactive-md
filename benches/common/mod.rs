@@ -1,7 +1,7 @@
 //! Shared workload builders for the benchmarks: argon at liquid density,
 //! as in `examples/*.json`.
 
-use mc::forcefields::ForceField;
+use mc::potentials::ForceField;
 use mc::system::{Component, Ensemble, Particle};
 
 /// The first `npart` points of a simple cubic lattice in a box of edge

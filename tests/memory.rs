@@ -17,7 +17,7 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use mc::forcefields::ForceField;
+use mc::potentials::ForceField;
 use mc::system::{Component, Ensemble, Particle};
 
 /// Bytes currently allocated.
@@ -145,7 +145,7 @@ fn allocations_and_leaks_of_the_simulation_loops() {
     // --- The hot loop: displacement moves must not allocate at all. ---
     {
         // A 40 A box keeps the list sphere under the volume-fraction
-        // cutoff of verlet.rs, so the list is active (in the 23.4 A
+        // cutoff of src/neighbors, so the list is active (in the 23.4 A
         // liquid box the skin covers half the box and the list would
         // disable itself).
         let mut ens = argon_ensemble_in(40.0, 1, 256);

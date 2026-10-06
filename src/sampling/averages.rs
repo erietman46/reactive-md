@@ -10,7 +10,7 @@
 //! - `Ic = 4` -> [`Sampler::write`]
 
 use crate::system::Ensemble;
-use crate::table::Table;
+use crate::io::table::Table;
 use crate::units;
 use std::io::Write;
 
@@ -105,7 +105,7 @@ impl Sampler {
             for j in 0..nb {
                 // The insertion probes test arbitrary positions: they
                 // are served by the cell grid of the Verlet list (see
-                // `verlet.rs`), which is ensured once per box here.
+                // `crate::neighbors`), which is ensured once per box here.
                 ens.systems[j].ensure_neighbor_list(ens.max_displacement);
                 for s in 0..ens.components.len() {
                     let ns: usize = ens

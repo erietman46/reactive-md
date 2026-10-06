@@ -1,6 +1,6 @@
 //! Port of `FORTRAN/Source/init.f`: generate an initial configuration.
 
-use crate::accept::accept;
+use crate::moves::accept::accept;
 use crate::system::Ensemble;
 
 impl Ensemble {

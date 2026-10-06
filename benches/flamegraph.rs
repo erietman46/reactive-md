@@ -22,8 +22,8 @@
 
 use std::hint::black_box;
 
-use mc::sample::Sampler;
-use mc::sample_radial::RadialSampler;
+use mc::sampling::Sampler;
+use mc::sampling::RadialSampler;
 use mc::units;
 
 mod common;

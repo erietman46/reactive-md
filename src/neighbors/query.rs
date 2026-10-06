@@ -15,7 +15,12 @@ impl System {
     /// list of `index` when valid, else the grid stencil around `position`,
     /// else all particles; `index` itself is never passed. Like the
     /// energy probes the caller must have ensured a fresh list.
-    pub fn for_each_candidate(&self, index: Option<usize>, position: [f64; 3], mut f: impl FnMut(usize)) {
+    pub fn for_each_candidate(
+        &self,
+        index: Option<usize>,
+        position: [f64; 3],
+        mut f: impl FnMut(usize),
+    ) {
         if let Some(i) = index
             && self.verlet_coord.valid
         {

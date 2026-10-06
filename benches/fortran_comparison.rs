@@ -52,8 +52,8 @@
 //! programs write their output files without interfering with each
 //! other or with the repository.
 
-use mc::potentials::ForceField;
 use mc::input::SimulationInput;
+use mc::potentials::ForceField;
 use mc::units::ReducedUnits;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,7 +66,14 @@ use std::time::Instant;
 /// only with the cargo feature `muvt`
 /// (`cargo bench --bench fortran_comparison --features muvt`).
 #[cfg(not(feature = "muvt"))]
-const CASES: &[&str] = &["nvt", "nvt-verlet", "npt", "npt-verlet", "gibbs", "gibbs-verlet"];
+const CASES: &[&str] = &[
+    "nvt",
+    "nvt-verlet",
+    "npt",
+    "npt-verlet",
+    "gibbs",
+    "gibbs-verlet",
+];
 #[cfg(feature = "muvt")]
 const CASES: &[&str] = &[
     "nvt",
@@ -92,8 +99,8 @@ fn input_dir(root: &Path, case: &str) -> PathBuf {
 /// scratch - so any other input is rejected instead of silently comparing
 /// two different runs. `case` names the input in the messages.
 fn fortran_input(json: &str, case: &str) -> String {
-    let input: SimulationInput = serde_json::from_str(json)
-        .unwrap_or_else(|e| panic!("{case}/input.json: {e}"));
+    let input: SimulationInput =
+        serde_json::from_str(json).unwrap_or_else(|e| panic!("{case}/input.json: {e}"));
     let s = input
         .into_settings()
         .unwrap_or_else(|e| panic!("{case}/input.json: {e}"));
@@ -147,7 +154,9 @@ fn fortran_input(json: &str, case: &str) -> String {
 /// wall time in milliseconds.
 fn run_timed(cmd: &mut Command) -> u128 {
     let start = Instant::now();
-    let out = cmd.output().unwrap_or_else(|e| panic!("cannot run {cmd:?}: {e}"));
+    let out = cmd
+        .output()
+        .unwrap_or_else(|e| panic!("cannot run {cmd:?}: {e}"));
     let elapsed = start.elapsed().as_millis();
     assert!(
         out.status.success(),
@@ -203,7 +212,8 @@ fn main() {
     let runs: usize = if args.iter().any(|a| a == "--test") {
         1
     } else {
-        args.iter().find_map(|a| a.parse::<usize>().ok())
+        args.iter()
+            .find_map(|a| a.parse::<usize>().ok())
             .or_else(|| {
                 std::env::var("MC_FORTRAN_RUNS")
                     .ok()
@@ -243,7 +253,9 @@ fn main() {
     // its working directory; the first run of each case is stored
     // below. Without the feature there is no profiler, so no flamegraph.
     #[cfg(feature = "profiling")]
-    println!("flamegraph: the first Rust run of each case is stored as flamegraph.svg next to its input.json");
+    println!(
+        "flamegraph: the first Rust run of each case is stored as flamegraph.svg next to its input.json"
+    );
     #[cfg(not(feature = "profiling"))]
     println!("flamegraph: skipped (run with --features profiling to record one per case)");
 
@@ -293,8 +305,8 @@ fn main() {
 
             println!(
                 "{case:>12}: fortran {ms_f:>6} s   rust {ms_r:>6} s",
-                ms_f = f_times[run] as f64/1000.0,
-                ms_r = r_times[run] as f64/1000.0
+                ms_f = f_times[run] as f64 / 1000.0,
+                ms_r = r_times[run] as f64 / 1000.0
             );
         }
 
@@ -303,7 +315,10 @@ fn main() {
 
     // The summary: averages and the rust/fortran ratio.
     println!();
-    println!("{:<12} {:>14} {:>14} {:>14}", "case", "fortran avg", "rust avg", "rust/fortran");
+    println!(
+        "{:<12} {:>14} {:>14} {:>14}",
+        "case", "fortran avg", "rust avg", "rust/fortran"
+    );
     println!("{}", "-".repeat(58));
     if times.is_empty() {
         println!(
@@ -325,10 +340,14 @@ fn main() {
     }
     println!();
     println!("The two cases:");
-    println!("  {:<12} 256 particles, a 0.5 sigma displacement against the 2.5 sigma cut-off,",
-        "<ensemble>");
-    println!("  {:<12} 2048 particles at the same density (box 16), a 0.05 sigma displacement,",
-        "<ensemble>-verlet");
+    println!(
+        "  {:<12} 256 particles, a 0.5 sigma displacement against the 2.5 sigma cut-off,",
+        "<ensemble>"
+    );
+    println!(
+        "  {:<12} 2048 particles at the same density (box 16), a 0.05 sigma displacement,",
+        "<ensemble>-verlet"
+    );
     println!("  The Verlet skin scales with the displacement, not with the cut-off: at 0.5 sigma");
     println!("  the list sphere covers over half the box, so the Rust port auto-disables its");
     println!("  neighbor list and runs the full-scan fallback - the baseline case is the");
@@ -341,7 +360,9 @@ fn main() {
     println!("  8.5 A), which is where neighbor lists pay - measured 1.7-2.7x faster than the");
     println!("  FORTRAN reference in these cases. The 0.5 sigma step of the baseline (20% of");
     println!("  its cut-off) is a course-code setting that lies outside any neighbor-list");
-    println!("  regime; there the honest comparison is the full scan against the verlet-list accelerated scan.");
+    println!(
+        "  regime; there the honest comparison is the full scan against the verlet-list accelerated scan."
+    );
     println!();
     // Kept for inspection - the generated FORTRAN Input files included.
     println!("The raw output files of every run: {}", work.display());

@@ -172,12 +172,17 @@ fn allocations_and_leaks_of_the_simulation_loops() {
 
     // --- A full setup: initialize from scratch, sample, drop: no leaks. ---
     {
-        let mut ens = Ensemble::new(&[23.4], 87.3, 42, &[{
-            let mut c = Component::new("Ar");
-            c.mass = 39.948;
-            c.force_field = ForceField::lennard_jones(119.8, 3.405, 8.5);
-            c
-        }]);
+        let mut ens = Ensemble::new(
+            &[23.4],
+            87.3,
+            42,
+            &[{
+                let mut c = Component::new("Ar");
+                c.mass = 39.948;
+                c.force_field = ForceField::lennard_jones(119.8, 3.405, 8.5);
+                c
+            }],
+        );
         ens.init(&[256]);
 
         let mut av = [0.0; 2];

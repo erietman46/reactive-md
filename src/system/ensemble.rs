@@ -38,12 +38,7 @@ impl Ensemble {
     /// temperature `temp`, with RNG `seed`, simulating the species
     /// `components`. The species pair-potential table is precomputed
     /// here, once.
-    pub fn new(
-        box_lengths: &[f64],
-        temp: f64,
-        seed: u32,
-        components: &[Component],
-    ) -> Ensemble {
+    pub fn new(box_lengths: &[f64], temp: f64, seed: u32, components: &[Component]) -> Ensemble {
         Ensemble {
             systems: box_lengths
                 .iter()
@@ -70,7 +65,10 @@ impl Ensemble {
     /// The largest cut-off radius among the particles of all systems
     /// (0.0 when the ensemble is empty).
     pub fn max_cutoff(&self) -> f64 {
-        self.systems.iter().map(super::System::max_cutoff).fold(0.0, f64::max)
+        self.systems
+            .iter()
+            .map(super::System::max_cutoff)
+            .fold(0.0, f64::max)
     }
 
     /// Map a global particle index (counted over all systems) to
@@ -105,8 +103,8 @@ impl Ensemble {
 mod tests {
     use super::*;
     use crate::potentials::ForceField;
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::Particle;
+    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
 
     #[test]
     fn ensemble_holds_one_system_per_box() {
@@ -137,8 +135,7 @@ mod tests {
     fn max_cutoff_is_the_largest_over_all_particles() {
         let mut e = test_ensemble(0, 8.0, 1.0, 1);
         assert_eq!(e.max_cutoff(), 0.0);
-        let particle =
-            Particle::new("LJ", [0.0; 3], ForceField::lennard_jones(1.0, 1.0, 4.0), 0);
+        let particle = Particle::new("LJ", [0.0; 3], ForceField::lennard_jones(1.0, 1.0, 4.0), 0);
         e.systems[0].add_particle(particle);
         assert_eq!(e.max_cutoff(), 4.0);
     }

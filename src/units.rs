@@ -148,16 +148,16 @@ impl ReducedUnits {
 
     /// Pressure: reduced (`P* = P sigma^3 / epsilon`) -> Pascal.
     pub fn reduced_pressure_to_pa(&self, pressure: f64) -> f64 {
-        kelvin_per_a3_to_pressure_pa(self.reduced_energy_to_kelvin(pressure)
-            / (self.sigma * self.sigma * self.sigma))
+        kelvin_per_a3_to_pressure_pa(
+            self.reduced_energy_to_kelvin(pressure) / (self.sigma * self.sigma * self.sigma),
+        )
     }
 
     /// Pressure: Pascal -> reduced (`P* = P sigma^3 / epsilon`).
     pub fn pa_to_reduced_pressure(&self, pressure: f64) -> f64 {
-        self.kelvin_to_reduced_energy(pressure_pa_to_kelvin_per_a3(pressure)
-            * self.sigma
-            * self.sigma
-            * self.sigma)
+        self.kelvin_to_reduced_energy(
+            pressure_pa_to_kelvin_per_a3(pressure) * self.sigma * self.sigma * self.sigma,
+        )
     }
 }
 
@@ -197,12 +197,33 @@ mod tests {
     fn reduced_units_round_trip() {
         let units = ReducedUnits::new(119.8, 3.405); // argon
         for &x in &[0.5, 1.0, 87.3, 1.0e5] {
-            assert!((units.reduced_energy_to_kelvin(units.kelvin_to_reduced_energy(x)) - x).abs() < 1e-9 * x);
-            assert!((units.reduced_length_to_angstrom(units.angstrom_to_reduced_length(x)) - x).abs() < 1e-9 * x);
-            assert!((units.reduced_volume_to_angstrom3(units.angstrom3_to_reduced_volume(x)) - x).abs() < 1e-9 * x);
-            assert!((units.reduced_density_to_per_angstrom3(units.per_angstrom3_to_reduced_density(x)) - x).abs() < 1e-9 * x);
-            assert!((units.reduced_temperature_to_kelvin(units.kelvin_to_reduced_temperature(x)) - x).abs() < 1e-9 * x);
-            assert!((units.reduced_pressure_to_pa(units.pa_to_reduced_pressure(x)) - x).abs() < 1e-9 * x);
+            assert!(
+                (units.reduced_energy_to_kelvin(units.kelvin_to_reduced_energy(x)) - x).abs()
+                    < 1e-9 * x
+            );
+            assert!(
+                (units.reduced_length_to_angstrom(units.angstrom_to_reduced_length(x)) - x).abs()
+                    < 1e-9 * x
+            );
+            assert!(
+                (units.reduced_volume_to_angstrom3(units.angstrom3_to_reduced_volume(x)) - x).abs()
+                    < 1e-9 * x
+            );
+            assert!(
+                (units.reduced_density_to_per_angstrom3(units.per_angstrom3_to_reduced_density(x))
+                    - x)
+                    .abs()
+                    < 1e-9 * x
+            );
+            assert!(
+                (units.reduced_temperature_to_kelvin(units.kelvin_to_reduced_temperature(x)) - x)
+                    .abs()
+                    < 1e-9 * x
+            );
+            assert!(
+                (units.reduced_pressure_to_pa(units.pa_to_reduced_pressure(x)) - x).abs()
+                    < 1e-9 * x
+            );
         }
     }
 

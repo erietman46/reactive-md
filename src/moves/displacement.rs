@@ -60,7 +60,10 @@ impl Ensemble {
         // of E_c, which joins the pair energy change.
         let dcoord = self.systems[isys].coordination_trial_move(ipart, old, new);
 
-        let laccept = accept(&mut self.rng, displacement_factor(self.beta, uold, unew + dcoord));
+        let laccept = accept(
+            &mut self.rng,
+            displacement_factor(self.beta, uold, unew + dcoord),
+        );
 
         av[1] += 1.0;
 
@@ -88,14 +91,16 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::distance;
-    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
-    use rand::RngExt;
-    use rand_mt::Mt;
     use super::displacement_factor;
     use crate::moves::testing::refresh;
-    use crate::system::testing::test_ensemble;
     use crate::system::Ensemble;
+    use crate::system::distance;
+    use crate::system::testing::test_ensemble;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
+    use rand::RngExt;
+    use rand_mt::Mt;
 
     /// All particle positions of the ensemble, box by box.
     fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
@@ -200,7 +205,10 @@ mod tests {
             if step < 10_000 {
                 continue;
             }
-            let [a, b] = [s.systems[0].particles[0].position, s.systems[0].particles[1].position];
+            let [a, b] = [
+                s.systems[0].particles[0].position,
+                s.systems[0].particles[1].position,
+            ];
             let r = distance(a, b, box_len);
             if r < 3.0 {
                 inside += 1.0;
@@ -210,7 +218,10 @@ mod tests {
             }
         }
         let sampled = near / inside;
-        assert!((sampled - exact).abs() < 0.015, "P(r < 1.5 | r < 3): sampled {sampled}, exact {exact}");
+        assert!(
+            (sampled - exact).abs() < 0.015,
+            "P(r < 1.5 | r < 3): sampled {sampled}, exact {exact}"
+        );
     }
 
     #[test]
@@ -228,7 +239,10 @@ mod tests {
         }
         assert!(av[0] > 100.0, "the moves must be accepted: {av:?}");
         check_kick_running_state(&s, "displacement");
-        assert!(s.systems[0].mean_coordination() > 0.0, "some bonds must form");
+        assert!(
+            s.systems[0].mean_coordination() > 0.0,
+            "some bonds must form"
+        );
     }
 
     #[test]
@@ -263,7 +277,10 @@ mod tests {
             if step < 10_000 {
                 continue;
             }
-            let [a, b] = [s.systems[0].particles[0].position, s.systems[0].particles[1].position];
+            let [a, b] = [
+                s.systems[0].particles[0].position,
+                s.systems[0].particles[1].position,
+            ];
             let r = distance(a, b, box_len);
             if r < 6.5 {
                 inside += 1.0;
@@ -273,8 +290,14 @@ mod tests {
             }
         }
         let sampled = bonded / inside;
-        assert!(exact > 0.05 && exact < 0.95, "the test needs both states populated: {exact}");
-        assert!((sampled - exact).abs() < 0.02, "bonded fraction: sampled {sampled}, exact {exact}");
+        assert!(
+            exact > 0.05 && exact < 0.95,
+            "the test needs both states populated: {exact}"
+        );
+        assert!(
+            (sampled - exact).abs() < 0.02,
+            "bonded fraction: sampled {sampled}, exact {exact}"
+        );
     }
 
     #[test]
@@ -322,6 +345,9 @@ mod tests {
         }
         let sampled = trimers / n;
         assert!(exact > 0.005, "the test needs trimers: {exact}");
-        assert!((sampled / exact - 1.0).abs() < 0.2, "trimer fraction: sampled {sampled}, exact {exact}");
+        assert!(
+            (sampled / exact - 1.0).abs() < 0.2,
+            "trimer fraction: sampled {sampled}, exact {exact}"
+        );
     }
 }

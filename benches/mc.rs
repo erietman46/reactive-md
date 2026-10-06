@@ -21,7 +21,7 @@
 
 use std::hint::black_box;
 
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use mc::sampling::RadialSampler;
 use mc::units;
 
@@ -35,7 +35,7 @@ const SIZES: [usize; 3] = [256, 1024, 2048];
 fn bench_epart(c: &mut Criterion) {
     for &n in &SIZES {
         let ens = argon_ensemble(1, n);
-        c.bench_function( format!("epart/{n}-particles").as_str(), |b| {
+        c.bench_function(format!("epart/{n}-particles").as_str(), |b| {
             b.iter(|| {
                 ens.systems[0].epart(
                     black_box([12.34, 5.67, 8.90]),
@@ -52,7 +52,7 @@ fn bench_epart_list(c: &mut Criterion) {
         let mut ens = argon_ensemble(1, n);
         ens.systems[0].ensure_neighbor_list(0.5);
         let neighbors = ens.systems[0].verlet.neighbors.len() / n;
-        c.bench_function( format!("epart-list/{n}-particles").as_str(), |b| {
+        c.bench_function(format!("epart-list/{n}-particles").as_str(), |b| {
             b.iter(|| {
                 ens.systems[0].epart_list(
                     black_box(0),
@@ -72,7 +72,7 @@ fn bench_rebuild(c: &mut Criterion) {
     for &n in &SIZES {
         let mut ens = argon_ensemble(1, n);
         ens.systems[0].ensure_neighbor_list(0.5);
-        c.bench_function( format!("verlet-rebuild/{n}-particles").as_str(), |b| {
+        c.bench_function(format!("verlet-rebuild/{n}-particles").as_str(), |b| {
             b.iter(|| {
                 ens.systems[0].invalidate_neighbor_list();
                 ens.systems[0].ensure_neighbor_list(0.5);
@@ -84,7 +84,7 @@ fn bench_rebuild(c: &mut Criterion) {
 fn bench_etot(c: &mut Criterion) {
     for &n in &SIZES {
         let ens = argon_ensemble(1, n);
-        c.bench_function( format!("etot/{n}-particles").as_str(), |b| {
+        c.bench_function(format!("etot/{n}-particles").as_str(), |b| {
             b.iter(|| ens.systems[0].etot());
         });
     }
@@ -94,7 +94,7 @@ fn bench_move_sweep(c: &mut Criterion) {
     for &n in &SIZES {
         let mut ens = argon_ensemble(1, n);
         let mut av = [0.0; 2];
-        c.bench_function( format!("move-sweep/{n}-particles").as_str(), |b| {
+        c.bench_function(format!("move-sweep/{n}-particles").as_str(), |b| {
             b.iter(|| {
                 for _ in 0..n {
                     ens.move_particle(&mut av, black_box(0.5));
@@ -109,13 +109,16 @@ fn bench_gibbs_sweep(c: &mut Criterion) {
         let mut ens = argon_ensemble(nbox, nper);
         let mut av = [0.0; 2];
         let press = units::pressure_pa_to_kelvin_per_a3(1.0e5);
-        c.bench_function( format!("gibbs-sweep/{nbox}x{nper}-particles").as_str(), |b| {
-            b.iter(|| {
-                ens.swap_gibbs(&mut av);
-                ens.volume_gibbs(&mut av, black_box(100.0));
-                let _ = black_box(press);
-            });
-        });
+        c.bench_function(
+            format!("gibbs-sweep/{nbox}x{nper}-particles").as_str(),
+            |b| {
+                b.iter(|| {
+                    ens.swap_gibbs(&mut av);
+                    ens.volume_gibbs(&mut av, black_box(100.0));
+                    let _ = black_box(press);
+                });
+            },
+        );
     }
 }
 

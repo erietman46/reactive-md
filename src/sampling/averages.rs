@@ -9,8 +9,8 @@
 //! - `Ic = 3` -> [`Sampler::sample_mu`]
 //! - `Ic = 4` -> [`Sampler::write`]
 
-use crate::system::Ensemble;
 use crate::io::table::Table;
+use crate::system::Ensemble;
 use crate::units;
 use std::io::Write;
 
@@ -108,18 +108,10 @@ impl Sampler {
                 // `crate::neighbors`), which is ensured once per box here.
                 ens.systems[j].ensure_neighbor_list(ens.max_displacement);
                 for s in 0..ens.components.len() {
-                    let ns: usize = ens
-                        .systems
-                        .iter()
-                        .map(|sys| sys.npart_of_species(s))
-                        .sum();
+                    let ns: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
                     for _ in 0..ns {
                         let bl = ens.systems[j].box_.length();
-                        let position = [
-                            ens.random() * bl,
-                            ens.random() * bl,
-                            ens.random() * bl,
-                        ];
+                        let position = [ens.random() * bl, ens.random() * bl, ens.random() * bl];
 
                         let (_vir, up) = ens.systems[j].epart_cells(position, s);
                         // The coordination penalty of the test particle
@@ -191,7 +183,12 @@ impl Sampler {
             writeln!(out).unwrap();
             writeln!(out, "<E>                  : {} K", self.av1[0][b] / av2).unwrap();
             if iensemble != 3 {
-                writeln!(out, "<P>                  : {} Pa", units::kelvin_per_a3_to_pressure_pa(self.av1[1][b] / av2)).unwrap();
+                writeln!(
+                    out,
+                    "<P>                  : {} Pa",
+                    units::kelvin_per_a3_to_pressure_pa(self.av1[1][b] / av2)
+                )
+                .unwrap();
             }
             writeln!(out, "<Rho>                : {} A^-3", self.av1[2][b] / av2).unwrap();
             writeln!(out, "<V>                  : {} A^3", self.av1[3][b] / av2).unwrap();
@@ -358,10 +355,7 @@ mod tests {
         let first: f64 = lines[0].split(',').next().unwrap().parse().unwrap();
         assert_eq!(first, 0.5 * DELTA);
         // The sampled density 4/512 = 0.0078125 lands in bin 7 (0.007..0.008).
-        let fields: Vec<f64> = lines[7]
-            .split(',')
-            .map(|t| t.parse().unwrap())
-            .collect();
+        let fields: Vec<f64> = lines[7].split(',').map(|t| t.parse().unwrap()).collect();
         assert_eq!(fields[0], 7.5e-3);
         assert_eq!(fields[1], 1.0);
     }

@@ -42,13 +42,7 @@ pub fn test_ensemble(npart: usize, box_len: f64, temp: f64, seed: u32) -> Ensemb
 /// A two-box (Gibbs) ensemble with `n0` particles in box 0 and `n1`
 /// particles in box 1, both boxes of edge `box_len`, temperature
 /// `temp`, RNG `seed`.
-pub fn test_gibbs_ensemble(
-    n0: usize,
-    n1: usize,
-    box_len: f64,
-    temp: f64,
-    seed: u32,
-) -> Ensemble {
+pub fn test_gibbs_ensemble(n0: usize, n1: usize, box_len: f64, temp: f64, seed: u32) -> Ensemble {
     let mut e = Ensemble::new(&[box_len, box_len], temp, seed, &[Component::new("LJ")]);
     for position in lattice(n0, box_len) {
         let particle = e.components[0].make_particle(position, 0);
@@ -111,7 +105,12 @@ pub fn argon(npart: usize, box_len: f64) -> Ensemble {
     };
     let mut ens = Ensemble::new(&[box_len], 87.3, 42, std::slice::from_ref(&component));
     for position in lattice(npart, box_len) {
-        ens.systems[0].add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
+        ens.systems[0].add_particle(Particle::new(
+            "Ar",
+            position,
+            component.force_field.clone(),
+            0,
+        ));
     }
     ens
 }
@@ -172,7 +171,13 @@ pub fn test_kick_ensemble(counts: &[usize], box_len: f64, temp: f64, seed: u32) 
 }
 
 /// [`test_kick_ensemble`] of the given Kick `component`.
-pub fn test_kick_ensemble_of(component: Component, counts: &[usize], box_len: f64, temp: f64, seed: u32) -> Ensemble {
+pub fn test_kick_ensemble_of(
+    component: Component,
+    counts: &[usize],
+    box_len: f64,
+    temp: f64,
+    seed: u32,
+) -> Ensemble {
     let lengths: Vec<f64> = counts.iter().map(|_| box_len).collect();
     let mut e = Ensemble::new(&lengths, temp, seed, &[component]);
     for (b, &n) in counts.iter().enumerate() {
@@ -215,7 +220,12 @@ pub fn check_kick_running_state(ens: &Ensemble, what: &str) {
     for sys in &ens.systems {
         let counts = sys.coordination_counts();
         for (i, (p, n)) in sys.particles.iter().zip(&counts).enumerate() {
-            assert!((p.cn_old - n).abs() < 1e-9, "{what}, box {}: particle {i} n {} vs {n}", sys.id, p.cn_old);
+            assert!(
+                (p.cn_old - n).abs() < 1e-9,
+                "{what}, box {}: particle {i} n {} vs {n}",
+                sys.id,
+                p.cn_old
+            );
             assert_eq!(p.cn_new, p.cn_old, "{what}: a trial count was left over");
         }
         assert_eq!(sys.cn_touched, [] as [usize; 0]);

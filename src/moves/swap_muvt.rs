@@ -69,11 +69,7 @@ impl Ensemble {
         let species = self.select_species();
 
         let bl = self.systems[0].box_.length();
-        let position = [
-            self.random() * bl,
-            self.random() * bl,
-            self.random() * bl,
-        ];
+        let position = [self.random() * bl, self.random() * bl, self.random() * bl];
 
         // The probe is the particle to be inserted, of species `species`,
         // at an arbitrary position: served by the cell grid.
@@ -176,10 +172,12 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::{muvt_insertion_factor, muvt_removal_factor};
-    use crate::potentials::ForceField;
     use crate::moves::testing::refresh;
+    use crate::potentials::ForceField;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
     use crate::system::testing::{test_ensemble, test_mixture_ensemble};
 
     #[test]
@@ -287,14 +285,8 @@ mod tests {
             s.swap_add(&mut av, &[100.0, 100.0]);
         }
         assert!(av[0] > 0.0, "insertions must be accepted");
-        assert!(
-            s.systems[0].npart_of_species(0) > 4,
-            "Ar must be inserted"
-        );
-        assert!(
-            s.systems[0].npart_of_species(1) > 4,
-            "Xe must be inserted"
-        );
+        assert!(s.systems[0].npart_of_species(0) > 4, "Ar must be inserted");
+        assert!(s.systems[0].npart_of_species(1) > 4, "Xe must be inserted");
         // Every inserted particle carries the name of its species.
         for p in &s.systems[0].particles {
             assert!(p.name == "Ar" || p.name == "Xe");

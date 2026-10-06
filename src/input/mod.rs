@@ -80,7 +80,6 @@ pub struct SystemInput {
     pub maximum_volume_change: f64,
 }
 
-
 /// One molecular component. A run may have several components (a
 /// mixture); they share the move settings and combine with the
 /// Lorentz-Berthelot rules.
@@ -181,7 +180,6 @@ fn resolve_file(
         )),
     }
 }
-
 
 /// The `input.json` file.
 #[derive(Deserialize, Debug)]
@@ -428,10 +426,18 @@ impl SimulationInput {
                 .iter()
                 .map(|comp| comp.fugacity.unwrap_or(0.0))
                 .collect(),
-            _ => self.components.iter().map(|_| sys0.external_pressure).collect(),
+            _ => self
+                .components
+                .iter()
+                .map(|_| sys0.external_pressure)
+                .collect(),
         };
         #[cfg(not(feature = "muvt"))]
-        let fugacities: Vec<f64> = self.components.iter().map(|_| sys0.external_pressure).collect();
+        let fugacities: Vec<f64> = self
+            .components
+            .iter()
+            .map(|_| sys0.external_pressure)
+            .collect();
 
         Ok(Settings {
             ncycle: self.number_of_cycles,
@@ -681,7 +687,10 @@ mod tests {
 
     #[test]
     fn kick_potentials_are_read_with_their_own_parameters() {
-        for (potential, bond) in [("KickMorse", r#""BondBeta": 2.5"#), ("KickWF", r#""BondCutoffRatio": 2.0"#)] {
+        for (potential, bond) in [
+            ("KickMorse", r#""BondBeta": 2.5"#),
+            ("KickWF", r#""BondCutoffRatio": 2.0"#),
+        ] {
             let text = with_force_field(&format!(
                 r#"{{ "Potential": "{potential}", "Parameters": {{ {KICK}, {bond} }} }}"#
             ));
@@ -690,7 +699,10 @@ mod tests {
                 panic!("{potential} must give a Kick force field");
             };
             assert_eq!(kick.coordination.lambda, 5000.0);
-            assert_eq!((kick.coordination.cutoff, kick.coordination.width), (2.8, 1.0));
+            assert_eq!(
+                (kick.coordination.cutoff, kick.coordination.width),
+                (2.8, 1.0)
+            );
             assert_eq!(kick.coordination.delta, 0.05);
             assert!((kick.dispersion_distance - 3.5).abs() < 1e-12);
             assert_eq!(kick.cutoff(), 6.06217782649107);
@@ -712,19 +724,26 @@ mod tests {
             assert!(err.to_string().contains(needle), "{ff}: {err}");
         };
         // A misspelled Lennard-Jones parameter.
-        rejected(r#"{ "Potential": "LennardJones", "Parameters": { "Epsilom": 1.0 } }"#, "unknown field `Epsilom`");
+        rejected(
+            r#"{ "Potential": "LennardJones", "Parameters": { "Epsilom": 1.0 } }"#,
+            "unknown field `Epsilom`",
+        );
         // The Morse parameter in KickWF, the Wang-Frenkel one in KickMorse.
         rejected(
             &format!(r#"{{ "Potential": "KickWF", "Parameters": {{ {KICK}, "BondBeta": 2.5 }} }}"#),
             "unknown field `BondBeta`",
         );
         rejected(
-            &format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondCutoffRatio": 2.0 }} }}"#),
+            &format!(
+                r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondCutoffRatio": 2.0 }} }}"#
+            ),
             "unknown field `BondCutoffRatio`",
         );
         // An old Kick name, and a required one missing.
         rejected(
-            &format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierDistance": 2.6 }} }}"#),
+            &format!(
+                r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierDistance": 2.6 }} }}"#
+            ),
             "unknown field `BarrierDistance`",
         );
         rejected(
@@ -732,12 +751,17 @@ mod tests {
             "missing field",
         );
         // The old flat form is rejected: the parameters belong under Parameters.
-        rejected(r#"{ "Potential": "LennardJones", "Epsilon": 1.0 }"#, r#"expected "Potential" or "Parameters""#);
+        rejected(
+            r#"{ "Potential": "LennardJones", "Epsilon": 1.0 }"#,
+            r#"expected "Potential" or "Parameters""#,
+        );
     }
 
     #[test]
     fn kick_potentials_are_single_component_only() {
-        let kick = format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5 }} }}"#);
+        let kick = format!(
+            r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5 }} }}"#
+        );
         let text = MIXTURE.replace(
             r#"{ "Potential": "LennardJones", "Parameters": { "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5 } }"#,
             &kick,
@@ -1062,7 +1086,10 @@ mod tests {
         );
         // The moves are global: different move settings are rejected.
         expect_error(
-            &MIXTURE.replace("\"CreateNumberOfMolecules\": 1,", "\"CreateNumberOfMolecules\": 1,\n                \"TranslationProbability\": 0.5,"),
+            &MIXTURE.replace(
+                "\"CreateNumberOfMolecules\": 1,",
+                "\"CreateNumberOfMolecules\": 1,\n                \"TranslationProbability\": 0.5,",
+            ),
             "must be identical in all components",
         );
         // Mixing potential types is not supported (one pair kernel).
@@ -1134,7 +1161,8 @@ mod tests {
         let input = parse(text);
         let err = input
             .into_settings()
-            .expect_err("validation must fail").clone();
+            .expect_err("validation must fail")
+            .clone();
         assert!(err.contains(needle), "unexpected error: {err}");
     }
 
@@ -1146,10 +1174,16 @@ mod tests {
         expect_error(&NVT.replace("1000,", "50,"), "Minimal 100 Cycles !!!");
         // Beyond the old FORTRAN Maxpart = 512: the particle arrays are
         // heap-dynamic, so this now validates.
-        let large = NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": 513");
+        let large = NVT.replace(
+            "\"CreateNumberOfMolecules\": 256",
+            "\"CreateNumberOfMolecules\": 513",
+        );
         parse(&large).validate().unwrap();
         expect_error(
-            &NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": -1"),
+            &NVT.replace(
+                "\"CreateNumberOfMolecules\": 256",
+                "\"CreateNumberOfMolecules\": -1",
+            ),
             "Error Npart !!!",
         );
     }
@@ -1157,9 +1191,10 @@ mod tests {
     #[test]
     #[cfg(feature = "muvt")]
     fn muvt_needs_a_fugacity() {
-        let text = NVT
-            .replace("\"NVT\"", "\"MuVT\"")
-            .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e-200");
+        let text = NVT.replace("\"NVT\"", "\"MuVT\"").replace(
+            "\"ExternalPressure\": 0.0",
+            "\"ExternalPressure\": 1.0e-200",
+        );
         expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
         let ok = parse(&text.replace("1.0e-200", "0.1"));
         let settings = ok.into_settings().expect("fugacity is high enough");
@@ -1245,7 +1280,10 @@ mod tests {
             "\"InitializeFromScratch\": true,",
             "\"InitializeFromScratch\": true,\n        \"TrajectoryFile\": \"traject.xyz\",\n        \"TrajectoryFormat\": \"PDB\",",
         );
-        expect_error(&text, "has extension .xyz (XYZ) but TrajectoryFormat is set to PDB");
+        expect_error(
+            &text,
+            "has extension .xyz (XYZ) but TrajectoryFormat is set to PDB",
+        );
     }
 
     #[test]
@@ -1254,9 +1292,15 @@ mod tests {
             "\"InitializeFromScratch\": true,",
             "\"InitializeFromScratch\": true,\n        \"FinalCoordinateFile\": \"coordnew.dcd\",",
         );
-        expect_error(&text, "Cannot determine the format of FinalCoordinateFile 'coordnew.dcd'");
+        expect_error(
+            &text,
+            "Cannot determine the format of FinalCoordinateFile 'coordnew.dcd'",
+        );
         // The error tells the user what to do.
-        expect_error(&text, ".xyz or .pdb extension, or set FinalCoordinateFormat");
+        expect_error(
+            &text,
+            ".xyz or .pdb extension, or set FinalCoordinateFormat",
+        );
     }
 
     #[test]
@@ -1303,7 +1347,10 @@ mod tests {
     fn mass_defaults_to_one_amu() {
         let settings = parse(NVT).into_settings().expect("valid input");
         assert_eq!(settings.components[0].mass, 1.0);
-        let text = NVT.replace("\"Name\": \"LJ\"", "\"Name\": \"LJ\",\n                \"Mass\": 39.948");
+        let text = NVT.replace(
+            "\"Name\": \"LJ\"",
+            "\"Name\": \"LJ\",\n                \"Mass\": 39.948",
+        );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(settings.components[0].mass, 39.948);
     }

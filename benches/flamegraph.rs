@@ -22,8 +22,8 @@
 
 use std::hint::black_box;
 
-use mc::sampling::Sampler;
 use mc::sampling::RadialSampler;
+use mc::sampling::Sampler;
 use mc::units;
 
 mod common;
@@ -78,6 +78,9 @@ fn main() {
     drop(file);
 
     let bytes = std::fs::metadata(path).unwrap().len();
-    assert!(bytes > 1024, "the flamegraph is suspiciously small: {bytes} bytes");
+    assert!(
+        bytes > 1024,
+        "the flamegraph is suspiciously small: {bytes} bytes"
+    );
     println!("\n=== flamegraph of the compute time: {path} ({bytes} bytes) ===");
 }

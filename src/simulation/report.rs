@@ -177,7 +177,9 @@ pub fn energy_check(ens: &Ensemble) {
                 "Coordination Diff (%): {}",
                 diff_percent(sys.mean_coordination(), full, "")
             );
-            println!("Coord. Max Diff      : {max_diff:.6e} (largest |running - full| of one particle)");
+            println!(
+                "Coord. Max Diff      : {max_diff:.6e} (largest |running - full| of one particle)"
+            );
         }
         println!();
     }

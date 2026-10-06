@@ -29,7 +29,11 @@ impl Table {
 
     /// Append one row (one value per column).
     pub fn push_row(&mut self, row: &[f64]) {
-        assert_eq!(row.len(), self.columns.len(), "row length != number of columns");
+        assert_eq!(
+            row.len(),
+            self.columns.len(),
+            "row length != number of columns"
+        );
         for (column, &x) in self.columns.iter_mut().zip(row) {
             column.push(x);
         }
@@ -145,7 +149,10 @@ mod tests {
 
     #[test]
     fn units_move_from_the_name_into_an_attribute() {
-        assert_eq!(split_unit("pressure_box1[Pa]"), ("pressure_box1", Some("Pa")));
+        assert_eq!(
+            split_unit("pressure_box1[Pa]"),
+            ("pressure_box1", Some("Pa"))
+        );
         assert_eq!(split_unit("rho[A^-3]"), ("rho", Some("A^-3")));
         assert_eq!(split_unit("g(r)"), ("g(r)", None));
         assert_eq!(split_unit("cycle"), ("cycle", None));
@@ -164,7 +171,10 @@ mod tests {
         assert_eq!(names, vec!["g(r)", "r_A"]);
         let r = file.dataset("radial/r_A").unwrap();
         assert_eq!(r.read_f64().unwrap(), vec![0.5, 1.5]);
-        assert_eq!(r.attrs().unwrap()["unit"], hdf5_pure::AttrValue::String("A".into()));
+        assert_eq!(
+            r.attrs().unwrap()["unit"],
+            hdf5_pure::AttrValue::String("A".into())
+        );
         let g = file.dataset("radial/g(r)").unwrap();
         assert_eq!(g.read_f64().unwrap(), vec![0.0, 2.25]);
         assert!(!g.attrs().unwrap().contains_key("unit"));

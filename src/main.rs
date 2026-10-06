@@ -11,14 +11,14 @@ use std::fs::File;
 /// Load and validate the JSON input file. Without a command line argument
 /// the file `input.json` in the working directory is read.
 fn load_input() -> Settings {
-    let path = std::env::args().nth(1).unwrap_or_else(|| "input.json".to_string());
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
-    let input: SimulationInput = serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("Error Reading {path} !!! {e}"));
-    input
-        .into_settings()
-        .unwrap_or_else(|e| panic!("{e}"))
+    let path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "input.json".to_string());
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
+    let input: SimulationInput =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("Error Reading {path} !!! {e}"));
+    input.into_settings().unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// With the `profiling` feature the driver runs under the pprof sampling

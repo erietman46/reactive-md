@@ -44,7 +44,8 @@ fn performance_report_of_the_hot_functions() {
             "epart  (256 particles): {:8.1} us/call  {:8.1} Mpair-evals/s",
             per_call * 1e6,
             f64::from(npairs) / per_call / 1e6
-        ).unwrap();
+        )
+        .unwrap();
         // Generous debug-profile bound: no catastrophic regression.
         assert!(per_call < 0.05, "epart took {per_call:.4} s per call");
     }
@@ -85,7 +86,8 @@ fn performance_report_of_the_hot_functions() {
             report,
             "verlet rebuild (256 particles): {:8.1} us",
             per_rebuild * 1e6
-        ).unwrap();
+        )
+        .unwrap();
         assert!(per_rebuild < 0.05, "a rebuild took {per_rebuild:.4} s");
     }
 
@@ -101,7 +103,8 @@ fn performance_report_of_the_hot_functions() {
             "etot   (256 particles): {:8.1} ms/call  {:8.1} Mpair-evals/s",
             per_call * 1e3,
             f64::from(npairs) / per_call / 1e6
-        ).unwrap();
+        )
+        .unwrap();
         assert!(per_call < 5.0, "etot took {per_call:.4} s per call");
     }
 
@@ -120,7 +123,8 @@ fn performance_report_of_the_hot_functions() {
             "move   (256 trials)  : {:8.1} ms/sweep {:8.1} us/trial",
             per_sweep * 1e3,
             per_sweep * 1e6 / 256.0
-        ).unwrap();
+        )
+        .unwrap();
         assert!(per_sweep < 30.0, "a sweep took {per_sweep:.4} s");
     }
 
@@ -138,7 +142,8 @@ fn performance_report_of_the_hot_functions() {
             report,
             "gibbs  (swap + volume): {:8.1} ms/sweep",
             per_sweep * 1e3
-        ).unwrap();
+        )
+        .unwrap();
         assert!(per_sweep < 60.0, "a Gibbs sweep took {per_sweep:.4} s");
     }
 
@@ -154,7 +159,8 @@ fn performance_report_of_the_hot_functions() {
             report,
             "radial (256 particles): {:8.1} ms/sample",
             per_call * 1e3
-        ).unwrap();
+        )
+        .unwrap();
         assert!(per_call < 10.0, "radial took {per_call:.4} s per sample");
     }
 

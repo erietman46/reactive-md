@@ -108,7 +108,9 @@ impl Kick {
         ];
         for (name, value) in inputs {
             if !value.is_finite() {
-                return Err(format!("Error Kick !!! {name} must be a finite number, not {value}"));
+                return Err(format!(
+                    "Error Kick !!! {name} must be a finite number, not {value}"
+                ));
             }
         }
         // Then the signs and sizes of the single parameters.
@@ -155,7 +157,9 @@ impl Kick {
         }
 
         let bond_wf = match bond {
-            KickBond::WangFrenkel { cutoff_ratio } => wf_at_minimum(bond_distance, bond_depth, cutoff_ratio),
+            KickBond::WangFrenkel { cutoff_ratio } => {
+                wf_at_minimum(bond_distance, bond_depth, cutoff_ratio)
+            }
             // Unused for Morse: any valid well.
             KickBond::Morse { .. } => WangFrenkel::new(1.0, 1.0, 2.0),
         };
@@ -234,7 +238,8 @@ impl Kick {
         } else if r >= self.dispersion_distance {
             wf_energy_derivative(&self.dispersion_wf, r)
         } else {
-            let (r1, r2, e1, e2, c1, c2) = self.segment(r < self.barrier_distance, self.barrier_curvature);
+            let (r1, r2, e1, e2, c1, c2) =
+                self.segment(r < self.barrier_distance, self.barrier_curvature);
             let l = r2 - r1;
             hermite((r - r1) / l, e1, e2, c1, c2, l)
         }
@@ -418,14 +423,24 @@ pub(crate) mod tests {
             for &(r, u, du) in table {
                 let (ur, dur) = kick.energy_derivative(r);
                 let tol = 1e-10 * (1.0 + u.abs()) * k;
-                assert!((ur - u * k).abs() < tol, "{bond:?} u({r}) = {ur}, page {}", u * k);
-                assert!((dur - du * k).abs() < 1e-9 * (1.0 + du.abs()) * k, "{bond:?} du({r})");
+                assert!(
+                    (ur - u * k).abs() < tol,
+                    "{bond:?} u({r}) = {ur}, page {}",
+                    u * k
+                );
+                assert!(
+                    (dur - du * k).abs() < 1e-9 * (1.0 + du.abs()) * k,
+                    "{bond:?} du({r})"
+                );
             }
             // The page's curvatures and cut-off.
             assert!((kick.dispersion_curvature - 4.408163265306127 * k).abs() < 1e-9 * k);
             assert!((kick.cutoff() - 6.062177826491071).abs() < 1e-12);
         }
-        assert_eq!(page_kick(KickBond::Morse { beta: 2.5 }, Some(1.0)).bond_curvature, 1250.0 * k);
+        assert_eq!(
+            page_kick(KickBond::Morse { beta: 2.5 }, Some(1.0)).bond_curvature,
+            1250.0 * k
+        );
         let wf = page_kick(KickBond::WangFrenkel { cutoff_ratio: 2.0 }, Some(150.0 * k));
         assert!((wf.bond_curvature - 1868.5121107266455 * k).abs() < 1e-9 * k);
     }
@@ -440,7 +455,10 @@ pub(crate) mod tests {
 
     #[test]
     fn the_potential_is_c2_and_has_the_requested_extrema() {
-        for bond in [KickBond::Morse { beta: 2.5 }, KickBond::WangFrenkel { cutoff_ratio: 2.0 }] {
+        for bond in [
+            KickBond::Morse { beta: 2.5 },
+            KickBond::WangFrenkel { cutoff_ratio: 2.0 },
+        ] {
             let kick = page_kick(bond, None);
             // Extrema: value and zero slope.
             for (r, u) in [
@@ -450,7 +468,10 @@ pub(crate) mod tests {
             ] {
                 let (ur, dur) = kick.energy_derivative(r);
                 assert!((ur - u).abs() < 1e-9 * u.abs(), "{bond:?} u({r})");
-                assert!(dur.abs() < 1e-8 * kick.bond_depth, "{bond:?} u'({r}) = {dur}");
+                assert!(
+                    dur.abs() < 1e-8 * kick.bond_depth,
+                    "{bond:?} u'({r}) = {dur}"
+                );
             }
             // Continuity of u, u' and u'' across the three joints: over a
             // step 2h, u' changes by at most ~2h |u''|, and u'' itself is
@@ -458,22 +479,36 @@ pub(crate) mod tests {
             let h = 1e-6;
             let kmax = kick.bond_curvature.max(kick.barrier_curvature);
             let du = |r: f64| kick.energy_derivative(r).1;
-            for r in [kick.bond_distance, kick.barrier_distance, kick.dispersion_distance] {
+            for r in [
+                kick.bond_distance,
+                kick.barrier_distance,
+                kick.dispersion_distance,
+            ] {
                 let (a, da) = kick.energy_derivative(r - h);
                 let (b, db) = kick.energy_derivative(r + h);
-                assert!((a - b).abs() < 1e-6 * kick.bond_depth, "{bond:?} u jumps at {r}");
+                assert!(
+                    (a - b).abs() < 1e-6 * kick.bond_depth,
+                    "{bond:?} u jumps at {r}"
+                );
                 assert!((da - db).abs() < 4.0 * h * kmax, "{bond:?} u' jumps at {r}");
                 let left = (du(r - h) - du(r - 3.0 * h)) / (2.0 * h);
                 let right = (du(r + 3.0 * h) - du(r + h)) / (2.0 * h);
-                assert!((left - right).abs() < 1e-3 * kmax, "{bond:?} u'' jumps at {r}: {left} vs {right}");
+                assert!(
+                    (left - right).abs() < 1e-3 * kmax,
+                    "{bond:?} u'' jumps at {r}: {left} vs {right}"
+                );
             }
             // Zero beyond the cut-off; the virial is -r du/dr.
             assert_eq!(kick.energy_virial(kick.cutoff().powi(2)), (0.0, 0.0));
             for r in [1.0, 1.8, 2.4, 3.1, 4.0, 5.5] {
                 let h = 1e-6;
-                let fd = -r * (kick.energy_derivative(r + h).0 - kick.energy_derivative(r - h).0) / (2.0 * h);
+                let fd = -r * (kick.energy_derivative(r + h).0 - kick.energy_derivative(r - h).0)
+                    / (2.0 * h);
                 let (vir, _) = kick.energy_virial(r * r);
-                assert!((vir - fd).abs() < 1e-5 * (1.0 + fd.abs()), "{bond:?} virial at {r}");
+                assert!(
+                    (vir - fd).abs() < 1e-5 * (1.0 + fd.abs()),
+                    "{bond:?} virial at {r}"
+                );
             }
         }
     }
@@ -501,7 +536,21 @@ pub(crate) mod tests {
         // so it is screened first.
         assert!(Kick::new(morse, f64::NAN, 100.0, 2.6, 10.0, None, 1.0, s, c, pen).is_err());
         assert!(Kick::new(morse, 1.7, 100.0, 2.6, f64::NAN, None, 1.0, s, c, pen).is_err());
-        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, Some(f64::INFINITY), 1.0, s, c, pen).is_err());
+        assert!(
+            Kick::new(
+                morse,
+                1.7,
+                100.0,
+                2.6,
+                10.0,
+                Some(f64::INFINITY),
+                1.0,
+                s,
+                c,
+                pen
+            )
+            .is_err()
+        );
         let nan = CoordinationPenalty::new(1.0, 2.8, 1.0, f64::NAN);
         assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, c, nan).is_err());
         // A switch starting inside the bond length: s(r_b) < 1.

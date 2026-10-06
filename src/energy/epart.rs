@@ -189,19 +189,19 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{argon, jitter, liquid_box, test_mixture_ensemble};
-    use rand::RngExt;
-    use rand_mt::Mt;
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
+    use crate::system::testing::{argon, jitter, liquid_box, test_mixture_ensemble};
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::{Component, Ensemble};
+    use rand::RngExt;
+    use rand_mt::Mt;
 
     /// Lennard-Jones pair potential and virial as computed by epart.f for
     /// the default (unit) force field.
     fn lj_pair(r: f64) -> (f64, f64) {
         let x = 1.0 / r.powi(6);
         (
-            48.0 * x * (x - 0.5),                  // virial
+            48.0 * x * (x - 0.5),                                          // virial
             4.0 * x * (x - 1.0) - LennardJones::default().cutoff_energy(), // shifted potential
         )
     }
@@ -228,7 +228,11 @@ mod tests {
         let s = test_ensemble(2, 8.0, 1.0, 1);
         for i in 0..2 {
             let ff = &s.systems[0].particles[i].force_field;
-            assert_eq!(s.systems[0].pair_potentials[0][0], crate::potentials::PairPotential::of(ff), "particle {i}");
+            assert_eq!(
+                s.systems[0].pair_potentials[0][0],
+                crate::potentials::PairPotential::of(ff),
+                "particle {i}"
+            );
         }
     }
 

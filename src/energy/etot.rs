@@ -79,8 +79,7 @@ impl System {
         let verlet = &self.verlet;
         let rcut = self.max_pair_cutoff();
         let covers = scale
-            * (verlet.volume_scale_since_rebuild * verlet.radius
-                - 2.0 * verlet.displacement_max)
+            * (verlet.volume_scale_since_rebuild * verlet.radius - 2.0 * verlet.displacement_max)
             >= rcut;
         if !covers || verlet.radius <= 0.0 {
             // The rescale is more than the skin budget can see (or no
@@ -196,12 +195,12 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{argon, jitter};
-    use crate::system::Particle;
-    use rand_mt::Mt;
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
+    use crate::system::Particle;
+    use crate::system::testing::{argon, jitter};
+    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::{Component, Ensemble};
+    use rand_mt::Mt;
 
     #[test]
     fn single_pair() {
@@ -281,7 +280,11 @@ mod tests {
         let mut sum_u = 0.0;
         let mut sum_v = 0.0;
         for i in 0..s.systems[0].npart() {
-            let (v, u) = s.systems[0].epart(s.systems[0].particles[i].position, Some(i), s.systems[0].particles[i].species);
+            let (v, u) = s.systems[0].epart(
+                s.systems[0].particles[i].position,
+                Some(i),
+                s.systems[0].particles[i].species,
+            );
             sum_u += u;
             sum_v += v;
         }

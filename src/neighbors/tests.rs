@@ -1,14 +1,15 @@
 //! Tests of the neighbor list: exactness against the brute-force
 //! references, the workflow events, and the ignored tuning experiments.
 
-use crate::system::System;
 use super::*;
-use std::fmt::Write;
+use crate::system::System;
 use crate::system::distance2 as image_distance2;
+use std::fmt::Write;
 
-
-use crate::system::testing::{argon, check_running_energy, jitter, lattice, liquid_box, test_ensemble, test_mixture_ensemble};
 use crate::potentials::ForceField;
+use crate::system::testing::{
+    argon, check_running_energy, jitter, lattice, liquid_box, test_ensemble, test_mixture_ensemble,
+};
 use crate::system::{Component, Ensemble, Particle};
 use rand::RngExt;
 use rand_mt::Mt;
@@ -19,8 +20,11 @@ fn brute_neighbors(sys: &System, i: usize, radius: f64) -> Vec<u32> {
     let mut out = Vec::new();
     for j in 0..sys.npart() {
         if j != i
-            && image_distance2(sys.particles[i].position, sys.particles[j].position, sys.box_.length())
-                < radius * radius
+            && image_distance2(
+                sys.particles[i].position,
+                sys.particles[j].position,
+                sys.box_.length(),
+            ) < radius * radius
         {
             out.push(j as u32);
         }
@@ -82,7 +86,11 @@ fn rebuild_matches_the_bruteforce_neighbors() {
         assert_eq!(v.offsets[npart] as usize, v.neighbors.len());
         // Every particle's list equals the brute-force set ...
         for i in 0..npart {
-            assert_eq!(list_neighbors(sys, i), brute_neighbors(sys, i, radius), "{i}");
+            assert_eq!(
+                list_neighbors(sys, i),
+                brute_neighbors(sys, i, radius),
+                "{i}"
+            );
         }
         // ... and the list is symmetric.
         for i in 0..npart {
@@ -134,10 +142,8 @@ fn trial_moves_stay_valid_within_the_skin() {
             *o = (2.0 * rng.random::<f64>() - 1.0) * DELTA;
             *c = (*c + *o).rem_euclid(bl);
         }
-        let dist = (offsets[0] * offsets[0]
-            + offsets[1] * offsets[1]
-            + offsets[2] * offsets[2])
-            .sqrt();
+        let dist =
+            (offsets[0] * offsets[0] + offsets[1] * offsets[1] + offsets[2] * offsets[2]).sqrt();
 
         ens.systems[0].ensure_neighbor_list(DELTA);
         assert!(ens.systems[0].verlet.displacement_max <= threshold);
@@ -218,11 +224,13 @@ fn counters_accumulate_and_rebuild_resets() {
     ens.systems[0].ensure_neighbor_list(0.5);
     assert_eq!(ens.systems[0].verlet.rebuilds, 2);
     assert_eq!(ens.systems[0].verlet.displacement_max, 0.0);
-    assert!(ens.systems[0]
-        .verlet
-        .displacement_since_rebuild
-        .iter()
-        .all(|&d| d == 0.0));
+    assert!(
+        ens.systems[0]
+            .verlet
+            .displacement_since_rebuild
+            .iter()
+            .all(|&d| d == 0.0)
+    );
 }
 
 #[test]
@@ -250,7 +258,10 @@ fn insertion_removal_and_volume_change_invalidate() {
             let species = sys.particles[i].species;
             let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
             let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
-            assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "after insert {i}");
+            assert!(
+                (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                "after insert {i}"
+            );
             assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
         }
     }
@@ -291,7 +302,10 @@ fn insertion_removal_and_volume_change_invalidate() {
             let species = sys.particles[i].species;
             let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
             let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
-            assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "after remove {i}");
+            assert!(
+                (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                "after remove {i}"
+            );
             assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
         }
     }
@@ -326,7 +340,10 @@ fn insertion_removal_and_volume_change_invalidate() {
     // Accept the rescale: fold it into the drift budget.
     ens.systems[0].note_volume_accepted(0.95);
     assert!(!ens.systems[0].verlet.valid, "still dirty from the removal");
-    assert!(ens.systems[0].verlet.grid_valid, "the rescale keeps the grid live");
+    assert!(
+        ens.systems[0].verlet.grid_valid,
+        "the rescale keeps the grid live"
+    );
     assert!((ens.systems[0].verlet.volume_scale_since_rebuild - 0.95).abs() < 1e-12);
     {
         // Probes stay exact through the rescaled grid.
@@ -335,7 +352,10 @@ fn insertion_removal_and_volume_change_invalidate() {
             let species = sys.particles[i].species;
             let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
             let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
-            assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "after rescale {i}");
+            assert!(
+                (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                "after rescale {i}"
+            );
             assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
         }
     }
@@ -537,7 +557,8 @@ fn list_fraction_tuning_experiment() {
         report,
         "{:>5} {:>4} {:>8} {:>9} {:>9} {:>7} {:>10}",
         "N", "skin", "sphere%", "list on", "list off", "on/off", "rebuilds"
-    ).unwrap();
+    )
+    .unwrap();
     for &npart in &[256usize, 1024, 2048] {
         let box_len = liquid_box(npart);
         // One equilibrated configuration per size, restored per
@@ -548,8 +569,11 @@ fn list_fraction_tuning_experiment() {
         for _ in 0..(20 * npart) {
             base.move_particle(&mut av, 0.5);
         }
-        let positions: Vec<[f64; 3]> =
-            base.systems[0].particles.iter().map(|p| p.position).collect();
+        let positions: Vec<[f64; 3]> = base.systems[0]
+            .particles
+            .iter()
+            .map(|p| p.position)
+            .collect();
         for &k in &[0.5f64, 1.0, 2.0, 3.0, 4.0, 6.0, 9.0] {
             // The fraction of the box the list sphere covers under
             // this skin (the quantity the constant compares
@@ -557,8 +581,7 @@ fn list_fraction_tuning_experiment() {
             let mut scratch = argon(npart, box_len);
             scratch.systems[0].verlet.skin_moves = k;
             let (radius, _) = scratch.systems[0].verlet_policy(0.5);
-            let fraction =
-                (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box_len.powi(3);
+            let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box_len.powi(3);
 
             let sweep = |list_fraction: f64| -> (f64, usize) {
                 let mut ens = argon(npart, box_len);
@@ -584,7 +607,8 @@ fn list_fraction_tuning_experiment() {
                 "{npart:>5} {k:>4.1} {:>6.1}% {on:>8.2} {off:>8.2} {:>6.2}x {rebuilds:>10}",
                 fraction * 100.0,
                 on / off
-            ).unwrap();
+            )
+            .unwrap();
         }
     }
     println!(
@@ -626,7 +650,8 @@ fn stencil_fraction_tuning_experiment() {
         "probe sten",
         "probe full",
         "st/full"
-    ).unwrap();
+    )
+    .unwrap();
     for &npart in &[1024usize, 2048] {
         let box_len = liquid_box(npart);
         // One equilibrated configuration per size, restored per
@@ -636,8 +661,11 @@ fn stencil_fraction_tuning_experiment() {
         for _ in 0..(20 * npart) {
             base.move_particle(&mut av, 0.5);
         }
-        let positions: Vec<[f64; 3]> =
-            base.systems[0].particles.iter().map(|p| p.position).collect();
+        let positions: Vec<[f64; 3]> = base.systems[0]
+            .particles
+            .iter()
+            .map(|p| p.position)
+            .collect();
         // The insertion-probe positions: one per particle,
         // pre-drawn (the probes draw no random numbers).
         let mut rng = Mt::new(11);
@@ -785,7 +813,12 @@ fn argon_boxes(counts: &[usize], box_len: f64, seed: u32) -> Ensemble {
             for c in &mut position {
                 *c = (*c + (jitter.random::<f64>() - 0.5) * 2.0).rem_euclid(box_len);
             }
-            ens.systems[b].add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
+            ens.systems[b].add_particle(Particle::new(
+                "Ar",
+                position,
+                component.force_field.clone(),
+                0,
+            ));
         }
     }
     ens
@@ -935,8 +968,7 @@ fn check_against_a_fresh_rebuild(
                 .neighbors_of(i)
                 .iter()
                 .filter(|&&k| {
-                    image_distance2(pi, sys.particles[k as usize].position, bl)
-                        < reach * reach
+                    image_distance2(pi, sys.particles[k as usize].position, bl) < reach * reach
                 })
                 .copied()
                 .collect();
@@ -1062,7 +1094,8 @@ fn gibbs_trajectory(seed: u32) -> Trajectory {
             _ => ens.volume_gibbs(&mut av_vol, CHECK_DELTA_V),
         }
         assert_eq!(
-            ens.npart(), npart,
+            ens.npart(),
+            npart,
             "seed {seed}, step {step}: swaps conserve particles"
         );
         for (b, sys) in ens.systems.iter().enumerate() {

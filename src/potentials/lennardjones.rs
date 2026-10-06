@@ -108,6 +108,9 @@ mod tests {
     fn lj_terms(lj: &LennardJones, r2: f64) -> (f64, f64) {
         let mut x = 1.0 / r2;
         x = x * x * x; // 1/r^6
-        (48.0 * x * (x - 0.5), 4.0 * x * (x - 1.0) - lj.cutoff_energy())
+        (
+            48.0 * x * (x - 0.5),
+            4.0 * x * (x - 1.0) - lj.cutoff_energy(),
+        )
     }
 }

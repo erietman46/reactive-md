@@ -10,14 +10,7 @@ use crate::system::{Particle, System};
 /// closer than the list radius (minimum image). A free function so the
 /// rebuild can read the grid and push neighbors with disjoint borrows;
 /// the positions come from the SoA scratch of the rebuild.
-fn push_neighbor(
-    neighbors: &mut Vec<u32>,
-    soa: &[f64],
-    i: usize,
-    j: usize,
-    r2list: f64,
-    bl: f64,
-) {
+fn push_neighbor(neighbors: &mut Vec<u32>, soa: &[f64], i: usize, j: usize, r2list: f64, bl: f64) {
     let at = |k: usize| [soa[3 * k], soa[3 * k + 1], soa[3 * k + 2]];
     if distance2(at(j), at(i), bl) < r2list {
         neighbors.push(j as u32);
@@ -41,7 +34,8 @@ impl System {
     /// of at most `delta` per axis (see [`VerletList::policy`]). Returns
     /// `(radius, threshold)`.
     pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
-        self.verlet.policy(self.max_pair_cutoff(), self.box_.length(), delta)
+        self.verlet
+            .policy(self.max_pair_cutoff(), self.box_.length(), delta)
     }
 
     /// The Verlet list radius of the current policy (see
@@ -62,7 +56,8 @@ impl System {
         let rcut = self.max_pair_cutoff();
         self.verlet.ensure(&self.particles, bl, rcut, delta);
         if let Some(pen) = self.coordination {
-            self.verlet_coord.ensure(&self.particles, bl, pen.reach(), delta);
+            self.verlet_coord
+                .ensure(&self.particles, bl, pen.reach(), delta);
         }
     }
 

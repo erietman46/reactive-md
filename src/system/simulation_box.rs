@@ -80,6 +80,9 @@ mod tests {
         assert_eq!(distance([0.0; 3], [3.0, 4.0, 0.0], 20.0), 5.0);
         // Symmetric, and exactly half a box is not shifted further.
         assert_eq!(distance2([0.0; 3], [4.5, 0.0, 0.0], 9.0), 20.25);
-        assert_eq!(distance2([8.0, 1.0, 2.0], [0.5, 7.0, 3.0], 9.0), distance2([0.5, 7.0, 3.0], [8.0, 1.0, 2.0], 9.0));
+        assert_eq!(
+            distance2([8.0, 1.0, 2.0], [0.5, 7.0, 3.0], 9.0),
+            distance2([0.5, 7.0, 3.0], [8.0, 1.0, 2.0], 9.0)
+        );
     }
 }

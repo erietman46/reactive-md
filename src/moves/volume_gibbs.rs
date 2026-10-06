@@ -53,7 +53,10 @@ impl Ensemble {
             boxnew[i] = volnew[i].powf(1.0 / 3.0);
         }
 
-        assert!(self.max_cutoff() <= 0.5 * boxnew[0].min(boxnew[1]), "Error Volume; Rcut Is Too Smal !!!");
+        assert!(
+            self.max_cutoff() <= 0.5 * boxnew[0].min(boxnew[1]),
+            "Error Volume; Rcut Is Too Smal !!!"
+        );
 
         // Transform coordinates; keep the old positions for rejection.
         let old_positions: Vec<Vec<[f64; 3]>> = self
@@ -123,17 +126,25 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::gibbs_volume_factor;
     use crate::moves::testing::{first_draw, refresh};
     use crate::system::testing::test_gibbs_ensemble;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
 
     #[test]
     fn acceptance_rule_has_the_volume_terms_of_both_boxes() {
         // beta 1, dU = 3, V (100, 200) -> (150, 150), N (3, 5):
         // exp(-3) 1.5^3 0.75^5.
-        let factor =
-            gibbs_volume_factor(1.0, [0.0, 0.0], [1.0, 2.0], [100.0, 200.0], [150.0, 150.0], [3, 5]);
+        let factor = gibbs_volume_factor(
+            1.0,
+            [0.0, 0.0],
+            [1.0, 2.0],
+            [100.0, 200.0],
+            [150.0, 150.0],
+            [3, 5],
+        );
         let exact = (-3.0f64).exp() * 1.5f64.powi(3) * 0.75f64.powi(5);
         assert!((factor / exact - 1.0).abs() < 1e-12, "{factor} vs {exact}");
     }
@@ -173,10 +184,7 @@ mod tests {
         s.volume_gibbs(&mut av, delta);
         assert_eq!(av, [0.0, 0.0]);
         assert_eq!(
-            [
-                s.systems[0].box_.length(),
-                s.systems[1].box_.length()
-            ],
+            [s.systems[0].box_.length(), s.systems[1].box_.length()],
             [8.0, 8.0]
         );
     }
@@ -225,7 +233,10 @@ mod tests {
         }
         let sampled = sum / count;
         let exact = (n1 + 1) as f64 / (n1 + n2 + 2) as f64;
-        assert!((sampled - exact).abs() < 0.003, "<V1/V> = {sampled}, exact {exact}");
+        assert!(
+            (sampled - exact).abs() < 0.003,
+            "<V1/V> = {sampled}, exact {exact}"
+        );
     }
 
     #[test]

@@ -372,14 +372,23 @@ fn gibbs_ensemble() {
     let (dir, _) = run_case(
         "gibbs",
         &input,
-        &["traject.xyz", "results.csv", "coordnew_1.xyz", "coordnew_2.xyz", "rho.csv"],
+        &[
+            "traject.xyz",
+            "results.csv",
+            "coordnew_1.xyz",
+            "coordnew_2.xyz",
+            "rho.csv",
+        ],
         false,
     );
     let (box1, n1) = check_coordnew(&dir.join("coordnew_1.xyz"));
     let (box2, n2) = check_coordnew(&dir.join("coordnew_2.xyz"));
     assert_eq!(n1 + n2, NPART, "the two boxes must hold all particles");
     // Both boxes must stay larger than twice the cut-off radius.
-    assert!(box1 > 17.0 && box2 > 17.0, "boxes too small: {box1}, {box2}");
+    assert!(
+        box1 > 17.0 && box2 > 17.0,
+        "boxes too small: {box1}, {box2}"
+    );
     // The total volume is conserved by construction; the boxes exchange
     // volume between them.
     assert!(
@@ -481,7 +490,10 @@ fn restart_from_pdb_into_xyz() {
             "\"FinalCoordinateFile\": \"coordnew.pdb\",",
             "\"RestartFile\": \"coordold.pdb\",\n    \"FinalCoordinateFile\": \"coordnew.xyz\",",
         )
-        .replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
+        .replace(
+            "\"InitializeFromScratch\": true",
+            "\"InitializeFromScratch\": false",
+        );
     let out = run_mc(&dir, &second, false);
     let stdout = assert_ok(&out, "restart from PDB");
     assert!(stdout.contains("Read Coordinates From Disk"));
@@ -547,7 +559,10 @@ fn restart_from_coordold() {
     assert_ok(&out, "first run");
 
     std::fs::copy(dir.join("coordnew.xyz"), dir.join("coordold.xyz")).unwrap();
-    let restart = input.replace("\"InitializeFromScratch\": true", "\"InitializeFromScratch\": false");
+    let restart = input.replace(
+        "\"InitializeFromScratch\": true",
+        "\"InitializeFromScratch\": false",
+    );
     let out = run_mc(&dir, &restart, false);
     let stdout = assert_ok(&out, "restart");
     assert!(stdout.contains("Read Coordinates From Disk"));
@@ -573,8 +588,14 @@ fn flamegraph_of_a_full_run() {
     let svg = dir.join("flamegraph.svg");
     assert!(svg.exists(), "the profiled run wrote no flamegraph.svg");
     let bytes = svg.metadata().unwrap().len();
-    assert!(bytes > 1024, "flamegraph.svg is suspiciously small: {bytes} bytes");
-    println!("flamegraph of a full run: {} ({bytes} bytes)", svg.display());
+    assert!(
+        bytes > 1024,
+        "flamegraph.svg is suspiciously small: {bytes} bytes"
+    );
+    println!(
+        "flamegraph of a full run: {} ({bytes} bytes)",
+        svg.display()
+    );
 }
 
 #[test]
@@ -687,8 +708,9 @@ fn binary_mixture_nvt_and_restart() {
 
     // Both species are present in the final state, under their own name.
     let coord = dir.join("coordnew.xyz").to_str().unwrap().to_string();
-    let (_, names, positions) = mc::io::coords::read_box_named(&coord, mc::io::coords::FileFormat::Xyz)
-        .expect("coordnew must be readable");
+    let (_, names, positions) =
+        mc::io::coords::read_box_named(&coord, mc::io::coords::FileFormat::Xyz)
+            .expect("coordnew must be readable");
     assert_eq!(positions.len(), 256);
     assert_eq!(names.iter().filter(|n| n.as_str() == "Ar").count(), 128);
     assert_eq!(names.iter().filter(|n| n.as_str() == "Xe").count(), 128);
@@ -761,7 +783,12 @@ fn muvt_mixture_inserts_both_species() {
             "\"Cutoff\": 8.5\n                }\n            }\n        }",
             "\"Cutoff\": 8.5\n                }\n            },\n            \"Fugacity\": 1.0e7\n        }",
         );
-    let (dir, _stdout) = run_case("muvt_mixture", &input, &["results.csv", "coordnew.xyz"], false);
+    let (dir, _stdout) = run_case(
+        "muvt_mixture",
+        &input,
+        &["results.csv", "coordnew.xyz"],
+        false,
+    );
 
     let coord = dir.join("coordnew.xyz").to_str().unwrap().to_string();
     let (_, names, _) = mc::io::coords::read_box_named(&coord, mc::io::coords::FileFormat::Xyz)
@@ -794,8 +821,16 @@ fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
         )
     };
 
-    let (csv_dir, _) = run_case("format_csv", &with_format("CSV"), &["results.csv", "radial.csv"], false);
-    assert!(!csv_dir.join("output.h5").exists(), "CSV must not write output.h5");
+    let (csv_dir, _) = run_case(
+        "format_csv",
+        &with_format("CSV"),
+        &["results.csv", "radial.csv"],
+        false,
+    );
+    assert!(
+        !csv_dir.join("output.h5").exists(),
+        "CSV must not write output.h5"
+    );
 
     let (h5_dir, _) = run_case("format_hdf5", &with_format("hdf5"), &["output.h5"], false);
     for f in ["results.csv", "radial.csv"] {
@@ -825,9 +860,19 @@ fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
         ("radial/r_A", "A"),
     ] {
         let attrs = h5.dataset(path).unwrap().attrs().unwrap();
-        assert_eq!(attrs["unit"], hdf5_pure::AttrValue::String(unit.into()), "{path}");
+        assert_eq!(
+            attrs["unit"],
+            hdf5_pure::AttrValue::String(unit.into()),
+            "{path}"
+        );
     }
-    assert!(!h5.dataset("results/cycle").unwrap().attrs().unwrap().contains_key("unit"));
+    assert!(
+        !h5.dataset("results/cycle")
+            .unwrap()
+            .attrs()
+            .unwrap()
+            .contains_key("unit")
+    );
 }
 
 #[test]
@@ -842,10 +887,19 @@ fn kick_examples_run_and_pass_the_end_checks() {
     ] {
         let input = text
             .replace("\"NumberOfCycles\": 1000", "\"NumberOfCycles\": 200")
-            .replace("\"NumberOfInitializationCycles\": 100", "\"NumberOfInitializationCycles\": 50")
-            .replace("\"InitializeFromScratch\": true,", "\"InitializeFromScratch\": true,\n  \"RandomSeed\": 5,");
+            .replace(
+                "\"NumberOfInitializationCycles\": 100",
+                "\"NumberOfInitializationCycles\": 50",
+            )
+            .replace(
+                "\"InitializeFromScratch\": true,",
+                "\"InitializeFromScratch\": true,\n  \"RandomSeed\": 5,",
+            );
         let (dir, stdout) = run_case(name, &input, &["results.csv", "coordnew.xyz"], false);
-        assert!(report_value(&stdout, "Coord. Max Diff") < 1e-9, "{name}: running coordination drifted");
+        assert!(
+            report_value(&stdout, "Coord. Max Diff") < 1e-9,
+            "{name}: running coordination drifted"
+        );
         let mean = report_value(&stdout, "Coordination Sim.");
         assert!(mean > 0.3 && mean < 1.2, "{name}: mean coordination {mean}");
         let results = std::fs::read_to_string(dir.join("results.csv")).unwrap();

@@ -30,7 +30,12 @@ pub struct Particle {
 impl Particle {
     /// A particle of component `name` (species `species`) at
     /// `position`, with unit mass and force field `force_field`.
-    pub fn new(name: &str, position: [f64; 3], force_field: ForceField, species: usize) -> Particle {
+    pub fn new(
+        name: &str,
+        position: [f64; 3],
+        force_field: ForceField,
+        species: usize,
+    ) -> Particle {
         Particle {
             name: name.to_string(),
             position,

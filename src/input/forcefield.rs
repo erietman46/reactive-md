@@ -170,7 +170,10 @@ impl Default for ForceFieldInput {
 impl ForceFieldInput {
     /// Whether this is one of the Kick potentials (single component only).
     pub fn is_kick(&self) -> bool {
-        matches!(self, ForceFieldInput::KickMorse(_) | ForceFieldInput::KickWf(_))
+        matches!(
+            self,
+            ForceFieldInput::KickMorse(_) | ForceFieldInput::KickWf(_)
+        )
     }
 
     /// The force field of the simulation; errors on invalid parameters.
@@ -184,9 +187,12 @@ impl ForceFieldInput {
                 p.check(true)?;
                 Ok(ForceField::wang_frenkel(p.epsilon, p.sigma, p.cutoff))
             }
-            ForceFieldInput::KickMorse(p) => {
-                kick(KickBond::Morse { beta: p.bond_beta }, p.bond_distance, p.bond_depth, kick_common!(p))
-            }
+            ForceFieldInput::KickMorse(p) => kick(
+                KickBond::Morse { beta: p.bond_beta },
+                p.bond_distance,
+                p.bond_depth,
+                kick_common!(p),
+            ),
             ForceFieldInput::KickWf(p) => kick(
                 KickBond::WangFrenkel {
                     cutoff_ratio: p.bond_cutoff_ratio,
@@ -201,11 +207,17 @@ impl ForceFieldInput {
 
 impl PotentialParams {
     fn check(&self, wang_frenkel: bool) -> Result<(), String> {
-        let params = [("Epsilon", self.epsilon), ("Sigma", self.sigma), ("Cutoff", self.cutoff)];
+        let params = [
+            ("Epsilon", self.epsilon),
+            ("Sigma", self.sigma),
+            ("Cutoff", self.cutoff),
+        ];
         // A number first (not NaN, not infinite), then its sign.
         for (name, value) in params {
             if !value.is_finite() {
-                return Err(format!("Error {name} !!! The {name} must be a finite number, not {value}"));
+                return Err(format!(
+                    "Error {name} !!! The {name} must be a finite number, not {value}"
+                ));
             }
         }
         for (name, value) in params {
@@ -223,8 +235,18 @@ impl PotentialParams {
 }
 
 /// A Kick force field from its parameters.
-fn kick(bond: KickBond, bond_distance: f64, bond_depth: f64, c: KickCommon) -> Result<ForceField, String> {
-    let penalty = CoordinationPenalty::new(c.coordination_strength, c.switch_cutoff, c.switch_width, c.penalty_width);
+fn kick(
+    bond: KickBond,
+    bond_distance: f64,
+    bond_depth: f64,
+    c: KickCommon,
+) -> Result<ForceField, String> {
+    let penalty = CoordinationPenalty::new(
+        c.coordination_strength,
+        c.switch_cutoff,
+        c.switch_width,
+        c.penalty_width,
+    );
     let kick = Kick::new(
         bond,
         bond_distance,

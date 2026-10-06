@@ -50,8 +50,8 @@ pub use ensemble::Ensemble;
 pub use particle::{Component, Particle};
 pub use simulation_box::{SimulationBox, distance, distance2};
 
-use crate::neighbors::VerletList;
 use crate::coordination::CoordinationPenalty;
+use crate::neighbors::VerletList;
 use crate::potentials::{ForceField, PairPotential};
 
 /// One simulation box with its particles: the per-box slice of the common
@@ -114,7 +114,12 @@ impl System {
             etotal: 0.0,
             vtotal: 0.0,
             coordination: match components {
-                [Component { force_field: ForceField::Kick(k), .. }] => Some(k.coordination),
+                [
+                    Component {
+                        force_field: ForceField::Kick(k),
+                        ..
+                    },
+                ] => Some(k.coordination),
                 _ => None,
             },
             vcoord: 0.0,
@@ -184,7 +189,12 @@ mod tests {
         assert_eq!(s.vtotal, 0.0);
         assert_eq!(s.max_cutoff(), 0.0);
         s.add_particle(Particle::new("LJ", [0.0; 3], ForceField::default(), 0));
-        s.add_particle(Particle::new("LJ", [1.0; 3], ForceField::lennard_jones(1.0, 1.0, 3.0), 0));
+        s.add_particle(Particle::new(
+            "LJ",
+            [1.0; 3],
+            ForceField::lennard_jones(1.0, 1.0, 3.0),
+            0,
+        ));
         assert_eq!(s.npart(), 2);
         assert_eq!(s.density(), 2.0 / 512.0);
         assert_eq!(s.max_cutoff(), 3.0);
@@ -194,7 +204,12 @@ mod tests {
     fn remove_particle_keeps_the_array_contiguous() {
         let mut s = System::new(0, 8.0, &[Component::new("LJ")]);
         for i in 0..3 {
-            s.add_particle(Particle::new("LJ", [f64::from(i); 3], ForceField::default(), 0));
+            s.add_particle(Particle::new(
+                "LJ",
+                [f64::from(i); 3],
+                ForceField::default(),
+                0,
+            ));
         }
         let removed = s.remove_particle(0);
         assert_eq!(removed.position, [0.0; 3]);

@@ -3,10 +3,10 @@
 //! For a Kick potential the start is built from monomers and dimers
 //! instead (see `Ensemble::init_kick`).
 
-use crate::system::distance;
 use crate::moves::accept::accept;
 use crate::potentials::{ForceField, Kick};
 use crate::system::Ensemble;
+use crate::system::distance;
 
 /// The fraction of the particles bound in dimers at the ideal
 /// monomer-dimer equilibrium `2 M <-> D` of number density `rho`:
@@ -46,10 +46,7 @@ impl Ensemble {
     /// potential starts from monomers and dimers (`Ensemble::init_kick`).
     pub fn init(&mut self, counts: &[usize]) {
         let v0 = self.systems[0].box_.volume();
-        let v1 = self
-            .systems
-            .get(1)
-            .map_or(0.0, |s| s.box_.volume());
+        let v1 = self.systems.get(1).map_or(0.0, |s| s.box_.volume());
 
         // Fraction of the total volume of box 1.
         let fac = v0 / (v0 + v1);
@@ -72,11 +69,7 @@ impl Ensemble {
                 let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
 
                 let bl = self.systems[ib].box_.length();
-                let position = [
-                    self.random() * bl,
-                    self.random() * bl,
-                    self.random() * bl,
-                ];
+                let position = [self.random() * bl, self.random() * bl, self.random() * bl];
 
                 let particle = self.components[species].make_particle(position, species);
                 self.systems[ib].add_particle(particle);
@@ -164,12 +157,19 @@ impl Ensemble {
                     } else {
                         [1.0, -1.0]
                             .iter()
-                            .map(|&sign| std::array::from_fn(|k| (centre[k] + sign * axis[k]).rem_euclid(bl)))
+                            .map(|&sign| {
+                                std::array::from_fn(|k| (centre[k] + sign * axis[k]).rem_euclid(bl))
+                            })
                             .collect()
                     };
                     let clearance = sites
                         .iter()
-                        .flat_map(|&a| self.systems[b].particles.iter().map(move |p| distance(a, p.position, bl)))
+                        .flat_map(|&a| {
+                            self.systems[b]
+                                .particles
+                                .iter()
+                                .map(move |p| distance(a, p.position, bl))
+                        })
                         .fold(f64::INFINITY, f64::min);
                     if clearance > best.0 {
                         best = (clearance, sites);
@@ -190,8 +190,8 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::Component;
+    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
 
     /// All particle positions of the ensemble, box by box.
     fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
@@ -250,12 +250,9 @@ mod tests {
         for sys in &s.systems {
             for i in 0..sys.npart() {
                 for j in i + 1..sys.npart() {
-                    let d2 = (sys.particles[i].position[0] - sys.particles[j].position[0])
-                        .powi(2)
-                        + (sys.particles[i].position[1] - sys.particles[j].position[1])
-                            .powi(2)
-                        + (sys.particles[i].position[2] - sys.particles[j].position[2])
-                            .powi(2);
+                    let d2 = (sys.particles[i].position[0] - sys.particles[j].position[0]).powi(2)
+                        + (sys.particles[i].position[1] - sys.particles[j].position[1]).powi(2)
+                        + (sys.particles[i].position[2] - sys.particles[j].position[2]).powi(2);
                     assert!(d2 > 0.25, "particles {i} and {j} overlap");
                 }
             }
@@ -275,7 +272,11 @@ mod tests {
         let k: f64 = (0..4000)
             .map(|i| {
                 let r = (f64::from(i) + 0.5) * h;
-                4.0 * std::f64::consts::PI * r * r * (-kick.energy_derivative(r).0 / 300.0).exp() * h
+                4.0 * std::f64::consts::PI
+                    * r
+                    * r
+                    * (-kick.energy_derivative(r).0 / 300.0).exp()
+                    * h
             })
             .sum();
         let a = 2.0 * k * 0.01;
@@ -292,7 +293,9 @@ mod tests {
             let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_component(300.0)]);
             ens.init(&[200]);
             assert_eq!(ens.npart(), 200);
-            let ForceField::Kick(kick) = ens.components[0].force_field.clone() else { unreachable!() };
+            let ForceField::Kick(kick) = ens.components[0].force_field.clone() else {
+                unreachable!()
+            };
             for sys in &mut ens.systems {
                 sys.coordination_reset();
                 let n = sys.npart();

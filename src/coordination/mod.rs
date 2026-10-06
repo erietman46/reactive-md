@@ -102,7 +102,13 @@ impl System {
             let bl = self.box_.length();
             for i in 0..self.npart() {
                 for j in (i + 1)..self.npart() {
-                    let s = pen.switch(distance(self.particles[i].position, self.particles[j].position, bl)).0;
+                    let s = pen
+                        .switch(distance(
+                            self.particles[i].position,
+                            self.particles[j].position,
+                            bl,
+                        ))
+                        .0;
                     n[i] += s;
                     n[j] += s;
                 }
@@ -165,17 +171,27 @@ impl System {
                 changed.push((j, self.particles[j].cn_old - s_old + s_new));
             }
         });
-        let de: f64 = changed.into_iter().map(|(j, n_j)| self.coordination_set_trial(j, n_j)).sum();
+        let de: f64 = changed
+            .into_iter()
+            .map(|(j, n_j)| self.coordination_set_trial(j, n_j))
+            .sum();
         de + self.coordination_set_trial(i, n_i)
     }
 
     /// The neighbors of a probe at `position` within the switch (`j`,
     /// `s(r_j)`), from the candidates of [`System::for_each_candidate`].
-    fn coordination_contacts(&self, pen: &CoordinationPenalty, index: Option<usize>, position: [f64; 3]) -> Vec<(usize, f64)> {
+    fn coordination_contacts(
+        &self,
+        pen: &CoordinationPenalty,
+        index: Option<usize>,
+        position: [f64; 3],
+    ) -> Vec<(usize, f64)> {
         let bl = self.box_.length();
         let mut contacts = Vec::new();
         self.for_each_candidate(index, position, |j| {
-            let s = pen.switch(distance(self.particles[j].position, position, bl)).0;
+            let s = pen
+                .switch(distance(self.particles[j].position, position, bl))
+                .0;
             if s > 0.0 {
                 contacts.push((j, s));
             }
@@ -218,7 +234,13 @@ impl System {
         let bl = self.box_.length();
         let mut n = vec![0.0; self.npart()];
         self.for_each_candidate_pair(scale, |i, j| {
-            let s = pen.switch(distance(self.particles[i].position, self.particles[j].position, bl)).0;
+            let s = pen
+                .switch(distance(
+                    self.particles[i].position,
+                    self.particles[j].position,
+                    bl,
+                ))
+                .0;
             n[i] += s;
             n[j] += s;
         });
@@ -272,7 +294,8 @@ impl System {
             let r = distance(self.particles[i].position, self.particles[j].position, bl);
             let ds = pen.switch(r).1;
             if ds != 0.0 {
-                let dp = pen.penalty(self.particles[i].cn_old).1 + pen.penalty(self.particles[j].cn_old).1;
+                let dp = pen.penalty(self.particles[i].cn_old).1
+                    + pen.penalty(self.particles[j].cn_old).1;
                 vir -= pen.lambda * dp * ds * r;
             }
         });
@@ -300,8 +323,8 @@ impl System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::potentials::kick::{tests::page_kick, KickBond};
     use crate::potentials::ForceField;
+    use crate::potentials::kick::{KickBond, tests::page_kick};
     use crate::system::{Component, Ensemble};
 
     #[test]
@@ -309,11 +332,26 @@ mod tests {
         // Cut-off 2.8, width 1.2: the page's switch with r1 = 2.2, W = 1.2.
         let pen = CoordinationPenalty::new(1.0, 2.8, 1.2, 0.05);
         // smooth5((r - r1)/W + 1/2) from the page's JavaScript.
-        for (r, s) in [(1.5, 1.0), (1.6, 1.0), (1.9, 0.8964843750000002), (2.2, 0.5), (2.5, 0.10351562500000022), (3.0, 0.0)] {
+        for (r, s) in [
+            (1.5, 1.0),
+            (1.6, 1.0),
+            (1.9, 0.8964843750000002),
+            (2.2, 0.5),
+            (2.5, 0.10351562500000022),
+            (3.0, 0.0),
+        ] {
             assert!((pen.switch(r).0 - s).abs() < 1e-15, "s({r})");
         }
         // cPen(n) from the page's JavaScript.
-        for (n, p) in [(0.0, 0.0), (0.9, 0.0001798620996209154), (1.0, 0.0), (1.1, 0.009820137900379102), (1.5, 0.24999999948471158), (2.0, 1.0), (3.0, 4.0)] {
+        for (n, p) in [
+            (0.0, 0.0),
+            (0.9, 0.0001798620996209154),
+            (1.0, 0.0),
+            (1.1, 0.009820137900379102),
+            (1.5, 0.24999999948471158),
+            (2.0, 1.0),
+            (3.0, 4.0),
+        ] {
             assert!((pen.penalty(n).0 - p).abs() < 1e-15, "P({n})");
         }
         assert!((pen.reach() - 2.8).abs() < 1e-12);
@@ -350,10 +388,15 @@ mod tests {
 
     #[test]
     fn a_dimer_is_free_and_a_trimer_pays_about_lambda() {
-        let lambda = page_kick(KickBond::Morse { beta: 2.5 }, None).coordination.lambda;
+        let lambda = page_kick(KickBond::Morse { beta: 2.5 }, None)
+            .coordination
+            .lambda;
         // The switch starts beyond the bond length: a bonded neighbor
         // counts fully.
-        let s_b = page_kick(KickBond::Morse { beta: 2.5 }, None).coordination.switch(1.7).0;
+        let s_b = page_kick(KickBond::Morse { beta: 2.5 }, None)
+            .coordination
+            .switch(1.7)
+            .0;
         assert_eq!(s_b, 1.0);
         // A bonded pair: n = s(r_b) each, a vanishing penalty.
         let (ens, ec) = kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0]], 20.0);
@@ -373,7 +416,13 @@ mod tests {
     fn the_virial_is_minus_the_volume_derivative_of_e_c() {
         // A cluster with partial counts (distances inside the switch):
         // under a uniform scaling r -> (1 + e) r, dE_c/de = -W.
-        let positions = [[5.0, 5.0, 5.0], [6.9, 5.1, 5.0], [5.3, 6.95, 5.2], [7.2, 7.0, 5.6], [4.0, 4.4, 6.5]];
+        let positions = [
+            [5.0, 5.0, 5.0],
+            [6.9, 5.1, 5.0],
+            [5.3, 6.95, 5.2],
+            [7.2, 7.0, 5.6],
+            [4.0, 4.4, 6.5],
+        ];
         let (ens, _) = kick_system(&positions, 20.0);
         let w = ens.systems[0].coordination_virial_full();
         let e = |scale: f64| {
@@ -388,7 +437,8 @@ mod tests {
 
     #[test]
     fn trials_commit_and_restore_the_counts() {
-        let (mut ens, ec0) = kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0], [9.5, 5.0, 5.0]], 20.0);
+        let (mut ens, ec0) =
+            kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0], [9.5, 5.0, 5.0]], 20.0);
         let sys = &mut ens.systems[0];
         // Move particle 2 next to particle 1: a trimer forms.
         let old = sys.particles[2].position;
@@ -439,7 +489,9 @@ mod tests {
         // grid and over all particles must give the full count of every
         // particle, and the virial over the candidate pairs the
         // all-pairs one.
-        use crate::system::testing::{check_kick_running_state, kick_component_ranged, test_kick_ensemble_of};
+        use crate::system::testing::{
+            check_kick_running_state, kick_component_ranged, test_kick_ensemble_of,
+        };
         // (dispersion cut-off ratio, box, particles per box, max displacement, pair list on, coordination list on)
         let cases = [
             (1.2, 26.0, 300, 0.15, true, true),
@@ -448,7 +500,13 @@ mod tests {
         ];
         for (ratio, box_len, n, delta, pair_on, coord_on) in cases {
             let what = format!("cut-off ratio {ratio}, box {box_len}, delta {delta}");
-            let mut s = test_kick_ensemble_of(kick_component_ranged(300.0, ratio), &[n, n], box_len, 300.0, 11);
+            let mut s = test_kick_ensemble_of(
+                kick_component_ranged(300.0, ratio),
+                &[n, n],
+                box_len,
+                300.0,
+                11,
+            );
             // The list radius follows the ensemble's maximum displacement.
             s.max_displacement = delta;
             let (mut avd, mut avv, mut avs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
@@ -466,7 +524,11 @@ mod tests {
                     // Fresh lists (an accepted swap leaves them invalid).
                     sys.invalidate_neighbor_list();
                     sys.ensure_neighbor_list(delta);
-                    assert_eq!((sys.verlet.valid, sys.verlet_coord.valid), (pair_on, coord_on), "{what}");
+                    assert_eq!(
+                        (sys.verlet.valid, sys.verlet_coord.valid),
+                        (pair_on, coord_on),
+                        "{what}"
+                    );
                     let full = sys.coordination_counts();
                     let mut grid = sys.clone();
                     grid.verlet_coord.valid = false;
@@ -479,20 +541,43 @@ mod tests {
                         let pen = probe.coordination.unwrap();
                         for (i, &n_full) in full.iter().enumerate() {
                             let pos = probe.particles[i].position;
-                            let n: f64 = probe.coordination_contacts(&pen, Some(i), pos).iter().map(|c| c.1).sum();
-                            assert!((n - n_full).abs() < 1e-12, "{what}, particle {i}: {n} vs {n_full}");
+                            let n: f64 = probe
+                                .coordination_contacts(&pen, Some(i), pos)
+                                .iter()
+                                .map(|c| c.1)
+                                .sum();
+                            assert!(
+                                (n - n_full).abs() < 1e-12,
+                                "{what}, particle {i}: {n} vs {n_full}"
+                            );
                             // An insertion probe on top of i also counts i (s(0) = 1).
-                            let m: f64 = probe.coordination_contacts(&pen, None, pos).iter().map(|c| c.1).sum();
-                            assert!((m - n_full - 1.0).abs() < 1e-12, "{what}, probe at {i}: {m} vs {n_full} + 1");
+                            let m: f64 = probe
+                                .coordination_contacts(&pen, None, pos)
+                                .iter()
+                                .map(|c| c.1)
+                                .sum();
+                            assert!(
+                                (m - n_full - 1.0).abs() < 1e-12,
+                                "{what}, probe at {i}: {m} vs {n_full} + 1"
+                            );
                         }
                     }
-                    let (w, w_all) = (sys.coordination_virial_full(), all.coordination_virial_full());
-                    assert!((w - w_all).abs() <= 1e-9 * (1.0 + w_all.abs()), "{what}: virial {w} vs {w_all}");
+                    let (w, w_all) = (
+                        sys.coordination_virial_full(),
+                        all.coordination_virial_full(),
+                    );
+                    assert!(
+                        (w - w_all).abs() <= 1e-9 * (1.0 + w_all.abs()),
+                        "{what}: virial {w} vs {w_all}"
+                    );
                 }
             }
             assert!(avd[0] > 0.0 && avv[0] > 0.0, "{what}: {avd:?} {avv:?}");
             check_kick_running_state(&s, &what);
-            assert!(s.systems[0].mean_coordination() > 0.0, "{what}: some bonds must form");
+            assert!(
+                s.systems[0].mean_coordination() > 0.0,
+                "{what}: some bonds must form"
+            );
         }
     }
 

@@ -32,8 +32,7 @@ pub fn npt_volume_factor(
     npart: usize,
 ) -> f64 {
     (-beta
-        * (unew - uold + press * (volnew - volold)
-            - npart as f64 * (volnew / volold).ln() / beta))
+        * (unew - uold + press * (volnew - volold) - npart as f64 * (volnew / volold).ln() / beta))
         .exp()
 }
 
@@ -58,11 +57,13 @@ impl Ensemble {
         let boxnew = volnew.powf(1.0 / 3.0);
         let df = boxnew / boxold;
 
-        assert!(self.max_cutoff() <= 0.5 * boxnew, "Error Volume; Rcut Is Too Smal !!!");
+        assert!(
+            self.max_cutoff() <= 0.5 * boxnew,
+            "Error Volume; Rcut Is Too Smal !!!"
+        );
 
         // Transform coordinates; keep the old positions for rejection.
-        let old_positions: Vec<[f64; 3]> = self
-            .systems[0]
+        let old_positions: Vec<[f64; 3]> = self.systems[0]
             .particles
             .iter()
             .map(|p| p.position)
@@ -123,10 +124,12 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::npt_volume_factor;
     use crate::moves::testing::{first_draw, refresh, seed_with_first_draw_below};
     use crate::system::testing::test_ensemble;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
 
     #[test]
     fn acceptance_rule_has_the_pressure_and_volume_terms() {
@@ -136,18 +139,17 @@ mod tests {
         let exact = 1.1f64.powi(10) * (-10.0f64).exp();
         assert!((factor / exact - 1.0).abs() < 1e-12, "{factor} vs {exact}");
         // No pressure, no volume change: only the energy counts.
-        assert_eq!(npt_volume_factor(1.0, 1.0, 2.0, 0.0, 50.0, 50.0, 7), (-1.0f64).exp());
+        assert_eq!(
+            npt_volume_factor(1.0, 1.0, 2.0, 0.0, 50.0, 50.0, 7),
+            (-1.0f64).exp()
+        );
     }
 
     #[test]
     fn npt_zero_volume_change_is_always_accepted() {
         let mut s = test_ensemble(8, 8.0, 0.7, 1);
         refresh(&mut s);
-        let before: Vec<[f64; 3]> = s.systems[0]
-            .particles
-            .iter()
-            .map(|p| p.position)
-            .collect();
+        let before: Vec<[f64; 3]> = s.systems[0].particles.iter().map(|p| p.position).collect();
         let mut av = [0.0; 2];
         for _ in 0..20 {
             s.volume_npt(&mut av, 0.0, 1.0);
@@ -256,7 +258,10 @@ mod tests {
             }
         }
         let sampled = sum / count;
-        assert!((sampled / mean_v - 1.0).abs() < 0.02, "<V> = {sampled}, exact {mean_v}");
+        assert!(
+            (sampled / mean_v - 1.0).abs() < 0.02,
+            "<V> = {sampled}, exact {mean_v}"
+        );
     }
 
     #[test]
@@ -270,9 +275,15 @@ mod tests {
                 s.move_particle(&mut avd, 0.8);
             }
             s.volume_npt(&mut avv, 150.0, 1.5);
-            assert!(s.systems[0].box_.length() > 12.2, "keep the box above twice the cut-off");
+            assert!(
+                s.systems[0].box_.length() > 12.2,
+                "keep the box above twice the cut-off"
+            );
         }
-        assert!(avv[0] > 0.0 && avv[0] < avv[1], "volume moves must be accepted and rejected: {avv:?}");
+        assert!(
+            avv[0] > 0.0 && avv[0] < avv[1],
+            "volume moves must be accepted and rejected: {avv:?}"
+        );
         check_kick_running_state(&s, "NpT volume");
     }
 }

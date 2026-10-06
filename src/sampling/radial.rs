@@ -5,9 +5,9 @@
 //! onto methods: 1 -> [`RadialSampler::reset`], 2 -> [`RadialSampler::sample`],
 //! 3 -> [`RadialSampler::table`].
 
+use crate::io::table::Table;
 use crate::system::Ensemble;
 use crate::system::distance;
-use crate::io::table::Table;
 
 /// `Parameter(Maxx = 500)`: number of bins.
 pub const MAXX: usize = 500;
@@ -157,7 +157,9 @@ mod tests {
         // Expected value for the bin containing r = 1.0.
         let binsize = 1.0 / r.delta;
         let a = (1.0 * r.delta) as usize;
-        let norm = 16.0 * f64::atan(1.0) / 3.0 * (1.0 / 512.0) * binsize.powi(3)
+        let norm = 16.0 * f64::atan(1.0) / 3.0
+            * (1.0 / 512.0)
+            * binsize.powi(3)
             * (((a + 1) as f64).powi(3) - (a as f64).powi(3));
         let expected = 2.0 * (1.0 / (1.0 * 2.0)) / norm;
 

@@ -61,11 +61,7 @@ impl Ensemble {
         let (virdel, upotdel) = self.systems[idel].epart_list(ipart, position, species);
 
         let bl = self.systems[iadd].box_.length();
-        let new_position = [
-            self.random() * bl,
-            self.random() * bl,
-            self.random() * bl,
-        ];
+        let new_position = [self.random() * bl, self.random() * bl, self.random() * bl];
 
         let (viradd, upotadd) = self.systems[iadd].epart_cells(new_position, species);
 
@@ -124,9 +120,11 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{check_kick_running_state, check_running_energy, test_kick_ensemble};
     use super::gibbs_swap_factor;
     use crate::moves::testing::refresh;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
     use crate::system::testing::{test_gibbs_ensemble, test_mixture_ensemble};
 
     #[test]
@@ -167,7 +165,12 @@ mod tests {
             }
         }
         assert_eq!(s.npart(), 1);
-        let p = &s.systems[0].particles.iter().chain(s.systems[1].particles.iter()).next().unwrap();
+        let p = &s.systems[0]
+            .particles
+            .iter()
+            .chain(s.systems[1].particles.iter())
+            .next()
+            .unwrap();
         assert_eq!(p.name, "LJ");
         assert_eq!(p.mass, 1.0);
     }
@@ -193,8 +196,14 @@ mod tests {
             s.swap_gibbs(&mut av);
         }
         // Every species is conserved over the two boxes.
-        assert_eq!(s.systems[0].npart_of_species(0) + s.systems[1].npart_of_species(0), 6);
-        assert_eq!(s.systems[0].npart_of_species(1) + s.systems[1].npart_of_species(1), 6);
+        assert_eq!(
+            s.systems[0].npart_of_species(0) + s.systems[1].npart_of_species(0),
+            6
+        );
+        assert_eq!(
+            s.systems[0].npart_of_species(1) + s.systems[1].npart_of_species(1),
+            6
+        );
         check_running_energy(&s, 1e-8, "Gibbs swap");
     }
 
@@ -233,7 +242,10 @@ mod tests {
             }
             s.swap_gibbs(&mut avs);
         }
-        assert!(avs[0] > 0.0 && avs[0] < avs[1], "swaps must be accepted and rejected: {avs:?}");
+        assert!(
+            avs[0] > 0.0 && avs[0] < avs[1],
+            "swaps must be accepted and rejected: {avs:?}"
+        );
         assert_eq!(s.npart(), 40);
         check_kick_running_state(&s, "Gibbs swap");
     }

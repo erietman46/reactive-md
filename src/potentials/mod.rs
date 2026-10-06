@@ -107,11 +107,17 @@ impl ForceField {
     pub fn combine(a: &ForceField, b: &ForceField) -> ForceField {
         match (a, b) {
             (ForceField::LennardJones(x), ForceField::LennardJones(y)) => {
-                let (e, s, c) = lorentz_berthelot((x.epsilon, x.sigma, x.cutoff), (y.epsilon, y.sigma, y.cutoff));
+                let (e, s, c) = lorentz_berthelot(
+                    (x.epsilon, x.sigma, x.cutoff),
+                    (y.epsilon, y.sigma, y.cutoff),
+                );
                 ForceField::lennard_jones(e, s, c)
             }
             (ForceField::WangFrenkel(x), ForceField::WangFrenkel(y)) => {
-                let (e, s, c) = lorentz_berthelot((x.epsilon, x.sigma, x.cutoff), (y.epsilon, y.sigma, y.cutoff));
+                let (e, s, c) = lorentz_berthelot(
+                    (x.epsilon, x.sigma, x.cutoff),
+                    (y.epsilon, y.sigma, y.cutoff),
+                );
                 ForceField::wang_frenkel(e, s, c)
             }
             // A Kick component is only simulated on its own (validated
@@ -286,12 +292,17 @@ mod tests {
         let lj_u = |r: f64| 4.0 * eps * ((sig / r).powi(12) - (sig / r).powi(6));
         let lj_vir = |r: f64| 48.0 * eps * ((sig / r).powi(12) - 0.5 * (sig / r).powi(6));
         let wf = WangFrenkel::new(eps, sig, 6.0);
-        let wf_u = |r: f64| eps * wf.alpha() * ((sig / r).powi(2) - 1.0) * ((6.0 / r).powi(2) - 1.0).powi(2);
+        let wf_u = |r: f64| {
+            eps * wf.alpha() * ((sig / r).powi(2) - 1.0) * ((6.0 / r).powi(2) - 1.0).powi(2)
+        };
         let lj = ForceField::lennard_jones(eps, sig, 8.5);
         let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * (1.0 + b.abs());
         for &r in &[0.9, 2.0, 3.405, 5.0, 5.9, 8.4] {
             let (vir, u) = lj.energy_virial(r * r);
-            assert!(close(u, lj_u(r) - lj_u(8.5)) && close(vir, lj_vir(r)), "LJ at {r}");
+            assert!(
+                close(u, lj_u(r) - lj_u(8.5)) && close(vir, lj_vir(r)),
+                "LJ at {r}"
+            );
             if r < 6.0 {
                 let (_, u) = ForceField::WangFrenkel(wf).energy_virial(r * r);
                 assert!(close(u, wf_u(r)), "WF at {r}");

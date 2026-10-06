@@ -124,7 +124,10 @@ mod tests {
         assert_eq!(wf.energy_virial(wf.cutoff * wf.cutoff * 1.1), (0.0, 0.0));
         let (v_mid, u_mid) = wf.energy_virial(5.0 * 5.0);
         assert!(u_mid < 0.0);
-        assert!(v_mid < 0.0, "at the minimum the virial is zero, and it is negative on the attractive slope");
+        assert!(
+            v_mid < 0.0,
+            "at the minimum the virial is zero, and it is negative on the attractive slope"
+        );
         let (v_in, u_in) = wf.energy_virial(2.0 * 2.0);
         assert!(u_in > 0.0);
         assert!(v_in > 0.0);

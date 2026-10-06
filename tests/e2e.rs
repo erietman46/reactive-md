@@ -23,9 +23,11 @@ const ARGON_LJ: &str = r#",
             "Mass": 39.948,
             "ForceField": {
                 "Potential": "LennardJones",
-                "Epsilon": 119.8,
-                "Sigma": 3.405,
-                "Cutoff": 8.5
+                "Parameters": {
+                    "Epsilon": 119.8,
+                    "Sigma": 3.405,
+                    "Cutoff": 8.5
+                }
             }"#;
 
 /// 256 argon particles: the particle count of every case, as in
@@ -391,9 +393,11 @@ fn wang_frenkel_potential() {
             "Mass": 39.948,
             "ForceField": {
                 "Potential": "WangFrenkel",
-                "Epsilon": 119.8,
-                "Sigma": 3.405,
-                "Cutoff": 6.0
+                "Parameters": {
+                    "Epsilon": 119.8,
+                    "Sigma": 3.405,
+                    "Cutoff": 6.0
+                }
             }"#,
     );
     let (dir, stdout) = run_case(
@@ -665,9 +669,11 @@ const AR_XE_COMPONENTS: &str = r#"[
             "Mass": 39.948,
             "ForceField": {
                 "Potential": "LennardJones",
-                "Epsilon": 119.8,
-                "Sigma": 3.405,
-                "Cutoff": 8.5
+                "Parameters": {
+                    "Epsilon": 119.8,
+                    "Sigma": 3.405,
+                    "Cutoff": 8.5
+                }
             }
         },
         {
@@ -679,9 +685,11 @@ const AR_XE_COMPONENTS: &str = r#"[
             "Mass": 131.29,
             "ForceField": {
                 "Potential": "LennardJones",
-                "Epsilon": 229.0,
-                "Sigma": 4.1,
-                "Cutoff": 8.5
+                "Parameters": {
+                    "Epsilon": 229.0,
+                    "Sigma": 4.1,
+                    "Cutoff": 8.5
+                }
             }
         }
     ]"#;
@@ -811,12 +819,12 @@ fn muvt_mixture_inserts_both_species() {
     ]"#;
     let input = mixture_json("MuVT", systems, 0, 0)
         .replace(
-            "\"Cutoff\": 8.5\n            }\n        },",
-            "\"Cutoff\": 8.5\n            },\n            \"Fugacity\": 1.0e7\n        },",
+            "\"Cutoff\": 8.5\n                }\n            }\n        },",
+            "\"Cutoff\": 8.5\n                }\n            },\n            \"Fugacity\": 1.0e7\n        },",
         )
         .replace(
-            "\"Cutoff\": 8.5\n            }\n        }",
-            "\"Cutoff\": 8.5\n            },\n            \"Fugacity\": 1.0e7\n        }",
+            "\"Cutoff\": 8.5\n                }\n            }\n        }",
+            "\"Cutoff\": 8.5\n                }\n            },\n            \"Fugacity\": 1.0e7\n        }",
         );
     let (dir, _stdout) = run_case("muvt_mixture", &input, &["results.csv", "coordnew.xyz"], false);
 
@@ -885,4 +893,30 @@ fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
         assert_eq!(attrs["unit"], hdf5_pure::AttrValue::String(unit.into()), "{path}");
     }
     assert!(!h5.dataset("results/cycle").unwrap().attrs().unwrap().contains_key("unit"));
+}
+
+#[test]
+fn kick_examples_run_and_pass_the_end_checks() {
+    // Both Kick examples (shortened): the run completes, the energy check
+    // passes (run_case), the running coordination numbers of the final
+    // state equal the full count, bonds have formed, and results.csv
+    // carries the mean coordination per cycle.
+    for (name, text) in [
+        ("kick_morse", include_str!("../examples/kick-morse.json")),
+        ("kick_wf", include_str!("../examples/kick-wf.json")),
+    ] {
+        let input = text
+            .replace("\"NumberOfCycles\": 1000", "\"NumberOfCycles\": 200")
+            .replace("\"NumberOfInitializationCycles\": 100", "\"NumberOfInitializationCycles\": 50")
+            .replace("\"InitializeFromScratch\": true,", "\"InitializeFromScratch\": true,\n  \"RandomSeed\": 5,");
+        let (dir, stdout) = run_case(name, &input, &["results.csv", "coordnew.xyz"], false);
+        assert!(report_value(&stdout, "Coord. Max Diff") < 1e-9, "{name}: running coordination drifted");
+        let mean = report_value(&stdout, "Coordination Sim.");
+        assert!(mean > 0.3 && mean < 1.2, "{name}: mean coordination {mean}");
+        let results = std::fs::read_to_string(dir.join("results.csv")).unwrap();
+        assert_eq!(
+            results.lines().next().unwrap(),
+            "cycle,rho_A^-3,energy_per_particle_K,pressure_Pa,coordination"
+        );
+    }
 }

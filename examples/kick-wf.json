@@ -1,0 +1,37 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Ensemble": "NVT",
+  "NumberOfCycles": 1000,
+  "NumberOfInitializationCycles": 100,
+  "InitializeFromScratch": true,
+  "Systems": [
+    {
+      "Type": "Box",
+      "BoxLengths": [30.0, 30.0, 30.0],
+      "ExternalTemperature": 300.0
+    }
+  ],
+  "Components": [
+    {
+      "Name": "NO2",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 256,
+      "TranslationProbability": 1.0,
+      "MaximumDisplacement": 0.5,
+      "ForceField": {
+        "Potential": "KickWF",
+        "Parameters": {
+          "BondDistance": 1.7,
+          "BondDepth": 12027.22,
+          "BondCutoffRatio": 2.0,
+          "BarrierDistance": 2.6,
+          "BarrierHeight": 1202.722,
+          "DispersionDistance": 3.5,
+          "DispersionDepth": 120.2722,
+          "DispersionCutoffRatio": 2.0,
+          "CoordinationStrength": 14359.6
+        }
+      }
+    }
+  ]
+}

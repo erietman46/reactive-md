@@ -76,6 +76,10 @@ impl Ensemble {
         // skins cover the rescales, the exact full scan otherwise.
         let (virnew1, unew1) = self.systems[0].etot_list(df[0]);
         let (virnew2, unew2) = self.systems[1].etot_list(df[1]);
+        // Plus the coordination energies of the rescaled boxes (Kick
+        // potentials, 0 otherwise): full recounts into the trial counts.
+        let unew1 = unew1 + self.systems[0].coordination_trial_volume();
+        let unew2 = unew2 + self.systems[1].coordination_trial_volume();
 
         let factor = gibbs_volume_factor(
             self.beta,
@@ -104,10 +108,12 @@ impl Ensemble {
             // tracks the new geometry.
             for (i, sys) in self.systems.iter_mut().enumerate() {
                 sys.note_volume_accepted(df[i]);
+                sys.coordination_commit();
             }
         } else {
             // Reject, restore coordinates.
             for (i, sys) in self.systems.iter_mut().enumerate() {
+                sys.coordination_restore();
                 sys.box_.set_length(boxold[i]);
                 for (p, &old) in sys.particles.iter_mut().zip(&old_positions[i]) {
                     p.position = old;
@@ -119,6 +125,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
+    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
     use super::gibbs_volume_factor;
     use crate::moves::testing::{first_draw, refresh};
     use crate::system::testing::test_gibbs_ensemble;
@@ -237,5 +244,19 @@ mod tests {
         let sampled = sum / count;
         let exact = (n1 + 1) as f64 / (n1 + n2 + 2) as f64;
         assert!((sampled - exact).abs() < 0.003, "<V1/V> = {sampled}, exact {exact}");
+    }
+
+    #[test]
+    fn kick_gibbs_volume_moves_keep_energy_and_coordination_exact() {
+        let mut s = test_kick_ensemble(&[25, 25], 17.0, 300.0, 5);
+        let (mut avd, mut avv) = ([0.0; 2], [0.0; 2]);
+        for _ in 0..300 {
+            for _ in 0..10 {
+                s.move_particle(&mut avd, 0.8);
+            }
+            s.volume_gibbs(&mut avv, 150.0);
+        }
+        assert!(avv[0] > 0.0 && avv[0] < avv[1], "{avv:?}");
+        check_kick_running_state(&s, "Gibbs volume");
     }
 }

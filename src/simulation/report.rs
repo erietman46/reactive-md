@@ -136,10 +136,14 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &FileSpec) {
 
 /// The end-of-run check of the energy calculation: the running
 /// (incrementally updated) energy and virial of every box against a full
-/// recomputation.
+/// recomputation. For a Kick potential the energy includes the
+/// coordination penalty, and the running coordination numbers of the
+/// final state are checked against a full count.
 pub fn energy_check(ens: &Ensemble) {
     for sys in &ens.systems {
         let (v, e) = sys.etot();
+        let counts = sys.coordination_counts();
+        let e = e + sys.coordination_energy(&counts);
 
         println!();
         println!("Box                  : {}", sys.id + 1);
@@ -159,6 +163,22 @@ pub fn energy_check(ens: &Ensemble) {
             "Virial Diff (%)      : {}",
             diff_percent(sys.vtotal, v, "K")
         );
+        if sys.coordination.is_some() {
+            let full = counts.iter().sum::<f64>() / 1.0f64.max(counts.len() as f64);
+            let max_diff = sys
+                .particles
+                .iter()
+                .zip(&counts)
+                .map(|(p, n)| (p.cn_old - n).abs())
+                .fold(0.0, f64::max);
+            println!("Coordination         : {full:.6e}");
+            println!("Coordination Sim.    : {:.6e}", sys.mean_coordination());
+            println!(
+                "Coordination Diff (%): {}",
+                diff_percent(sys.mean_coordination(), full, "")
+            );
+            println!("Coord. Max Diff      : {max_diff:.6e} (largest |running - full| of one particle)");
+        }
         println!();
     }
 }

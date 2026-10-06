@@ -81,7 +81,7 @@ impl Sampler {
             self.av1[0][j] += sys.etotal;
             if iensemble != 3 {
                 self.av1[1][j] += sys.npart() as f64 / (ens.beta * sys.box_.volume())
-                    + sys.vtotal / (3.0 * sys.box_.volume());
+                    + (sys.vtotal + sys.vcoord) / (3.0 * sys.box_.volume());
             }
             self.av1[2][j] += sys.density();
             self.av1[3][j] += sys.box_.volume();
@@ -122,6 +122,11 @@ impl Sampler {
                         ];
 
                         let (_vir, up) = ens.systems[j].epart_cells(position, s);
+                        // The coordination penalty of the test particle
+                        // (Kick potentials, 0 otherwise); never committed.
+                        let (dcoord, _) = ens.systems[j].coordination_trial_insert(position);
+                        ens.systems[j].coordination_restore();
+                        let up = up + dcoord;
 
                         self.avmu1[s][j] += ens.systems[j].box_.volume()
                             / ((ens.systems[j].npart_of_species(s) + 1) as f64)

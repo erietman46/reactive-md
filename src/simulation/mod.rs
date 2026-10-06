@@ -233,10 +233,14 @@ pub fn run(input: Settings) {
         panic!("Deltax Too Large !!!");
     }
 
+    // The start values: a full scan of the energy and, for a Kick
+    // potential, of the coordination numbers (whose penalty energy E_c is
+    // part of the running energy).
+    let coordination = ens.systems[0].coordination.is_some();
     for sys in &mut ens.systems {
         let (v, e) = sys.etot();
         sys.vtotal = v;
-        sys.etotal = e;
+        sys.etotal = e + sys.coordination_reset();
     }
 
     println!();
@@ -247,6 +251,11 @@ pub fn run(input: Settings) {
     println!("Initial Virial Box 1 : {} K", ens.systems[0].vtotal);
     if nbox == 2 {
         println!("Initial Virial Box 2 : {} K", ens.systems[1].vtotal);
+    }
+    if coordination {
+        for sys in &ens.systems {
+            println!("Initial Coord. Box {} : {}", sys.id + 1, sys.mean_coordination());
+        }
     }
     println!();
 
@@ -279,21 +288,20 @@ pub fn run(input: Settings) {
     // The per-cycle table: one named column (with its unit) per quantity
     // and box. results.csv is streamed row by row (watchable during a
     // run); the table also keeps the rows for the HDF5 output.
-    let names: Vec<String> = if nbox == 2 {
-        [
+    // A Kick potential adds the mean coordination number per box.
+    let mut names: Vec<&str> = if nbox == 2 {
+        vec![
             "rho_box1[A^-3]", "rho_box2[A^-3]",
             "energy_per_particle_box1[K]", "energy_per_particle_box2[K]",
             "pressure_box1[Pa]", "pressure_box2[Pa]",
         ]
-        .iter()
-        .map(|n| n.to_string())
-        .collect()
     } else {
-        ["rho[A^-3]", "energy_per_particle[K]", "pressure[Pa]"]
-            .iter()
-            .map(|n| n.to_string())
-            .collect()
+        vec!["rho[A^-3]", "energy_per_particle[K]", "pressure[Pa]"]
     };
+    if coordination {
+        names.extend(if nbox == 2 { vec!["coordination_box1", "coordination_box2"] } else { vec!["coordination"] });
+    }
+    let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     let mut results_table = Table::new(&[&["cycle".to_string()], names.as_slice()].concat());
     if let Some(f) = results.as_mut() {
         writeln!(f, "{}", results_table.csv_header()).unwrap();
@@ -339,6 +347,14 @@ pub fn run(input: Settings) {
         // SampleFrequency N, only every N-th cycle is sampled - a
         // statistics-vs-time trade-off (consecutive configurations are
         // correlated anyway).
+        // The coordination virial of the pressure, refreshed once per
+        // cycle (Kick potentials; 0 otherwise).
+        if coordination {
+            for sys in &mut ens.systems {
+                sys.coordination_virial_update();
+            }
+        }
+
         if icycle > input.ninit && (icycle - input.ninit) % input.sample_frequency == 0 {
             sampler.sample(&ens, input.ensemble.id());
 
@@ -356,9 +372,12 @@ pub fn run(input: Settings) {
         row.extend(ens.systems.iter().map(|s| {
             units::kelvin_per_a3_to_pressure_pa(
                 s.npart() as f64 / (ens.beta * s.box_.volume())
-                    + s.vtotal / (3.0 * s.box_.volume()),
+                    + (s.vtotal + s.vcoord) / (3.0 * s.box_.volume()),
             )
         }));
+        if coordination {
+            row.extend(ens.systems.iter().map(|s| s.mean_coordination()));
+        }
         if let Some(f) = results.as_mut() {
             writeln!(f, "{}", Table::csv_row(&row)).unwrap();
         }

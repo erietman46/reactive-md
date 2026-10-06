@@ -830,7 +830,7 @@ fn argon_boxes(counts: &[usize], box_len: f64, seed: u32) -> Ensemble {
                         ens.systems[b].add_particle(Particle::new(
                             "Ar",
                             position,
-                            component.force_field,
+                            component.force_field.clone(),
                             0,
                         ));
                         i += 1;

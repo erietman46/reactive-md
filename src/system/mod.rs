@@ -51,7 +51,8 @@ pub use particle::{Component, Particle};
 pub use simulation_box::SimulationBox;
 
 use crate::neighbors::VerletList;
-use crate::potentials::PairPotential;
+use crate::coordination::CoordinationPenalty;
+use crate::potentials::{ForceField, PairPotential};
 
 /// One simulation box with its particles: the per-box slice of the common
 /// block `/Mycomms/`. A system contains exactly one [`SimulationBox`].
@@ -82,6 +83,16 @@ pub struct System {
     pub etotal: f64,
     /// Total virial of the system in Kelvin (`Vtotal`).
     pub vtotal: f64,
+    /// The coordination penalty of a Kick component (`None` for every
+    /// other potential): the many-body term of `crate::coordination`.
+    pub coordination: Option<CoordinationPenalty>,
+    /// The coordination virial of the committed configuration, refreshed
+    /// once per cycle (0 without a coordination penalty). The pressure
+    /// uses `vtotal + vcoord`.
+    pub vcoord: f64,
+    /// The particles whose trial coordination (`cn_new`) the move in
+    /// progress has set: committed or restored when it ends.
+    pub cn_touched: Vec<usize>,
 }
 
 impl System {
@@ -96,6 +107,12 @@ impl System {
             verlet: VerletList::default(),
             etotal: 0.0,
             vtotal: 0.0,
+            coordination: match components {
+                [Component { force_field: ForceField::Kick(k), .. }] => Some(k.coordination),
+                _ => None,
+            },
+            vcoord: 0.0,
+            cn_touched: Vec::new(),
         }
     }
 

@@ -297,7 +297,7 @@ mod tests {
         // identical to the reference ForceField::energy_virial.
         let s = test_ensemble(2, 8.0, 1.0, 1);
         for i in 0..2 {
-            let ff = s.systems[0].particles[i].force_field;
+            let ff = s.systems[0].particles[i].force_field.clone();
             let reference = ff.energy_virial(1.0);
             let kernel = s.systems[0].pair_potentials[0][0].energy_virial(1.0);
             assert_eq!(kernel, reference, "particle {i}");

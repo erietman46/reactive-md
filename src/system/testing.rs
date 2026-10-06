@@ -123,7 +123,7 @@ pub fn argon(npart: usize, box_len: f64) -> Ensemble {
                         (iz as f64 + 0.5) * step,
                     ];
                     ens.systems[0]
-                        .add_particle(Particle::new("Ar", position, component.force_field, 0));
+                        .add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
                     i += 1;
                 }
             }
@@ -140,5 +140,74 @@ pub fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
         for c in &mut p.position {
             *c = (*c + (rng.random::<f64>() - 0.5) * amp).rem_euclid(bl);
         }
+    }
+}
+
+/// A Kick component (KickMorse with the explorer page's geometry; bond
+/// well 1.7 A, barrier 2.6 A, dispersion well 3.5 A, but a short
+/// dispersion tail: cut-off 3.98 A, so small boxes work) with energies of
+/// the order of `kt`, so bonds form and break at temperature `kt`: bond
+/// depth 2 kt, barrier 0.7 kt, dispersion depth 0.2 kt, coordination
+/// strength 3 kt.
+pub fn kick_component(kt: f64) -> Component {
+    use crate::coordination::CoordinationPenalty;
+    use crate::potentials::{Kick, KickBond};
+    let (r1, w) = CoordinationPenalty::page_switch(1.7, 2.6, 3.5);
+    let kick = Kick::new(
+        KickBond::Morse { beta: 2.5 },
+        1.7,
+        2.0 * kt,
+        2.6,
+        0.7 * kt,
+        None,
+        3.5,
+        0.2 * kt,
+        1.2,
+        CoordinationPenalty::new(3.0 * kt, r1, w, 0.05),
+    )
+    .unwrap();
+    Component {
+        name: "K".to_string(),
+        mass: 46.0,
+        force_field: ForceField::Kick(Box::new(kick)),
+    }
+}
+
+/// An ensemble of [`kick_component`] particles at temperature `temp`:
+/// `counts[b]` particles on a lattice in box `b` of edge `box_len`, with
+/// the running energy (pair + coordination) and counts initialized.
+pub fn test_kick_ensemble(counts: &[usize], box_len: f64, temp: f64, seed: u32) -> Ensemble {
+    let lengths: Vec<f64> = counts.iter().map(|_| box_len).collect();
+    let mut e = Ensemble::new(&lengths, temp, seed, &[kick_component(temp)]);
+    for (b, &n) in counts.iter().enumerate() {
+        for position in lattice(n, box_len) {
+            let particle = e.components[0].make_particle(position, 0);
+            e.systems[b].add_particle(particle);
+        }
+        let (v, u) = e.systems[b].etot();
+        e.systems[b].vtotal = v;
+        e.systems[b].etotal = u + e.systems[b].coordination_reset();
+    }
+    e
+}
+
+/// Check the running state of every box of a Kick ensemble against a full
+/// recomputation: energy (pair + coordination), coordination numbers, and
+/// no trial counts left over.
+pub fn check_kick_running_state(ens: &Ensemble, what: &str) {
+    for sys in &ens.systems {
+        let counts = sys.coordination_counts();
+        let e = sys.etot().1 + sys.coordination_energy(&counts);
+        assert!(
+            (sys.etotal - e).abs() < 1e-7 * (1.0 + e.abs()),
+            "{what}, box {}: running energy {} vs full {e}",
+            sys.id,
+            sys.etotal
+        );
+        for (i, (p, n)) in sys.particles.iter().zip(&counts).enumerate() {
+            assert!((p.cn_old - n).abs() < 1e-9, "{what}, box {}: particle {i} n {} vs {n}", sys.id, p.cn_old);
+            assert_eq!(p.cn_new, p.cn_old, "{what}: a trial count was left over");
+        }
+        assert!(sys.cn_touched.is_empty());
     }
 }

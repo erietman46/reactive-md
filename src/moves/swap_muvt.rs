@@ -80,6 +80,11 @@ impl Ensemble {
         self.ensure_list(0);
         let (virnew, unew) = self.systems[0].epart_cells(position, species);
 
+        // The coordination penalty (Kick potentials, 0 otherwise) joins
+        // the insertion energy.
+        let (dcoord, cn_new) = self.systems[0].coordination_trial_insert(position);
+        let unew = unew + dcoord;
+
         // FORTRAN: Dexp(-Beta*Unew)*Beta*Press*(Box(1)**3)/Dble(1+Npart)
         let factor = muvt_insertion_factor(
             self.beta,
@@ -97,13 +102,18 @@ impl Ensemble {
         if laccept {
             av[0] += 1.0;
 
-            let particle = self.components[species].make_particle(position, species);
+            let mut particle = self.components[species].make_particle(position, species);
+            particle.cn_old = cn_new;
+            particle.cn_new = cn_new;
             let sys = &mut self.systems[0];
 
             sys.etotal += unew;
             sys.vtotal += virnew;
 
+            sys.coordination_commit();
             sys.add_particle(particle);
+        } else {
+            self.systems[0].coordination_restore();
         }
     }
 
@@ -130,6 +140,11 @@ impl Ensemble {
         self.ensure_list(0);
         let (virold, uold) = self.systems[0].epart_list(ipart, position, species);
 
+        // The coordination penalty (Kick potentials, 0 otherwise): the
+        // removal changes E_c by dcoord, i.e. the energy by -(uold - dcoord).
+        let dcoord = self.systems[0].coordination_trial_remove(ipart);
+        let uold = uold - dcoord;
+
         // FORTRAN: Dble(Npart)/((Box(1)**3)*Press*Beta*Dexp(-Beta*Uold))
         let factor = muvt_removal_factor(
             self.beta,
@@ -149,14 +164,19 @@ impl Ensemble {
             sys.etotal -= uold;
             sys.vtotal -= virold;
 
-            // Move the last particle into the removed slot.
+            // Commit the neighbor counts while the indices still hold, then
+            // move the last particle into the removed slot.
+            sys.coordination_commit();
             sys.remove_particle(ipart);
+        } else {
+            self.systems[0].coordination_restore();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
     use super::{muvt_insertion_factor, muvt_removal_factor};
     use crate::potentials::ForceField;
     use crate::moves::testing::refresh;
@@ -333,5 +353,25 @@ mod tests {
         let (ar, xe) = (ar / n, xe / n);
         assert!((ar / 40.0 - 1.0).abs() < 0.03, "<N_Ar> = {ar}, exact 40");
         assert!((xe / 8.0 - 1.0).abs() < 0.05, "<N_Xe> = {xe}, exact 8");
+    }
+
+    #[test]
+    fn kick_muvt_moves_keep_energy_and_coordination_exact() {
+        let mut s = test_kick_ensemble(&[20], 14.0, 300.0, 4);
+        // An ideal-gas <N> of 20 in the 14 A box: f = 20 T / V.
+        let fugacity = [20.0 * 300.0 / 14f64.powi(3)];
+        let (mut avd, mut avs) = ([0.0; 2], [0.0; 2]);
+        for _ in 0..600 {
+            for _ in 0..5 {
+                s.move_particle(&mut avd, 0.8);
+            }
+            if s.random() < 0.5 {
+                s.swap_add(&mut avs, &fugacity);
+            } else {
+                s.swap_rem(&mut avs, &fugacity);
+            }
+        }
+        assert!(avs[0] > 0.0 && avs[0] < avs[1], "{avs:?}");
+        check_kick_running_state(&s, "muVT");
     }
 }

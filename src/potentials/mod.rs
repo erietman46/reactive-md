@@ -1,6 +1,6 @@
 //! The pair force fields of the particles, each potential in its own
-//! module ([`lennardjones`], [`wangfrenkel`]) so further potentials can
-//! be added the same way:
+//! module ([`lennardjones`], [`wangfrenkel`], [`kick`]) so further
+//! potentials can be added the same way:
 //!
 //! - [`ForceField`]: the force field every particle carries - an enum
 //!   over the implemented potentials, dispatching to the implementation
@@ -17,9 +17,11 @@
 //! Units are the RASPA3 unit system (see [`crate::units`]): `epsilon`
 //! in Kelvin, `sigma` and the cut-off radius in Angstrom.
 
+pub mod kick;
 pub mod lennardjones;
 pub mod wangfrenkel;
 
+pub use kick::{Kick, KickBond};
 pub use lennardjones::LennardJones;
 pub use wangfrenkel::WangFrenkel;
 
@@ -30,12 +32,17 @@ use crate::system::Component;
 /// [`crate::system::Particle`]); pair parameters follow the
 /// Lorentz-Berthelot combining rules (see [`ForceField::combine`]). The
 /// default is the pure Lennard-Jones fluid of the FORTRAN code.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ForceField {
     /// The 12-6 Lennard-Jones potential, shifted at the cut-off.
     LennardJones(LennardJones),
     /// The Wang-Frenkel potential (see [`WangFrenkel`]).
     WangFrenkel(WangFrenkel),
+    /// The Kick bond-barrier-dispersion potential with its coordination
+    /// penalty (KickMorse / KickWF, see [`Kick`]); single component only.
+    /// Boxed: every particle carries its force field, and the Kick
+    /// parameters would otherwise enlarge every particle of every run.
+    Kick(Box<Kick>),
 }
 
 impl Default for ForceField {
@@ -58,19 +65,21 @@ impl ForceField {
         ForceField::WangFrenkel(WangFrenkel::new(epsilon, sigma, cutoff))
     }
 
-    /// The well depth `epsilon` in Kelvin.
+    /// The well depth `epsilon` in Kelvin (Kick: the bond-well depth).
     pub fn epsilon(&self) -> f64 {
         match self {
             ForceField::LennardJones(lj) => lj.epsilon,
             ForceField::WangFrenkel(wf) => wf.epsilon,
+            ForceField::Kick(k) => k.bond_depth,
         }
     }
 
-    /// The size parameter `sigma` in Angstrom.
+    /// The size parameter `sigma` in Angstrom (Kick: the bond length).
     pub fn sigma(&self) -> f64 {
         match self {
             ForceField::LennardJones(lj) => lj.sigma,
             ForceField::WangFrenkel(wf) => wf.sigma,
+            ForceField::Kick(k) => k.bond_distance,
         }
     }
 
@@ -79,6 +88,7 @@ impl ForceField {
         match self {
             ForceField::LennardJones(lj) => lj.cutoff,
             ForceField::WangFrenkel(wf) => wf.cutoff,
+            ForceField::Kick(k) => k.cutoff(),
         }
     }
 
@@ -99,8 +109,11 @@ impl ForceField {
                     cutoff: x.cutoff.min(y.cutoff),
                 })
             }
+            // A Kick component is only simulated on its own (validated
+            // in the input), so it only meets itself.
+            (ForceField::Kick(x), ForceField::Kick(y)) if x == y => ForceField::Kick(x.clone()),
             _ => panic!(
-                "Mixing Lennard-Jones and Wang-Frenkel particles is not supported !!!"
+                "Mixing different potentials (or two different Kick potentials) is not supported !!!"
             ),
         }
     }
@@ -125,6 +138,7 @@ impl ForceField {
                 }
             }
             ForceField::WangFrenkel(wf) => wf.energy_virial(r2),
+            ForceField::Kick(k) => k.energy_virial(r2),
         }
     }
 }
@@ -164,6 +178,9 @@ pub enum PairPotential {
         /// Cut-off radius squared in Angstrom^2.
         rcutsq: f64,
     },
+    /// The Kick pair potential (see [`Kick`]); its coordination penalty
+    /// is the many-body part in `crate::coordination`.
+    Kick(Kick),
 }
 
 impl PairPotential {
@@ -182,6 +199,7 @@ impl PairPotential {
                 sigma2: wf.sigma * wf.sigma,
                 rcutsq: wf.cutoff * wf.cutoff,
             },
+            ForceField::Kick(k) => PairPotential::Kick(**k),
         }
     }
 
@@ -243,6 +261,7 @@ impl PairPotential {
                     (0.0, 0.0)
                 }
             }
+            PairPotential::Kick(k) => k.energy_virial(r2),
         }
     }
 
@@ -251,6 +270,7 @@ impl PairPotential {
         match self {
             PairPotential::LennardJones { rcutsq, .. }
             | PairPotential::WangFrenkel { rcutsq, .. } => rcutsq.sqrt(),
+            PairPotential::Kick(k) => k.cutoff(),
         }
     }
 }

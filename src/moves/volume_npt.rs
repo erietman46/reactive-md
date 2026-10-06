@@ -82,6 +82,9 @@ impl Ensemble {
         // Compute new energy: through the Verlet list when its skin
         // covers the rescale, the exact full scan otherwise.
         let (virnew, unew) = self.systems[0].etot_list(df);
+        // Plus the coordination energy of the rescaled box (Kick
+        // potentials, 0 otherwise): a full recount into the trial counts.
+        let unew = unew + self.systems[0].coordination_trial_volume();
 
         let factor = npt_volume_factor(
             self.beta,
@@ -107,9 +110,11 @@ impl Ensemble {
             // drift: the list stays valid, the drift bookkeeping
             // tracks the new geometry.
             sys.note_volume_accepted(df);
+            sys.coordination_commit();
         } else {
             // Reject, restore coordinates.
             let sys = &mut self.systems[0];
+            sys.coordination_restore();
             sys.box_.set_length(boxold);
             for (p, &old) in sys.particles.iter_mut().zip(&old_positions) {
                 p.position = old;
@@ -120,6 +125,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
+    use crate::system::testing::{check_kick_running_state, test_kick_ensemble};
     use super::npt_volume_factor;
     use crate::moves::testing::{first_draw, refresh, seed_with_first_draw_below};
     use crate::system::testing::test_ensemble;
@@ -266,5 +272,22 @@ mod tests {
         }
         let sampled = sum / count;
         assert!((sampled / mean_v - 1.0).abs() < 0.02, "<V> = {sampled}, exact {mean_v}");
+    }
+
+    #[test]
+    fn kick_volume_moves_keep_energy_and_coordination_exact() {
+        // Volume moves rescale every distance: the coordination numbers
+        // are recounted for the trial and committed or restored.
+        let mut s = test_kick_ensemble(&[30], 16.0, 300.0, 5);
+        let (mut avd, mut avv) = ([0.0; 2], [0.0; 2]);
+        for _ in 0..300 {
+            for _ in 0..10 {
+                s.move_particle(&mut avd, 0.8);
+            }
+            s.volume_npt(&mut avv, 150.0, 1.5);
+            assert!(s.systems[0].box_.length() > 12.2, "keep the box above twice the cut-off");
+        }
+        assert!(avv[0] > 0.0 && avv[0] < avv[1], "volume moves must be accepted and rejected: {avv:?}");
+        check_kick_running_state(&s, "NpT volume");
     }
 }

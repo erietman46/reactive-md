@@ -19,6 +19,12 @@ pub struct Particle {
     /// into the ensemble's `components` and the systems'
     /// `pair_potentials` table.
     pub species: usize,
+    /// The committed coordination number of the current configuration
+    /// (Kick potentials, see `crate::coordination`; 0 otherwise).
+    pub cn_old: f64,
+    /// The trial coordination number of the move in progress; equal to
+    /// `cn_old` outside a move.
+    pub cn_new: f64,
 }
 
 impl Particle {
@@ -31,6 +37,8 @@ impl Particle {
             mass: 1.0,
             force_field,
             species,
+            cn_old: 0.0,
+            cn_new: 0.0,
         }
     }
 }
@@ -64,8 +72,10 @@ impl Component {
             name: self.name.clone(),
             position,
             mass: self.mass,
-            force_field: self.force_field,
+            force_field: self.force_field.clone(),
             species,
+            cn_old: 0.0,
+            cn_new: 0.0,
         }
     }
 }
@@ -77,7 +87,7 @@ mod tests {
     #[test]
     fn particle_new_sets_the_properties() {
         let ff = ForceField::lennard_jones(0.5, 2.0, 3.0);
-        let p = Particle::new("Xe", [1.0, 2.0, 3.0], ff, 0);
+        let p = Particle::new("Xe", [1.0, 2.0, 3.0], ff.clone(), 0);
         assert_eq!(p.name, "Xe");
         assert_eq!(p.position, [1.0, 2.0, 3.0]);
         assert_eq!(p.mass, 1.0);

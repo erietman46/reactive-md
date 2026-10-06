@@ -120,7 +120,7 @@ fn argon_ensemble_in(box_len: f64, nbox: usize, nper_box: usize) -> Ensemble {
     let mut ens = Ensemble::new(&lengths, 87.3, 42, &[component.clone()]);
     for sys in ens.systems.iter_mut() {
         for position in lattice(nper_box, box_len) {
-            sys.add_particle(Particle::new("Ar", position, component.force_field, 0));
+            sys.add_particle(Particle::new("Ar", position, component.force_field.clone(), 0));
         }
     }
     ens

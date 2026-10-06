@@ -1,5 +1,6 @@
 /target
 .envrc
+.vscode
 
 # Regenerated simulation outputs (the Rust code writes lowercase names)
 results*

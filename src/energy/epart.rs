@@ -64,12 +64,10 @@ impl System {
 
         (vir, upot)
     }
-}
 
-// The fast probes served by the neighbor list and the cell grid of
-// `crate::neighbors` (the full scan above is their exact reference).
+    // The fast probes served by the neighbor list and the cell grid of
+    // `crate::neighbors` (the full scan above is their exact reference).
 
-impl System {
     /// The pair energy and virial of the particle with local index
     /// `index` probed at `position` (its own position, or a trial
     /// position of itself), gathered over its Verlet-list neighbors

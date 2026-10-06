@@ -54,13 +54,11 @@ impl System {
 
         (vir, upot)
     }
-}
 
-// The fast whole-box energy after a volume rescale, served by the
-// neighbor list and the cell grid of `crate::neighbors` (the full scan
-// above is its exact reference).
+    // The fast whole-box energy after a volume rescale, served by the
+    // neighbor list and the cell grid of `crate::neighbors` (the full scan
+    // above is its exact reference).
 
-impl System {
     /// The total energy and virial of this system gathered over the
     /// Verlet neighbor list instead of scanning all pairs: every
     /// unordered in-list pair is evaluated once (the list is symmetric,

@@ -17,12 +17,18 @@
 //! |----------------|------------|
 //! | `LennardJones` | `Epsilon`, `Sigma`, `Cutoff` (all optional: 1 K, 1 A, 2.5 A) |
 //! | `WangFrenkel`  | `Epsilon`, `Sigma`, `Cutoff` (as above; `Cutoff` > `Sigma`) |
-//! | `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta`, `BarrierDistance`, `BarrierHeight`, `BarrierCurvature`*, `DispersionDistance`, `DispersionDepth`, `DispersionCutoffRatio`, `CoordinationStrength`, `SwitchMidpoint`*, `SwitchWidth`*, `PenaltyWidth`* |
+//! | `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta`, `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`*, `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 //! | `KickWF`       | as `KickMorse`, with `BondCutoffRatio` in place of `BondBeta` |
 //!
-//! `*` optional: `BarrierCurvature` and the switch (`SwitchMidpoint`,
-//! `SwitchWidth`) default to the explorer page's automatic choices,
-//! `PenaltyWidth` to 0.05. Units: energies in Kelvin (kJ/mol x 120.2722),
+//! For the Kick potentials `Epsilon`, `Sigma` and `Cutoff` are the
+//! Wang-Frenkel parameters of the dispersion well (its cut-off is the
+//! cut-off of the potential), `BarrierSigma` is the position of the
+//! barrier top. The coordination switch runs from 1 at
+//! `SwitchCutoff - SwitchWidth` (which must not lie inside `BondDistance`:
+//! a bond counts fully) to 0 at `SwitchCutoff`; `PenaltyWidth` and
+//! `CoordinationStrength` are `delta` and `lambda` of the penalty.
+//! `*` optional: `BarrierCurvature` defaults to the explorer page's
+//! automatic choice. Units: energies in Kelvin (kJ/mol x 120.2722),
 //! distances in Angstrom, `BondBeta` in 1/Angstrom, `BarrierCurvature` in
 //! K/Angstrom^2. The Kick potentials are single component only.
 
@@ -64,20 +70,19 @@ pub struct KickMorseParams {
     pub bond_depth: f64,
     /// The Morse `beta` in 1/Angstrom.
     pub bond_beta: f64,
-    pub barrier_distance: f64,
+    /// The position of the barrier top.
+    pub barrier_sigma: f64,
     pub barrier_height: f64,
     #[serde(default)]
     pub barrier_curvature: Option<f64>,
-    pub dispersion_distance: f64,
-    pub dispersion_depth: f64,
-    pub dispersion_cutoff_ratio: f64,
+    /// The Wang-Frenkel dispersion well: depth, sigma, cut-off.
+    pub epsilon: f64,
+    pub sigma: f64,
+    pub cutoff: f64,
     /// The penalty strength `lambda_c` in Kelvin.
     pub coordination_strength: f64,
-    #[serde(default)]
-    pub switch_midpoint: Option<f64>,
-    #[serde(default)]
-    pub switch_width: Option<f64>,
-    #[serde(default = "default_penalty_width")]
+    pub switch_cutoff: f64,
+    pub switch_width: f64,
     pub penalty_width: f64,
 }
 
@@ -89,35 +94,34 @@ pub struct KickWfParams {
     pub bond_depth: f64,
     /// `r_c / sigma_b` of the bond Wang-Frenkel well.
     pub bond_cutoff_ratio: f64,
-    pub barrier_distance: f64,
+    /// The position of the barrier top.
+    pub barrier_sigma: f64,
     pub barrier_height: f64,
     #[serde(default)]
     pub barrier_curvature: Option<f64>,
-    pub dispersion_distance: f64,
-    pub dispersion_depth: f64,
-    pub dispersion_cutoff_ratio: f64,
+    /// The Wang-Frenkel dispersion well: depth, sigma, cut-off.
+    pub epsilon: f64,
+    pub sigma: f64,
+    pub cutoff: f64,
     /// The penalty strength `lambda_c` in Kelvin.
     pub coordination_strength: f64,
-    #[serde(default)]
-    pub switch_midpoint: Option<f64>,
-    #[serde(default)]
-    pub switch_width: Option<f64>,
-    #[serde(default = "default_penalty_width")]
+    pub switch_cutoff: f64,
+    pub switch_width: f64,
     pub penalty_width: f64,
 }
 
 /// The parameters both Kick potentials share: barrier, dispersion well
 /// and coordination penalty.
 struct KickCommon {
-    barrier_distance: f64,
+    barrier_sigma: f64,
     barrier_height: f64,
     barrier_curvature: Option<f64>,
-    dispersion_distance: f64,
-    dispersion_depth: f64,
-    dispersion_cutoff_ratio: f64,
+    epsilon: f64,
+    sigma: f64,
+    cutoff: f64,
     coordination_strength: f64,
-    switch_midpoint: Option<f64>,
-    switch_width: Option<f64>,
+    switch_cutoff: f64,
+    switch_width: f64,
     penalty_width: f64,
 }
 
@@ -125,22 +129,18 @@ struct KickCommon {
 macro_rules! kick_common {
     ($p:expr) => {
         KickCommon {
-            barrier_distance: $p.barrier_distance,
+            barrier_sigma: $p.barrier_sigma,
             barrier_height: $p.barrier_height,
             barrier_curvature: $p.barrier_curvature,
-            dispersion_distance: $p.dispersion_distance,
-            dispersion_depth: $p.dispersion_depth,
-            dispersion_cutoff_ratio: $p.dispersion_cutoff_ratio,
+            epsilon: $p.epsilon,
+            sigma: $p.sigma,
+            cutoff: $p.cutoff,
             coordination_strength: $p.coordination_strength,
-            switch_midpoint: $p.switch_midpoint,
+            switch_cutoff: $p.switch_cutoff,
             switch_width: $p.switch_width,
             penalty_width: $p.penalty_width,
         }
     };
-}
-
-fn default_penalty_width() -> f64 {
-    0.05
 }
 
 /// The pair potential of a component, selected with the `Potential` key,
@@ -220,14 +220,7 @@ impl PotentialParams {
 
 /// A Kick force field from its parameters.
 fn kick(bond: KickBond, bond_distance: f64, bond_depth: f64, c: KickCommon) -> Result<ForceField, String> {
-    let (page_midpoint, page_width) =
-        CoordinationPenalty::page_switch(bond_distance, c.barrier_distance, c.dispersion_distance);
-    let penalty = CoordinationPenalty::new(
-        c.coordination_strength,
-        c.switch_midpoint.unwrap_or(page_midpoint),
-        c.switch_width.unwrap_or(page_width),
-        c.penalty_width,
-    );
+    let penalty = CoordinationPenalty::new(c.coordination_strength, c.switch_cutoff, c.switch_width, c.penalty_width);
     if !(penalty.lambda >= 0.0) {
         return Err("Error Kick !!! CoordinationStrength must not be negative".to_string());
     }
@@ -238,12 +231,12 @@ fn kick(bond: KickBond, bond_distance: f64, bond_depth: f64, c: KickCommon) -> R
         bond,
         bond_distance,
         bond_depth,
-        c.barrier_distance,
+        c.barrier_sigma,
         c.barrier_height,
         c.barrier_curvature,
-        c.dispersion_distance,
-        c.dispersion_depth,
-        c.dispersion_cutoff_ratio,
+        c.epsilon,
+        c.sigma,
+        c.cutoff,
         penalty,
     )?;
     Ok(ForceField::Kick(Box::new(kick)))

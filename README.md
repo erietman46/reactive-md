@@ -46,32 +46,40 @@ parameter names (anything else is an input error):
 |----------------|---------------------------|
 | `LennardJones` | `Epsilon`\* (K), `Sigma`\* (A), `Cutoff`\* (A) - defaults 1 K, 1 A, 2.5 A |
 | `WangFrenkel`  | as `LennardJones`; `Cutoff` > `Sigma` |
-| `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierDistance`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `DispersionDistance`, `DispersionDepth`, `DispersionCutoffRatio`, `CoordinationStrength`, `SwitchMidpoint`\*, `SwitchWidth`\*, `PenaltyWidth`\* |
+| `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF`       | as `KickMorse`, with `BondCutoffRatio` (r_c/sigma of the bond well) in place of `BondBeta` |
 
 ### Kick potentials (KickMorse, KickWF)
 
 "Potential 1" of the pair potential explorer: a chemical bond well
 (Morse or Wang-Frenkel, minimum `-BondDepth` at `BondDistance`), a
-barrier (`BarrierHeight` at `BarrierDistance`, curvature
-`BarrierCurvature`) and a Wang-Frenkel dispersion well
-(`-DispersionDepth` at `DispersionDistance`, zero at its cut-off
-`DispersionCutoffRatio x sigma_f`), joined by C² quintic Hermite
+barrier (`BarrierHeight` at `BarrierSigma`, curvature
+`BarrierCurvature`) and a Wang-Frenkel dispersion well (`Epsilon`,
+`Sigma`, `Cutoff` as in the `WangFrenkel` potential: minimum `-Epsilon`
+at `Cutoff sqrt(3 / (1 + 2 (Cutoff/Sigma)^2))`, zero at `Cutoff`, the
+cut-off of the potential), joined by C² quintic Hermite
 segments - plus a coordination penalty that allows one bond per particle
 but not more:
 
 ```text
-n_i = sum_j s(r_ij)              s: Hermite switch, 1 below SwitchMidpoint - SwitchWidth/2, 0 beyond + SwitchWidth/2
+n_i = sum_j s(r_ij)              s: Hermite switch, 1 below SwitchCutoff - SwitchWidth, 0 beyond SwitchCutoff
 E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   P(n) = (n-1)^2 (1 + tanh((n-1)/PenaltyWidth))/2
 ```
 
 - Energies in Kelvin (the explorer's kJ/mol x 120.2722), distances in A.
-- Optional parameters take the explorer's automatic choices:
-  `BarrierCurvature` the middle of the range that keeps both segments
-  monotonic, the switch from `BondDistance - 0.1` to
-  `min(BarrierDistance + 0.2, DispersionDistance - 0.3)`, `PenaltyWidth`
-  0.05. `CoordinationStrength` is required - take the explorer's
-  suggested value.
+- Only `BarrierCurvature` is optional: it defaults to the explorer's
+  automatic choice, the middle of the range that keeps both segments
+  monotonic. The four penalty settings (`SwitchCutoff`, `SwitchWidth`,
+  `PenaltyWidth`, `CoordinationStrength`) have no defaults.
+- A bond counts fully: `SwitchCutoff - SwitchWidth` must not lie inside
+  `BondDistance` (`s(r_b) = 1`), and `SwitchCutoff` not beyond `Cutoff`.
+- The initial configuration (`InitializeFromScratch`) is built from
+  monomers and dimers: each box gets the dimer fraction `x` of the ideal
+  equilibrium `2M <-> D` at its density `rho` and the temperature,
+  `2 K rho (1 - x)^2 = x` with `K = int_0^BarrierSigma 4 pi r^2
+  exp(-u(r)/T) dr`. Dimers (at `BondDistance`, random orientation) and
+  monomers are placed as units with no particle of another unit within
+  the switch, so no overlap removal changes that ratio.
 - Single component only; all ensembles. The coordination numbers are
   kept like the energy: a full count at the start (`Initial Coord.`),
   running updates by every move (each particle stores its committed

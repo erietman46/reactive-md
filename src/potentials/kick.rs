@@ -10,7 +10,7 @@
 //! | `r <= r_b`        | the bond well: Morse (KickMorse) or Wang-Frenkel (KickWF), minimum `-eps_b` at `r_b` |
 //! | `r_b < r < r_h`   | quintic Hermite from `(r_b, -eps_b, k_b)` to `(r_h, E_h, -k_h)` |
 //! | `r_h <= r < r_f`  | quintic Hermite from `(r_h, E_h, -k_h)` to `(r_f, -eps_f, k_f)` |
-//! | `r >= r_f`        | the dispersion well: Wang-Frenkel, minimum `-eps_f` at `r_f`, zero (with zero force) at its cut-off |
+//! | `r >= r_f`        | the dispersion well: Wang-Frenkel (`eps_f`, `sigma_f`, cut-off `r_c`), minimum `-eps_f` at `r_f = r_c sqrt(3 / (1 + 2 (r_c/sigma_f)^2))`, zero (with zero force) at `r_c` |
 //!
 //! Each segment matches value, slope (zero: all four points are extrema)
 //! and curvature at both ends, so `u` is C² everywhere. Energies are in
@@ -46,19 +46,18 @@ pub struct Kick {
     pub barrier_height: f64,
     /// `k_h`: the curvature at the barrier top (positive), K / Angstrom^2.
     pub barrier_curvature: f64,
-    /// `r_f`: the position of the dispersion minimum, Angstrom.
+    /// `r_f`: the position of the dispersion minimum (derived from the
+    /// Wang-Frenkel well), Angstrom.
     pub dispersion_distance: f64,
-    /// `eps_f`: the dispersion-well depth, Kelvin.
+    /// `eps_f`: the dispersion-well depth (the Wang-Frenkel epsilon), Kelvin.
     pub dispersion_depth: f64,
-    /// `r_c / sigma_f` of the dispersion Wang-Frenkel well.
-    pub dispersion_cutoff_ratio: f64,
     /// The coordination penalty of the many-body term.
     pub coordination: CoordinationPenalty,
     // Derived by `new`:
     /// The bond Wang-Frenkel well (KickWF only, unused for KickMorse).
     bond_wf: WangFrenkel,
     /// The dispersion Wang-Frenkel well; its cut-off is the cut-off of `u`.
-    dispersion_wf: WangFrenkel,
+    pub dispersion_wf: WangFrenkel,
     /// `k_b = u''(r_b)` and `k_f = u''(r_f)`.
     bond_curvature: f64,
     dispersion_curvature: f64,
@@ -71,7 +70,8 @@ impl Kick {
     /// A Kick potential. `barrier_curvature: None` picks `k_h` like the
     /// explorer page: the middle of the range that keeps both Hermite
     /// segments monotonic (searched on the page's grid in kJ/mol, so the
-    /// value matches the page). Errors on an inconsistent geometry.
+    /// value matches the page). The dispersion well is the Wang-Frenkel
+    /// well `(eps_f, sigma_f, r_c)`. Errors on an inconsistent geometry.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         bond: KickBond,
@@ -80,16 +80,16 @@ impl Kick {
         barrier_distance: f64,
         barrier_height: f64,
         barrier_curvature: Option<f64>,
-        dispersion_distance: f64,
         dispersion_depth: f64,
-        dispersion_cutoff_ratio: f64,
+        dispersion_sigma: f64,
+        dispersion_cutoff: f64,
         coordination: CoordinationPenalty,
     ) -> Result<Kick, String> {
         let positive = [
             ("BondDistance", bond_distance),
             ("BondDepth", bond_depth),
-            ("DispersionDistance", dispersion_distance),
-            ("DispersionDepth", dispersion_depth),
+            ("Epsilon", dispersion_depth),
+            ("Sigma", dispersion_sigma),
         ];
         for (name, value) in positive {
             if !(value > 0.0) {
@@ -105,18 +105,19 @@ impl Kick {
             }
             _ => {}
         }
-        if !(dispersion_cutoff_ratio > 1.0) {
-            return Err("Error Kick !!! DispersionCutoffRatio must be larger than 1".to_string());
+        if !(dispersion_cutoff > dispersion_sigma) {
+            return Err("Error Kick !!! The Cutoff must be larger than Sigma".to_string());
         }
+        let x = dispersion_cutoff / dispersion_sigma;
+        let dispersion_distance = dispersion_cutoff * (3.0 / (1.0 + 2.0 * x * x)).sqrt();
         if !(bond_distance < barrier_distance && barrier_distance < dispersion_distance) {
-            return Err(
-                "Error Kick !!! Need BondDistance < BarrierDistance < DispersionDistance".to_string(),
-            );
+            return Err(format!(
+                "Error Kick !!! Need BondDistance < BarrierSigma < {dispersion_distance} A (the dispersion minimum, from Sigma and Cutoff)"
+            ));
         }
         if !(barrier_height > -bond_depth && barrier_height > -dispersion_depth) {
             return Err(
-                "Error Kick !!! The BarrierHeight must lie above both wells (> -BondDepth and > -DispersionDepth)"
-                    .to_string(),
+                "Error Kick !!! The BarrierHeight must lie above both wells (> -BondDepth and > -Epsilon)".to_string(),
             );
         }
 
@@ -125,7 +126,7 @@ impl Kick {
             // Unused for Morse: any valid well.
             KickBond::Morse { .. } => WangFrenkel::new(1.0, 1.0, 2.0),
         };
-        let dispersion_wf = wf_at_minimum(dispersion_distance, dispersion_depth, dispersion_cutoff_ratio);
+        let dispersion_wf = WangFrenkel::new(dispersion_depth, dispersion_sigma, dispersion_cutoff);
         let bond_curvature = match bond {
             KickBond::Morse { beta } => 2.0 * bond_depth * beta * beta,
             KickBond::WangFrenkel { .. } => wf_curvature(&bond_wf, bond_distance),
@@ -141,7 +142,6 @@ impl Kick {
             barrier_curvature: 0.0,
             dispersion_distance,
             dispersion_depth,
-            dispersion_cutoff_ratio,
             coordination,
             bond_wf,
             dispersion_wf,
@@ -165,9 +165,16 @@ impl Kick {
         }
         if !(coordination.reach() <= kick.cutoff()) {
             return Err(format!(
-                "Error Kick !!! The coordination switch reaches {} A, beyond the cut-off {} A: lower SwitchMidpoint + SwitchWidth/2",
+                "Error Kick !!! The SwitchCutoff {} A lies beyond the Cutoff {} A",
                 coordination.reach(),
                 kick.cutoff()
+            ));
+        }
+        // A bonded pair counts fully: s(r_b) = 1.
+        if !(coordination.start() >= bond_distance) {
+            return Err(format!(
+                "Error Kick !!! SwitchCutoff - SwitchWidth = {} A lies inside the BondDistance {bond_distance} A: a bond must count fully (s(r_b) = 1)",
+                coordination.start()
             ));
         }
         Ok(kick)
@@ -297,7 +304,7 @@ fn hermite(t: f64, e1: f64, e2: f64, c1: f64, c2: f64, l: f64) -> (f64, f64) {
 
 /// The Wang-Frenkel well with its minimum `-eps` at `r_min` and
 /// `r_c / sigma = x` (the page's `wfPar`).
-fn wf_at_minimum(r_min: f64, eps: f64, x: f64) -> WangFrenkel {
+pub(crate) fn wf_at_minimum(r_min: f64, eps: f64, x: f64) -> WangFrenkel {
     let sigma = r_min / (x * (3.0 / (1.0 + 2.0 * x * x)).sqrt());
     WangFrenkel::new(eps, sigma, x * sigma)
 }
@@ -324,11 +331,12 @@ fn wf_curvature(wf: &WangFrenkel, r: f64) -> f64 {
 pub(crate) mod tests {
     use super::*;
 
-    /// The explorer page's defaults (kJ/mol there) in Kelvin; the
-    /// switch is the page's automatic one for these wells (r1 = 2.2,
-    /// W = 1.2, delta = 0.05).
+    /// The explorer page's defaults (kJ/mol there) in Kelvin: the
+    /// dispersion minimum at 3.5 A with r_c / sigma = 2. The switch runs
+    /// from 1.8 A (beyond the bond length) to 2.8 A, delta = 0.05.
     pub(crate) fn page_kick(bond: KickBond, kh: Option<f64>) -> Kick {
         let k = KELVIN_PER_KJ_PER_MOL;
+        let wf = wf_at_minimum(3.5, 1.0 * k, 2.0);
         Kick::new(
             bond,
             1.7,
@@ -336,10 +344,10 @@ pub(crate) mod tests {
             2.6,
             10.0 * k,
             kh,
-            3.5,
-            1.0 * k,
-            2.0,
-            CoordinationPenalty::new(50.0 * k, 2.2, 1.2, 0.05),
+            wf.epsilon,
+            wf.sigma,
+            wf.cutoff,
+            CoordinationPenalty::new(50.0 * k, 2.8, 1.0, 0.05),
         )
         .unwrap()
     }
@@ -439,16 +447,25 @@ pub(crate) mod tests {
 
     #[test]
     fn inconsistent_geometries_are_rejected() {
-        let pen = CoordinationPenalty::new(1.0, 2.2, 1.2, 0.05);
+        let pen = CoordinationPenalty::new(1.0, 2.8, 1.0, 0.05);
         let morse = KickBond::Morse { beta: 2.5 };
+        // The page's dispersion well: minimum at 3.5 A, cut-off 6.06 A.
+        let wf = wf_at_minimum(3.5, 1.0, 2.0);
+        let (s, c) = (wf.sigma, wf.cutoff);
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, c, pen).is_ok());
         // Barrier outside the wells.
-        assert!(Kick::new(morse, 1.7, 100.0, 3.6, 10.0, None, 3.5, 1.0, 2.0, pen).is_err());
+        assert!(Kick::new(morse, 1.7, 100.0, 3.6, 10.0, None, 1.0, s, c, pen).is_err());
         // Barrier below the bond well.
-        assert!(Kick::new(morse, 1.7, 100.0, 2.6, -200.0, None, 3.5, 1.0, 2.0, pen).is_err());
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, -200.0, None, 1.0, s, c, pen).is_err());
         // A curvature that makes a segment non-monotonic.
-        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, Some(1.0e6), 3.5, 1.0, 2.0, pen).is_err());
-        // A switch reaching beyond the cut-off (6.06 A).
-        let wide = CoordinationPenalty::new(1.0, 6.0, 1.0, 0.05);
-        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 3.5, 1.0, 2.0, wide).is_err());
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, Some(1.0e6), 1.0, s, c, pen).is_err());
+        // A cut-off below sigma.
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, 0.9 * s, pen).is_err());
+        // A switch reaching beyond the cut-off.
+        let wide = CoordinationPenalty::new(1.0, 7.0, 1.0, 0.05);
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, c, wide).is_err());
+        // A switch starting inside the bond length: s(r_b) < 1.
+        let early = CoordinationPenalty::new(1.0, 2.8, 1.2, 0.05);
+        assert!(Kick::new(morse, 1.7, 100.0, 2.6, 10.0, None, 1.0, s, c, early).is_err());
     }
 }

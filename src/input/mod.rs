@@ -674,8 +674,9 @@ mod tests {
         )
     }
 
-    /// The KickMorse parameters of the explorer page's defaults (Kelvin).
-    const KICK: &str = r#""BondDistance": 1.7, "BondDepth": 12027.22, "BarrierDistance": 2.6, "BarrierHeight": 1202.722, "DispersionDistance": 3.5, "DispersionDepth": 120.2722, "DispersionCutoffRatio": 2.0, "CoordinationStrength": 5000.0"#;
+    /// The Kick parameters of the explorer page's defaults (Kelvin; the
+    /// dispersion minimum at 3.5 A) without the bond-well shape.
+    const KICK: &str = r#""BondDistance": 1.7, "BondDepth": 12027.22, "BarrierSigma": 2.6, "BarrierHeight": 1202.722, "Epsilon": 120.2722, "Sigma": 3.031088913245535, "Cutoff": 6.06217782649107, "CoordinationStrength": 5000.0, "SwitchCutoff": 2.8, "SwitchWidth": 1.0, "PenaltyWidth": 0.05"#;
 
     #[test]
     fn kick_potentials_are_read_with_their_own_parameters() {
@@ -688,9 +689,11 @@ mod tests {
                 panic!("{potential} must give a Kick force field");
             };
             assert_eq!(kick.coordination.lambda, 5000.0);
-            // The optional parameters take the explorer page's choices.
-            assert_eq!((kick.coordination.midpoint, kick.coordination.width), (2.2, 1.2));
+            assert_eq!((kick.coordination.cutoff, kick.coordination.width), (2.8, 1.0));
             assert_eq!(kick.coordination.delta, 0.05);
+            assert!((kick.dispersion_distance - 3.5).abs() < 1e-12);
+            assert_eq!(kick.cutoff(), 6.06217782649107);
+            // The optional barrier curvature takes the explorer page's choice.
             assert!(kick.barrier_curvature > 0.0);
             let expected_bond = if potential == "KickMorse" {
                 crate::potentials::KickBond::Morse { beta: 2.5 }
@@ -718,10 +721,10 @@ mod tests {
             &format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondCutoffRatio": 2.0 }} }}"#),
             "unknown field `BondCutoffRatio`",
         );
-        // A Lennard-Jones parameter in a Kick potential, and a required one missing.
+        // An old Kick name, and a required one missing.
         rejected(
-            &format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "Sigma": 1.0 }} }}"#),
-            "unknown field `Sigma`",
+            &format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierDistance": 2.6 }} }}"#),
+            "unknown field `BarrierDistance`",
         );
         rejected(
             r#"{ "Potential": "KickMorse", "Parameters": { "BondDistance": 1.7, "BondBeta": 2.5 } }"#,

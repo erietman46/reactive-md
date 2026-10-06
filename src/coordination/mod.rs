@@ -2,7 +2,7 @@
 //! that lets every particle form one bond but not more.
 //!
 //! ```text
-//! s(r)  = smooth5((r - r1)/W + 1/2)   1 below r1 - W/2, 0 beyond r1 + W/2 (C²)
+//! s(r)  = smooth5((r - r_s)/W + 1)    1 below r_s - W, 0 beyond r_s (C²)
 //! n_i   = sum_j s(r_ij)                the coordination number of particle i
 //! E_c   = lambda sum_i [P(n_i) - P(0)] P(n) = (n - 1)^2 (1 + tanh((n - 1)/delta))/2
 //! ```
@@ -25,46 +25,40 @@
 
 use crate::system::System;
 
-/// The coordination penalty: strength `lambda` (Kelvin), switch midpoint
-/// `r1` and full width `w` (Angstrom), and the penalty width `delta`.
+/// The coordination penalty: strength `lambda` (Kelvin), the switch
+/// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
+/// up to `r_s - w`), and the penalty width `delta`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoordinationPenalty {
     pub lambda: f64,
-    pub midpoint: f64,
+    pub cutoff: f64,
     pub width: f64,
     pub delta: f64,
 }
 
 impl CoordinationPenalty {
-    pub fn new(lambda: f64, midpoint: f64, width: f64, delta: f64) -> CoordinationPenalty {
+    pub fn new(lambda: f64, cutoff: f64, width: f64, delta: f64) -> CoordinationPenalty {
         CoordinationPenalty {
             lambda,
-            midpoint,
+            cutoff,
             width,
             delta,
         }
     }
 
-    /// The explorer page's automatic switch for the wells: from 0.1 A
-    /// inside the bond length to 0.2 A past the barrier (but 0.3 A short
-    /// of the dispersion minimum), at least 0.2 A wide, both rounded to
-    /// 1e-3 A. Returns `(midpoint, width)`.
-    pub fn page_switch(bond_distance: f64, barrier_distance: f64, dispersion_distance: f64) -> (f64, f64) {
-        let round3 = |x: f64| (x * 1000.0).round() / 1000.0;
-        let start = bond_distance - 0.1;
-        let end = (barrier_distance + 0.2).min(dispersion_distance - 0.3);
-        let width = round3(0.2f64.max(end - start));
-        (round3(start + 0.5 * width), width)
-    }
-
     /// The distance beyond which a neighbor is not counted.
     pub fn reach(&self) -> f64 {
-        self.midpoint + 0.5 * self.width
+        self.cutoff
+    }
+
+    /// The distance up to which a neighbor counts fully (`s = 1`).
+    pub fn start(&self) -> f64 {
+        self.cutoff - self.width
     }
 
     /// The switch `s(r)` and `ds/dr`.
     pub fn switch(&self, r: f64) -> (f64, f64) {
-        let t = (r - self.midpoint) / self.width + 0.5;
+        let t = (r - self.cutoff) / self.width + 1.0;
         if t <= 0.0 {
             (1.0, 0.0)
         } else if t >= 1.0 {
@@ -95,7 +89,7 @@ impl CoordinationPenalty {
 }
 
 /// The minimum-image distance between two positions in a cubic box.
-fn distance(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
     let mut r2 = 0.0;
     for k in 0..3 {
         let d = a[k] - b[k];
@@ -322,7 +316,8 @@ mod tests {
 
     #[test]
     fn switch_and_penalty_match_the_explorer_page() {
-        let pen = CoordinationPenalty::new(1.0, 2.2, 1.2, 0.05);
+        // Cut-off 2.8, width 1.2: the page's switch with r1 = 2.2, W = 1.2.
+        let pen = CoordinationPenalty::new(1.0, 2.8, 1.2, 0.05);
         // smooth5((r - r1)/W + 1/2) from the page's JavaScript.
         for (r, s) in [(1.5, 1.0), (1.6, 1.0), (1.9, 0.8964843750000002), (2.2, 0.5), (2.5, 0.10351562500000022), (3.0, 0.0)] {
             assert!((pen.switch(r).0 - s).abs() < 1e-15, "s({r})");
@@ -332,8 +327,7 @@ mod tests {
             assert!((pen.penalty(n).0 - p).abs() < 1e-15, "P({n})");
         }
         assert!((pen.reach() - 2.8).abs() < 1e-12);
-        // The page's automatic switch for its default wells.
-        assert_eq!(CoordinationPenalty::page_switch(1.7, 2.6, 3.5), (2.2, 1.2));
+        assert!((pen.start() - 1.6).abs() < 1e-12);
         // The derivatives against central differences.
         let h = 1e-6;
         for x in [1.7, 2.0, 2.4, 2.7] {
@@ -367,15 +361,15 @@ mod tests {
     #[test]
     fn a_dimer_is_free_and_a_trimer_pays_about_lambda() {
         let lambda = page_kick(KickBond::Morse { beta: 2.5 }, None).coordination.lambda;
-        // The page's switch starts 0.1 A inside the bond length, so a
-        // bonded neighbor counts s(r_b) = 0.995, slightly below 1.
+        // The switch starts beyond the bond length: a bonded neighbor
+        // counts fully.
         let s_b = page_kick(KickBond::Morse { beta: 2.5 }, None).coordination.switch(1.7).0;
-        assert!((s_b - 0.995).abs() < 1e-3);
+        assert_eq!(s_b, 1.0);
         // A bonded pair: n = s(r_b) each, a vanishing penalty.
         let (ens, ec) = kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0]], 20.0);
         assert!((ens.systems[0].particles[0].cn_old - s_b).abs() < 1e-12);
-        assert!(ec.abs() < 1e-4 * lambda, "dimer E_c = {ec}");
-        // A linear trimer at the bond length: the middle one has n = 2 s(r_b)
+        assert_eq!(ec, 0.0, "dimer E_c");
+        // A linear trimer at the bond length: the middle one has n = 2
         // with P close to 1, so E_c is about lambda (the page's claim).
         let (ens, ec) = kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0], [8.4, 5.0, 5.0]], 20.0);
         assert!((ens.systems[0].particles[1].cn_old - 2.0 * s_b).abs() < 1e-12);

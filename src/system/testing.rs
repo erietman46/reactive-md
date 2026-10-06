@@ -148,11 +148,12 @@ pub fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
 /// dispersion tail: cut-off 3.98 A, so small boxes work) with energies of
 /// the order of `kt`, so bonds form and break at temperature `kt`: bond
 /// depth 2 kt, barrier 0.7 kt, dispersion depth 0.2 kt, coordination
-/// strength 3 kt.
+/// strength 3 kt; the switch runs from 1.8 A to 2.8 A.
 pub fn kick_component(kt: f64) -> Component {
     use crate::coordination::CoordinationPenalty;
+    use crate::potentials::kick::wf_at_minimum;
     use crate::potentials::{Kick, KickBond};
-    let (r1, w) = CoordinationPenalty::page_switch(1.7, 2.6, 3.5);
+    let wf = wf_at_minimum(3.5, 0.2 * kt, 1.2);
     let kick = Kick::new(
         KickBond::Morse { beta: 2.5 },
         1.7,
@@ -160,10 +161,10 @@ pub fn kick_component(kt: f64) -> Component {
         2.6,
         0.7 * kt,
         None,
-        3.5,
-        0.2 * kt,
-        1.2,
-        CoordinationPenalty::new(3.0 * kt, r1, w, 0.05),
+        wf.epsilon,
+        wf.sigma,
+        wf.cutoff,
+        CoordinationPenalty::new(3.0 * kt, 2.8, 1.0, 0.05),
     )
     .unwrap();
     Component {

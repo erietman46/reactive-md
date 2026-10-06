@@ -1,11 +1,18 @@
 /target
 .envrc
 
-# Regenerated simulation outputs
+# Regenerated simulation outputs (the Rust code writes lowercase names)
+results*
+rho*
+radial.csv
+flamegraph.svg
+traject.*
+coordold*
+coordnew*
+# the FORTRAN reference code still writes capitalized names
 Results
 Rho
 Radial
-flamegraph.svg
 Traject.*
 Coordold*
 Coordnew*

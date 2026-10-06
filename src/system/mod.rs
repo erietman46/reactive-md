@@ -79,6 +79,11 @@ pub struct System {
     /// source of truth. Rebuilt lazily: a dirty or stale list is
     /// rebuilt by the next `ensure_neighbor_list`.
     pub verlet: VerletList,
+    /// The Verlet list of the coordination switch (Kick potentials
+    /// only): the same maintenance as `verlet`, with the switch cut-off
+    /// in place of the pair cut-off - a much shorter list, which the
+    /// coordination counts walk (see `crate::neighbors`).
+    pub verlet_coord: VerletList,
     /// Total energy of the system in Kelvin (`Etotal`).
     pub etotal: f64,
     /// Total virial of the system in Kelvin (`Vtotal`).
@@ -105,6 +110,7 @@ impl System {
             particles: Vec::new(),
             pair_potentials: PairPotential::table(components),
             verlet: VerletList::default(),
+            verlet_coord: VerletList::default(),
             etotal: 0.0,
             vtotal: 0.0,
             coordination: match components {
@@ -133,9 +139,8 @@ impl System {
     /// reflects the packed array, so it is marked dirty (see
     /// `crate::neighbors`).
     pub fn add_particle(&mut self, particle: Particle) {
-        // The Verlet list is index-based and this appends - it goes
-        // stale; the cell grid folds the new particle in O(1) instead.
-        self.verlet.valid = false;
+        // The Verlet lists are index-based and this appends - they go
+        // stale; the cell grids fold the new particle in O(1) instead.
         self.particles.push(particle);
         self.note_inserted();
     }
@@ -145,7 +150,6 @@ impl System {
     /// the removed particle. The reordering invalidates the Verlet
     /// list; the cell grid is relinked in O(1) (see `crate::neighbors`).
     pub fn remove_particle(&mut self, index: usize) -> Particle {
-        self.verlet.valid = false;
         let removed = self.particles.swap_remove(index);
         self.note_removed(index);
         removed

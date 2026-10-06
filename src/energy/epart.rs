@@ -172,12 +172,7 @@ impl System {
     ) -> (f64, f64) {
         let nc = self.verlet.cell_nc;
         let reach = self.verlet.cell_reach;
-        let stencil = (2 * reach + 1) as f64;
-        if !self.verlet.grid_valid
-            || reach == 0
-            || nc < 2 * reach + 1
-            || (stencil / nc as f64).powi(3) >= self.verlet.max_stencil_fraction
-        {
+        if !self.verlet.grid_usable() {
             // Too coarse to help (or nothing built yet), or a stencil
             // that covers most of the box (the chain hops lose to the
             // sequential full scan): the full scan.

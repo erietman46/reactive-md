@@ -147,6 +147,20 @@
 //! full scan of [`System::etot`] - the driver's start and end audits
 //! always use that plain scan.
 //!
+//! # The coordination list
+//!
+//! A Kick system keeps a second [`VerletList`], `System::verlet_coord`,
+//! with the coordination switch cut-off in place of the pair cut-off.
+//! Both lists go through the same maintenance ([`VerletList::ensure`]
+//! and the `note_*` bookkeeping, called for both by the `System`
+//! methods): the same skin policy and drift counters, but each list
+//! rebuilds, and switches itself off by [`MAX_LIST_FRACTION`], on its
+//! own. Its radius is never larger than the pair list's, which gives
+//! three regimes: both lists on, only the coordination list on (a long
+//! dispersion cut-off - the pair probes then scan all particles, the
+//! coordination walks stay local), or both off. Other potentials never
+//! build it.
+//!
 //! # Files
 //!
 //! - this file: [`VerletList`] (the list and cell-grid storage) and the
@@ -154,6 +168,9 @@
 //! - `maintenance.rs`: keeping the list up to date - the skin policy,
 //!   `ensure_neighbor_list`, the rebuild and the `note_*` bookkeeping of
 //!   accepted moves, insertions and removals;
+//! - `query.rs`: walking the candidate neighbors of a probe or all
+//!   candidate pairs (`for_each_candidate`, `for_each_candidate_pair`),
+//!   for the coordination counts;
 //! - `tests.rs`: the tests of the list maintenance and the (ignored)
 //!   tuning experiments.
 //!
@@ -166,6 +183,7 @@
 use crate::system::System;
 
 mod maintenance;
+mod query;
 #[cfg(test)]
 mod tests;
 
@@ -323,6 +341,16 @@ impl VerletList {
     /// disables itself (see [`MAX_LIST_FRACTION`]). The ignored test
     /// `skin_tuning_experiment` re-measures the trade-off.
     pub const DEFAULT_SKIN_MOVES: f64 = 3.0;
+
+    /// Whether the cell grid serves probes: built and live, and fine
+    /// enough that its stencil beats the full scan.
+    pub fn grid_usable(&self) -> bool {
+        let stencil = (2 * self.cell_reach + 1) as f64;
+        self.grid_valid
+            && self.cell_reach > 0
+            && self.cell_nc > 2 * self.cell_reach
+            && (stencil / self.cell_nc as f64).powi(3) < self.max_stencil_fraction
+    }
 
     /// The number of neighbors of particle `index`.
     pub fn count(&self, index: usize) -> usize {

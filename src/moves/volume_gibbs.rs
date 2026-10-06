@@ -77,9 +77,9 @@ impl Ensemble {
         let (virnew1, unew1) = self.systems[0].etot_list(df[0]);
         let (virnew2, unew2) = self.systems[1].etot_list(df[1]);
         // Plus the coordination energies of the rescaled boxes (Kick
-        // potentials, 0 otherwise): full recounts into the trial counts.
-        let unew1 = unew1 + self.systems[0].coordination_trial_volume();
-        let unew2 = unew2 + self.systems[1].coordination_trial_volume();
+        // potentials, 0 otherwise): recounts into the trial counts.
+        let unew1 = unew1 + self.systems[0].coordination_trial_volume(df[0]);
+        let unew2 = unew2 + self.systems[1].coordination_trial_volume(df[1]);
 
         let factor = gibbs_volume_factor(
             self.beta,

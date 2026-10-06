@@ -85,7 +85,12 @@ E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   P(n) = (n-1)^2 (1 + tanh((n-
   running updates by every move (each particle stores its committed
   count and the trial count of the move in progress), and a full count of
   the final state that checks the running values (`Coordination Diff`,
-  `Coord. Max Diff`). The penalty energy is part of the energy, its
+  `Coord. Max Diff`). The moves and the per-cycle virial find the pairs
+  within the switch through a second Verlet list with `SwitchCutoff` as
+  its cut-off, maintained with the pair list (same drift counters and
+  skin policy), so only the start and end counts are O(N^2). Each list
+  switches itself off where it cannot pay: with a long `Cutoff` the pair
+  list is often off while the short coordination list is still on. The penalty energy is part of the energy, its
   virial part of the pressure, and `results` gets the mean coordination
   number per cycle (`coordination`, `coordination_box1`/`_box2`).
 
@@ -633,6 +638,7 @@ src/
 ├── neighbors/           building and maintaining the Verlet list and cell grid
 │   ├── mod.rs           VerletList and the policy constants
 │   ├── maintenance.rs   skin policy, rebuild, note_* bookkeeping
+│   ├── query.rs         walking the coordination list's neighbors / pairs
 │   └── tests.rs         list tests and the ignored tuning experiments
 ├── moves/               the trial moves: one file per move, each with its
 │   │                    acceptance rule (#[inline] fn) and tests, including

@@ -171,12 +171,7 @@ impl System {
         let verlet = &self.verlet;
         let nc = verlet.cell_nc;
         let reach = verlet.cell_reach;
-        let stencil = (2 * reach + 1) as f64;
-        if !verlet.grid_valid
-            || reach == 0
-            || nc < 2 * reach + 1
-            || (stencil / nc as f64).powi(3) >= verlet.max_stencil_fraction
-        {
+        if !self.verlet.grid_usable() {
             // Too coarse to help (or nothing built): the exact scan.
             return self.etot();
         }

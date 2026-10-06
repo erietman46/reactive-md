@@ -12,6 +12,10 @@
 //! The coordination numbers are kept like the energy: a full count at the
 //! start ([`System::coordination_reset`]), running updates by every
 //! accepted move, and a full count at the end to check the running values.
+//! The moves and the per-cycle virial find the pairs within the switch
+//! through the coordination list `System::verlet_coord` (a Verlet list
+//! with the switch cut-off, maintained with the pair list), its cell
+//! grid, or all particles (`System::for_each_candidate`).
 //! Every particle stores its committed count (`cn_old`) and the trial
 //! count of the move in progress (`cn_new`); outside a move the two are
 //! equal. A move computes the trial counts of the particles it touches and
@@ -154,91 +158,91 @@ impl System {
 
     /// Trial of a displacement of particle `i` from `old` to `new`: the
     /// trial counts of `i` and of every neighbor whose count changes, and
-    /// the change of `E_c`. The neighbors come from the Verlet list when it
-    /// is valid (the move has ensured it), else from all particles.
+    /// the change of `E_c`. The move has ensured the neighbor list.
     pub fn coordination_trial_move(&mut self, i: usize, old: [f64; 3], new: [f64; 3]) -> f64 {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
         let bl = self.box_.length();
-        let (start, end) = if self.verlet.valid {
-            (self.verlet.offsets[i] as usize, self.verlet.offsets[i + 1] as usize)
-        } else {
-            (0, self.npart())
-        };
         let mut n_i = 0.0;
-        let mut de = 0.0;
-        for k in start..end {
-            let j = if self.verlet.valid { self.verlet.neighbors[k] as usize } else { k };
-            if j == i {
-                continue;
-            }
+        let mut changed = Vec::new();
+        self.for_each_candidate(Some(i), new, |j| {
             let pj = self.particles[j].position;
             let s_old = pen.switch(distance(pj, old, bl)).0;
             let s_new = pen.switch(distance(pj, new, bl)).0;
             n_i += s_new;
             if s_new != s_old {
-                let n_j = self.particles[j].cn_old - s_old + s_new;
-                de += self.coordination_set_trial(j, n_j);
+                changed.push((j, self.particles[j].cn_old - s_old + s_new));
             }
-        }
+        });
+        let de: f64 = changed.into_iter().map(|(j, n_j)| self.coordination_set_trial(j, n_j)).sum();
         de + self.coordination_set_trial(i, n_i)
+    }
+
+    /// The neighbors of a probe at `position` within the switch (`j`,
+    /// `s(r_j)`), from the candidates of [`System::for_each_candidate`].
+    fn coordination_contacts(&self, pen: &CoordinationPenalty, index: Option<usize>, position: [f64; 3]) -> Vec<(usize, f64)> {
+        let bl = self.box_.length();
+        let mut contacts = Vec::new();
+        self.for_each_candidate(index, position, |j| {
+            let s = pen.switch(distance(self.particles[j].position, position, bl)).0;
+            if s > 0.0 {
+                contacts.push((j, s));
+            }
+        });
+        contacts
     }
 
     /// Trial of an insertion at `position`: the trial counts of the
     /// neighbors, and `(change of E_c, coordination of the new particle)`.
-    // ponytail: full O(N) scan; walk the cell grid if insertions dominate.
     pub fn coordination_trial_insert(&mut self, position: [f64; 3]) -> (f64, f64) {
         let Some(pen) = self.coordination else {
             return (0.0, 0.0);
         };
-        let bl = self.box_.length();
         let mut n_new = 0.0;
         let mut de = 0.0;
-        for j in 0..self.npart() {
-            let s = pen.switch(distance(self.particles[j].position, position, bl)).0;
-            if s > 0.0 {
-                n_new += s;
-                let n_j = self.particles[j].cn_old + s;
-                de += self.coordination_set_trial(j, n_j);
-            }
+        for (j, s) in self.coordination_contacts(&pen, None, position) {
+            n_new += s;
+            de += self.coordination_set_trial(j, self.particles[j].cn_old + s);
         }
         (de + pen.energy(n_new), n_new)
     }
 
     /// Trial of the removal of particle `i`: the trial counts of its
     /// neighbors and the change of `E_c`.
-    // ponytail: full O(N) scan, like the insertion.
     pub fn coordination_trial_remove(&mut self, i: usize) -> f64 {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
-        let bl = self.box_.length();
-        let pi = self.particles[i].position;
         let mut de = -pen.energy(self.particles[i].cn_old);
-        for j in 0..self.npart() {
-            if j == i {
-                continue;
-            }
-            let s = pen.switch(distance(self.particles[j].position, pi, bl)).0;
-            if s > 0.0 {
-                let n_j = self.particles[j].cn_old - s;
-                de += self.coordination_set_trial(j, n_j);
-            }
+        for (j, s) in self.coordination_contacts(&pen, Some(i), self.particles[i].position) {
+            de += self.coordination_set_trial(j, self.particles[j].cn_old - s);
         }
         de
     }
 
-    /// Trial of a volume move (the positions are already rescaled): the
-    /// trial counts of all particles from a full count, and the new
-    /// `E_c` (the total, not the change).
-    // ponytail: full O(N^2) count per volume move; use the list if volume
-    // moves of large Kick systems get slow.
-    pub fn coordination_trial_volume(&mut self) -> f64 {
-        if self.coordination.is_none() {
+    /// The coordination numbers of all particles counted over the
+    /// candidate pairs of the configuration rescaled by `scale` (see
+    /// [`System::for_each_candidate_pair`]).
+    fn coordination_counts_list(&self, pen: &CoordinationPenalty, scale: f64) -> Vec<f64> {
+        let bl = self.box_.length();
+        let mut n = vec![0.0; self.npart()];
+        self.for_each_candidate_pair(scale, |i, j| {
+            let s = pen.switch(distance(self.particles[i].position, self.particles[j].position, bl)).0;
+            n[i] += s;
+            n[j] += s;
+        });
+        n
+    }
+
+    /// Trial of a volume move whose positions are already rescaled by
+    /// `scale` (the move's `df`): the trial counts of all particles and
+    /// the new `E_c` (the total, not the change).
+    pub fn coordination_trial_volume(&mut self, scale: f64) -> f64 {
+        let Some(pen) = self.coordination else {
             return 0.0;
-        }
-        let counts = self.coordination_counts();
+        };
+        let counts = self.coordination_counts_list(&pen, scale);
         self.cn_touched.clear();
         for (j, &n) in counts.iter().enumerate() {
             self.particles[j].cn_new = n;
@@ -266,24 +270,22 @@ impl System {
     }
 
     /// The coordination virial `-sum_{i<j} r dE_c/dr` of the committed
-    /// counts, from a full O(N^2) scan:
-    /// `dE_c/dr_ij = lambda (P'(n_i) + P'(n_j)) s'(r_ij)`.
+    /// counts over the candidate pairs (all pairs before the list is
+    /// built): `dE_c/dr_ij = lambda (P'(n_i) + P'(n_j)) s'(r_ij)`.
     pub fn coordination_virial_full(&self) -> f64 {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
         let bl = self.box_.length();
         let mut vir = 0.0;
-        for i in 0..self.npart() {
-            let dp_i = pen.penalty(self.particles[i].cn_old).1;
-            for j in (i + 1)..self.npart() {
-                let r = distance(self.particles[i].position, self.particles[j].position, bl);
-                let ds = pen.switch(r).1;
-                if ds != 0.0 {
-                    vir -= pen.lambda * (dp_i + pen.penalty(self.particles[j].cn_old).1) * ds * r;
-                }
+        self.for_each_candidate_pair(1.0, |i, j| {
+            let r = distance(self.particles[i].position, self.particles[j].position, bl);
+            let ds = pen.switch(r).1;
+            if ds != 0.0 {
+                let dp = pen.penalty(self.particles[i].cn_old).1 + pen.penalty(self.particles[j].cn_old).1;
+                vir -= pen.lambda * dp * ds * r;
             }
-        }
+        });
         vir
     }
 
@@ -291,8 +293,6 @@ impl System {
     /// committed counts (once per cycle, before sampling). It is not kept
     /// running: moving one particle changes `P'(n_j)` of all its
     /// neighbors and so every pair of theirs.
-    // ponytail: full O(N^2) scan per cycle; gather over the Verlet list if
-    // large Kick systems spend noticeable time here.
     pub fn coordination_virial_update(&mut self) {
         self.vcoord = self.coordination_virial_full();
     }
@@ -441,6 +441,72 @@ mod tests {
     }
 
     #[test]
+    fn moves_through_the_lists_and_the_grids_keep_the_counts_exact() {
+        // The three regimes of a Kick system: both lists on, only the
+        // short coordination list on (a long pair cut-off), both off.
+        // The small-box walks of the moves only see the last one. Every
+        // cycle the coordination probes through the list, through the
+        // grid and over all particles must give the full count of every
+        // particle, and the virial over the candidate pairs the
+        // all-pairs one.
+        use crate::system::testing::{check_kick_running_state, kick_component_ranged, test_kick_ensemble_of};
+        // (dispersion cut-off ratio, box, particles per box, max displacement, pair list on, coordination list on)
+        let cases = [
+            (1.2, 26.0, 300, 0.15, true, true),
+            (2.5, 18.0, 100, 0.15, false, true),
+            (1.2, 18.0, 100, 1.0, false, false),
+        ];
+        for (ratio, box_len, n, delta, pair_on, coord_on) in cases {
+            let what = format!("cut-off ratio {ratio}, box {box_len}, delta {delta}");
+            let mut s = test_kick_ensemble_of(kick_component_ranged(300.0, ratio), &[n, n], box_len, 300.0, 11);
+            // The list radius follows the ensemble's maximum displacement.
+            s.max_displacement = delta;
+            let (mut avd, mut avv, mut avs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+            for _ in 0..6 {
+                // Enough moves per cycle (~30 per particle) to drift
+                // particles past the skin: the lists must rebuild
+                // themselves in between.
+                for _ in 0..20_000 {
+                    s.move_particle(&mut avd, delta);
+                }
+                s.swap_gibbs(&mut avs);
+                s.volume_gibbs(&mut avv, 150.0);
+                check_kick_running_state(&s, &what);
+                for sys in &mut s.systems {
+                    // Fresh lists (an accepted swap leaves them invalid).
+                    sys.invalidate_neighbor_list();
+                    sys.ensure_neighbor_list(delta);
+                    assert_eq!((sys.verlet.valid, sys.verlet_coord.valid), (pair_on, coord_on), "{what}");
+                    let full = sys.coordination_counts();
+                    let mut grid = sys.clone();
+                    grid.verlet_coord.valid = false;
+                    let mut all = sys.clone();
+                    all.invalidate_neighbor_list();
+                    if coord_on {
+                        assert!(grid.verlet_coord.grid_usable(), "{what}");
+                    }
+                    for probe in [&*sys, &grid, &all] {
+                        let pen = probe.coordination.unwrap();
+                        for (i, &n_full) in full.iter().enumerate() {
+                            let pos = probe.particles[i].position;
+                            let n: f64 = probe.coordination_contacts(&pen, Some(i), pos).iter().map(|c| c.1).sum();
+                            assert!((n - n_full).abs() < 1e-12, "{what}, particle {i}: {n} vs {n_full}");
+                            // An insertion probe on top of i also counts i (s(0) = 1).
+                            let m: f64 = probe.coordination_contacts(&pen, None, pos).iter().map(|c| c.1).sum();
+                            assert!((m - n_full - 1.0).abs() < 1e-12, "{what}, probe at {i}: {m} vs {n_full} + 1");
+                        }
+                    }
+                    let (w, w_all) = (sys.coordination_virial_full(), all.coordination_virial_full());
+                    assert!((w - w_all).abs() <= 1e-9 * (1.0 + w_all.abs()), "{what}: virial {w} vs {w_all}");
+                }
+            }
+            assert!(avd[0] > 0.0 && avv[0] > 0.0, "{what}: {avd:?} {avv:?}");
+            check_kick_running_state(&s, &what);
+            assert!(s.systems[0].mean_coordination() > 0.0, "{what}: some bonds must form");
+        }
+    }
+
+    #[test]
     fn systems_without_a_kick_potential_have_no_coordination() {
         let mut ens = crate::system::testing::test_ensemble(8, 8.0, 1.0, 1);
         let sys = &mut ens.systems[0];
@@ -448,7 +514,7 @@ mod tests {
         assert_eq!(sys.coordination_reset(), 0.0);
         assert_eq!(sys.coordination_trial_move(0, [0.0; 3], [1.0; 3]), 0.0);
         assert_eq!(sys.coordination_trial_insert([1.0; 3]), (0.0, 0.0));
-        assert_eq!(sys.coordination_trial_volume(), 0.0);
+        assert_eq!(sys.coordination_trial_volume(1.0), 0.0);
         assert_eq!(sys.coordination_virial_full(), 0.0);
         assert!(sys.cn_touched.is_empty());
     }

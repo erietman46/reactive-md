@@ -2,8 +2,8 @@
 //! rebuild (list and cell grid), and the bookkeeping of accepted moves,
 //! insertions and removals. See the module docs of `crate::neighbors`.
 
-use super::SQRT_3;
-use crate::system::System;
+use super::{SQRT_3, VerletList};
+use crate::system::{Particle, System};
 
 /// Push `j` into the neighbor array of the rebuild if `i` and `j` are
 /// closer than the list radius (minimum image). A free function so the
@@ -62,20 +62,11 @@ impl System {
             .fold(0.0, f64::max)
     }
 
-    /// The Verlet list policy for trial displacements of at most
-    /// `delta` per axis: the threshold is `skin_moves` full-size moves
-    /// (`sqrt(3) * delta` each), capped so the list radius stays within
-    /// half the box (a fatter list would hold every pair already);
-    /// the radius follows from the exact skin bound
-    /// `rcut + 2 * threshold + sqrt(3) * delta` (see the module docs).
-    /// Returns `(radius, threshold)`.
+    /// The Verlet list policy of the pair list for trial displacements
+    /// of at most `delta` per axis (see [`VerletList::policy`]). Returns
+    /// `(radius, threshold)`.
     pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
-        let rcut = self.max_pair_cutoff();
-        let tmax = SQRT_3 * delta;
-        let half = 0.5 * self.box_.length();
-        let cap = ((half - rcut - tmax) / 2.0).max(0.0);
-        let threshold = (self.verlet.skin_moves * tmax).min(cap);
-        (rcut + 2.0 * threshold + tmax, threshold)
+        self.verlet.policy(self.max_pair_cutoff(), self.box_.length(), delta)
     }
 
     /// The Verlet list radius of the current policy (see
@@ -84,23 +75,108 @@ impl System {
         self.verlet_policy(delta).0
     }
 
-    /// Ensure that a valid, fresh neighbor list exists for trial
-    /// displacements of at most `delta` per axis (the policy of
-    /// [`System::verlet_policy`]): rebuild if the list is dirty, if any
-    /// particle has drifted more than the threshold since the last
-    /// rebuild, or if the list was built for another radius.
+    /// Ensure fresh neighbor lists for trial displacements of at most
+    /// `delta` per axis: the pair list (cut-off: the largest pair
+    /// cut-off) and, for a Kick potential, the coordination list
+    /// (cut-off: the switch cut-off). Each list rebuilds, or switches
+    /// itself off where it cannot pay, on its own (see
+    /// [`VerletList::ensure`]); the coordination list is the shorter
+    /// one, so it may be on while the pair list is off.
     pub fn ensure_neighbor_list(&mut self, delta: f64) {
-        let (radius, threshold) = self.verlet_policy(delta);
+        let bl = self.box_.length();
+        let rcut = self.max_pair_cutoff();
+        self.verlet.ensure(&self.particles, bl, rcut, delta);
+        if let Some(pen) = self.coordination {
+            self.verlet_coord.ensure(&self.particles, bl, pen.reach(), delta);
+        }
+    }
+
+    /// Mark the lists and grids as needing a rebuild (the next
+    /// [`System::ensure_neighbor_list`] rebuilds them). Called at the
+    /// start of [`Ensemble::init`](crate::system::Ensemble::init) -
+    /// the one event outside the moves that changes the geometry
+    /// itself. Insertions and removals do *not* call this: they update
+    /// the live grids in O(1) instead
+    /// ([`System::note_inserted`], [`System::note_removed`]) and only
+    /// dirty the lists. Accepted volume moves do not call it either:
+    /// they fold their rescale into the drift budget
+    /// ([`System::note_volume_accepted`]).
+    pub fn invalidate_neighbor_list(&mut self) {
+        self.verlet.invalidate();
+        self.verlet_coord.invalidate();
+    }
+
+    /// Record the |delta r| of an accepted displacement of particle
+    /// `index` in both lists (one add each per acceptance).
+    pub fn note_accepted_move(&mut self, index: usize, distance: f64) {
+        self.verlet.note_accepted_move(index, distance);
+        if self.coordination.is_some() {
+            self.verlet_coord.note_accepted_move(index, distance);
+        }
+    }
+
+    /// Record an accepted volume move of linear scale `df` in both
+    /// lists (see [`VerletList::note_volume_accepted`]).
+    pub fn note_volume_accepted(&mut self, df: f64) {
+        self.verlet.note_volume_accepted(df);
+        if self.coordination.is_some() {
+            self.verlet_coord.note_volume_accepted(df);
+        }
+    }
+
+    /// Fold a just-appended particle into both lists (see
+    /// [`VerletList::note_inserted`]). Called by [`System::add_particle`].
+    pub fn note_inserted(&mut self) {
+        let bl = self.box_.length();
+        self.verlet.note_inserted(&self.particles, bl);
+        if self.coordination.is_some() {
+            self.verlet_coord.note_inserted(&self.particles, bl);
+        }
+    }
+
+    /// Fold a just-removed particle out of both lists (see
+    /// [`VerletList::note_removed`]). Called by [`System::remove_particle`].
+    pub fn note_removed(&mut self, index: usize) {
+        self.verlet.note_removed(index);
+        if self.coordination.is_some() {
+            self.verlet_coord.note_removed(index);
+        }
+    }
+}
+
+impl VerletList {
+    /// The list policy for a cut-off `rcut` in a box of edge `bl` and
+    /// trial displacements of at most `delta` per axis: the threshold is
+    /// `skin_moves` full-size moves (`sqrt(3) * delta` each), capped so
+    /// the list radius stays within half the box (a fatter list would
+    /// hold every pair already); the radius follows from the exact skin
+    /// bound `rcut + 2 * threshold + sqrt(3) * delta` (see the module
+    /// docs). Returns `(radius, threshold)`.
+    pub fn policy(&self, rcut: f64, bl: f64, delta: f64) -> (f64, f64) {
+        let tmax = SQRT_3 * delta;
+        let half = 0.5 * bl;
+        let cap = ((half - rcut - tmax) / 2.0).max(0.0);
+        let threshold = (self.skin_moves * tmax).min(cap);
+        (rcut + 2.0 * threshold + tmax, threshold)
+    }
+
+    /// Ensure that this list is valid and fresh for the cut-off `rcut`
+    /// and trial displacements of at most `delta` per axis (the policy
+    /// of [`VerletList::policy`]): rebuild if the grid is dirty, if any
+    /// particle has drifted more than the threshold since the last
+    /// rebuild, or if the list was built for another radius - or switch
+    /// the list off where it cannot pay.
+    pub fn ensure(&mut self, particles: &[Particle], bl: f64, rcut: f64, delta: f64) {
+        let (radius, threshold) = self.policy(rcut, bl, delta);
 
         // Not worth it: the list sphere holds more than
         // `max_list_fraction` of the box, the gather cannot pay for
         // the rebuild. Leave list and grid invalid - the probes fall
         // back to the full scan, the pre-list speed.
-        let bl = self.box_.length();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / bl.powi(3);
-        if fraction > self.verlet.max_list_fraction {
-            self.verlet.valid = false;
-            self.verlet.grid_valid = false;
+        if fraction > self.max_list_fraction {
+            self.valid = false;
+            self.grid_valid = false;
             return;
         }
 
@@ -115,39 +191,27 @@ impl System {
         // accepted swap otherwise - measured slower than the full
         // scan), so the list-serving probes fall back to the
         // still-live cell grid until the drift budget runs out anyway.
-        let verlet = &self.verlet;
-        let stale = verlet.volume_scale_since_rebuild * verlet.radius
-            - 2.0 * verlet.displacement_max
-            < verlet.radius - 2.0 * verlet.threshold;
-        let other_radius = (verlet.radius - radius).abs() > 1e-12;
-        if !verlet.grid_valid || stale || other_radius {
-            self.rebuild_neighbor_list(radius, threshold);
+        let stale = self.volume_scale_since_rebuild * self.radius - 2.0 * self.displacement_max
+            < self.radius - 2.0 * self.threshold;
+        let other_radius = (self.radius - radius).abs() > 1e-12;
+        if !self.grid_valid || stale || other_radius {
+            self.rebuild(particles, bl, radius, threshold);
         }
     }
 
-    /// Mark list and grid as needing a rebuild (the next
-    /// [`System::ensure_neighbor_list`] rebuilds both). Called at the
-    /// start of [`Ensemble::init`](crate::system::Ensemble::init) -
-    /// the one event outside the moves that changes the geometry
-    /// itself. Insertions and removals do *not* call this: they update
-    /// the live grid in O(1) instead
-    /// ([`System::note_inserted`], [`System::note_removed`]) and only
-    /// dirty the list. Accepted volume moves do not call it either:
-    /// they fold their rescale into the drift budget
-    /// ([`System::note_volume_accepted`]).
-    pub fn invalidate_neighbor_list(&mut self) {
-        self.verlet.valid = false;
-        self.verlet.grid_valid = false;
+    /// Mark list and grid as needing a rebuild.
+    pub fn invalidate(&mut self) {
+        self.valid = false;
+        self.grid_valid = false;
     }
 
     /// Record the |delta r| of an accepted displacement of particle
     /// `index`: one add per acceptance, and the running maximum is the
     /// rebuild trigger.
     pub fn note_accepted_move(&mut self, index: usize, distance: f64) {
-        let verlet = &mut self.verlet;
-        if let Some(d) = verlet.displacement_since_rebuild.get_mut(index) {
+        if let Some(d) = self.displacement_since_rebuild.get_mut(index) {
             *d += distance;
-            verlet.displacement_max = verlet.displacement_max.max(*d);
+            self.displacement_max = self.displacement_max.max(*d);
         }
     }
 
@@ -162,26 +226,22 @@ impl System {
     /// cell assignment is invariant under a uniform rescale (see the
     /// module docs). Costs O(N), once per accepted volume move.
     pub fn note_volume_accepted(&mut self, df: f64) {
-        let verlet = &mut self.verlet;
-        verlet.volume_scale_since_rebuild *= df;
+        self.volume_scale_since_rebuild *= df;
         let mut max = 0.0;
-        for d in &mut verlet.displacement_since_rebuild {
+        for d in &mut self.displacement_since_rebuild {
             *d *= df;
             if *d > max {
                 max = *d;
             }
         }
-        verlet.displacement_max = max;
+        self.displacement_max = max;
     }
 
     /// Rebuild the list (and the cell grid it is built from) with the
     /// policy `(radius, threshold)`. All buffers are reused: after the
     /// first rebuilds this allocates nothing (see `tests/memory.rs`).
-    fn rebuild_neighbor_list(&mut self, radius: f64, threshold: f64) {
-        let bl = self.box_.length();
-        let System {
-            verlet, particles, ..
-        } = self;
+    fn rebuild(&mut self, particles: &[Particle], bl: f64, radius: f64, threshold: f64) {
+        let verlet = self;
         let n = particles.len();
 
         verlet.valid = true;
@@ -337,15 +397,13 @@ impl System {
 
     /// Fold a just-appended particle into the cell grid (O(1)): push it
     /// onto the chain of the cell of its position, with a zero
-    /// displacement counter. Called by [`System::add_particle`]; only
-    /// does anything while the grid is live (between rebuilds the
-    /// wholesale rebuild picks every particle up anyway).
-    pub fn note_inserted(&mut self) {
-        let bl = self.box_.length();
-        let n = self.particles.len();
-        let System {
-            verlet, particles, ..
-        } = self;
+    /// displacement counter, and dirty the list. Only touches the grid
+    /// while it is live (between rebuilds the wholesale rebuild picks
+    /// every particle up anyway).
+    pub fn note_inserted(&mut self, particles: &[Particle], bl: f64) {
+        let n = particles.len();
+        let verlet = self;
+        verlet.valid = false;
 
         // The counter always travels with the particle array, so the
         // drift bookkeeping survives insertion and removal (the list
@@ -380,10 +438,11 @@ impl System {
     /// [`System::remove_particle`] moved the last particle into slot
     /// `index`, so the removed node is unlinked from its chain and the
     /// moved node - which keeps its position and therefore its cell -
-    /// is relabelled from `n-1` to `index` in its chain. Called by
-    /// [`System::remove_particle`].
+    /// is relabelled from `n-1` to `index` in its chain; the list is
+    /// dirtied.
     pub fn note_removed(&mut self, index: usize) {
-        let System { verlet, .. } = self;
+        let verlet = self;
+        verlet.valid = false;
         let n = verlet.cell_next.len();
 
         // The counter travels with the particle through the swap.

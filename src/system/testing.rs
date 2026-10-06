@@ -150,10 +150,16 @@ pub fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
 /// depth 2 kt, barrier 0.7 kt, dispersion depth 0.2 kt, coordination
 /// strength 3 kt; the switch runs from 1.8 A to 2.8 A.
 pub fn kick_component(kt: f64) -> Component {
+    kick_component_ranged(kt, 1.2)
+}
+
+/// [`kick_component`] with the dispersion cut-off at `cutoff_ratio`
+/// times its sigma (1.2 there: cut-off 3.98 A; 2.5: 7.42 A).
+pub fn kick_component_ranged(kt: f64, cutoff_ratio: f64) -> Component {
     use crate::coordination::CoordinationPenalty;
     use crate::potentials::kick::wf_at_minimum;
     use crate::potentials::{Kick, KickBond};
-    let wf = wf_at_minimum(3.5, 0.2 * kt, 1.2);
+    let wf = wf_at_minimum(3.5, 0.2 * kt, cutoff_ratio);
     let kick = Kick::new(
         KickBond::Morse { beta: 2.5 },
         1.7,
@@ -178,8 +184,13 @@ pub fn kick_component(kt: f64) -> Component {
 /// `counts[b]` particles on a lattice in box `b` of edge `box_len`, with
 /// the running energy (pair + coordination) and counts initialized.
 pub fn test_kick_ensemble(counts: &[usize], box_len: f64, temp: f64, seed: u32) -> Ensemble {
+    test_kick_ensemble_of(kick_component(temp), counts, box_len, temp, seed)
+}
+
+/// [`test_kick_ensemble`] of the given Kick `component`.
+pub fn test_kick_ensemble_of(component: Component, counts: &[usize], box_len: f64, temp: f64, seed: u32) -> Ensemble {
     let lengths: Vec<f64> = counts.iter().map(|_| box_len).collect();
-    let mut e = Ensemble::new(&lengths, temp, seed, &[kick_component(temp)]);
+    let mut e = Ensemble::new(&lengths, temp, seed, &[component]);
     for (b, &n) in counts.iter().enumerate() {
         for position in lattice(n, box_len) {
             let particle = e.components[0].make_particle(position, 0);

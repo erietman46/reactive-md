@@ -83,8 +83,8 @@ impl Ensemble {
         // covers the rescale, the exact full scan otherwise.
         let (virnew, unew) = self.systems[0].etot_list(df);
         // Plus the coordination energy of the rescaled box (Kick
-        // potentials, 0 otherwise): a full recount into the trial counts.
-        let unew = unew + self.systems[0].coordination_trial_volume();
+        // potentials, 0 otherwise): a recount into the trial counts.
+        let unew = unew + self.systems[0].coordination_trial_volume(df);
 
         let factor = npt_volume_factor(
             self.beta,

@@ -69,16 +69,17 @@ impl Ensemble {
         let species = self.select_species();
 
         let bl = self.systems[0].box_.length();
-        let position = [
-            self.random() * bl,
-            self.random() * bl,
-            self.random() * bl,
-        ];
+        let position = [self.random() * bl, self.random() * bl, self.random() * bl];
 
         // The probe is the particle to be inserted, of species `species`,
         // at an arbitrary position: served by the cell grid.
         self.ensure_list(0);
         let (virnew, unew) = self.systems[0].epart_cells(position, species);
+
+        // The coordination penalty (Kick potentials, 0 otherwise) joins
+        // the insertion energy.
+        let (dcoord, cn_new) = self.systems[0].coordination_trial_insert(position);
+        let unew = unew + dcoord;
 
         // FORTRAN: Dexp(-Beta*Unew)*Beta*Press*(Box(1)**3)/Dble(1+Npart)
         let factor = muvt_insertion_factor(
@@ -97,13 +98,18 @@ impl Ensemble {
         if laccept {
             av[0] += 1.0;
 
-            let particle = self.components[species].make_particle(position, species);
+            let mut particle = self.components[species].make_particle(position, species);
+            particle.cn_old = cn_new;
+            particle.cn_new = cn_new;
             let sys = &mut self.systems[0];
 
             sys.etotal += unew;
             sys.vtotal += virnew;
 
+            sys.coordination_commit();
             sys.add_particle(particle);
+        } else {
+            self.systems[0].coordination_restore();
         }
     }
 
@@ -130,6 +136,11 @@ impl Ensemble {
         self.ensure_list(0);
         let (virold, uold) = self.systems[0].epart_list(ipart, position, species);
 
+        // The coordination penalty (Kick potentials, 0 otherwise): the
+        // removal changes E_c by dcoord, i.e. the energy by -(uold - dcoord).
+        let dcoord = self.systems[0].coordination_trial_remove(ipart);
+        let uold = uold - dcoord;
+
         // FORTRAN: Dble(Npart)/((Box(1)**3)*Press*Beta*Dexp(-Beta*Uold))
         let factor = muvt_removal_factor(
             self.beta,
@@ -149,8 +160,12 @@ impl Ensemble {
             sys.etotal -= uold;
             sys.vtotal -= virold;
 
-            // Move the last particle into the removed slot.
+            // Commit the neighbor counts while the indices still hold, then
+            // move the last particle into the removed slot.
+            sys.coordination_commit();
             sys.remove_particle(ipart);
+        } else {
+            self.systems[0].coordination_restore();
         }
     }
 }
@@ -158,8 +173,11 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::{muvt_insertion_factor, muvt_removal_factor};
-    use crate::potentials::ForceField;
     use crate::moves::testing::refresh;
+    use crate::potentials::ForceField;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
     use crate::system::testing::{test_ensemble, test_mixture_ensemble};
 
     #[test]
@@ -200,9 +218,7 @@ mod tests {
                 assert!((0.0..=8.0).contains(&c));
             }
         }
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]
@@ -236,11 +252,9 @@ mod tests {
         }
         assert_eq!(av[1], 200.0);
         assert!(av[0] > 0.0, "with high fugacity particles must be removed");
-        assert_eq!(s.npart() + 0, npart0 - (av[0] as usize));
+        assert_eq!(s.npart(), npart0 - (av[0] as usize));
         assert_eq!(s.systems[0].npart(), s.npart());
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]
@@ -249,7 +263,7 @@ mod tests {
         refresh(&mut s);
         let mut av = [0.0; 2];
         for _ in 0..500 {
-            if s.npart() % 2 == 0 {
+            if s.npart().is_multiple_of(2) {
                 s.swap_add(&mut av, &[1.0]);
             } else {
                 s.swap_rem(&mut av, &[1.0]);
@@ -257,9 +271,7 @@ mod tests {
         }
         assert_eq!(av[1], 500.0);
         assert_eq!(s.systems[0].npart(), s.npart());
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]
@@ -273,21 +285,13 @@ mod tests {
             s.swap_add(&mut av, &[100.0, 100.0]);
         }
         assert!(av[0] > 0.0, "insertions must be accepted");
-        assert!(
-            s.systems[0].npart_of_species(0) > 4,
-            "Ar must be inserted"
-        );
-        assert!(
-            s.systems[0].npart_of_species(1) > 4,
-            "Xe must be inserted"
-        );
+        assert!(s.systems[0].npart_of_species(0) > 4, "Ar must be inserted");
+        assert!(s.systems[0].npart_of_species(1) > 4, "Xe must be inserted");
         // Every inserted particle carries the name of its species.
         for p in &s.systems[0].particles {
             assert!(p.name == "Ar" || p.name == "Xe");
         }
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "muVT");
     }
 
     #[test]
@@ -333,5 +337,25 @@ mod tests {
         let (ar, xe) = (ar / n, xe / n);
         assert!((ar / 40.0 - 1.0).abs() < 0.03, "<N_Ar> = {ar}, exact 40");
         assert!((xe / 8.0 - 1.0).abs() < 0.05, "<N_Xe> = {xe}, exact 8");
+    }
+
+    #[test]
+    fn kick_muvt_moves_keep_energy_and_coordination_exact() {
+        let mut s = test_kick_ensemble(&[20], 14.0, 300.0, 4);
+        // An ideal-gas <N> of 20 in the 14 A box: f = 20 T / V.
+        let fugacity = [20.0 * 300.0 / 14f64.powi(3)];
+        let (mut avd, mut avs) = ([0.0; 2], [0.0; 2]);
+        for _ in 0..600 {
+            for _ in 0..5 {
+                s.move_particle(&mut avd, 0.8);
+            }
+            if s.random() < 0.5 {
+                s.swap_add(&mut avs, &fugacity);
+            } else {
+                s.swap_rem(&mut avs, &fugacity);
+            }
+        }
+        assert!(avs[0] > 0.0 && avs[0] < avs[1], "{avs:?}");
+        check_kick_running_state(&s, "muVT");
     }
 }

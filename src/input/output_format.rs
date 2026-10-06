@@ -6,7 +6,7 @@ use serde::Deserialize;
 /// The file format(s) of the tabular outputs `results`, `rho` and
 /// `radial` (`OutputFormat`): CSV files, one `output.h5` file, or both
 /// (the default). Lowercase spellings are accepted too.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputFormat {
     /// `results.csv`, `rho.csv`, `radial.csv`.
     #[serde(rename = "CSV", alias = "csv")]

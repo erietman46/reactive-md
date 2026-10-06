@@ -25,7 +25,7 @@ use serde::Deserialize;
 /// A coordinate file format. The format of a file is normally recognized
 /// from its extension; the input file can also state it explicitly (the
 /// `RestartFormat`, `TrajectoryFormat` and `FinalCoordinateFormat` keys).
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileFormat {
     /// Extended XYZ: full-precision coordinates plus a `Lattice` entry.
     #[default]
@@ -72,6 +72,10 @@ impl FileFormat {
     }
 }
 
+/// A box read from a coordinate file: its length, the atom names and the
+/// atom positions.
+pub type NamedBox = (f64, Vec<String>, Vec<[f64; 3]>);
+
 /// Coordinate file name for box `ibox` (0-based) of an `nbox`-box
 /// simulation: the given file as-is for one box, and the box number
 /// inserted before the extension for the Gibbs ensemble
@@ -96,10 +100,7 @@ pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
 /// Read a simulation box from a coordinate file. Returns the box length
 /// (the cell must be cubic), the atom names and the atom positions; in a
 /// mixture the atom names identify the species of every particle.
-pub fn read_box_named(
-    path: &str,
-    format: FileFormat,
-) -> Result<(f64, Vec<String>, Vec<[f64; 3]>), String> {
+pub fn read_box_named(path: &str, format: FileFormat) -> Result<NamedBox, String> {
     let mut trajectory = Trajectory::open_with_format(path, format.format_kind())
         .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
     let frame = trajectory
@@ -135,7 +136,7 @@ pub fn read_box_named(
         })
         .collect();
 
-    Ok((lengths[0], names, frame.positions().to_vec()))
+    Ok((lengths[0], names, frame.positions().clone()))
 }
 
 /// Read a simulation box from a coordinate file. Returns the box length
@@ -155,18 +156,8 @@ pub fn write_box_named(
     box_len: f64,
     positions: &[[f64; 3]],
 ) -> Result<(), String> {
-    let mut frame = Frame::new();
-    frame.set_unit_cell(UnitCell::new_from_lengths([box_len, box_len, box_len].into()));
-    for (name, &pos) in atom_names.iter().zip(positions.iter()) {
-        frame.add_atom(Atom::new(name), pos);
-    }
-
-    let mut trajectory = Trajectory::create_with_format(path, format.format_kind())
-        .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
-    trajectory
-        .write(&frame)
-        .map_err(|e| format!("Error Writing {path} !!! {e}"))?;
-    Ok(())
+    // A one-frame trajectory.
+    TrajectoryFile::create(path, format)?.write_frame([box_len; 3], positions, atom_names)
 }
 
 /// Write a simulation box (box length and atom positions) to a coordinate
@@ -188,6 +179,8 @@ pub fn write_box(
 /// it belongs to, so a mixture is visible in the movie.
 pub struct TrajectoryFile {
     writer: TrajectoryWriter,
+    /// The file path, for the error messages.
+    path: String,
 }
 
 impl TrajectoryFile {
@@ -195,7 +188,10 @@ impl TrajectoryFile {
     pub fn create(path: &str, format: FileFormat) -> Result<Self, String> {
         let writer = Trajectory::create_with_format(path, format.format_kind())
             .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
-        Ok(Self { writer })
+        Ok(Self {
+            writer,
+            path: path.to_string(),
+        })
     }
 
     /// Append one frame with the given cell lengths, positions and atom
@@ -213,7 +209,7 @@ impl TrajectoryFile {
         }
         self.writer
             .write(&frame)
-            .map_err(|e| format!("Error Writing Trajectory !!! {e}"))
+            .map_err(|e| format!("Error Writing {} !!! {e}", self.path))
     }
 }
 
@@ -225,7 +221,10 @@ mod tests {
     fn temp_path(name: &str) -> String {
         let path: PathBuf = [
             std::env::temp_dir(),
-            PathBuf::from(format!("mc_coords_test_{name}_{pid}", pid = std::process::id())),
+            PathBuf::from(format!(
+                "mc_coords_test_{name}_{pid}",
+                pid = std::process::id()
+            )),
         ]
         .iter()
         .cloned()
@@ -239,7 +238,10 @@ mod tests {
         assert_eq!(FileFormat::from_path("coordold.xyz"), Some(FileFormat::Xyz));
         assert_eq!(FileFormat::from_path("coordold.pdb"), Some(FileFormat::Pdb));
         assert_eq!(FileFormat::from_path("Movie.PDB"), Some(FileFormat::Pdb));
-        assert_eq!(FileFormat::from_path("dir.d/coordold.XYZ"), Some(FileFormat::Xyz));
+        assert_eq!(
+            FileFormat::from_path("dir.d/coordold.XYZ"),
+            Some(FileFormat::Xyz)
+        );
         assert_eq!(FileFormat::from_path("coordold"), None);
         assert_eq!(FileFormat::from_path("coordold.dcd"), None);
     }
@@ -251,10 +253,7 @@ mod tests {
         assert_eq!(coord_file("coordold.xyz", 0, 2), "coordold_1.xyz");
         assert_eq!(coord_file("coordold.xyz", 1, 2), "coordold_2.xyz");
         assert_eq!(coord_file("coordnew.pdb", 1, 2), "coordnew_2.pdb");
-        assert_eq!(
-            coord_file("run/coordold.xyz", 1, 2),
-            "run/coordold_2.xyz"
-        );
+        assert_eq!(coord_file("run/coordold.xyz", 1, 2), "run/coordold_2.xyz");
     }
 
     #[test]
@@ -297,15 +296,21 @@ mod tests {
         write_box(&path, FileFormat::Xyz, "LJ", 6.5, &[]).expect("write failed");
         let (box_len, read_back) = read_box(&path, FileFormat::Xyz).expect("read failed");
         assert_eq!(box_len, 6.5);
-        assert!(read_back.is_empty());
+        assert_eq!(read_back, [] as [[f64; 3]; 0]);
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn written_file_is_extended_xyz() {
         let path = temp_path("xyz");
-        write_box(&path, FileFormat::Xyz, "LJ", 8.0, &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
-            .expect("write failed");
+        write_box(
+            &path,
+            FileFormat::Xyz,
+            "LJ",
+            8.0,
+            &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+        )
+        .expect("write failed");
         let text = std::fs::read_to_string(&path).unwrap();
         let mut lines = text.lines();
         assert_eq!(lines.next(), Some("2"), "missing atom count");
@@ -351,7 +356,10 @@ mod tests {
         std::fs::write(&path, without_cell).unwrap();
 
         let err = read_box(&path, FileFormat::Pdb).expect_err("missing cell must be rejected");
-        assert!(err.contains("No unit cell found"), "unexpected error: {err}");
+        assert!(
+            err.contains("No unit cell found"),
+            "unexpected error: {err}"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -381,9 +389,11 @@ mod tests {
     fn named_round_trip_preserves_the_atom_names() {
         let path = temp_path("names");
         let positions = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
-        let names: Vec<String> = ["Ar", "Xe", "Ar"].iter().map(|s| s.to_string()).collect();
-        write_box_named(&path, FileFormat::Xyz, &names, 8.0, &positions)
-            .expect("write failed");
+        let names: Vec<String> = ["Ar", "Xe", "Ar"]
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
+        write_box_named(&path, FileFormat::Xyz, &names, 8.0, &positions).expect("write failed");
 
         let (box_len, read_names, read_back) =
             read_box_named(&path, FileFormat::Xyz).expect("read failed");
@@ -398,7 +408,11 @@ mod tests {
         let path = temp_path("movie");
         let mut trajectory = TrajectoryFile::create(&path, FileFormat::Xyz).unwrap();
         trajectory
-            .write_frame([8.0, 8.0, 8.0], &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], &["LJ".to_string(), "LJ".to_string()])
+            .write_frame(
+                [8.0, 8.0, 8.0],
+                &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                &["LJ".to_string(), "LJ".to_string()],
+            )
             .unwrap();
         trajectory
             .write_frame([8.5, 8.5, 8.5], &[[0.5, 0.5, 0.5]], &["LJ".to_string()])

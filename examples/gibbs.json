@@ -42,9 +42,11 @@
       "MaximumDisplacement": 2.0,
       "ForceField": {
         "Potential": "LennardJones",
-        "Epsilon": 119.8,
-        "Sigma": 3.405,
-        "Cutoff": 8.5
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5
+        }
       }
     }
   ]

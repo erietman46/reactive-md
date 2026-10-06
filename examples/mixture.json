@@ -25,10 +25,12 @@
       "SwapProbability": 1.0,
       "MaximumDisplacement": 2.0,
       "ForceField": {
-        "Potential": "LennardJones",
-        "Epsilon": 119.8,
-        "Sigma": 3.405,
-        "Cutoff": 8.5
+        "Potential": "LennardJones", 
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5
+        }
       }
     },
     {
@@ -40,9 +42,11 @@
       "MaximumDisplacement": 2.0,
       "ForceField": {
         "Potential": "LennardJones",
-        "Epsilon": 229.0,
-        "Sigma": 4.1,
-        "Cutoff": 8.5
+        "Parameters": {
+          "Epsilon": 229.0,
+          "Sigma": 4.1,
+          "Cutoff": 8.5
+        }
       }
     }
   ]

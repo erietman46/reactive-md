@@ -3,6 +3,7 @@
 //! `epart_cells` / `epart_grid` (the cell grid) of `crate::neighbors`.
 
 use crate::system::System;
+use crate::system::distance2;
 
 impl System {
     /// Compute the energy and virial at `position` in this system, for a
@@ -23,7 +24,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
 
         for (i, p) in self.particles.iter().enumerate() {
             // FORTRAN: If(Ibox(I).Eq.Ib.And.I.Ne.Ipart)
@@ -34,28 +34,7 @@ impl System {
             // The precomputed kernel of the two species.
             let pair = &self.pair_potentials[probe_species][p.species];
 
-            let mut dx = p.position[0] - position[0];
-            let mut dy = p.position[1] - position[1];
-            let mut dz = p.position[2] - position[2];
-
-            // Minimum image convention.
-            if dx > hbx {
-                dx -= bx;
-            } else if dx < -hbx {
-                dx += bx;
-            }
-            if dy > hbx {
-                dy -= bx;
-            } else if dy < -hbx {
-                dy += bx;
-            }
-            if dz > hbx {
-                dz -= bx;
-            } else if dz < -hbx {
-                dz += bx;
-            }
-
-            let r2 = dx * dx + dy * dy + dz * dz;
+            let r2 = distance2(p.position, position, bx);
 
             let (dvir, dupot) = pair.energy_virial(r2);
             upot += dupot;
@@ -98,7 +77,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
 
         let table = &self.pair_potentials[probe_species];
         let start = self.verlet.offsets[index] as usize;
@@ -108,28 +86,7 @@ impl System {
             let p = &self.particles[k as usize];
             let pair = &table[p.species];
 
-            let mut dx = p.position[0] - position[0];
-            let mut dy = p.position[1] - position[1];
-            let mut dz = p.position[2] - position[2];
-
-            // Minimum image convention.
-            if dx > hbx {
-                dx -= bx;
-            } else if dx < -hbx {
-                dx += bx;
-            }
-            if dy > hbx {
-                dy -= bx;
-            } else if dy < -hbx {
-                dy += bx;
-            }
-            if dz > hbx {
-                dz -= bx;
-            } else if dz < -hbx {
-                dz += bx;
-            }
-
-            let r2 = dx * dx + dy * dy + dz * dz;
+            let r2 = distance2(p.position, position, bx);
 
             let (dvir, dupot) = pair.energy_virial(r2);
             upot += dupot;
@@ -172,12 +129,7 @@ impl System {
     ) -> (f64, f64) {
         let nc = self.verlet.cell_nc;
         let reach = self.verlet.cell_reach;
-        let stencil = (2 * reach + 1) as f64;
-        if !self.verlet.grid_valid
-            || reach == 0
-            || nc < 2 * reach + 1
-            || (stencil / nc as f64).powi(3) >= self.verlet.max_stencil_fraction
-        {
+        if !self.verlet.grid_usable() {
             // Too coarse to help (or nothing built yet), or a stencil
             // that covers most of the box (the chain hops lose to the
             // sequential full scan): the full scan.
@@ -194,16 +146,15 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
         let inv_nc = nc as f64 / bx;
-        let nci = nc as i64;
-        let rch = reach as i64;
+        let nci = nc as isize;
+        let rch = reach as isize;
 
         let table = &self.pair_potentials[probe_species];
 
-        let cx = ((position[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
-        let cy = ((position[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
-        let cz = ((position[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+        let cx = ((position[0] * inv_nc).floor() as isize).clamp(0, nci - 1);
+        let cy = ((position[1] * inv_nc).floor() as isize).clamp(0, nci - 1);
+        let cz = ((position[2] * inv_nc).floor() as isize).clamp(0, nci - 1);
 
         for dz in -rch..=rch {
             let z = (cz + dz).rem_euclid(nci);
@@ -222,28 +173,7 @@ impl System {
                         let p = &self.particles[k_usize];
                         let pair = &table[p.species];
 
-                        let mut ddx = p.position[0] - position[0];
-                        let mut ddy = p.position[1] - position[1];
-                        let mut ddz = p.position[2] - position[2];
-
-                        // Minimum image convention.
-                        if ddx > hbx {
-                            ddx -= bx;
-                        } else if ddx < -hbx {
-                            ddx += bx;
-                        }
-                        if ddy > hbx {
-                            ddy -= bx;
-                        } else if ddy < -hbx {
-                            ddy += bx;
-                        }
-                        if ddz > hbx {
-                            ddz -= bx;
-                        } else if ddz < -hbx {
-                            ddz += bx;
-                        }
-
-                        let r2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                        let r2 = distance2(p.position, position, bx);
 
                         let (dvir, dupot) = pair.energy_virial(r2);
                         upot += dupot;
@@ -259,19 +189,19 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{argon, jitter, liquid_box, test_mixture_ensemble};
-    use rand::RngExt;
-    use rand_mt::Mt;
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
+    use crate::system::testing::{argon, jitter, liquid_box, test_mixture_ensemble};
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::{Component, Ensemble};
+    use rand::RngExt;
+    use rand_mt::Mt;
 
     /// Lennard-Jones pair potential and virial as computed by epart.f for
     /// the default (unit) force field.
     fn lj_pair(r: f64) -> (f64, f64) {
         let x = 1.0 / r.powi(6);
         (
-            48.0 * x * (x - 0.5),                  // virial
+            48.0 * x * (x - 0.5),                                          // virial
             4.0 * x * (x - 1.0) - LennardJones::default().cutoff_energy(), // shifted potential
         )
     }
@@ -293,14 +223,16 @@ mod tests {
 
     #[test]
     fn pair_kernel_matches_the_reference_force_field() {
-        // epart uses the precomputed species table; its kernel must be
-        // identical to the reference ForceField::energy_virial.
+        // epart uses the precomputed species table; for a single species
+        // its entry is the kernel of the particles' own force field.
         let s = test_ensemble(2, 8.0, 1.0, 1);
         for i in 0..2 {
-            let ff = s.systems[0].particles[i].force_field;
-            let reference = ff.energy_virial(1.0);
-            let kernel = s.systems[0].pair_potentials[0][0].energy_virial(1.0);
-            assert_eq!(kernel, reference, "particle {i}");
+            let ff = &s.systems[0].particles[i].force_field;
+            assert_eq!(
+                s.systems[0].pair_potentials[0][0],
+                crate::potentials::PairPotential::of(ff),
+                "particle {i}"
+            );
         }
     }
 
@@ -312,7 +244,7 @@ mod tests {
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[component.clone()]);
+        let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
 
         let r = 4.0;

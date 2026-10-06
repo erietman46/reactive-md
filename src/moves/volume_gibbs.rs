@@ -53,9 +53,10 @@ impl Ensemble {
             boxnew[i] = volnew[i].powf(1.0 / 3.0);
         }
 
-        if self.max_cutoff() > 0.5 * boxnew[0].min(boxnew[1]) {
-            panic!("Error Volume; Rcut Is Too Smal !!!");
-        }
+        assert!(
+            self.max_cutoff() <= 0.5 * boxnew[0].min(boxnew[1]),
+            "Error Volume; Rcut Is Too Smal !!!"
+        );
 
         // Transform coordinates; keep the old positions for rejection.
         let old_positions: Vec<Vec<[f64; 3]>> = self
@@ -76,6 +77,10 @@ impl Ensemble {
         // skins cover the rescales, the exact full scan otherwise.
         let (virnew1, unew1) = self.systems[0].etot_list(df[0]);
         let (virnew2, unew2) = self.systems[1].etot_list(df[1]);
+        // Plus the coordination energies of the rescaled boxes (Kick
+        // potentials, 0 otherwise): recounts into the trial counts.
+        let unew1 = unew1 + self.systems[0].coordination_trial_volume(df[0]);
+        let unew2 = unew2 + self.systems[1].coordination_trial_volume(df[1]);
 
         let factor = gibbs_volume_factor(
             self.beta,
@@ -104,10 +109,12 @@ impl Ensemble {
             // tracks the new geometry.
             for (i, sys) in self.systems.iter_mut().enumerate() {
                 sys.note_volume_accepted(df[i]);
+                sys.coordination_commit();
             }
         } else {
             // Reject, restore coordinates.
             for (i, sys) in self.systems.iter_mut().enumerate() {
+                sys.coordination_restore();
                 sys.box_.set_length(boxold[i]);
                 for (p, &old) in sys.particles.iter_mut().zip(&old_positions[i]) {
                     p.position = old;
@@ -122,13 +129,22 @@ mod tests {
     use super::gibbs_volume_factor;
     use crate::moves::testing::{first_draw, refresh};
     use crate::system::testing::test_gibbs_ensemble;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
 
     #[test]
     fn acceptance_rule_has_the_volume_terms_of_both_boxes() {
         // beta 1, dU = 3, V (100, 200) -> (150, 150), N (3, 5):
         // exp(-3) 1.5^3 0.75^5.
-        let factor =
-            gibbs_volume_factor(1.0, [0.0, 0.0], [1.0, 2.0], [100.0, 200.0], [150.0, 150.0], [3, 5]);
+        let factor = gibbs_volume_factor(
+            1.0,
+            [0.0, 0.0],
+            [1.0, 2.0],
+            [100.0, 200.0],
+            [150.0, 150.0],
+            [3, 5],
+        );
         let exact = (-3.0f64).exp() * 1.5f64.powi(3) * 0.75f64.powi(5);
         assert!((factor / exact - 1.0).abs() < 1e-12, "{factor} vs {exact}");
     }
@@ -148,10 +164,8 @@ mod tests {
         assert!((vtot - vtot0).abs() < 1e-8 * vtot0);
         for sys in &s.systems {
             assert!(sys.box_.length() > 5.0);
-            let (v, e) = sys.etot();
-            assert!((e - sys.etotal).abs() < 1e-8 * (1.0 + e.abs()), "box {}", sys.id);
-            assert!((v - sys.vtotal).abs() < 1e-8 * (1.0 + v.abs()), "box {}", sys.id);
         }
+        check_running_energy(&s, 1e-8, "Gibbs volume");
     }
 
     #[test]
@@ -170,10 +184,7 @@ mod tests {
         s.volume_gibbs(&mut av, delta);
         assert_eq!(av, [0.0, 0.0]);
         assert_eq!(
-            [
-                s.systems[0].box_.length(),
-                s.systems[1].box_.length()
-            ],
+            [s.systems[0].box_.length(), s.systems[1].box_.length()],
             [8.0, 8.0]
         );
     }
@@ -192,21 +203,7 @@ mod tests {
         let mut av = [0.0; 2];
         for _ in 0..300 {
             s.volume_gibbs(&mut av, 200.0);
-            for sys in &s.systems {
-                let (v, e) = sys.etot();
-                assert!(
-                    (e - sys.etotal).abs() < 1e-6 * (1.0 + e.abs()),
-                    "box {}: energy bookkeeping {} vs recomputed {e}",
-                    sys.id,
-                    sys.etotal
-                );
-                assert!(
-                    (v - sys.vtotal).abs() < 1e-6 * (1.0 + v.abs()),
-                    "box {}: virial bookkeeping {} vs recomputed {v}",
-                    sys.id,
-                    sys.vtotal
-                );
-            }
+            check_running_energy(&s, 1e-6, "Gibbs volume");
         }
         assert!(av[0] > 0.0, "some volume moves must be accepted");
         for sys in &s.systems {
@@ -236,6 +233,23 @@ mod tests {
         }
         let sampled = sum / count;
         let exact = (n1 + 1) as f64 / (n1 + n2 + 2) as f64;
-        assert!((sampled - exact).abs() < 0.003, "<V1/V> = {sampled}, exact {exact}");
+        assert!(
+            (sampled - exact).abs() < 0.003,
+            "<V1/V> = {sampled}, exact {exact}"
+        );
+    }
+
+    #[test]
+    fn kick_gibbs_volume_moves_keep_energy_and_coordination_exact() {
+        let mut s = test_kick_ensemble(&[25, 25], 17.0, 300.0, 5);
+        let (mut avd, mut avv) = ([0.0; 2], [0.0; 2]);
+        for _ in 0..300 {
+            for _ in 0..10 {
+                s.move_particle(&mut avd, 0.8);
+            }
+            s.volume_gibbs(&mut avv, 150.0);
+        }
+        assert!(avv[0] > 0.0 && avv[0] < avv[1], "{avv:?}");
+        check_kick_running_state(&s, "Gibbs volume");
     }
 }

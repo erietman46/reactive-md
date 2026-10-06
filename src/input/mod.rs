@@ -35,6 +35,11 @@
 //! (BoxLengths, MaximumDisplacement, cut-off, sigma) in Angstrom, volume
 //! changes in cubic Angstrom, temperature in Kelvin, pressure and
 //! fugacity in Pascal, epsilon in Kelvin, mass in amu.
+//!
+//! `input.schema.json` (repository root) is the JSON schema of this
+//! format, generated from these structs (`mc --schema`, with the `muvt`
+//! feature so MuVT is listed); editors use it to check `input.json` and
+//! complete its keys while typing.
 
 //!
 //! Files: `ensemble.rs` (SimulationType, EnsembleKind), `forcefield.rs`
@@ -46,7 +51,7 @@ mod forcefield;
 mod output_format;
 
 pub use ensemble::{EnsembleKind, SimulationType};
-pub use forcefield::{ForceFieldInput, PotentialParams};
+pub use forcefield::{ForceFieldInput, KickMorseParams, KickWfParams, PotentialParams};
 pub use output_format::OutputFormat;
 
 use crate::io::coords::FileFormat;
@@ -54,15 +59,15 @@ use crate::system::Component;
 use serde::Deserialize;
 
 /// The type of a system; like RASPA3 only a periodic box is supported.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub enum SystemType {
     Box,
 }
 
 /// One simulation box.
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Deserialize, schemars::JsonSchema, Debug)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
     #[serde(rename = "Type")]
     pub system_type: SystemType,
@@ -82,14 +87,15 @@ pub struct SystemInput {
     pub maximum_volume_change: f64,
 }
 
-
 /// One molecular component. A run may have several components (a
 /// mixture); they share the move settings and combine with the
 /// Lorentz-Berthelot rules.
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Deserialize, schemars::JsonSchema, Debug)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ComponentInput {
     pub name: String,
+    /// Signed on purpose: a negative count gets the FORTRAN message
+    /// (`Error Npart !!!`); the settings carry it as `usize`.
     pub create_number_of_molecules: i64,
     /// Mass of the particles in amu (unused by the Monte Carlo moves, but
     /// part of the component definition).
@@ -124,7 +130,7 @@ fn default_true() -> bool {
     true
 }
 
-fn default_sample_frequency() -> i64 {
+fn default_sample_frequency() -> usize {
     1
 }
 
@@ -182,21 +188,20 @@ fn resolve_file(
     }
 }
 
-
 /// The `input.json` file.
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Deserialize, schemars::JsonSchema, Debug)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SimulationInput {
     pub simulation_type: SimulationType,
     #[serde(rename = "Ensemble")]
     pub ensemble_kind: EnsembleKind,
-    pub number_of_cycles: i64,
-    pub number_of_initialization_cycles: i64,
+    pub number_of_cycles: usize,
+    pub number_of_initialization_cycles: usize,
     /// Sample the observables every N-th cycle after equilibration
     /// (RASPA's `SampleEveryXCycles`); the default of 1 samples every
     /// cycle, so the statistics are unchanged unless asked for.
     #[serde(default = "default_sample_frequency")]
-    pub sample_frequency: i64,
+    pub sample_frequency: usize,
     /// Seed of the MT19937 random number generator. When absent the
     /// run is seeded from the wall clock (like the FORTRAN code).
     #[serde(default)]
@@ -257,6 +262,12 @@ pub struct SimulationInput {
 }
 
 impl SimulationInput {
+    /// The JSON schema of `input.json`, pretty printed.
+    pub fn schema() -> String {
+        let schema = schemars::schema_for!(SimulationInput);
+        serde_json::to_string_pretty(&schema).expect("the schema serializes") + "\n"
+    }
+
     /// Validate the input with the checks of `mc.f` (same messages) plus
     /// the structural checks of the JSON format.
     pub fn validate(&self) -> Result<(), String> {
@@ -274,6 +285,13 @@ impl SimulationInput {
 
         // Mixture rules: unique names, one potential type, shared move
         // settings (the moves are global here).
+        if self.components.len() > 1 && self.components.iter().any(|c| c.force_field.is_kick()) {
+            return Err(
+                "Error ForceField !!! The KickMorse and KickWF potentials are only supported for a single component"
+                    .to_string(),
+            );
+        }
+
         for (i, comp) in self.components.iter().enumerate() {
             for other in &self.components[i + 1..] {
                 if comp.name == other.name {
@@ -295,7 +313,7 @@ impl SimulationInput {
                     != std::mem::discriminant(&other.force_field)
                 {
                     return Err(
-                        "Error ForceField !!! Mixing Lennard-Jones and Wang-Frenkel components is not supported"
+                        "Error ForceField !!! Mixing components with different potentials is not supported"
                             .to_string(),
                     );
                 }
@@ -399,27 +417,8 @@ impl SimulationInput {
                 return Err("Error Npart !!!".to_string());
             }
 
-            let (params, is_wang_frenkel) = match comp.force_field {
-                ForceFieldInput::LennardJones(p) => (p, false),
-                ForceFieldInput::WangFrenkel(p) => (p, true),
-            };
-            if !(params.epsilon > 0.0) {
-                return Err("Error Epsilon !!! The Epsilon must be positive".to_string());
-            }
-            if !(params.sigma > 0.0) {
-                return Err("Error Sigma !!! The Sigma must be positive".to_string());
-            }
-            if !(params.cutoff > 0.0) {
-                return Err("Error Cutoff !!! The Cutoff must be positive".to_string());
-            }
-            if is_wang_frenkel && !(params.cutoff > params.sigma) {
-                return Err(
-                    "Error Cutoff !!! The Wang-Frenkel Cutoff must be larger than Sigma"
-                        .to_string(),
-                );
-            }
+            comp.force_field.to_force_field()?;
         }
-
         Ok(())
     }
 
@@ -451,10 +450,10 @@ impl SimulationInput {
             .map(|comp| {
                 let mut component = Component::new(&comp.name);
                 component.mass = comp.mass;
-                component.force_field = comp.force_field.into();
-                component
+                component.force_field = comp.force_field.to_force_field()?;
+                Ok(component)
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         let nparts: Vec<usize> = self
             .components
             .iter()
@@ -470,10 +469,18 @@ impl SimulationInput {
                 .iter()
                 .map(|comp| comp.fugacity.unwrap_or(0.0))
                 .collect(),
-            _ => self.components.iter().map(|_| sys0.external_pressure).collect(),
+            _ => self
+                .components
+                .iter()
+                .map(|_| sys0.external_pressure)
+                .collect(),
         };
         #[cfg(not(feature = "muvt"))]
-        let fugacities: Vec<f64> = self.components.iter().map(|_| sys0.external_pressure).collect();
+        let fugacities: Vec<f64> = self
+            .components
+            .iter()
+            .map(|_| sys0.external_pressure)
+            .collect();
 
         Ok(Settings {
             ncycle: self.number_of_cycles,
@@ -517,8 +524,7 @@ impl SimulationInput {
             box2: self
                 .systems
                 .get(1)
-                .map(|s| s.box_lengths[0])
-                .unwrap_or(sys0.box_lengths[0]),
+                .map_or(sys0.box_lengths[0], |s| s.box_lengths[0]),
         })
     }
 }
@@ -527,11 +533,11 @@ impl SimulationInput {
 /// fixed-format `Input` file contents).
 #[derive(Debug)]
 pub struct Settings {
-    pub ncycle: i64,
-    pub ninit: i64,
+    pub ncycle: usize,
+    pub ninit: usize,
     /// Sample the observables every `sample_frequency`-th cycle after
     /// equilibration (RASPA's `SampleEveryXCycles`); 1 = every cycle.
-    pub sample_frequency: i64,
+    pub sample_frequency: usize,
     /// The number of particles created per component (from scratch).
     pub nparts: Vec<usize>,
     pub initialize_from_scratch: bool,
@@ -805,7 +811,7 @@ mod tests {
     fn custom_force_field_is_read_from_the_input() {
         let text = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Epsilon\": 0.5, \"Sigma\": 1.2, \"Cutoff\": 3.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Parameters\": { \"Epsilon\": 0.5, \"Sigma\": 1.2, \"Cutoff\": 3.0 } }",
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
@@ -814,11 +820,115 @@ mod tests {
         );
     }
 
+    /// NVT with the force field of its component replaced by `ff` (JSON).
+    fn with_force_field(ff: &str) -> String {
+        NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            &format!("\"MaximumDisplacement\": 0.5,\n                \"ForceField\": {ff}"),
+        )
+    }
+
+    /// The Kick parameters of the explorer page's defaults (Kelvin; the
+    /// dispersion minimum at 3.5 A) without the bond-well shape.
+    const KICK: &str = r#""BondDistance": 1.7, "BondDepth": 12027.22, "BarrierSigma": 2.6, "BarrierHeight": 1202.722, "Epsilon": 120.2722, "Sigma": 3.031088913245535, "Cutoff": 6.06217782649107, "CoordinationStrength": 5000.0, "SwitchCutoff": 2.8, "SwitchWidth": 1.0, "PenaltyWidth": 0.05"#;
+
+    #[test]
+    fn kick_potentials_are_read_with_their_own_parameters() {
+        for (potential, bond) in [
+            ("KickMorse", r#""BondBeta": 2.5"#),
+            ("KickWF", r#""BondCutoffRatio": 2.0"#),
+        ] {
+            let text = with_force_field(&format!(
+                r#"{{ "Potential": "{potential}", "Parameters": {{ {KICK}, {bond} }} }}"#
+            ));
+            let settings = parse(&text).into_settings().expect("valid Kick input");
+            let ForceField::Kick(kick) = &settings.components[0].force_field else {
+                panic!("{potential} must give a Kick force field");
+            };
+            assert_eq!(kick.coordination.lambda, 5000.0);
+            assert_eq!(
+                (kick.coordination.cutoff, kick.coordination.width),
+                (2.8, 1.0)
+            );
+            assert_eq!(kick.coordination.delta, 0.05);
+            assert!((kick.dispersion_distance - 3.5).abs() < 1e-12);
+            assert_eq!(kick.cutoff(), 6.06217782649107);
+            // The optional barrier curvature takes the explorer page's choice.
+            assert!(kick.barrier_curvature > 0.0);
+            let expected_bond = if potential == "KickMorse" {
+                crate::potentials::KickBond::Morse { beta: 2.5 }
+            } else {
+                crate::potentials::KickBond::WangFrenkel { cutoff_ratio: 2.0 }
+            };
+            assert_eq!(kick.bond, expected_bond);
+        }
+    }
+
+    #[test]
+    fn each_potential_accepts_only_its_own_parameters() {
+        let rejected = |ff: &str, needle: &str| {
+            let err = serde_json::from_str::<SimulationInput>(&with_force_field(ff)).unwrap_err();
+            assert!(err.to_string().contains(needle), "{ff}: {err}");
+        };
+        // A misspelled Lennard-Jones parameter.
+        rejected(
+            r#"{ "Potential": "LennardJones", "Parameters": { "Epsilom": 1.0 } }"#,
+            "unknown field `Epsilom`",
+        );
+        // The Morse parameter in KickWF, the Wang-Frenkel one in KickMorse.
+        rejected(
+            &format!(r#"{{ "Potential": "KickWF", "Parameters": {{ {KICK}, "BondBeta": 2.5 }} }}"#),
+            "unknown field `BondBeta`",
+        );
+        rejected(
+            &format!(
+                r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondCutoffRatio": 2.0 }} }}"#
+            ),
+            "unknown field `BondCutoffRatio`",
+        );
+        // An old Kick name, and a required one missing.
+        rejected(
+            &format!(
+                r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierDistance": 2.6 }} }}"#
+            ),
+            "unknown field `BarrierDistance`",
+        );
+        rejected(
+            r#"{ "Potential": "KickMorse", "Parameters": { "BondDistance": 1.7, "BondBeta": 2.5 } }"#,
+            "missing field",
+        );
+        // The old flat form is rejected: the parameters belong under Parameters.
+        rejected(
+            r#"{ "Potential": "LennardJones", "Epsilon": 1.0 }"#,
+            r#"expected "Potential" or "Parameters""#,
+        );
+    }
+
+    #[test]
+    fn kick_potentials_are_single_component_only() {
+        let kick = format!(
+            r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5 }} }}"#
+        );
+        let text = MIXTURE.replace(
+            r#"{ "Potential": "LennardJones", "Parameters": { "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5 } }"#,
+            &kick,
+        );
+        assert_ne!(text, MIXTURE);
+        expect_error(&text, "only supported for a single component");
+        // An invalid geometry is an input error, not a crash.
+        expect_error(
+            &with_force_field(&format!(
+                r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierCurvature": 1.0e9 }} }}"#
+            )),
+            "Error Kick !!!",
+        );
+    }
+
     #[test]
     fn force_field_fields_may_be_given_partially() {
         let text = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Sigma\": 1.5 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Parameters\": { \"Sigma\": 1.5 } }",
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
@@ -831,7 +941,7 @@ mod tests {
     fn wang_frenkel_potential_is_read_from_the_input() {
         let text = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"WangFrenkel\", \"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 6.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"WangFrenkel\", \"Parameters\": { \"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 6.0 } }",
         );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(
@@ -853,7 +963,7 @@ mod tests {
     fn wang_frenkel_cutoff_must_exceed_sigma() {
         let text = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"WangFrenkel\", \"Sigma\": 3.0, \"Cutoff\": 2.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"WangFrenkel\", \"Parameters\": { \"Sigma\": 3.0, \"Cutoff\": 2.0 } }",
         );
         expect_error(&text, "The Wang-Frenkel Cutoff must be larger than Sigma");
     }
@@ -862,17 +972,17 @@ mod tests {
     fn non_positive_force_field_parameters_are_rejected() {
         let eps = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Epsilon\": 0.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Parameters\": { \"Epsilon\": 0.0 } }",
         );
         expect_error(&eps, "Error Epsilon !!!");
         let sig = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Sigma\": -1.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Parameters\": { \"Sigma\": -1.0 } }",
         );
         expect_error(&sig, "Error Sigma !!!");
         let cut = NVT.replace(
             "\"MaximumDisplacement\": 0.5",
-            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Cutoff\": 0.0 }",
+            "\"MaximumDisplacement\": 0.5,\n                \"ForceField\": { \"Potential\": \"LennardJones\", \"Parameters\": { \"Cutoff\": 0.0 } }",
         );
         expect_error(&cut, "Error Cutoff !!!");
     }
@@ -1066,13 +1176,13 @@ mod tests {
                 "Name": "Ar",
                 "CreateNumberOfMolecules": 8,
                 "MaximumDisplacement": 0.5,
-                "ForceField": { "Potential": "LennardJones", "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5 }
+                "ForceField": { "Potential": "LennardJones", "Parameters": { "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5 } }
             },
             {
                 "Name": "Xe",
                 "CreateNumberOfMolecules": 1,
                 "MaximumDisplacement": 0.5,
-                "ForceField": { "Potential": "LennardJones", "Epsilon": 229.0, "Sigma": 4.10, "Cutoff": 8.5 }
+                "ForceField": { "Potential": "LennardJones", "Parameters": { "Epsilon": 229.0, "Sigma": 4.10, "Cutoff": 8.5 } }
             }
         ]
     }"#;
@@ -1103,12 +1213,12 @@ mod tests {
         // With them it validates and each component keeps its own value.
         let text = text
             .replace(
-                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 }",
-                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 },\n                \"Fugacity\": 1.0e5",
+                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 } }",
+                "\"Epsilon\": 119.8, \"Sigma\": 3.405, \"Cutoff\": 8.5 } },\n                \"Fugacity\": 1.0e5",
             )
             .replace(
-                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 }",
-                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 },\n                \"Fugacity\": 2.0e5",
+                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 } }",
+                "\"Epsilon\": 229.0, \"Sigma\": 4.10, \"Cutoff\": 8.5 } },\n                \"Fugacity\": 2.0e5",
             );
         let settings = parse(&text).into_settings().expect("valid muVT mixture");
         assert_eq!(settings.fugacities, vec![1.0e5, 2.0e5]);
@@ -1123,16 +1233,19 @@ mod tests {
         );
         // The moves are global: different move settings are rejected.
         expect_error(
-            &MIXTURE.replace("\"CreateNumberOfMolecules\": 1,", "\"CreateNumberOfMolecules\": 1,\n                \"TranslationProbability\": 0.5,"),
+            &MIXTURE.replace(
+                "\"CreateNumberOfMolecules\": 1,",
+                "\"CreateNumberOfMolecules\": 1,\n                \"TranslationProbability\": 0.5,",
+            ),
             "must be identical in all components",
         );
         // Mixing potential types is not supported (one pair kernel).
         expect_error(
             &MIXTURE.replace(
-                "\"Potential\": \"LennardJones\", \"Epsilon\": 229.0",
-                "\"Potential\": \"WangFrenkel\", \"Epsilon\": 229.0",
+                "\"Potential\": \"LennardJones\", \"Parameters\": { \"Epsilon\": 229.0",
+                "\"Potential\": \"WangFrenkel\", \"Parameters\": { \"Epsilon\": 229.0",
             ),
-            "Mixing Lennard-Jones and Wang-Frenkel components",
+            "Mixing components with different potentials",
         );
     }
 
@@ -1196,7 +1309,7 @@ mod tests {
         let err = input
             .into_settings()
             .expect_err("validation must fail")
-            .to_string();
+            .clone();
         assert!(err.contains(needle), "unexpected error: {err}");
     }
 
@@ -1208,10 +1321,16 @@ mod tests {
         expect_error(&NVT.replace("1000,", "50,"), "Minimal 100 Cycles !!!");
         // Beyond the old FORTRAN Maxpart = 512: the particle arrays are
         // heap-dynamic, so this now validates.
-        let large = NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": 513");
+        let large = NVT.replace(
+            "\"CreateNumberOfMolecules\": 256",
+            "\"CreateNumberOfMolecules\": 513",
+        );
         parse(&large).validate().unwrap();
         expect_error(
-            &NVT.replace("\"CreateNumberOfMolecules\": 256", "\"CreateNumberOfMolecules\": -1"),
+            &NVT.replace(
+                "\"CreateNumberOfMolecules\": 256",
+                "\"CreateNumberOfMolecules\": -1",
+            ),
             "Error Npart !!!",
         );
     }
@@ -1219,9 +1338,10 @@ mod tests {
     #[test]
     #[cfg(feature = "muvt")]
     fn muvt_needs_a_fugacity() {
-        let text = NVT
-            .replace("\"NVT\"", "\"MuVT\"")
-            .replace("\"ExternalPressure\": 0.0", "\"ExternalPressure\": 1.0e-200");
+        let text = NVT.replace("\"NVT\"", "\"MuVT\"").replace(
+            "\"ExternalPressure\": 0.0",
+            "\"ExternalPressure\": 1.0e-200",
+        );
         expect_error(&text, "Fugacity Too Low In Muvt Ensemble !!!");
         let ok = parse(&text.replace("1.0e-200", "0.1"));
         let settings = ok.into_settings().expect("fugacity is high enough");
@@ -1307,7 +1427,10 @@ mod tests {
             "\"InitializeFromScratch\": true,",
             "\"InitializeFromScratch\": true,\n        \"TrajectoryFile\": \"traject.xyz\",\n        \"TrajectoryFormat\": \"PDB\",",
         );
-        expect_error(&text, "has extension .xyz (XYZ) but TrajectoryFormat is set to PDB");
+        expect_error(
+            &text,
+            "has extension .xyz (XYZ) but TrajectoryFormat is set to PDB",
+        );
     }
 
     #[test]
@@ -1316,9 +1439,15 @@ mod tests {
             "\"InitializeFromScratch\": true,",
             "\"InitializeFromScratch\": true,\n        \"FinalCoordinateFile\": \"coordnew.dcd\",",
         );
-        expect_error(&text, "Cannot determine the format of FinalCoordinateFile 'coordnew.dcd'");
+        expect_error(
+            &text,
+            "Cannot determine the format of FinalCoordinateFile 'coordnew.dcd'",
+        );
         // The error tells the user what to do.
-        expect_error(&text, ".xyz or .pdb extension, or set FinalCoordinateFormat");
+        expect_error(
+            &text,
+            ".xyz or .pdb extension, or set FinalCoordinateFormat",
+        );
     }
 
     #[test]
@@ -1328,6 +1457,31 @@ mod tests {
             "\"InitializeFromScratch\": true,\n        \"TrajectoryFormat\": \"DCD\",",
         );
         assert!(serde_json::from_str::<SimulationInput>(&text).is_err());
+    }
+
+    /// The committed schema matches the structs; regenerate it with
+    /// `cargo run --features muvt -- --schema > input.schema.json`.
+    #[cfg(feature = "muvt")]
+    #[test]
+    fn committed_schema_is_current() {
+        let committed = include_str!("../../input.schema.json");
+        assert!(
+            committed.replace("\r\n", "\n") == SimulationInput::schema(),
+            "input.schema.json is stale: cargo run --features muvt -- --schema > input.schema.json"
+        );
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected_at_every_level() {
+        for (anchor, extra) in [
+            ("\"Ensemble\": \"NVT\",", "\"Typo\": 1,"),
+            ("\"Type\": \"Box\",", "\"Typo\": 1,"),
+            ("\"Name\": \"LJ\",", "\"Typo\": 1,"),
+        ] {
+            let text = NVT.replace(anchor, &format!("{anchor} {extra}"));
+            let err = serde_json::from_str::<SimulationInput>(&text).unwrap_err();
+            assert!(err.to_string().contains("unknown field `Typo`"), "{err}");
+        }
     }
 
     #[test]
@@ -1365,7 +1519,10 @@ mod tests {
     fn mass_defaults_to_one_amu() {
         let settings = parse(NVT).into_settings().expect("valid input");
         assert_eq!(settings.components[0].mass, 1.0);
-        let text = NVT.replace("\"Name\": \"LJ\"", "\"Name\": \"LJ\",\n                \"Mass\": 39.948");
+        let text = NVT.replace(
+            "\"Name\": \"LJ\"",
+            "\"Name\": \"LJ\",\n                \"Mass\": 39.948",
+        );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(settings.components[0].mass, 39.948);
     }

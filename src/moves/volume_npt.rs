@@ -32,8 +32,7 @@ pub fn npt_volume_factor(
     npart: usize,
 ) -> f64 {
     (-beta
-        * (unew - uold + press * (volnew - volold)
-            - npart as f64 * (volnew / volold).ln() / beta))
+        * (unew - uold + press * (volnew - volold) - npart as f64 * (volnew / volold).ln() / beta))
         .exp()
 }
 
@@ -58,13 +57,13 @@ impl Ensemble {
         let boxnew = volnew.powf(1.0 / 3.0);
         let df = boxnew / boxold;
 
-        if self.max_cutoff() > 0.5 * boxnew {
-            panic!("Error Volume; Rcut Is Too Smal !!!");
-        }
+        assert!(
+            self.max_cutoff() <= 0.5 * boxnew,
+            "Error Volume; Rcut Is Too Smal !!!"
+        );
 
         // Transform coordinates; keep the old positions for rejection.
-        let old_positions: Vec<[f64; 3]> = self
-            .systems[0]
+        let old_positions: Vec<[f64; 3]> = self.systems[0]
             .particles
             .iter()
             .map(|p| p.position)
@@ -82,6 +81,9 @@ impl Ensemble {
         // Compute new energy: through the Verlet list when its skin
         // covers the rescale, the exact full scan otherwise.
         let (virnew, unew) = self.systems[0].etot_list(df);
+        // Plus the coordination energy of the rescaled box (Kick
+        // potentials, 0 otherwise): a recount into the trial counts.
+        let unew = unew + self.systems[0].coordination_trial_volume(df);
 
         let factor = npt_volume_factor(
             self.beta,
@@ -107,9 +109,11 @@ impl Ensemble {
             // drift: the list stays valid, the drift bookkeeping
             // tracks the new geometry.
             sys.note_volume_accepted(df);
+            sys.coordination_commit();
         } else {
             // Reject, restore coordinates.
             let sys = &mut self.systems[0];
+            sys.coordination_restore();
             sys.box_.set_length(boxold);
             for (p, &old) in sys.particles.iter_mut().zip(&old_positions) {
                 p.position = old;
@@ -123,6 +127,9 @@ mod tests {
     use super::npt_volume_factor;
     use crate::moves::testing::{first_draw, refresh, seed_with_first_draw_below};
     use crate::system::testing::test_ensemble;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
 
     #[test]
     fn acceptance_rule_has_the_pressure_and_volume_terms() {
@@ -132,18 +139,17 @@ mod tests {
         let exact = 1.1f64.powi(10) * (-10.0f64).exp();
         assert!((factor / exact - 1.0).abs() < 1e-12, "{factor} vs {exact}");
         // No pressure, no volume change: only the energy counts.
-        assert_eq!(npt_volume_factor(1.0, 1.0, 2.0, 0.0, 50.0, 50.0, 7), (-1.0f64).exp());
+        assert_eq!(
+            npt_volume_factor(1.0, 1.0, 2.0, 0.0, 50.0, 50.0, 7),
+            (-1.0f64).exp()
+        );
     }
 
     #[test]
     fn npt_zero_volume_change_is_always_accepted() {
         let mut s = test_ensemble(8, 8.0, 0.7, 1);
         refresh(&mut s);
-        let before: Vec<[f64; 3]> = s.systems[0]
-            .particles
-            .iter()
-            .map(|p| p.position)
-            .collect();
+        let before: Vec<[f64; 3]> = s.systems[0].particles.iter().map(|p| p.position).collect();
         let mut av = [0.0; 2];
         for _ in 0..20 {
             s.volume_npt(&mut av, 0.0, 1.0);
@@ -152,8 +158,8 @@ mod tests {
         // Volnew**(1/3) of an exact cube has rounding of order 1e-14.
         assert!((s.systems[0].box_.length() - 8.0).abs() < 1e-12);
         for (p, &b) in s.systems[0].particles.iter().zip(&before) {
-            for c in 0..3 {
-                assert!((p.position[c] - b[c]).abs() < 1e-12);
+            for (x, y) in p.position.iter().zip(b) {
+                assert!((x - y).abs() < 1e-12);
             }
         }
     }
@@ -187,9 +193,7 @@ mod tests {
         assert_eq!(av[1], 200.0);
         assert!(av[0] > 0.0);
         assert!(s.systems[0].box_.length() > 5.0);
-        let (v, e) = s.systems[0].etot();
-        assert!((e - s.systems[0].etotal).abs() < 1e-8 * (1.0 + e.abs()));
-        assert!((v - s.systems[0].vtotal).abs() < 1e-8 * (1.0 + v.abs()));
+        check_running_energy(&s, 1e-8, "NpT volume");
     }
 
     #[test]
@@ -227,18 +231,7 @@ mod tests {
                 s.move_particle(&mut avd, 0.5);
             }
             s.volume_npt(&mut avv, 200.0, 0.0);
-            let sys = &s.systems[0];
-            let (v, e) = sys.etot();
-            assert!(
-                (e - sys.etotal).abs() < 1e-6 * (1.0 + e.abs()),
-                "energy bookkeeping {} vs recomputed {e}",
-                sys.etotal
-            );
-            assert!(
-                (v - sys.vtotal).abs() < 1e-6 * (1.0 + v.abs()),
-                "virial bookkeeping {} vs recomputed {v}",
-                sys.vtotal
-            );
+            check_running_energy(&s, 1e-6, "NpT volume");
         }
         assert!(avv[1] > 0.0);
         assert!(avv[0] > 0.0, "some volume moves must be accepted");
@@ -265,6 +258,32 @@ mod tests {
             }
         }
         let sampled = sum / count;
-        assert!((sampled / mean_v - 1.0).abs() < 0.02, "<V> = {sampled}, exact {mean_v}");
+        assert!(
+            (sampled / mean_v - 1.0).abs() < 0.02,
+            "<V> = {sampled}, exact {mean_v}"
+        );
+    }
+
+    #[test]
+    fn kick_volume_moves_keep_energy_and_coordination_exact() {
+        // Volume moves rescale every distance: the coordination numbers
+        // are recounted for the trial and committed or restored.
+        let mut s = test_kick_ensemble(&[30], 16.0, 300.0, 5);
+        let (mut avd, mut avv) = ([0.0; 2], [0.0; 2]);
+        for _ in 0..300 {
+            for _ in 0..10 {
+                s.move_particle(&mut avd, 0.8);
+            }
+            s.volume_npt(&mut avv, 150.0, 1.5);
+            assert!(
+                s.systems[0].box_.length() > 12.2,
+                "keep the box above twice the cut-off"
+            );
+        }
+        assert!(
+            avv[0] > 0.0 && avv[0] < avv[1],
+            "volume moves must be accepted and rejected: {avv:?}"
+        );
+        check_kick_running_state(&s, "NpT volume");
     }
 }

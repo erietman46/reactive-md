@@ -11,6 +11,7 @@
 //! | `input`       | reading and validating `input.json`                  |
 //! | `system`      | the simulation state: Ensemble, System, Particle, ... |
 //! | `potentials`  | the pair potentials (Lennard-Jones, Wang-Frenkel)    |
+//! | `coordination`| the coordination penalty of the Kick potentials      |
 //! | `energy`      | epart, etot: full scans and the list/grid probes     |
 //! | `neighbors`   | building and maintaining the Verlet list, cell grid  |
 //! | `moves`       | the trial moves, their acceptance rules, Metropolis  |
@@ -19,6 +20,7 @@
 //! | `random`      | random integers and uniform draws (MT19937)          |
 //! | `units`       | the unit system and reduced units                    |
 
+pub mod coordination;
 pub mod energy;
 pub mod input;
 pub mod io;

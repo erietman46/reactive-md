@@ -1,6 +1,6 @@
 //! The pair force fields of the particles, each potential in its own
-//! module ([`lennardjones`], [`wangfrenkel`]) so further potentials can
-//! be added the same way:
+//! module ([`lennardjones`], [`wangfrenkel`], [`kick`]) so further
+//! potentials can be added the same way:
 //!
 //! - [`ForceField`]: the force field every particle carries - an enum
 //!   over the implemented potentials, dispatching to the implementation
@@ -17,25 +17,39 @@
 //! Units are the RASPA3 unit system (see [`crate::units`]): `epsilon`
 //! in Kelvin, `sigma` and the cut-off radius in Angstrom.
 
+pub mod kick;
 pub mod lennardjones;
 pub mod wangfrenkel;
 
+pub use kick::{Kick, KickBond};
 pub use lennardjones::LennardJones;
 pub use wangfrenkel::WangFrenkel;
 
 use crate::system::Component;
+
+/// The Lorentz-Berthelot combining rules on `(epsilon, sigma, cutoff)`:
+/// `epsilon_ij = sqrt(epsilon_i * epsilon_j)`, `sigma_ij = (sigma_i +
+/// sigma_j)/2` and the smaller of the two cut-off radii.
+fn lorentz_berthelot(a: (f64, f64, f64), b: (f64, f64, f64)) -> (f64, f64, f64) {
+    ((a.0 * b.0).sqrt(), f64::midpoint(a.1, b.1), a.2.min(b.2))
+}
 
 /// The force field of a particle: the pair potential with its parameters.
 /// Every particle carries its own settings (see
 /// [`crate::system::Particle`]); pair parameters follow the
 /// Lorentz-Berthelot combining rules (see [`ForceField::combine`]). The
 /// default is the pure Lennard-Jones fluid of the FORTRAN code.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ForceField {
     /// The 12-6 Lennard-Jones potential, shifted at the cut-off.
     LennardJones(LennardJones),
     /// The Wang-Frenkel potential (see [`WangFrenkel`]).
     WangFrenkel(WangFrenkel),
+    /// The Kick bond-barrier-dispersion potential with its coordination
+    /// penalty (KickMorse / KickWF, see [`Kick`]); single component only.
+    /// Boxed: every particle carries its force field, and the Kick
+    /// parameters would otherwise enlarge every particle of every run.
+    Kick(Box<Kick>),
 }
 
 impl Default for ForceField {
@@ -58,19 +72,21 @@ impl ForceField {
         ForceField::WangFrenkel(WangFrenkel::new(epsilon, sigma, cutoff))
     }
 
-    /// The well depth `epsilon` in Kelvin.
+    /// The well depth `epsilon` in Kelvin (Kick: the bond-well depth).
     pub fn epsilon(&self) -> f64 {
         match self {
             ForceField::LennardJones(lj) => lj.epsilon,
             ForceField::WangFrenkel(wf) => wf.epsilon,
+            ForceField::Kick(k) => k.bond_depth,
         }
     }
 
-    /// The size parameter `sigma` in Angstrom.
+    /// The size parameter `sigma` in Angstrom (Kick: the bond length).
     pub fn sigma(&self) -> f64 {
         match self {
             ForceField::LennardJones(lj) => lj.sigma,
             ForceField::WangFrenkel(wf) => wf.sigma,
+            ForceField::Kick(k) => k.bond_distance,
         }
     }
 
@@ -79,6 +95,7 @@ impl ForceField {
         match self {
             ForceField::LennardJones(lj) => lj.cutoff,
             ForceField::WangFrenkel(wf) => wf.cutoff,
+            ForceField::Kick(k) => k.cutoff(),
         }
     }
 
@@ -90,42 +107,34 @@ impl ForceField {
     pub fn combine(a: &ForceField, b: &ForceField) -> ForceField {
         match (a, b) {
             (ForceField::LennardJones(x), ForceField::LennardJones(y)) => {
-                ForceField::LennardJones(LennardJones::combine(x, y))
+                let (e, s, c) = lorentz_berthelot(
+                    (x.epsilon, x.sigma, x.cutoff),
+                    (y.epsilon, y.sigma, y.cutoff),
+                );
+                ForceField::lennard_jones(e, s, c)
             }
             (ForceField::WangFrenkel(x), ForceField::WangFrenkel(y)) => {
-                ForceField::WangFrenkel(WangFrenkel {
-                    epsilon: (x.epsilon * y.epsilon).sqrt(),
-                    sigma: 0.5 * (x.sigma + y.sigma),
-                    cutoff: x.cutoff.min(y.cutoff),
-                })
+                let (e, s, c) = lorentz_berthelot(
+                    (x.epsilon, x.sigma, x.cutoff),
+                    (y.epsilon, y.sigma, y.cutoff),
+                );
+                ForceField::wang_frenkel(e, s, c)
             }
+            // A Kick component is only simulated on its own (validated
+            // in the input), so it only meets itself.
+            (ForceField::Kick(x), ForceField::Kick(y)) if x == y => ForceField::Kick(x.clone()),
             _ => panic!(
-                "Mixing Lennard-Jones and Wang-Frenkel particles is not supported !!!"
+                "Mixing different potentials (or two different Kick potentials) is not supported !!!"
             ),
         }
     }
 
     /// The pair energy and virial (vir, upot) in Kelvin at the squared
     /// distance `r2` (Angstrom^2). The virial is `-r dU/dr`.
-    /// Returns `(0.0, 0.0)` beyond the cut-off.
+    /// Returns `(0.0, 0.0)` beyond the cut-off. Not for hot loops: it
+    /// builds the pair kernel ([`PairPotential::of`]) on every call.
     pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
-        match self {
-            ForceField::LennardJones(lj) => {
-                let rcutsq = lj.cutoff * lj.cutoff;
-                if r2 < rcutsq {
-                    let ecut = lj.cutoff_energy();
-                    let sr2 = lj.sigma * lj.sigma / r2; // (sigma/r)^2
-                    let sr6 = sr2 * sr2 * sr2; // (sigma/r)^6
-                    (
-                        48.0 * lj.epsilon * sr6 * (sr6 - 0.5),
-                        4.0 * lj.epsilon * sr6 * (sr6 - 1.0) - ecut,
-                    )
-                } else {
-                    (0.0, 0.0)
-                }
-            }
-            ForceField::WangFrenkel(wf) => wf.energy_virial(r2),
-        }
+        PairPotential::of(self).energy_virial(r2)
     }
 }
 
@@ -164,6 +173,9 @@ pub enum PairPotential {
         /// Cut-off radius squared in Angstrom^2.
         rcutsq: f64,
     },
+    /// The Kick pair potential (see [`Kick`]); its coordination penalty
+    /// is the many-body part in `crate::coordination`.
+    Kick(Kick),
 }
 
 impl PairPotential {
@@ -182,6 +194,7 @@ impl PairPotential {
                 sigma2: wf.sigma * wf.sigma,
                 rcutsq: wf.cutoff * wf.cutoff,
             },
+            ForceField::Kick(k) => PairPotential::Kick(**k),
         }
     }
 
@@ -211,38 +224,14 @@ impl PairPotential {
                 sigma2,
                 rcutsq,
                 ecut,
-            } => {
-                if r2 < *rcutsq {
-                    let sr2 = *sigma2 / r2; // (sigma/r)^2
-                    let sr6 = sr2 * sr2 * sr2; // (sigma/r)^6
-                    (
-                        48.0 * *epsilon * sr6 * (sr6 - 0.5),
-                        4.0 * *epsilon * sr6 * (sr6 - 1.0) - *ecut,
-                    )
-                } else {
-                    (0.0, 0.0)
-                }
-            }
+            } => LennardJones::kernel(*epsilon, *sigma2, *rcutsq, *ecut, r2),
             PairPotential::WangFrenkel {
                 epsilon,
                 alpha,
                 sigma2,
                 rcutsq,
-            } => {
-                if r2 < *rcutsq {
-                    let s2 = *sigma2 / r2; // (sigma/r)^2
-                    let c2 = *rcutsq / r2; // (rcut/r)^2
-                    let a = s2 - 1.0;
-                    let b = c2 - 1.0;
-                    let pref = *epsilon * *alpha;
-                    (
-                        pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
-                        pref * a * b * b,
-                    )
-                } else {
-                    (0.0, 0.0)
-                }
-            }
+            } => WangFrenkel::kernel(*epsilon, *alpha, *sigma2, *rcutsq, r2),
+            PairPotential::Kick(k) => k.energy_virial(r2),
         }
     }
 
@@ -251,6 +240,7 @@ impl PairPotential {
         match self {
             PairPotential::LennardJones { rcutsq, .. }
             | PairPotential::WangFrenkel { rcutsq, .. } => rcutsq.sqrt(),
+            PairPotential::Kick(k) => k.cutoff(),
         }
     }
 }
@@ -295,24 +285,35 @@ mod tests {
     }
 
     #[test]
-    fn pair_potential_kernel_matches_the_reference_force_field() {
-        // The precomputed kernel must be identical to the reference
-        // ForceField::energy_virial for both potentials, inside the
-        // cut-off and beyond it.
-        for ff in [
-            ForceField::lennard_jones(119.8, 3.405, 8.5),
-            ForceField::wang_frenkel(119.8, 3.405, 6.0),
-        ] {
-            let kernel = PairPotential::of(&ff);
-            for &r in &[0.9, 2.0, 3.405, 5.0, 6.0, 8.5, 9.0] {
-                assert_eq!(
-                    kernel.energy_virial(r * r),
-                    ff.energy_virial(r * r),
-                    "r = {r}"
-                );
+    fn pair_kernels_match_the_textbook_formulas() {
+        // The kernels against the plain formulas: LJ shifted by its value
+        // at the cut-off, WF unshifted; the virial is -r dU/dr.
+        let (eps, sig) = (119.8, 3.405);
+        let lj_u = |r: f64| 4.0 * eps * ((sig / r).powi(12) - (sig / r).powi(6));
+        let lj_vir = |r: f64| 48.0 * eps * ((sig / r).powi(12) - 0.5 * (sig / r).powi(6));
+        let wf = WangFrenkel::new(eps, sig, 6.0);
+        let wf_u = |r: f64| {
+            eps * wf.alpha() * ((sig / r).powi(2) - 1.0) * ((6.0 / r).powi(2) - 1.0).powi(2)
+        };
+        let lj = ForceField::lennard_jones(eps, sig, 8.5);
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * (1.0 + b.abs());
+        for &r in &[0.9, 2.0, 3.405, 5.0, 5.9, 8.4] {
+            let (vir, u) = lj.energy_virial(r * r);
+            assert!(
+                close(u, lj_u(r) - lj_u(8.5)) && close(vir, lj_vir(r)),
+                "LJ at {r}"
+            );
+            if r < 6.0 {
+                let (_, u) = ForceField::WangFrenkel(wf).energy_virial(r * r);
+                assert!(close(u, wf_u(r)), "WF at {r}");
             }
-            assert_eq!(kernel.cutoff(), ff.cutoff());
         }
+        // Zero at the cut-off and beyond.
+        for &r2 in &[8.5 * 8.5, 81.0] {
+            assert_eq!(lj.energy_virial(r2), (0.0, 0.0));
+        }
+        assert_eq!(ForceField::WangFrenkel(wf).energy_virial(36.0), (0.0, 0.0));
+        assert_eq!(PairPotential::of(&lj).cutoff(), 8.5);
     }
 
     #[test]

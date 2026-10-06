@@ -16,7 +16,7 @@
 
 use mc::potentials::ForceField;
 use mc::system::{Component, Ensemble, Particle};
-use mc::units::{kelvin_per_a3_to_pressure_pa, ReducedUnits};
+use mc::units::{ReducedUnits, kelvin_per_a3_to_pressure_pa};
 
 /// Argon-like Lennard-Jones parameters, as in `examples/*.json`.
 const EPSILON: f64 = 119.8; // Kelvin
@@ -43,18 +43,31 @@ fn pair_ensemble(r_star: f64, t_star: f64, box_star: f64) -> Ensemble {
     let component = Component {
         name: "Ar".to_string(),
         mass: 39.948,
-        force_field: ForceField::lennard_jones(EPSILON, SIGMA, units.reduced_length_to_angstrom(RCUT)),
+        force_field: ForceField::lennard_jones(
+            EPSILON,
+            SIGMA,
+            units.reduced_length_to_angstrom(RCUT),
+        ),
     };
     let mut ens = Ensemble::new(
         &[units.reduced_length_to_angstrom(box_star)],
         units.reduced_temperature_to_kelvin(t_star),
         1,
-        &[component.clone()],
+        std::slice::from_ref(&component),
     );
     let r = units.reduced_length_to_angstrom(r_star);
-    ens.systems[0].add_particle(Particle::new("Ar", [0.0; 3], component.force_field, 0));
-    ens.systems[0]
-        .add_particle(Particle::new("Ar", [r, 0.0, 0.0], component.force_field, 0));
+    ens.systems[0].add_particle(Particle::new(
+        "Ar",
+        [0.0; 3],
+        component.force_field.clone(),
+        0,
+    ));
+    ens.systems[0].add_particle(Particle::new(
+        "Ar",
+        [r, 0.0, 0.0],
+        component.force_field.clone(),
+        0,
+    ));
     ens
 }
 
@@ -93,8 +106,7 @@ fn density_matches_the_fortran_output() {
 
     assert!(
         (units.per_angstrom3_to_reduced_density(rho) - rho_star).abs() < 1e-12,
-        "rho {} A^-3 vs FORTRAN {rho_star}",
-        rho
+        "rho {rho} A^-3 vs FORTRAN {rho_star}"
     );
     assert!((units.reduced_density_to_per_angstrom3(rho_star) - rho).abs() < 1e-12);
 }

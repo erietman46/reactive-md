@@ -1,9 +1,11 @@
 # mc — Monte Carlo in the NVT, NpT, muVT and Gibbs ensembles
 
 A Rust port of the FORTRAN reference code in `FORTRAN/Source` (Smit's
-Gibbs-ensemble Monte Carlo course code): single-component Lennard-Jones
-or Wang-Frenkel particles in cubic boxes, with displacement, particle
-swap and volume moves, and the matching ensemble averages.
+Gibbs-ensemble Monte Carlo course code): Lennard-Jones or Wang-Frenkel
+particles (also mixtures) and the reactive Kick bond-barrier-dispersion
+potentials with a coordination penalty, in cubic boxes, with
+displacement, particle swap and volume moves, and the matching ensemble
+averages.
 
 > **muVT is a cargo feature, off by default.** The grand-canonical (muVT)
 > ensemble is compiled only with `--features muvt`; without it an input
@@ -21,12 +23,90 @@ swap and volume moves, and the matching ensemble averages.
 ```sh
 cargo build --release
 ./target/release/mc [path/to/input.json]   # default: input.json in the cwd
+./target/release/mc --schema                # print the JSON schema of the input
 ```
 
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 `examples/npt.json`, `examples/muvt.json`, `examples/gibbs.json` and
 `examples/mixture.json` (argon: epsilon = 119.8 K, sigma = 3.405 A,
-39.948 amu) and the field table in `src/input/mod.rs`. A run writes:
+39.948 amu), `examples/kick-morse.json` and `examples/kick-wf.json`
+(the Kick potentials, below) and the field table in `src/input/mod.rs`.
+
+Unknown keys are an input error at every level. `input.schema.json` is
+the JSON schema of the input, generated from the input structs; VS Code
+uses it (`.vscode/settings.json`) for `input.json` and `examples/*.json`,
+so wrong or missing keys are underlined while typing and the keys
+complete with their descriptions. After changing an input struct,
+regenerate it (a `muvt` test fails while it is stale):
+
+```sh
+cargo run --features muvt -- --schema > input.schema.json
+```
+
+Every component's `ForceField` names its potential and gives its
+parameters under `Parameters`; each potential accepts exactly its own
+parameter names (anything else is an input error):
+
+```json
+"ForceField": {
+  "Potential": "LennardJones",
+  "Parameters": { "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5 }
+}
+```
+
+| `Potential`    | `Parameters` (* optional) |
+|----------------|---------------------------|
+| `LennardJones` | `Epsilon`\* (K), `Sigma`\* (A), `Cutoff`\* (A) - defaults 1 K, 1 A, 2.5 A |
+| `WangFrenkel`  | as `LennardJones`; `Cutoff` > `Sigma` |
+| `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
+| `KickWF`       | as `KickMorse`, with `BondCutoffRatio` (r_c/sigma of the bond well) in place of `BondBeta` |
+
+### Kick potentials (KickMorse, KickWF)
+
+"Potential 1" of the pair potential explorer: a chemical bond well
+(Morse or Wang-Frenkel, minimum `-BondDepth` at `BondDistance`), a
+barrier (`BarrierHeight` at `BarrierSigma`, curvature
+`BarrierCurvature`) and a Wang-Frenkel dispersion well (`Epsilon`,
+`Sigma`, `Cutoff` as in the `WangFrenkel` potential: minimum `-Epsilon`
+at `Cutoff sqrt(3 / (1 + 2 (Cutoff/Sigma)^2))`, zero at `Cutoff`, the
+cut-off of the potential), joined by C² quintic Hermite
+segments - plus a coordination penalty that allows one bond per particle
+but not more:
+
+```text
+n_i = sum_j s(r_ij)              s: Hermite switch, 1 below SwitchCutoff - SwitchWidth, 0 beyond SwitchCutoff
+E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   P(n) = (n-1)^2 (1 + tanh((n-1)/PenaltyWidth))/2
+```
+
+- Energies in Kelvin (the explorer's kJ/mol x 120.2722), distances in A.
+- Only `BarrierCurvature` is optional: it defaults to the explorer's
+  automatic choice, the middle of the range that keeps both segments
+  monotonic. The four penalty settings (`SwitchCutoff`, `SwitchWidth`,
+  `PenaltyWidth`, `CoordinationStrength`) have no defaults.
+- A bond counts fully: `SwitchCutoff - SwitchWidth` must not lie inside
+  `BondDistance` (`s(r_b) = 1`), and `SwitchCutoff` not beyond `Cutoff`.
+- The initial configuration (`InitializeFromScratch`) is built from
+  monomers and dimers: each box gets the dimer fraction `x` of the ideal
+  equilibrium `2M <-> D` at its density `rho` and the temperature,
+  `2 K rho (1 - x)^2 = x` with `K = int_0^BarrierSigma 4 pi r^2
+  exp(-u(r)/T) dr`. Dimers (at `BondDistance`, random orientation) and
+  monomers are placed as units with no particle of another unit within
+  the switch, so no overlap removal changes that ratio.
+- Single component only; all ensembles. The coordination numbers are
+  kept like the energy: a full count at the start (`Initial Coord.`),
+  running updates by every move (each particle stores its committed
+  count and the trial count of the move in progress), and a full count of
+  the final state that checks the running values (`Coordination Diff`,
+  `Coord. Max Diff`). The moves and the per-cycle virial find the pairs
+  within the switch through a second Verlet list with `SwitchCutoff` as
+  its cut-off, maintained with the pair list (same drift counters and
+  skin policy), so only the start and end counts are O(N^2). Each list
+  switches itself off where it cannot pay: with a long `Cutoff` the pair
+  list is often off while the short coordination list is still on. The penalty energy is part of the energy, its
+  virial part of the pressure, and `results` gets the mean coordination
+  number per cycle (`coordination`, `coordination_box1`/`_box2`).
+
+A run writes:
 
 | File            | Content                                              | Units                |
 |-----------------|------------------------------------------------------|----------------------|
@@ -58,7 +138,7 @@ in the group of the same name in `output.h5` (written by the pure-Rust
 
 | Table     | Columns                                                        |
 |-----------|----------------------------------------------------------------|
-| `results` | `cycle`, `rho_A^-3`, `energy_per_particle_K`, `pressure_Pa`   |
+| `results` | `cycle`, `rho_A^-3`, `energy_per_particle_K`, `pressure_Pa` (+ `coordination` for a Kick potential) |
 | `rho`     | `rho_A^-3` (bin centre), `p` or `p_box1`/`p_box2` (probability per bin) |
 | `radial`  | `r_A` (bin centre), `g(r)` (dimensionless)                     |
 | `radial_long` | `r_A` (bin centre), `g(r)` (dimensionless)                 |
@@ -175,6 +255,14 @@ both boxes through the `Ibox` filter. (The npt-verlet figure was 0.69x
 until its two hand-kept input files were found to disagree - P* = 0.01
 for FORTRAN, 0.0001 for Rust; generating the FORTRAN `Input` from the
 JSON fixed that, and 0.37x is the matched re-run, 3 runs.)
+
+## Lints
+
+`cargo clippy --all-targets` (add `--features muvt` for the muVT code)
+runs the pedantic group, minus the lints `Cargo.toml` allows with a
+reason (`[lints.clippy]`: the `as` casts, exact float comparisons,
+verbatim reference literals, physics names). Adding
+`-- -W clippy::pedantic` on the command line overrides that list.
 
 ## Profiling
 
@@ -553,6 +641,7 @@ measured):
 src/
 ├── lib.rs               the module index
 ├── main.rs              the binary: reads input.json, calls simulation::run
+│                        (`--schema`: prints the input's JSON schema)
 ├── simulation/          the driver                          (FORTRAN mc.f)
 │   ├── mod.rs           run(): setup and the cycle loop
 │   ├── init.rs          initial configuration              (FORTRAN init.f)
@@ -566,22 +655,28 @@ src/
 ├── system/              the simulation state, one type per file
 │   ├── mod.rs           System: one box with its packed Vec<Particle>
 │   ├── particle.rs      Particle, Component (the particle template)
-│   ├── simulation_box.rs  SimulationBox
+│   ├── simulation_box.rs  SimulationBox, the minimum-image distance/distance2
 │   ├── ensemble.rs      Ensemble: the systems, components, beta, RNG
 │   └── testing.rs       test fixtures shared by the whole crate
 ├── potentials/          the pair potentials, one module per potential
 │   ├── mod.rs           ForceField (dispatch, Lorentz-Berthelot combining)
 │   │                    and the precomputed PairPotential kernel
 │   ├── lennardjones.rs  12-6 Lennard-Jones (shifted at the cut-off, as mc.f)
-│   └── wangfrenkel.rs   Wang-Frenkel (mu = nu = 1)
+│   ├── wangfrenkel.rs   Wang-Frenkel (mu = nu = 1)
+│   └── kick.rs          Kick bond-barrier-dispersion pair potential
+├── coordination/        the coordination penalty of the Kick potentials:
+│                        full counts, trial/commit/restore (through the
+│                        coordination list), its virial
 ├── energy/              the energies: full scans and the fast list/grid probes
 │   ├── epart.rs         one particle: epart (full scan), epart_list,
 │   │                    epart_cells, epart_grid        (FORTRAN epart.f)
-│   └── etot.rs          whole box: etot (full scan), etot_list
-│                                                       (FORTRAN etot.f)
-├── neighbors/           building and maintaining the Verlet list and cell grid
+│   └── etot.rs          whole box: etot (full scan), etot_list,
+│                        reset_energy                   (FORTRAN etot.f)
+├── neighbors/           the Verlet lists and cell grids: the pair list and,
+│                        for Kick, the coordination list (switch cut-off)
 │   ├── mod.rs           VerletList and the policy constants
-│   ├── maintenance.rs   skin policy, rebuild, note_* bookkeeping
+│   ├── maintenance.rs   skin policy, rebuild, note_* bookkeeping of both lists
+│   ├── query.rs         walking the coordination list's neighbors / pairs
 │   └── tests.rs         list tests and the ignored tuning experiments
 ├── moves/               the trial moves: one file per move, each with its
 │   │                    acceptance rule (#[inline] fn) and tests, including
@@ -606,9 +701,13 @@ src/
 benches/mc.rs              criterion benchmarks of the hot functions
 benches/flamegraph.rs      the in-process flamegraph of the hot loops
 benches/fortran_comparison.rs  wall-clock FORTRAN-vs-Rust comparison
+benches/common/mod.rs      argon builders shared by the benches and tests/
 tests/                     e2e, performance, memory, fortran_units
-examples/                  example inputs for every ensemble (argon)
+examples/                  example inputs for every ensemble (argon), Kick (NO2-like)
 examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
+FORTRAN/                   the reference FORTRAN code (Source/) and a run (Run/)
+input.schema.json          JSON schema of input.json, generated (`mc --schema`)
+.vscode/settings.json      links the schema to input.json and examples/*.json
 ```
 
 ## Design decisions
@@ -622,18 +721,21 @@ examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
   allocation-free.
 - **Per-particle force fields.** Every particle carries its own
   `ForceField`: the 12-6 Lennard-Jones potential (shifted at the
-  cut-off, exactly as in `mc.f`) or the Wang-Frenkel potential (Wang et
+  cut-off, exactly as in `mc.f`), the Wang-Frenkel potential (Wang et
   al., PCCP 22, 10624 (2020); mu = nu = 1 as in LAMMPS' `wf/cut` and
-  HOOMD-blue). Pairs combine with the Lorentz-Berthelot rules.
+  HOOMD-blue), or a Kick potential (boxed, so it does not enlarge the
+  particles of other runs). Pairs combine with the Lorentz-Berthelot
+  rules.
 - **Mixtures.** Multiple components are supported: each `Components`
   entry brings its own force field, mass and creation count, and pairs
   combine with the Lorentz-Berthelot rules through a precomputed
   per-species-pair table (`PairPotential::table`, one entry per species
   pair with the derived constants `rcutsq`/`ecut`/`alpha`/`sigma^2`).
   The moves stay global (shared `TranslationProbability`,
-  `SwapProbability`, `MaximumDisplacement`), the muVT fugacity and the
-  Gibbs/muVT swap acceptance are per species (`N_s` of that species,
-  its fugacity), and the Widom chemical potential is sampled per
+  `SwapProbability`, `MaximumDisplacement`), the muVT fugacity is per
+  species, the swap moves pick the particle uniformly over the box and
+  their acceptance uses the box totals `N` (detailed balance; checked by
+  ideal-gas mixture tests), and the Widom chemical potential is sampled per
   species (`<Mu>[Ar] (Widom)`, ...; a single component keeps the
   unlabelled `<Mu> (Widom)` format). The atom names in the coordinate
   files identify the species, so a restart maps every particle back to

@@ -8,7 +8,8 @@
 /// Every particle carries its own settings (see
 /// [`crate::system::Particle`]), so the systems can in principle hold
 /// particles with different force fields; pair parameters follow the
-/// Lorentz-Berthelot combining rules (see [`LennardJones::combine`]).
+/// Lorentz-Berthelot combining rules (see
+/// [`ForceField::combine`](crate::potentials::ForceField::combine)).
 /// The default is the pure Lennard-Jones fluid of the FORTRAN code.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LennardJones {
@@ -44,18 +45,6 @@ impl LennardJones {
         }
     }
 
-    /// The pair force field of two particles, with the Lorentz-Berthelot
-    /// combining rules: `epsilon_ij = sqrt(epsilon_i * epsilon_j)`,
-    /// `sigma_ij = (sigma_i + sigma_j)/2` and the smaller of the two
-    /// cut-off radii.
-    pub fn combine(a: &LennardJones, b: &LennardJones) -> LennardJones {
-        LennardJones {
-            epsilon: (a.epsilon * b.epsilon).sqrt(),
-            sigma: 0.5 * (a.sigma + b.sigma),
-            cutoff: a.cutoff.min(b.cutoff),
-        }
-    }
-
     /// The shifted potential at the cut-off radius (`Ecut` in the FORTRAN
     /// code): the value subtracted from every pair energy so that it is
     /// zero at the cut-off.
@@ -63,6 +52,24 @@ impl LennardJones {
         let rcutsq = self.cutoff * self.cutoff;
         let inv6 = self.sigma.powi(6) / rcutsq.powi(3); // (sigma/rcut)^6
         4.0 * self.epsilon * inv6 * (inv6 - 1.0)
+    }
+
+    /// The pair energy and virial `(vir, upot)` at the squared distance
+    /// `r2` from the precomputed constants (`sigma^2`, the squared
+    /// cut-off and the shift `Ecut`): the one place of the formula, used
+    /// by the pair kernel of the hot loops. `(0, 0)` beyond the cut-off.
+    #[inline]
+    pub fn kernel(epsilon: f64, sigma2: f64, rcutsq: f64, ecut: f64, r2: f64) -> (f64, f64) {
+        if r2 < rcutsq {
+            let sr2 = sigma2 / r2; // (sigma/r)^2
+            let sr6 = sr2 * sr2 * sr2; // (sigma/r)^6
+            (
+                48.0 * epsilon * sr6 * (sr6 - 0.5),
+                4.0 * epsilon * sr6 * (sr6 - 1.0) - ecut,
+            )
+        } else {
+            (0.0, 0.0)
+        }
     }
 }
 
@@ -101,6 +108,9 @@ mod tests {
     fn lj_terms(lj: &LennardJones, r2: f64) -> (f64, f64) {
         let mut x = 1.0 / r2;
         x = x * x * x; // 1/r^6
-        (48.0 * x * (x - 0.5), 4.0 * x * (x - 1.0) - lj.cutoff_energy())
+        (
+            48.0 * x * (x - 0.5),
+            4.0 * x * (x - 1.0) - lj.cutoff_energy(),
+        )
     }
 }

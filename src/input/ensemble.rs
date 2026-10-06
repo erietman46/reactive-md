@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 /// The kind of simulation; like RASPA3's `"SimulationType"`.
 /// Only Monte Carlo is implemented by this code.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimulationType {
     #[serde(rename = "MonteCarlo")]
     MonteCarlo,
@@ -14,7 +14,7 @@ pub enum SimulationType {
 /// The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,
 /// 2 = Npt, 3 = Muvt, 4 = Gibbs). Named `EnsembleKind` because `Ensemble`
 /// is the simulation state struct in `crate::system`.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnsembleKind {
     #[serde(rename = "NVT")]
     Nvt,

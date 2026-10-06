@@ -8,7 +8,7 @@ use rand_mt::Mt;
 
 /// The first `npart` points of a simple cubic lattice in a box of
 /// edge `box_len`.
-fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
+pub fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
     let n = (npart as f64).cbrt().ceil() as usize;
     let step = box_len / n as f64;
     let mut positions = Vec::new();
@@ -42,13 +42,7 @@ pub fn test_ensemble(npart: usize, box_len: f64, temp: f64, seed: u32) -> Ensemb
 /// A two-box (Gibbs) ensemble with `n0` particles in box 0 and `n1`
 /// particles in box 1, both boxes of edge `box_len`, temperature
 /// `temp`, RNG `seed`.
-pub fn test_gibbs_ensemble(
-    n0: usize,
-    n1: usize,
-    box_len: f64,
-    temp: f64,
-    seed: u32,
-) -> Ensemble {
+pub fn test_gibbs_ensemble(n0: usize, n1: usize, box_len: f64, temp: f64, seed: u32) -> Ensemble {
     let mut e = Ensemble::new(&[box_len, box_len], temp, seed, &[Component::new("LJ")]);
     for position in lattice(n0, box_len) {
         let particle = e.components[0].make_particle(position, 0);
@@ -109,25 +103,14 @@ pub fn argon(npart: usize, box_len: f64) -> Ensemble {
         mass: 39.948,
         force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
     };
-    let mut ens = Ensemble::new(&[box_len], 87.3, 42, &[component.clone()]);
-    let n = (npart as f64).cbrt().ceil() as usize;
-    let step = box_len / n as f64;
-    let mut i = 0;
-    for ix in 0..n {
-        for iy in 0..n {
-            for iz in 0..n {
-                if i < npart {
-                    let position = [
-                        (ix as f64 + 0.5) * step,
-                        (iy as f64 + 0.5) * step,
-                        (iz as f64 + 0.5) * step,
-                    ];
-                    ens.systems[0]
-                        .add_particle(Particle::new("Ar", position, component.force_field, 0));
-                    i += 1;
-                }
-            }
-        }
+    let mut ens = Ensemble::new(&[box_len], 87.3, 42, std::slice::from_ref(&component));
+    for position in lattice(npart, box_len) {
+        ens.systems[0].add_particle(Particle::new(
+            "Ar",
+            position,
+            component.force_field.clone(),
+            0,
+        ));
     }
     ens
 }
@@ -140,5 +123,111 @@ pub fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
         for c in &mut p.position {
             *c = (*c + (rng.random::<f64>() - 0.5) * amp).rem_euclid(bl);
         }
+    }
+}
+
+/// A Kick component (KickMorse with the explorer page's geometry; bond
+/// well 1.7 A, barrier 2.6 A, dispersion well 3.5 A, but a short
+/// dispersion tail: cut-off 3.98 A, so small boxes work) with energies of
+/// the order of `kt`, so bonds form and break at temperature `kt`: bond
+/// depth 2 kt, barrier 0.7 kt, dispersion depth 0.2 kt, coordination
+/// strength 3 kt; the switch runs from 1.8 A to 2.8 A.
+pub fn kick_component(kt: f64) -> Component {
+    kick_component_ranged(kt, 1.2)
+}
+
+/// [`kick_component`] with the dispersion cut-off at `cutoff_ratio`
+/// times its sigma (1.2 there: cut-off 3.98 A; 2.5: 7.42 A).
+pub fn kick_component_ranged(kt: f64, cutoff_ratio: f64) -> Component {
+    use crate::coordination::CoordinationPenalty;
+    use crate::potentials::kick::wf_at_minimum;
+    use crate::potentials::{Kick, KickBond};
+    let wf = wf_at_minimum(3.5, 0.2 * kt, cutoff_ratio);
+    let kick = Kick::new(
+        KickBond::Morse { beta: 2.5 },
+        1.7,
+        2.0 * kt,
+        2.6,
+        0.7 * kt,
+        None,
+        wf.epsilon,
+        wf.sigma,
+        wf.cutoff,
+        CoordinationPenalty::new(3.0 * kt, 2.8, 1.0, 0.05),
+    )
+    .unwrap();
+    Component {
+        name: "K".to_string(),
+        mass: 46.0,
+        force_field: ForceField::Kick(Box::new(kick)),
+    }
+}
+
+/// An ensemble of [`kick_component`] particles at temperature `temp`:
+/// `counts[b]` particles on a lattice in box `b` of edge `box_len`, with
+/// the running energy (pair + coordination) and counts initialized.
+pub fn test_kick_ensemble(counts: &[usize], box_len: f64, temp: f64, seed: u32) -> Ensemble {
+    test_kick_ensemble_of(kick_component(temp), counts, box_len, temp, seed)
+}
+
+/// [`test_kick_ensemble`] of the given Kick `component`.
+pub fn test_kick_ensemble_of(
+    component: Component,
+    counts: &[usize],
+    box_len: f64,
+    temp: f64,
+    seed: u32,
+) -> Ensemble {
+    let lengths: Vec<f64> = counts.iter().map(|_| box_len).collect();
+    let mut e = Ensemble::new(&lengths, temp, seed, &[component]);
+    for (b, &n) in counts.iter().enumerate() {
+        for position in lattice(n, box_len) {
+            let particle = e.components[0].make_particle(position, 0);
+            e.systems[b].add_particle(particle);
+        }
+        e.systems[b].reset_energy();
+    }
+    e
+}
+
+/// Check the running energy and virial of every box against a full
+/// recomputation (pair energy plus, for a Kick potential, the coordination
+/// penalty of a full count), to the relative tolerance `tol`.
+pub fn check_running_energy(ens: &Ensemble, tol: f64, what: &str) {
+    for sys in &ens.systems {
+        let (v, u) = sys.etot();
+        let e = u + sys.coordination_energy(&sys.coordination_counts());
+        assert!(
+            (sys.etotal - e).abs() < tol * (1.0 + e.abs()),
+            "{what}, box {}: running energy {} vs full {e}",
+            sys.id,
+            sys.etotal
+        );
+        assert!(
+            (sys.vtotal - v).abs() < tol * (1.0 + v.abs()),
+            "{what}, box {}: running virial {} vs full {v}",
+            sys.id,
+            sys.vtotal
+        );
+    }
+}
+
+/// Check the running state of every box of a Kick ensemble against a full
+/// recomputation: energy and virial, coordination numbers, and no trial
+/// counts left over.
+pub fn check_kick_running_state(ens: &Ensemble, what: &str) {
+    check_running_energy(ens, 1e-7, what);
+    for sys in &ens.systems {
+        let counts = sys.coordination_counts();
+        for (i, (p, n)) in sys.particles.iter().zip(&counts).enumerate() {
+            assert!(
+                (p.cn_old - n).abs() < 1e-9,
+                "{what}, box {}: particle {i} n {} vs {n}",
+                sys.id,
+                p.cn_old
+            );
+            assert_eq!(p.cn_new, p.cn_old, "{what}: a trial count was left over");
+        }
+        assert_eq!(sys.cn_touched, [] as [usize; 0]);
     }
 }

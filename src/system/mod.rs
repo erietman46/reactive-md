@@ -48,10 +48,11 @@ pub(crate) mod testing;
 
 pub use ensemble::Ensemble;
 pub use particle::{Component, Particle};
-pub use simulation_box::SimulationBox;
+pub use simulation_box::{SimulationBox, distance, distance2};
 
+use crate::coordination::CoordinationPenalty;
 use crate::neighbors::VerletList;
-use crate::potentials::PairPotential;
+use crate::potentials::{ForceField, PairPotential};
 
 /// One simulation box with its particles: the per-box slice of the common
 /// block `/Mycomms/`. A system contains exactly one [`SimulationBox`].
@@ -78,10 +79,25 @@ pub struct System {
     /// source of truth. Rebuilt lazily: a dirty or stale list is
     /// rebuilt by the next `ensure_neighbor_list`.
     pub verlet: VerletList,
+    /// The Verlet list of the coordination switch (Kick potentials
+    /// only): the same maintenance as `verlet`, with the switch cut-off
+    /// in place of the pair cut-off - a much shorter list, which the
+    /// coordination counts walk (see `crate::neighbors`).
+    pub verlet_coord: VerletList,
     /// Total energy of the system in Kelvin (`Etotal`).
     pub etotal: f64,
     /// Total virial of the system in Kelvin (`Vtotal`).
     pub vtotal: f64,
+    /// The coordination penalty of a Kick component (`None` for every
+    /// other potential): the many-body term of `crate::coordination`.
+    pub coordination: Option<CoordinationPenalty>,
+    /// The coordination virial of the committed configuration, refreshed
+    /// once per cycle (0 without a coordination penalty). The pressure
+    /// uses `vtotal + vcoord`.
+    pub vcoord: f64,
+    /// The particles whose trial coordination (`cn_new`) the move in
+    /// progress has set: committed or restored when it ends.
+    pub cn_touched: Vec<usize>,
 }
 
 impl System {
@@ -94,8 +110,20 @@ impl System {
             particles: Vec::new(),
             pair_potentials: PairPotential::table(components),
             verlet: VerletList::default(),
+            verlet_coord: VerletList::default(),
             etotal: 0.0,
             vtotal: 0.0,
+            coordination: match components {
+                [
+                    Component {
+                        force_field: ForceField::Kick(k),
+                        ..
+                    },
+                ] => Some(k.coordination),
+                _ => None,
+            },
+            vcoord: 0.0,
+            cn_touched: Vec::new(),
         }
     }
 
@@ -116,9 +144,8 @@ impl System {
     /// reflects the packed array, so it is marked dirty (see
     /// `crate::neighbors`).
     pub fn add_particle(&mut self, particle: Particle) {
-        // The Verlet list is index-based and this appends - it goes
-        // stale; the cell grid folds the new particle in O(1) instead.
-        self.verlet.valid = false;
+        // The Verlet lists are index-based and this appends - they go
+        // stale; the cell grids fold the new particle in O(1) instead.
         self.particles.push(particle);
         self.note_inserted();
     }
@@ -128,7 +155,6 @@ impl System {
     /// the removed particle. The reordering invalidates the Verlet
     /// list; the cell grid is relinked in O(1) (see `crate::neighbors`).
     pub fn remove_particle(&mut self, index: usize) -> Particle {
-        self.verlet.valid = false;
         let removed = self.particles.swap_remove(index);
         self.note_removed(index);
         removed
@@ -163,7 +189,12 @@ mod tests {
         assert_eq!(s.vtotal, 0.0);
         assert_eq!(s.max_cutoff(), 0.0);
         s.add_particle(Particle::new("LJ", [0.0; 3], ForceField::default(), 0));
-        s.add_particle(Particle::new("LJ", [1.0; 3], ForceField::lennard_jones(1.0, 1.0, 3.0), 0));
+        s.add_particle(Particle::new(
+            "LJ",
+            [1.0; 3],
+            ForceField::lennard_jones(1.0, 1.0, 3.0),
+            0,
+        ));
         assert_eq!(s.npart(), 2);
         assert_eq!(s.density(), 2.0 / 512.0);
         assert_eq!(s.max_cutoff(), 3.0);
@@ -173,7 +204,12 @@ mod tests {
     fn remove_particle_keeps_the_array_contiguous() {
         let mut s = System::new(0, 8.0, &[Component::new("LJ")]);
         for i in 0..3 {
-            s.add_particle(Particle::new("LJ", [i as f64; 3], ForceField::default(), 0));
+            s.add_particle(Particle::new(
+                "LJ",
+                [f64::from(i); 3],
+                ForceField::default(),
+                0,
+            ));
         }
         let removed = s.remove_particle(0);
         assert_eq!(removed.position, [0.0; 3]);

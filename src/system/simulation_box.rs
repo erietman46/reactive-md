@@ -1,4 +1,30 @@
-//! The geometry of one simulation box (the FORTRAN array `Box`).
+//! The geometry of one simulation box (the FORTRAN array `Box`), and the
+//! minimum-image distances in a cubic box.
+
+/// The minimum-image distance squared between `a` and `b` in a cubic box
+/// of edge `bl` (positions inside the box). The shift is the FORTRAN
+/// one: a component beyond half the box is moved by one box length.
+#[inline]
+pub fn distance2(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
+    let half = 0.5 * bl;
+    let mut r2 = 0.0;
+    for k in 0..3 {
+        let mut d = a[k] - b[k];
+        if d > half {
+            d -= bl;
+        } else if d < -half {
+            d += bl;
+        }
+        r2 += d * d;
+    }
+    r2
+}
+
+/// The minimum-image distance between `a` and `b` (see [`distance2`]).
+#[inline]
+pub fn distance(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
+    distance2(a, b, bl).sqrt()
+}
 
 /// The simulation box of a system (the FORTRAN array `Box`).
 #[derive(Debug, Clone)]
@@ -45,5 +71,18 @@ mod tests {
         b.set_length(9.0);
         assert_eq!(b.lengths, [9.0; 3]);
         assert_eq!(b.volume(), 729.0);
+    }
+
+    #[test]
+    fn distances_take_the_nearest_image() {
+        // 1 apart directly, 9 - 1 = 8 apart across the boundary in y.
+        assert_eq!(distance2([1.0, 0.5, 4.0], [2.0, 8.5, 4.0], 9.0), 1.0 + 1.0);
+        assert_eq!(distance([0.0; 3], [3.0, 4.0, 0.0], 20.0), 5.0);
+        // Symmetric, and exactly half a box is not shifted further.
+        assert_eq!(distance2([0.0; 3], [4.5, 0.0, 0.0], 9.0), 20.25);
+        assert_eq!(
+            distance2([8.0, 1.0, 2.0], [0.5, 7.0, 3.0], 9.0),
+            distance2([0.5, 7.0, 3.0], [8.0, 1.0, 2.0], 9.0)
+        );
     }
 }

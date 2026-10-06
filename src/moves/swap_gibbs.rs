@@ -61,13 +61,19 @@ impl Ensemble {
         let (virdel, upotdel) = self.systems[idel].epart_list(ipart, position, species);
 
         let bl = self.systems[iadd].box_.length();
-        let new_position = [
-            self.random() * bl,
-            self.random() * bl,
-            self.random() * bl,
-        ];
+        let new_position = [self.random() * bl, self.random() * bl, self.random() * bl];
 
         let (viradd, upotadd) = self.systems[iadd].epart_cells(new_position, species);
+
+        // The coordination penalty (Kick potentials, 0 otherwise): the
+        // removal changes the counts of the particle's neighbors in the
+        // donor box, the insertion those in the receiving box. As energy
+        // changes of the swap: donor -(upotdel - dc_del), receiver
+        // upotadd + dc_add.
+        let dc_del = self.systems[idel].coordination_trial_remove(ipart);
+        let (dc_add, cn_new) = self.systems[iadd].coordination_trial_insert(new_position);
+        let upotdel = upotdel - dc_del;
+        let upotadd = upotadd + dc_add;
 
         // FORTRAN acceptance factor. The particle is picked uniformly over
         // all particles of the donor box (1/N_del, reverse 1/(N_add + 1)),
@@ -89,10 +95,15 @@ impl Ensemble {
         if laccept {
             av[0] += 1.0;
 
-            // Move the particle from box `idel` to box `iadd`; it keeps
-            // its name and mass.
+            // Commit the neighbor counts while the indices still hold,
+            // then move the particle from box `idel` to box `iadd`; it
+            // keeps its name and mass, and gets its count in the new box.
+            self.systems[idel].coordination_commit();
+            self.systems[iadd].coordination_commit();
             let mut particle = self.systems[idel].remove_particle(ipart);
             particle.position = new_position;
+            particle.cn_old = cn_new;
+            particle.cn_new = cn_new;
             self.systems[iadd].add_particle(particle);
 
             self.systems[iadd].etotal += upotadd;
@@ -100,6 +111,9 @@ impl Ensemble {
 
             self.systems[iadd].vtotal += viradd;
             self.systems[idel].vtotal -= virdel;
+        } else {
+            self.systems[idel].coordination_restore();
+            self.systems[iadd].coordination_restore();
         }
     }
 }
@@ -108,6 +122,9 @@ impl Ensemble {
 mod tests {
     use super::gibbs_swap_factor;
     use crate::moves::testing::refresh;
+    use crate::system::testing::{
+        check_kick_running_state, check_running_energy, test_kick_ensemble,
+    };
     use crate::system::testing::{test_gibbs_ensemble, test_mixture_ensemble};
 
     #[test]
@@ -131,11 +148,7 @@ mod tests {
         assert!(av[1] <= 500.0);
         assert!(av[0] > 0.0, "some swaps must be accepted");
         assert_eq!(s.npart(), 8);
-        for sys in &s.systems {
-            let (v, e) = sys.etot();
-            assert!((e - sys.etotal).abs() < 1e-8 * (1.0 + e.abs()), "box {}", sys.id);
-            assert!((v - sys.vtotal).abs() < 1e-8 * (1.0 + v.abs()), "box {}", sys.id);
-        }
+        check_running_energy(&s, 1e-8, "Gibbs swap");
     }
 
     #[test]
@@ -152,7 +165,12 @@ mod tests {
             }
         }
         assert_eq!(s.npart(), 1);
-        let p = &s.systems[0].particles.iter().chain(s.systems[1].particles.iter()).next().unwrap();
+        let p = &s.systems[0]
+            .particles
+            .iter()
+            .chain(s.systems[1].particles.iter())
+            .next()
+            .unwrap();
         assert_eq!(p.name, "LJ");
         assert_eq!(p.mass, 1.0);
     }
@@ -178,13 +196,15 @@ mod tests {
             s.swap_gibbs(&mut av);
         }
         // Every species is conserved over the two boxes.
-        assert_eq!(s.systems[0].npart_of_species(0) + s.systems[1].npart_of_species(0), 6);
-        assert_eq!(s.systems[0].npart_of_species(1) + s.systems[1].npart_of_species(1), 6);
-        for sys in &s.systems {
-            let (v, e) = sys.etot();
-            assert!((e - sys.etotal).abs() < 1e-8 * (1.0 + e.abs()), "box {}", sys.id);
-            assert!((v - sys.vtotal).abs() < 1e-8 * (1.0 + v.abs()), "box {}", sys.id);
-        }
+        assert_eq!(
+            s.systems[0].npart_of_species(0) + s.systems[1].npart_of_species(0),
+            6
+        );
+        assert_eq!(
+            s.systems[0].npart_of_species(1) + s.systems[1].npart_of_species(1),
+            6
+        );
+        check_running_energy(&s, 1e-8, "Gibbs swap");
     }
 
     #[test]
@@ -208,5 +228,25 @@ mod tests {
         }
         let mean = sum / n;
         assert!((mean - 64.0 / 9.0).abs() < 0.15, "<N_Xe,box0> = {mean}");
+    }
+
+    #[test]
+    fn kick_gibbs_swaps_keep_energy_and_coordination_exact() {
+        // A swapped particle leaves its neighbors in the donor box (their
+        // counts drop) and gets a fresh count in the receiving box.
+        let mut s = test_kick_ensemble(&[30, 10], 14.0, 300.0, 9);
+        let (mut avd, mut avs) = ([0.0; 2], [0.0; 2]);
+        for _ in 0..400 {
+            for _ in 0..5 {
+                s.move_particle(&mut avd, 0.8);
+            }
+            s.swap_gibbs(&mut avs);
+        }
+        assert!(
+            avs[0] > 0.0 && avs[0] < avs[1],
+            "swaps must be accepted and rejected: {avs:?}"
+        );
+        assert_eq!(s.npart(), 40);
+        check_kick_running_state(&s, "Gibbs swap");
     }
 }

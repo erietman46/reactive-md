@@ -3,8 +3,19 @@
 //! neighbor list and the cell grid of `crate::neighbors`.
 
 use crate::system::System;
+use crate::system::distance2;
 
 impl System {
+    /// Start (or restart) the running energy from full scans: `vtotal`
+    /// and `etotal` from [`System::etot`], plus, for a Kick potential,
+    /// the coordination penalty of a full count (which also resets every
+    /// particle's coordination number and `vcoord`).
+    pub fn reset_energy(&mut self) {
+        let (v, e) = self.etot();
+        self.vtotal = v;
+        self.etotal = e + self.coordination_reset();
+    }
+
     /// Compute the total energy and virial of this system.
     /// Returns `(vir, upot)`.
     ///
@@ -15,7 +26,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
 
         for i in 0..self.particles.len() {
             for j in i + 1..self.particles.len() {
@@ -23,28 +33,7 @@ impl System {
                 let pair =
                     &self.pair_potentials[self.particles[i].species][self.particles[j].species];
 
-                let mut dx = self.particles[i].position[0] - self.particles[j].position[0];
-                let mut dy = self.particles[i].position[1] - self.particles[j].position[1];
-                let mut dz = self.particles[i].position[2] - self.particles[j].position[2];
-
-                // Minimum image convention.
-                if dx > hbx {
-                    dx -= bx;
-                } else if dx < -hbx {
-                    dx += bx;
-                }
-                if dy > hbx {
-                    dy -= bx;
-                } else if dy < -hbx {
-                    dy += bx;
-                }
-                if dz > hbx {
-                    dz -= bx;
-                } else if dz < -hbx {
-                    dz += bx;
-                }
-
-                let r2 = dx * dx + dy * dy + dz * dz;
+                let r2 = distance2(self.particles[i].position, self.particles[j].position, bx);
 
                 let (dvir, dupot) = pair.energy_virial(r2);
                 upot += dupot;
@@ -90,8 +79,7 @@ impl System {
         let verlet = &self.verlet;
         let rcut = self.max_pair_cutoff();
         let covers = scale
-            * (verlet.volume_scale_since_rebuild * verlet.radius
-                - 2.0 * verlet.displacement_max)
+            * (verlet.volume_scale_since_rebuild * verlet.radius - 2.0 * verlet.displacement_max)
             >= rcut;
         if !covers || verlet.radius <= 0.0 {
             // The rescale is more than the skin budget can see (or no
@@ -113,7 +101,6 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
         let n = self.particles.len();
 
         for i in 0..n {
@@ -129,28 +116,7 @@ impl System {
                 let p = &self.particles[j];
                 let pair = &table[p.species];
 
-                let mut dx = p.position[0] - self.particles[i].position[0];
-                let mut dy = p.position[1] - self.particles[i].position[1];
-                let mut dz = p.position[2] - self.particles[i].position[2];
-
-                // Minimum image convention.
-                if dx > hbx {
-                    dx -= bx;
-                } else if dx < -hbx {
-                    dx += bx;
-                }
-                if dy > hbx {
-                    dy -= bx;
-                } else if dy < -hbx {
-                    dy += bx;
-                }
-                if dz > hbx {
-                    dz -= bx;
-                } else if dz < -hbx {
-                    dz += bx;
-                }
-
-                let r2 = dx * dx + dy * dy + dz * dz;
+                let r2 = distance2(p.position, self.particles[i].position, bx);
 
                 let (dvir, dupot) = pair.energy_virial(r2);
                 upot += dupot;
@@ -171,12 +137,7 @@ impl System {
         let verlet = &self.verlet;
         let nc = verlet.cell_nc;
         let reach = verlet.cell_reach;
-        let stencil = (2 * reach + 1) as f64;
-        if !verlet.grid_valid
-            || reach == 0
-            || nc < 2 * reach + 1
-            || (stencil / nc as f64).powi(3) >= verlet.max_stencil_fraction
-        {
+        if !self.verlet.grid_usable() {
             // Too coarse to help (or nothing built): the exact scan.
             return self.etot();
         }
@@ -185,18 +146,17 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let hbx = 0.5 * bx;
         let inv_nc = nc as f64 / bx;
-        let nci = nc as i64;
-        let rch = reach as i64;
+        let nci = nc as isize;
+        let rch = reach as isize;
         let n = self.particles.len();
 
         for i in 0..n {
             let table = &self.pair_potentials[self.particles[i].species];
             let p = &self.particles[i];
-            let cx = ((p.position[0] * inv_nc).floor() as i64).clamp(0, nci - 1);
-            let cy = ((p.position[1] * inv_nc).floor() as i64).clamp(0, nci - 1);
-            let cz = ((p.position[2] * inv_nc).floor() as i64).clamp(0, nci - 1);
+            let cx = ((p.position[0] * inv_nc).floor() as isize).clamp(0, nci - 1);
+            let cy = ((p.position[1] * inv_nc).floor() as isize).clamp(0, nci - 1);
+            let cz = ((p.position[2] * inv_nc).floor() as isize).clamp(0, nci - 1);
 
             for dz in -rch..=rch {
                 let z = (cz + dz).rem_euclid(nci);
@@ -218,28 +178,7 @@ impl System {
                             let q = &self.particles[j];
                             let pair = &table[q.species];
 
-                            let mut ddx = q.position[0] - p.position[0];
-                            let mut ddy = q.position[1] - p.position[1];
-                            let mut ddz = q.position[2] - p.position[2];
-
-                            // Minimum image convention.
-                            if ddx > hbx {
-                                ddx -= bx;
-                            } else if ddx < -hbx {
-                                ddx += bx;
-                            }
-                            if ddy > hbx {
-                                ddy -= bx;
-                            } else if ddy < -hbx {
-                                ddy += bx;
-                            }
-                            if ddz > hbx {
-                                ddz -= bx;
-                            } else if ddz < -hbx {
-                                ddz += bx;
-                            }
-
-                            let r2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                            let r2 = distance2(q.position, p.position, bx);
 
                             let (dvir, dupot) = pair.energy_virial(r2);
                             upot += dupot;
@@ -256,12 +195,12 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{argon, jitter};
-    use crate::system::Particle;
-    use rand_mt::Mt;
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
+    use crate::system::Particle;
+    use crate::system::testing::{argon, jitter};
+    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::{Component, Ensemble};
+    use rand_mt::Mt;
 
     #[test]
     fn single_pair() {
@@ -310,7 +249,7 @@ mod tests {
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[component.clone()]);
+        let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));
 
@@ -341,7 +280,11 @@ mod tests {
         let mut sum_u = 0.0;
         let mut sum_v = 0.0;
         for i in 0..s.systems[0].npart() {
-            let (v, u) = s.systems[0].epart(s.systems[0].particles[i].position, Some(i), s.systems[0].particles[i].species);
+            let (v, u) = s.systems[0].epart(
+                s.systems[0].particles[i].position,
+                Some(i),
+                s.systems[0].particles[i].species,
+            );
             sum_u += u;
             sum_v += v;
         }

@@ -47,7 +47,7 @@ fn time_seed() -> u32 {
     (d.as_secs() as u32) ^ d.subsec_nanos()
 }
 
-pub fn run(input: Settings) {
+pub fn run(input: &Settings) {
     let mut pdisp = input.pdisp;
     let mut pswap = input.pswap;
     let mut pvol = input.pvol;
@@ -96,14 +96,15 @@ pub fn run(input: Settings) {
             pvol = 0.0;
             let beta = 1.0 / input.temp;
             if input.components.len() == 1 {
-                if press < 1.0e-100 {
-                    panic!("Fugacity Too Low In Muvt Ensemble !!!");
-                }
+                assert!(press >= 1.0e-100, "Fugacity Too Low In Muvt Ensemble !!!");
                 box_lengths = vec![input.box1];
                 println!();
                 println!("Muvt Ensemble");
                 println!();
-                println!("Mu                   : {} K", (beta * press_internal).ln() / beta);
+                println!(
+                    "Mu                   : {} K",
+                    (beta * press_internal).ln() / beta
+                );
                 println!("Fugacity             : {press} Pa");
             } else {
                 box_lengths = vec![input.box1];
@@ -135,7 +136,7 @@ pub fn run(input: Settings) {
     pswap /= dummy;
     pvol /= dummy;
 
-    report::print_settings(&input, pdisp, pswap, pvol);
+    report::print_settings(input, pdisp, pswap, pvol);
 
     // Both radial outputs on at once is legal but redundant: the long
     // histogram already contains the cut-off range of the default
@@ -181,9 +182,10 @@ pub fn run(input: Settings) {
         println!();
 
         // The box must be at least twice the cut-off radius.
-        if input.box1.min(input.box2) < 2.0 * max_cutoff {
-            panic!("Boxes Too Small !!!");
-        }
+        assert!(
+            input.box1.min(input.box2) >= 2.0 * max_cutoff,
+            "Boxes Too Small !!!"
+        );
 
         ens.init(&input.nparts);
     } else {
@@ -197,9 +199,8 @@ pub fn run(input: Settings) {
         // names in the file select the species of each particle.
         for b in 0..nbox {
             let path = coords::coord_file(&input.restart.path, b, nbox);
-            let (box_len, names, positions) =
-                coords::read_box_named(&path, input.restart.format)
-                    .unwrap_or_else(|e| panic!("{e}"));
+            let (box_len, names, positions) = coords::read_box_named(&path, input.restart.format)
+                .unwrap_or_else(|e| panic!("{e}"));
             ens.systems[b].box_.set_length(box_len);
             for (name, &pos) in names.iter().zip(positions.iter()) {
                 let species = ens
@@ -220,43 +221,57 @@ pub fn run(input: Settings) {
             .map(|sys| sys.box_.length())
             .fold(f64::INFINITY, f64::min);
         // The box must be at least twice the cut-off radius.
-        if min_len < 2.0 * max_cutoff {
-            panic!("Boxes Too Small !!!");
-        }
+        assert!(min_len >= 2.0 * max_cutoff, "Boxes Too Small !!!");
     }
 
-    println!("Box 1                : {} A", ens.systems[0].box_.length());
-    if nbox == 2 {
-        println!("Box 2                : {} A", ens.systems[1].box_.length());
+    // One line per box, labels padded to the 21 columns of the report.
+    for sys in &ens.systems {
+        println!(
+            "{:<21}: {} A",
+            format!("Box {}", sys.id + 1),
+            sys.box_.length()
+        );
     }
     println!("Npart                : {}", ens.npart());
-    println!("Npbox 1              : {}", ens.systems[0].npart());
-    if nbox == 2 {
-        println!("Npbox 2              : {}", ens.systems[1].npart());
+    for sys in &ens.systems {
+        println!("{:<21}: {}", format!("Npbox {}", sys.id + 1), sys.npart());
     }
-    println!("<Rho1>               : {} A^-3", ens.systems[0].density());
-    if nbox == 2 {
-        println!("<Rho2>               : {} A^-3", ens.systems[1].density());
-    }
-
-    if input.deltax > 0.25 * input.box1.min(input.box2) {
-        panic!("Deltax Too Large !!!");
+    for sys in &ens.systems {
+        println!(
+            "{:<21}: {} A^-3",
+            format!("<Rho{}>", sys.id + 1),
+            sys.density()
+        );
     }
 
+    assert!(
+        input.deltax <= 0.25 * input.box1.min(input.box2),
+        "Deltax Too Large !!!"
+    );
+
+    // The start values: a full scan of the energy and, for a Kick
+    // potential, of the coordination numbers (whose penalty energy E_c is
+    // part of the running energy).
+    let coordination = ens.systems[0].coordination.is_some();
     for sys in &mut ens.systems {
-        let (v, e) = sys.etot();
-        sys.vtotal = v;
-        sys.etotal = e;
+        sys.reset_energy();
     }
 
     println!();
-    println!("Initial Energy Box 1 : {} K", ens.systems[0].etotal);
-    if nbox == 2 {
-        println!("Initial Energy Box 2 : {} K", ens.systems[1].etotal);
+    for sys in &ens.systems {
+        println!("Initial Energy Box {} : {} K", sys.id + 1, sys.etotal);
     }
-    println!("Initial Virial Box 1 : {} K", ens.systems[0].vtotal);
-    if nbox == 2 {
-        println!("Initial Virial Box 2 : {} K", ens.systems[1].vtotal);
+    for sys in &ens.systems {
+        println!("Initial Virial Box {} : {} K", sys.id + 1, sys.vtotal);
+    }
+    if coordination {
+        for sys in &ens.systems {
+            println!(
+                "Initial Coord. Box {} : {}",
+                sys.id + 1,
+                sys.mean_coordination()
+            );
+        }
     }
     println!();
 
@@ -286,8 +301,9 @@ pub fn run(input: Settings) {
     }
     sampler.reset();
 
-    let mut traject = coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let mut traject =
+        coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
+            .unwrap_or_else(|e| panic!("{e}"));
     // results.csv only with a CSV OutputFormat.
     let mut results = input
         .output_format
@@ -301,21 +317,28 @@ pub fn run(input: Settings) {
     // The per-cycle table: one named column (with its unit) per quantity
     // and box. results.csv is streamed row by row (watchable during a
     // run); the table also keeps the rows for the HDF5 output.
-    let names: Vec<String> = if nbox == 2 {
-        [
-            "rho_box1[A^-3]", "rho_box2[A^-3]",
-            "energy_per_particle_box1[K]", "energy_per_particle_box2[K]",
-            "pressure_box1[Pa]", "pressure_box2[Pa]",
-        ]
-        .iter()
-        .map(|n| n.to_string())
-        .collect()
-    } else {
-        ["rho[A^-3]", "energy_per_particle[K]", "pressure[Pa]"]
-            .iter()
-            .map(|n| n.to_string())
-            .collect()
+    // A Kick potential adds the mean coordination number per box.
+    // Each quantity for every box (`_box1`/`_box2` for Gibbs).
+    let suffix = |b: usize| {
+        if nbox == 2 {
+            format!("_box{}", b + 1)
+        } else {
+            String::new()
+        }
     };
+    let mut quantities = vec![
+        ("rho", "[A^-3]"),
+        ("energy_per_particle", "[K]"),
+        ("pressure", "[Pa]"),
+    ];
+    if coordination {
+        quantities.push(("coordination", ""));
+    }
+    let names: Vec<String> = quantities
+        .iter()
+        .flat_map(|(q, unit)| (0..nbox).map(move |b| (q, unit, b)))
+        .map(|(q, unit, b)| format!("{q}{}{unit}", suffix(b)))
+        .collect();
     let mut results_table = Table::new(&[&["cycle".to_string()], names.as_slice()].concat());
     if let Some(f) = results.as_mut() {
         writeln!(f, "{}", results_table.csv_header()).unwrap();
@@ -361,7 +384,15 @@ pub fn run(input: Settings) {
         // SampleFrequency N, only every N-th cycle is sampled - a
         // statistics-vs-time trade-off (consecutive configurations are
         // correlated anyway).
-        if icycle > input.ninit && (icycle - input.ninit) % input.sample_frequency == 0 {
+        // The coordination virial of the pressure, refreshed once per
+        // cycle (Kick potentials; 0 otherwise).
+        if coordination {
+            for sys in &mut ens.systems {
+                sys.coordination_virial_update();
+            }
+        }
+
+        if icycle > input.ninit && (icycle - input.ninit).is_multiple_of(input.sample_frequency) {
             sampler.sample(&ens, input.ensemble.id());
 
             // The radial histograms (opt-in; any ensemble - the
@@ -382,14 +413,25 @@ pub fn run(input: Settings) {
         // Write instantaneous values: density, energy per particle and
         // pressure of every box.
         let mut row = vec![icycle as f64];
-        row.extend(ens.systems.iter().map(|s| s.density()));
-        row.extend(ens.systems.iter().map(|s| s.etotal / 0.5f64.max(s.npart() as f64)));
+        row.extend(ens.systems.iter().map(super::system::System::density));
+        row.extend(
+            ens.systems
+                .iter()
+                .map(|s| s.etotal / 0.5f64.max(s.npart() as f64)),
+        );
         row.extend(ens.systems.iter().map(|s| {
             units::kelvin_per_a3_to_pressure_pa(
                 s.npart() as f64 / (ens.beta * s.box_.volume())
-                    + s.vtotal / (3.0 * s.box_.volume()),
+                    + (s.vtotal + s.vcoord) / (3.0 * s.box_.volume()),
             )
         }));
+        if coordination {
+            row.extend(
+                ens.systems
+                    .iter()
+                    .map(super::system::System::mean_coordination),
+            );
+        }
         if let Some(f) = results.as_mut() {
             writeln!(f, "{}", Table::csv_row(&row)).unwrap();
         }

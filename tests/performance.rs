@@ -170,7 +170,7 @@ fn performance_report_of_the_hot_functions() {
         let mut radial = RadialLongSampler::new();
         radial.reset(&ens);
         let per_call = time(20, || {
-            black_box(radial.sample(&ens));
+            radial.sample(black_box(&ens));
         });
         writeln!(
             report,
@@ -178,7 +178,10 @@ fn performance_report_of_the_hot_functions() {
             per_call * 1e3
         )
         .unwrap();
-        assert!(per_call < 10.0, "radial long took {per_call:.4} s per sample");
+        assert!(
+            per_call < 10.0,
+            "radial long took {per_call:.4} s per sample"
+        );
     }
 
     println!("\n=== performance report (debug profile; run `cargo bench` for statistics) ===");

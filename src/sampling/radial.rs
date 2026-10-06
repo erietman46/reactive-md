@@ -40,8 +40,8 @@
 //! cycle, like the probes do; the positions stay the source of truth,
 //! the derived structures only decide *which* pairs are visited.
 
-use crate::system::{Ensemble, System};
 use crate::io::table::Table;
+use crate::system::{Ensemble, System};
 
 /// `Parameter(Maxx = 500)`: number of bins.
 pub const MAXX: usize = 500;
@@ -261,8 +261,7 @@ impl RadialSampler {
             return false;
         }
         debug_assert!(
-            verlet.volume_scale_since_rebuild * verlet.radius
-                - 2.0 * verlet.displacement_max
+            verlet.volume_scale_since_rebuild * verlet.radius - 2.0 * verlet.displacement_max
                 >= verlet.radius - 2.0 * verlet.threshold,
             "radial sample on a stale cell grid"
         );
@@ -274,7 +273,7 @@ impl RadialSampler {
         for i in 0..sys.npart() {
             let pi = sys.particles[i].position;
             // The build-time cell of particle `i` (a flat index).
-            let cell = verlet.particle_cell[i] as i64;
+            let cell = i64::from(verlet.particle_cell[i]);
             let cz = cell % nci;
             let cy = (cell / nci) % nci;
             let cx = cell / (nci * nci);
@@ -290,8 +289,7 @@ impl RadialSampler {
                             let k_usize = k as usize;
                             k = verlet.cell_next[k_usize];
                             if k_usize > i {
-                                let r =
-                                    image_distance(pi, sys.particles[k_usize].position, bx);
+                                let r = image_distance(pi, sys.particles[k_usize].position, bx);
                                 self.hist.bin_pair(r);
                             }
                         }
@@ -363,7 +361,10 @@ mod tests {
             let mut reference = RadialSampler::new();
             reference.reset(&ens);
             reference.sample(&ens);
-            assert!(reference.hist.gg.iter().sum::<f64>() > 0.0, "pairs inside rcut");
+            assert!(
+                reference.hist.gg.iter().sum::<f64>() > 0.0,
+                "pairs inside rcut"
+            );
 
             // Over the Verlet list (valid after the rebuild).
             ens.systems[0].ensure_neighbor_list(0.5);
@@ -371,7 +372,10 @@ mod tests {
             let mut via_list = RadialSampler::new();
             via_list.reset(&ens);
             via_list.sample(&ens);
-            assert_eq!(via_list.hist.gg, reference.hist.gg, "{npart} particles: the list");
+            assert_eq!(
+                via_list.hist.gg, reference.hist.gg,
+                "{npart} particles: the list"
+            );
 
             // Over the cell grid (a dirty list, a live grid: the state
             // after an insertion or removal).
@@ -379,7 +383,10 @@ mod tests {
             let mut via_grid = RadialSampler::new();
             via_grid.reset(&ens);
             via_grid.sample(&ens);
-            assert_eq!(via_grid.hist.gg, reference.hist.gg, "{npart} particles: the grid");
+            assert_eq!(
+                via_grid.hist.gg, reference.hist.gg,
+                "{npart} particles: the grid"
+            );
         }
     }
 

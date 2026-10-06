@@ -725,7 +725,9 @@ mod tests {
                 &format!("\"SimulationType\": \"MonteCarlo\",\n    \"{field}\": true,"),
             )
         };
-        let settings = parse(&with("WriteRadial")).into_settings().expect("valid input");
+        let settings = parse(&with("WriteRadial"))
+            .into_settings()
+            .expect("valid input");
         assert!(settings.write_radial);
         let settings = parse(&with("WriteRadialLong"))
             .into_settings()
@@ -783,7 +785,9 @@ mod tests {
         let npt = nvt
             .replace("\"WriteRadialLong\": true,", "\"WriteRadial\": true,")
             .replace("\"NVT\"", "\"NPT\"");
-        parse(&npt).into_settings().expect("WriteRadial fits any ensemble");
+        parse(&npt)
+            .into_settings()
+            .expect("WriteRadial fits any ensemble");
         let gibbs_radial = gibbs.replace("\"WriteRadialLong\": true,", "\"WriteRadial\": true,");
         parse(&gibbs_radial)
             .into_settings()

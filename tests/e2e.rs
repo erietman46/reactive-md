@@ -193,8 +193,14 @@ fn nvt_ensemble() {
         true,
     );
     // The radial tables are opt-in: without WriteRadial none is written.
-    assert!(!dir.join("radial.csv").exists(), "radial.csv must be opt-in");
-    assert!(!dir.join("radial_long.csv").exists(), "radial_long.csv must be opt-in");
+    assert!(
+        !dir.join("radial.csv").exists(),
+        "radial.csv must be opt-in"
+    );
+    assert!(
+        !dir.join("radial_long.csv").exists(),
+        "radial_long.csv must be opt-in"
+    );
     let (box_len, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, LIQUID_N);
     assert_eq!(box_len, LIQUID_BOX.parse::<f64>().unwrap());
@@ -631,12 +637,7 @@ fn sample_frequency_reduces_the_number_of_samples() {
     let (dir, stdout) = run_case(
         "samplefreq",
         &input,
-        &[
-            "traject.xyz",
-            "results.csv",
-            "coordnew.xyz",
-            "radial.csv",
-        ],
+        &["traject.xyz", "results.csv", "coordnew.xyz", "radial.csv"],
         false,
     );
     let n = report_value(&stdout, "<N>");
@@ -687,7 +688,10 @@ fn write_radial_and_radial_long_are_optional_outputs() {
     );
     assert!(stdout.contains("Write Radial         : true"));
     assert!(stdout.contains("Write Radial Long    : false"));
-    assert!(!dir.join("radial_long.csv").exists(), "radial_long must be opt-in");
+    assert!(
+        !dir.join("radial_long.csv").exists(),
+        "radial_long must be opt-in"
+    );
     let radial = std::fs::read_to_string(dir.join("radial.csv")).unwrap();
     assert!(radial.lines().count() > 100);
     assert!(last_r(&radial) < 8.5, "radial r_max = {}", last_r(&radial));

@@ -143,7 +143,9 @@ pub fn run(input: &Settings) {
     // one. Warn, then continue - the user asked for both.
     if input.write_radial && input.write_radial_long {
         println!();
-        println!("Warning !!! WriteRadial and WriteRadialLong are both enabled: the RadialLong histogram already covers the Radial range up to the cut-off, so the extra statistics rarely pay for the double sampling cost. Continuing with both.");
+        println!(
+            "Warning !!! WriteRadial and WriteRadialLong are both enabled: the RadialLong histogram already covers the Radial range up to the cut-off, so the extra statistics rarely pay for the double sampling cost. Continuing with both."
+        );
     }
 
     // The swap probability is cumulative with the volume probability.

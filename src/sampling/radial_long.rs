@@ -11,9 +11,9 @@
 //! the histogram lives outside it) - so it always scans all pairs,
 //! once per sampled configuration, over the shared [`Histogram`].
 
+use crate::io::table::Table;
 use crate::sampling::radial::Histogram;
 use crate::system::Ensemble;
-use crate::io::table::Table;
 
 /// The radial distribution function accumulator of the long range
 /// (the `radial_long` output): every pair of the first system up to
@@ -62,8 +62,8 @@ impl RadialLongSampler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sampling::radial::MAXX;
     use crate::sampling::RadialSampler;
+    use crate::sampling::radial::MAXX;
     use crate::system::testing::{argon, jitter, test_ensemble};
     use rand_mt::Mt;
 
@@ -127,7 +127,9 @@ mod tests {
         // Expected value for the bin containing r = 1.0.
         let binsize = 1.0 / r.hist.delta;
         let a = (1.0 * r.hist.delta) as usize;
-        let norm = 16.0 * f64::atan(1.0) / 3.0 * (1.0 / 512.0) * binsize.powi(3)
+        let norm = 16.0 * f64::atan(1.0) / 3.0
+            * (1.0 / 512.0)
+            * binsize.powi(3)
             * (((a + 1) as f64).powi(3) - (a as f64).powi(3));
         let expected = 2.0 * (1.0 / (1.0 * 2.0)) / norm;
 
@@ -162,7 +164,10 @@ mod tests {
         long.reset(&ens);
         long.sample(&ens);
 
-        assert!(cutoff.hist.gg.iter().sum::<f64>() > 0.0, "pairs inside rcut");
+        assert!(
+            cutoff.hist.gg.iter().sum::<f64>() > 0.0,
+            "pairs inside rcut"
+        );
         assert!(
             long.hist.gg.iter().sum::<f64>() > cutoff.hist.gg.iter().sum::<f64>(),
             "the long range sees the pairs beyond the cut-off too"

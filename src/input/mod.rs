@@ -33,6 +33,11 @@
 //! (BoxLengths, MaximumDisplacement, cut-off, sigma) in Angstrom, volume
 //! changes in cubic Angstrom, temperature in Kelvin, pressure and
 //! fugacity in Pascal, epsilon in Kelvin, mass in amu.
+//!
+//! `input.schema.json` (repository root) is the JSON schema of this
+//! format, generated from these structs (`mc --schema`, with the `muvt`
+//! feature so MuVT is listed); editors use it to check `input.json` and
+//! complete its keys while typing.
 
 //!
 //! Files: `ensemble.rs` (SimulationType, EnsembleKind), `forcefield.rs`
@@ -52,14 +57,14 @@ use crate::system::Component;
 use serde::Deserialize;
 
 /// The type of a system; like RASPA3 only a periodic box is supported.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub enum SystemType {
     Box,
 }
 
 /// One simulation box.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, schemars::JsonSchema, Debug)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
     #[serde(rename = "Type")]
@@ -83,7 +88,7 @@ pub struct SystemInput {
 /// One molecular component. A run may have several components (a
 /// mixture); they share the move settings and combine with the
 /// Lorentz-Berthelot rules.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, schemars::JsonSchema, Debug)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ComponentInput {
     pub name: String,
@@ -182,7 +187,7 @@ fn resolve_file(
 }
 
 /// The `input.json` file.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, schemars::JsonSchema, Debug)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SimulationInput {
     pub simulation_type: SimulationType,
@@ -237,6 +242,12 @@ pub struct SimulationInput {
 }
 
 impl SimulationInput {
+    /// The JSON schema of `input.json`, pretty printed.
+    pub fn schema() -> String {
+        let schema = schemars::schema_for!(SimulationInput);
+        serde_json::to_string_pretty(&schema).expect("the schema serializes") + "\n"
+    }
+
     /// Validate the input with the checks of `mc.f` (same messages) plus
     /// the structural checks of the JSON format.
     pub fn validate(&self) -> Result<(), String> {
@@ -1310,6 +1321,18 @@ mod tests {
             "\"InitializeFromScratch\": true,\n        \"TrajectoryFormat\": \"DCD\",",
         );
         assert!(serde_json::from_str::<SimulationInput>(&text).is_err());
+    }
+
+    /// The committed schema matches the structs; regenerate it with
+    /// `cargo run --features muvt -- --schema > input.schema.json`.
+    #[cfg(feature = "muvt")]
+    #[test]
+    fn committed_schema_is_current() {
+        let committed = include_str!("../../input.schema.json");
+        assert!(
+            committed.replace("\r\n", "\n") == SimulationInput::schema(),
+            "input.schema.json is stale: cargo run --features muvt -- --schema > input.schema.json"
+        );
     }
 
     #[test]

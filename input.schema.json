@@ -1,0 +1,553 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SimulationInput",
+  "description": "The `input.json` file.",
+  "type": "object",
+  "properties": {
+    "Components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ComponentInput"
+      }
+    },
+    "Ensemble": {
+      "$ref": "#/$defs/EnsembleKind"
+    },
+    "FinalCoordinateFile": {
+      "description": "File the final coordinates are written to; its extension\n(.xyz/.pdb) selects the format. Default `coordnew.xyz`.",
+      "type": "string",
+      "default": "coordnew.xyz"
+    },
+    "FinalCoordinateFormat": {
+      "description": "Explicit format for `FinalCoordinateFile` when its extension does\nnot determine one.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileFormat"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "InitializeFromScratch": {
+      "description": "Generate an initial configuration (`Linit = .true.`); when false the\ncoordinates are read from the file `coordold`.",
+      "type": "boolean",
+      "default": true
+    },
+    "NumberOfCycles": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "NumberOfInitializationCycles": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "OutputFormat": {
+      "description": "The format(s) of the `results`/`rho`/`radial` outputs; default\nboth CSV and HDF5.",
+      "$ref": "#/$defs/OutputFormat"
+    },
+    "RandomSeed": {
+      "description": "Seed of the MT19937 random number generator. When absent the\nrun is seeded from the wall clock (like the FORTRAN code).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "default": null,
+      "minimum": 0
+    },
+    "RestartFile": {
+      "description": "File the initial coordinates are read from when\n`InitializeFromScratch` is false; its extension (.xyz/.pdb)\nselects the format. Default `coordold.xyz`.",
+      "type": "string",
+      "default": "coordold.xyz"
+    },
+    "RestartFormat": {
+      "description": "Explicit format for `RestartFile` when its extension does not\ndetermine one.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileFormat"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "SampleFrequency": {
+      "description": "Sample the observables every N-th cycle after equilibration\n(RASPA's `SampleEveryXCycles`); the default of 1 samples every\ncycle, so the statistics are unchanged unless asked for.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
+    "SimulationType": {
+      "$ref": "#/$defs/SimulationType"
+    },
+    "Systems": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SystemInput"
+      }
+    },
+    "TrajectoryFile": {
+      "description": "Movie trajectory file; its extension (.xyz/.pdb) selects the\nformat. Default `traject.xyz`.",
+      "type": "string",
+      "default": "traject.xyz"
+    },
+    "TrajectoryFormat": {
+      "description": "Explicit format for `TrajectoryFile` when its extension does not\ndetermine one.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileFormat"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "SimulationType",
+    "Ensemble",
+    "NumberOfCycles",
+    "NumberOfInitializationCycles",
+    "Systems",
+    "Components"
+  ],
+  "$defs": {
+    "ComponentInput": {
+      "description": "One molecular component. A run may have several components (a\nmixture); they share the move settings and combine with the\nLorentz-Berthelot rules.",
+      "type": "object",
+      "properties": {
+        "CreateNumberOfMolecules": {
+          "description": "Signed on purpose: a negative count gets the FORTRAN message\n(`Error Npart !!!`); the settings carry it as `usize`.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "ForceField": {
+          "description": "The force field of the particles of this component; when absent\nthis is the pure LJ fluid (epsilon = 1 K, sigma = 1 Angstrom,\ncut-off 2.5 Angstrom).",
+          "$ref": "#/$defs/ForceFieldInput"
+        },
+        "Fugacity": {
+          "description": "The fugacity of this component in Pascal (muVT mixtures; a\nsingle component may use the system's ExternalPressure instead).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "Mass": {
+          "description": "Mass of the particles in amu (unused by the Monte Carlo moves, but\npart of the component definition).",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "MaximumDisplacement": {
+          "description": "Maximum displacement in Angstrom.",
+          "type": "number",
+          "format": "double"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "SwapProbability": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "TranslationProbability": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Name",
+        "CreateNumberOfMolecules",
+        "MaximumDisplacement"
+      ]
+    },
+    "EnsembleKind": {
+      "description": "The statistical-mechanical ensemble (FORTRAN `Iensemble`: 1 = Nvt,\n2 = Npt, 3 = Muvt, 4 = Gibbs). Named `EnsembleKind` because `Ensemble`\nis the simulation state struct in `crate::system`.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "NVT",
+            "NPT",
+            "Gibbs"
+          ]
+        },
+        {
+          "description": "The grand-canonical ensemble; only with the cargo feature `muvt`\n(without it an input with \"Ensemble\": \"MuVT\" is rejected).",
+          "type": "string",
+          "const": "MuVT"
+        }
+      ]
+    },
+    "FileFormat": {
+      "description": "A coordinate file format. The format of a file is normally recognized\nfrom its extension; the input file can also state it explicitly (the\n`RestartFormat`, `TrajectoryFormat` and `FinalCoordinateFormat` keys).",
+      "oneOf": [
+        {
+          "description": "Extended XYZ: full-precision coordinates plus a `Lattice` entry.",
+          "type": "string",
+          "const": "XYZ"
+        },
+        {
+          "description": "PDB: `CRYST1` box record, three decimals per coordinate.",
+          "type": "string",
+          "const": "PDB"
+        }
+      ]
+    },
+    "ForceFieldInput": {
+      "description": "The pair potential of a component, selected with the `Potential` key,\nwith its own `Parameters` (see the module docs).",
+      "oneOf": [
+        {
+          "description": "The 12-6 Lennard-Jones potential, shifted at the cut-off.",
+          "type": "object",
+          "properties": {
+            "Parameters": {
+              "$ref": "#/$defs/PotentialParams"
+            },
+            "Potential": {
+              "type": "string",
+              "const": "LennardJones"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Potential",
+            "Parameters"
+          ]
+        },
+        {
+          "description": "The Wang-Frenkel potential (finite ranged, no shift needed; the\ncut-off must be larger than sigma).",
+          "type": "object",
+          "properties": {
+            "Parameters": {
+              "$ref": "#/$defs/PotentialParams"
+            },
+            "Potential": {
+              "type": "string",
+              "const": "WangFrenkel"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Potential",
+            "Parameters"
+          ]
+        },
+        {
+          "description": "The Kick potential with a Morse bond well.",
+          "type": "object",
+          "properties": {
+            "Parameters": {
+              "$ref": "#/$defs/KickMorseParams"
+            },
+            "Potential": {
+              "type": "string",
+              "const": "KickMorse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Potential",
+            "Parameters"
+          ]
+        },
+        {
+          "description": "The Kick potential with a Wang-Frenkel bond well.",
+          "type": "object",
+          "properties": {
+            "Parameters": {
+              "$ref": "#/$defs/KickWfParams"
+            },
+            "Potential": {
+              "type": "string",
+              "const": "KickWF"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Potential",
+            "Parameters"
+          ]
+        }
+      ]
+    },
+    "KickMorseParams": {
+      "description": "The parameters of the KickMorse potential (Morse bond well). The\nshared fields repeat in [`KickWfParams`]: serde's `flatten` would\nswitch off `deny_unknown_fields`.",
+      "type": "object",
+      "properties": {
+        "BarrierCurvature": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "BarrierHeight": {
+          "type": "number",
+          "format": "double"
+        },
+        "BarrierSigma": {
+          "description": "The position of the barrier top.",
+          "type": "number",
+          "format": "double"
+        },
+        "BondBeta": {
+          "description": "The Morse `beta` in 1/Angstrom.",
+          "type": "number",
+          "format": "double"
+        },
+        "BondDepth": {
+          "type": "number",
+          "format": "double"
+        },
+        "BondDistance": {
+          "type": "number",
+          "format": "double"
+        },
+        "CoordinationStrength": {
+          "description": "The penalty strength `lambda_c` in Kelvin.",
+          "type": "number",
+          "format": "double"
+        },
+        "Cutoff": {
+          "type": "number",
+          "format": "double"
+        },
+        "Epsilon": {
+          "description": "The Wang-Frenkel dispersion well: depth, sigma, cut-off.",
+          "type": "number",
+          "format": "double"
+        },
+        "PenaltyWidth": {
+          "type": "number",
+          "format": "double"
+        },
+        "Sigma": {
+          "type": "number",
+          "format": "double"
+        },
+        "SwitchCutoff": {
+          "type": "number",
+          "format": "double"
+        },
+        "SwitchWidth": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "BondDistance",
+        "BondDepth",
+        "BondBeta",
+        "BarrierSigma",
+        "BarrierHeight",
+        "Epsilon",
+        "Sigma",
+        "Cutoff",
+        "CoordinationStrength",
+        "SwitchCutoff",
+        "SwitchWidth",
+        "PenaltyWidth"
+      ]
+    },
+    "KickWfParams": {
+      "description": "The parameters of the KickWF potential (Wang-Frenkel bond well).",
+      "type": "object",
+      "properties": {
+        "BarrierCurvature": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "BarrierHeight": {
+          "type": "number",
+          "format": "double"
+        },
+        "BarrierSigma": {
+          "description": "The position of the barrier top.",
+          "type": "number",
+          "format": "double"
+        },
+        "BondCutoffRatio": {
+          "description": "`r_c / sigma_b` of the bond Wang-Frenkel well.",
+          "type": "number",
+          "format": "double"
+        },
+        "BondDepth": {
+          "type": "number",
+          "format": "double"
+        },
+        "BondDistance": {
+          "type": "number",
+          "format": "double"
+        },
+        "CoordinationStrength": {
+          "description": "The penalty strength `lambda_c` in Kelvin.",
+          "type": "number",
+          "format": "double"
+        },
+        "Cutoff": {
+          "type": "number",
+          "format": "double"
+        },
+        "Epsilon": {
+          "description": "The Wang-Frenkel dispersion well: depth, sigma, cut-off.",
+          "type": "number",
+          "format": "double"
+        },
+        "PenaltyWidth": {
+          "type": "number",
+          "format": "double"
+        },
+        "Sigma": {
+          "type": "number",
+          "format": "double"
+        },
+        "SwitchCutoff": {
+          "type": "number",
+          "format": "double"
+        },
+        "SwitchWidth": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "BondDistance",
+        "BondDepth",
+        "BondCutoffRatio",
+        "BarrierSigma",
+        "BarrierHeight",
+        "Epsilon",
+        "Sigma",
+        "Cutoff",
+        "CoordinationStrength",
+        "SwitchCutoff",
+        "SwitchWidth",
+        "PenaltyWidth"
+      ]
+    },
+    "OutputFormat": {
+      "description": "The file format(s) of the tabular outputs `results`, `rho` and\n`radial` (`OutputFormat`): CSV files, one `output.h5` file, or both\n(the default). Lowercase spellings are accepted too.",
+      "oneOf": [
+        {
+          "description": "`results.csv`, `rho.csv`, `radial.csv`.",
+          "type": "string",
+          "const": "CSV"
+        },
+        {
+          "description": "`output.h5`, one group per table.",
+          "type": "string",
+          "const": "HDF5"
+        },
+        {
+          "description": "Both the CSV files and `output.h5`.",
+          "type": "string",
+          "const": "Both"
+        }
+      ]
+    },
+    "PotentialParams": {
+      "description": "The parameters of a Lennard-Jones or Wang-Frenkel potential. All\nfields are optional and default to the pure Lennard-Jones fluid of the\nFORTRAN code: epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.",
+      "type": "object",
+      "properties": {
+        "Cutoff": {
+          "description": "Cut-off radius in Angstrom.",
+          "type": "number",
+          "format": "double",
+          "default": 2.5
+        },
+        "Epsilon": {
+          "description": "Well depth `epsilon` in Kelvin.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "Sigma": {
+          "description": "Size parameter `sigma` in Angstrom.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "SimulationType": {
+      "description": "The kind of simulation; like RASPA3's `\"SimulationType\"`.\nOnly Monte Carlo is implemented by this code.",
+      "type": "string",
+      "enum": [
+        "MonteCarlo"
+      ]
+    },
+    "SystemInput": {
+      "description": "One simulation box.",
+      "type": "object",
+      "properties": {
+        "BoxLengths": {
+          "description": "Box lengths in Angstrom; must be cubic (the FORTRAN code has one\nlength per box).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "ExternalPressure": {
+          "description": "Pressure (NPT) or fugacity (MuVT) in Pascal; like the FORTRAN\nPress/Fuga field.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "ExternalTemperature": {
+          "description": "Temperature in Kelvin.",
+          "type": "number",
+          "format": "double"
+        },
+        "MaximumVolumeChange": {
+          "description": "Maximum volume change in cubic Angstrom.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "Type": {
+          "$ref": "#/$defs/SystemType"
+        },
+        "VolumeChangeProbability": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Type",
+        "BoxLengths",
+        "ExternalTemperature"
+      ]
+    },
+    "SystemType": {
+      "description": "The type of a system; like RASPA3 only a periodic box is supported.",
+      "type": "string",
+      "enum": [
+        "Box"
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+    "json.schemas": [
+        {
+            "fileMatch": ["input.json", "examples/*.json"],
+            "url": "./input.schema.json"
+        }
+    ]
+}

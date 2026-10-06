@@ -39,7 +39,7 @@ use serde::Deserialize;
 /// The parameters of a Lennard-Jones or Wang-Frenkel potential. All
 /// fields are optional and default to the pure Lennard-Jones fluid of the
 /// FORTRAN code: epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", default, deny_unknown_fields)]
 pub struct PotentialParams {
     /// Well depth `epsilon` in Kelvin.
@@ -63,7 +63,7 @@ impl Default for PotentialParams {
 /// The parameters of the KickMorse potential (Morse bond well). The
 /// shared fields repeat in [`KickWfParams`]: serde's `flatten` would
 /// switch off `deny_unknown_fields`.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct KickMorseParams {
     pub bond_distance: f64,
@@ -87,7 +87,7 @@ pub struct KickMorseParams {
 }
 
 /// The parameters of the KickWF potential (Wang-Frenkel bond well).
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct KickWfParams {
     pub bond_distance: f64,
@@ -146,7 +146,7 @@ macro_rules! kick_common {
 
 /// The pair potential of a component, selected with the `Potential` key,
 /// with its own `Parameters` (see the module docs).
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(tag = "Potential", content = "Parameters", deny_unknown_fields)]
 pub enum ForceFieldInput {
     /// The 12-6 Lennard-Jones potential, shifted at the cut-off.

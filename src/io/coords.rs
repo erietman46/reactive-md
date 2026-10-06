@@ -25,7 +25,7 @@ use serde::Deserialize;
 /// A coordinate file format. The format of a file is normally recognized
 /// from its extension; the input file can also state it explicitly (the
 /// `RestartFormat`, `TrajectoryFormat` and `FinalCoordinateFormat` keys).
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileFormat {
     /// Extended XYZ: full-precision coordinates plus a `Lattice` entry.
     #[default]

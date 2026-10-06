@@ -31,6 +31,17 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 39.948 amu), `examples/kick-morse.json` and `examples/kick-wf.json`
 (the Kick potentials, below) and the field table in `src/input/mod.rs`.
 
+Unknown keys are an input error at every level. `input.schema.json` is
+the JSON schema of the input, generated from the input structs; VS Code
+uses it (`.vscode/settings.json`) for `input.json` and `examples/*.json`,
+so wrong or missing keys are underlined while typing and the keys
+complete with their descriptions. After changing an input struct,
+regenerate it (a `muvt` test fails while it is stale):
+
+```sh
+cargo run --features muvt -- --schema > input.schema.json
+```
+
 Every component's `ForceField` names its potential and gives its
 parameters under `Parameters`; each potential accepts exactly its own
 parameter names (anything else is an input error):

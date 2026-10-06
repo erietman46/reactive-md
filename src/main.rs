@@ -1,7 +1,8 @@
 //! The `mc` binary: Monte Carlo in the NpT, NVT, muVT, and Gibbs
 //! ensembles. It reads the JSON input (`input.json` in the working
 //! directory, or the path given as the command line argument) and runs
-//! the simulation with [`mc::simulation::run`].
+//! the simulation with [`mc::simulation::run`]. `mc --schema` prints the
+//! JSON schema of the input instead.
 
 use mc::input::{Settings, SimulationInput};
 use mc::simulation::run;
@@ -9,8 +10,13 @@ use mc::simulation::run;
 use std::fs::File;
 
 /// Load and validate the JSON input file. Without a command line argument
-/// the file `input.json` in the working directory is read.
+/// the file `input.json` in the working directory is read; `--schema`
+/// prints the JSON schema of the input and exits.
 fn load_input() -> Settings {
+    if std::env::args().nth(1).as_deref() == Some("--schema") {
+        print!("{}", SimulationInput::schema());
+        std::process::exit(0);
+    }
     let path = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "input.json".to_string());

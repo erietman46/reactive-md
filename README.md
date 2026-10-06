@@ -23,6 +23,7 @@ averages.
 ```sh
 cargo build --release
 ./target/release/mc [path/to/input.json]   # default: input.json in the cwd
+./target/release/mc --schema                # print the JSON schema of the input
 ```
 
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
@@ -625,6 +626,7 @@ measured):
 src/
 ├── lib.rs               the module index
 ├── main.rs              the binary: reads input.json, calls simulation::run
+│                        (`--schema`: prints the input's JSON schema)
 ├── simulation/          the driver                          (FORTRAN mc.f)
 │   ├── mod.rs           run(): setup and the cycle loop
 │   ├── init.rs          initial configuration              (FORTRAN init.f)
@@ -638,7 +640,7 @@ src/
 ├── system/              the simulation state, one type per file
 │   ├── mod.rs           System: one box with its packed Vec<Particle>
 │   ├── particle.rs      Particle, Component (the particle template)
-│   ├── simulation_box.rs  SimulationBox
+│   ├── simulation_box.rs  SimulationBox, the minimum-image distance/distance2
 │   ├── ensemble.rs      Ensemble: the systems, components, beta, RNG
 │   └── testing.rs       test fixtures shared by the whole crate
 ├── potentials/          the pair potentials, one module per potential
@@ -648,15 +650,17 @@ src/
 │   ├── wangfrenkel.rs   Wang-Frenkel (mu = nu = 1)
 │   └── kick.rs          Kick bond-barrier-dispersion pair potential
 ├── coordination/        the coordination penalty of the Kick potentials:
-│                        full counts, trial/commit/restore, its virial
+│                        full counts, trial/commit/restore (through the
+│                        coordination list), its virial
 ├── energy/              the energies: full scans and the fast list/grid probes
 │   ├── epart.rs         one particle: epart (full scan), epart_list,
 │   │                    epart_cells, epart_grid        (FORTRAN epart.f)
-│   └── etot.rs          whole box: etot (full scan), etot_list
-│                                                       (FORTRAN etot.f)
-├── neighbors/           building and maintaining the Verlet list and cell grid
+│   └── etot.rs          whole box: etot (full scan), etot_list,
+│                        reset_energy                   (FORTRAN etot.f)
+├── neighbors/           the Verlet lists and cell grids: the pair list and,
+│                        for Kick, the coordination list (switch cut-off)
 │   ├── mod.rs           VerletList and the policy constants
-│   ├── maintenance.rs   skin policy, rebuild, note_* bookkeeping
+│   ├── maintenance.rs   skin policy, rebuild, note_* bookkeeping of both lists
 │   ├── query.rs         walking the coordination list's neighbors / pairs
 │   └── tests.rs         list tests and the ignored tuning experiments
 ├── moves/               the trial moves: one file per move, each with its
@@ -681,9 +685,13 @@ src/
 benches/mc.rs              criterion benchmarks of the hot functions
 benches/flamegraph.rs      the in-process flamegraph of the hot loops
 benches/fortran_comparison.rs  wall-clock FORTRAN-vs-Rust comparison
+benches/common/mod.rs      argon builders shared by the benches and tests/
 tests/                     e2e, performance, memory, fortran_units
 examples/                  example inputs for every ensemble (argon), Kick (NO2-like)
 examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
+FORTRAN/                   the reference FORTRAN code (Source/) and a run (Run/)
+input.schema.json          JSON schema of input.json, generated (`mc --schema`)
+.vscode/settings.json      links the schema to input.json and examples/*.json
 ```
 
 ## Design decisions

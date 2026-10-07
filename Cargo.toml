@@ -44,8 +44,9 @@ muvt = []
 
 [lints.clippy]
 # Clippy: the pedantic group, minus the lints that do not fit this
-# numeric code. These rules apply to EVERY `cargo clippy` of this
-# project: in the terminal, in the pre-commit hook, and in CI.
+# numeric code. These rules apply to EVERY clippy run of this
+# project - `cargo clippy-all`, the project's alias - in the
+# terminal, in the pre-commit hook, and in CI.
 pedantic = { level = "warn", priority = -1 }
 # Index <-> f64 conversions and the like are deliberate throughout.
 cast_possible_truncation = "allow"

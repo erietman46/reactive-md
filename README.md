@@ -286,6 +286,8 @@ section into errors, rejecting the commit. On failure the hook prints
 `cargo clippy` for you to run and solve the issues manually (no `--fix`
 is suggested).
 
+## Profiling
+
 ```sh
 cargo bench --bench flamegraph                   # release profile: writes target/flamegraph.svg
 cargo bench --profile dev --bench flamegraph     # the debug-profile variant

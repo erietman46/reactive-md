@@ -325,6 +325,9 @@ pub fn run(input: &Settings) {
         .map(|(q, unit, b)| format!("{q}{}{unit}", suffix(b)))
         .collect();
     let mut results_table = Table::new(&[&["cycle".to_string()], names.as_slice()].concat());
+    // The cycle index is a whole number: an integer column in the CSV
+    // and an i64 dataset in output.h5, not a float.
+    results_table.set_integer("cycle");
     if let Some(f) = results.as_mut() {
         writeln!(f, "{}", results_table.csv_header()).unwrap();
     }
@@ -418,7 +421,7 @@ pub fn run(input: &Settings) {
             );
         }
         if let Some(f) = results.as_mut() {
-            writeln!(f, "{}", Table::csv_row(&row)).unwrap();
+            writeln!(f, "{}", results_table.csv_row(&row)).unwrap();
         }
         results_table.push_row(&row);
 

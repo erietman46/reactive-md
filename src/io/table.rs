@@ -5,6 +5,9 @@
 //! column names with the unit as a suffix: a column declared here as
 //! `pressure[Pa]` is written as `pressure_Pa` (see [`written_name`]);
 //! the HDF5 dataset also carries the unit as its `unit` attribute.
+//! Columns marked with [`Table::set_integer`] (the `cycle` index) hold
+//! whole numbers: plain integers in the CSV, an `i64` dataset in the
+//! HDF5 file.
 
 use std::io::{self, Write};
 
@@ -16,6 +19,10 @@ pub struct Table {
     pub names: Vec<String>,
     /// The column data, `columns[k]` belongs to `names[k]`.
     pub columns: Vec<Vec<f64>>,
+    /// Which columns hold whole numbers (`integers[k]` belongs to
+    /// `names[k]`): plain integers in the CSV, an `i64` dataset in the
+    /// HDF5 file.
+    integers: Vec<bool>,
 }
 
 impl Table {
@@ -24,7 +31,24 @@ impl Table {
         Table {
             names: names.iter().map(|n| n.as_ref().to_string()).collect(),
             columns: vec![Vec::new(); names.len()],
+            integers: vec![false; names.len()],
         }
+    }
+
+    /// Mark the column `name` as a column of whole numbers: written
+    /// without a decimal separator in the CSV and as an `i64` dataset
+    /// in the HDF5 file.
+    ///
+    /// # Panics
+    ///
+    /// If the table has no column with that name.
+    pub fn set_integer(&mut self, name: &str) {
+        let i = self
+            .names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("no column named {name}"));
+        self.integers[i] = true;
     }
 
     /// Append one row (one value per column).
@@ -64,10 +88,19 @@ impl Table {
     }
 
     /// One CSV data row (no newline). `{:e}` is the shortest form that
-    /// reads back to exactly the same `f64`.
-    pub fn csv_row(row: &[f64]) -> String {
+    /// reads back to exactly the same `f64`; integer columns
+    /// ([`set_integer`](Table::set_integer)) are written as plain
+    /// integers.
+    pub fn csv_row(&self, row: &[f64]) -> String {
         row.iter()
-            .map(|x| format!("{x:e}"))
+            .zip(&self.integers)
+            .map(|(&x, &integer)| {
+                if integer {
+                    format!("{x:.0}")
+                } else {
+                    format!("{x:e}")
+                }
+            })
             .collect::<Vec<_>>()
             .join(",")
     }
@@ -84,21 +117,27 @@ impl Table {
             for (x, column) in row.iter_mut().zip(&self.columns) {
                 *x = column[i];
             }
-            writeln!(out, "{}", Table::csv_row(&row))?;
+            writeln!(out, "{}", self.csv_row(&row))?;
         }
         Ok(())
     }
 
     /// Add the table as the group `group` of the HDF5 file being built:
-    /// one 1-D `f64` dataset per column, named like the CSV header
-    /// (`pressure_Pa` - no `[...]`, which tools like `h5dump -d` read as a
-    /// subset selection), with the unit also as the attribute
-    /// `unit = "Pa"`.
+    /// one 1-D dataset per column - `f64`, or `i64` for the integer
+    /// columns ([`set_integer`](Table::set_integer)) - named like the
+    /// CSV header (`pressure_Pa` - no `[...]`, which tools like
+    /// `h5dump -d` read as a subset selection), with the unit also as
+    /// the attribute `unit = "Pa"`.
     pub fn add_to_hdf5(&self, file: &mut hdf5_pure::FileBuilder, group: &str) {
         let mut g = file.create_group(group);
-        for (name, column) in self.names.iter().zip(&self.columns) {
+        for ((name, column), &integer) in self.names.iter().zip(&self.columns).zip(&self.integers) {
             let (_, unit) = split_unit(name);
-            let dataset = g.create_dataset(&written_name(name)).with_f64_data(column);
+            let dataset = if integer {
+                let values: Vec<i64> = column.iter().map(|&x| x as i64).collect();
+                g.create_dataset(&written_name(name)).with_i64_data(&values)
+            } else {
+                g.create_dataset(&written_name(name)).with_f64_data(column)
+            };
             if let Some(unit) = unit {
                 dataset.set_attr("unit", hdf5_pure::AttrValue::String(unit.to_string()));
             }
@@ -147,6 +186,39 @@ mod tests {
             .map(|l| l.split(',').map(|t| t.parse().unwrap()).collect())
             .collect();
         assert_eq!(rows, vec![vec![0.5, 0.0], vec![1.5, 2.25]]);
+    }
+
+    #[test]
+    fn integer_columns_are_whole_numbers_in_both_formats() {
+        let mut t = Table::new(&["cycle", "rho[A^-3]"]);
+        t.set_integer("cycle");
+        t.push_row(&[1.0, 0.8]);
+        t.push_row(&[2.0, 0.9]);
+
+        let mut out = Vec::new();
+        t.write_csv(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("cycle,rho_A^-3"));
+        assert_eq!(lines.next(), Some("1,8e-1"));
+        assert_eq!(lines.next(), Some("2,9e-1"));
+
+        let mut builder = hdf5_pure::FileBuilder::new();
+        t.add_to_hdf5(&mut builder, "results");
+        let file = hdf5_pure::File::from_bytes(builder.finish().unwrap()).unwrap();
+        let cycle = file.dataset("results/cycle").unwrap();
+        assert_eq!(cycle.dtype().unwrap(), hdf5_pure::DType::I64);
+        assert_eq!(cycle.read_i64().unwrap(), vec![1, 2]);
+        let rho = file.dataset("results/rho_A^-3").unwrap();
+        assert_eq!(rho.dtype().unwrap(), hdf5_pure::DType::F64);
+        assert_eq!(rho.read_f64().unwrap(), vec![0.8, 0.9]);
+    }
+
+    #[test]
+    #[should_panic(expected = "no column named")]
+    fn integer_columns_are_marked_by_name() {
+        let mut t = sample();
+        t.set_integer("cycle");
     }
 
     #[test]

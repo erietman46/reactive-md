@@ -1199,6 +1199,16 @@ fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
             assert_eq!(dataset.read_f64().unwrap(), column, "{table}/{name}");
         }
     }
+    // The cycle index is a proper integer: an i64 dataset whose values
+    // are exactly the row numbers of results.csv.
+    let cycle = h5.dataset("results/cycle").unwrap();
+    assert_eq!(cycle.dtype().unwrap(), hdf5_pure::DType::I64);
+    assert_eq!(
+        cycle.read_i64().unwrap(),
+        (1..=1000).collect::<Vec<i64>>(),
+        "results/cycle must hold the cycle numbers 1..=1000"
+    );
+
     // The units live in the `unit` attribute of the HDF5 datasets.
     for (path, unit) in [
         ("results/rho_A^-3", "A^-3"),

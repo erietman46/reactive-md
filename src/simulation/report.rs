@@ -11,6 +11,7 @@
 use crate::input::{FileSpec, OutputFormat, Settings};
 use crate::io::coords;
 use crate::io::table::Table;
+use crate::neighbors::WalkMode;
 use crate::system::{Acceptance, Ensemble, System};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -746,7 +747,7 @@ pub fn energy_check(ens: &Ensemble) {
         .systems
         .iter()
         .map(|sys| {
-            let (v, e) = sys.etot();
+            let (v, e) = sys.etot(1.0, WalkMode::FullScan);
             let counts = sys.coordination_counts();
             (e + sys.coordination_energy(&counts), v)
         })

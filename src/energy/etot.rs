@@ -1,7 +1,13 @@
-//! Port of `FORTRAN_SMIT_VLUGT/Source/etot.f`: total energy of a box - the full scan
-//! `etot`, and `etot_list`, the energy after a volume rescale served by the
-//! neighbor list and the cell grid of `crate::neighbors`.
+//! Port of `FORTRAN_SMIT_VLUGT/Source/etot.f`: the total energy of a box.
+//!
+//! One function, [`System::etot`], over the shared walk of
+//! `crate::neighbors::walk`: the plain O(N^2) scan over all pairs of
+//! `etot.f` - the exact reference, the audit path and the fallback -
+//! or, with [`WalkMode::Auto`], the gather over the Verlet list / the
+//! cell grid while their skin covers the probed rescale (the volume
+//! moves; see the module docs of `crate::neighbors`).
 
+use crate::neighbors::{ListKind, WalkMode};
 use crate::system::System;
 use crate::system::distance2;
 
@@ -11,183 +17,54 @@ impl System {
     /// the coordination penalty of a full count (which also resets every
     /// particle's coordination number and `vcoord`).
     pub fn reset_energy(&mut self) {
-        let (v, e) = self.etot();
+        let (v, e) = self.etot(1.0, WalkMode::FullScan);
         self.vtotal = v;
         self.etotal = e + self.coordination_reset();
     }
 
-    /// Compute the total energy and virial of this system.
-    /// Returns `(vir, upot)`.
+    /// Compute the total energy and virial of this system, each
+    /// unordered pair once. Returns `(vir, upot)`.
+    ///
+    /// `scale` is the linear scale factor of the configuration probed
+    /// relative to the current one: the volume moves rescale the
+    /// positions (and the box) in place *before* computing the new
+    /// energy, so they pass their `df`; for the current configuration
+    /// pass `1.0`. Only the [`WalkMode::Auto`] walk uses it - the
+    /// rescale bound that decides whether the list / grid skin still
+    /// covers every contributing pair; the walk always reads the
+    /// current positions.
+    ///
+    /// `mode` selects the walk (the shared engine of
+    /// `crate::neighbors`): [`WalkMode::FullScan`] is the exact
+    /// reference scan of `etot.f` - the audit path, independent of
+    /// the list and the grid ([`WalkMode::List`]/[`WalkMode::Grid`]
+    /// also serve a single level, for the tests); [`WalkMode::Auto`]
+    /// runs the dynamic check: the gather over a *valid* list, the
+    /// same gather over a *live* cell grid (the grid stays current
+    /// through insertions and removals, which only dirty the list),
+    /// and the exact full scan whenever neither structure covers the
+    /// probed rescale - so the caller never has to worry. The caller
+    /// of the fast levels must have ensured a fresh list
+    /// ([`System::ensure_neighbor_list`]).
     ///
     /// The pair parameters come from the precomputed species table - no
     /// mixing rules or cut-off constants are evaluated in this loop.
-    pub fn etot(&self) -> (f64, f64) {
+    pub fn etot(&self, scale: f64, mode: WalkMode) -> (f64, f64) {
         let mut upot = 0.0;
         let mut vir = 0.0;
 
         let bx = self.box_.length();
 
-        for i in 0..self.particles.len() {
-            for j in i + 1..self.particles.len() {
-                // The precomputed kernel of the two species.
-                let pair =
-                    &self.pair_potentials[self.particles[i].species][self.particles[j].species];
+        self.for_each_candidate_pair(mode, ListKind::Pair, scale, |i, j| {
+            // The precomputed kernel of the two species.
+            let pair = &self.pair_potentials[self.particles[i].species][self.particles[j].species];
 
-                let r2 = distance2(self.particles[i].position, self.particles[j].position, bx);
+            let r2 = distance2(self.particles[i].position, self.particles[j].position, bx);
 
-                let (dvir, dupot) = pair.energy_virial(r2);
-                upot += dupot;
-                vir += dvir;
-            }
-        }
-
-        (vir, upot)
-    }
-
-    // The fast whole-box energy after a volume rescale, served by the
-    // neighbor list and the cell grid of `crate::neighbors` (the full scan
-    // above is its exact reference).
-
-    /// The total energy and virial of this system gathered over the
-    /// Verlet neighbor list instead of scanning all pairs: every
-    /// unordered in-list pair is evaluated once (the list is symmetric,
-    /// so the `j < i` half is skipped) through the precomputed species
-    /// kernel - the list-accelerated sibling of [`System::etot`].
-    ///
-    /// `scale` is the linear scale factor of the configuration probed
-    /// relative to the current one. The volume moves rescale the
-    /// positions (and the box) in place *before* computing the new
-    /// energy, so they pass their `df`; for the current configuration
-    /// pass `1.0`.
-    ///
-    /// Validity (the module docs): a pair *not* in the list is at least
-    /// `volume_scale_since_rebuild * radius - 2 * displacement_max`
-    /// apart at the current geometry, so every pair that can contribute
-    /// after the extra uniform rescale is covered as long as
-    /// `scale * (that bound) >= rcut`. Three tiers, fastest first:
-    ///
-    /// 1. a *valid* list (swap-heavy ensembles dirty the index-based
-    ///    list per accepted swap) serves the gather directly;
-    /// 2. a *live* cell grid serves the same gather through its
-    ///    stencil - the grid covers arbitrary probe positions (the
-    ///    insertion probes rely on exactly that) under the same bound,
-    ///    and it stays current through insertions and removals;
-    /// 3. otherwise the exact full scan of [`System::etot`] - the same
-    ///    fallback discipline as the other probes, so the caller never
-    ///    has to worry.
-    pub fn etot_list(&self, scale: f64) -> (f64, f64) {
-        let verlet = &self.verlet;
-        let rcut = self.max_pair_cutoff();
-        let covers = scale
-            * (verlet.volume_scale_since_rebuild * verlet.radius - 2.0 * verlet.displacement_max)
-            >= rcut;
-        if !covers || verlet.radius <= 0.0 {
-            // The rescale is more than the skin budget can see (or no
-            // list was ever built): the exact full scan.
-            return self.etot();
-        }
-        if verlet.valid {
-            return self.etot_gather_list();
-        }
-        self.etot_gather_grid()
-    }
-
-    /// The total energy gathered over the CSR neighbor list (the list
-    /// is valid and its bound covers the probed rescale). Each
-    /// unordered pair once.
-    fn etot_gather_list(&self) -> (f64, f64) {
-        let verlet = &self.verlet;
-        let mut upot = 0.0;
-        let mut vir = 0.0;
-
-        let bx = self.box_.length();
-        let n = self.particles.len();
-
-        for i in 0..n {
-            let table = &self.pair_potentials[self.particles[i].species];
-            let start = verlet.offsets[i] as usize;
-            let end = verlet.offsets[i + 1] as usize;
-            for &k in &verlet.neighbors[start..end] {
-                let j = k as usize;
-                // The list stores both orders: each pair once.
-                if j < i {
-                    continue;
-                }
-                let p = &self.particles[j];
-                let pair = &table[p.species];
-
-                let r2 = distance2(p.position, self.particles[i].position, bx);
-
-                let (dvir, dupot) = pair.energy_virial(r2);
-                upot += dupot;
-                vir += dvir;
-            }
-        }
-
-        (vir, upot)
-    }
-
-    /// The total energy gathered over the cell-grid stencil (the grid
-    /// is live and the bound covers the probed rescale): the
-    /// insertion-probe engine of [`System::epart_grid`], walked for
-    /// every particle with each unordered pair counted once. Falls
-    /// back to the exact full scan where the grid is too coarse to
-    /// help (the same conditions as `epart_grid`).
-    fn etot_gather_grid(&self) -> (f64, f64) {
-        let verlet = &self.verlet;
-        let nc = verlet.cell_nc;
-        let reach = verlet.cell_reach;
-        if !self.verlet.grid_usable() {
-            // Too coarse to help (or nothing built): the exact scan.
-            return self.etot();
-        }
-
-        let mut upot = 0.0;
-        let mut vir = 0.0;
-
-        let bx = self.box_.length();
-        let inv_nc = nc as f64 / bx;
-        let nci = nc as isize;
-        let rch = reach as isize;
-        let n = self.particles.len();
-
-        for i in 0..n {
-            let table = &self.pair_potentials[self.particles[i].species];
-            let p = &self.particles[i];
-            let cx = ((p.position[0] * inv_nc).floor() as isize).clamp(0, nci - 1);
-            let cy = ((p.position[1] * inv_nc).floor() as isize).clamp(0, nci - 1);
-            let cz = ((p.position[2] * inv_nc).floor() as isize).clamp(0, nci - 1);
-
-            for dz in -rch..=rch {
-                let z = (cz + dz).rem_euclid(nci);
-                for dy in -rch..=rch {
-                    let y = (cy + dy).rem_euclid(nci);
-                    for dx in -rch..=rch {
-                        let x = (cx + dx).rem_euclid(nci);
-                        let c = ((x * nci + y) * nci + z) as usize;
-                        let mut k = verlet.cell_head[c];
-                        while k >= 0 {
-                            let j = k as usize;
-                            k = verlet.cell_next[j];
-                            // The stencil holds both orders of every
-                            // pair: each pair once, and never the
-                            // particle itself.
-                            if j <= i {
-                                continue;
-                            }
-                            let q = &self.particles[j];
-                            let pair = &table[q.species];
-
-                            let r2 = distance2(q.position, p.position, bx);
-
-                            let (dvir, dupot) = pair.energy_virial(r2);
-                            upot += dupot;
-                            vir += dvir;
-                        }
-                    }
-                }
-            }
-        }
+            let (dvir, dupot) = pair.energy_virial(r2);
+            upot += dupot;
+            vir += dvir;
+        });
 
         (vir, upot)
     }
@@ -195,6 +72,7 @@ impl System {
 
 #[cfg(test)]
 mod tests {
+    use crate::neighbors::WalkMode;
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
     use crate::system::Particle;
     use crate::system::testing::{argon, jitter};
@@ -207,7 +85,7 @@ mod tests {
         let mut s = test_ensemble(2, 8.0, 1.0, 1);
         s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
         s.systems[0].particles[1].position = [2.0, 1.0, 1.0];
-        let (vir, upot) = s.systems[0].etot();
+        let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
         let x = 1.0f64; // r = 1: (sigma/r)^6 = 1
         assert!(
             (upot - (4.0 * x * (x - 1.0) - LennardJones::default().cutoff_energy())).abs() < 1e-12
@@ -233,7 +111,7 @@ mod tests {
         s.systems[0].add_particle(a.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(b.make_particle([2.0, 0.0, 0.0], 1));
 
-        let (vir, upot) = s.systems[0].etot();
+        let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
 
         let pair = ForceField::combine(&a.force_field, &b.force_field);
         let lj = LennardJones::new(pair.epsilon(), pair.sigma(), pair.cutoff());
@@ -253,7 +131,7 @@ mod tests {
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));
 
-        let (vir, upot) = s.systems[0].etot();
+        let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
 
         let expected = WangFrenkel::new(119.8, 3.405, 6.0).energy_virial(4.0 * 4.0);
         assert!((upot - expected.1).abs() < 1e-9);
@@ -264,9 +142,9 @@ mod tests {
     #[test]
     fn empty_system_has_zero_energy() {
         let s = test_ensemble(0, 8.0, 1.0, 1);
-        assert_eq!(s.systems[0].etot(), (0.0, 0.0));
+        assert_eq!(s.systems[0].etot(1.0, WalkMode::FullScan), (0.0, 0.0));
         let s = test_ensemble(1, 8.0, 1.0, 1);
-        assert_eq!(s.systems[0].etot(), (0.0, 0.0));
+        assert_eq!(s.systems[0].etot(1.0, WalkMode::FullScan), (0.0, 0.0));
     }
 
     #[test]
@@ -276,7 +154,7 @@ mod tests {
         for (i, p) in s.systems[0].particles.iter_mut().enumerate() {
             p.position[0] += 0.13 * (i as f64 % 3.0) - 0.1;
         }
-        let (vir_tot, upot_tot) = s.systems[0].etot();
+        let (vir_tot, upot_tot) = s.systems[0].etot(1.0, WalkMode::FullScan);
         let mut sum_u = 0.0;
         let mut sum_v = 0.0;
         for i in 0..s.systems[0].npart() {
@@ -284,6 +162,7 @@ mod tests {
                 s.systems[0].particles[i].position,
                 Some(i),
                 s.systems[0].particles[i].species,
+                WalkMode::FullScan,
             );
             sum_u += u;
             sum_v += v;
@@ -304,8 +183,8 @@ mod tests {
                 p.position = pos;
             }
         }
-        let (v0, u0) = s.systems[0].etot();
-        let (v1, u1) = s.systems[1].etot();
+        let (v0, u0) = s.systems[0].etot(1.0, WalkMode::FullScan);
+        let (v1, u1) = s.systems[1].etot(1.0, WalkMode::FullScan);
         // Both boxes contain one close pair; energies must match.
         assert_eq!(u0, u1);
         assert_eq!(v0, v1);
@@ -313,19 +192,28 @@ mod tests {
     }
 
     #[test]
-    fn etot_list_matches_the_full_scan() {
-        // The list-accelerated total energy against the exact one, on
-        // every tier: a fresh list, a drifted-but-fresh list, the
-        // dirty-list/grid tier (an insertion), and the disabled list
-        // (the fallback must be the exact scan, bit for bit).
+    fn every_walk_mode_matches_the_full_scan() {
+        // The list- and grid-accelerated total energy against the
+        // exact one, on every state: a fresh list, a drifted-but-fresh
+        // list, the dirty-list/grid tier (an insertion), and the
+        // disabled list (the Auto fallback must be the exact scan,
+        // bit for bit).
         let mut ens = argon(64, 60.0);
         jitter(&mut ens, &mut Mt::new(9), 2.0);
         ens.systems[0].ensure_neighbor_list(0.5);
         let sys = &ens.systems[0];
-        let (v_l, u_l) = sys.etot_list(1.0);
-        let (v_f, u_f) = sys.etot();
-        assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
-        assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
+        for mode in [WalkMode::Auto, WalkMode::List, WalkMode::Grid] {
+            let (v_l, u_l) = sys.etot(1.0, mode);
+            let (v_f, u_f) = sys.etot(1.0, WalkMode::FullScan);
+            assert!(
+                (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                "mode {mode:?}: {u_l} vs {u_f}"
+            );
+            assert!(
+                (v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()),
+                "mode {mode:?}: {v_l} vs {v_f}"
+            );
+        }
 
         // A drifted-but-fresh list (accepted translation moves eat the
         // skin budget).
@@ -336,8 +224,8 @@ mod tests {
             ens.translation(&mut av, 0.5);
         }
         let sys = &ens.systems[0];
-        let (v_l, u_l) = sys.etot_list(1.0);
-        let (v_f, u_f) = sys.etot();
+        let (v_l, u_l) = sys.etot(1.0, WalkMode::Auto);
+        let (v_f, u_f) = sys.etot(1.0, WalkMode::FullScan);
         assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
         assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
 
@@ -355,8 +243,8 @@ mod tests {
         assert!(!ens.systems[0].verlet.valid);
         assert!(ens.systems[0].verlet.grid_valid);
         let sys = &ens.systems[0];
-        let (v_g, u_g) = sys.etot_list(1.0);
-        let (v_f, u_f) = sys.etot();
+        let (v_g, u_g) = sys.etot(1.0, WalkMode::Auto);
+        let (v_f, u_f) = sys.etot(1.0, WalkMode::FullScan);
         assert!((u_g - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
         assert!((v_g - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
 
@@ -364,7 +252,10 @@ mod tests {
         let mut small = argon(256, 23.4);
         small.systems[0].ensure_neighbor_list(0.5);
         assert!(!small.systems[0].verlet.valid);
-        assert_eq!(small.systems[0].etot_list(1.0), small.systems[0].etot());
+        assert_eq!(
+            small.systems[0].etot(1.0, WalkMode::Auto),
+            small.systems[0].etot(1.0, WalkMode::FullScan)
+        );
     }
 
     #[test]
@@ -373,10 +264,10 @@ mod tests {
         // contractions (as accepted volume moves produce them), each
         // probed through the list at its own scale. Whenever the skin
         // budget covers the rescale the gather must reproduce the
-        // exact full scan; whenever it does not, etot_list falls back
-        // to it. Either way the energies agree - and the plain probes
-        // stay exact throughout (the generalization of the displacement
-        // freshness).
+        // exact full scan; whenever it does not, the Auto walk falls
+        // back to it. Either way the energies agree - and the plain
+        // probes stay exact throughout (the generalization of the
+        // displacement freshness).
         let mut ens = argon(16, 100.0);
         jitter(&mut ens, &mut Mt::new(4), 5.0);
         ens.systems[0].ensure_neighbor_list(0.5);
@@ -394,8 +285,8 @@ mod tests {
             // The total energy of the rescaled configuration, list vs
             // exact: the serviceability bound decides which tier
             // runs, the answer must not care.
-            let (v_l, u_l) = sys.etot_list(df);
-            let (v_e, u_e) = sys.etot();
+            let (v_l, u_l) = sys.etot(df, WalkMode::Auto);
+            let (v_e, u_e) = sys.etot(df, WalkMode::FullScan);
             assert!((u_l - u_e).abs() < 1e-9 * (1.0 + u_e.abs()));
             assert!((v_l - v_e).abs() < 1e-9 * (1.0 + v_e.abs()));
             // Accept the rescale, then keep the plain probes honest.
@@ -404,8 +295,14 @@ mod tests {
             let sys = &ens.systems[0];
             for i in 0..sys.npart() {
                 let species = sys.particles[i].species;
-                let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
-                let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+                let (v_l, u_l) =
+                    sys.epart(sys.particles[i].position, Some(i), species, WalkMode::Auto);
+                let (v_f, u_f) = sys.epart(
+                    sys.particles[i].position,
+                    Some(i),
+                    species,
+                    WalkMode::FullScan,
+                );
                 assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()), "probe {i}");
                 assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()), "probe {i}");
             }

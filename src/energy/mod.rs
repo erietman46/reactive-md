@@ -1,10 +1,11 @@
 //! The energies: one particle against all others (`epart.rs`, FORTRAN
-//! `epart.f`) and the whole box (`etot.rs`, FORTRAN `etot.f`). Each file
-//! holds the exact full scan (the port of the FORTRAN routine) and the
-//! fast versions the hot loops use, which read the neighbor list and the
-//! cell grid maintained by `crate::neighbors` - `epart_list`,
-//! `epart_cells`, `epart_grid` and `etot_list` - with the tests that
-//! check them against the full scans.
+//! `epart.f`) and the whole box (`etot.rs`, FORTRAN `etot.f`). One
+//! function per quantity (`System::epart`, `System::etot`), each over
+//! the shared walk of `crate::neighbors::walk`: its `WalkMode` flag
+//! runs the dynamic level selection (the Verlet list / the cell grid,
+//! the hot loops) or forces the exact full scan (the port of the
+//! FORTRAN routine, the audit path) - with the tests that check every
+//! level against the full scan.
 
 pub mod epart;
 pub mod etot;

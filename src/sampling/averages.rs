@@ -10,6 +10,7 @@
 //! - `Ic = 4` -> [`Sampler::write`]
 
 use crate::io::table::Table;
+use crate::neighbors::WalkMode;
 use crate::simulation::report;
 use crate::system::Ensemble;
 use crate::units;
@@ -118,7 +119,7 @@ impl Sampler {
                         let bl = ens.systems[j].box_.length();
                         let position = [ens.random() * bl, ens.random() * bl, ens.random() * bl];
 
-                        let (_vir, up) = ens.systems[j].epart_cells(position, s);
+                        let (_vir, up) = ens.systems[j].epart(position, None, s, WalkMode::Auto);
                         // The coordination penalty of the test particle
                         // (Kick potentials, 0 otherwise); never committed.
                         let (dcoord, _) = ens.systems[j].coordination_trial_insert(position);

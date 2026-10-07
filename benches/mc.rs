@@ -3,7 +3,7 @@
 //!
 //! - `System::epart`: the full O(N) scan (the pre-list inner loop,
 //!   still the path of the test insertions in small boxes).
-//! - `System::epart_list`: the same probe gathered over the Verlet
+//! - `epart` with `WalkMode::Auto`: the same probe gathered over the Verlet
 //!   neighbor list (the inner loop of the translation moves,
 //!   performance TODO item 3).
 //! - `verlet-rebuild`: one full neighbor-list rebuild (the cell-grid
@@ -22,6 +22,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use mc::neighbors::WalkMode;
 use mc::sampling::RadialSampler;
 use mc::units;
 
@@ -41,6 +42,7 @@ fn bench_epart(c: &mut Criterion) {
                     black_box([12.34, 5.67, 8.90]),
                     black_box(None),
                     black_box(0),
+                    black_box(WalkMode::FullScan),
                 )
             });
         });
@@ -54,10 +56,11 @@ fn bench_epart_list(c: &mut Criterion) {
         let neighbors = ens.systems[0].verlet.neighbors.len() / n;
         c.bench_function(format!("epart-list/{n}-particles").as_str(), |b| {
             b.iter(|| {
-                ens.systems[0].epart_list(
-                    black_box(0),
+                ens.systems[0].epart(
                     black_box([12.34, 5.67, 8.90]),
+                    black_box(Some(0)),
                     black_box(0),
+                    black_box(WalkMode::Auto),
                 )
             });
         });
@@ -85,7 +88,7 @@ fn bench_etot(c: &mut Criterion) {
     for &n in &SIZES {
         let ens = argon_ensemble(1, n);
         c.bench_function(format!("etot/{n}-particles").as_str(), |b| {
-            b.iter(|| ens.systems[0].etot());
+            b.iter(|| ens.systems[0].etot(1.0, WalkMode::FullScan));
         });
     }
 }

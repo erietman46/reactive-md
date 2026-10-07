@@ -8,6 +8,7 @@
 //! invalidated and rebuilt on the next probe.
 
 use crate::moves::accept::accept;
+use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
 /// Acceptance rule of a Gibbs particle swap from the donor box
@@ -58,12 +59,14 @@ impl Ensemble {
         let species = self.systems[idel].particles[ipart].species;
         self.ensure_list(idel);
         self.ensure_list(iadd);
-        let (virdel, upotdel) = self.systems[idel].epart_list(ipart, position, species);
+        let (virdel, upotdel) =
+            self.systems[idel].epart(position, Some(ipart), species, WalkMode::Auto);
 
         let bl = self.systems[iadd].box_.length();
         let new_position = [self.random() * bl, self.random() * bl, self.random() * bl];
 
-        let (viradd, upotadd) = self.systems[iadd].epart_cells(new_position, species);
+        let (viradd, upotadd) =
+            self.systems[iadd].epart(new_position, None, species, WalkMode::Auto);
 
         // The coordination penalty (Kick potentials, 0 otherwise): the
         // removal changes the counts of the particle's neighbors in the

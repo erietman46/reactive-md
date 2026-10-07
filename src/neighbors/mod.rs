@@ -77,14 +77,14 @@
 //! boxes - the gather saves less than the rebuild costs, and the
 //! measured sweep is *slower* than the plain full scan. There the
 //! list disables itself: [`System::ensure_neighbor_list`] leaves it
-//! invalid and [`System::epart_list`]/[`System::epart_cells`] fall
-//! back to the full scan of [`System::epart`], so the code runs at
-//! exactly its pre-list speed instead of a regression.
+//! invalid and the walks of `walk.rs` fall back to the full scan, so
+//! the code runs at exactly its pre-list speed instead of a
+//! regression.
 //!
 //! An insertion probe (Widom, muVT/Gibbs swap) tests an arbitrary
 //! position with no displacement history of its own, so its error is
 //! just `d_j <= threshold` - well inside the same list sphere. It is
-//! served by the same cell grid ([`System::epart_cells`]): every
+//! served by the same cell grid: every
 //! particle that can interact with the probe was within
 //! `rcut + threshold <= radius <= reach * cell size` of it at build
 //! time, so the stencil around the probe finds it. Where the grid is
@@ -131,7 +131,7 @@
 //!   `s * radius - 2 * displacement_max >= radius - 2 * threshold`
 //!   (with `s = 1` the plain displacement-maximum check);
 //! - a total energy of a uniformly rescaled configuration with scale
-//!   `scale` ([`System::etot_list`], the volume moves): every
+//!   `scale` (`System::etot` with `WalkMode::Auto`, the volume moves): every
 //!   contributing pair is in the list as long as
 //!   `scale * (s * radius - 2 * displacement_max) >= rcut`.
 //!
@@ -143,9 +143,9 @@
 //! budget as the displacement drift and the rebuild stays
 //! geometry-driven. A rejected volume move restores the exact old
 //! positions and changes nothing. Where the bound cannot cover the
-//! proposed rescale, [`System::etot_list`] falls back to the exact
-//! full scan of [`System::etot`] - the driver's start and end audits
-//! always use that plain scan.
+//! proposed rescale, the walk falls back to the exact full scan -
+//! the driver's start and end audits always force it
+//! ([`WalkMode::FullScan`]).
 //!
 //! # The coordination list
 //!
@@ -284,9 +284,9 @@ pub struct VerletList {
     /// (`0` = no grid yet).
     pub cell_nc: usize,
     /// Stencil reach of the build-time cell grid in cells
-    /// (`ceil(radius/cell size)`): the grid stencil and the
-    /// [`System::epart_cells`] probe both scan the
-    /// `(2*reach+1)^3` cells around a position (`0` = no grid yet).
+    /// (`ceil(radius/cell size)`): the rebuild stencil and the walk
+    /// engine's grid probes both scan the `(2*reach+1)^3` cells around
+    /// a position (`0` = no grid yet).
     pub cell_reach: usize,
     /// The head of the per-cell particle chain of the cell grid
     /// (build-time positions; `-1` = empty cell). Length `nc^3`.

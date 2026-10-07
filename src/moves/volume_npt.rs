@@ -2,7 +2,7 @@
 //! ensemble.
 //!
 //! The new total energy of the rescaled configuration comes from the
-//! Verlet neighbor list (`System::etot_list`): a uniform rescale
+//! Verlet neighbor list (`System::etot` with `WalkMode::Auto`): a uniform rescale
 //! preserves the list membership (every pair distance scales by `df`),
 //! so the list serves the probe as long as its skin budget covers the
 //! rescale - and falls back to the plain O(N^2) `System::etot` where
@@ -17,6 +17,7 @@
 //! same holds for the Gibbs volume move (`volume_gibbs.rs`).
 
 use crate::moves::accept::accept;
+use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
 /// Acceptance rule of an NpT volume change with `npart` particles
@@ -85,7 +86,7 @@ impl Ensemble {
 
         // Compute new energy: through the Verlet list when its skin
         // covers the rescale, the exact full scan otherwise.
-        let (virnew, unew) = self.systems[0].etot_list(df);
+        let (virnew, unew) = self.systems[0].etot(df, WalkMode::Auto);
         // Plus the coordination energy of the rescaled box (Kick
         // potentials, 0 otherwise): a recount into the trial counts.
         let unew = unew + self.systems[0].coordination_trial_volume(df);

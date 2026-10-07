@@ -79,7 +79,7 @@ fn pair_energy_and_virial_match_the_fortran_output() {
     let units = ReducedUnits::new(EPSILON, SIGMA);
     for &r_star in &[1.1, 2.0f64.powf(1.0 / 6.0), 1.5, 2.2, 2.49] {
         let ens = pair_ensemble(r_star, 1.0, 10.0);
-        let (vir, upot) = ens.systems[0].etot(); // this code: Kelvin
+        let (vir, upot) = ens.systems[0].etot(1.0, mc::neighbors::WalkMode::FullScan); // this code: Kelvin
 
         let (vir_star, upot_star) = fortran_pair(r_star); // FORTRAN: reduced
 
@@ -124,7 +124,7 @@ fn pressure_matches_the_fortran_output() {
 
     // This code: P = N/(beta V) + vir/(3 V) in Kelvin/A^3, in Pascal.
     let sys = &ens.systems[0];
-    let (vir, _) = sys.etot();
+    let (vir, _) = sys.etot(1.0, mc::neighbors::WalkMode::FullScan);
     let v = sys.box_.volume();
     let p_internal = sys.npart() as f64 / (ens.beta * v) + vir / (3.0 * v);
     let p_pa = kelvin_per_a3_to_pressure_pa(p_internal);

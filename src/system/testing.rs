@@ -2,6 +2,7 @@
 //! ensembles on a simple cubic lattice.
 
 use super::{Component, Ensemble, Particle};
+use crate::neighbors::WalkMode;
 use crate::potentials::ForceField;
 use rand::RngExt;
 use rand_mt::Mt;
@@ -195,7 +196,7 @@ pub fn test_kick_ensemble_of(
 /// penalty of a full count), to the relative tolerance `tol`.
 pub fn check_running_energy(ens: &Ensemble, tol: f64, what: &str) {
     for sys in &ens.systems {
-        let (v, u) = sys.etot();
+        let (v, u) = sys.etot(1.0, WalkMode::FullScan);
         let e = u + sys.coordination_energy(&sys.coordination_counts());
         assert!(
             (sys.etotal - e).abs() < tol * (1.0 + e.abs()),

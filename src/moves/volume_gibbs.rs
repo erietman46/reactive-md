@@ -4,6 +4,7 @@
 //! `volume_npt.rs`).
 
 use crate::moves::accept::accept;
+use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
 /// Acceptance rule of a Gibbs volume exchange, `V_1 + V_2` fixed,
@@ -80,8 +81,8 @@ impl Ensemble {
 
         // Compute new energies: through the Verlet lists when their
         // skins cover the rescales, the exact full scan otherwise.
-        let (virnew1, unew1) = self.systems[0].etot_list(df[0]);
-        let (virnew2, unew2) = self.systems[1].etot_list(df[1]);
+        let (virnew1, unew1) = self.systems[0].etot(df[0], WalkMode::Auto);
+        let (virnew2, unew2) = self.systems[1].etot(df[1], WalkMode::Auto);
         // Plus the coordination energies of the rescaled boxes (Kick
         // potentials, 0 otherwise): recounts into the trial counts.
         let unew1 = unew1 + self.systems[0].coordination_trial_volume(df[0]);

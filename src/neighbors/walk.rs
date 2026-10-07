@@ -126,7 +126,11 @@ impl System {
     /// docs of [`crate::neighbors`]): the positions have drifted at
     /// most `displacement_max` since the rebuild, so the list sphere
     /// has shrunk by that twice. [`System::ensure_neighbor_list`]
-    /// guarantees it; the levels assert it in debug builds.
+    /// guarantees it; the probe walk asserts it in debug builds (the
+    /// whole-box walk does not: its own precondition is the rescale
+    /// bound of [`System::pair_level`], which is what its distance
+    /// test needs - a list can be past its rebuild trigger and still
+    /// cover every pair within the cut-off).
     fn assert_fresh(list: &super::VerletList) {
         debug_assert!(
             list.volume_scale_since_rebuild * list.radius - 2.0 * list.displacement_max
@@ -314,7 +318,6 @@ impl System {
         let n = self.npart();
         match level {
             WalkLevel::List => {
-                Self::assert_fresh(v);
                 for i in 0..n {
                     for &j in v.neighbors_of(i) {
                         if j as usize > i {
@@ -324,7 +327,6 @@ impl System {
                 }
             }
             WalkLevel::Grid => {
-                Self::assert_fresh(v);
                 for i in 0..n {
                     self.for_each_in_stencil(v, self.particles[i].position, |j| {
                         if j > i {

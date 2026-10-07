@@ -6,6 +6,7 @@
 //! the list, so no rebuild is forced by a trial itself.
 
 use crate::moves::accept::accept;
+use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
 /// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
@@ -53,8 +54,8 @@ impl Ensemble {
         let species = self.systems[isys].particles[ipart].species;
 
         self.systems[isys].ensure_neighbor_list(delta);
-        let (virold, uold) = self.systems[isys].epart_list(ipart, old, species);
-        let (virnew, unew) = self.systems[isys].epart_list(ipart, new, species);
+        let (virold, uold) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
+        let (virnew, unew) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
 
         // The coordination penalty (Kick potentials, 0 otherwise): the
         // trial counts of the particle and its neighbors, and the change
@@ -96,6 +97,7 @@ impl Ensemble {
 mod tests {
     use super::translation_factor;
     use crate::moves::testing::refresh;
+    use crate::neighbors::WalkMode;
     use crate::system::Ensemble;
     use crate::system::distance;
     use crate::system::testing::test_ensemble;
@@ -190,7 +192,7 @@ mod tests {
         let mut weight = |r: f64| {
             pair.systems[0].particles[0].position = [0.5, 0.5, 0.5];
             pair.systems[0].particles[1].position = [0.5 + r, 0.5, 0.5];
-            r * r * (-pair.beta * pair.systems[0].etot().1).exp()
+            r * r * (-pair.beta * pair.systems[0].etot(1.0, WalkMode::FullScan).1).exp()
         };
         let integral = |w: &mut dyn FnMut(f64) -> f64, a: f64, b: f64| {
             let n = 3000;
@@ -262,7 +264,8 @@ mod tests {
             let sys = &mut pair.systems[0];
             sys.particles[0].position = [0.5, 0.5, 0.5];
             sys.particles[1].position = [0.5 + r, 0.5, 0.5];
-            let energy = sys.etot().1 + sys.coordination_energy(&sys.coordination_counts());
+            let energy = sys.etot(1.0, WalkMode::FullScan).1
+                + sys.coordination_energy(&sys.coordination_counts());
             r * r * (-pair.beta * energy).exp()
         };
         let integral = |w: &mut dyn FnMut(f64) -> f64, a: f64, b: f64| {

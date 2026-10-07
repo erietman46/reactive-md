@@ -8,6 +8,7 @@
 //! array, so the list is invalidated and rebuilt on the next probe.
 
 use crate::moves::accept::accept;
+use crate::neighbors::WalkMode;
 use crate::random::selectint;
 use crate::system::Ensemble;
 
@@ -74,7 +75,7 @@ impl Ensemble {
         // The probe is the particle to be inserted, of species `species`,
         // at an arbitrary position: served by the cell grid.
         self.ensure_list(0);
-        let (virnew, unew) = self.systems[0].epart_cells(position, species);
+        let (virnew, unew) = self.systems[0].epart(position, None, species, WalkMode::Auto);
 
         // The coordination penalty (Kick potentials, 0 otherwise) joins
         // the insertion energy.
@@ -137,7 +138,7 @@ impl Ensemble {
         // gathered over its Verlet-list neighbors.
         let species = self.systems[0].particles[ipart].species;
         self.ensure_list(0);
-        let (virold, uold) = self.systems[0].epart_list(ipart, position, species);
+        let (virold, uold) = self.systems[0].epart(position, Some(ipart), species, WalkMode::Auto);
 
         // The coordination penalty (Kick potentials, 0 otherwise): the
         // removal changes E_c by dcoord, i.e. the energy by -(uold - dcoord).

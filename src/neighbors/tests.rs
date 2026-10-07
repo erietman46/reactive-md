@@ -149,8 +149,8 @@ fn trial_moves_stay_valid_within_the_skin() {
         assert!(ens.systems[0].verlet.displacement_max <= threshold);
         let sys = &ens.systems[0];
         let species = sys.particles[i].species;
-        let (v_l, u_l) = sys.epart_list(i, trial, species);
-        let (v_f, u_f) = sys.epart(trial, Some(i), species);
+        let (v_l, u_l) = sys.epart(trial, Some(i), species, WalkMode::Auto);
+        let (v_f, u_f) = sys.epart(trial, Some(i), species, WalkMode::FullScan);
         assert!(
             (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
             "step {step}, particle {i}: list {u_l} vs full {u_f}"
@@ -192,12 +192,17 @@ fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
     let sys = &ens.systems[0];
     for i in 0..sys.npart() {
         let species = sys.particles[i].species;
-        let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
-        let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+        let (v_l, u_l) = sys.epart(sys.particles[i].position, Some(i), species, WalkMode::Auto);
+        let (v_f, u_f) = sys.epart(
+            sys.particles[i].position,
+            Some(i),
+            species,
+            WalkMode::FullScan,
+        );
         assert_eq!((u_l, v_l), (u_f, v_f), "the fallback must be exact");
     }
-    let (v_c, u_c) = sys.epart_cells([3.0, 3.0, 3.0], 0);
-    let (v_f, u_f) = sys.epart([3.0, 3.0, 3.0], None, 0);
+    let (v_c, u_c) = sys.epart([3.0, 3.0, 3.0], None, 0, WalkMode::Auto);
+    let (v_f, u_f) = sys.epart([3.0, 3.0, 3.0], None, 0, WalkMode::FullScan);
     assert_eq!((u_c, v_c), (u_f, v_f));
 }
 
@@ -258,8 +263,13 @@ fn insertion_removal_and_volume_change_invalidate() {
         assert_eq!(sys.verlet.cell_next.len(), n);
         for i in 0..n {
             let species = sys.particles[i].species;
-            let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
-            let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+            let (v_l, u_l) = sys.epart(sys.particles[i].position, Some(i), species, WalkMode::Auto);
+            let (v_f, u_f) = sys.epart(
+                sys.particles[i].position,
+                Some(i),
+                species,
+                WalkMode::FullScan,
+            );
             assert!(
                 (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
                 "after insert {i}"
@@ -302,8 +312,13 @@ fn insertion_removal_and_volume_change_invalidate() {
         assert!(visited.iter().all(|&s| s), "some particle left the grid");
         for i in 0..n {
             let species = sys.particles[i].species;
-            let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
-            let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+            let (v_l, u_l) = sys.epart(sys.particles[i].position, Some(i), species, WalkMode::Auto);
+            let (v_f, u_f) = sys.epart(
+                sys.particles[i].position,
+                Some(i),
+                species,
+                WalkMode::FullScan,
+            );
             assert!(
                 (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
                 "after remove {i}"
@@ -334,8 +349,8 @@ fn insertion_removal_and_volume_change_invalidate() {
         // does): through the grid tier (the list is dirty) it must
         // match the exact scan.
         let sys = &ens.systems[0];
-        let (v_g, u_g) = sys.etot_list(0.95);
-        let (v_f, u_f) = sys.etot();
+        let (v_g, u_g) = sys.etot(0.95, WalkMode::Auto);
+        let (v_f, u_f) = sys.etot(1.0, WalkMode::FullScan);
         assert!((u_g - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
         assert!((v_g - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
     }
@@ -352,8 +367,13 @@ fn insertion_removal_and_volume_change_invalidate() {
         let sys = &ens.systems[0];
         for i in 0..sys.npart() {
             let species = sys.particles[i].species;
-            let (v_l, u_l) = sys.epart_list(i, sys.particles[i].position, species);
-            let (v_f, u_f) = sys.epart(sys.particles[i].position, Some(i), species);
+            let (v_l, u_l) = sys.epart(sys.particles[i].position, Some(i), species, WalkMode::Auto);
+            let (v_f, u_f) = sys.epart(
+                sys.particles[i].position,
+                Some(i),
+                species,
+                WalkMode::FullScan,
+            );
             assert!(
                 (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
                 "after rescale {i}"
@@ -399,8 +419,8 @@ fn a_muvt_style_insertion_removal_cycle_stays_correct_on_the_grid() {
             ));
             // The insertion probe must see the whole system
             // (grid + list dirty is fine).
-            let (v_c, u_c) = sys.epart_cells(position, 0);
-            let (v_f, u_f) = sys.epart(position, None, 0);
+            let (v_c, u_c) = sys.epart(position, None, 0, WalkMode::Auto);
+            let (v_f, u_f) = sys.epart(position, None, 0, WalkMode::FullScan);
             // An overlap (the probe on top of a particle) is inf on
             // both paths - only finite values compare.
             if u_f.is_finite() {
@@ -420,8 +440,8 @@ fn a_muvt_style_insertion_removal_cycle_stays_correct_on_the_grid() {
                 let species = sys.particles[i].species;
                 // The removal probe (through the dirty list -> the
                 // grid) must match the full scan.
-                let (v_l, u_l) = sys.epart_list(i, position, species);
-                let (v_f, u_f) = sys.epart(position, Some(i), species);
+                let (v_l, u_l) = sys.epart(position, Some(i), species, WalkMode::Auto);
+                let (v_f, u_f) = sys.epart(position, Some(i), species, WalkMode::FullScan);
                 assert!(
                     (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
                     "remove {step}: grid {u_l} vs full {u_f}"
@@ -444,8 +464,8 @@ fn a_muvt_style_insertion_removal_cycle_stays_correct_on_the_grid() {
             ];
             sys.ensure_neighbor_list(0.5);
             let species = sys.particles[i].species;
-            let (_, u_l) = sys.epart_list(i, trial, species);
-            let (_, u_f) = sys.epart(trial, Some(i), species);
+            let (_, u_l) = sys.epart(trial, Some(i), species, WalkMode::Auto);
+            let (_, u_f) = sys.epart(trial, Some(i), species, WalkMode::FullScan);
             assert!(
                 (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
                 "move {step}: {u_l} vs {u_f}"
@@ -470,13 +490,21 @@ fn empty_and_single_particle_systems_build_cleanly() {
     let mut ens = test_ensemble(0, 40.0, 1.0, 1);
     ens.systems[0].ensure_neighbor_list(0.5);
     assert!(ens.systems[0].verlet.valid);
-    assert_eq!(ens.systems[0].epart_cells([4.0, 4.0, 4.0], 0), (0.0, 0.0));
+    assert_eq!(
+        ens.systems[0].epart([4.0, 4.0, 4.0], None, 0, WalkMode::Auto),
+        (0.0, 0.0)
+    );
 
     let mut ens = test_ensemble(1, 40.0, 1.0, 1);
     ens.systems[0].ensure_neighbor_list(0.5);
     assert!(ens.systems[0].verlet.valid);
     assert_eq!(ens.systems[0].verlet.offsets, vec![0, 0]);
-    let (v, u) = ens.systems[0].epart_list(0, ens.systems[0].particles[0].position, 0);
+    let (v, u) = ens.systems[0].epart(
+        ens.systems[0].particles[0].position,
+        Some(0),
+        0,
+        WalkMode::Auto,
+    );
     assert_eq!((v, u), (0.0, 0.0));
 }
 
@@ -506,8 +534,8 @@ fn skin_tuning_experiment() {
                     *c = (*c + (2.0 * rng.random::<f64>() - 1.0) * 0.5).rem_euclid(bl);
                 }
                 let old = ens.systems[0].particles[i].position;
-                let (_, uo) = ens.systems[0].epart(old, Some(i), 0);
-                let (_, un) = ens.systems[0].epart(trial, Some(i), 0);
+                let (_, uo) = ens.systems[0].epart(old, Some(i), 0, WalkMode::FullScan);
+                let (_, un) = ens.systems[0].epart(trial, Some(i), 0, WalkMode::FullScan);
                 if accept(&mut rng, (-(un - uo) * 87.3).exp()) {
                     ens.systems[0].particles[i].position = trial;
                 }
@@ -634,7 +662,7 @@ fn stencil_fraction_tuning_experiment() {
     // rebuild fill goes over all pairs contiguously, the probes
     // fall back to the full scan):
     // - the rebuild (invalidate + ensure, the list fill), and
-    // - a batch of insertion probes (`epart_cells`, the Widom and
+    // - a batch of insertion probes (`epart` with `WalkMode::Auto`, the Widom and
     //   swap path) at pre-drawn positions.
     // The coverage where the chain stencil stops paying is the
     // optimal constant. The report goes to the maintainer, who
@@ -710,7 +738,7 @@ fn stencil_fraction_tuning_experiment() {
                 // The insertion probes over the live grid.
                 let t = std::time::Instant::now();
                 for &p in &probes {
-                    ens.systems[0].epart_cells(p, 0);
+                    ens.systems[0].epart(p, None, 0, WalkMode::Auto);
                 }
                 times[1][setting] = t.elapsed().as_secs_f64() / probes.len() as f64 * 1e6; // us
 
@@ -929,7 +957,7 @@ fn check_workflow_event(
 /// production rebuild against, and so the stronger, independent
 /// checker - compared against what the system actually maintains.
 ///
-/// While the list is servable (the freshness bound `epart_list`
+/// While the list is servable (the freshness bound the walk debug-asserts
 /// debug-asserts), the two must agree on every pair a full-size
 /// trial probe can reach: the maintained entries within
 /// `radius - 2*threshold` are exactly the checked pairs within it.
@@ -1015,8 +1043,8 @@ fn check_against_a_fresh_rebuild(
             let i = (rng.random::<f64>() * n as f64) as usize % n;
             let species = sys.particles[i].species;
             let position = sys.particles[i].position;
-            let (vr, ur) = sys.epart_list(i, position, species); // dirty: the grid path
-            let (vf, uf) = sys.epart(position, Some(i), species);
+            let (vr, ur) = sys.epart(position, Some(i), species, WalkMode::Auto); // dirty: the grid path
+            let (vf, uf) = sys.epart(position, Some(i), species, WalkMode::FullScan);
             assert!(
                 (ur - uf).abs() < 1e-9 * (1.0 + uf.abs()),
                 "seed {seed}, step {step}, probe {i}: grid {ur} vs full {uf}"

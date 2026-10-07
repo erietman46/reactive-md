@@ -4,6 +4,7 @@
 //! instead (see `Ensemble::init_kick`).
 
 use crate::moves::accept::accept;
+use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick};
 use crate::system::Ensemble;
 use crate::system::distance;
@@ -109,8 +110,8 @@ impl Ensemble {
             let species = self.systems[isys].particles[ipart].species;
 
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
-            let (_, uold) = self.systems[isys].epart_list(ipart, old, species);
-            let (_, unew) = self.systems[isys].epart_list(ipart, new, species);
+            let (_, uold) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
+            let (_, unew) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
 
             if accept(&mut self.rng, (-0.5 * (unew - uold)).exp()) {
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();

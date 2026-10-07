@@ -41,7 +41,12 @@ fn performance_report_of_the_hot_functions() {
     {
         let ens = argon_ensemble(1, 256);
         let per_call = time(2000, || {
-            black_box(ens.systems[0].epart(black_box([12.34, 5.67, 8.90]), None, 0));
+            black_box(ens.systems[0].epart(
+                black_box([12.34, 5.67, 8.90]),
+                None,
+                0,
+                mc::neighbors::WalkMode::FullScan,
+            ));
         });
         let npairs = 256;
         writeln!(
@@ -66,7 +71,12 @@ fn performance_report_of_the_hot_functions() {
         assert!(ens.systems[0].verlet.valid, "the list must be active");
         let neighbors = ens.systems[0].verlet.neighbors.len() / 256;
         let per_call = time(2000, || {
-            black_box(ens.systems[0].epart_list(black_box(0), black_box([12.34, 5.67, 8.90]), 0));
+            black_box(ens.systems[0].epart(
+                black_box([12.34, 5.67, 8.90]),
+                black_box(Some(0)),
+                0,
+                mc::neighbors::WalkMode::Auto,
+            ));
         });
         writeln!(
             report,
@@ -74,7 +84,10 @@ fn performance_report_of_the_hot_functions() {
             per_call * 1e6,
             neighbors as f64 / per_call / 1e6
         ).unwrap();
-        assert!(per_call < 0.05, "epart_list took {per_call:.4} s per call");
+        assert!(
+            per_call < 0.05,
+            "epart (auto) took {per_call:.4} s per call"
+        );
     }
 
     // A full Verlet-list rebuild (the cell-grid counting sort plus the
@@ -100,7 +113,7 @@ fn performance_report_of_the_hot_functions() {
     {
         let ens = argon_ensemble(1, 256);
         let per_call = time(20, || {
-            black_box(ens.systems[0].etot());
+            black_box(ens.systems[0].etot(1.0, mc::neighbors::WalkMode::FullScan));
         });
         let npairs = 256 * 255 / 2;
         writeln!(

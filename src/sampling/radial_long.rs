@@ -14,8 +14,9 @@
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_pairs;
-use crate::sampling::radial::{Histogram, image_distance};
+use crate::sampling::radial::Histogram;
 use crate::system::Ensemble;
+use crate::system::distance;
 
 /// The radial distribution function accumulator of the long range
 /// (the `radial_long` output): every pair of the first system up to
@@ -61,7 +62,7 @@ impl RadialLongSampler {
             crate::neighbors::ListKind::Pair,
             1.0,
             |i, j, pi, pj| {
-                let r = image_distance(pi.position, pj.position, bx);
+                let r = distance(pi.position, pj.position, bx);
                 self.hist.bin_pair(r);
             }
         );

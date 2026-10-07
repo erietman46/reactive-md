@@ -35,36 +35,11 @@
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_pairs;
+use crate::system::distance;
 use crate::system::{Ensemble, System};
 
 /// `Parameter(Maxx = 500)`: number of bins.
 pub const MAXX: usize = 500;
-
-/// The minimum-image distance between two positions in a cubic box of
-/// edge `bx` (the same convention as the energy probes: the image is
-/// at most half the box away).
-pub(crate) fn image_distance(a: [f64; 3], b: [f64; 3], bx: f64) -> f64 {
-    let hbx = 0.5 * bx;
-    let mut dx = a[0] - b[0];
-    let mut dy = a[1] - b[1];
-    let mut dz = a[2] - b[2];
-    if dx > hbx {
-        dx -= bx;
-    } else if dx < -hbx {
-        dx += bx;
-    }
-    if dy > hbx {
-        dy -= bx;
-    } else if dy < -hbx {
-        dy += bx;
-    }
-    if dz > hbx {
-        dz -= bx;
-    } else if dz < -hbx {
-        dz += bx;
-    }
-    (dx * dx + dy * dy + dz * dz).sqrt()
-}
 
 /// The pair-distance histogram the radial samplers share (the `Save`d
 /// variables of sample_radial.f: `Ggt`, `Gg(Maxx)` and `Delta`): the
@@ -189,7 +164,7 @@ impl RadialSampler {
             crate::neighbors::ListKind::Pair,
             1.0,
             |i, j, pi, pj| {
-                let r = image_distance(pi.position, pj.position, bx);
+                let r = distance(pi.position, pj.position, bx);
                 self.hist.bin_pair(r);
             }
         );
@@ -310,7 +285,7 @@ mod tests {
         for i in 0..npart {
             let pi = ens.systems[0].particles[i].position;
             for j in i + 1..npart {
-                if image_distance(pi, ens.systems[0].particles[j].position, bl) < rcut {
+                if distance(pi, ens.systems[0].particles[j].position, bl) < rcut {
                     expected += 2.0;
                 }
             }

@@ -1268,7 +1268,7 @@ fn max_walk_level_caps_the_acceleration() {
         "\"SimulationType\": \"MonteCarlo\",",
         "\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"FullScan\",",
     );
-    let (dir, stdout) = run_case(
+    let (_, stdout) = run_case(
         "full_scan_cap",
         &input,
         &["traject.xyz", "results.csv", "coordnew.xyz"],

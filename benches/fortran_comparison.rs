@@ -96,7 +96,7 @@ fn input_dir(root: &Path, case: &str) -> PathBuf {
 /// code (`epsilon` and `sigma` of the component are the energy and length
 /// units). The FORTRAN code fixes what the JSON could vary - one
 /// Lennard-Jones component, the cut-off `Rcut = 2.5 sigma`, a start from
-/// scratch - so any other input is rejected instead of silently comparing
+/// scratch, fixed step sizes - so any other input is rejected instead of silently comparing
 /// two different runs. `case` names the input in the messages.
 fn fortran_input(json: &str, case: &str) -> String {
     let input: SimulationInput =
@@ -118,6 +118,10 @@ fn fortran_input(json: &str, case: &str) -> String {
         "{case}/input.json: the FORTRAN code fixes Rcut = 2.5 sigma, the input has Cutoff = {} A = {} sigma",
         lj.cutoff,
         lj.cutoff / lj.sigma
+    );
+    assert!(
+        !s.adjust_move_sizes,
+        "{case}/input.json: the FORTRAN code keeps its step sizes fixed (AdjustMoveSizes: false)"
     );
     assert!(
         s.initialize_from_scratch,
@@ -172,7 +176,9 @@ fn run_timed(cmd: &mut Command) -> u128 {
 fn build_fortran(root: &Path, work: &Path) -> Option<PathBuf> {
     let binary = work.join("mc_fortran");
     let mut sources: Vec<PathBuf> = Vec::new();
-    for entry in std::fs::read_dir(root.join("FORTRAN_SMIT_VLUGT/Source")).expect("FORTRAN_SMIT_VLUGT/Source exists") {
+    for entry in std::fs::read_dir(root.join("FORTRAN_SMIT_VLUGT/Source"))
+        .expect("FORTRAN_SMIT_VLUGT/Source exists")
+    {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "f") {
             sources.push(path);

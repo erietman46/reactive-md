@@ -15,16 +15,43 @@ pub fn translation_factor(beta: f64, uold: f64, unew: f64) -> f64 {
 }
 
 impl Ensemble {
-    /// Translate a randomly selected particle. `av` accumulates the
-    /// acceptance statistics: `av[0]` accepted, `av[1]` attempted
+    /// Translate a randomly selected particle with the maximum
+    /// displacement `delta` for every box and species. `av` accumulates
+    /// the acceptance statistics: `av[0]` accepted, `av[1]` attempted
     /// (FORTRAN arguments `Av1`, `Av2`).
     pub fn translation(&mut self, av: &mut [f64; 2], delta: f64) {
+        self.translate(av, Some(delta));
+    }
+
+    /// Translate a randomly selected particle with the maximum
+    /// displacement of its box and species
+    /// ([`System::delta_translation`](crate::system::System::delta_translation),
+    /// adjusted by `crate::moves::update_deltas`).
+    pub fn translation_adaptive(&mut self, av: &mut [f64; 2]) {
+        self.translate(av, None);
+    }
+
+    /// The translation move: `delta` for every particle, or `None` for
+    /// the per-box, per-species maximum displacement.
+    fn translate(&mut self, av: &mut [f64; 2], delta: Option<f64>) {
         if self.npart() == 0 {
             return;
         }
 
         // FORTRAN: Ipart = 1 + Int(Dble(Npart)*Randomnumber())
         let (isys, ipart) = self.select_particle();
+
+        // The probe is the particle itself, of its own species. The
+        // Verlet-list policy is the largest displacement of the box, so
+        // the trials of every species stay inside the skin.
+        let species = self.systems[isys].particles[ipart].species;
+        let (delta, policy) = match delta {
+            Some(d) => (d, d),
+            None => (
+                self.systems[isys].delta_translation[species],
+                self.systems[isys].max_displacement(),
+            ),
+        };
 
         // FORTRAN draws the x, y and z displacements in that order.
         let dx = (2.0 * self.random() - 1.0) * delta;
@@ -46,13 +73,10 @@ impl Ensemble {
             }
         }
 
-        // The probe is the particle itself, of its own species. The pair
-        // energy is gathered over the Verlet-list neighbors of the
-        // particle instead of all particles (the trial displacement
+        // The pair energy is gathered over the Verlet-list neighbors of
+        // the particle instead of all particles (the trial displacement
         // stays inside the skin of the list, see `crate::neighbors`).
-        let species = self.systems[isys].particles[ipart].species;
-
-        self.systems[isys].ensure_neighbor_list(delta);
+        self.systems[isys].ensure_neighbor_list(policy);
         let (virold, uold) = self.systems[isys].epart_list(ipart, old, species);
         let (virnew, unew) = self.systems[isys].epart_list(ipart, new, species);
 
@@ -68,11 +92,13 @@ impl Ensemble {
 
         av[1] += 1.0;
         self.systems[isys].stats.translation[1] += 1.0;
+        self.systems[isys].window_translation[species][1] += 1.0;
 
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
             self.systems[isys].stats.translation[0] += 1.0;
+            self.systems[isys].window_translation[species][0] += 1.0;
 
             // The physical displacement is the trial offset (the wrap
             // back into the box does not change any pair distance);

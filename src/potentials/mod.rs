@@ -413,7 +413,7 @@ mod tests {
         let &(n, value, _) = params
             .iter()
             .find(|&&(n, _, _)| n == name)
-            .unwrap_or_else(|| panic!("no parameter {name} in {:?}", params));
+            .unwrap_or_else(|| panic!("no parameter {name} in {params:?}"));
         assert_eq!(n, name);
         value
     }

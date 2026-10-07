@@ -4,6 +4,11 @@
   "description": "The `input.json` file.",
   "type": "object",
   "properties": {
+    "AdjustMoveSizes": {
+      "description": "Adjust the step sizes during the initialization cycles towards\n50% acceptance, like Brick-CFCMC (true, the default): every box\nscales the MaximumDisplacement of each component and its\nMaximumVolumeChange by 2 x acceptance (clamped to 0.5..2) after\nevery window of more than 5000 trials, capped at half the box\nedge and 0.4 times the box volume. The production cycles run\nwith the final steps, fixed. False keeps the input steps for the\nwhole run (the FORTRAN mc.f behavior).",
+      "type": "boolean",
+      "default": true
+    },
     "Components": {
       "description": "The molecular components: one entry per particle species; the\ninitial configuration gets `CreateNumberOfMolecules` of each.",
       "type": "array",

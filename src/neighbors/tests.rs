@@ -1036,7 +1036,7 @@ fn check_against_a_fresh_rebuild(
 /// (600 displacements, 600 volume moves), 32 particles.
 fn npt_trajectory(seed: u32) -> Trajectory {
     let mut ens = argon_boxes(&[32], CHECK_BOX, seed);
-    ens.max_displacement = CHECK_DELTA;
+    ens.set_max_displacement(CHECK_DELTA);
     // The list building against the existing (jittered) box.
     for sys in &mut ens.systems {
         sys.ensure_neighbor_list(CHECK_DELTA);
@@ -1076,7 +1076,7 @@ fn npt_trajectory(seed: u32) -> Trajectory {
 /// displacements, 300 swaps, 300 volume moves), 24 + 24 particles.
 fn gibbs_trajectory(seed: u32) -> Trajectory {
     let mut ens = argon_boxes(&[24, 24], CHECK_BOX, seed);
-    ens.max_displacement = CHECK_DELTA;
+    ens.set_max_displacement(CHECK_DELTA);
     // The list building against the existing (jittered) boxes.
     for sys in &mut ens.systems {
         sys.ensure_neighbor_list(CHECK_DELTA);

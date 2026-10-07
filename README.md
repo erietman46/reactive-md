@@ -34,6 +34,10 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 `examples/mixture.json` (argon: epsilon = 119.8 K, sigma = 3.405 A,
 39.948 amu), `examples/kick-morse.json` and `examples/kick-wf.json`
 (the Kick potentials, below) and the field table in `src/input/mod.rs`.
+The full reference - every field with its type, unit, default and
+description, the validation rules, and how to use `input.schema.json`
+(editors, command line, Rust) - is [`INPUT.md`](INPUT.md); it is
+generated from the schema (`python3 tools/generate_input_doc.py`).
 
 The optional `Description` field holds free text - the goal of the
 simulation, or the material it models. Nothing is done with it: the

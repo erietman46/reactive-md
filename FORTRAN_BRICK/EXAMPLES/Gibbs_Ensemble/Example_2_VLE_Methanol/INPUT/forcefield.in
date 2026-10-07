@@ -1,0 +1,27 @@
+  3 atomtype(s)
+Atom             Sigma     Epsilon    Charge  LJ? EL? Print
+C_CH3OH_T       3.75000   98.00000   0.265000  T   T    C      
+O_CH3OH_T       3.02000   93.00000  -0.700000  T   T    O      
+H_CH3OH_T       0.00000    0.00000   0.435000  F   T    H      
+---------------------------------------------------------------------------------------
+  1 bendingtype(s)
+Bending           theta0     K    dtheta
+TraPPE_CH3-O-H    108.50  55400.00  20.00
+---------------------------------------------------------------------------------------
+  0 torsiontype(s)
+Torsion A0        A1        A2        A3        A4        A5    dphi
+#######################################################################################
+                       Box 1     Box 2
+Ideal_Gas              .false.   .false.
+Cutoff_LJ_Energy       14.00     14.00
+Method_EL_Energy       Ewald     Ewald
+Cutoff_EL_Energy       14.00     16.00
+Alpha_EL_Energy         0.228570  0.200000
+Kmax_Ewald                10        10
+---------------------------------------------------------------------------------------
+LJ_Truncation           Tailcorrections
+Mixing_Rules            Lorentz-Berthelot
+---------------------------------------------------------------------------------------
+0 overrides
+atom 1  atom 2  Sigma   Epsilon   Rmin
+---------------------------------------------------------------------------------------

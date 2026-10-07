@@ -1,8 +1,9 @@
 # mc — Monte Carlo in the NVT, NpT, muVT and Gibbs ensembles
 
-A Rust port of the FORTRAN reference code in `FORTRAN/Source` (Smit's
-Gibbs-ensemble Monte Carlo course code): Lennard-Jones or Wang-Frenkel
-particles (also mixtures) and the reactive Kick bond-barrier-dispersion
+A Rust port of an old Fortran MC code (TJH Vlugt and B Smit) with
+Gibbs-ensemble Monte Carlo: The original Lennard-Jones reduced units code
+now supports real units Lennard-Jones or Wang-Frenkel
+potentials (also mixtures) and the reactive Kick bond-barrier-dispersion
 potentials with a coordination penalty, in cubic boxes, with
 displacement, particle swap and volume moves, and the matching ensemble
 averages.

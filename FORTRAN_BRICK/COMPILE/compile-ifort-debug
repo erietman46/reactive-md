@@ -1,0 +1,10 @@
+# Print Compiler Version
+compiler=$(ifort --version | head -n1)
+echo "Compiling using" $compiler "with debug options"
+echo $compiler | cat > ${BRICK_DIR}/COMPILE/.ifort
+
+ifort -132 -C -g -static -fpp -assume bscc -warn nointerfaces \
+-D intel -D debug -D timer -D NOvariance ${BRICK_DIR}/SOURCE/*.f \
+-o ${BRICK_DIR}/EXECUTABLES/Brick_Intel_Debug && \
+
+echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/Brick_Intel_Debug\n"

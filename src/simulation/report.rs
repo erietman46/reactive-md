@@ -211,6 +211,7 @@ pub fn print_settings(input: &Settings, seed: u32, pdisp: f64, pswap: f64, pvol:
         None => println!("Trajectory File      : none (the timesteps still go to output.h5)"),
     }
     println!("Output Format        : {}", input.output_format.name());
+    println!("Max Walk Level       : {}", input.max_walk_level.name());
     println!("Write Radial         : {}", input.write_radial);
     println!("Write Radial Long    : {}", input.write_radial_long);
     println!(
@@ -533,6 +534,10 @@ pub fn input_group(input: &Settings, initial: &[InitialBox], seed: u32) -> hdf5_
     g.set_attr(
         "output_format",
         AttrValue::String(input.output_format.name().to_string()),
+    );
+    g.set_attr(
+        "max_walk_level",
+        AttrValue::String(input.max_walk_level.name().to_string()),
     );
     g.set_attr("write_radial", AttrValue::U8(u8::from(input.write_radial)));
     g.set_attr(

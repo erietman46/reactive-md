@@ -176,6 +176,13 @@ pub fn run(input: &Settings) {
     // derived from the maximum displacement of the trial moves.
     ens.max_displacement = input.deltax;
 
+    // The accelerator cap (`MaxWalkLevel`): the fastest level the
+    // dynamic walk selection may pick, on every box. `FullScan` also
+    // stops the list building (ensure_neighbor_list is a no-op).
+    for sys in &mut ens.systems {
+        sys.max_walk_level = input.max_walk_level;
+    }
+
     // Like ran_uniform.f, which draws (and prints) ten random numbers
     // when the RNG starts: the port draws them too - silently - so the
     // draw order of everything after matches the FORTRAN stream and the

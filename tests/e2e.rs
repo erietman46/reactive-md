@@ -1246,6 +1246,122 @@ fn muvt_mixture_inserts_both_species() {
 }
 
 #[test]
+fn max_walk_level_caps_the_acceleration() {
+    // MaxWalkLevel FullScan: the plain scans everywhere, the
+    // pre-acceleration behavior (no neighbor list is built at all).
+    // The run completes and its end-of-run energy check passes
+    // (run_case) - the full scans keep everything exact.
+    let input = json(
+        "NVT",
+        1024,
+        &box_json("37.145", LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    // 250 cycles: the un-accelerated debug-profile run of 1024
+    // particles is slow, and the correctness needs no more.
+    .replace("\"NumberOfCycles\": 1000,", "\"NumberOfCycles\": 250,")
+    .replace(
+        "\"NumberOfInitializationCycles\": 100,",
+        "\"NumberOfInitializationCycles\": 25,",
+    )
+    .replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"FullScan\",",
+    );
+    let (dir, stdout) = run_case(
+        "full_scan_cap",
+        &input,
+        &["traject.xyz", "results.csv", "coordnew.xyz"],
+        false,
+    );
+    assert!(stdout.contains("Max Walk Level       : FullScan"));
+
+    // The default input (no cap) prints the un-capped default.
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    );
+    let (_, stdout) = run_case("cap_default", &input, &["results.csv"], false);
+    assert!(stdout.contains("Max Walk Level       : List"));
+
+    // The reproduction record carries the cap.
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    .replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"Grid\",\n    \"OutputFormat\": \"HDF5\",",
+    );
+    let (dir, _) = run_case("cap_grid", &input, &["output.h5"], false);
+    let h5 = hdf5_pure::File::open(dir.join("output.h5")).unwrap();
+    assert_eq!(
+        h5.group("input").unwrap().attrs().unwrap()["max_walk_level"],
+        hdf5_pure::AttrValue::String("Grid".into())
+    );
+}
+
+#[test]
+fn the_cli_overrides_the_walk_level() {
+    // --full-scan / --max-walk-level=... override the input's
+    // MaxWalkLevel (the command line wins); an unknown value or flag
+    // is a clear error.
+    let base = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    );
+    let dir = fresh_dir("cli_flags");
+    std::fs::write(dir.join("input.json"), &base).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("--full-scan")
+        .output()
+        .unwrap();
+    let stdout = assert_ok(&out, "--full-scan");
+    assert!(stdout.contains("Max Walk Level       : FullScan"));
+
+    // The = spelling, case insensitive, beats the input file's value.
+    let with_grid = base.replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"List\",",
+    );
+    let dir = fresh_dir("cli_flags_eq");
+    std::fs::write(dir.join("input.json"), &with_grid).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("--max-walk-level=grid")
+        .output()
+        .unwrap();
+    let stdout = assert_ok(&out, "--max-walk-level=grid");
+    assert!(stdout.contains("Max Walk Level       : Grid"));
+
+    // An unknown level: a clear error, nothing runs.
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("--max-walk-level=cells")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Error MaxWalkLevel !!!"));
+
+    // An unknown flag: a clear error.
+    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .arg("--verbose")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Error Argument !!!"));
+}
+
+#[test]
 fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
     // The same seeded NVT run twice: OutputFormat CSV writes only the
     // .csv tables, HDF5 only output.h5 - and every HDF5 column holds

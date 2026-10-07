@@ -25,6 +25,8 @@ averages.
 cargo build --release
 ./target/release/mc [path/to/input.json]   # default: input.json in the cwd
 ./target/release/mc --schema                # print the JSON schema of the input
+./target/release/mc --full-scan [input.json]        # MaxWalkLevel FullScan (see below)
+./target/release/mc --max-walk-level=grid [input.json]  # ... or Grid / LIST
 ```
 
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
@@ -871,7 +873,13 @@ input.schema.json          JSON schema of input.json, generated (`mc --schema`)
   with the rescale bound of the volume moves for the whole-box
   walks) or a level forced (`FullScan` the exact audit path,
   `Grid`/`List` for the tests, which assert the level's
-  preconditions). A skin around the cut-off keeps
+  preconditions). The dynamic selection itself is capped by the
+  `MaxWalkLevel` input (`List`/`Grid`/`FullScan`, default `List` =
+  the full acceleration; the command line can override it):
+  `FullScan` runs the plain scans everywhere - the pre-acceleration
+  behavior, down to not building a list at all - which makes A/B
+  measurements of the acceleration and debugging of a suspected list
+  problem a one-flag affair. A skin around the cut-off keeps
   the list valid across trial displacements, per-particle displacement
   counters trigger the rebuilds, and where the skin sphere would hold
   more than a set fraction of the box the list disables itself and

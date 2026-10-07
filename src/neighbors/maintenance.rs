@@ -2,7 +2,7 @@
 //! rebuild (list and cell grid), and the bookkeeping of accepted moves,
 //! insertions and removals. See the module docs of `crate::neighbors`.
 
-use super::{SQRT_3, VerletList};
+use super::{SQRT_3, VerletList, WalkLevel};
 use crate::system::distance2;
 use crate::system::{Particle, System};
 
@@ -51,7 +51,14 @@ impl System {
     /// itself off where it cannot pay, on its own (see
     /// [`VerletList::ensure`]); the coordination list is the shorter
     /// one, so it may be on while the pair list is off.
+    ///
+    /// A no-op while the run is capped at the full scan
+    /// ([`System::max_walk_level`]): nothing walks a list or grid, so
+    /// none is built - the pre-acceleration behavior.
     pub fn ensure_neighbor_list(&mut self, delta: f64) {
+        if self.max_walk_level == WalkLevel::FullScan {
+            return;
+        }
         let bl = self.box_.length();
         let rcut = self.max_pair_cutoff();
         self.verlet.ensure(&self.particles, bl, rcut, delta);

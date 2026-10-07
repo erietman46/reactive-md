@@ -129,6 +129,14 @@ pub struct System {
     /// The particles whose trial coordination (`cn_new`) the move in
     /// progress has set: committed or restored when it ends.
     pub cn_touched: Vec<usize>,
+    /// The fastest walk level the dynamic selection of
+    /// `crate::neighbors::walk` may pick (the input's `MaxWalkLevel`):
+    /// `List` (the default) allows everything, `Grid` forbids the list
+    /// gather, `FullScan` forbids every structure - the
+    /// pre-acceleration behavior, under which no list or grid is built
+    /// at all. A forced [`WalkMode`](crate::neighbors::WalkMode) is
+    /// explicit and unaffected.
+    pub max_walk_level: crate::neighbors::WalkLevel,
     /// The acceptance statistics of the trial moves of this box, per
     /// move type (see [`Acceptance`]): the per-box split of the run's
     /// `Av1`/`Av2` totals.
@@ -159,6 +167,7 @@ impl System {
             },
             vcoord: 0.0,
             cn_touched: Vec::new(),
+            max_walk_level: crate::neighbors::WalkLevel::List,
             stats: Acceptance::default(),
         }
     }

@@ -34,6 +34,14 @@
 //! configuration rescaled by `scale` while its skin budget still
 //! covers what the caller's distance test accepts.
 //!
+//! The selection is capped at [`System::max_walk_level`] (the input's
+//! `MaxWalkLevel`, overridable on the command line): a run may forbid
+//! the list (`Grid`) or every structure (`FullScan` - the plain scans
+//! everywhere, the pre-acceleration behavior, under which
+//! [`System::ensure_neighbor_list`] builds nothing). The cap applies
+//! to the *dynamic* selection; the forced [`WalkMode`] variants are
+//! explicit and uncapped (they assert their own preconditions).
+//!
 //! The other [`WalkMode`] variants skip the selection and run one
 //! named level - the exactness knob of the official functions and the
 //! test handle: `epart(.., WalkMode::FullScan)` is the audit path that
@@ -122,7 +130,9 @@ pub enum WalkMode {
 
 /// The candidate-set level a walk actually runs at: the resolution of
 /// a [`WalkMode`] (see [`System::probe_level`] and
-/// [`System::pair_level`]).
+/// [`System::pair_level`]). The same type caps the acceleration of a
+/// run ([`System::max_walk_level`], the input's `MaxWalkLevel`): the
+/// levels ordered fast to slow, `List` the un-capped default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WalkLevel {
     /// All particles / all pairs.
@@ -131,6 +141,17 @@ pub enum WalkLevel {
     Grid,
     /// The CSR Verlet list gather.
     List,
+}
+
+impl WalkLevel {
+    /// The input value / message spelling of the level.
+    pub fn name(self) -> &'static str {
+        match self {
+            WalkLevel::FullScan => "FullScan",
+            WalkLevel::Grid => "Grid",
+            WalkLevel::List => "List",
+        }
+    }
 }
 
 impl System {
@@ -159,15 +180,30 @@ impl System {
     /// (see the module docs): the list gather when the list is valid
     /// and the probe is an existing particle (an insertion is in no
     /// list), else the grid stencil when the grid is worth its
-    /// overhead, else the full scan.
+    /// overhead, else the full scan. Capped at
+    /// [`System::max_walk_level`]: a run may forbid the list (the
+    /// `Grid` cap) or every structure (`FullScan` - the plain scan,
+    /// whatever the lists could do).
     pub fn probe_level(&self, exclude: Option<usize>, kind: ListKind) -> WalkLevel {
         let v = self.list_of(kind);
-        if exclude.is_some() && v.valid {
-            WalkLevel::List
-        } else if v.grid_usable() {
-            WalkLevel::Grid
-        } else {
-            WalkLevel::FullScan
+        match self.max_walk_level {
+            WalkLevel::FullScan => WalkLevel::FullScan,
+            WalkLevel::Grid => {
+                if v.grid_usable() {
+                    WalkLevel::Grid
+                } else {
+                    WalkLevel::FullScan
+                }
+            }
+            WalkLevel::List => {
+                if exclude.is_some() && v.valid {
+                    WalkLevel::List
+                } else if v.grid_usable() {
+                    WalkLevel::Grid
+                } else {
+                    WalkLevel::FullScan
+                }
+            }
         }
     }
 
@@ -179,18 +215,31 @@ impl System {
     /// 2 * displacement_max) >= cutoff` says the skin budget still
     /// sees every pair the caller's test accepts - then the list when
     /// it is valid, the grid while it is worth its overhead, else the
-    /// full scan.
+    /// full scan. Capped at [`System::max_walk_level`] like
+    /// [`System::probe_level`].
     pub fn pair_level(&self, kind: ListKind, scale: f64) -> WalkLevel {
         let v = self.list_of(kind);
         let covers = v.radius > 0.0
             && scale * (v.volume_scale_since_rebuild * v.radius - 2.0 * v.displacement_max)
                 >= self.walk_cutoff(kind);
-        if covers && v.valid {
-            WalkLevel::List
-        } else if covers && v.grid_usable() {
-            WalkLevel::Grid
-        } else {
-            WalkLevel::FullScan
+        match self.max_walk_level {
+            WalkLevel::FullScan => WalkLevel::FullScan,
+            WalkLevel::Grid => {
+                if covers && v.grid_usable() {
+                    WalkLevel::Grid
+                } else {
+                    WalkLevel::FullScan
+                }
+            }
+            WalkLevel::List => {
+                if covers && v.valid {
+                    WalkLevel::List
+                } else if covers && v.grid_usable() {
+                    WalkLevel::Grid
+                } else {
+                    WalkLevel::FullScan
+                }
+            }
         }
     }
 
@@ -517,6 +566,49 @@ mod tests {
             WalkLevel::FullScan
         );
         assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::FullScan);
+    }
+
+    #[test]
+    fn the_cap_limits_the_auto_selection() {
+        // MaxWalkLevel: the input's accelerator cap on the dynamic
+        // selection. A fresh list at 1024 particles - the un-capped
+        // Auto picks the list for probes of existing particles and
+        // the grid for insertions.
+        let mut ens = listed();
+        let sys = &mut ens.systems[0];
+        assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::List);
+
+        // The Grid cap: no list gather - probes of existing particles
+        // go through the grid stencil like insertions.
+        sys.max_walk_level = WalkLevel::Grid;
+        assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
+        assert_eq!(sys.probe_level(None, ListKind::Pair), WalkLevel::Grid);
+        assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::Grid);
+
+        // The FullScan cap: the plain scan everywhere, whatever the
+        // structures could do - and the list building stops entirely.
+        let rebuilds = sys.verlet.rebuilds;
+        sys.max_walk_level = WalkLevel::FullScan;
+        assert_eq!(
+            sys.probe_level(Some(0), ListKind::Pair),
+            WalkLevel::FullScan
+        );
+        assert_eq!(sys.probe_level(None, ListKind::Pair), WalkLevel::FullScan);
+        assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::FullScan);
+        sys.verlet.valid = false; // as a dirty list would be
+        sys.ensure_neighbor_list(0.5);
+        assert!(!sys.verlet.valid, "no list is built under the cap");
+        assert_eq!(sys.verlet.rebuilds, rebuilds, "no rebuild under the cap");
+
+        // The forced modes are explicit and not capped (they assert
+        // their own preconditions - here a valid list, which the cap
+        // just chose not to build).
+        sys.max_walk_level = WalkLevel::FullScan;
+        sys.verlet.valid = true;
+        assert_eq!(
+            sys.resolve_probe_mode(WalkMode::List, Some(0), ListKind::Pair),
+            WalkLevel::List
+        );
     }
 
     #[test]

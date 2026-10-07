@@ -25,6 +25,7 @@
 //! | —            | SampleFrequency (optional) | top level  |
 //! | —            | RandomSeed (optional)     | top level   |
 //! | —            | OutputFormat (CSV/HDF5/Both, default Both) | top level |
+//! | —            | MaxWalkLevel (List/Grid/FullScan, default List) | top level |
 //! | —            | WriteRadial (optional, default false; the `radial` table, any ensemble) | top level |
 //! | —            | WriteRadialLong (optional, default false; the extra full-range `radial_long` table, fixed-box ensembles only) | top level |
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
@@ -50,10 +51,12 @@
 mod ensemble;
 mod forcefield;
 mod output_format;
+mod walk_level;
 
 pub use ensemble::{EnsembleKind, SimulationType};
 pub use forcefield::{ForceFieldInput, KickMorseParams, KickWfParams, PotentialParams};
 pub use output_format::OutputFormat;
+pub use walk_level::MaxWalkLevel;
 
 use crate::io::coords::FileFormat;
 use crate::system::Component;
@@ -273,6 +276,16 @@ pub struct SimulationInput {
     /// written to: CSV files, one `output.h5`, or both (the default).
     #[serde(default)]
     pub output_format: OutputFormat,
+    /// The fastest accelerator level the walks of the run may use: the
+    /// Verlet list (`List`, the default - the full acceleration), the
+    /// cell grid (`Grid` - the list is never walked), or the plain full
+    /// scan (`FullScan` - the pre-acceleration behavior; no list or
+    /// grid is built at all). The cap limits the dynamic selection of
+    /// `crate::neighbors::walk`; a forced level of the tests stays
+    /// explicit. The command line can override it (`--full-scan`,
+    /// `--max-walk-level=...`).
+    #[serde(default)]
+    pub max_walk_level: MaxWalkLevel,
     /// Write the radial distribution function (the `radial` output):
     /// the histogram of the pairs of box 1 inside the largest pair
     /// cut-off. The cut-off does not depend on the box, so this is
@@ -520,6 +533,7 @@ impl SimulationInput {
     ///
     /// Whatever [`SimulationInput::validate`] rejects, plus the
     /// force-field errors of the conversion.
+    #[allow(clippy::too_many_lines)]
     pub fn into_settings(self) -> Result<Settings, String> {
         self.validate()?;
         let sys0 = &self.systems[0];
@@ -588,6 +602,7 @@ impl SimulationInput {
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
             output_format: self.output_format,
+            max_walk_level: self.max_walk_level.walk_level(),
             write_radial: self.write_radial,
             write_radial_long: self.write_radial_long,
             components,
@@ -649,6 +664,10 @@ pub struct Settings {
     pub random_seed: Option<u32>,
     /// The format(s) of the `results`/`rho`/`radial` outputs.
     pub output_format: OutputFormat,
+    /// The fastest walk level the dynamic selection may pick (the
+    /// input's `MaxWalkLevel`); `FullScan` disables the acceleration
+    /// (and the list building) altogether.
+    pub max_walk_level: crate::neighbors::WalkLevel,
     /// Write the radial distribution function (`radial`, the pairs of
     /// box 1 inside the largest pair cut-off); valid in every ensemble.
     pub write_radial: bool,
@@ -815,6 +834,33 @@ mod tests {
         let bad = NVT.replace(
             "\"SimulationType\": \"MonteCarlo\",",
             "\"SimulationType\": \"MonteCarlo\",\n    \"OutputFormat\": \"NetCDF\",",
+        );
+        assert!(serde_json::from_str::<SimulationInput>(&bad).is_err());
+    }
+
+    #[test]
+    fn max_walk_level_defaults_to_list_and_caps_the_acceleration() {
+        // Default: the full acceleration (the un-capped dynamic check).
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.max_walk_level, crate::neighbors::WalkLevel::List);
+        // Each cap parses (in both spellings) and maps onto the engine.
+        for (value, expected) in [
+            ("Grid", crate::neighbors::WalkLevel::Grid),
+            ("grid", crate::neighbors::WalkLevel::Grid),
+            ("FullScan", crate::neighbors::WalkLevel::FullScan),
+            ("fullscan", crate::neighbors::WalkLevel::FullScan),
+        ] {
+            let text = NVT.replace(
+                "\"SimulationType\": \"MonteCarlo\",",
+                &format!("\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"{value}\","),
+            );
+            let settings = parse(&text).into_settings().expect("valid input");
+            assert_eq!(settings.max_walk_level, expected, "{value}");
+        }
+        // An unknown level is an input error.
+        let bad = NVT.replace(
+            "\"SimulationType\": \"MonteCarlo\",",
+            "\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"Cells\",",
         );
         assert!(serde_json::from_str::<SimulationInput>(&bad).is_err());
     }

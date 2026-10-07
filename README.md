@@ -1,6 +1,6 @@
 # mc — Monte Carlo in the NVT, NpT, muVT and Gibbs ensembles
 
-A Rust port of an old Fortran MC code (TJH Vlugt and B Smit) with
+A Rust port of an old Fortran MC code (developed by TJH Vlugt and B Smit) with
 Gibbs-ensemble Monte Carlo: The original Lennard-Jones reduced units code
 now supports real units Lennard-Jones or Wang-Frenkel
 potentials (also mixtures) and the reactive Kick bond-barrier-dispersion

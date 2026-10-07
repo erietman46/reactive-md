@@ -6,6 +6,7 @@
 results*
 rho*
 radial.csv
+*.h5
 flamegraph.svg
 traject.*
 coordold*

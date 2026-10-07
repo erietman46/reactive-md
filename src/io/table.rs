@@ -205,7 +205,7 @@ mod tests {
         // The HDF5 datasets hold the exact f64s: a value the six
         // decimals cannot express survives there.
         let x = 1.0 + 1.0e-12;
-        assert_ne!(x, 1.000000);
+        assert_ne!(x, 1.000_000);
         let mut t = Table::new(&["x"]);
         t.push_row(&[x]);
         let mut out = Vec::new();

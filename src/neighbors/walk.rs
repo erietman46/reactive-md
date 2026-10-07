@@ -637,7 +637,10 @@ mod tests {
             found
         };
         let reference = accepted(WalkMode::FullScan);
-        assert!(!reference.is_empty());
+        assert!(
+            !reference.is_empty(),
+            "the test needs pairs inside the cut-off"
+        );
         assert_eq!(accepted(WalkMode::List), reference, "the list level");
         assert_eq!(accepted(WalkMode::Grid), reference, "the grid level");
         assert_eq!(accepted(WalkMode::Auto), reference, "the auto level");
@@ -665,7 +668,10 @@ mod tests {
             found
         };
         let reference = accepted(WalkMode::FullScan);
-        assert!(!reference.is_empty());
+        assert!(
+            !reference.is_empty(),
+            "the test needs pairs inside the cut-off"
+        );
         for mode in [WalkMode::Auto, WalkMode::List, WalkMode::Grid] {
             assert_eq!(accepted(mode), reference, "the {mode:?} level");
         }

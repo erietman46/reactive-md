@@ -26,10 +26,10 @@ serde_json = "1.0.151"
 schemars = "1.2.2"
 
 [dev-dependencies]
-# Git hooks: installs the pre-commit/pre-push hooks below into
-# .git/hooks on the first `cargo build`/`cargo test`. Every dev
-# gets them automatically after pulling.
-cargo-husky = "1.5.0"
+# Git hooks: installs the scripts of `.cargo-husky/hooks/` into
+# .git/hooks on every `cargo build` (see the comment at the end of
+# this file). Every dev gets them automatically after pulling.
+cargo-husky = { version = "1.5.0", default-features = false, features = ["user-hooks"] }
 criterion = "0.8.2"
 # Used by benches/flamegraph.rs (in-process flamegraph of the hot loops).
 pprof = { version = "0.15.0", default-features = false, features = ["flamegraph"] }
@@ -92,39 +92,16 @@ harness = false
 codegen-units = 1
 debug = 1
 
-# Git hooks via cargo-husky:
-#   pre-commit: cargo fmt runs automatically (fixed files are re-staged),
-#     then clippy must pass. On failure the dev is told to run
-#     `cargo clippy` and solve the issues manually -- no `--fix` is
-#     suggested. The .cargo/config.toml alias makes every clippy run
-#     lint all targets (tests, benches) with all features (muvt,
-#     profiling); `-D warnings` turns pedantic warnings into errors,
-#     rejecting the commit.
+# Git hooks via cargo-husky (the `user-hooks` feature): every
+# `cargo build` copies the executable scripts of `.cargo-husky/hooks/`
+# into `.git/hooks/` (fresh checkouts get them automatically):
+#   pre-commit: cargo fmt runs automatically (fixed files are
+#     re-staged), then `cargo clippy-all -- -D warnings` must pass -
+#     the alias (`.cargo/config.toml`) lints all targets (tests,
+#     benches) with all features (muvt, profiling), and `-D warnings`
+#     turns the pedantic warnings into errors, rejecting the commit.
 #   pre-push: cargo test.
-[package.metadata.cargo-husky]
-hooks = ["pre-commit", "pre-push"]
-
-[package.metadata.cargo-husky.pre-commit]
-hooks = [
-  """bash -c '
-    # Auto-format and re-stage the fixed files.
-    cargo fmt && git add -u
-
-    # Clippy must pass. The .cargo/config.toml alias makes this lint
-    # all targets with all features; -D warnings rejects the commit.
-    if ! cargo clippy-all -- -D warnings; then
-      echo ""
-      echo "❌ cargo clippy found issues — the commit was rejected."
-      echo ""
-      echo "   Please run clippy yourself and solve the issues first:"
-      echo ""
-      echo "       cargo clippy-all"
-      echo ""
-      echo "   Address every warning, then try committing again."
-      exit 1
-    fi
-  '"""
-]
-
-[package.metadata.cargo-husky.pre-push]
-run-cargo-test = true
+#
+# (cargo-husky 1.5 reads its configuration from features only - the
+# [package.metadata.cargo-husky] table this file used to carry was
+# the format of the old 0.x versions and was silently ignored.)

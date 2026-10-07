@@ -1,0 +1,23 @@
+#!/bin/sh
+#
+# The pre-commit hook of this repository, installed into .git/hooks by
+# cargo-husky (the `user-hooks` feature) on every `cargo build`: auto-format
+# and re-stage, then the pedantic clippy must pass.
+
+# Auto-format and re-stage the fixed files.
+cargo fmt && git add -u
+
+# Clippy must pass. The `cargo clippy-all` alias (`.cargo/config.toml`)
+# lints all targets with all features; -D warnings turns the pedantic
+# warnings into errors, rejecting the commit.
+if ! cargo clippy-all -- -D warnings; then
+  echo ""
+  echo "cargo clippy-all found issues - the commit was rejected."
+  echo ""
+  echo "   Please run clippy yourself and solve the issues first:"
+  echo ""
+  echo "       cargo clippy-all"
+  echo ""
+  echo "   Address every warning, then try committing again."
+  exit 1
+fi

@@ -356,8 +356,8 @@ and the grid tier serves much of it).
 
 ## Lints
 
-`cargo clippy` (the `.cargo/config.toml` alias expands it to
-`clippy --all-targets --all-features`, so plain invocation lints all
+`cargo clippy-all` (the `.cargo/config.toml` alias expands it to
+`clippy --all-targets --all-features`, so the invocation lints all
 targets with all features, also in the pre-commit hook and in CI)
 runs the pedantic group, minus the lints `Cargo.toml` allows with a
 reason (`[lints.clippy]`: the `as` casts, exact float comparisons,
@@ -366,22 +366,23 @@ verbatim reference literals, physics names). Adding
 
 ## Git commit rules
 
-The rules live in `Cargo.toml` (`[package.metadata.cargo-husky]`) and are
-installed automatically: the `cargo-husky` dev-dependency writes the hooks
-below into `.git/hooks` on the first `cargo build`/`cargo test`, so every
-developer gets them after pulling.
+The rules live in `.cargo-husky/hooks/` (versioned scripts) and are
+installed automatically: the `cargo-husky` dev-dependency (its
+`user-hooks` mode) copies them into `.git/hooks` on every
+`cargo build`, so every developer gets them after pulling. Edit the
+scripts there, not the copies in `.git/hooks`.
 
 | Hook | Runs | Rule |
 |------|------|------|
-| pre-commit | `cargo fmt && git add -u`, then `cargo clippy -- -D warnings` | the code is auto-formatted and re-staged, and clippy must pass; otherwise the commit is rejected |
+| pre-commit | `cargo fmt && git add -u`, then `cargo clippy-all -- -D warnings` | the code is auto-formatted and re-staged, and clippy must pass; otherwise the commit is rejected |
 | pre-push | `cargo test` | the test suite must pass before a push |
 
 The `.cargo/config.toml` alias makes every clippy run - including the
 hook's - lint all targets (tests, benches) with all features (muvt,
 profiling), and `-D warnings` turns the pedantic warnings of the Lints
 section into errors, rejecting the commit. On failure the hook prints
-`cargo clippy` for you to run and solve the issues manually (no `--fix`
-is suggested).
+`cargo clippy-all` for you to run and solve the issues manually (no
+`--fix` is suggested).
 
 ## Profiling
 

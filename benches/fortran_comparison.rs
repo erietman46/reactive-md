@@ -27,16 +27,15 @@
 //! Lennard-Jones component (`epsilon` = 100 K, `sigma` = 3 A,
 //! cut-off `Rcut = 2.5 sigma`), 512 particles per box at a reduced
 //! density `rho* = 0.5` (a 30.24 A box), the reduced temperature
-//! `T* = 1.5`, and a maximum displacement of `0.05 sigma` (0.15 A)
-//! - a small step against the cut-off, so the Verlet list is *on*
-//! for the whole run: its radius `Rlist = Rcut + 2 x skin +
-//! sqrt(3) x 0.05 sigma = 3.1 sigma` covers ~12% of the box, far
-//! below the `MAX_LIST_FRACTION` self-off threshold of 40%. The
-//! run length is 1250 cycles (250 equilibration + 1000 production)
-//! with the step sizes fixed (`AdjustMoveSizes: false`, like the
-//! FORTRAN code) and `MaxWalkLevel: Auto` - the input files ship
-//! the production configuration; the levels below override it on
-//! the command line.
+//! `T* = 1.5`, and a maximum displacement of `0.05 sigma` (0.15 A) -
+//! a small step against the cut-off, so the Verlet list is *on* for
+//! the whole run: its radius `Rlist = Rcut + 2 x skin + sqrt(3) x
+//! 0.05 sigma = 3.1 sigma` covers ~12% of the box, far below the
+//! `MAX_LIST_FRACTION` self-off threshold of 40%. The run length is
+//! 1250 cycles (250 equilibration + 1000 production) with the step
+//! sizes fixed (`AdjustMoveSizes: false`, like the FORTRAN code) and
+//! `MaxWalkLevel: Auto` - the input files ship the production
+//! configuration; the levels below override it on the command line.
 //!
 //! # The measured levels
 //!
@@ -85,6 +84,8 @@
 //! Every run happens in a fresh temporary directory, so the two
 //! programs write their output files without interfering with each
 //! other or with the repository.
+
+use std::fmt::Write as _;
 
 use mc::input::SimulationInput;
 use mc::neighbors::{MAX_LIST_FRACTION, VerletList};
@@ -393,29 +394,33 @@ fn main() {
         // per setting - the settings of a run side by side - and the
         // mean over the runs.
         println!("{case}:");
-        let mut header = format!("  {:>4}  {:>10}", "run", "fortran");
+        let mut header = String::from("  ");
+        let _ = write!(header, "{:>4}  {:>10}", "run", "fortran");
         for &(label, _) in LEVELS {
-            header += &format!(" {:>10}", label);
+            let _ = write!(header, " {label:>10}");
         }
         println!("{header}");
         println!("  {}", "-".repeat(header.len() - 2));
-        let time = |ms: u128| format!("{:>9.2} s", ms as f64 / 1000.0);
+        let time = |ms: u128| format!("{ms:>9.2} s", ms = ms as f64 / 1000.0);
         for run in 0..runs {
-            let mut line = format!("  {:>4}", run + 1);
-            line += &format!("  {}", time(row.fortran[run]));
+            let mut line = String::from("  ");
+            let _ = write!(line, "{:>4}", run + 1);
+            let _ = write!(line, "  {}", time(row.fortran[run]));
             for times in &row.levels {
-                line += &format!(" {}", time(times[run]));
+                let _ = write!(line, " {}", time(times[run]));
             }
             println!("{line}");
         }
-        let mut line = format!("  {:>4}", "mean");
-        line += &format!(
+        let mut line = String::from("  ");
+        let _ = write!(line, "{:>4}", "mean");
+        let _ = write!(
+            line,
             "  {}",
             time(row.fortran.iter().sum::<u128>() / runs as u128)
         );
         for times in &row.levels {
             let mean = times.iter().sum::<u128>() / times.len() as u128;
-            line += &format!(" {}", time(mean));
+            let _ = write!(line, " {}", time(mean));
         }
         println!("{line}");
         println!();
@@ -429,14 +434,15 @@ fn main() {
     // grid and the list buy), and the list against the FORTRAN
     // reference (where the accelerated port stands).
     let width = 9;
-    let mut header = format!("{:<width$}", "case");
-    header += &format!("{:>width$}", "fortran");
+    let mut header = String::new();
+    let _ = write!(header, "{:<width$}", "case");
+    let _ = write!(header, "{:>width$}", "fortran");
     for &(label, _) in LEVELS {
-        header += &format!("{:>width$}", label);
+        let _ = write!(header, "{label:>width$}");
     }
-    header += &format!("{:>10}", "Grid/Scan");
-    header += &format!("{:>11}", "List/Scan");
-    header += &format!("{:>13}", "List/FORTRAN");
+    let _ = write!(header, "{:>10}", "Grid/Scan");
+    let _ = write!(header, "{:>11}", "List/Scan");
+    let _ = write!(header, "{:>13}", "List/FORTRAN");
     println!("Mean wall time per run (s), and the ratios:");
     println!("{header}");
     println!("{}", "-".repeat(header.len()));
@@ -447,14 +453,15 @@ fn main() {
         );
     }
     for row in &rows {
-        let mut line = format!("{:<width$}", row.case);
-        line += &format!("{:>8.2} s", Row::mean_s(&row.fortran));
+        let mut line = String::new();
+        let _ = write!(line, "{:<width$}", row.case);
+        let _ = write!(line, "{:>8.2} s", Row::mean_s(&row.fortran));
         for times in &row.levels {
-            line += &format!("{:>8.2} s", Row::mean_s(times));
+            let _ = write!(line, "{:>8.2} s", Row::mean_s(times));
         }
-        line += &format!("{:>10}", Row::ratio(&row.levels[1], &row.levels[0]));
-        line += &format!("{:>10}", Row::ratio(&row.levels[2], &row.levels[0]));
-        line += &format!("{:>12}", Row::ratio(&row.levels[2], &row.fortran));
+        let _ = write!(line, "{:>10}", Row::ratio(&row.levels[1], &row.levels[0]));
+        let _ = write!(line, "{:>10}", Row::ratio(&row.levels[2], &row.levels[0]));
+        let _ = write!(line, "{:>12}", Row::ratio(&row.levels[2], &row.fortran));
         println!("{line}");
     }
     println!();

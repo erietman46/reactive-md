@@ -1,0 +1,5 @@
+#!/bin/sh
+#
+# The pre-push hook of this repository, installed into .git/hooks by
+# cargo-husky (the `user-hooks` feature) on every `cargo build`.
+cargo test

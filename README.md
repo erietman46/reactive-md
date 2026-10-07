@@ -26,7 +26,7 @@ cargo build --release
 ./target/release/mc [path/to/input.json]   # default: input.json in the cwd
 ./target/release/mc --schema                # print the JSON schema of the input
 ./target/release/mc --full-scan [input.json]        # MaxWalkLevel FullScan (see below)
-./target/release/mc --max-walk-level=grid [input.json]  # ... or Grid / LIST
+./target/release/mc --max-walk-level=grid [input.json]  # ... or AUTO / LIST
 ```
 
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
@@ -273,57 +273,80 @@ fallback.
 
 ### FORTRAN comparison (`benches/fortran_comparison.rs`)
 
-A wall-clock comparison against the FORTRAN reference code over all
-four ensembles, with matched inputs from `examples/fortran-comparison/`
-in two deliberately distinct cases:
+A wall-clock comparison against the FORTRAN reference code over the
+four ensembles, one directory per ensemble in
+`examples/fortran-comparison/` (`nvt`, `npt`, `muvt`, `gibbs`). Each
+case is the same "Verlium" test fluid - a single Lennard-Jones
+component (`epsilon` = 100 K, `sigma` = 3 A, cut-off `Rcut` =
+2.5 sigma) - with **512 particles per box** at the reduced density
+`rho*` = 0.5 (a 30.24 A box), the reduced temperature `T*` = 1.5, and
+a maximum displacement of 0.05 sigma. That displacement is small
+against the cut-off, so the Verlet list stays on for the whole run
+(its sphere covers ~12% of the box, far below the 40% self-off
+threshold): these cases measure the accelerator, not its fallback.
+The run length is 1250 cycles (250 equilibration + 1000 production),
+the step sizes fixed like the FORTRAN code (`AdjustMoveSizes: false`)
+and `MaxWalkLevel: Auto` in the input file - the bench overrides the
+level on the command line.
 
-- `<ensemble>/` - the course baseline: 256 particles, a 0.5 sigma
-  displacement against the 2.5 sigma cut-off, 1000 cycles. The list
-  sphere covers more than `MAX_LIST_FRACTION` of the box here, so the
-  port runs its full-scan fallback: this case measures the pre-list
-  port against the FORTRAN reference.
-- `<ensemble>-verlet/` - the Verlet-regime case: 2048 particles at the
-  same density (box 16), a 0.05 sigma displacement, 100 cycles (each
-  cycle is `Max(20, Npart)` trial moves; the NpT and Gibbs cases use a
-  30x lower volume probability - each volume move costs O(N^2), which
-  would dominate the wall clock otherwise). The slim skin keeps the
-  list on, so every pair probe of the port gathers over its neighbors
-  while the FORTRAN code scans all particles.
+Each case is timed at four settings, and the bench tabulates them:
+
+| column | what runs |
+|---|---|
+| `fortran` | the reference `mc.f` (`gfortran -O3`): plain full scans |
+| `FullScan` | the port with `--max-walk-level=fullscan`: the same plain scans, no list or grid built - the apples-to-apples kernel comparison |
+| `Grid` | the port with `--max-walk-level=grid`: the cell-grid stencil serves the probes and the whole-box energies |
+| `List` | the port with `--max-walk-level=list`: the Verlet-list gather - the full acceleration, what the input's `Auto` selects |
+
+The table prints the mean wall time per cell plus the ratios
+`Grid/Scan`, `List/Scan` (what the grid and the list buy over the
+plain scan of the same binary) and `List/FORTRAN` (where the
+accelerated port stands against the reference).
 
 Each directory holds a single `input.json` (RASPA3 unit system), the
-one file to edit: the bench generates the fixed-format FORTRAN `Input`
-from it for every run, converted to the reduced Lennard-Jones units of
-the FORTRAN code (epsilon and sigma of the component are the units).
-Inputs the FORTRAN code cannot run - more than one component, a
-non-Lennard-Jones potential, a cut-off other than 2.5 sigma, a restart
-instead of a start from scratch - stop the bench with a message. The
-generated `Input` files stay in the printed run directory. The FORTRAN
-`Parameter (Maxpart = 4096)` accommodates all sizes. Both codes are
+one file to edit: the bench generates the fixed-format FORTRAN
+`Input` from it for every run, converted to the reduced Lennard-Jones
+units of the FORTRAN code (epsilon and sigma of the component are the
+units). Inputs the FORTRAN code cannot run - more than one component,
+a non-Lennard-Jones potential, a cut-off other than 2.5 sigma, a
+restart instead of a start from scratch, tuned step sizes, or a list
+sphere above the self-off fraction (the cases are built for the
+accelerated regime) - stop the bench with a message. The generated
+`Input` files stay in the printed run directory. Both codes are
 compiled with optimizations: the FORTRAN sources with `gfortran -O3`
 before every run, the Rust binary by `cargo bench` itself (the bench
 profile, passed to the bench as `CARGO_BIN_EXE_mc`). Without
 `gfortran` the bench skips itself with a message instead of failing.
 Every run happens in a fresh temporary directory, so neither
 program's output files collide. A case filter keeps single-case runs
-tractable: `cargo bench --bench fortran_comparison -- 3 nvt-verlet`.
-With `--features profiling` the first Rust run of each case is also
-profiled, and its flamegraph is stored as `flamegraph.svg` next to the
-case's `input.json` (see Profiling); without the feature the bench
-prints a skip note and its timings stay profiler-free.
+tractable: `cargo bench --bench fortran_comparison -- 3 nvt` (the
+muVT case needs `--features muvt`). With `--features profiling` the
+first `List` run of each case is also profiled, and its flamegraph is
+stored as `flamegraph.svg` next to the case's `input.json` (see
+Profiling); without the feature the bench prints a skip note and its
+timings stay profiler-free.
 
-Reference result (3 runs, laptop on battery): the two cases split
-exactly along the neighbor list. The baseline (256 particles, 0.5 sigma
-displacement - the list off): rust/fortran = 1.15-1.19x (nvt 1.15, npt
-1.15, muvt 1.19, gibbs 1.16), the pre-list port. The Verlet case
-(2048 particles, 0.05 sigma displacement - the list on):
-rust/fortran = 0.37-0.58x (nvt 0.58, npt 0.37, muvt 0.52, gibbs
-0.41) - the port is 1.7-2.7x *faster* than the -O3 FORTRAN reference,
-with Gibbs gaining strongly: its accepted swaps probe through the
-live cell grid (no list rebuilds), while every FORTRAN `epart` scans
-both boxes through the `Ibox` filter. (The npt-verlet figure was 0.69x
-until its two hand-kept input files were found to disagree - P* = 0.01
-for FORTRAN, 0.0001 for Rust; generating the FORTRAN `Input` from the
-JSON fixed that, and 0.37x is the matched re-run, 3 runs.)
+Reference result (1 run per cell, laptop on battery): the port's
+plain `FullScan` runs at the FORTRAN wall clock on the fixed-box
+ensembles (nvt 8.7 vs 8.4 s) and somewhat above it where the O(N^2)
+whole-box energies dominate (npt 12.9 vs 10.2 s), so the kernels are
+on par - and the acceleration does the rest. The grid stencil cuts a
+run to 0.56-0.71x of the full scan, the Verlet list to 0.34-0.56x:
+
+```
+case     fortran   FullScan   Grid    List    Grid/Scan  List/Scan  List/FORTRAN
+nvt        8.38 s    8.67 s  5.67 s  3.68 s      0.65x      0.42x        0.44x
+npt       10.23 s   12.94 s  9.18 s  4.40 s      0.71x      0.34x        0.43x
+muvt       5.48 s    7.03 s  4.27 s  3.93 s      0.61x      0.56x        0.72x
+gibbs     30.67 s   29.06 s 16.19 s 15.70 s      0.56x      0.54x        0.51x
+```
+
+The accelerated port is 1.4-2.3x faster than the `-O3` FORTRAN
+reference. The list gains the most where probes dominate (npt: every
+volume trial's whole-box energy through the list), the least on muVT
+(its insertion probes test arbitrary positions and walk the grid
+either way) and Gibbs (the volume exchange is O(N^2) on both boxes,
+and the grid tier serves much of it).
 
 ## Lints
 
@@ -874,8 +897,9 @@ input.schema.json          JSON schema of input.json, generated (`mc --schema`)
   walks) or a level forced (`FullScan` the exact audit path,
   `Grid`/`List` for the tests, which assert the level's
   preconditions). The dynamic selection itself is capped by the
-  `MaxWalkLevel` input (`List`/`Grid`/`FullScan`, default `List` =
-  the full acceleration; the command line can override it):
+  `MaxWalkLevel` input (`Auto`/`List`/`Grid`/`FullScan`, default
+  `Auto` = the dynamic selection; `List` spells its cap; the command
+  line can override it):
   `FullScan` runs the plain scans everywhere - the pre-acceleration
   behavior, down to not building a list at all - which makes A/B
   measurements of the acceleration and debugging of a suspected list

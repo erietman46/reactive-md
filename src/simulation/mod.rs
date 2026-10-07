@@ -184,7 +184,7 @@ pub fn run(input: &Settings) {
     // dynamic walk selection may pick, on every box. `FullScan` also
     // stops the list building (ensure_neighbor_list is a no-op).
     for sys in &mut ens.systems {
-        sys.max_walk_level = input.max_walk_level;
+        sys.max_walk_level = input.max_walk_level.walk_level();
     }
 
     // Like ran_uniform.f, which draws (and prints) ten random numbers

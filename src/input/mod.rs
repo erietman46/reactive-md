@@ -26,7 +26,7 @@
 //! | —            | SampleFrequency (optional) | top level  |
 //! | —            | RandomSeed (optional)     | top level   |
 //! | —            | OutputFormat (CSV/HDF5/Both, default Both) | top level |
-//! | —            | MaxWalkLevel (List/Grid/FullScan, default List) | top level |
+//! | —            | MaxWalkLevel (Auto/List/Grid/FullScan, default Auto) | top level |
 //! | —            | WriteRadial (optional, default false; the `radial` table, any ensemble) | top level |
 //! | —            | WriteRadialLong (optional, default false; the extra full-range `radial_long` table, fixed-box ensembles only) | top level |
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
@@ -289,11 +289,13 @@ pub struct SimulationInput {
     /// written to: CSV files, one `output.h5`, or both (the default).
     #[serde(default)]
     pub output_format: OutputFormat,
-    /// The fastest accelerator level the walks of the run may use: the
-    /// Verlet list (`List`, the default - the full acceleration), the
-    /// cell grid (`Grid` - the list is never walked), or the plain full
-    /// scan (`FullScan` - the pre-acceleration behavior; no list or
-    /// grid is built at all). The cap limits the dynamic selection of
+    /// The fastest accelerator level the walks of the run may use:
+    /// `Auto` (the default - the dynamic selection: the Verlet list,
+    /// the cell grid or the full scan, whichever is valid and worth
+    /// its overhead), `List` (the same selection, spelled as its cap),
+    /// `Grid` (the list is never walked) or `FullScan` (the
+    /// pre-acceleration behavior; no list or grid is built at all).
+    /// The cap limits the dynamic selection of
     /// `crate::neighbors::walk`; a forced level of the tests stays
     /// explicit. The command line can override it (`--full-scan`,
     /// `--max-walk-level=...`).
@@ -616,7 +618,7 @@ impl SimulationInput {
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
             output_format: self.output_format,
-            max_walk_level: self.max_walk_level.walk_level(),
+            max_walk_level: self.max_walk_level,
             write_radial: self.write_radial,
             write_radial_long: self.write_radial_long,
             components,
@@ -685,8 +687,9 @@ pub struct Settings {
     pub output_format: OutputFormat,
     /// The fastest walk level the dynamic selection may pick (the
     /// input's `MaxWalkLevel`); `FullScan` disables the acceleration
-    /// (and the list building) altogether.
-    pub max_walk_level: crate::neighbors::WalkLevel,
+    /// (and the list building) altogether. The driver converts it to
+    /// the engine cap of every box (`MaxWalkLevel::walk_level`).
+    pub max_walk_level: MaxWalkLevel,
     /// Write the radial distribution function (`radial`, the pairs of
     /// box 1 inside the largest pair cut-off); valid in every ensemble.
     pub write_radial: bool,
@@ -858,16 +861,26 @@ mod tests {
     }
 
     #[test]
-    fn max_walk_level_defaults_to_list_and_caps_the_acceleration() {
-        // Default: the full acceleration (the un-capped dynamic check).
+    fn max_walk_level_defaults_to_auto_and_caps_the_acceleration() {
+        // Default: Auto - the dynamic check with everything allowed
+        // (the cap of the engine is the list).
         let settings = parse(NVT).into_settings().expect("valid input");
-        assert_eq!(settings.max_walk_level, crate::neighbors::WalkLevel::List);
-        // Each cap parses (in both spellings) and maps onto the engine.
+        assert_eq!(settings.max_walk_level, MaxWalkLevel::Auto);
+        assert_eq!(
+            settings.max_walk_level.walk_level(),
+            crate::neighbors::WalkLevel::List
+        );
+        // Each cap parses (in both spellings) and maps onto the engine;
+        // Auto and List are the same un-capped selection.
         for (value, expected) in [
-            ("Grid", crate::neighbors::WalkLevel::Grid),
-            ("grid", crate::neighbors::WalkLevel::Grid),
-            ("FullScan", crate::neighbors::WalkLevel::FullScan),
-            ("fullscan", crate::neighbors::WalkLevel::FullScan),
+            ("Auto", MaxWalkLevel::Auto),
+            ("auto", MaxWalkLevel::Auto),
+            ("List", MaxWalkLevel::List),
+            ("list", MaxWalkLevel::List),
+            ("Grid", MaxWalkLevel::Grid),
+            ("grid", MaxWalkLevel::Grid),
+            ("FullScan", MaxWalkLevel::FullScan),
+            ("fullscan", MaxWalkLevel::FullScan),
         ] {
             let text = NVT.replace(
                 "\"SimulationType\": \"MonteCarlo\",",

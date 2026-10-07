@@ -55,7 +55,7 @@ fn load_input() -> Settings {
 
     // The command line wins over the input file.
     if let Some(cap) = cap {
-        settings.max_walk_level = cap.walk_level();
+        settings.max_walk_level = cap;
     }
     settings
 }

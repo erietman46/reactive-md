@@ -1285,7 +1285,7 @@ fn max_walk_level_caps_the_acceleration() {
         ARGON_LJ,
     );
     let (_, stdout) = run_case("cap_default", &input, &["results.csv"], false);
-    assert!(stdout.contains("Max Walk Level       : List"));
+    assert!(stdout.contains("Max Walk Level       : Auto"));
 
     // The reproduction record carries the cap.
     let input = json(

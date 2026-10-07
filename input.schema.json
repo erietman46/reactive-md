@@ -42,7 +42,7 @@
       "default": true
     },
     "MaxWalkLevel": {
-      "description": "The fastest accelerator level the walks of the run may use: the\nVerlet list (`List`, the default - the full acceleration), the\ncell grid (`Grid` - the list is never walked), or the plain full\nscan (`FullScan` - the pre-acceleration behavior; no list or\ngrid is built at all). The cap limits the dynamic selection of\n`crate::neighbors::walk`; a forced level of the tests stays\nexplicit. The command line can override it (`--full-scan`,\n`--max-walk-level=...`).",
+      "description": "The fastest accelerator level the walks of the run may use:\n`Auto` (the default - the dynamic selection: the Verlet list,\nthe cell grid or the full scan, whichever is valid and worth\nits overhead), `List` (the same selection, spelled as its cap),\n`Grid` (the list is never walked) or `FullScan` (the\npre-acceleration behavior; no list or grid is built at all).\nThe cap limits the dynamic selection of\n`crate::neighbors::walk`; a forced level of the tests stays\nexplicit. The command line can override it (`--full-scan`,\n`--max-walk-level=...`).",
       "$ref": "#/$defs/MaxWalkLevel"
     },
     "NumberOfCycles": {
@@ -507,10 +507,15 @@
       ]
     },
     "MaxWalkLevel": {
-      "description": "The fastest walk level the dynamic selection of the run may pick\n(`MaxWalkLevel`) - the accelerator cap of\n`crate::neighbors::walk`: `List` (the default, the full\nacceleration), `Grid` (no list gather: the cell-grid stencil or\nthe full scan) or `FullScan` (no structure at all: the\npre-acceleration behavior, under which not even a list is built).\nLowercase spellings are accepted too. A forced walk of the tests\nis explicit and not capped.",
+      "description": "The fastest walk level the dynamic selection of the run may pick\n(`MaxWalkLevel`) - the accelerator cap of `crate::neighbors::walk`:\n`Auto` (the default - the dynamic check picks the Verlet list, the\ncell grid or the full scan, whichever is valid and worth its\noverhead), `List` (the same selection, spelled as its cap: at most\nthe list gather), `Grid` (no list gather: the cell-grid stencil or\nthe full scan) or `FullScan` (no structure at all: the\npre-acceleration behavior, under which not even a list is built).\nLowercase spellings are accepted too. A forced walk of the tests is\nexplicit and not capped.",
       "oneOf": [
         {
-          "description": "At most the Verlet-list gather: the un-capped default.",
+          "description": "The dynamic level selection (the default): the list, the grid\nor the full scan - whichever the checks find valid and worth\nits overhead. The list is the maximum level.",
+          "type": "string",
+          "const": "Auto"
+        },
+        {
+          "description": "At most the Verlet-list gather - the same selection as `Auto`,\nspelled as the cap that allows the list.",
           "type": "string",
           "const": "List"
         },

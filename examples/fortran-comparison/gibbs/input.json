@@ -2,18 +2,52 @@
   "SimulationType": "MonteCarlo",
   "Ensemble": "Gibbs",
   "RandomSeed": 42,
-  "NumberOfCycles": 1000,
-  "NumberOfInitializationCycles": 100,
+  "NumberOfCycles": 1250,
+  "NumberOfInitializationCycles": 250,
   "TrajectoryFrequency": 10,
   "AdjustMoveSizes": false,
+  "MaxWalkLevel": "Auto",
   "InitializeFromScratch": true,
   "Systems": [
-    { "Type": "Box", "BoxLengths": [8.0, 8.0, 8.0], "ExternalTemperature": 0.7, "ExternalPressure": 0.0, "VolumeChangeProbability": 0.03, "MaximumVolumeChange": 40.0 },
-    { "Type": "Box", "BoxLengths": [8.0, 8.0, 8.0], "ExternalTemperature": 0.7, "ExternalPressure": 0.0, "VolumeChangeProbability": 0.03, "MaximumVolumeChange": 40.0 }],
+    {
+      "Type": "Box",
+      "BoxLengths": [
+        30.24,
+        30.24,
+        30.24
+      ],
+      "ExternalTemperature": 150.0,
+      "VolumeChangeProbability": 0.002,
+      "MaximumVolumeChange": 27.0
+    },
+    {
+      "Type": "Box",
+      "BoxLengths": [
+        30.24,
+        30.24,
+        30.24
+      ],
+      "ExternalTemperature": 150.0,
+      "VolumeChangeProbability": 0.002,
+      "MaximumVolumeChange": 27.0
+    }
+  ],
   "Components": [
-    { "Name": "LJ", "Mass": 1.0, "CreateNumberOfMolecules": 256,
-      "TranslationProbability": 1.0, "SwapProbability": 1.0,
-      "MaximumDisplacement": 0.5,
-      "ForceField": { "Potential": "LennardJones", "Parameters": { "Epsilon": 1.0, "Sigma": 1.0, "Cutoff": 2.5 } } }
+    {
+      "Name": "Verlium",
+      "Mass": 30.0,
+      "CreateNumberOfMolecules": 1024,
+      "TranslationProbability": 1.0,
+      "SwapProbability": 1.0,
+      "MaximumDisplacement": 0.15,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 100.0,
+          "Sigma": 3.0,
+          "Cutoff": 7.5
+        }
+      }
+    }
   ]
 }

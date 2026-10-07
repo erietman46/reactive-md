@@ -226,7 +226,8 @@ its defaults - `skin_tuning_experiment` for the skin width,
 with `cargo test --release --lib -- --ignored --nocapture`), e2e runs
 of the binary for every ensemble at 256 particles and NVT at 1024
 (with timing), the FORTRAN-unit comparisons, the performance report,
-and the memory checks below.
+and the memory checks below. Optionally, the flag --test-threads=N, with N
+a number of cores, will run the test suite in parallelized.
 
 ## Benchmarking
 

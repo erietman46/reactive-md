@@ -56,7 +56,7 @@ fn performance_report_of_the_hot_functions() {
     }
 
     // The same probe gathered over the Verlet neighbor list (the hot
-    // path of the displacement moves since performance TODO item 3).
+    // path of the translation moves since performance TODO item 3).
     // The 23.4 A liquid box caps the skin to half the box volume, where
     // the list disables itself (src/neighbors), so a 40 A box is used
     // here - the box size at which the list is active.
@@ -113,14 +113,14 @@ fn performance_report_of_the_hot_functions() {
         assert!(per_call < 5.0, "etot took {per_call:.4} s per call");
     }
 
-    // One NVT displacement sweep: 256 trial moves (through the Verlet
+    // One NVT translation sweep: 256 trial moves (through the Verlet
     // neighbor list, with amortized rebuilds).
     {
         let mut ens = argon_ensemble(1, 256);
         let mut av = [0.0; 2];
         let per_sweep = time(20, || {
             for _ in 0..256 {
-                ens.move_particle(&mut av, black_box(0.5));
+                ens.translation(&mut av, black_box(0.5));
             }
         });
         writeln!(

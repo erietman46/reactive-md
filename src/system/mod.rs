@@ -54,6 +54,37 @@ use crate::coordination::CoordinationPenalty;
 use crate::neighbors::VerletList;
 use crate::potentials::{ForceField, PairPotential};
 
+/// The acceptance statistics of the trial moves of one system, per move
+/// type: `[accepted, attempted]` counts (the FORTRAN `Av1`/`Av2`, here
+/// kept per box - only the move itself knows which system it touched).
+/// The moves count a trial only when it is actually attempted (an empty
+/// donor box or a negative trial volume returns before the count).
+///
+/// - `translation`: the translation moves of the particles of this
+///   box;
+/// - `swap`: the Gibbs particle swaps, attributed to the donor box;
+/// - `insertion` / `removal`: the muVT insertions and removals of this
+///   (single) box, reported next to their combined `swap` rate;
+/// - `volume`: the volume moves - NpT (this box) and Gibbs (the joint
+///   exchange of both boxes, counted in each).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Acceptance {
+    pub translation: [f64; 2],
+    pub swap: [f64; 2],
+    pub insertion: [f64; 2],
+    pub removal: [f64; 2],
+    pub volume: [f64; 2],
+}
+
+impl Acceptance {
+    /// The acceptance fraction of one move type: accepted / attempted,
+    /// 0 when nothing was attempted (the `0.5f64.max(...)` guard of the
+    /// FORTRAN-style report).
+    pub fn rate(count: &[f64; 2]) -> f64 {
+        count[0] / 0.5f64.max(count[1])
+    }
+}
+
 /// One simulation box with its particles: the per-box slice of the common
 /// block `/Mycomms/`. A system contains exactly one [`SimulationBox`].
 #[derive(Debug, Clone)]
@@ -98,6 +129,10 @@ pub struct System {
     /// The particles whose trial coordination (`cn_new`) the move in
     /// progress has set: committed or restored when it ends.
     pub cn_touched: Vec<usize>,
+    /// The acceptance statistics of the trial moves of this box, per
+    /// move type (see [`Acceptance`]): the per-box split of the run's
+    /// `Av1`/`Av2` totals.
+    pub stats: Acceptance,
 }
 
 impl System {
@@ -124,6 +159,7 @@ impl System {
             },
             vcoord: 0.0,
             cn_touched: Vec::new(),
+            stats: Acceptance::default(),
         }
     }
 

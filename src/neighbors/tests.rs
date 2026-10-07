@@ -493,7 +493,7 @@ fn skin_tuning_experiment() {
         let mut ens = argon(npart, box_len);
         let mut av = [0.0; 2];
         for _ in 0..(20 * npart) {
-            ens.move_particle(&mut av, 0.5);
+            ens.translation(&mut av, 0.5);
         }
         let full = {
             let mut rng = Mt::new(7);
@@ -519,12 +519,12 @@ fn skin_tuning_experiment() {
             ens.systems[0].verlet.skin_moves = k;
             let mut av = [0.0; 2];
             for _ in 0..(20 * npart) {
-                ens.move_particle(&mut av, 0.5);
+                ens.translation(&mut av, 0.5);
             }
             let r0 = ens.systems[0].verlet.rebuilds;
             let t = std::time::Instant::now();
             for _ in 0..(10 * npart) {
-                ens.move_particle(&mut av, 0.5);
+                ens.translation(&mut av, 0.5);
             }
             let per = t.elapsed().as_secs_f64() / (10 * npart) as f64;
             let rebuilds = ens.systems[0].verlet.rebuilds - r0;
@@ -569,7 +569,7 @@ fn list_fraction_tuning_experiment() {
         let mut base = argon(npart, box_len);
         let mut av = [0.0; 2];
         for _ in 0..(20 * npart) {
-            base.move_particle(&mut av, 0.5);
+            base.translation(&mut av, 0.5);
         }
         let positions: Vec<[f64; 3]> = base.systems[0]
             .particles
@@ -597,7 +597,7 @@ fn list_fraction_tuning_experiment() {
                 let r0 = ens.systems[0].verlet.rebuilds;
                 let t = std::time::Instant::now();
                 for _ in 0..moves {
-                    ens.move_particle(&mut av, 0.5);
+                    ens.translation(&mut av, 0.5);
                 }
                 let per = t.elapsed().as_secs_f64() / moves as f64 * 1e6;
                 (per, ens.systems[0].verlet.rebuilds - r0)
@@ -661,7 +661,7 @@ fn stencil_fraction_tuning_experiment() {
         let mut base = argon(npart, box_len);
         let mut av = [0.0; 2];
         for _ in 0..(20 * npart) {
-            base.move_particle(&mut av, 0.5);
+            base.translation(&mut av, 0.5);
         }
         let positions: Vec<[f64; 3]> = base.systems[0]
             .particles
@@ -746,7 +746,7 @@ fn stencil_fraction_tuning_experiment() {
 }
 
 #[test]
-fn a_sweep_through_move_particle_stays_consistent_with_etot() {
+fn a_sweep_through_translation_stays_consistent_with_etot() {
     // The wired-in path: displacement sweeps update the incremental
     // energies through the list; a full etot recomputation must
     // agree (this is the e2e `Diff` check, at unit-test speed).
@@ -754,7 +754,7 @@ fn a_sweep_through_move_particle_stays_consistent_with_etot() {
     ens.systems[0].reset_energy();
     let mut av = [0.0; 2];
     for _ in 0..5000 {
-        ens.move_particle(&mut av, 0.5);
+        ens.translation(&mut av, 0.5);
     }
     assert!(av[0] > 0.0);
     assert!(ens.systems[0].verlet.valid);
@@ -1051,7 +1051,7 @@ fn npt_trajectory(seed: u32) -> Trajectory {
     for step in 0..1200 {
         let was: Vec<Before> = ens.systems.iter().map(before_of).collect();
         if step % 2 == 0 {
-            ens.move_particle(&mut av_move, CHECK_DELTA);
+            ens.translation(&mut av_move, CHECK_DELTA);
         } else {
             ens.volume_npt(&mut av_vol, CHECK_DELTA_V, press);
         }
@@ -1091,7 +1091,7 @@ fn gibbs_trajectory(seed: u32) -> Trajectory {
     for step in 0..1500 {
         let was: Vec<Before> = ens.systems.iter().map(before_of).collect();
         match step % 5 {
-            0..=2 => ens.move_particle(&mut av_move, CHECK_DELTA),
+            0..=2 => ens.translation(&mut av_move, CHECK_DELTA),
             3 => ens.swap_gibbs(&mut av_swap),
             _ => ens.volume_gibbs(&mut av_vol, CHECK_DELTA_V),
         }

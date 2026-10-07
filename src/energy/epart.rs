@@ -111,7 +111,7 @@ impl System {
     /// `rcut + threshold <= radius <= reach * cell size` of the probe
     /// at build time, so the `(2*reach+1)^3`-cell stencil around the
     /// probe finds it. `exclude` skips one particle index - the probe
-    /// of an existing particle (a displacement trial, a swap removal),
+    /// of an existing particle (a translation trial, a swap removal),
     /// which is not its own neighbor. Returns `(vir, upot)`.
     ///
     /// With a dirty grid (nothing built yet, an accepted volume move,

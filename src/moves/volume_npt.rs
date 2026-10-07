@@ -102,10 +102,12 @@ impl Ensemble {
         let laccept = accept(&mut self.rng, factor);
 
         av[1] += 1.0;
+        self.systems[0].stats.volume[1] += 1.0;
 
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
+            self.systems[0].stats.volume[0] += 1.0;
 
             let sys = &mut self.systems[0];
             sys.etotal = unew;
@@ -202,6 +204,18 @@ mod tests {
     }
 
     #[test]
+    fn npt_counts_the_volume_moves_into_the_system_stats() {
+        // The per-box statistics of the single box mirror the totals.
+        let mut s = test_ensemble(64, 8.0, 0.7, 42);
+        refresh(&mut s);
+        let mut av = [0.0; 2];
+        for _ in 0..200 {
+            s.volume_npt(&mut av, 5.0, 0.1);
+        }
+        assert_eq!(s.systems[0].stats.volume, av);
+    }
+
+    #[test]
     fn npt_panics_when_box_becomes_smaller_than_twice_rcut() {
         // Shrink the box below 5.0 (twice the cut-off radius 2.5).
         let seed = seed_with_first_draw_below(0.5);
@@ -231,9 +245,9 @@ mod tests {
         let mut avd = [0.0; 2];
         let mut avv = [0.0; 2];
         for _ in 0..400 {
-            // The driver mix: displacement moves, then a volume move.
+            // The driver mix: translation moves, then a volume move.
             for _ in 0..10 {
-                s.move_particle(&mut avd, 0.5);
+                s.translation(&mut avd, 0.5);
             }
             s.volume_npt(&mut avv, 200.0, 0.0);
             check_running_energy(&s, 1e-6, "NpT volume");
@@ -277,7 +291,7 @@ mod tests {
         let (mut avd, mut avv) = ([0.0; 2], [0.0; 2]);
         for _ in 0..300 {
             for _ in 0..10 {
-                s.move_particle(&mut avd, 0.8);
+                s.translation(&mut avd, 0.8);
             }
             s.volume_npt(&mut avv, 150.0, 1.5);
             assert!(

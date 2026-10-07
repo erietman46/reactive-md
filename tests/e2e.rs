@@ -54,15 +54,38 @@ fn check_coordnew(path: &Path) -> (f64, usize) {
     (box_len, positions.len())
 }
 
-/// A value from the `Averages` report, e.g. `<E>` or `<P>`.
-fn report_value(stdout: &str, key: &str) -> f64 {
-    stdout
+/// The columns of one line of the per-box tables of the report: the
+/// fixed-width columns are separated by runs of two or more spaces (a
+/// single space stays inside a column, e.g. `translation success` or the
+/// description).
+fn columns(line: &str) -> Vec<&str> {
+    line.split("  ")
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+/// The values of one row of the per-box tables (all boxes side by
+/// side): the first column is the quantity, the second the unit (an
+/// empty unit column collapses), the last the description.
+fn report_values(stdout: &str, key: &str) -> Vec<f64> {
+    let line = stdout
         .lines()
-        .find(|l| l.starts_with(key))
-        .and_then(|l| l.split(':').nth(1))
-        .and_then(|t| t.split_whitespace().next())
-        .and_then(|t| t.parse().ok())
-        .unwrap_or_else(|| panic!("no {key} value in the averages report"))
+        .find(|l| columns(l).first() == Some(&key))
+        .unwrap_or_else(|| panic!("no {key} row in the report"));
+    let cols = columns(line);
+    cols[1..cols.len() - 1]
+        .iter()
+        .filter_map(|t| t.parse().ok())
+        .collect()
+}
+
+/// The first value of one row of the per-box tables, e.g. `<E>` or
+/// `<P>` of the `Averages` section.
+fn report_value(stdout: &str, key: &str) -> f64 {
+    *report_values(stdout, key)
+        .first()
+        .unwrap_or_else(|| panic!("no {key} value in the report"))
 }
 
 /// A JSON input built from the given overrides: 1000 cycles, the first
@@ -164,15 +187,13 @@ fn run_case(
     assert!(stdout.contains("The Simulation Is Running....."));
     assert!(stdout.contains("Iens"));
     // The final energy check reports the difference between the incremental
-    // and the recomputed energy; with a correct port they are small.
-    let diffs: Vec<f64> = stdout
-        .lines()
-        .filter(|l| l.starts_with("Energy Diff") || l.starts_with("Virial Diff"))
-        .filter_map(|l| l.split(':').nth(1))
-        .filter_map(|t| t.split_whitespace().next())
-        .filter_map(|t| t.parse().ok())
+    // and the recomputed energy; with a correct port they are small. The
+    // boxes share one row, so every value of both Diff rows is checked.
+    let diffs: Vec<f64> = ["Energy Diff", "Virial Diff"]
+        .iter()
+        .flat_map(|key| report_values(&stdout, key))
         .collect();
-    assert!(!diffs.is_empty(), "{name}: no Diff lines in output");
+    assert!(!diffs.is_empty(), "{name}: no Diff rows in output");
     for d in diffs {
         assert!(d < 1e-6, "{name}: energy drift {d}");
     }
@@ -225,7 +246,7 @@ fn nvt_ensemble() {
 #[test]
 fn nvt_ensemble_large_system_1024() {
     // The same liquid argon at four times the particles (box
-    // 23.4 * 4^(1/3) = 37.145 A): the displacement moves now run
+    // 23.4 * 4^(1/3) = 37.145 A): the translation moves now run
     // through the Verlet neighbor list (performance TODO item 3) at a
     // size where it pays. The physics assertions are those of the
     // 256-particle case; the energy drift check (`Diff`) additionally
@@ -286,6 +307,160 @@ fn same_seed_reproduces_the_same_run() {
 
     assert_eq!(results1, results2, "the same seed must give the same run");
     assert_eq!(coords1, coords2);
+}
+
+#[test]
+fn run_report_and_reproduction_record() {
+    // The end-of-run report: the acceptance fractions, the wall-clock
+    // throughput (atom moves/s, cycles/hour) and the complete input
+    // summary - plus the `input` group of output.h5, the record the run
+    // reproduces from: the settings as attributes, the component with
+    // its full force field, and the initial configuration.
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    );
+    let (dir, stdout) = run_case(
+        "report",
+        &input,
+        &["traject.xyz", "results.csv", "coordnew.xyz", "output.h5"],
+        false,
+    );
+
+    // The input summary: the settings of the input file, the seed and
+    // the component with its full force field.
+    for line in [
+        "Random Seed          : 42",
+        "Sample Frequency     : 1",
+        "External Pressure    : 0 Pa",
+        "Potential          : LennardJones",
+        "Epsilon            : 119.8 K",
+        "Sigma              : 3.405 A",
+        "Cutoff             : 8.5 A",
+    ] {
+        assert!(stdout.contains(line), "missing input summary line: {line}");
+    }
+    assert!(stdout.contains("Box 1 (input)        : 23.4 A"));
+    assert!(
+        !stdout.contains("Box 2"),
+        "a single-box run must not print about box 2"
+    );
+
+    // The section headers.
+    for title in [
+        "NVT Ensemble",
+        "Input",
+        "Initial Configuration",
+        "Initial State",
+        "Averages",
+        "Run Statistics",
+        "Final State",
+    ] {
+        assert!(
+            stdout.contains(&format!(" {title} ")),
+            "missing the {title} section header"
+        );
+    }
+
+    // The per-box tables of the initial and final state: a header row
+    // (`Quantity`, `Unit`, `Box 1`, `Description`), a rule, then one
+    // aligned row per quantity.
+    assert!(stdout.contains("Quantity"));
+    assert!(stdout.contains("Box 1  Description"));
+    for row in [
+        "Box",
+        "Npbox",
+        "Npbox [Ar]",
+        "Rho",
+        "Energy",
+        "Virial",
+        "Particles",
+        "Energy Sim.",
+        "Energy Diff",
+        "Virial Diff",
+    ] {
+        assert!(
+            !report_values(&stdout, row).is_empty(),
+            "missing the {row} table row"
+        );
+    }
+    // A single-box table has exactly one value per row.
+    for row in ["Box", "Npbox", "Energy"] {
+        assert_eq!(
+            report_values(&stdout, row).len(),
+            1,
+            "a single-box row must have one value"
+        );
+    }
+
+    // The acceptance and throughput report: only the moves of the
+    // ensemble (NVT: translations only - no swap, no volume, no
+    // insertion/removal rows).
+    for line in [
+        "translation success",
+        "Attempted Moves",
+        "Accepted Moves",
+        "Atom Moves/s",
+        "Matom Moves/s",
+        "Cycles/hour",
+        "Wall Time",
+    ] {
+        assert!(stdout.contains(line), "missing run statistics line: {line}");
+    }
+    assert_eq!(report_values(&stdout, "Attempted Moves"), vec![256000.0]);
+    for absent in [
+        "swap success",
+        "volume success",
+        "insertion success",
+        "removal success",
+    ] {
+        assert!(
+            !stdout.contains(absent),
+            "NVT must not report the {absent} moves"
+        );
+    }
+
+    // The reproduction record of output.h5: the settings, the seed and
+    // the initial state.
+    let h5 = hdf5_pure::File::open(dir.join("output.h5")).unwrap();
+    let attrs = h5.group("input").unwrap().attrs().unwrap();
+    assert_eq!(
+        attrs["ensemble"],
+        hdf5_pure::AttrValue::String("NVT".into())
+    );
+    assert_eq!(attrs["random_seed"], hdf5_pure::AttrValue::U32(42));
+    assert_eq!(attrs["temperature_K"], hdf5_pure::AttrValue::F64(87.3));
+    let comp = h5.group("input/component_1").unwrap().attrs().unwrap();
+    assert_eq!(
+        comp["potential"],
+        hdf5_pure::AttrValue::String("LennardJones".into())
+    );
+    assert_eq!(comp["Epsilon_K"], hdf5_pure::AttrValue::F64(119.8));
+
+    // The initial configuration: every particle's position and species
+    // of the state the cycle loop started from.
+    let box1 = h5.group("input/initial_state/box_1").unwrap();
+    assert_eq!(
+        box1.attrs().unwrap()["npart"],
+        hdf5_pure::AttrValue::U64(256)
+    );
+    let positions = h5
+        .dataset("input/initial_state/box_1/positions_A")
+        .unwrap()
+        .read_f64()
+        .unwrap();
+    assert_eq!(positions.len(), 3 * NPART);
+    for c in &positions {
+        assert!((0.0..=LIQUID_BOX.parse::<f64>().unwrap()).contains(c));
+    }
+    let species = h5
+        .dataset("input/initial_state/box_1/species")
+        .unwrap()
+        .read_u32()
+        .unwrap();
+    assert_eq!(species, vec![0; NPART]);
 }
 
 #[test]
@@ -353,13 +528,25 @@ fn muvt_ensemble() {
         ),
         ARGON_LJ,
     );
-    let (dir, _) = run_case(
+    let (dir, stdout) = run_case(
         "muvt",
         &input,
         &["traject.xyz", "results.csv", "coordnew.xyz"],
         false,
     );
     let (_, npart) = check_coordnew(&dir.join("coordnew.xyz"));
+    // The muVT acceptance report carries the insertion and removal
+    // moves (one box - no second column), and none of the move types
+    // the ensemble does not run.
+    for row in ["insertion success", "removal success"] {
+        assert_eq!(report_values(&stdout, row).len(), 1, "muVT has one box");
+    }
+    for absent in ["swap success", "volume success"] {
+        assert!(
+            !stdout.contains(absent),
+            "muVT must not report the {absent} moves"
+        );
+    }
     // The muVT simulation must have inserted particles.
     let stdout = std::fs::read_to_string(dir.join("results.csv")).unwrap();
     let final_density: f64 = stdout
@@ -394,7 +581,7 @@ fn gibbs_ensemble() {
         box_json("30.0", "200.0", volume)
     );
     let input = json("Gibbs", NPART, &systems, ARGON_LJ);
-    let (dir, _) = run_case(
+    let (dir, stdout) = run_case(
         "gibbs",
         &input,
         &[
@@ -406,6 +593,23 @@ fn gibbs_ensemble() {
         ],
         false,
     );
+    // The acceptance report is one table row per move type, the two
+    // boxes side by side (the swaps attributed to the donor box, the
+    // joint volume move counted in both).
+    for row in ["translation success", "swap success", "volume success"] {
+        assert_eq!(
+            report_values(&stdout, row).len(),
+            2,
+            "a Gibbs row must hold both boxes"
+        );
+    }
+    // The muVT-only move types have no row here.
+    for absent in ["insertion success", "removal success"] {
+        assert!(
+            !stdout.contains(absent),
+            "Gibbs must not report the {absent} moves"
+        );
+    }
     let (box1, n1) = check_coordnew(&dir.join("coordnew_1.xyz"));
     let (box2, n2) = check_coordnew(&dir.join("coordnew_2.xyz"));
     assert_eq!(n1 + n2, NPART, "the two boxes must hold all particles");
@@ -522,7 +726,7 @@ fn restart_from_pdb_into_xyz() {
     let out = run_mc(&dir, &second, false);
     let stdout = assert_ok(&out, "restart from PDB");
     assert!(stdout.contains("Read Coordinates From Disk"));
-    assert!(stdout.contains(&format!("Npbox 1              : {LIQUID_N}")));
+    assert_eq!(report_values(&stdout, "Npbox"), vec![LIQUID_N as f64]);
     let (_, npart) = check_coordnew(&dir.join("coordnew.xyz"));
     assert_eq!(npart, LIQUID_N);
 }
@@ -591,7 +795,7 @@ fn restart_from_coordold() {
     let out = run_mc(&dir, &restart, false);
     let stdout = assert_ok(&out, "restart");
     assert!(stdout.contains("Read Coordinates From Disk"));
-    assert!(stdout.contains(&format!("Npbox 1              : {LIQUID_N}")));
+    assert_eq!(report_values(&stdout, "Npbox"), vec![LIQUID_N as f64]);
 }
 
 #[cfg(feature = "profiling")]
@@ -874,11 +1078,10 @@ fn binary_mixture_nvt_and_restart() {
     // force field (a swapped assignment would change the energy).
     let final_energy = stdout
         .lines()
-        .rfind(|l| l.starts_with("Energy               : "))
-        .and_then(|l| l.split(':').nth(1))
-        .and_then(|t| t.split_whitespace().next())
-        .unwrap()
-        .parse::<f64>()
+        .filter(|l| columns(l).first() == Some(&"Energy"))
+        .last()
+        .and_then(|l| columns(l).get(2).copied())
+        .and_then(|t| t.parse::<f64>().ok())
         .unwrap();
 
     std::fs::copy(dir.join("coordnew.xyz"), dir.join("coordold.xyz")).unwrap();
@@ -889,14 +1092,12 @@ fn binary_mixture_nvt_and_restart() {
     let out = run_mc(&dir, &restart, true);
     let stdout = assert_ok(&out, "restart");
     assert!(stdout.contains("Read Coordinates From Disk"));
-    assert!(stdout.contains("Npbox 1              : 256"));
+    assert_eq!(report_values(&stdout, "Npbox"), vec![256.0]);
     let restart_energy = stdout
         .lines()
-        .find(|l| l.starts_with("Initial Energy Box 1 : "))
-        .and_then(|l| l.split(':').nth(1))
-        .and_then(|t| t.split_whitespace().next())
-        .unwrap()
-        .parse::<f64>()
+        .find(|l| columns(l).first() == Some(&"Energy"))
+        .and_then(|l| columns(l).get(2).copied())
+        .and_then(|t| t.parse::<f64>().ok())
         .unwrap();
     assert!(
         (final_energy - restart_energy).abs() < 1e-6 * (1.0 + final_energy.abs()),

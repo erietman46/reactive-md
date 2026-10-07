@@ -4,13 +4,13 @@
 //! - `System::epart`: the full O(N) scan (the pre-list inner loop,
 //!   still the path of the test insertions in small boxes).
 //! - `System::epart_list`: the same probe gathered over the Verlet
-//!   neighbor list (the inner loop of the displacement moves,
+//!   neighbor list (the inner loop of the translation moves,
 //!   performance TODO item 3).
 //! - `verlet-rebuild`: one full neighbor-list rebuild (the cell-grid
 //!   counting sort plus the neighbor collection).
 //! - `System::etot`: the total energy of a box (O(N^2) per call), the
 //!   inner loop of the volume moves.
-//! - `Ensemble::move_particle`: one displacement trial (list-based,
+//! - `Ensemble::translation`: one translation trial (list-based,
 //!   rebuilds amortized inside the sweep).
 //! - a Gibbs ensemble sweep (one particle swap and one volume change).
 //! - `RadialSampler::sample`: histogramming all pairs (O(N^2)).
@@ -97,7 +97,7 @@ fn bench_move_sweep(c: &mut Criterion) {
         c.bench_function(format!("move-sweep/{n}-particles").as_str(), |b| {
             b.iter(|| {
                 for _ in 0..n {
-                    ens.move_particle(&mut av, black_box(0.5));
+                    ens.translation(&mut av, black_box(0.5));
                 }
             });
         });

@@ -7,7 +7,7 @@
   "Systems": [
     {
       "Type": "Box",
-      "BoxLengths": [30.0, 30.0, 30.0],
+      "BoxLengths": [50.0, 50.0, 50.0],
       "ExternalTemperature": 300.0
     }
   ],

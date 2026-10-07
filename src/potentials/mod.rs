@@ -99,6 +99,63 @@ impl ForceField {
         }
     }
 
+    /// The name of the potential (the input's `Potential` key) with its
+    /// full parameter list - the `Parameters` of the input, under their
+    /// input names and in their input units: the complete summary the
+    /// stdout header prints and the reproduction record of `output.h5`
+    /// stores. A potential rebuilt from these numbers is exactly the
+    /// simulated one (the derived values - the Wang-Frenkel wells and
+    /// curvatures of a Kick potential - follow from its `new`).
+    pub fn describe(&self) -> (String, Vec<(&'static str, f64, &'static str)>) {
+        match self {
+            ForceField::LennardJones(lj) => (
+                "LennardJones".to_string(),
+                vec![
+                    ("Epsilon", lj.epsilon, "K"),
+                    ("Sigma", lj.sigma, "A"),
+                    ("Cutoff", lj.cutoff, "A"),
+                ],
+            ),
+            ForceField::WangFrenkel(wf) => (
+                "WangFrenkel".to_string(),
+                vec![
+                    ("Epsilon", wf.epsilon, "K"),
+                    ("Sigma", wf.sigma, "A"),
+                    ("Cutoff", wf.cutoff, "A"),
+                ],
+            ),
+            ForceField::Kick(k) => {
+                let mut params = vec![
+                    ("BondDistance", k.bond_distance, "A"),
+                    ("BondDepth", k.bond_depth, "K"),
+                ];
+                match k.bond {
+                    kick::KickBond::Morse { beta } => params.push(("BondBeta", beta, "1/A")),
+                    kick::KickBond::WangFrenkel { cutoff_ratio } => {
+                        params.push(("BondCutoffRatio", cutoff_ratio, ""));
+                    }
+                }
+                params.extend([
+                    ("BarrierSigma", k.barrier_distance, "A"),
+                    ("BarrierHeight", k.barrier_height, "K"),
+                    ("BarrierCurvature", k.barrier_curvature, "K/A^2"),
+                    ("Epsilon", k.dispersion_depth, "K"),
+                    ("Sigma", k.dispersion_wf.sigma, "A"),
+                    ("Cutoff", k.dispersion_wf.cutoff, "A"),
+                    ("CoordinationStrength", k.coordination.lambda, "K"),
+                    ("SwitchCutoff", k.coordination.cutoff, "A"),
+                    ("SwitchWidth", k.coordination.width, "A"),
+                    ("PenaltyWidth", k.coordination.delta, ""),
+                ]);
+                let name = match k.bond {
+                    kick::KickBond::Morse { .. } => "KickMorse",
+                    kick::KickBond::WangFrenkel { .. } => "KickWF",
+                };
+                (name.to_string(), params)
+            }
+        }
+    }
+
     /// The pair force field of two particles, with the Lorentz-Berthelot
     /// combining rules: `epsilon_ij = sqrt(epsilon_i * epsilon_j)`,
     /// `sigma_ij = (sigma_i + sigma_j)/2` and the smaller of the two
@@ -254,6 +311,7 @@ impl PairPotential {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coordination::CoordinationPenalty;
 
     #[test]
     fn default_force_field_is_the_pure_lj_fluid() {
@@ -347,5 +405,82 @@ mod tests {
         let mixed = ForceField::combine(&components[0].force_field, &components[1].force_field);
         assert_eq!(table[0][1], PairPotential::of(&mixed));
         assert_eq!(table[0][1].cutoff(), 8.5); // the smaller cut-off
+    }
+
+    /// The parameter of `params` named `name` (the input key).
+    fn param(ff: &ForceField, name: &str) -> f64 {
+        let (_, params) = ff.describe();
+        let &(n, value, _) = params
+            .iter()
+            .find(|&&(n, _, _)| n == name)
+            .unwrap_or_else(|| panic!("no parameter {name} in {:?}", params));
+        assert_eq!(n, name);
+        value
+    }
+
+    #[test]
+    fn describe_reports_the_input_names_and_values() {
+        // Lennard-Jones: the three input parameters.
+        let lj = ForceField::lennard_jones(119.8, 3.405, 8.5);
+        assert_eq!(lj.describe().0, "LennardJones");
+        assert_eq!(param(&lj, "Epsilon"), 119.8);
+        assert_eq!(param(&lj, "Sigma"), 3.405);
+        assert_eq!(param(&lj, "Cutoff"), 8.5);
+
+        // Wang-Frenkel: the same three.
+        let wf = ForceField::wang_frenkel(50.0, 3.0, 8.0);
+        assert_eq!(wf.describe().0, "WangFrenkel");
+        assert_eq!(param(&wf, "Epsilon"), 50.0);
+
+        // A Kick potential: its full input form, Morse bond variant -
+        // the bond, barrier, dispersion and penalty parameters.
+        let kick = ForceField::Kick(Box::new(
+            Kick::new(
+                kick::KickBond::Morse { beta: 1.5 },
+                1.7,
+                120.0,
+                2.6,
+                1500.0,
+                None,
+                44.0,
+                3.0,
+                7.0,
+                CoordinationPenalty::new(200.0, 2.2, 0.3, 0.5),
+            )
+            .unwrap(),
+        ));
+        assert_eq!(kick.describe().0, "KickMorse");
+        assert_eq!(param(&kick, "BondDistance"), 1.7);
+        assert_eq!(param(&kick, "BondDepth"), 120.0);
+        assert_eq!(param(&kick, "BondBeta"), 1.5);
+        assert_eq!(param(&kick, "BarrierSigma"), 2.6);
+        assert_eq!(param(&kick, "BarrierHeight"), 1500.0);
+        assert!(param(&kick, "BarrierCurvature") > 0.0);
+        assert_eq!(param(&kick, "Epsilon"), 44.0);
+        assert_eq!(param(&kick, "Sigma"), 3.0);
+        assert_eq!(param(&kick, "Cutoff"), 7.0);
+        assert_eq!(param(&kick, "CoordinationStrength"), 200.0);
+        assert_eq!(param(&kick, "SwitchCutoff"), 2.2);
+        assert_eq!(param(&kick, "SwitchWidth"), 0.3);
+        assert_eq!(param(&kick, "PenaltyWidth"), 0.5);
+
+        // The Wang-Frenkel bond variant reports the cutoff ratio.
+        let kick_wf = ForceField::Kick(Box::new(
+            Kick::new(
+                kick::KickBond::WangFrenkel { cutoff_ratio: 1.8 },
+                1.7,
+                120.0,
+                2.6,
+                1500.0,
+                None,
+                44.0,
+                3.0,
+                7.0,
+                CoordinationPenalty::new(200.0, 2.2, 0.3, 0.5),
+            )
+            .unwrap(),
+        ));
+        assert_eq!(kick_wf.describe().0, "KickWF");
+        assert_eq!(param(&kick_wf, "BondCutoffRatio"), 1.8);
     }
 }

@@ -39,7 +39,7 @@ const EQUIL_DELTA: f64 = 0.5;
 
 impl Ensemble {
     /// Generate an initial configuration: random particle positions
-    /// followed by Monte Carlo displacements to remove initial overlaps
+    /// followed by Monte Carlo translation moves to remove initial overlaps
     /// (FORTRAN `Subroutine Init`). The systems are emptied first and
     /// `counts[s]` particles of species `s` are distributed over the
     /// boxes; every particle gets the component of its species. A Kick
@@ -76,7 +76,7 @@ impl Ensemble {
             }
         }
 
-        // Monte Carlo displacements to remove initial overlaps.
+        // Monte Carlo translation moves to remove initial overlaps.
         // Note: like init.f, these moves are accepted with
         // exp(-0.5*(Unew-Uold)) (temperature 2).
         for _ in 0..npart * 50 {

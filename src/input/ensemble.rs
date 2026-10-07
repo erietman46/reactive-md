@@ -18,21 +18,21 @@ pub enum SimulationType {
 // in `crate::system`.
 #[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnsembleKind {
-    /// One box of fixed volume: particle displacements only.
+    /// One box of fixed volume: particle translations only.
     #[serde(rename = "NVT")]
     Nvt,
-    /// One box coupled to a pressure bath: particle displacements plus
+    /// One box coupled to a pressure bath: particle translations plus
     /// volume moves that drive the box towards `ExternalPressure`.
     #[serde(rename = "NPT")]
     Npt,
-    /// The grand-canonical ensemble: particle displacements plus
+    /// The grand-canonical ensemble: particle translations plus
     /// insertions and removals that drive the particle count towards
     /// the fugacity. Only with the cargo feature `muvt` (without it an
     /// input with "Ensemble": "MuVT" is rejected).
     #[cfg(feature = "muvt")]
     #[serde(rename = "MuVT")]
     Muvt,
-    /// Two boxes sharing a fixed total volume: particle displacements
+    /// Two boxes sharing a fixed total volume: particle translations
     /// in both, particle swaps between them, and volume moves that
     /// redistribute the total volume between them.
     Gibbs,
@@ -67,6 +67,11 @@ impl EnsembleKind {
         return self == EnsembleKind::Muvt;
         #[cfg(not(feature = "muvt"))]
         false
+    }
+
+    /// Whether this is the two-box Gibbs ensemble.
+    pub fn is_gibbs(self) -> bool {
+        self == EnsembleKind::Gibbs
     }
 
     /// Number of simulation boxes: 2 for the Gibbs ensemble, 1 otherwise.

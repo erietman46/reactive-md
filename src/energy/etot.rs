@@ -327,13 +327,13 @@ mod tests {
         assert!((u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()));
         assert!((v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
 
-        // A drifted-but-fresh list (accepted displacement moves eat the
+        // A drifted-but-fresh list (accepted translation moves eat the
         // skin budget).
         let mut ens = argon(64, 60.0);
         jitter(&mut ens, &mut Mt::new(9), 2.0);
         let mut av = [0.0; 2];
         for _ in 0..1000 {
-            ens.move_particle(&mut av, 0.5);
+            ens.translation(&mut av, 0.5);
         }
         let sys = &ens.systems[0];
         let (v_l, u_l) = sys.etot_list(1.0);

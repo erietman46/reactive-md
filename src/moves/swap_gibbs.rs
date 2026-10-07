@@ -90,10 +90,12 @@ impl Ensemble {
         let laccept = accept(&mut self.rng, factor);
 
         av[1] += 1.0;
+        self.systems[idel].stats.swap[1] += 1.0;
 
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
+            self.systems[idel].stats.swap[0] += 1.0;
 
             // Commit the neighbor counts while the indices still hold,
             // then move the particle from box `idel` to box `iadd`; it
@@ -238,7 +240,7 @@ mod tests {
         let (mut avd, mut avs) = ([0.0; 2], [0.0; 2]);
         for _ in 0..400 {
             for _ in 0..5 {
-                s.move_particle(&mut avd, 0.8);
+                s.translation(&mut avd, 0.8);
             }
             s.swap_gibbs(&mut avs);
         }

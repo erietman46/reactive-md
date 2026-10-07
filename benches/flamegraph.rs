@@ -52,7 +52,7 @@ fn main() {
         while start.elapsed() < std::time::Duration::from_millis(2500) {
             // One NVT cycle: 256 trial moves, then the observables.
             for _ in 0..256 {
-                ens.move_particle(&mut av, 0.5);
+                ens.translation(&mut av, 0.5);
             }
             sampler.sample(&ens, 1);
             radial.sample(&ens);

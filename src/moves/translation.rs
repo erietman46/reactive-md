@@ -1,4 +1,5 @@
-//! Port of `FORTRAN/Source/move.f`: displace a randomly selected particle.
+//! Port of `FORTRAN/Source/move.f`: the translation of a randomly
+//! selected particle (the translation move, RASPA3's wording).
 //!
 //! The pair energies of the trial come from the Verlet neighbor list
 //! (`crate::neighbors`): the trial displacement stays inside the skin of
@@ -7,17 +8,17 @@
 use crate::moves::accept::accept;
 use crate::system::Ensemble;
 
-/// Acceptance rule of a displacement: `exp(-beta (U_new - U_old))`.
+/// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
 #[inline]
-pub fn displacement_factor(beta: f64, uold: f64, unew: f64) -> f64 {
+pub fn translation_factor(beta: f64, uold: f64, unew: f64) -> f64 {
     (-beta * (unew - uold)).exp()
 }
 
 impl Ensemble {
-    /// Displace a randomly selected particle. `av` accumulates the
+    /// Translate a randomly selected particle. `av` accumulates the
     /// acceptance statistics: `av[0]` accepted, `av[1]` attempted
     /// (FORTRAN arguments `Av1`, `Av2`).
-    pub fn move_particle(&mut self, av: &mut [f64; 2], delta: f64) {
+    pub fn translation(&mut self, av: &mut [f64; 2], delta: f64) {
         if self.npart() == 0 {
             return;
         }
@@ -62,14 +63,16 @@ impl Ensemble {
 
         let laccept = accept(
             &mut self.rng,
-            displacement_factor(self.beta, uold, unew + dcoord),
+            translation_factor(self.beta, uold, unew + dcoord),
         );
 
         av[1] += 1.0;
+        self.systems[isys].stats.translation[1] += 1.0;
 
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
+            self.systems[isys].stats.translation[0] += 1.0;
 
             // The physical displacement is the trial offset (the wrap
             // back into the box does not change any pair distance);
@@ -91,7 +94,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::displacement_factor;
+    use super::translation_factor;
     use crate::moves::testing::refresh;
     use crate::system::Ensemble;
     use crate::system::distance;
@@ -112,16 +115,16 @@ mod tests {
 
     #[test]
     fn acceptance_rule_is_the_boltzmann_factor_of_the_energy_change() {
-        assert_eq!(displacement_factor(0.5, 1.0, 3.0), (-1.0f64).exp());
-        assert_eq!(displacement_factor(0.5, 3.0, 1.0), 1.0f64.exp());
-        assert_eq!(displacement_factor(2.0, -4.0, -4.0), 1.0);
+        assert_eq!(translation_factor(0.5, 1.0, 3.0), (-1.0f64).exp());
+        assert_eq!(translation_factor(0.5, 3.0, 1.0), 1.0f64.exp());
+        assert_eq!(translation_factor(2.0, -4.0, -4.0), 1.0);
     }
 
     #[test]
     fn zero_particles_is_a_no_op() {
         let mut s = test_ensemble(0, 8.0, 1.0, 1);
         let mut av = [0.0; 2];
-        s.move_particle(&mut av, 0.5);
+        s.translation(&mut av, 0.5);
         assert_eq!(av, [0.0, 0.0]);
     }
 
@@ -133,7 +136,7 @@ mod tests {
         let etotal: Vec<f64> = s.systems.iter().map(|sys| sys.etotal).collect();
         let mut av = [0.0; 2];
         for _ in 0..50 {
-            s.move_particle(&mut av, 0.0);
+            s.translation(&mut av, 0.0);
         }
         assert_eq!(av, [50.0, 50.0]); // factor exp(0) = 1 is always accepted
         assert_eq!(positions(&s), before);
@@ -149,12 +152,12 @@ mod tests {
         refresh(&mut s);
         let mut av = [0.0; 2];
         for _ in 0..500 {
-            s.move_particle(&mut av, 0.5);
+            s.translation(&mut av, 0.5);
         }
         assert_eq!(av[1], 500.0);
         assert!(av[0] > 0.0);
         // Incrementally updated energies must match a full recomputation.
-        check_running_energy(&s, 1e-8, "displacement");
+        check_running_energy(&s, 1e-8, "translation");
         // Coordinates stay inside the box.
         for sys in &s.systems {
             for p in &sys.particles {
@@ -170,13 +173,13 @@ mod tests {
         let mut s = test_ensemble(4, 8.0, 0.7, 9);
         let mut av = [0.0; 2];
         for n in 1..=100 {
-            s.move_particle(&mut av, 2.0);
+            s.translation(&mut av, 2.0);
             assert_eq!(av[1], f64::from(n));
         }
     }
 
     #[test]
-    fn displacements_sample_the_boltzmann_pair_distribution() {
+    fn translations_sample_the_boltzmann_pair_distribution() {
         // Detailed balance check: two LJ particles (epsilon = T, sigma = 1,
         // cut-off 2.5, box 6), so the minimum-image distance r < L/2 has
         // P(r) ~ r^2 exp(-u(r)/T). Compared: the fraction of r < 1.5
@@ -201,7 +204,7 @@ mod tests {
         let mut av = [0.0; 2];
         let (mut near, mut inside) = (0.0, 0.0);
         for step in 0..400_000 {
-            s.move_particle(&mut av, 1.0);
+            s.translation(&mut av, 1.0);
             if step < 10_000 {
                 continue;
             }
@@ -225,20 +228,20 @@ mod tests {
     }
 
     #[test]
-    fn kick_displacements_keep_energy_and_coordination_exact() {
+    fn kick_translations_keep_energy_and_coordination_exact() {
         // A Kick liquid: bonds form and break, the running energy (pair +
         // coordination) and every running coordination number stay equal
         // to a full recount.
         let mut s = test_kick_ensemble(&[60], 14.0, 300.0, 3);
         let mut av = [0.0; 2];
         for step in 0..3000 {
-            s.move_particle(&mut av, 0.8);
+            s.translation(&mut av, 0.8);
             if step % 500 == 0 {
-                check_kick_running_state(&s, "displacement");
+                check_kick_running_state(&s, "translation");
             }
         }
         assert!(av[0] > 100.0, "the moves must be accepted: {av:?}");
-        check_kick_running_state(&s, "displacement");
+        check_kick_running_state(&s, "translation");
         assert!(
             s.systems[0].mean_coordination() > 0.0,
             "some bonds must form"
@@ -246,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn kick_displacements_sample_the_boltzmann_pair_distribution() {
+    fn kick_translations_sample_the_boltzmann_pair_distribution() {
         // Detailed balance check with the coordination penalty in the
         // acceptance: two Kick particles in a 13 A box at 300 K, so the
         // pair distance r < L/2 has P(r) ~ r^2 exp(-(u(r) + E_c(r))/T)
@@ -273,7 +276,7 @@ mod tests {
         let mut av = [0.0; 2];
         let (mut bonded, mut inside) = (0.0, 0.0);
         for step in 0..600_000 {
-            s.move_particle(&mut av, 1.0);
+            s.translation(&mut av, 1.0);
             if step < 10_000 {
                 continue;
             }
@@ -301,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn kick_displacements_sample_the_trimer_penalty() {
+    fn kick_translations_sample_the_trimer_penalty() {
         // Detailed balance check of the coordination penalty, which only a
         // trimer feels: three Kick particles in an 8.5 A box at 300 K. The
         // observable is the trimer fraction, the probability that some
@@ -335,7 +338,7 @@ mod tests {
         let mut av = [0.0; 2];
         let (mut trimers, mut n) = (0.0, 0.0);
         for step in 0..3_000_000 {
-            s.move_particle(&mut av, 1.5);
+            s.translation(&mut av, 1.5);
             if step >= 20_000 {
                 n += 1.0;
                 if trimer(&s.systems[0]) {

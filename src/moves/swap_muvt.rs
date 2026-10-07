@@ -93,10 +93,12 @@ impl Ensemble {
         let laccept = accept(&mut self.rng, factor);
 
         av[1] += 1.0;
+        self.systems[0].stats.insertion[1] += 1.0;
 
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
+            self.systems[0].stats.insertion[0] += 1.0;
 
             let mut particle = self.components[species].make_particle(position, species);
             particle.cn_old = cn_new;
@@ -129,6 +131,7 @@ impl Ensemble {
         let position = self.systems[0].particles[ipart].position;
 
         av[1] += 1.0;
+        self.systems[0].stats.removal[1] += 1.0;
 
         // The probe is the removed particle, of its own species:
         // gathered over its Verlet-list neighbors.
@@ -155,6 +158,7 @@ impl Ensemble {
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
+            self.systems[0].stats.removal[0] += 1.0;
 
             let sys = &mut self.systems[0];
             sys.etotal -= uold;
@@ -275,6 +279,29 @@ mod tests {
     }
 
     #[test]
+    fn muvt_counts_insertions_and_removals_separately() {
+        // The per-box statistics split the swap moves into their
+        // insertion and removal counts; their sum is the swap total.
+        let mut s = test_ensemble(20, 8.0, 0.7, 42);
+        refresh(&mut s);
+        let mut avi = [0.0; 2];
+        let mut avr = [0.0; 2];
+        for _ in 0..500 {
+            if s.npart().is_multiple_of(2) {
+                s.swap_add(&mut avi, &[1.0]);
+            } else {
+                s.swap_rem(&mut avr, &[1.0]);
+            }
+        }
+        assert_eq!(s.systems[0].stats.insertion, avi);
+        assert_eq!(s.systems[0].stats.removal, avr);
+        assert!(
+            avi[1] > 0.0 && avr[1] > 0.0,
+            "both move types must have run"
+        );
+    }
+
+    #[test]
     fn muvt_mixture_insertions_carry_their_species() {
         // 4 Ar + 4 Xe at 200 K in a dilute box; a high fugacity for both
         // species inserts both.
@@ -347,7 +374,7 @@ mod tests {
         let (mut avd, mut avs) = ([0.0; 2], [0.0; 2]);
         for _ in 0..600 {
             for _ in 0..5 {
-                s.move_particle(&mut avd, 0.8);
+                s.translation(&mut avd, 0.8);
             }
             if s.random() < 0.5 {
                 s.swap_add(&mut avs, &fugacity);

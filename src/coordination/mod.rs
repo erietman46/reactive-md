@@ -521,7 +521,7 @@ mod tests {
                 // particles past the skin: the lists must rebuild
                 // themselves in between.
                 for _ in 0..20_000 {
-                    s.move_particle(&mut avd, delta);
+                    s.translation(&mut avd, delta);
                 }
                 s.swap_gibbs(&mut avs);
                 s.volume_gibbs(&mut avv, 150.0);

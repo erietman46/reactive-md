@@ -5,7 +5,7 @@ Gibbs-ensemble Monte Carlo: The original Lennard-Jones reduced units code
 now supports real units Lennard-Jones or Wang-Frenkel
 potentials (also mixtures) and the reactive Kick bond-barrier-dispersion
 potentials with a coordination penalty, in cubic boxes, with
-displacement, particle swap and volume moves, and the matching ensemble
+translation, particle swap and volume moves, and the matching ensemble
 averages.
 
 > **muVT is a cargo feature, off by default.** The grand-canonical (muVT)
@@ -115,9 +115,59 @@ A run writes:
 | `rho.csv`       | density histogram (NpT and Gibbs)                    | A^-3                 |
 | `radial.csv`    | radial distribution function g(r) to the cut-off (optional `WriteRadial`, any ensemble) | r in A, g dimensionless |
 | `radial_long.csv` | full-range g(r) to half the box (optional `WriteRadialLong`, fixed-box ensembles only) | r in A, g dimensionless |
-| `output.h5`     | the tables above as HDF5 groups                | as above, `unit` attributes |
+| `output.h5`     | the tables above as HDF5 groups, plus the `input` group (the reproduction record of the run) | as above, `unit` attributes |
 | `traject.xyz`   | movie trajectory (XYZ or PDB, via molio)             | A                    |
 | `coordnew*.xyz` | final coordinates, one file per box                  | A                    |
+
+The stdout report of a run is sectioned, every section under a
+`====` header: `<ENSEMBLE> Ensemble`, `Input`, `Initial
+Configuration`, `Initial State`, `Averages`, `Run Statistics` and
+`Final State`. All per-box outputs are real tables: a header row
+(`Quantity`, `Unit`, one `Box n` column per system, `Description`),
+a rule, then one vertically aligned row per quantity - every box its
+own column, the values right-aligned in one width per table. A
+single-box run prints only the `Box 1` column and nothing about
+box 2. The values print with six decimals (integral counts plain,
+extreme magnitudes in scientific notation); the full-precision
+numbers live in `results.csv` and `output.h5`. The `Input` section prints every setting of the
+input file: the cycle counts, the temperature, pressure and box
+lengths, the move probabilities (raw as given and normalized as they
+run), the sampling frequency, the RNG seed the run actually uses (a
+wall-clock seed is printed like an input `RandomSeed`), the coordinate
+files and their formats, and every component with its mass, creation
+count, fugacity and its full force field (the potential and every
+parameter under its input name). The `Initial State` section summarizes
+the state the cycle loop starts from, per box: box lengths, particle
+counts (total, per box and per species), densities, energies, virials
+and (Kick) the mean coordination. The `Averages` section lists the
+ensemble averages (`<E> [K]`, `<P> [Pa]`, ...) the same way. The `Run
+Statistics` section prints the success rate of every move the ensemble
+actually runs - `translation success [%]`, plus `swap success [%]`
+(Gibbs, counted in the donor box), `insertion success [%]` /
+`removal success [%]` (muVT) and `volume success [%]` (NpT and Gibbs;
+the joint Gibbs exchange counts in both boxes); a move type the
+ensemble does not run gets no row - together with the wall-clock
+throughput: the attempted and accepted trial moves per box, atom
+moves/s, Matom moves/s, cycles/hour and the wall time of the cycle
+loop. The `Final State` section is the end-of-run energy check: the
+final geometry and the running bookkeeping against the full
+recomputation, per box (`Energy Diff [%]`, ...).
+
+The `input` group of `output.h5` is the exact reproduction record of
+the run: the scalar settings as attributes of the group (under their
+input names with the unit, e.g. `temperature_K`, `random_seed`), one
+subgroup per component (`component_1`, ...) holding its name, mass,
+creation count, fugacity and full force field (the potential and every
+parameter as attributes, e.g. `Epsilon_K`), and the `initial_state`
+subgroup with one subgroup per box (`initial_state/box_1`, ...) holding
+the box length and the `positions_A` (flat `x, y, z` per particle) and
+`species` datasets of the configuration the cycle loop started from,
+plus the code version. With the same code, the record reproduces the
+run bit for bit: rebuild the input JSON from the attributes, restart
+from `initial_state` (or, from scratch, let the recorded seed regenerate
+the same initial configuration). In Python:
+`h5py.File("output.h5")["input"].attrs["random_seed"]`,
+`h5py.File("output.h5")["input/initial_state/box_1/positions_A"][:]`.
 
 The tables `results`, `rho` and `radial` are written as `.csv` files
 and/or as groups of `output.h5`, chosen with the optional input field
@@ -192,10 +242,10 @@ cargo test --test performance -- --nocapture     # timing report as a test (debu
 
 Benchmarked functions (`benches/mc.rs`, argon at liquid density, at
 256, 1024 and 2048 particles): `System::epart` (the O(N) full scan),
-`System::epart_list` (the Verlet-list gather of the displacement
+`System::epart_list` (the Verlet-list gather of the translation
 moves, `src/neighbors/`), `verlet-rebuild` (one full list rebuild),
 `System::etot` (O(N^2), the inner loop of the volume moves), an
-N-trial displacement sweep, Gibbs sweeps (2x128 and 2x512 particles)
+N-trial translation sweep, Gibbs sweeps (2x128 and 2x512 particles)
 and `RadialSampler::sample`. The timing test prints us/call and
 Mpair-evals/s; its assertions only guard against catastrophic
 regressions. Note that at 256 particles (and in the reduced-unit
@@ -333,7 +383,7 @@ cargo test --test memory -- --nocapture
 ```
 
 `tests/memory.rs` installs a counting global allocator and verifies
-that the displacement hot loop does not allocate at all, that the
+that the translation hot loop does not allocate at all, that the
 volume moves only allocate their position snapshot (~1 allocation per
 move), and that ensembles return every byte when dropped (leak check
 after each phase). It also reports the peak memory of a 256-particle
@@ -347,7 +397,7 @@ profile; the workload follows the driver at its natural ratio). The
 compute time splits as:
 
 ```
-epart  ~75%  (49% via the displacement moves, 26% via the Widom
+epart  ~75%  (49% via the translation moves, 26% via the Widom
               insertions of sample_mu)
 radial ~20%  (RadialSampler::sample, O(N^2) pair histogram)
 etot    ~3%  (the inner loop of the volume moves)
@@ -479,7 +529,7 @@ cost is real work, and removing it is exactly item 1.
    `examples/nvt.json`; the pre-list baseline first, then with the
    list; the "after" numbers re-measured on battery, the baseline on
    mains - treat the ratios as ~1.3x pessimistic): one 1024-particle
-   displacement sweep 11.18 -> ~12 ms, 2048 particles 34.5 -> ~25 ms
+   translation sweep 11.18 -> ~12 ms, 2048 particles 34.5 -> ~25 ms
    (1.4x); a single `epart` probe is 5-10x faster through the list
    (5.5 -> 1.1 us at 1024, 10.9 -> 1.1 us at 2048); a full rebuild
    costs ~8.5/22 ms and happens every few thousand moves; at 256
@@ -592,7 +642,7 @@ items 1, 2 and 4 remain open:
    - a **rotation move** for bonded molecules: displace the bonded
      partner of a molecule on a sphere/cone of the bond length around
      its partner, with the same Metropolis acceptance as the
-     displacement move - the plain displacement move samples a
+     translation move - the plain translation move samples a
      bonded partner's orientation poorly once the bond holds it near
      its partner.
 2. **Three-body force fields** (the step towards water and other
@@ -658,7 +708,7 @@ what was measured):
    geometries; their printed tables are the report for the maintainer,
    who updates the constants.
 
-   - `list_fraction_tuning_experiment` - the displacement sweep with
+   - `list_fraction_tuning_experiment` - the translation sweep with
      the list forced on (`max_list_fraction = 1`) vs off (`0` = the
      full scan), across skin widths whose list sphere spans 4-52% of
      the box, at 256, 1024 and 2048 particles. Measured (one WSL run,
@@ -731,7 +781,7 @@ src/
 │   │                    a statistical detailed-balance test
 │   ├── mod.rs           module index and shared test helpers
 │   ├── accept.rs        Metropolis acceptance test         (FORTRAN accept.f)
-│   ├── displacement.rs  displacement move                  (FORTRAN move.f)
+│   ├── translation.rs  translation move                   (FORTRAN move.f)
 │   ├── volume_npt.rs    NpT volume change                  (FORTRAN volume_npt.f)
 │   ├── volume_gibbs.rs  Gibbs volume exchange              (FORTRAN volume_gibbs.f)
 │   ├── swap_gibbs.rs    Gibbs particle swap                (FORTRAN swap_gibbs.f)
@@ -813,7 +863,10 @@ input.schema.json          JSON schema of input.json, generated (`mc --schema`)
 - **Random-number stream.** MT19937 via the `rand_mt` crate replaces the
   FORTRAN generators; the draw order of every move is preserved, so the
   port reproduces the FORTRAN trajectories for the same seed (a mixture
-  draws its species selection only when there is more than one). Runs are
+  draws its species selection only when there is more than one). Like
+  `ran_uniform.f`, which draws and prints ten random numbers when the
+  RNG starts, the port draws them too - silently, without the print -
+  so the stream matches the FORTRAN one draw for draw. Runs are
   seeded from the wall clock (like the FORTRAN `System_Clock`), or
   reproducibly with the optional `RandomSeed` input field.
 - **Sampling ratio.** The observables are sampled once per cycle of

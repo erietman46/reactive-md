@@ -10,6 +10,7 @@
 //! - `Ic = 4` -> [`Sampler::write`]
 
 use crate::io::table::Table;
+use crate::simulation::report;
 use crate::system::Ensemble;
 use crate::units;
 use std::io::Write;
@@ -147,10 +148,10 @@ impl Sampler {
         }
     }
 
-    /// The `<Mu>` lines of one box: one triplet per species. A single
+    /// The `<Mu>` rows of the table: one triplet per species. A single
     /// component keeps the unlabelled FORTRAN format; a mixture labels
-    /// each line with the component name, e.g. `<Mu[Ar] (Widom)>`.
-    fn write_mu_lines(&self, ens: &Ensemble, j: usize, out: &mut dyn Write) {
+    /// each row with the component name, e.g. `<Mu>[Ar] (Widom)`.
+    fn write_mu_rows(&self, ens: &Ensemble, nbox: usize, table: &mut report::BoxTable) {
         let single = ens.components.len() == 1;
         for (s, comp) in ens.components.iter().enumerate() {
             let tag = if single {
@@ -159,50 +160,81 @@ impl Sampler {
                 format!("[{}]", comp.name)
             };
             // The ideal-gas part uses the partial density of the species.
-            let mu = -(self.avmu1[s][j] / self.avmu2[s][j]).ln() / ens.beta;
-            let mu_ig = ((self.avn[s][j] / self.av2) / (self.av1[3][j] / self.av2)).ln() / ens.beta;
-            writeln!(out, "{:<21}: {} K", format!("<Mu>{tag} (Widom)"), mu).unwrap();
-            writeln!(
-                out,
-                "{:<21}: {} K",
-                format!("<Mu>{tag}_Excess (Widom)"),
-                mu - mu_ig
-            )
-            .unwrap();
-            writeln!(out, "{:<21}: {} K", format!("<Mu>{tag}_IG"), mu_ig).unwrap();
+            let mu_ig = |j: usize| {
+                ((self.avn[s][j] / self.av2) / (self.av1[3][j] / self.av2)).ln() / ens.beta
+            };
+            let mu = |j: usize| -(self.avmu1[s][j] / self.avmu2[s][j]).ln() / ens.beta;
+            let per_box = |get: &dyn Fn(usize) -> f64| (0..nbox).map(get).collect::<Vec<f64>>();
+            table.row(
+                &format!("<Mu>{tag} (Widom)"),
+                "K",
+                &per_box(&mu),
+                "Widom-insertion chemical potential",
+            );
+            table.row(
+                &format!("<Mu>{tag}_Excess (Widom)"),
+                "K",
+                &per_box(&|j| mu(j) - mu_ig(j)),
+                "excess part of the chemical potential",
+            );
+            table.row(
+                &format!("<Mu>{tag}_IG"),
+                "K",
+                &per_box(&mu_ig),
+                "ideal-gas part of the chemical potential",
+            );
         }
     }
 
     /// `Ic = 4`: write the averages to `out` (the density histogram of
-    /// the NpT and Gibbs ensembles is [`Sampler::rho_table`]).
+    /// the NpT and Gibbs ensembles is [`Sampler::rho_table`]): the
+    /// per-box table of [`crate::simulation::report::BoxTable`] - a
+    /// header row, then one aligned row per quantity. The NVT ensemble
+    /// has no pressure and no chemical potential; box 2 exists only in
+    /// the Gibbs ensemble.
     pub fn write(&self, ens: &Ensemble, iensemble: usize, out: &mut dyn Write) {
         let av2 = self.av2;
-        writeln!(out).unwrap();
-        writeln!(out).unwrap();
         // Box 2 only in the Gibbs ensemble (`iensemble == 4`); the NVT
         // ensemble (`iensemble == 3`) has no pressure and chemical potential.
         let nbox = if iensemble == 4 { 2 } else { 1 };
-        for b in 0..nbox {
-            writeln!(out, "Averages Box {}", b + 1).unwrap();
-            writeln!(out).unwrap();
-            writeln!(out, "<E>                  : {} K", self.av1[0][b] / av2).unwrap();
-            if iensemble != 3 {
-                writeln!(
-                    out,
-                    "<P>                  : {} Pa",
-                    units::kelvin_per_a3_to_pressure_pa(self.av1[1][b] / av2)
-                )
-                .unwrap();
-            }
-            writeln!(out, "<Rho>                : {} A^-3", self.av1[2][b] / av2).unwrap();
-            writeln!(out, "<V>                  : {} A^3", self.av1[3][b] / av2).unwrap();
-            writeln!(out, "<N>                  : {}", self.av1[4][b] / av2).unwrap();
-            if iensemble != 3 {
-                self.write_mu_lines(ens, b, out);
-            }
-            writeln!(out).unwrap();
-            writeln!(out).unwrap();
+        let per_box = |get: &dyn Fn(usize) -> f64| (0..nbox).map(get).collect::<Vec<f64>>();
+        let mut table = report::BoxTable::new(nbox);
+        table.row(
+            "<E>",
+            "K",
+            &per_box(&|b| self.av1[0][b] / av2),
+            "mean total energy",
+        );
+        if iensemble != 3 {
+            table.row(
+                "<P>",
+                "Pa",
+                &per_box(&|b| units::kelvin_per_a3_to_pressure_pa(self.av1[1][b] / av2)),
+                "mean pressure",
+            );
         }
+        table.row(
+            "<Rho>",
+            "A^-3",
+            &per_box(&|b| self.av1[2][b] / av2),
+            "mean number density",
+        );
+        table.row(
+            "<V>",
+            "A^3",
+            &per_box(&|b| self.av1[3][b] / av2),
+            "mean volume",
+        );
+        table.row(
+            "<N>",
+            "",
+            &per_box(&|b| self.av1[4][b] / av2),
+            "mean particle count",
+        );
+        if iensemble != 3 {
+            self.write_mu_rows(ens, nbox, &mut table);
+        }
+        table.write(out);
     }
 
     /// The density histogram of the NpT and Gibbs ensembles: the bin
@@ -332,10 +364,22 @@ mod tests {
         let mut out = Vec::new();
         s.write(&ens, 1, &mut out);
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("Averages Box 1"));
-        assert!(text.contains("<E>                  : "));
+        // One aligned table row per quantity, one value per box
+        // (iensemble 1: one box, with the pressure and the chemical
+        // potential).
+        assert!(text.contains("Quantity"));
+        assert!(text.contains("Box 1"));
+        assert!(text.contains("<E>"));
+        assert!(text.contains("<P>"));
         assert!(text.contains("<Mu> (Widom)"));
-        assert!(!text.contains("Averages Box 2"));
+        // A single-box table has no Box 2 column and one value per row.
+        assert!(!text.contains("Box 2"));
+        let e = text.lines().find(|l| l.starts_with("<E>")).unwrap();
+        let values: Vec<f64> = e
+            .split_whitespace()
+            .filter_map(|t| t.parse().ok())
+            .collect();
+        assert_eq!(values.len(), 1, "a single-box row holds one value: {e}");
     }
 
     #[test]
@@ -349,7 +393,17 @@ mod tests {
         s.write(&ens, 4, &mut out);
         s.rho_table(&ens).write_csv(&mut rho).unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("Averages Box 2"));
+        // Both boxes side by side: one row, one value per box, and the
+        // header names them.
+        assert!(text.contains("Box 2"));
+        for row in ["<E>", "<P>", "<Rho>"] {
+            let line = text.lines().find(|l| l.starts_with(row)).unwrap();
+            let values: Vec<f64> = line
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect();
+            assert_eq!(values.len(), 2, "Gibbs must report both boxes: {line}");
+        }
         let rho_text = String::from_utf8(rho).unwrap();
         let mut all = rho_text.lines();
         assert_eq!(all.next(), Some("rho_A^-3,p_box1,p_box2"));

@@ -32,7 +32,7 @@
       ]
     },
     "InitializeFromScratch": {
-      "description": "Build the initial configuration (the default): place the\n`CreateNumberOfMolecules` particles of each component at random\npositions and remove the overlaps with a short run of\ndisplacement moves (a Kick potential starts from its monomers\nand dimers instead). When false, read the initial coordinates\nfrom `RestartFile` instead.",
+      "description": "Build the initial configuration (the default): place the\n`CreateNumberOfMolecules` particles of each component at random\npositions and remove the overlaps with a short run of\ntranslation moves (a Kick potential starts from its monomers\nand dimers instead). When false, read the initial coordinates\nfrom `RestartFile` instead.",
       "type": "boolean",
       "default": true
     },
@@ -171,13 +171,13 @@
           "type": "string"
         },
         "SwapProbability": {
-          "description": "The relative weight of the particle swap (Gibbs) or\ninsertion/removal (muVT) moves against the displacements; 0 (the\ndefault) turns them off. All components must share this value.",
+          "description": "The relative weight of the particle swap (Gibbs) or\ninsertion/removal (muVT) moves against the translations; 0 (the\ndefault) turns them off. All components must share this value.",
           "type": "number",
           "format": "double",
           "default": 0.0
         },
         "TranslationProbability": {
-          "description": "The relative weight of the displacement moves against the other\nmove types; the move weights are normalized by their sum. All\ncomponents must share this value.",
+          "description": "The relative weight of the translation moves against the other\nmove types; the move weights are normalized by their sum. All\ncomponents must share this value.",
           "type": "number",
           "format": "double",
           "default": 1.0
@@ -194,22 +194,22 @@
       "description": "The statistical-mechanical ensemble: how many boxes are simulated and\nwhich trial moves run (every move is accepted or rejected with the\nMetropolis test at the systems' `ExternalTemperature`).",
       "oneOf": [
         {
-          "description": "One box of fixed volume: particle displacements only.",
+          "description": "One box of fixed volume: particle translations only.",
           "type": "string",
           "const": "NVT"
         },
         {
-          "description": "One box coupled to a pressure bath: particle displacements plus\nvolume moves that drive the box towards `ExternalPressure`.",
+          "description": "One box coupled to a pressure bath: particle translations plus\nvolume moves that drive the box towards `ExternalPressure`.",
           "type": "string",
           "const": "NPT"
         },
         {
-          "description": "The grand-canonical ensemble: particle displacements plus\ninsertions and removals that drive the particle count towards\nthe fugacity. Only with the cargo feature `muvt` (without it an\ninput with \"Ensemble\": \"MuVT\" is rejected).",
+          "description": "The grand-canonical ensemble: particle translations plus\ninsertions and removals that drive the particle count towards\nthe fugacity. Only with the cargo feature `muvt` (without it an\ninput with \"Ensemble\": \"MuVT\" is rejected).",
           "type": "string",
           "const": "MuVT"
         },
         {
-          "description": "Two boxes sharing a fixed total volume: particle displacements\nin both, particle swaps between them, and volume moves that\nredistribute the total volume between them.",
+          "description": "Two boxes sharing a fixed total volume: particle translations\nin both, particle swaps between them, and volume moves that\nredistribute the total volume between them.",
           "type": "string",
           "const": "Gibbs"
         }
@@ -575,7 +575,7 @@
           "$ref": "#/$defs/SystemType"
         },
         "VolumeChangeProbability": {
-          "description": "The relative weight of the volume moves against the particle\ndisplacements (NPT, Gibbs); the move weights are normalized by\ntheir sum, and 0 turns the volume moves off. Both boxes of a\nGibbs run must use the same value.",
+          "description": "The relative weight of the volume moves against the particle\ntranslations (NPT, Gibbs); the move weights are normalized by\ntheir sum, and 0 turns the volume moves off. Both boxes of a\nGibbs run must use the same value.",
           "type": "number",
           "format": "double",
           "default": 0.0

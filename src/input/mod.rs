@@ -88,7 +88,7 @@ pub struct SystemInput {
     #[serde(default)]
     pub external_pressure: f64,
     /// The relative weight of the volume moves against the particle
-    /// displacements (NPT, Gibbs); the move weights are normalized by
+    /// translations (NPT, Gibbs); the move weights are normalized by
     /// their sum, and 0 turns the volume moves off. Both boxes of a
     /// Gibbs run must use the same value.
     #[serde(default)]
@@ -122,13 +122,13 @@ pub struct ComponentInput {
     /// definition, unused by the Monte Carlo moves.
     #[serde(default = "default_mass")]
     pub mass: f64,
-    /// The relative weight of the displacement moves against the other
+    /// The relative weight of the translation moves against the other
     /// move types; the move weights are normalized by their sum. All
     /// components must share this value.
     #[serde(default = "default_translation_probability")]
     pub translation_probability: f64,
     /// The relative weight of the particle swap (Gibbs) or
-    /// insertion/removal (muVT) moves against the displacements; 0 (the
+    /// insertion/removal (muVT) moves against the translations; 0 (the
     /// default) turns them off. All components must share this value.
     #[serde(default)]
     pub swap_probability: f64,
@@ -278,7 +278,7 @@ pub struct SimulationInput {
     /// Build the initial configuration (the default): place the
     /// `CreateNumberOfMolecules` particles of each component at random
     /// positions and remove the overlaps with a short run of
-    /// displacement moves (a Kick potential starts from its monomers
+    /// translation moves (a Kick potential starts from its monomers
     /// and dimers instead). When false, read the initial coordinates
     /// from `RestartFile` instead.
     #[serde(default = "default_true")]

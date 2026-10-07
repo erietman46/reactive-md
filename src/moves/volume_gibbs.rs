@@ -98,10 +98,17 @@ impl Ensemble {
         let laccept = accept(&mut self.rng, factor);
 
         av[1] += 1.0;
+        // The joint exchange touches both boxes: each counts it.
+        for sys in &mut self.systems {
+            sys.stats.volume[1] += 1.0;
+        }
 
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
+            for sys in &mut self.systems {
+                sys.stats.volume[0] += 1.0;
+            }
 
             self.systems[0].etotal = unew1;
             self.systems[0].vtotal = virnew1;
@@ -250,7 +257,7 @@ mod tests {
         let (mut avd, mut avv) = ([0.0; 2], [0.0; 2]);
         for _ in 0..300 {
             for _ in 0..10 {
-                s.move_particle(&mut avd, 0.8);
+                s.translation(&mut avd, 0.8);
             }
             s.volume_gibbs(&mut avv, 150.0);
         }

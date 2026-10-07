@@ -80,14 +80,15 @@ pub fn run(input: &Settings) {
     // Gibbs ensemble, 1 for the others.
     let box_lengths: Vec<f64>;
 
+    // The report is sectioned (the headers); the ensemble section holds
+    // the settings of the ensemble itself.
+    report::header(&format!("{} Ensemble", input.ensemble.name()));
+
     match input.ensemble {
         EnsembleKind::Nvt => {
             pswap = 0.0;
             pvol = 0.0;
             box_lengths = vec![input.box1];
-            println!();
-            println!("Nvt Ensemble");
-            println!();
         }
         EnsembleKind::Npt => {
             pswap = 0.0;
@@ -96,11 +97,7 @@ pub fn run(input: &Settings) {
                 press_internal = 0.0;
             }
             box_lengths = vec![input.box1];
-            println!();
-            println!("Npt Ensemble");
-            println!();
             println!("Pressure             : {press} Pa");
-            println!();
         }
         // The grand-canonical ensemble (cargo feature `muvt`).
         #[cfg(feature = "muvt")]
@@ -110,9 +107,6 @@ pub fn run(input: &Settings) {
             if input.components.len() == 1 {
                 assert!(press >= 1.0e-100, "Fugacity Too Low In Muvt Ensemble !!!");
                 box_lengths = vec![input.box1];
-                println!();
-                println!("Muvt Ensemble");
-                println!();
                 println!(
                     "Mu                   : {} K",
                     (beta * press_internal).ln() / beta
@@ -120,9 +114,7 @@ pub fn run(input: &Settings) {
                 println!("Fugacity             : {press} Pa");
             } else {
                 box_lengths = vec![input.box1];
-                println!();
-                println!("Muvt Ensemble ({} components)", input.components.len());
-                println!();
+                println!("{} components", input.components.len());
                 for (s, comp) in input.components.iter().enumerate() {
                     println!(
                         "Mu [{:<15}] : {} K",
@@ -135,9 +127,6 @@ pub fn run(input: &Settings) {
         }
         EnsembleKind::Gibbs => {
             box_lengths = vec![input.box1, input.box2];
-            println!();
-            println!("Gibbs Ensemble");
-            println!();
         }
     }
 
@@ -148,7 +137,17 @@ pub fn run(input: &Settings) {
     pswap /= dummy;
     pvol /= dummy;
 
-    report::print_settings(input, pdisp, pswap, pvol);
+    // The RNG seed: from the input when given (reproducible runs),
+    // otherwise from the wall clock, like `Call System_Clock(T1)` in
+    // randomnumber.f / ran_uniform.f. Whatever the source, the seed is
+    // printed and recorded in `output.h5`: with it the run is exactly
+    // reproducible (the seed drives the whole run - the moves, the
+    // acceptances, the initial configuration).
+    let seed = input.random_seed.unwrap_or_else(time_seed);
+
+    // The input section: the complete summary of the input file.
+    report::header("Input");
+    report::print_settings(input, seed, pdisp, pswap, pvol);
 
     // Both radial outputs on at once is legal but redundant: the long
     // histogram already contains the cut-off range of the default
@@ -163,11 +162,6 @@ pub fn run(input: &Settings) {
     // The swap probability is cumulative with the volume probability.
     pswap += pvol;
 
-    // The RNG seed: from the input when given (reproducible runs),
-    // otherwise from the wall clock, like `Call System_Clock(T1)` in
-    // randomnumber.f / ran_uniform.f.
-    let seed = input.random_seed.unwrap_or_else(time_seed);
-
     let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &input.components);
 
     // The Verlet-list skin policy of the probes that do not displace
@@ -175,12 +169,13 @@ pub fn run(input: &Settings) {
     // derived from the maximum displacement of the trial moves.
     ens.max_displacement = input.deltax;
 
-    // Like ran_uniform.f: print ten random numbers when the RNG starts.
-    println!();
+    // Like ran_uniform.f, which draws (and prints) ten random numbers
+    // when the RNG starts: the port draws them too - silently - so the
+    // draw order of everything after matches the FORTRAN stream and the
+    // same seed reproduces the FORTRAN trajectory.
     for _ in 0..10 {
-        println!("{}", ens.random());
+        let _ = ens.random();
     }
-    println!();
 
     // The largest cut-off of the components (all boxes must exceed twice
     // this radius).
@@ -190,10 +185,9 @@ pub fn run(input: &Settings) {
         .map(|c| c.force_field.cutoff())
         .fold(0.0, f64::max);
 
+    report::header("Initial Configuration");
     if input.initialize_from_scratch {
-        println!();
         println!("Generate Initial Coordinates");
-        println!();
 
         // The box must be at least twice the cut-off radius.
         assert!(
@@ -203,9 +197,7 @@ pub fn run(input: &Settings) {
 
         ens.init(&input.nparts);
     } else {
-        println!();
         println!("Read Coordinates From Disk");
-        println!();
 
         // One coordinate file per box: coordold.xyz for a single box,
         // coordold_1.xyz / coordold_2.xyz for the Gibbs ensemble (the
@@ -238,26 +230,6 @@ pub fn run(input: &Settings) {
         assert!(min_len >= 2.0 * max_cutoff, "Boxes Too Small !!!");
     }
 
-    // One line per box, labels padded to the 21 columns of the report.
-    for sys in &ens.systems {
-        println!(
-            "{:<21}: {} A",
-            format!("Box {}", sys.id + 1),
-            sys.box_.length()
-        );
-    }
-    println!("Npart                : {}", ens.npart());
-    for sys in &ens.systems {
-        println!("{:<21}: {}", format!("Npbox {}", sys.id + 1), sys.npart());
-    }
-    for sys in &ens.systems {
-        println!(
-            "{:<21}: {} A^-3",
-            format!("<Rho{}>", sys.id + 1),
-            sys.density()
-        );
-    }
-
     assert!(
         input.deltax <= 0.25 * input.box1.min(input.box2),
         "Deltax Too Large !!!"
@@ -271,23 +243,18 @@ pub fn run(input: &Settings) {
         sys.reset_energy();
     }
 
-    println!();
-    for sys in &ens.systems {
-        println!("Initial Energy Box {} : {} K", sys.id + 1, sys.etotal);
-    }
-    for sys in &ens.systems {
-        println!("Initial Virial Box {} : {} K", sys.id + 1, sys.vtotal);
-    }
-    if coordination {
-        for sys in &ens.systems {
-            println!(
-                "Initial Coord. Box {} : {}",
-                sys.id + 1,
-                sys.mean_coordination()
-            );
-        }
-    }
-    println!();
+    // The initial state, the boxes side by side: geometry, particle
+    // counts, density and the start values of the running bookkeeping.
+    report::header("Initial State");
+    report::print_initial_state(&ens);
+
+    // The input state the cycle loop starts from: the configuration
+    // above (after the initial placement and the overlap removal, or
+    // the restart file) is snapshotted here and recorded in
+    // `output.h5` - together with the printed settings and the seed it
+    // is the complete reproduction record of the run.
+    let initial_state: Vec<report::InitialBox> =
+        ens.systems.iter().map(report::InitialBox::of).collect();
 
     // Start of the simulation.
     println!();
@@ -295,6 +262,10 @@ pub fn run(input: &Settings) {
     println!("The Simulation Is Running.....");
     println!();
     println!();
+
+    // The wall clock of the cycle loop: the throughput report (atom
+    // moves/s, cycles/hour) is measured over exactly this stretch.
+    let clock = std::time::Instant::now();
 
     // The radial distribution function, both opt-in outputs:
     // WriteRadial histograms the pairs of box 1 inside the largest
@@ -324,7 +295,7 @@ pub fn run(input: &Settings) {
         .csv()
         .then(|| BufWriter::new(File::create("results.csv").unwrap()));
 
-    let mut avd = [0.0; 2]; // displacement (accepted, attempted)
+    let mut avd = [0.0; 2]; // translation (accepted, attempted)
     let mut avs = [0.0; 2]; // swap
     let mut avv = [0.0; 2]; // volume
 
@@ -385,8 +356,8 @@ pub fn run(input: &Settings) {
                     ens.swap_rem(&mut avs, &fugacities_internal);
                 }
             } else {
-                // Particle displacement.
-                ens.move_particle(&mut avd, input.deltax);
+                // Particle translation.
+                ens.translation(&mut avd, input.deltax);
             }
         }
 
@@ -463,11 +434,14 @@ pub fn run(input: &Settings) {
     drop(traject);
     drop(results);
 
+    report::header("Averages");
     sampler.write(&ens, input.ensemble.id(), &mut std::io::stdout());
 
     // The end-of-run tables: g(r) (NVT) and the density histogram (NpT
     // and Gibbs) as CSV, and - for an HDF5 OutputFormat - all tables
-    // with the per-cycle results in output.h5, one group per table.
+    // with the per-cycle results in output.h5, one group per table,
+    // next to the `input` group (the reproduction record of the run:
+    // the settings, the seed and the initial configuration).
     let mut tables = vec![("results", results_table)];
     if let Some(r) = &radial {
         tables.push(("radial", r.table(&ens)));
@@ -478,16 +452,18 @@ pub fn run(input: &Settings) {
     if matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
         tables.push(("rho", sampler.rho_table(&ens)));
     }
-    report::write_tables(&tables, input.output_format);
+    let input_group = report::input_group(input, &initial_state, seed);
+    report::write_tables(&tables, input_group, input.output_format);
 
-    println!("Frac. Acc. Displ.    : {}", avd[0] / 0.5f64.max(avd[1]));
-    println!("Frac. Acc. Swap      : {}", avs[0] / 0.5f64.max(avs[1]));
-    println!("Frac. Acc. Volume    : {}", avv[0] / 0.5f64.max(avv[1]));
+    let elapsed = clock.elapsed();
+    report::header("Run Statistics");
+    report::print_run_statistics(&ens, input.ncycle, elapsed, &avd, &avs, &avv);
 
     // Write final coordinates: one file per box, in the format of the
     // FinalCoordinateFile given in the input.
     report::write_final_coordinates(&ens, &input.final_coordinates);
 
     // Check energy calculation.
+    report::header("Final State");
     report::energy_check(&ens);
 }

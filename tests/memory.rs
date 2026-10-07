@@ -6,7 +6,7 @@
 //! purpose: no other test runs concurrently, so the allocation counts
 //! are attributable. It checks that
 //!
-//! - the hot loop (displacement moves) does not allocate at all,
+//! - the hot loop (translation moves) does not allocate at all,
 //! - the volume moves only allocate the position snapshot,
 //! - an ensemble that is created, equilibrated and sampled returns
 //!   every byte when dropped (no leaks),
@@ -103,7 +103,7 @@ fn allocations_and_leaks_of_the_simulation_loops() {
     let volume_ms;
     let peak_kib;
 
-    // --- The hot loop: displacement moves must not allocate at all. ---
+    // --- The hot loop: translation moves must not allocate at all. ---
     {
         // A 40 A box keeps the list sphere under the volume-fraction
         // cutoff of src/neighbors, so the list is active (in the 23.4 A
@@ -118,7 +118,7 @@ fn allocations_and_leaks_of_the_simulation_loops() {
         // reuse them (clear + refill) - that reuse is what the
         // assertion checks.
         for _ in 0..600 {
-            ens.move_particle(&mut av, black_box(0.5));
+            ens.translation(&mut av, black_box(0.5));
         }
         let rebuilds = ens.systems[0].verlet.rebuilds;
         assert!(
@@ -127,12 +127,12 @@ fn allocations_and_leaks_of_the_simulation_loops() {
         );
         let a0 = total_allocations();
         for _ in 0..2000 {
-            ens.move_particle(&mut av, black_box(0.5));
+            ens.translation(&mut av, black_box(0.5));
         }
         let allocated = total_allocations() - a0;
         assert_eq!(
             allocated, 0,
-            "the displacement moves allocated {allocated} times; the hot loop \
+            "the translation moves allocated {allocated} times; the hot loop \
              (including {rebuilds} warm rebuilds) must be allocation-free"
         );
         black_box(&ens);
@@ -142,7 +142,7 @@ fn allocations_and_leaks_of_the_simulation_loops() {
     assert_eq!(
         current_bytes(),
         baseline,
-        "the displacement-sweep ensemble leaked memory"
+        "the translation-sweep ensemble leaked memory"
     );
 
     // --- Volume moves: only the position snapshot is allocated. ---
@@ -190,7 +190,7 @@ fn allocations_and_leaks_of_the_simulation_loops() {
 
         let mut av = [0.0; 2];
         for _ in 0..500 {
-            ens.move_particle(&mut av, 0.5);
+            ens.translation(&mut av, 0.5);
         }
 
         let peak = PEAK.load(Ordering::Relaxed);

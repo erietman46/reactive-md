@@ -1,0 +1,6 @@
+# `cargo clippy` lints ALL targets (lib, bins, tests, benches) with
+# ALL features (muvt, profiling), so the same rules apply in the
+# terminal, the pre-commit hook, and CI. The [lints.clippy] rules of
+# Cargo.toml are applied automatically.
+[alias]
+clippy = "clippy --all-targets --all-features"

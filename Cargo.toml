@@ -11,12 +11,28 @@ molio = "0.4.2"
 # Sampling profiler for the `profiling` feature: run the binary with
 # `cargo run --features profiling` and it writes flamegraph.svg.
 pprof = { version = "0.15.0", optional = true, default-features = false, features = ["flamegraph"] }
+# Random number generators. The Mersenne Twister (MT19937, rand_mt)
+# is used for reproducibility and compatibility with the ported
+# FORTRAN code.
 rand = "0.10.3"
 rand_mt = "6.1.0"
+# The JSON input file (input.json) and its schema (input.schema.json):
+# serde deserializes the input, and validation against the schema
+# rejects illegal input up front instead of panicking at runtime.
+# The schema is also used by the tests/ directory to validate the
+# input.json files there.
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-# The JSON schema of input.json (input.schema.json, `mc --schema`).
 schemars = "1.2.2"
+
+[dev-dependencies]
+# Git hooks: installs the pre-commit/pre-push hooks below into
+# .git/hooks on the first `cargo build`/`cargo test`. Every dev
+# gets them automatically after pulling.
+cargo-husky = "1.5.0"
+criterion = "0.8.2"
+# Used by benches/flamegraph.rs (in-process flamegraph of the hot loops).
+pprof = { version = "0.15.0", default-features = false, features = ["flamegraph"] }
 
 [features]
 default = []
@@ -26,35 +42,10 @@ profiling = ["dep:pprof"]
 # default: cargo run --features muvt / cargo test --features muvt.
 muvt = []
 
-# Line tables for the release/bench builds: the sampling profiler
-# (cargo bench --bench flamegraph, cargo run --features profiling)
-# needs them to resolve function names. No effect on optimization.
-[profile.release]
-debug = 1
-
-[dev-dependencies]
-criterion = "0.8.2"
-# Used by benches/flamegraph.rs (in-process flamegraph of the hot loops).
-pprof = { version = "0.15.0", default-features = false, features = ["flamegraph"] }
-
-[[bench]]
-name = "mc"
-harness = false
-
-[[bench]]
-name = "flamegraph"
-harness = false
-
-# The FORTRAN-vs-Rust wall-clock comparison: compiles both codes with
-# optimizations, then runs the matched inputs of
-# examples/fortran-comparison/ (needs gfortran; skips itself without).
-[[bench]]
-name = "fortran_comparison"
-harness = false
-
-# Clippy: the pedantic group, minus the lints that do not fit this numeric
-# code (`cargo clippy` checks it; no `-W clippy::pedantic` needed).
 [lints.clippy]
+# Clippy: the pedantic group, minus the lints that do not fit this
+# numeric code. These rules apply to EVERY `cargo clippy` of this
+# project: in the terminal, in the pre-commit hook, and in CI.
 pedantic = { level = "warn", priority = -1 }
 # Index <-> f64 conversions and the like are deliberate throughout.
 cast_possible_truncation = "allow"
@@ -72,3 +63,61 @@ must_use_candidate = "allow"
 # missing_panics_doc: the deliberate sites carry a local `#[allow]`,
 # the test environments allow float_cmp wholesale (`cfg_attr(test, ...)`
 # in lib.rs, the tests/ files).
+
+[[bench]]
+name = "mc"
+harness = false
+
+[[bench]]
+name = "flamegraph"
+harness = false
+
+# The FORTRAN-vs-Rust wall-clock comparison: compiles both codes with
+# optimizations, then runs the matched inputs of
+# examples/fortran-comparison/ (needs gfortran; skips itself without).
+[[bench]]
+name = "fortran_comparison"
+harness = false
+
+# Line tables for the release/bench builds: the sampling profiler
+# (cargo bench --bench flamegraph, cargo run --features profiling)
+# needs them to resolve function names. No effect on optimization.
+[profile.release]
+debug = 1
+
+# Git hooks via cargo-husky:
+#   pre-commit: cargo fmt runs automatically (fixed files are re-staged),
+#     then clippy must pass. On failure the dev is told to run
+#     `cargo clippy` and solve the issues manually -- no `--fix` is
+#     suggested. The .cargo/config.toml alias makes every clippy run
+#     lint all targets (tests, benches) with all features (muvt,
+#     profiling); `-D warnings` turns pedantic warnings into errors,
+#     rejecting the commit.
+#   pre-push: cargo test.
+[package.metadata.cargo-husky]
+hooks = ["pre-commit", "pre-push"]
+
+[package.metadata.cargo-husky.pre-commit]
+hooks = [
+  """bash -c '
+    # Auto-format and re-stage the fixed files.
+    cargo fmt && git add -u
+
+    # Clippy must pass. The .cargo/config.toml alias makes this lint
+    # all targets with all features; -D warnings rejects the commit.
+    if ! cargo clippy -- -D warnings; then
+      echo ""
+      echo "❌ cargo clippy found issues — the commit was rejected."
+      echo ""
+      echo "   Please run clippy yourself and solve the issues first:"
+      echo ""
+      echo "       cargo clippy"
+      echo ""
+      echo "   Address every warning, then try committing again."
+      exit 1
+    fi
+  '"""
+]
+
+[package.metadata.cargo-husky.pre-push]
+run-cargo-test = true

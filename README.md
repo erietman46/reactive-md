@@ -259,13 +259,32 @@ JSON fixed that, and 0.37x is the matched re-run, 3 runs.)
 
 ## Lints
 
-`cargo clippy --all-targets` (add `--features muvt` for the muVT code)
+`cargo clippy` (the `.cargo/config.toml` alias expands it to
+`clippy --all-targets --all-features`, so plain invocation lints all
+targets with all features, also in the pre-commit hook and in CI)
 runs the pedantic group, minus the lints `Cargo.toml` allows with a
 reason (`[lints.clippy]`: the `as` casts, exact float comparisons,
 verbatim reference literals, physics names). Adding
 `-- -W clippy::pedantic` on the command line overrides that list.
 
-## Profiling
+## Git commit rules
+
+The rules live in `Cargo.toml` (`[package.metadata.cargo-husky]`) and are
+installed automatically: the `cargo-husky` dev-dependency writes the hooks
+below into `.git/hooks` on the first `cargo build`/`cargo test`, so every
+developer gets them after pulling.
+
+| Hook | Runs | Rule |
+|------|------|------|
+| pre-commit | `cargo fmt && git add -u`, then `cargo clippy -- -D warnings` | the code is auto-formatted and re-staged, and clippy must pass; otherwise the commit is rejected |
+| pre-push | `cargo test` | the test suite must pass before a push |
+
+The `.cargo/config.toml` alias makes every clippy run - including the
+hook's - lint all targets (tests, benches) with all features (muvt,
+profiling), and `-D warnings` turns the pedantic warnings of the Lints
+section into errors, rejecting the commit. On failure the hook prints
+`cargo clippy` for you to run and solve the issues manually (no `--fix`
+is suggested).
 
 ```sh
 cargo bench --bench flamegraph                   # release profile: writes target/flamegraph.svg
@@ -541,9 +560,20 @@ variant, and `cargo bench` for the per-function release statistics.
 
 ## Feature TODO
 
-Features to add to the simulation itself (not implemented yet; each
-item its own commit with its own tests, in the flat-and-packed spirit
-of the code):
+Features to add to the simulation itself (each item its own commit
+with its own tests, in the flat-and-packed spirit of the code; the
+done items are struck through and kept as the record):
+
+| # | Feature | What it adds | Builds on |
+|---|---------|--------------|----------|
+| 1 | Bonded molecules | a per-particle `f64` coordination counter, a `bonded` flag, the bond-partner index, and a rotation move for bonded partners | the coordination bookkeeping of the Kick potentials |
+| 2 | Three-body force fields | an analytic `U3(r_ij, r_ik, theta)` (Stillinger-Weber style) and a tabulated variant | the pair Verlet list, whose fallbacks keep the triple loops honest |
+| ~~3~~ | ~~Independent before/after energy check~~ | ~~the plain O(N^2) `etot` at the start and end of a run vs the incrementally updated bookkeeping~~ | ~~the list-independent audit of every pair-loop optimization~~ |
+| 4 | Mixture support in the `radial.csv` output | the partial distribution functions `g_ii(r)`, `g_ij(r)`, ... per species pair | the mixture support and the radial samplers |
+| ~~5~~ | ~~Verlet size-list settings tuning~~ | ~~benchmarking `MAX_LIST_FRACTION` / `MAX_STENCIL_FRACTION`, the report for the maintainer~~ | ~~the ignored tuning experiments of `src/neighbors/tests.rs`~~ |
+
+The item-by-item notes - items 3 and 5 are done (struck through),
+items 1, 2 and 4 remain open:
 
 1. **Bonded molecules** (for force fields with a natural bonding
    direction, where a pair minimum forms a *bond*):
@@ -575,14 +605,14 @@ of the code):
    lives in: one probed particle, two neighbors of its list, one
    extra angle term - and the list's fallback paths keep the
    triple loops honest wherever the list is disabled.
-3. **Independent before/after energy check**: at the start and at
+3. ~~**Independent before/after energy check**: at the start and at
    the end of a run, recompute the total energy with the plain
    O(N^2) loop (`etot`, explicitly *without* the Verlet-list
    optimization) and report it against the incrementally updated
    bookkeeping - a list-independent audit that every optimization
    of the pair loops (items 1-4 of the performance TODO, and the
    three-body kernels) must reproduce bit-for-bit within its
-   rounding.
+   rounding.~~
 4. **Mixture support in the `radial.csv` output**: the radial
    distribution function of a mixture per species pair - the
    partial distribution functions `g_ii(r)`, `g_ij(r)`, `g_jj(r)`,
@@ -594,8 +624,23 @@ of the code):
    tested and adjusted for optimal performance. After the test/benchmark, report
    the output and make the code maintainer update the constants in the main code base.~~
 
-Item 5 is **done** (struck through; kept as the record of what was
-measured):
+Items 3 and 5 are **done** (struck through; kept as the record of
+what was measured):
+
+3. ~~*Independent before/after energy check*~~ - *implemented*: the
+   driver recomputes the total energy with the plain O(N^2) `etot`
+   (never the list variants) at both ends of a run. At the start,
+   `System::reset_energy()` (`src/simulation/mod.rs`, printing
+   `Initial Energy`/`Initial Virial` per box) sets the running
+   bookkeeping from the full scan - for a Kick potential together
+   with a full coordination count, whose penalty energy is part of
+   the running energy. At the end, `report::energy_check` recomputes
+   the full-scan energy, virial and (Kick) coordination and prints
+   them against the incrementally updated values (`Energy Diff (%)`,
+   `Virial Diff (%)`, `Coordination Diff (%)`, `Coord. Max Diff`).
+   This is the list-independent audit that every optimization of the
+   pair loops (items 1-4 of the performance TODO, and the future
+   three-body kernels) must reproduce.
 
 5. ~~*Verlet size-list settings tuning*~~ - *implemented*: the two size
    constants are per-list tunables - `VerletList::max_list_fraction`

@@ -174,7 +174,7 @@ fn performance_report_of_the_hot_functions() {
         radial.reset(&ens);
         ens.systems[0].ensure_neighbor_list(0.5);
         let per_call = time(20, || {
-            radial.sample(black_box(&ens));
+            radial.sample(black_box(&ens), mc::neighbors::WalkMode::Auto);
         });
         writeln!(
             report,

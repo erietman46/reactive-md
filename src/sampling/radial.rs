@@ -15,32 +15,25 @@
 //! default [`RadialSampler`] histograms only up to the largest pair
 //! cut-off `rcut`: the bins an analysis of the structure uses are the
 //! ones inside the cut-off, and the range shrink turns the histogram
-//! into a candidate for the acceleration of `crate::neighbors` - like
-//! the energy probes, but exact (the histogram is not an
-//! approximation):
-//!
-//! - the **Verlet list**: built with radius
-//!   `rcut + 2 * threshold + tmax >= rcut + 2 * threshold`, so every
-//!   pair currently inside `rcut` is in the list (the validity bound of
-//!   the module docs of `crate::neighbors`); the gather reads the CSR
-//!   neighbors of each particle and counts each unordered pair once
-//!   (`k > i`), skipping the pairs of the skin;
-//! - the **cell grid**: with a dirty list (an insertion or removal
-//!   invalidated it) but a live grid, the pairs come from the
-//!   `(2*reach+1)^3` stencil around the build-time cell of each
-//!   particle, again counting `k > i` once - the grid places the
-//!   particles by their build-time positions, and every pair inside
-//!   `rcut` now was within the list radius then;
-//! - the **full scan**: with neither structure valid (nothing built
-//!   yet, the volume-fraction cutoff disabled them, or a stencil that
-//!   wraps the box), all pairs are scanned with the plain cut-off
-//!   check - the pre-list speed, and exactly what those sizes want.
+//! into a candidate for the shared walk of `crate::neighbors::walk` -
+//! like the energy probes, but exact (the histogram is not an
+//! approximation): [`RadialSampler::sample`] takes the `WalkMode`
+//! flag, `Auto` runs the dynamic level selection (the Verlet list
+//! gather, the cell-grid stencil while the list is dirty, the full
+//! scan when neither structure is valid or worth its overhead) and
+//! `FullScan` forces the plain scan - the reference the tests bin
+//! against. The candidate set of every level contains every pair
+//! within `rcut` (the list radius exceeds it by twice the skin, and
+//! the grid stencil covers the list sphere); the range check of
+//! [`Histogram::bin_pair`] drops the rest, so the levels agree pair
+//! for pair.
 //!
 //! The caller (the driver) ensures a fresh list/grid once per sampled
 //! cycle, like the probes do; the positions stay the source of truth,
 //! the derived structures only decide *which* pairs are visited.
 
 use crate::io::table::Table;
+use crate::neighbors::{ListKind, WalkMode};
 use crate::system::{Ensemble, System};
 
 /// `Parameter(Maxx = 500)`: number of bins.
@@ -121,22 +114,6 @@ impl Histogram {
         }
     }
 
-    /// The full pair scan of sample_radial.f, with the range check of
-    /// the owning sampler: every unordered pair `i < j` once, via the
-    /// minimum image. The only path of the long sampler, the fallback
-    /// of the default one.
-    pub(crate) fn histogram_all_pairs(&mut self, sys: &System) {
-        let bx = sys.box_.length();
-
-        for i in 0..sys.npart() {
-            let pi = sys.particles[i].position;
-            for j in i + 1..sys.npart() {
-                let r = image_distance(pi, sys.particles[j].position, bx);
-                self.bin_pair(r);
-            }
-        }
-    }
-
     /// The radial distribution function, one row per bin (`r[A]` the
     /// bin centre, `g(r)`), over the range of the owning sampler.
     pub(crate) fn table(&self, sys: &System) -> Table {
@@ -191,113 +168,24 @@ impl RadialSampler {
 
     /// `Ichoise = 2`: histogram the pairs of the current configuration
     /// (minimum image with respect to the first system) inside the
-    /// cut-off, gathered from the Verlet list / cell grid when they
-    /// are available - falling back to the full scan.
-    pub fn sample(&mut self, ens: &Ensemble) {
+    /// cut-off, over the shared walk of `crate::neighbors::walk`:
+    /// `mode` selects the candidate set - [`WalkMode::Auto`] gathers
+    /// the Verlet list / walks the cell-grid stencil while they are
+    /// fresh and worth their overhead (the driver ensures a fresh list
+    /// once per sampled cycle) and falls back to the full scan when
+    /// neither is, [`WalkMode::FullScan`] forces the plain scan (the
+    /// reference). Exact at every level: the candidates are a
+    /// superset of the pairs within the cut-off, and `bin_pair`'s
+    /// range check drops the rest.
+    pub fn sample(&mut self, ens: &Ensemble, mode: WalkMode) {
         self.hist.count_sample();
 
         let sys = &ens.systems[0];
-        if !(self.sample_list(sys) || self.sample_grid(sys)) {
-            self.hist.histogram_all_pairs(sys);
-        }
-    }
-
-    /// Histogram the pairs inside the cut-off gathered over the Verlet
-    /// neighbor list (see the module docs): every pair currently within
-    /// `rcut` is in the list, the pairs of the skin are skipped by the
-    /// range check. Each unordered pair is visited from both ends, so
-    /// only `k > i` is counted. Returns `false` when there is no valid
-    /// list (never built, invalidated by an insertion or removal, or
-    /// disabled by the volume-fraction cutoff) - the caller falls back.
-    fn sample_list(&mut self, sys: &System) -> bool {
-        if !sys.verlet.valid {
-            return false;
-        }
-        // The generalized freshness bound of `crate::neighbors` (with no
-        // volume change since the rebuild this is the plain
-        // displacement-maximum check): with it, every pair currently
-        // inside `rcut <= radius - 2 * threshold` was inside the list
-        // radius at build time.
-        debug_assert!(
-            sys.verlet.volume_scale_since_rebuild * sys.verlet.radius
-                - 2.0 * sys.verlet.displacement_max
-                >= sys.verlet.radius - 2.0 * sys.verlet.threshold,
-            "radial sample on a stale neighbor list"
-        );
-
         let bx = sys.box_.length();
-
-        for i in 0..sys.npart() {
-            let pi = sys.particles[i].position;
-            for &k in sys.verlet.neighbors_of(i) {
-                if k as usize > i {
-                    let r = image_distance(pi, sys.particles[k as usize].position, bx);
-                    self.hist.bin_pair(r);
-                }
-            }
-        }
-        true
-    }
-
-    /// Histogram the pairs inside the cut-off from the cell grid (see
-    /// the module docs): the stencil around the *build-time* cell of
-    /// each particle - the chains hold build-time positions, and the
-    /// drift since the rebuild stays inside the stencil reach - again
-    /// counting only `k > i`, once per unordered pair. Returns `false`
-    /// when the grid cannot serve the histogram: nothing built yet, a
-    /// dirty grid, or a stencil that would visit cells twice (it wraps
-    /// the box) or cover most of it (the chain hops lose against the
-    /// sequential full scan) - the caller falls back.
-    fn sample_grid(&mut self, sys: &System) -> bool {
-        let verlet = &sys.verlet;
-        let nc = verlet.cell_nc;
-        let reach = verlet.cell_reach;
-        let stencil = (2 * reach + 1) as f64;
-        if !verlet.grid_valid
-            || reach == 0
-            || nc < 2 * reach + 1
-            || (stencil / nc as f64).powi(3) >= verlet.max_stencil_fraction
-        {
-            return false;
-        }
-        debug_assert!(
-            verlet.volume_scale_since_rebuild * verlet.radius - 2.0 * verlet.displacement_max
-                >= verlet.radius - 2.0 * verlet.threshold,
-            "radial sample on a stale cell grid"
-        );
-
-        let bx = sys.box_.length();
-        let nci = nc as i64;
-        let rch = reach as i64;
-
-        for i in 0..sys.npart() {
-            let pi = sys.particles[i].position;
-            // The build-time cell of particle `i` (a flat index).
-            let cell = i64::from(verlet.particle_cell[i]);
-            let cz = cell % nci;
-            let cy = (cell / nci) % nci;
-            let cx = cell / (nci * nci);
-            for dz in -rch..=rch {
-                let z = (cz + dz).rem_euclid(nci);
-                for dy in -rch..=rch {
-                    let y = (cy + dy).rem_euclid(nci);
-                    for dx in -rch..=rch {
-                        let x = (cx + dx).rem_euclid(nci);
-                        let c = ((x * nci + y) * nci + z) as usize;
-                        let mut k = verlet.cell_head[c];
-                        while k >= 0 {
-                            let k_usize = k as usize;
-                            k = verlet.cell_next[k_usize];
-                            if k_usize > i {
-                                let r = image_distance(pi, sys.particles[k_usize].position, bx);
-                                self.hist.bin_pair(r);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        true
+        sys.for_each_candidate_pair(mode, ListKind::Pair, 1.0, |i, j| {
+            let r = image_distance(sys.particles[i].position, sys.particles[j].position, bx);
+            self.hist.bin_pair(r);
+        });
     }
 
     /// `Ichoise = 3`: the radial distribution function, one row per bin
@@ -334,13 +222,13 @@ mod tests {
         ens.systems[0].particles[0].position = [0.0; 3];
         ens.systems[0].particles[1].position = [3.0, 0.0, 0.0]; // > cutoff 2.5
         r.reset(&ens);
-        r.sample(&ens);
+        r.sample(&ens, WalkMode::Auto);
         assert_eq!(r.hist.gg.iter().sum::<f64>(), 0.0);
 
         // Inside the cut-off the pair is histogrammed.
         ens.systems[0].particles[1].position = [2.0, 0.0, 0.0];
         r.reset(&ens);
-        r.sample(&ens);
+        r.sample(&ens, WalkMode::Auto);
         assert_eq!(r.hist.gg.iter().sum::<f64>(), 2.0);
     }
 
@@ -357,36 +245,42 @@ mod tests {
             let mut ens = argon(npart, box_len);
             jitter(&mut ens, &mut Mt::new(13), 2.0);
 
-            // The reference: the plain full scan (no structures built).
+            // The reference: the forced plain full scan.
             let mut reference = RadialSampler::new();
             reference.reset(&ens);
-            reference.sample(&ens);
+            reference.sample(&ens, WalkMode::FullScan);
             assert!(
                 reference.hist.gg.iter().sum::<f64>() > 0.0,
                 "pairs inside rcut"
             );
 
-            // Over the Verlet list (valid after the rebuild).
+            // Over the Verlet list (valid after the rebuild), the
+            // dynamic Auto walk and the forced list level.
             ens.systems[0].ensure_neighbor_list(0.5);
             assert!(ens.systems[0].verlet.valid, "{npart}: the list is active");
-            let mut via_list = RadialSampler::new();
-            via_list.reset(&ens);
-            via_list.sample(&ens);
-            assert_eq!(
-                via_list.hist.gg, reference.hist.gg,
-                "{npart} particles: the list"
-            );
+            for mode in [WalkMode::Auto, WalkMode::List] {
+                let mut via_list = RadialSampler::new();
+                via_list.reset(&ens);
+                via_list.sample(&ens, mode);
+                assert_eq!(
+                    via_list.hist.gg, reference.hist.gg,
+                    "{npart} particles, mode {mode:?}: the list"
+                );
+            }
 
             // Over the cell grid (a dirty list, a live grid: the state
-            // after an insertion or removal).
+            // after an insertion or removal) - the forced grid level,
+            // and the Auto walk that picks it there.
             ens.systems[0].verlet.valid = false;
-            let mut via_grid = RadialSampler::new();
-            via_grid.reset(&ens);
-            via_grid.sample(&ens);
-            assert_eq!(
-                via_grid.hist.gg, reference.hist.gg,
-                "{npart} particles: the grid"
-            );
+            for mode in [WalkMode::Auto, WalkMode::Grid] {
+                let mut via_grid = RadialSampler::new();
+                via_grid.reset(&ens);
+                via_grid.sample(&ens, mode);
+                assert_eq!(
+                    via_grid.hist.gg, reference.hist.gg,
+                    "{npart} particles, mode {mode:?}: the grid"
+                );
+            }
         }
     }
 
@@ -418,7 +312,7 @@ mod tests {
 
         let mut r = RadialSampler::new();
         r.reset(&ens);
-        r.sample(&ens);
+        r.sample(&ens, WalkMode::Auto);
         assert_eq!(r.hist.gg.iter().sum::<f64>(), expected);
     }
 }

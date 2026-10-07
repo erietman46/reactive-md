@@ -12,7 +12,8 @@
 //! once per sampled configuration, over the shared [`Histogram`].
 
 use crate::io::table::Table;
-use crate::sampling::radial::Histogram;
+use crate::neighbors::{ListKind, WalkMode};
+use crate::sampling::radial::{Histogram, image_distance};
 use crate::system::Ensemble;
 
 /// The radial distribution function accumulator of the long range
@@ -46,10 +47,17 @@ impl RadialLongSampler {
     /// `Ichoise = 2`: histogram all pairs of the current configuration
     /// (minimum image with respect to the first system). The full
     /// range is beyond every neighbor structure, so this is always the
-    /// full scan.
+    /// full scan - forced through the shared walk of
+    /// `crate::neighbors::walk`, which also gives it the one loop
+    /// implementation of the codebase.
     pub fn sample(&mut self, ens: &Ensemble) {
         self.hist.count_sample();
-        self.hist.histogram_all_pairs(&ens.systems[0]);
+        let sys = &ens.systems[0];
+        let bx = sys.box_.length();
+        sys.for_each_candidate_pair(WalkMode::FullScan, ListKind::Pair, 1.0, |i, j| {
+            let r = image_distance(sys.particles[i].position, sys.particles[j].position, bx);
+            self.hist.bin_pair(r);
+        });
     }
 
     /// `Ichoise = 3`: the radial distribution function, one row per bin
@@ -160,7 +168,7 @@ mod tests {
 
         let mut cutoff = RadialSampler::new();
         cutoff.reset(&ens);
-        cutoff.sample(&ens);
+        cutoff.sample(&ens, WalkMode::Auto);
 
         let mut long = RadialLongSampler::new();
         long.reset(&ens);

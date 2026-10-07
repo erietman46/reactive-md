@@ -130,7 +130,7 @@ fn bench_radial(c: &mut Criterion) {
     let mut radial = RadialSampler::new();
     radial.reset(&ens);
     c.bench_function("radial-sample/256-particles", |b| {
-        b.iter(|| radial.sample(&ens));
+        b.iter(|| radial.sample(&ens, WalkMode::Auto));
     });
 }
 

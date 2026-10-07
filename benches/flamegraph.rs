@@ -22,6 +22,7 @@
 
 use std::hint::black_box;
 
+use mc::neighbors::WalkMode;
 use mc::sampling::RadialSampler;
 use mc::sampling::Sampler;
 use mc::units;
@@ -55,7 +56,7 @@ fn main() {
                 ens.translation(&mut av, 0.5);
             }
             sampler.sample(&ens, 1);
-            radial.sample(&ens);
+            radial.sample(&ens, WalkMode::Auto);
             sampler.sample_mu(&mut ens, 1);
 
             // One Gibbs cycle: a particle swap and a volume change.

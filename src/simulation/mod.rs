@@ -38,6 +38,7 @@ pub mod report;
 use crate::input::{EnsembleKind, Settings};
 use crate::io::coords;
 use crate::io::table::Table;
+use crate::neighbors::WalkMode;
 use crate::sampling::{RadialLongSampler, RadialSampler, Sampler};
 use crate::system::Ensemble;
 use crate::units;
@@ -408,7 +409,7 @@ pub fn run(input: &Settings) {
                 // the cell grid: the moves kept them fresh, so this
                 // is the same O(1) check the probes do.
                 ens.systems[0].ensure_neighbor_list(input.deltax);
-                r.sample(&ens);
+                r.sample(&ens, WalkMode::Auto);
             }
             if let Some(r) = radial_long.as_mut() {
                 r.sample(&ens);

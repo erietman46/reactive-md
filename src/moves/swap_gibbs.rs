@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/swap_gibbs.f`: particle swap between the two
+//! Port of `FORTRAN_SMIT_VLUGT/Source/swap_gibbs.f`: particle swap between the two
 //! boxes of the Gibbs ensemble.
 //!
 //! The deletion probe is the swapped particle, gathered over its Verlet

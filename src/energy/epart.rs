@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/epart.f`: energy of a single particle - the
+//! Port of `FORTRAN_SMIT_VLUGT/Source/epart.f`: energy of a single particle - the
 //! full scan `epart`, and the fast probes `epart_list` (the Verlet list),
 //! `epart_cells` / `epart_grid` (the cell grid) of `crate::neighbors`.
 

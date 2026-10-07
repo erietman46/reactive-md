@@ -1,4 +1,4 @@
-//! Object-oriented port of `FORTRAN/Source/commons.inc`: the global
+//! Object-oriented port of `FORTRAN_SMIT_VLUGT/Source/commons.inc`: the global
 //! simulation state.
 //!
 //! The FORTRAN code shares flat arrays (`Rx`, `Ry`, `Rz`, `Ibox`, `Box`,

@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/init.f`: generate an initial configuration.
+//! Port of `FORTRAN_SMIT_VLUGT/Source/init.f`: generate an initial configuration.
 
 //! For a Kick potential the start is built from monomers and dimers
 //! instead (see `Ensemble::init_kick`).

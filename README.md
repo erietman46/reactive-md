@@ -804,7 +804,7 @@ benches/common/mod.rs      argon builders shared by the benches and tests/
 tests/                     e2e, performance, memory, fortran_units
 examples/                  example inputs for every ensemble (argon), Kick (NO2-like)
 examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
-FORTRAN/                   the reference FORTRAN code (Source/) and a run (Run/)
+FORTRAN_SMIT_VLUGT/         the reference FORTRAN code (Source/) and a run (Run/)
 input.schema.json          JSON schema of input.json, generated (`mc --schema`)
 .vscode/settings.json      links the schema to input.json and examples/*.json
 ```

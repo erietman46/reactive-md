@@ -1,6 +1,6 @@
 //! The long-range radial distribution function (`radial_long`, the
 //! optional `WriteRadialLong` output): the full range of
-//! `FORTRAN/Source/sample_radial.f` - every pair up to half the box.
+//! `FORTRAN_SMIT_VLUGT/Source/sample_radial.f` - every pair up to half the box.
 //!
 //! The FORTRAN code histograms all pairs; the default sampler of
 //! `radial.rs` covers only the largest pair cut-off (the range the

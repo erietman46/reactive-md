@@ -1,4 +1,4 @@
-//! The driver of a simulation run: port of `FORTRAN/Source/mc.f`
+//! The driver of a simulation run: port of `FORTRAN_SMIT_VLUGT/Source/mc.f`
 //! (Program Mc) after the input is read - the setup, the cycle loop of
 //! trial moves and sampling, and the output (`report.rs`). The initial
 //! configuration is generated in `init.rs` (FORTRAN `init.f`).

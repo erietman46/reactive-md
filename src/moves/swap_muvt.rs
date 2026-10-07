@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/swap_add.f` and `swap_rem.f`: particle
+//! Port of `FORTRAN_SMIT_VLUGT/Source/swap_add.f` and `swap_rem.f`: particle
 //! insertion and removal in the grand-canonical (muVT) ensemble. Only
 //! compiled with the cargo feature `muvt` (off by default).
 //!

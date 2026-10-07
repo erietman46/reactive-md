@@ -1,4 +1,4 @@
-//! Random numbers: `selectint` (port of `FORTRAN/selectint.f`, a random
+//! Random numbers: `selectint` (port of `FORTRAN_SMIT_VLUGT/selectint.f`, a random
 //! integer) and `Ensemble::random` (a uniform draw, the role of the
 //! FORTRAN `ran_uniform.f`), both from the ensemble's MT19937 generator.
 

@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/sample_radial.f`: the radial distribution
+//! Port of `FORTRAN_SMIT_VLUGT/Source/sample_radial.f`: the radial distribution
 //! function of the default range - the pairs inside the largest pair
 //! cut-off - and the pair-distance histogram both radial samplers share.
 //!

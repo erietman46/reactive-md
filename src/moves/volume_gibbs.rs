@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/volume_gibbs.f`: volume exchange between the
+//! Port of `FORTRAN_SMIT_VLUGT/Source/volume_gibbs.f`: volume exchange between the
 //! two boxes of the Gibbs ensemble (total volume conserved). The energy
 //! probes run through the Verlet lists as in the NpT volume move (see
 //! `volume_npt.rs`).

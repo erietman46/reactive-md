@@ -1,6 +1,6 @@
 //! Comparing this code's outputs against the FORTRAN reference outputs.
 //!
-//! The FORTRAN code (`FORTRAN/Source`) works in reduced Lennard-Jones
+//! The FORTRAN code (`FORTRAN_SMIT_VLUGT/Source`) works in reduced Lennard-Jones
 //! units: length in sigma, energy and virial in epsilon, temperature in
 //! epsilon/kB, pressure in epsilon/sigma^3. This code works in RASPA3
 //! units (Angstrom, Kelvin, Pascal). [`mc::units::ReducedUnits`] bridges

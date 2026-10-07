@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/etot.f`: total energy of a box - the full scan
+//! Port of `FORTRAN_SMIT_VLUGT/Source/etot.f`: total energy of a box - the full scan
 //! `etot`, and `etot_list`, the energy after a volume rescale served by the
 //! neighbor list and the cell grid of `crate::neighbors`.
 

@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/move.f`: the translation of a randomly
+//! Port of `FORTRAN_SMIT_VLUGT/Source/move.f`: the translation of a randomly
 //! selected particle (the translation move, RASPA3's wording).
 //!
 //! The pair energies of the trial come from the Verlet neighbor list

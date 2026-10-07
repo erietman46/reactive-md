@@ -1,5 +1,5 @@
 //! Monte Carlo in the NpT, NVT, muVT, and Gibbs ensembles: a Rust port of
-//! the FORTRAN code in `FORTRAN/`. The modules are grouped by concern;
+//! the FORTRAN code in `FORTRAN_SMIT_VLUGT/`. The modules are grouped by concern;
 //! each file header names the FORTRAN source it ports. The only
 //! deliberate difference is the random number generator, which uses
 //! MT19937 from the `rand_mt` crate through the `rand` crate (the FORTRAN

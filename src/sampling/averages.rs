@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/sample.f`: sample simple averages.
+//! Port of `FORTRAN_SMIT_VLUGT/Source/sample.f`: sample simple averages.
 //!
 //! The FORTRAN subroutine `Sample(Ic, Iensemble)` uses a `Save`d block of
 //! static state; here that state lives in the [`Sampler`] struct. The `Ic`

@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/volume_npt.f`: volume change in the NpT
+//! Port of `FORTRAN_SMIT_VLUGT/Source/volume_npt.f`: volume change in the NpT
 //! ensemble.
 //!
 //! The new total energy of the rescaled configuration comes from the

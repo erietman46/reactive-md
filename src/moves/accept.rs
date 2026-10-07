@@ -1,4 +1,4 @@
-//! Port of `FORTRAN/Source/accept.f`: Metropolis acceptance test.
+//! Port of `FORTRAN_SMIT_VLUGT/Source/accept.f`: Metropolis acceptance test.
 
 use rand::RngExt;
 

@@ -172,7 +172,7 @@ fn run_timed(cmd: &mut Command) -> u128 {
 fn build_fortran(root: &Path, work: &Path) -> Option<PathBuf> {
     let binary = work.join("mc_fortran");
     let mut sources: Vec<PathBuf> = Vec::new();
-    for entry in std::fs::read_dir(root.join("FORTRAN/Source")).expect("FORTRAN/Source exists") {
+    for entry in std::fs::read_dir(root.join("FORTRAN_SMIT_VLUGT/Source")).expect("FORTRAN_SMIT_VLUGT/Source exists") {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "f") {
             sources.push(path);
@@ -184,7 +184,7 @@ fn build_fortran(root: &Path, work: &Path) -> Option<PathBuf> {
         .arg("-O3")
         .arg("-ffixed-line-length-132")
         .arg("-I")
-        .arg(root.join("FORTRAN/Source"))
+        .arg(root.join("FORTRAN_SMIT_VLUGT/Source"))
         .arg("-o")
         .arg(&binary)
         .args(&sources)

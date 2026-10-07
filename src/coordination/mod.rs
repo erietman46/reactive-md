@@ -104,7 +104,7 @@ impl System {
     /// forced full scan - the reference for the running values, and
     /// the audit the end-of-run check reports; the volume-move trial
     /// counts use the dynamic [`WalkMode::Auto`] walk instead, see
-    /// [`System::coordination_counts_list`]). A no-op vector of zeros
+    /// `System::coordination_counts_list`). A no-op vector of zeros
     /// for a system without the penalty.
     pub fn coordination_counts(&self) -> Vec<f64> {
         let mut n = vec![0.0; self.npart()];

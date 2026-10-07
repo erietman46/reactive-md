@@ -139,7 +139,7 @@ impl BoxTable {
 }
 
 /// The values of `get` for every box of the ensemble, one per box: the
-/// row of a side-by-side table ([`table_row`]).
+/// row of a side-by-side table ([`BoxTable::row`]).
 pub fn per_box<F: Fn(&System) -> f64>(ens: &Ensemble, get: F) -> Vec<f64> {
     ens.systems.iter().map(get).collect()
 }
@@ -230,7 +230,7 @@ pub fn print_settings(input: &Settings, seed: u32, pdisp: f64, pswap: f64, pvol:
 }
 
 /// Print the initial state of the run, the boxes side by side (see
-/// [`table_row`]): the geometry, the particle counts (total, per box
+/// [`BoxTable::row`]): the geometry, the particle counts (total, per box
 /// and per species), the density, and the start values of the running
 /// energy bookkeeping - the full scans of `System::reset_energy` (for
 /// a Kick potential together with the mean coordination). Call this
@@ -777,7 +777,7 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &FileSpec) {
 
 /// The end-of-run check of the energy calculation: the running
 /// (incrementally updated) energy and virial of every box against a full
-/// recomputation, the boxes side by side (see [`table_row`]). For a Kick
+/// recomputation, the boxes side by side (see [`BoxTable::row`]). For a Kick
 /// potential the energy includes the coordination penalty, and the
 /// running coordination numbers of the final state are checked against
 /// a full count.

@@ -97,7 +97,7 @@ pub(crate) fn assert_fresh(list: &super::VerletList) {
 
 /// Which list a walk runs on: the pair list of the energies (cut-off:
 /// the largest pair cut-off) or the coordination list of the Kick
-/// potentials (cut-off: the switch). Two [`VerletList`]s with the same
+/// potentials (cut-off: the switch). Two [`VerletList`](crate::neighbors::VerletList)s with the same
 /// maintenance but their own radius, rebuilds and self-off switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListKind {

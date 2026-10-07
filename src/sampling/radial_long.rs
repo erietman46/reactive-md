@@ -9,7 +9,7 @@
 //! full-range g(r) up to half the box, which no neighbor structure can
 //! cover (the list radius is capped at half the box, and the tail of
 //! the histogram lives outside it) - so it always scans all pairs,
-//! once per sampled configuration, over the shared [`Histogram`].
+//! once per sampled configuration, over the shared `Histogram`.
 
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;

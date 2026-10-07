@@ -3,7 +3,7 @@
 //! cut-off - and the pair-distance histogram both radial samplers share.
 //!
 //! The FORTRAN subroutine `Sample_Radial(Ichoise)` uses `Save`d static
-//! state; here that state lives in the [`Histogram`] shared by
+//! state; here that state lives in the `Histogram` shared by
 //! [`RadialSampler`] and the long-range sampler of `radial_long.rs`
 //! (`RadialLongSampler`, the optional `WriteRadialLong` output). The
 //! selector maps onto methods: 1 -> `reset`, 2 -> `sample`,
@@ -25,7 +25,7 @@
 //! against. The candidate set of every level contains every pair
 //! within `rcut` (the list radius exceeds it by twice the skin, and
 //! the grid stencil covers the list sphere); the range check of
-//! [`Histogram::bin_pair`] drops the rest, so the levels agree pair
+//! `Histogram::bin_pair` drops the rest, so the levels agree pair
 //! for pair.
 //!
 //! The caller (the driver) ensures a fresh list/grid once per sampled

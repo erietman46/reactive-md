@@ -112,13 +112,13 @@ hooks = [
 
     # Clippy must pass. The .cargo/config.toml alias makes this lint
     # all targets with all features; -D warnings rejects the commit.
-    if ! cargo clippy -- -D warnings; then
+    if ! cargo clippy-all -- -D warnings; then
       echo ""
       echo "❌ cargo clippy found issues — the commit was rejected."
       echo ""
       echo "   Please run clippy yourself and solve the issues first:"
       echo ""
-      echo "       cargo clippy"
+      echo "       cargo clippy-all"
       echo ""
       echo "   Address every warning, then try committing again."
       exit 1

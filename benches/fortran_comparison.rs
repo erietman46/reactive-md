@@ -365,11 +365,6 @@ fn main() {
             std::fs::write(dir.join("Input"), &fortran_in).unwrap();
             let ms = run_timed(Command::new(&fortran).current_dir(&dir));
             row.fortran.push(ms);
-            println!(
-                "{case:>6} {run:>3}/ fortan   {ms_f:>8.2} s",
-                run = run + 1,
-                ms_f = ms as f64 / 1000.0
-            );
 
             // The Rust runs: the same case at every accelerator level,
             // the command line overriding the input's MaxWalkLevel.
@@ -380,11 +375,6 @@ fn main() {
                 cmd.current_dir(&dir).arg(flag).arg("input.json");
                 let ms = run_timed(&mut cmd);
                 row.levels[l].push(ms);
-                println!(
-                    "{case:>6} {run:>3}/ {label:<8} {ms_r:>8.2} s",
-                    run = run + 1,
-                    ms_r = ms as f64 / 1000.0
-                );
 
                 // With the `profiling` feature the binary wrote a
                 // flamegraph.svg of this run into its working directory:
@@ -399,8 +389,38 @@ fn main() {
             }
         }
 
-        rows.push(row);
+        // The per-run table of the case: one row per run, one column
+        // per setting - the settings of a run side by side - and the
+        // mean over the runs.
+        println!("{case}:");
+        let mut header = format!("  {:>4}  {:>10}", "run", "fortran");
+        for &(label, _) in LEVELS {
+            header += &format!(" {:>10}", label);
+        }
+        println!("{header}");
+        println!("  {}", "-".repeat(header.len() - 2));
+        let time = |ms: u128| format!("{:>9.2} s", ms as f64 / 1000.0);
+        for run in 0..runs {
+            let mut line = format!("  {:>4}", run + 1);
+            line += &format!("  {}", time(row.fortran[run]));
+            for times in &row.levels {
+                line += &format!(" {}", time(times[run]));
+            }
+            println!("{line}");
+        }
+        let mut line = format!("  {:>4}", "mean");
+        line += &format!(
+            "  {}",
+            time(row.fortran.iter().sum::<u128>() / runs as u128)
+        );
+        for times in &row.levels {
+            let mean = times.iter().sum::<u128>() / times.len() as u128;
+            line += &format!(" {}", time(mean));
+        }
+        println!("{line}");
         println!();
+
+        rows.push(row);
     }
 
     // The summary table: the mean wall time of every cell, plus the

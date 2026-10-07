@@ -16,6 +16,14 @@
         "$ref": "#/$defs/ComponentInput"
       }
     },
+    "Description": {
+      "description": "The goal of the simulation, or the material it models - free\ntext. Never interpreted: only printed at the top of the run\nreport and recorded as the `description` attribute of the\n`input` group of `output.h5`. Absent: nothing. The spellings\n`Title` and `Titel` are accepted too.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "Ensemble": {
       "description": "The statistical-mechanical ensemble: how many boxes are simulated\nand which trial moves run (every choice lists its own moves).",
       "$ref": "#/$defs/EnsembleKind"

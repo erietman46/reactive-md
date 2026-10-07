@@ -1363,6 +1363,50 @@ fn the_cli_overrides_the_walk_level() {
 }
 
 #[test]
+fn the_description_is_printed_and_recorded() {
+    // The optional Description: free text for the goal or material of
+    // the run. It is printed as the first line of the report and
+    // recorded as the `description` attribute of output.h5's `input`
+    // group - and nothing else is done with it.
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    .replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"Description\": \"liquid argon reference case\",",
+    );
+    let (dir, stdout) = run_case(
+        "description",
+        &input,
+        &["results.csv", "coordnew.xyz", "output.h5"],
+        false,
+    );
+    assert!(stdout.contains("Description          : liquid argon reference case"));
+    let h5 = hdf5_pure::File::open(dir.join("output.h5")).unwrap();
+    assert_eq!(
+        h5.group("input").unwrap().attrs().unwrap()["description"],
+        hdf5_pure::AttrValue::String("liquid argon reference case".into())
+    );
+
+    // Without a Description: no line, no attribute.
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    );
+    let (dir, stdout) = run_case("no_description", &input, &["results.csv"], false);
+    assert!(
+        !stdout.contains("Description          :"),
+        "a run without a Description must not print the line"
+    );
+    let _ = dir;
+}
+
+#[test]
 fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
     // The same seeded NVT run twice: OutputFormat CSV writes only the
     // .csv tables, HDF5 only output.h5 - and every HDF5 column holds

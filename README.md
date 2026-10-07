@@ -35,6 +35,12 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 39.948 amu), `examples/kick-morse.json` and `examples/kick-wf.json`
 (the Kick potentials, below) and the field table in `src/input/mod.rs`.
 
+The optional `Description` field holds free text - the goal of the
+simulation, or the material it models. Nothing is done with it: the
+run prints it as the first line of its report and records it as the
+`description` attribute of the `input` group of `output.h5` (the
+spellings `Title` and `Titel` are accepted too).
+
 Unknown keys are an input error at every level. `input.schema.json` is
 the JSON schema of the input, generated from the input structs; VS Code
 uses it (`.vscode/settings.json`) for `input.json` and `examples/*.json`,

@@ -508,6 +508,9 @@ pub fn trajectory_group(frames: &[TrajectoryFrame]) -> hdf5_pure::GroupBuilder {
 pub fn input_group(input: &Settings, initial: &[InitialBox], seed: u32) -> hdf5_pure::GroupBuilder {
     use hdf5_pure::AttrValue;
     let mut g = hdf5_pure::FileBuilder::new().create_group("input");
+    if let Some(description) = &input.description {
+        g.set_attr("description", AttrValue::String(description.clone()));
+    }
     g.set_attr(
         "ensemble",
         AttrValue::String(input.ensemble.name().to_string()),

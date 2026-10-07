@@ -3,4 +3,4 @@
 # terminal, the pre-commit hook, and CI. The [lints.clippy] rules of
 # Cargo.toml are applied automatically.
 [alias]
-clippy = "clippy --all-targets --all-features"
+clippy-all = "clippy --all-targets --all-features"

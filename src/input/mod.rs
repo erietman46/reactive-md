@@ -24,6 +24,7 @@
 //! |              |  muVT mixtures)           |             |
 //! | —            | AdjustMoveSizes (optional, default true; MaximumDisplacement/MaximumVolumeChange towards 50% acceptance during the initialization cycles, as Brick-CFCMC) | top level |
 //! | —            | SampleFrequency (optional) | top level  |
+//! | —            | Description (optional: the goal or material of the run; printed and recorded, never interpreted) | top level |
 //! | —            | RandomSeed (optional)     | top level   |
 //! | —            | OutputFormat (CSV/HDF5/Both, default Both) | top level |
 //! | —            | MaxWalkLevel (Auto/List/Grid/FullScan, default Auto) | top level |
@@ -242,6 +243,13 @@ fn resolve_file(
 pub struct SimulationInput {
     /// The kind of simulation; only Monte Carlo.
     pub simulation_type: SimulationType,
+    /// The goal of the simulation, or the material it models - free
+    /// text. Never interpreted: only printed at the top of the run
+    /// report and recorded as the `description` attribute of the
+    /// `input` group of `output.h5`. Absent: nothing. The spellings
+    /// `Title` and `Titel` are accepted too.
+    #[serde(default, alias = "Title", alias = "Titel")]
+    pub description: Option<String>,
     /// The statistical-mechanical ensemble: how many boxes are simulated
     /// and which trial moves run (every choice lists its own moves).
     #[serde(rename = "Ensemble")]
@@ -609,6 +617,7 @@ impl SimulationInput {
             .collect();
 
         Ok(Settings {
+            description: self.description,
             ncycle: self.number_of_cycles,
             ninit: self.number_of_initialization_cycles,
             adjust_move_sizes: self.adjust_move_sizes,
@@ -670,6 +679,9 @@ impl SimulationInput {
 // The on/off switches of the input, carried over as plain flags.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Settings {
+    /// The goal or material of the run (the input's `Description`);
+    /// printed and recorded, never interpreted.
+    pub description: Option<String>,
     pub ncycle: usize,
     pub ninit: usize,
     /// Adjust the step sizes towards 50% acceptance during the
@@ -809,6 +821,29 @@ mod tests {
             ),
             "Error SampleFrequency !!!",
         );
+    }
+
+    #[test]
+    fn the_description_is_free_text_in_all_its_spellings() {
+        // Absent: nothing - no line, no attribute.
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.description, None);
+        // Each spelling parses the same free text, carried verbatim
+        // (never interpreted).
+        for key in ["Description", "Title", "Titel"] {
+            let text = NVT.replace(
+                "\"SimulationType\": \"MonteCarlo\",",
+                &format!(
+                    "\"SimulationType\": \"MonteCarlo\",\n    \"{key}\": \"liquid Verlium at half the critical density\","
+                ),
+            );
+            let settings = parse(&text).into_settings().expect("valid input");
+            assert_eq!(
+                settings.description.as_deref(),
+                Some("liquid Verlium at half the critical density"),
+                "{key}"
+            );
+        }
     }
 
     #[test]

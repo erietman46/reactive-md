@@ -87,6 +87,13 @@ pub fn run(input: &Settings) {
     // Gibbs ensemble, 1 for the others.
     let box_lengths: Vec<f64>;
 
+    // The optional description of the input (the goal or material of
+    // the run): printed once at the top of the report and recorded in
+    // output.h5 - never interpreted.
+    if let Some(description) = &input.description {
+        println!("Description          : {description}");
+    }
+
     // The report is sectioned (the headers); the ensemble section holds
     // the settings of the ensemble itself.
     report::header(&format!("{} Ensemble", input.ensemble.name()));

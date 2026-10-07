@@ -1,6 +1,7 @@
 {
   "SimulationType": "MonteCarlo",
   "Ensemble": "NPT",
+  "Description": "FORTRAN comparison, NpT: 512 Verlium at T* = 1.5, P* = 1.0 - the Verlet list always on",
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfInitializationCycles": 250,

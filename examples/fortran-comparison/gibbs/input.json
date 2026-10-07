@@ -1,6 +1,7 @@
 {
   "SimulationType": "MonteCarlo",
   "Ensemble": "Gibbs",
+  "Description": "FORTRAN comparison, Gibbs: 1024 Verlium over two boxes at T* = 1.5 - the Verlet list always on",
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfInitializationCycles": 250,

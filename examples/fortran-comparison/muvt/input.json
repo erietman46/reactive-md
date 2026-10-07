@@ -5,6 +5,7 @@
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
   "TrajectoryFrequency": 10,
+  "AdjustMoveSizes": false,
   "InitializeFromScratch": true,
   "Systems": [ { "Type": "Box", "BoxLengths": [8.0, 8.0, 8.0], "ExternalTemperature": 0.7, "ExternalPressure": 6.903245e5, "VolumeChangeProbability": 0.03, "MaximumVolumeChange": 40.0 } ],
   "Components": [

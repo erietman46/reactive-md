@@ -19,16 +19,6 @@ pub struct Ensemble {
     /// 1 / temperature in 1/Kelvin (`Beta`): with energies expressed in
     /// Kelvin, `exp(-beta * U)` is dimensionless.
     pub beta: f64,
-    /// The maximum displacement of the trial moves
-    /// (`MaximumDisplacement` in Angstrom). It sets the Verlet-list
-    /// skin policy of the probes that do not displace themselves
-    /// (swap insertions and removals, the Widom insertions): the
-    /// displacement moves derive their policy from their own `delta`
-    /// argument. The default 0.5 is the equilibration displacement of
-    /// `init.f` (whose equilibration moves also run through the
-    /// list); the driver sets it from the input's
-    /// `MaximumDisplacement`.
-    pub max_displacement: f64,
     /// Random number generator (MT19937 via the `rand_mt` crate).
     pub rng: Mt,
 }
@@ -47,8 +37,16 @@ impl Ensemble {
                 .collect(),
             components: components.to_vec(),
             beta: 1.0 / temp,
-            max_displacement: 0.5,
             rng: Mt::new(seed),
+        }
+    }
+
+    /// Set the maximum displacement of every species in every box
+    /// (`MaximumDisplacement` in Angstrom; see
+    /// [`System::delta_translation`]).
+    pub fn set_max_displacement(&mut self, delta: f64) {
+        for sys in &mut self.systems {
+            sys.delta_translation.fill(delta);
         }
     }
 

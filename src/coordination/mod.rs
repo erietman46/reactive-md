@@ -533,7 +533,7 @@ mod tests {
                 11,
             );
             // The list radius follows the ensemble's maximum displacement.
-            s.max_displacement = delta;
+            s.set_max_displacement(delta);
             let (mut avd, mut avv, mut avs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
             for _ in 0..6 {
                 // Enough moves per cycle (~30 per particle) to drift

@@ -141,6 +141,21 @@ pub struct System {
     /// move type (see [`Acceptance`]): the per-box split of the run's
     /// `Av1`/`Av2` totals.
     pub stats: Acceptance,
+    /// The maximum displacement of the translation moves per species in
+    /// Angstrom (Brick `Delta_Translation(Ib,Tm)`): adjusted towards 50%
+    /// acceptance during the initialization cycles (see
+    /// `crate::moves::update_deltas`). The largest of them sets the
+    /// Verlet-list skin policy of every probe of this box.
+    pub delta_translation: Vec<f64>,
+    /// The maximum volume change of the volume moves in cubic Angstrom
+    /// (Brick `Delta_Volume(Ib)`); the Gibbs move draws with box 1's.
+    pub delta_volume: f64,
+    /// `[accepted, attempted]` translations per species since the last
+    /// step-size update (Brick `AcceptTranslation`/`TrialTranslation`).
+    pub window_translation: Vec<[f64; 2]>,
+    /// `[accepted, attempted]` volume moves since the last step-size
+    /// update (Brick `AcceptVolume`/`TrialVolume`).
+    pub window_volume: [f64; 2],
 }
 
 impl System {
@@ -169,7 +184,21 @@ impl System {
             cn_touched: Vec::new(),
             max_walk_level: crate::neighbors::WalkLevel::List,
             stats: Acceptance::default(),
+            // 0.5: the equilibration displacement of `init.f`; the
+            // driver sets the input's MaximumDisplacement.
+            delta_translation: vec![0.5; components.len()],
+            delta_volume: 0.0,
+            window_translation: vec![[0.0; 2]; components.len()],
+            window_volume: [0.0; 2],
         }
+    }
+
+    /// The largest maximum displacement over the species of this box:
+    /// the skin policy of every Verlet-list probe here, so the trials of
+    /// every species stay inside the skin and the list radius does not
+    /// change from one probe to the next.
+    pub fn max_displacement(&self) -> f64 {
+        self.delta_translation.iter().copied().fold(0.0, f64::max)
     }
 
     /// Number of particles in this system (`Npbox`).

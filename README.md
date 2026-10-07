@@ -915,6 +915,22 @@ input.schema.json          JSON schema of input.json, generated (`mc --schema`)
   trajectory has the same knob: `TrajectoryFrequency` (default 1, in
   cycles) frames every N-th cycle, into the movie file and into the
   `trajectory` group of `output.h5`.
+- **Adaptive step sizes.** With `"AdjustMoveSizes": true` (the
+  default) the initialization cycles tune the step sizes towards 50%
+  acceptance, as Brick-CFCMC's `update_deltas.f` does
+  (`src/moves/update_deltas.rs`): every box counts its translations per
+  species and its volume moves in windows, and once a window holds more
+  than 5000 trials its step is scaled by `2 x acceptance`, clamped to
+  `[0.5, 2]`, and the window restarts. The maximum displacement is
+  capped at half the box edge, the maximum volume change at 0.4 times
+  the box volume; the Gibbs volume move draws with box 1's step. The
+  production cycles run with the final steps, fixed (detailed balance),
+  and `Run Statistics` prints them (`max displacement[<species>]`,
+  `max volume change`). A species or box with at most 5000 trials over
+  the initialization cycles keeps its input step. The largest
+  displacement of a box sets the skin of its Verlet lists. `false`
+  keeps the input steps for the whole run - the behavior of `mc.f`,
+  which the FORTRAN-comparison inputs require.
 - **Units.** RASPA3 physical units everywhere (Angstrom, Kelvin, Pascal,
   amu) instead of reduced LJ units; `units::ReducedUnits` converts
   between the two for comparisons with the FORTRAN outputs, and every

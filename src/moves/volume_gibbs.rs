@@ -102,6 +102,7 @@ impl Ensemble {
         // The joint exchange touches both boxes: each counts it.
         for sys in &mut self.systems {
             sys.stats.volume[1] += 1.0;
+            sys.window_volume[1] += 1.0;
         }
 
         // Accept or reject.
@@ -109,6 +110,7 @@ impl Ensemble {
             av[0] += 1.0;
             for sys in &mut self.systems {
                 sys.stats.volume[0] += 1.0;
+                sys.window_volume[0] += 1.0;
             }
 
             self.systems[0].etotal = unew1;

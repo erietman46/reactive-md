@@ -171,10 +171,14 @@ pub fn run(input: &Settings) {
 
     let mut ens = Ensemble::new(&box_lengths, input.temp, seed, &input.components);
 
-    // The Verlet-list skin policy of the probes that do not displace
-    // themselves (swap insertions/removals, the Widom insertions) is
-    // derived from the maximum displacement of the trial moves.
-    ens.max_displacement = input.deltax;
+    // The start steps of every box: the maximum displacement of every
+    // species (also the Verlet-list skin policy of all probes of the
+    // box) and the maximum volume change; with AdjustMoveSizes they are
+    // tuned during the initialization cycles.
+    ens.set_max_displacement(input.deltax);
+    for sys in &mut ens.systems {
+        sys.delta_volume = input.deltav;
+    }
 
     // The accelerator cap (`MaxWalkLevel`): the fastest level the
     // dynamic walk selection may pick, on every box. `FullScan` also
@@ -368,9 +372,10 @@ pub fn run(input: &Settings) {
             if rm < pvol && matches!(input.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
                 // Volume change.
                 if input.ensemble == EnsembleKind::Npt {
-                    ens.volume_npt(&mut avv, input.deltav, press_internal);
+                    ens.volume_npt(&mut avv, ens.systems[0].delta_volume, press_internal);
                 } else {
-                    ens.volume_gibbs(&mut avv, input.deltav);
+                    // Box 1's step drives the joint move (as in Brick).
+                    ens.volume_gibbs(&mut avv, ens.systems[0].delta_volume);
                 }
             } else if rm < pswap && input.ensemble == EnsembleKind::Gibbs {
                 // Particle swap (Gibbs).
@@ -386,7 +391,16 @@ pub fn run(input: &Settings) {
                 }
             } else {
                 // Particle translation.
-                ens.translation(&mut avd, input.deltax);
+                ens.translation_adaptive(&mut avd);
+            }
+        }
+
+        // The step sizes towards 50% acceptance, once per cycle of the
+        // initialization phase only (Brick `Update_Deltas`): production
+        // runs with the final steps, fixed - detailed balance.
+        if input.adjust_move_sizes && icycle <= input.ninit {
+            for sys in &mut ens.systems {
+                sys.update_deltas();
             }
         }
 
@@ -415,7 +429,8 @@ pub fn run(input: &Settings) {
                 // The accelerated histogram reads the Verlet list /
                 // the cell grid: the moves kept them fresh, so this
                 // is the same O(1) check the probes do.
-                ens.systems[0].ensure_neighbor_list(input.deltax);
+                let delta = ens.systems[0].max_displacement();
+                ens.systems[0].ensure_neighbor_list(delta);
                 r.sample(&ens, WalkMode::Auto);
             }
             if let Some(r) = radial_long.as_mut() {

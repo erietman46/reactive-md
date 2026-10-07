@@ -112,7 +112,8 @@ impl Sampler {
                 // The insertion probes test arbitrary positions: they
                 // are served by the cell grid of the Verlet list (see
                 // `crate::neighbors`), which is ensured once per box here.
-                ens.systems[j].ensure_neighbor_list(ens.max_displacement);
+                let delta = ens.systems[j].max_displacement();
+                ens.systems[j].ensure_neighbor_list(delta);
                 for s in 0..ens.components.len() {
                     let ns: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
                     for _ in 0..ns {

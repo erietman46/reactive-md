@@ -104,11 +104,13 @@ impl Ensemble {
 
         av[1] += 1.0;
         self.systems[0].stats.volume[1] += 1.0;
+        self.systems[0].window_volume[1] += 1.0;
 
         // Accept or reject.
         if laccept {
             av[0] += 1.0;
             self.systems[0].stats.volume[0] += 1.0;
+            self.systems[0].window_volume[0] += 1.0;
 
             let sys = &mut self.systems[0];
             sys.etotal = unew;

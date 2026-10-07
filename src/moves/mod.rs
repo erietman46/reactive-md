@@ -19,6 +19,7 @@ use crate::system::Ensemble;
 pub mod accept;
 pub mod swap_gibbs;
 pub mod translation;
+pub mod update_deltas;
 // The grand-canonical insertion and removal moves: cargo feature `muvt`.
 #[cfg(feature = "muvt")]
 pub mod swap_muvt;
@@ -28,7 +29,8 @@ pub mod volume_npt;
 impl Ensemble {
     /// Ensure a fresh neighbor list of system `isys` for a swap probe.
     fn ensure_list(&mut self, isys: usize) {
-        self.systems[isys].ensure_neighbor_list(self.max_displacement);
+        let delta = self.systems[isys].max_displacement();
+        self.systems[isys].ensure_neighbor_list(delta);
     }
 }
 

@@ -310,6 +310,8 @@ fn same_seed_reproduces_the_same_run() {
 }
 
 #[test]
+// One run, checked section by section, top to bottom.
+#[allow(clippy::too_many_lines)]
 fn run_report_and_reproduction_record() {
     // The end-of-run report: the acceptance fractions, the wall-clock
     // throughput (atom moves/s, cycles/hour) and the complete input
@@ -409,7 +411,7 @@ fn run_report_and_reproduction_record() {
     ] {
         assert!(stdout.contains(line), "missing run statistics line: {line}");
     }
-    assert_eq!(report_values(&stdout, "Attempted Moves"), vec![256000.0]);
+    assert_eq!(report_values(&stdout, "Attempted Moves"), vec![256_000.0]);
     for absent in [
         "swap success",
         "volume success",
@@ -1175,8 +1177,7 @@ fn binary_mixture_nvt_and_restart() {
     // force field (a swapped assignment would change the energy).
     let final_energy = stdout
         .lines()
-        .filter(|l| columns(l).first() == Some(&"Energy"))
-        .last()
+        .rfind(|l| columns(l).first() == Some(&"Energy"))
         .and_then(|l| columns(l).get(2).copied())
         .and_then(|t| t.parse::<f64>().ok())
         .unwrap();

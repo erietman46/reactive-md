@@ -13,6 +13,7 @@ use crate::io::coords;
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
 use crate::system::{Acceptance, Ensemble, System};
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::time::Duration;
@@ -116,7 +117,7 @@ impl BoxTable {
         // The header row, then a rule of the table's own width.
         let mut header = format!("{:<q_width$}{:<u_width$}", "Quantity", "Unit");
         for h in &self.box_headers {
-            header += &format!("{h:>b_width$}");
+            let _ = write!(header, "{h:>b_width$}");
         }
         header += &" ".repeat(pad);
         header += "Description";
@@ -128,7 +129,7 @@ impl BoxTable {
             let (quantity, unit, _, description) = row;
             let mut line = format!("{quantity:<q_width$}{unit:<u_width$}");
             for v in values {
-                line += &format!("{v:>b_width$}");
+                let _ = write!(line, "{v:>b_width$}");
             }
             line += &" ".repeat(pad);
             line += description;
@@ -195,6 +196,7 @@ pub fn print_settings(input: &Settings, seed: u32, pdisp: f64, pswap: f64, pvol:
     }
     println!("Deltax               : {} A", input.deltax);
     println!("Deltav               : {} A^3", input.deltav);
+    println!("AdjustMoveSizes      : {}", input.adjust_move_sizes);
     println!("Pdisp (raw)          : {}", input.pdisp);
     println!("Pswap (raw)          : {}", input.pswap);
     println!("Pvol (raw)           : {}", input.pvol);
@@ -502,6 +504,7 @@ pub fn trajectory_group(frames: &[TrajectoryFrame]) -> hdf5_pure::GroupBuilder {
 /// rebuild the input JSON from the attributes, restart from
 /// `initial_state` (or, from scratch, the recorded seed regenerates the
 /// same initial configuration), and the trajectory repeats.
+#[allow(clippy::too_many_lines)]
 pub fn input_group(input: &Settings, initial: &[InitialBox], seed: u32) -> hdf5_pure::GroupBuilder {
     use hdf5_pure::AttrValue;
     let mut g = hdf5_pure::FileBuilder::new().create_group("input");
@@ -549,6 +552,10 @@ pub fn input_group(input: &Settings, initial: &[InitialBox], seed: u32) -> hdf5_
     g.set_attr("volume_change_probability", AttrValue::F64(input.pvol));
     g.set_attr("maximum_displacement_A", AttrValue::F64(input.deltax));
     g.set_attr("maximum_volume_change_A^3", AttrValue::F64(input.deltav));
+    g.set_attr(
+        "adjust_move_sizes",
+        AttrValue::U8(u8::from(input.adjust_move_sizes)),
+    );
     g.set_attr(
         "restart_file",
         AttrValue::String(input.restart.path.clone()),
@@ -679,6 +686,34 @@ pub fn print_run_statistics(
                 "volume moves (the joint Gibbs exchange counts in both boxes)"
             } else {
                 "volume moves"
+            },
+        );
+    }
+    // The steps the production ran with: the input values, or the ones
+    // AdjustMoveSizes tuned during the initialization cycles.
+    let single = ens.components.len() == 1;
+    for (s, comp) in ens.components.iter().enumerate() {
+        let tag = if single {
+            String::new()
+        } else {
+            format!("[{}]", comp.name)
+        };
+        table.row(
+            &format!("max displacement{tag}"),
+            "A",
+            &per_box(ens, |sys| sys.delta_translation[s]),
+            "maximum displacement of the translation moves",
+        );
+    }
+    if avv[1] > 0.0 {
+        table.row(
+            "max volume change",
+            "A^3",
+            &per_box(ens, |sys| sys.delta_volume),
+            if ens.nbox() == 2 {
+                "maximum volume change (box 1's drives the Gibbs move)"
+            } else {
+                "maximum volume change of the volume moves"
             },
         );
     }

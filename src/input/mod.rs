@@ -22,6 +22,7 @@
 //! | Press/Fuga   | ExternalPressure          | system      |
 //! | —            | Fugacity (per component, | component   |
 //! |              |  muVT mixtures)           |             |
+//! | —            | AdjustMoveSizes (optional, default true; MaximumDisplacement/MaximumVolumeChange towards 50% acceptance during the initialization cycles, as Brick-CFCMC) | top level |
 //! | —            | SampleFrequency (optional) | top level  |
 //! | —            | RandomSeed (optional)     | top level   |
 //! | —            | OutputFormat (CSV/HDF5/Both, default Both) | top level |
@@ -236,6 +237,8 @@ fn resolve_file(
 /// The `input.json` file.
 #[derive(Deserialize, schemars::JsonSchema, Debug)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
+// The on/off switches of the JSON input are plain flags by design.
+#[allow(clippy::struct_excessive_bools)]
 pub struct SimulationInput {
     /// The kind of simulation; only Monte Carlo.
     pub simulation_type: SimulationType,
@@ -252,6 +255,16 @@ pub struct SimulationInput {
     /// observables (the averages, the radial histograms, the `results`
     /// rows) start after them.
     pub number_of_initialization_cycles: usize,
+    /// Adjust the step sizes during the initialization cycles towards
+    /// 50% acceptance, like Brick-CFCMC (true, the default): every box
+    /// scales the MaximumDisplacement of each component and its
+    /// MaximumVolumeChange by 2 x acceptance (clamped to 0.5..2) after
+    /// every window of more than 5000 trials, capped at half the box
+    /// edge and 0.4 times the box volume. The production cycles run
+    /// with the final steps, fixed. False keeps the input steps for the
+    /// whole run (the FORTRAN mc.f behavior).
+    #[serde(default = "default_true")]
+    pub adjust_move_sizes: bool,
     /// Sample the observables (averages, radial histograms) once every
     /// N-th cycle after equilibration; 1 (the default) samples every
     /// cycle. Fewer samples run faster; consecutive configurations are
@@ -596,6 +609,7 @@ impl SimulationInput {
         Ok(Settings {
             ncycle: self.number_of_cycles,
             ninit: self.number_of_initialization_cycles,
+            adjust_move_sizes: self.adjust_move_sizes,
             sample_frequency: self.sample_frequency,
             trajectory_frequency: self.trajectory_frequency,
             nparts,
@@ -651,9 +665,14 @@ impl SimulationInput {
 /// The driver settings derived from the JSON input (the previous
 /// fixed-format `Input` file contents).
 #[derive(Debug)]
+// The on/off switches of the input, carried over as plain flags.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Settings {
     pub ncycle: usize,
     pub ninit: usize,
+    /// Adjust the step sizes towards 50% acceptance during the
+    /// initialization cycles (Brick-CFCMC's `Update_Deltas`).
+    pub adjust_move_sizes: bool,
     /// Sample the observables every `sample_frequency`-th cycle after
     /// equilibration (RASPA's `SampleEveryXCycles`); 1 = every cycle.
     pub sample_frequency: usize,

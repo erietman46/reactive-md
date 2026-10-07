@@ -236,6 +236,65 @@ Kelvin. The FORTRAN code works in reduced LJ units; `units::ReducedUnits`
 converts between the two for output comparisons (see
 `tests/fortran_units.rs`).
 
+## Documentation (local, like crates.io / docs.rs)
+
+The rustdoc of the crate is the full reference: every module header,
+every function, the module index of `src/lib.rs` - and the crate's
+landing page also carries this README and the input reference
+`INPUT.md`, like the front page of a published crate. Build it once,
+serve it with any static file server, and read it in a browser:
+
+```sh
+cargo doc --features muvt --no-deps    # --no-deps: only this crate
+python3 -m http.server 8000 -d target/doc
+```
+
+The landing page (`http://localhost:8000/mc/`; the root redirects there)
+holds, in order: the crate docs with the module table, this README
+(usage, outputs, units, testing, benchmarking), the input reference
+(every field of `input.json`, the validation rules, how to use the
+schema) - and the sidebar lists the modules and the full API with a
+search box. The `--features muvt` includes the muVT docs (without it
+they are absent, like the feature itself). `target/doc/index.html` is a
+hand-written redirect to `mc/`; `cargo clean` removes it (recreate it
+or navigate to `/mc/`). The doc build is warning-clean; rustdoc's
+broken-link lints guard the links of the embedded pages too.
+
+How to reach the server depends on where it runs:
+
+**Direct (a Linux desktop, or a native terminal on the machine that
+built the docs):** the commands above are everything; open
+`http://localhost:8000` in the local browser.
+
+**WSL (the docs build inside Windows' Linux subsystem):** run the
+server inside WSL, open `http://localhost:8000` in the *Windows*
+browser - WSL 2 forwards its localhost to Windows automatically, no
+setup needed. If that does not work (an old WSL, or the
+`localhostForwarding` setting disabled in `.wslconfig`), use the WSL IP
+instead: `wsl hostname -I` prints it (from inside WSL: `hostname -I`),
+and `http://<that-ip>:8000` reaches the server (the Python server binds
+all interfaces by default). Windows-side firewall: the first request
+may pop up the "allow access" dialog - allow it on private networks.
+
+**SSH (the docs build on a remote machine - a workstation, a cluster
+login node):** the server must run there, next to `target/doc`, and the
+port must be tunneled home. One terminal:
+
+```sh
+ssh -L 8000:localhost:8000 <user>@<remote>
+# once logged in, on the remote:
+cd /path/to/mc && python3 -m http.server 8000 -d target/doc
+```
+
+then open `http://localhost:8000` on the *local* machine: the `-L`
+tunnel forwards local port 8000 to port 8000 on the remote's
+`localhost`, so nothing is exposed to the network in between - the
+docs stay between the two machines, like the SSH session itself. Add
+`-N` to the ssh line to open a tunnel-only session (no shell), and keep
+it open while browsing. `ssh -L` works from Windows too (PowerShell,
+PuTTY: Connection > SSH > Tunnels: Source port 8000, Destination
+`localhost:8000`, then open `http://localhost:8000` in the browser).
+
 ## Testing
 
 ```sh
@@ -522,7 +581,7 @@ cost is real work, and removing it is exactly item 1.
    particles but gather over the precomputed neighbors of the probed
    particle. What was built, in the flat-and-packed spirit of the code:
    - the list lives on the `System` (`system.verlet`, a
-     [`VerletList`]) as two flat arrays in a CSR layout, not
+     `VerletList`) as two flat arrays in a CSR layout, not
      per-particle `Vec`s: `neighbors: Vec<u32>` (neighbor indices, in
      cell-sorted order so the `epart` gather stays cache-friendly) and
      `offsets: Vec<u32>` (start of each particle's neighbors - the
@@ -788,7 +847,7 @@ what was measured):
      hardware.
 ## Code layout
 
-```
+```text
 src/
 ├── lib.rs               the module index
 ├── main.rs              the binary: reads input.json, calls simulation::run

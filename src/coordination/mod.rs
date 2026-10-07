@@ -27,6 +27,7 @@
 //! Every method is a no-op returning 0 for a system without a Kick
 //! potential (`System::coordination` is `None`).
 
+use crate::neighbors::{ListKind, WalkMode};
 use crate::system::System;
 use crate::system::distance;
 
@@ -165,7 +166,7 @@ impl System {
         let bl = self.box_.length();
         let mut n_i = 0.0;
         let mut changed = Vec::new();
-        self.for_each_candidate(Some(i), new, |j| {
+        self.for_each_candidate(WalkMode::Auto, Some(i), new, ListKind::Coordination, |j| {
             let pj = self.particles[j].position;
             let s_old = pen.switch(distance(pj, old, bl)).0;
             let s_new = pen.switch(distance(pj, new, bl)).0;
@@ -191,14 +192,20 @@ impl System {
     ) -> Vec<(usize, f64)> {
         let bl = self.box_.length();
         let mut contacts = Vec::new();
-        self.for_each_candidate(index, position, |j| {
-            let s = pen
-                .switch(distance(self.particles[j].position, position, bl))
-                .0;
-            if s > 0.0 {
-                contacts.push((j, s));
-            }
-        });
+        self.for_each_candidate(
+            WalkMode::Auto,
+            index,
+            position,
+            ListKind::Coordination,
+            |j| {
+                let s = pen
+                    .switch(distance(self.particles[j].position, position, bl))
+                    .0;
+                if s > 0.0 {
+                    contacts.push((j, s));
+                }
+            },
+        );
         contacts
     }
 
@@ -236,7 +243,7 @@ impl System {
     fn coordination_counts_list(&self, pen: &CoordinationPenalty, scale: f64) -> Vec<f64> {
         let bl = self.box_.length();
         let mut n = vec![0.0; self.npart()];
-        self.for_each_candidate_pair(scale, |i, j| {
+        self.for_each_candidate_pair(WalkMode::Auto, ListKind::Coordination, scale, |i, j| {
             let s = pen
                 .switch(distance(
                     self.particles[i].position,
@@ -293,7 +300,7 @@ impl System {
         };
         let bl = self.box_.length();
         let mut vir = 0.0;
-        self.for_each_candidate_pair(1.0, |i, j| {
+        self.for_each_candidate_pair(WalkMode::Auto, ListKind::Coordination, 1.0, |i, j| {
             let r = distance(self.particles[i].position, self.particles[j].position, bl);
             let ds = pen.switch(r).1;
             if ds != 0.0 {

@@ -168,24 +168,31 @@
 //! - `maintenance.rs`: keeping the list up to date - the skin policy,
 //!   `ensure_neighbor_list`, the rebuild and the `note_*` bookkeeping of
 //!   accepted moves, insertions and removals;
-//! - `query.rs`: walking the candidate neighbors of a probe or all
-//!   candidate pairs (`for_each_candidate`, `for_each_candidate_pair`),
-//!   for the coordination counts;
+//! - `walk.rs`: the shared pair walks - `for_each_candidate` /
+//!   `for_each_candidate_pair` with the [`WalkMode`] selection (the
+//!   dynamic check of the levels, or one level forced) over the full
+//!   scan, the cell grid and the list, for every quantity that is
+//!   computed over "the neighbors of one particle" or "all pairs";
 //! - `tests.rs`: the tests of the list maintenance and the (ignored)
 //!   tuning experiments.
 //!
-//! This module only builds and maintains the list and the grid. The
-//! quantities computed with them live with their own concern: the energy
-//! probes `epart_list`, `epart_cells`, `epart_grid` in
-//! `crate::energy::epart` and `etot_list` in `crate::energy::etot`.
+//! This module builds and maintains the list and the grid, and hosts
+//! the walks over them. The quantities computed with them live with
+//! their own concern - each as one function with a [`WalkMode`] flag:
+//! the energy probes and totals in `crate::energy` (`epart`, `etot`)
+//! and the radial histograms in `crate::sampling`, the coordination
+//! counts in `crate::coordination` - all sharing the one loop
+//! implementation of `walk.rs`.
 
 #[cfg(doc)]
 use crate::system::System;
 
 mod maintenance;
-mod query;
 #[cfg(test)]
 mod tests;
+mod walk;
+
+pub use walk::{ListKind, WalkLevel, WalkMode};
 
 /// `sqrt(3)`: the norm of a trial displacement with per-axis maximum
 /// `delta` (all three axes at the extreme).
@@ -342,14 +349,23 @@ impl VerletList {
     /// `skin_tuning_experiment` re-measures the trade-off.
     pub const DEFAULT_SKIN_MOVES: f64 = 3.0;
 
-    /// Whether the cell grid serves probes: built and live, and fine
-    /// enough that its stencil beats the full scan.
+    /// Whether the cell grid serves probes *correctly*: built and live,
+    /// and fine enough that its stencil does not wrap the box (a
+    /// wrapping stencil would visit cells - and their particles -
+    /// twice, double-counting their pairs).
+    pub fn grid_correct(&self) -> bool {
+        self.grid_valid && self.cell_reach > 0 && self.cell_nc > 2 * self.cell_reach
+    }
+
+    /// Whether the cell grid serves probes and is also *worth it*: a
+    /// stencil cube that covers nearly the whole box makes the chain
+    /// hops lose against the contiguous full scan (see
+    /// [`MAX_STENCIL_FRACTION`]), so [`WalkMode::Auto`] falls back to
+    /// the full scan there. A forced [`WalkMode::Grid`] only needs
+    /// [`VerletList::grid_correct`].
     pub fn grid_usable(&self) -> bool {
         let stencil = (2 * self.cell_reach + 1) as f64;
-        self.grid_valid
-            && self.cell_reach > 0
-            && self.cell_nc > 2 * self.cell_reach
-            && (stencil / self.cell_nc as f64).powi(3) < self.max_stencil_fraction
+        self.grid_correct() && (stencil / self.cell_nc as f64).powi(3) < self.max_stencil_fraction
     }
 
     /// The number of neighbors of particle `index`.

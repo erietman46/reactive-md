@@ -82,7 +82,14 @@ harness = false
 # Line tables for the release/bench builds: the sampling profiler
 # (cargo bench --bench flamegraph, cargo run --features profiling)
 # needs them to resolve function names. No effect on optimization.
+# One codegen unit: the hot pair loops (etot, the probes) are sensitive
+# to code placement - with the default 16 units the same loop measured
+# +-15% depending on unrelated code changes (an unused function added
+# elsewhere moved it). One unit makes the release binary (and every
+# benchmark) layout-stable and reproducible; the compile-time cost is
+# seconds on this crate.
 [profile.release]
+codegen-units = 1
 debug = 1
 
 # Git hooks via cargo-husky:

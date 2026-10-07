@@ -7,7 +7,8 @@
 //! cell grid while their skin covers the probed rescale (the volume
 //! moves; see the module docs of `crate::neighbors`).
 
-use crate::neighbors::{ListKind, WalkMode};
+use crate::neighbors::WalkMode;
+use crate::neighbors::walk_pairs;
 use crate::system::System;
 use crate::system::distance2;
 
@@ -55,16 +56,22 @@ impl System {
 
         let bx = self.box_.length();
 
-        self.for_each_candidate_pair(mode, ListKind::Pair, scale, |i, j| {
-            // The precomputed kernel of the two species.
-            let pair = &self.pair_potentials[self.particles[i].species][self.particles[j].species];
+        walk_pairs!(
+            self,
+            mode,
+            crate::neighbors::ListKind::Pair,
+            scale,
+            |i, j, pi, pj| {
+                // The precomputed kernel of the two species.
+                let pair = &self.pair_potentials[pi.species][pj.species];
 
-            let r2 = distance2(self.particles[i].position, self.particles[j].position, bx);
+                let r2 = distance2(pi.position, pj.position, bx);
 
-            let (dvir, dupot) = pair.energy_virial(r2);
-            upot += dupot;
-            vir += dvir;
-        });
+                let (dvir, dupot) = pair.energy_virial(r2);
+                upot += dupot;
+                vir += dvir;
+            }
+        );
 
         (vir, upot)
     }

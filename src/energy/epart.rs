@@ -10,7 +10,8 @@
 //! distance test of the pair kernel drops the rest, so the levels are
 //! interchangeable (the tests below hold them against the full scan).
 
-use crate::neighbors::{ListKind, WalkMode};
+use crate::neighbors::WalkMode;
+use crate::neighbors::walk_probe;
 use crate::system::System;
 use crate::system::distance2;
 
@@ -46,19 +47,26 @@ impl System {
         let bx = self.box_.length();
         let table = &self.pair_potentials[probe_species];
 
-        self.for_each_candidate(mode, exclude, position, ListKind::Pair, |j| {
-            // FORTRAN: If(Ibox(I).Eq.Ib.And.I.Ne.Ipart)
-            let p = &self.particles[j];
+        walk_probe!(
+            self,
+            mode,
+            exclude,
+            position,
+            crate::neighbors::ListKind::Pair,
+            |j, p| {
+                // FORTRAN: If(Ibox(I).Eq.Ib.And.I.Ne.Ipart)
+                // (the probe itself never reaches the kernel).
+                //
+                // The precomputed kernel of the two species.
+                let pair = &table[p.species];
 
-            // The precomputed kernel of the two species.
-            let pair = &table[p.species];
+                let r2 = distance2(p.position, position, bx);
 
-            let r2 = distance2(p.position, position, bx);
-
-            let (dvir, dupot) = pair.energy_virial(r2);
-            upot += dupot;
-            vir += dvir;
-        });
+                let (dvir, dupot) = pair.energy_virial(r2);
+                upot += dupot;
+                vir += dvir;
+            }
+        );
 
         (vir, upot)
     }

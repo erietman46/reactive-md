@@ -15,7 +15,11 @@
 //! The moves and the per-cycle virial find the pairs within the switch
 //! through the coordination list `System::verlet_coord` (a Verlet list
 //! with the switch cut-off, maintained with the pair list), its cell
-//! grid, or all particles (`System::for_each_candidate`).
+//! grid, or all particles - the shared walk of
+//! `crate::neighbors::walk` on `ListKind::Coordination`
+//! (`System::for_each_candidate`, `System::for_each_candidate_pair`),
+//! with `WalkMode::Auto` for the running values and the forced full
+//! scan for the reference counts.
 //! Every particle stores its committed count (`cn_old`) and the trial
 //! count of the move in progress (`cn_new`); outside a move the two are
 //! equal. A move computes the trial counts of the particles it touches and
@@ -96,13 +100,21 @@ impl CoordinationPenalty {
 
 impl System {
     /// The coordination numbers of all particles from a full O(N^2)
-    /// count (the reference for the running values).
+    /// count over the shared walk of `crate::neighbors::walk` (the
+    /// forced full scan - the reference for the running values, and
+    /// the audit the end-of-run check reports; the volume-move trial
+    /// counts use the dynamic [`WalkMode::Auto`] walk instead, see
+    /// [`System::coordination_counts_list`]). A no-op vector of zeros
+    /// for a system without the penalty.
     pub fn coordination_counts(&self) -> Vec<f64> {
         let mut n = vec![0.0; self.npart()];
         if let Some(pen) = self.coordination {
             let bl = self.box_.length();
-            for i in 0..self.npart() {
-                for j in (i + 1)..self.npart() {
+            self.for_each_candidate_pair(
+                WalkMode::FullScan,
+                ListKind::Coordination,
+                1.0,
+                |i, j| {
                     let s = pen
                         .switch(distance(
                             self.particles[i].position,
@@ -112,8 +124,8 @@ impl System {
                         .0;
                     n[i] += s;
                     n[j] += s;
-                }
-            }
+                },
+            );
         }
         n
     }

@@ -12,7 +12,8 @@
 //! once per sampled configuration, over the shared [`Histogram`].
 
 use crate::io::table::Table;
-use crate::neighbors::{ListKind, WalkMode};
+use crate::neighbors::WalkMode;
+use crate::neighbors::walk_pairs;
 use crate::sampling::radial::{Histogram, image_distance};
 use crate::system::Ensemble;
 
@@ -54,10 +55,16 @@ impl RadialLongSampler {
         self.hist.count_sample();
         let sys = &ens.systems[0];
         let bx = sys.box_.length();
-        sys.for_each_candidate_pair(WalkMode::FullScan, ListKind::Pair, 1.0, |i, j| {
-            let r = image_distance(sys.particles[i].position, sys.particles[j].position, bx);
-            self.hist.bin_pair(r);
-        });
+        walk_pairs!(
+            sys,
+            WalkMode::FullScan,
+            crate::neighbors::ListKind::Pair,
+            1.0,
+            |i, j, pi, pj| {
+                let r = image_distance(pi.position, pj.position, bx);
+                self.hist.bin_pair(r);
+            }
+        );
     }
 
     /// `Ichoise = 3`: the radial distribution function, one row per bin

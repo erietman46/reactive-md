@@ -45,6 +45,22 @@
 //! [`System::ensure_neighbor_list`]) stays a debug assertion like it
 //! always was.
 //!
+//! # Macros, functions and performance
+//!
+//! The hot quantities (the energy probes, the whole-box energies, the
+//! radial histograms) expand the [`walk_probe!`] / [`walk_pairs!`]
+//! macros: their kernel block is *spliced into* the candidate loop of
+//! the selected level, so the kernel's accumulators stay in registers
+//! and the walk costs nothing over a hand-written loop (measured: a
+//! closure-based engine loses ~25-30% on the probe paths - LLVM keeps
+//! the kernel as an out-of-line call and the accumulators in memory;
+//! the macro compiles to the pre-engine code, benchmarked equal). The
+//! closure-based [`System::for_each_candidate`] and
+//! [`System::for_each_candidate_pair`] are thin wrappers over the
+//! macros for the callers that prefer a closure - the coordination
+//! walks of the Kick potentials, a niche path where the closure cost
+//! does not matter.
+
 //! # The levels and their order
 //!
 //! Every level walks its candidates in the same order as the
@@ -53,6 +69,23 @@
 //! the grid along its chains. A probe is never its own candidate.
 
 use crate::system::System;
+
+/// The freshness debug-assert of the list and grid levels (see
+/// [`VerletList`]'s module docs): the positions have drifted at most
+/// `displacement_max` since the rebuild, so the list sphere has
+/// shrunk by that twice. [`System::ensure_neighbor_list`] guarantees
+/// it; the probe walk asserts it in debug builds (the whole-box walk
+/// does not: its own precondition is the rescale bound of
+/// [`System::pair_level`], which is what its distance test needs - a
+/// list can be past its rebuild trigger and still cover every pair
+/// within the cut-off).
+pub(crate) fn assert_fresh(list: &super::VerletList) {
+    debug_assert!(
+        list.volume_scale_since_rebuild * list.radius - 2.0 * list.displacement_max
+            >= list.radius - 2.0 * list.threshold,
+        "walk on a stale neighbor list"
+    );
+}
 
 /// Which list a walk runs on: the pair list of the energies (cut-off:
 /// the largest pair cut-off) or the coordination list of the Kick
@@ -102,7 +135,7 @@ pub enum WalkLevel {
 
 impl System {
     /// The list a walk of `kind` runs on.
-    fn list_of(&self, kind: ListKind) -> &super::VerletList {
+    pub(crate) fn list_of(&self, kind: ListKind) -> &super::VerletList {
         match kind {
             ListKind::Pair => &self.verlet,
             ListKind::Coordination => &self.verlet_coord,
@@ -120,23 +153,6 @@ impl System {
             ListKind::Pair => self.max_pair_cutoff(),
             ListKind::Coordination => self.coordination.map_or(f64::INFINITY, |pen| pen.reach()),
         }
-    }
-
-    /// The freshness bound of the list and grid levels (the module
-    /// docs of [`crate::neighbors`]): the positions have drifted at
-    /// most `displacement_max` since the rebuild, so the list sphere
-    /// has shrunk by that twice. [`System::ensure_neighbor_list`]
-    /// guarantees it; the probe walk asserts it in debug builds (the
-    /// whole-box walk does not: its own precondition is the rescale
-    /// bound of [`System::pair_level`], which is what its distance
-    /// test needs - a list can be past its rebuild trigger and still
-    /// cover every pair within the cut-off).
-    fn assert_fresh(list: &super::VerletList) {
-        debug_assert!(
-            list.volume_scale_since_rebuild * list.radius - 2.0 * list.displacement_max
-                >= list.radius - 2.0 * list.threshold,
-            "walk on a stale neighbor list"
-        );
     }
 
     /// The dynamic check for the walk of *one* probe at `position`
@@ -181,7 +197,8 @@ impl System {
     /// Resolve `mode` into the level a probe walk runs at: `Auto`
     /// through [`System::probe_level`], a forced level against its
     /// preconditions.
-    fn resolve_probe_mode(
+    #[inline]
+    pub(crate) fn resolve_probe_mode(
         &self,
         mode: WalkMode,
         exclude: Option<usize>,
@@ -213,7 +230,13 @@ impl System {
     /// through [`System::pair_level`], a forced level against its
     /// preconditions (including the rescale bound - a forced gather
     /// beyond the skin budget would compute wrong numbers).
-    fn resolve_pair_mode(&self, mode: WalkMode, kind: ListKind, scale: f64) -> WalkLevel {
+    #[inline]
+    pub(crate) fn resolve_pair_mode(
+        &self,
+        mode: WalkMode,
+        kind: ListKind,
+        scale: f64,
+    ) -> WalkLevel {
         let v = self.list_of(kind);
         let covers = v.radius > 0.0
             && scale * (v.volume_scale_since_rebuild * v.radius - 2.0 * v.displacement_max)
@@ -257,6 +280,7 @@ impl System {
     /// A forced [`WalkMode::List`] without a valid list or without a
     /// particle to gather, or a forced [`WalkMode::Grid`] without a
     /// correct grid - see the module docs.
+    #[inline]
     pub fn for_each_candidate(
         &self,
         mode: WalkMode,
@@ -265,32 +289,7 @@ impl System {
         kind: ListKind,
         mut f: impl FnMut(usize),
     ) {
-        let level = self.resolve_probe_mode(mode, exclude, kind);
-        let v = self.list_of(kind);
-        match level {
-            WalkLevel::List => {
-                Self::assert_fresh(v);
-                let i = exclude.expect("the list level probes an existing particle");
-                for &j in v.neighbors_of(i) {
-                    f(j as usize);
-                }
-            }
-            WalkLevel::Grid => {
-                Self::assert_fresh(v);
-                self.for_each_in_stencil(v, position, |j| {
-                    if Some(j) != exclude {
-                        f(j);
-                    }
-                });
-            }
-            WalkLevel::FullScan => {
-                for j in 0..self.npart() {
-                    if Some(j) != exclude {
-                        f(j);
-                    }
-                }
-            }
-        }
+        walk_probe!(self, mode, exclude, position, kind, |j, _p| { f(j) });
     }
 
     /// Call `f(i, j)` once for every candidate pair `i < j` of the
@@ -306,6 +305,7 @@ impl System {
     /// A forced [`WalkMode::List`] or [`WalkMode::Grid`] without a
     /// valid list / correct grid, or whose skin does not cover the
     /// rescale - see the module docs.
+    #[inline]
     pub fn for_each_candidate_pair(
         &self,
         mode: WalkMode,
@@ -313,70 +313,168 @@ impl System {
         scale: f64,
         mut f: impl FnMut(usize, usize),
     ) {
-        let level = self.resolve_pair_mode(mode, kind, scale);
-        let v = self.list_of(kind);
-        let n = self.npart();
-        match level {
-            WalkLevel::List => {
-                for i in 0..n {
-                    for &j in v.neighbors_of(i) {
-                        if j as usize > i {
-                            f(i, j as usize);
-                        }
-                    }
-                }
-            }
-            WalkLevel::Grid => {
-                for i in 0..n {
-                    self.for_each_in_stencil(v, self.particles[i].position, |j| {
-                        if j > i {
-                            f(i, j);
-                        }
-                    });
-                }
-            }
-            WalkLevel::FullScan => {
-                for i in 0..n {
-                    for j in i + 1..n {
-                        f(i, j);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Call `f(j)` for every particle of the `(2*reach+1)^3`-cell
-    /// stencil of the grid of `v` around `position` (periodic wrap;
-    /// every particle of a cell once - `f` drops what it does not
-    /// want, like the probe itself or the far side of an unordered
-    /// pair).
-    fn for_each_in_stencil(
-        &self,
-        v: &super::VerletList,
-        position: [f64; 3],
-        mut f: impl FnMut(usize),
-    ) {
-        let nci = v.cell_nc as isize;
-        let rch = v.cell_reach as isize;
-        let inv_nc = v.cell_nc as f64 / self.box_.length();
-        let cell = |x: f64| ((x * inv_nc).floor() as isize).clamp(0, nci - 1);
-        let (cx, cy, cz) = (cell(position[0]), cell(position[1]), cell(position[2]));
-        for dz in -rch..=rch {
-            let z = (cz + dz).rem_euclid(nci);
-            for dy in -rch..=rch {
-                let y = (cy + dy).rem_euclid(nci);
-                for dx in -rch..=rch {
-                    let x = (cx + dx).rem_euclid(nci);
-                    let mut k = v.cell_head[((x * nci + y) * nci + z) as usize];
-                    while k >= 0 {
-                        f(k as usize);
-                        k = v.cell_next[k as usize];
-                    }
-                }
-            }
-        }
+        walk_pairs!(self, mode, kind, scale, |i, j, _pi, _pj| { f(i, j) });
     }
 }
+
+/// The shared single-particle walk (see the module docs of
+/// `crate::neighbors::walk`), *expanded into the caller*: the kernel
+/// block is spliced into the candidate loop of the selected level, so
+/// the walk costs nothing over a hand-written loop. The official
+/// functions use this instead of the closure-based
+/// [`System::for_each_candidate`] on their hot paths.
+///
+/// `walk_probe!(sys, mode, exclude, position, kind, |j, p| { kernel })`
+/// calls the kernel block once for every candidate neighbor of the
+/// probe at `position` - `$j` the particle's index, `$p` the
+/// `&Particle` - never the probe itself (`$exclude`, the index of the
+/// probed particle, or `None` for a test insertion). `$mode`, `$kind`
+/// select the level (see [`WalkMode`], [`ListKind`]); `position` is
+/// only read by the grid level, `$exclude` is compared per candidate
+/// (pass a plain variable).
+///
+/// # Panics
+///
+/// A forced [`WalkMode::List`] without a valid list or without a
+/// particle to gather, or a forced [`WalkMode::Grid`] without a
+/// correct grid - see the module docs.
+macro_rules! walk_probe {
+    ($sys:expr, $mode:expr, $exclude:expr, $position:expr, $kind:expr,
+     |$j:ident, $p:ident| $kernel:block) => {{
+        let sys: &$crate::system::System = $sys;
+        let exclude: Option<usize> = $exclude;
+        let level = sys.resolve_probe_mode($mode, exclude, $kind);
+        let list = sys.list_of($kind);
+        match level {
+            $crate::neighbors::WalkLevel::List => {
+                $crate::neighbors::assert_fresh(list);
+                let i = exclude.expect("the list level probes an existing particle");
+                for &k in list.neighbors_of(i) {
+                    let $j = k as usize;
+                    let $p = &sys.particles[$j];
+                    $kernel
+                }
+            }
+            $crate::neighbors::WalkLevel::Grid => {
+                $crate::neighbors::assert_fresh(list);
+                let nci = list.cell_nc as isize;
+                let rch = list.cell_reach as isize;
+                let inv_nc = list.cell_nc as f64 / sys.box_.length();
+                let cell = |x: f64| ((x * inv_nc).floor() as isize).clamp(0, nci - 1);
+                let position: [f64; 3] = $position;
+                let (cx, cy, cz) = (cell(position[0]), cell(position[1]), cell(position[2]));
+                for dz in -rch..=rch {
+                    let z = (cz + dz).rem_euclid(nci);
+                    for dy in -rch..=rch {
+                        let y = (cy + dy).rem_euclid(nci);
+                        for dx in -rch..=rch {
+                            let x = (cx + dx).rem_euclid(nci);
+                            let mut k = list.cell_head[((x * nci + y) * nci + z) as usize];
+                            while k >= 0 {
+                                let $j = k as usize;
+                                k = list.cell_next[$j];
+                                if Some($j) != exclude {
+                                    let $p = &sys.particles[$j];
+                                    $kernel
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            $crate::neighbors::WalkLevel::FullScan => {
+                // `enumerate`: the plain scan of the pre-engine code -
+                // a sequential read without per-particle bounds checks.
+                for ($j, $p) in sys.particles.iter().enumerate() {
+                    if Some($j) != exclude {
+                        $kernel
+                    }
+                }
+            }
+        }
+    }};
+}
+
+/// The shared all-pairs walk (see the module docs of
+/// `crate::neighbors::walk`), *expanded into the caller*: the kernel
+/// block is spliced into the candidate loop of the selected level.
+///
+/// `walk_pairs!(sys, mode, kind, scale, |i, j, pi, pj| { kernel })`
+/// calls the kernel block once for every candidate pair `$i < $j` of
+/// the configuration rescaled by `scale` (`1.0` = the current one; the
+/// volume moves rescale the positions in place and pass their `df`) -
+/// `$pi`/`$pj` the `&Particle`s of the two indices. `$mode`, `$kind`
+/// select the level (see [`WalkMode`], [`ListKind`]).
+///
+/// # Panics
+///
+/// A forced [`WalkMode::List`] or [`WalkMode::Grid`] without a valid
+/// list / correct grid, or whose skin does not cover the rescale -
+/// see the module docs.
+macro_rules! walk_pairs {
+    ($sys:expr, $mode:expr, $kind:expr, $scale:expr,
+     |$i:ident, $j:ident, $pi:ident, $pj:ident| $kernel:block) => {{
+        let sys: &$crate::system::System = $sys;
+        let level = sys.resolve_pair_mode($mode, $kind, $scale);
+        let list = sys.list_of($kind);
+        let n = sys.npart();
+        match level {
+            $crate::neighbors::WalkLevel::List => {
+                for $i in 0..n {
+                    let $pi = &sys.particles[$i];
+                    for &k in list.neighbors_of($i) {
+                        let $j = k as usize;
+                        if $j > $i {
+                            let $pj = &sys.particles[$j];
+                            $kernel
+                        }
+                    }
+                }
+            }
+            $crate::neighbors::WalkLevel::Grid => {
+                let nci = list.cell_nc as isize;
+                let rch = list.cell_reach as isize;
+                let inv_nc = list.cell_nc as f64 / sys.box_.length();
+                let cell = |x: f64| ((x * inv_nc).floor() as isize).clamp(0, nci - 1);
+                for $i in 0..n {
+                    let $pi = &sys.particles[$i];
+                    let position = $pi.position;
+                    let (cx, cy, cz) = (cell(position[0]), cell(position[1]), cell(position[2]));
+                    for dz in -rch..=rch {
+                        let z = (cz + dz).rem_euclid(nci);
+                        for dy in -rch..=rch {
+                            let y = (cy + dy).rem_euclid(nci);
+                            for dx in -rch..=rch {
+                                let x = (cx + dx).rem_euclid(nci);
+                                let mut k = list.cell_head[((x * nci + y) * nci + z) as usize];
+                                while k >= 0 {
+                                    let $j = k as usize;
+                                    k = list.cell_next[$j];
+                                    if $j > $i {
+                                        let $pj = &sys.particles[$j];
+                                        $kernel
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            $crate::neighbors::WalkLevel::FullScan => {
+                for $i in 0..n {
+                    let $pi = &sys.particles[$i];
+                    for $j in $i + 1..n {
+                        let $pj = &sys.particles[$j];
+                        $kernel
+                    }
+                }
+            }
+        }
+    }};
+}
+
+pub(crate) use walk_pairs;
+pub(crate) use walk_probe;
 
 #[cfg(test)]
 mod tests {

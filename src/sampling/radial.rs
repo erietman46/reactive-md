@@ -33,7 +33,8 @@
 //! the derived structures only decide *which* pairs are visited.
 
 use crate::io::table::Table;
-use crate::neighbors::{ListKind, WalkMode};
+use crate::neighbors::WalkMode;
+use crate::neighbors::walk_pairs;
 use crate::system::{Ensemble, System};
 
 /// `Parameter(Maxx = 500)`: number of bins.
@@ -182,10 +183,16 @@ impl RadialSampler {
 
         let sys = &ens.systems[0];
         let bx = sys.box_.length();
-        sys.for_each_candidate_pair(mode, ListKind::Pair, 1.0, |i, j| {
-            let r = image_distance(sys.particles[i].position, sys.particles[j].position, bx);
-            self.hist.bin_pair(r);
-        });
+        walk_pairs!(
+            sys,
+            mode,
+            crate::neighbors::ListKind::Pair,
+            1.0,
+            |i, j, pi, pj| {
+                let r = image_distance(pi.position, pj.position, bx);
+                self.hist.bin_pair(r);
+            }
+        );
     }
 
     /// `Ichoise = 3`: the radial distribution function, one row per bin

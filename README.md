@@ -256,10 +256,11 @@ cargo test --test performance -- --nocapture     # timing report as a test (debu
 ```
 
 Benchmarked functions (`benches/mc.rs`, argon at liquid density, at
-256, 1024 and 2048 particles): `System::epart` (the O(N) full scan),
-`System::epart_list` (the Verlet-list gather of the translation
-moves, `src/neighbors/`), `verlet-rebuild` (one full list rebuild),
-`System::etot` (O(N^2), the inner loop of the volume moves), an
+256, 1024 and 2048 particles): `System::epart` with
+`WalkMode::FullScan` (the O(N) full scan) and with `WalkMode::Auto`
+(the Verlet-list gather of the translation moves, `src/neighbors/`),
+`verlet-rebuild` (one full list rebuild), `System::etot` (O(N^2),
+the inner loop of the volume moves), an
 N-trial translation sweep, Gibbs sweeps (2x128 and 2x512 particles)
 and `RadialSampler::sample`. The timing test prints us/call and
 Mpair-evals/s; its assertions only guard against catastrophic
@@ -516,15 +517,16 @@ cost is real work, and removing it is exactly item 1.
      the drift budget - the net volume scale times the list radius
      bounds the closest a non-list pair can have been pulled, and
      the volume-move `etot` gathers over the list
-     (`System::etot_list`, falling back to the grid gather and then
-     the full scan where the budget cannot cover the rescale; the
+     (`System::etot(scale, WalkMode::Auto)`, falling back to the grid
+     gather and then the full scan where the budget cannot cover the
+     rescale; the
      earlier wholesale invalidation measured 42.9% of a
      Gibbs-verlet run in the two O(N^2) `etot` calls, now ~2.8x
      faster end-to-end on that input); a rejected volume move
      restores the exact positions and invalidates nothing;
    - Widom and swap insertions probe arbitrary positions through the
-     same cell grid (`epart_cells`), which degenerates to the full
-     scan where the grid is too coarse to help.
+     same cell grid (`epart` with `WalkMode::Auto`), which degenerates
+     to the full scan where the grid is too coarse to help.
    Two corrections to the proposal came out of the implementation:
    - the exact skin bound is `rlist = rcut + 2*threshold +
      sqrt(3)*MaximumDisplacement` (a trial draws `[-delta, delta]` per
@@ -734,7 +736,7 @@ what was measured):
      `MAX_LIST_FRACTION = 0.35` sits exactly at the last measured
      win - keep it.
    - `stencil_fraction_tuning_experiment` - the list rebuild and a
-     batch of insertion probes (`epart_cells`) with the cell stencil
+     batch of insertion probes (`epart` with `WalkMode::Auto`) with the cell stencil
      forced on (`max_stencil_fraction = 1`) vs off (`0` = the
      contiguous fill / the full scan), across stencil coverages of
      17-100% of the box at 1024 and 2048 particles. Measured: the
@@ -780,16 +782,18 @@ src/
 ├── coordination/        the coordination penalty of the Kick potentials:
 │                        full counts, trial/commit/restore (through the
 │                        coordination list), its virial
-├── energy/              the energies: full scans and the fast list/grid probes
-│   ├── epart.rs         one particle: epart (full scan), epart_list,
-│   │                    epart_cells, epart_grid        (FORTRAN epart.f)
-│   └── etot.rs          whole box: etot (full scan), etot_list,
-│                        reset_energy                   (FORTRAN etot.f)
+├── energy/              the energies, one function each with the WalkMode flag
+│   ├── epart.rs         one particle: epart over the shared walk
+│   │                    (list/grid/full scan)        (FORTRAN epart.f)
+│   └── etot.rs          whole box: etot over the shared walk,
+│                        reset_energy                (FORTRAN etot.f)
 ├── neighbors/           the Verlet lists and cell grids: the pair list and,
 │                        for Kick, the coordination list (switch cut-off)
 │   ├── mod.rs           VerletList and the policy constants
 │   ├── maintenance.rs   skin policy, rebuild, note_* bookkeeping of both lists
-│   ├── query.rs         walking the coordination list's neighbors / pairs
+│   ├── walk.rs          the shared pair walks: WalkMode (Auto/FullScan/Grid/
+│   │                    List), the dynamic level check, for_each_candidate
+│   │                    and for_each_candidate_pair over list/grid/full scan
 │   └── tests.rs         list tests and the ignored tuning experiments
 ├── moves/               the trial moves: one file per move, each with its
 │   │                    acceptance rule (#[inline] fn) and tests, including
@@ -854,18 +858,27 @@ input.schema.json          JSON schema of input.json, generated (`mc --schema`)
   files identify the species, so a restart maps every particle back to
   its force field. A muVT mixture needs a `Fugacity` per component; a
   single component may keep using the system's `ExternalPressure`.
-- **Verlet neighbor list.** The pair probes of the moves run through
-  a per-system Verlet list (`src/neighbors/`): a CSR layout of
-  neighbor indices plus a cell grid, all derived state - the particle
-  positions stay the single source of truth, the list is rebuildable
-  and never a second source of truth. A skin around the cut-off keeps
+- **Verlet neighbor list, one shared walk.** The pair probes of the
+  moves run through a per-system Verlet list (`src/neighbors/`): a
+  CSR layout of neighbor indices plus a cell grid, all derived state -
+  the particle positions stay the single source of truth, the list is
+  rebuildable and never a second source of truth. Every "neighbors of
+  one particle" or "all pairs" computation runs over the one shared
+  walk of `src/neighbors/walk.rs` - the energies (`epart`, `etot`),
+  the radial histograms and the coordination counts each are one
+  local function that states its kernel and a `WalkMode`: `Auto`
+  (the dynamic check picks the list, the grid or the full scan -
+  with the rescale bound of the volume moves for the whole-box
+  walks) or a level forced (`FullScan` the exact audit path,
+  `Grid`/`List` for the tests, which assert the level's
+  preconditions). A skin around the cut-off keeps
   the list valid across trial displacements, per-particle displacement
   counters trigger the rebuilds, and where the skin sphere would hold
   more than a set fraction of the box the list disables itself and
   the probes fall back to the plain full scan (measured to be faster
   there) - see the performance TODO, item 3. The total energies of the
   volume moves run through the list as well
-  (`System::etot_list(scale)`): a uniform rescale scales every pair
+  (`System::etot(scale, WalkMode::Auto)`): a uniform rescale scales every pair
   distance but preserves the list membership, so the gather is exact
   while `scale * (volume_scale * radius - 2 * displacement_max) >=
   rcut` - accepted volume moves fold their rescale into the drift

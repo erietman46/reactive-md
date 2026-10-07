@@ -140,8 +140,10 @@ mod tests {
                 it.next().unwrap().parse().unwrap(),
             )
         };
-        assert!((r_written - (a as f64 + 0.5) * binsize).abs() < 1e-12);
-        assert!((g_written - expected).abs() < 1e-9 * expected.abs());
+        // The CSV values are rounded to six decimals (the exact numbers
+        // live in output.h5), so the comparison allows that rounding.
+        assert!((r_written - (a as f64 + 0.5) * binsize).abs() < 1.0e-6);
+        assert!((g_written - expected).abs() <= 5.0e-7 * (1.0 + expected.abs()));
 
         // Bins without pairs are zero.
         let zero_line = lines[0].split(',').nth(1).unwrap();

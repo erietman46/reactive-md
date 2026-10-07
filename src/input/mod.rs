@@ -28,7 +28,8 @@
 //! | —            | WriteRadial (optional, default false; the `radial` table, any ensemble) | top level |
 //! | —            | WriteRadialLong (optional, default false; the extra full-range `radial_long` table, fixed-box ensembles only) | top level |
 //! | —            | RestartFile (.xyz/.pdb)  | top level   |
-//! | —            | TrajectoryFile (.xyz/.pdb) | top level |
+//! | —            | TrajectoryFile (.xyz/.pdb, or null: no movie file) | top level |
+//! | —            | TrajectoryFrequency (optional, default 1) | top level |
 //! | —            | FinalCoordinateFile (.xyz/.pdb) | top level |
 //!
 //! All values are in the RASPA3 unit system (see `crate::units`): lengths
@@ -172,8 +173,15 @@ fn default_restart_file() -> String {
     "coordold.xyz".to_string()
 }
 
-fn default_trajectory_file() -> String {
-    "traject.xyz".to_string()
+// The `Option` is the serde contract of the field (null = no movie
+// file), even though the default is always `Some`.
+#[allow(clippy::unnecessary_wraps)]
+fn default_trajectory_file() -> Option<String> {
+    Some("traject.xyz".to_string())
+}
+
+fn default_trajectory_frequency() -> usize {
+    1
 }
 
 fn default_final_coordinate_file() -> String {
@@ -235,7 +243,7 @@ pub struct SimulationInput {
     /// The length of the run in cycles: one cycle performs
     /// max(20, total particle count) trial moves and appends one row to
     /// the `results` output. At least 100 cycles; the movie trajectory
-    /// gets a frame every hundredth of the run (100 frames).
+    /// gets a frame every `TrajectoryFrequency` cycles.
     pub number_of_cycles: usize,
     /// The number of equilibration cycles at the start of the run: the
     /// observables (the averages, the radial histograms, the `results`
@@ -247,6 +255,14 @@ pub struct SimulationInput {
     /// correlated anyway.
     #[serde(default = "default_sample_frequency")]
     pub sample_frequency: usize,
+    /// Write a trajectory frame once every N-th cycle - to the movie
+    /// file (`TrajectoryFile`) and, at full precision, to the
+    /// `trajectory` group of `output.h5`. 1 (the default) frames every
+    /// cycle; like `SampleFrequency`, a frame is only taken every
+    /// N-th cycle, so fewer frames make the run faster and the files
+    /// smaller.
+    #[serde(default = "default_trajectory_frequency")]
+    pub trajectory_frequency: usize,
     /// The seed of the MT19937 random number generator: every run with
     /// the same seed repeats exactly (the seed drives the whole run -
     /// the moves, the acceptances, the initial configuration). Absent:
@@ -292,11 +308,14 @@ pub struct SimulationInput {
     /// determine one.
     #[serde(default)]
     pub restart_format: Option<FileFormat>,
-    /// The movie trajectory file: one frame every hundredth of the run
-    /// (100 frames in total), all boxes side by side. Its extension
-    /// (.xyz/.pdb) selects the format. Default `traject.xyz`.
+    /// The movie trajectory file: one frame every `TrajectoryFrequency`
+    /// cycles, all boxes side by side. Its extension (.xyz/.pdb)
+    /// selects the format. Default `traject.xyz`; `null` writes no
+    /// movie file at all - the timesteps still go to the `trajectory`
+    /// group of `output.h5`, and the final coordinates
+    /// (`FinalCoordinateFile`, the restart point) are always written.
     #[serde(default = "default_trajectory_file")]
-    pub trajectory_file: String,
+    pub trajectory_file: Option<String>,
     /// Explicit format for `TrajectoryFile` when its extension does not
     /// determine one.
     #[serde(default)]
@@ -436,6 +455,9 @@ impl SimulationInput {
         if self.sample_frequency < 1 {
             return Err("Error SampleFrequency !!! Must be at least 1".to_string());
         }
+        if self.trajectory_frequency < 1 {
+            return Err("Error TrajectoryFrequency !!! Must be at least 1".to_string());
+        }
         // The long-range histogram bins cover half the box from reset
         // to write, so it needs an ensemble whose box stays fixed. The
         // cut-off-range `WriteRadial` is valid in every ensemble (the
@@ -561,6 +583,7 @@ impl SimulationInput {
             ncycle: self.number_of_cycles,
             ninit: self.number_of_initialization_cycles,
             sample_frequency: self.sample_frequency,
+            trajectory_frequency: self.trajectory_frequency,
             nparts,
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
@@ -583,12 +606,18 @@ impl SimulationInput {
                 "RestartFile",
                 "RestartFormat",
             )?,
-            trajectory: resolve_file(
-                &self.trajectory_file,
-                self.trajectory_format,
-                "TrajectoryFile",
-                "TrajectoryFormat",
-            )?,
+            trajectory: self
+                .trajectory_file
+                .as_deref()
+                .map(|file| {
+                    resolve_file(
+                        file,
+                        self.trajectory_format,
+                        "TrajectoryFile",
+                        "TrajectoryFormat",
+                    )
+                })
+                .transpose()?,
             final_coordinates: resolve_file(
                 &self.final_coordinate_file,
                 self.final_coordinate_format,
@@ -643,8 +672,11 @@ pub struct Settings {
     pub press: f64,
     /// File the initial coordinates are read from.
     pub restart: FileSpec,
-    /// Movie trajectory file.
-    pub trajectory: FileSpec,
+    /// Movie trajectory file; `None` writes no movie file - the frames
+    /// still go to the `trajectory` group of `output.h5`.
+    pub trajectory: Option<FileSpec>,
+    /// One trajectory frame (movie file and `output.h5`) every N cycles.
+    pub trajectory_frequency: usize,
     /// File the final coordinates are written to.
     pub final_coordinates: FileSpec,
     pub box1: f64,
@@ -1462,10 +1494,42 @@ mod tests {
         let settings = parse(NVT).into_settings().expect("valid input");
         assert_eq!(settings.restart.path, "coordold.xyz");
         assert_eq!(settings.restart.format, FileFormat::Xyz);
-        assert_eq!(settings.trajectory.path, "traject.xyz");
-        assert_eq!(settings.trajectory.format, FileFormat::Xyz);
+        let trajectory = settings.trajectory.expect("the trajectory defaults to on");
+        assert_eq!(trajectory.path, "traject.xyz");
+        assert_eq!(trajectory.format, FileFormat::Xyz);
         assert_eq!(settings.final_coordinates.path, "coordnew.xyz");
         assert_eq!(settings.final_coordinates.format, FileFormat::Xyz);
+    }
+
+    #[test]
+    fn trajectory_frequency_defaults_to_every_cycle_and_null_disables_the_movie_file() {
+        // Default: a frame every cycle, written to the default file.
+        let settings = parse(NVT).into_settings().expect("valid input");
+        assert_eq!(settings.trajectory_frequency, 1);
+        assert!(settings.trajectory.is_some());
+        // Explicit: every 10th cycle.
+        let text = NVT.replace(
+            "\"NumberOfInitializationCycles\": 100,",
+            "\"NumberOfInitializationCycles\": 100,\n    \"TrajectoryFrequency\": 10,",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert_eq!(settings.trajectory_frequency, 10);
+        // TrajectoryFile null: no movie file at all (the timesteps still
+        // go to output.h5; the final coordinates are always written).
+        let text = NVT.replace(
+            "\"InitializeFromScratch\": true,",
+            "\"InitializeFromScratch\": true,\n        \"TrajectoryFile\": null,",
+        );
+        let settings = parse(&text).into_settings().expect("valid input");
+        assert!(settings.trajectory.is_none());
+        // Below 1 is rejected.
+        expect_error(
+            &NVT.replace(
+                "\"NumberOfInitializationCycles\": 100,",
+                "\"NumberOfInitializationCycles\": 100,\n    \"TrajectoryFrequency\": 0,",
+            ),
+            "Error TrajectoryFrequency !!!",
+        );
     }
 
     #[test]
@@ -1482,8 +1546,9 @@ mod tests {
             );
         let settings = parse(&text).into_settings().expect("valid input");
         assert_eq!(settings.restart.format, FileFormat::Xyz);
-        assert_eq!(settings.trajectory.format, FileFormat::Pdb);
-        assert_eq!(settings.trajectory.path, "traject.pdb");
+        let trajectory = settings.trajectory.expect("the trajectory is named");
+        assert_eq!(trajectory.format, FileFormat::Pdb);
+        assert_eq!(trajectory.path, "traject.pdb");
         assert_eq!(settings.final_coordinates.format, FileFormat::Pdb);
         assert_eq!(settings.final_coordinates.path, "coordnew.pdb");
     }
@@ -1498,7 +1563,13 @@ mod tests {
         assert_eq!(settings.restart.path, "coordold.pdb");
         assert_eq!(settings.restart.format, FileFormat::Pdb);
         // The other files are unaffected.
-        assert_eq!(settings.trajectory.format, FileFormat::Xyz);
+        assert_eq!(
+            settings
+                .trajectory
+                .expect("the trajectory defaults to on")
+                .format,
+            FileFormat::Xyz
+        );
         assert_eq!(settings.final_coordinates.format, FileFormat::Xyz);
     }
 

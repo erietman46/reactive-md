@@ -115,9 +115,23 @@ A run writes:
 | `rho.csv`       | density histogram (NpT and Gibbs)                    | A^-3                 |
 | `radial.csv`    | radial distribution function g(r) to the cut-off (optional `WriteRadial`, any ensemble) | r in A, g dimensionless |
 | `radial_long.csv` | full-range g(r) to half the box (optional `WriteRadialLong`, fixed-box ensembles only) | r in A, g dimensionless |
-| `output.h5`     | the tables above as HDF5 groups, plus the `input` group (the reproduction record of the run) | as above, `unit` attributes |
-| `traject.xyz`   | movie trajectory (XYZ or PDB, via molio)             | A                    |
+| `output.h5`     | the tables above at full precision as HDF5 groups, plus the `input` group (the reproduction record of the run) and the `trajectory` group (the timesteps, see below) | as above, `unit` attributes |
+| `traject.xyz`   | movie trajectory (XYZ or PDB, via molio); one frame every `TrajectoryFrequency` cycles, `TrajectoryFile: null` writes none | A                    |
 | `coordnew*.xyz` | final coordinates, one file per box                  | A                    |
+
+The CSV tables are rounded for reading (six decimals, scientific
+notation for the extreme magnitudes); `output.h5` holds the exact
+`f64`s - it is the full-truth output. The movie trajectory takes a
+frame every `TrajectoryFrequency` cycles (default 1, like
+`SampleFrequency`); with `TrajectoryFile: null` no movie file is
+written at all, and `output.h5` then still holds the trajectory in
+its `trajectory` group: per box (`box_1`, `box_2` for Gibbs) one
+subgroup per saved timestep (`cycle_NNNNNN`) with the box size (the
+cubic `Lattice`/`CRYST1` geometry) as the attribute `box_length_A`
+and the particles as the flat `positions_A` dataset (`x, y, z` per
+particle, unscaled) plus the `species` dataset - the same
+timesteps the movie file would show, at full precision. The final
+coordinates (the restart point) are written in every configuration.
 
 The stdout report of a run is sectioned, every section under a
 `====` header: `<ENSEMBLE> Ensemble`, `Input`, `Initial
@@ -128,8 +142,8 @@ a rule, then one vertically aligned row per quantity - every box its
 own column, the values right-aligned in one width per table. A
 single-box run prints only the `Box 1` column and nothing about
 box 2. The values print with six decimals (integral counts plain,
-extreme magnitudes in scientific notation); the full-precision
-numbers live in `results.csv` and `output.h5`. The `Input` section prints every setting of the
+extreme magnitudes in scientific notation); the exact numbers live
+in `output.h5` (the CSV tables are rounded the same way). The `Input` section prints every setting of the
 input file: the cycle counts, the temperature, pressure and box
 lengths, the move probabilities (raw as given and normalized as they
 run), the sampling frequency, the RNG seed the run actually uses (a
@@ -876,7 +890,10 @@ input.schema.json          JSON schema of input.json, generated (`mc --schema`)
   configurations. Sampling draws no random numbers, so the sampled
   configurations are unchanged. The optional `SampleFrequency` input
   field (default 1) samples every N-th cycle after equilibration - the
-  statistics-vs-time trade-off (see the performance TODO).
+  statistics-vs-time trade-off (see the performance TODO). The
+  trajectory has the same knob: `TrajectoryFrequency` (default 1, in
+  cycles) frames every N-th cycle, into the movie file and into the
+  `trajectory` group of `output.h5`.
 - **Units.** RASPA3 physical units everywhere (Angstrom, Kelvin, Pascal,
   amu) instead of reduced LJ units; `units::ReducedUnits` converts
   between the two for comparisons with the FORTRAN outputs, and every

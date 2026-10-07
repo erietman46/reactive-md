@@ -5,9 +5,11 @@
 //! column names with the unit as a suffix: a column declared here as
 //! `pressure[Pa]` is written as `pressure_Pa` (see [`written_name`]);
 //! the HDF5 dataset also carries the unit as its `unit` attribute.
-//! Columns marked with [`Table::set_integer`] (the `cycle` index) hold
-//! whole numbers: plain integers in the CSV, an `i64` dataset in the
-//! HDF5 file.
+//! The two formats differ in precision: the CSV values are rounded for
+//! reading ([`rounded`]), the HDF5 datasets hold the full `f64`s - the
+//! exact numbers live in `output.h5`. Columns marked with
+//! [`Table::set_integer`] (the `cycle` index) hold whole numbers: plain
+//! integers in the CSV, an `i64` dataset in the HDF5 file.
 
 use std::io::{self, Write};
 
@@ -87,8 +89,9 @@ impl Table {
             .join(",")
     }
 
-    /// One CSV data row (no newline). `{:e}` is the shortest form that
-    /// reads back to exactly the same `f64`; integer columns
+    /// One CSV data row (no newline). The values are rounded for
+    /// reading ([`rounded`]); the exact numbers live in the HDF5
+    /// output ([`Table::add_to_hdf5`]). Integer columns
     /// ([`set_integer`](Table::set_integer)) are written as plain
     /// integers.
     pub fn csv_row(&self, row: &[f64]) -> String {
@@ -98,7 +101,7 @@ impl Table {
                 if integer {
                     format!("{x:.0}")
                 } else {
-                    format!("{x:e}")
+                    rounded(x)
                 }
             })
             .collect::<Vec<_>>()
@@ -155,6 +158,19 @@ pub fn written_name(name: &str) -> String {
     }
 }
 
+/// One value rounded for reading: six decimals in the plain range of
+/// the tables (`1.0e-4 <= |x| < 1.0e10`), a six-decimal scientific
+/// form for the very small and very large magnitudes. The CSV tables
+/// and the stdout report print this form; the HDF5 output keeps the
+/// exact `f64`.
+pub fn rounded(x: f64) -> String {
+    if x != 0.0 && (x.abs() < 1.0e-4 || x.abs() >= 1.0e10) {
+        format!("{x:.6e}")
+    } else {
+        format!("{x:.6}")
+    }
+}
+
 /// Split a column name `name[unit]` into `("name", Some("unit"))`; a name
 /// without a trailing `[...]` has no unit.
 pub fn split_unit(name: &str) -> (&str, Option<&str>) {
@@ -176,16 +192,35 @@ mod tests {
     }
 
     #[test]
-    fn csv_has_one_header_row_and_round_trips() {
+    fn csv_is_rounded_and_hdf5_keeps_the_full_value() {
         let mut out = Vec::new();
         sample().write_csv(&mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         let mut lines = text.lines();
         assert_eq!(lines.next(), Some("r_A,g(r)"));
-        let rows: Vec<Vec<f64>> = lines
-            .map(|l| l.split(',').map(|t| t.parse().unwrap()).collect())
-            .collect();
-        assert_eq!(rows, vec![vec![0.5, 0.0], vec![1.5, 2.25]]);
+        // The CSV values are rounded to six decimals for reading.
+        assert_eq!(lines.next(), Some("0.500000,0.000000"));
+        assert_eq!(lines.next(), Some("1.500000,2.250000"));
+
+        // The HDF5 datasets hold the exact f64s: a value the six
+        // decimals cannot express survives there.
+        let x = 1.0 + 1.0e-12;
+        assert_ne!(x, 1.000000);
+        let mut t = Table::new(&["x"]);
+        t.push_row(&[x]);
+        let mut out = Vec::new();
+        t.write_csv(&mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap().lines().nth(1),
+            Some("1.000000")
+        );
+        let mut builder = hdf5_pure::FileBuilder::new();
+        t.add_to_hdf5(&mut builder, "results");
+        let file = hdf5_pure::File::from_bytes(builder.finish().unwrap()).unwrap();
+        assert_eq!(
+            file.dataset("results/x").unwrap().read_f64().unwrap(),
+            vec![x]
+        );
     }
 
     #[test]
@@ -200,8 +235,8 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         let mut lines = text.lines();
         assert_eq!(lines.next(), Some("cycle,rho_A^-3"));
-        assert_eq!(lines.next(), Some("1,8e-1"));
-        assert_eq!(lines.next(), Some("2,9e-1"));
+        assert_eq!(lines.next(), Some("1,0.800000"));
+        assert_eq!(lines.next(), Some("2,0.900000"));
 
         let mut builder = hdf5_pure::FileBuilder::new();
         t.add_to_hdf5(&mut builder, "results");

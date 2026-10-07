@@ -27,17 +27,17 @@ pub fn header(title: &str) {
 /// everything else with six decimals, and the very small and very
 /// large numbers in scientific notation (the energy-check differences
 /// live around 1e-13); NaN prints as `n/a` (an undefined relative
-/// difference, see [`diff_percent`]). The full-precision numbers are in
-/// `results.csv` and `output.h5` - the stdout table is for reading.
+/// difference, see [`diff_percent`]). The values are rounded for
+/// reading ([`rounded`](crate::io::table::rounded)); the exact numbers
+/// are in `output.h5` - the stdout table and the CSV files are for the
+/// eye.
 fn table_value(x: f64) -> String {
     if x.is_nan() {
         "n/a".to_string()
     } else if (x - x.trunc()).abs() < f64::EPSILON && x.abs() < 1.0e10 {
         format!("{x:.0}")
-    } else if x != 0.0 && (x.abs() < 1.0e-4 || x.abs() >= 1.0e10) {
-        format!("{x:.6e}")
     } else {
-        format!("{x:.6}")
+        crate::io::table::rounded(x)
     }
 }
 
@@ -167,6 +167,7 @@ pub fn print_settings(input: &Settings, seed: u32, pdisp: f64, pswap: f64, pvol:
     println!("Ninit                : {}", input.ninit);
     println!("Linit                : {}", input.initialize_from_scratch);
     println!("Sample Frequency     : {}", input.sample_frequency);
+    println!("Trajectory Frequency : {}", input.trajectory_frequency);
     println!("Random Seed          : {seed}");
     println!("Temp                 : {} K", input.temp);
     println!("Iens                 : {}", input.ensemble.name());
@@ -204,11 +205,10 @@ pub fn print_settings(input: &Settings, seed: u32, pdisp: f64, pswap: f64, pvol:
         input.restart.path,
         input.restart.format.name()
     );
-    println!(
-        "Trajectory File      : {} ({})",
-        input.trajectory.path,
-        input.trajectory.format.name()
-    );
+    match &input.trajectory {
+        Some(t) => println!("Trajectory File      : {} ({})", t.path, t.format.name()),
+        None => println!("Trajectory File      : none (the timesteps still go to output.h5)"),
+    }
     println!("Output Format        : {}", input.output_format.name());
     println!("Write Radial         : {}", input.write_radial);
     println!("Write Radial Long    : {}", input.write_radial_long);
@@ -333,7 +333,8 @@ pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemb
 /// streamed during the run) and/or as the groups of `output.h5`, as
 /// `format` selects. `output.h5` also holds the `input` group (see
 /// [`input_group`]) - the record the run can be exactly reproduced
-/// from.
+/// from - and the `trajectory` group (see [`trajectory_group`]), the
+/// timesteps collected during the run.
 ///
 /// # Panics
 ///
@@ -341,6 +342,7 @@ pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemb
 pub fn write_tables(
     tables: &[(&str, Table)],
     input: hdf5_pure::GroupBuilder,
+    trajectory: hdf5_pure::GroupBuilder,
     format: OutputFormat,
 ) {
     if format.csv() {
@@ -353,6 +355,7 @@ pub fn write_tables(
     if format.hdf5() {
         let mut h5 = hdf5_pure::FileBuilder::new();
         h5.add_group(input.finish());
+        h5.add_group(trajectory.finish());
         for (name, table) in tables {
             table.add_to_hdf5(&mut h5, name);
         }
@@ -391,6 +394,87 @@ impl InitialBox {
             species: sys.particles.iter().map(|p| p.species as u32).collect(),
         }
     }
+}
+
+/// One recorded trajectory timestep: the cycle it was taken at and the
+/// state of every box. This is the full-truth record that goes to the
+/// `trajectory` group of `output.h5`: unlike the movie file (whose
+/// coordinates are scaled by 4 and whose box 2 is shifted alongside
+/// box 1 for viewing) the positions are the raw ones and the box edge
+/// is the simulated one.
+#[derive(Debug, Clone)]
+pub struct TrajectoryFrame {
+    /// The cycle the frame was taken at (1-based).
+    pub cycle: u64,
+    /// One entry per box, in box order.
+    pub boxes: Vec<TrajectoryBox>,
+}
+
+/// The state of one box at one trajectory timestep.
+#[derive(Debug, Clone)]
+pub struct TrajectoryBox {
+    /// The box edge in Angstrom (the cubic cell of the extxyz
+    /// `Lattice` entry / the PDB `CRYST1` record).
+    pub box_length: f64,
+    /// The positions in Angstrom, flat `x, y, z` per particle.
+    pub positions: Vec<f64>,
+    /// The species index of every particle (the component index, whose
+    /// name is the atom name of the coordinate files).
+    pub species: Vec<u32>,
+}
+
+impl TrajectoryBox {
+    /// Snapshot the current state of `sys`.
+    pub fn of(sys: &crate::system::System) -> TrajectoryBox {
+        TrajectoryBox {
+            box_length: sys.box_.length(),
+            positions: sys
+                .particles
+                .iter()
+                .flat_map(|p| p.position.iter().copied())
+                .collect(),
+            species: sys.particles.iter().map(|p| p.species as u32).collect(),
+        }
+    }
+}
+
+/// The `trajectory` group of `output.h5`: the movie trajectory as the
+/// HDF5 counterpart of the extxyz/PDB file - per box one subgroup per
+/// saved timestep, named `cycle_NNNNNN`, holding the box geometry and
+/// the particles of that timestep:
+///
+/// - the attributes `cycle`, `npart` and `box_length_A` - the box size
+///   and (for the cubic boxes of this code) the complete extxyz box
+///   properties, the `Lattice` entry of a movie frame;
+/// - the `positions_A` dataset: the flat `x, y, z` list of the `npart`
+///   particles (3*Npart values, unscaled);
+/// - the `species` dataset: the component index of every particle, so
+///   a mixture reads back unambiguously.
+///
+/// The group is written even when the input writes no movie file
+/// (`TrajectoryFile: null`) - the timesteps are collected at the same
+/// `TrajectoryFrequency` either way; it is the record at full
+/// precision, the frames of the movie file and these subgroups are
+/// the same configurations.
+pub fn trajectory_group(frames: &[TrajectoryFrame]) -> hdf5_pure::GroupBuilder {
+    use hdf5_pure::AttrValue;
+    let mut g = hdf5_pure::FileBuilder::new().create_group("trajectory");
+    let nbox = frames.first().map_or(0, |f| f.boxes.len());
+    for b in 0..nbox {
+        let mut bgroup = g.create_group(&format!("box_{}", b + 1));
+        for frame in frames {
+            let f = &frame.boxes[b];
+            let mut t = bgroup.create_group(&format!("cycle_{:06}", frame.cycle));
+            t.set_attr("cycle", AttrValue::U64(frame.cycle));
+            t.set_attr("npart", AttrValue::U64(f.species.len() as u64));
+            t.set_attr("box_length_A", AttrValue::F64(f.box_length));
+            t.create_dataset("positions_A").with_f64_data(&f.positions);
+            t.create_dataset("species").with_u32_data(&f.species);
+            bgroup.add_group(t.finish());
+        }
+        g.add_group(bgroup.finish());
+    }
+    g
 }
 
 /// The `input` group of `output.h5`: the complete record of the input
@@ -436,6 +520,10 @@ pub fn input_group(input: &Settings, initial: &[InitialBox], seed: u32) -> hdf5_
         "sample_frequency",
         AttrValue::U64(input.sample_frequency as u64),
     );
+    g.set_attr(
+        "trajectory_frequency",
+        AttrValue::U64(input.trajectory_frequency as u64),
+    );
     g.set_attr("random_seed", AttrValue::U32(seed));
     g.set_attr(
         "initialize_from_scratch",
@@ -461,7 +549,12 @@ pub fn input_group(input: &Settings, initial: &[InitialBox], seed: u32) -> hdf5_
     );
     g.set_attr(
         "trajectory_file",
-        AttrValue::String(input.trajectory.path.clone()),
+        AttrValue::String(
+            input
+                .trajectory
+                .as_ref()
+                .map_or_else(|| "none".to_string(), |t| t.path.clone()),
+        ),
     );
     g.set_attr(
         "final_coordinate_file",

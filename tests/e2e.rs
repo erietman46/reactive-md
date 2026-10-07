@@ -694,6 +694,103 @@ fn pdb_trajectory_and_final_state() {
 }
 
 #[test]
+fn trajectory_file_null_writes_no_movie_but_output_h5_holds_it() {
+    // TrajectoryFile null: no movie file at all; the final coordinates
+    // (the restart point) are still written, and output.h5 holds the
+    // trajectory - per box, per saved timestep the box edge and the
+    // flat 3N positions list, at full precision and unscaled (the
+    // movie file scales the coordinates by 4 for viewing).
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    .replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFile\": null,\n    \"TrajectoryFrequency\": 100,",
+    );
+    let (dir, stdout) = run_case(
+        "no_traject",
+        &input,
+        &["results.csv", "coordnew.xyz", "output.h5"],
+        false,
+    );
+    assert!(
+        !dir.join("traject.xyz").exists(),
+        "TrajectoryFile null must not write a movie file"
+    );
+    assert!(stdout.contains("Trajectory File      : none"));
+    assert!(stdout.contains("Trajectory Frequency : 100"));
+
+    // The trajectory group: one subgroup per saved timestep (1000
+    // cycles at frequency 100 = 10 frames), each with the box
+    // geometry and every particle's position and species.
+    let h5 = hdf5_pure::File::open(dir.join("output.h5")).unwrap();
+    let mut cycles = h5.group("trajectory/box_1").unwrap().groups().unwrap();
+    cycles.sort();
+    assert_eq!(
+        cycles,
+        (1..=10)
+            .map(|i| format!("cycle_{:06}", i * 100))
+            .collect::<Vec<_>>(),
+        "1000 cycles at TrajectoryFrequency 100 must give 10 frames"
+    );
+    let attrs = h5
+        .group("trajectory/box_1/cycle_000100")
+        .unwrap()
+        .attrs()
+        .unwrap();
+    assert_eq!(attrs["cycle"], hdf5_pure::AttrValue::U64(100));
+    assert_eq!(attrs["npart"], hdf5_pure::AttrValue::U64(NPART as u64));
+    assert_eq!(attrs["box_length_A"], hdf5_pure::AttrValue::F64(23.4));
+    let positions = h5
+        .dataset("trajectory/box_1/cycle_000100/positions_A")
+        .unwrap()
+        .read_f64()
+        .unwrap();
+    assert_eq!(positions.len(), 3 * NPART);
+    for c in &positions {
+        assert!(
+            (0.0..=LIQUID_BOX.parse::<f64>().unwrap()).contains(c),
+            "a raw (unscaled) position out of the box: {c}"
+        );
+    }
+    let species = h5
+        .dataset("trajectory/box_1/cycle_000100/species")
+        .unwrap()
+        .read_u32()
+        .unwrap();
+    assert_eq!(species, vec![0u32; NPART]);
+}
+
+#[test]
+fn trajectory_frequency_sets_the_frame_rate() {
+    // TrajectoryFrequency 50 on a 1000-cycle run: 20 frames in the
+    // movie file (the atom-count line occurs once per frame).
+    let input = json(
+        "NVT",
+        LIQUID_N,
+        &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
+        ARGON_LJ,
+    )
+    .replace(
+        "\"SimulationType\": \"MonteCarlo\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"TrajectoryFrequency\": 50,",
+    );
+    let (dir, stdout) = run_case(
+        "trajectfreq",
+        &input,
+        &["traject.xyz", "results.csv", "coordnew.xyz"],
+        false,
+    );
+    assert!(stdout.contains("Trajectory Frequency : 50"));
+    let traject = std::fs::read_to_string(dir.join("traject.xyz")).unwrap();
+    let frames = traject.lines().filter(|l| *l == "256").count();
+    assert_eq!(frames, 20, "1000 cycles at frequency 50 = 20 frames");
+}
+
+#[test]
 fn restart_from_pdb_into_xyz() {
     // First run: start from scratch, write the final state as PDB.
     let dir = fresh_dir("cross");
@@ -1152,7 +1249,9 @@ fn muvt_mixture_inserts_both_species() {
 fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
     // The same seeded NVT run twice: OutputFormat CSV writes only the
     // .csv tables, HDF5 only output.h5 - and every HDF5 column holds
-    // exactly the numbers of the matching CSV column.
+    // the numbers of the matching CSV column, up to the CSV rounding
+    // (the CSV values are rounded to six decimals for reading, the
+    // HDF5 datasets keep the exact f64s).
     let base = json(
         "NVT",
         LIQUID_N,
@@ -1194,9 +1293,19 @@ fn output_format_selects_csv_or_hdf5_with_the_same_numbers() {
             .collect();
         for (k, name) in names.iter().enumerate() {
             let column: Vec<f64> = rows.iter().map(|r| r[k]).collect();
-            // The HDF5 datasets carry the CSV header names.
+            // The HDF5 datasets carry the CSV header names, and their
+            // values agree with the CSV up to its six-decimal rounding
+            // (half of the last decimal, absolute in the plain range
+            // and relative in the scientific one).
             let dataset = h5.dataset(&format!("{table}/{name}")).unwrap();
-            assert_eq!(dataset.read_f64().unwrap(), column, "{table}/{name}");
+            let exact = dataset.read_f64().unwrap();
+            assert_eq!(exact.len(), column.len(), "{table}/{name}");
+            for (csv, &h5_value) in column.iter().zip(&exact) {
+                assert!(
+                    (csv - h5_value).abs() <= 5.0e-7 * (1.0 + h5_value.abs()),
+                    "{table}/{name}: {csv} vs the exact {h5_value}"
+                );
+            }
         }
     }
     // The cycle index is a proper integer: an i64 dataset whose values

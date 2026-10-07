@@ -9,14 +9,20 @@
 //! (`RestartFile`, `TrajectoryFile`, `FinalCoordinateFile`; their
 //! extensions select the format): the restart file `coordold.xyz` (or
 //! `coordold_1.xyz`/`coordold_2.xyz` in the Gibbs ensemble), the movie
-//! trajectory `traject.xyz`/`traject.pdb`, and the final state
-//! `coordnew.xyz` (per box like the restart file). The numeric output
-//! tables `results`, `rho` and `radial` (plus the optional `radial_long`;
-//! both radial tables are opt-in via `WriteRadial` / `WriteRadialLong`,
-//! the long one only for the fixed-box ensembles) are written to the working
-//! directory as `results.csv`/`rho.csv`/`radial.csv` (one named column per
-//! quantity, units in the names) and/or as groups of `output.h5`, as the
-//! input's `OutputFormat` selects (default both).
+//! trajectory `traject.xyz`/`traject.pdb` (one frame every
+//! `TrajectoryFrequency` cycles; `TrajectoryFile: null` writes no movie
+//! file), and the final state `coordnew.xyz` (per box like the restart
+//! file). The numeric output tables `results`, `rho` and `radial` (plus
+//! the optional `radial_long`; both radial tables are opt-in via
+//! `WriteRadial` / `WriteRadialLong`, the long one only for the
+//! fixed-box ensembles) are written to the working directory as
+//! `results.csv`/`rho.csv`/`radial.csv` (one named column per quantity,
+//! units in the names; the values rounded for reading) and/or as groups
+//! of `output.h5`, as the input's `OutputFormat` selects (default both).
+//! `output.h5` is the full-precision output: besides the exact tables it
+//! holds the `input` group (the reproduction record of the run) and the
+//! `trajectory` group - the timesteps of the movie at full precision,
+//! also when no movie file is written.
 //!
 //! Units are the RASPA3 unit system (see `crate::units`): lengths in
 //! Angstrom, temperature in Kelvin, pressure in Pascal, energies in
@@ -286,9 +292,15 @@ pub fn run(input: &Settings) {
     }
     sampler.reset();
 
-    let mut traject =
-        coords::TrajectoryFile::create(&input.trajectory.path, input.trajectory.format)
-            .unwrap_or_else(|e| panic!("{e}"));
+    // The movie trajectory: created only when the input names a file.
+    // `TrajectoryFile: null` runs without one; the timesteps still go
+    // to output.h5 (collected below).
+    let mut traject = input
+        .trajectory
+        .as_ref()
+        .map(|t| coords::TrajectoryFile::create(&t.path, t.format))
+        .transpose()
+        .unwrap_or_else(|e| panic!("{e}"));
     // results.csv only with a CSV OutputFormat.
     let mut results = input
         .output_format
@@ -331,6 +343,12 @@ pub fn run(input: &Settings) {
     if let Some(f) = results.as_mut() {
         writeln!(f, "{}", results_table.csv_header()).unwrap();
     }
+
+    // The trajectory timesteps collected for the `trajectory` group of
+    // output.h5 (see the frame condition in the cycle loop): one entry
+    // per saved cycle, per box the raw box edge and every particle's
+    // position and species. Only collected while output.h5 is written.
+    let mut h5_frames: Vec<report::TrajectoryFrame> = Vec::new();
 
     for icycle in 1..=input.ncycle {
         let nmove = 20.max(ens.npart());
@@ -425,9 +443,22 @@ pub fn run(input: &Settings) {
         }
         results_table.push_row(&row);
 
-        // Trajectory frame every Ncycle/100 cycles.
-        if icycle % (input.ncycle / 100) == 0 {
-            report::write_trajectory_frame(&mut traject, &ens);
+        // A trajectory frame every TrajectoryFrequency cycles: to the
+        // movie file (when the input names one) and - at full
+        // precision, with the raw positions and box edges - to the
+        // `trajectory` group of output.h5. The frames are only
+        // collected while output.h5 is written at all; a movie file
+        // alone does not keep them in memory.
+        if icycle.is_multiple_of(input.trajectory_frequency) {
+            if let Some(traject) = traject.as_mut() {
+                report::write_trajectory_frame(traject, &ens);
+            }
+            if input.output_format.hdf5() {
+                h5_frames.push(report::TrajectoryFrame {
+                    cycle: icycle as u64,
+                    boxes: ens.systems.iter().map(report::TrajectoryBox::of).collect(),
+                });
+            }
         }
     }
 
@@ -456,7 +487,8 @@ pub fn run(input: &Settings) {
         tables.push(("rho", sampler.rho_table(&ens)));
     }
     let input_group = report::input_group(input, &initial_state, seed);
-    report::write_tables(&tables, input_group, input.output_format);
+    let trajectory_group = report::trajectory_group(&h5_frames);
+    report::write_tables(&tables, input_group, trajectory_group, input.output_format);
 
     let elapsed = clock.elapsed();
     report::header("Run Statistics");

@@ -37,7 +37,7 @@
       "default": true
     },
     "NumberOfCycles": {
-      "description": "The length of the run in cycles: one cycle performs\nmax(20, total particle count) trial moves and appends one row to\nthe `results` output. At least 100 cycles; the movie trajectory\ngets a frame every hundredth of the run (100 frames).",
+      "description": "The length of the run in cycles: one cycle performs\nmax(20, total particle count) trial moves and appends one row to\nthe `results` output. At least 100 cycles; the movie trajectory\ngets a frame every `TrajectoryFrequency` cycles.",
       "type": "integer",
       "format": "uint",
       "minimum": 0
@@ -97,8 +97,11 @@
       }
     },
     "TrajectoryFile": {
-      "description": "The movie trajectory file: one frame every hundredth of the run\n(100 frames in total), all boxes side by side. Its extension\n(.xyz/.pdb) selects the format. Default `traject.xyz`.",
-      "type": "string",
+      "description": "The movie trajectory file: one frame every `TrajectoryFrequency`\ncycles, all boxes side by side. Its extension (.xyz/.pdb)\nselects the format. Default `traject.xyz`; `null` writes no\nmovie file at all - the timesteps still go to the `trajectory`\ngroup of `output.h5`, and the final coordinates\n(`FinalCoordinateFile`, the restart point) are always written.",
+      "type": [
+        "string",
+        "null"
+      ],
       "default": "traject.xyz"
     },
     "TrajectoryFormat": {
@@ -111,6 +114,13 @@
           "type": "null"
         }
       ]
+    },
+    "TrajectoryFrequency": {
+      "description": "Write a trajectory frame once every N-th cycle - to the movie\nfile (`TrajectoryFile`) and, at full precision, to the\n`trajectory` group of `output.h5`. 1 (the default) frames every\ncycle; like `SampleFrequency`, a frame is only taken every\nN-th cycle, so fewer frames make the run faster and the files\nsmaller.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
     },
     "WriteRadial": {
       "description": "Write the radial distribution function (the `radial` output):\nthe histogram of the pairs of box 1 inside the largest pair\ncut-off. The cut-off does not depend on the box, so this is\nvalid in every ensemble - including the ones with volume moves\n(NPT, Gibbs) and insertions/removals (MuVT); the table is\nnormalized with the final box and particle count.",

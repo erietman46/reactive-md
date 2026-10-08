@@ -294,9 +294,11 @@ pub fn print_initial_state(ens: &Ensemble) {
     table.write(&mut std::io::stdout());
 }
 
-/// Write one trajectory frame. Like the FORTRAN movie file the
-/// coordinates are scaled by 4 and the particles of box 2 are shifted
-/// along x, so both Gibbs boxes are visible side by side.
+/// Write one trajectory frame in Angstrom. Like the FORTRAN movie file
+/// the particles of box 2 are shifted along x (by box 1's edge plus a
+/// 10 A gap), so both Gibbs boxes are visible side by side. The FORTRAN
+/// x4 display scaling is dropped: it converted reduced units, and these
+/// coordinates are already in Angstrom.
 ///
 /// # Panics
 ///
@@ -307,16 +309,12 @@ pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemb
     let mut names: Vec<String> = Vec::new();
     for sys in &ens.systems {
         let dummy = if sys.id == 1 {
-            4.0 * (ens.systems[0].box_.length() + 2.0)
+            ens.systems[0].box_.length() + 10.0
         } else {
             0.0
         };
         for p in &sys.particles {
-            positions.push([
-                4.0 * p.position[0] + dummy,
-                4.0 * p.position[1],
-                4.0 * p.position[2],
-            ]);
+            positions.push([p.position[0] + dummy, p.position[1], p.position[2]]);
             names.push(p.name.clone());
         }
     }
@@ -324,9 +322,9 @@ pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemb
         let b0 = ens.systems[0].box_.length();
         let b1 = ens.systems[1].box_.length();
         let max = b0.max(b1);
-        [4.0 * (b0 + 2.0 + b1), 4.0 * max, 4.0 * max]
+        [b0 + 10.0 + b1, max, max]
     } else {
-        [4.0 * ens.systems[0].box_.length(); 3]
+        [ens.systems[0].box_.length(); 3]
     };
     traject
         .write_frame(lengths, &positions, &names)
@@ -403,8 +401,7 @@ impl InitialBox {
 /// One recorded trajectory timestep: the cycle it was taken at and the
 /// state of every box. This is the full-truth record that goes to the
 /// `trajectory` group of `output.h5`: unlike the movie file (whose
-/// coordinates are scaled by 4 and whose box 2 is shifted alongside
-/// box 1 for viewing) the positions are the raw ones and the box edge
+/// box 2 is shifted alongside box 1 for viewing) the positions are the raw ones and the box edge
 /// is the simulated one.
 #[derive(Debug, Clone)]
 pub struct TrajectoryFrame {

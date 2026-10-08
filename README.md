@@ -33,11 +33,10 @@ The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 `examples/npt.json`, `examples/muvt.json`, `examples/gibbs.json` and
 `examples/mixture.json` (argon: epsilon = 119.8 K, sigma = 3.405 A,
 39.948 amu), `examples/kick-morse.json` and `examples/kick-wf.json`
-(the Kick potentials, below) and the field table in `src/input/mod.rs`.
-The full reference - every field with its type, unit, default and
-description, the validation rules, and how to use `input.schema.json`
-(editors, command line, Rust) - is [`INPUT.md`](INPUT.md); it is
-generated from the schema (`python3 tools/generate_input_doc.py`).
+(the Kick potentials, below). The input reference below condenses the
+format and `input.schema.json`; the full field table - every field
+with its type, unit, default and description - is the rustdoc of
+`src/input/mod.rs`.
 
 The optional `Description` field holds free text - the goal of the
 simulation, or the material it models. Nothing is done with it: the
@@ -45,16 +44,10 @@ run prints it as the first line of its report and records it as the
 `description` attribute of the `input` group of `output.h5` (the
 spellings `Title` and `Titel` are accepted too).
 
-Unknown keys are an input error at every level. `input.schema.json` is
-the JSON schema of the input, generated from the input structs; VS Code
-uses it (`.vscode/settings.json`) for `input.json` and `examples/*.json`,
-so wrong or missing keys are underlined while typing and the keys
-complete with their descriptions. After changing an input struct,
-regenerate it (a `muvt` test fails while it is stale):
-
-```sh
-cargo run --features muvt -- --schema > input.schema.json
-```
+Unknown keys are an input error at every level - and
+`input.schema.json` makes the editors catch them while typing. What
+the schema knows and how it stays current is the
+[input reference](#input-reference) below.
 
 Every component's `ForceField` names its potential and gives its
 parameters under `Parameters`; each potential accepts exactly its own
@@ -224,6 +217,138 @@ In `output.h5` every dataset with a unit also carries it as the `unit`
 attribute. In Python: `pandas.read_csv("results.csv")["pressure_Pa"]`,
 or `h5py.File("output.h5")["results/pressure_Pa"][:]`.
 
+## Input reference
+
+The input is one JSON object in the RASPA3 style: `PascalCase` keys, a
+`Systems` array with the simulation boxes and a `Components` array with
+the particle species. It replaces the fixed-format FORTRAN `Input` file
+(the mapping is documented in `src/input/mod.rs`, where every field
+also carries its rustdoc: type, unit, default, description). The
+smallest input that runs - six required keys, everything else
+defaulted:
+
+```json
+{
+  "SimulationType": "MonteCarlo",
+  "Ensemble": "NVT",
+  "NumberOfCycles": 100,
+  "NumberOfInitializationCycles": 10,
+  "Systems": [
+    { "Type": "Box", "BoxLengths": [23.4, 23.4, 23.4], "ExternalTemperature": 87.3 }
+  ],
+  "Components": [
+    { "Name": "Ar", "CreateNumberOfMolecules": 256, "MaximumDisplacement": 2.0 }
+  ]
+}
+```
+
+The rules of the format:
+
+- **Unknown keys are an error at every level** (top level, each
+  system, each component, each parameter block): a typo can never
+  silently disable a setting. The error message lists every accepted
+  key.
+- Values are in the RASPA3 unit system: lengths in Angstrom,
+  temperature in Kelvin, pressure and fugacity in Pascal, mass in
+  amu, and all energies (well depths, barriers) in Kelvin.
+- Exactly the keys of the ensemble: one `Systems` entry for NVT, NPT
+  and MuVT (MuVT needs the cargo feature: `cargo run --features muvt`),
+  exactly two for Gibbs, which must agree on their volume-move
+  settings.
+- The three coordinate files - restart input, movie trajectory, final
+  state - each take their format from the extension (`.xyz` is
+  extended XYZ, `.pdb` is PDB); the explicit `RestartFormat` /
+  `TrajectoryFormat` / `FinalCoordinateFormat` keys are only needed
+  for names without a recognizable extension, and
+  `TrajectoryFile: null` writes no movie file.
+- `examples/` holds one runnable input per use case: the four
+  ensembles, an Ar/Xe mixture, and the two Kick potentials.
+
+The physics - cross-field rules that need more than one value - is
+checked by the program itself, at startup before the first cycle
+(`SimulationInput::validate`; the messages are the FORTRAN `mc.f`
+ones, `Error ... !!!`): the system count matches the ensemble,
+component names are unique, one potential type per mixture, cubic
+boxes only, positive temperatures and fugacities, the Kick ordering
+(`BondDistance` < `BarrierSigma` < the dispersion minimum, the
+barrier above both wells), the file formats resolvable and consistent,
+and so on. A file that passes the schema can still be rejected by the
+run; the reverse cannot happen - everything the schema rejects is also
+a run error.
+
+### `input.schema.json`
+
+`input.schema.json` (repository root) is a
+[JSON Schema](https://json-schema.org/) (draft 2020-12) of the whole
+input, generated from the same Rust structs that read the file -
+`SimulationInput`, `SystemInput`, `ComponentInput` and the
+force-field parameter structs in `src/input/` - via
+[`schemars`](https://graham.cool/schemars/). Reader and schema come
+from one definition, so they agree by construction: every key the
+schema accepts exists, every type matches, every listed default is the
+default applied, and the reader's `deny_unknown_fields` is the
+schema's `additionalProperties: false`.
+
+Per field it knows:
+
+- the **type** (number, integer, string, boolean, array) and, for the
+  enumerated ones, the **accepted spellings** (`"NVT"`, `"CSV"`, ...);
+- which keys are **required** and the **default** of the rest;
+- the **description** of every field, written for humans (the same
+  text as the rustdoc of the structs).
+
+That makes the schema a live input checker rather than just
+documentation:
+
+- **Printing and regenerating.** `mc --schema` prints it to stdout at
+  any time without writing anything. After changing an input struct,
+  regenerate the committed file - the test
+  `committed_schema_is_current` (under `cargo test --features muvt`)
+  fails while it is stale, with exactly this command in its message:
+
+  ```sh
+  cargo run --features muvt -- --schema > input.schema.json
+  ```
+
+  The `--features muvt` matters: only a build with the feature can
+  list the MuVT ensemble, so the committed schema always includes it.
+- **Editor support.** The repository wires the schema into VS Code
+  (`.vscode/settings.json`) for `input.json` and `examples/*.json`:
+  a misspelled or unknown key is underlined immediately, missing
+  required keys are flagged with a quick fix, `Ctrl+Space` completes
+  the keys and enum values, and the hover shows the description and
+  default of every field. Any editor with JSON Schema (draft 2020-12)
+  support can use the same file: JetBrains IDEs (JSON Schema
+  Mappings), Neovim's `jsonls`, Emacs' `lsp-mode`. Do not put
+  `"$schema": "./input.schema.json"` inside the input file itself:
+  editors love that key, but `mc` rejects it as an unknown key -
+  associate the schema through the editor settings instead.
+- **Structural vs. run checks.** The schema is structural: keys,
+  types, enum spellings, required fields. Everything that needs more
+  than one value (the checks above) is `SimulationInput::validate`'s
+  job at run time.
+- **From Rust.** The crate exposes the same machinery, so tools can
+  validate or complete inputs without shelling out to the binary:
+
+  ```rust
+  use mc::input::SimulationInput;
+
+  # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  # // The doctest reads one of the shipped example inputs.
+  # let text = std::fs::read_to_string(
+  #     "examples/fortran-comparison/nvt/input.json",
+  # )?;
+  // The schema of input.json, as a pretty-printed JSON string.
+  let schema = SimulationInput::schema();
+
+  // Read and check one input: into_settings() validates first.
+  let input: SimulationInput = serde_json::from_str(&text)?;
+  let settings = input.into_settings()?;   // Err("Error ... !!! ...") on bad input
+  # let _ = (schema, settings);
+  # Ok(())
+  # }
+  ```
+
 ## Units
 
 The RASPA3 unit system (see `src/units.rs`): length in Angstrom, time in
@@ -240,8 +365,8 @@ converts between the two for output comparisons (see
 
 The rustdoc of the crate is the full reference: every module header,
 every function, the module index of `src/lib.rs` - and the crate's
-landing page also carries this README and the input reference
-`INPUT.md`, like the front page of a published crate. Build it once,
+landing page also carries this README (with its input reference
+section), like the front page of a published crate. Build it once,
 serve it with any static file server, and read it in a browser:
 
 ```sh
@@ -251,9 +376,7 @@ python3 -m http.server 8000 -d target/doc
 
 The landing page (`http://localhost:8000/mc/`; the root redirects there)
 holds, in order: the crate docs with the module table, this README
-(usage, outputs, units, testing, benchmarking), the input reference
-(every field of `input.json`, the validation rules, how to use the
-schema) - and the sidebar lists the modules and the full API with a
+(usage, the input reference, outputs, units, testing, benchmarking) - and the sidebar lists the modules and the full API with a
 search box. The `--features muvt` includes the muVT docs (without it
 they are absent, like the feature itself). `target/doc/index.html` is a
 hand-written redirect to `mc/`; `cargo clean` removes it (recreate it
@@ -402,7 +525,7 @@ whole-box energies dominate (npt 12.9 vs 10.2 s), so the kernels are
 on par - and the acceleration does the rest. The grid stencil cuts a
 run to 0.56-0.71x of the full scan, the Verlet list to 0.34-0.56x:
 
-```
+```text
 case     fortran   FullScan   Grid    List    Grid/Scan  List/Scan  List/FORTRAN
 nvt        8.38 s    8.67 s  5.67 s  3.68 s      0.65x      0.42x        0.44x
 npt       10.23 s   12.94 s  9.18 s  4.40 s      0.71x      0.34x        0.43x
@@ -507,7 +630,7 @@ From the flamegraph of the benchmarking workload
 profile; the workload follows the driver at its natural ratio). The
 compute time splits as:
 
-```
+```text
 epart  ~75%  (49% via the translation moves, 26% via the Widom
               insertions of sample_mu)
 radial ~20%  (RadialSampler::sample, O(N^2) pair histogram)

@@ -23,13 +23,11 @@
 // Exact float comparisons are the norm in the tests (bit-identical checks,
 // reference values); in src/ each deliberate site carries a local `#[allow]`.
 #![cfg_attr(test, allow(clippy::float_cmp))]
-// The README (usage, outputs, units, testing, benchmarking) and the input
-// reference INPUT.md (generated from input.schema.json) land on the
-// rustdoc landing page too, so `cargo doc` + a local static server of
-// target/doc gives the same front page as crates.io / docs.rs: the
-// prose docs next to the API reference.
+// The README (usage, the input reference, outputs, units, testing,
+// benchmarking) lands on the rustdoc landing page too, so `cargo doc` +
+// a local static server of target/doc gives the same front page as
+// crates.io / docs.rs: the prose docs next to the API reference.
 #![doc = include_str!("../README.md")]
-#![doc = include_str!("../INPUT.md")]
 
 pub mod coordination;
 pub mod energy;

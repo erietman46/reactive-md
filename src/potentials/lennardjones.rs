@@ -50,7 +50,10 @@ impl LennardJones {
     /// zero at the cut-off.
     pub fn cutoff_energy(&self) -> f64 {
         let rcutsq = self.cutoff * self.cutoff;
-        let inv6 = self.sigma.powi(6) / rcutsq.powi(3); // (sigma/rcut)^6
+        let sigma2 = self.sigma * self.sigma;
+        // (sigma/rcut)^6 by explicit products: powi may round differently
+        // per call site (compile-time vs run-time evaluation).
+        let inv6 = (sigma2 * sigma2 * sigma2) / (rcutsq * rcutsq * rcutsq);
         4.0 * self.epsilon * inv6 * (inv6 - 1.0)
     }
 

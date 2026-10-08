@@ -21,6 +21,9 @@ pub struct Ensemble {
     pub beta: f64,
     /// Random number generator (MT19937 via the `rand_mt` crate).
     pub rng: Mt,
+    /// Kick only: the fraction of the particles a fresh start puts in
+    /// dimers (`None`: the ideal equilibrium, see `dimer_fraction`).
+    pub initial_dimer_fraction: Option<f64>,
 }
 
 impl Ensemble {
@@ -38,6 +41,7 @@ impl Ensemble {
             components: components.to_vec(),
             beta: 1.0 / temp,
             rng: Mt::new(seed),
+            initial_dimer_fraction: None,
         }
     }
 

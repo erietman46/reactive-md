@@ -156,6 +156,12 @@ pub struct ComponentInput {
     /// instead.
     #[serde(default)]
     pub fugacity: Option<f64>,
+    /// Kick potentials only: the fraction of the particles bound in
+    /// dimers in the initial configuration (0 to 1; 2/3 is one dimer per
+    /// monomer). Absent: the ideal monomer-dimer equilibrium of each
+    /// box's density and temperature.
+    #[serde(default)]
+    pub initial_dimer_fraction: Option<f64>,
 }
 
 fn default_mass() -> f64 {
@@ -544,6 +550,19 @@ impl SimulationInput {
             if comp.create_number_of_molecules < 0 {
                 return Err("Error Npart !!!".to_string());
             }
+            if let Some(x) = comp.initial_dimer_fraction {
+                if !comp.force_field.is_kick() {
+                    return Err(
+                        "Error InitialDimerFraction !!! Only a KickMorse or KickWF component has dimers"
+                            .to_string(),
+                    );
+                }
+                if !(0.0..=1.0).contains(&x) {
+                    return Err(
+                        "Error InitialDimerFraction !!! It must lie between 0 and 1".to_string()
+                    );
+                }
+            }
 
             comp.force_field.to_force_field()?;
         }
@@ -624,6 +643,7 @@ impl SimulationInput {
             sample_frequency: self.sample_frequency,
             trajectory_frequency: self.trajectory_frequency,
             nparts,
+            initial_dimer_fraction: first.initial_dimer_fraction,
             initialize_from_scratch: self.initialize_from_scratch,
             random_seed: self.random_seed,
             output_format: self.output_format,
@@ -692,6 +712,9 @@ pub struct Settings {
     pub sample_frequency: usize,
     /// The number of particles created per component (from scratch).
     pub nparts: Vec<usize>,
+    /// The `InitialDimerFraction` of a Kick component (`None`: the
+    /// equilibrium estimate).
+    pub initial_dimer_fraction: Option<f64>,
     pub initialize_from_scratch: bool,
     /// Seed of the MT19937; `None` seeds from the wall clock.
     pub random_seed: Option<u32>,
@@ -1713,6 +1736,15 @@ mod tests {
             &text,
             ".xyz or .pdb extension, or set FinalCoordinateFormat",
         );
+    }
+
+    #[test]
+    fn initial_dimer_fraction_needs_a_kick_potential() {
+        let text = NVT.replace(
+            "\"MaximumDisplacement\": 0.5",
+            "\"MaximumDisplacement\": 0.5,\n                \"InitialDimerFraction\": 0.5",
+        );
+        expect_error(&text, "Only a KickMorse or KickWF component has dimers");
     }
 
     #[test]

@@ -220,6 +220,7 @@ pub fn run(input: &Settings) {
             "Boxes Too Small !!!"
         );
 
+        ens.initial_dimer_fraction = input.initial_dimer_fraction;
         ens.init(&input.nparts);
     } else {
         println!("Read Coordinates From Disk");

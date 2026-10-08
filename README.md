@@ -94,10 +94,13 @@ E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   P(n) = (n-1)^2 (1 + tanh((n-
 - The initial configuration (`InitializeFromScratch`) is built from
   monomers and dimers: each box gets the dimer fraction `x` of the ideal
   equilibrium `2M <-> D` at its density `rho` and the temperature,
-  `2 K rho (1 - x)^2 = x` with `K = int_0^BarrierSigma 4 pi r^2
+  `K rho (1 - x)^2 = x` (`rho_D = K rho_M^2 / 2`) with `K = int_0^BarrierSigma 4 pi r^2
   exp(-u(r)/T) dr`. Dimers (at `BondDistance`, random orientation) and
   monomers are placed as units with no particle of another unit within
   the switch, so no overlap removal changes that ratio.
+- `InitialDimerFraction` (component, optional, Kick only) sets `x`
+  directly instead, the same in every box: e.g. `0.6667` starts with one
+  dimer per monomer. It is rejected for any other potential.
 - Single component only; all ensembles. The coordination numbers are
   kept like the energy: a full count at the start (`Initial Coord.`),
   running updates by every move (each particle stores its committed

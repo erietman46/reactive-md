@@ -182,6 +182,15 @@
           "format": "double",
           "default": null
         },
+        "InitialDimerFraction": {
+          "description": "Kick potentials only: the fraction of the particles bound in\ndimers in the initial configuration (0 to 1; 2/3 is one dimer per\nmonomer). Absent: the ideal monomer-dimer equilibrium of each\nbox's density and temperature.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
         "Mass": {
           "description": "The mass of the particles in amu; carried with the component\ndefinition, unused by the Monte Carlo moves.",
           "type": "number",

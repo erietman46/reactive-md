@@ -11,9 +11,10 @@ use crate::system::distance;
 
 /// The fraction of the particles bound in dimers at the ideal
 /// monomer-dimer equilibrium `2 M <-> D` of number density `rho`:
-/// `rho_D / rho_M^2 = K = int_0^{r_h} 4 pi r^2 exp(-beta u(r)) dr`, the
-/// bound region ending at the barrier top `r_h`. With `a = 2 K rho` the
-/// fraction `x` solves `a (1 - x)^2 = x`.
+/// `rho_D / rho_M^2 = K / 2` with `K = int_0^{r_h} 4 pi r^2 exp(-beta u(r)) dr`,
+/// the bound region ending at the barrier top `r_h`; the 1/2 counts each
+/// pair of identical particles once. With `a = K rho` the fraction `x`
+/// solves `a (1 - x)^2 = x`.
 pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
     const N: usize = 4000;
     let h = kick.barrier_distance / N as f64;
@@ -26,7 +27,7 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
         })
         .sum::<f64>()
         * h;
-    let ln_a = (2.0 * rho).ln() + shift + sum.ln();
+    let ln_a = rho.ln() + shift + sum.ln();
     if ln_a > 600.0 {
         return 1.0;
     }
@@ -125,7 +126,8 @@ impl Ensemble {
     /// particles are spread over the boxes like in [`Ensemble::init`]
     /// (box 0 with probability `fac`); each box gets the equilibrium
     /// number of dimers of its density and temperature
-    /// ([`dimer_fraction`]), the rest are monomers. Dimers (bond length
+    /// ([`dimer_fraction`], or the `initial_dimer_fraction` given in the
+    /// input), the rest are monomers. Dimers (bond length
     /// `r_b`, random orientation) and monomers are placed as units, each
     /// where no particle of another unit is closer than the switch
     /// cut-off (and the barrier): every dimer starts with `n = 1`, every
@@ -139,7 +141,9 @@ impl Ensemble {
         let d_min = kick.coordination.reach().max(kick.barrier_distance);
         for (b, &n) in per_box.iter().enumerate() {
             let bl = self.systems[b].box_.length();
-            let x = dimer_fraction(kick, self.beta, n as f64 / self.systems[b].box_.volume());
+            let x = self.initial_dimer_fraction.unwrap_or_else(|| {
+                dimer_fraction(kick, self.beta, n as f64 / self.systems[b].box_.volume())
+            });
             let ndimer = ((x * n as f64 / 2.0).round() as usize).min(n / 2);
             for unit in 0..n - ndimer {
                 let size = if unit < ndimer { 2 } else { 1 };
@@ -280,7 +284,7 @@ mod tests {
                     * h
             })
             .sum();
-        let a = 2.0 * k * 0.01;
+        let a = k * 0.01;
         assert!((a * (1.0 - x).powi(2) - x).abs() < 1e-12);
         // No particles, no dimers; a cold deep well binds everything.
         assert_eq!(dimer_fraction(&kick, 1.0 / 300.0, 0.0), 0.0);
@@ -315,6 +319,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_given_dimer_fraction_overrides_the_equilibrium() {
+        use crate::system::testing::kick_component;
+        let mut ens = Ensemble::new(&[30.0], 300.0, 5, &[kick_component(300.0)]);
+        ens.initial_dimer_fraction = Some(2.0 / 3.0);
+        ens.init(&[201]);
+        let sys = &mut ens.systems[0];
+        sys.coordination_reset();
+        let bonded = sys.particles.iter().filter(|p| p.cn_old == 1.0).count();
+        assert_eq!(bonded, 134); // 67 dimers, 67 monomers
     }
 
     #[test]

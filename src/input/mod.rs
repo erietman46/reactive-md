@@ -41,7 +41,7 @@
 //! fugacity in Pascal, epsilon in Kelvin, mass in amu.
 //!
 //! `input.schema.json` (repository root) is the JSON schema of this
-//! format, generated from these structs (`mc --schema`, with the `muvt`
+//! format, generated from these structs (the `write_input_schema` test, with the `muvt`
 //! feature so MuVT is listed); editors use it to check `input.json` and
 //! complete its keys while typing.
 
@@ -311,8 +311,7 @@ pub struct SimulationInput {
     /// pre-acceleration behavior; no list or grid is built at all).
     /// The cap limits the dynamic selection of
     /// `crate::neighbors::walk`; a forced level of the tests stays
-    /// explicit. The command line can override it (`--full-scan`,
-    /// `--max-walk-level=...`).
+    /// explicit.
     #[serde(default)]
     pub max_walk_level: MaxWalkLevel,
     /// Write the radial distribution function (the `radial` output):
@@ -1757,15 +1756,24 @@ mod tests {
     }
 
     /// The committed schema matches the structs; regenerate it with
-    /// `cargo run --features muvt -- --schema > input.schema.json`.
+    /// `cargo test --features muvt write_input_schema -- --ignored`.
     #[cfg(feature = "muvt")]
     #[test]
     fn committed_schema_is_current() {
         let committed = include_str!("../../input.schema.json");
         assert!(
             committed.replace("\r\n", "\n") == SimulationInput::schema(),
-            "input.schema.json is stale: cargo run --features muvt -- --schema > input.schema.json"
+            "input.schema.json is stale: cargo test --features muvt write_input_schema -- --ignored"
         );
+    }
+
+    /// Regenerate `input.schema.json` from the structs (run on demand).
+    #[cfg(feature = "muvt")]
+    #[test]
+    #[ignore = "writes input.schema.json; run on demand"]
+    fn write_input_schema() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/input.schema.json");
+        std::fs::write(path, SimulationInput::schema()).unwrap();
     }
 
     #[test]

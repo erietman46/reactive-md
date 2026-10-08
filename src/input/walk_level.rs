@@ -54,19 +54,6 @@ impl MaxWalkLevel {
             MaxWalkLevel::FullScan => "FullScan",
         }
     }
-
-    /// The level of an input value, for the command line
-    /// (`--max-walk-level=...`, case insensitive); `None` for an
-    /// unknown value.
-    pub fn from_input(value: &str) -> Option<MaxWalkLevel> {
-        match value.to_ascii_lowercase().as_str() {
-            "auto" => Some(MaxWalkLevel::Auto),
-            "list" => Some(MaxWalkLevel::List),
-            "grid" => Some(MaxWalkLevel::Grid),
-            "fullscan" | "full-scan" => Some(MaxWalkLevel::FullScan),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -91,8 +78,6 @@ mod tests {
                 expected,
                 "{value}"
             );
-            // The CLI spelling accepts the same values.
-            assert_eq!(MaxWalkLevel::from_input(value), Some(expected), "{value}");
         }
         // Auto and List are the same cap: the un-capped selection.
         assert_eq!(MaxWalkLevel::default(), MaxWalkLevel::Auto);
@@ -100,8 +85,7 @@ mod tests {
             MaxWalkLevel::Auto.walk_level(),
             MaxWalkLevel::List.walk_level()
         );
-        // Unknown values are rejected (the CLI returns None).
+        // Unknown values are rejected.
         assert!(serde_json::from_str::<MaxWalkLevel>("\"Cells\"").is_err());
-        assert_eq!(MaxWalkLevel::from_input("Cells"), None);
     }
 }

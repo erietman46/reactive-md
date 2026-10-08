@@ -50,7 +50,7 @@
       "default": true
     },
     "MaxWalkLevel": {
-      "description": "The fastest accelerator level the walks of the run may use:\n`Auto` (the default - the dynamic selection: the Verlet list,\nthe cell grid or the full scan, whichever is valid and worth\nits overhead), `List` (the same selection, spelled as its cap),\n`Grid` (the list is never walked) or `FullScan` (the\npre-acceleration behavior; no list or grid is built at all).\nThe cap limits the dynamic selection of\n`crate::neighbors::walk`; a forced level of the tests stays\nexplicit. The command line can override it (`--full-scan`,\n`--max-walk-level=...`).",
+      "description": "The fastest accelerator level the walks of the run may use:\n`Auto` (the default - the dynamic selection: the Verlet list,\nthe cell grid or the full scan, whichever is valid and worth\nits overhead), `List` (the same selection, spelled as its cap),\n`Grid` (the list is never walked) or `FullScan` (the\npre-acceleration behavior; no list or grid is built at all).\nThe cap limits the dynamic selection of\n`crate::neighbors::walk`; a forced level of the tests stays\nexplicit.",
       "$ref": "#/$defs/MaxWalkLevel"
     },
     "NumberOfCycles": {

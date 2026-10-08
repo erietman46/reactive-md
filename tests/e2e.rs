@@ -1307,55 +1307,36 @@ fn max_walk_level_caps_the_acceleration() {
 }
 
 #[test]
-fn the_cli_overrides_the_walk_level() {
-    // --full-scan / --max-walk-level=... override the input's
-    // MaxWalkLevel (the command line wins); an unknown value or flag
-    // is a clear error.
+fn the_only_argument_is_the_input_file() {
+    // The command line takes the input file path and nothing else: the
+    // walk level and every other setting come from the input file.
     let base = json(
         "NVT",
         LIQUID_N,
         &box_json(LIQUID_BOX, LIQUID_TEMP, r#", "ExternalPressure": 0.0"#),
         ARGON_LJ,
-    );
-    let dir = fresh_dir("cli_flags");
-    std::fs::write(dir.join("input.json"), &base).unwrap();
-
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .arg("--full-scan")
-        .output()
-        .unwrap();
-    let stdout = assert_ok(&out, "--full-scan");
-    assert!(stdout.contains("Max Walk Level       : FullScan"));
-
-    // The = spelling, case insensitive, beats the input file's value.
-    let with_grid = base.replace(
+    )
+    .replace(
         "\"SimulationType\": \"MonteCarlo\",",
-        "\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"List\",",
+        "\"SimulationType\": \"MonteCarlo\",\n    \"MaxWalkLevel\": \"Grid\",",
     );
-    let dir = fresh_dir("cli_flags_eq");
-    std::fs::write(dir.join("input.json"), &with_grid).unwrap();
+    let dir = fresh_dir("cli_path");
+    std::fs::write(dir.join("my_input.json"), &base).unwrap();
+
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
-        .arg("--max-walk-level=grid")
+        .arg("my_input.json")
         .output()
         .unwrap();
-    let stdout = assert_ok(&out, "--max-walk-level=grid");
+    let stdout = assert_ok(&out, "my_input.json");
     assert!(stdout.contains("Max Walk Level       : Grid"));
 
-    // An unknown level: a clear error, nothing runs.
+    // A second argument (the old walk-level flags among them): a clear
+    // error, nothing runs.
     let out = Command::new(env!("CARGO_BIN_EXE_mc"))
         .current_dir(&dir)
-        .arg("--max-walk-level=cells")
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Error MaxWalkLevel !!!"));
-
-    // An unknown flag: a clear error.
-    let out = Command::new(env!("CARGO_BIN_EXE_mc"))
-        .current_dir(&dir)
-        .arg("--verbose")
+        .arg("my_input.json")
+        .arg("--full-scan")
         .output()
         .unwrap();
     assert!(!out.status.success());

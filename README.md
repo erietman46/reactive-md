@@ -24,10 +24,10 @@ averages.
 ```sh
 cargo build --release
 ./target/release/mc [path/to/input.json]   # default: input.json in the cwd
-./target/release/mc --schema                # print the JSON schema of the input
-./target/release/mc --full-scan [input.json]        # MaxWalkLevel FullScan (see below)
-./target/release/mc --max-walk-level=grid [input.json]  # ... or AUTO / LIST
 ```
+
+The input file path is the only command line argument: every setting,
+the accelerator cap `MaxWalkLevel` included, lives in the input file.
 
 The input is a RASPA3-style JSON file; see `examples/nvt.json`,
 `examples/npt.json`, `examples/muvt.json`, `examples/gibbs.json` and
@@ -303,14 +303,13 @@ Per field it knows:
 That makes the schema a live input checker rather than just
 documentation:
 
-- **Printing and regenerating.** `mc --schema` prints it to stdout at
-  any time without writing anything. After changing an input struct,
-  regenerate the committed file - the test
-  `committed_schema_is_current` (under `cargo test --features muvt`)
-  fails while it is stale, with exactly this command in its message:
+- **Regenerating.** After changing an input struct, regenerate the
+  committed file - the test `committed_schema_is_current` (under
+  `cargo test --features muvt`) fails while it is stale, with exactly
+  this command in its message:
 
   ```sh
-  cargo run --features muvt -- --schema > input.schema.json
+  cargo test --features muvt write_input_schema -- --ignored
   ```
 
   The `--features muvt` matters: only a build with the feature can
@@ -481,17 +480,17 @@ against the cut-off, so the Verlet list stays on for the whole run
 threshold): these cases measure the accelerator, not its fallback.
 The run length is 1250 cycles (250 equilibration + 1000 production),
 the step sizes fixed like the FORTRAN code (`AdjustMoveSizes: false`)
-and `MaxWalkLevel: Auto` in the input file - the bench overrides the
-level on the command line.
+and `MaxWalkLevel: Auto` in the input file - the bench writes each
+level into the run's copy of the input.
 
 Each case is timed at four settings, and the bench tabulates them:
 
 | column | what runs |
 |---|---|
 | `fortran` | the reference `mc.f` (`gfortran -O3`): plain full scans |
-| `FullScan` | the port with `--max-walk-level=fullscan`: the same plain scans, no list or grid built - the apples-to-apples kernel comparison |
-| `Grid` | the port with `--max-walk-level=grid`: the cell-grid stencil serves the probes and the whole-box energies |
-| `List` | the port with `--max-walk-level=list`: the Verlet-list gather - the full acceleration, what the input's `Auto` selects |
+| `FullScan` | the port with `MaxWalkLevel: FullScan`: the same plain scans, no list or grid built - the apples-to-apples kernel comparison |
+| `Grid` | the port with `MaxWalkLevel: Grid`: the cell-grid stencil serves the probes and the whole-box energies |
+| `List` | the port with `MaxWalkLevel: List`: the Verlet-list gather - the full acceleration, what the input's `Auto` selects |
 
 The table prints the mean wall time per cell plus the ratios
 `Grid/Scan`, `List/Scan` (what the grid and the list buy over the
@@ -977,7 +976,6 @@ what was measured):
 src/
 ├── lib.rs               the module index
 ├── main.rs              the binary: reads input.json, calls simulation::run
-│                        (`--schema`: prints the input's JSON schema)
 ├── simulation/          the driver                          (FORTRAN mc.f)
 │   ├── mod.rs           run(): setup and the cycle loop
 │   ├── init.rs          initial configuration              (FORTRAN init.f)
@@ -1044,7 +1042,7 @@ tests/                     e2e, performance, memory, fortran_units
 examples/                  example inputs for every ensemble (argon), Kick (NO2-like)
 examples/fortran-comparison/  matched FORTRAN/Rust inputs of the comparison
 FORTRAN_SMIT_VLUGT/         the reference FORTRAN code (Source/) and a run (Run/)
-input.schema.json          JSON schema of input.json, generated (`mc --schema`)
+input.schema.json          JSON schema of input.json, generated (`write_input_schema` test)
 .vscode/settings.json      links the schema to input.json and examples/*.json
 ```
 
@@ -1094,12 +1092,11 @@ input.schema.json          JSON schema of input.json, generated (`mc --schema`)
   `Grid`/`List` for the tests, which assert the level's
   preconditions). The dynamic selection itself is capped by the
   `MaxWalkLevel` input (`Auto`/`List`/`Grid`/`FullScan`, default
-  `Auto` = the dynamic selection; `List` spells its cap; the command
-  line can override it):
+  `Auto` = the dynamic selection; `List` spells its cap):
   `FullScan` runs the plain scans everywhere - the pre-acceleration
   behavior, down to not building a list at all - which makes A/B
   measurements of the acceleration and debugging of a suspected list
-  problem a one-flag affair. A skin around the cut-off keeps
+  problem a one-line input change. A skin around the cut-off keeps
   the list valid across trial displacements, per-particle displacement
   counters trigger the rebuilds, and where the skin sphere would hold
   more than a set fraction of the box the list disables itself and

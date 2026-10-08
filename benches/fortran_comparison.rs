@@ -35,7 +35,7 @@
 //! 1250 cycles (250 equilibration + 1000 production) with the step
 //! sizes fixed (`AdjustMoveSizes: false`, like the FORTRAN code) and
 //! `MaxWalkLevel: Auto` - the input files ship the production
-//! configuration; the levels below override it on the command line.
+//! configuration; each level below is written into a copy of it.
 //!
 //! # The measured levels
 //!
@@ -45,15 +45,15 @@
 //! - `fortran` - the reference `mc.f` (compiled `gfortran -O3`):
 //!   the plain full scans, `epart` O(N) per probe and `etot` O(N^2)
 //!   per volume move, FORTRAN's own movie file at its own rate.
-//! - `FullScan` - the port with `--max-walk-level=fullscan`: the
+//! - `FullScan` - the port with `MaxWalkLevel: FullScan`: the
 //!   same plain scans everywhere (no list or grid is even built) -
 //!   the apples-to-apples comparison with the FORTRAN code, the
 //!   quality of the port's kernels.
-//! - `Grid` - the port with `--max-walk-level=grid`: the cell-grid
+//! - `Grid` - the port with `MaxWalkLevel: Grid`: the cell-grid
 //!   stencil serves the probes and the whole-box energies; the
 //!   list is built but never walked. The chain hops of the stencil
 //!   cost more per candidate than the list gather.
-//! - `List` - the port with `--max-walk-level=list`: the Verlet-list
+//! - `List` - the port with `MaxWalkLevel: List`: the Verlet-list
 //!   gather - the full acceleration (here the same as `Auto`, which
 //!   selects the list while it stays valid).
 //!
@@ -105,16 +105,12 @@ const CASES: &[&str] = &["nvt", "npt", "gibbs"];
 #[cfg(feature = "muvt")]
 const CASES: &[&str] = &["nvt", "npt", "muvt", "gibbs"];
 
-/// The accelerator levels the Rust binary runs at (the command line
-/// overrides the input's `MaxWalkLevel`): the label of the table
-/// column and the flag that selects the level. `List` is the full
-/// acceleration - the same walk the input files' `Auto` selects
-/// while the list is valid, which these cases guarantee.
-const LEVELS: &[(&str, &str)] = &[
-    ("FullScan", "--max-walk-level=fullscan"),
-    ("Grid", "--max-walk-level=grid"),
-    ("List", "--max-walk-level=list"),
-];
+/// The accelerator levels the Rust binary runs at: the `MaxWalkLevel`
+/// written into the run's copy of the input, and the label of the
+/// table column. `List` is the full acceleration - the same walk the
+/// input files' `Auto` selects while the list is valid, which these
+/// cases guarantee.
+const LEVELS: &[&str] = &["FullScan", "Grid", "List"];
 
 /// The directory of the matched input pair of one case.
 fn input_dir(root: &Path, case: &str) -> PathBuf {
@@ -321,8 +317,8 @@ fn main() {
 
     // The Rust binary: built by `cargo bench` with this bench (bench
     // profile = release optimizations), no second cargo build needed.
-    // It runs at each accelerator level through the command line, which
-    // overrides the input's MaxWalkLevel.
+    // It runs at each accelerator level through the MaxWalkLevel of
+    // its copy of the input.
     let rust = PathBuf::from(env!("CARGO_BIN_EXE_mc"));
 
     // With the `profiling` feature that binary runs under the pprof
@@ -368,12 +364,15 @@ fn main() {
             row.fortran.push(ms);
 
             // The Rust runs: the same case at every accelerator level,
-            // the command line overriding the input's MaxWalkLevel.
-            for (l, &(label, flag)) in LEVELS.iter().enumerate() {
+            // set as the MaxWalkLevel of the run's copy of the input.
+            for (l, &label) in LEVELS.iter().enumerate() {
                 let dir = run_dir(&work, format!("r-{case}-{run}-{label}"));
-                std::fs::write(dir.join("input.json"), &json).unwrap();
+                let auto = "\"MaxWalkLevel\": \"Auto\"";
+                assert!(json.contains(auto), "{case}/input.json: needs {auto}");
+                let level_json = json.replace(auto, &format!("\"MaxWalkLevel\": \"{label}\""));
+                std::fs::write(dir.join("input.json"), level_json).unwrap();
                 let mut cmd = Command::new(&rust);
-                cmd.current_dir(&dir).arg(flag).arg("input.json");
+                cmd.current_dir(&dir).arg("input.json");
                 let ms = run_timed(&mut cmd);
                 row.levels[l].push(ms);
 
@@ -396,7 +395,7 @@ fn main() {
         println!("{case}:");
         let mut header = String::from("  ");
         let _ = write!(header, "{:>4}  {:>10}", "run", "fortran");
-        for &(label, _) in LEVELS {
+        for &label in LEVELS {
             let _ = write!(header, " {label:>10}");
         }
         println!("{header}");
@@ -437,7 +436,7 @@ fn main() {
     let mut header = String::new();
     let _ = write!(header, "{:<width$}", "case");
     let _ = write!(header, "{:>width$}", "fortran");
-    for &(label, _) in LEVELS {
+    for &label in LEVELS {
         let _ = write!(header, "{label:>width$}");
     }
     let _ = write!(header, "{:>10}", "Grid/Scan");

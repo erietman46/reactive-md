@@ -18,6 +18,7 @@
       "CreateNumberOfMolecules": 256,
       "TranslationProbability": 1.0,
       "MaximumDisplacement": 0.5,
+      "InitialDimerFraction": 0.6667,
       "ForceField": {
         "Potential": "KickWF",
         "Parameters": {

@@ -71,53 +71,6 @@ impl ForceField {
         }
     }
 
-    /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
-    /// distance `r2`. Builds the kernel on every call: not for hot loops.
-    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
-        self.kernel().energy_virial(r2)
-    }
-
-    /// The potential name (the input's `Potential`) with its parameters
-    /// `(name, value, unit)` under their input names and units: the
-    /// summary of the stdout header and of `output.h5`.
-    pub fn describe(&self) -> (&'static str, Vec<(&'static str, f64, &'static str)>) {
-        let pair = |e: f64, s: f64, c: f64| {
-            vec![("Epsilon", e, "K"), ("Sigma", s, "A"), ("Cutoff", c, "A")]
-        };
-        match self {
-            ForceField::LennardJones(lj) => ("LennardJones", pair(lj.epsilon, lj.sigma, lj.cutoff)),
-            ForceField::WangFrenkel(wf) => ("WangFrenkel", pair(wf.epsilon, wf.sigma, wf.cutoff)),
-            ForceField::Kick(k) => {
-                let (name, shape) = match k.bond {
-                    KickBond::Morse { beta } => ("KickMorse", ("BondBeta", beta, "1/A")),
-                    KickBond::WangFrenkel { cutoff_ratio } => {
-                        ("KickWF", ("BondCutoffRatio", cutoff_ratio, ""))
-                    }
-                };
-                let mut params = vec![
-                    ("BondDistance", k.bond_distance, "A"),
-                    ("BondDepth", k.bond_depth, "K"),
-                    shape,
-                    ("BarrierSigma", k.barrier_distance, "A"),
-                    ("BarrierHeight", k.barrier_height, "K"),
-                    ("BarrierCurvature", k.barrier_curvature, "K/A^2"),
-                ];
-                params.extend(pair(
-                    k.dispersion.epsilon,
-                    k.dispersion.sigma,
-                    k.dispersion.cutoff,
-                ));
-                params.extend([
-                    ("CoordinationStrength", k.coordination.lambda, "K"),
-                    ("SwitchCutoff", k.coordination.cutoff, "A"),
-                    ("SwitchWidth", k.coordination.width, "A"),
-                    ("PenaltyWidth", k.coordination.delta, ""),
-                ]);
-                (name, params)
-            }
-        }
-    }
-
     /// The pair force field of two species: Lorentz-Berthelot,
     /// `epsilon_ij = sqrt(epsilon_i epsilon_j)`, `sigma_ij = (sigma_i +
     /// sigma_j)/2` and the smaller of the two cut-off radii.
@@ -197,7 +150,6 @@ impl PairPotential {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coordination::CoordinationPenalty;
 
     #[test]
     fn combine_uses_lorentz_berthelot_rules() {
@@ -243,70 +195,5 @@ mod tests {
         let mixed = ForceField::combine(&components[0].force_field, &components[1].force_field);
         assert_eq!(table[0][1], mixed.kernel());
         assert_eq!(table[0][1].cutoff(), 8.5);
-    }
-
-    #[test]
-    fn describe_reports_the_input_names_and_values() {
-        let param = |ff: &ForceField, name: &str| {
-            ff.describe()
-                .1
-                .iter()
-                .find(|p| p.0 == name)
-                .unwrap_or_else(|| panic!("no parameter {name}"))
-                .1
-        };
-        let lj = ForceField::lennard_jones(119.8, 3.405, 8.5);
-        assert_eq!(lj.describe().0, "LennardJones");
-        assert_eq!(param(&lj, "Sigma"), 3.405);
-        let wf = ForceField::wang_frenkel(50.0, 3.0, 8.0);
-        assert_eq!(wf.describe().0, "WangFrenkel");
-        assert_eq!(param(&wf, "Epsilon"), 50.0);
-
-        let pen = CoordinationPenalty {
-            lambda: 200.0,
-            cutoff: 2.2,
-            width: 0.3,
-            delta: 0.5,
-        };
-        for (bond, name, key, value) in [
-            (KickBond::Morse { beta: 1.5 }, "KickMorse", "BondBeta", 1.5),
-            (
-                KickBond::WangFrenkel { cutoff_ratio: 1.8 },
-                "KickWF",
-                "BondCutoffRatio",
-                1.8,
-            ),
-        ] {
-            let kick = Kick::new(
-                bond,
-                1.7,
-                120.0,
-                2.6,
-                1500.0,
-                None,
-                WangFrenkel::new(44.0, 3.0, 7.0),
-                pen,
-            )
-            .unwrap();
-            let ff = ForceField::Kick(Box::new(kick));
-            assert_eq!(ff.describe().0, name);
-            assert_eq!(param(&ff, key), value);
-            for (key, value) in [
-                ("BondDistance", 1.7),
-                ("BondDepth", 120.0),
-                ("BarrierSigma", 2.6),
-                ("BarrierHeight", 1500.0),
-                ("Epsilon", 44.0),
-                ("Sigma", 3.0),
-                ("Cutoff", 7.0),
-                ("CoordinationStrength", 200.0),
-                ("SwitchCutoff", 2.2),
-                ("SwitchWidth", 0.3),
-                ("PenaltyWidth", 0.5),
-            ] {
-                assert_eq!(param(&ff, key), value, "{name} {key}");
-            }
-            assert!(param(&ff, "BarrierCurvature") > 0.0);
-        }
     }
 }

@@ -128,7 +128,7 @@ impl Ensemble {
             .filter(|&(_, p)| p > 0.0)
     }
 
-    /// Draw a move with the normalized weights of [`Ensemble::moves`];
+    /// Draw a move with the normalized weights of `Ensemble::moves`;
     /// `None` when no move has a weight.
     pub fn select_move(&mut self) -> Option<Move> {
         let total: f64 = self.moves().map(|(_, p)| p).sum();

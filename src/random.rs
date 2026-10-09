@@ -1,16 +1,12 @@
-//! Random numbers: `selectint` (port of `FORTRAN_SMIT_VLUGT/selectint.f`, a random
-//! integer) and `Ensemble::random` (a uniform draw, the role of the
-//! FORTRAN `ran_uniform.f`), both from the ensemble's MT19937 generator.
+//! Random numbers from the ensemble's MT19937 generator: `selectint`
+//! (port of `FORTRAN_SMIT_VLUGT/selectint.f`) and `Ensemble::random` (the
+//! role of `ran_uniform.f`).
 
 use crate::system::Ensemble;
 use rand::RngExt;
 
-/// Select a random integer from the range `0..j` (FORTRAN: 1 to J, inclusive).
-///
-/// The retry loop avoids numerical roundoff errors that could otherwise
-/// produce a value equal to `j`. A `j` of 0 has no valid result; like the
-/// FORTRAN routine (which would return the invalid value 1), the caller
-/// must not call this with `j == 0`. We return 0 rather than loop forever.
+/// A random integer in `0..j` (FORTRAN: 1 to J); the retry guards the
+/// rounding of `j * u` to `j`. Returns 0 for `j == 0`.
 pub fn selectint<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
     if j == 0 {
         return 0;
@@ -26,8 +22,7 @@ pub fn selectint<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
 }
 
 impl Ensemble {
-    /// Uniform random number in [0, 1): the port of `Randomnumber()` /
-    /// `Ran_Uniform()`, now backed by MT19937.
+    /// A uniform random number in [0, 1) (FORTRAN `Ran_Uniform()`).
     pub fn random(&mut self) -> f64 {
         self.rng.random()
     }

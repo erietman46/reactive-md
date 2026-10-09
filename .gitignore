@@ -2,10 +2,12 @@
 .envrc
 .vscode
 
-# Regenerated simulation outputs (the Rust code writes lowercase names)
+# Simulation outputs (the Rust code writes lowercase names)
 results*
-rho*
-radial.csv
+averages.csv
+widom.csv
+radial*.csv
+density_histogram.csv
 *.h5
 flamegraph.svg
 traject.*

@@ -1,32 +1,26 @@
-//! Monte Carlo in the NpT, NVT, muVT, and Gibbs ensembles: a Rust port of
-//! the FORTRAN code in `FORTRAN_SMIT_VLUGT/`. The modules are grouped by concern;
-//! each file header names the FORTRAN source it ports. The only
-//! deliberate difference is the random number generator, which uses
-//! MT19937 from the `rand_mt` crate through the `rand` crate (the FORTRAN
-//! code uses its own `randomnumber.f` / `ran_uniform.f`).
+//! Monte Carlo in the NVT, NPT, MuVT and Gibbs ensembles: a Rust port of
+//! the FORTRAN code in `FORTRAN_SMIT_VLUGT/` (each file header names the
+//! FORTRAN source it ports), with the MT19937 random numbers of `rand_mt`.
 //!
-//! | Module        | Concern                                              |
-//! |---------------|------------------------------------------------------|
-//! | `simulation`  | the driver: setup, cycle loop, report, initial configuration |
-//! | `input`       | reading and validating `input.json`                  |
-//! | `system`      | the simulation state: Ensemble, System, Particle, ... |
-//! | `potentials`  | the pair potentials (Lennard-Jones, Wang-Frenkel)    |
-//! | `coordination`| the coordination penalty of the Kick potentials      |
-//! | `energy`      | epart, etot: full scans and the list/grid probes     |
-//! | `neighbors`   | building and maintaining the Verlet list, cell grid  |
-//! | `moves`       | the trial moves, their acceptance rules, Metropolis  |
-//! | `sampling`    | ensemble averages, Widom mu, g(r)                    |
-//! | `io`          | coordinate files, CSV/HDF5 tables                    |
-//! | `random`      | random integers and uniform draws (MT19937)          |
-//! | `units`       | the unit system and reduced units                    |
+//! | Module         | Concern                                                    |
+//! |----------------|------------------------------------------------------------|
+//! | `simulation`   | the run: setup, cycles, report; the initial configuration  |
+//! | `input`        | `input.json`: the keys, the validation, the settings       |
+//! | `system`       | the state: Ensemble, System, Particle; the test fixtures   |
+//! | `potentials`   | the pair potentials and their kernels                      |
+//! | `coordination` | the coordination penalty of the Kick potentials            |
+//! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
+//! | `energy`       | the energies of one particle and of a box                  |
+//! | `moves`        | the trial moves and the Metropolis test                    |
+//! | `sampling`     | the averages, Widom, radial and density histograms         |
+//! | `io`           | coordinate files, tables, the output files of a run        |
+//! | `random`       | random integers and uniform draws                          |
+//! | `units`        | the unit system and the reduced units                      |
 
-// Exact float comparisons are the norm in the tests (bit-identical checks,
-// reference values); in src/ each deliberate site carries a local `#[allow]`.
+// Exact float comparisons are the norm in the tests; in src/ each
+// deliberate site carries a local `#[allow]`.
 #![cfg_attr(test, allow(clippy::float_cmp))]
-// The README (usage, the input reference, outputs, units, testing,
-// benchmarking) lands on the rustdoc landing page too, so `cargo doc` +
-// a local static server of target/doc gives the same front page as
-// crates.io / docs.rs: the prose docs next to the API reference.
+// The README is the front page of `cargo doc`.
 #![doc = include_str!("../README.md")]
 
 pub mod coordination;

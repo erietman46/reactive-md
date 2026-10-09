@@ -175,9 +175,4 @@ impl VerletList {
     pub fn neighbors_of(&self, index: usize) -> &[u32] {
         &self.neighbors[self.offsets[index] as usize..self.offsets[index + 1] as usize]
     }
-
-    /// The mean number of neighbors per particle.
-    pub fn mean_neighbors(&self) -> f64 {
-        self.neighbors.len() as f64 / self.offsets.len().saturating_sub(1).max(1) as f64
-    }
 }

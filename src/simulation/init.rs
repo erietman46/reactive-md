@@ -46,7 +46,7 @@ impl Ensemble {
     /// `counts[s]` particles of species `s`, each in box 1 with the
     /// volume fraction of box 1; random positions, then translations that
     /// remove the overlaps. A Kick potential starts from monomers and
-    /// dimers ([`Ensemble::init_kick`]; `dimer_fraction` as in the input).
+    /// dimers (`Ensemble::init_kick`; `dimer_fraction` as in the input).
     pub fn init(&mut self, counts: &[usize], dimer_fraction: Option<f64>) {
         let v0 = self.systems[0].box_.volume();
         let v1 = self.systems.get(1).map_or(0.0, |s| s.box_.volume());

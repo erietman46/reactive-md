@@ -222,7 +222,7 @@ pub struct ComponentInput {
 /// # Errors
 ///
 /// `Error <key> !!! ...` for an unknown extension.
-pub fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
+fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
     FileFormat::from_path(path).ok_or_else(|| {
         format!("Error {key} !!! '{path}' needs the extension .xyz, .extxyz or .pdb")
     })

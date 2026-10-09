@@ -26,16 +26,15 @@ pub fn volume_change_factor(
 
 impl Ensemble {
     /// Change the volume of box `isys` (FORTRAN `Subroutine Volume_Npt`).
-    /// A trial volume below the smallest box (twice the cut-off) is
-    /// rejected.
+    ///
+    /// # Panics
+    ///
+    /// When the trial box edge falls below twice the cut-off (see
+    /// `System::rescale`).
     pub fn volume_change(&mut self, isys: usize) {
         let delta = self.systems[isys].volume_change.max_step;
         let volold = self.systems[isys].box_.volume();
         let volnew = volold + (2.0 * self.random() - 1.0) * delta;
-        if volnew <= (2.0 * self.max_cutoff()).powi(3) {
-            self.systems[isys].volume_change.record(false);
-            return;
-        }
         let sys = &mut self.systems[isys];
         let (df, before) = sys.rescale(volnew);
         let (virnew, unew) = sys.etot(df, WalkMode::Auto);
@@ -82,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bookkeeping_counts_every_trial_and_restores_rejections() {
+    fn the_bookkeeping_counts_every_trial() {
         // A zero step is always accepted and changes nothing.
         let mut s = ensemble(&[lj()], &[&[8]], 8.0, 0.7, 1);
         s.systems[0].volume_change.max_step = 0.0;
@@ -91,23 +90,17 @@ mod tests {
         }
         assert_eq!(s.systems[0].volume_change.accepted, 20);
         assert!((s.systems[0].box_.length() - 8.0).abs() < 1e-12);
-        // Trial volumes below the smallest box are counted and rejected.
+    }
+
+    #[test]
+    #[should_panic(expected = "a box under 2 x cut-off is not allowed")]
+    fn a_trial_box_under_twice_the_cutoff_stops_the_run() {
+        // Volume steps of 1e6 A^3 on a 512 A^3 box: a trial volume below
+        // (2 rcut)^3 = 125 A^3 comes within a few trials.
         let mut s = ensemble(&[lj()], &[&[8]], 8.0, 0.7, 1);
         s.systems[0].volume_change.max_step = 1.0e6;
-        let before = s.systems[0].particles.clone();
-        let mut rejected = 0;
-        for _ in 0..50 {
-            let accepted = s.systems[0].volume_change.accepted;
+        for _ in 0..100 {
             s.volume_change(0);
-            if s.systems[0].volume_change.accepted == accepted {
-                rejected += 1;
-            }
-            assert!(s.systems[0].box_.length() >= 5.0);
-        }
-        assert_eq!(s.systems[0].volume_change.attempted, 50);
-        assert!(rejected > 10);
-        if s.systems[0].volume_change.accepted == 0 {
-            assert_eq!(s.systems[0].particles, before);
         }
     }
 

@@ -156,7 +156,20 @@ impl System {
 
     /// Scale the box to `volume` and the positions with it; returns the
     /// linear scale and the state before, for [`System::restore`].
+    ///
+    /// # Panics
+    ///
+    /// When the box edge would fall below twice the largest cut-off (a
+    /// zero or negative volume included), as `volume_npt.f` and
+    /// `volume_gibbs.f` stop.
     pub fn rescale(&mut self, volume: f64) -> (f64, Snapshot) {
+        let rcut = self.max_cutoff();
+        assert!(
+            volume >= (2.0 * rcut).powi(3),
+            "Error Volume !!! Box {} would shrink to {volume} A^3 (edge {} A), below twice the cut-off {rcut} A: a box under 2 x cut-off is not allowed; lower the maximum volume change",
+            self.id + 1,
+            volume.cbrt()
+        );
         let before = Snapshot {
             length: self.box_.length(),
             positions: self.particles.iter().map(|p| p.position).collect(),
@@ -218,6 +231,31 @@ mod tests {
         let p = &s.particles[0];
         assert_eq!((p.position, p.image), ([9.0, 2.0, 5.0], [-1, 1, 0]));
         assert_eq!(p.unwrapped(10.0), [-1.0, 12.0, 5.0]);
+    }
+
+    #[test]
+    fn rescale_allows_a_box_of_exactly_twice_the_cutoff() {
+        // LJ cut-off 2.5 A: the smallest box is 5 A, 125 A^3.
+        let mut s = System::new(0, 10.0, &[lj()]);
+        let (df, _) = s.rescale(125.0);
+        assert!((df - 0.5).abs() < 1e-12);
+        assert!((s.box_.length() - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rescale_below_twice_the_cutoff_panics() {
+        for volume in [124.9, 1.0, 0.0, -1.0, -1.0e6, f64::NAN] {
+            let result = std::panic::catch_unwind(|| {
+                System::new(1, 10.0, &[lj()]).rescale(volume);
+            });
+            let message = result.expect_err(&format!("volume {volume}"));
+            let message = message.downcast_ref::<String>().unwrap();
+            assert!(
+                message.starts_with("Error Volume !!! Box 2 would shrink to")
+                    && message.contains("below twice the cut-off 2.5 A"),
+                "{message}"
+            );
+        }
     }
 
     #[test]

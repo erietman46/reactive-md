@@ -27,18 +27,17 @@ pub fn gibbs_volume_change_factor(
 
 impl Ensemble {
     /// Exchange volume between the two boxes (FORTRAN `Subroutine
-    /// Volume_Gibbs`). A trial volume below the smallest box (twice the
-    /// cut-off) is rejected.
+    /// Volume_Gibbs`).
+    ///
+    /// # Panics
+    ///
+    /// When a trial box edge falls below twice the cut-off (see
+    /// `System::rescale`).
     pub fn gibbs_volume_change(&mut self) {
         let delta = self.gibbs_volume_change.max_step;
         let volold = [self.systems[0].box_.volume(), self.systems[1].box_.volume()];
         let volnew1 = volold[0] + (2.0 * self.random() - 1.0) * delta;
         let volnew = [volnew1, volold[0] + volold[1] - volnew1];
-        let smallest = (2.0 * self.max_cutoff()).powi(3);
-        if volnew.iter().any(|&v| v <= smallest) {
-            self.gibbs_volume_change.record(false);
-            return;
-        }
 
         let mut df = [0.0; 2];
         let mut before = Vec::new();
@@ -110,13 +109,18 @@ mod tests {
         assert!(m.accepted > 0);
         let now = s.systems[0].box_.volume() + s.systems[1].box_.volume();
         assert!((now - total).abs() < 1e-8 * total);
-        // Trial volumes below the smallest box are counted and rejected.
+    }
+
+    #[test]
+    #[should_panic(expected = "a box under 2 x cut-off is not allowed")]
+    fn a_trial_box_under_twice_the_cutoff_stops_the_run() {
+        // Steps of 1e6 A^3 on two 512 A^3 boxes: one trial box falls
+        // below (2 rcut)^3 = 125 A^3 at the first trial.
+        let mut s = ensemble(&[lj()], &[&[8], &[8]], 8.0, 0.7, 42);
         s.gibbs_volume_change.max_step = 1.0e6;
-        for _ in 0..50 {
+        for _ in 0..100 {
             s.gibbs_volume_change();
-            assert!(s.systems.iter().all(|sys| sys.box_.length() >= 5.0));
         }
-        assert_eq!(s.gibbs_volume_change.attempted, 250);
     }
 
     #[test]

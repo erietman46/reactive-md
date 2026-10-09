@@ -50,14 +50,6 @@ impl Ensemble {
         self.systems.iter().map(System::npart).sum()
     }
 
-    /// The largest pair cut-off.
-    pub fn max_cutoff(&self) -> f64 {
-        self.systems
-            .iter()
-            .map(System::max_cutoff)
-            .fold(0.0, f64::max)
-    }
-
     /// `(box, index)` of the particle with index `global` counted over
     /// all boxes.
     ///
@@ -96,7 +88,6 @@ mod tests {
         let e = ensemble(&[lj()], &[&[3], &[2]], 8.0, 0.5, 42);
         assert_eq!((e.nbox(), e.npart(), e.beta), (2, 5, 2.0));
         assert_eq!((e.systems[0].id, e.systems[1].id), (0, 1));
-        assert_eq!(e.max_cutoff(), 2.5);
         assert_eq!(e.locate(0), (0, 0));
         assert_eq!(e.locate(2), (0, 2));
         assert_eq!(e.locate(3), (1, 0));

@@ -147,7 +147,8 @@ pub struct SimulationInput {
     /// exchange volume at fixed total volume. Default 0.
     #[serde(default)]
     pub gibbs_volume_change_probability: f64,
-    /// The maximum volume change of the Gibbs volume move in Angstrom^3.
+    /// The maximum volume change of the Gibbs volume move in Angstrom^3;
+    /// 0 to 40% of the smaller box volume.
     #[serde(default)]
     pub gibbs_maximum_volume_change: f64,
     /// The weight of the Gibbs swap (Gibbs only): a particle moves from
@@ -182,7 +183,8 @@ pub struct SystemInput {
     /// The weight of the volume change (NPT). Default 0.
     #[serde(default)]
     pub volume_change_probability: f64,
-    /// The maximum volume change in Angstrom^3.
+    /// The maximum volume change in Angstrom^3; 0 to 40% of the box
+    /// volume.
     #[serde(default)]
     pub maximum_volume_change: f64,
 }
@@ -328,11 +330,27 @@ impl SimulationInput {
                     return Err(format!("Error {key} !!! Must not be negative"));
                 }
             }
+            if sys.maximum_volume_change > 0.4 * x.powi(3) {
+                return Err(format!(
+                    "Error MaximumVolumeChange !!! At most 40% of the box volume {} A^3",
+                    x.powi(3)
+                ));
+            }
             if sys.maximum_displacement > max_cutoff {
                 return Err(format!(
                     "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
                 ));
             }
+        }
+        let smallest = self
+            .systems
+            .iter()
+            .map(|s| s.box_lengths[0].powi(3))
+            .fold(f64::INFINITY, f64::min);
+        if self.gibbs_maximum_volume_change > 0.4 * smallest {
+            return Err(format!(
+                "Error GibbsMaximumVolumeChange !!! At most 40% of the smaller box volume {smallest} A^3"
+            ));
         }
         if self.normalized().move_weight() <= 0.0 {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());

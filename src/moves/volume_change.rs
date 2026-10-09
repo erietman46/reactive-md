@@ -76,7 +76,19 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::volume_change_factor;
+    use crate::moves::MIN_TRIALS;
     use crate::system::testing::{all_potentials, check_running_state, ensemble, lj};
+
+    #[test]
+    fn the_adjustment_caps_the_volume_change_at_40_percent() {
+        let mut s = ensemble(&[lj()], &[&[0]], 10.0, 1.0, 1);
+        s.systems[0].volume_change.max_step = 300.0;
+        for _ in 0..=MIN_TRIALS {
+            s.systems[0].volume_change.record(true);
+        }
+        s.adjust_volume_change();
+        assert_eq!(s.systems[0].volume_change.max_step, 400.0);
+    }
 
     #[test]
     fn the_rule_has_the_pressure_and_volume_terms() {

@@ -91,7 +91,20 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::gibbs_volume_change_factor;
+    use crate::moves::MIN_TRIALS;
     use crate::system::testing::{all_potentials, check_running_state, ensemble, lj};
+
+    #[test]
+    fn the_adjustment_caps_the_volume_change_at_40_percent_of_the_smaller_box() {
+        let mut s = ensemble(&[lj()], &[&[0], &[0]], 10.0, 1.0, 1);
+        s.systems[1].rescale(500.0);
+        s.gibbs_volume_change.max_step = 150.0;
+        for _ in 0..=MIN_TRIALS {
+            s.gibbs_volume_change.record(true);
+        }
+        s.adjust_gibbs_volume_change();
+        assert!((s.gibbs_volume_change.max_step - 200.0).abs() < 1e-9);
+    }
 
     #[test]
     fn the_rule_has_the_volume_terms_of_both_boxes() {

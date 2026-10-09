@@ -218,6 +218,14 @@ fn every_check_names_its_key() {
             "Error MaximumDisplacement !!! At most the cut-off 2.5 A",
         ),
         (
+            r#"{ "Systems": [ { "MaximumVolumeChange": 204.9 } ] }"#,
+            "Error MaximumVolumeChange !!! At most 40% of the box volume 512 A^3",
+        ),
+        (
+            r#"{ "GibbsMaximumVolumeChange": 204.9 }"#,
+            "Error GibbsMaximumVolumeChange !!! At most 40% of the smaller box volume 512 A^3",
+        ),
+        (
             r#"{ "Systems": [ { "MaximumDisplacement": -0.5 } ] }"#,
             "Error MaximumDisplacement !!!",
         ),
@@ -233,9 +241,10 @@ fn every_check_names_its_key() {
     ] {
         expect_error(&nvt_with(extra), needle);
     }
-    // A displacement of exactly the cut-off is allowed.
+    // A displacement of exactly the cut-off and volume changes of
+    // exactly 40% of the box are allowed.
     settings(&nvt_with(
-        r#"{ "Systems": [ { "MaximumDisplacement": 2.5 } ] }"#,
+        r#"{ "Systems": [ { "MaximumDisplacement": 2.5, "MaximumVolumeChange": 204.8 } ], "GibbsMaximumVolumeChange": 204.8 }"#,
     ));
 }
 

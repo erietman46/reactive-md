@@ -33,7 +33,7 @@
       "default": "coordnew.xyz"
     },
     "GibbsMaximumVolumeChange": {
-      "description": "The maximum volume change of the Gibbs volume move in Angstrom^3.",
+      "description": "The maximum volume change of the Gibbs volume move in Angstrom^3;\n0 to 40% of the smaller box volume.",
       "type": "number",
       "format": "double",
       "default": 0.0
@@ -432,7 +432,7 @@
           "format": "double"
         },
         "MaximumVolumeChange": {
-          "description": "The maximum volume change in Angstrom^3.",
+          "description": "The maximum volume change in Angstrom^3; 0 to 40% of the box\nvolume.",
           "type": "number",
           "format": "double",
           "default": 0.0

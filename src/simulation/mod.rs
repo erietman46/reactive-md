@@ -16,7 +16,7 @@
 pub mod init;
 pub mod report;
 
-use crate::input::Settings;
+use crate::input::{Settings, SimulationInput};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
@@ -133,6 +133,50 @@ fn results_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     row
 }
 
+/// The ensemble of `settings` with its initial configuration (built or
+/// read from the restart file) and its running energies.
+fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
+    let input = &settings.input;
+    let mut ens = build_ensemble(settings, seed);
+    if input.initialize_from_scratch {
+        let counts: Vec<usize> = input
+            .components
+            .iter()
+            .map(|c| c.create_number_of_molecules)
+            .collect();
+        ens.init(&counts, input.components[0].initial_dimer_fraction);
+    } else {
+        read_restart(&mut ens, &input.restart_file);
+    }
+    for sys in &mut ens.systems {
+        sys.reset_energy();
+    }
+    ens
+}
+
+/// The files the run writes as it goes, as `input` switches them on.
+fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) -> Output {
+    Output::create(
+        &OutputSpec {
+            csv: input.output_format.csv(),
+            hdf5: input.output_format.hdf5(),
+            tables: [
+                ("equilibration", input.write_equilibration),
+                ("results", input.write_results),
+            ]
+            .into_iter()
+            .filter(|&(_, on)| on)
+            .map(|(name, _)| (name, results_table(ens)))
+            .collect(),
+            trajectory: input
+                .write_trajectory
+                .then_some((input.trajectory_file.as_str(), input.unwrapped_trajectory)),
+            input_json,
+        },
+        ens,
+    )
+}
+
 /// Run the simulation of `settings`.
 ///
 /// # Panics
@@ -155,45 +199,14 @@ pub fn run(settings: &Settings) {
         );
     }
 
-    let mut ens = build_ensemble(settings, seed);
-    if input.initialize_from_scratch {
-        let counts: Vec<usize> = input
-            .components
-            .iter()
-            .map(|c| c.create_number_of_molecules)
-            .collect();
-        ens.init(&counts, input.components[0].initial_dimer_fraction);
-    } else {
-        read_restart(&mut ens, &input.restart_file);
-    }
-    for sys in &mut ens.systems {
-        sys.reset_energy();
-    }
+    let mut ens = initial_ensemble(settings, seed);
     report::header("Initial State");
     report::print_state(&ens);
 
-    let mut output = Output::create(
-        &OutputSpec {
-            csv: input.output_format.csv(),
-            hdf5: input.output_format.hdf5(),
-            tables: [
-                ("equilibration", input.write_equilibration),
-                ("results", input.write_results),
-            ]
-            .into_iter()
-            .filter(|&(_, on)| on)
-            .map(|(name, _)| (name, results_table(&ens)))
-            .collect(),
-            trajectory: input
-                .write_trajectory
-                .then_some((input.trajectory_file.as_str(), input.unwrapped_trajectory)),
-            input_json: json,
-        },
-        &ens,
-    );
+    let mut output = create_output(input, &ens, json);
     let mut samplers = Samplers::new(input, &ens);
 
-    let clock = std::time::Instant::now();
+    let mut clock = std::time::Instant::now();
     let ninit = input.number_of_initialization_cycles;
     for cycle in 1..=input.number_of_cycles {
         for _ in 0..20.max(ens.npart()) {
@@ -222,6 +235,13 @@ pub fn run(settings: &Settings) {
         if input.write_trajectory && cycle.is_multiple_of(input.trajectory_frequency) {
             output.trajectory_frame(&ens, cycle);
         }
+        if cycle == ninit {
+            report::header("Equilibration");
+            let seconds = clock.elapsed().as_secs_f64();
+            report::print_moves(&ens, seconds, ninit, input.adjust_move_sizes);
+            ens.reset_move_counts();
+            clock = std::time::Instant::now();
+        }
     }
     let seconds = clock.elapsed().as_secs_f64();
 
@@ -238,7 +258,7 @@ pub fn run(settings: &Settings) {
     write_final_coordinates(&ens, &input.final_coordinate_file);
 
     report::header("Moves");
-    report::print_moves(&ens, seconds, input.number_of_cycles);
+    report::print_moves(&ens, seconds, input.number_of_cycles - ninit, false);
     report::header("Final State");
     report::print_state(&ens);
     report::header("Energy Check");

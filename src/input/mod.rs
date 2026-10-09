@@ -278,6 +278,11 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
+        if self.number_of_initialization_cycles > self.number_of_cycles {
+            return Err(
+                "Error NumberOfInitializationCycles !!! At most NumberOfCycles".to_string(),
+            );
+        }
         for (key, frequency) in [
             ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),

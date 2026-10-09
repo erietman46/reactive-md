@@ -66,6 +66,12 @@ impl TrialMove {
         }
     }
 
+    /// Clear the counts, keeping the weight and the step (the start of
+    /// the production).
+    pub fn reset_counts(&mut self) {
+        *self = TrialMove::new(self.probability, self.max_step);
+    }
+
     /// The accepted fraction of the trials (0 without trials).
     pub fn acceptance(&self) -> f64 {
         self.accepted as f64 / self.attempted.max(1) as f64
@@ -150,6 +156,16 @@ impl Ensemble {
         self.adjust_translation();
         self.adjust_volume_change();
         self.adjust_gibbs_volume_change();
+    }
+
+    /// Clear the counts of every move (see [`TrialMove::reset_counts`]).
+    pub fn reset_move_counts(&mut self) {
+        for sys in &mut self.systems {
+            sys.translation.reset_counts();
+            sys.volume_change.reset_counts();
+        }
+        self.gibbs_volume_change.reset_counts();
+        self.gibbs_swap.reset_counts();
     }
 
     /// Ensure fresh neighbor lists of box `isys` for its translations.

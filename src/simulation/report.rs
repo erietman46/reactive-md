@@ -135,34 +135,42 @@ pub fn print_state(ens: &Ensemble) {
     t.print();
 }
 
-/// The trial moves of the run: one row per move and box with trials.
-pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize) {
-    let mut rows = vec![
-        [
-            "move",
-            "box",
-            "attempted",
-            "accepted",
-            "acceptance_percent",
-            "max_step",
-        ]
-        .map(String::from)
-        .to_vec(),
+/// The trial moves of a phase of `cycles` cycles that took `seconds`:
+/// one row per move and box with trials. `adjusted` (the equilibration
+/// with `AdjustMoveSizes`) adds the column `adjusted`: whether the
+/// move's maximum step was updated.
+pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
+    let mut head = vec![
+        "move",
+        "box",
+        "attempted",
+        "accepted",
+        "acceptance_percent",
+        "max_step",
     ];
+    if adjusted {
+        head.push("adjusted");
+    }
+    let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
     let mut push = |name: &str, place: String, m: &TrialMove| {
         if m.attempted > 0 {
-            rows.push(vec![
+            let has_step = m.max_step > 0.0;
+            let mut row = vec![
                 name.to_string(),
                 place,
                 m.attempted.to_string(),
                 m.accepted.to_string(),
                 cell(100.0 * m.acceptance()),
-                if m.max_step > 0.0 {
+                if has_step {
                     cell(m.max_step)
                 } else {
                     "-".to_string()
                 },
-            ]);
+            ];
+            if adjusted {
+                row.push(if has_step { "yes" } else { "no" }.to_string());
+            }
+            rows.push(row);
         }
     };
     for sys in &ens.systems {

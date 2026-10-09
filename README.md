@@ -44,7 +44,7 @@ amu. The smallest input:
 | `SimulationType` | required | `MonteCarlo` |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` |
-| `NumberOfCycles` | required | at least 100; a cycle is max(20, N) trial moves |
+| `NumberOfCycles` | required | at least 100, the equilibration included; a cycle is max(20, N) trial moves |
 | `NumberOfInitializationCycles` | required | the equilibration cycles at the start of the run: the step adjustment, no sampling |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2) |
@@ -164,9 +164,12 @@ long run uses bounded memory and a crash keeps everything appended
 before it.
 
 The stdout report has the sections `Input` (the validated input as
-JSON), `Initial State`, `Averages`, `Moves` (attempts, acceptance and
-final step of every move), `Final State` and `Energy Check` (the running
-energy, virial and coordination against full recomputations).
+JSON), `Initial State`, `Equilibration` (after the initialization
+cycles: attempts, acceptance and maximum step of every move, and
+whether its step was adjusted), `Averages`, `Moves` (the same for the
+production cycles, whose counts start at zero), `Final State` and
+`Energy Check` (the running energy, virial and coordination against full
+recomputations).
 
 ## Units
 

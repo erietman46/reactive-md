@@ -188,6 +188,10 @@ fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),
         (
+            r#"{ "NumberOfInitializationCycles": 1001 }"#,
+            "Error NumberOfInitializationCycles !!!",
+        ),
+        (
             r#"{ "EquilibrationFrequency": 0 }"#,
             "Error EquilibrationFrequency !!!",
         ),

@@ -380,6 +380,36 @@ fn the_samplers_sample_only_the_production_cycles() {
 }
 
 #[test]
+fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
+    // 100 equilibration cycles of 108 translations: two windows of
+    // 5000 trials adjust the step; the 50 production cycles keep it.
+    let r = run(
+        "equilibration_summary",
+        &input(
+            BASE,
+            &json!({ "NumberOfCycles": 150, "NumberOfInitializationCycles": 100 }),
+        ),
+    );
+    let rows: Vec<Vec<&str>> = r
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("translation"))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    let [equilibration, production] = rows.as_slice() else {
+        panic!("one translation row per phase\n{}", r.stdout);
+    };
+    assert!(r.stdout.contains("=== Equilibration ==="));
+    // move, box, attempted, accepted, acceptance_percent, max_step, adjusted
+    assert_eq!(equilibration[2], "10800");
+    assert_eq!(equilibration[6], "yes");
+    assert_ne!(equilibration[5], "0.500000", "the step was adjusted");
+    // The production counts start at zero; the step stays.
+    assert_eq!((production.len(), production[2]), (6, "5400"));
+    assert_eq!(production[5], equilibration[5]);
+}
+
+#[test]
 fn one_format_at_a_time_and_the_switches_off() {
     // One format at a time; the switches off.
     let csv = run(

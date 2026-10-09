@@ -33,7 +33,7 @@
 //! K/Angstrom^2. The Kick potentials are single component only.
 
 use crate::coordination::CoordinationPenalty;
-use crate::potentials::{ForceField, Kick, KickBond};
+use crate::potentials::{ForceField, Kick, KickBond, WangFrenkel};
 use serde::Deserialize;
 
 /// The parameters of a Lennard-Jones or Wang-Frenkel potential. All
@@ -322,12 +322,12 @@ fn kick(
     bond_depth: f64,
     c: KickCommon,
 ) -> Result<ForceField, String> {
-    let penalty = CoordinationPenalty::new(
-        c.coordination_strength,
-        c.switch_cutoff,
-        c.switch_width,
-        c.penalty_width,
-    );
+    let penalty = CoordinationPenalty {
+        lambda: c.coordination_strength,
+        cutoff: c.switch_cutoff,
+        width: c.switch_width,
+        delta: c.penalty_width,
+    };
     let kick = Kick::new(
         bond,
         bond_distance,
@@ -335,9 +335,7 @@ fn kick(
         c.barrier_sigma,
         c.barrier_height,
         c.barrier_curvature,
-        c.epsilon,
-        c.sigma,
-        c.cutoff,
+        WangFrenkel::new(c.epsilon, c.sigma, c.cutoff),
         penalty,
     )?;
     Ok(ForceField::Kick(Box::new(kick)))

@@ -95,7 +95,7 @@ mod tests {
         let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
         let x = 1.0f64; // r = 1: (sigma/r)^6 = 1
         assert!(
-            (upot - (4.0 * x * (x - 1.0) - LennardJones::default().cutoff_energy())).abs() < 1e-12
+            (upot - (4.0 * x * (x - 1.0) - LennardJones::default().kernel().ecut)).abs() < 1e-12
         );
         assert!((vir - 48.0 * x * (x - 0.5)).abs() < 1e-12);
     }
@@ -120,10 +120,10 @@ mod tests {
 
         let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
 
-        let pair = ForceField::combine(&a.force_field, &b.force_field);
-        let lj = LennardJones::new(pair.epsilon(), pair.sigma(), pair.cutoff());
+        // Lorentz-Berthelot: epsilon 2, sigma 1.5.
+        let lj = LennardJones::new(2.0, 1.5, 3.0);
         let x = (lj.sigma / 2.0f64).powi(6);
-        assert!((upot - (4.0 * lj.epsilon * x * (x - 1.0) - lj.cutoff_energy())).abs() < 1e-12);
+        assert!((upot - (4.0 * lj.epsilon * x * (x - 1.0) - lj.kernel().ecut)).abs() < 1e-12);
         assert!((vir - 48.0 * lj.epsilon * x * (x - 0.5)).abs() < 1e-12);
     }
 
@@ -140,7 +140,9 @@ mod tests {
 
         let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
 
-        let expected = WangFrenkel::new(119.8, 3.405, 6.0).energy_virial(4.0 * 4.0);
+        let expected = WangFrenkel::new(119.8, 3.405, 6.0)
+            .kernel()
+            .energy_virial(4.0 * 4.0);
         assert!((upot - expected.1).abs() < 1e-9);
         assert!((vir - expected.0).abs() < 1e-9);
         assert!(upot < 0.0);

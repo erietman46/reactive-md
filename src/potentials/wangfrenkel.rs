@@ -1,37 +1,26 @@
 //! The Wang-Frenkel pair potential (Wang, Ramirez-Hinestrosa, Dobnikar
 //! and Frenkel, PCCP 22, 10624 (2020), with the exponents `mu = nu = 1`
 //! as in LAMMPS' `pair_style wf/cut` and HOOMD-blue's `WangFrenkel`):
-//! finite ranged, unshifted, with a quadratic tail at the cut-off.
+//!
+//! `U(r) = epsilon * alpha * ((sigma/r)^2 - 1) * ((rcut/r)^2 - 1)^2`
+//!
+//! for `r < rcut`, zero otherwise. Finite ranged and zero (with zero
+//! slope) at the cut-off, so it needs no shift.
 
-/// The Wang-Frenkel pair potential (Wang, Ramirez-Hinestrosa, Dobnikar and
-/// Frenkel, PCCP 22, 10624 (2020), with the exponents `mu = nu = 1` as in
-/// LAMMPS' `pair_style wf/cut` and HOOMD-blue's `WangFrenkel`):
-///
-/// `U(r) = epsilon * alpha * ((sigma/r)^2 - 1) * ((rcut/r)^2 - 1)^2`
-///
-/// for `r < rcut` and zero otherwise. The normalization constant `alpha`
-/// is chosen so the minimum of the potential is exactly `-epsilon`
-/// (see [`WangFrenkel::alpha`]). Like the Lennard-Jones potential it is
-/// repulsive below `sigma` and attractive above, but it is finite ranged
-/// and goes to zero quadratically at the cut-off, so it needs no
-/// shifting. The well depth `epsilon` is in Kelvin, `sigma` and the
-/// cut-off in Angstrom.
+/// The Wang-Frenkel parameters of a species. `epsilon` in Kelvin (the
+/// potential minimum is exactly `-epsilon`), `sigma` (where the
+/// potential is zero) and the cut-off (larger than `sigma`) in Angstrom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WangFrenkel {
-    /// Well depth `epsilon` in Kelvin: the potential minimum is
-    /// `-epsilon`.
+    /// Well depth `epsilon` in Kelvin.
     pub epsilon: f64,
-    /// Size parameter `sigma` in Angstrom: the potential is zero at
-    /// `sigma`.
+    /// Size parameter `sigma` in Angstrom.
     pub sigma: f64,
-    /// Cut-off radius in Angstrom (larger than `sigma`): the potential
-    /// and its derivative are zero there and beyond.
+    /// Cut-off radius in Angstrom.
     pub cutoff: f64,
 }
 
 impl WangFrenkel {
-    /// A Wang-Frenkel force field with the given `epsilon` (Kelvin),
-    /// `sigma` (Angstrom) and cut-off radius (Angstrom).
     pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> WangFrenkel {
         WangFrenkel {
             epsilon,
@@ -40,54 +29,90 @@ impl WangFrenkel {
         }
     }
 
-    /// The normalization constant `alpha` (Wang 2020, LAMMPS `wf/cut`):
-    /// `alpha = 27 m / (4 (m - 1)^3)` with `m = (rcut/sigma)^2`, chosen
-    /// so the potential minimum is exactly `-epsilon`.
+    /// The well with its minimum `-epsilon` at `r_min` and
+    /// `cutoff / sigma = ratio`.
+    pub fn with_minimum_at(r_min: f64, epsilon: f64, ratio: f64) -> WangFrenkel {
+        let sigma = r_min / (ratio * (3.0 / (1.0 + 2.0 * ratio * ratio)).sqrt());
+        WangFrenkel::new(epsilon, sigma, ratio * sigma)
+    }
+
+    /// The normalization `alpha = 27 m / (4 (m - 1)^3)`,
+    /// `m = (rcut/sigma)^2`: the potential minimum is exactly `-epsilon`.
     pub fn alpha(&self) -> f64 {
         let m = self.cutoff * self.cutoff / (self.sigma * self.sigma);
         27.0 * m / (4.0 * (m - 1.0).powi(3))
     }
 
-    /// The position of the potential minimum:
-    /// `rmin = rcut * sqrt(3 / (1 + 2 (rcut/sigma)^2))`.
+    /// The position of the minimum, `rcut sqrt(3 / (1 + 2 m))`.
     pub fn r_min(&self) -> f64 {
         let m = self.cutoff * self.cutoff / (self.sigma * self.sigma);
         self.cutoff * (3.0 / (1.0 + 2.0 * m)).sqrt()
     }
 
-    /// The pair energy (vir, upot) in Kelvin at the squared distance `r2`
-    /// (Angstrom^2). The virial is `-r dU/dr`, like in the Lennard-Jones
-    /// routines. Returns `(0.0, 0.0)` at the cut-off and beyond.
-    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
-        WangFrenkel::kernel(
-            self.epsilon,
-            self.alpha(),
-            self.sigma * self.sigma,
-            self.cutoff * self.cutoff,
-            r2,
-        )
+    /// `d^2U/dr^2` at `r` (inside the cut-off).
+    pub fn curvature(&self, r: f64) -> f64 {
+        let (a, b, r2) = (self.sigma * self.sigma, self.cutoff * self.cutoff, r * r);
+        let (f, g) = (a / r2 - 1.0, b / r2 - 1.0);
+        let (fp, gp) = (-2.0 * a / (r2 * r), -2.0 * b / (r2 * r));
+        let (fpp, gpp) = (6.0 * a / (r2 * r2), 6.0 * b / (r2 * r2));
+        self.epsilon
+            * self.alpha()
+            * (fpp * g * g + 4.0 * fp * g * gp + 2.0 * f * (gp * gp + g * gpp))
     }
 
-    /// The pair energy and virial `(vir, upot)` at the squared distance
-    /// `r2` from the precomputed constants (`alpha`, `sigma^2`, the
-    /// squared cut-off): the one place of the formula, used by
-    /// [`WangFrenkel::energy_virial`] and the pair kernel of the hot
-    /// loops. `(0, 0)` at the cut-off and beyond.
+    /// The precomputed pair kernel of these parameters.
+    pub fn kernel(&self) -> WfKernel {
+        WfKernel {
+            pref: self.epsilon * self.alpha(),
+            sigma2: self.sigma * self.sigma,
+            rcutsq: self.cutoff * self.cutoff,
+        }
+    }
+}
+
+/// The precomputed Wang-Frenkel pair kernel: one divide per pair.
+///
+/// ```text
+/// s2 = sigma^2 / r^2,  c2 = rcut^2 / r^2
+/// upot = pref (s2 - 1) (c2 - 1)^2
+/// vir  = pref (2 s2 (c2 - 1)^2 + 4 c2 (s2 - 1)(c2 - 1))
+/// ```
+///
+/// with `pref = epsilon * alpha`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WfKernel {
+    /// `epsilon * alpha` in Kelvin.
+    pub pref: f64,
+    /// `sigma^2` in Angstrom^2.
+    pub sigma2: f64,
+    /// The squared cut-off radius in Angstrom^2.
+    pub rcutsq: f64,
+}
+
+impl WfKernel {
+    /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
+    /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
+    /// the cut-off.
     #[inline]
-    pub fn kernel(epsilon: f64, alpha: f64, sigma2: f64, rcutsq: f64, r2: f64) -> (f64, f64) {
-        if r2 < rcutsq {
-            let s2 = sigma2 / r2; // (sigma/r)^2
-            let c2 = rcutsq / r2; // (rcut/r)^2
+    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
+        if r2 < self.rcutsq {
+            let inv2 = 1.0 / r2;
+            let s2 = self.sigma2 * inv2;
+            let c2 = self.rcutsq * inv2;
             let a = s2 - 1.0;
             let b = c2 - 1.0;
-            let pref = epsilon * alpha;
             (
-                pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
-                pref * a * b * b,
+                self.pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
+                self.pref * a * b * b,
             )
         } else {
             (0.0, 0.0)
         }
+    }
+
+    /// The cut-off radius in Angstrom.
+    pub fn cutoff(&self) -> f64 {
+        self.rcutsq.sqrt()
     }
 }
 
@@ -96,49 +121,71 @@ mod tests {
     use super::WangFrenkel;
 
     #[test]
-    fn wang_frenkel_minimum_is_minus_epsilon() {
-        // alpha and rmin as in Wang 2020 / the LAMMPS wf/cut docs:
-        // alpha = 27 m / (4 (m-1)^3), rmin = rcut sqrt(3/(1+2m)), m = (rcut/sigma)^2.
-        for &(sigma, cutoff) in &[(1.0, 1.5), (3.405, 8.5), (2.0, 2.4)] {
-            let wf = WangFrenkel::new(119.8, sigma, cutoff);
-            let m = cutoff * cutoff / (sigma * sigma);
-            assert_eq!(wf.alpha(), 27.0 * m / (4.0 * (m - 1.0).powi(3)));
-            assert_eq!(wf.r_min(), cutoff * (3.0 / (1.0 + 2.0 * m)).sqrt());
-            // The potential minimum is exactly -epsilon.
-            let (_, upot) = wf.energy_virial(wf.r_min() * wf.r_min());
+    fn the_kernel_matches_the_textbook_formula() {
+        let wf = WangFrenkel::new(119.8, 3.405, 6.0);
+        let k = wf.kernel();
+        let u = |r: f64| {
+            wf.epsilon
+                * wf.alpha()
+                * ((wf.sigma / r).powi(2) - 1.0)
+                * ((wf.cutoff / r).powi(2) - 1.0).powi(2)
+        };
+        for r in [2.0, 3.0, 3.405, 4.0, 5.0, 5.9] {
+            let (_, ur) = k.energy_virial(r * r);
             assert!(
-                (upot + wf.epsilon).abs() < 1e-9 * wf.epsilon,
-                "minimum {upot} is not -{}",
-                wf.epsilon
+                (ur - u(r)).abs() <= 1e-12 * wf.epsilon * (1.0 + u(r).abs()),
+                "r = {r}"
             );
         }
     }
 
     #[test]
-    fn wang_frenkel_shape_virial_and_cutoff() {
-        let wf = WangFrenkel::new(119.8, 3.405, 6.0);
-        // Zero at sigma and at the cut-off, attractive in between,
-        // repulsive inside sigma.
-        assert_eq!(wf.energy_virial(wf.sigma * wf.sigma).1, 0.0);
-        assert_eq!(wf.energy_virial(wf.cutoff * wf.cutoff), (0.0, 0.0));
-        assert_eq!(wf.energy_virial(wf.cutoff * wf.cutoff * 1.1), (0.0, 0.0));
-        let (v_mid, u_mid) = wf.energy_virial(5.0 * 5.0);
-        assert!(u_mid < 0.0);
-        assert!(
-            v_mid < 0.0,
-            "at the minimum the virial is zero, and it is negative on the attractive slope"
-        );
-        let (v_in, u_in) = wf.energy_virial(2.0 * 2.0);
-        assert!(u_in > 0.0);
-        assert!(v_in > 0.0);
-        // The virial is -r dU/dr: check against a central difference.
-        for &r in &[2.0, 3.0, 4.0, 5.0, 5.9] {
+    fn the_minimum_is_minus_epsilon() {
+        for (sigma, cutoff) in [(1.0, 1.5), (3.405, 8.5), (2.0, 2.4)] {
+            let wf = WangFrenkel::new(119.8, sigma, cutoff);
+            let (_, u) = wf.kernel().energy_virial(wf.r_min() * wf.r_min());
+            assert!((u + wf.epsilon).abs() < 1e-9 * wf.epsilon, "minimum {u}");
+            assert!(wf.curvature(wf.r_min()) > 0.0);
+        }
+        // with_minimum_at places that minimum.
+        let wf = WangFrenkel::with_minimum_at(3.5, 50.0, 2.0);
+        assert!((wf.r_min() - 3.5).abs() < 1e-12);
+        assert!((wf.cutoff / wf.sigma - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_kernel_is_zero_at_and_beyond_the_cut_off() {
+        let k = WangFrenkel::new(119.8, 3.405, 6.0).kernel();
+        assert_eq!(k.energy_virial(36.0), (0.0, 0.0));
+        assert_eq!(k.energy_virial(40.0), (0.0, 0.0));
+        assert!(k.energy_virial(3.405 * 3.405).1.abs() < 1e-12);
+        assert_eq!(k.cutoff(), 6.0);
+    }
+
+    #[test]
+    fn the_virial_is_minus_r_du_dr() {
+        let k = WangFrenkel::new(119.8, 3.405, 6.0).kernel();
+        for r in [2.0, 3.0, 4.0, 5.0, 5.9] {
             let h = 1e-6 * r;
-            let um = wf.energy_virial((r - h) * (r - h)).1;
-            let up = wf.energy_virial((r + h) * (r + h)).1;
-            let fd = -r * (up - um) / (2.0 * h);
-            let (v, _) = wf.energy_virial(r * r);
-            assert!((v - fd).abs() < 1e-5 * fd.abs().max(1.0), "virial at r={r}");
+            let du = (k.energy_virial((r + h) * (r + h)).1 - k.energy_virial((r - h) * (r - h)).1)
+                / (2.0 * h);
+            let (vir, _) = k.energy_virial(r * r);
+            assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r = {r}");
+        }
+    }
+
+    #[test]
+    fn the_curvature_matches_a_finite_difference() {
+        let wf = WangFrenkel::new(119.8, 3.405, 6.0);
+        let k = wf.kernel();
+        let du = |r: f64| -k.energy_virial(r * r).0 / r;
+        for r in [3.0, 4.0, 5.0] {
+            let h = 1e-5;
+            let fd = (du(r + h) - du(r - h)) / (2.0 * h);
+            assert!(
+                (wf.curvature(r) - fd).abs() < 1e-4 * (1.0 + fd.abs()),
+                "r = {r}"
+            );
         }
     }
 }

@@ -141,9 +141,7 @@ pub fn kick_component(kt: f64) -> Component {
 /// times its sigma (1.2 there: cut-off 3.98 A; 2.5: 7.42 A).
 pub fn kick_component_ranged(kt: f64, cutoff_ratio: f64) -> Component {
     use crate::coordination::CoordinationPenalty;
-    use crate::potentials::kick::wf_at_minimum;
-    use crate::potentials::{Kick, KickBond};
-    let wf = wf_at_minimum(3.5, 0.2 * kt, cutoff_ratio);
+    use crate::potentials::{Kick, KickBond, WangFrenkel};
     let kick = Kick::new(
         KickBond::Morse { beta: 2.5 },
         1.7,
@@ -151,10 +149,13 @@ pub fn kick_component_ranged(kt: f64, cutoff_ratio: f64) -> Component {
         2.6,
         0.7 * kt,
         None,
-        wf.epsilon,
-        wf.sigma,
-        wf.cutoff,
-        CoordinationPenalty::new(3.0 * kt, 2.8, 1.0, 0.05),
+        WangFrenkel::with_minimum_at(3.5, 0.2 * kt, cutoff_ratio),
+        CoordinationPenalty {
+            lambda: 3.0 * kt,
+            cutoff: 2.8,
+            width: 1.0,
+            delta: 0.05,
+        },
     )
     .unwrap();
     Component {

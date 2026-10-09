@@ -591,7 +591,7 @@ pub fn input_group(input: &Settings, initial: &[InitialBox], seed: u32) -> hdf5_
         c.set_attr("create_number_of_molecules", AttrValue::U64(npart as u64));
         c.set_attr("fugacity_Pa", AttrValue::F64(fugacity));
         let (potential, params) = comp.force_field.describe();
-        c.set_attr("potential", AttrValue::String(potential));
+        c.set_attr("potential", AttrValue::String(potential.to_string()));
         for (name, value, unit) in params {
             c.set_attr(&format!("{name}_{unit}"), AttrValue::F64(value));
         }

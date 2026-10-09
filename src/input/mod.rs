@@ -1099,7 +1099,7 @@ mod tests {
                 (2.8, 1.0)
             );
             assert_eq!(kick.coordination.delta, 0.05);
-            assert!((kick.dispersion_distance - 3.5).abs() < 1e-12);
+            assert!((kick.dispersion.r_min() - 3.5).abs() < 1e-12);
             assert_eq!(kick.cutoff(), 6.06217782649107);
             // The optional barrier curvature takes the explorer page's choice.
             assert!(kick.barrier_curvature > 0.0);

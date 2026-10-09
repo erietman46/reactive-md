@@ -87,8 +87,8 @@ mod tests {
     fn lj_pair(r: f64) -> (f64, f64) {
         let x = 1.0 / r.powi(6);
         (
-            48.0 * x * (x - 0.5),                                          // virial
-            4.0 * x * (x - 1.0) - LennardJones::default().cutoff_energy(), // shifted potential
+            48.0 * x * (x - 0.5),                                        // virial
+            4.0 * x * (x - 1.0) - LennardJones::default().kernel().ecut, // shifted potential
         )
     }
 
@@ -116,7 +116,7 @@ mod tests {
             let ff = &s.systems[0].particles[i].force_field;
             assert_eq!(
                 s.systems[0].pair_potentials[0][0],
-                crate::potentials::PairPotential::of(ff),
+                ff.kernel(),
                 "particle {i}"
             );
         }
@@ -135,7 +135,9 @@ mod tests {
 
         let r = 4.0;
         let (vir, upot) = s.systems[0].epart([r, 0.0, 0.0], None, 0, WalkMode::FullScan);
-        let expected = WangFrenkel::new(119.8, 3.405, 6.0).energy_virial(r * r);
+        let expected = WangFrenkel::new(119.8, 3.405, 6.0)
+            .kernel()
+            .energy_virial(r * r);
         assert!((upot - expected.1).abs() < 1e-9);
         assert!((vir - expected.0).abs() < 1e-9);
         // Attractive in this range.

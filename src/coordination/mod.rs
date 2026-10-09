@@ -47,20 +47,6 @@ pub struct CoordinationPenalty {
 }
 
 impl CoordinationPenalty {
-    pub fn new(lambda: f64, cutoff: f64, width: f64, delta: f64) -> CoordinationPenalty {
-        CoordinationPenalty {
-            lambda,
-            cutoff,
-            width,
-            delta,
-        }
-    }
-
-    /// The distance beyond which a neighbor is not counted.
-    pub fn reach(&self) -> f64 {
-        self.cutoff
-    }
-
     /// The distance up to which a neighbor counts fully (`s = 1`).
     pub fn start(&self) -> f64 {
         self.cutoff - self.width
@@ -355,7 +341,12 @@ mod tests {
     #[test]
     fn switch_and_penalty_match_the_explorer_page() {
         // Cut-off 2.8, width 1.2: the page's switch with r1 = 2.2, W = 1.2.
-        let pen = CoordinationPenalty::new(1.0, 2.8, 1.2, 0.05);
+        let pen = CoordinationPenalty {
+            lambda: 1.0,
+            cutoff: 2.8,
+            width: 1.2,
+            delta: 0.05,
+        };
         // smooth5((r - r1)/W + 1/2) from the page's JavaScript.
         for (r, s) in [
             (1.5, 1.0),
@@ -379,7 +370,6 @@ mod tests {
         ] {
             assert!((pen.penalty(n).0 - p).abs() < 1e-15, "P({n})");
         }
-        assert!((pen.reach() - 2.8).abs() < 1e-12);
         assert!((pen.start() - 1.6).abs() < 1e-12);
         // The derivatives against central differences.
         let h = 1e-6;

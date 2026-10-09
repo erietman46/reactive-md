@@ -20,10 +20,14 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
     let h = kick.barrier_distance / N as f64;
     // Shifted by the bond depth against overflow: ln K = shift + ln(sum).
     let shift = beta * kick.bond_depth;
+    let kernel = kick.kernel();
     let sum: f64 = (0..N)
         .map(|i| {
             let r = (i as f64 + 0.5) * h;
-            4.0 * std::f64::consts::PI * r * r * (-beta * kick.energy_derivative(r).0 - shift).exp()
+            4.0 * std::f64::consts::PI
+                * r
+                * r
+                * (-beta * kernel.energy_virial(r * r).1 - shift).exp()
         })
         .sum::<f64>()
         * h;
@@ -138,7 +142,7 @@ impl Ensemble {
             let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
             per_box[ib] += 1;
         }
-        let d_min = kick.coordination.reach().max(kick.barrier_distance);
+        let d_min = kick.coordination.cutoff.max(kick.barrier_distance);
         for (b, &n) in per_box.iter().enumerate() {
             let bl = self.systems[b].box_.length();
             let x = self.initial_dimer_fraction.unwrap_or_else(|| {
@@ -274,13 +278,14 @@ mod tests {
         assert!(x > 0.01 && x < 0.99, "x = {x}");
         // Check a (1 - x)^2 = x against a direct (unshifted) K.
         let h = kick.barrier_distance / 4000.0;
+        let kernel = kick.kernel();
         let k: f64 = (0..4000)
             .map(|i| {
                 let r = (f64::from(i) + 0.5) * h;
                 4.0 * std::f64::consts::PI
                     * r
                     * r
-                    * (-kick.energy_derivative(r).0 / 300.0).exp()
+                    * (-kernel.energy_virial(r * r).1 / 300.0).exp()
                     * h
             })
             .sum();

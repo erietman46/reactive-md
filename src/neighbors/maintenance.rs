@@ -64,7 +64,7 @@ impl System {
         self.verlet.ensure(&self.particles, bl, rcut, delta);
         if let Some(pen) = self.coordination {
             self.verlet_coord
-                .ensure(&self.particles, bl, pen.reach(), delta);
+                .ensure(&self.particles, bl, pen.cutoff, delta);
         }
     }
 

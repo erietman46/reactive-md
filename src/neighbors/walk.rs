@@ -172,7 +172,7 @@ impl System {
     fn walk_cutoff(&self, kind: ListKind) -> f64 {
         match kind {
             ListKind::Pair => self.max_pair_cutoff(),
-            ListKind::Coordination => self.coordination.map_or(f64::INFINITY, |pen| pen.reach()),
+            ListKind::Coordination => self.coordination.map_or(f64::INFINITY, |pen| pen.cutoff),
         }
     }
 

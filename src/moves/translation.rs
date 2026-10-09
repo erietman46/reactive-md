@@ -50,10 +50,10 @@ impl Ensemble {
     }
 
     /// Adjust the maximum displacement of every box towards 50%
-    /// acceptance, capped at half the box edge.
+    /// acceptance, capped at the largest cut-off.
     pub fn adjust_translation(&mut self) {
         for sys in &mut self.systems {
-            let cap = 0.5 * sys.box_.length();
+            let cap = sys.max_cutoff();
             sys.translation.adjust(cap);
         }
     }
@@ -105,12 +105,28 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::translation_factor;
+    use crate::moves::MIN_TRIALS;
     use crate::system::distance;
     use crate::system::testing::{
         all_potentials, check_running_state, ensemble, kick_morse, lj, midpoint_integral,
     };
     use rand::RngExt;
     use rand_mt::Mt;
+
+    #[test]
+    fn the_adjustment_caps_the_displacement_at_the_cutoff() {
+        // An ideal gas accepts every trial: the step doubles per window
+        // up to the LJ cut-off 2.5 A.
+        let mut s = ensemble(&[lj()], &[&[20]], 20.0, 1.0e9, 1);
+        s.systems[0].translation.max_step = 1.0;
+        for _ in 0..3 {
+            for _ in 0..=MIN_TRIALS {
+                s.translation();
+            }
+            s.adjust_translation();
+        }
+        assert_eq!(s.systems[0].translation.max_step, 2.5);
+    }
 
     #[test]
     fn the_rule_is_the_boltzmann_factor_of_the_energy_change() {

@@ -177,7 +177,7 @@ pub struct SystemInput {
     #[serde(default = "unit_weight")]
     pub translation_probability: f64,
     /// The maximum displacement of a translation per axis in Angstrom; at
-    /// most a quarter of the box edge.
+    /// most the largest cut-off.
     pub maximum_displacement: f64,
     /// The weight of the volume change (NPT). Default 0.
     #[serde(default)]
@@ -328,10 +328,10 @@ impl SimulationInput {
                     return Err(format!("Error {key} !!! Must not be negative"));
                 }
             }
-            if sys.maximum_displacement > 0.25 * x {
-                return Err(
-                    "Error MaximumDisplacement !!! At most a quarter of the box edge".to_string(),
-                );
+            if sys.maximum_displacement > max_cutoff {
+                return Err(format!(
+                    "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
+                ));
             }
         }
         if self.normalized().move_weight() <= 0.0 {

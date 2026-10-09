@@ -214,8 +214,8 @@ fn every_check_names_its_key() {
             "Error ExternalTemperature !!!",
         ),
         (
-            r#"{ "Systems": [ { "MaximumDisplacement": 3.0 } ] }"#,
-            "Error MaximumDisplacement !!!",
+            r#"{ "Systems": [ { "MaximumDisplacement": 2.6 } ] }"#,
+            "Error MaximumDisplacement !!! At most the cut-off 2.5 A",
         ),
         (
             r#"{ "Systems": [ { "MaximumDisplacement": -0.5 } ] }"#,
@@ -233,6 +233,10 @@ fn every_check_names_its_key() {
     ] {
         expect_error(&nvt_with(extra), needle);
     }
+    // A displacement of exactly the cut-off is allowed.
+    settings(&nvt_with(
+        r#"{ "Systems": [ { "MaximumDisplacement": 2.5 } ] }"#,
+    ));
 }
 
 #[test]

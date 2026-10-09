@@ -86,10 +86,6 @@ fn read_restart(ens: &mut Ensemble, file: &str) {
             box_len >= 2.0 * max_cutoff,
             "Error RestartFile !!! The box {box_len} A of {path} is smaller than twice the cut-off {max_cutoff} A"
         );
-        assert!(
-            ens.systems[b].translation.max_step <= 0.25 * box_len,
-            "Error RestartFile !!! The MaximumDisplacement exceeds a quarter of the box {box_len} A of {path}"
-        );
     }
 }
 

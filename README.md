@@ -62,7 +62,7 @@ ensemble does not run is ignored.
 
 | Key | Where | Default | Move |
 |-----|-------|---------|------|
-| `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most a quarter of the box) |
+| `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |

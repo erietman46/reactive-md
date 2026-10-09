@@ -427,7 +427,7 @@
           "format": "double"
         },
         "MaximumDisplacement": {
-          "description": "The maximum displacement of a translation per axis in Angstrom; at\nmost a quarter of the box edge.",
+          "description": "The maximum displacement of a translation per axis in Angstrom; at\nmost the largest cut-off.",
           "type": "number",
           "format": "double"
         },

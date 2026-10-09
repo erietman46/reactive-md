@@ -1,4 +1,4 @@
-//! Monte Carlo in the NVT, NPT, MuVT and Gibbs ensembles: a Rust port of
+//! Monte Carlo in the NVT, NPT and Gibbs ensembles: a Rust port of
 //! the FORTRAN code in `FORTRAN_SMIT_VLUGT/` (each file header names the
 //! FORTRAN source it ports), with the MT19937 random numbers of `rand_mt`.
 //!

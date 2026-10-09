@@ -80,13 +80,11 @@ mod tests {
             name: "A".to_string(),
             mass: 1.0,
             force_field: ForceField::lennard_jones(1.0, 1.0, 3.0),
-            fugacity: 0.0,
         };
         let b = Component {
             name: "B".to_string(),
             mass: 2.0,
             force_field: ForceField::lennard_jones(4.0, 2.0, 3.0),
-            fugacity: 0.0,
         };
         let mut s = Ensemble::new(&[20.0], 1.0, 1, &[a.clone(), b.clone()]);
         s.systems[0].add_particle(a.make_particle([0.0; 3], 0));
@@ -107,7 +105,6 @@ mod tests {
             name: "Ar".to_string(),
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-            fugacity: 0.0,
         };
         let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));

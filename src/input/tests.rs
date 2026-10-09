@@ -95,18 +95,11 @@ fn a_minimal_input_takes_every_default() {
     );
     let sys = &input.systems[0];
     assert_eq!(
-        (
-            sys.translation_probability,
-            sys.volume_change_probability,
-            sys.swap_probability
-        ),
-        (1.0, 0.0, 0.0)
+        (sys.translation_probability, sys.volume_change_probability),
+        (1.0, 0.0)
     );
     let comp = &s.components[0];
-    assert_eq!(
-        (comp.name.as_str(), comp.mass, comp.fugacity),
-        ("LJ", 1.0, 0.0)
-    );
+    assert_eq!((comp.name.as_str(), comp.mass), ("LJ", 1.0));
     assert_eq!(comp.force_field, ForceField::default());
     // The recorded input holds the filled-in parameters.
     let p = input.components[0].force_field.parameters;
@@ -153,13 +146,10 @@ fn unknown_and_missing_keys_fail_when_the_file_is_read() {
 
 #[test]
 fn the_moves_the_ensemble_does_not_run_are_switched_off() {
-    let all = r#"{ "Systems": [ { "VolumeChangeProbability": 0.1, "SwapProbability": 0.2 } ], "GibbsVolumeChangeProbability": 0.3, "GibbsSwapProbability": 0.4 }"#;
+    let all = r#"{ "Systems": [ { "VolumeChangeProbability": 0.1 } ], "GibbsVolumeChangeProbability": 0.3, "GibbsSwapProbability": 0.4 }"#;
     let s = settings(&nvt_with(all));
     let sys = &s.input.systems[0];
-    assert_eq!(
-        (sys.volume_change_probability, sys.swap_probability),
-        (0.0, 0.0)
-    );
+    assert_eq!(sys.volume_change_probability, 0.0);
     assert_eq!(
         (
             s.input.gibbs_volume_change_probability,
@@ -270,33 +260,6 @@ fn mixtures_need_unique_names_and_one_potential() {
 }
 
 #[test]
-fn muvt_needs_the_feature_and_a_fugacity_per_component() {
-    let muvt = nvt_with(r#"{ "Ensemble": "MuVT", "Systems": [ { "SwapProbability": 1.0 } ] }"#);
-    if cfg!(feature = "muvt") {
-        expect_error(&muvt, "Error Fugacity !!!");
-        let s = settings(&nvt_with(
-            r#"{ "Ensemble": "MuVT", "Systems": [ { "SwapProbability": 1.0 } ], "Components": [ { "Fugacity": 1.0e5 } ] }"#,
-        ));
-        assert_eq!(
-            s.components[0].fugacity,
-            units::pressure_pa_to_kelvin_per_a3(1.0e5)
-        );
-        assert_eq!(s.input.systems[0].swap_probability, 1.0);
-        expect_error(
-            &nvt_with(
-                r#"{ "Ensemble": "MuVT", "WriteWidom": true, "Components": [ { "Fugacity": 1.0 } ] }"#,
-            ),
-            "Error WriteWidom !!!",
-        );
-    } else {
-        expect_error(
-            &muvt,
-            "Error Ensemble !!! MuVT needs the cargo feature muvt",
-        );
-    }
-}
-
-#[test]
 fn example_inputs_validate() {
     for (name, text) in [
         ("nvt", include_str!("../../examples/nvt.json")),
@@ -305,15 +268,12 @@ fn example_inputs_validate() {
         ("mixture", include_str!("../../examples/mixture.json")),
         ("kick-morse", include_str!("../../examples/kick-morse.json")),
         ("kick-wf", include_str!("../../examples/kick-wf.json")),
-        ("muvt", include_str!("../../examples/muvt.json")),
     ] {
         let input: SimulationInput =
             serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
-        if input.ensemble != EnsembleKind::Muvt || cfg!(feature = "muvt") {
-            input
-                .into_settings()
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
-        }
+        input
+            .into_settings()
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 

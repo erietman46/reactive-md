@@ -342,7 +342,6 @@ mod tests {
             name: "K".to_string(),
             mass: 46.0,
             force_field: ForceField::Kick(Box::new(kick)),
-            fugacity: 0.0,
         };
         let mut ens = Ensemble::new(&[box_len], 300.0, 1, &[component]);
         for &p in positions {

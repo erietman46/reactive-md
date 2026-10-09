@@ -24,7 +24,7 @@
       ]
     },
     "Ensemble": {
-      "description": "The ensemble: `NVT`, `NPT`, `MuVT` or `Gibbs`.",
+      "description": "The ensemble: `NVT`, `NPT` or `Gibbs`.",
       "$ref": "#/$defs/EnsembleKind"
     },
     "FinalCoordinateFile": {
@@ -144,7 +144,7 @@
       "default": false
     },
     "WriteRadialLong": {
-      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT, MuVT).\nDefault `false`.",
+      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT).\nDefault `false`.",
       "type": "boolean",
       "default": false
     },
@@ -159,7 +159,7 @@
       "default": true
     },
     "WriteWidom": {
-      "description": "Sample the Widom chemical potential of every component (not in\nMuVT, where it is set). Default `false`.",
+      "description": "Sample the Widom chemical potential of every component. Default\n`false`.",
       "type": "boolean",
       "default": false
     }
@@ -191,14 +191,6 @@
             "Parameters": {},
             "Potential": "LennardJones"
           }
-        },
-        "Fugacity": {
-          "description": "The fugacity in Pascal (MuVT).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
         },
         "InitialDimerFraction": {
           "description": "Kick potentials: the fraction of the initial particles bound in\ndimers (0 to 1); absent: the ideal monomer-dimer equilibrium.",
@@ -237,11 +229,6 @@
           "description": "One box at `ExternalPressure`: translations and volume changes.",
           "type": "string",
           "const": "NPT"
-        },
-        {
-          "description": "One box at the component fugacities: translations, insertions\nand removals (cargo feature `muvt`).",
-          "type": "string",
-          "const": "MuVT"
         },
         {
           "description": "Two boxes of fixed total volume: translations, Gibbs volume\nchanges and Gibbs swaps.",
@@ -446,12 +433,6 @@
         },
         "MaximumVolumeChange": {
           "description": "The maximum volume change in Angstrom^3.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
-        },
-        "SwapProbability": {
-          "description": "The weight of the swap: an insertion or a removal, each half of\nit (MuVT). Default 0.",
           "type": "number",
           "format": "double",
           "default": 0.0

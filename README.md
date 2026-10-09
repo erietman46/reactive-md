@@ -1,11 +1,11 @@
-# mc — Monte Carlo in the NVT, NPT, MuVT and Gibbs ensembles
+# mc — Monte Carlo in the NVT, NPT and Gibbs ensembles
 
 A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
 (`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones and
 Wang-Frenkel potentials (also mixtures) and the reactive Kick
 bond-barrier-dispersion potentials with a coordination penalty: cubic
-boxes, translations, volume changes, insertions and removals, Gibbs
-volume changes and swaps, and the matching averages and histograms.
+boxes, translations, volume changes, Gibbs volume changes and swaps,
+and the matching averages and histograms.
 
 ## Usage
 
@@ -16,19 +16,15 @@ cargo build --release
 
 The input file is the only argument; `examples/` holds one input per use
 case (argon in every ensemble, an argon-xenon mixture, the two Kick
-potentials). The MuVT ensemble is a cargo feature:
-
-```sh
-cargo run --release --features muvt -- examples/muvt.json
-```
+potentials).
 
 ## Input reference
 
 One JSON object with PascalCase keys. Unknown keys are an error at every
 level; enumerated values (`"NVT"`, `"csv"`, `"full-scan"`) ignore case,
 `-` and `_`. Units: lengths in Angstrom, volumes in Angstrom^3,
-temperatures and energies in Kelvin, pressures and fugacities in Pascal,
-masses in amu. The smallest input:
+temperatures and energies in Kelvin, pressures in Pascal, masses in
+amu. The smallest input:
 
 ```json
 {
@@ -47,7 +43,7 @@ masses in amu. The smallest input:
 |-----|---------|---------|
 | `SimulationType` | required | `MonteCarlo` |
 | `Description` | none | free text, printed and recorded |
-| `Ensemble` | required | `NVT`, `NPT`, `MuVT` (feature `muvt`) or `Gibbs` |
+| `Ensemble` | required | `NVT`, `NPT` or `Gibbs` |
 | `NumberOfCycles` | required | at least 100; a cycle is max(20, N) trial moves |
 | `NumberOfInitializationCycles` | required | cycles before the sampling starts |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
@@ -68,7 +64,6 @@ ensemble does not run is ignored.
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most a quarter of the box) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT) |
-| `SwapProbability` | system | 0 | insertion or removal (half each) at the component fugacities (MuVT) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
 
@@ -82,7 +77,6 @@ A `Systems` entry also holds `BoxLengths` (cubic) and
 | `Name` | required | letters, digits, `_`, `-`; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration, spread over the boxes by volume |
-| `Fugacity` | none | required in MuVT |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
 
@@ -123,9 +117,9 @@ Every output has a switch and a frequency:
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
 | `SampleFrequency` | 1 | the sampling below, every N cycles after the initialization |
 | (always) | | `averages`: energy, pressure, density, volume, particles per box |
-| `WriteWidom` | `false` | `widom`: the chemical potential per component (not MuVT) |
+| `WriteWidom` | `false` | `widom`: the chemical potential per component |
 | `WriteRadial` | `false` | `radial`: g(r) of box 1 up to the largest cut-off |
-| `WriteRadialLong` | `false` | `radial_long`: g(r) of box 1 up to half the box (NVT, MuVT) |
+| `WriteRadialLong` | `false` | `radial_long`: g(r) of box 1 up to half the box (NVT) |
 | `WriteDensityHistogram` | `false` | `density_histogram` of every box (NPT, Gibbs) |
 
 `input.schema.json` (JSON Schema, generated from the input structs)
@@ -227,7 +221,7 @@ every feature. The hooks in `.cargo-husky/hooks/` are installed on every
 `cargo clippy-all -- -D warnings`; pre-push runs
 `cargo test --all-features`.
 
-`cargo doc --features muvt --no-deps` builds the API reference with this
+`cargo doc --no-deps` builds the API reference with this
 README as its front page.
 
 ## Code layout
@@ -268,8 +262,8 @@ FORTRAN_SMIT_VLUGT/    the reference FORTRAN code
   `src/neighbors/walk.rs`: the Verlet list, the cell-grid stencil or the
   full scan, whichever is valid and pays (capped by `MaxWalkLevel`). The
   lists are derived state: a skin keeps them valid across trial moves,
-  accepted moves and volume changes spend its budget, insertions and
-  removals update the grid in O(1), and a list whose sphere covers too
+  accepted moves and volume changes spend its budget, Gibbs swaps
+  update the grid in O(1), and a list whose sphere covers too
   much of the box is not built. The start and end energy checks use the
   full scan.
 - **Positions.** Positions stay in the primary box; every particle
@@ -283,6 +277,10 @@ FORTRAN_SMIT_VLUGT/    the reference FORTRAN code
 
 ## TODO
 
+- The MuVT (grand-canonical) ensemble is temporarily parked as part of
+  the project: it lives on the `muvt` branch (insertions and removals
+  at the component fugacities, `src/moves/swap.rs`) and returns to
+  `main` once the core is settled.
 - Per-system position arrays and SIMD for the pair loops (the full
   scans and the list gather).
 - Parallel sampling (radial, Widom) with rayon: random numbers drawn

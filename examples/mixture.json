@@ -1,6 +1,6 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "An argon-xenon mixture in NVT at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored); SwapProbability is set, but NVT has no swaps (ignored)",
+  "Description": "An argon-xenon mixture in NVT at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored)",
   "Ensemble": "NVT",
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
@@ -12,8 +12,7 @@
       "ExternalTemperature": 87.3,
       "ExternalPressure": 100000.0,
       "TranslationProbability": 1.0,
-      "MaximumDisplacement": 2.0,
-      "SwapProbability": 1.0
+      "MaximumDisplacement": 2.0
     }
   ],
   "Components": [

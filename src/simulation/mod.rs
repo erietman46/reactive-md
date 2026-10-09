@@ -42,8 +42,6 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         sys.pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
         sys.translation = TrialMove::new(s.translation_probability, s.maximum_displacement);
         sys.volume_change = TrialMove::new(s.volume_change_probability, s.maximum_volume_change);
-        sys.insertion = TrialMove::new(0.5 * s.swap_probability, 0.0);
-        sys.removal = TrialMove::new(0.5 * s.swap_probability, 0.0);
     }
     ens.gibbs_volume_change = TrialMove::new(
         input.gibbs_volume_change_probability,

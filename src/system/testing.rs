@@ -26,7 +26,6 @@ fn component(name: &str, mass: f64, force_field: ForceField) -> Component {
         name: name.to_string(),
         mass,
         force_field,
-        fugacity: 0.0,
     }
 }
 

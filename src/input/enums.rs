@@ -67,9 +67,6 @@ input_enum! {
         Nvt = "NVT",
         /// One box at `ExternalPressure`: translations and volume changes.
         Npt = "NPT",
-        /// One box at the component fugacities: translations, insertions
-        /// and removals (cargo feature `muvt`).
-        Muvt = "MuVT",
         /// Two boxes of fixed total volume: translations, Gibbs volume
         /// changes and Gibbs swaps.
         Gibbs = "Gibbs",

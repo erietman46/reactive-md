@@ -281,7 +281,7 @@ fn counters_accumulate_and_rebuild_resets() {
 
 #[test]
 fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
-    // Alternating insertions and removals (muVT, Gibbs) keep the list
+    // Alternating insertions and removals (Gibbs swaps) keep the list
     // dirty; the live grid serves every probe until the drift budget
     // triggers a rebuild.
     let mut ens = ensemble(&[argon()], &[&[32]], 40.0, 87.3, 42);

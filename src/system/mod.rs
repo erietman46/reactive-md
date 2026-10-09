@@ -58,8 +58,6 @@ pub struct System {
     /// The moves within this box.
     pub translation: TrialMove,
     pub volume_change: TrialMove,
-    pub insertion: TrialMove,
-    pub removal: TrialMove,
 }
 
 /// The box and positions of a system before a volume change.
@@ -96,8 +94,6 @@ impl System {
             pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
             volume_change: TrialMove::new(0.0, 0.0),
-            insertion: TrialMove::new(0.0, 0.0),
-            removal: TrialMove::new(0.0, 0.0),
         }
     }
 

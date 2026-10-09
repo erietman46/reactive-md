@@ -3,8 +3,8 @@
 //! with the moves that act within it) and a `Components` array (one
 //! particle species each). Moves between boxes (the Gibbs moves) are set
 //! at the top level. Units: lengths in Angstrom, volumes in Angstrom^3,
-//! temperatures and energies in Kelvin, pressures and fugacities in
-//! Pascal, masses in amu.
+//! temperatures and energies in Kelvin, pressures in Pascal, masses in
+//! amu.
 //!
 //! `input.schema.json` is generated from these structs (the
 //! `write_input_schema` test); editors use it to check and complete
@@ -20,7 +20,6 @@ pub use forcefield::{ForceFieldInput, Parameters};
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
 use crate::system::Component;
-use crate::units;
 use serde::{Deserialize, Serialize};
 
 fn yes() -> bool {
@@ -59,7 +58,7 @@ pub struct SimulationInput {
     /// and recorded, never interpreted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The ensemble: `NVT`, `NPT`, `MuVT` or `Gibbs`.
+    /// The ensemble: `NVT`, `NPT` or `Gibbs`.
     pub ensemble: EnsembleKind,
     /// The length of the run in cycles (at least 100). A cycle is
     /// max(20, number of particles) trial moves.
@@ -126,8 +125,8 @@ pub struct SimulationInput {
     /// `true`.
     #[serde(default = "yes")]
     pub unwrapped_trajectory: bool,
-    /// Sample the Widom chemical potential of every component (not in
-    /// MuVT, where it is set). Default `false`.
+    /// Sample the Widom chemical potential of every component. Default
+    /// `false`.
     #[serde(default)]
     pub write_widom: bool,
     /// Sample the radial distribution function of box 1 up to the
@@ -135,7 +134,7 @@ pub struct SimulationInput {
     #[serde(default)]
     pub write_radial: bool,
     /// Sample the radial distribution function of box 1 up to half the
-    /// box (the `radial_long` table); fixed boxes only (NVT, MuVT).
+    /// box (the `radial_long` table); fixed boxes only (NVT).
     /// Default `false`.
     #[serde(default)]
     pub write_radial_long: bool,
@@ -186,10 +185,6 @@ pub struct SystemInput {
     /// The maximum volume change in Angstrom^3.
     #[serde(default)]
     pub maximum_volume_change: f64,
-    /// The weight of the swap: an insertion or a removal, each half of
-    /// it (MuVT). Default 0.
-    #[serde(default)]
-    pub swap_probability: f64,
 }
 
 /// One particle species.
@@ -204,9 +199,6 @@ pub struct ComponentInput {
     /// The particles of the initial configuration (spread over the boxes
     /// by volume).
     pub create_number_of_molecules: usize,
-    /// The fugacity in Pascal (MuVT).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fugacity: Option<f64>,
     /// Kick potentials: the fraction of the initial particles bound in
     /// dimers (0 to 1); absent: the ideal monomer-dimer equilibrium.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,9 +241,6 @@ impl SimulationInput {
     #[allow(clippy::too_many_lines, clippy::float_cmp)]
     pub fn validate(&self) -> Result<(), String> {
         let kind = self.ensemble;
-        if kind == EnsembleKind::Muvt && !cfg!(feature = "muvt") {
-            return Err("Error Ensemble !!! MuVT needs the cargo feature muvt".to_string());
-        }
         if self.systems.len() != kind.number_of_systems() {
             return Err(format!(
                 "Error Systems !!! The {kind} ensemble needs {} system(s), got {}",
@@ -276,16 +265,13 @@ impl SimulationInput {
         }
         if self.write_radial_long && kind.has_volume_moves() {
             return Err(format!(
-                "Error WriteRadialLong !!! Needs a fixed box (NVT or MuVT), not {kind}"
+                "Error WriteRadialLong !!! Needs a fixed box (NVT), not {kind}"
             ));
         }
         if self.write_density_histogram && !kind.has_volume_moves() {
             return Err(format!(
                 "Error WriteDensityHistogram !!! Needs volume changes (NPT or Gibbs), not {kind}"
             ));
-        }
-        if self.write_widom && kind == EnsembleKind::Muvt {
-            return Err("Error WriteWidom !!! MuVT sets the chemical potential".to_string());
         }
         file_format("RestartFile", &self.restart_file)?;
         file_format("FinalCoordinateFile", &self.final_coordinate_file)?;
@@ -337,7 +323,6 @@ impl SimulationInput {
                 ("MaximumDisplacement", sys.maximum_displacement),
                 ("VolumeChangeProbability", sys.volume_change_probability),
                 ("MaximumVolumeChange", sys.maximum_volume_change),
-                ("SwapProbability", sys.swap_probability),
             ] {
                 if value.is_nan() || value < 0.0 {
                     return Err(format!("Error {key} !!! Must not be negative"));
@@ -375,12 +360,6 @@ impl SimulationInput {
             if comp.mass.is_nan() || comp.mass <= 0.0 {
                 return Err("Error Mass !!! Must be positive".to_string());
             }
-            if kind == EnsembleKind::Muvt && comp.fugacity.is_none_or(|f| f.is_nan() || f <= 0.0) {
-                return Err(format!(
-                    "Error Fugacity !!! Component '{}' needs a positive Fugacity in MuVT",
-                    comp.name
-                ));
-            }
             if let Some(x) = comp.initial_dimer_fraction {
                 if !comp.force_field.is_kick() {
                     return Err(
@@ -402,12 +381,9 @@ impl SimulationInput {
     fn normalized(&self) -> SimulationInput {
         let mut input = self.clone();
         let kind = input.ensemble;
-        for sys in &mut input.systems {
-            if kind != EnsembleKind::Npt {
+        if kind != EnsembleKind::Npt {
+            for sys in &mut input.systems {
                 sys.volume_change_probability = 0.0;
-            }
-            if kind != EnsembleKind::Muvt {
-                sys.swap_probability = 0.0;
             }
         }
         if kind != EnsembleKind::Gibbs {
@@ -421,7 +397,7 @@ impl SimulationInput {
     fn move_weight(&self) -> f64 {
         self.systems
             .iter()
-            .map(|s| s.translation_probability + s.volume_change_probability + s.swap_probability)
+            .map(|s| s.translation_probability + s.volume_change_probability)
             .sum::<f64>()
             + self.gibbs_volume_change_probability
             + self.gibbs_swap_probability
@@ -443,7 +419,6 @@ impl SimulationInput {
                 name: comp.name.clone(),
                 mass: comp.mass,
                 force_field,
-                fugacity: units::pressure_pa_to_kelvin_per_a3(comp.fugacity.unwrap_or(0.0)),
             });
         }
         Ok(Settings { input, components })

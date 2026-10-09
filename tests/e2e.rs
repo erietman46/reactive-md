@@ -225,22 +225,6 @@ fn npt_and_gibbs_change_their_volumes() {
 }
 
 #[test]
-#[cfg(feature = "muvt")]
-fn muvt_inserts_and_removes() {
-    // Argon gas at 1 bar and 87.3 K: <N> = beta f V = 1.06 in the box.
-    let short =
-        json!({ "NumberOfCycles": 400, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
-    let r = run("muvt", &example("muvt.json", &short));
-    let mean = r.csv("averages.csv").1[0][5];
-    assert!((0.5..2.0).contains(&mean), "<N> = {mean}");
-    for mv in ["insertion", "removal"] {
-        let line = r.stdout.lines().find(|l| l.starts_with(mv)).unwrap();
-        let accepted: u64 = line.split_whitespace().nth(3).unwrap().parse().unwrap();
-        assert!(accepted > 0, "{line}");
-    }
-}
-
-#[test]
 fn a_mixture_restarts_from_its_final_coordinates() {
     let short =
         json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });

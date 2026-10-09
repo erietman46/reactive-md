@@ -27,8 +27,6 @@ criterion = "0.8.2"
 default = []
 # `cargo run --features profiling`: the run writes flamegraph.svg.
 profiling = ["dep:pprof"]
-# The MuVT ensemble (insertions and removals, src/moves/swap.rs).
-muvt = []
 
 [lints.clippy]
 # The pedantic group (`cargo clippy-all`, the pre-commit hook), minus

@@ -1,6 +1,6 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "FORTRAN comparison, NpT: 512 Verlium at T* = 1.5, P* = 1.0 - the Verlet list always on - PROBLEMS: SwapProbability is set, but NPT has no swaps (ignored)",
+  "Description": "FORTRAN comparison, NpT: 512 Verlium at T* = 1.5, P* = 1.0 - the Verlet list always on",
   "Ensemble": "NPT",
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
@@ -19,8 +19,7 @@
       "TranslationProbability": 1.0,
       "MaximumDisplacement": 0.15,
       "VolumeChangeProbability": 0.005,
-      "MaximumVolumeChange": 27.0,
-      "SwapProbability": 1.0
+      "MaximumVolumeChange": 27.0
     }
   ],
   "Components": [

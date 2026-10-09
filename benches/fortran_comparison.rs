@@ -1,11 +1,10 @@
 //! Wall-clock comparison of the FORTRAN reference code and this Rust
-//! port, per accelerator level, over the four ensembles:
+//! port, per accelerator level, over the three ensembles:
 //!
 //! ```sh
 //! cargo bench --bench fortran_comparison                  # 3 runs per cell
 //! cargo bench --bench fortran_comparison -- 5             # 5 runs per cell
 //! cargo bench --bench fortran_comparison -- 1 nvt         # one ensemble
-//! cargo bench --bench fortran_comparison --features muvt   # + the muVT case
 //! cargo bench --bench fortran_comparison --features profiling # + a flamegraph
 //! MC_FORTRAN_RUNS=5 cargo bench --bench fortran_comparison
 //! ```
@@ -16,14 +15,14 @@
 //! # The cases and their accelerator regime
 //!
 //! The cases live in `examples/fortran-comparison/` - one directory
-//! per ensemble (`nvt`, `npt`, `muvt`, `gibbs`): each holds one
+//! per ensemble (`nvt`, `npt`, `gibbs`): each holds one
 //! RASPA3-style `input.json`, the single source of the run. The
 //! fixed-format FORTRAN `Input` is generated from it for every run
 //! ([`fortran_input`]: the same run converted to the reduced
 //! Lennard-Jones units of the FORTRAN code), so an edit of
 //! `input.json` changes both sides.
 //!
-//! All four cases run the same "Verlium" test fluid: a single
+//! All three cases run the same "Verlium" test fluid: a single
 //! Lennard-Jones component (`epsilon` = 100 K, `sigma` = 3 A,
 //! cut-off `Rcut = 2.5 sigma`), 512 particles per box at a reduced
 //! density `rho* = 0.5` (a 30.24 A box), the reduced temperature
@@ -96,13 +95,8 @@ use std::time::Instant;
 
 /// The ensembles with a matched FORTRAN/Rust input pair, see the
 /// module docs. The name is also the directory under
-/// `examples/fortran-comparison/`. The muVT case runs only with the
-/// cargo feature `muvt`
-/// (`cargo bench --bench fortran_comparison --features muvt`).
-#[cfg(not(feature = "muvt"))]
+/// `examples/fortran-comparison/`.
 const CASES: &[&str] = &["nvt", "npt", "gibbs"];
-#[cfg(feature = "muvt")]
-const CASES: &[&str] = &["nvt", "npt", "muvt", "gibbs"];
 
 /// The accelerator levels the Rust binary runs at: the `MaxWalkLevel`
 /// written into the run's copy of the input, and the label of the
@@ -171,13 +165,6 @@ fn fortran_input(json: &str, case: &str) -> String {
             sys.volume_change_probability,
             sys.maximum_volume_change,
             sys.external_pressure,
-        ),
-        EnsembleKind::Muvt => (
-            3,
-            sys.swap_probability,
-            0.0,
-            0.0,
-            comp.fugacity.unwrap_or(0.0),
         ),
         EnsembleKind::Gibbs => (
             4,

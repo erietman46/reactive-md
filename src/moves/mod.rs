@@ -8,7 +8,6 @@
 //! |---------------------|---------------|--------------------------|------------------|
 //! | translation         | one box       | `translation.rs`         | `move.f`         |
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
-//! | insertion, removal  | one box (MuVT)| `swap.rs`                | `swap_add.f`, `swap_rem.f` |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
 //!
@@ -21,8 +20,6 @@ use crate::system::Ensemble;
 pub mod accept;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
-#[cfg(feature = "muvt")]
-pub mod swap;
 pub mod translation;
 pub mod volume_change;
 
@@ -90,15 +87,13 @@ pub enum Move {
     /// A particle of any box (weighted by the boxes' probabilities).
     Translation,
     VolumeChange(usize),
-    Insertion(usize),
-    Removal(usize),
     GibbsVolumeChange,
     GibbsSwap,
 }
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
-    /// the volume changes, the swaps, the translations.
+    /// the volume changes, the Gibbs swap, the translations.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
         let volume = (0..n).map(|b| {
@@ -107,20 +102,12 @@ impl Ensemble {
                 self.systems[b].volume_change.probability,
             )
         });
-        let swaps = (0..n).flat_map(|b| {
-            let sys = &self.systems[b];
-            [
-                (Move::Insertion(b), sys.insertion.probability),
-                (Move::Removal(b), sys.removal.probability),
-            ]
-        });
         let translation: f64 = self.systems.iter().map(|s| s.translation.probability).sum();
         volume
             .chain([(
                 Move::GibbsVolumeChange,
                 self.gibbs_volume_change.probability,
             )])
-            .chain(swaps)
             .chain([
                 (Move::GibbsSwap, self.gibbs_swap.probability),
                 (Move::Translation, translation),
@@ -150,14 +137,6 @@ impl Ensemble {
         match mv {
             Move::Translation => self.translation(),
             Move::VolumeChange(b) => self.volume_change(b),
-            #[cfg(feature = "muvt")]
-            Move::Insertion(b) => self.insertion(b),
-            #[cfg(feature = "muvt")]
-            Move::Removal(b) => self.removal(b),
-            #[cfg(not(feature = "muvt"))]
-            Move::Insertion(_) | Move::Removal(_) => {
-                unreachable!("insertions and removals need the cargo feature muvt")
-            }
             Move::GibbsVolumeChange => self.gibbs_volume_change(),
             Move::GibbsSwap => self.gibbs_swap(),
         }
@@ -240,7 +219,7 @@ mod tests {
                 Move::GibbsVolumeChange => counts[0] += 1,
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
-                other => panic!("{other:?} has no weight"),
+                other @ Move::VolumeChange(_) => panic!("{other:?} has no weight"),
             }
         }
         // Weights 0.5 : 0.5 : 2.

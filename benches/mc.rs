@@ -87,12 +87,6 @@ fn moves(c: &mut Criterion) {
         ens.gibbs_volume_change();
     });
     bench(c, "gibbs_swap", 2, |ens, _| ens.gibbs_swap());
-    #[cfg(feature = "muvt")]
-    bench(c, "insertion_removal", 1, |ens, _| {
-        ens.components[0].fugacity = 1.0e-3;
-        ens.insertion(0);
-        ens.removal(0);
-    });
 }
 
 fn sampling(c: &mut Criterion) {

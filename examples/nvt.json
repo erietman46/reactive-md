@@ -1,6 +1,6 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "Liquid argon in NVT at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored); VolumeChangeProbability and MaximumVolumeChange are set, but NVT has no volume changes (ignored); SwapProbability is set, but NVT has no swaps (ignored)",
+  "Description": "Liquid argon in NVT at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored); VolumeChangeProbability and MaximumVolumeChange are set, but NVT has no volume changes (ignored)",
   "Ensemble": "NVT",
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
@@ -14,8 +14,7 @@
       "TranslationProbability": 1.0,
       "MaximumDisplacement": 2.0,
       "VolumeChangeProbability": 0.05,
-      "MaximumVolumeChange": 2000.0,
-      "SwapProbability": 1.0
+      "MaximumVolumeChange": 2000.0
     }
   ],
   "Components": [

@@ -166,8 +166,8 @@ before it.
 
 The stdout report has the sections `Input` (the validated input as
 JSON), `Initial State`, `Equilibration` (after the initialization
-cycles: attempts, acceptance and maximum step of every move, and
-whether its step was adjusted), `Production` (a table with one line per
+cycles: attempts, acceptance and maximum step of every move, and how
+often its step was adjusted), `Production` (a table with one line per
 `PrintFrequency` cycles: the cycle, then per box the mean density,
 energy, virial and pressure of those cycles), `Averages`, `Moves` (the same for the
 production cycles, whose counts start at zero), `Final State` and

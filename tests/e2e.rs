@@ -401,9 +401,10 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
         panic!("one translation row per phase\n{}", r.stdout);
     };
     assert!(r.stdout.contains("=== Equilibration ==="));
-    // move, box, attempted, accepted, acceptance_percent, max_step, adjusted
+    // move, box, attempted, accepted, acceptance_percent, max_step,
+    // adjustments: one per window of more than 5000 trials.
     assert_eq!(equilibration[2], "10800");
-    assert_eq!(equilibration[6], "yes");
+    assert_eq!(equilibration[6], "2");
     assert_ne!(equilibration[5], "0.500000", "the step was adjusted");
     // The production counts start at zero; the step stays.
     assert_eq!((production.len(), production[2]), (6, "5400"));

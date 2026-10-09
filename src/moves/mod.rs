@@ -41,6 +41,8 @@ pub struct TrialMove {
     /// Accepted and attempted trials of the run.
     pub accepted: u64,
     pub attempted: u64,
+    /// The step adjustments of the run.
+    pub adjustments: u64,
     /// Accepted and attempted trials since the last step adjustment.
     window: [u64; 2],
 }
@@ -52,6 +54,7 @@ impl TrialMove {
             max_step,
             accepted: 0,
             attempted: 0,
+            adjustments: 0,
             window: [0; 2],
         }
     }
@@ -85,6 +88,7 @@ impl TrialMove {
             let factor = (2.0 * self.window[0] as f64 / self.window[1] as f64).clamp(0.5, 2.0);
             self.max_step = (factor * self.max_step).min(cap);
             self.window = [0; 2];
+            self.adjustments += 1;
         }
     }
 }
@@ -193,7 +197,7 @@ mod tests {
             m.window = [accepted, 6000];
             m.adjust(10.0);
             assert!((m.max_step - expected).abs() < 1e-12, "{accepted}");
-            assert_eq!(m.window, [0; 2]);
+            assert_eq!((m.window, m.adjustments), ([0; 2], 1));
         }
         // Not before the window is full; capped.
         let mut m = TrialMove::new(1.0, 0.5);

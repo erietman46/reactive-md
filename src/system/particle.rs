@@ -1,26 +1,25 @@
-//! The particles and their templates: [`Particle`] carries all
-//! particle-specific properties, [`Component`] is the template of the
+//! The particles and their templates: [`Particle`] carries the
+//! per-particle state, [`Component`] the properties shared by the
 //! particles of one species.
 
 use crate::potentials::ForceField;
 
-/// One particle: all particle-specific properties.
-#[derive(Debug, Clone)]
+/// One particle. Its name and force field are those of its component,
+/// `Ensemble::components[species]`.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Particle {
-    /// Name of the component this particle belongs to.
-    pub name: String,
-    /// Position `(x, y, z)` in Angstrom.
+    /// Position `(x, y, z)` in Angstrom, inside the primary box `[0, L)`.
     pub position: [f64; 3],
+    /// The box crossings per axis since the particle was created: the
+    /// unwrapped position is [`Particle::unwrapped`].
+    pub image: [i32; 3],
     /// Mass in amu.
     pub mass: f64,
-    /// The force field settings of this particle.
-    pub force_field: ForceField,
-    /// The index of the component (species) this particle belongs to,
-    /// into the ensemble's `components` and the systems'
-    /// `pair_potentials` table.
+    /// The index of the component (species) of this particle, into
+    /// `Ensemble::components` and `System::pair_potentials`.
     pub species: usize,
-    /// The committed coordination number of the current configuration
-    /// (Kick potentials, see `crate::coordination`; 0 otherwise).
+    /// The committed coordination number (Kick potentials, see
+    /// `crate::coordination`; 0 otherwise).
     pub cn_old: f64,
     /// The trial coordination number of the move in progress; equal to
     /// `cn_old` outside a move.
@@ -28,30 +27,18 @@ pub struct Particle {
 }
 
 impl Particle {
-    /// A particle of component `name` (species `species`) at
-    /// `position`, with unit mass and force field `force_field`.
-    pub fn new(
-        name: &str,
-        position: [f64; 3],
-        force_field: ForceField,
-        species: usize,
-    ) -> Particle {
-        Particle {
-            name: name.to_string(),
-            position,
-            mass: 1.0,
-            force_field,
-            species,
-            cn_old: 0.0,
-            cn_new: 0.0,
-        }
+    /// The unwrapped position in a box of edge `bl`: `position + bl *
+    /// image`. Positions and box scale together under the volume moves,
+    /// so the current box length converts consistently.
+    pub fn unwrapped(&self, bl: f64) -> [f64; 3] {
+        [0, 1, 2].map(|k| self.position[k] + bl * f64::from(self.image[k]))
     }
 }
 
-/// The single molecular component: the template of its particles.
+/// One species: the properties shared by its particles.
 #[derive(Debug, Clone)]
 pub struct Component {
-    /// Component name (used as the atom name in the coordinate files).
+    /// Component name (the atom name in the coordinate files).
     pub name: String,
     /// Mass in amu.
     pub mass: f64,
@@ -60,24 +47,13 @@ pub struct Component {
 }
 
 impl Component {
-    /// The component `name` with unit mass and the default Lennard-Jones
-    /// force field.
-    pub fn new(name: &str) -> Component {
-        Component {
-            name: name.to_string(),
-            mass: 1.0,
-            force_field: ForceField::default(),
-        }
-    }
-
-    /// A particle of this component (species `species`) at `position`:
-    /// it carries the name, mass and force field of the component.
+    /// A particle of this component (species `species`) at `position`,
+    /// inside the primary box.
     pub fn make_particle(&self, position: [f64; 3], species: usize) -> Particle {
         Particle {
-            name: self.name.clone(),
             position,
+            image: [0; 3],
             mass: self.mass,
-            force_field: self.force_field.clone(),
             species,
             cn_old: 0.0,
             cn_new: 0.0,
@@ -90,25 +66,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn particle_new_sets_the_properties() {
-        let ff = ForceField::lennard_jones(0.5, 2.0, 3.0);
-        let p = Particle::new("Xe", [1.0, 2.0, 3.0], ff.clone(), 0);
-        assert_eq!(p.name, "Xe");
+    fn components_make_particles_of_their_species() {
+        let component = Component {
+            name: "Xe".to_string(),
+            mass: 131.29,
+            force_field: ForceField::default(),
+        };
+        let p = component.make_particle([1.0, 2.0, 3.0], 2);
         assert_eq!(p.position, [1.0, 2.0, 3.0]);
-        assert_eq!(p.mass, 1.0);
-        assert_eq!(p.force_field, ff);
+        assert_eq!(p.image, [0; 3]);
+        assert_eq!(p.mass, 131.29);
+        assert_eq!(p.species, 2);
     }
 
     #[test]
-    fn component_makes_particles_in_its_own_image() {
-        let mut component = Component::new("LJ");
-        component.mass = 2.0;
-        component.force_field = ForceField::lennard_jones(0.5, 2.0, 3.0);
-        let p = component.make_particle([0.0; 3], 0);
-        assert_eq!(p.name, "LJ");
-        assert_eq!(p.mass, 2.0);
-        assert_eq!(p.force_field, component.force_field);
-        // The default component is the pure LJ fluid.
-        assert_eq!(Component::new("LJ").force_field, ForceField::default());
+    fn unwrapped_adds_the_box_crossings() {
+        let mut p = Component {
+            name: "Ar".to_string(),
+            mass: 1.0,
+            force_field: ForceField::default(),
+        }
+        .make_particle([1.0, 2.0, 3.0], 0);
+        p.image = [1, -2, 0];
+        assert_eq!(p.unwrapped(10.0), [11.0, -18.0, 3.0]);
     }
 }

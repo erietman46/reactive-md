@@ -110,16 +110,12 @@ mod tests {
     #[test]
     fn pair_kernel_matches_the_reference_force_field() {
         // epart uses the precomputed species table; for a single species
-        // its entry is the kernel of the particles' own force field.
+        // its entry is the kernel of the component's force field.
         let s = test_ensemble(2, 8.0, 1.0, 1);
-        for i in 0..2 {
-            let ff = &s.systems[0].particles[i].force_field;
-            assert_eq!(
-                s.systems[0].pair_potentials[0][0],
-                ff.kernel(),
-                "particle {i}"
-            );
-        }
+        assert_eq!(
+            s.systems[0].pair_potentials[0][0],
+            s.components[0].force_field.kernel()
+        );
     }
 
     #[test]

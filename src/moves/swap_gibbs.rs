@@ -176,8 +176,7 @@ mod tests {
             .chain(s.systems[1].particles.iter())
             .next()
             .unwrap();
-        assert_eq!(p.name, "LJ");
-        assert_eq!(p.mass, 1.0);
+        assert_eq!((p.species, p.mass), (0, 1.0));
     }
 
     #[test]

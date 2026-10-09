@@ -1,7 +1,7 @@
 //! Test fixtures shared by the unit tests of the whole crate: small
 //! ensembles on a simple cubic lattice.
 
-use super::{Component, Ensemble, Particle};
+use super::{Component, Ensemble};
 use crate::neighbors::WalkMode;
 use crate::potentials::ForceField;
 use rand::RngExt;
@@ -29,10 +29,20 @@ pub fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
     positions
 }
 
+/// The pure Lennard-Jones fluid of the FORTRAN code (unit mass, epsilon
+/// and sigma; cut-off 2.5).
+pub fn lj() -> Component {
+    Component {
+        name: "LJ".to_string(),
+        mass: 1.0,
+        force_field: ForceField::default(),
+    }
+}
+
 /// A single-box ensemble with `npart` particles on a simple cubic
 /// lattice, box of edge `box_len`, temperature `temp`, RNG `seed`.
 pub fn test_ensemble(npart: usize, box_len: f64, temp: f64, seed: u32) -> Ensemble {
-    let mut e = Ensemble::new(&[box_len], temp, seed, &[Component::new("LJ")]);
+    let mut e = Ensemble::new(&[box_len], temp, seed, &[lj()]);
     for position in lattice(npart, box_len) {
         let particle = e.components[0].make_particle(position, 0);
         e.systems[0].add_particle(particle);
@@ -44,7 +54,7 @@ pub fn test_ensemble(npart: usize, box_len: f64, temp: f64, seed: u32) -> Ensemb
 /// particles in box 1, both boxes of edge `box_len`, temperature
 /// `temp`, RNG `seed`.
 pub fn test_gibbs_ensemble(n0: usize, n1: usize, box_len: f64, temp: f64, seed: u32) -> Ensemble {
-    let mut e = Ensemble::new(&[box_len, box_len], temp, seed, &[Component::new("LJ")]);
+    let mut e = Ensemble::new(&[box_len, box_len], temp, seed, &[lj()]);
     for position in lattice(n0, box_len) {
         let particle = e.components[0].make_particle(position, 0);
         e.systems[0].add_particle(particle);
@@ -106,12 +116,7 @@ pub fn argon(npart: usize, box_len: f64) -> Ensemble {
     };
     let mut ens = Ensemble::new(&[box_len], 87.3, 42, std::slice::from_ref(&component));
     for position in lattice(npart, box_len) {
-        ens.systems[0].add_particle(Particle::new(
-            "Ar",
-            position,
-            component.force_field.clone(),
-            0,
-        ));
+        ens.systems[0].add_particle(component.make_particle(position, 0));
     }
     ens
 }

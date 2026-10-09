@@ -296,14 +296,17 @@ pub fn print_initial_state(ens: &Ensemble) {
 
 /// Write one trajectory frame in Angstrom. Like the FORTRAN movie file
 /// the particles of box 2 are shifted along x (by box 1's edge plus a
-/// 10 A gap), so both Gibbs boxes are visible side by side. The FORTRAN
-/// x4 display scaling is dropped: it converted reduced units, and these
-/// coordinates are already in Angstrom.
+/// 10 A gap), so both Gibbs boxes are visible side by side. `unwrapped`
+/// writes the unwrapped positions (see [`crate::system::Particle::unwrapped`]).
 ///
 /// # Panics
 ///
 /// If writing the frame fails.
-pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemble) {
+pub fn write_trajectory_frame(
+    traject: &mut coords::TrajectoryFile,
+    ens: &Ensemble,
+    unwrapped: bool,
+) {
     let nbox = ens.nbox();
     let mut positions: Vec<[f64; 3]> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -313,9 +316,15 @@ pub fn write_trajectory_frame(traject: &mut coords::TrajectoryFile, ens: &Ensemb
         } else {
             0.0
         };
+        let bl = sys.box_.length();
         for p in &sys.particles {
-            positions.push([p.position[0] + dummy, p.position[1], p.position[2]]);
-            names.push(p.name.clone());
+            let at = if unwrapped {
+                p.unwrapped(bl)
+            } else {
+                p.position
+            };
+            positions.push([at[0] + dummy, at[1], at[2]]);
+            names.push(ens.components[p.species].name.clone());
         }
     }
     let lengths = if nbox == 2 {
@@ -765,7 +774,11 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &FileSpec) {
     let nbox = ens.nbox();
     for sys in &ens.systems {
         let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
-        let names: Vec<String> = sys.particles.iter().map(|p| p.name.clone()).collect();
+        let names: Vec<String> = sys
+            .particles
+            .iter()
+            .map(|p| ens.components[p.species].name.clone())
+            .collect();
         let path = coords::coord_file(&file.path, sys.id, nbox);
         coords::write_box_named(&path, file.format, &names, sys.box_.length(), &positions)
             .unwrap_or_else(|e| panic!("{e}"));

@@ -48,7 +48,7 @@ pub(crate) mod testing;
 
 pub use ensemble::Ensemble;
 pub use particle::{Component, Particle};
-pub use simulation_box::{SimulationBox, distance, distance2};
+pub use simulation_box::{SimulationBox, distance, distance2, wrap_into_box};
 
 use crate::coordination::CoordinationPenalty;
 use crate::neighbors::VerletList;
@@ -239,51 +239,49 @@ impl System {
         self.npart() as f64 / self.box_.volume()
     }
 
-    /// The largest cut-off radius among the particles of this system
-    /// (0.0 when the system is empty).
+    /// The largest cut-off radius of the species pairs; no pair's
+    /// cut-off exceeds it (Lorentz-Berthelot takes the smaller one).
     pub fn max_cutoff(&self) -> f64 {
-        self.particles
+        self.pair_potentials
             .iter()
-            .map(|p| p.force_field.cutoff())
+            .flatten()
+            .map(PairPotential::cutoff)
             .fold(0.0, f64::max)
+    }
+
+    /// Wrap every position into the primary box, counting the crossings
+    /// in the particle images (for configurations read from disk).
+    pub fn wrap_positions(&mut self) {
+        let bl = self.box_.length();
+        for p in &mut self.particles {
+            wrap_into_box(&mut p.position, &mut p.image, bl);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::potentials::ForceField;
+    use crate::system::testing::lj;
 
     #[test]
     fn system_starts_empty_and_counts_particles() {
-        let mut s = System::new(1, 8.0, &[Component::new("LJ")]);
+        let mut s = System::new(1, 8.0, &[lj()]);
         assert_eq!(s.id, 1);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.etotal, 0.0);
-        assert_eq!(s.vtotal, 0.0);
-        assert_eq!(s.max_cutoff(), 0.0);
-        s.add_particle(Particle::new("LJ", [0.0; 3], ForceField::default(), 0));
-        s.add_particle(Particle::new(
-            "LJ",
-            [1.0; 3],
-            ForceField::lennard_jones(1.0, 1.0, 3.0),
-            0,
-        ));
+        assert_eq!(s.max_cutoff(), 2.5);
+        s.add_particle(lj().make_particle([0.0; 3], 0));
+        s.add_particle(lj().make_particle([1.0; 3], 0));
         assert_eq!(s.npart(), 2);
         assert_eq!(s.density(), 2.0 / 512.0);
-        assert_eq!(s.max_cutoff(), 3.0);
     }
 
     #[test]
     fn remove_particle_keeps_the_array_contiguous() {
-        let mut s = System::new(0, 8.0, &[Component::new("LJ")]);
+        let mut s = System::new(0, 8.0, &[lj()]);
         for i in 0..3 {
-            s.add_particle(Particle::new(
-                "LJ",
-                [f64::from(i); 3],
-                ForceField::default(),
-                0,
-            ));
+            s.add_particle(lj().make_particle([f64::from(i); 3], 0));
         }
         let removed = s.remove_particle(0);
         assert_eq!(removed.position, [0.0; 3]);
@@ -291,5 +289,16 @@ mod tests {
         // The last particle moved into the removed slot.
         assert_eq!(s.particles[0].position, [2.0; 3]);
         assert_eq!(s.particles[1].position, [1.0; 3]);
+    }
+
+    #[test]
+    fn wrap_positions_keeps_the_unwrapped_positions() {
+        let mut s = System::new(0, 10.0, &[lj()]);
+        s.add_particle(lj().make_particle([-1.0, 12.0, 5.0], 0));
+        s.wrap_positions();
+        let p = &s.particles[0];
+        assert_eq!(p.position, [9.0, 2.0, 5.0]);
+        assert_eq!(p.image, [-1, 1, 0]);
+        assert_eq!(p.unwrapped(10.0), [-1.0, 12.0, 5.0]);
     }
 }

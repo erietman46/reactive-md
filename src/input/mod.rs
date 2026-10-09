@@ -357,6 +357,12 @@ pub struct SimulationInput {
     /// (`FinalCoordinateFile`, the restart point) are always written.
     #[serde(default = "default_trajectory_file")]
     pub trajectory_file: Option<String>,
+    /// Write unwrapped positions (position + L * image) to the movie
+    /// trajectory, so particles crossing the box faces move
+    /// continuously; `false` writes the positions inside the box.
+    /// Default `true`.
+    #[serde(default = "default_true")]
+    pub unwrapped_trajectory: bool,
     /// Explicit format for `TrajectoryFile` when its extension does not
     /// determine one.
     #[serde(default)]
@@ -600,10 +606,11 @@ impl SimulationInput {
             .components
             .iter()
             .map(|comp| {
-                let mut component = Component::new(&comp.name);
-                component.mass = comp.mass;
-                component.force_field = comp.force_field.to_force_field()?;
-                Ok(component)
+                Ok(Component {
+                    name: comp.name.clone(),
+                    mass: comp.mass,
+                    force_field: comp.force_field.to_force_field()?,
+                })
             })
             .collect::<Result<_, String>>()?;
         let nparts: Vec<usize> = self
@@ -641,6 +648,7 @@ impl SimulationInput {
             adjust_move_sizes: self.adjust_move_sizes,
             sample_frequency: self.sample_frequency,
             trajectory_frequency: self.trajectory_frequency,
+            unwrapped_trajectory: self.unwrapped_trajectory,
             nparts,
             initial_dimer_fraction: first.initial_dimer_fraction,
             initialize_from_scratch: self.initialize_from_scratch,
@@ -752,6 +760,8 @@ pub struct Settings {
     pub trajectory: Option<FileSpec>,
     /// One trajectory frame (movie file and `output.h5`) every N cycles.
     pub trajectory_frequency: usize,
+    /// Unwrapped positions in the movie trajectory.
+    pub unwrapped_trajectory: bool,
     /// File the final coordinates are written to.
     pub final_coordinates: FileSpec,
     pub box1: f64,

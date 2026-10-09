@@ -199,7 +199,6 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::Component;
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
 
     /// All particle positions of the ensemble, box by box.
@@ -212,7 +211,7 @@ mod tests {
 
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 42, &[Component::new("LJ")]);
+        let mut s = Ensemble::new(&[8.0], 1.0, 42, &[crate::system::testing::lj()]);
         s.init(&[27]);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
@@ -340,7 +339,7 @@ mod tests {
 
     #[test]
     fn empty_system_initializes_cleanly() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 1, &[Component::new("LJ")]);
+        let mut s = Ensemble::new(&[8.0], 1.0, 1, &[crate::system::testing::lj()]);
         s.init(&[0]);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);

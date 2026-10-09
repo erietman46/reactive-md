@@ -179,7 +179,6 @@ impl Ensemble {
 mod tests {
     use super::{muvt_insertion_factor, muvt_removal_factor};
     use crate::moves::testing::refresh;
-    use crate::potentials::ForceField;
     use crate::system::testing::{
         check_kick_running_state, check_running_energy, test_kick_ensemble,
     };
@@ -217,8 +216,7 @@ mod tests {
         assert_eq!(s.systems[0].npart(), s.npart());
         assert!(s.npart() > 0);
         for p in &s.systems[0].particles {
-            assert_eq!(p.name, "LJ");
-            assert_eq!(p.force_field, ForceField::default());
+            assert_eq!(p.species, 0);
             for c in p.position {
                 assert!((0.0..=8.0).contains(&c));
             }
@@ -315,9 +313,9 @@ mod tests {
         assert!(av[0] > 0.0, "insertions must be accepted");
         assert!(s.systems[0].npart_of_species(0) > 4, "Ar must be inserted");
         assert!(s.systems[0].npart_of_species(1) > 4, "Xe must be inserted");
-        // Every inserted particle carries the name of its species.
+        // Every inserted particle carries the mass of its species.
         for p in &s.systems[0].particles {
-            assert!(p.name == "Ar" || p.name == "Xe");
+            assert_eq!(p.mass, s.components[p.species].mass);
         }
         check_running_energy(&s, 1e-8, "muVT");
     }

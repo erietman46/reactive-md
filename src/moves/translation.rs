@@ -7,7 +7,7 @@
 
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
-use crate::system::Ensemble;
+use crate::system::{Ensemble, wrap_into_box};
 
 /// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
 #[inline]
@@ -62,17 +62,9 @@ impl Ensemble {
         let bl = self.systems[isys].box_.length();
 
         let old = self.systems[isys].particles[ipart].position;
-        let mut new = old;
-
-        // Put back in the box.
-        for (c, d) in new.iter_mut().zip([dx, dy, dz]) {
-            *c += d;
-            if *c < 0.0 {
-                *c += bl;
-            } else if *c > bl {
-                *c -= bl;
-            }
-        }
+        let mut new = [old[0] + dx, old[1] + dy, old[2] + dz];
+        let mut crossings = [0; 3];
+        wrap_into_box(&mut new, &mut crossings, bl);
 
         // The pair energy is gathered over the Verlet-list neighbors of
         // the particle instead of all particles (the trial displacement
@@ -111,7 +103,11 @@ impl Ensemble {
             sys.vtotal += virnew - virold;
 
             sys.note_accepted_move(ipart, dist);
-            sys.particles[ipart].position = new;
+            let p = &mut sys.particles[ipart];
+            p.position = new;
+            for (image, k) in p.image.iter_mut().zip(crossings) {
+                *image += k;
+            }
             sys.coordination_commit();
         } else {
             self.systems[isys].coordination_restore();
@@ -194,6 +190,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn crossings_are_counted_in_the_image() {
+        // One free particle: every move is accepted. The unwrapped
+        // position never jumps by a box length, the wrapped one stays
+        // inside the box, and the walk crosses the faces.
+        let mut s = test_ensemble(1, 8.0, 1.0, 3);
+        let mut av = [0.0; 2];
+        let mut before = s.systems[0].particles[0].unwrapped(8.0);
+        for _ in 0..2000 {
+            s.translation(&mut av, 1.5);
+            let p = &s.systems[0].particles[0];
+            let now = p.unwrapped(8.0);
+            for k in 0..3 {
+                assert!((now[k] - before[k]).abs() <= 1.5 + 1e-12);
+                assert!((0.0..8.0).contains(&p.position[k]));
+            }
+            before = now;
+        }
+        assert_eq!(av[0], 2000.0);
+        assert_ne!(s.systems[0].particles[0].image, [0; 3]);
     }
 
     #[test]

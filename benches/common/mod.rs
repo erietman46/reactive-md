@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use mc::potentials::ForceField;
-use mc::system::{Component, Ensemble, Particle};
+use mc::system::{Component, Ensemble};
 
 /// The first `npart` points of a simple cubic lattice in a box of edge
 /// `box_len` (Angstrom).
@@ -50,12 +50,7 @@ pub fn argon_ensemble_in(box_len: f64, nbox: usize, nper_box: usize) -> Ensemble
     let mut ens = Ensemble::new(&lengths, 87.3, 42, std::slice::from_ref(&component));
     for sys in &mut ens.systems {
         for position in lattice(nper_box, box_len) {
-            sys.add_particle(Particle::new(
-                "Ar",
-                position,
-                component.force_field.clone(),
-                0,
-            ));
+            sys.add_particle(component.make_particle(position, 0));
         }
     }
     ens

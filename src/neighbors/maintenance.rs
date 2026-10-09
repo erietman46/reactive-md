@@ -18,24 +18,12 @@ fn push_neighbor(neighbors: &mut Vec<u32>, soa: &[f64], i: usize, j: usize, r2li
 }
 
 impl System {
-    /// The largest cut-off radius among the species pairs of this
-    /// system (the pair table is small, so this is cheap). The list
-    /// radius is derived from it; no pair's cut-off exceeds it, since
-    /// Lorentz-Berthelot mixing takes the smaller of the two.
-    pub fn max_pair_cutoff(&self) -> f64 {
-        self.pair_potentials
-            .iter()
-            .flatten()
-            .map(super::super::potentials::PairPotential::cutoff)
-            .fold(0.0, f64::max)
-    }
-
     /// The Verlet list policy of the pair list for trial displacements
     /// of at most `delta` per axis (see [`VerletList::policy`]). Returns
     /// `(radius, threshold)`.
     pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
         self.verlet
-            .policy(self.max_pair_cutoff(), self.box_.length(), delta)
+            .policy(self.max_cutoff(), self.box_.length(), delta)
     }
 
     /// The Verlet list radius of the current policy (see
@@ -60,7 +48,7 @@ impl System {
             return;
         }
         let bl = self.box_.length();
-        let rcut = self.max_pair_cutoff();
+        let rcut = self.max_cutoff();
         self.verlet.ensure(&self.particles, bl, rcut, delta);
         if let Some(pen) = self.coordination {
             self.verlet_coord

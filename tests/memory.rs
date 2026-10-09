@@ -179,11 +179,10 @@ fn allocations_and_leaks_of_the_simulation_loops() {
             &[23.4],
             87.3,
             42,
-            &[{
-                let mut c = Component::new("Ar");
-                c.mass = 39.948;
-                c.force_field = ForceField::lennard_jones(119.8, 3.405, 8.5);
-                c
+            &[Component {
+                name: "Ar".to_string(),
+                mass: 39.948,
+                force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
             }],
         );
         ens.init(&[256]);

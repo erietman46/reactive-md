@@ -81,7 +81,6 @@ impl System {
 mod tests {
     use crate::neighbors::WalkMode;
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
-    use crate::system::Particle;
     use crate::system::testing::{argon, jitter};
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
     use crate::system::{Component, Ensemble};
@@ -243,12 +242,7 @@ mod tests {
         let mut ens = argon(64, 60.0);
         jitter(&mut ens, &mut Mt::new(9), 2.0);
         ens.systems[0].ensure_neighbor_list(0.5);
-        ens.systems[0].add_particle(Particle::new(
-            "Ar",
-            [3.0, 3.0, 3.0],
-            ForceField::lennard_jones(119.8, 3.405, 8.5),
-            0,
-        ));
+        ens.systems[0].add_particle(ens.components[0].make_particle([3.0, 3.0, 3.0], 0));
         assert!(!ens.systems[0].verlet.valid);
         assert!(ens.systems[0].verlet.grid_valid);
         let sys = &ens.systems[0];

@@ -1,9 +1,9 @@
-//! The geometry of one simulation box (the FORTRAN array `Box`), and the
-//! minimum-image distances in a cubic box.
+//! The cubic simulation box, the minimum-image distances and the wrap
+//! into the primary box.
 
 /// The minimum-image distance squared between `a` and `b` in a cubic box
-/// of edge `bl` (positions inside the box). The shift is the FORTRAN
-/// one: a component beyond half the box is moved by one box length.
+/// of edge `bl`. Both positions lie in the primary box `[0, bl)`, so a
+/// component beyond half the box is moved by exactly one box length.
 #[inline]
 pub fn distance2(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
     let half = 0.5 * bl;
@@ -15,6 +15,10 @@ pub fn distance2(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
         } else if d < -half {
             d += bl;
         }
+        debug_assert!(
+            d.abs() <= half * (1.0 + 1e-12),
+            "a position outside the box"
+        );
         r2 += d * d;
     }
     r2
@@ -26,35 +30,44 @@ pub fn distance(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
     distance2(a, b, bl).sqrt()
 }
 
-/// The simulation box of a system (the FORTRAN array `Box`).
+/// Wrap `position` into the primary box `[0, bl)`, adding the crossings
+/// to `image`: `position + bl * image` is unchanged.
+pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [i32; 3], bl: f64) {
+    for (x, img) in position.iter_mut().zip(image.iter_mut()) {
+        let mut w = x.rem_euclid(bl);
+        // rem_euclid of a value just below zero can round up to bl.
+        if w >= bl {
+            w = 0.0;
+        }
+        *img += ((*x - w) / bl).round() as i32;
+        *x = w;
+    }
+}
+
+/// A cubic simulation box.
 #[derive(Debug, Clone)]
 pub struct SimulationBox {
-    /// Box lengths `(x, y, z)`. The simulation is cubic, so all three are
-    /// equal; they are kept as an array to make the three lengths explicit.
-    pub lengths: [f64; 3],
+    /// The edge length in Angstrom.
+    length: f64,
 }
 
 impl SimulationBox {
-    /// A cubic box with `length` in all three directions.
     pub fn new(length: f64) -> SimulationBox {
-        SimulationBox {
-            lengths: [length; 3],
-        }
+        SimulationBox { length }
     }
 
-    /// The box length (`x = y = z`; only meaningful for a cubic box).
+    /// The edge length in Angstrom.
     pub fn length(&self) -> f64 {
-        self.lengths[0]
+        self.length
     }
 
-    /// The box volume `x * y * z` (FORTRAN `Box**3`).
+    /// The volume in cubic Angstrom.
     pub fn volume(&self) -> f64 {
-        self.lengths[0] * self.lengths[1] * self.lengths[2]
+        self.length * self.length * self.length
     }
 
-    /// Change the length of the cubic box in all three directions.
     pub fn set_length(&mut self, length: f64) {
-        self.lengths = [length; 3];
+        self.length = length;
     }
 }
 
@@ -63,13 +76,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn simulation_box_is_cubic_and_computes_volume() {
+    fn the_box_is_cubic() {
         let mut b = SimulationBox::new(8.0);
-        assert_eq!(b.lengths, [8.0; 3]);
         assert_eq!(b.length(), 8.0);
         assert_eq!(b.volume(), 512.0);
         b.set_length(9.0);
-        assert_eq!(b.lengths, [9.0; 3]);
         assert_eq!(b.volume(), 729.0);
     }
 
@@ -84,5 +95,27 @@ mod tests {
             distance2([8.0, 1.0, 2.0], [0.5, 7.0, 3.0], 9.0),
             distance2([0.5, 7.0, 3.0], [8.0, 1.0, 2.0], 9.0)
         );
+    }
+
+    #[test]
+    fn the_wrap_keeps_the_unwrapped_position() {
+        let bl = 10.0;
+        for x in [-25.0, -10.0, -1e-17, -0.5, 0.0, 3.0, 9.999, 10.0, 31.5] {
+            let mut position = [x, 0.5, 9.0];
+            let mut image = [2, 0, -1];
+            let before = x + bl * 2.0;
+            wrap_into_box(&mut position, &mut image, bl);
+            assert!(
+                (0.0..bl).contains(&position[0]),
+                "{x} wrapped to {}",
+                position[0]
+            );
+            assert!(
+                (position[0] + bl * f64::from(image[0]) - before).abs() < 1e-12,
+                "{x}"
+            );
+            assert_eq!((position[1], image[1]), (0.5, 0));
+            assert_eq!((position[2], image[2]), (9.0, -1));
+        }
     }
 }

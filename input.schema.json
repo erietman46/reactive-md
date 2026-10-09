@@ -139,6 +139,11 @@
       "default": 1,
       "minimum": 0
     },
+    "UnwrappedTrajectory": {
+      "description": "Write unwrapped positions (position + L * image) to the movie\ntrajectory, so particles crossing the box faces move\ncontinuously; `false` writes the positions inside the box.\nDefault `true`.",
+      "type": "boolean",
+      "default": true
+    },
     "WriteRadial": {
       "description": "Write the radial distribution function (the `radial` output):\nthe histogram of the pairs of box 1 inside the largest pair\ncut-off. The cut-off does not depend on the box, so this is\nvalid in every ensemble - including the ones with volume moves\n(NPT, Gibbs) and insertions/removals (MuVT); the table is\nnormalized with the final box and particle count.",
       "type": "boolean",

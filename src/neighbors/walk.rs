@@ -171,7 +171,7 @@ impl System {
     /// penalty, which never builds the list).
     fn walk_cutoff(&self, kind: ListKind) -> f64 {
         match kind {
-            ListKind::Pair => self.max_pair_cutoff(),
+            ListKind::Pair => self.max_cutoff(),
             ListKind::Coordination => self.coordination.map_or(f64::INFINITY, |pen| pen.cutoff),
         }
     }
@@ -624,7 +624,7 @@ mod tests {
         let sys = &mut ens.systems[0];
         let position = sys.particles[0].position;
         let bx = sys.box_.length();
-        let rcut = sys.max_pair_cutoff();
+        let rcut = sys.max_cutoff();
         let accepted = |mode: WalkMode| {
             let mut found = Vec::new();
             sys.for_each_candidate(mode, Some(0), position, ListKind::Pair, |j| {
@@ -651,7 +651,7 @@ mod tests {
         let mut ens = listed();
         let sys = &mut ens.systems[0];
         let bx = sys.box_.length();
-        let rcut = sys.max_pair_cutoff();
+        let rcut = sys.max_cutoff();
         let accepted = |mode: WalkMode| {
             let mut found = Vec::new();
             sys.for_each_candidate_pair(mode, ListKind::Pair, 1.0, |i, j| {

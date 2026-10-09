@@ -138,7 +138,7 @@ impl RadialSampler {
     /// `0..rcut` with respect to the first system (`rcut` its largest
     /// pair cut-off).
     pub fn reset(&mut self, ens: &Ensemble) {
-        let rmax = ens.systems[0].max_pair_cutoff();
+        let rmax = ens.systems[0].max_cutoff();
         self.hist.reset(rmax);
     }
 
@@ -278,7 +278,7 @@ mod tests {
         assert!(!ens.systems[0].verlet.grid_valid);
 
         // The expected counts: every pair inside the cut-off, by hand.
-        let rcut = ens.systems[0].max_pair_cutoff();
+        let rcut = ens.systems[0].max_cutoff();
         let bl = ens.systems[0].box_.length();
         let npart = ens.systems[0].npart();
         let mut expected = 0.0;

@@ -245,6 +245,7 @@ pub fn run(input: &Settings) {
                 let particle = ens.components[species].make_particle(pos, species);
                 ens.systems[b].add_particle(particle);
             }
+            ens.systems[b].wrap_positions();
         }
 
         let min_len = ens
@@ -482,7 +483,7 @@ pub fn run(input: &Settings) {
         // alone does not keep them in memory.
         if icycle.is_multiple_of(input.trajectory_frequency) {
             if let Some(traject) = traject.as_mut() {
-                report::write_trajectory_frame(traject, &ens);
+                report::write_trajectory_frame(traject, &ens, input.unwrapped_trajectory);
             }
             if input.output_format.hdf5() {
                 h5_frames.push(report::TrajectoryFrame {

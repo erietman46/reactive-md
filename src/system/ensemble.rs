@@ -105,12 +105,11 @@ impl Ensemble {
 mod tests {
     use super::*;
     use crate::potentials::ForceField;
-    use crate::system::Particle;
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
 
     #[test]
     fn ensemble_holds_one_system_per_box() {
-        let e = Ensemble::new(&[8.0, 9.0], 0.5, 42, &[Component::new("LJ")]);
+        let e = Ensemble::new(&[8.0, 9.0], 0.5, 42, &[crate::system::testing::lj()]);
         assert_eq!(e.nbox(), 2);
         assert_eq!(e.npart(), 0);
         assert_eq!(e.systems[0].id, 0);
@@ -134,11 +133,9 @@ mod tests {
     }
 
     #[test]
-    fn max_cutoff_is_the_largest_over_all_particles() {
-        let mut e = test_ensemble(0, 8.0, 1.0, 1);
-        assert_eq!(e.max_cutoff(), 0.0);
-        let particle = Particle::new("LJ", [0.0; 3], ForceField::lennard_jones(1.0, 1.0, 4.0), 0);
-        e.systems[0].add_particle(particle);
-        assert_eq!(e.max_cutoff(), 4.0);
+    fn max_cutoff_is_the_largest_pair_cutoff() {
+        // Empty or not, the pair table sets it.
+        let e = test_ensemble(0, 8.0, 1.0, 1);
+        assert_eq!(e.max_cutoff(), 2.5);
     }
 }

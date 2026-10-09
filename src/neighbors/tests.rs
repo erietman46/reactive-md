@@ -10,7 +10,7 @@ use crate::potentials::ForceField;
 use crate::system::testing::{
     argon, check_running_energy, jitter, lattice, liquid_box, test_ensemble, test_mixture_ensemble,
 };
-use crate::system::{Component, Ensemble, Particle};
+use crate::system::{Component, Ensemble};
 use rand::RngExt;
 use rand_mt::Mt;
 
@@ -43,7 +43,7 @@ fn list_neighbors(sys: &System, i: usize) -> Vec<u32> {
 fn radius_covers_cutoff_and_skin() {
     let ens = argon(2, 60.0); // large box: the threshold is uncapped
     let sys = &ens.systems[0];
-    assert_eq!(sys.max_pair_cutoff(), 8.5);
+    assert_eq!(sys.max_cutoff(), 8.5);
     // The exact skin bound: radius = rcut + 2*threshold + tmax.
     let (radius, threshold) = sys.verlet_policy(0.5);
     assert_eq!(threshold, VerletList::DEFAULT_SKIN_MOVES * SQRT_3 * 0.5);
@@ -56,7 +56,7 @@ fn radius_covers_cutoff_and_skin() {
     assert!((threshold - (0.5 * 23.4 - 8.5 - SQRT_3 * 0.5) / 2.0).abs() < 1e-12);
     // The mix takes the smaller cut-off, so no pair exceeds the max.
     let mixed = test_mixture_ensemble(&[(1, 1)], 20.0, 200.0, 1);
-    assert_eq!(mixed.systems[0].max_pair_cutoff(), 8.5);
+    assert_eq!(mixed.systems[0].max_cutoff(), 8.5);
 }
 
 #[test]
@@ -249,12 +249,7 @@ fn insertion_removal_and_volume_change_invalidate() {
 
     // An insertion dirties the index-based list, but the grid folds
     // the new particle in O(1) - and every probe stays correct.
-    ens.systems[0].add_particle(Particle::new(
-        "Ar",
-        [1.0, 1.0, 1.0],
-        ForceField::lennard_jones(119.8, 3.405, 8.5),
-        0,
-    ));
+    ens.systems[0].add_particle(ens.components[0].make_particle([1.0, 1.0, 1.0], 0));
     assert!(!ens.systems[0].verlet.valid);
     assert!(ens.systems[0].verlet.grid_valid);
     {
@@ -402,6 +397,7 @@ fn a_muvt_style_insertion_removal_cycle_stays_correct_on_the_grid() {
 
     let mut rng = Mt::new(5);
     let bl = ens.systems[0].box_.length();
+    let component = ens.components[0].clone();
     for step in 0..600 {
         ens.systems[0].ensure_neighbor_list(0.5);
         let sys = &mut ens.systems[0];
@@ -411,12 +407,7 @@ fn a_muvt_style_insertion_removal_cycle_stays_correct_on_the_grid() {
                 rng.random::<f64>() * bl,
                 rng.random::<f64>() * bl,
             ];
-            sys.add_particle(Particle::new(
-                "Ar",
-                position,
-                ForceField::lennard_jones(119.8, 3.405, 8.5),
-                0,
-            ));
+            sys.add_particle(component.make_particle(position, 0));
             // The insertion probe must see the whole system
             // (grid + list dirty is fine).
             let (v_c, u_c) = sys.epart(position, None, 0, WalkMode::Auto);
@@ -843,12 +834,7 @@ fn argon_boxes(counts: &[usize], box_len: f64, seed: u32) -> Ensemble {
             for c in &mut position {
                 *c = (*c + (jitter.random::<f64>() - 0.5) * 2.0).rem_euclid(box_len);
             }
-            ens.systems[b].add_particle(Particle::new(
-                "Ar",
-                position,
-                component.force_field.clone(),
-                0,
-            ));
+            ens.systems[b].add_particle(component.make_particle(position, 0));
         }
     }
     ens

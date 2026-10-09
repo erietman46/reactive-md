@@ -193,13 +193,6 @@ pub fn run(settings: &Settings) {
     let json = input.record(seed);
     report::header("Input");
     println!("{json}");
-    if coords::FileFormat::from_path(&input.final_coordinate_file) == Some(coords::FileFormat::Pdb)
-    {
-        println!(
-            "Warning FinalCoordinateFile !!! PDB keeps three decimals: a restart from {} loses precision",
-            input.final_coordinate_file
-        );
-    }
 
     let mut ens = initial_ensemble(settings, seed);
     report::header("Initial State");

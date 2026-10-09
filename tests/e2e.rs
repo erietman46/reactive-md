@@ -544,7 +544,12 @@ fn pdb_files_are_written_and_read() {
             &json!({ "TrajectoryFile": "traject.pdb", "FinalCoordinateFile": "coordnew.pdb" }),
         ),
     );
-    assert!(first.stdout.contains("Warning FinalCoordinateFile !!!"));
+    assert!(
+        first
+            .stdout
+            .contains("\"FinalCoordinateFile\": \"coordnew.pdb\""),
+        "the used settings are recorded"
+    );
     let text = std::fs::read_to_string(first.dir.join("traject.pdb")).unwrap();
     assert_eq!(text.matches("CRYST1").count(), 100);
     let restart = workdir("pdb_restart");

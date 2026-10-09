@@ -34,6 +34,10 @@ fn unit_weight() -> f64 {
     1.0
 }
 
+fn print_frequency() -> usize {
+    10_000
+}
+
 fn restart_file() -> String {
     "coordold.xyz".to_string()
 }
@@ -97,6 +101,11 @@ pub struct SimulationInput {
     /// files), `HDF5` (`output.h5`) or `Both` (the default).
     #[serde(default)]
     pub output_format: OutputFormat,
+    /// Print the running block averages of the production (density,
+    /// energy and virial of every box) to stdout: one line per block of
+    /// this many production cycles. Default 10000.
+    #[serde(default = "print_frequency")]
+    pub print_frequency: usize,
     /// Write the `equilibration` table: the `results` columns during
     /// the initialization cycles. Default `true`.
     #[serde(default = "yes")]
@@ -284,6 +293,7 @@ impl SimulationInput {
             );
         }
         for (key, frequency) in [
+            ("PrintFrequency", self.print_frequency),
             ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),
             ("TrajectoryFrequency", self.trajectory_frequency),

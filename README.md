@@ -112,6 +112,7 @@ Every output has a switch and a frequency:
 | Key | Default | Output |
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
+| `PrintFrequency` | 10000 | stdout: the block averages of density, energy and virial, one line per N production cycles |
 | `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `equilibration`: the `results` columns, one row every N initialization cycles |
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `results`: one row every N production cycles |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group |
@@ -166,7 +167,9 @@ before it.
 The stdout report has the sections `Input` (the validated input as
 JSON), `Initial State`, `Equilibration` (after the initialization
 cycles: attempts, acceptance and maximum step of every move, and
-whether its step was adjusted), `Averages`, `Moves` (the same for the
+whether its step was adjusted), `Production` (a table with one line per
+`PrintFrequency` cycles: the cycle, then per box the mean density,
+energy and virial of those cycles), `Averages`, `Moves` (the same for the
 production cycles, whose counts start at zero), `Final State` and
 `Energy Check` (the running energy, virial and coordination against full
 recomputations).

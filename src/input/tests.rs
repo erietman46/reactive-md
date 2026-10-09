@@ -83,6 +83,7 @@ fn a_minimal_input_takes_every_default() {
         ],
         [1; 8]
     );
+    assert_eq!(input.print_frequency, 10_000);
     assert!(input.write_results && input.write_trajectory && input.unwrapped_trajectory);
     assert!(
         !(input.write_widom
@@ -195,6 +196,7 @@ fn every_check_names_its_key() {
             r#"{ "EquilibrationFrequency": 0 }"#,
             "Error EquilibrationFrequency !!!",
         ),
+        (r#"{ "PrintFrequency": 0 }"#, "Error PrintFrequency !!!"),
         (r#"{ "ResultsFrequency": 0 }"#, "Error ResultsFrequency !!!"),
         (
             r#"{ "TrajectoryFrequency": 0 }"#,

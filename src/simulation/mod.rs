@@ -10,7 +10,8 @@
 //! `EquilibrationFrequency`-th); during the production cycles the
 //! sampling (each sampler every `<Name>Frequency`-th) and a `results` row (every
 //! `ResultsFrequency`-th); in both a trajectory frame (every
-//! `TrajectoryFrequency`-th). `mc.f` samples after every trial move; the
+//! `TrajectoryFrequency`-th). The production prints the block averages
+//! of density, energy and virial (every `PrintFrequency` cycles). `mc.f` samples after every trial move; the
 //! cycle convention is RASPA's.
 
 pub mod init;
@@ -205,6 +206,7 @@ pub fn run(settings: &Settings) {
 
     let mut output = create_output(input, &ens, json);
     let mut samplers = Samplers::new(input, &ens);
+    let mut block = report::BlockAverages::new(&ens, input.print_frequency);
 
     let mut clock = std::time::Instant::now();
     let ninit = input.number_of_initialization_cycles;
@@ -227,6 +229,13 @@ pub fn run(settings: &Settings) {
             }
         } else {
             let production = cycle - ninit;
+            if production == 1 {
+                report::header("Production");
+                println!("{}", block.header());
+            }
+            if let Some(line) = block.add(&ens, cycle) {
+                println!("{line}");
+            }
             samplers.sample(&mut ens, production);
             if input.write_results && production.is_multiple_of(input.results_frequency) {
                 output.row("results", &results_row(&ens, cycle));
@@ -244,6 +253,9 @@ pub fn run(settings: &Settings) {
         }
     }
     let seconds = clock.elapsed().as_secs_f64();
+    if let Some(line) = block.finish(input.number_of_cycles) {
+        println!("{line}");
+    }
 
     let tables = samplers.tables(&ens);
     report::header("Averages");

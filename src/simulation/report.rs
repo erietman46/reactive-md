@@ -205,6 +205,87 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     println!("wall_time_s          : {}", cell(seconds));
 }
 
+/// The running block averages of the production, printed as a table
+/// with one line per block of `every` cycles: the cycle, then per box the
+/// mean density, energy and virial (pair plus coordination) of the
+/// block's cycles. Fixed column widths (the cycle up to 12 digits, the
+/// values in scientific notation) keep the lines aligned as they stream.
+pub struct BlockAverages {
+    every: usize,
+    names: Vec<String>,
+    sums: Vec<f64>,
+    count: usize,
+}
+
+/// The width of the cycle column and of every value column.
+const CYCLE_WIDTH: usize = 12;
+const VALUE_WIDTH: usize = 16;
+
+impl BlockAverages {
+    pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
+        let mut names = Vec::new();
+        for q in ["density_box{}_per_A3", "energy_box{}_K", "virial_box{}_K"] {
+            names.extend((1..=ens.nbox()).map(|b| q.replace("{}", &b.to_string())));
+        }
+        BlockAverages {
+            every,
+            sums: vec![0.0; names.len()],
+            names,
+            count: 0,
+        }
+    }
+
+    /// The values averaged per cycle.
+    fn values(ens: &Ensemble) -> Vec<f64> {
+        let mut values: Vec<f64> = ens.systems.iter().map(System::density).collect();
+        values.extend(ens.systems.iter().map(|s| s.etotal));
+        values.extend(ens.systems.iter().map(|s| s.vtotal + s.vcoord));
+        values
+    }
+
+    /// The header and its rule.
+    pub fn header(&self) -> String {
+        let mut line = format!("{:>CYCLE_WIDTH$}", "cycle");
+        for name in &self.names {
+            let w = VALUE_WIDTH.max(name.len() + 2);
+            let _ = write!(line, "{name:>w$}");
+        }
+        format!("{line}\n{}", "-".repeat(line.len()))
+    }
+
+    /// One table line: `cycle` and the block means.
+    fn line(&self, cycle: usize, means: &[f64]) -> String {
+        let mut line = format!("{cycle:>CYCLE_WIDTH$}");
+        for (name, x) in self.names.iter().zip(means) {
+            let w = VALUE_WIDTH.max(name.len() + 2);
+            let _ = write!(line, "{:>w$}", format!("{x:.6e}"));
+        }
+        line
+    }
+
+    /// Add the state after `cycle`; the line of a full block, if this
+    /// cycle completes one.
+    pub fn add(&mut self, ens: &Ensemble, cycle: usize) -> Option<String> {
+        for (sum, x) in self.sums.iter_mut().zip(Self::values(ens)) {
+            *sum += x;
+        }
+        self.count += 1;
+        (self.count == self.every).then(|| self.close(cycle))
+    }
+
+    /// The line of the partial block at the end of the run, if any.
+    pub fn finish(&mut self, cycle: usize) -> Option<String> {
+        (self.count > 0).then(|| self.close(cycle))
+    }
+
+    fn close(&mut self, cycle: usize) -> String {
+        let means: Vec<f64> = self.sums.iter().map(|s| s / self.count as f64).collect();
+        self.sums.fill(0.0);
+        self.count = 0;
+        self.line(cycle, &means)
+    }
+}
+
 /// The end-of-run check: the running energy, virial and coordination of
 /// every box against full recomputations.
 pub fn print_energy_check(ens: &Ensemble) {
@@ -251,6 +332,7 @@ pub fn print_energy_check(ens: &Ensemble) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::testing::{ensemble, lj};
 
     #[test]
     fn diff_is_a_percentage_unless_the_exact_value_is_zero() {
@@ -258,6 +340,32 @@ mod tests {
         assert_eq!(diff_percent(101.0, 100.0), 1.0);
         assert!(diff_percent(1e-14, 0.0).is_nan());
         assert_eq!(diff_percent(0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn block_lines_average_their_cycles_and_stay_aligned() {
+        let mut ens = ensemble(&[lj()], &[&[4], &[2]], 8.0, 2.0, 1);
+        let mut block = BlockAverages::new(&ens, 2);
+        let header = block.header();
+        let width = header.lines().next().unwrap().len();
+        assert!(header.starts_with("       cycle  density_box1_per_A3  density_box2_per_A3"));
+        ens.systems[0].etotal = 1.0;
+        assert_eq!(block.add(&ens, 99_999_999), None);
+        ens.systems[0].etotal = 3.0;
+        let line = block.add(&ens, 100_000_000).unwrap();
+        assert_eq!(line.len(), width);
+        let fields: Vec<f64> = line
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
+        assert_eq!(fields[0], 1.0e8);
+        assert_eq!(fields[1], 4.0 / 512.0);
+        assert_eq!(fields[3], 2.0, "the mean energy of box 1");
+        // A partial block at the end; none after it.
+        let line = block.add(&ens, 100_000_001);
+        assert!(line.is_none());
+        assert_eq!(block.finish(100_000_001).unwrap().len(), width);
+        assert_eq!(block.finish(100_000_001), None);
     }
 
     #[test]

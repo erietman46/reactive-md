@@ -410,6 +410,44 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
 }
 
 #[test]
+fn the_production_prints_block_averages() {
+    // 80 production cycles in blocks of 30: lines at 50 and 80, the
+    // partial block at 100.
+    let r = run(
+        "block_averages",
+        &input(BASE, &json!({ "PrintFrequency": 30 })),
+    );
+    let table: Vec<&str> = r
+        .stdout
+        .lines()
+        .skip_while(|l| !l.contains("= Production ="))
+        .skip(1)
+        .take_while(|l| !l.is_empty() && !l.starts_with('='))
+        .collect();
+    assert_eq!(
+        table[0].split_whitespace().collect::<Vec<_>>(),
+        [
+            "cycle",
+            "density_box1_per_A3",
+            "energy_box1_K",
+            "virial_box1_K"
+        ]
+    );
+    let cycles: Vec<&str> = table[2..]
+        .iter()
+        .map(|l| l.split_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(cycles, ["50", "80", "100"]);
+    assert!(
+        table.iter().all(|l| l.len() == table[0].len()),
+        "{table:#?}"
+    );
+    let density: f64 = table[2].split_whitespace().nth(1).unwrap().parse().unwrap();
+    // Seven significant digits of the fixed volume NVT density.
+    assert!((density / (108.0 / 17.6f64.powi(3)) - 1.0).abs() < 1e-6);
+}
+
+#[test]
 fn one_format_at_a_time_and_the_switches_off() {
     // One format at a time; the switches off.
     let csv = run(

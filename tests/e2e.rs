@@ -264,6 +264,7 @@ fn every_output_is_written_in_both_formats() {
             "cycle",
             "density_box1_per_A3",
             "energy_per_particle_box1_K",
+            "virial_box1_K",
             "pressure_box1_Pa"
         ]
     );
@@ -361,7 +362,7 @@ fn the_samplers_sample_only_the_production_cycles() {
     let mut none = samplers.clone();
     merge(&mut none, &json!({ "NumberOfInitializationCycles": 100 }));
     let r = run("samplers_equilibration_only", &input(BASE, &none));
-    assert_eq!(r.csv("averages.csv").1[0][5], 0.0, "npart");
+    assert_eq!(r.csv("averages.csv").1[0][6], 0.0, "npart");
     for file in ["radial.csv", "radial_long.csv"] {
         assert!(r.csv(file).1.iter().all(|row| row[1].is_nan()), "{file}");
     }
@@ -369,7 +370,7 @@ fn the_samplers_sample_only_the_production_cycles() {
     let mut one = samplers;
     merge(&mut one, &json!({ "NumberOfInitializationCycles": 99 }));
     let r = run("samplers_one_production_cycle", &input(BASE, &one));
-    assert_eq!(r.csv("averages.csv").1[0][5], 108.0, "npart");
+    assert_eq!(r.csv("averages.csv").1[0][6], 108.0, "npart");
     for file in ["radial.csv", "radial_long.csv"] {
         let g: Vec<f64> = r.csv(file).1.iter().map(|row| row[1]).collect();
         assert!(
@@ -430,7 +431,8 @@ fn the_production_prints_block_averages() {
             "cycle",
             "density_box1_per_A3",
             "energy_box1_K",
-            "virial_box1_K"
+            "virial_box1_K",
+            "pressure_box1_Pa"
         ]
     );
     let cycles: Vec<&str> = table[2..]

@@ -92,13 +92,15 @@ fn read_restart(ens: &mut Ensemble, file: &str) {
     }
 }
 
-/// The columns of the `equilibration` and `results` tables: per box the density, the energy per particle,
-/// the pressure and (Kick potentials) the mean coordination number.
+/// The columns of the `equilibration` and `results` tables: per box the
+/// density, the energy per particle, the virial, the pressure and (Kick
+/// potentials) the mean coordination number.
 fn results_table(ens: &Ensemble) -> Table {
     let mut names = vec!["cycle".to_string()];
     let mut quantities = vec![
         "density_box{}_per_A3",
         "energy_per_particle_box{}_K",
+        "virial_box{}_K",
         "pressure_box{}_Pa",
     ];
     if ens.systems[0].coordination.is_some() {
@@ -119,6 +121,7 @@ fn results_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
             .iter()
             .map(|s| s.etotal / 0.5f64.max(s.npart() as f64)),
     );
+    row.extend(ens.systems.iter().map(crate::system::System::virial));
     row.extend(
         ens.systems
             .iter()

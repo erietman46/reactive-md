@@ -6,6 +6,7 @@ use crate::io::table::{Table, rounded};
 use crate::moves::TrialMove;
 use crate::neighbors::WalkMode;
 use crate::system::{Ensemble, System};
+use crate::units;
 use std::fmt::Write as _;
 
 /// Print a section header: the title centered in a 60-character rule.
@@ -129,6 +130,9 @@ pub fn print_state(ens: &Ensemble) {
     t.of("density_per_A3", ens, System::density);
     t.of("energy_K", ens, |s| s.etotal);
     t.of("virial_K", ens, |s| s.vtotal);
+    t.of("pressure_Pa", ens, |s| {
+        units::kelvin_per_a3_to_pressure_pa(s.pressure(ens.beta))
+    });
     if ens.systems[0].coordination.is_some() {
         t.of("coordination", ens, System::mean_coordination);
     }
@@ -207,8 +211,8 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
 
 /// The running block averages of the production, printed as a table
 /// with one line per block of `every` cycles: the cycle, then per box the
-/// mean density, energy and virial (pair plus coordination) of the
-/// block's cycles. Fixed column widths (the cycle up to 12 digits, the
+/// mean density, energy, virial (pair plus coordination) and pressure
+/// of the block's cycles. Fixed column widths (the cycle up to 12 digits, the
 /// values in scientific notation) keep the lines aligned as they stream.
 pub struct BlockAverages {
     every: usize,
@@ -224,7 +228,12 @@ const VALUE_WIDTH: usize = 16;
 impl BlockAverages {
     pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
         let mut names = Vec::new();
-        for q in ["density_box{}_per_A3", "energy_box{}_K", "virial_box{}_K"] {
+        for q in [
+            "density_box{}_per_A3",
+            "energy_box{}_K",
+            "virial_box{}_K",
+            "pressure_box{}_Pa",
+        ] {
             names.extend((1..=ens.nbox()).map(|b| q.replace("{}", &b.to_string())));
         }
         BlockAverages {
@@ -239,7 +248,12 @@ impl BlockAverages {
     fn values(ens: &Ensemble) -> Vec<f64> {
         let mut values: Vec<f64> = ens.systems.iter().map(System::density).collect();
         values.extend(ens.systems.iter().map(|s| s.etotal));
-        values.extend(ens.systems.iter().map(|s| s.vtotal + s.vcoord));
+        values.extend(ens.systems.iter().map(System::virial));
+        values.extend(
+            ens.systems
+                .iter()
+                .map(|s| units::kelvin_per_a3_to_pressure_pa(s.pressure(ens.beta))),
+        );
         values
     }
 

@@ -112,12 +112,12 @@ Every output has a switch and a frequency:
 | Key | Default | Output |
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
-| `PrintFrequency` | 10000 | stdout: the block averages of density, energy and virial, one line per N production cycles |
+| `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N production cycles |
 | `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `equilibration`: the `results` columns, one row every N initialization cycles |
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `results`: one row every N production cycles |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group |
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
-| (always), `AveragesFrequency` | 1 | `averages`: energy, pressure, density, volume, particles per box |
+| (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
 | `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
 | `WriteRadial`, `RadialFrequency` | `false`, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
 | `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (NVT) |
@@ -135,8 +135,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `equilibration.csv`, `results.csv` | the initialization and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K`, `pressure_box<k>_Pa` (and `coordination_box<k>` for Kick) |
-| `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
+| `equilibration.csv`, `results.csv` | the initialization and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K`, `virial_box<k>_K`, `pressure_box<k>_Pa` (and `coordination_box<k>` for Kick) |
+| `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `radial.csv`, `radial_long.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
 | `traject.xyz` | the movie; Gibbs box 2 next to box 1 |
@@ -169,7 +169,7 @@ JSON), `Initial State`, `Equilibration` (after the initialization
 cycles: attempts, acceptance and maximum step of every move, and
 whether its step was adjusted), `Production` (a table with one line per
 `PrintFrequency` cycles: the cycle, then per box the mean density,
-energy and virial of those cycles), `Averages`, `Moves` (the same for the
+energy, virial and pressure of those cycles), `Averages`, `Moves` (the same for the
 production cycles, whose counts start at zero), `Final State` and
 `Energy Check` (the running energy, virial and coordination against full
 recomputations).
@@ -181,6 +181,10 @@ the Metropolis factor is `exp(-dU / T)`. Pressures are Pascal outside
 and `Kelvin / Angstrom^3` inside, where `P V` is an energy.
 `units::ReducedUnits` converts to the reduced Lennard-Jones units of the
 FORTRAN code.
+
+The virial `W` (pair plus coordination) is an energy, in Kelvin. The
+pressure is the ideal gas plus the virial term, `P = N kT / V + W /
+(3V)`, written in Pascal.
 
 ## Testing
 

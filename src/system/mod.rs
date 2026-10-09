@@ -128,11 +128,16 @@ impl System {
         self.npart() as f64 / self.box_.volume()
     }
 
-    /// The pressure `N kT / V + W / (3V)` in Kelvin / Angstrom^3 at
-    /// `beta = 1 / kT`, `W` the pair and coordination virial.
+    /// The virial `W` in Kelvin: pair plus coordination.
+    pub fn virial(&self) -> f64 {
+        self.vtotal + self.vcoord
+    }
+
+    /// The pressure in Kelvin / Angstrom^3 at `beta = 1 / kT`: the ideal
+    /// gas `N kT / V` plus the virial term `W / (3V)`.
     pub fn pressure(&self, beta: f64) -> f64 {
         let volume = self.box_.volume();
-        self.npart() as f64 / (beta * volume) + (self.vtotal + self.vcoord) / (3.0 * volume)
+        self.npart() as f64 / (beta * volume) + self.virial() / (3.0 * volume)
     }
 
     /// The largest cut-off of the species pairs; no pair's cut-off

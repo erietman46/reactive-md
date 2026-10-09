@@ -1,5 +1,6 @@
 //! Port of the averages of `FORTRAN_SMIT_VLUGT/Source/sample.f`: the mean
-//! energy, pressure, density, volume and particle counts of every box.
+//! energy, virial, pressure, density, volume and particle counts of
+//! every box.
 
 use crate::io::table::Table;
 use crate::system::Ensemble;
@@ -7,16 +8,17 @@ use crate::units;
 
 /// The quantities summed per box (internal units).
 const ENERGY: usize = 0;
-const PRESSURE: usize = 1;
-const DENSITY: usize = 2;
-const VOLUME: usize = 3;
-const NPART: usize = 4;
+const VIRIAL: usize = 1;
+const PRESSURE: usize = 2;
+const DENSITY: usize = 3;
+const VOLUME: usize = 4;
+const NPART: usize = 5;
 
 /// The running sums of the averages.
 pub struct Averages {
     samples: f64,
-    /// Per box: energy, pressure, density, volume, particles.
-    sums: Vec<[f64; 5]>,
+    /// Per box: energy, virial, pressure, density, volume, particles.
+    sums: Vec<[f64; 6]>,
     /// Per box and species: particles.
     species: Vec<Vec<f64>>,
 }
@@ -25,7 +27,7 @@ impl Averages {
     pub fn new(ens: &Ensemble) -> Averages {
         Averages {
             samples: 0.0,
-            sums: vec![[0.0; 5]; ens.nbox()],
+            sums: vec![[0.0; 6]; ens.nbox()],
             species: vec![vec![0.0; ens.components.len()]; ens.nbox()],
         }
     }
@@ -38,6 +40,7 @@ impl Averages {
             .zip(self.sums.iter_mut().zip(&mut self.species))
         {
             sums[ENERGY] += sys.etotal;
+            sums[VIRIAL] += sys.virial();
             sums[PRESSURE] += sys.pressure(ens.beta);
             sums[DENSITY] += sys.density();
             sums[VOLUME] += sys.box_.volume();
@@ -48,7 +51,7 @@ impl Averages {
         }
     }
 
-    /// One row per box: `box`, `energy_K`, `pressure_Pa`,
+    /// One row per box: `box`, `energy_K`, `virial_K`, `pressure_Pa`,
     /// `density_per_A3`, `volume_A3`, `npart`, and `npart_<name>` per
     /// component of a mixture.
     pub fn table(&self, ens: &Ensemble) -> Table {
@@ -56,6 +59,7 @@ impl Averages {
         let mut names: Vec<String> = [
             "box",
             "energy_K",
+            "virial_K",
             "pressure_Pa",
             "density_per_A3",
             "volume_A3",
@@ -73,6 +77,7 @@ impl Averages {
             let mut row = vec![
                 (b + 1) as f64,
                 sums[ENERGY] / n,
+                sums[VIRIAL] / n,
                 units::kelvin_per_a3_to_pressure_pa(sums[PRESSURE] / n),
                 sums[DENSITY] / n,
                 sums[VOLUME] / n,
@@ -105,6 +110,7 @@ mod tests {
             [
                 "box",
                 "energy_K",
+                "virial_K",
                 "pressure_Pa",
                 "density_per_A3",
                 "volume_A3",
@@ -113,11 +119,12 @@ mod tests {
         );
         assert_eq!(t.columns[0], [1.0, 2.0]);
         assert!((t.columns[1][0] - ens.systems[0].etotal).abs() < 1e-12);
+        assert!((t.columns[2][0] - ens.systems[0].virial()).abs() < 1e-12);
         let p = units::kelvin_per_a3_to_pressure_pa(ens.systems[1].pressure(ens.beta));
-        assert!((t.columns[2][1] - p).abs() < 1e-9 * p.abs());
-        assert_eq!(t.columns[3], [4.0 / 512.0, 2.0 / 512.0]);
-        assert_eq!(t.columns[4], [512.0, 512.0]);
-        assert_eq!(t.columns[5], [4.0, 2.0]);
+        assert!((t.columns[3][1] - p).abs() < 1e-9 * p.abs());
+        assert_eq!(t.columns[4], [4.0 / 512.0, 2.0 / 512.0]);
+        assert_eq!(t.columns[5], [512.0, 512.0]);
+        assert_eq!(t.columns[6], [4.0, 2.0]);
     }
 
     #[test]
@@ -126,7 +133,7 @@ mod tests {
         let mut a = Averages::new(&ens);
         a.sample(&mut ens);
         let t = a.table(&ens);
-        assert_eq!(&t.names[6..], ["npart_Ar", "npart_Xe"]);
-        assert_eq!((t.columns[6][0], t.columns[7][0]), (3.0, 1.0));
+        assert_eq!(&t.names[7..], ["npart_Ar", "npart_Xe"]);
+        assert_eq!((t.columns[7][0], t.columns[8][0]), (3.0, 1.0));
     }
 }

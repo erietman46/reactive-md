@@ -13,7 +13,9 @@
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
-//! in the `Ensemble`. The Metropolis test is `accept.rs` (`accept.f`).
+//! in the `Ensemble`. The step adjustment towards 50% acceptance is
+//! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
+//! each step (`adjust_<move>`) lives in the file of its move. The Metropolis test is `accept.rs` (`accept.f`).
 
 use crate::system::Ensemble;
 
@@ -143,19 +145,11 @@ impl Ensemble {
     }
 
     /// Adjust every maximum step towards 50% acceptance (once per
-    /// initialization cycle): displacements up to half the box edge,
-    /// volume changes up to 0.4 times the (smallest) box volume.
+    /// initialization cycle), each move with the cap of its own file.
     pub fn adjust_steps(&mut self) {
-        for sys in &mut self.systems {
-            sys.translation.adjust(0.5 * sys.box_.length());
-            sys.volume_change.adjust(0.4 * sys.box_.volume());
-        }
-        let smallest = self
-            .systems
-            .iter()
-            .map(|s| s.box_.volume())
-            .fold(f64::INFINITY, f64::min);
-        self.gibbs_volume_change.adjust(0.4 * smallest);
+        self.adjust_translation();
+        self.adjust_volume_change();
+        self.adjust_gibbs_volume_change();
     }
 
     /// Ensure fresh neighbor lists of box `isys` for its translations.

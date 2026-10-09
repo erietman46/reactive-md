@@ -26,6 +26,18 @@ pub fn gibbs_volume_change_factor(
 }
 
 impl Ensemble {
+    /// Adjust the maximum Gibbs volume change towards 50% acceptance,
+    /// capped at 0.4 times the smaller box volume.
+    pub fn adjust_gibbs_volume_change(&mut self) {
+        let cap = 0.4
+            * self
+                .systems
+                .iter()
+                .map(|s| s.box_.volume())
+                .fold(f64::INFINITY, f64::min);
+        self.gibbs_volume_change.adjust(cap);
+    }
+
     /// Exchange volume between the two boxes (FORTRAN `Subroutine
     /// Volume_Gibbs`).
     ///

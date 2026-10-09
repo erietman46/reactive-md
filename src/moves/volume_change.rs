@@ -25,6 +25,15 @@ pub fn volume_change_factor(
 }
 
 impl Ensemble {
+    /// Adjust the maximum volume change of every box towards 50%
+    /// acceptance, capped at 0.4 times its volume.
+    pub fn adjust_volume_change(&mut self) {
+        for sys in &mut self.systems {
+            let cap = 0.4 * sys.box_.volume();
+            sys.volume_change.adjust(cap);
+        }
+    }
+
     /// Change the volume of box `isys` (FORTRAN `Subroutine Volume_Npt`).
     ///
     /// # Panics

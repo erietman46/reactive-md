@@ -49,6 +49,15 @@ impl Ensemble {
         None
     }
 
+    /// Adjust the maximum displacement of every box towards 50%
+    /// acceptance, capped at half the box edge.
+    pub fn adjust_translation(&mut self) {
+        for sys in &mut self.systems {
+            let cap = 0.5 * sys.box_.length();
+            sys.translation.adjust(cap);
+        }
+    }
+
     /// Translate a random particle (FORTRAN `Subroutine Mcmove`).
     pub fn translation(&mut self) {
         let Some((isys, ipart)) = self.select_translation() else {

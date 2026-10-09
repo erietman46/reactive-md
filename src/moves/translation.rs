@@ -308,8 +308,7 @@ mod tests {
             let sys = &mut pair.systems[0];
             sys.particles[0].position = [0.5, 0.5, 0.5];
             sys.particles[1].position = [0.5 + r, 0.5, 0.5];
-            let energy = sys.etot(1.0, WalkMode::FullScan).1
-                + sys.coordination_energy(&sys.coordination_counts());
+            let energy = sys.energy_full_scan().1;
             r * r * (-pair.beta * energy).exp()
         };
         let integral = |w: &mut dyn FnMut(f64) -> f64, a: f64, b: f64| {

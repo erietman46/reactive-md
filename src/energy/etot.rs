@@ -1,11 +1,5 @@
-//! Port of `FORTRAN_SMIT_VLUGT/Source/etot.f`: the total energy of a box.
-//!
-//! One function, [`System::etot`], over the shared walk of
-//! `crate::neighbors::walk`: the plain O(N^2) scan over all pairs of
-//! `etot.f` - the exact reference, the audit path and the fallback -
-//! or, with [`WalkMode::Auto`], the gather over the Verlet list / the
-//! cell grid while their skin covers the probed rescale (the volume
-//! moves; see the module docs of `crate::neighbors`).
+//! Port of `FORTRAN_SMIT_VLUGT/Source/etot.f`: the energy of a whole
+//! box, a pair kernel over the all-pairs walk of `crate::neighbors`.
 
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_pairs;
@@ -13,43 +7,27 @@ use crate::system::System;
 use crate::system::distance2;
 
 impl System {
-    /// Start (or restart) the running energy from full scans: `vtotal`
-    /// and `etotal` from [`System::etot`], plus, for a Kick potential,
-    /// the coordination penalty of a full count (which also resets every
-    /// particle's coordination number and `vcoord`).
+    /// Start the running energy and virial from full scans (for a Kick
+    /// potential this also resets the coordination counts).
     pub fn reset_energy(&mut self) {
         let (v, e) = self.etot(1.0, WalkMode::FullScan);
         self.vtotal = v;
         self.etotal = e + self.coordination_reset();
     }
 
-    /// Compute the total energy and virial of this system, each
-    /// unordered pair once. Returns `(vir, upot)`.
-    ///
-    /// `scale` is the linear scale factor of the configuration probed
-    /// relative to the current one: the volume moves rescale the
-    /// positions (and the box) in place *before* computing the new
-    /// energy, so they pass their `df`; for the current configuration
-    /// pass `1.0`. Only the [`WalkMode::Auto`] walk uses it - the
-    /// rescale bound that decides whether the list / grid skin still
-    /// covers every contributing pair; the walk always reads the
-    /// current positions.
-    ///
-    /// `mode` selects the walk (the shared engine of
-    /// `crate::neighbors`): [`WalkMode::FullScan`] is the exact
-    /// reference scan of `etot.f` - the audit path, independent of
-    /// the list and the grid ([`WalkMode::List`]/[`WalkMode::Grid`]
-    /// also serve a single level, for the tests); [`WalkMode::Auto`]
-    /// runs the dynamic check: the gather over a *valid* list, the
-    /// same gather over a *live* cell grid (the grid stays current
-    /// through insertions and removals, which only dirty the list),
-    /// and the exact full scan whenever neither structure covers the
-    /// probed rescale - so the caller never has to worry. The caller
-    /// of the fast levels must have ensured a fresh list
-    /// ([`System::ensure_neighbor_list`]).
-    ///
-    /// The pair parameters come from the precomputed species table - no
-    /// mixing rules or cut-off constants are evaluated in this loop.
+    /// The energy and virial `(vir, energy)` from full scans: the pair
+    /// terms plus the coordination penalty of a full count. The
+    /// reference of the running `etotal` and `vtotal`.
+    pub fn energy_full_scan(&self) -> (f64, f64) {
+        let (v, e) = self.etot(1.0, WalkMode::FullScan);
+        let counts = self.coordination_counts(WalkMode::FullScan, 1.0);
+        (v, e + self.coordination_energy(&counts))
+    }
+
+    /// The energy and virial `(vir, upot)` of all pairs. `scale` is the
+    /// linear scale of the current positions relative to the list's
+    /// geometry (the volume moves rescale in place and pass their `df`;
+    /// otherwise `1.0`). [`WalkMode::Auto`] needs fresh lists.
     pub fn etot(&self, scale: f64, mode: WalkMode) -> (f64, f64) {
         let mut upot = 0.0;
         let mut vir = 0.0;
@@ -62,12 +40,8 @@ impl System {
             crate::neighbors::ListKind::Pair,
             scale,
             |i, j, pi, pj| {
-                // The precomputed kernel of the two species.
-                let pair = &self.pair_potentials[pi.species][pj.species];
-
                 let r2 = distance2(pi.position, pj.position, bx);
-
-                let (dvir, dupot) = pair.energy_virial(r2);
+                let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].energy_virial(r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -79,7 +53,7 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::neighbors::WalkMode;
+    use crate::neighbors::{ListKind, WalkLevel, WalkMode};
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
     use crate::system::testing::{argon, jitter};
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
@@ -209,17 +183,19 @@ mod tests {
         let mut ens = argon(64, 60.0);
         jitter(&mut ens, &mut Mt::new(9), 2.0);
         ens.systems[0].ensure_neighbor_list(0.5);
-        let sys = &ens.systems[0];
-        for mode in [WalkMode::Auto, WalkMode::List, WalkMode::Grid] {
-            let (v_l, u_l) = sys.etot(1.0, mode);
+        for level in [WalkLevel::List, WalkLevel::Grid] {
+            ens.systems[0].max_walk_level = level;
+            let sys = &ens.systems[0];
+            assert_eq!(sys.pair_level(ListKind::Pair, 1.0), level);
+            let (v_l, u_l) = sys.etot(1.0, WalkMode::Auto);
             let (v_f, u_f) = sys.etot(1.0, WalkMode::FullScan);
             assert!(
                 (u_l - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
-                "mode {mode:?}: {u_l} vs {u_f}"
+                "{level:?}: {u_l} vs {u_f}"
             );
             assert!(
                 (v_l - v_f).abs() < 1e-9 * (1.0 + v_f.abs()),
-                "mode {mode:?}: {v_l} vs {v_f}"
+                "{level:?}: {v_l} vs {v_f}"
             );
         }
 

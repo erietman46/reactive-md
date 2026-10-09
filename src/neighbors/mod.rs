@@ -1,188 +1,35 @@
-//! The cell-accelerated Verlet neighbor list (performance TODO item 3).
+//! The neighbor structures and every walk over particle pairs.
 //!
-//! `epart` scans all N particles of a system while only the ones within
-//! the cut-off contribute (~51 of 256 at liquid density). This module
-//! hosts, per [`System`], a Verlet list of all pairs closer than the
-//! list radius `rcut + skin`, so the pair energy of one particle reduces
-//! to a gather over its neighbors.
+//! Each [`System`] keeps a [`VerletList`] of all pairs within the list
+//! radius `rcut + 2 * threshold + sqrt(3) * delta` (`delta` the maximum
+//! displacement per axis), stored in CSR layout, plus the cell grid it
+//! is built from: doubly linked per-cell chains, cells of half the list
+//! radius, a `(2 * reach + 1)^3` stencil around a position. Kick systems
+//! keep a second list with the coordination switch as cut-off
+//! (`System::verlet_coord`). Both are derived state; the positions stay
+//! the single source of truth.
 //!
-//! The list lives on the [`System`] as `system.verlet` ([`VerletList`]):
+//! - **Freshness.** A list is fresh while its skin budget
+//!   `s * radius - 2 * displacement_max` (`s` the net linear scale of
+//!   the accepted volume moves since the rebuild) is at least
+//!   `radius - 2 * threshold`. [`System::ensure_neighbor_list`] rebuilds
+//!   when the budget is spent or the grid is dirty.
+//! - **Events.** An accepted displacement adds its length to the
+//!   particle's drift counter; an accepted volume move scales the budget
+//!   by `df` and keeps list and grid; an insertion or removal dirties the
+//!   index-based list and updates the grid in O(1).
+//! - **Self-off.** A list whose sphere covers more than
+//!   [`MAX_LIST_FRACTION`] of the box is not built (the walks fall back
+//!   to the full scan); a grid stencil covering more than
+//!   [`MAX_STENCIL_FRACTION`] of the box is not walked.
 //!
-//! - two flat arrays in a CSR layout, not per-particle `Vec`s:
-//!   `neighbors` (neighbor indices, in cell-sorted order so the gather
-//!   stays cache-friendly) and `offsets` (start of each particle's
-//!   neighbors - the per-particle counter);
-//! - a per-particle `displacement_since_rebuild` accumulator of |delta r|
-//!   of accepted moves (one add per acceptance) and its running maximum,
-//!   which triggers a rebuild when it exceeds the skin threshold;
-//! - a flat cell grid (the rebuild engine): the list is rebuilt by a
-//!   counting sort of the particles into cells of half the list
-//!   radius, so a `(2*reach+1)^3` stencil (reach = ceil(radius/cell))
-//!   covers the whole list sphere while scanning ~2.5x less candidates
-//!   than the classic cells-of-the-radius layout (its 27-cell cube
-//!   wraps six sphere volumes around every particle). A pure cell list
-//!   would lose at this scale (the cells hold more candidates than
-//!   there are particles); the cells are only the rebuild engine, the
-//!   list is what the hot loop gathers over.
-//!
-//! The positions stay the ground truth: the list is *derived*, rebuildable
-//! state (never a second source of truth).
-//!
-//! # Skin correctness
-//!
-//! A list built with radius `rlist` is valid while every particle has
-//! moved at most `threshold` (its accumulated displacement since the
-//! rebuild) - so the pair-distance error of a probe of an existing
-//! particle is at most `d_i + d_j <= 2 x threshold`. A *displacement
-//! trial* probes particle `i` at `position + t`, where `|t|` can reach
-//! `tmax = sqrt(3) * MaximumDisplacement` (the trial draws one
-//! `[-delta, delta]` offset per axis), which adds one more term:
-//!
-//! `rlist = rcut + 2 * threshold + tmax`
-//!
-//! so trial moves at `r_old +- delta` stay valid against the list
-//! without rebuilds. (The bare `rcut + 2 * MaximumDisplacement` skin of
-//! the original proposal under-counts the trial norm by `sqrt(3) - 1`;
-//! the formula above is the exact bound.)
-//!
-//! # The skin-rebuild trade-off
-//!
-//! The threshold is the amortization knob: a small threshold means a
-//! short neighbor list but frequent rebuilds, a large one the opposite.
-//! Two constraints shape it:
-//!
-//! - the trigger is a *global* maximum, and the counters accumulate
-//!   one accepted move at a time on random particles - so rebuilds
-//!   happen after roughly `N * threshold / <|delta r|>` acceptances,
-//!   and a threshold below one full-size move (`sqrt(3) * delta`, the
-//!   largest a single acceptance can add) would rebuild after almost
-//!   every other acceptance;
-//! - a list radius beyond half the box is pointless (it would hold
-//!   every pair already), so the threshold is capped at
-//!   `(box/2 - rcut - tmax) / 2`.
-//!
-//! The default is [`VerletList::DEFAULT_SKIN_MOVES`] full-size moves,
-//! measured on the displacement sweeps of the benchmark workload (see
-//! the tuning note in the repository README).
-//!
-//! # When the list is not worth it
-//!
-//! The skin pushes the list radius to a fixed fraction of the box: a
-//! trial displacement of `delta` per axis needs a skin of at least
-//! `3 * sqrt(3) * delta` no matter what. When the sphere of the list
-//! radius holds more than [`MAX_LIST_FRACTION`] of the box volume -
-//! a quarter to a half of all particles, as happens for large
-//! displacements relative to the cut-off (the reduced-unit comparison
-//! cases: `delta = 0.5 sigma` against `rcut = 2.5 sigma`) or for small
-//! boxes - the gather saves less than the rebuild costs, and the
-//! measured sweep is *slower* than the plain full scan. There the
-//! list disables itself: [`System::ensure_neighbor_list`] leaves it
-//! invalid and the walks of `walk.rs` fall back to the full scan, so
-//! the code runs at exactly its pre-list speed instead of a
-//! regression.
-//!
-//! An insertion probe (Widom, muVT/Gibbs swap) tests an arbitrary
-//! position with no displacement history of its own, so its error is
-//! just `d_j <= threshold` - well inside the same list sphere. It is
-//! served by the same cell grid: every
-//! particle that can interact with the probe was within
-//! `rcut + threshold <= radius <= reach * cell size` of it at build
-//! time, so the stencil around the probe finds it. Where the grid is
-//! too coarse to help (fewer than `2*reach+1` cells per dimension) the
-//! probe degenerates to the full scan of `epart`, which is what those
-//! sizes want anyway.
-//!
-//! # Invalidation
-//!
-//! Insertion and removal (muVT, Gibbs swaps) reorder the packed
-//! particle array, so they invalidate the index-based CSR list - but
-//! *not* the cell grid: [`System::note_inserted`] pushes the appended
-//! particle onto its cell chain and [`System::note_removed`] relinks
-//! the doubly linked chains in O(1) (the moved particle keeps its
-//! position and therefore its cell). A swap-heavy ensemble would
-//! otherwise rebuild per accepted swap - measured slower than the
-//! full scan - while with the live grid its probes run from the grid
-//! (a few times the list length, but far below the full scan) until
-//! the drift counters trigger the next rebuild anyway. Rebuilds are
-//! thus *geometry*-driven: a dirty grid (first build, disabled) or a
-//! spent drift budget.
-//!
-//! # Volume moves
-//!
-//! An accepted volume move no longer invalidates anything: a uniform
-//! rescale preserves the *membership* of the list and the grid. It
-//! scales every pair distance by `df` (the minimum image of a
-//! uniformly rescaled periodic box is the rescaled minimum image), it
-//! leaves the cell assignment untouched (`floor(p * nc / L)` is
-//! invariant when position and box length scale together), and the
-//! cell sizes scale with the box, so the stencil still covers the
-//! (rescaled) list sphere. What the rescale does spend is the *skin
-//! budget*: with `s` the net linear scale since the last rebuild
-//! ([`VerletList::volume_scale_since_rebuild`]) and the displacement
-//! counters an upper bound of the per-particle drift, a pair that is
-//! *not* in the list sits at least
-//!
-//! `s * radius - 2 * displacement_max`
-//!
-//! apart at the current geometry. Every probe is therefore valid as
-//! long as that bound stays above what the probe must see:
-//!
-//! - a trial displacement (its own offset adds `sqrt(3) * delta`):
-//!   `s * radius - 2 * displacement_max >= radius - 2 * threshold`
-//!   (with `s = 1` the plain displacement-maximum check);
-//! - a total energy of a uniformly rescaled configuration with scale
-//!   `scale` (`System::etot` with `WalkMode::Auto`, the volume moves): every
-//!   contributing pair is in the list as long as
-//!   `scale * (s * radius - 2 * displacement_max) >= rcut`.
-//!
-//! [`System::ensure_neighbor_list`] rebuilds when the first bound is
-//! spent; [`System::note_volume_accepted`] multiplies `s` and every
-//! displacement counter by `df` of the accepted move (a counter stays
-//! a valid upper bound of the true drift: the offsets it accumulated
-//! are scaled with the positions), so the volume drift eats the same
-//! budget as the displacement drift and the rebuild stays
-//! geometry-driven. A rejected volume move restores the exact old
-//! positions and changes nothing. Where the bound cannot cover the
-//! proposed rescale, the walk falls back to the exact full scan -
-//! the driver's start and end audits always force it
-//! ([`WalkMode::FullScan`]).
-//!
-//! # The coordination list
-//!
-//! A Kick system keeps a second [`VerletList`], `System::verlet_coord`,
-//! with the coordination switch cut-off in place of the pair cut-off.
-//! Both lists go through the same maintenance ([`VerletList::ensure`]
-//! and the `note_*` bookkeeping, called for both by the `System`
-//! methods): the same skin policy and drift counters, but each list
-//! rebuilds, and switches itself off by [`MAX_LIST_FRACTION`], on its
-//! own. Its radius is never larger than the pair list's, which gives
-//! three regimes: both lists on, only the coordination list on (a long
-//! dispersion cut-off - the pair probes then scan all particles, the
-//! coordination walks stay local), or both off. Other potentials never
-//! build it.
-//!
-//! # Files
-//!
-//! - this file: [`VerletList`] (the list and cell-grid storage) and the
-//!   policy constants;
-//! - `maintenance.rs`: keeping the list up to date - the skin policy,
-//!   `ensure_neighbor_list`, the rebuild and the `note_*` bookkeeping of
-//!   accepted moves, insertions and removals;
-//! - `walk.rs`: the shared pair walks - `for_each_candidate` /
-//!   `for_each_candidate_pair` with the [`WalkMode`] selection (the
-//!   dynamic check of the levels, or one level forced) over the full
-//!   scan, the cell grid and the list, for every quantity that is
-//!   computed over "the neighbors of one particle" or "all pairs";
-//! - `tests.rs`: the tests of the list maintenance and the (ignored)
-//!   tuning experiments.
-//!
-//! This module builds and maintains the list and the grid, and hosts
-//! the walks over them. The quantities computed with them live with
-//! their own concern - each as one function with a [`WalkMode`] flag:
-//! the energy probes and totals in `crate::energy` (`epart`, `etot`)
-//! and the radial histograms in `crate::sampling`, the coordination
-//! counts in `crate::coordination` - all sharing the one loop
-//! implementation of `walk.rs`.
+//! `walk.rs` holds the walks: one probe (`walk_probe!`, the neighbors of
+//! one position) and all pairs (`walk_pairs!`), each at one of three
+//! [`WalkLevel`]s - the list, the grid stencil or the full scan - picked
+//! by [`WalkMode::Auto`] or forced to the full scan by
+//! [`WalkMode::FullScan`]. The energies, the coordination counts and the
+//! radial histograms are kernels handed to these walks.
+//! `maintenance.rs` builds and updates the structures.
 
 #[cfg(doc)]
 use crate::system::System;
@@ -193,122 +40,61 @@ mod tests;
 mod walk;
 
 pub use walk::{ListKind, WalkLevel, WalkMode};
-pub(crate) use walk::{assert_fresh, walk_pairs, walk_probe};
+pub(crate) use walk::{for_each_stencil_cell, walk_pairs, walk_probe};
 
 /// `sqrt(3)`: the norm of a trial displacement with per-axis maximum
 /// `delta` (all three axes at the extreme).
 const SQRT_3: f64 = 1.732_050_807_568_877_2;
 
-/// The largest fraction of the box volume the list sphere may cover
-/// before the list disables itself (see the module docs): with a
-/// quarter of the box inside the sphere the gather still saves more
-/// than a rebuild costs, with half of it (the small-box cap) the
-/// measured sweeps lose ~30% against the full scan. The default of
-/// every list ([`VerletList::max_list_fraction`]); the ignored
-/// `list_fraction_tuning_experiment` re-measures the break-even.
+/// The largest fraction of the box volume the list sphere may cover;
+/// beyond it the list is not built.
 pub const MAX_LIST_FRACTION: f64 = 0.4;
 
-/// The stencil cube must cover less than this fraction of the box
-/// before the chain walk of the cell grid beats the contiguous full
-/// scan (a chain hop per candidate against a sequential read): with a
-/// large skin relative to the box - the physical-unit argon
-/// workloads, radius ~ 40% of the box - the 5x5x5 stencil holds
-/// nearly every particle, and the contiguous loops win. The default of
-/// every list ([`VerletList::max_stencil_fraction`]); the ignored
-/// `stencil_fraction_tuning_experiment` re-measures the break-even.
+/// The largest fraction of the box volume the grid stencil may cover;
+/// beyond it the contiguous full scan is faster than the chain walk.
 pub const MAX_STENCIL_FRACTION: f64 = 0.6;
 
-/// The Verlet neighbor list of one system (see the module docs). Built
-/// and owned by [`System`]; the particle positions remain the single
-/// source of truth, the list is derived state.
+/// The rebuild threshold in full-size trial displacements
+/// (`sqrt(3) * delta` each).
+pub const SKIN_MOVES: f64 = 3.0;
+
+/// The Verlet neighbor list and cell grid of one system (see the module
+/// docs).
 #[derive(Debug, Clone)]
 pub struct VerletList {
-    /// The neighbor indices of all particles in a CSR layout: the
-    /// neighbors of particle `i` are `neighbors[offsets[i]..offsets[i+1]]`.
-    /// Stored in cell-sorted order (the order of the build-time cell
-    /// grid), so the `epart` gather stays cache-friendly.
-    pub neighbors: Vec<u32>,
-    /// The CSR offsets: `offsets[i]` is the start of the neighbors of
-    /// particle `i` in `neighbors` (`offsets.len() == npart + 1`).
-    pub offsets: Vec<u32>,
-    /// The accumulated |delta r| of accepted moves per particle since
-    /// the last rebuild (one `f64` add per acceptance).
-    pub displacement_since_rebuild: Vec<f64>,
-    /// The running maximum of `displacement_since_rebuild`: the
-    /// rebuild trigger, kept as a plain field so the check is O(1).
-    pub displacement_max: f64,
-    /// The net linear scale applied to the geometry since the last
-    /// rebuild (`1.0` = unchanged): multiplied by the scale of every
-    /// accepted volume move ([`System::note_volume_accepted`]), reset
-    /// by the rebuild. Together with the (rescaled) displacement
-    /// counters it bounds how far the build-time geometry has drifted -
-    /// the validity bound of every list probe (see the module docs).
-    pub volume_scale_since_rebuild: f64,
-    /// Whether the list reflects the current particles (`false` after
-    /// an insertion or a removal - the probes then fall back to the
-    /// cell grid or the full scan).
+    /// The neighbors of particle `i` are
+    /// `neighbors[offsets[i]..offsets[i + 1]]`, in cell-sorted order.
+    pub(crate) neighbors: Vec<u32>,
+    pub(crate) offsets: Vec<u32>,
+    /// The accumulated |delta r| of the accepted moves per particle
+    /// since the rebuild, and its maximum.
+    pub(crate) displacement_since_rebuild: Vec<f64>,
+    pub(crate) displacement_max: f64,
+    /// The net linear scale of the accepted volume moves since the
+    /// rebuild.
+    pub(crate) volume_scale_since_rebuild: f64,
+    /// Whether the list matches the particle array (an insertion or
+    /// removal clears it).
     pub valid: bool,
-    /// Whether the cell grid reflects the current particles and
-    /// geometry: `false` until the first rebuild and while the
-    /// volume-fraction cutoff disables the list. Insertions and
-    /// removals do *not* dirty it - they update it in O(1)
-    /// ([`System::note_inserted`], [`System::note_removed`]) - and an
-    /// accepted volume move does not either (the cell assignment is
-    /// invariant under a uniform rescale), so a swap-heavy ensemble
-    /// keeps serving probes from the grid instead of rebuilding the
-    /// list per acceptance.
+    /// Whether the cell grid matches the particle array.
     pub grid_valid: bool,
-    /// The list radius the current list was built with.
-    pub radius: f64,
-    /// The displacement threshold the current list is fresh for.
-    pub threshold: f64,
-    /// The skin width in full-size trial displacements
-    /// (`sqrt(3) * MaximumDisplacement`): the amortization knob of the
-    /// rebuild trigger (see the module docs). The default is
-    /// [`VerletList::DEFAULT_SKIN_MOVES`].
-    pub skin_moves: f64,
-    /// The largest fraction of the box volume the list sphere may
-    /// cover before the list disables itself (see
-    /// [`MAX_LIST_FRACTION`]): a field so the tuning experiment can
-    /// sweep it; the compiled constant is the default and the
-    /// recommended value.
-    pub max_list_fraction: f64,
-    /// The stencil cube must cover less than this fraction of the box
-    /// before the chain walk of the cell grid beats the contiguous
-    /// scan (see [`MAX_STENCIL_FRACTION`]): a field so the tuning
-    /// experiment can sweep it; the compiled constant is the default
-    /// and the recommended value.
-    pub max_stencil_fraction: f64,
-    /// The number of rebuilds (statistics and testing).
+    /// The radius and threshold the list was built with.
+    pub(crate) radius: f64,
+    pub(crate) threshold: f64,
+    /// The number of rebuilds.
     pub rebuilds: usize,
-    /// Cells per dimension of the build-time cell grid
-    /// (`0` = no grid yet).
-    pub cell_nc: usize,
-    /// Stencil reach of the build-time cell grid in cells
-    /// (`ceil(radius/cell size)`): the rebuild stencil and the walk
-    /// engine's grid probes both scan the `(2*reach+1)^3` cells around
-    /// a position (`0` = no grid yet).
-    pub cell_reach: usize,
-    /// The head of the per-cell particle chain of the cell grid
-    /// (build-time positions; `-1` = empty cell). Length `nc^3`.
-    pub cell_head: Vec<i32>,
-    /// The next particle of the cell-grid chain of each particle
-    /// (`-1` = chain end).
-    pub cell_next: Vec<i32>,
-    /// The previous particle of the cell-grid chain of each particle
-    /// (`-1` = chain head): with `cell_next` a doubly linked list, so a
-    /// removal can relink its chain in O(1).
-    pub cell_prev: Vec<i32>,
-    /// The build-time cell of each particle: the grid places particles
-    /// by their position *at build time* (a drifted particle sits in
-    /// its build-time cell until the next rebuild - the stencil reach
-    /// covers the drift). Maintained in O(1) on insertion and removal.
-    pub particle_cell: Vec<u32>,
-    /// The positions in SoA layout `(x0, y0, z0, x1, ...)` of the
-    /// rebuild (build-time positions): the pair checks of the rebuild
-    /// then read sequentially instead of striding through the packed
-    /// particles. A reused buffer.
-    pub scratch_positions: Vec<f64>,
+    /// Cells per dimension and the stencil reach in cells (0: no grid).
+    pub(crate) cell_nc: usize,
+    pub(crate) cell_reach: usize,
+    /// The first particle of each cell chain, the next and previous
+    /// particle of each chain node (`-1`: none), the cell of each
+    /// particle.
+    pub(crate) cell_head: Vec<i32>,
+    pub(crate) cell_next: Vec<i32>,
+    pub(crate) cell_prev: Vec<i32>,
+    pub(crate) particle_cell: Vec<u32>,
+    /// The rebuild's positions in SoA layout (a reused buffer).
+    scratch_positions: Vec<f64>,
 }
 
 impl Default for VerletList {
@@ -323,9 +109,6 @@ impl Default for VerletList {
             grid_valid: false,
             radius: 0.0,
             threshold: 0.0,
-            skin_moves: VerletList::DEFAULT_SKIN_MOVES,
-            max_list_fraction: MAX_LIST_FRACTION,
-            max_stencil_fraction: MAX_STENCIL_FRACTION,
             rebuilds: 0,
             cell_nc: 0,
             cell_reach: 0,
@@ -339,43 +122,62 @@ impl Default for VerletList {
 }
 
 impl VerletList {
-    /// The default skin width in full-size trial displacements
-    /// (`sqrt(3) * MaximumDisplacement`): measured on the criterion
-    /// displacement sweeps of the benchmark workload (argon at liquid
-    /// density, `cargo bench --bench mc`) as the best all-round
-    /// trade-off between list length and rebuild frequency - 1.6x the
-    /// full scan at 1024 particles and 1.75x at 2048. At 256 particles
-    /// the box caps the skin and the list covers half the box, so it
-    /// disables itself (see [`MAX_LIST_FRACTION`]). The ignored test
-    /// `skin_tuning_experiment` re-measures the trade-off.
-    pub const DEFAULT_SKIN_MOVES: f64 = 3.0;
-
-    /// Whether the cell grid serves probes *correctly*: built and live,
-    /// and fine enough that its stencil does not wrap the box (a
-    /// wrapping stencil would visit cells - and their particles -
-    /// twice, double-counting their pairs).
-    pub fn grid_correct(&self) -> bool {
-        self.grid_valid && self.cell_reach > 0 && self.cell_nc > 2 * self.cell_reach
+    /// The distance beyond which no pair missing from the list can be,
+    /// at the current geometry.
+    pub(crate) fn skin_budget(&self) -> f64 {
+        self.volume_scale_since_rebuild * self.radius - 2.0 * self.displacement_max
     }
 
-    /// Whether the cell grid serves probes and is also *worth it*: a
-    /// stencil cube that covers nearly the whole box makes the chain
-    /// hops lose against the contiguous full scan (see
-    /// [`MAX_STENCIL_FRACTION`]), so [`WalkMode::Auto`] falls back to
-    /// the full scan there. A forced [`WalkMode::Grid`] only needs
-    /// [`VerletList::grid_correct`].
+    /// Whether every trial probe of up to the built-for displacement
+    /// still finds all its pairs.
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.skin_budget() >= self.radius - 2.0 * self.threshold
+    }
+
+    /// Whether every pair within `cutoff` of the configuration rescaled
+    /// by `scale` is a candidate.
+    pub(crate) fn covers(&self, scale: f64, cutoff: f64) -> bool {
+        self.radius > 0.0 && scale * self.skin_budget() >= cutoff
+    }
+
+    /// Whether the stencil is fine enough not to wrap the box and small
+    /// enough to beat the full scan.
+    fn stencil_pays(&self) -> bool {
+        let stencil = 2 * self.cell_reach + 1;
+        self.cell_reach > 0
+            && self.cell_nc >= stencil
+            && (stencil as f64 / self.cell_nc as f64).powi(3) < MAX_STENCIL_FRACTION
+    }
+
+    /// Whether the grid serves probes: live and worth its stencil.
     pub fn grid_usable(&self) -> bool {
-        let stencil = (2 * self.cell_reach + 1) as f64;
-        self.grid_correct() && (stencil / self.cell_nc as f64).powi(3) < self.max_stencil_fraction
+        self.grid_valid && self.stencil_pays()
     }
 
-    /// The number of neighbors of particle `index`.
-    pub fn count(&self, index: usize) -> usize {
-        (self.offsets[index + 1] - self.offsets[index]) as usize
+    /// The cell coordinates of `position` in a box of edge `bl`.
+    #[inline]
+    pub(crate) fn cell_coords(&self, position: [f64; 3], bl: f64) -> [isize; 3] {
+        let nc = self.cell_nc as isize;
+        let inv = self.cell_nc as f64 / bl;
+        // The clamp guards the rounding at the upper box edge.
+        position.map(|x| ((x * inv).floor() as isize).clamp(0, nc - 1))
+    }
+
+    /// The flat cell index of `position` in a box of edge `bl`.
+    #[inline]
+    pub(crate) fn cell_index(&self, position: [f64; 3], bl: f64) -> usize {
+        let nc = self.cell_nc as isize;
+        let [x, y, z] = self.cell_coords(position, bl);
+        ((x * nc + y) * nc + z) as usize
     }
 
     /// The neighbors of particle `index`.
     pub fn neighbors_of(&self, index: usize) -> &[u32] {
         &self.neighbors[self.offsets[index] as usize..self.offsets[index + 1] as usize]
+    }
+
+    /// The mean number of neighbors per particle.
+    pub fn mean_neighbors(&self) -> f64 {
+        self.neighbors.len() as f64 / self.offsets.len().saturating_sub(1).max(1) as f64
     }
 }

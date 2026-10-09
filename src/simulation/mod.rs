@@ -425,7 +425,7 @@ pub fn run(input: &Settings) {
         // cycle (Kick potentials; 0 otherwise).
         if coordination {
             for sys in &mut ens.systems {
-                sys.coordination_virial_update();
+                sys.vcoord = sys.coordination_virial();
             }
         }
 

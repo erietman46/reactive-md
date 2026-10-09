@@ -159,7 +159,7 @@ fn fortran_input(json: &str, case: &str) -> String {
     // must be *on* from the start (see the module docs) - the list
     // sphere of the input's displacement must stay far below the
     // self-off fraction of the box.
-    let (radius, _) = VerletList::default().policy(lj.cutoff, s.box1.min(s.box2), s.deltax);
+    let (radius, _) = VerletList::policy(lj.cutoff, s.box1.min(s.box2), s.deltax);
     let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / s.box1.powi(3);
     assert!(
         fraction < MAX_LIST_FRACTION,

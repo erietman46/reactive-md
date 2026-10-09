@@ -1,14 +1,5 @@
-//! Port of `FORTRAN_SMIT_VLUGT/Source/epart.f`: the energy of a single particle.
-//!
-//! One function, [`System::epart`], over the shared walk of
-//! `crate::neighbors::walk`: the full scan of `epart.f` (the exact
-//! reference, and the fallback of the two fast levels), or - with
-//! [`WalkMode::Auto`] - the Verlet-list gather of an existing particle
-//! and the cell-grid stencil of an insertion probe, whichever the
-//! dynamic check finds fresh and worth its overhead. The candidate set
-//! of every level is a superset of the pairs that contribute; the
-//! distance test of the pair kernel drops the rest, so the levels are
-//! interchangeable (the tests below hold them against the full scan).
+//! Port of `FORTRAN_SMIT_VLUGT/Source/epart.f`: the energy of one
+//! particle, a pair kernel over the probe walk of `crate::neighbors`.
 
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_probe;
@@ -16,24 +7,10 @@ use crate::system::System;
 use crate::system::distance2;
 
 impl System {
-    /// Compute the energy and virial at `position` in this system, for a
-    /// particle of species `probe_species`, excluding the interaction
-    /// with the particle at local index `exclude` (its own
-    /// contribution). Pass `exclude = None` for a test insertion
-    /// (FORTRAN passes `Ipart = 0`). Returns `(vir, upot)`.
-    ///
-    /// `mode` selects the walk (the shared engine of
-    /// `crate::neighbors`): [`WalkMode::Auto`] runs the dynamic check -
-    /// the Verlet list of a probed particle, the cell grid of an
-    /// insertion (or of a probed particle while the list is dirty),
-    /// the full scan when neither structure is fresh or worth its
-    /// overhead - and [`WalkMode::FullScan`] forces the exact reference
-    /// scan of `epart.f` (the audit path; also the path every level
-    /// falls back to). The caller of the fast levels must have ensured
-    /// a fresh list ([`System::ensure_neighbor_list`]).
-    ///
-    /// The pair parameters come from the precomputed species table - no
-    /// mixing rules or cut-off constants are evaluated in this loop.
+    /// The energy and virial `(vir, upot)` of a particle of species
+    /// `probe_species` at `position`, without the particle `exclude`
+    /// (itself; `None` for a test insertion). [`WalkMode::Auto`] needs
+    /// fresh lists ([`System::ensure_neighbor_list`]).
     pub fn epart(
         &self,
         position: [f64; 3],
@@ -54,15 +31,8 @@ impl System {
             position,
             crate::neighbors::ListKind::Pair,
             |j, p| {
-                // FORTRAN: If(Ibox(I).Eq.Ib.And.I.Ne.Ipart)
-                // (the probe itself never reaches the kernel).
-                //
-                // The precomputed kernel of the two species.
-                let pair = &table[p.species];
-
                 let r2 = distance2(p.position, position, bx);
-
-                let (dvir, dupot) = pair.energy_virial(r2);
+                let (dvir, dupot) = table[p.species].energy_virial(r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -74,7 +44,7 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::neighbors::WalkMode;
+    use crate::neighbors::{ListKind, WalkLevel, WalkMode};
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
     use crate::system::testing::{argon, jitter, liquid_box, test_mixture_ensemble};
     use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
@@ -224,19 +194,26 @@ mod tests {
 
     #[test]
     fn every_walk_mode_matches_the_full_scan_for_a_probe() {
-        // A fresh list at both sizes: Auto picks the list for the
-        // probes of existing particles; List and Grid are forced
-        // against their preconditions by the walk engine.
+        // A fresh list at both sizes, walked at the list and the grid
+        // level (the cap selects the level).
         for &(npart, box_len) in &[(256, 40.0), (1024, liquid_box(1024))] {
             let mut ens = argon(npart, box_len);
             jitter(&mut ens, &mut Mt::new(11), 2.0);
             assert!(ens.systems[0].verlet_policy(0.5).0.powi(3) * 4.19 / box_len.powi(3) < 0.35);
             ens.systems[0].ensure_neighbor_list(0.5);
-            let sys = &ens.systems[0];
-            for i in 0..sys.npart() {
-                assert_probe_matches_the_full_scan(sys, i, WalkMode::Auto);
-                assert_probe_matches_the_full_scan(sys, i, WalkMode::List);
-                assert_probe_matches_the_full_scan(sys, i, WalkMode::Grid);
+            for level in [WalkLevel::List, WalkLevel::Grid] {
+                ens.systems[0].max_walk_level = level;
+                let sys = &ens.systems[0];
+                // (The 40 A box's stencil covers the box: no grid level.)
+                let expected = if level == WalkLevel::Grid && !sys.verlet.grid_usable() {
+                    WalkLevel::FullScan
+                } else {
+                    level
+                };
+                assert_eq!(sys.probe_level(Some(0), ListKind::Pair), expected);
+                for i in 0..sys.npart() {
+                    assert_probe_matches_the_full_scan(sys, i, WalkMode::Auto);
+                }
             }
         }
 
@@ -281,23 +258,16 @@ mod tests {
                 // The grid level is only forcible where a grid exists
                 // (the small boxes disable the list before building
                 // one); Auto there is the full-scan fallback.
-                let modes = if npart >= 1024 {
-                    &[WalkMode::Auto, WalkMode::Grid][..]
-                } else {
-                    &[WalkMode::Auto][..]
-                };
-                for mode in modes {
-                    let (v_c, u_c) = sys.epart(position, None, 0, *mode);
-                    let (v_f, u_f) = sys.epart(position, None, 0, WalkMode::FullScan);
-                    assert!(
-                        (u_c - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
-                        "{npart} particles, mode {mode:?}: cells {u_c} vs full {u_f}"
-                    );
-                    assert!(
-                        (v_c - v_f).abs() < 1e-9 * (1.0 + v_f.abs()),
-                        "{npart} particles, mode {mode:?}: cells {v_c} vs full {v_f}"
-                    );
-                }
+                let (v_c, u_c) = sys.epart(position, None, 0, WalkMode::Auto);
+                let (v_f, u_f) = sys.epart(position, None, 0, WalkMode::FullScan);
+                assert!(
+                    (u_c - u_f).abs() < 1e-9 * (1.0 + u_f.abs()),
+                    "{npart} particles, cells {u_c} vs full {u_f}"
+                );
+                assert!(
+                    (v_c - v_f).abs() < 1e-9 * (1.0 + v_f.abs()),
+                    "{npart} particles, cells {v_c} vs full {v_f}"
+                );
             }
         }
     }

@@ -69,7 +69,7 @@ fn performance_report_of_the_hot_functions() {
         let mut ens = argon_ensemble_in(40.0, 1, 256);
         ens.systems[0].ensure_neighbor_list(0.5);
         assert!(ens.systems[0].verlet.valid, "the list must be active");
-        let neighbors = ens.systems[0].verlet.neighbors.len() / 256;
+        let neighbors = ens.systems[0].verlet.mean_neighbors() as usize;
         let per_call = time(2000, || {
             black_box(ens.systems[0].epart(
                 black_box([12.34, 5.67, 8.90]),

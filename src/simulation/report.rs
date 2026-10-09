@@ -800,9 +800,8 @@ pub fn energy_check(ens: &Ensemble) {
         .systems
         .iter()
         .map(|sys| {
-            let (v, e) = sys.etot(1.0, WalkMode::FullScan);
-            let counts = sys.coordination_counts();
-            (e + sys.coordination_energy(&counts), v)
+            let (v, e) = sys.energy_full_scan();
+            (e, v)
         })
         .collect();
 
@@ -881,7 +880,7 @@ pub fn energy_check(ens: &Ensemble) {
         let counts: Vec<Vec<f64>> = ens
             .systems
             .iter()
-            .map(System::coordination_counts)
+            .map(|sys| sys.coordination_counts(WalkMode::FullScan, 1.0))
             .collect();
         let full_mean =
             |counts: &[f64]| counts.iter().sum::<f64>() / 1.0f64.max(counts.len() as f64);

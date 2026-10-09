@@ -202,8 +202,7 @@ pub fn test_kick_ensemble_of(
 /// penalty of a full count), to the relative tolerance `tol`.
 pub fn check_running_energy(ens: &Ensemble, tol: f64, what: &str) {
     for sys in &ens.systems {
-        let (v, u) = sys.etot(1.0, WalkMode::FullScan);
-        let e = u + sys.coordination_energy(&sys.coordination_counts());
+        let (v, e) = sys.energy_full_scan();
         assert!(
             (sys.etotal - e).abs() < tol * (1.0 + e.abs()),
             "{what}, box {}: running energy {} vs full {e}",
@@ -225,7 +224,7 @@ pub fn check_running_energy(ens: &Ensemble, tol: f64, what: &str) {
 pub fn check_kick_running_state(ens: &Ensemble, what: &str) {
     check_running_energy(ens, 1e-7, what);
     for sys in &ens.systems {
-        let counts = sys.coordination_counts();
+        let counts = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (i, (p, n)) in sys.particles.iter().zip(&counts).enumerate() {
             assert!(
                 (p.cn_old - n).abs() < 1e-9,

@@ -53,7 +53,7 @@ fn bench_epart_list(c: &mut Criterion) {
     for &n in &SIZES {
         let mut ens = argon_ensemble(1, n);
         ens.systems[0].ensure_neighbor_list(0.5);
-        let neighbors = ens.systems[0].verlet.neighbors.len() / n;
+        let neighbors = ens.systems[0].verlet.mean_neighbors() as usize;
         c.bench_function(format!("epart-list/{n}-particles").as_str(), |b| {
             b.iter(|| {
                 ens.systems[0].epart(
@@ -64,10 +64,7 @@ fn bench_epart_list(c: &mut Criterion) {
                 )
             });
         });
-        println!(
-            "epart-list/{n}-particles: {neighbors} neighbors per particle (skin {} moves)",
-            ens.systems[0].verlet.skin_moves
-        );
+        println!("epart-list/{n}-particles: {neighbors} neighbors per particle");
     }
 }
 

@@ -9,27 +9,20 @@
 //!
 //! `P` is (nearly) zero for `n <= 1` and grows as `(n - 1)^2` above it.
 //!
-//! The coordination numbers are kept like the energy: a full count at the
-//! start ([`System::coordination_reset`]), running updates by every
-//! accepted move, and a full count at the end to check the running values.
-//! The moves and the per-cycle virial find the pairs within the switch
-//! through the coordination list `System::verlet_coord` (a Verlet list
-//! with the switch cut-off, maintained with the pair list), its cell
-//! grid, or all particles - the shared walk of
-//! `crate::neighbors::walk` on `ListKind::Coordination`
-//! (`System::for_each_candidate`, `System::for_each_candidate_pair`),
-//! with `WalkMode::Auto` for the running values and the forced full
-//! scan for the reference counts.
-//! Every particle stores its committed count (`cn_old`) and the trial
-//! count of the move in progress (`cn_new`); outside a move the two are
-//! equal. A move computes the trial counts of the particles it touches and
-//! the change of `E_c` (`coordination_trial_*`), the acceptance uses that
-//! change, and the move then commits or restores them. `E_c` is part of
-//! the running energy `System::etotal`; its virial is refreshed once per
-//! cycle into `System::vcoord` (see [`System::coordination_virial_update`]).
+//! The coordination numbers are kept like the energy: a full count at
+//! the start ([`System::coordination_reset`]), running updates by every
+//! accepted move, and a full count at the end to check them. Every
+//! particle stores its committed count (`cn_old`) and the trial count of
+//! the move in progress (`cn_new`; equal outside a move). A move computes
+//! the trial counts of the particles it touches and the change of `E_c`
+//! (`coordination_trial_*`), the acceptance uses that change, and the
+//! move then commits or restores them. `E_c` is part of the running
+//! energy `System::etotal`; its virial `System::vcoord` is refreshed once
+//! per cycle. The pairs within the switch come from the walks of
+//! `crate::neighbors` on the coordination list.
 //!
-//! Every method is a no-op returning 0 for a system without a Kick
-//! potential (`System::coordination` is `None`).
+//! Every method returns 0 for a system without a Kick potential
+//! (`System::coordination` is `None`).
 
 use crate::neighbors::{ListKind, WalkMode};
 use crate::system::System;
@@ -85,33 +78,19 @@ impl CoordinationPenalty {
 }
 
 impl System {
-    /// The coordination numbers of all particles from a full O(N^2)
-    /// count over the shared walk of `crate::neighbors::walk` (the
-    /// forced full scan - the reference for the running values, and
-    /// the audit the end-of-run check reports; the volume-move trial
-    /// counts use the dynamic [`WalkMode::Auto`] walk instead, see
-    /// `System::coordination_counts_list`). A no-op vector of zeros
-    /// for a system without the penalty.
-    pub fn coordination_counts(&self) -> Vec<f64> {
+    /// The coordination numbers of all particles of the configuration
+    /// rescaled by `scale` (see `System::pair_level`); zeros without a
+    /// penalty.
+    pub fn coordination_counts(&self, mode: WalkMode, scale: f64) -> Vec<f64> {
         let mut n = vec![0.0; self.npart()];
         if let Some(pen) = self.coordination {
             let bl = self.box_.length();
-            self.for_each_candidate_pair(
-                WalkMode::FullScan,
-                ListKind::Coordination,
-                1.0,
-                |i, j| {
-                    let s = pen
-                        .switch(distance(
-                            self.particles[i].position,
-                            self.particles[j].position,
-                            bl,
-                        ))
-                        .0;
-                    n[i] += s;
-                    n[j] += s;
-                },
-            );
+            self.for_each_candidate_pair(mode, ListKind::Coordination, scale, |i, j| {
+                let r = distance(self.particles[i].position, self.particles[j].position, bl);
+                let s = pen.switch(r).0;
+                n[i] += s;
+                n[j] += s;
+            });
         }
         n
     }
@@ -131,13 +110,13 @@ impl System {
         if self.coordination.is_none() {
             return 0.0;
         }
-        let counts = self.coordination_counts();
+        let counts = self.coordination_counts(WalkMode::FullScan, 1.0);
         for (p, &n) in self.particles.iter_mut().zip(&counts) {
             p.cn_old = n;
             p.cn_new = n;
         }
         self.cn_touched.clear();
-        self.vcoord = self.coordination_virial_full();
+        self.vcoord = self.coordination_virial();
         self.coordination_energy(&counts)
     }
 
@@ -235,34 +214,14 @@ impl System {
         de
     }
 
-    /// The coordination numbers of all particles counted over the
-    /// candidate pairs of the configuration rescaled by `scale` (see
-    /// [`System::for_each_candidate_pair`]).
-    fn coordination_counts_list(&self, pen: &CoordinationPenalty, scale: f64) -> Vec<f64> {
-        let bl = self.box_.length();
-        let mut n = vec![0.0; self.npart()];
-        self.for_each_candidate_pair(WalkMode::Auto, ListKind::Coordination, scale, |i, j| {
-            let s = pen
-                .switch(distance(
-                    self.particles[i].position,
-                    self.particles[j].position,
-                    bl,
-                ))
-                .0;
-            n[i] += s;
-            n[j] += s;
-        });
-        n
-    }
-
     /// Trial of a volume move whose positions are already rescaled by
     /// `scale` (the move's `df`): the trial counts of all particles and
     /// the new `E_c` (the total, not the change).
     pub fn coordination_trial_volume(&mut self, scale: f64) -> f64 {
-        let Some(pen) = self.coordination else {
+        if self.coordination.is_none() {
             return 0.0;
-        };
-        let counts = self.coordination_counts_list(&pen, scale);
+        }
+        let counts = self.coordination_counts(WalkMode::Auto, scale);
         self.cn_touched.clear();
         for (j, &n) in counts.iter().enumerate() {
             self.particles[j].cn_new = n;
@@ -292,7 +251,7 @@ impl System {
     /// The coordination virial `-sum_{i<j} r dE_c/dr` of the committed
     /// counts over the candidate pairs (all pairs before the list is
     /// built): `dE_c/dr_ij = lambda (P'(n_i) + P'(n_j)) s'(r_ij)`.
-    pub fn coordination_virial_full(&self) -> f64 {
+    pub fn coordination_virial(&self) -> f64 {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
@@ -308,14 +267,6 @@ impl System {
             }
         });
         vir
-    }
-
-    /// Refresh `vcoord`, the coordination virial of the pressure, from the
-    /// committed counts (once per cycle, before sampling). It is not kept
-    /// running: moving one particle changes `P'(n_j)` of all its
-    /// neighbors and so every pair of theirs.
-    pub fn coordination_virial_update(&mut self) {
-        self.vcoord = self.coordination_virial_full();
     }
 
     /// The mean coordination number of the committed counts (0 for an
@@ -439,7 +390,7 @@ mod tests {
             [4.0, 4.4, 6.5],
         ];
         let (ens, _) = kick_system(&positions, 20.0);
-        let w = ens.systems[0].coordination_virial_full();
+        let w = ens.systems[0].coordination_virial();
         let e = |scale: f64| {
             let scaled: Vec<[f64; 3]> = positions.iter().map(|p| p.map(|c| c * scale)).collect();
             kick_system(&scaled, 20.0 * scale).1
@@ -467,7 +418,7 @@ mod tests {
         let de = sys.coordination_trial_move(2, old, new);
         sys.particles[2].position = new;
         sys.coordination_commit();
-        let fresh = sys.coordination_counts();
+        let fresh = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (p, n) in sys.particles.iter().zip(&fresh) {
             assert!((p.cn_old - n).abs() < 1e-12);
             assert_eq!(p.cn_new, p.cn_old);
@@ -482,7 +433,7 @@ mod tests {
         assert_eq!(removed, de_rem);
         sys.coordination_commit();
         let mut particle = sys.remove_particle(1);
-        let without = sys.coordination_energy(&sys.coordination_counts());
+        let without = sys.coordination_energy(&sys.coordination_counts(WalkMode::FullScan, 1.0));
         assert!((ec + de_rem - without).abs() < 1e-6);
         let (de_ins, n) = sys.coordination_trial_insert(pos);
         sys.coordination_commit();
@@ -490,7 +441,11 @@ mod tests {
         particle.cn_new = n;
         sys.add_particle(particle);
         assert!((without + de_ins - ec).abs() < 1e-6);
-        for (p, n) in sys.particles.iter().zip(sys.coordination_counts()) {
+        for (p, n) in sys
+            .particles
+            .iter()
+            .zip(sys.coordination_counts(WalkMode::FullScan, 1.0))
+        {
             assert!((p.cn_old - n).abs() < 1e-12);
         }
     }
@@ -544,7 +499,7 @@ mod tests {
                         (pair_on, coord_on),
                         "{what}"
                     );
-                    let full = sys.coordination_counts();
+                    let full = sys.coordination_counts(WalkMode::FullScan, 1.0);
                     let mut grid = sys.clone();
                     grid.verlet_coord.valid = false;
                     let mut all = sys.clone();
@@ -577,10 +532,7 @@ mod tests {
                             );
                         }
                     }
-                    let (w, w_all) = (
-                        sys.coordination_virial_full(),
-                        all.coordination_virial_full(),
-                    );
+                    let (w, w_all) = (sys.coordination_virial(), all.coordination_virial());
                     assert!(
                         (w - w_all).abs() <= 1e-9 * (1.0 + w_all.abs()),
                         "{what}: virial {w} vs {w_all}"
@@ -605,7 +557,7 @@ mod tests {
         assert_eq!(sys.coordination_trial_move(0, [0.0; 3], [1.0; 3]), 0.0);
         assert_eq!(sys.coordination_trial_insert([1.0; 3]), (0.0, 0.0));
         assert_eq!(sys.coordination_trial_volume(1.0), 0.0);
-        assert_eq!(sys.coordination_virial_full(), 0.0);
+        assert_eq!(sys.coordination_virial(), 0.0);
         assert_eq!(sys.cn_touched, [] as [usize; 0]);
     }
 }

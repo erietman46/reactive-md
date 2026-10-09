@@ -240,29 +240,25 @@ mod tests {
             // dynamic Auto walk and the forced list level.
             ens.systems[0].ensure_neighbor_list(0.5);
             assert!(ens.systems[0].verlet.valid, "{npart}: the list is active");
-            for mode in [WalkMode::Auto, WalkMode::List] {
-                let mut via_list = RadialSampler::new();
-                via_list.reset(&ens);
-                via_list.sample(&ens, mode);
-                assert_eq!(
-                    via_list.hist.gg, reference.hist.gg,
-                    "{npart} particles, mode {mode:?}: the list"
-                );
-            }
+            let mut via_list = RadialSampler::new();
+            via_list.reset(&ens);
+            via_list.sample(&ens, WalkMode::Auto);
+            assert_eq!(
+                via_list.hist.gg, reference.hist.gg,
+                "{npart} particles: the list"
+            );
 
             // Over the cell grid (a dirty list, a live grid: the state
             // after an insertion or removal) - the forced grid level,
             // and the Auto walk that picks it there.
             ens.systems[0].verlet.valid = false;
-            for mode in [WalkMode::Auto, WalkMode::Grid] {
-                let mut via_grid = RadialSampler::new();
-                via_grid.reset(&ens);
-                via_grid.sample(&ens, mode);
-                assert_eq!(
-                    via_grid.hist.gg, reference.hist.gg,
-                    "{npart} particles, mode {mode:?}: the grid"
-                );
-            }
+            let mut via_grid = RadialSampler::new();
+            via_grid.reset(&ens);
+            via_grid.sample(&ens, WalkMode::Auto);
+            assert_eq!(
+                via_grid.hist.gg, reference.hist.gg,
+                "{npart} particles: the grid"
+            );
         }
     }
 

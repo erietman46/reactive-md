@@ -190,9 +190,7 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 pub fn run(settings: &Settings) {
     let input = &settings.input;
     let seed = input.random_seed.unwrap_or_else(time_seed);
-    let mut record = input.clone();
-    record.random_seed = Some(seed);
-    let json = serde_json::to_string_pretty(&record).expect("the input serializes");
+    let json = input.record(seed);
     report::header("Input");
     println!("{json}");
     if coords::FileFormat::from_path(&input.final_coordinate_file) == Some(coords::FileFormat::Pdb)

@@ -168,6 +168,17 @@ impl Run {
         hdf5_pure::File::open(self.dir.join("output.h5")).unwrap()
     }
 
+    /// The input record of the run: the `input/json` attribute of
+    /// `output.h5`.
+    fn recorded_input(&self) -> Value {
+        let hdf5_pure::AttrValue::String(json) =
+            self.h5().group("input").unwrap().attrs().unwrap()["json"].clone()
+        else {
+            panic!("the input is recorded as JSON");
+        };
+        serde_json::from_str(&json).unwrap()
+    }
+
     /// The number of frames of an XYZ movie.
     fn frames(&self, file: &str) -> usize {
         let text = std::fs::read_to_string(self.dir.join(file)).unwrap();
@@ -340,17 +351,21 @@ fn every_output_is_written_in_both_formats() {
             .len()
             > 100
     );
-    let hdf5_pure::AttrValue::String(json) =
-        h5.group("input").unwrap().attrs().unwrap()["json"].clone()
-    else {
-        panic!("the input is recorded as JSON");
-    };
-    let recorded: Value = serde_json::from_str(&json).unwrap();
+    let recorded = r.recorded_input();
     assert_eq!(recorded["RandomSeed"], 42);
     assert_eq!(
         recorded["Components"][0]["ForceField"]["Parameters"]["Cutoff"],
         8.5
     );
+    // Only the settings the run uses are recorded, none of the unused.
+    let unused = [
+        "RestartFile",
+        "WriteDensityHistogram",
+        "DensityHistogramFrequency",
+        "GibbsSwapProbability",
+    ];
+    assert!(unused.iter().all(|k| recorded.get(*k).is_none()));
+    assert!(recorded["Systems"][0].get("ExternalPressure").is_none());
 }
 
 #[test]

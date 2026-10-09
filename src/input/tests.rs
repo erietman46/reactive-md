@@ -185,6 +185,63 @@ fn gibbs_has_two_boxes_and_its_moves_at_the_top_level() {
 }
 
 #[test]
+fn the_record_holds_only_the_settings_the_run_uses() {
+    // A Gibbs run: the pressure and the volume change are not its
+    // settings (even when the input sets them), its own moves stay.
+    let gibbs = settings(include_str!("../../examples/gibbs.json"));
+    let record: serde_json::Value = serde_json::from_str(&gibbs.input.record(1)).unwrap();
+    assert_eq!(record["RandomSeed"], 1);
+    assert_eq!(record["GibbsSwapProbability"], 1.0);
+    for key in [
+        "ExternalPressure",
+        "VolumeChangeProbability",
+        "MaximumVolumeChange",
+    ] {
+        for system in record["Systems"].as_array().unwrap() {
+            assert!(system.get(key).is_none(), "{key} is unused in Gibbs");
+        }
+    }
+    // An NVT run with Widom on and the trajectory off: the settings of
+    // the switched-off samplers are gone, the applied defaults stay and
+    // the record is a valid input.
+    let s = settings(&nvt_with(
+        r#"{ "WriteWidom": true, "WriteTrajectory": false, "RestartFile": "old.pdb",
+             "Systems": [ { "ExternalPressure": 1.0e5 } ] }"#,
+    ));
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(7)).unwrap();
+    for key in [
+        "TrajectoryFile",
+        "TrajectoryFrequency",
+        "UnwrappedTrajectory",
+        "WriteRadial",
+        "WriteDensityHistogram",
+        "RestartFile",
+        "GibbsSwapProbability",
+    ] {
+        assert!(record.get(key).is_none(), "{key} is unused");
+    }
+    // The switches that default to on are settings of the run.
+    assert_eq!(record["WriteTrajectory"], false);
+    assert_eq!(record["WriteWidom"], true);
+    assert_eq!(record["WidomFrequency"], 1);
+    assert_eq!(record["PrintFrequency"], 10_000);
+    assert!(record["Systems"][0].get("ExternalPressure").is_none());
+    assert_eq!(
+        record["Components"][0]["ForceField"]["Parameters"]["Cutoff"],
+        2.5
+    );
+    let again = serde_json::from_value::<SimulationInput>(record.clone())
+        .unwrap()
+        .into_settings()
+        .unwrap();
+    assert_eq!(again.input.random_seed, Some(7));
+    assert_eq!(
+        (again.input.write_widom, again.input.write_trajectory),
+        (true, false)
+    );
+}
+
+#[test]
 fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),

@@ -58,7 +58,7 @@ amu. The smallest input:
 The move probabilities are relative weights, normalized over every move
 of every box. A box's moves are keys of its `Systems` entry; the moves
 between the two Gibbs boxes are keys of the run. A key of a move the
-ensemble does not run is ignored.
+ensemble does not run is ignored and dropped from the input record.
 
 | Key | Where | Default | Move |
 |-----|-------|---------|------|
@@ -149,7 +149,7 @@ and the stdout report: lowercase words, the unit last (`pressure_Pa`,
 holds the exact numbers:
 
 ```text
-input                    attrs: json (the validated input with the seed), code_version
+input                    attrs: json (the input record), code_version
   initial_state/box<k>   attrs: box_length_A, npart; x_A y_A z_A species
 equilibration/<column>   the equilibration rows
 results/<column>         the production rows
@@ -158,13 +158,19 @@ trajectory/box<k>        per frame: cycle, box_length_A, npart;
 <table>/<column>         averages, widom, radial, radial_long, density_histogram
 ```
 
-The input record reproduces the run: write `input/json` to a file and
-run it. The row tables and the movie stay open during the run behind
+The input record holds the settings the run uses and nothing else: the
+input with the seed it used, every applied default filled in, and the
+settings it does not use dropped - the moves and the pressure of
+another ensemble, the switched-off samplers with their frequencies and
+files, the restart file of a run built from scratch. A setting absent
+from the record played no part in the run; the record reproduces it:
+write `input/json` to a file and run it. The row tables and the movie stay open during the run behind
 buffers; `output.h5` is created at the start and grows in batches, so a
 long run uses bounded memory and a crash keeps everything appended
 before it.
 
-The stdout report has the sections `Input` (the validated input as
+The stdout report has the sections `Input` (the input record: the
+settings the run uses, as
 JSON), `Initial State`, `Equilibration` (after the initialization
 cycles: attempts, acceptance and maximum step of every move, and how
 often its step was adjusted), `Production` (a table with one line per

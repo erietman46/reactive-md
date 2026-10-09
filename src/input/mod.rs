@@ -466,6 +466,97 @@ impl SimulationInput {
             + self.gibbs_swap_probability
     }
 
+    /// The input record of a run with the random seed `seed`: this input
+    /// with every setting the run does not use dropped - the settings of
+    /// a move whose (normalized) weight is zero, the switches and
+    /// frequencies of the samplers that are off by default, the
+    /// frequencies of the other switched-off outputs, the restart file
+    /// of a run built from scratch, the file and frequency of a run
+    /// without a trajectory. An off switch whose default is on stays
+    /// (it is a setting of the run); the applied defaults stay, so the
+    /// record is a valid input that reproduces the run, and a setting
+    /// absent from it played no part in the run.
+    ///
+    /// # Panics
+    ///
+    /// Never: the input serializes to JSON.
+    #[must_use]
+    pub fn record(&self, seed: u32) -> String {
+        let mut input = self.normalized();
+        input.random_seed = Some(seed);
+        let mut value = serde_json::to_value(&input).expect("the input serializes");
+        if input.gibbs_volume_change_probability == 0.0 {
+            for key in ["GibbsVolumeChangeProbability", "GibbsMaximumVolumeChange"] {
+                value
+                    .as_object_mut()
+                    .expect("the input is an object")
+                    .remove(key);
+            }
+        }
+        if input.gibbs_swap_probability == 0.0 {
+            value
+                .as_object_mut()
+                .expect("the input is an object")
+                .remove("GibbsSwapProbability");
+        }
+        for (used, keys) in [
+            (
+                input.write_trajectory,
+                &[
+                    "TrajectoryFile",
+                    "TrajectoryFrequency",
+                    "UnwrappedTrajectory",
+                ][..],
+            ),
+            (input.write_widom, &["WriteWidom", "WidomFrequency"][..]),
+            (input.write_radial, &["WriteRadial", "RadialFrequency"][..]),
+            (
+                input.write_radial_long,
+                &["WriteRadialLong", "RadialLongFrequency"][..],
+            ),
+            (
+                input.write_density_histogram,
+                &["WriteDensityHistogram", "DensityHistogramFrequency"][..],
+            ),
+            // The switches that default to on stay in the record when
+            // they are off (an off switch is a setting of the run);
+            // only their frequency is unused.
+            (input.write_equilibration, &["EquilibrationFrequency"][..]),
+            (input.write_results, &["ResultsFrequency"][..]),
+            (!input.initialize_from_scratch, &["RestartFile"][..]),
+        ] {
+            if !used {
+                for key in keys {
+                    value
+                        .as_object_mut()
+                        .expect("the input is an object")
+                        .remove(*key);
+                }
+            }
+        }
+        for (system, s) in value
+            .get_mut("Systems")
+            .and_then(serde_json::Value::as_array_mut)
+            .expect("the input holds its systems")
+            .iter_mut()
+            .zip(&input.systems)
+        {
+            if s.volume_change_probability == 0.0 {
+                for key in [
+                    "ExternalPressure",
+                    "VolumeChangeProbability",
+                    "MaximumVolumeChange",
+                ] {
+                    system
+                        .as_object_mut()
+                        .expect("a system is an object")
+                        .remove(key);
+                }
+            }
+        }
+        serde_json::to_string_pretty(&value).expect("the input serializes")
+    }
+
     /// Validate and complete the input into the settings of a run.
     ///
     /// # Errors

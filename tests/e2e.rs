@@ -353,6 +353,33 @@ fn every_output_is_written_in_both_formats() {
 }
 
 #[test]
+fn the_samplers_sample_only_the_production_cycles() {
+    // 100 equilibration cycles and no production: no sampler has a
+    // sample (the averages stay 0, g(r) is 0 / 0) although the box holds
+    // 108 particles throughout.
+    let samplers = json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true });
+    let mut none = samplers.clone();
+    merge(&mut none, &json!({ "NumberOfInitializationCycles": 100 }));
+    let r = run("samplers_equilibration_only", &input(BASE, &none));
+    assert_eq!(r.csv("averages.csv").1[0][5], 0.0, "npart");
+    for file in ["radial.csv", "radial_long.csv"] {
+        assert!(r.csv(file).1.iter().all(|row| row[1].is_nan()), "{file}");
+    }
+    // One production cycle: one sample of each.
+    let mut one = samplers;
+    merge(&mut one, &json!({ "NumberOfInitializationCycles": 99 }));
+    let r = run("samplers_one_production_cycle", &input(BASE, &one));
+    assert_eq!(r.csv("averages.csv").1[0][5], 108.0, "npart");
+    for file in ["radial.csv", "radial_long.csv"] {
+        let g: Vec<f64> = r.csv(file).1.iter().map(|row| row[1]).collect();
+        assert!(
+            g.iter().all(|x| x.is_finite()) && g.iter().any(|&x| x > 1.0),
+            "{file}"
+        );
+    }
+}
+
+#[test]
 fn one_format_at_a_time_and_the_switches_off() {
     // One format at a time; the switches off.
     let csv = run(

@@ -34,7 +34,7 @@
 //! `MAX_LIST_FRACTION` self-off threshold of 40%. The run length is
 //! 1250 cycles (250 equilibration + 1000 production) with the step
 //! sizes fixed (`AdjustMoveSizes: false`, like the FORTRAN code) and
-//! `MaxWalkLevel: Auto` - the input files ship the production
+//! `MaxWalkLevel: List` - the input files ship the production
 //! configuration; each level below is written into a copy of it.
 //!
 //! # The measured levels
@@ -54,8 +54,7 @@
 //!   list is built but never walked. The chain hops of the stencil
 //!   cost more per candidate than the list gather.
 //! - `List` - the port with `MaxWalkLevel: List`: the Verlet-list
-//!   gather - the full acceleration (here the same as `Auto`, which
-//!   selects the list while it stays valid).
+//!   gather - the full acceleration.
 //!
 //! The table prints the mean wall time of each cell, plus the
 //! ratios that make the differences legible: `Grid/Scan` and
@@ -87,7 +86,7 @@
 
 use std::fmt::Write as _;
 
-use mc::input::SimulationInput;
+use mc::input::{EnsembleKind, SimulationInput};
 use mc::neighbors::{MAX_LIST_FRACTION, VerletList};
 use mc::potentials::ForceField;
 use mc::units::ReducedUnits;
@@ -107,9 +106,7 @@ const CASES: &[&str] = &["nvt", "npt", "muvt", "gibbs"];
 
 /// The accelerator levels the Rust binary runs at: the `MaxWalkLevel`
 /// written into the run's copy of the input, and the label of the
-/// table column. `List` is the full acceleration - the same walk the
-/// input files' `Auto` selects while the list is valid, which these
-/// cases guarantee.
+/// table column.
 const LEVELS: &[&str] = &["FullScan", "Grid", "List"];
 
 /// The directory of the matched input pair of one case.
@@ -128,69 +125,88 @@ fn input_dir(root: &Path, case: &str) -> PathBuf {
 fn fortran_input(json: &str, case: &str) -> String {
     let input: SimulationInput =
         serde_json::from_str(json).unwrap_or_else(|e| panic!("{case}/input.json: {e}"));
-    let s = input
+    let settings = input
         .into_settings()
         .unwrap_or_else(|e| panic!("{case}/input.json: {e}"));
+    let (s, comp) = (&settings.input, &settings.input.components[0]);
 
     assert_eq!(
-        s.components.len(),
+        settings.components.len(),
         1,
         "{case}/input.json: the FORTRAN code simulates a single component"
     );
-    let ForceField::LennardJones(lj) = s.components[0].force_field else {
+    let ForceField::LennardJones(lj) = settings.components[0].force_field else {
         panic!("{case}/input.json: the FORTRAN code only has the Lennard-Jones potential");
     };
     assert!(
         (lj.cutoff / lj.sigma - 2.5).abs() < 1e-9,
-        "{case}/input.json: the FORTRAN code fixes Rcut = 2.5 sigma, the input has Cutoff = {} A = {} sigma",
-        lj.cutoff,
-        lj.cutoff / lj.sigma
+        "{case}/input.json: the FORTRAN code fixes Rcut = 2.5 sigma, the input has Cutoff = {} A",
+        lj.cutoff
     );
     assert!(
-        s.initialize_from_scratch,
-        "{case}/input.json: the comparison starts from scratch (InitializeFromScratch: true)"
-    );
-    assert!(
-        !s.adjust_move_sizes,
-        "{case}/input.json: the FORTRAN code keeps its step sizes fixed (AdjustMoveSizes: false)"
+        s.initialize_from_scratch && !s.adjust_move_sizes,
+        "{case}/input.json: the comparison starts from scratch with fixed steps (InitializeFromScratch: true, AdjustMoveSizes: false)"
     );
 
-    // The accelerator regime the cases are built for: the Verlet list
-    // must be *on* from the start (see the module docs) - the list
-    // sphere of the input's displacement must stay far below the
+    // The Verlet list must be on from the start: its sphere far below the
     // self-off fraction of the box.
-    let (radius, _) = VerletList::policy(lj.cutoff, s.box1.min(s.box2), s.deltax);
-    let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / s.box1.powi(3);
+    let sys = &s.systems[0];
+    let box1 = sys.box_lengths[0];
+    let box2 = s.systems.get(1).map_or(box1, |b| b.box_lengths[0]);
+    let (radius, _) = VerletList::policy(lj.cutoff, box1.min(box2), sys.maximum_displacement);
+    let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box1.powi(3);
     assert!(
         fraction < MAX_LIST_FRACTION,
-        "{case}/input.json: the list sphere (radius {radius:.3} A) covers {:.0}% of the box - above the {:.0}% the list stays on for; shrink the displacement or grow the box",
-        100.0 * fraction,
-        100.0 * MAX_LIST_FRACTION
+        "{case}/input.json: the list sphere (radius {radius:.3} A) covers {:.0}% of the box; shrink the displacement or grow the box",
+        100.0 * fraction
     );
 
+    // The FORTRAN Iensemble code and its move weights (it normalizes them
+    // itself).
+    let (iensemble, pswap, pvol, deltav, press) = match s.ensemble {
+        EnsembleKind::Nvt => (1, 0.0, 0.0, 0.0, 0.0),
+        EnsembleKind::Npt => (
+            2,
+            0.0,
+            sys.volume_change_probability,
+            sys.maximum_volume_change,
+            sys.external_pressure,
+        ),
+        EnsembleKind::Muvt => (
+            3,
+            sys.swap_probability,
+            0.0,
+            0.0,
+            comp.fugacity.unwrap_or(0.0),
+        ),
+        EnsembleKind::Gibbs => (
+            4,
+            s.gibbs_swap_probability,
+            s.gibbs_volume_change_probability,
+            s.gibbs_maximum_volume_change,
+            0.0,
+        ),
+    };
+    let pdisp: f64 = s.systems.iter().map(|b| b.translation_probability).sum();
     let u = ReducedUnits::new(lj.epsilon, lj.sigma);
     format!(
         "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
-         {}   {}   {}   .true.   {}   {}\n\
+         {}   {}   {}   .true.   {}   {iensemble}\n\
          Pdisp    Pswap   Pvol\n\
-         {}   {}   {}\n\
+         {pdisp}   {pswap}   {pvol}\n\
          Deltax   Deltav  Press/Fuga\n\
          {}   {}   {}\n\
          Box(1)   Box(2)\n\
          {}   {}\n",
-        s.ncycle,
-        s.ninit,
-        s.nparts[0],
-        u.kelvin_to_reduced_temperature(s.temp),
-        s.ensemble.id(),
-        s.pdisp,
-        s.pswap,
-        s.pvol,
-        u.angstrom_to_reduced_length(s.deltax),
-        u.angstrom3_to_reduced_volume(s.deltav),
-        u.pa_to_reduced_pressure(s.press),
-        u.angstrom_to_reduced_length(s.box1),
-        u.angstrom_to_reduced_length(s.box2),
+        s.number_of_cycles,
+        s.number_of_initialization_cycles,
+        comp.create_number_of_molecules,
+        u.kelvin_to_reduced_temperature(sys.external_temperature),
+        u.angstrom_to_reduced_length(sys.maximum_displacement),
+        u.angstrom3_to_reduced_volume(deltav),
+        u.pa_to_reduced_pressure(press),
+        u.angstrom_to_reduced_length(box1),
+        u.angstrom_to_reduced_length(box2),
     )
 }
 
@@ -367,10 +383,9 @@ fn main() {
             // set as the MaxWalkLevel of the run's copy of the input.
             for (l, &label) in LEVELS.iter().enumerate() {
                 let dir = run_dir(&work, format!("r-{case}-{run}-{label}"));
-                let auto = "\"MaxWalkLevel\": \"Auto\"";
-                assert!(json.contains(auto), "{case}/input.json: needs {auto}");
-                let level_json = json.replace(auto, &format!("\"MaxWalkLevel\": \"{label}\""));
-                std::fs::write(dir.join("input.json"), level_json).unwrap();
+                let mut level_json: serde_json::Value = serde_json::from_str(&json).unwrap();
+                level_json["MaxWalkLevel"] = label.into();
+                std::fs::write(dir.join("input.json"), level_json.to_string()).unwrap();
                 let mut cmd = Command::new(&rust);
                 cmd.current_dir(&dir).arg("input.json");
                 let ms = run_timed(&mut cmd);
@@ -467,7 +482,7 @@ fn main() {
     println!("  fortran    the reference mc.f, gfortran -O3: plain full scans");
     println!("  FullScan   the port, no accelerator (no list or grid built)");
     println!("  Grid       the port, the cell-grid stencil serves the walks");
-    println!("  List       the port, the Verlet-list gather (the input's Auto)");
+    println!("  List       the port, the Verlet-list gather");
     println!();
     println!("The raw output files of every run: {}", work.display());
 }

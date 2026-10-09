@@ -1,144 +1,122 @@
-//! Criterion benchmarks of the performance-critical functions
-//! (`cargo bench`):
+//! Criterion benchmarks of every move, every sampler and the energies,
+//! named `<operation>/<potential>/<particles>` (`cargo bench --bench mc`,
+//! a filter selects: `cargo bench --bench mc -- translation`).
 //!
-//! - `System::epart`: the full O(N) scan (the pre-list inner loop,
-//!   still the path of the test insertions in small boxes).
-//! - `epart` with `WalkMode::Auto`: the same probe gathered over the Verlet
-//!   neighbor list (the inner loop of the translation moves,
-//!   performance TODO item 3).
-//! - `verlet-rebuild`: one full neighbor-list rebuild (the cell-grid
-//!   counting sort plus the neighbor collection).
-//! - `System::etot`: the total energy of a box (O(N^2) per call), the
-//!   inner loop of the volume moves.
-//! - `Ensemble::translation`: one translation trial (list-based,
-//!   rebuilds amortized inside the sweep).
-//! - a Gibbs ensemble sweep (one particle swap and one volume change).
-//! - `RadialSampler::sample`: histogramming all pairs (O(N^2)).
-//!
-//! The workloads are argon at liquid density: 256 particles in a 23.4 A
-//! box, and - at the same density - 1024 and 2048 particles in 37.145 A
-//! and 46.77 A boxes (128 per box for the Gibbs ensemble).
+//! The workloads: argon (Lennard-Jones, cut-off 8.5 A) at liquid density
+//! with 1024 and 2048 particles, and 256 particles in a 40 A box (where
+//! the Verlet list is on); the reactive KickMorse fluid with the same
+//! counts at the density of `examples/kick-morse.json`. A sweep is one
+//! trial per particle.
 
 use std::hint::black_box;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use mc::neighbors::WalkMode;
-use mc::sampling::RadialSampler;
-use mc::units;
+use mc::sampling::{Averages, DensityHistogram, Radial, RadialRange, Widom};
+use mc::system::Ensemble;
+use mc::system::testing::{argon, ensemble, kick_morse, liquid_box};
 
-mod common;
-
-use common::argon_ensemble;
-
-/// The benchmarked system sizes.
+/// The particle counts.
 const SIZES: [usize; 3] = [256, 1024, 2048];
 
-fn bench_epart(c: &mut Criterion) {
-    for &n in &SIZES {
-        let ens = argon_ensemble(1, n);
-        c.bench_function(format!("epart/{n}-particles").as_str(), |b| {
-            b.iter(|| {
-                ens.systems[0].epart(
-                    black_box([12.34, 5.67, 8.90]),
-                    black_box(None),
-                    black_box(0),
-                    black_box(WalkMode::FullScan),
-                )
-            });
-        });
-    }
+/// Builds `boxes` boxes of `n` particles.
+type Build = fn(usize, usize) -> Ensemble;
+
+/// The potentials: name and builder.
+fn workloads() -> Vec<(&'static str, Build)> {
+    vec![
+        ("lj", |n, boxes| {
+            let l = if n == 256 { 40.0 } else { liquid_box(n) };
+            ensemble(&[argon()], &vec![&[n][..]; boxes], l, 87.3, 42)
+        }),
+        ("kick", |n, boxes| {
+            let l = 50.0 * (n as f64 / 256.0).cbrt();
+            ensemble(&[kick_morse(300.0)], &vec![&[n][..]; boxes], l, 300.0, 42)
+        }),
+    ]
 }
 
-fn bench_epart_list(c: &mut Criterion) {
-    for &n in &SIZES {
-        let mut ens = argon_ensemble(1, n);
+/// Benchmark `op` on every workload and size, the ensemble built once.
+fn bench(c: &mut Criterion, name: &str, boxes: usize, op: impl Fn(&mut Ensemble, usize)) {
+    let mut group = c.benchmark_group(name);
+    group.sample_size(20);
+    for (potential, build) in workloads() {
+        for n in SIZES {
+            let mut ens = build(n, boxes);
+            for sys in &mut ens.systems {
+                sys.ensure_neighbor_list(sys.translation.max_step);
+            }
+            group.bench_function(BenchmarkId::new(potential, n), |b| {
+                b.iter(|| op(&mut ens, n));
+            });
+        }
+    }
+    group.finish();
+}
+
+fn energies(c: &mut Criterion) {
+    bench(c, "epart_full_scan", 1, |ens, _| {
+        let p = ens.systems[0].particles[0].position;
+        black_box(ens.systems[0].epart(p, Some(0), 0, WalkMode::FullScan));
+    });
+    bench(c, "epart", 1, |ens, _| {
+        let p = ens.systems[0].particles[0].position;
+        black_box(ens.systems[0].epart(p, Some(0), 0, WalkMode::Auto));
+    });
+    bench(c, "etot_full_scan", 1, |ens, _| {
+        black_box(ens.systems[0].etot(1.0, WalkMode::FullScan));
+    });
+    bench(c, "rebuild", 1, |ens, _| {
+        ens.systems[0].invalidate_neighbor_list();
         ens.systems[0].ensure_neighbor_list(0.5);
-        let neighbors = ens.systems[0].verlet.mean_neighbors() as usize;
-        c.bench_function(format!("epart-list/{n}-particles").as_str(), |b| {
-            b.iter(|| {
-                ens.systems[0].epart(
-                    black_box([12.34, 5.67, 8.90]),
-                    black_box(Some(0)),
-                    black_box(0),
-                    black_box(WalkMode::Auto),
-                )
-            });
-        });
-        println!("epart-list/{n}-particles: {neighbors} neighbors per particle");
-    }
-}
-
-fn bench_rebuild(c: &mut Criterion) {
-    for &n in &SIZES {
-        let mut ens = argon_ensemble(1, n);
-        ens.systems[0].ensure_neighbor_list(0.5);
-        c.bench_function(format!("verlet-rebuild/{n}-particles").as_str(), |b| {
-            b.iter(|| {
-                ens.systems[0].invalidate_neighbor_list();
-                ens.systems[0].ensure_neighbor_list(0.5);
-            });
-        });
-    }
-}
-
-fn bench_etot(c: &mut Criterion) {
-    for &n in &SIZES {
-        let ens = argon_ensemble(1, n);
-        c.bench_function(format!("etot/{n}-particles").as_str(), |b| {
-            b.iter(|| ens.systems[0].etot(1.0, WalkMode::FullScan));
-        });
-    }
-}
-
-fn bench_move_sweep(c: &mut Criterion) {
-    for &n in &SIZES {
-        let mut ens = argon_ensemble(1, n);
-        let mut av = [0.0; 2];
-        c.bench_function(format!("move-sweep/{n}-particles").as_str(), |b| {
-            b.iter(|| {
-                for _ in 0..n {
-                    ens.translation(&mut av, black_box(0.5));
-                }
-            });
-        });
-    }
-}
-
-fn bench_gibbs_sweep(c: &mut Criterion) {
-    for &(nbox, nper) in &[(2usize, 128usize), (2, 512)] {
-        let mut ens = argon_ensemble(nbox, nper);
-        let mut av = [0.0; 2];
-        let press = units::pressure_pa_to_kelvin_per_a3(1.0e5);
-        c.bench_function(
-            format!("gibbs-sweep/{nbox}x{nper}-particles").as_str(),
-            |b| {
-                b.iter(|| {
-                    ens.swap_gibbs(&mut av);
-                    ens.volume_gibbs(&mut av, black_box(100.0));
-                    let _ = black_box(press);
-                });
-            },
-        );
-    }
-}
-
-fn bench_radial(c: &mut Criterion) {
-    let ens = argon_ensemble(1, 256);
-    let mut radial = RadialSampler::new();
-    radial.reset(&ens);
-    c.bench_function("radial-sample/256-particles", |b| {
-        b.iter(|| radial.sample(&ens, WalkMode::Auto));
     });
 }
 
-criterion_group!(
-    benches,
-    bench_epart,
-    bench_epart_list,
-    bench_rebuild,
-    bench_etot,
-    bench_move_sweep,
-    bench_gibbs_sweep,
-    bench_radial
-);
+fn moves(c: &mut Criterion) {
+    bench(c, "translation_sweep", 1, |ens, n| {
+        for _ in 0..n {
+            ens.translation();
+        }
+    });
+    bench(c, "volume_change", 1, |ens, _| {
+        ens.systems[0].volume_change.max_step = 100.0;
+        ens.volume_change(0);
+    });
+    bench(c, "gibbs_volume_change", 2, |ens, _| {
+        ens.gibbs_volume_change.max_step = 100.0;
+        ens.gibbs_volume_change();
+    });
+    bench(c, "gibbs_swap", 2, |ens, _| ens.gibbs_swap());
+    #[cfg(feature = "muvt")]
+    bench(c, "insertion_removal", 1, |ens, _| {
+        ens.components[0].fugacity = 1.0e-3;
+        ens.insertion(0);
+        ens.removal(0);
+    });
+}
+
+fn sampling(c: &mut Criterion) {
+    bench(c, "averages", 1, |ens, _| {
+        let mut a = Averages::new(ens);
+        a.sample(ens);
+    });
+    bench(c, "widom", 1, |ens, _| {
+        let mut w = Widom::new(ens);
+        w.sample(ens);
+    });
+    bench(c, "radial", 1, |ens, _| {
+        let mut r = Radial::new(ens, RadialRange::Cutoff);
+        r.sample(ens);
+    });
+    bench(c, "radial_long", 1, |ens, _| {
+        let mut r = Radial::new(ens, RadialRange::HalfBox);
+        r.sample(ens);
+    });
+    bench(c, "density_histogram", 1, |ens, _| {
+        let mut d = DensityHistogram::new(ens);
+        d.sample(ens);
+    });
+}
+
+criterion_group!(benches, energies, moves, sampling);
 criterion_main!(benches);

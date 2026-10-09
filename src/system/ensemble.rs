@@ -1,36 +1,30 @@
-//! The overarching simulation: one [`System`] per simulation box plus the
-//! settings shared by all of them. The uniform draw `Ensemble::random`
-//! lives in `crate::random`.
+//! The overarching simulation: one [`System`] per box, the components,
+//! the temperature, the random number generator and the moves between
+//! the boxes. The uniform draw `Ensemble::random` lives in
+//! `crate::random`.
 
 use super::{Component, System};
+use crate::moves::TrialMove;
 use crate::random::selectint;
 use rand_mt::Mt;
 
-/// The overarching simulation: one [`System`] per simulation box, plus the
-/// settings shared by all systems.
 pub struct Ensemble {
-    /// The simulation boxes (`Nbox`: 2 for the Gibbs ensemble, 1 for the
-    /// others); the number of boxes is `systems.len()`.
+    /// The boxes: two for Gibbs, one otherwise.
     pub systems: Vec<System>,
-    /// The simulated species: the templates of the particles. Index `i`
-    /// is the species index carried by the particles and the
-    /// pair-potential table.
+    /// The species; index `s` is the `species` of the particles.
     pub components: Vec<Component>,
-    /// 1 / temperature in 1/Kelvin (`Beta`): with energies expressed in
-    /// Kelvin, `exp(-beta * U)` is dimensionless.
+    /// 1 / temperature in 1/Kelvin.
     pub beta: f64,
-    /// Random number generator (MT19937 via the `rand_mt` crate).
+    /// The MT19937 random number generator.
     pub rng: Mt,
-    /// Kick only: the fraction of the particles a fresh start puts in
-    /// dimers (`None`: the ideal equilibrium, see `dimer_fraction`).
-    pub initial_dimer_fraction: Option<f64>,
+    /// The moves between the boxes (Gibbs).
+    pub gibbs_volume_change: TrialMove,
+    pub gibbs_swap: TrialMove,
 }
 
 impl Ensemble {
-    /// An ensemble with one empty system per entry of `box_lengths`, at
-    /// temperature `temp`, with RNG `seed`, simulating the species
-    /// `components`. The species pair-potential table is precomputed
-    /// here, once.
+    /// One empty box per entry of `box_lengths` at temperature `temp`,
+    /// RNG `seed`, species `components`; no Gibbs moves.
     pub fn new(box_lengths: &[f64], temp: f64, seed: u32, components: &[Component]) -> Ensemble {
         Ensemble {
             systems: box_lengths
@@ -41,59 +35,51 @@ impl Ensemble {
             components: components.to_vec(),
             beta: 1.0 / temp,
             rng: Mt::new(seed),
-            initial_dimer_fraction: None,
+            gibbs_volume_change: TrialMove::new(0.0, 0.0),
+            gibbs_swap: TrialMove::new(0.0, 0.0),
         }
     }
 
-    /// Set the maximum displacement of every species in every box
-    /// (`MaximumDisplacement` in Angstrom; see
-    /// [`System::delta_translation`]).
-    pub fn set_max_displacement(&mut self, delta: f64) {
-        for sys in &mut self.systems {
-            sys.delta_translation.fill(delta);
-        }
-    }
-
-    /// Number of simulation boxes (`Nbox`).
+    /// The number of boxes (`Nbox`).
     pub fn nbox(&self) -> usize {
         self.systems.len()
     }
 
-    /// Total number of particles over all systems (`Npart`).
+    /// The number of particles over all boxes (`Npart`).
     pub fn npart(&self) -> usize {
-        self.systems.iter().map(super::System::npart).sum()
+        self.systems.iter().map(System::npart).sum()
     }
 
-    /// The largest cut-off radius among the particles of all systems
-    /// (0.0 when the ensemble is empty).
+    /// The largest pair cut-off.
     pub fn max_cutoff(&self) -> f64 {
         self.systems
             .iter()
-            .map(super::System::max_cutoff)
+            .map(System::max_cutoff)
             .fold(0.0, f64::max)
     }
 
-    /// Map a global particle index (counted over all systems) to
-    /// `(system index, index within that system)`.
+    /// `(box, index)` of the particle with index `global` counted over
+    /// all boxes.
+    ///
+    /// # Panics
+    ///
+    /// If `global` is not below the number of particles.
     pub fn locate(&self, global: usize) -> (usize, usize) {
         let mut remaining = global;
         for (i, sys) in self.systems.iter().enumerate() {
-            if remaining < sys.particles.len() {
+            if remaining < sys.npart() {
                 return (i, remaining);
             }
-            remaining -= sys.particles.len();
+            remaining -= sys.npart();
         }
-        // Unreachable for global < self.npart().
-        (
-            self.systems.len() - 1,
-            self.systems.last().map_or(0, super::System::npart),
-        )
+        panic!(
+            "Error Particle !!! Index {global} beyond the {} particles",
+            self.npart()
+        );
     }
 
-    /// Select a random particle from all systems (the FORTRAN
-    /// `Ipart = 1 + Int(Dble(Npart)*Randomnumber())`), returning
-    /// `(system index, index within that system)`. Only call this on a
-    /// non-empty ensemble.
+    /// A uniformly random particle `(box, index)` of a non-empty
+    /// ensemble (FORTRAN `Ipart = 1 + Int(Dble(Npart)*Randomnumber())`).
     pub fn select_particle(&mut self) -> (usize, usize) {
         let total = self.npart();
         let global = selectint(&mut self.rng, total);
@@ -103,39 +89,17 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::potentials::ForceField;
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
+    use crate::system::testing::{ensemble, lj};
 
     #[test]
-    fn ensemble_holds_one_system_per_box() {
-        let e = Ensemble::new(&[8.0, 9.0], 0.5, 42, &[crate::system::testing::lj()]);
-        assert_eq!(e.nbox(), 2);
-        assert_eq!(e.npart(), 0);
-        assert_eq!(e.systems[0].id, 0);
-        assert_eq!(e.systems[1].id, 1);
-        assert_eq!(e.systems[0].box_.length(), 8.0);
-        assert_eq!(e.systems[1].box_.length(), 9.0);
-        assert_eq!(e.components.len(), 1);
-        assert_eq!(e.components[0].name, "LJ");
-        assert_eq!(e.components[0].force_field, ForceField::default());
-        assert_eq!(e.beta, 2.0);
-    }
-
-    #[test]
-    fn locate_maps_global_indices_to_systems() {
-        let e = test_gibbs_ensemble(3, 2, 8.0, 1.0, 1);
-        assert_eq!(e.npart(), 5);
+    fn an_ensemble_holds_one_system_per_box() {
+        let e = ensemble(&[lj()], &[&[3], &[2]], 8.0, 0.5, 42);
+        assert_eq!((e.nbox(), e.npart(), e.beta), (2, 5, 2.0));
+        assert_eq!((e.systems[0].id, e.systems[1].id), (0, 1));
+        assert_eq!(e.max_cutoff(), 2.5);
         assert_eq!(e.locate(0), (0, 0));
         assert_eq!(e.locate(2), (0, 2));
         assert_eq!(e.locate(3), (1, 0));
         assert_eq!(e.locate(4), (1, 1));
-    }
-
-    #[test]
-    fn max_cutoff_is_the_largest_pair_cutoff() {
-        // Empty or not, the pair table sets it.
-        let e = test_ensemble(0, 8.0, 1.0, 1);
-        assert_eq!(e.max_cutoff(), 2.5);
     }
 }

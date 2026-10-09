@@ -1,8 +1,6 @@
-//! The `mc` binary: Monte Carlo in the NpT, NVT, muVT, and Gibbs
-//! ensembles. It reads the JSON input (`input.json` in the working
-//! directory, or the path given as the only command line argument) and
-//! runs the simulation with [`mc::simulation::run`]. Everything else is
-//! set in the input file.
+//! The `mc` binary: reads the JSON input (`input.json` in the working
+//! directory, or the path given as the only argument) and runs it with
+//! [`mc::simulation::run`].
 //!
 //! ```sh
 //! mc [path/to/input.json]
@@ -20,7 +18,7 @@ fn load_input() -> Settings {
     let path = args.next().unwrap_or_else(|| "input.json".to_string());
     assert!(
         args.next().is_none(),
-        "Error Argument !!! the only argument is the input file"
+        "Error Argument !!! The only argument is the input file"
     );
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
@@ -29,23 +27,24 @@ fn load_input() -> Settings {
     input.into_settings().unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// With the `profiling` feature the driver runs under the pprof sampling
-/// profiler (`cargo run --features profiling`) and writes a flamegraph of
-/// the compute time into `flamegraph.svg` when the run ends.
+/// With the `profiling` feature the run is sampled by pprof and the
+/// flamegraph written to `flamegraph.svg`.
 #[cfg(feature = "profiling")]
 fn main() {
-    let guard = pprof::ProfilerGuard::new(997).expect("cannot start the profiler !!!");
+    let guard =
+        pprof::ProfilerGuard::new(997).expect("Error Profiler !!! Cannot start the profiler");
 
     run(&load_input());
 
     if let Ok(report) = guard.report().build() {
-        let mut file = File::create("flamegraph.svg").expect("cannot create flamegraph.svg !!!");
+        let mut file = File::create("flamegraph.svg")
+            .expect("Error Profiler !!! Cannot create flamegraph.svg");
         report
             .flamegraph(&mut file)
-            .expect("cannot write the flamegraph !!!");
-        println!("Flamegraph            : flamegraph.svg");
+            .expect("Error Profiler !!! Cannot write the flamegraph");
+        println!("flamegraph           : flamegraph.svg");
     } else {
-        panic!("the profiler produced no report !!!");
+        panic!("Error Profiler !!! No report");
     }
 }
 

@@ -1,35 +1,31 @@
 {
   "SimulationType": "MonteCarlo",
+  "Description": "Argon vapour-liquid coexistence in the Gibbs ensemble at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored)",
   "Ensemble": "Gibbs",
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
-  "TrajectoryFile": "traject.pdb",
-  "FinalCoordinateFile": "coordnew.pdb",
   "InitializeFromScratch": true,
+  "FinalCoordinateFile": "coordnew.pdb",
+  "TrajectoryFile": "traject.pdb",
+  "WriteWidom": true,
+  "WriteDensityHistogram": true,
+  "GibbsVolumeChangeProbability": 0.05,
+  "GibbsMaximumVolumeChange": 2000.0,
+  "GibbsSwapProbability": 1.0,
   "Systems": [
     {
-      "Type": "Box",
-      "BoxLengths": [
-        23.4,
-        23.4,
-        23.4
-      ],
+      "BoxLengths": [23.4, 23.4, 23.4],
       "ExternalTemperature": 87.3,
       "ExternalPressure": 100000.0,
-      "VolumeChangeProbability": 0.05,
-      "MaximumVolumeChange": 2000.0
+      "TranslationProbability": 0.5,
+      "MaximumDisplacement": 2.0
     },
     {
-      "Type": "Box",
-      "BoxLengths": [
-        23.4,
-        23.4,
-        23.4
-      ],
+      "BoxLengths": [23.4, 23.4, 23.4],
       "ExternalTemperature": 87.3,
       "ExternalPressure": 100000.0,
-      "VolumeChangeProbability": 0.05,
-      "MaximumVolumeChange": 2000.0
+      "TranslationProbability": 0.5,
+      "MaximumDisplacement": 2.0
     }
   ],
   "Components": [
@@ -37,9 +33,6 @@
       "Name": "Ar",
       "Mass": 39.948,
       "CreateNumberOfMolecules": 256,
-      "TranslationProbability": 1.0,
-      "SwapProbability": 1.0,
-      "MaximumDisplacement": 2.0,
       "ForceField": {
         "Potential": "LennardJones",
         "Parameters": {

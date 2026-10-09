@@ -1,0 +1,407 @@
+//! The files of a run, written as it goes: `results.csv` and the movie
+//! file (`OutputFormat` CSV or Both), and `output.h5` (HDF5 or Both).
+//!
+//! The files stay open for the whole run behind buffers, so a long run
+//! costs no open/close per row and bounded memory:
+//!
+//! - `results.csv` and the movie file write through `BufWriter`s;
+//! - `output.h5` is created at the start with the `input` group (the
+//!   input as JSON - with the seed the run used - and the initial state)
+//!   and empty unlimited datasets for `results` and `trajectory`. Rows and
+//!   frames are buffered and appended in batches of [`BATCH`] values; the
+//!   file is synced once, when it closes. After a crash it holds every
+//!   batch appended before.
+//!
+//! The end-of-run tables (averages, Widom, radial, density histogram) go
+//! to `<name>.csv` and the `<name>` group of `output.h5` by [`Output::finish`].
+//!
+//! `output.h5` layout:
+//!
+//! ```text
+//! input            attrs: json, code_version
+//!   initial_state/box<k>   attrs: box_length_A, npart; x_A y_A z_A species
+//! results          one 1-D dataset per column, one value per row
+//! trajectory/box<k>  per frame: cycle, box_length_A, npart; per particle
+//!                    of every frame: x_A y_A z_A image_x image_y image_z species
+//! <table>          one 1-D dataset per column
+//! ```
+
+use crate::io::coords::{TrajectoryFile, coord_file};
+use crate::io::table::Table;
+use crate::system::Ensemble;
+use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+
+/// The buffered values of `output.h5` that trigger an append of all
+/// buffers.
+pub const BATCH: usize = 1 << 16;
+
+/// The name of the HDF5 output.
+pub const H5_FILE: &str = "output.h5";
+
+/// The values waiting for the next append, per dataset path.
+enum Pending {
+    F64(Vec<f64>),
+    I64(Vec<i64>),
+}
+
+/// The open `output.h5`: the appendable datasets (the `results`
+/// columns, then per box the trajectory datasets in [`TRAJECTORY`]
+/// order) with their buffered values.
+struct H5 {
+    file: hdf5_pure::File,
+    pending: Vec<(String, Pending)>,
+    buffered: usize,
+}
+
+impl H5 {
+    fn push(&mut self, dataset: usize, value: f64) {
+        match &mut self.pending[dataset].1 {
+            Pending::F64(v) => v.push(value),
+            Pending::I64(v) => v.push(value as i64),
+        }
+        self.buffered += 1;
+    }
+
+    fn extend(&mut self, dataset: usize, values: impl Iterator<Item = f64>) {
+        let pending = &mut self.pending[dataset].1;
+        let before = pending.len();
+        match pending {
+            Pending::F64(v) => v.extend(values),
+            Pending::I64(v) => v.extend(values.map(|x| x as i64)),
+        }
+        self.buffered += pending.len() - before;
+    }
+
+    /// Append every buffer to its dataset.
+    fn flush(&mut self) -> Result<(), hdf5_pure::Error> {
+        for (path, pending) in &mut self.pending {
+            let mut dataset = self.file.dataset(path)?;
+            match pending {
+                Pending::F64(v) if !v.is_empty() => dataset.append(v)?,
+                Pending::I64(v) if !v.is_empty() => dataset.append(v)?,
+                _ => {}
+            }
+            match pending {
+                Pending::F64(v) => v.clear(),
+                Pending::I64(v) => v.clear(),
+            }
+        }
+        self.buffered = 0;
+        Ok(())
+    }
+
+    fn flush_if_full(&mut self) {
+        if self.buffered >= BATCH {
+            self.flush()
+                .unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"));
+        }
+    }
+}
+
+/// An empty, appendable 1-D dataset.
+fn appendable(group: &mut hdf5_pure::GroupBuilder, name: &str, integer: bool) {
+    let dataset = group.create_dataset(name);
+    if integer {
+        dataset.with_i64_data(&[]);
+    } else {
+        dataset.with_f64_data(&[]);
+    }
+    dataset
+        .with_shape(&[0])
+        .with_maxshape(&[MaxExtent::Unlimited])
+        .with_chunks(&[4096]);
+}
+
+/// The trajectory datasets of a box and whether they hold integers: per
+/// frame, then per particle of the frame.
+const TRAJECTORY: [(&str, bool); 10] = [
+    ("cycle", true),
+    ("box_length_A", false),
+    ("npart", true),
+    ("x_A", false),
+    ("y_A", false),
+    ("z_A", false),
+    ("image_x", true),
+    ("image_y", true),
+    ("image_z", true),
+    ("species", true),
+];
+
+impl Pending {
+    fn new(integer: bool) -> Pending {
+        if integer {
+            Pending::I64(Vec::new())
+        } else {
+            Pending::F64(Vec::new())
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Pending::F64(v) => v.len(),
+            Pending::I64(v) => v.len(),
+        }
+    }
+}
+
+/// The files of a run.
+pub struct Output {
+    results_csv: Option<BufWriter<File>>,
+    results: Table,
+    movie: Option<(TrajectoryFile, bool)>,
+    h5: Option<H5>,
+}
+
+/// What a run writes as it goes.
+pub struct OutputSpec<'a> {
+    pub csv: bool,
+    pub hdf5: bool,
+    /// The `results` columns (`None`: no `results`).
+    pub results: Option<Table>,
+    /// The movie file and its unwrapped flag (`None`: no trajectory).
+    pub trajectory: Option<(&'a str, bool)>,
+    /// The input as recorded in `output.h5`.
+    pub input_json: String,
+}
+
+impl Output {
+    /// Create the files of a run whose initial state is `ens`.
+    ///
+    /// # Panics
+    ///
+    /// If a file cannot be created.
+    pub fn create(spec: &OutputSpec, ens: &Ensemble) -> Output {
+        let results = spec
+            .results
+            .clone()
+            .unwrap_or_else(|| Table::new::<&str>(&[], &[]));
+        let results_csv = (spec.csv && spec.results.is_some()).then(|| {
+            let mut f = BufWriter::new(
+                File::create("results.csv")
+                    .unwrap_or_else(|e| panic!("Error Opening results.csv !!! {e}")),
+            );
+            writeln!(f, "{}", results.csv_header()).unwrap();
+            f
+        });
+        let movie = spec
+            .trajectory
+            .filter(|_| spec.csv)
+            .map(|(path, unwrapped)| {
+                (
+                    TrajectoryFile::create(path).unwrap_or_else(|e| panic!("{e}")),
+                    unwrapped,
+                )
+            });
+        let h5 = spec.hdf5.then(|| {
+            Self::create_h5(spec, ens).unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"))
+        });
+        Output {
+            results_csv,
+            results,
+            movie,
+            h5,
+        }
+    }
+
+    fn create_h5(spec: &OutputSpec, ens: &Ensemble) -> Result<H5, hdf5_pure::Error> {
+        let mut builder = hdf5_pure::FileBuilder::new();
+        let mut pending = Vec::new();
+
+        let mut input = builder.create_group("input");
+        input.set_attr("json", AttrValue::String(spec.input_json.clone()));
+        input.set_attr(
+            "code_version",
+            AttrValue::String(env!("CARGO_PKG_VERSION").to_string()),
+        );
+        let mut initial = input.create_group("initial_state");
+        for sys in &ens.systems {
+            let mut b = initial.create_group(&format!("box{}", sys.id + 1));
+            b.set_attr("box_length_A", AttrValue::F64(sys.box_.length()));
+            b.set_attr("npart", AttrValue::U64(sys.npart() as u64));
+            for (k, name) in ["x_A", "y_A", "z_A"].iter().enumerate() {
+                let x: Vec<f64> = sys.particles.iter().map(|p| p.position[k]).collect();
+                b.create_dataset(name).with_f64_data(&x);
+            }
+            let species: Vec<i64> = sys.particles.iter().map(|p| p.species as i64).collect();
+            b.create_dataset("species").with_i64_data(&species);
+            initial.add_group(b.finish());
+        }
+        input.add_group(initial.finish());
+        builder.add_group(input.finish());
+
+        if let Some(results) = &spec.results {
+            let mut g = builder.create_group("results");
+            for (name, &integer) in results.names.iter().zip(&results.integers) {
+                appendable(&mut g, name, integer);
+                pending.push((format!("results/{name}"), Pending::new(integer)));
+            }
+            builder.add_group(g.finish());
+        }
+
+        if spec.trajectory.is_some() {
+            let mut g = builder.create_group("trajectory");
+            for sys in &ens.systems {
+                let name = format!("box{}", sys.id + 1);
+                let mut b = g.create_group(&name);
+                for (dataset, integer) in TRAJECTORY {
+                    appendable(&mut b, dataset, integer);
+                    pending.push((
+                        format!("trajectory/{name}/{dataset}"),
+                        Pending::new(integer),
+                    ));
+                }
+                g.add_group(b.finish());
+            }
+            builder.add_group(g.finish());
+        }
+
+        builder.write(H5_FILE)?;
+        let file = hdf5_pure::File::open_rw_with_options(
+            H5_FILE,
+            FileAccessProperties::new().with_sync_policy(SyncPolicy::OnClose),
+        )?;
+        Ok(H5 {
+            file,
+            pending,
+            buffered: 0,
+        })
+    }
+
+    /// Write one `results` row.
+    ///
+    /// # Panics
+    ///
+    /// If writing fails.
+    pub fn results_row(&mut self, row: &[f64]) {
+        if let Some(f) = &mut self.results_csv {
+            writeln!(f, "{}", self.results.csv_row(row))
+                .unwrap_or_else(|e| panic!("Error Writing results.csv !!! {e}"));
+        }
+        if let Some(h5) = &mut self.h5 {
+            for (column, &x) in row.iter().enumerate() {
+                h5.push(column, x);
+            }
+            h5.flush_if_full();
+        }
+    }
+
+    /// Write one trajectory frame taken at `cycle`. The movie file shows
+    /// box 2 next to box 1 (shifted by box 1's edge plus 10 A).
+    ///
+    /// # Panics
+    ///
+    /// If writing fails.
+    pub fn trajectory_frame(&mut self, ens: &Ensemble, cycle: usize) {
+        if let Some((movie, unwrapped)) = &mut self.movie {
+            let mut positions = Vec::new();
+            let mut names = Vec::new();
+            let mut shift = 0.0;
+            for sys in &ens.systems {
+                let bl = sys.box_.length();
+                for p in &sys.particles {
+                    let at = if *unwrapped {
+                        p.unwrapped(bl)
+                    } else {
+                        p.position
+                    };
+                    positions.push([at[0] + shift, at[1], at[2]]);
+                    names.push(ens.components[p.species].name.clone());
+                }
+                shift += bl + 10.0;
+            }
+            let lengths = ens.systems.iter().map(|s| s.box_.length());
+            let height = lengths.clone().fold(0.0, f64::max);
+            let width = lengths.sum::<f64>() + 10.0 * (ens.nbox() - 1) as f64;
+            movie
+                .write_frame([width, height, height], &positions, &names)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        if let Some(h5) = &mut self.h5 {
+            let results = self.results.names.len();
+            for sys in &ens.systems {
+                let first = results + sys.id * TRAJECTORY.len();
+                h5.push(first, cycle as f64);
+                h5.push(first + 1, sys.box_.length());
+                h5.push(first + 2, sys.npart() as f64);
+                for k in 0..3 {
+                    h5.extend(first + 3 + k, sys.particles.iter().map(|p| p.position[k]));
+                    h5.extend(
+                        first + 6 + k,
+                        sys.particles.iter().map(|p| f64::from(p.image[k])),
+                    );
+                }
+                h5.extend(first + 9, sys.particles.iter().map(|p| p.species as f64));
+            }
+            h5.flush_if_full();
+        }
+    }
+
+    /// Close the files, adding the end-of-run `tables` (`<name>.csv` and
+    /// the `<name>` group of `output.h5`) and the final coordinates.
+    ///
+    /// # Panics
+    ///
+    /// If writing fails.
+    pub fn finish(self, tables: &[(&str, Table)], csv: bool) {
+        if let Some(mut f) = self.results_csv {
+            f.flush()
+                .unwrap_or_else(|e| panic!("Error Writing results.csv !!! {e}"));
+        }
+        drop(self.movie);
+        if csv {
+            for (name, table) in tables {
+                let path = format!("{name}.csv");
+                let mut f = BufWriter::new(
+                    File::create(&path).unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}")),
+                );
+                table
+                    .write_csv(&mut f)
+                    .unwrap_or_else(|e| panic!("Error Writing {path} !!! {e}"));
+            }
+        }
+        if let Some(mut h5) = self.h5 {
+            let result = (|| {
+                h5.flush()?;
+                let root = h5.file.root();
+                for (name, table) in tables {
+                    root.create_group(name)?;
+                    for ((column, values), &integer) in
+                        table.names.iter().zip(&table.columns).zip(&table.integers)
+                    {
+                        root.create_dataset(&format!("{name}/{column}"), |b| {
+                            if integer {
+                                let v: Vec<i64> = values.iter().map(|&x| x as i64).collect();
+                                b.with_i64_data(&v);
+                            } else {
+                                b.with_f64_data(values);
+                            }
+                        })?;
+                    }
+                }
+                h5.file.close()
+            })();
+            result.unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"));
+        }
+    }
+}
+
+/// Write the final coordinates: one file per box, named after `file`.
+///
+/// # Panics
+///
+/// If a file cannot be written.
+pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
+    for sys in &ens.systems {
+        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
+        let names: Vec<String> = sys
+            .particles
+            .iter()
+            .map(|p| ens.components[p.species].name.clone())
+            .collect();
+        let path = coord_file(file, sys.id, ens.nbox());
+        crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+}

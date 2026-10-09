@@ -1,111 +1,285 @@
-//! The trial moves. One file per move type, each holding the move (a
-//! method on [`Ensemble`]), its acceptance rule (the Boltzmann factor
-//! handed to the Metropolis test [`accept::accept`]) and their tests:
+//! The trial moves. One file per move, each with the same layout: the
+//! acceptance factor (`<move>_factor`), the move as a method of
+//! [`Ensemble`], and the tests - the acceptance rule, the bookkeeping,
+//! the running state against a full recomputation for every potential,
+//! and detailed balance.
 //!
-//! | File              | Move                          | FORTRAN          |
-//! |-------------------|-------------------------------|------------------|
-//! | `accept.rs`       | Metropolis acceptance test    | `accept.f`       |
-//! | `translation.rs`  | particle translation           | `move.f`         |
-//! | `volume_npt.rs`   | NpT volume change             | `volume_npt.f`   |
-//! | `volume_gibbs.rs` | Gibbs volume exchange         | `volume_gibbs.f` |
-//! | `swap_gibbs.rs`   | Gibbs particle swap           | `swap_gibbs.f`   |
-//! | `swap_muvt.rs`    | muVT insertion / removal (feature `muvt`) | `swap_add.f`, `swap_rem.f` |
+//! | Move                | Acts on       | File                     | FORTRAN          |
+//! |---------------------|---------------|--------------------------|------------------|
+//! | translation         | one box       | `translation.rs`         | `move.f`         |
+//! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
+//! | insertion, removal  | one box (MuVT)| `swap.rs`                | `swap_add.f`, `swap_rem.f` |
+//! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
+//! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
 //!
-//! Every move has a statistical detailed-balance test: a small system with
-//! an exactly known distribution, sampled by that move alone.
+//! Every move keeps its settings and acceptance counts in a
+//! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
+//! in the `Ensemble`. The Metropolis test is `accept.rs` (`accept.f`).
 
 use crate::system::Ensemble;
 
 pub mod accept;
-pub mod swap_gibbs;
-pub mod translation;
-pub mod update_deltas;
-// The grand-canonical insertion and removal moves: cargo feature `muvt`.
+pub mod gibbs_swap;
+pub mod gibbs_volume_change;
 #[cfg(feature = "muvt")]
-pub mod swap_muvt;
-pub mod volume_gibbs;
-pub mod volume_npt;
+pub mod swap;
+pub mod translation;
+pub mod volume_change;
 
-impl Ensemble {
-    /// Ensure a fresh neighbor list of system `isys` for a swap probe.
-    fn ensure_list(&mut self, isys: usize) {
-        let delta = self.systems[isys].max_displacement();
-        self.systems[isys].ensure_neighbor_list(delta);
+/// The trials a window must exceed before its step is adjusted (Brick:
+/// `TrialTranslation(Ib,Tm).GT.5000.0d0`).
+pub const MIN_TRIALS: u64 = 5000;
+
+/// One trial move: its weight in the move selection, its maximum step
+/// (displacement in Angstrom, volume change in Angstrom^3; unused by the
+/// swaps) and its acceptance counts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrialMove {
+    /// The relative weight in the move selection (0: off).
+    pub probability: f64,
+    /// The maximum step.
+    pub max_step: f64,
+    /// Accepted and attempted trials of the run.
+    pub accepted: u64,
+    pub attempted: u64,
+    /// Accepted and attempted trials since the last step adjustment.
+    window: [u64; 2],
+}
+
+impl TrialMove {
+    pub fn new(probability: f64, max_step: f64) -> TrialMove {
+        TrialMove {
+            probability,
+            max_step,
+            accepted: 0,
+            attempted: 0,
+            window: [0; 2],
+        }
+    }
+
+    /// Count one trial.
+    pub fn record(&mut self, accepted: bool) {
+        self.attempted += 1;
+        self.window[1] += 1;
+        if accepted {
+            self.accepted += 1;
+            self.window[0] += 1;
+        }
+    }
+
+    /// The accepted fraction of the trials (0 without trials).
+    pub fn acceptance(&self) -> f64 {
+        self.accepted as f64 / self.attempted.max(1) as f64
+    }
+
+    /// Scale the step towards 50% acceptance (Brick `Update_Deltas`): by
+    /// 2 x acceptance of the window, clamped to `[0.5, 2]` and capped at
+    /// `cap`, once the window holds more than [`MIN_TRIALS`] trials.
+    pub fn adjust(&mut self, cap: f64) {
+        if self.window[1] > MIN_TRIALS {
+            let factor = (2.0 * self.window[0] as f64 / self.window[1] as f64).clamp(0.5, 2.0);
+            self.max_step = (factor * self.max_step).min(cap);
+            self.window = [0; 2];
+        }
     }
 }
 
-/// Helpers shared by the tests of the moves.
-#[cfg(test)]
-mod testing {
-    use crate::system::Ensemble;
-    use rand::RngExt;
-    use rand_mt::Mt;
+/// A trial move of the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    /// A particle of any box (weighted by the boxes' probabilities).
+    Translation,
+    VolumeChange(usize),
+    Insertion(usize),
+    Removal(usize),
+    GibbsVolumeChange,
+    GibbsSwap,
+}
 
-    /// Start the running energy of every system from full scans.
-    pub(super) fn refresh(ens: &mut Ensemble) {
-        for sys in &mut ens.systems {
-            sys.reset_energy();
+impl Ensemble {
+    /// Every move with its weight, in the selection order of `mc.f`:
+    /// the volume changes, the swaps, the translations.
+    fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
+        let n = self.nbox();
+        let volume = (0..n).map(|b| {
+            (
+                Move::VolumeChange(b),
+                self.systems[b].volume_change.probability,
+            )
+        });
+        let swaps = (0..n).flat_map(|b| {
+            let sys = &self.systems[b];
+            [
+                (Move::Insertion(b), sys.insertion.probability),
+                (Move::Removal(b), sys.removal.probability),
+            ]
+        });
+        let translation: f64 = self.systems.iter().map(|s| s.translation.probability).sum();
+        volume
+            .chain([(
+                Move::GibbsVolumeChange,
+                self.gibbs_volume_change.probability,
+            )])
+            .chain(swaps)
+            .chain([
+                (Move::GibbsSwap, self.gibbs_swap.probability),
+                (Move::Translation, translation),
+            ])
+            .filter(|&(_, p)| p > 0.0)
+    }
+
+    /// Draw a move with the normalized weights of [`Ensemble::moves`];
+    /// `None` when no move has a weight.
+    pub fn select_move(&mut self) -> Option<Move> {
+        let total: f64 = self.moves().map(|(_, p)| p).sum();
+        let rm = self.random();
+        let mut cumulative = 0.0;
+        let mut last = None;
+        for (mv, p) in self.moves() {
+            cumulative += p / total;
+            last = Some(mv);
+            if rm < cumulative {
+                break;
+            }
+        }
+        last
+    }
+
+    /// Attempt one trial move.
+    pub fn attempt(&mut self, mv: Move) {
+        match mv {
+            Move::Translation => self.translation(),
+            Move::VolumeChange(b) => self.volume_change(b),
+            #[cfg(feature = "muvt")]
+            Move::Insertion(b) => self.insertion(b),
+            #[cfg(feature = "muvt")]
+            Move::Removal(b) => self.removal(b),
+            #[cfg(not(feature = "muvt"))]
+            Move::Insertion(_) | Move::Removal(_) => {
+                unreachable!("insertions and removals need the cargo feature muvt")
+            }
+            Move::GibbsVolumeChange => self.gibbs_volume_change(),
+            Move::GibbsSwap => self.gibbs_swap(),
         }
     }
 
-    /// The first uniform draw of a freshly seeded ensemble.
-    pub(super) fn first_draw(seed: u32) -> f64 {
-        Mt::new(seed).random::<f64>()
+    /// Adjust every maximum step towards 50% acceptance (once per
+    /// initialization cycle): displacements up to half the box edge,
+    /// volume changes up to 0.4 times the (smallest) box volume.
+    pub fn adjust_steps(&mut self) {
+        for sys in &mut self.systems {
+            sys.translation.adjust(0.5 * sys.box_.length());
+            sys.volume_change.adjust(0.4 * sys.box_.volume());
+        }
+        let smallest = self
+            .systems
+            .iter()
+            .map(|s| s.box_.volume())
+            .fold(f64::INFINITY, f64::min);
+        self.gibbs_volume_change.adjust(0.4 * smallest);
     }
 
-    /// Find a seed whose first draw lies below `limit`.
-    pub(super) fn seed_with_first_draw_below(limit: f64) -> u32 {
-        let mut seed = 1;
-        while first_draw(seed) >= limit {
-            seed += 1;
-        }
-        seed
+    /// Ensure fresh neighbor lists of box `isys` for its translations.
+    fn ensure_list(&mut self, isys: usize) {
+        let delta = self.systems[isys].translation.max_step;
+        self.systems[isys].ensure_neighbor_list(delta);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::refresh;
-    use crate::system::testing::test_gibbs_ensemble;
+    use super::*;
+    use crate::system::testing::{argon, ensemble, lj};
 
-    /// The per-box acceptance statistics of the moves split the global
-    /// `av` totals: the translation moves count in the box of the
-    /// moved particle, the Gibbs swaps in the donor box (each swap has
-    /// exactly one donor), and the joint Gibbs volume move in both
-    /// boxes (their counts are equal to the total).
     #[test]
-    fn per_box_acceptance_counts_split_the_totals() {
-        let mut ens = test_gibbs_ensemble(32, 32, 8.0, 0.7, 42);
-        refresh(&mut ens);
-        let mut avd = [0.0; 2];
-        let mut avs = [0.0; 2];
-        let mut avv = [0.0; 2];
-        for _ in 0..300 {
-            ens.translation(&mut avd, 0.1);
-            ens.swap_gibbs(&mut avs);
-            ens.volume_gibbs(&mut avv, 10.0);
+    fn the_step_follows_twice_the_acceptance_clamped() {
+        for (accepted, expected) in [
+            (3000, 0.5),
+            (1800, 0.3),
+            (600, 0.25),
+            (4800, 0.8),
+            (6000, 1.0),
+        ] {
+            let mut m = TrialMove::new(1.0, 0.5);
+            m.window = [accepted, 6000];
+            m.adjust(10.0);
+            assert!((m.max_step - expected).abs() < 1e-12, "{accepted}");
+            assert_eq!(m.window, [0; 2]);
         }
-        assert!(avd[1] > 0.0 && avs[1] > 0.0 && avv[1] > 0.0);
+        // Not before the window is full; capped.
+        let mut m = TrialMove::new(1.0, 0.5);
+        m.window = [0, MIN_TRIALS];
+        m.adjust(10.0);
+        assert_eq!(m.max_step, 0.5);
+        m.window = [6000, 6000];
+        m.adjust(0.7);
+        assert_eq!(m.max_step, 0.7);
+    }
 
-        for sys in &ens.systems {
-            // Displacement: every move belongs to exactly one box.
-            assert!(
-                sys.stats.translation[1] > 0.0,
-                "both boxes must have displaced particles"
-            );
-            // The joint volume move counts in both boxes.
-            assert_eq!(sys.stats.volume, avv);
+    #[test]
+    fn the_counts_record_every_trial() {
+        let mut m = TrialMove::new(1.0, 0.5);
+        assert_eq!(m.acceptance(), 0.0);
+        for accepted in [true, false, true, true] {
+            m.record(accepted);
         }
-        // The per-box counters sum to the global totals.
-        let sum = |kind: usize| {
-            ens.systems
-                .iter()
-                .map(|sys| sys.stats.translation[kind] + sys.stats.swap[kind])
-                .sum::<f64>()
-        };
-        assert_eq!(sum(1), avd[1] + avs[1]);
-        assert_eq!(sum(0), avd[0] + avs[0]);
-        // Some of each move type was accepted, so the rates are real.
-        assert!(avs[0] > 0.0, "some swaps must be accepted");
+        assert_eq!((m.accepted, m.attempted), (3, 4));
+        assert_eq!(m.acceptance(), 0.75);
+    }
+
+    #[test]
+    fn the_selection_follows_the_normalized_weights() {
+        let mut ens = ensemble(&[lj()], &[&[4], &[4]], 10.0, 1.0, 5);
+        ens.systems[0].translation.probability = 1.0;
+        ens.systems[1].translation.probability = 1.0;
+        ens.gibbs_volume_change.probability = 0.5;
+        ens.gibbs_swap.probability = 0.5;
+        let mut counts = [0usize; 3];
+        for _ in 0..30_000 {
+            match ens.select_move().unwrap() {
+                Move::GibbsVolumeChange => counts[0] += 1,
+                Move::GibbsSwap => counts[1] += 1,
+                Move::Translation => counts[2] += 1,
+                other => panic!("{other:?} has no weight"),
+            }
+        }
+        // Weights 0.5 : 0.5 : 2.
+        for (count, expected) in counts.iter().zip([1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0]) {
+            assert!(
+                (*count as f64 / 30_000.0 - expected).abs() < 0.01,
+                "{counts:?}"
+            );
+        }
+        // No weight, no move.
+        let mut none = ensemble(&[lj()], &[&[4]], 10.0, 1.0, 5);
+        none.systems[0].translation.probability = 0.0;
+        assert_eq!(none.select_move(), None);
+    }
+
+    #[test]
+    fn the_adjustment_converges_to_half_acceptance() {
+        // Liquid argon from far too small and far too large steps.
+        for start in [0.01, 5.0] {
+            let mut s = ensemble(&[argon()], &[&[108]], 16.5, 87.3, 42);
+            s.systems[0].translation.max_step = start;
+            for _ in 0..12 {
+                for _ in 0..=MIN_TRIALS {
+                    s.translation();
+                }
+                s.adjust_steps();
+            }
+            let before = s.systems[0].translation;
+            for _ in 0..20_000 {
+                s.translation();
+            }
+            let after = s.systems[0].translation;
+            let acceptance = (after.accepted - before.accepted) as f64
+                / (after.attempted - before.attempted) as f64;
+            assert!(
+                (0.4..0.6).contains(&acceptance),
+                "start {start} A: acceptance {acceptance} at {}",
+                after.max_step
+            );
+        }
     }
 }

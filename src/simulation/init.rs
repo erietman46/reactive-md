@@ -1,13 +1,11 @@
-//! Port of `FORTRAN_SMIT_VLUGT/Source/init.f`: generate an initial configuration.
-
-//! For a Kick potential the start is built from monomers and dimers
-//! instead (see `Ensemble::init_kick`).
+//! Port of `FORTRAN_SMIT_VLUGT/Source/init.f`: the initial configuration -
+//! random positions and overlap-removing translations; for a Kick
+//! potential separated monomers and dimers instead.
 
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick};
-use crate::system::Ensemble;
-use crate::system::distance;
+use crate::system::{Ensemble, distance, wrap_into_box};
 
 /// The fraction of the particles bound in dimers at the ideal
 /// monomer-dimer equilibrium `2 M <-> D` of number density `rho`:
@@ -44,13 +42,12 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
 const EQUIL_DELTA: f64 = 0.5;
 
 impl Ensemble {
-    /// Generate an initial configuration: random particle positions
-    /// followed by Monte Carlo translation moves to remove initial overlaps
-    /// (FORTRAN `Subroutine Init`). The systems are emptied first and
-    /// `counts[s]` particles of species `s` are distributed over the
-    /// boxes; every particle gets the component of its species. A Kick
-    /// potential starts from monomers and dimers (`Ensemble::init_kick`).
-    pub fn init(&mut self, counts: &[usize]) {
+    /// Build the initial configuration (FORTRAN `Subroutine Init`):
+    /// `counts[s]` particles of species `s`, each in box 1 with the
+    /// volume fraction of box 1; random positions, then translations that
+    /// remove the overlaps. A Kick potential starts from monomers and
+    /// dimers ([`Ensemble::init_kick`]; `dimer_fraction` as in the input).
+    pub fn init(&mut self, counts: &[usize], dimer_fraction: Option<f64>) {
         let v0 = self.systems[0].box_.volume();
         let v1 = self.systems.get(1).map_or(0.0, |s| s.box_.volume());
 
@@ -64,7 +61,7 @@ impl Ensemble {
 
         if let ForceField::Kick(kick) = &self.components[0].force_field {
             let kick = **kick;
-            return self.init_kick(&kick, counts[0], fac);
+            return self.init_kick(&kick, counts[0], fac, dimer_fraction);
         }
 
         // Generate random coordinates and place particles in a box.
@@ -96,22 +93,9 @@ impl Ensemble {
             let bl = self.systems[isys].box_.length();
 
             let old = self.systems[isys].particles[ipart].position;
-            let mut new = old;
+            let mut new = [old[0] + dx, old[1] + dy, old[2] + dz];
+            wrap_into_box(&mut new, &mut [0; 3], bl);
 
-            for (c, d) in new.iter_mut().zip([dx, dy, dz]) {
-                *c += d;
-                if *c < 0.0 {
-                    *c += bl;
-                } else if *c > bl {
-                    *c -= bl;
-                }
-            }
-
-            // The probe is the particle itself, of its own species.
-            // force field. Like the production moves the pair energy
-            // is gathered over the Verlet-list neighbors of the
-            // particle (the equilibration displacement is 0.5 per axis,
-            // as it is in init.f).
             let species = self.systems[isys].particles[ipart].species;
 
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
@@ -136,7 +120,7 @@ impl Ensemble {
     /// where no particle of another unit is closer than the switch
     /// cut-off (and the barrier): every dimer starts with `n = 1`, every
     /// monomer with `n = 0`, and no overlap moves change that ratio.
-    fn init_kick(&mut self, kick: &Kick, npart: usize, fac: f64) {
+    fn init_kick(&mut self, kick: &Kick, npart: usize, fac: f64, fraction: Option<f64>) {
         let mut per_box = vec![0usize; self.nbox()];
         for _ in 0..npart {
             let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
@@ -145,7 +129,7 @@ impl Ensemble {
         let d_min = kick.coordination.cutoff.max(kick.barrier_distance);
         for (b, &n) in per_box.iter().enumerate() {
             let bl = self.systems[b].box_.length();
-            let x = self.initial_dimer_fraction.unwrap_or_else(|| {
+            let x = fraction.unwrap_or_else(|| {
                 dimer_fraction(kick, self.beta, n as f64 / self.systems[b].box_.volume())
             });
             let ndimer = ((x * n as f64 / 2.0).round() as usize).min(n / 2);
@@ -199,7 +183,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
+    use crate::system::testing::*;
 
     /// All particle positions of the ensemble, box by box.
     fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
@@ -212,7 +196,7 @@ mod tests {
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
         let mut s = Ensemble::new(&[8.0], 1.0, 42, &[crate::system::testing::lj()]);
-        s.init(&[27]);
+        s.init(&[27], None);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
         for p in &s.systems[0].particles {
@@ -224,8 +208,8 @@ mod tests {
 
     #[test]
     fn two_boxes_split_the_particles() {
-        let mut s = test_gibbs_ensemble(0, 0, 8.0, 1.0, 7);
-        s.init(&[40]);
+        let mut s = ensemble(&[lj()], &[&[0], &[0]], 8.0, 1.0, 7);
+        s.init(&[40], None);
         assert_eq!(s.npart(), 40);
         assert!(s.systems[0].npart() > 0 && s.systems[1].npart() > 0);
         for sys in &s.systems {
@@ -241,18 +225,18 @@ mod tests {
 
     #[test]
     fn deterministic_for_fixed_seed() {
-        let mut a = test_ensemble(0, 8.0, 1.0, 99);
-        let mut b = test_ensemble(0, 8.0, 1.0, 99);
-        a.init(&[8]);
-        b.init(&[8]);
+        let mut a = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
+        let mut b = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
+        a.init(&[8], None);
+        b.init(&[8], None);
         assert_eq!(positions(&a), positions(&b));
         assert_eq!(a.npart(), b.npart());
     }
 
     #[test]
     fn overlaps_are_reduced_by_the_equilibration_moves() {
-        let mut s = test_ensemble(0, 8.0, 1.0, 42);
-        s.init(&[32]);
+        let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 42);
+        s.init(&[32], None);
         // After 50*Npart equilibration moves at effective temperature 2,
         // no two particles may sit on top of each other.
         for sys in &s.systems {
@@ -269,7 +253,7 @@ mod tests {
 
     #[test]
     fn the_dimer_fraction_solves_the_mass_action_law() {
-        let kick = match crate::system::testing::kick_component(300.0).force_field {
+        let kick = match crate::system::testing::kick_morse(300.0).force_field {
             crate::potentials::ForceField::Kick(k) => *k,
             _ => unreachable!(),
         };
@@ -297,10 +281,10 @@ mod tests {
 
     #[test]
     fn kick_systems_start_from_separated_monomers_and_dimers() {
-        use crate::system::testing::kick_component;
+        use crate::system::testing::*;
         for boxes in [&[30.0][..], &[30.0, 30.0][..]] {
-            let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_component(300.0)]);
-            ens.init(&[200]);
+            let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_morse(300.0)]);
+            ens.init(&[200], None);
             assert_eq!(ens.npart(), 200);
             let ForceField::Kick(kick) = ens.components[0].force_field.clone() else {
                 unreachable!()
@@ -327,10 +311,9 @@ mod tests {
 
     #[test]
     fn a_given_dimer_fraction_overrides_the_equilibrium() {
-        use crate::system::testing::kick_component;
-        let mut ens = Ensemble::new(&[30.0], 300.0, 5, &[kick_component(300.0)]);
-        ens.initial_dimer_fraction = Some(2.0 / 3.0);
-        ens.init(&[201]);
+        use crate::system::testing::*;
+        let mut ens = Ensemble::new(&[30.0], 300.0, 5, &[kick_morse(300.0)]);
+        ens.init(&[201], Some(2.0 / 3.0));
         let sys = &mut ens.systems[0];
         sys.coordination_reset();
         let bonded = sys.particles.iter().filter(|p| p.cn_old == 1.0).count();
@@ -340,7 +323,7 @@ mod tests {
     #[test]
     fn empty_system_initializes_cleanly() {
         let mut s = Ensemble::new(&[8.0], 1.0, 1, &[crate::system::testing::lj()]);
-        s.init(&[0]);
+        s.init(&[0], None);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
     }

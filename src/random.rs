@@ -36,7 +36,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::testing::test_ensemble;
+    use crate::system::testing::*;
     use rand_mt::Mt;
 
     #[test]
@@ -86,21 +86,21 @@ mod tests {
 
     #[test]
     fn random_is_in_unit_interval_and_reproducible() {
-        let mut a = test_ensemble(0, 8.0, 1.0, 123);
-        let mut b = test_ensemble(0, 8.0, 1.0, 123);
+        let mut a = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 123);
+        let mut b = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 123);
         for _ in 0..1000 {
             let x = a.random();
             let y = b.random();
             assert_eq!(x, y);
             assert!((0.0..1.0).contains(&x));
         }
-        let mut c = test_ensemble(0, 8.0, 1.0, 124);
+        let mut c = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 124);
         assert_ne!(a.random(), c.random());
     }
 
     #[test]
     fn random_matches_direct_mt19937_stream() {
-        let mut e = test_ensemble(0, 8.0, 2.0, 7);
+        let mut e = ensemble(&[lj()], &[&[0]], 8.0, 2.0, 7);
         let mut mt = Mt::new(7);
         for _ in 0..10 {
             let direct: f64 = mt.random();

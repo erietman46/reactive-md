@@ -6,22 +6,18 @@
 //! purpose: no other test runs concurrently, so the allocation counts
 //! are attributable. It checks that
 //!
-//! - the hot loop (translation moves) does not allocate at all,
-//! - the volume moves only allocate the position snapshot,
-//! - an ensemble that is created, equilibrated and sampled returns
-//!   every byte when dropped (no leaks),
+//! - every move allocates at most its snapshot (translations nothing),
+//! - an ensemble of every potential returns every byte when dropped,
 //! - the peak memory of a 256-particle simulation stays small.
 
-// Exact float comparisons are intended here (reference values, bit-identical checks).
+// Exact float comparisons are intended here (allocation counts).
 #![allow(clippy::float_cmp)]
 
+use mc::system::Ensemble;
+use mc::system::testing::{all_potentials, argon, ensemble};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
-
-use mc::potentials::ForceField;
-use mc::system::{Component, Ensemble};
 
 /// Bytes currently allocated.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
@@ -88,137 +84,83 @@ fn total_bytes() -> usize {
     TOTAL_BYTES.load(Ordering::Relaxed)
 }
 
-#[path = "../benches/common/mod.rs"]
-mod common;
-use common::{argon_ensemble, argon_ensemble_in};
+/// The allocations per call of `op` after `warm` warm-up calls.
+fn allocations_per_call(
+    ens: &mut Ensemble,
+    warm: usize,
+    calls: usize,
+    op: fn(&mut Ensemble),
+) -> f64 {
+    for _ in 0..warm {
+        op(ens);
+    }
+    let a0 = total_allocations();
+    for _ in 0..calls {
+        op(black_box(&mut *ens));
+    }
+    (total_allocations() - a0) as f64 / calls as f64
+}
 
 #[test]
-fn allocations_and_leaks_of_the_simulation_loops() {
+fn allocations_and_leaks_of_the_moves() {
     let baseline = current_bytes();
-    // Note: no heap-using reporting before the leak assertions - printing
-    // and formatting allocate (and the test harness keeps a capture
-    // buffer alive), which would show up as a leak. The numbers are
-    // collected in plain locals and reported at the very end.
-    let volume_per_move;
-    let volume_ms;
-    let peak_kib;
+    // No printing before the leak checks: formatting allocates. The
+    // numbers are collected and reported at the end.
+    let mut report = [0.0; 4];
 
-    // --- The hot loop: translation moves must not allocate at all. ---
+    // Every move of an argon box with an active Verlet list (40 A): the
+    // translations allocate nothing once the list buffers are sized, a
+    // volume change only its position snapshot, a Gibbs volume change one
+    // per box, a Gibbs swap only when a box outgrows its capacity.
     {
-        // A 40 A box keeps the list sphere under the volume-fraction
-        // cutoff of src/neighbors, so the list is active (in the 23.4 A
-        // liquid box the skin covers half the box and the list would
-        // disable itself).
-        let mut ens = argon_ensemble_in(40.0, 1, 256);
-        let mut av = [0.0; 2];
-        // Warm-up: the Verlet neighbor list (performance TODO item 3)
-        // allocates its CSR arrays, its cell grid, its SoA scratch and
-        // its displacement counters on the first rebuilds. The warm-up
-        // loop sizes all the buffers; the rebuilds themselves then only
-        // reuse them (clear + refill) - that reuse is what the
-        // assertion checks.
-        for _ in 0..600 {
-            ens.translation(&mut av, black_box(0.5));
-        }
-        let rebuilds = ens.systems[0].verlet.rebuilds;
+        let mut ens = ensemble(&[argon()], &[&[256]], 40.0, 87.3, 42);
+        report[0] = allocations_per_call(&mut ens, 600, 2000, Ensemble::translation);
+        assert!(ens.systems[0].verlet.valid && ens.systems[0].verlet.rebuilds >= 2);
+        assert_eq!(report[0], 0.0, "translations must not allocate");
+        ens.systems[0].volume_change.max_step = 100.0;
+        report[1] = allocations_per_call(&mut ens, 10, 200, |e| e.volume_change(0));
+        assert!(report[1] <= 2.0, "volume change: {} allocations", report[1]);
+
+        let mut gibbs = ensemble(&[argon()], &[&[128], &[128]], 40.0, 87.3, 42);
+        gibbs.gibbs_volume_change.max_step = 100.0;
+        report[2] = allocations_per_call(&mut gibbs, 10, 200, Ensemble::gibbs_volume_change);
         assert!(
-            ens.systems[0].verlet.valid && rebuilds >= 2,
-            "the warm-up must have left an active, rebuilt list"
+            report[2] <= 4.0,
+            "Gibbs volume change: {} allocations",
+            report[2]
         );
-        let a0 = total_allocations();
-        for _ in 0..2000 {
-            ens.translation(&mut av, black_box(0.5));
+        report[3] = allocations_per_call(&mut gibbs, 2000, 2000, Ensemble::gibbs_swap);
+        assert!(report[3] <= 0.05, "Gibbs swap: {} allocations", report[3]);
+    }
+    assert_eq!(current_bytes(), baseline, "the moves leaked memory");
+
+    // A full setup from scratch, with every potential: no leaks, and a
+    // small peak.
+    for (_, component, temp) in all_potentials() {
+        let mut ens = Ensemble::new(&[23.4], temp, 42, &[component]);
+        ens.init(&[256], None);
+        for sys in &mut ens.systems {
+            sys.reset_energy();
         }
-        let allocated = total_allocations() - a0;
-        assert_eq!(
-            allocated, 0,
-            "the translation moves allocated {allocated} times; the hot loop \
-             (including {rebuilds} warm rebuilds) must be allocation-free"
-        );
+        for _ in 0..500 {
+            ens.translation();
+        }
         black_box(&ens);
     }
-
-    // Everything the sweep touched is freed again when it is dropped.
-    assert_eq!(
-        current_bytes(),
-        baseline,
-        "the translation-sweep ensemble leaked memory"
+    let peak = PEAK.load(Ordering::Relaxed) - baseline;
+    assert!(
+        peak < 4 * 1024 * 1024,
+        "the simulations peaked at {peak} bytes"
     );
+    assert_eq!(current_bytes(), baseline, "memory leaked");
 
-    // --- Volume moves: only the position snapshot is allocated. ---
-    {
-        let mut ens = argon_ensemble(1, 256);
-        let mut av = [0.0; 2];
-        // Pressure in the internal unit (Kelvin/Angstrom^3), 1 bar.
-        let press = mc::units::pressure_pa_to_kelvin_per_a3(1.0e5);
-        let moves = 200;
-        let a0 = total_allocations();
-        let start = Instant::now();
-        for _ in 0..moves {
-            ens.volume_npt(&mut av, 100.0, press);
-        }
-        let allocated = total_allocations() - a0;
-        // Each move snapshots the old positions once (a Vec<[f64; 3]>).
-        let per_move = allocated as f64 / f64::from(moves);
-        assert!(
-            per_move <= 2.0,
-            "the volume moves allocated {per_move:.1} times per move (expected only the position snapshot)"
-        );
-        volume_per_move = per_move;
-        volume_ms = start.elapsed().as_secs_f64() * 1e3 / f64::from(moves);
-    }
-    assert_eq!(
-        current_bytes(),
-        baseline,
-        "the volume-move ensemble leaked memory"
-    );
-
-    // --- A full setup: initialize from scratch, sample, drop: no leaks. ---
-    {
-        let mut ens = Ensemble::new(
-            &[23.4],
-            87.3,
-            42,
-            &[Component {
-                name: "Ar".to_string(),
-                mass: 39.948,
-                force_field: ForceField::lennard_jones(119.8, 3.405, 8.5),
-            }],
-        );
-        ens.init(&[256]);
-
-        let mut av = [0.0; 2];
-        for _ in 0..500 {
-            ens.translation(&mut av, 0.5);
-        }
-
-        let peak = PEAK.load(Ordering::Relaxed);
-        let extra_peak = peak - baseline;
-        // The particles (256 x ~60 bytes), the snapshot buffer and the
-        // random number generator: a few tens of KiB at most.
-        assert!(
-            extra_peak < 4 * 1024 * 1024,
-            "the simulation peaked at {extra_peak} bytes"
-        );
-        peak_kib = extra_peak as f64 / 1024.0;
-    }
-
-    // After the last drop every byte is back: no leaks anywhere.
-    assert_eq!(
-        current_bytes(),
-        baseline,
-        "memory leaked: {} bytes above the baseline",
-        current_bytes() - baseline
-    );
-
-    println!("=== memory report ===");
     println!(
-        "volume moves: {volume_per_move:.1} allocations/move, {volume_ms:.1} ms/move (debug profile)"
-    );
-    println!(
-        "peak allocated by the 256-particle simulation: {peak_kib:.1} KiB \
-         (total allocations: {}, total bytes: {} MiB)",
-        total_allocations(),
+        "allocations per call: translation {}, volume change {}, Gibbs volume change {}, Gibbs swap {}; peak {:.1} KiB; total {} MiB",
+        report[0],
+        report[1],
+        report[2],
+        report[3],
+        peak as f64 / 1024.0,
         total_bytes() / (1024 * 1024)
     );
 }

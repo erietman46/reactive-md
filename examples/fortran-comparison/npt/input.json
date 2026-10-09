@@ -1,26 +1,26 @@
 {
   "SimulationType": "MonteCarlo",
+  "Description": "FORTRAN comparison, NpT: 512 Verlium at T* = 1.5, P* = 1.0 - the Verlet list always on - PROBLEMS: SwapProbability is set, but NPT has no swaps (ignored)",
   "Ensemble": "NPT",
-  "Description": "FORTRAN comparison, NpT: 512 Verlium at T* = 1.5, P* = 1.0 - the Verlet list always on",
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfInitializationCycles": 250,
-  "TrajectoryFrequency": 10,
   "AdjustMoveSizes": false,
-  "MaxWalkLevel": "Auto",
+  "MaxWalkLevel": "List",
   "InitializeFromScratch": true,
+  "TrajectoryFrequency": 10,
+  "WriteWidom": true,
+  "WriteDensityHistogram": true,
   "Systems": [
     {
-      "Type": "Box",
-      "BoxLengths": [
-        30.24,
-        30.24,
-        30.24
-      ],
+      "BoxLengths": [30.24, 30.24, 30.24],
       "ExternalTemperature": 150.0,
       "ExternalPressure": 51100000.0,
+      "TranslationProbability": 1.0,
+      "MaximumDisplacement": 0.15,
       "VolumeChangeProbability": 0.005,
-      "MaximumVolumeChange": 27.0
+      "MaximumVolumeChange": 27.0,
+      "SwapProbability": 1.0
     }
   ],
   "Components": [
@@ -28,9 +28,6 @@
       "Name": "Verlium",
       "Mass": 30.0,
       "CreateNumberOfMolecules": 512,
-      "TranslationProbability": 1.0,
-      "SwapProbability": 1.0,
-      "MaximumDisplacement": 0.15,
       "ForceField": {
         "Potential": "LennardJones",
         "Parameters": {

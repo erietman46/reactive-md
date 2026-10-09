@@ -3,9 +3,7 @@
 //! maintenance through every move type.
 
 use super::*;
-use crate::system::testing::{
-    argon, check_running_energy, jitter, lattice, test_ensemble, test_mixture_ensemble,
-};
+use crate::system::testing::*;
 use crate::system::{Ensemble, System, distance2};
 use rand::RngExt;
 use rand_mt::Mt;
@@ -63,7 +61,7 @@ fn assert_chains_hold_every_particle_once(v: &VerletList, n: usize, what: &str) 
 
 /// A 1024-particle argon box with a fresh list and a usable grid.
 fn listed() -> Ensemble {
-    let mut ens = argon(1024, 60.0);
+    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
     jitter(&mut ens, &mut Mt::new(17), 2.0);
     ens.systems[0].ensure_neighbor_list(0.5);
     ens
@@ -71,16 +69,16 @@ fn listed() -> Ensemble {
 
 #[test]
 fn radius_covers_cutoff_and_skin() {
-    let ens = argon(2, 60.0); // large box: the threshold is uncapped
+    let ens = ensemble(&[argon()], &[&[2]], 60.0, 87.3, 42); // large box: the threshold is uncapped
     let sys = &ens.systems[0];
     let (radius, threshold) = sys.verlet_policy(0.5);
     assert_eq!(threshold, SKIN_MOVES * SQRT_3 * 0.5);
     assert!((radius - (8.5 + 2.0 * threshold + SQRT_3 * 0.5)).abs() < 1e-12);
     // A small box caps the radius at half the box.
-    let (radius, _) = argon(2, 23.4).systems[0].verlet_policy(0.5);
+    let (radius, _) = ensemble(&[argon()], &[&[2]], 23.4, 87.3, 42).systems[0].verlet_policy(0.5);
     assert!((radius - 0.5 * 23.4).abs() < 1e-12, "radius {radius}");
     // The mix takes the smaller cut-off, so no pair exceeds the max.
-    let mixed = test_mixture_ensemble(&[(1, 1)], 20.0, 200.0, 1);
+    let mixed = ensemble(&[argon(), xenon()], &[&[1, 1]], 20.0, 200.0, 1);
     assert_eq!(mixed.systems[0].max_cutoff(), 8.5);
 }
 
@@ -89,7 +87,7 @@ fn rebuild_matches_the_bruteforce_neighbors() {
     // The contiguous fill (256 in 40 A: the stencil covers most of the
     // box) and the stencil fill (1024 in 60 A).
     for (npart, box_len) in [(256, 40.0), (1024, 60.0)] {
-        let mut ens = argon(npart, box_len);
+        let mut ens = ensemble(&[argon()], &[&[npart]], box_len, 87.3, 42);
         jitter(&mut ens, &mut Mt::new(7), 2.0);
         ens.systems[0].ensure_neighbor_list(0.5);
         let sys = &ens.systems[0];
@@ -107,7 +105,7 @@ fn rebuild_matches_the_bruteforce_neighbors() {
 
 #[test]
 fn periodic_pairs_across_the_boundary_are_found() {
-    let mut ens = test_ensemble(2, 12.0, 1.0, 1);
+    let mut ens = ensemble(&[lj()], &[&[2]], 12.0, 1.0, 1);
     ens.systems[0].particles[0].position = [0.1, 0.0, 0.0];
     ens.systems[0].particles[1].position = [11.9, 0.0, 0.0]; // image distance 0.2
     ens.systems[0].ensure_neighbor_list(0.0);
@@ -215,7 +213,7 @@ fn trial_moves_stay_valid_within_the_skin() {
     // any trial offset up to sqrt(3) delta sees the pairs of the full
     // scan; the drift counters trigger the rebuilds.
     const DELTA: f64 = 0.5;
-    let mut ens = argon(256, 60.0);
+    let mut ens = ensemble(&[argon()], &[&[256]], 60.0, 87.3, 42);
     jitter(&mut ens, &mut Mt::new(13), 2.0);
     let mut rng = Mt::new(99);
     let bl = ens.systems[0].box_.length();
@@ -243,7 +241,7 @@ fn trial_moves_stay_valid_within_the_skin() {
 
 #[test]
 fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
-    let mut ens = argon(256, 23.4);
+    let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 87.3, 42);
     ens.systems[0].ensure_neighbor_list(0.5);
     let sys = &ens.systems[0];
     assert!(!sys.verlet.valid && !sys.verlet.grid_valid);
@@ -257,7 +255,7 @@ fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
 
 #[test]
 fn counters_accumulate_and_rebuild_resets() {
-    let mut ens = argon(8, 40.0);
+    let mut ens = ensemble(&[argon()], &[&[8]], 40.0, 87.3, 42);
     let sys = &mut ens.systems[0];
     sys.ensure_neighbor_list(0.5);
     assert_eq!(sys.verlet.rebuilds, 1);
@@ -286,7 +284,7 @@ fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
     // Alternating insertions and removals (muVT, Gibbs) keep the list
     // dirty; the live grid serves every probe until the drift budget
     // triggers a rebuild.
-    let mut ens = argon(32, 40.0);
+    let mut ens = ensemble(&[argon()], &[&[32]], 40.0, 87.3, 42);
     let component = ens.components[0].clone();
     let mut rng = Mt::new(5);
     let bl = ens.systems[0].box_.length();
@@ -324,7 +322,7 @@ fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
 #[test]
 fn empty_and_single_particle_systems_build_cleanly() {
     for n in [0, 1] {
-        let mut ens = test_ensemble(n, 40.0, 1.0, 1);
+        let mut ens = ensemble(&[lj()], &[&[n]], 40.0, 1.0, 1);
         ens.systems[0].ensure_neighbor_list(0.5);
         let sys = &ens.systems[0];
         assert!(sys.verlet.valid);
@@ -335,15 +333,14 @@ fn empty_and_single_particle_systems_build_cleanly() {
 
 #[test]
 fn a_sweep_through_translation_stays_consistent_with_etot() {
-    let mut ens = argon(128, 40.0);
+    let mut ens = ensemble(&[argon()], &[&[128]], 40.0, 87.3, 42);
     ens.systems[0].reset_energy();
-    let mut av = [0.0; 2];
     for _ in 0..5000 {
-        ens.translation(&mut av, 0.5);
+        ens.translation();
     }
     assert!(ens.systems[0].verlet.valid);
     assert!(ens.systems[0].verlet.rebuilds >= 2);
-    check_running_energy(&ens, 1e-6, "displacement sweep");
+    check_running_state(&ens, 1e-6, "displacement sweep");
 }
 
 /// What one trajectory leg exercised.
@@ -421,15 +418,10 @@ fn trajectory(
     counts: &[usize],
     seed: u32,
     steps: usize,
-    mut step: impl FnMut(&mut Ensemble, usize),
-) -> Coverage {
+    step: impl Fn(&mut Ensemble, usize),
+) -> (Coverage, Ensemble) {
     let lengths = vec![40.0; counts.len()];
-    let mut ens = Ensemble::new(
-        &lengths,
-        87.3,
-        seed,
-        &[argon(0, 40.0).components[0].clone()],
-    );
+    let mut ens = Ensemble::new(&lengths, 87.3, seed, &[argon()]);
     let mut jit = Mt::new(seed.rotate_left(13) | 1);
     for (b, &n) in counts.iter().enumerate() {
         for position in lattice(n, 40.0) {
@@ -441,7 +433,9 @@ fn trajectory(
         ens.systems[b].reset_energy();
         ens.systems[b].ensure_neighbor_list(0.5);
     }
-    ens.set_max_displacement(0.5);
+    ens.systems[0].volume_change.max_step = 600.0;
+    ens.systems[0].pressure = crate::units::pressure_pa_to_kelvin_per_a3(1.0e5);
+    ens.gibbs_volume_change.max_step = 600.0;
     let mut cov = Coverage::default();
     let mut rng = Mt::new(seed.rotate_left(7) | 1);
     for k in 0..steps {
@@ -470,37 +464,41 @@ fn trajectory(
             );
         }
     }
-    cov
+    (cov, ens)
 }
 
 #[test]
 fn the_maintained_lists_match_a_fresh_rebuild_after_every_move() {
-    let press = crate::units::pressure_pa_to_kelvin_per_a3(1.0e5);
     for seed in [3u32, 17, 987_654_321] {
-        // Displacements and NpT volume moves: the list stays valid.
-        let (mut av, mut avv) = ([0.0; 2], [0.0; 2]);
-        let npt = trajectory(&[32], seed, 1200, |ens, k| {
+        // Translations and volume changes: the list stays valid.
+        let (npt, ens) = trajectory(&[32], seed, 1200, |ens, k| {
             if k % 2 == 0 {
-                ens.translation(&mut av, 0.5);
+                ens.translation();
             } else {
-                ens.volume_npt(&mut avv, 600.0, press);
+                ens.volume_change(0);
             }
         });
-        assert!(av[0] > 0.0 && avv[0] > 0.0, "seed {seed}");
+        let sys = &ens.systems[0];
+        assert!(
+            sys.translation.accepted > 0 && sys.volume_change.accepted > 0,
+            "seed {seed}"
+        );
         assert!(
             npt.servable > 900 && npt.rebuilds >= 1 && npt.folds > 0,
             "seed {seed}"
         );
         assert_eq!(npt.dirty, 0, "seed {seed}");
 
-        // Gibbs: displacements, swaps and volume moves.
-        let (mut av, mut avs, mut avv) = ([0.0; 2], [0.0; 2], [0.0; 2]);
-        let gibbs = trajectory(&[24, 24], seed, 1500, |ens, k| match k % 5 {
-            0..=2 => ens.translation(&mut av, 0.5),
-            3 => ens.swap_gibbs(&mut avs),
-            _ => ens.volume_gibbs(&mut avv, 600.0),
+        // Gibbs: translations, swaps and volume changes.
+        let (gibbs, ens) = trajectory(&[24, 24], seed, 1500, |ens, k| match k % 5 {
+            0..=2 => ens.translation(),
+            3 => ens.gibbs_swap(),
+            _ => ens.gibbs_volume_change(),
         });
-        assert!(av[0] > 0.0 && avs[0] > 0.0 && avv[0] > 0.0, "seed {seed}");
+        assert!(
+            ens.gibbs_swap.accepted > 0 && ens.gibbs_volume_change.accepted > 0,
+            "seed {seed}"
+        );
         assert!(gibbs.servable > 0 && gibbs.dirty > 0, "seed {seed}");
         assert!(gibbs.rebuilds >= 1 && gibbs.folds > 0, "seed {seed}");
     }

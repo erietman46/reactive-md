@@ -230,6 +230,7 @@ mod tests {
             name: name.to_string(),
             mass: 1.0,
             force_field: ff,
+            fugacity: 0.0,
         };
         let components = [
             component("Ar", ForceField::lennard_jones(119.8, 3.405, 8.5)),

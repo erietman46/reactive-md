@@ -342,6 +342,7 @@ mod tests {
             name: "K".to_string(),
             mass: 46.0,
             force_field: ForceField::Kick(Box::new(kick)),
+            fugacity: 0.0,
         };
         let mut ens = Ensemble::new(&[box_len], 300.0, 1, &[component]);
         for &p in positions {
@@ -459,9 +460,7 @@ mod tests {
         // grid and over all particles must give the full count of every
         // particle, and the virial over the candidate pairs the
         // all-pairs one.
-        use crate::system::testing::{
-            check_kick_running_state, kick_component_ranged, test_kick_ensemble_of,
-        };
+        use crate::system::testing::*;
         // (dispersion cut-off ratio, box, particles per box, max displacement, pair list on, coordination list on)
         let cases = [
             (1.2, 26.0, 300, 0.15, true, true),
@@ -470,26 +469,23 @@ mod tests {
         ];
         for (ratio, box_len, n, delta, pair_on, coord_on) in cases {
             let what = format!("cut-off ratio {ratio}, box {box_len}, delta {delta}");
-            let mut s = test_kick_ensemble_of(
-                kick_component_ranged(300.0, ratio),
-                &[n, n],
-                box_len,
-                300.0,
-                11,
-            );
-            // The list radius follows the ensemble's maximum displacement.
-            s.set_max_displacement(delta);
-            let (mut avd, mut avv, mut avs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+            let component = kick(KickBond::Morse { beta: 2.5 }, 300.0, ratio);
+            let mut s = ensemble(&[component], &[&[n], &[n]], box_len, 300.0, 11);
+            // The list radius follows the maximum displacement.
+            for sys in &mut s.systems {
+                sys.translation.max_step = delta;
+            }
+            s.gibbs_volume_change.max_step = 150.0;
             for _ in 0..6 {
                 // Enough moves per cycle (~30 per particle) to drift
                 // particles past the skin: the lists must rebuild
                 // themselves in between.
                 for _ in 0..20_000 {
-                    s.translation(&mut avd, delta);
+                    s.translation();
                 }
-                s.swap_gibbs(&mut avs);
-                s.volume_gibbs(&mut avv, 150.0);
-                check_kick_running_state(&s, &what);
+                s.gibbs_swap();
+                s.gibbs_volume_change();
+                check_running_state(&s, 1e-7, &what);
                 for sys in &mut s.systems {
                     // Fresh lists (an accepted swap leaves them invalid).
                     sys.invalidate_neighbor_list();
@@ -539,8 +535,9 @@ mod tests {
                     );
                 }
             }
-            assert!(avd[0] > 0.0 && avv[0] > 0.0, "{what}: {avd:?} {avv:?}");
-            check_kick_running_state(&s, &what);
+            let accepted = s.systems[0].translation.accepted + s.systems[1].translation.accepted;
+            assert!(accepted > 0 && s.gibbs_volume_change.accepted > 0, "{what}");
+            check_running_state(&s, 1e-7, &what);
             assert!(
                 s.systems[0].mean_coordination() > 0.0,
                 "{what}: some bonds must form"
@@ -550,7 +547,8 @@ mod tests {
 
     #[test]
     fn systems_without_a_kick_potential_have_no_coordination() {
-        let mut ens = crate::system::testing::test_ensemble(8, 8.0, 1.0, 1);
+        use crate::system::testing::{ensemble, lj};
+        let mut ens = ensemble(&[lj()], &[&[8]], 8.0, 1.0, 1);
         let sys = &mut ens.systems[0];
         assert!(sys.coordination.is_none());
         assert_eq!(sys.coordination_reset(), 0.0);

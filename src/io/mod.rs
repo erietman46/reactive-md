@@ -1,5 +1,6 @@
-//! File input and output: coordinates (XYZ/PDB, trajectories) and the
-//! tabular results (CSV and HDF5).
+//! File input and output: coordinate files, tables, and the files a run
+//! writes as it goes.
 
 pub mod coords;
+pub mod output;
 pub mod table;

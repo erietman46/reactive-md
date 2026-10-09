@@ -55,14 +55,13 @@ impl System {
 mod tests {
     use crate::neighbors::{ListKind, WalkLevel, WalkMode};
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
-    use crate::system::testing::{argon, jitter};
-    use crate::system::testing::{test_ensemble, test_gibbs_ensemble};
+    use crate::system::testing::*;
     use crate::system::{Component, Ensemble};
     use rand_mt::Mt;
 
     #[test]
     fn single_pair() {
-        let mut s = test_ensemble(2, 8.0, 1.0, 1);
+        let mut s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
         s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
         s.systems[0].particles[1].position = [2.0, 1.0, 1.0];
         let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
@@ -81,11 +80,13 @@ mod tests {
             name: "A".to_string(),
             mass: 1.0,
             force_field: ForceField::lennard_jones(1.0, 1.0, 3.0),
+            fugacity: 0.0,
         };
         let b = Component {
             name: "B".to_string(),
             mass: 2.0,
             force_field: ForceField::lennard_jones(4.0, 2.0, 3.0),
+            fugacity: 0.0,
         };
         let mut s = Ensemble::new(&[20.0], 1.0, 1, &[a.clone(), b.clone()]);
         s.systems[0].add_particle(a.make_particle([0.0; 3], 0));
@@ -106,6 +107,7 @@ mod tests {
             name: "Ar".to_string(),
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
+            fugacity: 0.0,
         };
         let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
@@ -123,15 +125,15 @@ mod tests {
 
     #[test]
     fn empty_system_has_zero_energy() {
-        let s = test_ensemble(0, 8.0, 1.0, 1);
+        let s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 1);
         assert_eq!(s.systems[0].etot(1.0, WalkMode::FullScan), (0.0, 0.0));
-        let s = test_ensemble(1, 8.0, 1.0, 1);
+        let s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 1);
         assert_eq!(s.systems[0].etot(1.0, WalkMode::FullScan), (0.0, 0.0));
     }
 
     #[test]
     fn etot_is_half_the_sum_of_epart() {
-        let mut s = test_ensemble(8, 8.0, 1.0, 5);
+        let mut s = ensemble(&[lj()], &[&[8]], 8.0, 1.0, 5);
         // Jitter the lattice so not all distances are the same.
         for (i, p) in s.systems[0].particles.iter_mut().enumerate() {
             p.position[0] += 0.13 * (i as f64 % 3.0) - 0.1;
@@ -155,7 +157,7 @@ mod tests {
 
     #[test]
     fn two_systems_are_independent() {
-        let mut s = test_gibbs_ensemble(2, 2, 8.0, 1.0, 1);
+        let mut s = ensemble(&[lj()], &[&[2], &[2]], 8.0, 1.0, 1);
         // Give both systems the same close pair; even though the pairs are
         // within the cut-off of each other across the boxes, each system
         // only counts its own pair.
@@ -180,7 +182,7 @@ mod tests {
         // list, the dirty-list/grid tier (an insertion), and the
         // disabled list (the Auto fallback must be the exact scan,
         // bit for bit).
-        let mut ens = argon(64, 60.0);
+        let mut ens = ensemble(&[argon()], &[&[64]], 60.0, 87.3, 42);
         jitter(&mut ens, &mut Mt::new(9), 2.0);
         ens.systems[0].ensure_neighbor_list(0.5);
         for level in [WalkLevel::List, WalkLevel::Grid] {
@@ -201,11 +203,10 @@ mod tests {
 
         // A drifted-but-fresh list (accepted translation moves eat the
         // skin budget).
-        let mut ens = argon(64, 60.0);
+        let mut ens = ensemble(&[argon()], &[&[64]], 60.0, 87.3, 42);
         jitter(&mut ens, &mut Mt::new(9), 2.0);
-        let mut av = [0.0; 2];
         for _ in 0..1000 {
-            ens.translation(&mut av, 0.5);
+            ens.translation();
         }
         let sys = &ens.systems[0];
         let (v_l, u_l) = sys.etot(1.0, WalkMode::Auto);
@@ -215,7 +216,7 @@ mod tests {
 
         // The grid tier: an insertion dirties the list, the live grid
         // serves the total energy.
-        let mut ens = argon(64, 60.0);
+        let mut ens = ensemble(&[argon()], &[&[64]], 60.0, 87.3, 42);
         jitter(&mut ens, &mut Mt::new(9), 2.0);
         ens.systems[0].ensure_neighbor_list(0.5);
         ens.systems[0].add_particle(ens.components[0].make_particle([3.0, 3.0, 3.0], 0));
@@ -228,7 +229,7 @@ mod tests {
         assert!((v_g - v_f).abs() < 1e-9 * (1.0 + v_f.abs()));
 
         // The disabled list: the exact fallback, bit for bit.
-        let mut small = argon(256, 23.4);
+        let mut small = ensemble(&[argon()], &[&[256]], 23.4, 87.3, 42);
         small.systems[0].ensure_neighbor_list(0.5);
         assert!(!small.systems[0].verlet.valid);
         assert_eq!(
@@ -247,7 +248,7 @@ mod tests {
         // back to it. Either way the energies agree - and the plain
         // probes stay exact throughout (the generalization of the
         // displacement freshness).
-        let mut ens = argon(16, 100.0);
+        let mut ens = ensemble(&[argon()], &[&[16]], 100.0, 87.3, 42);
         jitter(&mut ens, &mut Mt::new(4), 5.0);
         ens.systems[0].ensure_neighbor_list(0.5);
         assert!(ens.systems[0].verlet.valid);

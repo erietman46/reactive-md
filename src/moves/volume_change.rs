@@ -1,0 +1,155 @@
+//! Port of `FORTRAN_SMIT_VLUGT/Source/volume_npt.f`: the volume change of
+//! one box at the pressure `ExternalPressure` (NPT). The positions scale
+//! with the box; the new energy comes from the neighbor walks at the
+//! rescale (`System::etot` with `WalkMode::Auto`).
+
+use crate::moves::accept::accept;
+use crate::neighbors::WalkMode;
+use crate::system::Ensemble;
+
+/// Acceptance rule of a volume change of a box with `npart` particles
+/// (uniform in V): `exp(-beta (dU + P dV) + N ln(V_new / V_old))`.
+#[inline]
+pub fn volume_change_factor(
+    beta: f64,
+    uold: f64,
+    unew: f64,
+    press: f64,
+    volold: f64,
+    volnew: f64,
+    npart: usize,
+) -> f64 {
+    (-beta
+        * (unew - uold + press * (volnew - volold) - npart as f64 * (volnew / volold).ln() / beta))
+        .exp()
+}
+
+impl Ensemble {
+    /// Change the volume of box `isys` (FORTRAN `Subroutine Volume_Npt`).
+    /// A trial volume below the smallest box (twice the cut-off) is
+    /// rejected.
+    pub fn volume_change(&mut self, isys: usize) {
+        let delta = self.systems[isys].volume_change.max_step;
+        let volold = self.systems[isys].box_.volume();
+        let volnew = volold + (2.0 * self.random() - 1.0) * delta;
+        if volnew <= (2.0 * self.max_cutoff()).powi(3) {
+            self.systems[isys].volume_change.record(false);
+            return;
+        }
+        let sys = &mut self.systems[isys];
+        let (df, before) = sys.rescale(volnew);
+        let (virnew, unew) = sys.etot(df, WalkMode::Auto);
+        let unew = unew + sys.coordination_trial_volume(df);
+        let factor = volume_change_factor(
+            self.beta,
+            sys.etotal,
+            unew,
+            sys.pressure,
+            volold,
+            volnew,
+            sys.npart(),
+        );
+
+        let accepted = accept(&mut self.rng, factor);
+        let sys = &mut self.systems[isys];
+        sys.volume_change.record(accepted);
+        if accepted {
+            sys.etotal = unew;
+            sys.vtotal = virnew;
+            sys.note_volume_accepted(df);
+            sys.coordination_commit();
+        } else {
+            sys.coordination_restore();
+            sys.restore(before);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::volume_change_factor;
+    use crate::system::testing::{all_potentials, check_running_state, ensemble, lj};
+
+    #[test]
+    fn the_rule_has_the_pressure_and_volume_terms() {
+        // beta 0.5, dU 0, P 2, V 100 -> 110, N 10: 1.1^10 exp(-10).
+        let factor = volume_change_factor(0.5, 0.0, 0.0, 2.0, 100.0, 110.0, 10);
+        assert!((factor / (1.1f64.powi(10) * (-10.0f64).exp()) - 1.0).abs() < 1e-12);
+        assert_eq!(
+            volume_change_factor(1.0, 1.0, 2.0, 0.0, 50.0, 50.0, 7),
+            (-1.0f64).exp()
+        );
+    }
+
+    #[test]
+    fn the_bookkeeping_counts_every_trial_and_restores_rejections() {
+        // A zero step is always accepted and changes nothing.
+        let mut s = ensemble(&[lj()], &[&[8]], 8.0, 0.7, 1);
+        s.systems[0].volume_change.max_step = 0.0;
+        for _ in 0..20 {
+            s.volume_change(0);
+        }
+        assert_eq!(s.systems[0].volume_change.accepted, 20);
+        assert!((s.systems[0].box_.length() - 8.0).abs() < 1e-12);
+        // Trial volumes below the smallest box are counted and rejected.
+        let mut s = ensemble(&[lj()], &[&[8]], 8.0, 0.7, 1);
+        s.systems[0].volume_change.max_step = 1.0e6;
+        let before = s.systems[0].particles.clone();
+        let mut rejected = 0;
+        for _ in 0..50 {
+            let accepted = s.systems[0].volume_change.accepted;
+            s.volume_change(0);
+            if s.systems[0].volume_change.accepted == accepted {
+                rejected += 1;
+            }
+            assert!(s.systems[0].box_.length() >= 5.0);
+        }
+        assert_eq!(s.systems[0].volume_change.attempted, 50);
+        assert!(rejected > 10);
+        if s.systems[0].volume_change.accepted == 0 {
+            assert_eq!(s.systems[0].particles, before);
+        }
+    }
+
+    #[test]
+    fn the_running_state_stays_exact_for_every_potential() {
+        for (name, component, temp) in all_potentials() {
+            let mut s = ensemble(&[component], &[&[30]], 16.0, temp, 5);
+            s.systems[0].translation.max_step = 0.8;
+            s.systems[0].volume_change.max_step = 150.0;
+            s.systems[0].pressure = 1.5;
+            for _ in 0..300 {
+                for _ in 0..10 {
+                    s.translation();
+                }
+                s.volume_change(0);
+            }
+            let m = s.systems[0].volume_change;
+            assert!(m.accepted > 0 && m.accepted < m.attempted, "{name}: {m:?}");
+            check_running_state(&s, 1e-7, name);
+        }
+    }
+
+    #[test]
+    fn volume_changes_sample_the_ideal_gas_volume() {
+        // An ideal gas (T = 1e6 K against epsilon = 1 K):
+        // P(V) ~ V^N exp(-beta P V), so <V> = (N + 1) / (beta P).
+        let (n, temp, mean_v) = (30, 1.0e6, 1.0e5_f64);
+        let mut s = ensemble(&[lj()], &[&[n]], mean_v.cbrt(), temp, 3);
+        s.systems[0].pressure = (n + 1) as f64 * temp / mean_v;
+        s.systems[0].volume_change.max_step = 3.0e4;
+        let (mut sum, mut count) = (0.0, 0.0);
+        for step in 0..200_000 {
+            s.volume_change(0);
+            if step >= 10_000 {
+                sum += s.systems[0].box_.volume();
+                count += 1.0;
+            }
+        }
+        assert!(
+            (sum / count / mean_v - 1.0).abs() < 0.02,
+            "<V> = {}",
+            sum / count
+        );
+    }
+}

@@ -1,0 +1,144 @@
+//! The enumerated values of `input.json`. Every one is matched without
+//! regard to case, `-` and `_` (`"NVT"`, `"nvt"`, `"full-scan"`), and
+//! printed and recorded under its canonical name.
+
+/// Define a unit enum of the input: the canonical name of every variant,
+/// `name()`, `Display`, a case-insensitive `Deserialize`, `Serialize` and
+/// the JSON schema (the canonical names).
+macro_rules! input_enum {
+    ($(#[$meta:meta])* pub enum $name:ident {
+        $($(#[$vmeta:meta])* $variant:ident = $text:literal,)+
+    }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
+        pub enum $name {
+            $($(#[$vmeta])* #[schemars(rename = $text)] $variant,)+
+        }
+
+        impl $name {
+            /// The canonical input name.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $($name::$variant => $text,)+
+                }
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.name())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let text = String::deserialize(d)?;
+                let key = |t: &str| t.to_ascii_lowercase().replace(['-', '_'], "");
+                [$(($text, $name::$variant)),+]
+                    .into_iter()
+                    .find(|(t, _)| key(t) == key(&text))
+                    .map(|(_, v)| v)
+                    .ok_or_else(|| serde::de::Error::unknown_variant(&text, &[$($text),+]))
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_str(self.name())
+            }
+        }
+    };
+}
+
+pub(crate) use input_enum;
+
+input_enum! {
+    /// The kind of simulation.
+    pub enum SimulationType {
+        MonteCarlo = "MonteCarlo",
+    }
+}
+
+input_enum! {
+    /// The statistical-mechanical ensemble: the number of boxes and the
+    /// trial moves that run.
+    pub enum EnsembleKind {
+        /// One box of fixed volume: translations.
+        Nvt = "NVT",
+        /// One box at `ExternalPressure`: translations and volume changes.
+        Npt = "NPT",
+        /// One box at the component fugacities: translations, insertions
+        /// and removals (cargo feature `muvt`).
+        Muvt = "MuVT",
+        /// Two boxes of fixed total volume: translations, Gibbs volume
+        /// changes and Gibbs swaps.
+        Gibbs = "Gibbs",
+    }
+}
+
+impl EnsembleKind {
+    /// The number of boxes.
+    pub fn number_of_systems(self) -> usize {
+        if self == EnsembleKind::Gibbs { 2 } else { 1 }
+    }
+
+    /// Whether the volume of a box changes during the run.
+    pub fn has_volume_moves(self) -> bool {
+        matches!(self, EnsembleKind::Npt | EnsembleKind::Gibbs)
+    }
+}
+
+input_enum! {
+    /// Where the tabular outputs go: CSV files, `output.h5`, or both.
+    #[derive(Default)]
+    pub enum OutputFormat {
+        Csv = "CSV",
+        Hdf5 = "HDF5",
+        #[default]
+        Both = "Both",
+    }
+}
+
+impl OutputFormat {
+    /// Whether the CSV (and movie) files are written.
+    pub fn csv(self) -> bool {
+        self != OutputFormat::Hdf5
+    }
+
+    /// Whether `output.h5` is written.
+    pub fn hdf5(self) -> bool {
+        self != OutputFormat::Csv
+    }
+}
+
+input_enum! {
+    /// A pair potential.
+    pub enum PotentialKind {
+        LennardJones = "LennardJones",
+        WangFrenkel = "WangFrenkel",
+        KickMorse = "KickMorse",
+        KickWf = "KickWF",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_match_without_regard_to_case_and_separators() {
+        for text in ["NVT", "nvt", "Nvt"] {
+            let kind: EnsembleKind = serde_json::from_str(&format!("\"{text}\"")).unwrap();
+            assert_eq!(kind, EnsembleKind::Nvt);
+        }
+        let kind: PotentialKind = serde_json::from_str("\"kick-wf\"").unwrap();
+        assert_eq!(kind, PotentialKind::KickWf);
+        assert_eq!(kind.to_string(), "KickWF");
+        assert_eq!(serde_json::to_string(&kind).unwrap(), "\"KickWF\"");
+        let err = serde_json::from_str::<OutputFormat>("\"NetCDF\"").unwrap_err();
+        assert!(
+            err.to_string().contains("unknown variant `NetCDF`"),
+            "{err}"
+        );
+    }
+}

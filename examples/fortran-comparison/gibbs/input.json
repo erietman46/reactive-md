@@ -1,36 +1,31 @@
 {
   "SimulationType": "MonteCarlo",
-  "Ensemble": "Gibbs",
   "Description": "FORTRAN comparison, Gibbs: 1024 Verlium over two boxes at T* = 1.5 - the Verlet list always on",
+  "Ensemble": "Gibbs",
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfInitializationCycles": 250,
-  "TrajectoryFrequency": 10,
   "AdjustMoveSizes": false,
-  "MaxWalkLevel": "Auto",
+  "MaxWalkLevel": "List",
   "InitializeFromScratch": true,
+  "TrajectoryFrequency": 10,
+  "WriteWidom": true,
+  "WriteDensityHistogram": true,
+  "GibbsVolumeChangeProbability": 0.002,
+  "GibbsMaximumVolumeChange": 27.0,
+  "GibbsSwapProbability": 1.0,
   "Systems": [
     {
-      "Type": "Box",
-      "BoxLengths": [
-        30.24,
-        30.24,
-        30.24
-      ],
+      "BoxLengths": [30.24, 30.24, 30.24],
       "ExternalTemperature": 150.0,
-      "VolumeChangeProbability": 0.002,
-      "MaximumVolumeChange": 27.0
+      "TranslationProbability": 0.5,
+      "MaximumDisplacement": 0.15
     },
     {
-      "Type": "Box",
-      "BoxLengths": [
-        30.24,
-        30.24,
-        30.24
-      ],
+      "BoxLengths": [30.24, 30.24, 30.24],
       "ExternalTemperature": 150.0,
-      "VolumeChangeProbability": 0.002,
-      "MaximumVolumeChange": 27.0
+      "TranslationProbability": 0.5,
+      "MaximumDisplacement": 0.15
     }
   ],
   "Components": [
@@ -38,9 +33,6 @@
       "Name": "Verlium",
       "Mass": 30.0,
       "CreateNumberOfMolecules": 1024,
-      "TranslationProbability": 1.0,
-      "SwapProbability": 1.0,
-      "MaximumDisplacement": 0.15,
       "ForceField": {
         "Potential": "LennardJones",
         "Parameters": {

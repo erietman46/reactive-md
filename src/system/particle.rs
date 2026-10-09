@@ -44,6 +44,8 @@ pub struct Component {
     pub mass: f64,
     /// The force field of the particles of this component.
     pub force_field: ForceField,
+    /// The fugacity in Kelvin / Angstrom^3 (MuVT; 0 otherwise).
+    pub fugacity: f64,
 }
 
 impl Component {
@@ -71,6 +73,7 @@ mod tests {
             name: "Xe".to_string(),
             mass: 131.29,
             force_field: ForceField::default(),
+            fugacity: 0.0,
         };
         let p = component.make_particle([1.0, 2.0, 3.0], 2);
         assert_eq!(p.position, [1.0, 2.0, 3.0]);
@@ -85,6 +88,7 @@ mod tests {
             name: "Ar".to_string(),
             mass: 1.0,
             force_field: ForceField::default(),
+            fugacity: 0.0,
         }
         .make_particle([1.0, 2.0, 3.0], 0);
         p.image = [1, -2, 0];

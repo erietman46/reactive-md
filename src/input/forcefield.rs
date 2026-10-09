@@ -1,10 +1,4 @@
-//! The `ForceField` of a component in `input.json` and its conversion
-//! to the [`ForceField`] of the simulation.
-//!
-//! The potential is named by `Potential`, its parameters sit under
-//! `Parameters`; every potential accepts exactly its own parameter names
-//! (an unknown name is an error, so a misspelled parameter never silently
-//! falls back to a default):
+//! The `ForceField` of a component in `input.json`:
 //!
 //! ```json
 //! "ForceField": {
@@ -15,231 +9,113 @@
 //!
 //! | Potential      | Parameters |
 //! |----------------|------------|
-//! | `LennardJones` | `Epsilon`, `Sigma`, `Cutoff` (all optional: 1 K, 1 A, 2.5 A) |
+//! | `LennardJones` | `Epsilon`, `Sigma`, `Cutoff` (optional: 1 K, 1 A, 2.5 A) |
 //! | `WangFrenkel`  | `Epsilon`, `Sigma`, `Cutoff` (as above; `Cutoff` > `Sigma`) |
-//! | `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta`, `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`*, `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
+//! | `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta`, `BarrierSigma`, `BarrierHeight`, `BarrierCurvature` (optional), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 //! | `KickWF`       | as `KickMorse`, with `BondCutoffRatio` in place of `BondBeta` |
 //!
-//! For the Kick potentials `Epsilon`, `Sigma` and `Cutoff` are the
-//! Wang-Frenkel parameters of the dispersion well (its cut-off is the
-//! cut-off of the potential), `BarrierSigma` is the position of the
-//! barrier top. The coordination switch runs from 1 at
-//! `SwitchCutoff - SwitchWidth` (which must not lie inside `BondDistance`:
-//! a bond counts fully) to 0 at `SwitchCutoff`; `PenaltyWidth` and
-//! `CoordinationStrength` are `delta` and `lambda` of the penalty.
-//! `*` optional: `BarrierCurvature` defaults to the explorer page's
-//! automatic choice. Units: energies in Kelvin (kJ/mol x 120.2722),
-//! distances in Angstrom, `BondBeta` in 1/Angstrom, `BarrierCurvature` in
-//! K/Angstrom^2. The Kick potentials are single component only.
+//! A parameter the potential does not take is an error. For the Kick
+//! potentials `Epsilon`, `Sigma` and `Cutoff` are the Wang-Frenkel
+//! dispersion well, `BarrierSigma` the position of the barrier top; the
+//! coordination switch runs from 1 at `SwitchCutoff - SwitchWidth` to 0
+//! at `SwitchCutoff`. Units: energies in Kelvin, distances in Angstrom,
+//! `BondBeta` in 1/Angstrom, `BarrierCurvature` in K/Angstrom^2.
 
+use super::enums::PotentialKind;
 use crate::coordination::CoordinationPenalty;
 use crate::potentials::{ForceField, Kick, KickBond, WangFrenkel};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-/// The parameters of a Lennard-Jones or Wang-Frenkel potential. All
-/// fields are optional and default to the pure Lennard-Jones fluid:
-/// epsilon = 1 K, sigma = 1 Angstrom, cut-off 2.5 Angstrom.
-#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
-#[serde(rename_all = "PascalCase", default, deny_unknown_fields)]
-pub struct PotentialParams {
-    /// The well depth in Kelvin: the energy scale of the pair
-    /// interaction (the pair energy at contact is `-epsilon`).
-    pub epsilon: f64,
-    /// The size parameter in Angstrom: the distance at which the pair
-    /// energy crosses zero.
-    pub sigma: f64,
-    /// The cut-off radius in Angstrom: pairs further apart do not
-    /// interact. The Lennard-Jones energy is shifted so the pair energy
-    /// is exactly zero at the cut-off; the Wang-Frenkel potential is
-    /// finite-ranged by construction (and needs `Cutoff > Sigma`).
-    pub cutoff: f64,
+/// The pair potential of a component and its parameters.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct ForceFieldInput {
+    /// The pair potential.
+    pub potential: PotentialKind,
+    /// Its parameters (see the table of the module docs).
+    #[serde(default)]
+    pub parameters: Parameters,
 }
 
-impl Default for PotentialParams {
-    fn default() -> PotentialParams {
-        PotentialParams {
-            epsilon: 1.0,
-            sigma: 1.0,
-            cutoff: 2.5,
+impl Default for ForceFieldInput {
+    /// The pure Lennard-Jones fluid of the FORTRAN code.
+    fn default() -> ForceFieldInput {
+        ForceFieldInput {
+            potential: PotentialKind::LennardJones,
+            parameters: Parameters::default(),
         }
     }
 }
 
-/// The parameters of the KickMorse potential: the Morse bond well
-/// (`BondDistance`, `BondDepth`, `BondBeta`), the barrier
-/// (`BarrierSigma`, `BarrierHeight`, `BarrierCurvature`), the
-/// dispersion well (`Epsilon`, `Sigma`, `Cutoff`) and the coordination
-/// penalty (`CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`,
-/// `PenaltyWidth`).
-// The fields shared with KickWfParams are repeated there on purpose:
-// serde's `flatten` would switch off `deny_unknown_fields`.
-#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+/// The parameters of every potential; each potential takes its own
+/// subset.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct KickMorseParams {
-    /// The equilibrium distance of the bond well in Angstrom (where two
-    /// bonded particles sit).
-    pub bond_distance: f64,
-    /// The depth of the bond well in Kelvin (the energy a bond gains).
-    pub bond_depth: f64,
-    /// The Morse width parameter in 1/Angstrom: larger values make the
-    /// bond well narrower.
-    pub bond_beta: f64,
-    /// The position of the barrier top in Angstrom: bonded particles
-    /// must cross this barrier to separate.
-    pub barrier_sigma: f64,
-    /// The height of the barrier in Kelvin.
-    pub barrier_height: f64,
-    /// The curvature at the barrier top in K/Angstrom^2; when absent
-    /// the automatic choice of the potential explorer (the middle of
-    /// the range that keeps the barrier segments monotonic).
-    #[serde(default)]
+pub struct Parameters {
+    /// Well depth in Kelvin (Kick: of the dispersion well).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epsilon: Option<f64>,
+    /// Size in Angstrom: where the pair energy crosses zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sigma: Option<f64>,
+    /// Cut-off radius in Angstrom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cutoff: Option<f64>,
+    /// Kick: the bond length in Angstrom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bond_distance: Option<f64>,
+    /// Kick: the bond-well depth in Kelvin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bond_depth: Option<f64>,
+    /// KickMorse: the Morse width in 1/Angstrom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bond_beta: Option<f64>,
+    /// KickWF: cut-off over sigma of the Wang-Frenkel bond well.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bond_cutoff_ratio: Option<f64>,
+    /// Kick: the position of the barrier top in Angstrom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub barrier_sigma: Option<f64>,
+    /// Kick: the barrier height in Kelvin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub barrier_height: Option<f64>,
+    /// Kick: the curvature at the barrier top in K/Angstrom^2; absent:
+    /// the middle of the range that keeps the barrier monotonic.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub barrier_curvature: Option<f64>,
-    /// The Wang-Frenkel dispersion well: depth in Kelvin.
-    pub epsilon: f64,
-    /// The Wang-Frenkel dispersion well: size in Angstrom.
-    pub sigma: f64,
-    /// The Wang-Frenkel dispersion well: cut-off in Angstrom (the
-    /// cut-off of the whole potential - pairs further apart do not
-    /// interact).
-    pub cutoff: f64,
-    /// The strength of the coordination penalty in Kelvin: the energy
-    /// that pushes every particle towards exactly one bond.
-    pub coordination_strength: f64,
-    /// The distance in Angstrom where the coordination switch reaches
-    /// zero: neighbours beyond it no longer count towards the
-    /// coordination number.
-    pub switch_cutoff: f64,
-    /// The width of the coordination switch in Angstrom: it ramps from
-    /// one full neighbour at `SwitchCutoff - SwitchWidth` to none at
-    /// `SwitchCutoff`.
-    pub switch_width: f64,
-    /// The width of the coordination penalty in coordination numbers:
-    /// how sharply the penalty rises as a particle approaches its
-    /// second bond.
-    pub penalty_width: f64,
+    /// Kick: the coordination penalty strength in Kelvin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coordination_strength: Option<f64>,
+    /// Kick: where the coordination switch reaches zero, in Angstrom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_cutoff: Option<f64>,
+    /// Kick: the width of the coordination switch in Angstrom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_width: Option<f64>,
+    /// Kick: the width of the coordination penalty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub penalty_width: Option<f64>,
 }
 
-/// The parameters of the KickWF potential: the Wang-Frenkel bond well
-/// (`BondDistance`, `BondDepth`, `BondCutoffRatio`), the barrier
-/// (`BarrierSigma`, `BarrierHeight`, `BarrierCurvature`), the
-/// dispersion well (`Epsilon`, `Sigma`, `Cutoff`) and the coordination
-/// penalty (`CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`,
-/// `PenaltyWidth`).
-#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct KickWfParams {
-    /// The equilibrium distance of the bond well in Angstrom (where two
-    /// bonded particles sit).
-    pub bond_distance: f64,
-    /// The depth of the bond well in Kelvin (the energy a bond gains).
-    pub bond_depth: f64,
-    /// The cut-off ratio of the bond Wang-Frenkel well: its cut-off
-    /// lies at `BondCutoffRatio * BondDistance`.
-    pub bond_cutoff_ratio: f64,
-    /// The position of the barrier top in Angstrom: bonded particles
-    /// must cross this barrier to separate.
-    pub barrier_sigma: f64,
-    /// The height of the barrier in Kelvin.
-    pub barrier_height: f64,
-    /// The curvature at the barrier top in K/Angstrom^2; when absent
-    /// the automatic choice of the potential explorer (the middle of
-    /// the range that keeps the barrier segments monotonic).
-    #[serde(default)]
-    pub barrier_curvature: Option<f64>,
-    /// The Wang-Frenkel dispersion well: depth in Kelvin.
-    pub epsilon: f64,
-    /// The Wang-Frenkel dispersion well: size in Angstrom.
-    pub sigma: f64,
-    /// The Wang-Frenkel dispersion well: cut-off in Angstrom (the
-    /// cut-off of the whole potential - pairs further apart do not
-    /// interact).
-    pub cutoff: f64,
-    /// The strength of the coordination penalty in Kelvin: the energy
-    /// that pushes every particle towards exactly one bond.
-    pub coordination_strength: f64,
-    /// The distance in Angstrom where the coordination switch reaches
-    /// zero: neighbours beyond it no longer count towards the
-    /// coordination number.
-    pub switch_cutoff: f64,
-    /// The width of the coordination switch in Angstrom: it ramps from
-    /// one full neighbour at `SwitchCutoff - SwitchWidth` to none at
-    /// `SwitchCutoff`.
-    pub switch_width: f64,
-    /// The width of the coordination penalty in coordination numbers:
-    /// how sharply the penalty rises as a particle approaches its
-    /// second bond.
-    pub penalty_width: f64,
-}
-
-/// The parameters both Kick potentials share: barrier, dispersion well
-/// and coordination penalty.
-#[derive(Clone, Copy)]
-struct KickCommon {
-    barrier_sigma: f64,
-    barrier_height: f64,
-    barrier_curvature: Option<f64>,
-    epsilon: f64,
-    sigma: f64,
-    cutoff: f64,
-    coordination_strength: f64,
-    switch_cutoff: f64,
-    switch_width: f64,
-    penalty_width: f64,
-}
-
-/// The shared parameters of a Kick parameter struct.
-macro_rules! kick_common {
-    ($p:expr) => {
-        KickCommon {
-            barrier_sigma: $p.barrier_sigma,
-            barrier_height: $p.barrier_height,
-            barrier_curvature: $p.barrier_curvature,
-            epsilon: $p.epsilon,
-            sigma: $p.sigma,
-            cutoff: $p.cutoff,
-            coordination_strength: $p.coordination_strength,
-            switch_cutoff: $p.switch_cutoff,
-            switch_width: $p.switch_width,
-            penalty_width: $p.penalty_width,
-        }
-    };
-}
-
-/// The pair potential of a component: the potential named by the
-/// `Potential` key, with its parameters under `Parameters`. Every
-/// potential accepts exactly its own parameter names - an unknown name
-/// is an error, so a misspelled parameter never silently falls back to
-/// a default.
-#[derive(Deserialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
-#[serde(tag = "Potential", content = "Parameters", deny_unknown_fields)]
-pub enum ForceFieldInput {
-    /// The 12-6 Lennard-Jones potential: a repulsive core and an
-    /// attractive well, shifted so the pair energy is zero at the
-    /// cut-off.
-    LennardJones(PotentialParams),
-    /// The Wang-Frenkel potential: a Lennard-Jones-shaped well scaled
-    /// to be exactly zero at its cut-off (finite-ranged, no shift
-    /// needed; the cut-off must be larger than `Sigma`).
-    WangFrenkel(PotentialParams),
-    /// The reactive Kick potential: a short-ranged bond well and a
-    /// long-ranged dispersion well separated by an energy barrier, plus
-    /// the coordination penalty that lets every particle form exactly
-    /// one bond. The bond well is a Morse well (its width is set by
-    /// `BondBeta`). Single component only.
-    KickMorse(KickMorseParams),
-    /// The reactive Kick potential: a short-ranged bond well and a
-    /// long-ranged dispersion well separated by an energy barrier, plus
-    /// the coordination penalty that lets every particle form exactly
-    /// one bond. The bond well is a Wang-Frenkel well (finite-ranged:
-    /// its cut-off lies at `BondCutoffRatio` x `BondDistance`).
-    /// Single component only.
-    #[serde(rename = "KickWF")]
-    KickWf(KickWfParams),
-}
-
-impl Default for ForceFieldInput {
-    fn default() -> ForceFieldInput {
-        ForceFieldInput::LennardJones(PotentialParams::default())
+impl Parameters {
+    /// The parameters by input name.
+    fn named(&self) -> [(&'static str, Option<f64>); 14] {
+        [
+            ("Epsilon", self.epsilon),
+            ("Sigma", self.sigma),
+            ("Cutoff", self.cutoff),
+            ("BondDistance", self.bond_distance),
+            ("BondDepth", self.bond_depth),
+            ("BondBeta", self.bond_beta),
+            ("BondCutoffRatio", self.bond_cutoff_ratio),
+            ("BarrierSigma", self.barrier_sigma),
+            ("BarrierHeight", self.barrier_height),
+            ("BarrierCurvature", self.barrier_curvature),
+            ("CoordinationStrength", self.coordination_strength),
+            ("SwitchCutoff", self.switch_cutoff),
+            ("SwitchWidth", self.switch_width),
+            ("PenaltyWidth", self.penalty_width),
+        ]
     }
 }
 
@@ -247,96 +123,251 @@ impl ForceFieldInput {
     /// Whether this is one of the Kick potentials (single component only).
     pub fn is_kick(&self) -> bool {
         matches!(
-            self,
-            ForceFieldInput::KickMorse(_) | ForceFieldInput::KickWf(_)
+            self.potential,
+            PotentialKind::KickMorse | PotentialKind::KickWf
         )
     }
 
-    /// The force field of the simulation.
+    /// The parameter names the potential takes.
+    fn accepted(&self) -> &'static [&'static str] {
+        match self.potential {
+            PotentialKind::LennardJones | PotentialKind::WangFrenkel => {
+                &["Epsilon", "Sigma", "Cutoff"]
+            }
+            PotentialKind::KickMorse => &[
+                "Epsilon",
+                "Sigma",
+                "Cutoff",
+                "BondDistance",
+                "BondDepth",
+                "BondBeta",
+                "BarrierSigma",
+                "BarrierHeight",
+                "BarrierCurvature",
+                "CoordinationStrength",
+                "SwitchCutoff",
+                "SwitchWidth",
+                "PenaltyWidth",
+            ],
+            PotentialKind::KickWf => &[
+                "Epsilon",
+                "Sigma",
+                "Cutoff",
+                "BondDistance",
+                "BondDepth",
+                "BondCutoffRatio",
+                "BarrierSigma",
+                "BarrierHeight",
+                "BarrierCurvature",
+                "CoordinationStrength",
+                "SwitchCutoff",
+                "SwitchWidth",
+                "PenaltyWidth",
+            ],
+        }
+    }
+
+    /// The force field, with every optional parameter filled in
+    /// ([`ForceFieldInput::completed`] records the filled-in values).
     ///
     /// # Errors
     ///
-    /// `Error Epsilon/Sigma/Cutoff !!! ...`: a non-finite or non-positive
-    /// parameter, or a Wang-Frenkel cut-off not beyond sigma.
+    /// `Error ForceField !!! ...`: a parameter the potential does not
+    /// take, a missing one, a non-finite or non-positive value, or an
+    /// inconsistent geometry.
     pub fn to_force_field(&self) -> Result<ForceField, String> {
-        match *self {
-            ForceFieldInput::LennardJones(p) => {
-                p.check(false)?;
-                Ok(ForceField::lennard_jones(p.epsilon, p.sigma, p.cutoff))
-            }
-            ForceFieldInput::WangFrenkel(p) => {
-                p.check(true)?;
-                Ok(ForceField::wang_frenkel(p.epsilon, p.sigma, p.cutoff))
-            }
-            ForceFieldInput::KickMorse(p) => kick(
-                KickBond::Morse { beta: p.bond_beta },
-                p.bond_distance,
-                p.bond_depth,
-                kick_common!(p),
-            ),
-            ForceFieldInput::KickWf(p) => kick(
-                KickBond::WangFrenkel {
-                    cutoff_ratio: p.bond_cutoff_ratio,
-                },
-                p.bond_distance,
-                p.bond_depth,
-                kick_common!(p),
-            ),
-        }
-    }
-}
-
-impl PotentialParams {
-    fn check(&self, wang_frenkel: bool) -> Result<(), String> {
-        let params = [
-            ("Epsilon", self.epsilon),
-            ("Sigma", self.sigma),
-            ("Cutoff", self.cutoff),
-        ];
-        // A number first (not NaN, not infinite), then its sign.
-        for (name, value) in params {
-            if !value.is_finite() {
+        let p = &self.parameters;
+        for (name, value) in p.named() {
+            if value.is_some() && !self.accepted().contains(&name) {
                 return Err(format!(
-                    "Error {name} !!! The {name} must be a finite number, not {value}"
+                    "Error ForceField !!! {} does not take the parameter {name}",
+                    self.potential
+                ));
+            }
+            if let Some(v) = value
+                && !v.is_finite()
+            {
+                return Err(format!(
+                    "Error ForceField !!! {name} must be a finite number, not {v}"
                 ));
             }
         }
-        for (name, value) in params {
-            if value <= 0.0 {
-                return Err(format!("Error {name} !!! The {name} must be positive"));
+        let required = |name: &str, value: Option<f64>| {
+            value.ok_or_else(|| {
+                format!(
+                    "Error ForceField !!! {} needs the parameter {name}",
+                    self.potential
+                )
+            })
+        };
+        match self.potential {
+            PotentialKind::LennardJones | PotentialKind::WangFrenkel => {
+                let (e, s, c) = (
+                    p.epsilon.unwrap_or(1.0),
+                    p.sigma.unwrap_or(1.0),
+                    p.cutoff.unwrap_or(2.5),
+                );
+                for (name, v) in [("Epsilon", e), ("Sigma", s), ("Cutoff", c)] {
+                    if v <= 0.0 {
+                        return Err(format!("Error ForceField !!! {name} must be positive"));
+                    }
+                }
+                if self.potential == PotentialKind::LennardJones {
+                    Ok(ForceField::lennard_jones(e, s, c))
+                } else if c <= s {
+                    Err(
+                        "Error ForceField !!! The Wang-Frenkel Cutoff must be larger than Sigma"
+                            .to_string(),
+                    )
+                } else {
+                    Ok(ForceField::wang_frenkel(e, s, c))
+                }
+            }
+            PotentialKind::KickMorse | PotentialKind::KickWf => {
+                let bond = if self.potential == PotentialKind::KickMorse {
+                    KickBond::Morse {
+                        beta: required("BondBeta", p.bond_beta)?,
+                    }
+                } else {
+                    KickBond::WangFrenkel {
+                        cutoff_ratio: required("BondCutoffRatio", p.bond_cutoff_ratio)?,
+                    }
+                };
+                let kick = Kick::new(
+                    bond,
+                    required("BondDistance", p.bond_distance)?,
+                    required("BondDepth", p.bond_depth)?,
+                    required("BarrierSigma", p.barrier_sigma)?,
+                    required("BarrierHeight", p.barrier_height)?,
+                    p.barrier_curvature,
+                    WangFrenkel::new(
+                        required("Epsilon", p.epsilon)?,
+                        required("Sigma", p.sigma)?,
+                        required("Cutoff", p.cutoff)?,
+                    ),
+                    CoordinationPenalty {
+                        lambda: required("CoordinationStrength", p.coordination_strength)?,
+                        cutoff: required("SwitchCutoff", p.switch_cutoff)?,
+                        width: required("SwitchWidth", p.switch_width)?,
+                        delta: required("PenaltyWidth", p.penalty_width)?,
+                    },
+                )?;
+                Ok(ForceField::Kick(Box::new(kick)))
             }
         }
-        if wang_frenkel && self.cutoff <= self.sigma {
-            return Err(
-                "Error Cutoff !!! The Wang-Frenkel Cutoff must be larger than Sigma".to_string(),
-            );
+    }
+
+    /// This input with every optional parameter filled in from `ff` (its
+    /// force field): the defaults and the automatic barrier curvature.
+    #[must_use]
+    pub fn completed(&self, ff: &ForceField) -> ForceFieldInput {
+        let mut done = self.clone();
+        let p = &mut done.parameters;
+        match ff {
+            ForceField::LennardJones(lj) => {
+                (p.epsilon, p.sigma, p.cutoff) =
+                    (Some(lj.epsilon), Some(lj.sigma), Some(lj.cutoff));
+            }
+            ForceField::WangFrenkel(wf) => {
+                (p.epsilon, p.sigma, p.cutoff) =
+                    (Some(wf.epsilon), Some(wf.sigma), Some(wf.cutoff));
+            }
+            ForceField::Kick(k) => p.barrier_curvature = Some(k.barrier_curvature),
         }
-        Ok(())
+        done
     }
 }
 
-/// A Kick force field from its parameters.
-fn kick(
-    bond: KickBond,
-    bond_distance: f64,
-    bond_depth: f64,
-    c: KickCommon,
-) -> Result<ForceField, String> {
-    let penalty = CoordinationPenalty {
-        lambda: c.coordination_strength,
-        cutoff: c.switch_cutoff,
-        width: c.switch_width,
-        delta: c.penalty_width,
-    };
-    let kick = Kick::new(
-        bond,
-        bond_distance,
-        bond_depth,
-        c.barrier_sigma,
-        c.barrier_height,
-        c.barrier_curvature,
-        WangFrenkel::new(c.epsilon, c.sigma, c.cutoff),
-        penalty,
-    )?;
-    Ok(ForceField::Kick(Box::new(kick)))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &str) -> ForceFieldInput {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// The Kick parameters of the explorer page's defaults (Kelvin) without
+    /// the bond-well shape.
+    pub(crate) const KICK: &str = r#""BondDistance": 1.7, "BondDepth": 12027.22, "BarrierSigma": 2.6, "BarrierHeight": 1202.722, "Epsilon": 120.2722, "Sigma": 3.031088913245535, "Cutoff": 6.06217782649107, "CoordinationStrength": 5000.0, "SwitchCutoff": 2.8, "SwitchWidth": 1.0, "PenaltyWidth": 0.05"#;
+
+    #[test]
+    fn every_potential_is_read_with_its_own_parameters() {
+        let lj = parse(r#"{ "Potential": "LennardJones", "Parameters": { "Sigma": 1.5 } }"#);
+        assert_eq!(
+            lj.to_force_field(),
+            Ok(ForceField::lennard_jones(1.0, 1.5, 2.5))
+        );
+        let wf = parse(
+            r#"{ "Potential": "wangfrenkel", "Parameters": { "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 6.0 } }"#,
+        );
+        assert_eq!(
+            wf.to_force_field(),
+            Ok(ForceField::wang_frenkel(119.8, 3.405, 6.0))
+        );
+        for (potential, bond, expected) in [
+            (
+                "KickMorse",
+                r#""BondBeta": 2.5"#,
+                KickBond::Morse { beta: 2.5 },
+            ),
+            (
+                "KickWF",
+                r#""BondCutoffRatio": 2.0"#,
+                KickBond::WangFrenkel { cutoff_ratio: 2.0 },
+            ),
+        ] {
+            let input = parse(&format!(
+                r#"{{ "Potential": "{potential}", "Parameters": {{ {KICK}, {bond} }} }}"#
+            ));
+            let Ok(ForceField::Kick(kick)) = input.to_force_field() else {
+                panic!("{potential}");
+            };
+            assert_eq!(kick.bond, expected);
+            assert_eq!(kick.coordination.lambda, 5000.0);
+            assert!((kick.dispersion.r_min() - 3.5).abs() < 1e-12);
+            // The completed input records the automatic curvature.
+            let done = input.completed(&ForceField::Kick(kick.clone()));
+            assert_eq!(
+                done.parameters.barrier_curvature,
+                Some(kick.barrier_curvature)
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_missing_and_bad_parameters_are_rejected() {
+        let error = |json: &str| parse(json).to_force_field().unwrap_err();
+        assert!(
+            error(&format!(
+                r#"{{ "Potential": "KickWF", "Parameters": {{ {KICK}, "BondBeta": 2.5 }} }}"#
+            ))
+            .contains("KickWF does not take the parameter BondBeta")
+        );
+        assert!(
+            error(r#"{ "Potential": "LennardJones", "Parameters": { "BondDepth": 1.0 } }"#)
+                .contains("does not take the parameter BondDepth")
+        );
+        assert!(error(r#"{ "Potential": "KickMorse", "Parameters": { "BondDistance": 1.7, "BondBeta": 2.5 } }"#).contains("needs the parameter BondDepth"));
+        assert!(
+            error(r#"{ "Potential": "LennardJones", "Parameters": { "Sigma": -1.0 } }"#)
+                .contains("Sigma must be positive")
+        );
+        assert!(
+            error(
+                r#"{ "Potential": "WangFrenkel", "Parameters": { "Sigma": 3.0, "Cutoff": 2.0 } }"#
+            )
+            .contains("Cutoff must be larger than Sigma")
+        );
+        assert!(error(&format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierCurvature": 1.0e9 }} }}"#)).contains("Error Kick !!!"));
+        // Unknown names and potentials fail when the file is read.
+        assert!(
+            serde_json::from_str::<ForceFieldInput>(
+                r#"{ "Potential": "LennardJones", "Parameters": { "Epsilom": 1.0 } }"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<ForceFieldInput>(r#"{ "Potential": "Buckingham" }"#).is_err()
+        );
+    }
 }

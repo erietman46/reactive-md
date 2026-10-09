@@ -1,24 +1,21 @@
 {
   "SimulationType": "MonteCarlo",
-  "Ensemble": "MuVT",
   "Description": "FORTRAN comparison, muVT: Verlium at T* = 1.5, f* = 0.78 in a fixed box - the Verlet list always on",
+  "Ensemble": "MuVT",
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfInitializationCycles": 250,
-  "TrajectoryFrequency": 10,
   "AdjustMoveSizes": false,
-  "MaxWalkLevel": "Auto",
+  "MaxWalkLevel": "List",
   "InitializeFromScratch": true,
+  "TrajectoryFrequency": 10,
   "Systems": [
     {
-      "Type": "Box",
-      "BoxLengths": [
-        30.24,
-        30.24,
-        30.24
-      ],
+      "BoxLengths": [30.24, 30.24, 30.24],
       "ExternalTemperature": 150.0,
-      "ExternalPressure": 40000000.0
+      "TranslationProbability": 1.0,
+      "MaximumDisplacement": 0.15,
+      "SwapProbability": 1.0
     }
   ],
   "Components": [
@@ -26,9 +23,7 @@
       "Name": "Verlium",
       "Mass": 30.0,
       "CreateNumberOfMolecules": 512,
-      "TranslationProbability": 1.0,
-      "SwapProbability": 1.0,
-      "MaximumDisplacement": 0.15,
+      "Fugacity": 40000000.0,
       "ForceField": {
         "Potential": "LennardJones",
         "Parameters": {

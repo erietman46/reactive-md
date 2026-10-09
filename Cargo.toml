@@ -4,105 +4,62 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# The output.h5 file (OutputFormat "HDF5"/"Both"): a pure-Rust HDF5
-# writer, so no HDF5 C library has to be installed.
+# output.h5: a pure-Rust HDF5 writer (no HDF5 C library needed).
 hdf5-pure = { version = "0.47.0", default-features = false, features = ["std", "checksum"] }
+# The coordinate files (extended XYZ, PDB).
 molio = "0.4.2"
-# Sampling profiler for the `profiling` feature: run the binary with
-# `cargo run --features profiling` and it writes flamegraph.svg.
+# The sampling profiler of the `profiling` feature.
 pprof = { version = "0.15.0", optional = true, default-features = false, features = ["flamegraph"] }
-# Random number generators. The Mersenne Twister (MT19937, rand_mt)
-# is used for reproducibility and compatibility with the ported
-# FORTRAN code.
+# MT19937 (rand_mt): the random stream of the ported FORTRAN code.
 rand = "0.10.3"
 rand_mt = "6.1.0"
-# The JSON input file (input.json) and its schema (input.schema.json):
-# serde deserializes the input, and validation against the schema
-# rejects illegal input up front instead of panicking at runtime.
-# The schema is also used by the tests/ directory to validate the
-# input.json files there.
+# The JSON input and its schema (input.schema.json).
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 schemars = "1.2.2"
 
 [dev-dependencies]
-# Git hooks: installs the scripts of `.cargo-husky/hooks/` into
-# .git/hooks on every `cargo build` (see the comment at the end of
-# this file). Every dev gets them automatically after pulling.
+# Installs `.cargo-husky/hooks/` into .git/hooks on every `cargo build`.
 cargo-husky = { version = "1.5.0", default-features = false, features = ["user-hooks"] }
 criterion = "0.8.2"
-# Used by benches/flamegraph.rs (in-process flamegraph of the hot loops).
-pprof = { version = "0.15.0", default-features = false, features = ["flamegraph"] }
 
 [features]
 default = []
+# `cargo run --features profiling`: the run writes flamegraph.svg.
 profiling = ["dep:pprof"]
-# The grand-canonical (muVT) ensemble: "Ensemble": "MuVT" in input.json
-# and the insertion/removal moves (src/moves/swap_muvt.rs). Off by
-# default: cargo run --features muvt / cargo test --features muvt.
+# The MuVT ensemble (insertions and removals, src/moves/swap.rs).
 muvt = []
 
 [lints.clippy]
-# Clippy: the pedantic group, minus the lints that do not fit this
-# numeric code. These rules apply to EVERY clippy run of this
-# project - `cargo clippy-all`, the project's alias - in the
-# terminal, in the pre-commit hook, and in CI.
+# The pedantic group (`cargo clippy-all`, the pre-commit hook), minus
+# the lints that do not fit numeric code; deliberate exceptions carry a
+# local `#[allow]`.
 pedantic = { level = "warn", priority = -1 }
-# Index <-> f64 conversions and the like are deliberate throughout.
 cast_possible_truncation = "allow"
 cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
-# Physics notation (r, u, e, x, rc, rf, ...) and FORTRAN names in docs.
 many_single_char_names = "allow"
 doc_markdown = "allow"
-# Not a published library: no must_use attributes.
 must_use_candidate = "allow"
-# Everything else is a guideline - unreadable_literal (the reference
-# constants of units.rs and the test values), float_cmp, too_many_lines,
-# large_stack_arrays, similar_names, missing_errors_doc,
-# missing_panics_doc: the deliberate sites carry a local `#[allow]`,
-# the test environments allow float_cmp wholesale (`cfg_attr(test, ...)`
-# in lib.rs, the tests/ files).
 
+# Every move, sampler and energy (criterion).
 [[bench]]
 name = "mc"
 harness = false
 
-[[bench]]
-name = "flamegraph"
-harness = false
-
-# The FORTRAN-vs-Rust wall-clock comparison: compiles both codes with
-# optimizations, then runs the matched inputs of
-# examples/fortran-comparison/ (needs gfortran; skips itself without).
+# Wall time against the FORTRAN code (needs gfortran).
 [[bench]]
 name = "fortran_comparison"
 harness = false
 
-# Line tables for the release/bench builds: the sampling profiler
-# (cargo bench --bench flamegraph, cargo run --features profiling)
-# needs them to resolve function names. No effect on optimization.
-# One codegen unit: the hot pair loops (etot, the probes) are sensitive
-# to code placement - with the default 16 units the same loop measured
-# +-15% depending on unrelated code changes (an unused function added
-# elsewhere moved it). One unit makes the release binary (and every
-# benchmark) layout-stable and reproducible; the compile-time cost is
-# seconds on this crate.
+# One codegen unit keeps the hot loops' code placement, and so the
+# timings, reproducible; line tables let the profiler name functions.
 [profile.release]
 codegen-units = 1
 debug = 1
 
-# Git hooks via cargo-husky (the `user-hooks` feature): every
-# `cargo build` copies the executable scripts of `.cargo-husky/hooks/`
-# into `.git/hooks/` (fresh checkouts get them automatically):
-#   pre-commit: cargo fmt runs automatically (fixed files are
-#     re-staged), then `cargo clippy-all -- -D warnings` must pass -
-#     the alias (`.cargo/config.toml`) lints all targets (tests,
-#     benches) with all features (muvt, profiling), and `-D warnings`
-#     turns the pedantic warnings into errors, rejecting the commit.
-#   pre-push: cargo test.
-#
-# (cargo-husky 1.5 reads its configuration from features only - the
-# [package.metadata.cargo-husky] table this file used to carry was
-# the format of the old 0.x versions and was silently ignored.)
+# The statistical tests and the binary runs of tests/e2e.rs need
+# optimized code to finish quickly.
+[profile.test]
+opt-level = 1

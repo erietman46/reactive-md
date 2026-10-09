@@ -42,17 +42,20 @@ pub enum WalkMode {
     FullScan,
 }
 
-/// The level a walk runs at, ordered slow to fast. Also the cap of the
-/// automatic selection (the input's `MaxWalkLevel`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum WalkLevel {
-    /// All particles / all pairs; no list or grid is built under this
-    /// cap.
-    FullScan,
-    /// The cell-grid stencil.
-    Grid,
-    /// The Verlet list.
-    List,
+crate::input::input_enum! {
+    /// The level a walk runs at, ordered slow to fast. Also the cap of
+    /// the automatic selection (the input's `MaxWalkLevel`).
+    #[derive(PartialOrd, Ord, Default)]
+    pub enum WalkLevel {
+        /// All particles / all pairs; no list or grid is built under this
+        /// cap.
+        FullScan = "FullScan",
+        /// The cell-grid stencil.
+        Grid = "Grid",
+        /// The Verlet list.
+        #[default]
+        List = "List",
+    }
 }
 
 impl System {

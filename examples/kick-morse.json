@@ -1,14 +1,17 @@
 {
   "SimulationType": "MonteCarlo",
+  "Description": "Reactive NO2 (KickMorse) in NVT at 300 K",
   "Ensemble": "NVT",
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
   "InitializeFromScratch": true,
+  "WriteWidom": true,
   "Systems": [
     {
-      "Type": "Box",
       "BoxLengths": [50.0, 50.0, 50.0],
-      "ExternalTemperature": 300.0
+      "ExternalTemperature": 300.0,
+      "TranslationProbability": 1.0,
+      "MaximumDisplacement": 0.5
     }
   ],
   "Components": [
@@ -16,8 +19,6 @@
       "Name": "NO2",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "TranslationProbability": 1.0,
-      "MaximumDisplacement": 0.5,
       "InitialDimerFraction": 0.6667,
       "ForceField": {
         "Potential": "KickMorse",

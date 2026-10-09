@@ -4,6 +4,7 @@
 
 # Simulation outputs (the Rust code writes lowercase names)
 results*
+equilibration.csv
 averages.csv
 widom.csv
 radial*.csv

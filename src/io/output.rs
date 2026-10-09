@@ -1,13 +1,15 @@
-//! The files of a run, written as it goes: `results.csv` and the movie
-//! file (`OutputFormat` CSV or Both), and `output.h5` (HDF5 or Both).
+//! The files of a run, written as it goes: the row tables
+//! (`equilibration.csv` during the initialization cycles, `results.csv`
+//! during the production) and the movie file (`OutputFormat` CSV or
+//! Both), and `output.h5` (HDF5 or Both).
 //!
 //! The files stay open for the whole run behind buffers, so a long run
 //! costs no open/close per row and bounded memory:
 //!
-//! - `results.csv` and the movie file write through `BufWriter`s;
+//! - the row tables and the movie file write through `BufWriter`s;
 //! - `output.h5` is created at the start with the `input` group (the
 //!   input as JSON - with the seed the run used - and the initial state)
-//!   and empty unlimited datasets for `results` and `trajectory`. Rows and
+//!   and empty unlimited datasets for the row tables and `trajectory`. Rows and
 //!   frames are buffered and appended in batches of [`BATCH`] values; the
 //!   file is synced once, when it closes. After a crash it holds every
 //!   batch appended before.
@@ -20,7 +22,8 @@
 //! ```text
 //! input            attrs: json, code_version
 //!   initial_state/box<k>   attrs: box_length_A, npart; x_A y_A z_A species
-//! results          one 1-D dataset per column, one value per row
+//! equilibration    one 1-D dataset per column, one value per row
+//! results          the same, the production rows
 //! trajectory/box<k>  per frame: cycle, box_length_A, npart; per particle
 //!                    of every frame: x_A y_A z_A image_x image_y image_z species
 //! <table>          one 1-D dataset per column
@@ -46,8 +49,8 @@ enum Pending {
     I64(Vec<i64>),
 }
 
-/// The open `output.h5`: the appendable datasets (the `results`
-/// columns, then per box the trajectory datasets in [`TRAJECTORY`]
+/// The open `output.h5`: the appendable datasets (the columns of every
+/// row table, then per box the trajectory datasets in [`TRAJECTORY`]
 /// order) with their buffered values.
 struct H5 {
     file: hdf5_pure::File,
@@ -146,10 +149,19 @@ impl Pending {
     }
 }
 
+/// A table written one row at a time: `<name>.csv` and the `<name>`
+/// group of `output.h5`.
+struct RowTable {
+    name: &'static str,
+    header: Table,
+    csv: Option<BufWriter<File>>,
+    /// The index of its first column among the `output.h5` datasets.
+    first: usize,
+}
+
 /// The files of a run.
 pub struct Output {
-    results_csv: Option<BufWriter<File>>,
-    results: Table,
+    tables: Vec<RowTable>,
     movie: Option<(TrajectoryFile, bool)>,
     h5: Option<H5>,
 }
@@ -158,8 +170,8 @@ pub struct Output {
 pub struct OutputSpec<'a> {
     pub csv: bool,
     pub hdf5: bool,
-    /// The `results` columns (`None`: no `results`).
-    pub results: Option<Table>,
+    /// The row tables: name and columns.
+    pub tables: Vec<(&'static str, Table)>,
     /// The movie file and its unwrapped flag (`None`: no trajectory).
     pub trajectory: Option<(&'a str, bool)>,
     /// The input as recorded in `output.h5`.
@@ -173,18 +185,30 @@ impl Output {
     ///
     /// If a file cannot be created.
     pub fn create(spec: &OutputSpec, ens: &Ensemble) -> Output {
-        let results = spec
-            .results
-            .clone()
-            .unwrap_or_else(|| Table::new::<&str>(&[], &[]));
-        let results_csv = (spec.csv && spec.results.is_some()).then(|| {
-            let mut f = BufWriter::new(
-                File::create("results.csv")
-                    .unwrap_or_else(|e| panic!("Error Opening results.csv !!! {e}")),
-            );
-            writeln!(f, "{}", results.csv_header()).unwrap();
-            f
-        });
+        let mut first = 0;
+        let tables = spec
+            .tables
+            .iter()
+            .map(|(name, header)| {
+                let csv = spec.csv.then(|| {
+                    let path = format!("{name}.csv");
+                    let mut f = BufWriter::new(
+                        File::create(&path)
+                            .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}")),
+                    );
+                    writeln!(f, "{}", header.csv_header())
+                        .unwrap_or_else(|e| panic!("Error Writing {path} !!! {e}"));
+                    f
+                });
+                first += header.names.len();
+                RowTable {
+                    name,
+                    header: header.clone(),
+                    csv,
+                    first: first - header.names.len(),
+                }
+            })
+            .collect();
         let movie = spec
             .trajectory
             .filter(|_| spec.csv)
@@ -197,12 +221,7 @@ impl Output {
         let h5 = spec.hdf5.then(|| {
             Self::create_h5(spec, ens).unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"))
         });
-        Output {
-            results_csv,
-            results,
-            movie,
-            h5,
-        }
+        Output { tables, movie, h5 }
     }
 
     fn create_h5(spec: &OutputSpec, ens: &Ensemble) -> Result<H5, hdf5_pure::Error> {
@@ -231,11 +250,11 @@ impl Output {
         input.add_group(initial.finish());
         builder.add_group(input.finish());
 
-        if let Some(results) = &spec.results {
-            let mut g = builder.create_group("results");
-            for (name, &integer) in results.names.iter().zip(&results.integers) {
+        for (table, header) in &spec.tables {
+            let mut g = builder.create_group(table);
+            for (name, &integer) in header.names.iter().zip(&header.integers) {
                 appendable(&mut g, name, integer);
-                pending.push((format!("results/{name}"), Pending::new(integer)));
+                pending.push((format!("{table}/{name}"), Pending::new(integer)));
             }
             builder.add_group(g.finish());
         }
@@ -269,19 +288,24 @@ impl Output {
         })
     }
 
-    /// Write one `results` row.
+    /// Write one row of the row table `name`.
     ///
     /// # Panics
     ///
-    /// If writing fails.
-    pub fn results_row(&mut self, row: &[f64]) {
-        if let Some(f) = &mut self.results_csv {
-            writeln!(f, "{}", self.results.csv_row(row))
-                .unwrap_or_else(|e| panic!("Error Writing results.csv !!! {e}"));
+    /// If `name` is not a row table of the spec or writing fails.
+    pub fn row(&mut self, name: &str, row: &[f64]) {
+        let table = self
+            .tables
+            .iter_mut()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("{name} is not a row table"));
+        if let Some(f) = &mut table.csv {
+            writeln!(f, "{}", table.header.csv_row(row))
+                .unwrap_or_else(|e| panic!("Error Writing {name}.csv !!! {e}"));
         }
         if let Some(h5) = &mut self.h5 {
             for (column, &x) in row.iter().enumerate() {
-                h5.push(column, x);
+                h5.push(table.first + column, x);
             }
             h5.flush_if_full();
         }
@@ -319,9 +343,9 @@ impl Output {
                 .unwrap_or_else(|e| panic!("{e}"));
         }
         if let Some(h5) = &mut self.h5 {
-            let results = self.results.names.len();
+            let columns: usize = self.tables.iter().map(|t| t.header.names.len()).sum();
             for sys in &ens.systems {
-                let first = results + sys.id * TRAJECTORY.len();
+                let first = columns + sys.id * TRAJECTORY.len();
                 h5.push(first, cycle as f64);
                 h5.push(first + 1, sys.box_.length());
                 h5.push(first + 2, sys.npart() as f64);
@@ -345,9 +369,11 @@ impl Output {
     ///
     /// If writing fails.
     pub fn finish(self, tables: &[(&str, Table)], csv: bool) {
-        if let Some(mut f) = self.results_csv {
-            f.flush()
-                .unwrap_or_else(|e| panic!("Error Writing results.csv !!! {e}"));
+        for table in self.tables {
+            if let Some(mut f) = table.csv {
+                f.flush()
+                    .unwrap_or_else(|e| panic!("Error Writing {}.csv !!! {e}", table.name));
+            }
         }
         drop(self.movie);
         if csv {

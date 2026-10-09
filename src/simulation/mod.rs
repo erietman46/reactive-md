@@ -4,10 +4,12 @@
 //! (`report.rs`).
 //!
 //! A cycle is max(20, number of particles) trial moves, each drawn with
-//! the normalized move probabilities. Then, once per cycle: the step
-//! adjustment (initialization cycles, `AdjustMoveSizes`), the sampling
-//! (production cycles, every `SampleFrequency`-th), a `results` row
-//! (every `ResultsFrequency`-th) and a trajectory frame (every
+//! the normalized move probabilities. Then, once per cycle: during the
+//! initialization (equilibration) cycles the step adjustment
+//! (`AdjustMoveSizes`) and an `equilibration` row (every
+//! `EquilibrationFrequency`-th); during the production cycles the
+//! sampling (every `SampleFrequency`-th) and a `results` row (every
+//! `ResultsFrequency`-th); in both a trajectory frame (every
 //! `TrajectoryFrequency`-th). `mc.f` samples after every trial move; the
 //! cycle convention is RASPA's.
 
@@ -89,7 +91,7 @@ fn read_restart(ens: &mut Ensemble, file: &str) {
     }
 }
 
-/// The `results` columns: per box the density, the energy per particle,
+/// The columns of the `equilibration` and `results` tables: per box the density, the energy per particle,
 /// the pressure and (Kick potentials) the mean coordination number.
 fn results_table(ens: &Ensemble) -> Table {
     let mut names = vec!["cycle".to_string()];
@@ -107,7 +109,7 @@ fn results_table(ens: &Ensemble) -> Table {
     Table::new(&names, &["cycle"])
 }
 
-/// The `results` row of the current state.
+/// The `equilibration` or `results` row of the current state.
 fn results_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     let mut row = vec![cycle as f64];
     row.extend(ens.systems.iter().map(crate::system::System::density));
@@ -174,7 +176,14 @@ pub fn run(settings: &Settings) {
         &OutputSpec {
             csv: input.output_format.csv(),
             hdf5: input.output_format.hdf5(),
-            results: input.write_results.then(|| results_table(&ens)),
+            tables: [
+                ("equilibration", input.write_equilibration),
+                ("results", input.write_results),
+            ]
+            .into_iter()
+            .filter(|&(_, on)| on)
+            .map(|(name, _)| (name, results_table(&ens)))
+            .collect(),
             trajectory: input
                 .write_trajectory
                 .then_some((input.trajectory_file.as_str(), input.unwrapped_trajectory)),
@@ -192,17 +201,25 @@ pub fn run(settings: &Settings) {
                 ens.attempt(mv);
             }
         }
-        if input.adjust_move_sizes && cycle <= ninit {
+        let equilibration = cycle <= ninit;
+        if equilibration && input.adjust_move_sizes {
             ens.adjust_steps();
         }
         for sys in &mut ens.systems {
             sys.vcoord = sys.coordination_virial();
         }
-        if cycle > ninit && (cycle - ninit).is_multiple_of(input.sample_frequency) {
-            samplers.sample(&mut ens);
-        }
-        if input.write_results && cycle.is_multiple_of(input.results_frequency) {
-            output.results_row(&results_row(&ens, cycle));
+        if equilibration {
+            if input.write_equilibration && cycle.is_multiple_of(input.equilibration_frequency) {
+                output.row("equilibration", &results_row(&ens, cycle));
+            }
+        } else {
+            let production = cycle - ninit;
+            if production.is_multiple_of(input.sample_frequency) {
+                samplers.sample(&mut ens);
+            }
+            if input.write_results && production.is_multiple_of(input.results_frequency) {
+                output.row("results", &results_row(&ens, cycle));
+            }
         }
         if input.write_trajectory && cycle.is_multiple_of(input.trajectory_frequency) {
             output.trajectory_frame(&ens, cycle);

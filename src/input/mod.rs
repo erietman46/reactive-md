@@ -101,12 +101,20 @@ pub struct SimulationInput {
     /// every this many cycles after the initialization. Default 1.
     #[serde(default = "one")]
     pub sample_frequency: usize,
+    /// Write the `equilibration` table: the `results` columns during
+    /// the initialization cycles. Default `true`.
+    #[serde(default = "yes")]
+    pub write_equilibration: bool,
+    /// One `equilibration` row every this many initialization cycles.
+    /// Default 1.
+    #[serde(default = "one")]
+    pub equilibration_frequency: usize,
     /// Write the `results` table: density, energy per particle and
-    /// pressure of every box. Default `true`.
+    /// pressure of every box during the production cycles. Default
+    /// `true`.
     #[serde(default = "yes")]
     pub write_results: bool,
-    /// One `results` row every this many cycles, initialization included.
-    /// Default 1.
+    /// One `results` row every this many production cycles. Default 1.
     #[serde(default = "one")]
     pub results_frequency: usize,
     /// Write the trajectory: the movie file `TrajectoryFile` and the
@@ -258,6 +266,7 @@ impl SimulationInput {
         }
         for (key, frequency) in [
             ("SampleFrequency", self.sample_frequency),
+            ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),
             ("TrajectoryFrequency", self.trajectory_frequency),
         ] {

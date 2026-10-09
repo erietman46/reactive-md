@@ -27,6 +27,13 @@
       "description": "The ensemble: `NVT`, `NPT` or `Gibbs`.",
       "$ref": "#/$defs/EnsembleKind"
     },
+    "EquilibrationFrequency": {
+      "description": "One `equilibration` row every this many initialization cycles.\nDefault 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
     "FinalCoordinateFile": {
       "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
       "type": "string",
@@ -92,7 +99,7 @@
       "default": "coordold.xyz"
     },
     "ResultsFrequency": {
-      "description": "One `results` row every this many cycles, initialization included.\nDefault 1.",
+      "description": "One `results` row every this many production cycles. Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -138,6 +145,11 @@
       "type": "boolean",
       "default": false
     },
+    "WriteEquilibration": {
+      "description": "Write the `equilibration` table: the `results` columns during\nthe initialization cycles. Default `true`.",
+      "type": "boolean",
+      "default": true
+    },
     "WriteRadial": {
       "description": "Sample the radial distribution function of box 1 up to the\nlargest cut-off (the `radial` table). Default `false`.",
       "type": "boolean",
@@ -149,7 +161,7 @@
       "default": false
     },
     "WriteResults": {
-      "description": "Write the `results` table: density, energy per particle and\npressure of every box. Default `true`.",
+      "description": "Write the `results` table: density, energy per particle and\npressure of every box during the production cycles. Default\n`true`.",
       "type": "boolean",
       "default": true
     },

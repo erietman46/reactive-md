@@ -45,9 +45,9 @@ amu. The smallest input:
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` |
 | `NumberOfCycles` | required | at least 100; a cycle is max(20, N) trial moves |
-| `NumberOfInitializationCycles` | required | cycles before the sampling starts |
+| `NumberOfInitializationCycles` | required | the equilibration cycles at the start of the run: the step adjustment, no sampling |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
-| `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the initialization (2 x acceptance per window of 5000 trials, clamped to 0.5..2) |
+| `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
 | `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) |
@@ -112,7 +112,8 @@ Every output has a switch and a frequency:
 | Key | Default | Output |
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
-| `WriteResults`, `ResultsFrequency` | `true`, 1 | `results`: one row every N cycles, initialization included |
+| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `equilibration`: the `results` columns, one row every N initialization cycles |
+| `WriteResults`, `ResultsFrequency` | `true`, 1 | `results`: one row every N production cycles |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group |
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
 | `SampleFrequency` | 1 | the sampling below, every N cycles after the initialization |
@@ -131,7 +132,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `results.csv` | per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K`, `pressure_box<k>_Pa` (and `coordination_box<k>` for Kick) |
+| `equilibration.csv`, `results.csv` | the initialization and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K`, `pressure_box<k>_Pa` (and `coordination_box<k>` for Kick) |
 | `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `radial.csv`, `radial_long.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
@@ -147,14 +148,15 @@ holds the exact numbers:
 ```text
 input                    attrs: json (the validated input with the seed), code_version
   initial_state/box<k>   attrs: box_length_A, npart; x_A y_A z_A species
-results/<column>
+equilibration/<column>   the equilibration rows
+results/<column>         the production rows
 trajectory/box<k>        per frame: cycle, box_length_A, npart;
                          per particle of every frame: x_A y_A z_A image_x image_y image_z species
 <table>/<column>         averages, widom, radial, radial_long, density_histogram
 ```
 
 The input record reproduces the run: write `input/json` to a file and
-run it. `results.csv` and the movie stay open during the run behind
+run it. The row tables and the movie stay open during the run behind
 buffers; `output.h5` is created at the start and grows in batches, so a
 long run uses bounded memory and a crash keeps everything appended
 before it.

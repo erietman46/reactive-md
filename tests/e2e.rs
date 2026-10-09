@@ -182,7 +182,9 @@ fn nvt_runs_every_potential() {
     let wf = run("nvt_wf", &input(BASE, &wf));
     for r in [&lj, &wf] {
         assert!(r.report_row("energy_K")[0] < 0.0);
-        assert_eq!(r.csv("results.csv").1.len(), 100);
+        // 20 equilibration and 80 production cycles.
+        assert_eq!(r.csv("equilibration.csv").1.len(), 20);
+        assert_eq!(r.csv("results.csv").1.len(), 80);
     }
     for name in ["kick-morse.json", "kick-wf.json"] {
         let r = run(
@@ -252,7 +254,7 @@ fn every_output_is_written_in_both_formats() {
     // Every output on, both formats.
     let all = input(
         BASE,
-        &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "ResultsFrequency": 10, "TrajectoryFrequency": 25, "SampleFrequency": 4 }),
+        &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "EquilibrationFrequency": 5, "ResultsFrequency": 10, "TrajectoryFrequency": 25, "SampleFrequency": 4 }),
     );
     let r = run("outputs_all", &all);
     let (header, rows) = r.csv("results.csv");
@@ -265,9 +267,17 @@ fn every_output_is_written_in_both_formats() {
             "pressure_box1_Pa"
         ]
     );
+    // Every 10th of the production cycles 21..=100; every 5th of the
+    // equilibration cycles 1..=20, with the same columns.
     assert_eq!(
         rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
-        (1..=10).map(|k| f64::from(10 * k)).collect::<Vec<_>>()
+        (3..=10).map(|k| f64::from(10 * k)).collect::<Vec<_>>()
+    );
+    let (eq_header, eq_rows) = r.csv("equilibration.csv");
+    assert_eq!(eq_header, header);
+    assert_eq!(
+        eq_rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
+        [5.0, 10.0, 15.0, 20.0]
     );
     assert_eq!(r.frames("traject.xyz"), 4);
     for (file, first) in [
@@ -282,7 +292,14 @@ fn every_output_is_written_in_both_formats() {
     // input with the seed, the initial state and the trajectory.
     let h5 = r.h5();
     let cycles = h5.dataset("results/cycle").unwrap().read_i64().unwrap();
-    assert_eq!(cycles.len(), 10);
+    assert_eq!(cycles.len(), 8);
+    assert_eq!(
+        h5.dataset("equilibration/cycle")
+            .unwrap()
+            .read_i64()
+            .unwrap(),
+        [5, 10, 15, 20]
+    );
     let energy = h5
         .dataset("results/energy_per_particle_box1_K")
         .unwrap()
@@ -342,7 +359,12 @@ fn one_format_at_a_time_and_the_switches_off() {
         "outputs_csv",
         &input(BASE, &json!({ "OutputFormat": "csv" })),
     );
-    assert!(csv.exists("results.csv") && csv.exists("traject.xyz") && !csv.exists("output.h5"));
+    assert!(
+        csv.exists("equilibration.csv")
+            && csv.exists("results.csv")
+            && csv.exists("traject.xyz")
+            && !csv.exists("output.h5")
+    );
     let h5 = run(
         "outputs_h5",
         &input(BASE, &json!({ "OutputFormat": "HDF5" })),
@@ -356,14 +378,16 @@ fn one_format_at_a_time_and_the_switches_off() {
         "outputs_off",
         &input(
             BASE,
-            &json!({ "WriteResults": false, "WriteTrajectory": false }),
+            &json!({ "WriteEquilibration": false, "WriteResults": false, "WriteTrajectory": false }),
         ),
     );
-    assert!(!off.exists("results.csv") && !off.exists("traject.xyz"));
+    for file in ["equilibration.csv", "results.csv", "traject.xyz"] {
+        assert!(!off.exists(file), "{file}");
+    }
     let groups = off.h5().root().groups().unwrap();
-    assert!(
-        !groups.contains(&"results".to_string()) && !groups.contains(&"trajectory".to_string())
-    );
+    for group in ["equilibration", "results", "trajectory"] {
+        assert!(!groups.contains(&group.to_string()), "{group}");
+    }
 }
 
 #[test]

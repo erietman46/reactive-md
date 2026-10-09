@@ -97,10 +97,6 @@ pub struct SimulationInput {
     /// files), `HDF5` (`output.h5`) or `Both` (the default).
     #[serde(default)]
     pub output_format: OutputFormat,
-    /// Sample the averages and every `Write...` sampling method once
-    /// every this many cycles after the initialization. Default 1.
-    #[serde(default = "one")]
-    pub sample_frequency: usize,
     /// Write the `equilibration` table: the `results` columns during
     /// the initialization cycles. Default `true`.
     #[serde(default = "yes")]
@@ -133,24 +129,42 @@ pub struct SimulationInput {
     /// `true`.
     #[serde(default = "yes")]
     pub unwrapped_trajectory: bool,
-    /// Sample the Widom chemical potential of every component. Default
-    /// `false`.
+    /// Sample the `averages` table (always written) every this many
+    /// production cycles. Default 1.
+    #[serde(default = "one")]
+    pub averages_frequency: usize,
+    /// Sample the Widom chemical potential of every component (the
+    /// `widom` table). Default `false`.
     #[serde(default)]
     pub write_widom: bool,
+    /// One Widom sample every this many production cycles. Default 1.
+    #[serde(default = "one")]
+    pub widom_frequency: usize,
     /// Sample the radial distribution function of box 1 up to the
     /// largest cut-off (the `radial` table). Default `false`.
     #[serde(default)]
     pub write_radial: bool,
+    /// One `radial` sample every this many production cycles. Default 1.
+    #[serde(default = "one")]
+    pub radial_frequency: usize,
     /// Sample the radial distribution function of box 1 up to half the
     /// box (the `radial_long` table); fixed boxes only (NVT).
     /// Default `false`.
     #[serde(default)]
     pub write_radial_long: bool,
+    /// One `radial_long` sample every this many production cycles.
+    /// Default 1.
+    #[serde(default = "one")]
+    pub radial_long_frequency: usize,
     /// Sample the density histogram of every box (the
     /// `density_histogram` table); changing boxes only (NPT, Gibbs).
     /// Default `false`.
     #[serde(default)]
     pub write_density_histogram: bool,
+    /// One density histogram sample every this many production cycles.
+    /// Default 1.
+    #[serde(default = "one")]
+    pub density_histogram_frequency: usize,
     /// The weight of the Gibbs volume change (Gibbs only): the boxes
     /// exchange volume at fixed total volume. Default 0.
     #[serde(default)]
@@ -265,10 +279,17 @@ impl SimulationInput {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
         for (key, frequency) in [
-            ("SampleFrequency", self.sample_frequency),
             ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),
             ("TrajectoryFrequency", self.trajectory_frequency),
+            ("AveragesFrequency", self.averages_frequency),
+            ("WidomFrequency", self.widom_frequency),
+            ("RadialFrequency", self.radial_frequency),
+            ("RadialLongFrequency", self.radial_long_frequency),
+            (
+                "DensityHistogramFrequency",
+                self.density_histogram_frequency,
+            ),
         ] {
             if frequency < 1 {
                 return Err(format!("Error {key} !!! Must be at least 1"));

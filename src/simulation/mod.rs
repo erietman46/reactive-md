@@ -8,7 +8,7 @@
 //! initialization (equilibration) cycles the step adjustment
 //! (`AdjustMoveSizes`) and an `equilibration` row (every
 //! `EquilibrationFrequency`-th); during the production cycles the
-//! sampling (every `SampleFrequency`-th) and a `results` row (every
+//! sampling (each sampler every `<Name>Frequency`-th) and a `results` row (every
 //! `ResultsFrequency`-th); in both a trajectory frame (every
 //! `TrajectoryFrequency`-th). `mc.f` samples after every trial move; the
 //! cycle convention is RASPA's.
@@ -214,9 +214,7 @@ pub fn run(settings: &Settings) {
             }
         } else {
             let production = cycle - ninit;
-            if production.is_multiple_of(input.sample_frequency) {
-                samplers.sample(&mut ens);
-            }
+            samplers.sample(&mut ens, production);
             if input.write_results && production.is_multiple_of(input.results_frequency) {
                 output.row("results", &results_row(&ens, cycle));
             }

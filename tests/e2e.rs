@@ -254,7 +254,7 @@ fn every_output_is_written_in_both_formats() {
     // Every output on, both formats.
     let all = input(
         BASE,
-        &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "EquilibrationFrequency": 5, "ResultsFrequency": 10, "TrajectoryFrequency": 25, "SampleFrequency": 4 }),
+        &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "EquilibrationFrequency": 5, "ResultsFrequency": 10, "TrajectoryFrequency": 25, "AveragesFrequency": 2, "WidomFrequency": 3, "RadialFrequency": 4, "RadialLongFrequency": 5 }),
     );
     let r = run("outputs_all", &all);
     let (header, rows) = r.csv("results.csv");

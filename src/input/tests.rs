@@ -71,12 +71,17 @@ fn a_minimal_input_takes_every_default() {
     assert_eq!(input.max_walk_level, WalkLevel::List);
     assert_eq!(input.output_format, OutputFormat::Both);
     assert_eq!(
-        (
-            input.sample_frequency,
+        [
+            input.equilibration_frequency,
             input.results_frequency,
-            input.trajectory_frequency
-        ),
-        (1, 1, 1)
+            input.trajectory_frequency,
+            input.averages_frequency,
+            input.widom_frequency,
+            input.radial_frequency,
+            input.radial_long_frequency,
+            input.density_histogram_frequency,
+        ],
+        [1; 8]
     );
     assert!(input.write_results && input.write_trajectory && input.unwrapped_trajectory);
     assert!(
@@ -182,11 +187,28 @@ fn gibbs_has_two_boxes_and_its_moves_at_the_top_level() {
 fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),
-        (r#"{ "SampleFrequency": 0 }"#, "Error SampleFrequency !!!"),
+        (
+            r#"{ "EquilibrationFrequency": 0 }"#,
+            "Error EquilibrationFrequency !!!",
+        ),
         (r#"{ "ResultsFrequency": 0 }"#, "Error ResultsFrequency !!!"),
         (
             r#"{ "TrajectoryFrequency": 0 }"#,
             "Error TrajectoryFrequency !!!",
+        ),
+        (
+            r#"{ "AveragesFrequency": 0 }"#,
+            "Error AveragesFrequency !!!",
+        ),
+        (r#"{ "WidomFrequency": 0 }"#, "Error WidomFrequency !!!"),
+        (r#"{ "RadialFrequency": 0 }"#, "Error RadialFrequency !!!"),
+        (
+            r#"{ "RadialLongFrequency": 0 }"#,
+            "Error RadialLongFrequency !!!",
+        ),
+        (
+            r#"{ "DensityHistogramFrequency": 0 }"#,
+            "Error DensityHistogramFrequency !!!",
         ),
         (
             r#"{ "Ensemble": "NPT", "WriteRadialLong": true }"#,

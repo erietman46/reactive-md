@@ -116,12 +116,14 @@ Every output has a switch and a frequency:
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `results`: one row every N production cycles |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group |
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
-| `SampleFrequency` | 1 | the sampling below, every N cycles after the initialization |
-| (always) | | `averages`: energy, pressure, density, volume, particles per box |
-| `WriteWidom` | `false` | `widom`: the chemical potential per component |
-| `WriteRadial` | `false` | `radial`: g(r) of box 1 up to the largest cut-off |
-| `WriteRadialLong` | `false` | `radial_long`: g(r) of box 1 up to half the box (NVT) |
-| `WriteDensityHistogram` | `false` | `density_histogram` of every box (NPT, Gibbs) |
+| (always), `AveragesFrequency` | 1 | `averages`: energy, pressure, density, volume, particles per box |
+| `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
+| `WriteRadial`, `RadialFrequency` | `false`, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
+| `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (NVT) |
+| `WriteDensityHistogram`, `DensityHistogramFrequency` | `false`, 1 | `density_histogram` of every box (NPT, Gibbs) |
+
+The samplers (`averages` and below) sample only in the production
+cycles, each every `<Name>Frequency`-th of them.
 
 `input.schema.json` (JSON Schema, generated from the input structs)
 gives editors completion and checks; `.vscode/settings.json` links it to

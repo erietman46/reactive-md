@@ -9,12 +9,26 @@
       "type": "boolean",
       "default": true
     },
+    "AveragesFrequency": {
+      "description": "Sample the `averages` table (always written) every this many\nproduction cycles. Default 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
     "Components": {
       "description": "The particle species.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ComponentInput"
       }
+    },
+    "DensityHistogramFrequency": {
+      "description": "One density histogram sample every this many production cycles.\nDefault 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
     },
     "Description": {
       "description": "Free text: the goal of the run or the material it models. Printed\nand recorded, never interpreted.",
@@ -84,6 +98,20 @@
       "$ref": "#/$defs/OutputFormat",
       "default": "Both"
     },
+    "RadialFrequency": {
+      "description": "One `radial` sample every this many production cycles. Default 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
+    "RadialLongFrequency": {
+      "description": "One `radial_long` sample every this many production cycles.\nDefault 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
     "RandomSeed": {
       "description": "The seed of the MT19937 random number generator; absent: from the\nwall clock. The recorded input holds the seed the run used.",
       "type": [
@@ -100,13 +128,6 @@
     },
     "ResultsFrequency": {
       "description": "One `results` row every this many production cycles. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "SampleFrequency": {
-      "description": "Sample the averages and every `Write...` sampling method once\nevery this many cycles after the initialization. Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -140,6 +161,13 @@
       "type": "boolean",
       "default": true
     },
+    "WidomFrequency": {
+      "description": "One Widom sample every this many production cycles. Default 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
     "WriteDensityHistogram": {
       "description": "Sample the density histogram of every box (the\n`density_histogram` table); changing boxes only (NPT, Gibbs).\nDefault `false`.",
       "type": "boolean",
@@ -171,7 +199,7 @@
       "default": true
     },
     "WriteWidom": {
-      "description": "Sample the Widom chemical potential of every component. Default\n`false`.",
+      "description": "Sample the Widom chemical potential of every component (the\n`widom` table). Default `false`.",
       "type": "boolean",
       "default": false
     }

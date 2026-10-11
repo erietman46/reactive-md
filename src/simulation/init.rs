@@ -122,25 +122,32 @@ impl Ensemble {
     /// vector of each box is subtracted from its particles, so the
     /// centre of mass stays at rest.
     pub fn init_velocities(&mut self) {
+        for b in 0..self.nbox() {
+            self.init_velocity_box(b);
+        }
+    }
+
+    /// [`Ensemble::init_velocities`](Ensemble::init_velocities) for one
+    /// box - the box a restart file left without velocities.
+    pub fn init_velocity_box(&mut self, b: usize) {
         let temp = 1.0 / self.beta;
-        for sys in &mut self.systems {
-            let mut mean = [0.0; 3];
-            for p in &mut sys.particles {
-                let sigma = units::thermal_velocity(temp, p.mass);
-                for (v, m) in p.velocity.iter_mut().zip(mean.iter_mut()) {
-                    *v = sigma * standard_normal(&mut self.rng);
-                    *m += *v;
-                }
+        let sys = &mut self.systems[b];
+        let mut mean = [0.0; 3];
+        for p in &mut sys.particles {
+            let sigma = units::thermal_velocity(temp, p.mass);
+            for (v, m) in p.velocity.iter_mut().zip(mean.iter_mut()) {
+                *v = sigma * standard_normal(&mut self.rng);
+                *m += *v;
             }
-            let n = sys.npart();
-            if n > 0 {
-                for m in &mut mean {
-                    *m /= n as f64;
-                }
-                for p in &mut sys.particles {
-                    for (v, m) in p.velocity.iter_mut().zip(mean) {
-                        *v -= m;
-                    }
+        }
+        let n = sys.npart();
+        if n > 0 {
+            for m in &mut mean {
+                *m /= n as f64;
+            }
+            for p in &mut sys.particles {
+                for (v, m) in p.velocity.iter_mut().zip(mean) {
+                    *v -= m;
                 }
             }
         }

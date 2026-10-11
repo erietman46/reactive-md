@@ -65,36 +65,48 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 }
 
 /// Read the initial configuration of every box from the restart file.
+/// Returns, per box, whether the file carried velocities (assigned to
+/// the particles; the boxes without them are the caller's to draw).
 ///
 /// # Panics
 ///
 /// On an unreadable file, an atom name that matches no component, or a
 /// box smaller than twice the cut-off.
-fn read_restart(ens: &mut Ensemble, file: &str) {
+fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     let nbox = ens.nbox();
-    for b in 0..nbox {
-        let path = coords::coord_file(file, b, nbox);
-        let read = coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"));
+    let boxes: Vec<coords::CoordinateBox> = (0..nbox)
+        .map(|b| {
+            let path = coords::coord_file(file, b, nbox);
+            coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"))
+        })
+        .collect();
+    let mut with_velocities = vec![false; nbox];
+    for (b, read) in boxes.iter().enumerate() {
         let box_len = read.length;
         ens.systems[b].box_.set_length(box_len);
-        for (name, &position) in read.names.iter().zip(&read.positions) {
+        for (i, (name, &position)) in read.names.iter().zip(&read.positions).enumerate() {
             let species = ens
                 .components
                 .iter()
-                .position(|c| &c.name == name)
+                .position(|c| c.name == *name)
                 .unwrap_or_else(|| {
-                    panic!("Error RestartFile !!! Atom '{name}' in {path} matches no component")
+                    panic!("Error RestartFile !!! Atom '{name}' in {file} matches no component")
                 });
-            let particle = ens.components[species].make_particle(position, species);
+            let mut particle = ens.components[species].make_particle(position, species);
+            if let Some(velocities) = &read.velocities {
+                particle.velocity = velocities[i];
+            }
             ens.systems[b].add_particle(particle);
         }
         ens.systems[b].wrap_positions();
         let max_cutoff = ens.systems[b].max_cutoff();
         assert!(
             box_len >= 2.0 * max_cutoff,
-            "Error RestartFile !!! The box {box_len} A of {path} is smaller than twice the cut-off {max_cutoff} A"
+            "Error RestartFile !!! The box {box_len} A of {file} is smaller than twice the cut-off {max_cutoff} A"
         );
+        with_velocities[b] = read.velocities.is_some();
     }
+    with_velocities
 }
 
 /// The columns of the `equilibration` and `results` tables: per box the
@@ -166,11 +178,18 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             .map(|c| c.create_number_of_molecules)
             .collect();
         ens.init(&counts, input.components[0].initial_dimer_fraction);
+        if input.simulation_type == SimulationType::MolecularDynamics {
+            ens.init_velocities();
+        }
     } else {
-        read_restart(&mut ens, &input.restart_file);
-    }
-    if input.simulation_type == SimulationType::MolecularDynamics {
-        ens.init_velocities();
+        let from_file = read_restart(&mut ens, &input.restart_file);
+        if input.simulation_type == SimulationType::MolecularDynamics {
+            for (b, &has_velocities) in from_file.iter().enumerate() {
+                if !has_velocities {
+                    ens.init_velocity_box(b);
+                }
+            }
+        }
     }
     for sys in &mut ens.systems {
         sys.reset_energy();
@@ -315,4 +334,64 @@ pub fn run(settings: &Settings) {
     report::print_state(&ens);
     report::header("Energy Check");
     report::print_energy_check(&ens);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::testing::lj;
+
+    /// A restart file written by hand: `with_velocities` adds a
+    /// `velocities:R:3` column.
+    fn restart_file(name: &str, with_velocities: bool) -> String {
+        let path =
+            std::env::temp_dir().join(format!("mc_restart_{}_{name}.extxyz", std::process::id()));
+        let path = path.to_string_lossy().into_owned();
+        let properties = if with_velocities {
+            "Properties=species:S:1:pos:R:3:velocities:R:3"
+        } else {
+            "Properties=species:S:1:pos:R:3"
+        };
+        let line = |name: &str, x: f64, v: f64| {
+            if with_velocities {
+                format!("{name} {x} 0.5 0.5 {v} 0.0 0.0\n")
+            } else {
+                format!("{name} {x} 0.5 0.5\n")
+            }
+        };
+        let text = format!(
+            "2\nLattice=\"8.0 0.0 0.0 0.0 8.0 0.0 0.0 0.0 8.0\" {properties}\n{}{}",
+            line("LJ", 1.5, 1.0e-3),
+            line("LJ", 3.0, -2.0e-3),
+        );
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_restart_file_carries_velocities_or_not() {
+        for (with, velocities) in [
+            (true, [[1.0e-3, 0.0, 0.0], [-2.0e-3, 0.0, 0.0]]),
+            (false, [[0.0; 3]; 2]),
+        ] {
+            let mut ens = Ensemble::new(&[8.0], 1.0, 1, &[lj()]);
+            let from_file = read_restart(&mut ens, &restart_file("velocities", with));
+            assert_eq!(from_file, vec![with]);
+            let sys = &ens.systems[0];
+            assert_eq!(sys.npart(), 2);
+            let read: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
+            assert_eq!(read, velocities);
+        }
+        // A name that matches no component is an error.
+        let path = restart_file("mismatch", false);
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("LJ 1.5", "Xe 1.5");
+        std::fs::write(&path, text).unwrap();
+        let mut ens = Ensemble::new(&[8.0], 1.0, 1, &[lj()]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            read_restart(&mut ens, &path);
+        }));
+        assert!(result.is_err());
+    }
 }

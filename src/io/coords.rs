@@ -69,6 +69,9 @@ pub struct CoordinateBox {
     /// The atom names: the component names.
     pub names: Vec<String>,
     pub positions: Vec<[f64; 3]>,
+    /// The velocities in Angstrom/fs of an extended XYZ
+    /// `velocities:R:3` column, when every atom carries one.
+    pub velocities: Option<Vec<[f64; 3]>>,
 }
 
 /// Read one box (the cell must be cubic).
@@ -111,10 +114,23 @@ pub fn read_box(path: &str) -> Result<CoordinateBox, String> {
             }
         })
         .collect();
+    // The `velocities:R:3` column of an extended XYZ: present on every
+    // atom or none (the property list is the same for every line, but a
+    // file is a file).
+    let velocities = frame
+        .topology()
+        .atoms
+        .iter()
+        .map(|atom| match atom.properties.get("velocities") {
+            Some(molio::property::Property::Vector3D(v)) => Some(*v),
+            _ => None,
+        })
+        .collect();
     Ok(CoordinateBox {
         length: x,
         names,
         positions: frame.positions().clone(),
+        velocities,
     })
 }
 
@@ -265,6 +281,34 @@ mod tests {
                 .contains("Error Opening")
         );
         assert!(read_box("a.dcd").unwrap_err().contains("Error Format !!!"));
+    }
+
+    #[test]
+    fn extended_xyz_velocities_are_read_when_present() {
+        // A hand-written extended XYZ with a `velocities:R:3` column.
+        let path = temp_path("velocities.extxyz");
+        let text = "3\n\
+            Lattice=\"8.0 0.0 0.0 0.0 8.0 0.0 0.0 0.0 8.0\" \
+            Properties=species:S:1:pos:R:3:velocities:R:3\n\
+            Ar 1.0 2.0 3.0 1.0e-3 -2.0e-3 3.0e-3\n\
+            Ar 4.0 0.5 7.0 0.0 1.5e-3 0.0\n\
+            Xe 7.9 7.9 0.1 -4.0e-4 0.0 1.0e-3\n";
+        std::fs::write(&path, text).unwrap();
+        let read = read_box(&path).unwrap();
+        assert_eq!(
+            read.velocities,
+            Some(vec![
+                [1.0e-3, -2.0e-3, 3.0e-3],
+                [0.0, 1.5e-3, 0.0],
+                [-4.0e-4, 0.0, 1.0e-3],
+            ])
+        );
+        let _ = std::fs::remove_file(&path);
+        // A plain XYZ (and a PDB) carries no velocities.
+        let path = temp_path("plain.xyz");
+        write_box(&path, &names(&["Ar"]), 8.0, &[[1.0; 3]]).unwrap();
+        assert_eq!(read_box(&path).unwrap().velocities, None);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -58,7 +58,7 @@ amu. The smallest input:
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
-| `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) |
+| `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
 | `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named the same way |
 
 ### The moves

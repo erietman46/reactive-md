@@ -8,6 +8,7 @@
 #![allow(clippy::float_cmp)]
 
 use serde_json::{Value, json};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -653,6 +654,57 @@ fn md_nvt_and_npt_are_not_implemented_yet() {
             "{ensemble}: {stderr}"
         );
     }
+}
+
+#[test]
+fn md_restarts_from_the_velocities_of_the_restart_file() {
+    // A lattice of 108 atoms, every one at [1e-3, 0, 0] A/fs: the
+    // initial temperature is the one these velocities carry
+    // (2 Ekin / (3 N kB) ~ 16.02 K), not a drawn Boltzmann one.
+    let dir = workdir("md_restart_velocities");
+    let step = 17.6 / 5.0;
+    let at = |i: usize, k: usize| ((i / 5usize.pow(k as u32)) % 5) as f64 + 0.5;
+    let mut atoms = String::new();
+    for i in 0..108 {
+        let _ = writeln!(
+            atoms,
+            "Ar {:.4} {:.4} {:.4} 1.0e-3 0.0 0.0",
+            at(i, 2) * step,
+            at(i, 1) * step,
+            at(i, 0) * step
+        );
+    }
+    std::fs::write(
+        dir.join("coordold.xyz"),
+        format!(
+            "108\nLattice=\"17.6 0.0 0.0 0.0 17.6 0.0 0.0 0.0 17.6\" Properties=species:S:1:pos:R:3:velocities:R:3\n{atoms}"
+        ),
+    )
+    .unwrap();
+    let md = input(
+        BASE,
+        &json!({
+            "SimulationType": "MolecularDynamics",
+            "Ensemble": "NVE",
+            "TimeStep": 1.0,
+            "InitializeFromScratch": false
+        }),
+    );
+    let r = run_in(dir, &md);
+    let initial_temp: f64 = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("temperature_K"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|x| x.parse().ok())
+        .expect("the Initial State holds the temperature");
+    // 0.5 m v^2 per particle per axis: T = 2 Ekin / (3 N kB).
+    let expect = 39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0;
+    assert!(
+        (initial_temp - expect).abs() < 1e-2,
+        "{initial_temp} vs {expect}"
+    );
+    assert!(r.stdout.contains("\"RestartFile\": \"coordold.xyz\""));
 }
 
 #[test]

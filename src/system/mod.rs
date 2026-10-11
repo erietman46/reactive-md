@@ -55,7 +55,7 @@ pub struct System {
     pub cn_touched: Vec<usize>,
     /// The force on each particle in Kelvin/Angstrom (molecular
     /// dynamics; refreshed once per time step by
-    /// [`System::compute_forces`](crate::md::forces), empty in
+    /// [`System::compute_forces`](crate::energy::forces), empty in
     /// MonteCarlo).
     pub force: Vec<[f64; 3]>,
     /// The largest per-axis drift of one time step seen so far

@@ -401,6 +401,17 @@ impl KickKernel {
     pub fn cutoff(&self) -> f64 {
         self.dispersion.cutoff()
     }
+
+    /// The pair force coefficient, energy and virial (the shape of
+    /// [`crate::potentials::LjKernel::forces`]); the Kick potentials
+    /// have no force kernel yet.
+    ///
+    /// # Panics
+    ///
+    /// Always.
+    pub fn forces(&self, _r2: f64) -> (f64, f64, f64) {
+        unimplemented!("the Kick potentials have no force kernel yet");
+    }
 }
 
 #[cfg(test)]

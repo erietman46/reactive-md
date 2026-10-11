@@ -98,6 +98,24 @@ impl LjKernel {
         }
     }
 
+    /// The pair force coefficient, energy and virial `(c, upot, vir)`
+    /// in Kelvin at the squared distance `r2`: `c = -dU/dr / r` in
+    /// K/Angstrom^2, so the force on one particle of the pair is
+    /// `c (r_i - r_j)` and its partner's the mirror. `(0, 0, 0)` at
+    /// and beyond the cut-off.
+    #[inline]
+    pub fn forces(&self, r2: f64) -> (f64, f64, f64) {
+        if r2 < self.rcutsq {
+            let inv2 = 1.0 / r2;
+            let inv6 = inv2 * inv2 * inv2;
+            // c = vir / r^2 without the division.
+            let vir = inv6 * (self.a12 * inv6 - self.b6);
+            (inv2 * vir, inv6 * (self.a * inv6 - self.b) - self.ecut, vir)
+        } else {
+            (0.0, 0.0, 0.0)
+        }
+    }
+
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
         self.rcutsq.sqrt()
@@ -153,5 +171,30 @@ mod tests {
             let (vir, _) = k.energy_virial(r * r);
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r = {r}");
         }
+    }
+
+    #[test]
+    fn the_force_is_the_gradient_over_r() {
+        // c = -dU/dr / r, the textbook force magnitude over r; the
+        // energy and the virial are the ones of energy_virial.
+        for lj in [
+            LennardJones::default(),
+            LennardJones::new(119.8, 3.405, 8.5),
+        ] {
+            let k = lj.kernel();
+            for r in [0.9, 1.0, 1.12, 1.5, 2.0, 2.4].map(|x| x * lj.sigma) {
+                let (c, u, vir) = k.forces(r * r);
+                let x = (lj.sigma / r).powi(6);
+                let force = 24.0 * lj.epsilon * (2.0 * x * x - x) / r;
+                let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * lj.epsilon * (1.0 + b.abs());
+                assert!(close(c, force / r), "r = {r}");
+                assert!(close(u, k.energy_virial(r * r).1));
+                assert!(close(vir, k.energy_virial(r * r).0));
+            }
+        }
+        // Zero at and beyond the cut-off.
+        let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
+        assert_eq!(k.forces(k.rcutsq), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces(81.0), (0.0, 0.0, 0.0));
     }
 }

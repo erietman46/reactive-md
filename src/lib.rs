@@ -10,8 +10,8 @@
 //! | `potentials`   | the pair potentials and their kernels                      |
 //! | `coordination` | the coordination penalty of the Kick potentials            |
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
-//! | `energy`       | the energies of one particle and of a box                  |
-//! | `md`           | molecular dynamics: the pair forces and the NVE integrator |
+//! | `energy`       | the energies of one particle and of a box, the forces (MD)  |
+//! | `md`           | molecular dynamics: the NVE velocity-Verlet integrator    |
 //! | `moves`        | the trial moves and the Metropolis test                    |
 //! | `sampling`     | the averages, Widom, radial and density histograms         |
 //! | `io`           | coordinate files, tables, the output files of a run        |

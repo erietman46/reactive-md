@@ -1,17 +1,13 @@
-//! The pair forces of molecular dynamics: `f_i = -(dU/dr_ij) r_ij_hat`
-//! in Kelvin/Angstrom, one pass over the shared all-pairs walk of
-//! `crate::neighbors` - the same three levels (list, grid, full scan)
-//! as the pair energy, on the same Verlet list.
-//!
-//! Every kernel's `energy_virial` returns `-r dU/dr`, so the force on
-//! `i` is `(vir / r^2) (r_i - r_j)`: no potential-specific code, and
-//! the force is the exact gradient of the potential the energy kernel
-//! evaluates (the constant shift of the Lennard-Jones kernel changes
-//! nothing; the Wang-Frenkel potential is unshifted). The walk also
-//! accumulates the potential energy and the virial of the
-//! configuration, so the running `etotal` and `vtotal` stay in step
-//! with the forces at no extra cost. The Kick potentials have no force
-//! kernel yet.
+//! The forces of a whole box (molecular dynamics): `f_i = -(dU/dr)
+//! r_ij_hat` in Kelvin/Angstrom, one pass over the shared all-pairs
+//! walk of `crate::neighbors` - the same three levels (list, grid,
+//! full scan) as the pair energy, on the same Verlet list. Every pair
+//! kernel provides its own force
+//! ([`crate::potentials::PairPotential::forces`], alongside the
+//! energy). The pass also accumulates the potential energy and
+//! the virial of the configuration, so the running `etotal` and
+//! `vtotal` of the integrator stay in step with the forces at no
+//! extra cost.
 
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
 use crate::system::{System, displacement};
@@ -40,10 +36,9 @@ impl System {
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
             let r = displacement(pi.position, pj.position, bl);
             let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
-            let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].energy_virial(r2);
-            // vir = -r dU/dr: (vir / r^2) r is the force on i, its
-            // mirror the force on j.
-            let c = dvir / r2;
+            let (c, dupot, dvir) = self.pair_potentials[pi.species][pj.species].forces(r2);
+            // c = -dU/dr / r: c r is the force on i, its mirror
+            // the force on j.
             for (f, &rk) in forces[i].iter_mut().zip(&r) {
                 *f += c * rk;
             }

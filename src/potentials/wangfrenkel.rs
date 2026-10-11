@@ -110,6 +110,27 @@ impl WfKernel {
         }
     }
 
+    /// The pair force coefficient, energy and virial `(c, upot, vir)`
+    /// in Kelvin at the squared distance `r2`: `c = -dU/dr / r` in
+    /// K/Angstrom^2, so the force on one particle of the pair is
+    /// `c (r_i - r_j)` and its partner's the mirror. `(0, 0, 0)` at
+    /// and beyond the cut-off.
+    #[inline]
+    pub fn forces(&self, r2: f64) -> (f64, f64, f64) {
+        if r2 < self.rcutsq {
+            let inv2 = 1.0 / r2;
+            let s2 = self.sigma2 * inv2;
+            let c2 = self.rcutsq * inv2;
+            let a = s2 - 1.0;
+            let b = c2 - 1.0;
+            // c = vir / r^2 without the division.
+            let vir = self.pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b);
+            (inv2 * vir, self.pref * a * b * b, vir)
+        } else {
+            (0.0, 0.0, 0.0)
+        }
+    }
+
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
         self.rcutsq.sqrt()
@@ -187,5 +208,25 @@ mod tests {
                 "r = {r}"
             );
         }
+    }
+
+    #[test]
+    fn the_force_is_the_gradient_over_r() {
+        // c = -dU/dr / r against a finite difference; the energy and
+        // the virial are the ones of energy_virial.
+        let wf = WangFrenkel::new(119.8, 3.405, 6.0);
+        let k = wf.kernel();
+        for r in [2.0, 3.0, 3.405, 4.0, 5.0, 5.9] {
+            let (c, u, vir) = k.forces(r * r);
+            let h = 1e-6 * r;
+            let du = (k.energy_virial((r + h) * (r + h)).1 - k.energy_virial((r - h) * (r - h)).1)
+                / (2.0 * h);
+            assert!((c + du / r).abs() < 1e-5 * (1.0 + c.abs()), "r = {r}");
+            assert!((u - k.energy_virial(r * r).1).abs() < 1e-9 * wf.epsilon);
+            assert!((vir - k.energy_virial(r * r).0).abs() < 1e-9 * wf.epsilon);
+        }
+        // Zero at and beyond the cut-off.
+        assert_eq!(k.forces(36.0), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces(40.0), (0.0, 0.0, 0.0));
     }
 }

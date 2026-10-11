@@ -10,6 +10,9 @@ use crate::potentials::ForceField;
 pub struct Particle {
     /// Position `(x, y, z)` in Angstrom, inside the primary box `[0, L)`.
     pub position: [f64; 3],
+    /// The velocity `(vx, vy, vz)` in Angstrom/fs (molecular dynamics;
+    /// zero in MonteCarlo).
+    pub velocity: [f64; 3],
     /// The box crossings per axis since the particle was created: the
     /// unwrapped position is [`Particle::unwrapped`].
     pub image: [i32; 3],
@@ -52,6 +55,7 @@ impl Component {
     pub fn make_particle(&self, position: [f64; 3], species: usize) -> Particle {
         Particle {
             position,
+            velocity: [0.0; 3],
             image: [0; 3],
             mass: self.mass,
             species,
@@ -74,6 +78,7 @@ mod tests {
         };
         let p = component.make_particle([1.0, 2.0, 3.0], 2);
         assert_eq!(p.position, [1.0, 2.0, 3.0]);
+        assert_eq!(p.velocity, [0.0; 3]);
         assert_eq!(p.image, [0; 3]);
         assert_eq!(p.mass, 131.29);
         assert_eq!(p.species, 2);

@@ -1,6 +1,6 @@
 //! Random numbers from the ensemble's MT19937 generator: `selectint`
-//! (port of `FORTRAN_SMIT_VLUGT/selectint.f`) and `Ensemble::random` (the
-//! role of `ran_uniform.f`).
+//! (port of `FORTRAN_SMIT_VLUGT/selectint.f`), `Ensemble::random` (the
+//! role of `ran_uniform.f`) and the Gaussian `standard_normal`.
 
 use crate::system::Ensemble;
 use rand::RngExt;
@@ -21,10 +21,23 @@ pub fn selectint<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
     }
 }
 
+/// A standard normal random number (Box-Muller on two uniform draws:
+/// `sqrt(-2 ln u1) cos(2 pi u2)`; `1 - u1` keeps the logarithm finite).
+pub fn standard_normal<R: RngExt + ?Sized>(rng: &mut R) -> f64 {
+    let u1 = 1.0 - rng.random::<f64>();
+    let u2 = rng.random::<f64>();
+    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+}
+
 impl Ensemble {
     /// A uniform random number in [0, 1) (FORTRAN `Ran_Uniform()`).
     pub fn random(&mut self) -> f64 {
         self.rng.random()
+    }
+
+    /// A standard normal random number (see [`standard_normal`]).
+    pub fn gaussian(&mut self) -> f64 {
+        standard_normal(&mut self.rng)
     }
 }
 
@@ -100,6 +113,38 @@ mod tests {
         for _ in 0..10 {
             let direct: f64 = mt.random();
             assert_eq!(e.random(), direct);
+        }
+    }
+
+    #[test]
+    fn gaussians_are_standard_normal_and_reproducible() {
+        let moments = |seed: u32| {
+            let mut rng = Mt::new(seed);
+            let n = 100_000;
+            let (mut mean, mut m2) = (0.0, 0.0);
+            for _ in 0..n {
+                let x = standard_normal(&mut rng);
+                mean += x;
+                m2 += x * x;
+            }
+            (mean / f64::from(n), m2 / f64::from(n))
+        };
+        for seed in [1, 42] {
+            let (mean, m2) = moments(seed);
+            assert!(mean.abs() < 0.01, "mean {mean}");
+            assert!((m2 - 1.0).abs() < 0.02, "second moment {m2}");
+        }
+        let (mut a, mut b) = (Mt::new(9), Mt::new(9));
+        for _ in 0..100 {
+            assert_eq!(standard_normal(&mut a), standard_normal(&mut b));
+        }
+        // Deterministic draws through the ensemble as well.
+        let (mut a, mut b) = (
+            ensemble(&[lj()], &[&[0]], 8.0, 1.0, 11),
+            ensemble(&[lj()], &[&[0]], 8.0, 1.0, 11),
+        );
+        for _ in 0..100 {
+            assert_eq!(a.gaussian(), b.gaussian());
         }
     }
 }

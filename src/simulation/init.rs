@@ -1,11 +1,15 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/init.f`: the initial configuration -
 //! random positions and overlap-removing translations; for a Kick
-//! potential separated monomers and dimers instead.
+//! potential separated monomers and dimers instead. The initial
+//! velocities of a molecular dynamics run (the Boltzmann distribution,
+//! the drift removed) live here too.
 
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick};
+use crate::random::standard_normal;
 use crate::system::{Ensemble, distance, wrap_into_box};
+use crate::units;
 
 /// The fraction of the particles bound in dimers at the ideal
 /// monomer-dimer equilibrium `2 M <-> D` of number density `rho`:
@@ -106,6 +110,38 @@ impl Ensemble {
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
                 self.systems[isys].note_accepted_move(ipart, dist);
                 self.systems[isys].particles[ipart].position = new;
+            }
+        }
+    }
+
+    /// The initial velocities of a molecular dynamics run: every
+    /// particle of every box gets each velocity component drawn from the
+    /// Boltzmann distribution at `1 / beta` (standard normal times
+    /// `sqrt(kB T / m)`, in Angstrom/fs - dimers draw their atoms
+    /// independently), then the drift is removed: the mean velocity
+    /// vector of each box is subtracted from its particles, so the
+    /// centre of mass stays at rest.
+    pub fn init_velocities(&mut self) {
+        let temp = 1.0 / self.beta;
+        for sys in &mut self.systems {
+            let mut mean = [0.0; 3];
+            for p in &mut sys.particles {
+                let sigma = units::thermal_velocity(temp, p.mass);
+                for (v, m) in p.velocity.iter_mut().zip(mean.iter_mut()) {
+                    *v = sigma * standard_normal(&mut self.rng);
+                    *m += *v;
+                }
+            }
+            let n = sys.npart();
+            if n > 0 {
+                for m in &mut mean {
+                    *m /= n as f64;
+                }
+                for p in &mut sys.particles {
+                    for (v, m) in p.velocity.iter_mut().zip(mean) {
+                        *v -= m;
+                    }
+                }
             }
         }
     }
@@ -326,5 +362,83 @@ mod tests {
         s.init(&[0], None);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
+    }
+
+    /// The mean velocity vector and the kinetic temperature of a box.
+    fn drift_and_temperature(sys: &crate::system::System) -> ([f64; 3], f64) {
+        let n = sys.npart() as f64;
+        let mut mean = [0.0; 3];
+        let mut ekin = 0.0;
+        for p in &sys.particles {
+            for (m, &v) in mean.iter_mut().zip(&p.velocity) {
+                *m += v;
+            }
+            ekin += crate::units::kinetic_kelvin(p.mass, p.velocity);
+        }
+        for m in &mut mean {
+            *m /= n.max(1.0);
+        }
+        (mean, 2.0 * ekin / (3.0 * n))
+    }
+
+    #[test]
+    fn velocities_are_boltzmann_distributed_without_drift() {
+        use crate::system::testing::*;
+        // 2000 particles of two masses: the width must follow each mass.
+        let mut ens = Ensemble::new(&[30.0], 87.3, 5, &[lj(), argon()]);
+        ens.init(&[1000, 1000], None);
+        ens.init_velocities();
+        let sys = &ens.systems[0];
+        let (mean, temp) = drift_and_temperature(sys);
+        // The drift was subtracted: the centre of mass is exactly at
+        // rest (up to the rounding of the subtraction).
+        for m in &mean {
+            assert!(m.abs() < 1e-15, "drift {m} A/fs");
+        }
+        // The kinetic temperature is the input temperature (within the
+        // statistical spread of 6000 samples), whatever the mass.
+        assert!((temp - 87.3).abs() < 3.0, "temperature {temp} K");
+        for (species, sigma) in [
+            (0, crate::units::thermal_velocity(87.3, 1.0)),
+            (1, crate::units::thermal_velocity(87.3, 39.948)),
+        ] {
+            let v2 = sys
+                .particles
+                .iter()
+                .filter(|p| p.species == species)
+                .map(|p| p.velocity[0] * p.velocity[0])
+                .sum::<f64>()
+                / 1000.0;
+            assert!(
+                (v2 - sigma * sigma).abs() < 0.1 * sigma * sigma,
+                "species {species}"
+            );
+        }
+        // The same seed repeats the velocities.
+        let mut other = Ensemble::new(&[30.0], 87.3, 5, &[lj(), argon()]);
+        other.init(&[1000, 1000], None);
+        other.init_velocities();
+        let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
+        let b: Vec<[f64; 3]> = other.systems[0]
+            .particles
+            .iter()
+            .map(|p| p.velocity)
+            .collect();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_kick_dimers_get_velocities_like_the_monomers() {
+        use crate::system::testing::*;
+        // Dimers draw their two atoms independently; the drift
+        // correction runs over the whole box.
+        let mut ens = Ensemble::new(&[30.0], 300.0, 5, &[kick_morse(300.0)]);
+        ens.init(&[200], None);
+        ens.init_velocities();
+        let (mean, temp) = drift_and_temperature(&ens.systems[0]);
+        for m in &mean {
+            assert!(m.abs() < 1e-15);
+        }
+        assert!((temp - 300.0).abs() < 40.0, "temperature {temp} K");
     }
 }

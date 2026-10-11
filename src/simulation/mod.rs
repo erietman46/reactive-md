@@ -155,6 +155,9 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     } else {
         read_restart(&mut ens, &input.restart_file);
     }
+    if input.simulation_type == SimulationType::MolecularDynamics {
+        ens.init_velocities();
+    }
     for sys in &mut ens.systems {
         sys.reset_energy();
     }

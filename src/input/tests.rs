@@ -485,6 +485,7 @@ fn example_inputs_validate() {
         ("kick-morse", include_str!("../../examples/kick-morse.json")),
         ("kick-wf", include_str!("../../examples/kick-wf.json")),
         ("md-nve", include_str!("../../examples/md-nve.json")),
+        ("md-nve-wf", include_str!("../../examples/md-nve-wf.json")),
     ] {
         let input: SimulationInput =
             serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));

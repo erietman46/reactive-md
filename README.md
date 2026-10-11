@@ -22,7 +22,8 @@ cargo build --release
 
 The input file is the only argument; `examples/` holds one input per use
 case (argon in every ensemble, an argon-xenon mixture, the two Kick
-potentials, NVE molecular dynamics).
+potentials, NVE molecular dynamics with the Lennard-Jones and the
+Wang-Frenkel potential).
 
 ## Input reference
 

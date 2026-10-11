@@ -99,8 +99,9 @@ pub struct SimulationInput {
     #[serde(default = "yes")]
     pub initialize_from_scratch: bool,
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
-    /// box with `_1`/`_2` appended in the Gibbs ensemble). Default
-    /// `coordold.xyz`.
+    /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
+    /// `output.h5` of a previous run (its `final_state` group, every box
+    /// in one file). Default `coordold.xyz`.
     #[serde(default = "restart_file")]
     pub restart_file: String,
     /// The final coordinates, named like `RestartFile`. Default
@@ -254,15 +255,24 @@ pub struct ComponentInput {
     pub force_field: ForceFieldInput,
 }
 
-/// The format of a coordinate file from its extension.
+/// The format of a coordinate file from its extension: `.xyz`,
+/// `.extxyz` or `.pdb`; `.h5` (the `output.h5` of a previous run) only
+/// for the restart file.
 ///
 /// # Errors
 ///
-/// `Error <key> !!! ...` for an unknown extension.
+/// `Error <key> !!! ...` for an unknown extension, or an HDF5 file
+/// where no restart is read.
 fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
-    FileFormat::from_path(path).ok_or_else(|| {
+    let format = FileFormat::from_path(path).ok_or_else(|| {
         format!("Error {key} !!! '{path}' needs the extension .xyz, .extxyz or .pdb")
-    })
+    })?;
+    if format == FileFormat::Hdf5 && key != "RestartFile" {
+        return Err(format!(
+            "Error {key} !!! '{path}' is the HDF5 output of a run; only RestartFile reads one"
+        ));
+    }
+    Ok(format)
 }
 
 impl SimulationInput {

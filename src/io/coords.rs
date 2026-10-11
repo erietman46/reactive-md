@@ -1,8 +1,10 @@
 //! Coordinate files through molio: extended XYZ (`.xyz`, `.extxyz`) or
-//! PDB (`.pdb`), the format from the extension. Every file holds one box
-//! (its edge in the XYZ `Lattice` entry or the PDB `CRYST1` record); the
-//! Gibbs ensemble writes one file per box (`coordold_1.xyz`,
-//! `coordold_2.xyz`). The atom names are the component names.
+//! PDB (`.pdb`), the format from the extension; a restart also reads
+//! the `final_state` group of the `output.h5` of a previous run
+//! (`io::h5`). Every file holds one box (its edge in the XYZ `Lattice`
+//! entry or the PDB `CRYST1` record); the Gibbs ensemble writes one
+//! file per box (`coordold_1.xyz`, `coordold_2.xyz`). The atom names
+//! are the component names.
 
 use std::path::Path;
 
@@ -19,6 +21,9 @@ pub enum FileFormat {
     Xyz,
     /// PDB: three decimals per coordinate.
     Pdb,
+    /// The HDF5 output of a run (`output.h5`): the restart reads its
+    /// `final_state` group; no output is written to it.
+    Hdf5,
 }
 
 impl FileFormat {
@@ -28,6 +33,7 @@ impl FileFormat {
         match ext.as_str() {
             "xyz" | "extxyz" => Some(FileFormat::Xyz),
             "pdb" => Some(FileFormat::Pdb),
+            "h5" => Some(FileFormat::Hdf5),
             _ => None,
         }
     }
@@ -36,6 +42,9 @@ impl FileFormat {
         match FileFormat::from_path(path) {
             Some(FileFormat::Xyz) => Ok(FormatKind::XYZ),
             Some(FileFormat::Pdb) => Ok(FormatKind::PDB),
+            Some(FileFormat::Hdf5) => Err(format!(
+                "Error Format !!! '{path}' is the HDF5 output of a run; only a RestartFile reads it"
+            )),
             None => Err(format!(
                 "Error Format !!! '{path}' needs the extension .xyz, .extxyz or .pdb"
             )),
@@ -72,6 +81,10 @@ pub struct CoordinateBox {
     /// The velocities in Angstrom/fs of an extended XYZ
     /// `velocities:R:3` column, when every atom carries one.
     pub velocities: Option<Vec<[f64; 3]>>,
+    /// The box crossings of every particle (the `image` of a particle),
+    /// carried by the `final_state` of `output.h5` (`None`: the file
+    /// starts from the wrapped positions).
+    pub images: Option<Vec<[i32; 3]>>,
 }
 
 /// Read one box (the cell must be cubic).
@@ -131,6 +144,7 @@ pub fn read_box(path: &str) -> Result<CoordinateBox, String> {
         names,
         positions: frame.positions().clone(),
         velocities,
+        images: None,
     })
 }
 
@@ -210,6 +224,8 @@ mod tests {
             ("a.extxyz", Some(FileFormat::Xyz)),
             ("dir.d/coordold.XYZ", Some(FileFormat::Xyz)),
             ("Movie.PDB", Some(FileFormat::Pdb)),
+            ("output.h5", Some(FileFormat::Hdf5)),
+            ("run/out.H5", Some(FileFormat::Hdf5)),
             ("coordold", None),
             ("coordold.dcd", None),
         ] {

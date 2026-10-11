@@ -2,5 +2,6 @@
 //! writes as it goes.
 
 pub mod coords;
+pub mod h5;
 pub mod output;
 pub mod table;

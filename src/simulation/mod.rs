@@ -74,12 +74,19 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 /// box smaller than twice the cut-off.
 fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     let nbox = ens.nbox();
-    let boxes: Vec<coords::CoordinateBox> = (0..nbox)
-        .map(|b| {
-            let path = coords::coord_file(file, b, nbox);
-            coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"))
-        })
-        .collect();
+    // One `output.h5` holds every box of the run that wrote it; the
+    // coordinate formats need one file per box.
+    let boxes: Vec<coords::CoordinateBox> =
+        if coords::FileFormat::from_path(file) == Some(coords::FileFormat::Hdf5) {
+            crate::io::h5::read_final_state(file, nbox).unwrap_or_else(|e| panic!("{e}"))
+        } else {
+            (0..nbox)
+                .map(|b| {
+                    let path = coords::coord_file(file, b, nbox);
+                    coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"))
+                })
+                .collect()
+        };
     let mut with_velocities = vec![false; nbox];
     for (b, read) in boxes.iter().enumerate() {
         let box_len = read.length;
@@ -95,6 +102,9 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
             let mut particle = ens.components[species].make_particle(position, species);
             if let Some(velocities) = &read.velocities {
                 particle.velocity = velocities[i];
+            }
+            if let Some(images) = &read.images {
+                particle.image = images[i];
             }
             ens.systems[b].add_particle(particle);
         }

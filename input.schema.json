@@ -137,7 +137,7 @@
       "minimum": 0
     },
     "RestartFile": {
-      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble). Default\n`coordold.xyz`.",
+      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
       "type": "string",
       "default": "coordold.xyz"
     },

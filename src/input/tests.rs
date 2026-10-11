@@ -338,9 +338,21 @@ fn every_check_names_its_key() {
             r#"{ "Components": [ { "InitialDimerFraction": 0.5 } ] }"#,
             "Error InitialDimerFraction !!!",
         ),
+        (
+            r#"{ "FinalCoordinateFile": "coordnew.h5" }"#,
+            "is the HDF5 output of a run; only RestartFile reads one",
+        ),
+        (
+            r#"{ "TrajectoryFile": "movie.h5" }"#,
+            "is the HDF5 output of a run; only RestartFile reads one",
+        ),
     ] {
         expect_error(&nvt_with(extra), needle);
     }
+    // The restart file itself may be the output.h5 of a previous run.
+    settings(&nvt_with(
+        r#"{ "InitializeFromScratch": false, "RestartFile": "old.h5" }"#,
+    ));
     // A displacement of exactly the cut-off and volume changes of
     // exactly 40% of the box are allowed.
     settings(&nvt_with(

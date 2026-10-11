@@ -782,6 +782,82 @@ fn the_final_state_group_holds_every_box() {
 }
 
 #[test]
+fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
+    // A state row of the stdout report: the first (the Initial State
+    // section) or the last (the Final State one).
+    fn state_row(r: &Run, name: &str, first: bool) -> Vec<f64> {
+        let rows: Vec<&str> = r
+            .stdout
+            .lines()
+            .filter(|l| l.split_whitespace().next() == Some(name))
+            .collect();
+        let line = if first { rows.first() } else { rows.last() }.expect(name);
+        line.split_whitespace()
+            .skip(1)
+            .map(|x| x.parse().unwrap_or(f64::NAN))
+            .collect()
+    }
+    let restart = |name: &str, from: &Run, run_input: &Value| {
+        let dir = workdir(name);
+        std::fs::copy(from.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+        run_in(dir, run_input)
+    };
+    let reads = json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" });
+
+    // MonteCarlo NVT: the final state of the first run is the initial
+    // state of the second, recomputed to the same energy.
+    let first = run("h5_restart_mc", &input(BASE, &json!({})));
+    let patch = reads.clone();
+    let second = restart("h5_restart_mc2", &first, &input(BASE, &patch));
+    assert_eq!(state_row(&second, "npart", true), [108.0]);
+    assert_eq!(
+        state_row(&second, "energy_K", true),
+        state_row(&first, "energy_K", false),
+        "the initial energy of the restart is the final one of the run"
+    );
+    assert_eq!(second.recorded_input()["RestartFile"], "old.h5");
+
+    // MonteCarlo Gibbs: both boxes come back from the one file, with
+    // their particles and their box lengths.
+    let short =
+        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+    let gibbs = run("h5_restart_gibbs", &example("gibbs.json", &short));
+    let mut again_patch = short.clone();
+    merge(&mut again_patch, &reads);
+    let again = restart(
+        "h5_restart_gibbs2",
+        &gibbs,
+        &example("gibbs.json", &again_patch),
+    );
+    assert_eq!(
+        state_row(&again, "npart", true),
+        state_row(&gibbs, "npart", false)
+    );
+    assert_eq!(
+        state_row(&again, "box_length_A", true),
+        state_row(&gibbs, "box_length_A", false)
+    );
+
+    // Molecular dynamics: the velocities ride along, and the initial
+    // temperature of the restart is the final one of the run.
+    let md = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 });
+    let first = run("h5_restart_md", &input(BASE, &md));
+    let mut md_restart = md.clone();
+    merge(&mut md_restart, &reads);
+    let second = restart("h5_restart_md2", &first, &input(BASE, &md_restart));
+    let final_temp = state_row(&first, "temperature_K", false)[0];
+    assert!(final_temp > 0.0);
+    assert_eq!(state_row(&second, "temperature_K", true), [final_temp]);
+
+    // A MonteCarlo output.h5 carries no velocities: the molecular
+    // dynamics restart draws them from the Boltzmann distribution.
+    let mc = run("h5_restart_mc_novelocity", &input(BASE, &json!({})));
+    let drawn = restart("h5_restart_mc_to_md", &mc, &input(BASE, &md_restart));
+    let temp = state_row(&drawn, "temperature_K", true)[0];
+    assert!((temp - 87.3).abs() < 15.0, "drawn at 87.3 K, got {temp}");
+}
+
+#[test]
 fn bad_input_is_reported() {
     let check = |name: &str, text: &str, args: &[&str], needle: &str| {
         let stderr = run_failing(name, text, args);

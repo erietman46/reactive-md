@@ -58,7 +58,7 @@ amu. The smallest input:
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
-| `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
+| `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
 | `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named the same way |
 
 ### The moves
@@ -151,7 +151,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `density_histogram.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
 | `traject.xyz` | the movie; Gibbs box 2 next to box 1 |
 | `coordnew.xyz` | the final coordinates, one file per box |
-| `output.h5` | every table at full precision, the input record and the trajectory |
+| `output.h5` | every table at full precision, the input record, the trajectory and the final state of every box (the `final_state` group a restart reads back) |
 
 Every column is named the same way in the CSV header, the HDF5 dataset
 and the stdout report: lowercase words, the unit last (`pressure_Pa`,

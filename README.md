@@ -10,8 +10,9 @@ dynamics (`SimulationType: MolecularDynamics`, `Ensemble: NVE`): the
 velocity-Verlet integrator, one time step per cycle, on the
 Lennard-Jones and Wang-Frenkel potentials (the Kick potentials not
 yet), the initial velocities drawn from the Boltzmann distribution at
-`ExternalTemperature` with the drift removed, and the same neighbor
-lists as the Monte Carlo moves. The same integrator drives the hybrid
+`ExternalTemperature` with the centre-of-mass drift removed (zero total
+momentum, mixtures included), and the same neighbor lists as the Monte
+Carlo moves. The same integrator drives the hybrid
 Monte Carlo/molecular dynamics move (`HybridMCProbability`) of every
 Monte Carlo ensemble.
 

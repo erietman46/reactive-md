@@ -118,9 +118,10 @@ impl Ensemble {
     /// particle of every box gets each velocity component drawn from the
     /// Boltzmann distribution at `1 / beta` (standard normal times
     /// `sqrt(kB T / m)`, in Angstrom/fs - dimers draw their atoms
-    /// independently), then the drift is removed: the mean velocity
-    /// vector of each box is subtracted from its particles, so the
-    /// centre of mass stays at rest.
+    /// independently), then the drift is removed: the centre-of-mass
+    /// velocity `sum m v / sum m` of each box is subtracted from its
+    /// particles, so the total momentum is zero and the centre of mass
+    /// stays at rest, mixtures of different masses included.
     pub fn init_velocities(&mut self) {
         for b in 0..self.nbox() {
             self.init_velocity_box(b);
@@ -132,22 +133,21 @@ impl Ensemble {
     pub fn init_velocity_box(&mut self, b: usize) {
         let temp = 1.0 / self.beta;
         let sys = &mut self.systems[b];
-        let mut mean = [0.0; 3];
+        let mut momentum = [0.0; 3];
+        let mut mass = 0.0;
         for p in &mut sys.particles {
             let sigma = units::thermal_velocity(temp, p.mass);
-            for (v, m) in p.velocity.iter_mut().zip(mean.iter_mut()) {
+            for (v, m) in p.velocity.iter_mut().zip(momentum.iter_mut()) {
                 *v = sigma * standard_normal(&mut self.rng);
-                *m += *v;
+                *m += p.mass * *v;
             }
+            mass += p.mass;
         }
-        let n = sys.npart();
-        if n > 0 {
-            for m in &mut mean {
-                *m /= n as f64;
-            }
+        if mass > 0.0 {
+            let com = momentum.map(|m| m / mass);
             for p in &mut sys.particles {
-                for (v, m) in p.velocity.iter_mut().zip(mean) {
-                    *v -= m;
+                for (v, c) in p.velocity.iter_mut().zip(com) {
+                    *v -= c;
                 }
             }
         }
@@ -371,21 +371,22 @@ mod tests {
         assert_eq!(s.systems[0].npart(), 0);
     }
 
-    /// The mean velocity vector and the kinetic temperature of a box.
+    /// The centre-of-mass velocity and the kinetic temperature of a box.
     fn drift_and_temperature(sys: &crate::system::System) -> ([f64; 3], f64) {
         let n = sys.npart() as f64;
-        let mut mean = [0.0; 3];
+        let mut momentum = [0.0; 3];
+        let mut mass = 0.0;
         let mut ekin = 0.0;
         for p in &sys.particles {
-            for (m, &v) in mean.iter_mut().zip(&p.velocity) {
-                *m += v;
+            for (m, &v) in momentum.iter_mut().zip(&p.velocity) {
+                *m += p.mass * v;
             }
+            mass += p.mass;
             ekin += crate::units::kinetic_kelvin(p.mass, p.velocity);
         }
-        for m in &mut mean {
-            *m /= n.max(1.0);
-        }
-        (mean, 2.0 * ekin / (3.0 * n))
+        // The centre-of-mass velocity: the total momentum over the mass.
+        let com = momentum.map(|m| m / f64::max(mass, 1.0));
+        (com, 2.0 * ekin / (3.0 * n))
     }
 
     #[test]
@@ -398,7 +399,8 @@ mod tests {
         let sys = &ens.systems[0];
         let (mean, temp) = drift_and_temperature(sys);
         // The drift was subtracted: the centre of mass is exactly at
-        // rest (up to the rounding of the subtraction).
+        // rest (up to the rounding of the subtraction), although the two
+        // species differ 40-fold in mass.
         for m in &mean {
             assert!(m.abs() < 1e-15, "drift {m} A/fs");
         }

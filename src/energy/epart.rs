@@ -7,7 +7,7 @@ use crate::system::System;
 use crate::system::distance2;
 
 impl System {
-    /// The energy and virial `(vir, upot)` of a particle of species
+    /// The virial and energy `(vir, upot)` of a particle of species
     /// `probe_species` at `position`, without the particle `exclude`
     /// (itself; `None` for a test insertion). [`WalkMode::Auto`] needs
     /// fresh lists ([`System::ensure_neighbor_list`]).
@@ -32,7 +32,7 @@ impl System {
             crate::neighbors::ListKind::Pair,
             |j, p| {
                 let r2 = distance2(p.position, position, bx);
-                let (dvir, dupot) = table[p.species].energy_virial(r2);
+                let (dvir, dupot) = table[p.species].virial_energy(r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -102,7 +102,7 @@ mod tests {
         let (vir, upot) = s.systems[0].epart([r, 0.0, 0.0], None, 0, WalkMode::FullScan);
         let expected = WangFrenkel::new(119.8, 3.405, 6.0)
             .kernel()
-            .energy_virial(r * r);
+            .virial_energy(r * r);
         assert!((upot - expected.1).abs() < 1e-9);
         assert!((vir - expected.0).abs() < 1e-9);
         // Attractive in this range.

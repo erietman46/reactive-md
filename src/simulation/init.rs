@@ -29,7 +29,7 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
             4.0 * std::f64::consts::PI
                 * r
                 * r
-                * (-beta * kernel.energy_virial(r * r).1 - shift).exp()
+                * (-beta * kernel.virial_energy(r * r).1 - shift).exp()
         })
         .sum::<f64>()
         * h;
@@ -311,7 +311,7 @@ mod tests {
                 4.0 * std::f64::consts::PI
                     * r
                     * r
-                    * (-kernel.energy_virial(r * r).1 / 300.0).exp()
+                    * (-kernel.virial_energy(r * r).1 / 300.0).exp()
                     * h
             })
             .sum();

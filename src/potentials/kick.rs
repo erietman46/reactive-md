@@ -376,14 +376,14 @@ impl KickKernel {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r du/dr`. `(0, 0)` at and beyond
     /// the cut-off.
-    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
+    pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
         if r2 >= self.rf2 {
-            return self.dispersion.energy_virial(r2);
+            return self.dispersion.virial_energy(r2);
         }
         let r = r2.sqrt();
         let (u, du) = if r2 <= self.rb2 {
             match self.bond {
-                BondKernel::WangFrenkel(wf) => return wf.energy_virial(r2),
+                BondKernel::WangFrenkel(wf) => return wf.virial_energy(r2),
                 BondKernel::Morse { depth, beta, r_b } => {
                     let e = (-beta * (r - r_b)).exp();
                     (depth * (e * e - 2.0 * e), 2.0 * depth * beta * (e - e * e))
@@ -402,14 +402,14 @@ impl KickKernel {
         self.dispersion.cutoff()
     }
 
-    /// The pair force coefficient, energy and virial (the shape of
-    /// [`crate::potentials::LjKernel::forces_energy_virial`]); the Kick potentials
-    /// have no force kernel yet.
+    /// The pair force coefficient, virial and energy (the shape of
+    /// [`crate::potentials::LjKernel::forces_virial_energy`]); the
+    /// Kick potentials have no force kernel yet.
     ///
     /// # Panics
     ///
     /// Always.
-    pub fn forces_energy_virial(&self, _r2: f64) -> (f64, f64, f64) {
+    pub fn forces_virial_energy(&self, _r2: f64) -> (f64, f64, f64) {
         unimplemented!("the Kick potentials have no force kernel yet");
     }
 }
@@ -446,7 +446,7 @@ pub(crate) mod tests {
 
     /// `u(r)` and `du/dr` through the kernel.
     fn u_du(kick: &Kick, r: f64) -> (f64, f64) {
-        let (vir, u) = kick.kernel().energy_virial(r * r);
+        let (vir, u) = kick.kernel().virial_energy(r * r);
         (u, -vir / r)
     }
 
@@ -557,11 +557,11 @@ pub(crate) mod tests {
             }
             // Zero at the cut-off; the virial is -r du/dr.
             let kernel = kick.kernel();
-            assert_eq!(kernel.energy_virial(kick.cutoff().powi(2)), (0.0, 0.0));
+            assert_eq!(kernel.virial_energy(kick.cutoff().powi(2)), (0.0, 0.0));
             assert_eq!(kernel.cutoff(), kick.cutoff());
             for r in [1.0, 1.8, 2.4, 3.1, 4.0, 5.5] {
                 let fd = -r * (u_du(&kick, r + h).0 - u_du(&kick, r - h).0) / (2.0 * h);
-                let (vir, _) = kernel.energy_virial(r * r);
+                let (vir, _) = kernel.virial_energy(r * r);
                 assert!(
                     (vir - fd).abs() < 1e-5 * (1.0 + fd.abs()),
                     "{bond:?} virial at {r}"

@@ -3,7 +3,7 @@
 //! walk of `crate::neighbors` - the same three levels (list, grid,
 //! full scan) as the pair energy, on the same Verlet list. Every pair
 //! kernel provides its own force
-//! ([`crate::potentials::PairPotential::forces_energy_virial`],
+//! ([`crate::potentials::PairPotential::forces_virial_energy`],
 //! alongside the energy). The pass also accumulates the potential
 //! energy and the virial of the configuration, so the running
 //! `etotal` and `vtotal` of the integrator stay in step with the
@@ -13,8 +13,8 @@ use crate::neighbors::{ListKind, WalkMode, walk_pairs};
 use crate::system::{System, displacement};
 
 impl System {
-    /// The forces on every particle in Kelvin/Angstrom, the potential
-    /// energy and the virial of the configuration: one pass over the
+    /// The forces on every particle in Kelvin/Angstrom, the virial and
+    /// the potential energy of the configuration: one pass over the
     /// all-pairs walk (the faster valid level of `MaxWalkLevel`; fresh
     /// neighbor lists when it is the list), stored in
     /// [`System::force`] and the running [`System::etotal`] and
@@ -36,8 +36,8 @@ impl System {
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
             let r = displacement(pi.position, pj.position, bl);
             let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
-            let (c, dupot, dvir) =
-                self.pair_potentials[pi.species][pj.species].forces_energy_virial(r2);
+            let (c, dvir, dupot) =
+                self.pair_potentials[pi.species][pj.species].forces_virial_energy(r2);
             // c = -dU/dr / r: c r is the force on i, its mirror
             // the force on j.
             for (f, &rk) in forces[i].iter_mut().zip(&r) {
@@ -46,8 +46,8 @@ impl System {
             for (f, &rk) in forces[j].iter_mut().zip(&r) {
                 *f -= c * rk;
             }
-            upot += dupot;
             vir += dvir;
+            upot += dupot;
         });
         self.force = forces;
         self.etotal = upot;
@@ -82,7 +82,7 @@ mod tests {
         assert_eq!(f[0], [-24.0, 0.0, 0.0]);
         assert_eq!(f[1], [24.0, 0.0, 0.0]);
         let lj = LennardJones::default();
-        assert!((upot - lj.kernel().energy_virial(1.0).1).abs() < 1e-9);
+        assert!((upot - lj.kernel().virial_energy(1.0).1).abs() < 1e-9);
         assert_eq!(s.systems[0].etotal, upot);
     }
 
@@ -207,7 +207,7 @@ mod tests {
         let (f, _) = forces(&mut s.systems[0]);
         let vir = WangFrenkel::new(119.8, 3.405, 6.0)
             .kernel()
-            .energy_virial(9.0)
+            .virial_energy(9.0)
             .0;
         // The pair at r = 3 < sigma sits in the repulsive region
         // (vir > 0): particle 0 is pushed away from particle 1.

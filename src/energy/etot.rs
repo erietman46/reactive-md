@@ -15,7 +15,7 @@ impl System {
         self.etotal = e + self.coordination_reset();
     }
 
-    /// The energy and virial `(vir, energy)` from full scans: the pair
+    /// The virial and energy `(vir, energy)` from full scans: the pair
     /// terms plus the coordination penalty of a full count. The
     /// reference of the running `etotal` and `vtotal`.
     pub fn energy_full_scan(&self) -> (f64, f64) {
@@ -24,7 +24,7 @@ impl System {
         (v, e + self.coordination_energy(&counts))
     }
 
-    /// The energy and virial `(vir, upot)` of all pairs. `scale` is the
+    /// The virial and energy `(vir, upot)` of all pairs. `scale` is the
     /// linear scale of the current positions relative to the list's
     /// geometry (the volume moves rescale in place and pass their `df`;
     /// otherwise `1.0`). [`WalkMode::Auto`] needs fresh lists.
@@ -41,7 +41,7 @@ impl System {
             scale,
             |i, j, pi, pj| {
                 let r2 = distance2(pi.position, pj.position, bx);
-                let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].energy_virial(r2);
+                let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].virial_energy(r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -114,7 +114,7 @@ mod tests {
 
         let expected = WangFrenkel::new(119.8, 3.405, 6.0)
             .kernel()
-            .energy_virial(4.0 * 4.0);
+            .virial_energy(4.0 * 4.0);
         assert!((upot - expected.1).abs() < 1e-9);
         assert!((vir - expected.0).abs() < 1e-9);
         assert!(upot < 0.0);

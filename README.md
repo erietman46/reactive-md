@@ -297,7 +297,7 @@ FORTRAN_SMIT_VLUGT/    the reference FORTRAN code
   `Ensemble` holds the boxes, the components, the temperature, the RNG
   and the moves between boxes.
 - **Potentials.** Every potential is a parameter struct and a
-  precomputed kernel with `energy_virial(r2)`; a table of kernels per
+  precomputed kernel with `virial_energy(r2)`; a table of kernels per
   species pair (Lorentz-Berthelot) feeds the pair loops.
 - **Neighbor walks.** Every computation over the neighbors of a
   position or over all pairs is a kernel handed to the walks of

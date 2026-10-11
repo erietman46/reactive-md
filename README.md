@@ -3,7 +3,7 @@
 A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
 (`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones and
 Wang-Frenkel potentials (also mixtures) and the reactive Kick
-bond-barrier-dispersion potentials with a coordination penalty: cubic
+bond-barrier-dispersion potentials with a coordination penalty: cuboid
 boxes, translations, volume changes, Gibbs volume changes and swaps,
 and the matching averages and histograms. It also runs NVE molecular
 dynamics (`SimulationType: MolecularDynamics`, `Ensemble: NVE`): the
@@ -83,8 +83,10 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
 
-A `Systems` entry also holds `BoxLengths` (cubic) and
-`ExternalTemperature` (equal in all boxes).
+A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
+cuboid box; the shortest edge at least twice the cut-off; the volume
+changes scale all three alike) and `ExternalTemperature` (equal in all
+boxes).
 
 ### The components
 
@@ -166,13 +168,13 @@ holds the exact numbers:
 
 ```text
 input                    attrs: json (the input record), code_version
-  initial_state/box<k>   attrs: box_length_A, npart; x_A y_A z_A species
+  initial_state/box<k>   attrs: box_length_A [x, y, z], npart; x_A y_A z_A species
                          (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 equilibration/<column>   the equilibration rows
 results/<column>         the production rows
-trajectory/box<k>        per frame: cycle, box_length_A, npart;
+trajectory/box<k>        per frame: cycle, box_x_A box_y_A box_z_A, npart;
                          per particle of every frame: x_A y_A z_A image_x image_y image_z species
-final_state/box<k>       attrs: box_length_A, npart; per particle: name
+final_state/box<k>       attrs: box_length_A [x, y, z], npart; per particle: name
                          x_A y_A z_A image_x image_y image_z species
                          (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 <table>/<column>         averages, widom, radial, radial_long, density_histogram

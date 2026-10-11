@@ -239,6 +239,48 @@ fn npt_and_gibbs_change_their_volumes() {
 }
 
 #[test]
+fn a_cuboid_box_keeps_its_shape_and_restarts() {
+    // An NPT run in a box twice as long along z: the volume changes scale
+    // every edge alike, and a restart from output.h5 takes back all three.
+    let box_row = |r: &Run, last: bool| -> Vec<f64> {
+        ["box_x_A", "box_y_A", "box_z_A"]
+            .iter()
+            .map(|axis| {
+                let rows: Vec<&str> = r
+                    .stdout
+                    .lines()
+                    .filter(|l| l.split_whitespace().next() == Some(*axis))
+                    .collect();
+                let line = if last { rows.last() } else { rows.first() }.expect(axis);
+                line.split_whitespace().nth(1).unwrap().parse().unwrap()
+            })
+            .collect()
+    };
+    let cuboid = json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1,
+        "Systems": [ { "BoxLengths": [18.6, 18.6, 37.2], "MaximumVolumeChange": 400.0 } ] });
+    let npt = run("cuboid_npt", &example("npt.json", &cuboid));
+    assert_eq!(box_row(&npt, false), [18.6, 18.6, 37.2]);
+    let [x, y, z] = box_row(&npt, true)[..] else {
+        unreachable!()
+    };
+    assert!(x != 18.6, "the volume changed");
+    assert!(
+        (y / x - 1.0).abs() < 1e-9 && (z / x - 2.0).abs() < 1e-9,
+        "{x} {y} {z}"
+    );
+
+    let dir = workdir("cuboid_restart");
+    std::fs::copy(npt.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut patch = cuboid.clone();
+    merge(
+        &mut patch,
+        &json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" }),
+    );
+    let again = run_in(dir, &example("npt.json", &patch));
+    assert_eq!(box_row(&again, false), [x, y, z]);
+}
+
+#[test]
 fn a_mixture_restarts_from_its_final_coordinates() {
     let short =
         json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
@@ -850,10 +892,12 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
         state_row(&again, "npart", true),
         state_row(&gibbs, "npart", false)
     );
-    assert_eq!(
-        state_row(&again, "box_length_A", true),
-        state_row(&gibbs, "box_length_A", false)
-    );
+    for axis in ["box_x_A", "box_y_A", "box_z_A"] {
+        assert_eq!(
+            state_row(&again, axis, true),
+            state_row(&gibbs, axis, false)
+        );
+    }
 
     // Molecular dynamics: the velocities ride along, and the initial
     // temperature of the restart is the final one of the run.

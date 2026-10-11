@@ -209,7 +209,7 @@ pub struct SimulationInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
-    /// The edges of the box in Angstrom; only cubic boxes.
+    /// The edges of the box along x, y and z in Angstrom (a cuboid).
     pub box_lengths: [f64; 3],
     /// The temperature in Kelvin, equal in all boxes.
     pub external_temperature: f64,
@@ -431,13 +431,11 @@ impl SimulationInput {
             .fold(0.0, f64::max);
         let temperature = self.systems[0].external_temperature;
         for sys in &self.systems {
-            let [x, y, z] = sys.box_lengths;
-            if !(x == y && y == z) {
-                return Err("Error BoxLengths !!! Only cubic boxes are supported".to_string());
-            }
-            if self.initialize_from_scratch && x < 2.0 * max_cutoff {
+            let volume: f64 = sys.box_lengths.iter().product();
+            let shortest = sys.box_lengths.into_iter().fold(f64::INFINITY, f64::min);
+            if self.initialize_from_scratch && (shortest.is_nan() || shortest < 2.0 * max_cutoff) {
                 return Err(format!(
-                    "Error BoxLengths !!! The box {x} A is smaller than twice the cut-off {max_cutoff} A"
+                    "Error BoxLengths !!! The shortest edge {shortest} A is smaller than twice the cut-off {max_cutoff} A"
                 ));
             }
             if sys.external_temperature.is_nan() || sys.external_temperature <= 0.0 {
@@ -495,17 +493,16 @@ impl SimulationInput {
                     }
                 }
             }
-            if sys.maximum_volume_change > 0.4 * x.powi(3) {
+            if sys.maximum_volume_change > 0.4 * volume {
                 return Err(format!(
-                    "Error MaximumVolumeChange !!! At most 40% of the box volume {} A^3",
-                    x.powi(3)
+                    "Error MaximumVolumeChange !!! At most 40% of the box volume {volume} A^3"
                 ));
             }
         }
         let smallest = self
             .systems
             .iter()
-            .map(|s| s.box_lengths[0].powi(3))
+            .map(|s| s.box_lengths.iter().product::<f64>())
             .fold(f64::INFINITY, f64::min);
         if self.gibbs_maximum_volume_change > 0.4 * smallest {
             return Err(format!(

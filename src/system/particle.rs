@@ -30,11 +30,11 @@ pub struct Particle {
 }
 
 impl Particle {
-    /// The unwrapped position in a box of edge `bl`: `position + bl *
-    /// image`. Positions and box scale together under the volume moves,
-    /// so the current box length converts consistently.
-    pub fn unwrapped(&self, bl: f64) -> [f64; 3] {
-        [0, 1, 2].map(|k| self.position[k] + bl * f64::from(self.image[k]))
+    /// The unwrapped position in a box of edges `bl`: `position + bl *
+    /// image` per axis. Positions and box scale together under the
+    /// volume moves, so the current box lengths convert consistently.
+    pub fn unwrapped(&self, bl: [f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|k| self.position[k] + bl[k] * f64::from(self.image[k]))
     }
 }
 
@@ -93,6 +93,6 @@ mod tests {
         }
         .make_particle([1.0, 2.0, 3.0], 0);
         p.image = [1, -2, 0];
-        assert_eq!(p.unwrapped(10.0), [11.0, -18.0, 3.0]);
+        assert_eq!(p.unwrapped([10.0; 3]), [11.0, -18.0, 3.0]);
     }
 }

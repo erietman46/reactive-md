@@ -483,7 +483,7 @@
       "type": "object",
       "properties": {
         "BoxLengths": {
-          "description": "The edges of the box in Angstrom; only cubic boxes.",
+          "description": "The edges of the box along x, y and z in Angstrom (a cuboid).",
           "type": "array",
           "items": {
             "type": "number",

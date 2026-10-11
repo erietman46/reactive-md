@@ -159,7 +159,7 @@ mod tests {
         let sys = &s.systems[0];
         for q in &sys.particles {
             for &x in &q.position {
-                assert!((0.0..bl).contains(&x), "a position left the box");
+                assert!((0.0..bl[0]).contains(&x), "a position left the box");
             }
         }
         // The unwrapped positions moved smoothly: at most a couple of

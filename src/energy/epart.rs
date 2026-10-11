@@ -95,7 +95,7 @@ mod tests {
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
+        let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
 
         let r = 4.0;
@@ -249,9 +249,9 @@ mod tests {
             for _ in 0..200 {
                 let bl = ens.systems[0].box_.length();
                 let position = [
-                    rng.random::<f64>() * bl,
-                    rng.random::<f64>() * bl,
-                    rng.random::<f64>() * bl,
+                    rng.random::<f64>() * bl[0],
+                    rng.random::<f64>() * bl[1],
+                    rng.random::<f64>() * bl[2],
                 ];
                 let sys = &ens.systems[0];
                 // The grid level is only forcible where a grid exists

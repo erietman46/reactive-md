@@ -76,7 +76,11 @@ impl Ensemble {
                 let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
 
                 let bl = self.systems[ib].box_.length();
-                let position = [self.random() * bl, self.random() * bl, self.random() * bl];
+                let position = [
+                    self.random() * bl[0],
+                    self.random() * bl[1],
+                    self.random() * bl[2],
+                ];
 
                 let particle = self.components[species].make_particle(position, species);
                 self.systems[ib].add_particle(particle);
@@ -182,7 +186,11 @@ impl Ensemble {
                 // the largest clearance wins if the box is too dense.
                 let mut best = (f64::NEG_INFINITY, Vec::new());
                 for _ in 0..10_000 {
-                    let centre = [self.random() * bl, self.random() * bl, self.random() * bl];
+                    let centre = [
+                        self.random() * bl[0],
+                        self.random() * bl[1],
+                        self.random() * bl[2],
+                    ];
                     let z = 2.0 * self.random() - 1.0;
                     let phi = 2.0 * std::f64::consts::PI * self.random();
                     let s = (1.0 - z * z).sqrt();
@@ -194,7 +202,9 @@ impl Ensemble {
                         [1.0, -1.0]
                             .iter()
                             .map(|&sign| {
-                                std::array::from_fn(|k| (centre[k] + sign * axis[k]).rem_euclid(bl))
+                                std::array::from_fn(|k| {
+                                    (centre[k] + sign * axis[k]).rem_euclid(bl[k])
+                                })
                             })
                             .collect()
                     };
@@ -238,7 +248,7 @@ mod tests {
 
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 42, &[crate::system::testing::lj()]);
+        let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 42, &[crate::system::testing::lj()]);
         s.init(&[27], None);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
@@ -325,7 +335,7 @@ mod tests {
     #[test]
     fn kick_systems_start_from_separated_monomers_and_dimers() {
         use crate::system::testing::*;
-        for boxes in [&[30.0][..], &[30.0, 30.0][..]] {
+        for boxes in [&[[30.0; 3]][..], &[[30.0; 3], [30.0; 3]][..]] {
             let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_morse(300.0)]);
             ens.init(&[200], None);
             assert_eq!(ens.npart(), 200);
@@ -355,7 +365,7 @@ mod tests {
     #[test]
     fn a_given_dimer_fraction_overrides_the_equilibrium() {
         use crate::system::testing::*;
-        let mut ens = Ensemble::new(&[30.0], 300.0, 5, &[kick_morse(300.0)]);
+        let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
         ens.init(&[201], Some(2.0 / 3.0));
         let sys = &mut ens.systems[0];
         sys.coordination_reset();
@@ -365,7 +375,7 @@ mod tests {
 
     #[test]
     fn empty_system_initializes_cleanly() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 1, &[crate::system::testing::lj()]);
+        let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[crate::system::testing::lj()]);
         s.init(&[0], None);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
@@ -393,7 +403,7 @@ mod tests {
     fn velocities_are_boltzmann_distributed_without_drift() {
         use crate::system::testing::*;
         // 2000 particles of two masses: the width must follow each mass.
-        let mut ens = Ensemble::new(&[30.0], 87.3, 5, &[lj(), argon()]);
+        let mut ens = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
         ens.init(&[1000, 1000], None);
         ens.init_velocities();
         let sys = &ens.systems[0];
@@ -424,7 +434,7 @@ mod tests {
             );
         }
         // The same seed repeats the velocities.
-        let mut other = Ensemble::new(&[30.0], 87.3, 5, &[lj(), argon()]);
+        let mut other = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
         other.init(&[1000, 1000], None);
         other.init_velocities();
         let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
@@ -441,7 +451,7 @@ mod tests {
         use crate::system::testing::*;
         // Dimers draw their two atoms independently; the drift
         // correction runs over the whole box.
-        let mut ens = Ensemble::new(&[30.0], 300.0, 5, &[kick_morse(300.0)]);
+        let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
         ens.init(&[200], None);
         ens.init_velocities();
         let (mean, temp) = drift_and_temperature(&ens.systems[0]);

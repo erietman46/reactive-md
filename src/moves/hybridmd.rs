@@ -287,7 +287,7 @@ mod tests {
             s.hybrid_md(0);
             if step >= 10_000 {
                 let p = &s.systems[0].particles;
-                let r = distance(p[0].position, p[1].position, box_len);
+                let r = distance(p[0].position, p[1].position, [box_len; 3]);
                 if r < far {
                     total += 1.0;
                     if r < near {

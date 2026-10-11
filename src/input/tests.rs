@@ -304,12 +304,16 @@ fn every_check_names_its_key() {
         ),
         (r#"{ "RestartFile": "coordold" }"#, "Error RestartFile !!!"),
         (
-            r#"{ "Systems": [ { "BoxLengths": [8.0, 8.0, 9.0] } ] }"#,
-            "Error BoxLengths !!! Only cubic",
+            r#"{ "Systems": [ { "BoxLengths": [4.0, 4.0, 4.0] } ] }"#,
+            "Error BoxLengths !!! The shortest edge 4",
         ),
         (
-            r#"{ "Systems": [ { "BoxLengths": [4.0, 4.0, 4.0] } ] }"#,
-            "Error BoxLengths !!! The box 4",
+            r#"{ "Systems": [ { "BoxLengths": [8.0, 4.9, 30.0] } ] }"#,
+            "Error BoxLengths !!! The shortest edge 4.9",
+        ),
+        (
+            r#"{ "Systems": [ { "BoxLengths": [8.0, -8.0, 8.0] } ] }"#,
+            "Error BoxLengths !!! The shortest edge -8",
         ),
         (
             r#"{ "Systems": [ { "ExternalTemperature": -0.7 } ] }"#,

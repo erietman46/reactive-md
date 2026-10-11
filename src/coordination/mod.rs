@@ -343,7 +343,7 @@ mod tests {
             mass: 46.0,
             force_field: ForceField::Kick(Box::new(kick)),
         };
-        let mut ens = Ensemble::new(&[box_len], 300.0, 1, &[component]);
+        let mut ens = Ensemble::new(&[[box_len; 3]], 300.0, 1, &[component]);
         for &p in positions {
             let particle = ens.components[0].make_particle(p, 0);
             ens.systems[0].add_particle(particle);

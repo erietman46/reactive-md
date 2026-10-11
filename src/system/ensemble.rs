@@ -26,9 +26,15 @@ pub struct Ensemble {
 }
 
 impl Ensemble {
-    /// One empty box per entry of `box_lengths` at temperature `temp`,
-    /// RNG `seed`, species `components`; no Gibbs moves.
-    pub fn new(box_lengths: &[f64], temp: f64, seed: u32, components: &[Component]) -> Ensemble {
+    /// One empty box per entry of `box_lengths` (the edges along x, y
+    /// and z) at temperature `temp`, RNG `seed`, species `components`;
+    /// no Gibbs moves.
+    pub fn new(
+        box_lengths: &[[f64; 3]],
+        temp: f64,
+        seed: u32,
+        components: &[Component],
+    ) -> Ensemble {
         Ensemble {
             systems: box_lengths
                 .iter()

@@ -39,7 +39,7 @@ fn time_seed() -> u32 {
 /// The ensemble of the settings: the boxes, the components, the moves.
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
-    let lengths: Vec<f64> = input.systems.iter().map(|s| s.box_lengths[0]).collect();
+    let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
     let temperature = input.systems[0].external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
@@ -94,8 +94,7 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
         };
     let mut with_velocities = vec![false; nbox];
     for (b, read) in boxes.iter().enumerate() {
-        let box_len = read.length;
-        ens.systems[b].box_.set_length(box_len);
+        ens.systems[b].box_.set_length(read.length);
         for (i, (name, &position)) in read.names.iter().zip(&read.positions).enumerate() {
             let species = ens
                 .components
@@ -115,9 +114,10 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
         }
         ens.systems[b].wrap_positions();
         let max_cutoff = ens.systems[b].max_cutoff();
+        let shortest = ens.systems[b].box_.min_length();
         assert!(
-            box_len >= 2.0 * max_cutoff,
-            "Error RestartFile !!! The box {box_len} A of {file} is smaller than twice the cut-off {max_cutoff} A"
+            shortest >= 2.0 * max_cutoff,
+            "Error RestartFile !!! The shortest box edge {shortest} A of {file} is smaller than twice the cut-off {max_cutoff} A"
         );
         with_velocities[b] = read.velocities.is_some();
     }
@@ -414,7 +414,7 @@ mod tests {
             (true, [[1.0e-3, 0.0, 0.0], [-2.0e-3, 0.0, 0.0]]),
             (false, [[0.0; 3]; 2]),
         ] {
-            let mut ens = Ensemble::new(&[8.0], 1.0, 1, &[lj()]);
+            let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
             let from_file = read_restart(&mut ens, &restart_file("velocities", with));
             assert_eq!(from_file, vec![with]);
             let sys = &ens.systems[0];
@@ -428,7 +428,7 @@ mod tests {
             .unwrap()
             .replace("LJ 1.5", "Xe 1.5");
         std::fs::write(&path, text).unwrap();
-        let mut ens = Ensemble::new(&[8.0], 1.0, 1, &[lj()]);
+        let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             read_restart(&mut ens, &path);
         }));

@@ -578,3 +578,33 @@ fn write_input_schema() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/input.schema.json");
     std::fs::write(path, SimulationInput::schema()).unwrap();
 }
+
+#[test]
+fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
+    // The KickMorse example: valid as MonteCarlo without the hybrid move,
+    // rejected as molecular dynamics and with the hybrid move.
+    let kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let with = |patch: serde_json::Value| {
+        let mut input = kick.clone();
+        for (key, value) in patch.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        input.to_string()
+    };
+    settings(&kick.to_string());
+    expect_error(
+        &with(serde_json::json!({
+            "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0
+        })),
+        "Error ForceField !!! Molecular dynamics needs forces",
+    );
+    let mut system = kick["Systems"][0].clone();
+    system["HybridMCProbability"] = serde_json::json!(0.5);
+    system["HybridMCTimeStep"] = serde_json::json!(1.0);
+    system["HybridMCMaximumSteps"] = serde_json::json!(5);
+    expect_error(
+        &with(serde_json::json!({ "Systems": [system] })),
+        "Error HybridMCProbability !!! The hybrid move needs forces",
+    );
+}

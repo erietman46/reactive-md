@@ -520,6 +520,22 @@ impl SimulationInput {
                 "Error ForceField !!! KickMorse and KickWF need a single component".to_string(),
             );
         }
+        // The Kick potentials have no force kernel yet: no molecular
+        // dynamics and no hybrid move on them.
+        if self.components.iter().any(|c| c.force_field.is_kick()) {
+            if md {
+                return Err(
+                    "Error ForceField !!! Molecular dynamics needs forces; KickMorse and KickWF have no force kernel yet"
+                        .to_string(),
+                );
+            }
+            if self.systems.iter().any(|s| s.hybrid_mc_probability > 0.0) {
+                return Err(
+                    "Error HybridMCProbability !!! The hybrid move needs forces; KickMorse and KickWF have no force kernel yet"
+                        .to_string(),
+                );
+            }
+        }
         for (i, comp) in self.components.iter().enumerate() {
             if comp.name.trim().is_empty() {
                 return Err("Error Name !!! Must not be empty".to_string());

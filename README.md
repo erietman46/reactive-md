@@ -5,7 +5,13 @@ A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
 Wang-Frenkel potentials (also mixtures) and the reactive Kick
 bond-barrier-dispersion potentials with a coordination penalty: cubic
 boxes, translations, volume changes, Gibbs volume changes and swaps,
-and the matching averages and histograms.
+and the matching averages and histograms. It also runs NVE molecular
+dynamics (`SimulationType: MolecularDynamics`, `Ensemble: NVE`): the
+velocity-Verlet integrator, one time step per cycle, on the
+Lennard-Jones and Wang-Frenkel potentials (the Kick potentials not
+yet), the initial velocities drawn from the Boltzmann distribution at
+`ExternalTemperature` with the drift removed, and the same neighbor
+lists as the Monte Carlo moves.
 
 ## Usage
 
@@ -139,8 +145,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `equilibration.csv`, `results.csv` | the initialization and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K`, `virial_box<k>_K`, `pressure_box<k>_Pa` (and `coordination_box<k>` for Kick) |
-| `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
+| `equilibration.csv`, `results.csv` | the initialization and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
+| `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `radial.csv`, `radial_long.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
 | `traject.xyz` | the movie; Gibbs box 2 next to box 1 |
@@ -177,12 +183,15 @@ The stdout report has the sections `Input` (the input record: the
 settings the run uses, as
 JSON), `Initial State`, `Equilibration` (after the initialization
 cycles: attempts, acceptance and maximum step of every move, and how
-often its step was adjusted), `Production` (a table with one line per
-`PrintFrequency` cycles: the cycle, then per box the mean density,
-energy, virial and pressure of those cycles), `Averages`, `Moves` (the same for the
-production cycles, whose counts start at zero), `Final State` and
-`Energy Check` (the running energy, virial and coordination against full
-recomputations).
+often its step was adjusted; in MD the time step throughput), `Production`
+(a table with one line per `PrintFrequency` cycles: the cycle, then per
+box the mean density, energy, virial and pressure of those cycles, and
+in MD the mean temperature), `Averages`, `Moves` (the same for the
+production cycles, whose counts start at zero; `Timesteps` in MD),
+`Final State` (in MD with the kinetic energy, the temperature and the
+total energy) and `Energy Check` (the running energy, virial and
+coordination against full recomputations; in MD also the kinetic
+state).
 
 ## Units
 
@@ -260,7 +269,7 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f)
-├── md/                molecular dynamics: forces.rs the pair forces of the potentials
+├── md/                molecular dynamics: forces.rs the pair forces, verlet.rs the NVE integrator
 ├── moves/             one file per move; accept.rs the Metropolis test (accept.f)
 ├── sampling/          averages, widom, radial, density_histogram
 ├── io/                coords.rs coordinate files, table.rs tables, output.rs the files of a run

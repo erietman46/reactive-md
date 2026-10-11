@@ -565,6 +565,97 @@ fn pdb_files_are_written_and_read() {
 }
 
 #[test]
+fn nve_molecular_dynamics_conserves_the_energy() {
+    // The argon box of BASE as NVE molecular dynamics: every cycle one
+    // time step of 1 fs.
+    let md = input(
+        BASE,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 }),
+    );
+    let r = run("md_nve", &md);
+    // The row tables and the stdout carry the kinetic state.
+    let (header, rows) = r.csv("results.csv");
+    assert_eq!(
+        header,
+        [
+            "cycle",
+            "density_box1_per_A3",
+            "energy_per_particle_box1_K",
+            "virial_box1_K",
+            "pressure_box1_Pa",
+            "kinetic_energy_box1_K",
+            "temperature_box1_K"
+        ]
+    );
+    // 20 equilibration and 80 production time steps.
+    assert_eq!(rows.len(), 80);
+    // The total energy (potential per particle x N plus kinetic) of
+    // every production row stays within a fraction of a percent of
+    // its first value: the conserved quantity of NVE.
+    let total = |row: &[f64]| row[2] * 108.0 + row[5];
+    let first = total(&rows[0]);
+    for row in &rows {
+        let e = total(row);
+        assert!(
+            (e - first).abs() < 5.0e-3 * first.abs(),
+            "total energy {e} vs {first}"
+        );
+        assert!(row[6] > 0.0, "the temperature is positive");
+    }
+    assert!(r.stdout.contains("timesteps_per_second"));
+    assert!(r.stdout.contains("temperature_K"));
+    // The averages table carries the kinetic columns too.
+    let (header, _) = r.csv("averages.csv");
+    assert_eq!(
+        header,
+        [
+            "box",
+            "energy_K",
+            "virial_K",
+            "pressure_Pa",
+            "density_per_A3",
+            "volume_A3",
+            "npart",
+            "kinetic_energy_K",
+            "temperature_K"
+        ]
+    );
+    // The record holds the time step and none of the trial moves.
+    let record = r.recorded_input();
+    assert_eq!(record["TimeStep"], 1.0);
+    assert!(record.get("EquilibrationTimeStep").is_none());
+    for key in ["AdjustMoveSizes", "GibbsSwapProbability"] {
+        assert!(record.get(key).is_none(), "{key}");
+    }
+    for key in ["TranslationProbability", "MaximumDisplacement"] {
+        assert!(record["Systems"][0].get(key).is_none(), "{key}");
+    }
+    // The same seed repeats the trajectory.
+    let again = run("md_nve_repeat", &md);
+    assert_eq!(r.csv("results.csv"), again.csv("results.csv"));
+}
+
+#[test]
+fn md_nvt_and_npt_are_not_implemented_yet() {
+    for ensemble in ["NVT", "NPT"] {
+        let mut patch = json!({
+            "SimulationType": "MolecularDynamics",
+            "Ensemble": ensemble,
+            "TimeStep": 1.0
+        });
+        if ensemble == "NPT" {
+            patch["Systems"] = json!([{ "ExternalPressure": 1.0e5 }]);
+        }
+        let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
+        let stderr = run_failing(&format!("md_{ensemble}"), &text, &[]);
+        assert!(
+            stderr.contains("not yet implemented"),
+            "{ensemble}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn bad_input_is_reported() {
     let check = |name: &str, text: &str, args: &[&str], needle: &str| {
         let stderr = run_failing(name, text, args);

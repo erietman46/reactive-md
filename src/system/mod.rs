@@ -58,6 +58,11 @@ pub struct System {
     /// [`System::compute_forces`](crate::md::forces), empty in
     /// MonteCarlo).
     pub force: Vec<[f64; 3]>,
+    /// The largest per-axis drift of one time step seen so far
+    /// (molecular dynamics): the delta the neighbor-list skin is
+    /// built for. It only grows, so the skin policy stays put between
+    /// rebuilds.
+    pub md_drift: f64,
     /// The pressure of the volume changes in Kelvin / Angstrom^3.
     pub pressure: f64,
     /// The moves within this box.
@@ -97,6 +102,7 @@ impl System {
             vcoord: 0.0,
             cn_touched: Vec::new(),
             force: Vec::new(),
+            md_drift: 0.0,
             pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
             volume_change: TrialMove::new(0.0, 0.0),

@@ -17,6 +17,9 @@ pub struct Ensemble {
     pub beta: f64,
     /// The MT19937 random number generator.
     pub rng: Mt,
+    /// Whether this run is molecular dynamics (the velocity-Verlet
+    /// integrator of `crate::md`) instead of MonteCarlo (trial moves).
+    pub md: bool,
     /// The moves between the boxes (Gibbs).
     pub gibbs_volume_change: TrialMove,
     pub gibbs_swap: TrialMove,
@@ -35,6 +38,7 @@ impl Ensemble {
             components: components.to_vec(),
             beta: 1.0 / temp,
             rng: Mt::new(seed),
+            md: false,
             gibbs_volume_change: TrialMove::new(0.0, 0.0),
             gibbs_swap: TrialMove::new(0.0, 0.0),
         }

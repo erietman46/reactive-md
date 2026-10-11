@@ -4,7 +4,9 @@
 //! (`report.rs`).
 //!
 //! A cycle is max(20, number of particles) trial moves, each drawn with
-//! the normalized move probabilities. Then, once per cycle: during the
+//! the normalized move probabilities; a molecular dynamics run steps
+//! the NVE integrator (`crate::md`) once per cycle instead. Then, once
+//! per cycle: during the
 //! initialization (equilibration) cycles the step adjustment
 //! (`AdjustMoveSizes`) and an `equilibration` row (every
 //! `EquilibrationFrequency`-th); during the production cycles the
@@ -97,7 +99,8 @@ fn read_restart(ens: &mut Ensemble, file: &str) {
 
 /// The columns of the `equilibration` and `results` tables: per box the
 /// density, the energy per particle, the virial, the pressure and (Kick
-/// potentials) the mean coordination number.
+/// potentials) the mean coordination number; a molecular dynamics run
+/// adds the kinetic energy and the instantaneous temperature.
 fn results_table(ens: &Ensemble) -> Table {
     let mut names = vec!["cycle".to_string()];
     let mut quantities = vec![
@@ -106,6 +109,9 @@ fn results_table(ens: &Ensemble) -> Table {
         "virial_box{}_K",
         "pressure_box{}_Pa",
     ];
+    if ens.md {
+        quantities.extend(["kinetic_energy_box{}_K", "temperature_box{}_K"]);
+    }
     if ens.systems[0].coordination.is_some() {
         quantities.push("coordination_box{}");
     }
@@ -125,11 +131,18 @@ fn results_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
             .map(|s| s.etotal / 0.5f64.max(s.npart() as f64)),
     );
     row.extend(ens.systems.iter().map(crate::system::System::virial));
-    row.extend(
-        ens.systems
-            .iter()
-            .map(|s| units::kelvin_per_a3_to_pressure_pa(s.pressure(ens.beta))),
-    );
+    row.extend(ens.systems.iter().map(|s| {
+        let pressure = if ens.md {
+            s.md_pressure()
+        } else {
+            s.pressure(ens.beta)
+        };
+        units::kelvin_per_a3_to_pressure_pa(pressure)
+    }));
+    if ens.md {
+        row.extend(ens.systems.iter().map(crate::system::System::ekin));
+        row.extend(ens.systems.iter().map(crate::system::System::temperature));
+    }
     if ens.systems[0].coordination.is_some() {
         row.extend(
             ens.systems
@@ -145,6 +158,7 @@ fn results_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
 fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let mut ens = build_ensemble(settings, seed);
+    ens.md = input.simulation_type == SimulationType::MolecularDynamics;
     if input.initialize_from_scratch {
         let counts: Vec<usize> = input
             .components
@@ -195,33 +209,48 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 /// that does not fit the input.
 pub fn run(settings: &Settings) {
     let input = &settings.input;
-    if input.simulation_type == SimulationType::MolecularDynamics {
-        unimplemented!("MolecularDynamics runs are not yet implemented");
-    }
+    let md = input.simulation_type == SimulationType::MolecularDynamics;
     let seed = input.random_seed.unwrap_or_else(time_seed);
     let json = input.record(seed);
     report::header("Input");
     println!("{json}");
 
     let mut ens = initial_ensemble(settings, seed);
+    if md {
+        // The integrator starts from the forces of the initial state.
+        for sys in &mut ens.systems {
+            sys.compute_forces();
+        }
+    }
     report::header("Initial State");
     report::print_state(&ens);
 
     let mut output = create_output(input, &ens, json);
     let mut samplers = Samplers::new(input, &ens);
     let mut block = report::BlockAverages::new(&ens, input.print_frequency);
+    // A molecular dynamics cycle is one time step; the equilibration
+    // cycles run their own time step.
+    let dt_prod = input.time_step.unwrap_or_default();
+    let dt_equil = input.equilibration_time_step.unwrap_or(dt_prod);
 
     let mut clock = std::time::Instant::now();
     let ninit = input.number_of_initialization_cycles;
     for cycle in 1..=input.number_of_cycles {
-        for _ in 0..20.max(ens.npart()) {
-            if let Some(mv) = ens.select_move() {
-                ens.attempt(mv);
-            }
-        }
         let equilibration = cycle <= ninit;
-        if equilibration && input.adjust_move_sizes {
-            ens.adjust_steps();
+        if md {
+            let dt = if equilibration { dt_equil } else { dt_prod };
+            for sys in &mut ens.systems {
+                sys.verlet_step(dt);
+            }
+        } else {
+            for _ in 0..20.max(ens.npart()) {
+                if let Some(mv) = ens.select_move() {
+                    ens.attempt(mv);
+                }
+            }
+            if equilibration && input.adjust_move_sizes {
+                ens.adjust_steps();
+            }
         }
         for sys in &mut ens.systems {
             sys.vcoord = sys.coordination_virial();
@@ -250,8 +279,12 @@ pub fn run(settings: &Settings) {
         if cycle == ninit {
             report::header("Equilibration");
             let seconds = clock.elapsed().as_secs_f64();
-            report::print_moves(&ens, seconds, ninit, input.adjust_move_sizes);
-            ens.reset_move_counts();
+            if md {
+                report::print_timesteps(seconds, ninit);
+            } else {
+                report::print_moves(&ens, seconds, ninit, input.adjust_move_sizes);
+                ens.reset_move_counts();
+            }
             clock = std::time::Instant::now();
         }
     }
@@ -272,8 +305,12 @@ pub fn run(settings: &Settings) {
     output.finish(&tables, input.output_format.csv());
     write_final_coordinates(&ens, &input.final_coordinate_file);
 
-    report::header("Moves");
-    report::print_moves(&ens, seconds, input.number_of_cycles - ninit, false);
+    report::header(if md { "Timesteps" } else { "Moves" });
+    if md {
+        report::print_timesteps(seconds, input.number_of_cycles - ninit);
+    } else {
+        report::print_moves(&ens, seconds, input.number_of_cycles - ninit, false);
+    }
     report::header("Final State");
     report::print_state(&ens);
     report::header("Energy Check");

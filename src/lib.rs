@@ -11,7 +11,7 @@
 //! | `coordination` | the coordination penalty of the Kick potentials            |
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
 //! | `energy`       | the energies of one particle and of a box                  |
-//! | `md`           | molecular dynamics: the pair forces of the potentials      |
+//! | `md`           | molecular dynamics: the pair forces and the NVE integrator |
 //! | `moves`        | the trial moves and the Metropolis test                    |
 //! | `sampling`     | the averages, Widom, radial and density histograms         |
 //! | `io`           | coordinate files, tables, the output files of a run        |

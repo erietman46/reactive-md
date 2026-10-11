@@ -74,7 +74,7 @@ A `Systems` entry also holds `BoxLengths` (cubic) and
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `Name` | required | letters, digits, `_`, `-`; the atom name of the coordinate files |
+| `Name` | required | non-empty and unique; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration, spread over the boxes by volume |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
@@ -244,11 +244,11 @@ README as its front page.
 src/
 ├── main.rs            the binary: input.json -> simulation::run
 ├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout
-├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials
+├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
 ├── potentials/        one module per potential: parameters + precomputed kernel
 ├── coordination/      the coordination penalty of the Kick potentials
-├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs
+├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f)
 ├── moves/             one file per move; accept.rs the Metropolis test (accept.f)
 ├── sampling/          averages, widom, radial, density_histogram
@@ -258,7 +258,11 @@ src/
 tests/                 e2e.rs, memory.rs
 benches/               mc.rs, fortran_comparison.rs
 examples/              example inputs; fortran-comparison/ the comparison cases
-FORTRAN_SMIT_VLUGT/    the reference FORTRAN code
+FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports
+FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment
+input.schema.json      the JSON Schema of input.json (generated, see the input reference)
+.cargo/config.toml     the `cargo clippy-all` alias
+.cargo-husky/hooks/    the pre-commit and pre-push hooks
 ```
 
 ## Design

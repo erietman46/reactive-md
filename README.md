@@ -243,7 +243,10 @@ cargo bench --bench fortran_comparison -- 5 nvt   # 5 runs of one case
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`:
 argon at liquid density (1024, 2048 particles; 256 in a 40 A box where
-the Verlet list is on) and KickMorse. `benches/fortran_comparison.rs`
+the Verlet list is on) and KickMorse; the molecular dynamics
+benchmarks `forces` (one force pass) and `verlet_step` (one 1 fs
+velocity-Verlet step) run the Lennard-Jones and Wang-Frenkel argon
+workloads. `benches/fortran_comparison.rs`
 runs the cases of `examples/fortran-comparison/` with the FORTRAN code
 (`gfortran -O3`, its `Input` generated from the case's `input.json`) and
 with this code at every `MaxWalkLevel`, and tabulates the wall times.

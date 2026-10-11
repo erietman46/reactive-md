@@ -26,7 +26,8 @@ cargo build --release
 The input file is the only argument; `examples/` holds one input per use
 case (argon in every ensemble, an argon-xenon mixture, the two Kick
 potentials, NVE molecular dynamics with the Lennard-Jones and the
-Wang-Frenkel potential).
+Wang-Frenkel potential, the argon-xenon mixture with the hybrid MC/MD
+move).
 
 ## Input reference
 
@@ -59,7 +60,7 @@ amu. The smallest input:
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the initialization cycles (molecular dynamics) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
-| `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2) |
+| `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
 | `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
@@ -77,7 +78,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 | Key | Where | Default | Move |
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
-| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight), accepted on the total energy; every ensemble, Lennard-Jones and Wang-Frenkel (the Kick potentials have no force kernel yet) |
+| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones and Wang-Frenkel (the Kick potentials have no force kernel yet) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |

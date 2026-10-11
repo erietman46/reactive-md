@@ -20,6 +20,18 @@ use crate::moves::accept::accept;
 use crate::random::selectint;
 use crate::system::Ensemble;
 
+/// The acceptance the hybrid time step adjusts towards: near the
+/// optimum 0.651 of hybrid Monte Carlo (Beskos et al., Bernoulli 19,
+/// 2013), above the 50% of the single-particle moves.
+pub const HYBRID_TARGET_ACCEPTANCE: f64 = 0.65;
+
+/// The hybrid trials of one adjustment window: the move is expensive
+/// and rare, so the window is far shorter than [`MIN_TRIALS`] (the
+/// acceptance of 100 trials is known to about 5%).
+///
+/// [`MIN_TRIALS`]: crate::moves::MIN_TRIALS
+pub const HYBRID_MIN_TRIALS: u64 = 100;
+
 /// Acceptance rule of the hybrid move: `exp(-beta (H_new - H_old))`,
 /// with `H` the total energy (potential plus kinetic) - the quantity
 /// the NVE trajectory conserves.
@@ -29,6 +41,22 @@ pub fn hybrid_md_factor(beta: f64, hnew: f64, hold: f64) -> f64 {
 }
 
 impl Ensemble {
+    /// Adjust the hybrid time step of every box towards
+    /// [`HYBRID_TARGET_ACCEPTANCE`], once its window holds more than
+    /// [`HYBRID_MIN_TRIALS`] trials; the acceptance bounds it, so no
+    /// cap. Called in the initialization cycles only
+    /// (`AdjustMoveSizes`): a time step that changed during the
+    /// production would break detailed balance.
+    pub fn adjust_hybrid_md(&mut self) {
+        for sys in &mut self.systems {
+            sys.hybrid_mc.adjust_towards(
+                HYBRID_TARGET_ACCEPTANCE,
+                HYBRID_MIN_TRIALS,
+                f64::INFINITY,
+            );
+        }
+    }
+
     /// One hybrid Monte Carlo/molecular dynamics trial move on box
     /// `isys`: Boltzmann velocities for the whole box, `1..=nmax` NVE
     /// time steps of `hybrid_mc.max_step` fs (the length drawn
@@ -87,7 +115,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::hybrid_md_factor;
+    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_md_factor};
     use crate::potentials::ForceField;
     use crate::system::Component;
     use crate::system::distance;
@@ -108,6 +136,72 @@ mod tests {
                 150.0,
             ),
         ]
+    }
+
+    #[test]
+    fn the_time_step_adjusts_towards_65_percent_acceptance() {
+        let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 1);
+        let set = |s: &mut crate::system::Ensemble, accepted: u64, trials: u64| {
+            let m = &mut s.systems[0].hybrid_mc;
+            *m = crate::moves::TrialMove::new(1.0, 2.0);
+            for i in 0..trials {
+                m.record(i < accepted);
+            }
+        };
+        // Exactly on target: the step stays, the window restarts.
+        set(&mut s, 65, 100 + 1);
+        s.systems[0].hybrid_mc.window = [65 * 101, 100 * 101];
+        s.adjust_hybrid_md();
+        assert_eq!(s.systems[0].hybrid_mc.max_step, 2.0);
+        assert_eq!(s.systems[0].hybrid_mc.adjustments, 1);
+        // Every trial accepted: up by 1 / 0.65.
+        set(&mut s, 101, 101);
+        s.adjust_hybrid_md();
+        let up = s.systems[0].hybrid_mc.max_step;
+        assert!((up - 2.0 / HYBRID_TARGET_ACCEPTANCE).abs() < 1e-12, "{up}");
+        // Every trial rejected: halved (the clamp).
+        set(&mut s, 0, 101);
+        s.adjust_hybrid_md();
+        assert_eq!(s.systems[0].hybrid_mc.max_step, 1.0);
+        // Not before the window is full.
+        set(&mut s, 0, HYBRID_MIN_TRIALS);
+        s.adjust_hybrid_md();
+        assert_eq!(s.systems[0].hybrid_mc.max_step, 2.0);
+        // Through adjust_steps, as the run calls it.
+        set(&mut s, 101, 101);
+        s.adjust_steps();
+        assert!(s.systems[0].hybrid_mc.max_step > 2.0);
+    }
+
+    #[test]
+    fn the_adjustment_reaches_the_target_acceptance() {
+        // The Lennard-Jones fluid from a far too large and a far too
+        // small time step: after the adjustment the acceptance of a
+        // fixed time step is near 65%.
+        for start in [1000.0, 1.0] {
+            let mut s = ensemble(&[lj()], &[&[60]], 14.0, 1.0, 3);
+            s.systems[0].hybrid_mc.max_step = start;
+            s.systems[0].hybrid_mc_steps = 3;
+            // Up by at most 1 / 0.65 per window, so 80 windows.
+            for _ in 0..80 {
+                for _ in 0..=HYBRID_MIN_TRIALS {
+                    s.hybrid_md(0);
+                }
+                s.adjust_hybrid_md();
+            }
+            let before = s.systems[0].hybrid_mc;
+            for _ in 0..2000 {
+                s.hybrid_md(0);
+            }
+            let after = s.systems[0].hybrid_mc;
+            let acceptance = (after.accepted - before.accepted) as f64
+                / (after.attempted - before.attempted) as f64;
+            assert!(
+                (0.55..0.75).contains(&acceptance),
+                "start {start} fs: acceptance {acceptance} at {} fs",
+                after.max_step
+            );
+        }
     }
 
     #[test]

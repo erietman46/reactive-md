@@ -230,8 +230,9 @@ pub struct SystemInput {
     /// `HybridMCTimeStep` fs, accepted on the total energy. Default 0.
     #[serde(default, rename = "HybridMCProbability")]
     pub hybrid_mc_probability: f64,
-    /// The time step of the hybrid move in fs; required when
-    /// `HybridMCProbability` is positive.
+    /// The (initial) time step of the hybrid move in fs; required when
+    /// `HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it
+    /// towards 65% acceptance during the initialization cycles.
     #[serde(
         default,
         rename = "HybridMCTimeStep",

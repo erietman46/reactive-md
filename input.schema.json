@@ -519,7 +519,7 @@
           "default": 0.0
         },
         "HybridMCTimeStep": {
-          "description": "The time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive.",
+          "description": "The (initial) time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the initialization cycles.",
           "type": [
             "number",
             "null"

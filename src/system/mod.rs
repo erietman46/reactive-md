@@ -70,7 +70,8 @@ pub struct System {
     pub translation: TrialMove,
     /// The hybrid Monte Carlo/molecular dynamics move of this box: the
     /// weight in the selection, the time step in fs in `max_step`
-    /// (fixed, never adjusted), and its acceptance counts.
+    /// (adjusted towards 65% acceptance in the initialization cycles),
+    /// and its acceptance counts.
     pub hybrid_mc: TrialMove,
     /// The maximum number of time steps of the hybrid move: the move
     /// draws its length uniformly from `1..=this`.

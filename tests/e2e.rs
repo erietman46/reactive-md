@@ -862,20 +862,32 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
     let hybrid = json!({ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 3 } ] });
     // NVT: alongside the translations, one hybrid_mc row per phase of
     // the moves report, attempted and accepted, the time step as its
-    // maximum step.
+    // maximum step: adjusted in the equilibration (about 700 hybrid
+    // trials, windows of 100), kept in the production.
+    let hybrid_rows = |r: &Run| -> Vec<Vec<String>> {
+        r.stdout
+            .lines()
+            .filter(|l| l.starts_with("hybrid_mc"))
+            .map(|l| l.split_whitespace().map(String::from).collect())
+            .collect()
+    };
     let r = run("hybrid_nvt", &input(BASE, &hybrid));
-    let rows: Vec<Vec<&str>> = r
-        .stdout
-        .lines()
-        .filter(|l| l.starts_with("hybrid_mc"))
-        .map(|l| l.split_whitespace().collect())
-        .collect();
+    let rows = hybrid_rows(&r);
     assert_eq!(rows.len(), 2, "one row per phase\n{}", r.stdout);
     for row in &rows {
         assert!(row[2].parse::<u64>().unwrap() > 0, "attempted: {row:?}");
         assert!(row[3].parse::<u64>().unwrap() > 0, "accepted: {row:?}");
-        assert_eq!(row[5], "1", "the time step in the max_step column: {row:?}");
     }
+    // move, box, attempted, accepted, acceptance_percent, max_step,
+    // adjustments
+    assert!(rows[0][6].parse::<u64>().unwrap() > 0, "{:?}", rows[0]);
+    assert_ne!(rows[0][5], "1", "the time step was adjusted");
+    assert_eq!(rows[1][5], rows[0][5], "the production keeps it");
+    // Without AdjustMoveSizes the time step stays.
+    let mut fixed = hybrid.clone();
+    merge(&mut fixed, &json!({ "AdjustMoveSizes": false }));
+    let rows = hybrid_rows(&run("hybrid_nvt_fixed", &input(BASE, &fixed)));
+    assert!(rows.iter().all(|row| row[5] == "1"), "{rows:?}");
     assert_eq!(
         r.recorded_input()["Systems"][0]["HybridMCProbability"],
         json!(0.5)

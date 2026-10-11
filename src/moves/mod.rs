@@ -17,8 +17,8 @@
 //! in the `Ensemble`. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
-//! hybrid MD move keeps its time step fixed (its `TrialMove` `max_step`
-//! holds it, unadjusted). The Metropolis test is `accept.rs`
+//! hybrid MD move adjusts its time step (its `TrialMove` `max_step`)
+//! towards 65% acceptance instead. The Metropolis test is `accept.rs`
 //! (`accept.f`).
 
 use crate::system::Ensemble;
@@ -89,8 +89,16 @@ impl TrialMove {
     /// 2 x acceptance of the window, clamped to `[0.5, 2]` and capped at
     /// `cap`, once the window holds more than [`MIN_TRIALS`] trials.
     pub fn adjust(&mut self, cap: f64) {
-        if self.window[1] > MIN_TRIALS {
-            let factor = (2.0 * self.window[0] as f64 / self.window[1] as f64).clamp(0.5, 2.0);
+        self.adjust_towards(0.5, MIN_TRIALS, cap);
+    }
+
+    /// Scale the step towards the acceptance `target`: by the window's
+    /// acceptance over `target`, clamped to `[0.5, 2]` and capped at
+    /// `cap`, once the window holds more than `min_trials` trials.
+    pub fn adjust_towards(&mut self, target: f64, min_trials: u64, cap: f64) {
+        if self.window[1] > min_trials {
+            let acceptance = self.window[0] as f64 / self.window[1] as f64;
+            let factor = (acceptance / target).clamp(0.5, 2.0);
             self.max_step = (factor * self.max_step).min(cap);
             self.window = [0; 2];
             self.adjustments += 1;
@@ -165,10 +173,11 @@ impl Ensemble {
         }
     }
 
-    /// Adjust every maximum step towards 50% acceptance (once per
-    /// initialization cycle), each move with the cap of its own file.
+    /// Adjust every maximum step towards its target acceptance (once per
+    /// initialization cycle), each move with the rule of its own file.
     pub fn adjust_steps(&mut self) {
         self.adjust_translation();
+        self.adjust_hybrid_md();
         self.adjust_volume_change();
         self.adjust_gibbs_volume_change();
     }

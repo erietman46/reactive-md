@@ -104,7 +104,7 @@ impl LjKernel {
     /// `c (r_i - r_j)` and its partner's the mirror. `(0, 0, 0)` at
     /// and beyond the cut-off.
     #[inline]
-    pub fn forces(&self, r2: f64) -> (f64, f64, f64) {
+    pub fn forces_energy_virial(&self, r2: f64) -> (f64, f64, f64) {
         if r2 < self.rcutsq {
             let inv2 = 1.0 / r2;
             let inv6 = inv2 * inv2 * inv2;
@@ -183,7 +183,7 @@ mod tests {
         ] {
             let k = lj.kernel();
             for r in [0.9, 1.0, 1.12, 1.5, 2.0, 2.4].map(|x| x * lj.sigma) {
-                let (c, u, vir) = k.forces(r * r);
+                let (c, u, vir) = k.forces_energy_virial(r * r);
                 let x = (lj.sigma / r).powi(6);
                 let force = 24.0 * lj.epsilon * (2.0 * x * x - x) / r;
                 let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * lj.epsilon * (1.0 + b.abs());
@@ -194,7 +194,7 @@ mod tests {
         }
         // Zero at and beyond the cut-off.
         let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
-        assert_eq!(k.forces(k.rcutsq), (0.0, 0.0, 0.0));
-        assert_eq!(k.forces(81.0), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces_energy_virial(k.rcutsq), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces_energy_virial(81.0), (0.0, 0.0, 0.0));
     }
 }

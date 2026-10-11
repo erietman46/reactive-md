@@ -116,7 +116,7 @@ impl WfKernel {
     /// `c (r_i - r_j)` and its partner's the mirror. `(0, 0, 0)` at
     /// and beyond the cut-off.
     #[inline]
-    pub fn forces(&self, r2: f64) -> (f64, f64, f64) {
+    pub fn forces_energy_virial(&self, r2: f64) -> (f64, f64, f64) {
         if r2 < self.rcutsq {
             let inv2 = 1.0 / r2;
             let s2 = self.sigma2 * inv2;
@@ -217,7 +217,7 @@ mod tests {
         let wf = WangFrenkel::new(119.8, 3.405, 6.0);
         let k = wf.kernel();
         for r in [2.0, 3.0, 3.405, 4.0, 5.0, 5.9] {
-            let (c, u, vir) = k.forces(r * r);
+            let (c, u, vir) = k.forces_energy_virial(r * r);
             let h = 1e-6 * r;
             let du = (k.energy_virial((r + h) * (r + h)).1 - k.energy_virial((r - h) * (r - h)).1)
                 / (2.0 * h);
@@ -226,7 +226,7 @@ mod tests {
             assert!((vir - k.energy_virial(r * r).0).abs() < 1e-9 * wf.epsilon);
         }
         // Zero at and beyond the cut-off.
-        assert_eq!(k.forces(36.0), (0.0, 0.0, 0.0));
-        assert_eq!(k.forces(40.0), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces_energy_virial(36.0), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces_energy_virial(40.0), (0.0, 0.0, 0.0));
     }
 }

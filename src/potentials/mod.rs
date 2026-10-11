@@ -148,21 +148,21 @@ impl PairPotential {
 
     /// The pair force coefficient, energy and virial `(c, upot, vir)`
     /// in Kelvin at the squared distance `r2` (each kernel's own
-    /// `forces`): `c = -dU/dr / r` in K/Angstrom^2, so the force on
-    /// one particle of the pair is `c (r_i - r_j)` and its partner's
-    /// the mirror; the energy is the shifted or unshifted potential
-    /// the energy kernel evaluates and the virial `-r dU/dr`.
-    /// `(0, 0, 0)` at and beyond the cut-off.
+    /// `forces_energy_virial`): `c = -dU/dr / r` in K/Angstrom^2, so
+    /// the force on one particle of the pair is `c (r_i - r_j)` and
+    /// its partner's the mirror; the energy is the shifted or
+    /// unshifted potential the energy kernel evaluates and the virial
+    /// `-r dU/dr`. `(0, 0, 0)` at and beyond the cut-off.
     ///
     /// # Panics
     ///
     /// On a Kick potential (no force kernel yet).
     #[inline]
-    pub fn forces(&self, r2: f64) -> (f64, f64, f64) {
+    pub fn forces_energy_virial(&self, r2: f64) -> (f64, f64, f64) {
         match self {
-            PairPotential::LennardJones(k) => k.forces(r2),
-            PairPotential::WangFrenkel(k) => k.forces(r2),
-            PairPotential::Kick(k) => k.forces(r2),
+            PairPotential::LennardJones(k) => k.forces_energy_virial(r2),
+            PairPotential::WangFrenkel(k) => k.forces_energy_virial(r2),
+            PairPotential::Kick(k) => k.forces_energy_virial(r2),
         }
     }
 }

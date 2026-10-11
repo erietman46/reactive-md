@@ -1,9 +1,9 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "Argon vapour-liquid coexistence in the Gibbs ensemble at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored)",
+  "Description": "Argon vapour-liquid coexistence in the Gibbs ensemceble at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored)",
   "Ensemble": "Gibbs",
-  "NumberOfCycles": 1000,
-  "NumberOfInitializationCycles": 100,
+  "NumberOfCycles": 30000,
+  "NumberOfInitializationCycles": 1200,
   "InitializeFromScratch": true,
   "FinalCoordinateFile": "coordnew.pdb",
   "TrajectoryFile": "traject.pdb",

@@ -56,6 +56,9 @@ input_enum! {
     /// The kind of simulation.
     pub enum SimulationType {
         MonteCarlo = "MonteCarlo",
+        /// Molecular dynamics: every cycle is one time step of the
+        /// integrator (`Ensemble`: NVE).
+        MolecularDynamics = "MolecularDynamics",
     }
 }
 
@@ -63,6 +66,9 @@ input_enum! {
     /// The statistical-mechanical ensemble: the number of boxes and the
     /// trial moves that run.
     pub enum EnsembleKind {
+        /// One box of fixed volume: molecular dynamics at conserved
+        /// energy; no Monte Carlo run.
+        Nve = "NVE",
         /// One box of fixed volume: translations.
         Nvt = "NVT",
         /// One box at `ExternalPressure`: translations and volume changes.

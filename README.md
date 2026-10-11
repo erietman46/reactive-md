@@ -1,4 +1,4 @@
-# mc — Monte Carlo in the NVT, NPT and Gibbs ensembles
+# mc — Monte Carlo in the NVT, NPT and Gibbs ensembles, and NVE molecular dynamics
 
 A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
 (`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones and
@@ -16,7 +16,7 @@ cargo build --release
 
 The input file is the only argument; `examples/` holds one input per use
 case (argon in every ensemble, an argon-xenon mixture, the two Kick
-potentials).
+potentials, NVE molecular dynamics).
 
 ## Input reference
 
@@ -41,11 +41,13 @@ amu. The smallest input:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `SimulationType` | required | `MonteCarlo` |
+| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` |
 | `Description` | none | free text, printed and recorded |
-| `Ensemble` | required | `NVT`, `NPT` or `Gibbs` |
-| `NumberOfCycles` | required | at least 100, the equilibration included; a cycle is max(20, N) trial moves |
+| `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
+| `NumberOfCycles` | required | at least 100, the equilibration included; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfInitializationCycles` | required | the equilibration cycles at the start of the run: the step adjustment, no sampling |
+| `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
+| `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the initialization cycles (molecular dynamics) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
@@ -59,6 +61,8 @@ The move probabilities are relative weights, normalized over every move
 of every box. A box's moves are keys of its `Systems` entry; the moves
 between the two Gibbs boxes are keys of the run. A key of a move the
 ensemble does not run is ignored and dropped from the input record.
+Molecular dynamics runs no trial move: every move key is ignored and
+dropped, and MonteCarlo needs `MaximumDisplacement`.
 
 | Key | Where | Default | Move |
 |-----|-------|---------|------|

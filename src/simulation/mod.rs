@@ -17,7 +17,7 @@
 pub mod init;
 pub mod report;
 
-use crate::input::{Settings, SimulationInput};
+use crate::input::{Settings, SimulationInput, SimulationType};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
@@ -43,7 +43,10 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
         sys.max_walk_level = input.max_walk_level;
         sys.pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
-        sys.translation = TrialMove::new(s.translation_probability, s.maximum_displacement);
+        sys.translation = TrialMove::new(
+            s.translation_probability,
+            s.maximum_displacement.unwrap_or(0.0),
+        );
         sys.volume_change = TrialMove::new(s.volume_change_probability, s.maximum_volume_change);
     }
     ens.gibbs_volume_change = TrialMove::new(
@@ -189,6 +192,9 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 /// that does not fit the input.
 pub fn run(settings: &Settings) {
     let input = &settings.input;
+    if input.simulation_type == SimulationType::MolecularDynamics {
+        unimplemented!("MolecularDynamics runs are not yet implemented");
+    }
     let seed = input.random_seed.unwrap_or_else(time_seed);
     let json = input.record(seed);
     report::header("Input");

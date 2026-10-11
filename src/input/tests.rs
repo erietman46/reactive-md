@@ -52,6 +52,21 @@ fn settings(text: &str) -> Settings {
         .expect("valid input")
 }
 
+/// A minimal NVE molecular dynamics input.
+const MD: &str = r#"{
+    "SimulationType": "MolecularDynamics",
+    "Ensemble": "NVE",
+    "NumberOfCycles": 1000,
+    "NumberOfInitializationCycles": 100,
+    "TimeStep": 1.0,
+    "Systems": [
+        { "BoxLengths": [8.0, 8.0, 8.0], "ExternalTemperature": 0.7 }
+    ],
+    "Components": [
+        { "Name": "LJ", "CreateNumberOfMolecules": 256 }
+    ]
+}"#;
+
 #[track_caller]
 fn expect_error(text: &str, needle: &str) {
     let err = serde_json::from_str::<SimulationInput>(text)
@@ -358,6 +373,97 @@ fn mixtures_need_unique_names_and_one_potential() {
 }
 
 #[test]
+fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
+    let s = settings(MD);
+    assert_eq!(s.input.ensemble, EnsembleKind::Nve);
+    assert_eq!(s.input.time_step, Some(1.0));
+    assert_eq!(s.input.equilibration_time_step, None);
+    for (text, needle) in [
+        (MD.replace(r#""TimeStep": 1.0,"#, ""), "Error TimeStep !!!"),
+        (
+            MD.replace("1.0", "-1.0"),
+            "Error TimeStep !!! Must be positive",
+        ),
+        (
+            MD.replace(
+                r#""TimeStep": 1.0,"#,
+                r#""TimeStep": 1.0, "EquilibrationTimeStep": 0.0,"#,
+            ),
+            "Error EquilibrationTimeStep !!!",
+        ),
+        (MD.replace("NVE", "NVT"), "not yet implemented"),
+        (MD.replace("NVE", "npt"), "not yet implemented"),
+        (MD.replace("NVE", "Gibbs"), "Error Ensemble !!!"),
+        (
+            MD.replace("MolecularDynamics", "MonteCarlo"),
+            "Error Ensemble !!! MonteCarlo has no NVE",
+        ),
+    ] {
+        expect_error(&text, needle);
+    }
+}
+
+#[test]
+fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
+    // Molecular dynamics: the time step is a setting of the run, the
+    // trial moves are not (even when the input sets them).
+    let mut with_moves = serde_json::from_str::<serde_json::Value>(MD).unwrap();
+    merge(
+        &mut with_moves,
+        &serde_json::from_str::<serde_json::Value>(
+            r#"{ "AdjustMoveSizes": false, "Systems": [ { "TranslationProbability": 2.0, "MaximumDisplacement": 1.0, "ExternalPressure": 1.0e5 } ] }"#,
+        )
+        .unwrap(),
+    );
+    let s = settings(&with_moves.to_string());
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(3)).unwrap();
+    assert_eq!(record["RandomSeed"], 3);
+    assert_eq!(record["TimeStep"], 1.0);
+    assert!(
+        record.get("EquilibrationTimeStep").is_none(),
+        "it defaults to TimeStep"
+    );
+    for key in ["AdjustMoveSizes", "GibbsSwapProbability"] {
+        assert!(
+            record.get(key).is_none(),
+            "{key} is unused in molecular dynamics"
+        );
+    }
+    for key in [
+        "TranslationProbability",
+        "MaximumDisplacement",
+        "ExternalPressure",
+        "VolumeChangeProbability",
+        "MaximumVolumeChange",
+    ] {
+        assert!(
+            record["Systems"][0].get(key).is_none(),
+            "{key} is unused in molecular dynamics"
+        );
+    }
+    // The record is a valid input that reproduces the run.
+    let again = serde_json::from_value::<SimulationInput>(record)
+        .unwrap()
+        .into_settings()
+        .unwrap();
+    assert_eq!(
+        (again.input.time_step, again.input.ensemble),
+        (Some(1.0), EnsembleKind::Nve)
+    );
+
+    // MonteCarlo with time steps set: not its settings.
+    let s = settings(&nvt_with(
+        r#"{ "TimeStep": 2.0, "EquilibrationTimeStep": 3.0 }"#,
+    ));
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(5)).unwrap();
+    assert!(
+        record.get("TimeStep").is_none() && record.get("EquilibrationTimeStep").is_none(),
+        "the time steps are unused in MonteCarlo"
+    );
+    assert_eq!(record["Systems"][0]["MaximumDisplacement"], 0.5);
+}
+
+#[test]
 fn example_inputs_validate() {
     for (name, text) in [
         ("nvt", include_str!("../../examples/nvt.json")),
@@ -366,6 +472,7 @@ fn example_inputs_validate() {
         ("mixture", include_str!("../../examples/mixture.json")),
         ("kick-morse", include_str!("../../examples/kick-morse.json")),
         ("kick-wf", include_str!("../../examples/kick-wf.json")),
+        ("md-nve", include_str!("../../examples/md-nve.json")),
     ] {
         let input: SimulationInput =
             serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));

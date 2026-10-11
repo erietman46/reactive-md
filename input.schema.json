@@ -38,7 +38,7 @@
       ]
     },
     "Ensemble": {
-      "description": "The ensemble: `NVT`, `NPT` or `Gibbs`.",
+      "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`\n(MolecularDynamics).",
       "$ref": "#/$defs/EnsembleKind"
     },
     "EquilibrationFrequency": {
@@ -47,6 +47,14 @@
       "format": "uint",
       "default": 1,
       "minimum": 0
+    },
+    "EquilibrationTimeStep": {
+      "description": "The time step in fs of the initialization cycles\n(MolecularDynamics); absent: `TimeStep`.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
     },
     "FinalCoordinateFile": {
       "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
@@ -82,7 +90,7 @@
       "default": "List"
     },
     "NumberOfCycles": {
-      "description": "The length of the run in cycles (at least 100). A cycle is\nmax(20, number of particles) trial moves.",
+      "description": "The length of the run in cycles (at least 100). A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
       "type": "integer",
       "format": "uint",
       "minimum": 0
@@ -141,7 +149,7 @@
       "minimum": 0
     },
     "SimulationType": {
-      "description": "The kind of simulation.",
+      "description": "The kind of simulation: `MonteCarlo` or `MolecularDynamics`.",
       "$ref": "#/$defs/SimulationType"
     },
     "Systems": {
@@ -150,6 +158,14 @@
       "items": {
         "$ref": "#/$defs/SystemInput"
       }
+    },
+    "TimeStep": {
+      "description": "The time step in fs of the production cycles (MolecularDynamics,\nmandatory; unused by MonteCarlo).",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
     },
     "TrajectoryFile": {
       "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
@@ -267,6 +283,11 @@
     "EnsembleKind": {
       "description": "The statistical-mechanical ensemble: the number of boxes and the\ntrial moves that run.",
       "oneOf": [
+        {
+          "description": "One box of fixed volume: molecular dynamics at conserved\nenergy; no Monte Carlo run.",
+          "type": "string",
+          "const": "NVE"
+        },
         {
           "description": "One box of fixed volume: translations.",
           "type": "string",
@@ -443,9 +464,18 @@
     },
     "SimulationType": {
       "description": "The kind of simulation.",
-      "type": "string",
-      "enum": [
-        "MonteCarlo"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "MonteCarlo"
+          ]
+        },
+        {
+          "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE).",
+          "type": "string",
+          "const": "MolecularDynamics"
+        }
       ]
     },
     "SystemInput": {
@@ -474,8 +504,11 @@
           "format": "double"
         },
         "MaximumDisplacement": {
-          "description": "The maximum displacement of a translation per axis in Angstrom; at\nmost the largest cut-off.",
-          "type": "number",
+          "description": "The maximum displacement of a translation per axis in Angstrom\n(MonteCarlo, required); at most the largest cut-off. Ignored by\nMolecularDynamics, which has no trial moves.",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double"
         },
         "MaximumVolumeChange": {
@@ -500,8 +533,7 @@
       "additionalProperties": false,
       "required": [
         "BoxLengths",
-        "ExternalTemperature",
-        "MaximumDisplacement"
+        "ExternalTemperature"
       ]
     },
     "WalkLevel": {

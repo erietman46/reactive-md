@@ -56,20 +56,30 @@ fn final_coordinate_file() -> String {
 // The on/off switches of the input are plain flags.
 #[allow(clippy::struct_excessive_bools)]
 pub struct SimulationInput {
-    /// The kind of simulation.
+    /// The kind of simulation: `MonteCarlo` or `MolecularDynamics`.
     pub simulation_type: SimulationType,
     /// Free text: the goal of the run or the material it models. Printed
     /// and recorded, never interpreted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The ensemble: `NVT`, `NPT` or `Gibbs`.
+    /// The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`
+    /// (MolecularDynamics).
     pub ensemble: EnsembleKind,
-    /// The length of the run in cycles (at least 100). A cycle is
-    /// max(20, number of particles) trial moves.
+    /// The length of the run in cycles (at least 100). A MonteCarlo
+    /// cycle is max(20, number of particles) trial moves; a
+    /// MolecularDynamics cycle is one time step.
     pub number_of_cycles: usize,
     /// The equilibration cycles at the start of the run: no sampling,
     /// and the step sizes adjust when `AdjustMoveSizes` is set.
     pub number_of_initialization_cycles: usize,
+    /// The time step in fs of the production cycles (MolecularDynamics,
+    /// mandatory; unused by MonteCarlo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_step: Option<f64>,
+    /// The time step in fs of the initialization cycles
+    /// (MolecularDynamics); absent: `TimeStep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equilibration_time_step: Option<f64>,
     /// The seed of the MT19937 random number generator; absent: from the
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,9 +218,11 @@ pub struct SystemInput {
     /// The weight of the translation. Default 1.
     #[serde(default = "unit_weight")]
     pub translation_probability: f64,
-    /// The maximum displacement of a translation per axis in Angstrom; at
-    /// most the largest cut-off.
-    pub maximum_displacement: f64,
+    /// The maximum displacement of a translation per axis in Angstrom
+    /// (MonteCarlo, required); at most the largest cut-off. Ignored by
+    /// MolecularDynamics, which has no trial moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_displacement: Option<f64>,
     /// The weight of the volume change (NPT). Default 0.
     #[serde(default)]
     pub volume_change_probability: f64,
@@ -274,6 +286,31 @@ impl SimulationInput {
     #[allow(clippy::too_many_lines, clippy::float_cmp)]
     pub fn validate(&self) -> Result<(), String> {
         let kind = self.ensemble;
+        let md = self.simulation_type == SimulationType::MolecularDynamics;
+        match (self.simulation_type, kind) {
+            (SimulationType::MonteCarlo, EnsembleKind::Nve) => {
+                return Err("Error Ensemble !!! MonteCarlo has no NVE ensemble".to_string());
+            }
+            (SimulationType::MolecularDynamics, EnsembleKind::Nvt) => {
+                return Err(
+                    "Error Ensemble !!! The NVT thermostat of molecular dynamics is not yet implemented"
+                        .to_string(),
+                );
+            }
+            (SimulationType::MolecularDynamics, EnsembleKind::Npt) => {
+                return Err(
+                    "Error Ensemble !!! The NPT thermostat of molecular dynamics is not yet implemented"
+                        .to_string(),
+                );
+            }
+            (SimulationType::MolecularDynamics, EnsembleKind::Gibbs) => {
+                return Err(
+                    "Error Ensemble !!! Molecular dynamics runs a single box, not the Gibbs ensemble"
+                        .to_string(),
+                );
+            }
+            _ => {}
+        }
         if self.systems.len() != kind.number_of_systems() {
             return Err(format!(
                 "Error Systems !!! The {kind} ensemble needs {} system(s), got {}",
@@ -291,6 +328,19 @@ impl SimulationInput {
             return Err(
                 "Error NumberOfInitializationCycles !!! At most NumberOfCycles".to_string(),
             );
+        }
+        if md {
+            let dt = self.time_step.ok_or_else(|| {
+                "Error TimeStep !!! Molecular dynamics needs the time step in fs".to_string()
+            })?;
+            if !dt.is_finite() || dt <= 0.0 {
+                return Err("Error TimeStep !!! Must be positive".to_string());
+            }
+            if let Some(dt) = self.equilibration_time_step
+                && (!dt.is_finite() || dt <= 0.0)
+            {
+                return Err("Error EquilibrationTimeStep !!! Must be positive".to_string());
+            }
         }
         for (key, frequency) in [
             ("PrintFrequency", self.print_frequency),
@@ -366,8 +416,6 @@ impl SimulationInput {
             }
             for (key, value) in [
                 ("ExternalPressure", sys.external_pressure),
-                ("TranslationProbability", sys.translation_probability),
-                ("MaximumDisplacement", sys.maximum_displacement),
                 ("VolumeChangeProbability", sys.volume_change_probability),
                 ("MaximumVolumeChange", sys.maximum_volume_change),
             ] {
@@ -375,15 +423,29 @@ impl SimulationInput {
                     return Err(format!("Error {key} !!! Must not be negative"));
                 }
             }
+            if !md {
+                let displacement = sys.maximum_displacement.ok_or_else(|| {
+                    "Error MaximumDisplacement !!! MonteCarlo needs the maximum displacement of the translations"
+                        .to_string()
+                })?;
+                for (key, value) in [
+                    ("TranslationProbability", sys.translation_probability),
+                    ("MaximumDisplacement", displacement),
+                ] {
+                    if value.is_nan() || value < 0.0 {
+                        return Err(format!("Error {key} !!! Must not be negative"));
+                    }
+                }
+                if displacement > max_cutoff {
+                    return Err(format!(
+                        "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
+                    ));
+                }
+            }
             if sys.maximum_volume_change > 0.4 * x.powi(3) {
                 return Err(format!(
                     "Error MaximumVolumeChange !!! At most 40% of the box volume {} A^3",
                     x.powi(3)
-                ));
-            }
-            if sys.maximum_displacement > max_cutoff {
-                return Err(format!(
-                    "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
                 ));
             }
         }
@@ -397,7 +459,7 @@ impl SimulationInput {
                 "Error GibbsMaximumVolumeChange !!! At most 40% of the smaller box volume {smallest} A^3"
             ));
         }
-        if self.normalized().move_weight() <= 0.0 {
+        if !md && self.normalized().move_weight() <= 0.0 {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());
         }
 
@@ -440,18 +502,27 @@ impl SimulationInput {
         Ok(())
     }
 
-    /// This input with the moves the ensemble does not run switched off.
+    /// This input with the moves the run does not run switched off.
     fn normalized(&self) -> SimulationInput {
         let mut input = self.clone();
         let kind = input.ensemble;
-        if kind != EnsembleKind::Npt {
+        if input.simulation_type == SimulationType::MolecularDynamics {
             for sys in &mut input.systems {
+                sys.translation_probability = 0.0;
                 sys.volume_change_probability = 0.0;
             }
-        }
-        if kind != EnsembleKind::Gibbs {
             input.gibbs_volume_change_probability = 0.0;
             input.gibbs_swap_probability = 0.0;
+        } else {
+            if kind != EnsembleKind::Npt {
+                for sys in &mut input.systems {
+                    sys.volume_change_probability = 0.0;
+                }
+            }
+            if kind != EnsembleKind::Gibbs {
+                input.gibbs_volume_change_probability = 0.0;
+                input.gibbs_swap_probability = 0.0;
+            }
         }
         input
     }
@@ -472,10 +543,12 @@ impl SimulationInput {
     /// frequencies of the samplers that are off by default, the
     /// frequencies of the other switched-off outputs, the restart file
     /// of a run built from scratch, the file and frequency of a run
-    /// without a trajectory. An off switch whose default is on stays
-    /// (it is a setting of the run); the applied defaults stay, so the
-    /// record is a valid input that reproduces the run, and a setting
-    /// absent from it played no part in the run.
+    /// without a trajectory, the trial moves and the step adjustment of
+    /// a molecular dynamics run, the time steps of a MonteCarlo run. An
+    /// off switch whose default is on stays (it is a setting of the
+    /// run); the applied defaults stay, so the record is a valid input
+    /// that reproduces the run, and a setting absent from it played no
+    /// part in the run.
     ///
     /// # Panics
     ///
@@ -498,6 +571,22 @@ impl SimulationInput {
                 .as_object_mut()
                 .expect("the input is an object")
                 .remove("GibbsSwapProbability");
+        }
+        // Molecular dynamics runs no trial move and no step adjustment;
+        // MonteCarlo runs no time steps.
+        let md = input.simulation_type == SimulationType::MolecularDynamics;
+        for (used, keys) in [
+            (md, &["TimeStep", "EquilibrationTimeStep"][..]),
+            (!md, &["AdjustMoveSizes"][..]),
+        ] {
+            if !used {
+                for key in keys {
+                    value
+                        .as_object_mut()
+                        .expect("the input is an object")
+                        .remove(*key);
+                }
+            }
         }
         for (used, keys) in [
             (
@@ -547,6 +636,14 @@ impl SimulationInput {
                     "VolumeChangeProbability",
                     "MaximumVolumeChange",
                 ] {
+                    system
+                        .as_object_mut()
+                        .expect("a system is an object")
+                        .remove(key);
+                }
+            }
+            if md {
+                for key in ["TranslationProbability", "MaximumDisplacement"] {
                     system
                         .as_object_mut()
                         .expect("a system is an object")

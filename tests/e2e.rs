@@ -344,6 +344,9 @@ fn every_output_is_written_in_both_formats() {
             .len(),
         108
     );
+    // A MonteCarlo run writes no velocities anywhere.
+    assert!(h5.dataset("input/initial_state/box1/vx_A_per_fs").is_err());
+    assert!(h5.dataset("final_state/box1/vx_A_per_fs").is_err());
     assert!(
         h5.dataset("radial_long/g")
             .unwrap()
@@ -705,6 +708,77 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         "{initial_temp} vs {expect}"
     );
     assert!(r.stdout.contains("\"RestartFile\": \"coordold.xyz\""));
+}
+
+#[test]
+fn the_final_state_group_holds_every_box() {
+    // A MonteCarlo Gibbs run: the final state of both boxes, one group
+    // each, with the names, positions, images and species; MonteCarlo
+    // writes no velocities.
+    let gibbs = run(
+        "final_state_gibbs",
+        &example(
+            "gibbs.json",
+            &json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 }),
+        ),
+    );
+    let h5 = gibbs.h5();
+    assert!(
+        h5.root()
+            .groups()
+            .unwrap()
+            .contains(&"final_state".to_string())
+    );
+    let mut total = 0;
+    for b in [1, 2] {
+        let npart = match &h5
+            .group(&format!("final_state/box{b}"))
+            .unwrap()
+            .attrs()
+            .unwrap()["npart"]
+        {
+            hdf5_pure::AttrValue::U64(n) => *n,
+            other => panic!("box{b}: {other:?}"),
+        };
+        total += npart;
+        let at = |what: &str| {
+            h5.dataset(&format!("final_state/box{b}/{what}"))
+                .unwrap_or_else(|e| panic!("box{b}: {e}"))
+        };
+        assert_eq!(at("name").read_string().unwrap().len(), npart as usize);
+        assert_eq!(at("x_A").read_f64().unwrap().len(), npart as usize);
+        assert_eq!(at("image_x").read_i64().unwrap().len(), npart as usize);
+        assert_eq!(at("species").read_i64().unwrap().len(), npart as usize);
+        assert!(
+            h5.dataset(&format!("final_state/box{b}/vx_A_per_fs"))
+                .is_err(),
+            "MonteCarlo writes no velocities"
+        );
+    }
+    assert_eq!(total, 256, "the boxes hold every particle");
+    // A molecular dynamics run writes the velocities of both states.
+    let md = run(
+        "final_state_md",
+        &input(
+            BASE,
+            &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 }),
+        ),
+    );
+    let h5 = md.h5();
+    let v0 = h5
+        .dataset("input/initial_state/box1/vx_A_per_fs")
+        .unwrap()
+        .read_f64()
+        .unwrap();
+    let v1 = h5
+        .dataset("final_state/box1/vx_A_per_fs")
+        .unwrap()
+        .read_f64()
+        .unwrap();
+    assert_eq!(v0.len(), 108);
+    assert!(v0.iter().all(|v| v.is_finite()));
+    assert_ne!(v0, v1, "the velocities evolved");
+    assert!(v0.iter().any(|v| *v != 0.0) && v1.iter().any(|v| *v != 0.0));
 }
 
 #[test]

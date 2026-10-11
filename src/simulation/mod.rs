@@ -321,7 +321,7 @@ pub fn run(settings: &Settings) {
         }
     }
     averages.print();
-    output.finish(&tables, input.output_format.csv());
+    output.finish(&ens, &tables, input.output_format.csv());
     write_final_coordinates(&ens, &input.final_coordinate_file);
 
     report::header(if md { "Timesteps" } else { "Moves" });

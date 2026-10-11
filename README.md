@@ -161,10 +161,14 @@ holds the exact numbers:
 ```text
 input                    attrs: json (the input record), code_version
   initial_state/box<k>   attrs: box_length_A, npart; x_A y_A z_A species
+                         (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 equilibration/<column>   the equilibration rows
 results/<column>         the production rows
 trajectory/box<k>        per frame: cycle, box_length_A, npart;
                          per particle of every frame: x_A y_A z_A image_x image_y image_z species
+final_state/box<k>       attrs: box_length_A, npart; per particle: name
+                         x_A y_A z_A image_x image_y image_z species
+                         (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 <table>/<column>         averages, widom, radial, radial_long, density_histogram
 ```
 

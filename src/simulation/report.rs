@@ -238,6 +238,18 @@ pub fn print_timesteps(seconds: f64, cycles: usize) {
     println!("wall_time_s          : {}", cell(seconds));
 }
 
+/// The first row of `table`, one `name : value` line per column.
+pub fn print_row_table(table: &Table) {
+    let width = table.names.iter().map(String::len).max().unwrap_or(0);
+    println!();
+    for (name, column) in table.names.iter().zip(&table.columns) {
+        println!(
+            "{name:<width$} : {}",
+            cell(column.first().copied().unwrap_or(f64::NAN))
+        );
+    }
+}
+
 /// The running block averages of the production, printed as a table
 /// with one line per block of `every` cycles: the cycle, then per box the
 /// mean density, energy, virial (pair plus coordination) and pressure

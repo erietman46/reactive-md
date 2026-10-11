@@ -89,6 +89,17 @@
       "$ref": "#/$defs/WalkLevel",
       "default": "List"
     },
+    "Nemd": {
+      "description": "Reverse non-equilibrium molecular dynamics in the production\n(MolecularDynamics, NVE): the shear viscosity (Müller-Plathe) or\nthe thermal conductivity (eHEX). Absent: none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NemdInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "NumberOfCycles": {
       "description": "The length of the run in cycles (at least 100). A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
       "type": "integer",
@@ -135,6 +146,18 @@
       ],
       "format": "uint32",
       "minimum": 0
+    },
+    "RescaleFrequency": {
+      "description": "The initialization cycles between two velocity rescalings.\nDefault 10.",
+      "type": "integer",
+      "format": "uint",
+      "default": 10,
+      "minimum": 0
+    },
+    "RescaleVelocities": {
+      "description": "Rescale the velocities to `ExternalTemperature` every\n`RescaleFrequency` initialization cycles (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
+      "type": "boolean",
+      "default": false
     },
     "RestartFile": {
       "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
@@ -322,6 +345,66 @@
       "additionalProperties": false,
       "required": [
         "Potential"
+      ]
+    },
+    "NemdInput": {
+      "description": "The NEMD of a run (`crate::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink.",
+      "type": "object",
+      "properties": {
+        "ExchangeFrequency": {
+          "description": "The time steps between two momentum exchanges (MullerPlathe\nonly, mandatory).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "HeatRate": {
+          "description": "The heat added to the source and removed from the sink per time\nunit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,\nmandatory; 1 K/fs is 1.380649e-8 W).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "Method": {
+          "description": "`MullerPlathe` (the shear viscosity: x momentum exchanged, its\ngradient along z) or `eHEX` (the thermal conductivity: heat\nexchanged, the temperature gradient along z).",
+          "$ref": "#/$defs/NemdMethod"
+        },
+        "NumberOfSlabs": {
+          "description": "The slabs along z: even, at least 4. Default 20.",
+          "type": "integer",
+          "format": "uint",
+          "default": 20,
+          "minimum": 0
+        },
+        "SteadyStateCycles": {
+          "description": "The first production cycles: the method acts, building the\nsteady state, but nothing is measured. Default 0.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Method"
+      ]
+    },
+    "NemdMethod": {
+      "description": "The NEMD method of a run.",
+      "oneOf": [
+        {
+          "description": "The momentum exchange of Müller-Plathe: the shear viscosity.",
+          "type": "string",
+          "const": "MullerPlathe"
+        },
+        {
+          "description": "The enhanced heat exchange: the thermal conductivity.",
+          "type": "string",
+          "const": "eHEX"
+        }
       ]
     },
     "OutputFormat": {

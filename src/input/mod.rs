@@ -19,6 +19,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
+use crate::nemd::NemdMethod;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +33,14 @@ fn one() -> usize {
 
 fn unit_weight() -> f64 {
     1.0
+}
+
+fn ten() -> usize {
+    10
+}
+
+fn twenty() -> usize {
+    20
 }
 
 fn print_frequency() -> usize {
@@ -80,6 +89,22 @@ pub struct SimulationInput {
     /// (MolecularDynamics); absent: `TimeStep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equilibration_time_step: Option<f64>,
+    /// Rescale the velocities to `ExternalTemperature` every
+    /// `RescaleFrequency` initialization cycles (MolecularDynamics): NVE
+    /// conserves the energy, so the equilibration sets the temperature
+    /// the production keeps (a NEMD run needs it). Never in the
+    /// production. Default `false`.
+    #[serde(default)]
+    pub rescale_velocities: bool,
+    /// The initialization cycles between two velocity rescalings.
+    /// Default 10.
+    #[serde(default = "ten")]
+    pub rescale_frequency: usize,
+    /// Reverse non-equilibrium molecular dynamics in the production
+    /// (MolecularDynamics, NVE): the shear viscosity (Müller-Plathe) or
+    /// the thermal conductivity (eHEX). Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nemd: Option<NemdInput>,
     /// The seed of the MT19937 random number generator; absent: from the
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -201,6 +226,76 @@ pub struct SimulationInput {
     pub systems: Vec<SystemInput>,
     /// The particle species.
     pub components: Vec<ComponentInput>,
+}
+
+/// The NEMD of a run (`crate::nemd`): the box is cut into
+/// `NumberOfSlabs` slabs along z, slab 0 the source and slab
+/// `NumberOfSlabs / 2` the sink.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct NemdInput {
+    /// `MullerPlathe` (the shear viscosity: x momentum exchanged, its
+    /// gradient along z) or `eHEX` (the thermal conductivity: heat
+    /// exchanged, the temperature gradient along z).
+    pub method: NemdMethod,
+    /// The slabs along z: even, at least 4. Default 20.
+    #[serde(default = "twenty")]
+    pub number_of_slabs: usize,
+    /// The time steps between two momentum exchanges (MullerPlathe
+    /// only, mandatory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange_frequency: Option<usize>,
+    /// The heat added to the source and removed from the sink per time
+    /// unit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,
+    /// mandatory; 1 K/fs is 1.380649e-8 W).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heat_rate: Option<f64>,
+    /// The first production cycles: the method acts, building the
+    /// steady state, but nothing is measured. Default 0.
+    #[serde(default)]
+    pub steady_state_cycles: usize,
+}
+
+impl NemdInput {
+    /// Check the settings for a run of `production` production cycles.
+    fn validate(&self, production: usize) -> Result<(), String> {
+        if self.number_of_slabs < 4 || !self.number_of_slabs.is_multiple_of(2) {
+            return Err("Error NumberOfSlabs !!! Must be even and at least 4".to_string());
+        }
+        match self.method {
+            NemdMethod::MullerPlathe => {
+                let frequency = self.exchange_frequency.ok_or_else(|| {
+                    "Error ExchangeFrequency !!! MullerPlathe needs the time steps between two exchanges".to_string()
+                })?;
+                if frequency < 1 {
+                    return Err("Error ExchangeFrequency !!! Must be at least 1".to_string());
+                }
+                if self.heat_rate.is_some() {
+                    return Err("Error HeatRate !!! Only eHEX exchanges heat".to_string());
+                }
+            }
+            NemdMethod::Ehex => {
+                let rate = self.heat_rate.ok_or_else(|| {
+                    "Error HeatRate !!! eHEX needs the heat rate in K/fs".to_string()
+                })?;
+                if !rate.is_finite() || rate <= 0.0 {
+                    return Err("Error HeatRate !!! Must be positive".to_string());
+                }
+                if self.exchange_frequency.is_some() {
+                    return Err(
+                        "Error ExchangeFrequency !!! Only MullerPlathe exchanges momentum"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        if self.steady_state_cycles >= production {
+            return Err(format!(
+                "Error SteadyStateCycles !!! Must be below the {production} production cycles"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// One box and the trial moves within it. The move probabilities of all
@@ -376,7 +471,21 @@ impl SimulationInput {
                 return Err("Error EquilibrationTimeStep !!! Must be positive".to_string());
             }
         }
+        if (self.rescale_velocities || self.nemd.is_some()) && !md {
+            return Err(format!(
+                "Error {} !!! Needs molecular dynamics",
+                if self.nemd.is_some() {
+                    "Nemd"
+                } else {
+                    "RescaleVelocities"
+                }
+            ));
+        }
+        if let Some(nemd) = &self.nemd {
+            nemd.validate(self.number_of_cycles - self.number_of_initialization_cycles)?;
+        }
         for (key, frequency) in [
+            ("RescaleFrequency", self.rescale_frequency),
             ("PrintFrequency", self.print_frequency),
             ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),
@@ -646,6 +755,10 @@ impl SimulationInput {
         let md = input.simulation_type == SimulationType::MolecularDynamics;
         for (used, keys) in [
             (md, &["TimeStep", "EquilibrationTimeStep"][..]),
+            (
+                md && input.rescale_velocities,
+                &["RescaleVelocities", "RescaleFrequency"][..],
+            ),
             (!md, &["AdjustMoveSizes"][..]),
         ] {
             if !used {

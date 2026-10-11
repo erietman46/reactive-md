@@ -24,6 +24,7 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
+use crate::nemd::Nemd;
 use crate::sampling::Samplers;
 use crate::system::Ensemble;
 use crate::units;
@@ -259,6 +260,67 @@ fn md_step(ens: &mut Ensemble, dt: f64, conserved: &[f64], cycle: usize) {
     }
 }
 
+/// The state of a molecular dynamics run beyond the boxes: the time
+/// steps, the total energies the blow-up check holds the boxes to, and
+/// the NEMD of the production.
+struct Dynamics {
+    dt_equil: f64,
+    dt_prod: f64,
+    conserved: Vec<f64>,
+    nemd: Option<Nemd>,
+}
+
+impl Dynamics {
+    /// Compute the forces of the initial state (the integrator starts
+    /// from them) and take its total energies as the reference.
+    fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
+        for sys in &mut ens.systems {
+            sys.compute_forces();
+        }
+        let dt_prod = input.time_step.unwrap_or_default();
+        Dynamics {
+            // The equilibration cycles may run their own time step.
+            dt_equil: input.equilibration_time_step.unwrap_or(dt_prod),
+            dt_prod,
+            conserved: ens.systems.iter().map(|s| s.etotal + s.ekin()).collect(),
+            nemd: input.nemd.as_ref().map(|n| {
+                Nemd::new(
+                    n.method,
+                    n.number_of_slabs,
+                    n.exchange_frequency.unwrap_or(0),
+                    n.heat_rate.unwrap_or(0.0),
+                    n.steady_state_cycles,
+                )
+            }),
+        }
+    }
+
+    /// One cycle: a time step, then in the equilibration the velocity
+    /// rescaling (every `RescaleFrequency`-th; the blow-up check restarts
+    /// from the new total energy), in the production the NEMD.
+    fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
+        let ninit = input.number_of_initialization_cycles;
+        let equilibration = cycle <= ninit;
+        let dt = if equilibration {
+            self.dt_equil
+        } else {
+            self.dt_prod
+        };
+        md_step(ens, dt, &self.conserved, cycle);
+        if equilibration {
+            if input.rescale_velocities && cycle.is_multiple_of(input.rescale_frequency) {
+                let temperature = input.systems[0].external_temperature;
+                for (sys, h0) in ens.systems.iter_mut().zip(&mut self.conserved) {
+                    sys.rescale_velocities(temperature);
+                    *h0 = sys.etotal + sys.ekin();
+                }
+            }
+        } else if let Some(nemd) = &mut self.nemd {
+            nemd.step(&mut ens.systems[0], dt, cycle - ninit);
+        }
+    }
+}
+
 /// Run the simulation of `settings`.
 ///
 /// # Panics
@@ -274,33 +336,21 @@ pub fn run(settings: &Settings) {
     println!("{json}");
 
     let mut ens = initial_ensemble(settings, seed);
-    if md {
-        // The integrator starts from the forces of the initial state.
-        for sys in &mut ens.systems {
-            sys.compute_forces();
-        }
-    }
-    // The total energy NVE conserves, per box: the reference of the
-    // blow-up check.
-    let conserved: Vec<f64> = ens.systems.iter().map(|s| s.etotal + s.ekin()).collect();
+    let mut dynamics = md.then(|| Dynamics::new(input, &mut ens));
     report::header("Initial State");
     report::print_state(&ens);
 
     let mut output = create_output(input, &ens, json);
     let mut samplers = Samplers::new(input, &ens);
     let mut block = report::BlockAverages::new(&ens, input.print_frequency);
-    // A molecular dynamics cycle is one time step; the equilibration
-    // cycles run their own time step.
-    let dt_prod = input.time_step.unwrap_or_default();
-    let dt_equil = input.equilibration_time_step.unwrap_or(dt_prod);
 
     let mut clock = std::time::Instant::now();
     let ninit = input.number_of_initialization_cycles;
     for cycle in 1..=input.number_of_cycles {
         let equilibration = cycle <= ninit;
-        if md {
-            let dt = if equilibration { dt_equil } else { dt_prod };
-            md_step(&mut ens, dt, &conserved, cycle);
+        // A molecular dynamics cycle is one time step.
+        if let Some(dynamics) = &mut dynamics {
+            dynamics.cycle(&mut ens, input, cycle);
         } else {
             for _ in 0..20.max(ens.npart()) {
                 if let Some(mv) = ens.select_move() {
@@ -352,7 +402,13 @@ pub fn run(settings: &Settings) {
         println!("{line}");
     }
 
-    let tables = samplers.tables(&ens);
+    let mut tables = samplers.tables(&ens);
+    if let Some(nemd) = dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
+        let nemd_tables = nemd.tables(&ens.systems[0]);
+        report::header("NEMD");
+        report::print_row_table(&nemd_tables[1].1);
+        tables.extend(nemd_tables);
+    }
     report::header("Averages");
     let mut averages = report::BoxTable::new(ens.nbox());
     for (name, table) in &tables {

@@ -13,6 +13,7 @@
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
 //! | `energy`       | the energies of one particle and of a box, the forces (MD) |
 //! | `md`           | molecular dynamics: the NVE velocity-Verlet integrator     |
+//! | `nemd`         | reverse NEMD: Müller-Plathe viscosity, eHEX thermal conductivity |
 //! | `moves`        | the trial moves (with the hybrid MC/MD move), the Metropolis test |
 //! | `sampling`     | the averages, Widom, radial and density histograms         |
 //! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |
@@ -32,6 +33,7 @@ pub mod io;
 pub mod md;
 pub mod moves;
 pub mod neighbors;
+pub mod nemd;
 pub mod potentials;
 pub mod random;
 pub mod sampling;

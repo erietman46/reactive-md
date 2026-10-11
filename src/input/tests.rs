@@ -256,6 +256,8 @@ fn the_record_holds_only_the_settings_the_run_uses() {
     );
 }
 
+// One row per checked key.
+#[allow(clippy::too_many_lines)]
 #[test]
 fn every_check_names_its_key() {
     for (extra, needle) in [
@@ -345,6 +347,26 @@ fn every_check_names_its_key() {
         (
             r#"{ "TrajectoryFile": "movie.h5" }"#,
             "is the HDF5 output of a run; only RestartFile reads one",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMCProbability": 0.5 } ] }"#,
+            "Error HybridMCTimeStep !!!",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 0.0 } ] }"#,
+            "Error HybridMCTimeStep !!! Must be positive",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0 } ] }"#,
+            "Error HybridMCMaximumSteps !!!",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 0 } ] }"#,
+            "Error HybridMCMaximumSteps !!! Must be at least 1",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMCProbability": -0.5 } ] }"#,
+            "Error HybridMCProbability !!!",
         ),
     ] {
         expect_error(&nvt_with(extra), needle);
@@ -473,6 +495,50 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
         "the time steps are unused in MonteCarlo"
     );
     assert_eq!(record["Systems"][0]["MaximumDisplacement"], 0.5);
+}
+
+#[test]
+fn the_hybrid_move_is_off_by_default_and_its_record_follows_its_weight() {
+    // Off by default: the keys are not the run's settings, whatever the
+    // input sets them to.
+    let mut input: serde_json::Value = serde_json::from_str(NVT).unwrap();
+    merge(
+        &mut input,
+        &serde_json::from_str::<serde_json::Value>(
+            r#"{ "Systems": [ { "HybridMCTimeStep": 2.0, "HybridMCMaximumSteps": 5 } ] }"#,
+        )
+        .unwrap(),
+    );
+    let s = settings(&input.to_string());
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    for key in [
+        "HybridMCProbability",
+        "HybridMCTimeStep",
+        "HybridMCMaximumSteps",
+    ] {
+        assert!(record["Systems"][0].get(key).is_none(), "{key} is unused");
+    }
+    // A positive weight makes them settings of the run.
+    let hybrid = r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 2.0, "HybridMCMaximumSteps": 5 } ] }"#;
+    let s = settings(&nvt_with(hybrid));
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(2)).unwrap();
+    let system = &record["Systems"][0];
+    assert_eq!(system["HybridMCProbability"], serde_json::json!(0.5));
+    assert_eq!(system["HybridMCTimeStep"], serde_json::json!(2.0));
+    assert_eq!(system["HybridMCMaximumSteps"], serde_json::json!(5));
+    // The record is a valid input that reproduces the run.
+    serde_json::from_value::<SimulationInput>(record)
+        .unwrap()
+        .into_settings()
+        .unwrap();
+    // A molecular dynamics run ignores the hybrid move like every move.
+    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
+    merge(
+        &mut md,
+        &serde_json::from_str::<serde_json::Value>(hybrid).unwrap(),
+    );
+    let s = settings(&md.to_string());
+    assert_eq!(s.input.systems[0].hybrid_mc_probability, 0.0);
 }
 
 #[test]

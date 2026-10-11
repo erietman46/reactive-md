@@ -503,6 +503,29 @@
           "type": "number",
           "format": "double"
         },
+        "HybridMCMaximumSteps": {
+          "description": "The maximum number of time steps of the hybrid move; the move\ndraws its length uniformly from 1..=this. Required when\n`HybridMCProbability` is positive.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "HybridMCProbability": {
+          "description": "The weight of the hybrid Monte Carlo/molecular dynamics move\n(MonteCarlo, every ensemble): Boltzmann velocities for the whole\nbox, then 1..=`HybridMCMaximumSteps` NVE time steps of\n`HybridMCTimeStep` fs, accepted on the total energy. Default 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "HybridMCTimeStep": {
+          "description": "The time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "MaximumDisplacement": {
           "description": "The maximum displacement of a translation per axis in Angstrom\n(MonteCarlo, required); at most the largest cut-off. Ignored by\nMolecularDynamics, which has no trial moves.",
           "type": [

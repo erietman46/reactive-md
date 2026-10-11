@@ -74,6 +74,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 | Key | Where | Default | Move |
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
+| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight), accepted on the total energy; every ensemble, Lennard-Jones and Wang-Frenkel (the Kick potentials have no force kernel yet) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |

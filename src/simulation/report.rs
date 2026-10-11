@@ -194,6 +194,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     for sys in &ens.systems {
         let b = (sys.id + 1).to_string();
         push("translation", b.clone(), &sys.translation);
+        push("hybrid_mc", b.clone(), &sys.hybrid_mc);
         push("volume_change", b, &sys.volume_change);
     }
     push(

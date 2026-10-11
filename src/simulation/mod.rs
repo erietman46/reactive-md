@@ -49,6 +49,11 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             s.translation_probability,
             s.maximum_displacement.unwrap_or(0.0),
         );
+        sys.hybrid_mc = TrialMove::new(
+            s.hybrid_mc_probability,
+            s.hybrid_mc_time_step.unwrap_or(0.0),
+        );
+        sys.hybrid_mc_steps = s.hybrid_mc_maximum_steps.unwrap_or(0);
         sys.volume_change = TrialMove::new(s.volume_change_probability, s.maximum_volume_change);
     }
     ens.gibbs_volume_change = TrialMove::new(

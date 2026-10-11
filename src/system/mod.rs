@@ -67,6 +67,13 @@ pub struct System {
     pub pressure: f64,
     /// The moves within this box.
     pub translation: TrialMove,
+    /// The hybrid Monte Carlo/molecular dynamics move of this box: the
+    /// weight in the selection, the time step in fs in `max_step`
+    /// (fixed, never adjusted), and its acceptance counts.
+    pub hybrid_mc: TrialMove,
+    /// The maximum number of time steps of the hybrid move: the move
+    /// draws its length uniformly from `1..=this`.
+    pub hybrid_mc_steps: usize,
     pub volume_change: TrialMove,
 }
 
@@ -105,6 +112,8 @@ impl System {
             md_drift: 0.0,
             pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
+            hybrid_mc: TrialMove::new(0.0, 0.0),
+            hybrid_mc_steps: 0,
             volume_change: TrialMove::new(0.0, 0.0),
         }
     }

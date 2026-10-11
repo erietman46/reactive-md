@@ -224,6 +224,29 @@ pub struct SystemInput {
     /// MolecularDynamics, which has no trial moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maximum_displacement: Option<f64>,
+    /// The weight of the hybrid Monte Carlo/molecular dynamics move
+    /// (MonteCarlo, every ensemble): Boltzmann velocities for the whole
+    /// box, then 1..=`HybridMCMaximumSteps` NVE time steps of
+    /// `HybridMCTimeStep` fs, accepted on the total energy. Default 0.
+    #[serde(default, rename = "HybridMCProbability")]
+    pub hybrid_mc_probability: f64,
+    /// The time step of the hybrid move in fs; required when
+    /// `HybridMCProbability` is positive.
+    #[serde(
+        default,
+        rename = "HybridMCTimeStep",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hybrid_mc_time_step: Option<f64>,
+    /// The maximum number of time steps of the hybrid move; the move
+    /// draws its length uniformly from 1..=this. Required when
+    /// `HybridMCProbability` is positive.
+    #[serde(
+        default,
+        rename = "HybridMCMaximumSteps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hybrid_mc_maximum_steps: Option<usize>,
     /// The weight of the volume change (NPT). Default 0.
     #[serde(default)]
     pub volume_change_probability: f64,
@@ -426,6 +449,7 @@ impl SimulationInput {
             }
             for (key, value) in [
                 ("ExternalPressure", sys.external_pressure),
+                ("HybridMCProbability", sys.hybrid_mc_probability),
                 ("VolumeChangeProbability", sys.volume_change_probability),
                 ("MaximumVolumeChange", sys.maximum_volume_change),
             ] {
@@ -450,6 +474,24 @@ impl SimulationInput {
                     return Err(format!(
                         "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
                     ));
+                }
+                // The hybrid Monte Carlo/molecular dynamics move: its
+                // time step and its maximum number of time steps.
+                if sys.hybrid_mc_probability > 0.0 {
+                    let dt = sys.hybrid_mc_time_step.ok_or_else(|| {
+                        "Error HybridMCTimeStep !!! The hybrid move needs its time step in fs"
+                            .to_string()
+                    })?;
+                    if !dt.is_finite() || dt <= 0.0 {
+                        return Err("Error HybridMCTimeStep !!! Must be positive".to_string());
+                    }
+                    let steps = sys.hybrid_mc_maximum_steps.ok_or_else(|| {
+                        "Error HybridMCMaximumSteps !!! The hybrid move needs its maximum number of time steps"
+                            .to_string()
+                    })?;
+                    if steps == 0 {
+                        return Err("Error HybridMCMaximumSteps !!! Must be at least 1".to_string());
+                    }
                 }
             }
             if sys.maximum_volume_change > 0.4 * x.powi(3) {
@@ -519,6 +561,7 @@ impl SimulationInput {
         if input.simulation_type == SimulationType::MolecularDynamics {
             for sys in &mut input.systems {
                 sys.translation_probability = 0.0;
+                sys.hybrid_mc_probability = 0.0;
                 sys.volume_change_probability = 0.0;
             }
             input.gibbs_volume_change_probability = 0.0;
@@ -541,7 +584,9 @@ impl SimulationInput {
     fn move_weight(&self) -> f64 {
         self.systems
             .iter()
-            .map(|s| s.translation_probability + s.volume_change_probability)
+            .map(|s| {
+                s.translation_probability + s.hybrid_mc_probability + s.volume_change_probability
+            })
             .sum::<f64>()
             + self.gibbs_volume_change_probability
             + self.gibbs_swap_probability
@@ -633,33 +678,12 @@ impl SimulationInput {
                 }
             }
         }
-        for (system, s) in value
+        let systems = value
             .get_mut("Systems")
             .and_then(serde_json::Value::as_array_mut)
-            .expect("the input holds its systems")
-            .iter_mut()
-            .zip(&input.systems)
-        {
-            if s.volume_change_probability == 0.0 {
-                for key in [
-                    "ExternalPressure",
-                    "VolumeChangeProbability",
-                    "MaximumVolumeChange",
-                ] {
-                    system
-                        .as_object_mut()
-                        .expect("a system is an object")
-                        .remove(key);
-                }
-            }
-            if md {
-                for key in ["TranslationProbability", "MaximumDisplacement"] {
-                    system
-                        .as_object_mut()
-                        .expect("a system is an object")
-                        .remove(key);
-                }
-            }
+            .expect("the input holds its systems");
+        for (system, s) in systems.iter_mut().zip(&input.systems) {
+            record_system(system, s, md);
         }
         serde_json::to_string_pretty(&value).expect("the input serializes")
     }
@@ -683,6 +707,53 @@ impl SimulationInput {
             });
         }
         Ok(Settings { input, components })
+    }
+}
+
+/// Drop the keys of the settings one system of the record does not
+/// use: its off moves (`volume_change`, `hybrid_mc`), or - in
+/// molecular dynamics - every move.
+fn record_system(system: &mut serde_json::Value, s: &SystemInput, md: bool) {
+    let remove = |system: &mut serde_json::Value, keys: &[&str]| {
+        for key in keys {
+            system
+                .as_object_mut()
+                .expect("a system is an object")
+                .remove(*key);
+        }
+    };
+    if s.volume_change_probability == 0.0 {
+        remove(
+            system,
+            &[
+                "ExternalPressure",
+                "VolumeChangeProbability",
+                "MaximumVolumeChange",
+            ],
+        );
+    }
+    // The hybrid move is off unless its weight is positive.
+    if s.hybrid_mc_probability == 0.0 {
+        remove(
+            system,
+            &[
+                "HybridMCProbability",
+                "HybridMCTimeStep",
+                "HybridMCMaximumSteps",
+            ],
+        );
+    }
+    if md {
+        remove(
+            system,
+            &[
+                "TranslationProbability",
+                "MaximumDisplacement",
+                "HybridMCProbability",
+                "HybridMCTimeStep",
+                "HybridMCMaximumSteps",
+            ],
+        );
     }
 }
 

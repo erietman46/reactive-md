@@ -858,6 +858,40 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
 }
 
 #[test]
+fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
+    let hybrid = json!({ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 3 } ] });
+    // NVT: alongside the translations, one hybrid_mc row per phase of
+    // the moves report, attempted and accepted, the time step as its
+    // maximum step.
+    let r = run("hybrid_nvt", &input(BASE, &hybrid));
+    let rows: Vec<Vec<&str>> = r
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("hybrid_mc"))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(rows.len(), 2, "one row per phase\n{}", r.stdout);
+    for row in &rows {
+        assert!(row[2].parse::<u64>().unwrap() > 0, "attempted: {row:?}");
+        assert!(row[3].parse::<u64>().unwrap() > 0, "accepted: {row:?}");
+        assert_eq!(row[5], "1", "the time step in the max_step column: {row:?}");
+    }
+    assert_eq!(
+        r.recorded_input()["Systems"][0]["HybridMCProbability"],
+        json!(0.5)
+    );
+    // NPT and Gibbs: the volume changes and the swaps run alongside.
+    let short =
+        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+    let mut patch = hybrid.clone();
+    merge(&mut patch, &short);
+    for (name, example_name) in [("hybrid_npt", "npt.json"), ("hybrid_gibbs", "gibbs.json")] {
+        let r = run(name, &example(example_name, &patch));
+        assert!(r.stdout.contains("hybrid_mc"), "{name}: {}", r.stdout);
+    }
+}
+
+#[test]
 fn bad_input_is_reported() {
     let check = |name: &str, text: &str, args: &[&str], needle: &str| {
         let stderr = run_failing(name, text, args);

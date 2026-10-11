@@ -21,7 +21,7 @@ pub mod testing;
 
 pub use ensemble::Ensemble;
 pub use particle::{Component, Particle};
-pub use simulation_box::{SimulationBox, distance, distance2, wrap_into_box};
+pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
 
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
@@ -53,6 +53,11 @@ pub struct System {
     pub vcoord: f64,
     /// The particles whose trial coordination the move in progress set.
     pub cn_touched: Vec<usize>,
+    /// The force on each particle in Kelvin/Angstrom (molecular
+    /// dynamics; refreshed once per time step by
+    /// [`System::compute_forces`](crate::md::forces), empty in
+    /// MonteCarlo).
+    pub force: Vec<[f64; 3]>,
     /// The pressure of the volume changes in Kelvin / Angstrom^3.
     pub pressure: f64,
     /// The moves within this box.
@@ -91,6 +96,7 @@ impl System {
             },
             vcoord: 0.0,
             cn_touched: Vec::new(),
+            force: Vec::new(),
             pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
             volume_change: TrialMove::new(0.0, 0.0),

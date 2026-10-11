@@ -30,6 +30,28 @@ pub fn distance(a: [f64; 3], b: [f64; 3], bl: f64) -> f64 {
     distance2(a, b, bl).sqrt()
 }
 
+/// The minimum-image displacement `a - b` in a cubic box of edge `bl`
+/// (the vector of [`distance2`]): the shortest image of the line from
+/// `b` to `a`.
+#[inline]
+pub fn displacement(a: [f64; 3], b: [f64; 3], bl: f64) -> [f64; 3] {
+    let half = 0.5 * bl;
+    let mut d = [0.0; 3];
+    for k in 0..3 {
+        d[k] = a[k] - b[k];
+        if d[k] > half {
+            d[k] -= bl;
+        } else if d[k] < -half {
+            d[k] += bl;
+        }
+        debug_assert!(
+            d[k].abs() <= half * (1.0 + 1e-12),
+            "a position outside the box"
+        );
+    }
+    d
+}
+
 /// Wrap `position` into the primary box `[0, bl)`, adding the crossings
 /// to `image`: `position + bl * image` is unchanged.
 pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [i32; 3], bl: f64) {
@@ -117,5 +139,24 @@ mod tests {
             assert_eq!((position[1], image[1]), (0.5, 0));
             assert_eq!((position[2], image[2]), (9.0, -1));
         }
+    }
+
+    #[test]
+    fn displacements_take_the_nearest_image() {
+        // 1 along x directly, 9 - 1 = 8 across the boundary in y.
+        assert_eq!(
+            displacement([1.0, 0.5, 4.0], [2.0, 8.5, 4.0], 9.0),
+            [-1.0, 1.0, 0.0]
+        );
+        assert_eq!(
+            displacement([2.0, 8.5, 4.0], [1.0, 0.5, 4.0], 9.0),
+            [1.0, -1.0, 0.0]
+        );
+        // The norm of the displacement is the minimum-image distance.
+        let (a, b, bl) = ([0.0, 1.0, 2.0], [8.5, 1.0, 2.0], 9.0);
+        assert_eq!(
+            displacement(a, b, bl).iter().map(|x| x * x).sum::<f64>(),
+            distance2(a, b, bl)
+        );
     }
 }

@@ -11,6 +11,7 @@
 //! | `coordination` | the coordination penalty of the Kick potentials            |
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
 //! | `energy`       | the energies of one particle and of a box                  |
+//! | `md`           | molecular dynamics: the pair forces of the potentials      |
 //! | `moves`        | the trial moves and the Metropolis test                    |
 //! | `sampling`     | the averages, Widom, radial and density histograms         |
 //! | `io`           | coordinate files, tables, the output files of a run        |
@@ -27,6 +28,7 @@ pub mod coordination;
 pub mod energy;
 pub mod input;
 pub mod io;
+pub mod md;
 pub mod moves;
 pub mod neighbors;
 pub mod potentials;

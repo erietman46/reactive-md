@@ -2,8 +2,9 @@
 //!
 //! - [`Ensemble`]: the boxes, the components, the temperature, the RNG and
 //!   the moves between boxes (`ensemble.rs`);
-//! - [`System`]: one box with its particles, running energy, neighbor
-//!   lists and the moves within it (this file);
+//! - [`System`]: one box with its particles, running energy, forces
+//!   (molecular dynamics), neighbor lists and the moves within it (this
+//!   file);
 //! - [`SimulationBox`]: the cubic box and the minimum-image distance
 //!   (`simulation_box.rs`);
 //! - [`Particle`] and [`Component`]: one particle and its species
@@ -11,7 +12,7 @@
 //!
 //! Indices are 0-based; the particles of a box are one contiguous
 //! `Vec<Particle>`. Units: lengths in Angstrom, masses in amu, energies
-//! in Kelvin. The test fixtures of the crate are in `testing.rs`.
+//! in Kelvin, velocities in Angstrom/fs, forces in Kelvin/Angstrom. The test fixtures of the crate are in `testing.rs`.
 
 mod ensemble;
 mod particle;

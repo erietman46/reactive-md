@@ -1,6 +1,7 @@
-//! Monte Carlo in the NVT, NPT and Gibbs ensembles: a Rust port of
-//! the FORTRAN code in `FORTRAN_SMIT_VLUGT/` (each file header names the
-//! FORTRAN source it ports), with the MT19937 random numbers of `rand_mt`.
+//! Monte Carlo in the NVT, NPT and Gibbs ensembles and NVE molecular
+//! dynamics: a Rust port of the FORTRAN code in `FORTRAN_SMIT_VLUGT/`
+//! (each file header names the FORTRAN source it ports), with the
+//! MT19937 random numbers of `rand_mt`.
 //!
 //! | Module         | Concern                                                    |
 //! |----------------|------------------------------------------------------------|
@@ -10,12 +11,12 @@
 //! | `potentials`   | the pair potentials and their kernels                      |
 //! | `coordination` | the coordination penalty of the Kick potentials            |
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
-//! | `energy`       | the energies of one particle and of a box, the forces (MD)  |
-//! | `md`           | molecular dynamics: the NVE velocity-Verlet integrator    |
-//! | `moves`        | the trial moves and the Metropolis test                    |
+//! | `energy`       | the energies of one particle and of a box, the forces (MD) |
+//! | `md`           | molecular dynamics: the NVE velocity-Verlet integrator     |
+//! | `moves`        | the trial moves (with the hybrid MC/MD move), the Metropolis test |
 //! | `sampling`     | the averages, Widom, radial and density histograms         |
-//! | `io`           | coordinate files, tables, the output files of a run        |
-//! | `random`       | random integers and uniform draws                          |
+//! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |
+//! | `random`       | random integers, uniform and Gaussian draws                |
 //! | `units`        | the unit system and the reduced units                      |
 
 // Exact float comparisons are the norm in the tests; in src/ each

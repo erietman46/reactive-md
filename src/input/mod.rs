@@ -168,7 +168,7 @@ pub struct SimulationInput {
     #[serde(default = "one")]
     pub radial_frequency: usize,
     /// Sample the radial distribution function of box 1 up to half the
-    /// box (the `radial_long` table); fixed boxes only (NVT).
+    /// box (the `radial_long` table); fixed boxes only (NVT, NVE).
     /// Default `false`.
     #[serde(default)]
     pub write_radial_long: bool,
@@ -395,7 +395,7 @@ impl SimulationInput {
         }
         if self.write_radial_long && kind.has_volume_moves() {
             return Err(format!(
-                "Error WriteRadialLong !!! Needs a fixed box (NVT), not {kind}"
+                "Error WriteRadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
             ));
         }
         if self.write_density_histogram && !kind.has_volume_moves() {

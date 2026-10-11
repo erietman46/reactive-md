@@ -207,7 +207,7 @@
       "default": false
     },
     "WriteRadialLong": {
-      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT).\nDefault `false`.",
+      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT, NVE).\nDefault `false`.",
       "type": "boolean",
       "default": false
     },

@@ -11,7 +11,9 @@ velocity-Verlet integrator, one time step per cycle, on the
 Lennard-Jones and Wang-Frenkel potentials (the Kick potentials not
 yet), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the drift removed, and the same neighbor
-lists as the Monte Carlo moves.
+lists as the Monte Carlo moves. The same integrator drives the hybrid
+Monte Carlo/molecular dynamics move (`HybridMCProbability`) of every
+Monte Carlo ensemble.
 
 ## Usage
 
@@ -52,7 +54,7 @@ amu. The smallest input:
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
 | `NumberOfCycles` | required | at least 100, the equilibration included; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
-| `NumberOfInitializationCycles` | required | the equilibration cycles at the start of the run: the step adjustment, no sampling |
+| `NumberOfInitializationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the initialization cycles (molecular dynamics) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
@@ -86,7 +88,7 @@ A `Systems` entry also holds `BoxLengths` (cubic) and
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `Name` | required | letters, digits, `_`, `-`; the atom name of the coordinate files |
+| `Name` | required | non-empty and unique; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration, spread over the boxes by volume |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
@@ -132,7 +134,7 @@ Every output has a switch and a frequency:
 | (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
 | `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
 | `WriteRadial`, `RadialFrequency` | `false`, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
-| `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (NVT) |
+| `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `WriteDensityHistogram`, `DensityHistogramFrequency` | `false`, 1 | `density_histogram` of every box (NPT, Gibbs) |
 
 The samplers (`averages` and below) sample only in the production
@@ -180,24 +182,29 @@ settings it does not use dropped - the moves and the pressure of
 another ensemble, the switched-off samplers with their frequencies and
 files, the restart file of a run built from scratch. A setting absent
 from the record played no part in the run; the record reproduces it:
-write `input/json` to a file and run it. The row tables and the movie stay open during the run behind
-buffers; `output.h5` is created at the start and grows in batches, so a
-long run uses bounded memory and a crash keeps everything appended
-before it.
+write `input/json` to a file and run it.
 
-The stdout report has the sections `Input` (the input record: the
-settings the run uses, as
-JSON), `Initial State`, `Equilibration` (after the initialization
-cycles: attempts, acceptance and maximum step of every move, and how
-often its step was adjusted; in MD the time step throughput), `Production`
-(a table with one line per `PrintFrequency` cycles: the cycle, then per
-box the mean density, energy, virial and pressure of those cycles, and
-in MD the mean temperature), `Averages`, `Moves` (the same for the
-production cycles, whose counts start at zero; `Timesteps` in MD),
-`Final State` (in MD with the kinetic energy, the temperature and the
-total energy) and `Energy Check` (the running energy, virial and
-coordination against full recomputations; in MD also the kinetic
-state).
+The row tables and the movie stay open during the run behind buffers;
+`output.h5` is created at the start and grows in batches, so a long run
+uses bounded memory and a crash keeps everything appended before it.
+
+The stdout report has the sections:
+
+- `Input`: the input record, as JSON;
+- `Initial State`;
+- `Equilibration`, after the initialization cycles: attempts,
+  acceptance and maximum step of every move and how often its step was
+  adjusted (MD: the time step throughput);
+- `Production`: one line per `PrintFrequency` cycles - the cycle, then
+  per box the mean density, energy, virial and pressure of those
+  cycles (MD: and the mean temperature);
+- `Averages`;
+- `Moves`: the same as `Equilibration` for the production cycles, whose
+  counts start at zero (MD: `Timesteps`);
+- `Final State` (MD: with the kinetic energy, the temperature and the
+  total energy);
+- `Energy Check`: the running energy, virial and coordination against
+  full recomputations (MD: and the kinetic state).
 
 ## Units
 
@@ -209,7 +216,12 @@ FORTRAN code.
 
 The virial `W` (pair plus coordination) is an energy, in Kelvin. The
 pressure is the ideal gas plus the virial term, `P = N kT / V + W /
-(3V)`, written in Pascal.
+(3V)`, written in Pascal; molecular dynamics takes `T` from the
+velocities (the instantaneous kinetic temperature `2 Ekin / (3 N)`).
+
+Molecular dynamics: time in fs, velocities in Angstrom/fs, forces in
+Kelvin/Angstrom, the kinetic energy in Kelvin (`units::kinetic_kelvin`,
+`units::acceleration`, `units::thermal_velocity` convert).
 
 ## Testing
 
@@ -220,16 +232,24 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
 ```
 
 - Every potential: the kernel against the textbook formula, zero at the
-  cut-off, the virial against a finite difference.
+  cut-off, the virial against a finite difference; the force kernels
+  (Lennard-Jones, Wang-Frenkel) against the gradient.
+- The forces of a box: minus the gradient of the energy, summing to
+  zero, the same at every walk level.
+- The integrator: the total energy and the momentum conserved, the
+  running energy against a full recomputation after the drift, the
+  Boltzmann velocities without drift.
 - Every move (`src/moves/*.rs`, the same four tests each): the
   acceptance rule, the bookkeeping, the running energy against a full
-  recomputation for every potential, and detailed balance on a system
-  with a known distribution.
+  recomputation for every potential (the hybrid move: every potential
+  with forces), and detailed balance on a system with a known
+  distribution.
 - Every sampler: its table against values computed by hand.
 - The neighbor lists: against brute force after every move type, every
   walk level against the full scan.
-- `tests/e2e.rs`: every ensemble and potential through the binary, the
-  output switches and formats, restarts, bad input.
+- `tests/e2e.rs`: every ensemble and potential through the binary,
+  molecular dynamics, the output switches and formats, restarts (from
+  coordinate files and from `output.h5`), bad input.
 - `tests/memory.rs`: the translations allocate nothing, the volume
   moves only their snapshot, no leaks.
 
@@ -272,34 +292,45 @@ README as its front page.
 src/
 ├── main.rs            the binary: input.json -> simulation::run
 ├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout
-├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials
+├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
 ├── potentials/        one module per potential: parameters + precomputed kernel
 ├── coordination/      the coordination penalty of the Kick potentials
-├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs
+├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator
-├── moves/             one file per move; accept.rs the Metropolis test (accept.f)
+├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move); accept.rs the Metropolis test (accept.f)
 ├── sampling/          averages, widom, radial, density_histogram
-├── io/                coords.rs coordinate files, table.rs tables, output.rs the files of a run
-├── random.rs          selectint (selectint.f), Ensemble::random
+├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
+├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and reduced units
 tests/                 e2e.rs, memory.rs
 benches/               mc.rs, fortran_comparison.rs
 examples/              example inputs; fortran-comparison/ the comparison cases
-FORTRAN_SMIT_VLUGT/    the reference FORTRAN code
+FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports
+FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment
+input.schema.json      the JSON Schema of input.json (generated, see the input reference)
+.cargo/config.toml     the `cargo clippy-all` alias
+.cargo-husky/hooks/    the pre-commit and pre-push hooks
 ```
 
 ## Design
 
 - **State.** One `System` per box holds its particles (one contiguous
-  `Vec<Particle>`: position, image, mass, species, coordination), its
-  running energy, its neighbor lists and the moves within it; the
-  `Ensemble` holds the boxes, the components, the temperature, the RNG
-  and the moves between boxes.
+  `Vec<Particle>`: position, velocity, image, mass, species,
+  coordination), its running energy, its forces (MD), its neighbor
+  lists and the moves within it; the `Ensemble` holds the boxes, the
+  components, the temperature, the RNG, whether the run is molecular
+  dynamics, and the moves between boxes.
 - **Potentials.** Every potential is a parameter struct and a
-  precomputed kernel with `virial_energy(r2)`; a table of kernels per
+  precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
+  Wang-Frenkel) `forces_virial_energy(r2)`; a table of kernels per
   species pair (Lorentz-Berthelot) feeds the pair loops.
+- **Molecular dynamics.** One velocity-Verlet step per cycle: the half
+  kick, the drift (wrapped, the images counting the crossings), one
+  force pass over the pair walk (which also refreshes the running
+  energy and virial), the second half kick. The neighbor lists count
+  the drift of every particle like accepted moves.
 - **Neighbor walks.** Every computation over the neighbors of a
   position or over all pairs is a kernel handed to the walks of
   `src/neighbors/walk.rs`: the Verlet list, the cell-grid stencil or the
@@ -315,8 +346,8 @@ FORTRAN_SMIT_VLUGT/    the reference FORTRAN code
 - **Random numbers.** MT19937 replaces the FORTRAN generators with the
   same draw order (and the ten initial draws of `ran_uniform.f`), so a
   seed reproduces a run.
-- **Sampling.** Once per cycle of max(20, N) trial moves (RASPA), not
-  after every move (`mc.f`).
+- **Sampling.** Once per cycle - max(20, N) trial moves (RASPA), not
+  after every move (`mc.f`), or one MD time step.
 
 ## TODO
 
@@ -331,3 +362,13 @@ FORTRAN_SMIT_VLUGT/    the reference FORTRAN code
 - Bonded molecules: bond partners and a rotation move for them.
 - Three-body force fields, analytic and tabulated.
 - Partial radial distribution functions per species pair of a mixture.
+- Forces of the Kick potentials (the bond, barrier and dispersion
+  kernel and the coordination penalty), for molecular dynamics and the
+  hybrid move on them; the input rejects both for now.
+- The NVT and NPT thermostats of molecular dynamics; the NVE
+  equilibration only changes the time step and does not steer the
+  temperature to `ExternalTemperature`.
+- The neighbor-list skin of molecular dynamics: it follows the largest
+  drift of one time step seen so far and never shrinks, and the hybrid
+  move and the translations size the shared list differently (a
+  rebuild when they alternate, and on every rejected hybrid move).

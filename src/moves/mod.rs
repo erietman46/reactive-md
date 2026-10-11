@@ -16,9 +16,10 @@
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
 //! in the `Ensemble`. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
-//! each step (`adjust_<move>`) lives in the file of its move. The Metropolis test is `accept.rs` (`accept.f`).
-//! The hybrid MD move keeps its time step fixed (its `TrialMove`
-//! `max_step` holds it, unadjusted).
+//! each step (`adjust_<move>`) lives in the file of its move. The
+//! hybrid MD move keeps its time step fixed (its `TrialMove` `max_step`
+//! holds it, unadjusted). The Metropolis test is `accept.rs`
+//! (`accept.f`).
 
 use crate::system::Ensemble;
 

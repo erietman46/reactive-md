@@ -640,6 +640,23 @@ fn nve_molecular_dynamics_conserves_the_energy() {
 }
 
 #[test]
+fn a_blown_up_md_run_stops_with_an_error() {
+    // 1000 fs: argon moves about its own size per step, the particles
+    // overlap and the energy runs away within a few steps.
+    let patch = json!({
+        "SimulationType": "MolecularDynamics",
+        "Ensemble": "NVE",
+        "TimeStep": 1000.0
+    });
+    let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
+    let stderr = run_failing("md_blow_up", &text, &[]);
+    assert!(
+        stderr.contains("Error TimeStep !!! The total energy of box 1 drifted"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn md_nvt_and_npt_are_not_implemented_yet() {
     for ensemble in ["NVT", "NPT"] {
         let mut patch = json!({

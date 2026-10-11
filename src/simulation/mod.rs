@@ -235,6 +235,30 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
     )
 }
 
+/// One molecular dynamics cycle: a time step of `dt` fs in every box,
+/// then the blow-up check - a total energy that drifted from its start
+/// `conserved` by more than kT per particle means the integration blew
+/// up (far too large a time step, or overlapping particles). A stable
+/// NVE run drifts by a tiny fraction of that; a blown-up one runs away
+/// by many orders of magnitude, or to a non-finite value.
+///
+/// # Panics
+///
+/// When the drift of a box exceeds `npart kT`.
+fn md_step(ens: &mut Ensemble, dt: f64, conserved: &[f64], cycle: usize) {
+    let kt = 1.0 / ens.beta;
+    for (sys, &h0) in ens.systems.iter_mut().zip(conserved) {
+        sys.verlet_step(dt);
+        let h = sys.etotal + sys.ekin();
+        let limit = sys.npart().max(1) as f64 * kt;
+        assert!(
+            (h - h0).abs() <= limit,
+            "Error TimeStep !!! The total energy of box {} drifted from {h0} K to {h} K by cycle {cycle} (more than kT per particle): the integration blew up; lower the time step ({dt} fs)",
+            sys.id + 1
+        );
+    }
+}
+
 /// Run the simulation of `settings`.
 ///
 /// # Panics
@@ -256,6 +280,9 @@ pub fn run(settings: &Settings) {
             sys.compute_forces();
         }
     }
+    // The total energy NVE conserves, per box: the reference of the
+    // blow-up check.
+    let conserved: Vec<f64> = ens.systems.iter().map(|s| s.etotal + s.ekin()).collect();
     report::header("Initial State");
     report::print_state(&ens);
 
@@ -273,9 +300,7 @@ pub fn run(settings: &Settings) {
         let equilibration = cycle <= ninit;
         if md {
             let dt = if equilibration { dt_equil } else { dt_prod };
-            for sys in &mut ens.systems {
-                sys.verlet_step(dt);
-            }
+            md_step(&mut ens, dt, &conserved, cycle);
         } else {
             for _ in 0..20.max(ens.npart()) {
                 if let Some(mv) = ens.select_move() {

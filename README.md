@@ -240,12 +240,14 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
   zero, the same at every walk level.
 - The integrator: the total energy and the momentum conserved, the
   running energy against a full recomputation after the drift, the
-  Boltzmann velocities without drift.
+  Boltzmann velocities with zero total momentum (a mixture of 40-fold
+  different masses included).
 - Every move (`src/moves/*.rs`, the same four tests each): the
   acceptance rule, the bookkeeping, the running energy against a full
   recomputation for every potential (the hybrid move: every potential
   with forces), and detailed balance on a system with a known
-  distribution.
+  distribution. The hybrid move also: its time step adjusting to 65%
+  acceptance from far too large and far too small a start.
 - Every sampler: its table against values computed by hand.
 - The neighbor lists: against brute force after every move type, every
   walk level against the full scan.
@@ -332,7 +334,16 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   kick, the drift (wrapped, the images counting the crossings), one
   force pass over the pair walk (which also refreshes the running
   energy and virial), the second half kick. The neighbor lists count
-  the drift of every particle like accepted moves.
+  the drift of every particle like accepted moves. A run whose total
+  energy drifts from its start by more than kT per particle has blown
+  up (far too large a time step) and stops with `Error TimeStep !!!`.
+- **Hybrid move.** Fresh Boltzmann velocities every trial make the
+  proposal symmetric, so the rule is plain Metropolis on the total
+  energy, `exp(-beta (H_new - H_old))`. RASPA3's `hybridmc.cpp` uses
+  `exp(-beta |H_new - H_old|)` instead, which is biased: it rejects
+  energy-lowering trajectories as if they raised the energy (a pair
+  distribution off by 10-20 sigma at large time steps, against
+  1.5 sigma with this rule).
 - **Neighbor walks.** Every computation over the neighbors of a
   position or over all pairs is a kernel handed to the walks of
   `src/neighbors/walk.rs`: the Verlet list, the cell-grid stencil or the

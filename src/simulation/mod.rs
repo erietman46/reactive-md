@@ -503,6 +503,11 @@ impl Cycles<'_> {
         let ens = &mut self.ens;
         let ninit = input.number_of_equilibration_cycles;
         let equilibration = cycle <= ninit;
+        let (stage, stage_cycle) = if equilibration {
+            ("equilibration", cycle)
+        } else {
+            ("production", cycle - ninit)
+        };
         // A molecular dynamics cycle is one time step.
         if let Some(dynamics) = &mut self.dynamics {
             dynamics.cycle(ens, input, cycle);
@@ -527,32 +532,25 @@ impl Cycles<'_> {
                     .row("equilibration/samples", &samples_row(ens, cycle));
             }
         } else {
-            let production = cycle - ninit;
-            if production == 1 {
-                report::header("Production");
-                println!("{}", self.block.header());
-            }
-            if let Some(line) = self.block.add(ens, cycle) {
-                println!("{line}");
-            }
-            self.samplers.sample(ens, production);
-            if input.write_results && production.is_multiple_of(input.results_frequency) {
+            self.samplers.sample(ens, stage_cycle);
+            if input.write_results && stage_cycle.is_multiple_of(input.results_frequency) {
                 self.output
-                    .row("production/samples", &samples_row(ens, production));
+                    .row("production/samples", &samples_row(ens, stage_cycle));
             }
         }
-        let (stage, stage_cycle) = if equilibration {
-            ("equilibration", cycle)
-        } else {
-            ("production", cycle - ninit)
-        };
+        if let Some(line) = self.block.add(ens, stage_cycle) {
+            println!("{line}");
+        }
         let trajectory_cycle = stage_cycle.is_multiple_of(input.trajectory_frequency);
         if input.write_trajectory && trajectory_cycle {
             self.output.trajectory_frame(ens, stage, stage_cycle);
         }
         stage_boundary(&mut self.output, input, ens, cycle);
         if cycle == ninit {
-            report::header("Equilibration");
+            if let Some(line) = self.block.finish(ninit) {
+                println!("{line}");
+            }
+            report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
             if self.md {
                 report::print_timesteps(seconds, ninit);
@@ -560,9 +558,21 @@ impl Cycles<'_> {
                 report::print_moves(ens, seconds, ninit, input.adjust_move_sizes);
                 ens.reset_move_counts();
             }
+            if input.number_of_cycles > ninit {
+                self.start_stage("Production");
+            }
             self.clock = std::time::Instant::now();
         }
         trajectory_cycle
+    }
+
+    /// Open the stdout section `title` of a stage: the header of its
+    /// running block averages and the line of its cycle 0, the state
+    /// the stage starts from.
+    fn start_stage(&self, title: &str) {
+        report::header(title);
+        println!("{}", self.block.header());
+        println!("{}", self.block.state_line(&self.ens));
     }
 
     /// Close the run that ended as `end` after cycle `completed`: the
@@ -572,6 +582,14 @@ impl Cycles<'_> {
         let input = self.input;
         let ninit = input.number_of_equilibration_cycles;
         let seconds = self.clock.elapsed().as_secs_f64();
+        let stage_cycle = if completed <= ninit {
+            completed
+        } else {
+            completed - ninit
+        };
+        if let Some(line) = self.block.finish(stage_cycle) {
+            println!("{line}");
+        }
         if end.status != RunStatus::Completed {
             report::header("Stopped");
             println!(
@@ -581,12 +599,9 @@ impl Cycles<'_> {
                 end.final_state_cycle
             );
         }
-        if let Some(line) = self.block.finish(completed) {
-            println!("{line}");
-        }
         // A run stopped inside the equilibration reports its moves here.
         if completed < ninit {
-            report::header("Equilibration");
+            report::header("Equilibration Moves");
             if self.md {
                 report::print_timesteps(seconds, completed);
             } else {
@@ -662,6 +677,11 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
         clock: std::time::Instant::now(),
         ens,
     };
+    if ninit > 0 {
+        run.start_stage("Equilibration");
+    } else if nprod > 0 {
+        run.start_stage("Production");
+    }
     let mut checkpoint = Checkpoint::of(&run.ens);
     let mut completed = 0;
     let mut status = RunStatus::Completed;

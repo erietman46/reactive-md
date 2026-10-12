@@ -206,7 +206,7 @@ Every output has a switch and a frequency:
 | Key | Default | Output |
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
-| `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N production cycles |
+| `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N cycles of each stage after the line of its cycle 0 |
 | `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
@@ -294,15 +294,17 @@ The stdout report has the sections:
 
 - `Input`: the input record, as JSON;
 - `Initial State`;
-- `Equilibration`, after the equilibration cycles: attempts,
+- `Equilibration` and `Production`, each as the stage runs: the line of
+  its cycle 0 (the state the stage starts from), then one line per
+  `PrintFrequency` cycles and one for a last partial block - the cycle,
+  counted from 0 per stage, then per box the mean density, energy,
+  virial and pressure of those cycles (MD: and the mean temperature);
+- `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
   adjusted (MD: the time step throughput);
-- `Production`: one line per `PrintFrequency` cycles - the cycle, then
-  per box the mean density, energy, virial and pressure of those
-  cycles (MD: and the mean temperature);
 - `NEMD`: the flux, the gradients and the transport coefficient;
 - `Averages`;
-- `Moves`: the same as `Equilibration` for the production cycles, whose
+- `Moves`: the same as `Equilibration Moves` for the production cycles, whose
   counts start at zero (MD: `Timesteps`);
 - `Final State` (MD: with the kinetic energy, the temperature and the
   total energy);
@@ -312,7 +314,7 @@ The stdout report has the sections:
   error, the cycles completed per stage and the cycle of the final state.
 
 A run that stops early reports `Stopped` when it stops, its
-`Equilibration` section there when it stops inside the equilibration,
+`Equilibration Moves` section there when it stops inside the equilibration,
 and the sections of the stages it reached.
 
 ## Units

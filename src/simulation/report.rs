@@ -252,8 +252,9 @@ pub fn print_row_table(table: &Table) {
     }
 }
 
-/// The running block averages of the production, printed as a table
-/// with one line per block of `every` cycles: the cycle, then per box the
+/// The running block averages of a stage, printed as a table with one
+/// line per block of `every` cycles of the stage: the cycle (counted from
+/// 0 per stage), then per box the
 /// mean density, energy, virial (pair plus coordination) and pressure
 /// of the block's cycles. Fixed column widths (the cycle up to 12 digits, the
 /// values in scientific notation) keep the lines aligned as they stream.
@@ -318,6 +319,11 @@ impl BlockAverages {
             let _ = write!(line, "{name:>w$}");
         }
         format!("{line}\n{}", "-".repeat(line.len()))
+    }
+
+    /// The line of cycle 0: the current state, outside every block.
+    pub fn state_line(&self, ens: &Ensemble) -> String {
+        self.line(0, &Self::values(ens))
     }
 
     /// One table line: `cycle` and the block means.

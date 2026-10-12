@@ -533,20 +533,31 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
 }
 
 #[test]
-fn the_production_prints_block_averages() {
-    // 80 production cycles in blocks of 30: lines at 50 and 80, the
-    // partial block at 100.
+fn every_stage_prints_block_averages() {
+    // Each stage counts its cycles from 0, the state it starts from: the
+    // 20 equilibration cycles in blocks of 30 end in the partial block
+    // at 20; the 80 production cycles have lines at 30 and 60 and the
+    // partial block at 80.
     let r = run(
         "block_averages",
         &input(BASE, &json!({ "PrintFrequency": 30 })),
     );
-    let table: Vec<&str> = r
-        .stdout
-        .lines()
-        .skip_while(|l| !l.contains("= Production ="))
-        .skip(1)
-        .take_while(|l| !l.is_empty() && !l.starts_with('='))
-        .collect();
+    let stage = |title: &str| -> Vec<&str> {
+        r.stdout
+            .lines()
+            .skip_while(|l| !l.contains(&format!("= {title} =")))
+            .skip(1)
+            .take_while(|l| !l.is_empty() && !l.starts_with('='))
+            .collect()
+    };
+    let cycles = |table: &[&str]| -> Vec<String> {
+        table[2..]
+            .iter()
+            .map(|l| l.split_whitespace().next().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(cycles(&stage("Equilibration")), ["0", "20"]);
+    let table = stage("Production");
     assert_eq!(
         table[0].split_whitespace().collect::<Vec<_>>(),
         [
@@ -557,11 +568,7 @@ fn the_production_prints_block_averages() {
             "pressure_box1_Pa"
         ]
     );
-    let cycles: Vec<&str> = table[2..]
-        .iter()
-        .map(|l| l.split_whitespace().next().unwrap())
-        .collect();
-    assert_eq!(cycles, ["50", "80", "100"]);
+    assert_eq!(cycles(&table), ["0", "30", "60", "80"]);
     assert!(
         table.iter().all(|l| l.len() == table[0].len()),
         "{table:#?}"

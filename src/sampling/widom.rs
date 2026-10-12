@@ -5,40 +5,33 @@
 
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
+use crate::sampling::blocks::{Blocks, mean_and_error};
 use crate::system::Ensemble;
 
-/// The running sums of the Widom insertions, per box and species.
+/// The block sums of the Widom insertions, per box. The values of a
+/// sample: the volume, then per species `V / (N_s + 1) exp(-beta U)`
+/// summed over its insertions, the number of insertions and the particle
+/// count of the species (the ideal-gas part).
 pub struct Widom {
-    /// `V / (N_s + 1) exp(-beta U)` summed over the insertions.
-    weights: Vec<Vec<f64>>,
-    insertions: Vec<Vec<f64>>,
-    /// The particle count of the species and the volume, summed over the
-    /// samples (the ideal-gas part).
-    npart: Vec<Vec<f64>>,
-    volume: Vec<f64>,
-    samples: f64,
+    blocks: Vec<Blocks>,
 }
 
 impl Widom {
     pub fn new(ens: &Ensemble) -> Widom {
-        let zeros = vec![vec![0.0; ens.components.len()]; ens.nbox()];
         Widom {
-            weights: zeros.clone(),
-            insertions: zeros.clone(),
-            npart: zeros,
-            volume: vec![0.0; ens.nbox()],
-            samples: 0.0,
+            blocks: (0..ens.nbox())
+                .map(|_| Blocks::new(1 + 3 * ens.components.len()))
+                .collect(),
         }
     }
 
     pub fn sample(&mut self, ens: &mut Ensemble) {
-        self.samples += 1.0;
         for b in 0..ens.nbox() {
             let delta = ens.systems[b].translation.max_step;
             ens.systems[b].ensure_neighbor_list(delta);
-            self.volume[b] += ens.systems[b].box_.volume();
+            let mut values = vec![ens.systems[b].box_.volume()];
             for s in 0..ens.components.len() {
-                self.npart[b][s] += ens.systems[b].npart_of_species(s) as f64;
+                let mut weights = 0.0;
                 let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
                 for _ in 0..inserts {
                     let bl = ens.systems[b].box_.length();
@@ -51,17 +44,23 @@ impl Widom {
                     let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
                     let (dcoord, _) = sys.coordination_trial_insert(position);
                     sys.coordination_restore();
-                    let weight = sys.box_.volume() / (sys.npart_of_species(s) + 1) as f64
+                    weights += sys.box_.volume() / (sys.npart_of_species(s) + 1) as f64
                         * (-ens.beta * (u + dcoord)).exp();
-                    self.weights[b][s] += weight;
-                    self.insertions[b][s] += 1.0;
                 }
+                values.extend([
+                    weights,
+                    inserts as f64,
+                    ens.systems[b].npart_of_species(s) as f64,
+                ]);
             }
+            self.blocks[b].add(&values);
         }
     }
 
-    /// One row per box: `box`, then per component `mu_<name>_K` (the
-    /// chemical potential), `mu_excess_<name>_K` and `mu_ideal_<name>_K`.
+    /// Two rows per box, `statistic` `mean` (the stage) and `std` (its
+    /// standard error over the blocks): `box`, then per component
+    /// `mu_<name>_K` (the chemical potential), `mu_excess_<name>_K` and
+    /// `mu_ideal_<name>_K`.
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names = vec!["box".to_string()];
         for c in &ens.components {
@@ -69,16 +68,24 @@ impl Widom {
                 names.push(format!("{part}_{}_K", c.name));
             }
         }
-        let mut table = Table::new(&names, &["box"]);
-        let n = self.samples.max(1.0);
-        for b in 0..ens.nbox() {
-            let mut row = vec![(b + 1) as f64];
-            for s in 0..ens.components.len() {
-                let mu = -(self.weights[b][s] / self.insertions[b][s]).ln() / ens.beta;
-                let ideal = ((self.npart[b][s] / n) / (self.volume[b] / n)).ln() / ens.beta;
-                row.extend([mu, mu - ideal, ideal]);
-            }
-            table.push_row(&row);
+        let mut table = Table::new(&names, &["box"]).labelled("statistic");
+        let kt = 1.0 / ens.beta;
+        for (b, blocks) in self.blocks.iter().enumerate() {
+            let (mean, error) = mean_and_error(blocks, |_, sums| {
+                let volume = sums[0];
+                sums[1..]
+                    .chunks(3)
+                    .flat_map(|species| {
+                        let [weights, insertions, npart] = [species[0], species[1], species[2]];
+                        let mu = -kt * (weights / insertions).ln();
+                        let ideal = kt * (npart / volume).ln();
+                        [mu, mu - ideal, ideal]
+                    })
+                    .collect()
+            });
+            let id = (b + 1) as f64;
+            table.push_labelled_row("mean", &[&[id], mean.as_slice()].concat());
+            table.push_labelled_row("std", &[&[id], error.as_slice()].concat());
         }
         table
     }
@@ -94,17 +101,16 @@ mod tests {
         let mut ens = ensemble(&[argon(), xenon()], &[&[3, 1], &[2, 0]], 20.0, 200.0, 3);
         let mut w = Widom::new(&ens);
         w.sample(&mut ens);
-        assert_eq!(w.insertions, [[5.0, 1.0], [5.0, 1.0]]);
-        assert!(
-            w.weights
-                .iter()
-                .flatten()
-                .all(|x| x.is_finite() && *x > 0.0)
-        );
+        // Per box: volume, then weights, insertions and count per species.
+        for blocks in &w.blocks {
+            let sums = blocks.total().1;
+            assert_eq!((sums[2], sums[5]), (5.0, 1.0), "insertions");
+            assert!([sums[1], sums[4]].iter().all(|x| x.is_finite() && *x > 0.0));
+        }
         let t = w.table(&ens);
         assert_eq!(t.names.len(), 1 + 2 * 3);
         assert_eq!(t.names[1], "mu_Ar_K");
-        assert_eq!(t.rows(), 2);
+        assert_eq!(t.rows(), 4, "a mean and a std row per box");
     }
 
     #[test]

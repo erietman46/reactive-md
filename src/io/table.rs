@@ -15,6 +15,9 @@ pub struct Table {
     pub columns: Vec<Vec<f64>>,
     /// Which columns hold whole numbers.
     pub integers: Vec<bool>,
+    /// A text column before the others (its name and one label per
+    /// row), as in the `statistic` (`mean`, `std`) of the block averages.
+    pub labels: Option<(String, Vec<String>)>,
 }
 
 impl Table {
@@ -27,11 +30,7 @@ impl Table {
     pub fn new<S: AsRef<str>>(names: &[S], integer: &[&str]) -> Table {
         let names: Vec<String> = names.iter().map(|n| n.as_ref().to_string()).collect();
         for name in &names {
-            assert!(
-                name.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
-                "Error Table !!! The column name '{name}' is not a valid CSV and HDF5 name"
-            );
+            check_name(name);
         }
         Table {
             integers: names
@@ -40,7 +39,32 @@ impl Table {
                 .collect(),
             columns: vec![Vec::new(); names.len()],
             names,
+            labels: None,
         }
+    }
+
+    /// This table with the text column `name` before the others; its
+    /// rows come from [`Table::push_labelled_row`].
+    #[must_use]
+    pub fn labelled(mut self, name: &str) -> Table {
+        check_name(name);
+        self.labels = Some((name.to_string(), Vec::new()));
+        self
+    }
+
+    /// Append one row with its label.
+    ///
+    /// # Panics
+    ///
+    /// If the table has no text column, or the row does not have one
+    /// value per column.
+    pub fn push_labelled_row(&mut self, label: &str, row: &[f64]) {
+        self.labels
+            .as_mut()
+            .expect("a labelled table")
+            .1
+            .push(label.to_string());
+        self.push_row(row);
     }
 
     /// Append one row.
@@ -66,7 +90,10 @@ impl Table {
 
     /// The CSV header (no newline).
     pub fn csv_header(&self) -> String {
-        self.names.join(",")
+        match &self.labels {
+            Some((name, _)) => format!("{name},{}", self.names.join(",")),
+            None => self.names.join(","),
+        }
     }
 
     /// One CSV row (no newline): integers plain, the rest [`rounded`].
@@ -93,10 +120,22 @@ impl Table {
         writeln!(out, "{}", self.csv_header())?;
         for i in 0..self.rows() {
             let row: Vec<f64> = self.columns.iter().map(|c| c[i]).collect();
-            writeln!(out, "{}", self.csv_row(&row))?;
+            match &self.labels {
+                Some((_, labels)) => writeln!(out, "{},{}", labels[i], self.csv_row(&row))?,
+                None => writeln!(out, "{}", self.csv_row(&row))?,
+            }
         }
         Ok(())
     }
+}
+
+/// Check that `name` holds only letters, digits, `_` and `-`.
+fn check_name(name: &str) {
+    assert!(
+        name.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        "Error Table !!! The column name '{name}' is not a valid CSV and HDF5 name"
+    );
 }
 
 /// A value rounded for reading: six decimals, or six-decimal scientific
@@ -125,6 +164,19 @@ mod tests {
             "cycle,density_per_A3\n1,0.800000\n2,1.000000\n"
         );
         assert_eq!(rounded(1.0e-13), "1.000000e-13");
+    }
+
+    #[test]
+    fn the_labels_come_first() {
+        let mut t = Table::new(&["box", "energy_K"], &["box"]).labelled("statistic");
+        t.push_labelled_row("mean", &[1.0, -2.5]);
+        t.push_labelled_row("std", &[1.0, 0.25]);
+        let mut out = Vec::new();
+        t.write_csv(&mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "statistic,box,energy_K\nmean,1,-2.500000\nstd,1,0.250000\n"
+        );
     }
 
     #[test]

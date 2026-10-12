@@ -202,6 +202,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 |------|---------|
 | `equilibration.csv`, `results.csv` | the initialization and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
 | `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
+| `coordination.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.csv`, `radial_long.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
 | `nemd_profile.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the measured steps) |

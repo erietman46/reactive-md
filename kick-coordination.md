@@ -234,7 +234,9 @@ The counts are handled like the running energy:
   described above.
 - **End:** a fresh full count is compared with the running `cn_old`. The
   largest deviation per box is written as `coordination_max_diff` in the
-  report. The full recount of the energy (`etot` plus
+  report. `coordination.csv` (and the `coordination` group of
+  `output.h5`, at full precision) lists the running count, the full
+  count and their difference for every particle. The full recount of the energy (`etot` plus
   `coordination_energy`) checks `etotal` the same way.
 
 The tests in `src/coordination/mod.rs` exercise exactly this: thousands

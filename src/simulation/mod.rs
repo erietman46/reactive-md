@@ -421,6 +421,7 @@ pub fn run(settings: &Settings) {
         report::print_row_table(&nemd_tables[1].1);
         tables.extend(nemd_tables);
     }
+    tables.extend(report::coordination_table(&ens).map(|t| ("coordination", t)));
     report::header("Averages");
     let mut averages = report::BoxTable::new(ens.nbox());
     for (name, table) in &tables {

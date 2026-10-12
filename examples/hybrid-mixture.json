@@ -2,13 +2,13 @@
   "SimulationType": "MonteCarlo",
   "Description": "An argon-xenon mixture in NVT at 87.3 K with translations and the hybrid MC/MD move (about 2.5 per cycle, up to 10 velocity-Verlet steps; the 20 fs time step adjusted towards 65% acceptance in the equilibration)",
   "Ensemble": "NVT",
+  "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 400,
   "InitializeFromScratch": true,
   "Systems": [
     {
       "BoxLengths": [23.4, 23.4, 23.4],
-      "ExternalTemperature": 87.3,
       "TranslationProbability": 1.0,
       "MaximumDisplacement": 0.5,
       "HybridMCProbability": 0.01,

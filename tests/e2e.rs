@@ -16,11 +16,12 @@ use std::process::{Command, Output};
 const BASE: &str = r#"{
     "SimulationType": "MonteCarlo",
     "Ensemble": "NVT",
+    "ExternalTemperature": 87.3,
     "RandomSeed": 42,
     "NumberOfCycles": 100,
     "NumberOfInitializationCycles": 20,
     "Systems": [
-        { "BoxLengths": [17.6, 17.6, 17.6], "ExternalTemperature": 87.3, "MaximumDisplacement": 0.5 }
+        { "BoxLengths": [17.6, 17.6, 17.6], "MaximumDisplacement": 0.5 }
     ],
     "Components": [
         { "Name": "Ar", "Mass": 39.948, "CreateNumberOfMolecules": 108,

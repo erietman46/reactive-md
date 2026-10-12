@@ -2,6 +2,7 @@
   "SimulationType": "MolecularDynamics",
   "Description": "Liquid argon in NVE molecular dynamics, the initial velocities drawn at 87.3 K",
   "Ensemble": "NVE",
+  "ExternalTemperature": 87.3,
   "NumberOfCycles": 10000,
   "NumberOfInitializationCycles": 1000,
   "TimeStep": 1.0,
@@ -11,8 +12,7 @@
   "PrintFrequency": 1000,
   "Systems": [
     {
-      "BoxLengths": [23.4, 23.4, 23.4],
-      "ExternalTemperature": 87.3
+      "BoxLengths": [23.4, 23.4, 23.4]
     }
   ],
   "Components": [

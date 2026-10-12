@@ -2,6 +2,7 @@
   "SimulationType": "MonteCarlo",
   "Description": "FORTRAN comparison, NVT: 512 Verlium at rho* = 0.5, T* = 1.5 - the Verlet list always on",
   "Ensemble": "NVT",
+  "ExternalTemperature": 150.0,
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfInitializationCycles": 250,
@@ -13,7 +14,6 @@
   "Systems": [
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "ExternalTemperature": 150.0,
       "TranslationProbability": 1.0,
       "MaximumDisplacement": 0.15
     }

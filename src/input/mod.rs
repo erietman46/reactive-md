@@ -74,6 +74,8 @@ pub struct SimulationInput {
     /// The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`
     /// (MolecularDynamics).
     pub ensemble: EnsembleKind,
+    /// The temperature in Kelvin, one for all boxes.
+    pub external_temperature: f64,
     /// The length of the run in cycles (at least 100). A MonteCarlo
     /// cycle is max(20, number of particles) trial moves; a
     /// MolecularDynamics cycle is one time step.
@@ -302,9 +304,8 @@ impl NemdInput {
 pub struct SystemInput {
     /// The edges of the box along x, y and z in Angstrom (a cuboid).
     pub box_lengths: [f64; 3],
-    /// The temperature in Kelvin, equal in all boxes.
-    pub external_temperature: f64,
-    /// The pressure of the volume changes in Pascal (NPT). Default 0.
+    /// The pressure of the volume changes in Pascal (NPT; an error in
+    /// Gibbs, where the boxes reach equal pressure). Default 0.
     #[serde(default)]
     pub external_pressure: f64,
     /// The weight of the translation. Default 1.
@@ -411,8 +412,7 @@ impl SimulationInput {
     /// # Errors
     ///
     /// `Error <key> !!! <reason>` for the first failed check.
-    // Reads top to bottom: the run, the boxes, the components. The
-    // temperatures must be equal, not close.
+    // Reads top to bottom: the run, the boxes, the components.
     #[allow(clippy::too_many_lines, clippy::float_cmp)]
     pub fn validate(&self) -> Result<(), String> {
         let kind = self.ensemble;
@@ -560,7 +560,9 @@ impl SimulationInput {
             .collect::<Result<Vec<f64>, String>>()?
             .into_iter()
             .fold(0.0, f64::max);
-        let temperature = self.systems[0].external_temperature;
+        if self.external_temperature.is_nan() || self.external_temperature <= 0.0 {
+            return Err("Error ExternalTemperature !!! Must be positive".to_string());
+        }
         for sys in &self.systems {
             let volume: f64 = sys.box_lengths.iter().product();
             let shortest = sys.box_lengths.into_iter().fold(f64::INFINITY, f64::min);
@@ -569,13 +571,8 @@ impl SimulationInput {
                     "Error BoxLengths !!! The shortest edge {shortest} A is smaller than twice the cut-off {max_cutoff} A"
                 ));
             }
-            if sys.external_temperature.is_nan() || sys.external_temperature <= 0.0 {
-                return Err("Error ExternalTemperature !!! Must be positive".to_string());
-            }
-            if sys.external_temperature != temperature {
-                return Err(
-                    "Error ExternalTemperature !!! Must be equal in all systems".to_string()
-                );
+            if kind == EnsembleKind::Gibbs && sys.external_pressure != 0.0 {
+                return Err("Error ExternalPressure !!! Not an input of the Gibbs ensemble: the total volume is fixed and the boxes reach equal pressure".to_string());
             }
             for (key, value) in [
                 ("ExternalPressure", sys.external_pressure),

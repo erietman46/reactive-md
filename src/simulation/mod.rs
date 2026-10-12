@@ -41,7 +41,7 @@ fn time_seed() -> u32 {
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
-    let temperature = input.systems[0].external_temperature;
+    let temperature = input.external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
         sys.max_walk_level = input.max_walk_level;
@@ -320,7 +320,7 @@ impl Dynamics {
         md_step(ens, dt, &self.conserved, cycle);
         if equilibration {
             if input.rescale_velocities && cycle.is_multiple_of(input.rescale_frequency) {
-                let temperature = input.systems[0].external_temperature;
+                let temperature = input.external_temperature;
                 for (sys, h0) in ens.systems.iter_mut().zip(&mut self.conserved) {
                     sys.rescale_velocities(temperature);
                     *h0 = sys.etotal + sys.ekin();

@@ -2,6 +2,7 @@
   "SimulationType": "MonteCarlo",
   "Description": "Argon vapour-liquid coexistence in the Gibbs ensemble at 87.3 K",
   "Ensemble": "Gibbs",
+  "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
   "InitializeFromScratch": true,
@@ -15,13 +16,11 @@
   "Systems": [
     {
       "BoxLengths": [23.4, 23.4, 23.4],
-      "ExternalTemperature": 87.3,
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 2.0
     },
     {
       "BoxLengths": [23.4, 23.4, 23.4],
-      "ExternalTemperature": 87.3,
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 2.0
     }

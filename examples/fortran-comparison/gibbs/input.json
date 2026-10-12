@@ -2,6 +2,7 @@
   "SimulationType": "MonteCarlo",
   "Description": "FORTRAN comparison, Gibbs: 1024 Verlium over two boxes at T* = 1.5 - the Verlet list always on",
   "Ensemble": "Gibbs",
+  "ExternalTemperature": 150.0,
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfInitializationCycles": 250,
@@ -17,13 +18,11 @@
   "Systems": [
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "ExternalTemperature": 150.0,
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 0.15
     },
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "ExternalTemperature": 150.0,
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 0.15
     }

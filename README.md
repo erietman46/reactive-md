@@ -45,9 +45,10 @@ amu. The smallest input:
 {
   "SimulationType": "MonteCarlo",
   "Ensemble": "NVT",
+  "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
-  "Systems": [ { "BoxLengths": [23.4, 23.4, 23.4], "ExternalTemperature": 87.3, "MaximumDisplacement": 0.5 } ],
+  "Systems": [ { "BoxLengths": [23.4, 23.4, 23.4], "MaximumDisplacement": 0.5 } ],
   "Components": [ { "Name": "Ar", "CreateNumberOfMolecules": 256 } ]
 }
 ```
@@ -59,6 +60,7 @@ amu. The smallest input:
 | `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones and Wang-Frenkel; the Kick potentials have no force kernel yet) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
+| `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | at least 100, the equilibration included; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfInitializationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
@@ -90,8 +92,9 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
-changes scale all three alike), `ExternalTemperature` (equal in all
-boxes) and `Nemd` (reverse non-equilibrium molecular dynamics in the
+changes scale all three alike), `ExternalPressure` (NPT; an error in
+Gibbs, where the total volume is fixed and the boxes reach equal
+pressure) and `Nemd` (reverse non-equilibrium molecular dynamics in the
 production of the box, NVE; see [NEMD](#nemd)).
 
 ### The components

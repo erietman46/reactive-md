@@ -5,10 +5,11 @@ use crate::potentials::ForceField;
 const NVT: &str = r#"{
     "SimulationType": "MonteCarlo",
     "Ensemble": "NVT",
+    "ExternalTemperature": 0.7,
     "NumberOfCycles": 1000,
     "NumberOfInitializationCycles": 100,
     "Systems": [
-        { "BoxLengths": [8.0, 8.0, 8.0], "ExternalTemperature": 0.7, "MaximumDisplacement": 0.5 }
+        { "BoxLengths": [8.0, 8.0, 8.0], "MaximumDisplacement": 0.5 }
     ],
     "Components": [
         { "Name": "LJ", "CreateNumberOfMolecules": 256 }
@@ -56,11 +57,12 @@ fn settings(text: &str) -> Settings {
 const MD: &str = r#"{
     "SimulationType": "MolecularDynamics",
     "Ensemble": "NVE",
+    "ExternalTemperature": 0.7,
     "NumberOfCycles": 1000,
     "NumberOfInitializationCycles": 100,
     "TimeStep": 1.0,
     "Systems": [
-        { "BoxLengths": [8.0, 8.0, 8.0], "ExternalTemperature": 0.7 }
+        { "BoxLengths": [8.0, 8.0, 8.0] }
     ],
     "Components": [
         { "Name": "LJ", "CreateNumberOfMolecules": 256 }
@@ -188,11 +190,17 @@ fn the_moves_the_ensemble_does_not_run_are_switched_off() {
 fn gibbs_has_two_boxes_and_its_moves_at_the_top_level() {
     let gibbs = nvt_with(
         r#"{ "Ensemble": "Gibbs", "GibbsVolumeChangeProbability": 0.05, "GibbsMaximumVolumeChange": 20.0, "GibbsSwapProbability": 1.0,
-             "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "ExternalTemperature": 0.7, "MaximumDisplacement": 0.5 } ] }"#,
+             "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "MaximumDisplacement": 0.5 } ] }"#,
     );
     let s = settings(&gibbs);
     assert_eq!(s.input.systems[1].box_lengths, [9.0; 3]);
     assert_eq!(s.input.gibbs_maximum_volume_change, 20.0);
+    expect_error(
+        &nvt_with(
+            r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "MaximumDisplacement": 0.5, "ExternalPressure": 1.0e5 } ] }"#,
+        ),
+        "Error ExternalPressure !!! Not an input of the Gibbs ensemble",
+    );
     expect_error(
         NVT.replace("NVT", "Gibbs").as_str(),
         "Error Systems !!! The Gibbs ensemble needs 2 system(s)",
@@ -336,7 +344,7 @@ fn every_check_names_its_key() {
             "Error BoxLengths !!! The shortest edge -8",
         ),
         (
-            r#"{ "Systems": [ { "ExternalTemperature": -0.7 } ] }"#,
+            r#"{ "ExternalTemperature": -0.7 }"#,
             "Error ExternalTemperature !!!",
         ),
         (

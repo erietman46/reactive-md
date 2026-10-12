@@ -2,6 +2,7 @@
   "SimulationType": "MolecularDynamics",
   "Description": "Liquid argon in NVE molecular dynamics with the Wang-Frenkel potential - a 0.5 fs equilibration time step, then 2 fs",
   "Ensemble": "NVE",
+  "ExternalTemperature": 87.3,
   "NumberOfCycles": 10000,
   "NumberOfInitializationCycles": 1000,
   "TimeStep": 2.0,
@@ -12,8 +13,7 @@
   "PrintFrequency": 1000,
   "Systems": [
     {
-      "BoxLengths": [23.4, 23.4, 23.4],
-      "ExternalTemperature": 87.3
+      "BoxLengths": [23.4, 23.4, 23.4]
     }
   ],
   "Components": [

@@ -194,7 +194,7 @@ fn fortran_input(json: &str, case: &str) -> String {
         s.number_of_cycles,
         s.number_of_initialization_cycles,
         comp.create_number_of_molecules,
-        u.kelvin_to_reduced_temperature(sys.external_temperature),
+        u.kelvin_to_reduced_temperature(s.external_temperature),
         u.angstrom_to_reduced_length(sys.maximum_displacement.unwrap_or(0.0)),
         u.angstrom3_to_reduced_volume(deltav),
         u.pa_to_reduced_pressure(press),

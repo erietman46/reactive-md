@@ -56,6 +56,11 @@
       ],
       "format": "double"
     },
+    "ExternalTemperature": {
+      "description": "The temperature in Kelvin, one for all boxes.",
+      "type": "number",
+      "format": "double"
+    },
     "FinalCoordinateFile": {
       "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
       "type": "string",
@@ -243,6 +248,7 @@
   "required": [
     "SimulationType",
     "Ensemble",
+    "ExternalTemperature",
     "NumberOfCycles",
     "NumberOfInitializationCycles",
     "Systems",
@@ -565,15 +571,10 @@
           "minItems": 3
         },
         "ExternalPressure": {
-          "description": "The pressure of the volume changes in Pascal (NPT). Default 0.",
+          "description": "The pressure of the volume changes in Pascal (NPT; an error in\nGibbs, where the boxes reach equal pressure). Default 0.",
           "type": "number",
           "format": "double",
           "default": 0.0
-        },
-        "ExternalTemperature": {
-          "description": "The temperature in Kelvin, equal in all boxes.",
-          "type": "number",
-          "format": "double"
         },
         "HybridMCMaximumSteps": {
           "description": "The maximum number of time steps of the hybrid move; the move\ndraws its length uniformly from 1..=this. Required when\n`HybridMCProbability` is positive.",
@@ -638,8 +639,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "BoxLengths",
-        "ExternalTemperature"
+        "BoxLengths"
       ]
     },
     "WalkLevel": {

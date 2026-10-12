@@ -2,6 +2,7 @@
   "SimulationType": "MonteCarlo",
   "Description": "Reactive NO2 (KickMorse) in NVT at 300 K",
   "Ensemble": "NVT",
+  "ExternalTemperature": 300.0,
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
   "InitializeFromScratch": true,
@@ -9,7 +10,6 @@
   "Systems": [
     {
       "BoxLengths": [50.0, 50.0, 50.0],
-      "ExternalTemperature": 300.0,
       "TranslationProbability": 1.0,
       "MaximumDisplacement": 0.5
     }

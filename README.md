@@ -85,6 +85,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 | Key | Where | Default | Move |
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
+| `RegrowProbability` | system | 0 | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
 | `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones and Wang-Frenkel (the Kick potentials have no force kernel yet) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
@@ -379,7 +380,7 @@ src/
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator, the velocity rescaling
-├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move); accept.rs the Metropolis test (accept.f)
+├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
 ├── sampling/          averages, widom, radial, density_histogram; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)

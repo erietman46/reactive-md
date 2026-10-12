@@ -315,6 +315,10 @@ pub struct SystemInput {
     /// MolecularDynamics, which has no trial moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maximum_displacement: Option<f64>,
+    /// The weight of the regrow: a random particle moved to a uniformly
+    /// random position anywhere in its box (MonteCarlo). Default 0.
+    #[serde(default)]
+    pub regrow_probability: f64,
     /// The weight of the hybrid Monte Carlo/molecular dynamics move
     /// (MonteCarlo, every ensemble): Boltzmann velocities for the whole
     /// box, then 1..=`HybridMCMaximumSteps` NVE time steps of
@@ -590,6 +594,7 @@ impl SimulationInput {
                 for (key, value) in [
                     ("TranslationProbability", sys.translation_probability),
                     ("MaximumDisplacement", displacement),
+                    ("RegrowProbability", sys.regrow_probability),
                 ] {
                     if value.is_nan() || value < 0.0 {
                         return Err(format!("Error {key} !!! Must not be negative"));
@@ -701,6 +706,7 @@ impl SimulationInput {
         if input.simulation_type == SimulationType::MolecularDynamics {
             for sys in &mut input.systems {
                 sys.translation_probability = 0.0;
+                sys.regrow_probability = 0.0;
                 sys.hybrid_mc_probability = 0.0;
                 sys.volume_change_probability = 0.0;
             }
@@ -725,7 +731,10 @@ impl SimulationInput {
         self.systems
             .iter()
             .map(|s| {
-                s.translation_probability + s.hybrid_mc_probability + s.volume_change_probability
+                s.translation_probability
+                    + s.regrow_probability
+                    + s.hybrid_mc_probability
+                    + s.volume_change_probability
             })
             .sum::<f64>()
             + self.gibbs_volume_change_probability
@@ -893,6 +902,7 @@ fn record_system(system: &mut serde_json::Value, s: &SystemInput, md: bool) {
             &[
                 "TranslationProbability",
                 "MaximumDisplacement",
+                "RegrowProbability",
                 "HybridMCProbability",
                 "HybridMCTimeStep",
                 "HybridMCMaximumSteps",

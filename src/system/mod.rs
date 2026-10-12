@@ -68,6 +68,8 @@ pub struct System {
     pub pressure: f64,
     /// The moves within this box.
     pub translation: TrialMove,
+    /// The regrow of a particle anywhere in this box (no step).
+    pub regrow: TrialMove,
     /// The hybrid Monte Carlo/molecular dynamics move of this box: the
     /// weight in the selection, the time step in fs in `max_step`
     /// (adjusted towards 65% acceptance in the equilibration cycles),
@@ -115,6 +117,7 @@ impl System {
             md_drift: 0.0,
             pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
+            regrow: TrialMove::new(0.0, 0.0),
             hybrid_mc: TrialMove::new(0.0, 0.0),
             hybrid_mc_steps: 0,
             volume_change: TrialMove::new(0.0, 0.0),

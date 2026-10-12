@@ -51,6 +51,7 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             s.translation_probability,
             s.maximum_displacement.unwrap_or(0.0),
         );
+        sys.regrow = TrialMove::new(s.regrow_probability, 0.0);
         sys.hybrid_mc = TrialMove::new(
             s.hybrid_mc_probability,
             s.hybrid_mc_time_step.unwrap_or(0.0),

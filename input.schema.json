@@ -617,6 +617,12 @@
             }
           ]
         },
+        "RegrowProbability": {
+          "description": "The weight of the regrow: a random particle moved to a uniformly\nrandom position anywhere in its box (MonteCarlo). Default 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
         "TranslationProbability": {
           "description": "The weight of the translation. Default 1.",
           "type": "number",

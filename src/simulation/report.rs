@@ -196,6 +196,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     for sys in &ens.systems {
         let b = (sys.id + 1).to_string();
         push("translation", b.clone(), &sys.translation);
+        push("regrow", b.clone(), &sys.regrow);
         push("hybrid_mc", b.clone(), &sys.hybrid_mc);
         push("volume_change", b, &sys.volume_change);
     }
@@ -210,7 +211,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     let attempted: u64 = ens
         .systems
         .iter()
-        .flat_map(|s| [s.translation, s.volume_change])
+        .flat_map(|s| [s.translation, s.regrow, s.volume_change])
         .chain([ens.gibbs_volume_change, ens.gibbs_swap])
         .map(|m| m.attempted)
         .sum();

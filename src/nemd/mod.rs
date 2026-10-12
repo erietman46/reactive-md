@@ -161,6 +161,16 @@ impl Nemd {
         }
     }
 
+    /// Close the run: the eHEX position correction follows the force
+    /// pass of every step, so one more pass makes the forces and the
+    /// running energy of the final state match its positions (every
+    /// earlier step's pass already did).
+    pub fn finish(&self, sys: &mut System) {
+        if self.method == NemdMethod::Ehex {
+            sys.compute_forces();
+        }
+    }
+
     /// The profile of the measured time steps per slab: the centre z,
     /// the mean number of particles, the kinetic temperature
     /// `2 K / (3 n)` and the mass-weighted (barycentric) vx.
@@ -275,7 +285,7 @@ mod tests {
             ens.init_velocities();
             let sys = &mut ens.systems[0];
             sys.compute_forces();
-            let mut nemd = Nemd::new(method, 4, 5, 2.0, 500);
+            let mut nemd = Nemd::new(method, 6, 5, 2.0, 500);
             let h0 = sys.etotal + sys.ekin();
             for cycle in 1..=3000 {
                 sys.verlet_step(2.0);
@@ -292,7 +302,7 @@ mod tests {
             );
             assert_eq!(nemd.samples, 2500);
             let profile = nemd.profile(23.4);
-            let (source, sink) = (profile[0], profile[2]);
+            let (source, sink) = (profile[0], profile[3]);
             match method {
                 NemdMethod::MullerPlathe => {
                     assert!(nemd.exchanged > 0.0);

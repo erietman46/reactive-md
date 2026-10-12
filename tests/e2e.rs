@@ -582,6 +582,74 @@ fn unwrapped_positions_differ_by_whole_boxes() {
 }
 
 #[test]
+fn nemd_runs_write_their_profile_and_result() {
+    // A small cuboid argon box, twice as long along z: the equilibration
+    // rescales the velocities, the production runs the method. Six
+    // slabs: source 0, sink 3.
+    for (method, settings, column, coefficient) in [
+        (
+            "MullerPlathe",
+            json!({ "Method": "MullerPlathe", "NumberOfSlabs": 6, "ExchangeFrequency": 5, "SteadyStateCycles": 500 }),
+            4,
+            "viscosity_mPa_s",
+        ),
+        (
+            "eHEX",
+            json!({ "Method": "eHEX", "NumberOfSlabs": 6, "HeatRate": 5.0, "SteadyStateCycles": 500 }),
+            3,
+            "thermal_conductivity_W_per_m_K",
+        ),
+    ] {
+        let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+            "NumberOfCycles": 3000, "NumberOfInitializationCycles": 500,
+            "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
+            "RescaleVelocities": true, "RescaleFrequency": 10, "Nemd": settings,
+            "WriteTrajectory": false,
+            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2] } ],
+            "Components": [ { "CreateNumberOfMolecules": 216 } ] });
+        let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
+        // The equilibration ended at the target temperature.
+        let (header, rows) = r.csv("equilibration.csv");
+        let t = header
+            .iter()
+            .position(|h| h == "temperature_box1_K")
+            .unwrap();
+        assert!((rows.last().unwrap()[t] - 87.3).abs() < 1e-6, "{method}");
+        let (header, profile) = r.csv("nemd_profile.csv");
+        assert_eq!(
+            header,
+            [
+                "slab",
+                "z_A",
+                "npart",
+                "temperature_K",
+                "velocity_x_A_per_fs"
+            ]
+        );
+        assert_eq!(profile.len(), 6);
+        let npart: f64 = profile.iter().map(|row| row[2]).sum();
+        assert!((npart - 216.0).abs() < 1e-6, "{npart}");
+        // eHEX: the source is the hottest slab, the sink the coldest;
+        // Müller-Plathe: the sink is the fastest along x, the source the
+        // slowest.
+        let (source, sink) = (profile[0][column], profile[3][column]);
+        if method == "eHEX" {
+            assert!(source > sink + 5.0, "T {source} -> {sink}");
+        } else {
+            assert!(sink > source, "vx {source} -> {sink}");
+        }
+        let (header, result) = r.csv("nemd.csv");
+        let value = result[0][header.iter().position(|h| h == coefficient).unwrap()];
+        assert!(value.is_finite(), "{method}: {value}");
+        assert!(r.stdout.contains(coefficient), "the result is printed");
+        let groups = r.h5().root().groups().unwrap();
+        assert!(
+            groups.contains(&"nemd".to_string()) && groups.contains(&"nemd_profile".to_string())
+        );
+    }
+}
+
+#[test]
 fn pdb_files_are_written_and_read() {
     let first = run(
         "pdb",

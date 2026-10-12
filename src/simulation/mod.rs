@@ -404,6 +404,7 @@ pub fn run(settings: &Settings) {
 
     let mut tables = samplers.tables(&ens);
     if let Some(nemd) = dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
+        nemd.finish(&mut ens.systems[0]);
         let nemd_tables = nemd.tables(&ens.systems[0]);
         report::header("NEMD");
         report::print_row_table(&nemd_tables[1].1);

@@ -373,7 +373,7 @@
           "$ref": "#/$defs/NemdMethod"
         },
         "NumberOfSlabs": {
-          "description": "The slabs along z: even, at least 4. Default 20.",
+          "description": "The slabs along z: even, at least 6 (each half keeps two slabs\nfor the gradient besides the source and the sink). Default 20.",
           "type": "integer",
           "format": "uint",
           "default": 20,

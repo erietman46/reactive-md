@@ -238,7 +238,8 @@ pub struct NemdInput {
     /// gradient along z) or `eHEX` (the thermal conductivity: heat
     /// exchanged, the temperature gradient along z).
     pub method: NemdMethod,
-    /// The slabs along z: even, at least 4. Default 20.
+    /// The slabs along z: even, at least 6 (each half keeps two slabs
+    /// for the gradient besides the source and the sink). Default 20.
     #[serde(default = "twenty")]
     pub number_of_slabs: usize,
     /// The time steps between two momentum exchanges (MullerPlathe
@@ -259,8 +260,8 @@ pub struct NemdInput {
 impl NemdInput {
     /// Check the settings for a run of `production` production cycles.
     fn validate(&self, production: usize) -> Result<(), String> {
-        if self.number_of_slabs < 4 || !self.number_of_slabs.is_multiple_of(2) {
-            return Err("Error NumberOfSlabs !!! Must be even and at least 4".to_string());
+        if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
+            return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
         match self.method {
             NemdMethod::MullerPlathe => {

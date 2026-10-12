@@ -299,6 +299,26 @@ fn every_check_names_its_key() {
             "Error WriteDensityHistogram !!!",
         ),
         (
+            r#"{ "AveragesFrequency": 901 }"#,
+            "Error AveragesFrequency !!! 901 is more than the 900 production cycles",
+        ),
+        (
+            r#"{ "WriteWidom": true, "WidomFrequency": 1000 }"#,
+            "Error WidomFrequency !!! 1000 is more than the 900",
+        ),
+        (
+            r#"{ "WriteRadial": true, "RadialFrequency": 5000 }"#,
+            "Error RadialFrequency !!!",
+        ),
+        (
+            r#"{ "WriteRadialLong": true, "RadialLongFrequency": 5000 }"#,
+            "Error RadialLongFrequency !!!",
+        ),
+        (
+            r#"{ "Ensemble": "NPT", "WriteDensityHistogram": true, "DensityHistogramFrequency": 5000 }"#,
+            "Error DensityHistogramFrequency !!!",
+        ),
+        (
             r#"{ "TrajectoryFile": "movie.dcd" }"#,
             "Error TrajectoryFile !!!",
         ),

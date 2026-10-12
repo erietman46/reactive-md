@@ -184,7 +184,10 @@ Every output has a switch and a frequency:
 | `WriteDensityHistogram`, `DensityHistogramFrequency` | `false`, 1 | `density_histogram` of every box (NPT, Gibbs) |
 
 The samplers (`averages` and below) sample only in the production
-cycles, each every `<Name>Frequency`-th of them.
+cycles, each every `<Name>Frequency`-th of them. A frequency above the
+number of production cycles is an error (the sampler would never
+sample); a run without production cycles (equilibration only) samples
+nothing.
 
 `input.schema.json` (JSON Schema, generated from the input structs)
 gives editors completion and checks; `.vscode/settings.json` links it to

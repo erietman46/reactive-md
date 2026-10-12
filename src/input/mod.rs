@@ -500,6 +500,31 @@ impl SimulationInput {
                 return Err(format!("Error {key} !!! Must be at least 1"));
             }
         }
+        // A sampler that never samples reports zeros (averages) or NaN.
+        // A run without production (equilibration only) samples nothing
+        // by design.
+        let production = self.number_of_cycles - self.number_of_initialization_cycles;
+        for (on, key, frequency) in [
+            (true, "AveragesFrequency", self.averages_frequency),
+            (self.write_widom, "WidomFrequency", self.widom_frequency),
+            (self.write_radial, "RadialFrequency", self.radial_frequency),
+            (
+                self.write_radial_long,
+                "RadialLongFrequency",
+                self.radial_long_frequency,
+            ),
+            (
+                self.write_density_histogram,
+                "DensityHistogramFrequency",
+                self.density_histogram_frequency,
+            ),
+        ] {
+            if on && production > 0 && frequency > production {
+                return Err(format!(
+                    "Error {key} !!! {frequency} is more than the {production} production cycles: the sampler would never sample"
+                ));
+            }
+        }
         if self.write_radial_long && kind.has_volume_moves() {
             return Err(format!(
                 "Error WriteRadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"

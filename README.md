@@ -160,8 +160,9 @@ one the production starts with: set it with `RescaleVelocities`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes; vx is the
 mass-weighted (barycentric) velocity of a slab, T its kinetic
-temperature `2 K / (3 n)`. A box elongated along z (`BoxLengths`) keeps
-the slabs apart.
+temperature `2 K / (3 n)`. The box must be longer along z than along
+x and y (`BoxLengths`, or the box of the restart file): a cubic box
+stops with `Error Nemd !!!` (LAMMPS uses Lz = 2 Lx = 2 Ly).
 
 ### The outputs
 

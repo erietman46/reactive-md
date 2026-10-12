@@ -650,6 +650,18 @@ fn nemd_runs_write_their_profile_and_result() {
 }
 
 #[test]
+fn nemd_stops_on_a_cubic_box() {
+    let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 5.0,
+        "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } });
+    let text = input(BASE, &patch).to_string();
+    let stderr = run_failing("nemd_cubic", &text, &[]);
+    assert!(
+        stderr.contains("Error Nemd !!! The box must be longer along z"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn pdb_files_are_written_and_read() {
     let first = run(
         "pdb",

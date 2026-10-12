@@ -68,6 +68,22 @@ pub struct Nemd {
     momentum_x: Vec<f64>,
 }
 
+/// Check that a box of edges `length` suits NEMD: longer along z (the
+/// gradient direction) than along x and y. A cubic box puts the source
+/// and the sink as close as its periodic images in x and y, so the
+/// finite-size error of the profile is at its largest.
+///
+/// # Panics
+///
+/// When z is not the longest edge (a cubic box included).
+pub fn check_box(length: [f64; 3]) {
+    let [x, y, z] = length;
+    assert!(
+        z > x && z > y,
+        "Error Nemd !!! The box must be longer along z (the gradient) than along x and y, not {x} x {y} x {z} A: a cubic box is not allowed (LAMMPS uses Lz = 2 Lx = 2 Ly)"
+    );
+}
+
 /// The slab of `z` in a box of height `lz` cut into `nslab` slabs.
 fn slab_of(z: f64, lz: f64, nslab: usize) -> usize {
     ((z / lz * nslab as f64) as usize).min(nslab - 1)
@@ -312,6 +328,21 @@ mod tests {
                     assert!(source[2] > sink[2], "T {} -> {}", source[2], sink[2]);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_a_box_elongated_along_z_is_accepted() {
+        check_box([20.0, 20.0, 40.0]);
+        check_box([20.0, 25.0, 25.5]);
+        for length in [[20.0; 3], [20.0, 20.0, 10.0], [20.0, 30.0, 25.0]] {
+            let result = std::panic::catch_unwind(|| check_box(length));
+            let message = result.expect_err(&format!("{length:?}"));
+            let message = message.downcast_ref::<String>().unwrap();
+            assert!(
+                message.starts_with("Error Nemd !!! The box must be longer along z"),
+                "{message}"
+            );
         }
     }
 

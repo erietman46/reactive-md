@@ -273,7 +273,16 @@ struct Dynamics {
 impl Dynamics {
     /// Compute the forces of the initial state (the integrator starts
     /// from them) and take its total energies as the reference.
+    ///
+    /// # Panics
+    ///
+    /// On NEMD in a box not elongated along z (see
+    /// [`crate::nemd::check_box`]): the box of the input or of the
+    /// restart file.
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
+        if input.nemd.is_some() {
+            crate::nemd::check_box(ens.systems[0].box_.length());
+        }
         for sys in &mut ens.systems {
             sys.compute_forces();
         }

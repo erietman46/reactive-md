@@ -33,6 +33,32 @@ Wang-Frenkel potential, the argon-xenon mixture with the hybrid MC/MD
 move, and its shear viscosity (`nemd-viscosity.json`) and thermal
 conductivity (`nemd-tconductivity.json`) by reverse NEMD).
 
+### Stopping early and continuing (batch jobs)
+
+A run that cannot finish closes like a completed one, with the cycles
+it completed: the end-of-stage tables, the averages, `output.h5` with
+its `final_state`, the final coordinates and the stdout report.
+
+- **Interrupted**: SIGTERM (a batch scheduler at its time limit,
+  `kill`), SIGINT (Ctrl-C) or SIGUSR1 (an early warning, e.g. SLURM
+  `--signal=USR1@120`) stops the run after the cycle in progress; the
+  final state is the state of the last cycle. A second signal exits at
+  once, without the outputs.
+- **Failed**: an illegal state stops a cycle (a blown-up MD time step, a
+  volume move below twice the cut-off, a non-finite energy, any other
+  error). The boxes go back to the restart point kept in memory - the
+  last trajectory cycle (every `TrajectoryFrequency`-th cycle of each
+  stage, also without a trajectory file) - and the run closes with that
+  state; the cycles since are lost to the final state, not to the
+  tables.
+
+The status is the `Status` section that ends the stdout report and the
+root attributes of `output.h5` (`running` while the run writes it); the
+exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
+restart from the final state: `"InitializeFromScratch": false,
+"RestartFile": "output.h5"` (a copy: the new run writes `output.h5`)
+with the cycles still to run.
+
 ## Input reference
 
 One JSON object with PascalCase keys. Unknown keys are an error at every
@@ -228,6 +254,10 @@ and the stdout report: lowercase words, the unit last (`pressure_Pa`,
 holds the exact numbers:
 
 ```text
+/                         attrs: status (running, then completed, interrupted or failed),
+                          status_message (the signal or the error),
+                          equilibration_cycles_completed, production_cycles_completed,
+                          final_state_cycle (the cycle of final_state, over the whole run)
 initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
@@ -277,7 +307,13 @@ The stdout report has the sections:
 - `Final State` (MD: with the kinetic energy, the temperature and the
   total energy);
 - `Energy Check`: the running energy, virial and coordination against
-  full recomputations (MD: and the kinetic state).
+  full recomputations (MD: and the kinetic state);
+- `Status`: `completed`, `interrupted` or `failed`, the signal or the
+  error, the cycles completed per stage and the cycle of the final state.
+
+A run that stops early reports `Stopped` when it stops, its
+`Equilibration` section there when it stops inside the equilibration,
+and the sections of the stages it reached.
 
 ## Units
 

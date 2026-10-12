@@ -5,6 +5,7 @@
 use crate::io::table::{Table, rounded};
 use crate::moves::TrialMove;
 use crate::neighbors::WalkMode;
+use crate::simulation::status::RunEnd;
 use crate::system::{Ensemble, System};
 use crate::units;
 use std::fmt::Write as _;
@@ -350,6 +351,25 @@ impl BlockAverages {
         self.count = 0;
         self.line(cycle, &means)
     }
+}
+
+/// The end of the run: the status, its reason or error, the cycles
+/// completed of the `equilibration` and `production` cycles of the input
+/// and the cycle of the final state.
+pub fn print_status(end: &RunEnd, equilibration: usize, production: usize) {
+    println!("status               : {}", end.status.name());
+    if !end.status.message().is_empty() {
+        println!("message              : {}", end.status.message());
+    }
+    println!(
+        "equilibration_cycles : {} of {equilibration}",
+        end.equilibration_cycles
+    );
+    println!(
+        "production_cycles    : {} of {production}",
+        end.production_cycles
+    );
+    println!("final_state_cycle    : {}", end.final_state_cycle);
 }
 
 /// The end-of-run check: the running energy, virial and coordination of

@@ -852,14 +852,45 @@ fn a_blown_up_md_run_stops_with_an_error() {
     let patch = json!({
         "SimulationType": "MolecularDynamics",
         "Ensemble": "NVE",
-        "TimeStep": 1000.0
+        "TimeStep": 1000.0,
+        "TrajectoryFrequency": 10
     });
     let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
-    let stderr = run_failing("md_blow_up", &text, &[]);
+    let dir = workdir("md_blow_up");
+    std::fs::write(dir.join("input.json"), &text).unwrap();
+    let out = mc(&dir, &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("Error TimeStep !!! The total energy of box 1 drifted"),
         "{stderr}"
     );
+    // The run still closes: exit code 1, the status in stdout and in
+    // output.h5, and the final state of the restart point (the last
+    // trajectory cycle, every 10th, before the blow-up), with an exact
+    // energy.
+    assert_eq!(out.status.code(), Some(1));
+    let r = Run {
+        dir,
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+    };
+    assert_eq!(status_line(&r, "status"), "failed");
+    assert!(status_line(&r, "message").starts_with("Error TimeStep !!!"));
+    let attrs = r.h5().root().attrs().unwrap();
+    assert_eq!(attr_string(&attrs, "status"), "failed");
+    assert!(attr_string(&attrs, "status_message").starts_with("Error TimeStep !!!"));
+    let at = attr_u64(&attrs, "final_state_cycle");
+    assert!(at.is_multiple_of(10), "{at}");
+    assert!(at <= attr_u64(&attrs, "equilibration_cycles_completed"));
+    assert_eq!(status_line(&r, "final_state_cycle"), at.to_string());
+    let x = r
+        .h5()
+        .dataset("final_state/box1/x_A")
+        .unwrap()
+        .read_f64()
+        .unwrap();
+    assert_eq!(x.len(), 108);
+    assert!(x.iter().all(|x| (0.0..17.6).contains(x)));
+    assert!(r.report_row("energy_diff_percent")[0] < 1e-6);
 }
 
 #[test]
@@ -1168,4 +1199,170 @@ fn bad_input_is_reported() {
         &[],
         "Error Opening coordold.xyz !!!",
     );
+}
+
+/// A value of the `Status` section of the stdout report.
+fn status_line(r: &Run, key: &str) -> String {
+    r.stdout
+        .lines()
+        .rev()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            (k.trim() == key).then(|| v.trim().to_string())
+        })
+        .unwrap_or_else(|| panic!("no {key} in the Status section"))
+}
+
+/// A string attribute of `attrs`.
+fn attr_string(
+    attrs: &std::collections::HashMap<String, hdf5_pure::AttrValue>,
+    key: &str,
+) -> String {
+    match &attrs[key] {
+        hdf5_pure::AttrValue::String(s) => s.clone(),
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+/// An integer attribute of `attrs`.
+fn attr_u64(attrs: &std::collections::HashMap<String, hdf5_pure::AttrValue>, key: &str) -> u64 {
+    match &attrs[key] {
+        hdf5_pure::AttrValue::U64(n) => *n,
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+/// Start `input` in a fresh directory `name`, send `signal` (`kill
+/// -<signal>`) once a stdout line contains `until`, and wait for the end:
+/// the run and its exit code.
+#[cfg(unix)]
+fn run_signalled(name: &str, input: &Value, until: &str, signal: &str) -> (Run, Option<i32>) {
+    use std::io::{BufRead, BufReader, Read};
+    let dir = workdir(name);
+    std::fs::write(
+        dir.join("input.json"),
+        serde_json::to_string_pretty(input).unwrap(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mc"))
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut stdout = String::new();
+    let mut line = String::new();
+    while reader.read_line(&mut line).unwrap() > 0 {
+        stdout.push_str(&line);
+        let found = line.contains(until);
+        line.clear();
+        if found {
+            break;
+        }
+    }
+    Command::new("kill")
+        .arg(format!("-{signal}"))
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    reader.read_to_string(&mut stdout).unwrap();
+    let code = child.wait().unwrap().code();
+    (Run { dir, stdout }, code)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminated_run_closes_cleanly_and_restarts_from_its_final_state() {
+    // A run far longer than the test, ended by SIGTERM (a batch
+    // scheduler at its time limit) in its production.
+    let long = json!({ "NumberOfCycles": 100_000_000, "NumberOfEquilibrationCycles": 50 });
+    let (r, code) = run_signalled("sigterm", &input(BASE, &long), " Production ", "TERM");
+    assert_eq!(code, Some(2), "{}", r.stdout);
+    assert_eq!(status_line(&r, "status"), "interrupted");
+    assert_eq!(status_line(&r, "message"), "signal SIGTERM");
+    assert_eq!(status_line(&r, "equilibration_cycles"), "50 of 50");
+    let production: u64 = status_line(&r, "production_cycles")
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..100_000_000).contains(&production));
+    // output.h5 carries the same status; the tables of the completed
+    // cycles are complete and the energy is exact.
+    let attrs = r.h5().root().attrs().unwrap();
+    assert_eq!(attr_string(&attrs, "status"), "interrupted");
+    assert_eq!(attr_string(&attrs, "status_message"), "signal SIGTERM");
+    assert_eq!(attr_u64(&attrs, "equilibration_cycles_completed"), 50);
+    assert_eq!(attr_u64(&attrs, "production_cycles_completed"), production);
+    // An interrupt stops between cycles: the final state is the last one.
+    assert_eq!(attr_u64(&attrs, "final_state_cycle"), 50 + production);
+    assert_eq!(
+        r.csv("samples.production.csv").1.len() as u64,
+        production + 1,
+        "a row per completed cycle and cycle 0"
+    );
+    assert_eq!(r.csv("averages.production.csv").1.len(), 1);
+    assert!(r.report_row("energy_diff_percent")[0] < 1e-6);
+
+    // The final state is a restart point: the next run starts from it
+    // and completes.
+    let dir = workdir("sigterm_restart");
+    std::fs::copy(r.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let again = run_in(
+        dir,
+        &input(
+            BASE,
+            &json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" }),
+        ),
+    );
+    assert_eq!(status_line(&again, "status"), "completed");
+    let x = |run: &Run, state: &str| {
+        run.h5()
+            .dataset(&format!("{state}/box1/x_A"))
+            .unwrap()
+            .read_f64()
+            .unwrap()
+    };
+    assert_eq!(x(&again, "initial_state"), x(&r, "final_state"));
+    assert_eq!(
+        attr_string(&again.h5().root().attrs().unwrap(), "status"),
+        "completed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupt_in_the_equilibration_writes_no_production_tables() {
+    // SIGUSR1 (a scheduler's early warning) as soon as the run started
+    // (the handlers are in place before the Input section).
+    let long = json!({ "NumberOfCycles": 100_000_000, "NumberOfEquilibrationCycles": 50_000_000 });
+    let (r, code) = run_signalled("sigusr1", &input(BASE, &long), " Input ", "USR1");
+    assert_eq!(code, Some(2), "{}", r.stdout);
+    assert_eq!(status_line(&r, "message"), "signal SIGUSR1");
+    assert!(status_line(&r, "production_cycles").starts_with("0 of"));
+    assert!(!r.dir.join("averages.production.csv").exists());
+    let h5 = r.h5();
+    let attrs = h5.root().attrs().unwrap();
+    assert_eq!(attr_u64(&attrs, "production_cycles_completed"), 0);
+    assert_eq!(
+        h5.dataset("final_state/box1/x_A")
+            .unwrap()
+            .read_f64()
+            .unwrap()
+            .len(),
+        108
+    );
+}
+
+#[test]
+fn a_completed_run_says_so() {
+    let r = run("completed", &input(BASE, &json!({})));
+    assert_eq!(status_line(&r, "status"), "completed");
+    assert_eq!(status_line(&r, "production_cycles"), "80 of 80");
+    let attrs = r.h5().root().attrs().unwrap();
+    assert_eq!(attr_string(&attrs, "status"), "completed");
+    assert_eq!(attr_string(&attrs, "status_message"), "");
+    assert_eq!(attr_u64(&attrs, "equilibration_cycles_completed"), 20);
 }

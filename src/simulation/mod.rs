@@ -19,6 +19,7 @@
 
 pub mod init;
 pub mod report;
+pub mod status;
 
 use crate::input::{Settings, SimulationInput, SimulationType};
 use crate::io::coords;
@@ -27,8 +28,9 @@ use crate::io::table::Table;
 use crate::moves::TrialMove;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
-use crate::system::Ensemble;
+use crate::system::{Ensemble, Particle};
 use crate::units;
+use status::{RunEnd, RunStatus, Stop, panic_message};
 
 /// A seed from the wall clock (`System_Clock` of `ran_uniform.f`).
 fn time_seed() -> u32 {
@@ -361,24 +363,32 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
 }
 
 /// The end-of-stage tables by path `<stage>/<name>`: those of the
-/// samplers and of the NEMD. Prints the NEMD result and the averages of
-/// the production.
+/// samplers and of the NEMD, each only when it sampled. Prints the NEMD
+/// result and the averages of the production. `production_cycles` are
+/// the production cycles the run completed.
 fn end_tables(
     ens: &mut Ensemble,
     samplers: [&Samplers; 2],
     dynamics: Option<&Dynamics>,
+    production_cycles: usize,
 ) -> Vec<(String, Table)> {
     let mut tables: Vec<(String, Table)> = samplers.iter().flat_map(|s| s.tables(ens)).collect();
     if let Some(dynamics) = dynamics
         && let Some(nemd) = &dynamics.nemd
     {
         nemd.finish(&mut ens.systems[0]);
-        let stages = [
-            ("equilibration", dynamics.nemd_equilibration.as_ref()),
-            ("production", Some(nemd)),
-        ];
+        // A run stopped inside the equilibration ends with the running
+        // NEMD still the equilibration's.
+        let (equilibration, production) = match &dynamics.nemd_equilibration {
+            Some(equilibration) => (Some(equilibration), Some(nemd)),
+            None if production_cycles == 0 => (Some(nemd), None),
+            None => (None, Some(nemd)),
+        };
+        let stages = [("equilibration", equilibration), ("production", production)];
         for (stage, nemd) in stages {
-            let Some(nemd) = nemd else { continue };
+            let Some(nemd) = nemd.filter(|n| n.measured()) else {
+                continue;
+            };
             let nemd_tables = nemd.tables(&ens.systems[0]);
             if stage == "production" {
                 report::header("NEMD");
@@ -405,42 +415,97 @@ fn end_tables(
     tables
 }
 
-/// Run the simulation of `settings`.
+/// The restart point of a failed run, kept in memory: the boxes (edges
+/// and particles) at the end of the last trajectory cycle (every
+/// `TrajectoryFrequency`-th cycle of each stage, also without a
+/// trajectory file), the start of the run before the first. A failed
+/// cycle rolls the boxes back to it, losing the cycles since.
+struct Checkpoint {
+    /// The cycle of the boxes (0: the start of the run).
+    cycle: usize,
+    boxes: Vec<([f64; 3], Vec<Particle>)>,
+}
+
+impl Checkpoint {
+    fn of(ens: &Ensemble) -> Checkpoint {
+        Checkpoint {
+            cycle: 0,
+            boxes: ens
+                .systems
+                .iter()
+                .map(|s| (s.box_.length(), s.particles.clone()))
+                .collect(),
+        }
+    }
+
+    /// Take the boxes of `ens` after cycle `cycle` (reusing the particle
+    /// buffers).
+    fn update(&mut self, ens: &Ensemble, cycle: usize) {
+        self.cycle = cycle;
+        for ((length, particles), sys) in self.boxes.iter_mut().zip(&ens.systems) {
+            *length = sys.box_.length();
+            particles.clone_from(&sys.particles);
+        }
+    }
+
+    /// Put the boxes back into `ens`, with fresh energies, coordination
+    /// numbers and virials, and lists to rebuild.
+    fn restore(&self, ens: &mut Ensemble) {
+        for ((length, particles), sys) in self.boxes.iter().zip(&mut ens.systems) {
+            sys.box_.set_length(*length);
+            sys.particles.clone_from(particles);
+            sys.invalidate_neighbor_list();
+            sys.reset_energy();
+            sys.vcoord = sys.coordination_virial();
+        }
+    }
+}
+
+/// The illegal states a cycle can leave unnoticed by its own checks.
 ///
 /// # Panics
 ///
-/// On the I/O errors of the input and output files and on a restart file
-/// that does not fit the input.
-pub fn run(settings: &Settings) {
-    let input = &settings.input;
-    let md = input.simulation_type == SimulationType::MolecularDynamics;
-    let seed = input.random_seed.unwrap_or_else(time_seed);
-    let json = input.record(seed);
-    report::header("Input");
-    println!("{json}");
-
-    let mut ens = initial_ensemble(settings, seed);
-    let mut dynamics = md.then(|| Dynamics::new(input, &mut ens));
-    report::header("Initial State");
-    report::print_state(&ens);
-
-    let mut output = create_output(input, &ens, json);
-    let ninit = input.number_of_equilibration_cycles;
-    let nprod = input.number_of_cycles - ninit;
-    let mut equilibration_samplers = Samplers::new(input, &ens, "equilibration", ninit);
-    let mut samplers = Samplers::new(input, &ens, "production", nprod);
-    let mut block = report::BlockAverages::new(&ens, input.print_frequency);
-
-    for sys in &mut ens.systems {
-        sys.vcoord = sys.coordination_virial();
+/// When the running energy or virial of a box is not finite.
+fn check_state(ens: &Ensemble, cycle: usize) {
+    for sys in &ens.systems {
+        assert!(
+            sys.etotal.is_finite() && sys.vtotal.is_finite(),
+            "Error State !!! The running energy {} K or virial {} K of box {} is not finite after cycle {cycle}",
+            sys.etotal,
+            sys.vtotal,
+            sys.id + 1
+        );
     }
-    stage_boundary(&mut output, input, &ens, 0);
-    let mut clock = std::time::Instant::now();
-    for cycle in 1..=input.number_of_cycles {
+}
+
+/// The state of a run between its setup and its end: the boxes, the
+/// integrator, the files, the samplers of both stages, the block
+/// averages and the clock of the stage in progress.
+struct Cycles<'a> {
+    input: &'a SimulationInput,
+    md: bool,
+    ens: Ensemble,
+    dynamics: Option<Dynamics>,
+    output: Output,
+    equilibration_samplers: Samplers,
+    samplers: Samplers,
+    block: report::BlockAverages,
+    clock: std::time::Instant,
+}
+
+impl Cycles<'_> {
+    /// Run cycle `cycle`: the moves (MD: a time step), the illegal-state
+    /// check, the sampling, the rows and the trajectory frame of its
+    /// stage, and the end of the equilibration. Returns whether it is a
+    /// trajectory cycle (every `TrajectoryFrequency`-th of its stage).
+    fn cycle(&mut self, cycle: usize) -> bool {
+        let input = self.input;
+        let ens = &mut self.ens;
+        let ninit = input.number_of_equilibration_cycles;
         let equilibration = cycle <= ninit;
         // A molecular dynamics cycle is one time step.
-        if let Some(dynamics) = &mut dynamics {
-            dynamics.cycle(&mut ens, input, cycle);
+        if let Some(dynamics) = &mut self.dynamics {
+            dynamics.cycle(ens, input, cycle);
         } else {
             for _ in 0..20.max(ens.npart()) {
                 if let Some(mv) = ens.select_move() {
@@ -451,26 +516,29 @@ pub fn run(settings: &Settings) {
                 ens.adjust_steps();
             }
         }
+        check_state(ens, cycle);
         for sys in &mut ens.systems {
             sys.vcoord = sys.coordination_virial();
         }
         if equilibration {
-            equilibration_samplers.sample(&mut ens, cycle);
+            self.equilibration_samplers.sample(ens, cycle);
             if input.write_equilibration && cycle.is_multiple_of(input.equilibration_frequency) {
-                output.row("equilibration/samples", &samples_row(&ens, cycle));
+                self.output
+                    .row("equilibration/samples", &samples_row(ens, cycle));
             }
         } else {
             let production = cycle - ninit;
             if production == 1 {
                 report::header("Production");
-                println!("{}", block.header());
+                println!("{}", self.block.header());
             }
-            if let Some(line) = block.add(&ens, cycle) {
+            if let Some(line) = self.block.add(ens, cycle) {
                 println!("{line}");
             }
-            samplers.sample(&mut ens, production);
+            self.samplers.sample(ens, production);
             if input.write_results && production.is_multiple_of(input.results_frequency) {
-                output.row("production/samples", &samples_row(&ens, production));
+                self.output
+                    .row("production/samples", &samples_row(ens, production));
             }
         }
         let (stage, stage_cycle) = if equilibration {
@@ -478,51 +546,204 @@ pub fn run(settings: &Settings) {
         } else {
             ("production", cycle - ninit)
         };
-        if input.write_trajectory && stage_cycle.is_multiple_of(input.trajectory_frequency) {
-            output.trajectory_frame(&ens, stage, stage_cycle);
+        let trajectory_cycle = stage_cycle.is_multiple_of(input.trajectory_frequency);
+        if input.write_trajectory && trajectory_cycle {
+            self.output.trajectory_frame(ens, stage, stage_cycle);
         }
-        stage_boundary(&mut output, input, &ens, cycle);
+        stage_boundary(&mut self.output, input, ens, cycle);
         if cycle == ninit {
             report::header("Equilibration");
-            let seconds = clock.elapsed().as_secs_f64();
-            if md {
+            let seconds = self.clock.elapsed().as_secs_f64();
+            if self.md {
                 report::print_timesteps(seconds, ninit);
             } else {
-                report::print_moves(&ens, seconds, ninit, input.adjust_move_sizes);
+                report::print_moves(ens, seconds, ninit, input.adjust_move_sizes);
                 ens.reset_move_counts();
             }
-            clock = std::time::Instant::now();
+            self.clock = std::time::Instant::now();
+        }
+        trajectory_cycle
+    }
+
+    /// Close the run that ended as `end` after cycle `completed`: the
+    /// reports of the stage it stopped in, the end-of-stage tables, the
+    /// files and the closing reports.
+    fn close(mut self, end: &RunEnd, completed: usize) {
+        let input = self.input;
+        let ninit = input.number_of_equilibration_cycles;
+        let seconds = self.clock.elapsed().as_secs_f64();
+        if end.status != RunStatus::Completed {
+            report::header("Stopped");
+            println!(
+                "The run stopped after cycle {completed} ({}: {}); it closes with the cycles it completed and the state of cycle {}",
+                end.status.name(),
+                end.status.message(),
+                end.final_state_cycle
+            );
+        }
+        if let Some(line) = self.block.finish(completed) {
+            println!("{line}");
+        }
+        // A run stopped inside the equilibration reports its moves here.
+        if completed < ninit {
+            report::header("Equilibration");
+            if self.md {
+                report::print_timesteps(seconds, completed);
+            } else {
+                report::print_moves(&self.ens, seconds, completed, input.adjust_move_sizes);
+            }
+        }
+
+        let tables = end_tables(
+            &mut self.ens,
+            [&self.equilibration_samplers, &self.samplers],
+            self.dynamics.as_ref(),
+            end.production_cycles,
+        );
+        let ens = &self.ens;
+        self.output
+            .finish(ens, &tables, input.output_format.csv(), end);
+        write_final_coordinates(ens, &input.final_coordinate_file);
+
+        if end.production_cycles > 0 || completed == input.number_of_cycles {
+            report::header(if self.md { "Timesteps" } else { "Moves" });
+            if self.md {
+                report::print_timesteps(seconds, end.production_cycles);
+            } else {
+                report::print_moves(ens, seconds, end.production_cycles, false);
+            }
+        }
+        report::header("Final State");
+        report::print_state(ens);
+        report::header("Energy Check");
+        report::print_energy_check(ens);
+        report::header("Status");
+        report::print_status(end, ninit, input.number_of_cycles - ninit);
+    }
+}
+
+/// Run the simulation of `settings` until its last cycle, a stop
+/// request of `stop` or an illegal state, and close it: the averages,
+/// the end-of-stage tables, the final state and the reports of the
+/// cycles it completed (see [`status`]).
+///
+/// # Panics
+///
+/// On the I/O errors of the input and output files and on a restart file
+/// that does not fit the input.
+pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
+    let input = &settings.input;
+    let md = input.simulation_type == SimulationType::MolecularDynamics;
+    let seed = input.random_seed.unwrap_or_else(time_seed);
+    let json = input.record(seed);
+    report::header("Input");
+    println!("{json}");
+
+    let mut ens = initial_ensemble(settings, seed);
+    let dynamics = md.then(|| Dynamics::new(input, &mut ens));
+    report::header("Initial State");
+    report::print_state(&ens);
+
+    let mut output = create_output(input, &ens, json);
+    let ninit = input.number_of_equilibration_cycles;
+    let nprod = input.number_of_cycles - ninit;
+    for sys in &mut ens.systems {
+        sys.vcoord = sys.coordination_virial();
+    }
+    stage_boundary(&mut output, input, &ens, 0);
+    let mut run = Cycles {
+        input,
+        md,
+        equilibration_samplers: Samplers::new(input, &ens, "equilibration", ninit),
+        samplers: Samplers::new(input, &ens, "production", nprod),
+        block: report::BlockAverages::new(&ens, input.print_frequency),
+        dynamics,
+        output,
+        clock: std::time::Instant::now(),
+        ens,
+    };
+    let mut checkpoint = Checkpoint::of(&run.ens);
+    let mut completed = 0;
+    let mut status = RunStatus::Completed;
+    for cycle in 1..=input.number_of_cycles {
+        if let Some(reason) = stop.requested() {
+            status = RunStatus::Interrupted(reason);
+            break;
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.cycle(cycle))) {
+            Ok(trajectory_cycle) => {
+                if trajectory_cycle {
+                    checkpoint.update(&run.ens, cycle);
+                }
+                completed = cycle;
+            }
+            Err(payload) => {
+                status = RunStatus::Failed(panic_message(&*payload));
+                checkpoint.restore(&mut run.ens);
+                break;
+            }
         }
     }
-    let seconds = clock.elapsed().as_secs_f64();
-    if let Some(line) = block.finish(input.number_of_cycles) {
-        println!("{line}");
-    }
-
-    let tables = end_tables(
-        &mut ens,
-        [&equilibration_samplers, &samplers],
-        dynamics.as_ref(),
-    );
-    output.finish(&ens, &tables, input.output_format.csv());
-    write_final_coordinates(&ens, &input.final_coordinate_file);
-
-    report::header(if md { "Timesteps" } else { "Moves" });
-    if md {
-        report::print_timesteps(seconds, input.number_of_cycles - ninit);
-    } else {
-        report::print_moves(&ens, seconds, input.number_of_cycles - ninit, false);
-    }
-    report::header("Final State");
-    report::print_state(&ens);
-    report::header("Energy Check");
-    report::print_energy_check(&ens);
+    // A failed run ends in its rolled-back restart point.
+    let final_state_cycle = match status {
+        RunStatus::Failed(_) => checkpoint.cycle,
+        _ => completed,
+    };
+    let end = RunEnd {
+        status,
+        equilibration_cycles: completed.min(ninit),
+        production_cycles: completed.saturating_sub(ninit),
+        final_state_cycle,
+    };
+    run.close(&end, completed);
+    end
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::system::testing::lj;
+
+    #[test]
+    fn a_failed_cycle_rolls_back_to_the_checkpoint_with_exact_energies() {
+        use crate::system::testing::{check_running_state, ensemble, kick_morse};
+        let mut ens = ensemble(&[kick_morse(300.0)], &[&[30]], 14.0, 300.0, 3);
+        let checkpoint = Checkpoint::of(&ens);
+        let before = ens.systems[0].particles.clone();
+        // A half-done move: a particle shifted, the box changed, the
+        // running energy and a trial count left inconsistent.
+        let sys = &mut ens.systems[0];
+        sys.particles[4].position = [1.0, 2.0, 3.0];
+        sys.particles[7].cn_new = 5.0;
+        sys.box_.set_length([15.0; 3]);
+        sys.etotal = f64::NAN;
+        checkpoint.restore(&mut ens);
+        assert_eq!(ens.systems[0].particles, before);
+        assert_eq!(ens.systems[0].box_.length(), [14.0; 3]);
+        check_running_state(&ens, 1e-9, "restored");
+        // The checkpoint follows the cycles it is updated after.
+        let mut later = Checkpoint::of(&ens);
+        ens.systems[0].particles[0].position = [5.0; 3];
+        later.update(&ens, 40);
+        assert_eq!(later.cycle, 40);
+        assert_eq!(later.boxes[0].1[0].position, [5.0; 3]);
+    }
+
+    #[test]
+    fn a_state_with_a_non_finite_energy_is_illegal() {
+        use crate::system::testing::ensemble;
+        let mut ens = ensemble(&[lj()], &[&[4]], 8.0, 1.0, 1);
+        check_state(&ens, 1);
+        ens.systems[0].vtotal = f64::INFINITY;
+        let result = std::panic::catch_unwind(|| check_state(&ens, 7));
+        let message = status::panic_message(&*result.unwrap_err());
+        assert!(
+            message.starts_with("Error State !!!")
+                && message.contains("box 1")
+                && message.contains("cycle 7"),
+            "{message}"
+        );
+    }
 
     /// A restart file written by hand: `with_velocities` adds a
     /// `velocities:R:3` column.

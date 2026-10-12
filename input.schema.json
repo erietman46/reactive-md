@@ -42,7 +42,7 @@
       "$ref": "#/$defs/EnsembleKind"
     },
     "EquilibrationFrequency": {
-      "description": "One `results.equilibration` row every this many equilibration\ncycles, from cycle 0 (the initial state). Default 1.",
+      "description": "One `samples.equilibration` row every this many equilibration\ncycles, from cycle 0 (the initial state). Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -159,7 +159,7 @@
       "default": "coordold.xyz"
     },
     "ResultsFrequency": {
-      "description": "One `results.production` row every this many production cycles,\nfrom cycle 0 (the state the equilibration left). Default 1.",
+      "description": "One `samples.production` row every this many production cycles,\nfrom cycle 0 (the state the equilibration left). Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -190,7 +190,7 @@
       "default": "traject.xyz"
     },
     "TrajectoryFrequency": {
-      "description": "One trajectory frame every this many cycles. Default 1.",
+      "description": "One trajectory frame every this many cycles of each stage.\nDefault 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -214,7 +214,7 @@
       "default": false
     },
     "WriteEquilibration": {
-      "description": "Write the `results` table of the equilibration\n(`results.equilibration.csv`). Default `true`.",
+      "description": "Write the `samples` table of the equilibration\n(`samples.equilibration.csv`). Default `true`.",
       "type": "boolean",
       "default": true
     },
@@ -229,12 +229,12 @@
       "default": false
     },
     "WriteResults": {
-      "description": "Write the `results` table of the production\n(`results.production.csv`): density, energy per particle and\npressure of every box. Default `true`.",
+      "description": "Write the `samples` table of the production\n(`samples.production.csv`): density, energy per particle and\npressure of every box. Default `true`.",
       "type": "boolean",
       "default": true
     },
     "WriteTrajectory": {
-      "description": "Write the trajectory: the movie file `TrajectoryFile` and the\n`trajectory` group of `output.h5`. Default `true`.",
+      "description": "Write the trajectory: the movie file `TrajectoryFile` and the\n`<stage>/trajectory` groups of `output.h5`. Default `true`.",
       "type": "boolean",
       "default": true
     },

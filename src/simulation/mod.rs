@@ -8,11 +8,12 @@
 //! the NVE integrator (`crate::md`) once per cycle instead. Then, once
 //! per cycle: during the
 //! equilibration cycles the step adjustment
-//! (`AdjustMoveSizes`) and an `equilibration` row (every
-//! `EquilibrationFrequency`-th); during the production cycles the
-//! sampling (each sampler every `<Name>Frequency`-th) and a `results` row (every
-//! `ResultsFrequency`-th); in both a trajectory frame (every
-//! `TrajectoryFrequency`-th). The production prints the block averages
+//! (`AdjustMoveSizes`) and a `samples` row (every
+//! `EquilibrationFrequency`-th); during the production cycles a
+//! `samples` row (every `ResultsFrequency`-th); in both the sampling
+//! (each sampler every `<Name>Frequency`-th) and a trajectory frame
+//! (every `TrajectoryFrequency`-th), each stage counting its cycles
+//! from 0. The production prints the block averages
 //! of density, energy and virial (every `PrintFrequency` cycles). `mc.f` samples after every trial move; the
 //! cycle convention is RASPA's.
 
@@ -125,11 +126,11 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     with_velocities
 }
 
-/// The columns of the `equilibration` and `results` tables: per box the
+/// The columns of the `samples` table of each stage: per box the
 /// density, the energy per particle, the virial, the pressure and (Kick
 /// potentials) the mean coordination number; a molecular dynamics run
 /// adds the kinetic energy and the instantaneous temperature.
-fn results_table(ens: &Ensemble) -> Table {
+fn samples_table(ens: &Ensemble) -> Table {
     let mut names = vec!["cycle".to_string()];
     let mut quantities = vec![
         "density_box{}_per_A3",
@@ -149,8 +150,8 @@ fn results_table(ens: &Ensemble) -> Table {
     Table::new(&names, &["cycle"])
 }
 
-/// The `equilibration` or `results` row of the current state.
-fn results_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
+/// The `samples` row of the current state.
+fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     let mut row = vec![cycle as f64];
     row.extend(ens.systems.iter().map(crate::system::System::density));
     row.extend(
@@ -220,12 +221,12 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
             csv: input.output_format.csv(),
             hdf5: input.output_format.hdf5(),
             tables: [
-                ("equilibration/results", input.write_equilibration),
-                ("production/results", input.write_results),
+                ("equilibration/samples", input.write_equilibration),
+                ("production/samples", input.write_results),
             ]
             .into_iter()
             .filter(|&(_, on)| on)
-            .map(|(name, _)| (name, results_table(ens)))
+            .map(|(name, _)| (name, samples_table(ens)))
             .collect(),
             trajectory: input
                 .write_trajectory
@@ -341,16 +342,20 @@ impl Dynamics {
     }
 }
 
-/// Each stage counts its cycles from 0: after cycle `cycle` (0: the
-/// start of the run) write the cycle-0 row of the stage that starts
-/// there, the state it starts from.
-fn stage_start_row(output: &mut Output, input: &SimulationInput, ens: &Ensemble, cycle: usize) {
+/// After cycle `cycle` (0: the start of the run): at the end of the
+/// equilibration its final state, and - each stage counting its cycles
+/// from 0 - the cycle-0 row of the stage that starts there, the state it
+/// starts from.
+fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, cycle: usize) {
     let ninit = input.number_of_equilibration_cycles;
+    if cycle == ninit && ninit > 0 {
+        output.equilibration_end(ens);
+    }
     if cycle == 0 && ninit > 0 && input.write_equilibration {
-        output.row("equilibration/results", &results_row(ens, 0));
+        output.row("equilibration/samples", &samples_row(ens, 0));
     }
     if cycle == ninit && input.number_of_cycles > ninit && input.write_results {
-        output.row("production/results", &results_row(ens, 0));
+        output.row("production/samples", &samples_row(ens, 0));
     }
 }
 
@@ -425,7 +430,7 @@ pub fn run(settings: &Settings) {
     for sys in &mut ens.systems {
         sys.vcoord = sys.coordination_virial();
     }
-    stage_start_row(&mut output, input, &ens, 0);
+    stage_boundary(&mut output, input, &ens, 0);
     let mut clock = std::time::Instant::now();
     for cycle in 1..=input.number_of_cycles {
         let equilibration = cycle <= ninit;
@@ -448,7 +453,7 @@ pub fn run(settings: &Settings) {
         if equilibration {
             equilibration_samplers.sample(&mut ens, cycle);
             if input.write_equilibration && cycle.is_multiple_of(input.equilibration_frequency) {
-                output.row("equilibration/results", &results_row(&ens, cycle));
+                output.row("equilibration/samples", &samples_row(&ens, cycle));
             }
         } else {
             let production = cycle - ninit;
@@ -461,13 +466,18 @@ pub fn run(settings: &Settings) {
             }
             samplers.sample(&mut ens, production);
             if input.write_results && production.is_multiple_of(input.results_frequency) {
-                output.row("production/results", &results_row(&ens, production));
+                output.row("production/samples", &samples_row(&ens, production));
             }
         }
-        stage_start_row(&mut output, input, &ens, cycle);
-        if input.write_trajectory && cycle.is_multiple_of(input.trajectory_frequency) {
-            output.trajectory_frame(&ens, cycle);
+        let (stage, stage_cycle) = if equilibration {
+            ("equilibration", cycle)
+        } else {
+            ("production", cycle - ninit)
+        };
+        if input.write_trajectory && stage_cycle.is_multiple_of(input.trajectory_frequency) {
+            output.trajectory_frame(&ens, stage, stage_cycle);
         }
+        stage_boundary(&mut output, input, &ens, cycle);
         if cycle == ninit {
             report::header("Equilibration");
             let seconds = clock.elapsed().as_secs_f64();

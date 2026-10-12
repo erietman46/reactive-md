@@ -1,6 +1,6 @@
 //! The files of a run, written as it goes: the row tables
-//! (`results.equilibration.csv` during the equilibration cycles,
-//! `results.production.csv` during the production) and the movie file
+//! (`samples.equilibration.csv` during the equilibration cycles,
+//! `samples.production.csv` during the production) and the movie file
 //! (`OutputFormat` CSV or Both), and `output.h5` (HDF5 or Both).
 //!
 //! Every table belongs to a stage: its path is `<stage>/<name>`, written
@@ -10,12 +10,12 @@
 //! costs no open/close per row and bounded memory:
 //!
 //! - the row tables and the movie file write through `BufWriter`s;
-//! - `output.h5` is created at the start with the `input` group (the
-//!   input as JSON - with the seed the run used - and the initial state)
-//!   and empty unlimited datasets for the row tables and `trajectory`. Rows and
-//!   frames are buffered and appended in batches of [`BATCH`] values; the
-//!   file is synced once, when it closes. After a crash it holds every
-//!   batch appended before.
+//! - `output.h5` is created at the start with the `initial_state` group
+//!   (the input as JSON - with the seed the run used - and the initial
+//!   boxes) and empty unlimited datasets for the row tables and the
+//!   trajectory of every stage. Rows and frames are buffered and appended
+//!   in batches of [`BATCH`] values; the file is synced once, when it
+//!   closes. After a crash it holds every batch appended before.
 //!
 //! The end-of-stage tables (averages, Widom, radial, density histogram,
 //! NEMD) go to `<name>.<stage>.csv` and the `<stage>/<name>` group of
@@ -24,17 +24,22 @@
 //! `output.h5` layout:
 //!
 //! ```text
-//! input            attrs: json, code_version
-//!   initial_state/box<k>   attrs: box_length_A [x, y, z], npart; x_A y_A z_A
-//!                          vx_A_per_fs vy_A_per_fs vz_A_per_fs species
-//! equilibration/results   one 1-D dataset per column, one value per row
-//! production/results      the same, the production rows
-//! trajectory/box<k>  per frame: cycle, box_x_A box_y_A box_z_A, npart; per particle
-//!                    of every frame: x_A y_A z_A image_x image_y image_z species
-//! final_state/box<k>  attrs: box_length_A [x, y, z], npart; per particle: name
-//!                    x_A y_A z_A image_x image_y image_z species
-//!                    vx_A_per_fs vy_A_per_fs vz_A_per_fs
-//! <stage>/<table>  one 1-D dataset per column (averages, widom, ...)
+//! initial_state             attrs: json, code_version
+//!   box<k>                  a state (below): the boxes the run starts from
+//! equilibration
+//!   samples                 one 1-D dataset per column, one value per row
+//!   averages widom radial radial_long density_histogram nemd_profile nemd
+//!                           one 1-D dataset per column
+//!   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A
+//!                           box_z_A, npart; per particle of every frame: x_A
+//!                           y_A z_A image_x image_y image_z species
+//!   final_state/box<k>      a state: the boxes the equilibration ends in
+//! production                the same, without final_state
+//! final_state/box<k>        a state: the boxes the run ends in
+//!
+//! a state: attrs box_length_A [x, y, z], npart; per particle name, x_A
+//! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
+//! vy_A_per_fs vz_A_per_fs in molecular dynamics)
 //! ```
 //!
 //! The final state is the state a restart reads back (`RestartFile`:
@@ -42,7 +47,7 @@
 
 use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
-use crate::system::Ensemble;
+use crate::system::{Ensemble, Particle};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -78,6 +83,9 @@ struct H5 {
     file: hdf5_pure::File,
     pending: Vec<(String, Pending)>,
     buffered: usize,
+    /// Per stage, the index of the first trajectory dataset (`None`: no
+    /// trajectory).
+    trajectory: [Option<usize>; 2],
 }
 
 impl H5 {
@@ -189,6 +197,9 @@ pub struct Output {
     tables: Vec<RowTable>,
     movie: Option<(TrajectoryFile, bool)>,
     h5: Option<H5>,
+    /// The boxes the equilibration ended in, written by `finish`: the
+    /// HDF5 appends all come before any group created in the open file.
+    equilibration_end: Option<State>,
 }
 
 /// What a run writes as it goes.
@@ -210,7 +221,9 @@ impl Output {
     ///
     /// If a file cannot be created.
     pub fn create(spec: &OutputSpec, ens: &Ensemble) -> Output {
-        let mut first = 0;
+        let h5 = spec.hdf5.then(|| {
+            Self::create_h5(spec, ens).unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"))
+        });
         let tables = spec
             .tables
             .iter()
@@ -225,12 +238,20 @@ impl Output {
                         .unwrap_or_else(|e| panic!("Error Writing {path} !!! {e}"));
                     f
                 });
-                first += header.names.len();
+                // The datasets of a stage's tables and trajectory sit
+                // together: find the table's first column by its path.
+                let first = h5.as_ref().map_or(0, |h5: &H5| {
+                    let path = format!("{name}/{}", header.names[0]);
+                    h5.pending
+                        .iter()
+                        .position(|(p, _)| *p == path)
+                        .expect("every row table has its datasets")
+                });
                 RowTable {
                     name,
                     header: header.clone(),
                     csv,
-                    first: first - header.names.len(),
+                    first,
                 }
             })
             .collect();
@@ -243,54 +264,21 @@ impl Output {
                     unwrapped,
                 )
             });
-        let h5 = spec.hdf5.then(|| {
-            Self::create_h5(spec, ens).unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"))
-        });
-        Output { tables, movie, h5 }
+        Output {
+            tables,
+            movie,
+            h5,
+            equilibration_end: None,
+        }
     }
 
     fn create_h5(spec: &OutputSpec, ens: &Ensemble) -> Result<H5, hdf5_pure::Error> {
         let mut builder = hdf5_pure::FileBuilder::new();
         let mut pending = Vec::new();
-
-        let mut input = builder.create_group("input");
-        input.set_attr("json", AttrValue::String(spec.input_json.clone()));
-        input.set_attr(
-            "code_version",
-            AttrValue::String(env!("CARGO_PKG_VERSION").to_string()),
-        );
-        let mut initial = input.create_group("initial_state");
-        for sys in &ens.systems {
-            let mut b = initial.create_group(&format!("box{}", sys.id + 1));
-            b.set_attr(
-                "box_length_A",
-                AttrValue::F64Array(sys.box_.length().to_vec()),
-            );
-            b.set_attr("npart", AttrValue::U64(sys.npart() as u64));
-            for (k, name) in ["x_A", "y_A", "z_A"].iter().enumerate() {
-                let x: Vec<f64> = sys.particles.iter().map(|p| p.position[k]).collect();
-                b.create_dataset(name).with_f64_data(&x);
-            }
-            // The velocities only exist in molecular dynamics; a
-            // MonteCarlo file carries none (a restart then draws).
-            if ens.md {
-                for (k, name) in ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"]
-                    .iter()
-                    .enumerate()
-                {
-                    let v: Vec<f64> = sys.particles.iter().map(|p| p.velocity[k]).collect();
-                    b.create_dataset(name).with_f64_data(&v);
-                }
-            }
-            let species: Vec<i64> = sys.particles.iter().map(|p| p.species as i64).collect();
-            b.create_dataset("species").with_i64_data(&species);
-            initial.add_group(b.finish());
-        }
-        input.add_group(initial.finish());
-        builder.add_group(input.finish());
+        let mut trajectory = [None; 2];
 
         // Every stage group exists, so the end-of-stage tables find it.
-        for stage in STAGES {
+        for (s, stage) in STAGES.into_iter().enumerate() {
             let mut st = builder.create_group(stage);
             for (table, header) in &spec.tables {
                 let Some(name) = table.strip_prefix(stage).and_then(|t| t.strip_prefix('/')) else {
@@ -303,24 +291,24 @@ impl Output {
                 }
                 st.add_group(g.finish());
             }
-            builder.add_group(st.finish());
-        }
-
-        if spec.trajectory.is_some() {
-            let mut g = builder.create_group("trajectory");
-            for sys in &ens.systems {
-                let name = format!("box{}", sys.id + 1);
-                let mut b = g.create_group(&name);
-                for (dataset, integer) in TRAJECTORY {
-                    appendable(&mut b, dataset, integer);
-                    pending.push((
-                        format!("trajectory/{name}/{dataset}"),
-                        Pending::new(integer),
-                    ));
+            if spec.trajectory.is_some() {
+                trajectory[s] = Some(pending.len());
+                let mut g = st.create_group("trajectory");
+                for sys in &ens.systems {
+                    let name = format!("box{}", sys.id + 1);
+                    let mut b = g.create_group(&name);
+                    for (dataset, integer) in TRAJECTORY {
+                        appendable(&mut b, dataset, integer);
+                        pending.push((
+                            format!("{stage}/trajectory/{name}/{dataset}"),
+                            Pending::new(integer),
+                        ));
+                    }
+                    g.add_group(b.finish());
                 }
-                g.add_group(b.finish());
+                st.add_group(g.finish());
             }
-            builder.add_group(g.finish());
+            builder.add_group(st.finish());
         }
 
         builder.write(H5_FILE)?;
@@ -328,10 +316,21 @@ impl Output {
             H5_FILE,
             FileAccessProperties::new().with_sync_policy(SyncPolicy::OnClose),
         )?;
+        let root = file.root();
+        write_state(&root, &State::of(ens), "initial_state")?;
+        let initial = root.group("initial_state")?;
+        initial.set_attr("json", AttrValue::String(spec.input_json.clone()))?;
+        initial.set_attr(
+            "code_version",
+            AttrValue::String(env!("CARGO_PKG_VERSION").to_string()),
+        )?;
+        drop(initial);
+        drop(root);
         Ok(H5 {
             file,
             pending,
             buffered: 0,
+            trajectory,
         })
     }
 
@@ -358,13 +357,15 @@ impl Output {
         }
     }
 
-    /// Write one trajectory frame taken at `cycle`. The movie file shows
-    /// box 2 next to box 1 (shifted by box 1's edge plus 10 A).
+    /// Write one trajectory frame taken at cycle `cycle` of `stage`
+    /// (`equilibration` or `production`). The movie file (one for the
+    /// whole run) shows box 2 next to box 1 (shifted by box 1's edge plus
+    /// 10 A).
     ///
     /// # Panics
     ///
     /// If writing fails.
-    pub fn trajectory_frame(&mut self, ens: &Ensemble, cycle: usize) {
+    pub fn trajectory_frame(&mut self, ens: &Ensemble, stage: &str, cycle: usize) {
         if let Some((movie, unwrapped)) = &mut self.movie {
             let mut positions = Vec::new();
             let mut names = Vec::new();
@@ -392,9 +393,13 @@ impl Output {
                 .unwrap_or_else(|e| panic!("{e}"));
         }
         if let Some(h5) = &mut self.h5 {
-            let columns: usize = self.tables.iter().map(|t| t.header.names.len()).sum();
+            let s = STAGES
+                .iter()
+                .position(|&s| s == stage)
+                .unwrap_or_else(|| panic!("{stage} is not a stage"));
+            let start = h5.trajectory[s].expect("the trajectory is on");
             for sys in &ens.systems {
-                let first = columns + sys.id * TRAJECTORY.len();
+                let first = start + sys.id * TRAJECTORY.len();
                 h5.push(first, cycle as f64);
                 for (k, &l) in sys.box_.length().iter().enumerate() {
                     h5.push(first + 1 + k, l);
@@ -410,6 +415,14 @@ impl Output {
                 h5.extend(first + 11, sys.particles.iter().map(|p| p.species as f64));
             }
             h5.flush_if_full();
+        }
+    }
+
+    /// Keep the boxes the equilibration ends in: `finish` writes them as
+    /// the `equilibration/final_state` group of `output.h5`.
+    pub fn equilibration_end(&mut self, ens: &Ensemble) {
+        if self.h5.is_some() {
+            self.equilibration_end = Some(State::of(ens));
         }
     }
 
@@ -444,7 +457,10 @@ impl Output {
             let result = (|| {
                 h5.flush()?;
                 let root = h5.file.root();
-                write_final_state(&root, ens)?;
+                if let Some(state) = &self.equilibration_end {
+                    write_state(&root, state, "equilibration/final_state")?;
+                }
+                write_state(&root, &State::of(ens), "final_state")?;
                 for (name, table) in tables {
                     root.create_group(name)?;
                     for ((column, values), &integer) in
@@ -467,54 +483,52 @@ impl Output {
     }
 }
 
-/// Write the `final_state` group: per box its edge, and per particle the
-/// name, the position, the image, the species and (molecular dynamics)
-/// the velocity. The state a restart reads back.
-fn write_final_state(root: &hdf5_pure::Group, ens: &Ensemble) -> Result<(), hdf5_pure::Error> {
-    root.create_group("final_state")?;
-    for sys in &ens.systems {
-        let path = format!("final_state/box{}", sys.id + 1);
+/// Write the state of `ens` as the group `group` (`initial_state`,
+/// `equilibration/final_state`, `final_state`): per box its edge, and per
+/// particle the name, the position, the image, the species and
+/// (molecular dynamics) the velocity. `final_state` is the state a
+/// restart reads back.
+fn write_state(
+    root: &hdf5_pure::Group,
+    state: &State,
+    group: &str,
+) -> Result<(), hdf5_pure::Error> {
+    root.create_group(group)?;
+    for (b, (length, particles)) in state.boxes.iter().enumerate() {
+        let path = format!("{group}/box{}", b + 1);
         let group = root.create_group(&path)?;
-        group.set_attr(
-            "box_length_A",
-            AttrValue::F64Array(sys.box_.length().to_vec()),
-        )?;
-        group.set_attr("npart", AttrValue::U64(sys.npart() as u64))?;
+        group.set_attr("box_length_A", AttrValue::F64Array(length.to_vec()))?;
+        group.set_attr("npart", AttrValue::U64(particles.len() as u64))?;
         drop(group);
-        let names: Vec<&str> = sys
-            .particles
+        let names: Vec<&str> = particles
             .iter()
-            .map(|p| ens.components[p.species].name.as_str())
+            .map(|p| state.names[p.species].as_str())
             .collect();
         root.create_dataset(&format!("{path}/name"), |b| {
             b.with_vlen_strings(&names);
         })?;
         for (k, name) in ["x_A", "y_A", "z_A"].iter().enumerate() {
-            let x: Vec<f64> = sys.particles.iter().map(|p| p.position[k]).collect();
+            let x: Vec<f64> = particles.iter().map(|p| p.position[k]).collect();
             root.create_dataset(&format!("{path}/{name}"), |b| {
                 b.with_f64_data(&x);
             })?;
         }
         for (k, name) in ["image_x", "image_y", "image_z"].iter().enumerate() {
-            let image: Vec<i64> = sys
-                .particles
-                .iter()
-                .map(|p| i64::from(p.image[k]))
-                .collect();
+            let image: Vec<i64> = particles.iter().map(|p| i64::from(p.image[k])).collect();
             root.create_dataset(&format!("{path}/{name}"), |b| {
                 b.with_i64_data(&image);
             })?;
         }
-        let species: Vec<i64> = sys.particles.iter().map(|p| p.species as i64).collect();
+        let species: Vec<i64> = particles.iter().map(|p| p.species as i64).collect();
         root.create_dataset(&format!("{path}/species"), |b| {
             b.with_i64_data(&species);
         })?;
-        if ens.md {
+        if state.md {
             for (k, name) in ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"]
                 .iter()
                 .enumerate()
             {
-                let v: Vec<f64> = sys.particles.iter().map(|p| p.velocity[k]).collect();
+                let v: Vec<f64> = particles.iter().map(|p| p.velocity[k]).collect();
                 root.create_dataset(&format!("{path}/{name}"), |b| {
                     b.with_f64_data(&v);
                 })?;
@@ -522,6 +536,29 @@ fn write_final_state(root: &hdf5_pure::Group, ens: &Ensemble) -> Result<(), hdf5
         }
     }
     Ok(())
+}
+
+/// A copy of the boxes of an ensemble, kept to be written later: the
+/// component names, whether the run is molecular dynamics, and per box
+/// its edges and particles.
+struct State {
+    names: Vec<String>,
+    md: bool,
+    boxes: Vec<([f64; 3], Vec<Particle>)>,
+}
+
+impl State {
+    fn of(ens: &Ensemble) -> State {
+        State {
+            names: ens.components.iter().map(|c| c.name.clone()).collect(),
+            md: ens.md,
+            boxes: ens
+                .systems
+                .iter()
+                .map(|s| (s.box_.length(), s.particles.clone()))
+                .collect(),
+        }
+    }
 }
 
 /// Write the final coordinates: one file per box, named after `file`.

@@ -1,10 +1,10 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "Argon vapour-liquid coexistence in the Gibbs ensemble at 87.3 K",
+  "Description": "Argon vapour-liquid coexistence in the Gibbs ensemble at 110 K (T* = 0.92): about 205 atoms in the liquid box, 50 in the vapour box",
   "Ensemble": "Gibbs",
-  "ExternalTemperature": 87.3,
-  "NumberOfCycles": 1000,
-  "NumberOfEquilibrationCycles": 100,
+  "ExternalTemperature": 110.0,
+  "NumberOfCycles": 10000,
+  "NumberOfEquilibrationCycles": 5000,
   "InitializeFromScratch": true,
   "FinalCoordinateFile": "coordnew.pdb",
   "TrajectoryFile": "traject.pdb",
@@ -15,12 +15,12 @@
   "GibbsSwapProbability": 1.0,
   "Systems": [
     {
-      "BoxLengths": [23.4, 23.4, 23.4],
+      "BoxLengths": [30.0, 30.0, 30.0],
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 2.0
     },
     {
-      "BoxLengths": [23.4, 23.4, 23.4],
+      "BoxLengths": [30.0, 30.0, 30.0],
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 2.0
     }

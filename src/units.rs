@@ -20,6 +20,11 @@ pub const FS: f64 = 1.0e-15;
 /// Cubic Angstrom in cubic meter.
 pub const A3_TO_M3: f64 = ANGSTROM * ANGSTROM * ANGSTROM;
 
+/// `amu / Angstrom^3` to kg/m^3.
+pub fn amu_per_a3_to_kg_per_m3(density: f64) -> f64 {
+    density * AMU / A3_TO_M3
+}
+
 /// Pascal to `Kelvin / Angstrom^3`.
 pub fn pressure_pa_to_kelvin_per_a3(pressure: f64) -> f64 {
     pressure * A3_TO_M3 / KB

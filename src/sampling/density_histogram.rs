@@ -1,13 +1,13 @@
 //! The density histogram of every box (from `FORTRAN_SMIT_VLUGT/Source/sample.f`,
-//! with bins for densities in 1/Angstrom^3): the volume moves (NPT, Gibbs)
+//! with bins for mass densities in kg/m^3): the volume moves (NPT, Gibbs)
 //! make the density fluctuate.
 
 use crate::io::table::Table;
 use crate::system::Ensemble;
 
-/// The number of bins and their width in 1/Angstrom^3: 0 to 0.05.
+/// The number of bins and their width in kg/m^3: 0 to 5000.
 pub const BINS: usize = 2000;
-pub const BIN_WIDTH: f64 = 2.5e-5;
+pub const BIN_WIDTH: f64 = 2.5;
 
 /// The density histogram of every box.
 pub struct DensityHistogram {
@@ -33,10 +33,10 @@ impl DensityHistogram {
         }
     }
 
-    /// One row per bin: `density_per_A3` (the bin centre) and
+    /// One row per bin: `density_kg_per_m3` (the bin centre) and
     /// `probability_box<k>` per box.
     pub fn table(&self, ens: &Ensemble) -> Table {
-        let mut names = vec!["density_per_A3".to_string()];
+        let mut names = vec!["density_kg_per_m3".to_string()];
         names.extend((1..=ens.nbox()).map(|b| format!("probability_box{b}")));
         let mut table = Table::new(&names, &[]);
         let n = self.samples.max(1.0);
@@ -62,10 +62,11 @@ mod tests {
         let t = h.table(&ens);
         assert_eq!(
             t.names,
-            ["density_per_A3", "probability_box1", "probability_box2"]
+            ["density_kg_per_m3", "probability_box1", "probability_box2"]
         );
         assert_eq!(t.rows(), BINS);
-        for (column, density) in [(1, 4.0 / 512.0), (2, 2.0 / 512.0)] {
+        for (column, amu_per_a3) in [(1, 4.0 / 512.0), (2, 2.0 / 512.0)] {
+            let density = crate::units::amu_per_a3_to_kg_per_m3(amu_per_a3);
             let bin = (density / BIN_WIDTH) as usize;
             assert_eq!(t.columns[column][bin], 1.0);
             assert_eq!(t.columns[column].iter().sum::<f64>(), 1.0);

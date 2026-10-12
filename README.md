@@ -237,11 +237,11 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
-| `averages.<stage>.csv`, `widom.<stage>.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
+| `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
+| `averages.<stage>.csv`, `widom.<stage>.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
-| `density_histogram.<stage>.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
+| `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
 | `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); Gibbs box 2 next to box 1 |
@@ -250,7 +250,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 Every column is named the same way in the CSV header, the HDF5 dataset
 and the stdout report: lowercase words, the unit last (`pressure_Pa`,
-`density_per_A3`). The CSV values are rounded to six digits; `output.h5`
+`density_kg_per_m3`). The CSV values are rounded to six digits; `output.h5`
 holds the exact numbers:
 
 ```text

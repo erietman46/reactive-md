@@ -67,7 +67,7 @@ impl Averages {
     }
 
     /// One row per box: `box`, `energy_K`, `virial_K`, `pressure_Pa`,
-    /// `density_per_A3`, `volume_A3`, `npart`, then (molecular
+    /// `density_kg_per_m3`, `volume_A3`, `npart`, then (molecular
     /// dynamics) `kinetic_energy_K` and `temperature_K`, and
     /// `npart_<name>` per component of a mixture.
     pub fn table(&self, ens: &Ensemble) -> Table {
@@ -77,7 +77,7 @@ impl Averages {
             "energy_K",
             "virial_K",
             "pressure_Pa",
-            "density_per_A3",
+            "density_kg_per_m3",
             "volume_A3",
             "npart",
         ]
@@ -139,7 +139,7 @@ mod tests {
                 "energy_K",
                 "virial_K",
                 "pressure_Pa",
-                "density_per_A3",
+                "density_kg_per_m3",
                 "volume_A3",
                 "npart"
             ]
@@ -149,7 +149,10 @@ mod tests {
         assert!((t.columns[2][0] - ens.systems[0].virial()).abs() < 1e-12);
         let p = units::kelvin_per_a3_to_pressure_pa(ens.systems[1].pressure(ens.beta));
         assert!((t.columns[3][1] - p).abs() < 1e-9 * p.abs());
-        assert_eq!(t.columns[4], [4.0 / 512.0, 2.0 / 512.0]);
+        assert_eq!(
+            t.columns[4],
+            [4.0 / 512.0, 2.0 / 512.0].map(units::amu_per_a3_to_kg_per_m3)
+        );
         assert_eq!(t.columns[5], [512.0, 512.0]);
         assert_eq!(t.columns[6], [4.0, 2.0]);
     }

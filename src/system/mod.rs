@@ -150,9 +150,10 @@ impl System {
         removed
     }
 
-    /// The number density in 1/Angstrom^3.
+    /// The mass density in kg/m^3.
     pub fn density(&self) -> f64 {
-        self.npart() as f64 / self.box_.volume()
+        let mass: f64 = self.particles.iter().map(|p| p.mass).sum();
+        crate::units::amu_per_a3_to_kg_per_m3(mass / self.box_.volume())
     }
 
     /// The virial `W` in Kelvin: pair plus coordination.
@@ -239,7 +240,11 @@ mod tests {
         s.add_particle(lj().make_particle([0.0; 3], 0));
         s.add_particle(lj().make_particle([1.0; 3], 0));
         assert_eq!(s.npart(), 2);
-        assert_eq!(s.density(), 2.0 / 512.0);
+        // Two particles of 1 amu in 512 A^3.
+        assert_eq!(
+            s.density(),
+            crate::units::amu_per_a3_to_kg_per_m3(2.0 / 512.0)
+        );
         // The ideal-gas pressure of a box without virial.
         assert_eq!(s.pressure(2.0), 2.0 / (2.0 * 512.0));
     }

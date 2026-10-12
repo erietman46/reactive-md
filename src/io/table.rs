@@ -3,7 +3,7 @@
 //! group of 1-D datasets (full precision; see `crate::io::output`). The
 //! column names are the CSV headers and the dataset names: lowercase
 //! words joined by `_`, the unit as the last word (`pressure_box1_Pa`,
-//! `density_per_A3`). Integer columns (`cycle`, counts) hold whole
+//! `density_kg_per_m3`). Integer columns (`cycle`, counts) hold whole
 //! numbers.
 
 use std::io::{self, Write};

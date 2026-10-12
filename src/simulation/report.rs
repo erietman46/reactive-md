@@ -1,6 +1,6 @@
 //! The stdout report: section headers and tables. The per-box tables
 //! name their rows like the columns of the output files (`energy_K`,
-//! `density_per_A3`) and hold one column per box.
+//! `density_kg_per_m3`) and hold one column per box.
 
 use crate::io::table::{Table, rounded};
 use crate::moves::TrialMove;
@@ -130,7 +130,7 @@ pub fn print_state(ens: &Ensemble) {
             });
         }
     }
-    t.of("density_per_A3", ens, System::density);
+    t.of("density_kg_per_m3", ens, System::density);
     t.of("energy_K", ens, |s| s.etotal);
     t.of("virial_K", ens, |s| s.vtotal);
     t.of("pressure_Pa", ens, |s| {
@@ -272,7 +272,7 @@ const VALUE_WIDTH: usize = 16;
 impl BlockAverages {
     pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
         let mut quantities = vec![
-            "density_box{}_per_A3",
+            "density_box{}_kg_per_m3",
             "energy_box{}_K",
             "virial_box{}_K",
             "pressure_box{}_Pa",
@@ -489,7 +489,7 @@ mod tests {
         let mut block = BlockAverages::new(&ens, 2);
         let header = block.header();
         let width = header.lines().next().unwrap().len();
-        assert!(header.starts_with("       cycle  density_box1_per_A3  density_box2_per_A3"));
+        assert!(header.starts_with("       cycle  density_box1_kg_per_m3  density_box2_kg_per_m3"));
         ens.systems[0].etotal = 1.0;
         assert_eq!(block.add(&ens, 99_999_999), None);
         ens.systems[0].etotal = 3.0;
@@ -500,7 +500,9 @@ mod tests {
             .map(|x| x.parse().unwrap())
             .collect();
         assert_eq!(fields[0], 1.0e8);
-        assert_eq!(fields[1], 4.0 / 512.0);
+        // Seven significant digits of the mass density.
+        let density = crate::units::amu_per_a3_to_kg_per_m3(4.0 / 512.0);
+        assert!((fields[1] / density - 1.0).abs() < 1e-6);
         assert_eq!(fields[3], 2.0, "the mean energy of box 1");
         // A partial block at the end; none after it.
         let line = block.add(&ens, 100_000_001);

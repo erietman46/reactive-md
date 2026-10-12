@@ -252,7 +252,7 @@ fn npt_and_gibbs_change_their_volumes() {
     );
     assert_eq!(
         npt.csv("density_histogram.production.csv").0,
-        ["density_per_A3", "probability_box1"]
+        ["density_kg_per_m3", "probability_box1"]
     );
 
     let gibbs = run("gibbs", &example("gibbs.json", &short));
@@ -345,7 +345,7 @@ fn every_output_is_written_in_both_formats() {
         header,
         [
             "cycle",
-            "density_box1_per_A3",
+            "density_box1_kg_per_m3",
             "energy_per_particle_box1_K",
             "virial_box1_K",
             "pressure_box1_Pa"
@@ -562,7 +562,7 @@ fn every_stage_prints_block_averages() {
         table[0].split_whitespace().collect::<Vec<_>>(),
         [
             "cycle",
-            "density_box1_per_A3",
+            "density_box1_kg_per_m3",
             "energy_box1_K",
             "virial_box1_K",
             "pressure_box1_Pa"
@@ -574,8 +574,9 @@ fn every_stage_prints_block_averages() {
         "{table:#?}"
     );
     let density: f64 = table[2].split_whitespace().nth(1).unwrap().parse().unwrap();
-    // Seven significant digits of the fixed volume NVT density.
-    assert!((density / (108.0 / 17.6f64.powi(3)) - 1.0).abs() < 1e-6);
+    // Seven significant digits of the fixed volume NVT mass density.
+    let exact = mc::units::amu_per_a3_to_kg_per_m3(108.0 * 39.948 / 17.6f64.powi(3));
+    assert!((density / exact - 1.0).abs() < 1e-6);
 }
 
 #[test]
@@ -793,7 +794,7 @@ fn nve_molecular_dynamics_conserves_the_energy() {
         header,
         [
             "cycle",
-            "density_box1_per_A3",
+            "density_box1_kg_per_m3",
             "energy_per_particle_box1_K",
             "virial_box1_K",
             "pressure_box1_Pa",
@@ -827,7 +828,7 @@ fn nve_molecular_dynamics_conserves_the_energy() {
             "energy_K",
             "virial_K",
             "pressure_Pa",
-            "density_per_A3",
+            "density_kg_per_m3",
             "volume_A3",
             "npart",
             "kinetic_energy_K",

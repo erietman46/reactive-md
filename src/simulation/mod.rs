@@ -136,7 +136,7 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
 fn samples_table(ens: &Ensemble) -> Table {
     let mut names = vec!["cycle".to_string()];
     let mut quantities = vec![
-        "density_box{}_per_A3",
+        "density_box{}_kg_per_m3",
         "energy_per_particle_box{}_K",
         "virial_box{}_K",
         "pressure_box{}_Pa",

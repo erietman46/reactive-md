@@ -100,11 +100,6 @@ pub struct SimulationInput {
     /// Default 10.
     #[serde(default = "ten")]
     pub rescale_frequency: usize,
-    /// Reverse non-equilibrium molecular dynamics in the production
-    /// (MolecularDynamics, NVE): the shear viscosity (Müller-Plathe) or
-    /// the thermal conductivity (eHEX). Absent: none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nemd: Option<NemdInput>,
     /// The seed of the MT19937 random number generator; absent: from the
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -351,6 +346,11 @@ pub struct SystemInput {
     /// volume.
     #[serde(default)]
     pub maximum_volume_change: f64,
+    /// Reverse non-equilibrium molecular dynamics in the production of
+    /// this box (MolecularDynamics, NVE): the shear viscosity
+    /// (Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nemd: Option<NemdInput>,
 }
 
 /// One particle species.
@@ -472,17 +472,13 @@ impl SimulationInput {
                 return Err("Error EquilibrationTimeStep !!! Must be positive".to_string());
             }
         }
-        if (self.rescale_velocities || self.nemd.is_some()) && !md {
-            return Err(format!(
-                "Error {} !!! Needs molecular dynamics",
-                if self.nemd.is_some() {
-                    "Nemd"
-                } else {
-                    "RescaleVelocities"
-                }
-            ));
+        if self.rescale_velocities && !md {
+            return Err("Error RescaleVelocities !!! Needs molecular dynamics".to_string());
         }
-        if let Some(nemd) = &self.nemd {
+        for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
+            if !md {
+                return Err("Error Nemd !!! Needs molecular dynamics".to_string());
+            }
             nemd.validate(self.number_of_cycles - self.number_of_initialization_cycles)?;
         }
         for (key, frequency) in [

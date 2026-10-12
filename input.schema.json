@@ -89,17 +89,6 @@
       "$ref": "#/$defs/WalkLevel",
       "default": "List"
     },
-    "Nemd": {
-      "description": "Reverse non-equilibrium molecular dynamics in the production\n(MolecularDynamics, NVE): the shear viscosity (Müller-Plathe) or\nthe thermal conductivity (eHEX). Absent: none.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/NemdInput"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "NumberOfCycles": {
       "description": "The length of the run in cycles (at least 100). A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
       "type": "integer",
@@ -622,6 +611,17 @@
           "type": "number",
           "format": "double",
           "default": 0.0
+        },
+        "Nemd": {
+          "description": "Reverse non-equilibrium molecular dynamics in the production of\nthis box (MolecularDynamics, NVE): the shear viscosity\n(Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NemdInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "TranslationProbability": {
           "description": "The weight of the translation. Default 1.",

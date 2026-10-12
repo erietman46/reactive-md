@@ -603,9 +603,9 @@ fn nemd_runs_write_their_profile_and_result() {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
             "NumberOfCycles": 3000, "NumberOfInitializationCycles": 500,
             "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
-            "RescaleVelocities": true, "RescaleFrequency": 10, "Nemd": settings,
+            "RescaleVelocities": true, "RescaleFrequency": 10,
             "WriteTrajectory": false,
-            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2] } ],
+            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
             "Components": [ { "CreateNumberOfMolecules": 216 } ] });
         let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
         // The equilibration ended at the target temperature.
@@ -652,7 +652,7 @@ fn nemd_runs_write_their_profile_and_result() {
 #[test]
 fn nemd_stops_on_a_cubic_box() {
     let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 5.0,
-        "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } });
+        "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] });
     let text = input(BASE, &patch).to_string();
     let stderr = run_failing("nemd_cubic", &text, &[]);
     assert!(

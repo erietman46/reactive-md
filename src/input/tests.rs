@@ -448,30 +448,35 @@ fn nemd_and_the_rescaling_are_checked() {
         merge(&mut input, &serde_json::from_str(extra).unwrap());
         input.to_string()
     };
-    let mp = r#"{ "RescaleVelocities": true, "Nemd": { "Method": "muller-plathe", "ExchangeFrequency": 20 } }"#;
+    let mp = r#"{ "RescaleVelocities": true, "Systems": [ { "Nemd": { "Method": "muller-plathe", "ExchangeFrequency": 20 } } ] }"#;
     let s = settings(&md_with(mp));
-    let nemd = s.input.nemd.as_ref().unwrap();
+    let nemd = s.input.systems[0].nemd.as_ref().unwrap();
     assert_eq!(nemd.method, NemdMethod::MullerPlathe);
     assert_eq!((nemd.number_of_slabs, nemd.steady_state_cycles), (20, 0));
     assert!(s.input.rescale_velocities);
     assert_eq!(s.input.rescale_frequency, 10);
     // The record keeps both: they are settings of the run.
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert_eq!(record["Nemd"]["Method"], "MullerPlathe");
+    assert_eq!(record["Systems"][0]["Nemd"]["Method"], "MullerPlathe");
     assert_eq!(record["RescaleFrequency"], 10);
     let s = settings(&md_with(
-        r#"{ "Nemd": { "Method": "ehex", "HeatRate": 0.5 } }"#,
+        r#"{ "Systems": [ { "Nemd": { "Method": "ehex", "HeatRate": 0.5 } } ] }"#,
     ));
-    assert_eq!(s.input.nemd.unwrap().method, NemdMethod::Ehex);
+    assert_eq!(
+        s.input.systems[0].nemd.as_ref().unwrap().method,
+        NemdMethod::Ehex
+    );
     let record: serde_json::Value = serde_json::from_str(&settings(MD).input.record(1)).unwrap();
-    assert!(record.get("RescaleVelocities").is_none() && record.get("Nemd").is_none());
+    assert!(
+        record.get("RescaleVelocities").is_none() && record["Systems"][0].get("Nemd").is_none()
+    );
     for (text, needle) in [
         (
             nvt_with(r#"{ "RescaleVelocities": true }"#),
             "Error RescaleVelocities !!! Needs molecular dynamics",
         ),
         (
-            nvt_with(r#"{ "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } }"#),
+            nvt_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }"#),
             "Error Nemd !!! Needs molecular dynamics",
         ),
         (
@@ -479,42 +484,50 @@ fn nemd_and_the_rescaling_are_checked() {
             "Error RescaleFrequency !!!",
         ),
         (
-            md_with(r#"{ "Nemd": { "Method": "MullerPlathe" } }"#),
+            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe" } } ] }"#),
             "Error ExchangeFrequency !!! MullerPlathe needs",
         ),
         (
-            md_with(r#"{ "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 0 } }"#),
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 0 } } ] }"#,
+            ),
             "Error ExchangeFrequency !!! Must be at least 1",
         ),
         (
             md_with(
-                r#"{ "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 5, "HeatRate": 1.0 } }"#,
+                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 5, "HeatRate": 1.0 } } ] }"#,
             ),
             "Error HeatRate !!! Only eHEX",
         ),
         (
-            md_with(r#"{ "Nemd": { "Method": "eHEX" } }"#),
+            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX" } } ] }"#),
             "Error HeatRate !!! eHEX needs",
         ),
         (
-            md_with(r#"{ "Nemd": { "Method": "eHEX", "HeatRate": -1.0 } }"#),
+            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": -1.0 } } ] }"#),
             "Error HeatRate !!! Must be positive",
         ),
         (
-            md_with(r#"{ "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "ExchangeFrequency": 5 } }"#),
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "ExchangeFrequency": 5 } } ] }"#,
+            ),
             "Error ExchangeFrequency !!! Only MullerPlathe",
         ),
         (
-            md_with(r#"{ "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 7 } }"#),
-            "Error NumberOfSlabs !!!",
-        ),
-        (
-            md_with(r#"{ "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 4 } }"#),
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 7 } } ] }"#,
+            ),
             "Error NumberOfSlabs !!!",
         ),
         (
             md_with(
-                r#"{ "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "SteadyStateCycles": 900 } }"#,
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 4 } } ] }"#,
+            ),
+            "Error NumberOfSlabs !!!",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "SteadyStateCycles": 900 } } ] }"#,
             ),
             "Error SteadyStateCycles !!! Must be below the 900 production cycles",
         ),

@@ -64,7 +64,6 @@ amu. The smallest input:
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the initialization cycles (molecular dynamics) |
 | `RescaleVelocities`, `RescaleFrequency` | `false`, 10 | molecular dynamics: rescale the velocities to `ExternalTemperature` every N initialization cycles (never in the production); NVE keeps the energy, so this sets the temperature the production runs at |
-| `Nemd` | none | reverse non-equilibrium molecular dynamics in the production (NVE; see [NEMD](#nemd)) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
@@ -91,8 +90,9 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
-changes scale all three alike) and `ExternalTemperature` (equal in all
-boxes).
+changes scale all three alike), `ExternalTemperature` (equal in all
+boxes) and `Nemd` (reverse non-equilibrium molecular dynamics in the
+production of the box, NVE; see [NEMD](#nemd)).
 
 ### The components
 
@@ -131,7 +131,8 @@ monomer-dimer equilibrium, or `InitialDimerFraction`).
 
 ### NEMD
 
-`"Nemd": { "Method": ..., ... }` cuts the box into slabs along z, slab
+`"Nemd": { "Method": ..., ... }` in a `Systems` entry cuts that box into
+slabs along z, slab
 0 the source and slab `NumberOfSlabs / 2` the sink, and drives a flux
 between them through both halves of the (periodic) box:
 

@@ -280,7 +280,9 @@ impl Dynamics {
     /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
     /// restart file.
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
-        if input.nemd.is_some() {
+        // Molecular dynamics runs one box.
+        let nemd = input.systems[0].nemd.as_ref();
+        if nemd.is_some() {
             crate::sampling::nemd::check_box(ens.systems[0].box_.length());
         }
         for sys in &mut ens.systems {
@@ -292,7 +294,7 @@ impl Dynamics {
             dt_equil: input.equilibration_time_step.unwrap_or(dt_prod),
             dt_prod,
             conserved: ens.systems.iter().map(|s| s.etotal + s.ekin()).collect(),
-            nemd: input.nemd.as_ref().map(|n| {
+            nemd: nemd.map(|n| {
                 Nemd::new(
                     n.method,
                     n.number_of_slabs,

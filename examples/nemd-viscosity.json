@@ -8,12 +8,6 @@
   "EquilibrationTimeStep": 2.0,
   "RescaleVelocities": true,
   "RescaleFrequency": 10,
-  "Nemd": {
-    "Method": "MullerPlathe",
-    "NumberOfSlabs": 20,
-    "ExchangeFrequency": 100,
-    "SteadyStateCycles": 10000
-  },
   "WriteTrajectory": false,
   "EquilibrationFrequency": 100,
   "ResultsFrequency": 100,
@@ -25,7 +19,13 @@
         30.0,
         90.0
       ],
-      "ExternalTemperature": 100.0
+      "ExternalTemperature": 100.0,
+      "Nemd": {
+        "Method": "MullerPlathe",
+        "NumberOfSlabs": 20,
+        "ExchangeFrequency": 100,
+        "SteadyStateCycles": 10000
+      }
     }
   ],
   "Components": [

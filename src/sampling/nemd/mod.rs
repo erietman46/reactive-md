@@ -20,8 +20,8 @@
 //! Both conserve the total energy and momentum: the mean temperature is
 //! the one the run brings into the production (`RescaleVelocities` sets
 //! it in the equilibration). The method acts in every cycle: the
-//! equilibration builds the steady state, the production cycles add to
-//! the profile and the flux. The gradient is
+//! equilibration builds the steady state, the production measures it;
+//! each stage samples its own profile and flux. The gradient is
 //! a least-squares line through each half of the box without the source
 //! and sink slabs, the mean of the two magnitudes.
 
@@ -135,23 +135,19 @@ impl Nemd {
     }
 
     /// Apply the method after the time step `dt` fs of cycle `cycle`
-    /// (1-based), and sample the profile when `measuring` (the
-    /// production).
+    /// (1-based), and sample the profile.
     ///
     /// # Panics
     ///
     /// eHEX: when the heat to remove exceeds the kinetic energy of the
     /// sink slab (see `ehex::exchange`).
-    pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize, measuring: bool) {
+    pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize) {
         let slabs = self.slabs(sys);
         let sink = self.nslab / 2;
         match self.method {
             NemdMethod::MullerPlathe => {
                 if cycle.is_multiple_of(self.exchange_frequency) {
-                    let moved = muller_plathe::exchange(sys, &slabs, 0, sink);
-                    if measuring {
-                        self.exchanged += moved;
-                    }
+                    self.exchanged += muller_plathe::exchange(sys, &slabs, 0, sink);
                 }
             }
             NemdMethod::Ehex => {
@@ -159,18 +155,28 @@ impl Nemd {
                 ehex::exchange(sys, &slabs, sink, -self.heat_rate, dt);
             }
         }
-        if measuring {
-            self.time += dt;
-            self.samples += 1;
-            // The correction of eHEX moves particles by O(dt^3): the
-            // profile takes the slabs of the step's end.
-            for (p, s) in sys.particles.iter().zip(self.slabs(sys)) {
-                self.count[s] += 1.0;
-                self.kinetic[s] += units::kinetic_kelvin(p.mass, p.velocity);
-                self.mass[s] += p.mass;
-                self.momentum_x[s] += p.mass * p.velocity[0];
-            }
+        self.time += dt;
+        self.samples += 1;
+        // The correction of eHEX moves particles by O(dt^3): the
+        // profile takes the slabs of the step's end.
+        for (p, s) in sys.particles.iter().zip(self.slabs(sys)) {
+            self.count[s] += 1.0;
+            self.kinetic[s] += units::kinetic_kelvin(p.mass, p.velocity);
+            self.mass[s] += p.mass;
+            self.momentum_x[s] += p.mass * p.velocity[0];
         }
+    }
+
+    /// The same method and settings with nothing sampled: the start of
+    /// the next stage.
+    #[must_use]
+    pub fn restarted(&self) -> Nemd {
+        Nemd::new(
+            self.method,
+            self.nslab,
+            self.exchange_frequency,
+            self.heat_rate,
+        )
     }
 
     /// Close the run: the eHEX position correction follows the force
@@ -301,7 +307,11 @@ mod tests {
             let h0 = sys.etotal + sys.ekin();
             for cycle in 1..=3000 {
                 sys.verlet_step(2.0);
-                nemd.step(sys, 2.0, cycle, cycle > 500);
+                if cycle == 501 {
+                    // The steady state is built: measure from here.
+                    nemd = nemd.restarted();
+                }
+                nemd.step(sys, 2.0, cycle);
             }
             // Both exchange energy between two slabs, never with the
             // outside: the total stays within the integration error

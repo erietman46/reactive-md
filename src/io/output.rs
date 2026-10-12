@@ -1,7 +1,10 @@
 //! The files of a run, written as it goes: the row tables
-//! (`equilibration.csv` during the equilibration cycles, `results.csv`
-//! during the production) and the movie file (`OutputFormat` CSV or
-//! Both), and `output.h5` (HDF5 or Both).
+//! (`results.equilibration.csv` during the equilibration cycles,
+//! `results.production.csv` during the production) and the movie file
+//! (`OutputFormat` CSV or Both), and `output.h5` (HDF5 or Both).
+//!
+//! Every table belongs to a stage: its path is `<stage>/<name>`, written
+//! as `<name>.<stage>.csv` and the `<stage>/<name>` group of `output.h5`.
 //!
 //! The files stay open for the whole run behind buffers, so a long run
 //! costs no open/close per row and bounded memory:
@@ -14,8 +17,9 @@
 //!   file is synced once, when it closes. After a crash it holds every
 //!   batch appended before.
 //!
-//! The end-of-run tables (averages, Widom, radial, density histogram) go
-//! to `<name>.csv` and the `<name>` group of `output.h5` by [`Output::finish`].
+//! The end-of-stage tables (averages, Widom, radial, density histogram,
+//! NEMD) go to `<name>.<stage>.csv` and the `<stage>/<name>` group of
+//! `output.h5` by [`Output::finish`].
 //!
 //! `output.h5` layout:
 //!
@@ -23,14 +27,14 @@
 //! input            attrs: json, code_version
 //!   initial_state/box<k>   attrs: box_length_A [x, y, z], npart; x_A y_A z_A
 //!                          vx_A_per_fs vy_A_per_fs vz_A_per_fs species
-//! equilibration    one 1-D dataset per column, one value per row
-//! results          the same, the production rows
+//! equilibration/results   one 1-D dataset per column, one value per row
+//! production/results      the same, the production rows
 //! trajectory/box<k>  per frame: cycle, box_x_A box_y_A box_z_A, npart; per particle
 //!                    of every frame: x_A y_A z_A image_x image_y image_z species
 //! final_state/box<k>  attrs: box_length_A [x, y, z], npart; per particle: name
 //!                    x_A y_A z_A image_x image_y image_z species
 //!                    vx_A_per_fs vy_A_per_fs vz_A_per_fs
-//! <table>          one 1-D dataset per column
+//! <stage>/<table>  one 1-D dataset per column (averages, widom, ...)
 //! ```
 //!
 //! The final state is the state a restart reads back (`RestartFile`:
@@ -49,6 +53,17 @@ pub const BATCH: usize = 1 << 16;
 
 /// The name of the HDF5 output.
 pub const H5_FILE: &str = "output.h5";
+
+/// The stages of a run, each a group of `output.h5`.
+const STAGES: [&str; 2] = ["equilibration", "production"];
+
+/// The CSV file of the table `path` (`<stage>/<name>`): `<name>.<stage>.csv`.
+fn csv_path(path: &str) -> String {
+    let (stage, name) = path
+        .split_once('/')
+        .unwrap_or_else(|| panic!("{path} is not <stage>/<name>"));
+    format!("{name}.{stage}.csv")
+}
 
 /// The values waiting for the next append, per dataset path.
 enum Pending {
@@ -158,9 +173,10 @@ impl Pending {
     }
 }
 
-/// A table written one row at a time: `<name>.csv` and the `<name>`
-/// group of `output.h5`.
+/// A table written one row at a time: `<name>.<stage>.csv` and the
+/// `<stage>/<name>` group of `output.h5`.
 struct RowTable {
+    /// `<stage>/<name>`.
     name: &'static str,
     header: Table,
     csv: Option<BufWriter<File>>,
@@ -179,7 +195,7 @@ pub struct Output {
 pub struct OutputSpec<'a> {
     pub csv: bool,
     pub hdf5: bool,
-    /// The row tables: name and columns.
+    /// The row tables: path (`<stage>/<name>`) and columns.
     pub tables: Vec<(&'static str, Table)>,
     /// The movie file and its unwrapped flag (`None`: no trajectory).
     pub trajectory: Option<(&'a str, bool)>,
@@ -200,7 +216,7 @@ impl Output {
             .iter()
             .map(|(name, header)| {
                 let csv = spec.csv.then(|| {
-                    let path = format!("{name}.csv");
+                    let path = csv_path(name);
                     let mut f = BufWriter::new(
                         File::create(&path)
                             .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}")),
@@ -273,13 +289,21 @@ impl Output {
         input.add_group(initial.finish());
         builder.add_group(input.finish());
 
-        for (table, header) in &spec.tables {
-            let mut g = builder.create_group(table);
-            for (name, &integer) in header.names.iter().zip(&header.integers) {
-                appendable(&mut g, name, integer);
-                pending.push((format!("{table}/{name}"), Pending::new(integer)));
+        // Every stage group exists, so the end-of-stage tables find it.
+        for stage in STAGES {
+            let mut st = builder.create_group(stage);
+            for (table, header) in &spec.tables {
+                let Some(name) = table.strip_prefix(stage).and_then(|t| t.strip_prefix('/')) else {
+                    continue;
+                };
+                let mut g = st.create_group(name);
+                for (column, &integer) in header.names.iter().zip(&header.integers) {
+                    appendable(&mut g, column, integer);
+                    pending.push((format!("{table}/{column}"), Pending::new(integer)));
+                }
+                st.add_group(g.finish());
             }
-            builder.add_group(g.finish());
+            builder.add_group(st.finish());
         }
 
         if spec.trajectory.is_some() {
@@ -324,7 +348,7 @@ impl Output {
             .unwrap_or_else(|| panic!("{name} is not a row table"));
         if let Some(f) = &mut table.csv {
             writeln!(f, "{}", table.header.csv_row(row))
-                .unwrap_or_else(|e| panic!("Error Writing {name}.csv !!! {e}"));
+                .unwrap_or_else(|e| panic!("Error Writing {} !!! {e}", csv_path(name)));
         }
         if let Some(h5) = &mut self.h5 {
             for (column, &x) in row.iter().enumerate() {
@@ -391,23 +415,23 @@ impl Output {
 
     /// Close the files, writing the final state of every box into
     /// `output.h5` (the `final_state` group a restart reads back), and
-    /// adding the end-of-run `tables` (`<name>.csv` and the `<name>`
-    /// group of `output.h5`).
+    /// adding the end-of-stage `tables` (`<name>.<stage>.csv` and the
+    /// `<stage>/<name>` group of `output.h5`).
     ///
     /// # Panics
     ///
     /// If writing fails.
-    pub fn finish(self, ens: &Ensemble, tables: &[(&str, Table)], csv: bool) {
+    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], csv: bool) {
         for table in self.tables {
             if let Some(mut f) = table.csv {
                 f.flush()
-                    .unwrap_or_else(|e| panic!("Error Writing {}.csv !!! {e}", table.name));
+                    .unwrap_or_else(|e| panic!("Error Writing {} !!! {e}", csv_path(table.name)));
             }
         }
         drop(self.movie);
         if csv {
             for (name, table) in tables {
-                let path = format!("{name}.csv");
+                let path = csv_path(name);
                 let mut f = BufWriter::new(
                     File::create(&path).unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}")),
                 );

@@ -220,8 +220,8 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
             csv: input.output_format.csv(),
             hdf5: input.output_format.hdf5(),
             tables: [
-                ("equilibration", input.write_equilibration),
-                ("results", input.write_results),
+                ("equilibration/results", input.write_equilibration),
+                ("production/results", input.write_results),
             ]
             .into_iter()
             .filter(|&(_, on)| on)
@@ -262,12 +262,13 @@ fn md_step(ens: &mut Ensemble, dt: f64, conserved: &[f64], cycle: usize) {
 
 /// The state of a molecular dynamics run beyond the boxes: the time
 /// steps, the total energies the blow-up check holds the boxes to, and
-/// the NEMD of the production.
+/// the NEMD: the running one, and the equilibration's once it ended.
 struct Dynamics {
     dt_equil: f64,
     dt_prod: f64,
     conserved: Vec<f64>,
     nemd: Option<Nemd>,
+    nemd_equilibration: Option<Nemd>,
 }
 
 impl Dynamics {
@@ -302,13 +303,16 @@ impl Dynamics {
                     n.heat_rate.unwrap_or(0.0),
                 )
             }),
+            nemd_equilibration: None,
         }
     }
 
     /// One cycle: a time step, the NEMD (building the steady state in
-    /// the equilibration, measured in the production), then in the
-    /// equilibration the velocity rescaling (every `RescaleFrequency`-th;
-    /// the blow-up check restarts from the new total energy).
+    /// the equilibration, measured in the production; the last
+    /// equilibration cycle sets the equilibration's sample aside), then
+    /// in the equilibration the velocity rescaling (every
+    /// `RescaleFrequency`-th; the blow-up check restarts from the new
+    /// total energy).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
         let ninit = input.number_of_equilibration_cycles;
         let equilibration = cycle <= ninit;
@@ -319,7 +323,10 @@ impl Dynamics {
         };
         md_step(ens, dt, &self.conserved, cycle);
         if let Some(nemd) = &mut self.nemd {
-            nemd.step(&mut ens.systems[0], dt, cycle, !equilibration);
+            nemd.step(&mut ens.systems[0], dt, cycle);
+            if cycle == ninit {
+                self.nemd_equilibration = Some(std::mem::replace(nemd, nemd.restarted()));
+            }
         }
         if equilibration
             && input.rescale_velocities
@@ -332,6 +339,61 @@ impl Dynamics {
             }
         }
     }
+}
+
+/// Each stage counts its cycles from 0: after cycle `cycle` (0: the
+/// start of the run) write the cycle-0 row of the stage that starts
+/// there, the state it starts from.
+fn stage_start_row(output: &mut Output, input: &SimulationInput, ens: &Ensemble, cycle: usize) {
+    let ninit = input.number_of_equilibration_cycles;
+    if cycle == 0 && ninit > 0 && input.write_equilibration {
+        output.row("equilibration/results", &results_row(ens, 0));
+    }
+    if cycle == ninit && input.number_of_cycles > ninit && input.write_results {
+        output.row("production/results", &results_row(ens, 0));
+    }
+}
+
+/// The end-of-stage tables by path `<stage>/<name>`: those of the
+/// samplers and of the NEMD. Prints the NEMD result and the averages of
+/// the production.
+fn end_tables(
+    ens: &mut Ensemble,
+    samplers: [&Samplers; 2],
+    dynamics: Option<&Dynamics>,
+) -> Vec<(String, Table)> {
+    let mut tables: Vec<(String, Table)> = samplers.iter().flat_map(|s| s.tables(ens)).collect();
+    if let Some(dynamics) = dynamics
+        && let Some(nemd) = &dynamics.nemd
+    {
+        nemd.finish(&mut ens.systems[0]);
+        let stages = [
+            ("equilibration", dynamics.nemd_equilibration.as_ref()),
+            ("production", Some(nemd)),
+        ];
+        for (stage, nemd) in stages {
+            let Some(nemd) = nemd else { continue };
+            let nemd_tables = nemd.tables(&ens.systems[0]);
+            if stage == "production" {
+                report::header("NEMD");
+                report::print_row_table(&nemd_tables[1].1);
+            }
+            tables.extend(
+                nemd_tables
+                    .into_iter()
+                    .map(|(name, table)| (format!("{stage}/{name}"), table)),
+            );
+        }
+    }
+    report::header("Averages");
+    let mut averages = report::BoxTable::new(ens.nbox());
+    for (name, table) in &tables {
+        if matches!(name.as_str(), "production/averages" | "production/widom") {
+            averages.columns_of(table);
+        }
+    }
+    averages.print();
+    tables
 }
 
 /// Run the simulation of `settings`.
@@ -354,11 +416,17 @@ pub fn run(settings: &Settings) {
     report::print_state(&ens);
 
     let mut output = create_output(input, &ens, json);
-    let mut samplers = Samplers::new(input, &ens);
+    let ninit = input.number_of_equilibration_cycles;
+    let nprod = input.number_of_cycles - ninit;
+    let mut equilibration_samplers = Samplers::new(input, &ens, "equilibration", ninit);
+    let mut samplers = Samplers::new(input, &ens, "production", nprod);
     let mut block = report::BlockAverages::new(&ens, input.print_frequency);
 
+    for sys in &mut ens.systems {
+        sys.vcoord = sys.coordination_virial();
+    }
+    stage_start_row(&mut output, input, &ens, 0);
     let mut clock = std::time::Instant::now();
-    let ninit = input.number_of_equilibration_cycles;
     for cycle in 1..=input.number_of_cycles {
         let equilibration = cycle <= ninit;
         // A molecular dynamics cycle is one time step.
@@ -378,8 +446,9 @@ pub fn run(settings: &Settings) {
             sys.vcoord = sys.coordination_virial();
         }
         if equilibration {
+            equilibration_samplers.sample(&mut ens, cycle);
             if input.write_equilibration && cycle.is_multiple_of(input.equilibration_frequency) {
-                output.row("equilibration", &results_row(&ens, cycle));
+                output.row("equilibration/results", &results_row(&ens, cycle));
             }
         } else {
             let production = cycle - ninit;
@@ -392,9 +461,10 @@ pub fn run(settings: &Settings) {
             }
             samplers.sample(&mut ens, production);
             if input.write_results && production.is_multiple_of(input.results_frequency) {
-                output.row("results", &results_row(&ens, cycle));
+                output.row("production/results", &results_row(&ens, production));
             }
         }
+        stage_start_row(&mut output, input, &ens, cycle);
         if input.write_trajectory && cycle.is_multiple_of(input.trajectory_frequency) {
             output.trajectory_frame(&ens, cycle);
         }
@@ -415,22 +485,11 @@ pub fn run(settings: &Settings) {
         println!("{line}");
     }
 
-    let mut tables = samplers.tables(&ens);
-    if let Some(nemd) = dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
-        nemd.finish(&mut ens.systems[0]);
-        let nemd_tables = nemd.tables(&ens.systems[0]);
-        report::header("NEMD");
-        report::print_row_table(&nemd_tables[1].1);
-        tables.extend(nemd_tables);
-    }
-    report::header("Averages");
-    let mut averages = report::BoxTable::new(ens.nbox());
-    for (name, table) in &tables {
-        if matches!(*name, "averages" | "widom") {
-            averages.columns_of(table);
-        }
-    }
-    averages.print();
+    let tables = end_tables(
+        &mut ens,
+        [&equilibration_samplers, &samplers],
+        dynamics.as_ref(),
+    );
     output.finish(&ens, &tables, input.output_format.csv());
     write_final_coordinates(&ens, &input.final_coordinate_file);
 

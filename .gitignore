@@ -3,12 +3,8 @@
 .vscode
 
 # Simulation outputs (the Rust code writes lowercase names)
-results*
-equilibration.csv
-averages.csv
-widom.csv
-radial*.csv
-density_histogram.csv
+*.equilibration.csv
+*.production.csv
 *.h5
 flamegraph.svg
 traject.*

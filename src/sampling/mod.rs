@@ -1,9 +1,10 @@
 //! The sampling methods. Every one has the same shape: `new(&Ensemble)`
-//! at the start of the production cycles, `sample(&mut self, &mut
-//! Ensemble)` once every `<Name>Frequency` production cycles (default
-//! every cycle), and `table(&self, &Ensemble)` at the end - one row per
-//! box (averages, Widom) or per bin (histograms), written as
-//! `<name>.csv` and the `<name>` group of `output.h5`.
+//! at the start of the run, `sample(&mut self, &mut Ensemble)` once
+//! every `<Name>Frequency` cycles of its stage (default every cycle),
+//! and `table(&self, &Ensemble)` at the end - one row per box (averages,
+//! Widom) or per bin (histograms). The equilibration and the production
+//! each sample on their own, written as `<name>.equilibration.csv` and
+//! `<name>.production.csv` (the `<stage>/<name>` groups of `output.h5`).
 //!
 //! | Sampler            | Input switch, frequency | Table               | FORTRAN |
 //! |--------------------|-------------------------|---------------------|---------|
@@ -13,9 +14,9 @@
 //! | [`DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
-//! drives a flux through the box in every production time step and
-//! samples the profile it builds - the `nemd_profile` and `nemd`
-//! tables, the shear viscosity or the thermal conductivity.
+//! drives a flux through the box in every time step and samples the
+//! profile it builds - the `nemd_profile` and `nemd` tables, the shear
+//! viscosity or the thermal conductivity.
 
 pub mod averages;
 pub mod density_histogram;
@@ -32,7 +33,7 @@ use crate::input::SimulationInput;
 use crate::io::table::Table;
 use crate::system::Ensemble;
 
-/// A sampler and its frequency in production cycles.
+/// A sampler and its frequency in the cycles of its stage.
 struct Every<T> {
     sampler: T,
     frequency: usize,
@@ -43,15 +44,18 @@ impl<T> Every<T> {
         Every { sampler, frequency }
     }
 
-    /// Whether the sampler samples at production cycle `cycle`.
+    /// Whether the sampler samples at cycle `cycle` of its stage.
     fn due(&self, cycle: usize) -> bool {
         cycle.is_multiple_of(self.frequency)
     }
 }
 
-/// The samplers of a run: the averages and every `Write...` switched on.
+/// The samplers of a stage: the averages and every `Write...` switched
+/// on, each only when the stage reaches its frequency (a sampler that
+/// would never sample writes no table).
 pub struct Samplers {
-    averages: Every<Averages>,
+    stage: &'static str,
+    averages: Option<Every<Averages>>,
     widom: Option<Every<Widom>>,
     radial: Option<Every<Radial>>,
     radial_long: Option<Every<Radial>>,
@@ -59,25 +63,38 @@ pub struct Samplers {
 }
 
 impl Samplers {
-    pub fn new(input: &SimulationInput, ens: &Ensemble) -> Samplers {
+    /// The samplers of `stage` (`equilibration` or `production`), a
+    /// stage of `cycles` cycles.
+    pub fn new(
+        input: &SimulationInput,
+        ens: &Ensemble,
+        stage: &'static str,
+        cycles: usize,
+    ) -> Samplers {
+        let on = |switch: bool, frequency: usize| switch && frequency <= cycles;
         Samplers {
-            averages: Every::new(Averages::new(ens), input.averages_frequency),
-            widom: input
-                .write_widom
+            stage,
+            averages: on(true, input.averages_frequency)
+                .then(|| Every::new(Averages::new(ens), input.averages_frequency)),
+            widom: on(input.write_widom, input.widom_frequency)
                 .then(|| Every::new(Widom::new(ens), input.widom_frequency)),
-            radial: input.write_radial.then(|| {
+            radial: on(input.write_radial, input.radial_frequency).then(|| {
                 Every::new(
                     Radial::new(ens, RadialRange::Cutoff),
                     input.radial_frequency,
                 )
             }),
-            radial_long: input.write_radial_long.then(|| {
+            radial_long: on(input.write_radial_long, input.radial_long_frequency).then(|| {
                 Every::new(
                     Radial::new(ens, RadialRange::HalfBox),
                     input.radial_long_frequency,
                 )
             }),
-            density_histogram: input.write_density_histogram.then(|| {
+            density_histogram: on(
+                input.write_density_histogram,
+                input.density_histogram_frequency,
+            )
+            .then(|| {
                 Every::new(
                     DensityHistogram::new(ens),
                     input.density_histogram_frequency,
@@ -86,11 +103,11 @@ impl Samplers {
         }
     }
 
-    /// Sample with every sampler due at production cycle `cycle`
-    /// (1-based); the run calls it in the production cycles only.
+    /// Sample with every sampler due at cycle `cycle` (1-based) of the
+    /// stage.
     pub fn sample(&mut self, ens: &mut Ensemble, cycle: usize) {
-        if self.averages.due(cycle) {
-            self.averages.sampler.sample(ens);
+        if let Some(s) = self.averages.as_mut().filter(|s| s.due(cycle)) {
+            s.sampler.sample(ens);
         }
         if let Some(s) = self.widom.as_mut().filter(|s| s.due(cycle)) {
             s.sampler.sample(ens);
@@ -106,9 +123,12 @@ impl Samplers {
         }
     }
 
-    /// The tables, named as their files.
-    pub fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        let mut tables = vec![("averages", self.averages.sampler.table(ens))];
+    /// The tables, by path `<stage>/<name>`.
+    pub fn tables(&self, ens: &Ensemble) -> Vec<(String, Table)> {
+        let mut tables = Vec::new();
+        if let Some(s) = &self.averages {
+            tables.push(("averages", s.sampler.table(ens)));
+        }
         if let Some(s) = &self.widom {
             tables.push(("widom", s.sampler.table(ens)));
         }
@@ -122,6 +142,9 @@ impl Samplers {
             tables.push(("density_histogram", s.sampler.table(ens)));
         }
         tables
+            .into_iter()
+            .map(|(name, table)| (format!("{}/{name}", self.stage), table))
+            .collect()
     }
 }
 

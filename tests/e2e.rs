@@ -195,9 +195,10 @@ fn nvt_runs_every_potential() {
     let wf = run("nvt_wf", &input(BASE, &wf));
     for r in [&lj, &wf] {
         assert!(r.report_row("energy_K")[0] < 0.0);
-        // 20 equilibration and 80 production cycles.
-        assert_eq!(r.csv("equilibration.csv").1.len(), 20);
-        assert_eq!(r.csv("results.csv").1.len(), 80);
+        // 20 equilibration and 80 production cycles, each stage from
+        // its cycle 0.
+        assert_eq!(r.csv("results.equilibration.csv").1.len(), 21);
+        assert_eq!(r.csv("results.production.csv").1.len(), 81);
     }
     for name in ["kick-morse.json", "kick-wf.json"] {
         let r = run(
@@ -207,7 +208,7 @@ fn nvt_runs_every_potential() {
                 &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 }),
             ),
         );
-        let (header, rows) = r.csv("results.csv");
+        let (header, rows) = r.csv("results.production.csv");
         assert_eq!(header.last().unwrap(), "coordination_box1");
         assert!(
             rows.iter().all(|row| row.last().unwrap() > &0.0),
@@ -222,20 +223,25 @@ fn npt_and_gibbs_change_their_volumes() {
     let short =
         json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
     let npt = run("npt", &example("npt.json", &short));
-    let densities: Vec<f64> = npt.csv("results.csv").1.iter().map(|r| r[1]).collect();
+    let densities: Vec<f64> = npt
+        .csv("results.production.csv")
+        .1
+        .iter()
+        .map(|r| r[1])
+        .collect();
     assert!(
         densities.windows(2).any(|w| w[0] != w[1]),
         "the density must change"
     );
     assert_eq!(
-        npt.csv("density_histogram.csv").0,
+        npt.csv("density_histogram.production.csv").0,
         ["density_per_A3", "probability_box1"]
     );
 
     let gibbs = run("gibbs", &example("gibbs.json", &short));
     assert_eq!(gibbs.report_row("npart").iter().sum::<f64>(), 256.0);
     assert!(gibbs.stdout.contains("gibbs_swap"), "{}", gibbs.stdout);
-    assert_eq!(gibbs.csv("density_histogram.csv").0.len(), 3);
+    assert_eq!(gibbs.csv("density_histogram.production.csv").0.len(), 3);
     assert!(gibbs.exists("coordnew_1.pdb") && gibbs.exists("coordnew_2.pdb"));
 }
 
@@ -266,7 +272,8 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
     };
     assert!(x != 18.6, "the volume changed");
     assert!(
-        (y / x - 1.0).abs() < 1e-9 && (z / x - 2.0).abs() < 1e-9,
+        // The edges are printed to 6 decimals.
+        (y / x - 1.0).abs() < 1e-6 && (z / x - 2.0).abs() < 1e-6,
         "{x} {y} {z}"
     );
 
@@ -301,10 +308,14 @@ fn a_mixture_restarts_from_its_final_coordinates() {
 fn the_same_seed_repeats_the_run() {
     let a = run("seed_a", &input(BASE, &json!({})));
     let b = run("seed_b", &input(BASE, &json!({})));
-    assert_eq!(a.csv("results.csv"), b.csv("results.csv"));
+    assert_eq!(
+        a.csv("results.production.csv"),
+        b.csv("results.production.csv")
+    );
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn every_output_is_written_in_both_formats() {
     // Every output on, both formats.
     let all = input(
@@ -312,7 +323,7 @@ fn every_output_is_written_in_both_formats() {
         &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "EquilibrationFrequency": 5, "ResultsFrequency": 10, "TrajectoryFrequency": 25, "AveragesFrequency": 2, "WidomFrequency": 3, "RadialFrequency": 4, "RadialLongFrequency": 5 }),
     );
     let r = run("outputs_all", &all);
-    let (header, rows) = r.csv("results.csv");
+    let (header, rows) = r.csv("results.production.csv");
     assert_eq!(
         header,
         [
@@ -323,41 +334,51 @@ fn every_output_is_written_in_both_formats() {
             "pressure_box1_Pa"
         ]
     );
-    // Every 10th of the production cycles 21..=100; every 5th of the
-    // equilibration cycles 1..=20, with the same columns.
+    // Each stage counts its own cycles from 0: every 10th of the 80
+    // production cycles, every 5th of the 20 equilibration cycles, with
+    // the same columns.
     assert_eq!(
         rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
-        (3..=10).map(|k| f64::from(10 * k)).collect::<Vec<_>>()
+        (0..=8).map(|k| f64::from(10 * k)).collect::<Vec<_>>()
     );
-    let (eq_header, eq_rows) = r.csv("equilibration.csv");
+    let (eq_header, eq_rows) = r.csv("results.equilibration.csv");
     assert_eq!(eq_header, header);
     assert_eq!(
         eq_rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
-        [5.0, 10.0, 15.0, 20.0]
+        [0.0, 5.0, 10.0, 15.0, 20.0]
     );
+    // The production starts from the state the equilibration left.
+    assert_eq!(rows[0][1..], eq_rows[4][1..]);
     assert_eq!(r.frames("traject.xyz"), 4);
-    for (file, first) in [
-        ("averages.csv", "box"),
-        ("widom.csv", "box"),
-        ("radial.csv", "r_A"),
-        ("radial_long.csv", "r_A"),
-    ] {
-        assert_eq!(r.csv(file).0[0], first, "{file}");
+    for stage in ["equilibration", "production"] {
+        for (name, first) in [
+            ("averages", "box"),
+            ("widom", "box"),
+            ("radial", "r_A"),
+            ("radial_long", "r_A"),
+        ] {
+            let file = format!("{name}.{stage}.csv");
+            assert_eq!(r.csv(&file).0[0], first, "{file}");
+        }
     }
     // output.h5 holds the same tables at full precision, the recorded
     // input with the seed, the initial state and the trajectory.
     let h5 = r.h5();
-    let cycles = h5.dataset("results/cycle").unwrap().read_i64().unwrap();
-    assert_eq!(cycles.len(), 8);
+    let cycles = h5
+        .dataset("production/results/cycle")
+        .unwrap()
+        .read_i64()
+        .unwrap();
+    assert_eq!(cycles.len(), 9);
     assert_eq!(
-        h5.dataset("equilibration/cycle")
+        h5.dataset("equilibration/results/cycle")
             .unwrap()
             .read_i64()
             .unwrap(),
-        [5, 10, 15, 20]
+        [0, 5, 10, 15, 20]
     );
     let energy = h5
-        .dataset("results/energy_per_particle_box1_K")
+        .dataset("production/results/energy_per_particle_box1_K")
         .unwrap()
         .read_f64()
         .unwrap();
@@ -391,7 +412,7 @@ fn every_output_is_written_in_both_formats() {
     assert!(h5.dataset("input/initial_state/box1/vx_A_per_fs").is_err());
     assert!(h5.dataset("final_state/box1/vx_A_per_fs").is_err());
     assert!(
-        h5.dataset("radial_long/g")
+        h5.dataset("production/radial_long/g")
             .unwrap()
             .read_f64()
             .unwrap()
@@ -416,30 +437,40 @@ fn every_output_is_written_in_both_formats() {
 }
 
 #[test]
-fn the_samplers_sample_only_the_production_cycles() {
-    // 100 equilibration cycles and no production: no sampler has a
-    // sample (the averages stay 0, g(r) is 0 / 0) although the box holds
-    // 108 particles throughout.
+fn each_stage_samples_on_its_own() {
+    // 100 equilibration cycles and no production: the equilibration
+    // tables hold the samples, there are no production tables.
     let samplers = json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true });
     let mut none = samplers.clone();
     merge(&mut none, &json!({ "NumberOfEquilibrationCycles": 100 }));
     let r = run("samplers_equilibration_only", &input(BASE, &none));
-    assert_eq!(r.csv("averages.csv").1[0][6], 0.0, "npart");
-    for file in ["radial.csv", "radial_long.csv"] {
-        assert!(r.csv(file).1.iter().all(|row| row[1].is_nan()), "{file}");
+    assert_eq!(r.csv("averages.equilibration.csv").1[0][6], 108.0, "npart");
+    for name in ["averages", "widom", "radial", "radial_long"] {
+        assert!(!r.exists(&format!("{name}.production.csv")), "{name}");
     }
-    // One production cycle: one sample of each.
-    let mut one = samplers;
+    // One production cycle: one sample of each, apart from the 99 of
+    // the equilibration.
+    let mut one = samplers.clone();
     merge(&mut one, &json!({ "NumberOfEquilibrationCycles": 99 }));
     let r = run("samplers_one_production_cycle", &input(BASE, &one));
-    assert_eq!(r.csv("averages.csv").1[0][6], 108.0, "npart");
-    for file in ["radial.csv", "radial_long.csv"] {
+    assert_eq!(r.csv("averages.production.csv").1[0][6], 108.0, "npart");
+    for file in ["radial.production.csv", "radial.equilibration.csv"] {
         let g: Vec<f64> = r.csv(file).1.iter().map(|row| row[1]).collect();
         assert!(
             g.iter().all(|x| x.is_finite()) && g.iter().any(|&x| x > 1.0),
             "{file}"
         );
     }
+    // An equilibration shorter than a frequency writes no table of that
+    // sampler.
+    let mut short = samplers;
+    merge(
+        &mut short,
+        &json!({ "NumberOfEquilibrationCycles": 5, "RadialLongFrequency": 10 }),
+    );
+    let r = run("samplers_short_equilibration", &input(BASE, &short));
+    assert!(!r.exists("radial_long.equilibration.csv"));
+    assert!(r.exists("radial_long.production.csv") && r.exists("radial.equilibration.csv"));
 }
 
 #[test]
@@ -460,7 +491,7 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
         .map(|l| l.split_whitespace().collect())
         .collect();
     let [equilibration, production] = rows.as_slice() else {
-        panic!("one translation row per phase\n{}", r.stdout);
+        panic!("one translation row per stage\n{}", r.stdout);
     };
     assert!(r.stdout.contains("=== Equilibration ==="));
     // move, box, attempted, accepted, acceptance_percent, max_step,
@@ -520,8 +551,8 @@ fn one_format_at_a_time_and_the_switches_off() {
         &input(BASE, &json!({ "OutputFormat": "csv" })),
     );
     assert!(
-        csv.exists("equilibration.csv")
-            && csv.exists("results.csv")
+        csv.exists("results.equilibration.csv")
+            && csv.exists("results.production.csv")
             && csv.exists("traject.xyz")
             && !csv.exists("output.h5")
     );
@@ -529,7 +560,9 @@ fn one_format_at_a_time_and_the_switches_off() {
         "outputs_h5",
         &input(BASE, &json!({ "OutputFormat": "HDF5" })),
     );
-    assert!(!h5.exists("results.csv") && !h5.exists("traject.xyz") && h5.exists("output.h5"));
+    assert!(
+        !h5.exists("results.production.csv") && !h5.exists("traject.xyz") && h5.exists("output.h5")
+    );
     assert!(
         h5.exists("coordnew.xyz"),
         "the final coordinates are always written"
@@ -541,12 +574,20 @@ fn one_format_at_a_time_and_the_switches_off() {
             &json!({ "WriteEquilibration": false, "WriteResults": false, "WriteTrajectory": false }),
         ),
     );
-    for file in ["equilibration.csv", "results.csv", "traject.xyz"] {
+    for file in [
+        "results.equilibration.csv",
+        "results.production.csv",
+        "traject.xyz",
+    ] {
         assert!(!off.exists(file), "{file}");
     }
-    let groups = off.h5().root().groups().unwrap();
-    for group in ["equilibration", "results", "trajectory"] {
-        assert!(!groups.contains(&group.to_string()), "{group}");
+    let h5 = off.h5();
+    for dataset in [
+        "equilibration/results/cycle",
+        "production/results/cycle",
+        "trajectory/box1/cycle",
+    ] {
+        assert!(h5.dataset(dataset).is_err(), "{dataset}");
     }
 }
 
@@ -611,13 +652,13 @@ fn nemd_runs_write_their_profile_and_result() {
             "Components": [ { "CreateNumberOfMolecules": 216 } ] });
         let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
         // The equilibration ended at the target temperature.
-        let (header, rows) = r.csv("equilibration.csv");
+        let (header, rows) = r.csv("results.equilibration.csv");
         let t = header
             .iter()
             .position(|h| h == "temperature_box1_K")
             .unwrap();
         assert!((rows.last().unwrap()[t] - 87.3).abs() < 1e-6, "{method}");
-        let (header, profile) = r.csv("nemd_profile.csv");
+        let (header, profile) = r.csv("nemd_profile.production.csv");
         assert_eq!(
             header,
             [
@@ -640,14 +681,23 @@ fn nemd_runs_write_their_profile_and_result() {
         } else {
             assert!(sink > source, "vx {source} -> {sink}");
         }
-        let (header, result) = r.csv("nemd.csv");
+        let (header, result) = r.csv("nemd.production.csv");
         let value = result[0][header.iter().position(|h| h == coefficient).unwrap()];
         assert!(value.is_finite(), "{method}: {value}");
         assert!(r.stdout.contains(coefficient), "the result is printed");
-        let groups = r.h5().root().groups().unwrap();
-        assert!(
-            groups.contains(&"nemd".to_string()) && groups.contains(&"nemd_profile".to_string())
-        );
+        // The equilibration builds the steady state and samples it on
+        // its own.
+        let (_, built) = r.csv("nemd_profile.equilibration.csv");
+        assert_eq!(built.len(), 6);
+        let h5 = r.h5();
+        for stage in ["equilibration", "production"] {
+            for dataset in [
+                format!("{stage}/nemd_profile/slab"),
+                format!("{stage}/nemd/{coefficient}"),
+            ] {
+                assert!(h5.dataset(&dataset).is_ok(), "{dataset}");
+            }
+        }
     }
 }
 
@@ -702,7 +752,7 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     );
     let r = run("md_nve", &md);
     // The row tables and the stdout carry the kinetic state.
-    let (header, rows) = r.csv("results.csv");
+    let (header, rows) = r.csv("results.production.csv");
     assert_eq!(
         header,
         [
@@ -715,8 +765,8 @@ fn nve_molecular_dynamics_conserves_the_energy() {
             "temperature_box1_K"
         ]
     );
-    // 20 equilibration and 80 production time steps.
-    assert_eq!(rows.len(), 80);
+    // 80 production time steps from cycle 0.
+    assert_eq!(rows.len(), 81);
     // The total energy (potential per particle x N plus kinetic) of
     // every production row stays within a fraction of a percent of
     // its first value: the conserved quantity of NVE.
@@ -733,7 +783,7 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     assert!(r.stdout.contains("timesteps_per_second"));
     assert!(r.stdout.contains("temperature_K"));
     // The averages table carries the kinetic columns too.
-    let (header, _) = r.csv("averages.csv");
+    let (header, _) = r.csv("averages.production.csv");
     assert_eq!(
         header,
         [
@@ -760,7 +810,10 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     }
     // The same seed repeats the trajectory.
     let again = run("md_nve_repeat", &md);
-    assert_eq!(r.csv("results.csv"), again.csv("results.csv"));
+    assert_eq!(
+        r.csv("results.production.csv"),
+        again.csv("results.production.csv")
+    );
 }
 
 #[test]
@@ -1003,7 +1056,7 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
 #[test]
 fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
     let hybrid = json!({ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 3 } ] });
-    // NVT: alongside the translations, one hybrid_mc row per phase of
+    // NVT: alongside the translations, one hybrid_mc row per stage of
     // the moves report, attempted and accepted, the time step as its
     // maximum step: adjusted in the equilibration (about 700 hybrid
     // trials, windows of 100), kept in the production.
@@ -1016,7 +1069,7 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
     };
     let r = run("hybrid_nvt", &input(BASE, &hybrid));
     let rows = hybrid_rows(&r);
-    assert_eq!(rows.len(), 2, "one row per phase\n{}", r.stdout);
+    assert_eq!(rows.len(), 2, "one row per stage\n{}", r.stdout);
     for row in &rows {
         assert!(row[2].parse::<u64>().unwrap() > 0, "attempted: {row:?}");
         assert!(row[3].parse::<u64>().unwrap() > 0, "accepted: {row:?}");

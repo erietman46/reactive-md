@@ -10,7 +10,7 @@
       "default": true
     },
     "AveragesFrequency": {
-      "description": "Sample the `averages` table (always written) every this many\nproduction cycles. Default 1.",
+      "description": "Sample the `averages` table (always written) every this many\ncycles of each stage. Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -24,7 +24,7 @@
       }
     },
     "DensityHistogramFrequency": {
-      "description": "One density histogram sample every this many production cycles.\nDefault 1.",
+      "description": "One density histogram sample every this many cycles of each\nstage. Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -42,7 +42,7 @@
       "$ref": "#/$defs/EnsembleKind"
     },
     "EquilibrationFrequency": {
-      "description": "One `equilibration` row every this many equilibration cycles.\nDefault 1.",
+      "description": "One `results.equilibration` row every this many equilibration\ncycles, from cycle 0 (the initial state). Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -119,14 +119,14 @@
       "minimum": 0
     },
     "RadialFrequency": {
-      "description": "One `radial` sample every this many production cycles. Default 1.",
+      "description": "One `radial` sample every this many cycles of each stage.\nDefault 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
       "minimum": 0
     },
     "RadialLongFrequency": {
-      "description": "One `radial_long` sample every this many production cycles.\nDefault 1.",
+      "description": "One `radial_long` sample every this many cycles of each stage.\nDefault 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -159,7 +159,7 @@
       "default": "coordold.xyz"
     },
     "ResultsFrequency": {
-      "description": "One `results` row every this many production cycles. Default 1.",
+      "description": "One `results.production` row every this many production cycles,\nfrom cycle 0 (the state the equilibration left). Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -202,7 +202,7 @@
       "default": true
     },
     "WidomFrequency": {
-      "description": "One Widom sample every this many production cycles. Default 1.",
+      "description": "One Widom sample every this many cycles of each stage. Default 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
@@ -214,7 +214,7 @@
       "default": false
     },
     "WriteEquilibration": {
-      "description": "Write the `equilibration` table: the `results` columns during\nthe equilibration cycles. Default `true`.",
+      "description": "Write the `results` table of the equilibration\n(`results.equilibration.csv`). Default `true`.",
       "type": "boolean",
       "default": true
     },
@@ -229,7 +229,7 @@
       "default": false
     },
     "WriteResults": {
-      "description": "Write the `results` table: density, energy per particle and\npressure of every box during the production cycles. Default\n`true`.",
+      "description": "Write the `results` table of the production\n(`results.production.csv`): density, energy per particle and\npressure of every box. Default `true`.",
       "type": "boolean",
       "default": true
     },

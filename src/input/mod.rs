@@ -139,20 +139,21 @@ pub struct SimulationInput {
     /// this many production cycles. Default 10000.
     #[serde(default = "print_frequency")]
     pub print_frequency: usize,
-    /// Write the `equilibration` table: the `results` columns during
-    /// the equilibration cycles. Default `true`.
+    /// Write the `results` table of the equilibration
+    /// (`results.equilibration.csv`). Default `true`.
     #[serde(default = "yes")]
     pub write_equilibration: bool,
-    /// One `equilibration` row every this many equilibration cycles.
-    /// Default 1.
+    /// One `results.equilibration` row every this many equilibration
+    /// cycles, from cycle 0 (the initial state). Default 1.
     #[serde(default = "one")]
     pub equilibration_frequency: usize,
-    /// Write the `results` table: density, energy per particle and
-    /// pressure of every box during the production cycles. Default
-    /// `true`.
+    /// Write the `results` table of the production
+    /// (`results.production.csv`): density, energy per particle and
+    /// pressure of every box. Default `true`.
     #[serde(default = "yes")]
     pub write_results: bool,
-    /// One `results` row every this many production cycles. Default 1.
+    /// One `results.production` row every this many production cycles,
+    /// from cycle 0 (the state the equilibration left). Default 1.
     #[serde(default = "one")]
     pub results_frequency: usize,
     /// Write the trajectory: the movie file `TrajectoryFile` and the
@@ -172,21 +173,22 @@ pub struct SimulationInput {
     #[serde(default = "yes")]
     pub unwrapped_trajectory: bool,
     /// Sample the `averages` table (always written) every this many
-    /// production cycles. Default 1.
+    /// cycles of each stage. Default 1.
     #[serde(default = "one")]
     pub averages_frequency: usize,
     /// Sample the Widom chemical potential of every component (the
     /// `widom` table). Default `false`.
     #[serde(default)]
     pub write_widom: bool,
-    /// One Widom sample every this many production cycles. Default 1.
+    /// One Widom sample every this many cycles of each stage. Default 1.
     #[serde(default = "one")]
     pub widom_frequency: usize,
     /// Sample the radial distribution function of box 1 up to the
     /// largest cut-off (the `radial` table). Default `false`.
     #[serde(default)]
     pub write_radial: bool,
-    /// One `radial` sample every this many production cycles. Default 1.
+    /// One `radial` sample every this many cycles of each stage.
+    /// Default 1.
     #[serde(default = "one")]
     pub radial_frequency: usize,
     /// Sample the radial distribution function of box 1 up to half the
@@ -194,7 +196,7 @@ pub struct SimulationInput {
     /// Default `false`.
     #[serde(default)]
     pub write_radial_long: bool,
-    /// One `radial_long` sample every this many production cycles.
+    /// One `radial_long` sample every this many cycles of each stage.
     /// Default 1.
     #[serde(default = "one")]
     pub radial_long_frequency: usize,
@@ -203,8 +205,8 @@ pub struct SimulationInput {
     /// Default `false`.
     #[serde(default)]
     pub write_density_histogram: bool,
-    /// One density histogram sample every this many production cycles.
-    /// Default 1.
+    /// One density histogram sample every this many cycles of each
+    /// stage. Default 1.
     #[serde(default = "one")]
     pub density_histogram_frequency: usize,
     /// The weight of the Gibbs volume change (Gibbs only): the boxes
@@ -494,9 +496,10 @@ impl SimulationInput {
                 return Err(format!("Error {key} !!! Must be at least 1"));
             }
         }
-        // A sampler that never samples reports zeros (averages) or NaN.
-        // A run without production (equilibration only) samples nothing
-        // by design.
+        // A sampler that never samples in the production reports zeros
+        // (averages) or NaN. A run without production (equilibration
+        // only) writes no production tables; an equilibration shorter
+        // than a frequency just skips that sampler's equilibration table.
         let production = self.number_of_cycles - self.number_of_equilibration_cycles;
         for (on, key, frequency) in [
             (true, "AveragesFrequency", self.averages_frequency),

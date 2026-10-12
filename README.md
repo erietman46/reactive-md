@@ -178,8 +178,8 @@ Every output has a switch and a frequency:
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N production cycles |
-| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `equilibration`: the `results` columns, one row every N equilibration cycles |
-| `WriteResults`, `ResultsFrequency` | `true`, 1 | `results`: one row every N production cycles |
+| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `results.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
+| `WriteResults`, `ResultsFrequency` | `true`, 1 | `results.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group |
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
 | (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
@@ -188,11 +188,16 @@ Every output has a switch and a frequency:
 | `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `WriteDensityHistogram`, `DensityHistogramFrequency` | `false`, 1 | `density_histogram` of every box (NPT, Gibbs) |
 
-The samplers (`averages` and below) sample only in the production
-cycles, each every `<Name>Frequency`-th of them. A frequency above the
-number of production cycles is an error (the sampler would never
-sample); a run without production cycles (equilibration only) samples
-nothing.
+A run has two stages, the equilibration and the production; each counts
+its cycles from 0 and writes its own files, `<name>.equilibration.csv`
+and `<name>.production.csv` (the `equilibration/<name>` and
+`production/<name>` groups of `output.h5`). The samplers (`averages` and
+below) and the NEMD sample each stage on its own, every
+`<Name>Frequency`-th cycle of it. A frequency above the number of
+production cycles is an error (the sampler would never sample); a stage
+shorter than a frequency (or a run without production) writes no table
+of that sampler for it. The trajectory counts the cycles of the whole
+run.
 
 `input.schema.json` (JSON Schema, generated from the input structs)
 gives editors completion and checks; `.vscode/settings.json` links it to
@@ -203,12 +208,12 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `equilibration.csv`, `results.csv` | the equilibration and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
-| `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
-| `radial.csv`, `radial_long.csv` | `r_A` (bin centre), `g` |
-| `density_histogram.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
-| `nemd_profile.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the measured steps) |
-| `nemd.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (also in the stdout section `NEMD`) |
+| `results.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
+| `averages.<stage>.csv`, `widom.<stage>.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
+| `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
+| `density_histogram.<stage>.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
+| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
+| `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
 | `traject.xyz` | the movie; Gibbs box 2 next to box 1 |
 | `coordnew.xyz` | the final coordinates, one file per box |
 | `output.h5` | every table at full precision, the input record, the trajectory and the final state of every box (the `final_state` group a restart reads back) |
@@ -222,14 +227,14 @@ holds the exact numbers:
 input                    attrs: json (the input record), code_version
   initial_state/box<k>   attrs: box_length_A [x, y, z], npart; x_A y_A z_A species
                          (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
-equilibration/<column>   the equilibration rows
-results/<column>         the production rows
+equilibration/results/<column>   the equilibration rows
+production/results/<column>      the production rows
 trajectory/box<k>        per frame: cycle, box_x_A box_y_A box_z_A, npart;
                          per particle of every frame: x_A y_A z_A image_x image_y image_z species
 final_state/box<k>       attrs: box_length_A [x, y, z], npart; per particle: name
                          x_A y_A z_A image_x image_y image_z species
                          (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
-<table>/<column>         averages, widom, radial, radial_long, density_histogram, nemd_profile, nemd
+<stage>/<table>/<column> averages, widom, radial, radial_long, density_histogram, nemd_profile, nemd
 ```
 
 The input record holds the settings the run uses and nothing else: the

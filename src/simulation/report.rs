@@ -151,7 +151,7 @@ pub fn print_state(ens: &Ensemble) {
     t.print();
 }
 
-/// The trial moves of a phase of `cycles` cycles that took `seconds`:
+/// The trial moves of a stage of `cycles` cycles that took `seconds`:
 /// one row per move and box with trials. `adjusted` (the equilibration
 /// with `AdjustMoveSizes`) adds the column `adjustments`: how often the
 /// move's maximum step was updated (`-`: a move without a step).
@@ -226,7 +226,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     println!("wall_time_s          : {}", cell(seconds));
 }
 
-/// The timing summary of a molecular dynamics phase of `cycles` time
+/// The timing summary of a molecular dynamics stage of `cycles` time
 /// steps that took `seconds`.
 pub fn print_timesteps(seconds: f64, cycles: usize) {
     println!();

@@ -49,6 +49,14 @@ impl System {
         self.for_each_list(|v, _, _| v.note_accepted_move(index, distance));
     }
 
+    /// Fold the accepted relocation of particle `index` (a regrow: its
+    /// new position already set) into the lists.
+    pub fn note_relocated(&mut self, index: usize) {
+        self.for_each_list(|v, particles, bl| {
+            v.note_relocated(index, particles[index].position, bl);
+        });
+    }
+
     /// Record an accepted volume move of linear scale `df`.
     pub fn note_volume_accepted(&mut self, df: f64) {
         self.for_each_list(|v, _, _| v.note_volume_accepted(df));
@@ -233,6 +241,34 @@ impl VerletList {
             self.cell_prev[head as usize] = (n - 1) as i32;
         }
         self.cell_head[c] = (n - 1) as i32;
+    }
+
+    /// Move particle `index`, now at `position`, from its chain to the
+    /// chain of its new cell (O(1)) and dirty the list: its list entries
+    /// hold the neighbors of the old position.
+    pub fn note_relocated(&mut self, index: usize, position: [f64; 3], bl: [f64; 3]) {
+        self.valid = false;
+        if !self.grid_valid || self.cell_nc[0] == 0 {
+            return;
+        }
+        let c = self.cell_index(position, bl);
+        let (prev, next) = (self.cell_prev[index], self.cell_next[index]);
+        if prev >= 0 {
+            self.cell_next[prev as usize] = next;
+        } else {
+            self.cell_head[self.particle_cell[index] as usize] = next;
+        }
+        if next >= 0 {
+            self.cell_prev[next as usize] = prev;
+        }
+        let head = self.cell_head[c];
+        self.particle_cell[index] = c as u32;
+        self.cell_next[index] = head;
+        self.cell_prev[index] = -1;
+        if head >= 0 {
+            self.cell_prev[head as usize] = index as i32;
+        }
+        self.cell_head[c] = index as i32;
     }
 
     /// Unlink particle `index` from its chain and relabel the moved last

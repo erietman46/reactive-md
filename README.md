@@ -242,6 +242,9 @@ final_state/box<k>        a state: the boxes the run ends in (what a restart rea
 a state:                  attrs: box_length_A [x, y, z], npart; per particle: name,
                           x_A y_A z_A, image_x image_y image_z, species
                           (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
+                          final_state of a Kick run, per particle also:
+                          coordination_running, coordination_full,
+                          coordination_diff (running - full)
 ```
 
 The input record holds the settings the run uses and nothing else: the

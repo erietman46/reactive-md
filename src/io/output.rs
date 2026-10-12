@@ -40,6 +40,8 @@
 //! a state: attrs box_length_A [x, y, z], npart; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
+//! final_state of a Kick run, per particle also: coordination_running,
+//! coordination_full, coordination_diff (running - full)
 //! ```
 //!
 //! The final state is the state a restart reads back (`RestartFile`:
@@ -47,6 +49,7 @@
 
 use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
+use crate::neighbors::WalkMode;
 use crate::system::{Ensemble, Particle};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
 use std::fs::File;
@@ -461,6 +464,7 @@ impl Output {
                     write_state(&root, state, "equilibration/final_state")?;
                 }
                 write_state(&root, &State::of(ens), "final_state")?;
+                write_final_coordination(&root, ens)?;
                 for (name, table) in tables {
                     root.create_group(name)?;
                     for ((column, values), &integer) in
@@ -533,6 +537,36 @@ fn write_state(
                     b.with_f64_data(&v);
                 })?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// Add the coordination check of a Kick run to `final_state/box<k>`:
+/// per particle the running coordination number
+/// (`coordination_running`), a full recount (`coordination_full`) and
+/// `running - full` (`coordination_diff`). Nothing without a Kick
+/// potential.
+fn write_final_coordination(
+    root: &hdf5_pure::Group,
+    ens: &Ensemble,
+) -> Result<(), hdf5_pure::Error> {
+    if ens.systems[0].coordination.is_none() {
+        return Ok(());
+    }
+    for (b, sys) in ens.systems.iter().enumerate() {
+        let path = format!("final_state/box{}", b + 1);
+        let running: Vec<f64> = sys.particles.iter().map(|p| p.cn_old).collect();
+        let full = sys.coordination_counts(WalkMode::FullScan, 1.0);
+        let diff: Vec<f64> = running.iter().zip(&full).map(|(r, f)| r - f).collect();
+        for (name, values) in [
+            ("coordination_running", &running),
+            ("coordination_full", &full),
+            ("coordination_diff", &diff),
+        ] {
+            root.create_dataset(&format!("{path}/{name}"), |b| {
+                b.with_f64_data(values);
+            })?;
         }
     }
     Ok(())

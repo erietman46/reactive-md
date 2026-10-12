@@ -215,6 +215,23 @@ fn nvt_runs_every_potential() {
             "{name}: bonds"
         );
         assert_eq!(r.report_row("coordination_max_diff")[0], 0.0);
+        // The final state holds the coordination check per particle.
+        let h5 = r.h5();
+        let at = |what: &str| {
+            h5.dataset(&format!("final_state/box1/{what}"))
+                .and_then(|d| d.read_f64())
+                .unwrap_or_else(|e| panic!("{name}: {what}: {e}"))
+        };
+        let (running, full, diff) = (
+            at("coordination_running"),
+            at("coordination_full"),
+            at("coordination_diff"),
+        );
+        assert_eq!(running.len(), at("x_A").len());
+        assert!(running.iter().any(|&n| n > 0.0), "{name}: bonds");
+        for k in 0..running.len() {
+            assert_eq!(diff[k], running[k] - full[k]);
+        }
     }
 }
 
@@ -959,6 +976,11 @@ fn the_final_state_group_holds_every_box() {
             h5.dataset(&format!("final_state/box{b}/vx_A_per_fs"))
                 .is_err(),
             "MonteCarlo writes no velocities"
+        );
+        assert!(
+            h5.dataset(&format!("final_state/box{b}/coordination_running"))
+                .is_err(),
+            "no coordination without a Kick potential"
         );
     }
     assert_eq!(total, 256, "the boxes hold every particle");

@@ -128,6 +128,8 @@ E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   P(n) = (n-1)^2 (1 + tanh((n-
 segments monotonic. A Kick run is single component; its initial
 configuration places separated monomers and dimers (the ideal
 monomer-dimer equilibrium, or `InitialDimerFraction`).
+[kick-coordination.md](kick-coordination.md) explains how the Monte
+Carlo moves update the coordination numbers and the penalty energy.
 
 ### NEMD
 

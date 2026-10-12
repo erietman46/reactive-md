@@ -155,13 +155,17 @@ impl Run {
             .unwrap_or_default()
     }
 
-    /// A CSV table: its header and its rows.
+    /// A CSV table: its header and its rows (a text cell as NaN).
     fn csv(&self, file: &str) -> (Vec<String>, Vec<Vec<f64>>) {
         let text = std::fs::read_to_string(self.dir.join(file)).unwrap();
         let mut lines = text.lines();
         let header = lines.next().unwrap().split(',').map(String::from).collect();
         let rows = lines
-            .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+            .map(|l| {
+                l.split(',')
+                    .map(|x| x.parse().unwrap_or(f64::NAN))
+                    .collect()
+            })
             .collect();
         (header, rows)
     }
@@ -369,8 +373,8 @@ fn every_output_is_written_in_both_formats() {
     assert_eq!(r.frames("traject.xyz"), 3);
     for stage in ["equilibration", "production"] {
         for (name, first) in [
-            ("averages", "box"),
-            ("widom", "box"),
+            ("averages", "statistic"),
+            ("widom", "statistic"),
             ("radial", "r_A"),
             ("radial_long", "r_A"),
         ] {
@@ -436,6 +440,14 @@ fn every_output_is_written_in_both_formats() {
             108
         );
     }
+    // The block averages label their rows.
+    assert_eq!(
+        h5.dataset("production/averages/statistic")
+            .unwrap()
+            .read_string()
+            .unwrap(),
+        ["mean", "std"]
+    );
     // A MonteCarlo run writes no velocities anywhere.
     assert!(h5.dataset("initial_state/box1/vx_A_per_fs").is_err());
     assert!(h5.dataset("final_state/box1/vx_A_per_fs").is_err());
@@ -472,7 +484,7 @@ fn each_stage_samples_on_its_own() {
     let mut none = samplers.clone();
     merge(&mut none, &json!({ "NumberOfEquilibrationCycles": 100 }));
     let r = run("samplers_equilibration_only", &input(BASE, &none));
-    assert_eq!(r.csv("averages.equilibration.csv").1[0][6], 108.0, "npart");
+    assert_eq!(r.csv("averages.equilibration.csv").1[0][7], 108.0, "npart");
     for name in ["averages", "widom", "radial", "radial_long"] {
         assert!(!r.exists(&format!("{name}.production.csv")), "{name}");
     }
@@ -481,7 +493,7 @@ fn each_stage_samples_on_its_own() {
     let mut one = samplers.clone();
     merge(&mut one, &json!({ "NumberOfEquilibrationCycles": 99 }));
     let r = run("samplers_one_production_cycle", &input(BASE, &one));
-    assert_eq!(r.csv("averages.production.csv").1[0][6], 108.0, "npart");
+    assert_eq!(r.csv("averages.production.csv").1[0][7], 108.0, "npart");
     for file in ["radial.production.csv", "radial.equilibration.csv"] {
         let g: Vec<f64> = r.csv(file).1.iter().map(|row| row[1]).collect();
         assert!(
@@ -824,6 +836,7 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     assert_eq!(
         header,
         [
+            "statistic",
             "box",
             "energy_K",
             "virial_K",
@@ -1311,7 +1324,12 @@ fn a_terminated_run_closes_cleanly_and_restarts_from_its_final_state() {
         production + 1,
         "a row per completed cycle and cycle 0"
     );
-    assert_eq!(r.csv("averages.production.csv").1.len(), 1);
+    // The completed production cycles in blocks: a mean and a finite
+    // standard error.
+    let (header, rows) = r.csv("averages.production.csv");
+    assert_eq!(header[..3], ["statistic", "box", "energy_K"]);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1][2].is_finite() && rows[1][2] > 0.0, "{rows:?}");
     assert!(r.report_row("energy_diff_percent")[0] < 1e-6);
 
     // The final state is a restart point: the next run starts from it

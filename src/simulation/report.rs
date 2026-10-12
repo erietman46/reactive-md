@@ -90,11 +90,23 @@ impl BoxTable {
         self.row(name, &values);
     }
 
-    /// Add every column of `table` (one row per box, its `box` column
-    /// skipped) as a row.
+    /// Add every column of `table` (its `box` column skipped) as a row:
+    /// one value per box, or of a block-averages table (a `mean` and a
+    /// `std` row per box) `mean +/- std` per box.
     pub fn columns_of(&mut self, table: &Table) {
         for (name, column) in table.names.iter().zip(&table.columns) {
-            if name != "box" {
+            if name == "box" {
+                continue;
+            }
+            if table.labels.is_some() {
+                let mut row = vec![name.clone()];
+                row.extend(
+                    column
+                        .chunks(2)
+                        .map(|m| format!("{} +/- {}", cell(m[0]), cell(m[1]))),
+                );
+                self.rows.push(row);
+            } else {
                 self.row(name, column);
             }
         }

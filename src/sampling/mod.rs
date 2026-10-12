@@ -1,8 +1,9 @@
 //! The sampling methods. Every one has the same shape: `new(&Ensemble)`
 //! at the start of the run, `sample(&mut self, &mut Ensemble)` once
 //! every `<Name>Frequency` cycles of its stage (default every cycle),
-//! and `table(&self, &Ensemble)` at the end - one row per box (averages,
-//! Widom) or per bin (histograms). The equilibration and the production
+//! and `table(&self, &Ensemble)` at the end - a `mean` and a `std` row
+//! per box (averages, Widom: the block averages of [`blocks`]) or one
+//! row per bin (histograms). The equilibration and the production
 //! each sample on their own, written as `<name>.equilibration.csv` and
 //! `<name>.production.csv` (the `<stage>/<name>` groups of `output.h5`).
 //!
@@ -19,6 +20,7 @@
 //! viscosity or the thermal conductivity.
 
 pub mod averages;
+pub mod blocks;
 pub mod density_histogram;
 pub mod nemd;
 pub mod radial;

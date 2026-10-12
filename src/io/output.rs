@@ -485,6 +485,12 @@ impl Output {
                 )?;
                 for (name, table) in tables {
                     root.create_group(name)?;
+                    if let Some((column, labels)) = &table.labels {
+                        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                        root.create_dataset(&format!("{name}/{column}"), |b| {
+                            b.with_vlen_strings(&labels);
+                        })?;
+                    }
                     for ((column, values), &integer) in
                         table.names.iter().zip(&table.columns).zip(&table.integers)
                     {

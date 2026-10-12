@@ -1,11 +1,15 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/init.f`: the initial configuration -
 //! random positions and overlap-removing translations; for a Kick
-//! potential separated monomers and dimers instead.
+//! potential separated monomers and dimers instead. The initial
+//! velocities of a molecular dynamics run (the Boltzmann distribution,
+//! the drift removed) live here too.
 
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick};
+use crate::random::standard_normal;
 use crate::system::{Ensemble, distance, wrap_into_box};
+use crate::units;
 
 /// The fraction of the particles bound in dimers at the ideal
 /// monomer-dimer equilibrium `2 M <-> D` of number density `rho`:
@@ -25,7 +29,7 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
             4.0 * std::f64::consts::PI
                 * r
                 * r
-                * (-beta * kernel.energy_virial(r * r).1 - shift).exp()
+                * (-beta * kernel.virial_energy(r * r).1 - shift).exp()
         })
         .sum::<f64>()
         * h;
@@ -72,7 +76,11 @@ impl Ensemble {
                 let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
 
                 let bl = self.systems[ib].box_.length();
-                let position = [self.random() * bl, self.random() * bl, self.random() * bl];
+                let position = [
+                    self.random() * bl[0],
+                    self.random() * bl[1],
+                    self.random() * bl[2],
+                ];
 
                 let particle = self.components[species].make_particle(position, species);
                 self.systems[ib].add_particle(particle);
@@ -110,6 +118,45 @@ impl Ensemble {
         }
     }
 
+    /// The initial velocities of a molecular dynamics run: every
+    /// particle of every box gets each velocity component drawn from the
+    /// Boltzmann distribution at `1 / beta` (standard normal times
+    /// `sqrt(kB T / m)`, in Angstrom/fs - dimers draw their atoms
+    /// independently), then the drift is removed: the centre-of-mass
+    /// velocity `sum m v / sum m` of each box is subtracted from its
+    /// particles, so the total momentum is zero and the centre of mass
+    /// stays at rest, mixtures of different masses included.
+    pub fn init_velocities(&mut self) {
+        for b in 0..self.nbox() {
+            self.init_velocity_box(b);
+        }
+    }
+
+    /// [`Ensemble::init_velocities`](Ensemble::init_velocities) for one
+    /// box - the box a restart file left without velocities.
+    pub fn init_velocity_box(&mut self, b: usize) {
+        let temp = 1.0 / self.beta;
+        let sys = &mut self.systems[b];
+        let mut momentum = [0.0; 3];
+        let mut mass = 0.0;
+        for p in &mut sys.particles {
+            let sigma = units::thermal_velocity(temp, p.mass);
+            for (v, m) in p.velocity.iter_mut().zip(momentum.iter_mut()) {
+                *v = sigma * standard_normal(&mut self.rng);
+                *m += p.mass * *v;
+            }
+            mass += p.mass;
+        }
+        if mass > 0.0 {
+            let com = momentum.map(|m| m / mass);
+            for p in &mut sys.particles {
+                for (v, c) in p.velocity.iter_mut().zip(com) {
+                    *v -= c;
+                }
+            }
+        }
+    }
+
     /// The start of a (single-component) Kick system: the `npart`
     /// particles are spread over the boxes like in [`Ensemble::init`]
     /// (box 0 with probability `fac`); each box gets the equilibrium
@@ -139,7 +186,11 @@ impl Ensemble {
                 // the largest clearance wins if the box is too dense.
                 let mut best = (f64::NEG_INFINITY, Vec::new());
                 for _ in 0..10_000 {
-                    let centre = [self.random() * bl, self.random() * bl, self.random() * bl];
+                    let centre = [
+                        self.random() * bl[0],
+                        self.random() * bl[1],
+                        self.random() * bl[2],
+                    ];
                     let z = 2.0 * self.random() - 1.0;
                     let phi = 2.0 * std::f64::consts::PI * self.random();
                     let s = (1.0 - z * z).sqrt();
@@ -151,7 +202,9 @@ impl Ensemble {
                         [1.0, -1.0]
                             .iter()
                             .map(|&sign| {
-                                std::array::from_fn(|k| (centre[k] + sign * axis[k]).rem_euclid(bl))
+                                std::array::from_fn(|k| {
+                                    (centre[k] + sign * axis[k]).rem_euclid(bl[k])
+                                })
                             })
                             .collect()
                     };
@@ -195,7 +248,7 @@ mod tests {
 
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 42, &[crate::system::testing::lj()]);
+        let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 42, &[crate::system::testing::lj()]);
         s.init(&[27], None);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
@@ -268,7 +321,7 @@ mod tests {
                 4.0 * std::f64::consts::PI
                     * r
                     * r
-                    * (-kernel.energy_virial(r * r).1 / 300.0).exp()
+                    * (-kernel.virial_energy(r * r).1 / 300.0).exp()
                     * h
             })
             .sum();
@@ -282,7 +335,7 @@ mod tests {
     #[test]
     fn kick_systems_start_from_separated_monomers_and_dimers() {
         use crate::system::testing::*;
-        for boxes in [&[30.0][..], &[30.0, 30.0][..]] {
+        for boxes in [&[[30.0; 3]][..], &[[30.0; 3], [30.0; 3]][..]] {
             let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_morse(300.0)]);
             ens.init(&[200], None);
             assert_eq!(ens.npart(), 200);
@@ -312,7 +365,7 @@ mod tests {
     #[test]
     fn a_given_dimer_fraction_overrides_the_equilibrium() {
         use crate::system::testing::*;
-        let mut ens = Ensemble::new(&[30.0], 300.0, 5, &[kick_morse(300.0)]);
+        let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
         ens.init(&[201], Some(2.0 / 3.0));
         let sys = &mut ens.systems[0];
         sys.coordination_reset();
@@ -322,9 +375,89 @@ mod tests {
 
     #[test]
     fn empty_system_initializes_cleanly() {
-        let mut s = Ensemble::new(&[8.0], 1.0, 1, &[crate::system::testing::lj()]);
+        let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[crate::system::testing::lj()]);
         s.init(&[0], None);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
+    }
+
+    /// The centre-of-mass velocity and the kinetic temperature of a box.
+    fn drift_and_temperature(sys: &crate::system::System) -> ([f64; 3], f64) {
+        let n = sys.npart() as f64;
+        let mut momentum = [0.0; 3];
+        let mut mass = 0.0;
+        let mut ekin = 0.0;
+        for p in &sys.particles {
+            for (m, &v) in momentum.iter_mut().zip(&p.velocity) {
+                *m += p.mass * v;
+            }
+            mass += p.mass;
+            ekin += crate::units::kinetic_kelvin(p.mass, p.velocity);
+        }
+        // The centre-of-mass velocity: the total momentum over the mass.
+        let com = momentum.map(|m| m / f64::max(mass, 1.0));
+        (com, 2.0 * ekin / (3.0 * n))
+    }
+
+    #[test]
+    fn velocities_are_boltzmann_distributed_without_drift() {
+        use crate::system::testing::*;
+        // 2000 particles of two masses: the width must follow each mass.
+        let mut ens = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
+        ens.init(&[1000, 1000], None);
+        ens.init_velocities();
+        let sys = &ens.systems[0];
+        let (mean, temp) = drift_and_temperature(sys);
+        // The drift was subtracted: the centre of mass is exactly at
+        // rest (up to the rounding of the subtraction), although the two
+        // species differ 40-fold in mass.
+        for m in &mean {
+            assert!(m.abs() < 1e-15, "drift {m} A/fs");
+        }
+        // The kinetic temperature is the input temperature (within the
+        // statistical spread of 6000 samples), whatever the mass.
+        assert!((temp - 87.3).abs() < 3.0, "temperature {temp} K");
+        for (species, sigma) in [
+            (0, crate::units::thermal_velocity(87.3, 1.0)),
+            (1, crate::units::thermal_velocity(87.3, 39.948)),
+        ] {
+            let v2 = sys
+                .particles
+                .iter()
+                .filter(|p| p.species == species)
+                .map(|p| p.velocity[0] * p.velocity[0])
+                .sum::<f64>()
+                / 1000.0;
+            assert!(
+                (v2 - sigma * sigma).abs() < 0.1 * sigma * sigma,
+                "species {species}"
+            );
+        }
+        // The same seed repeats the velocities.
+        let mut other = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
+        other.init(&[1000, 1000], None);
+        other.init_velocities();
+        let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
+        let b: Vec<[f64; 3]> = other.systems[0]
+            .particles
+            .iter()
+            .map(|p| p.velocity)
+            .collect();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_kick_dimers_get_velocities_like_the_monomers() {
+        use crate::system::testing::*;
+        // Dimers draw their two atoms independently; the drift
+        // correction runs over the whole box.
+        let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
+        ens.init(&[200], None);
+        ens.init_velocities();
+        let (mean, temp) = drift_and_temperature(&ens.systems[0]);
+        for m in &mean {
+            assert!(m.abs() < 1e-15);
+        }
+        assert!((temp - 300.0).abs() < 40.0, "temperature {temp} K");
     }
 }

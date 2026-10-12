@@ -110,7 +110,7 @@ mod tests {
             s.volume_change(0);
         }
         assert_eq!(s.systems[0].volume_change.accepted, 20);
-        assert!((s.systems[0].box_.length() - 8.0).abs() < 1e-12);
+        assert!((s.systems[0].box_.length()[0] - 8.0).abs() < 1e-12);
     }
 
     #[test]

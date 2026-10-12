@@ -19,6 +19,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
+use crate::sampling::nemd::NemdMethod;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +33,14 @@ fn one() -> usize {
 
 fn unit_weight() -> f64 {
     1.0
+}
+
+fn ten() -> usize {
+    10
+}
+
+fn twenty() -> usize {
+    20
 }
 
 fn print_frequency() -> usize {
@@ -56,20 +65,41 @@ fn final_coordinate_file() -> String {
 // The on/off switches of the input are plain flags.
 #[allow(clippy::struct_excessive_bools)]
 pub struct SimulationInput {
-    /// The kind of simulation.
+    /// The kind of simulation: `MonteCarlo` or `MolecularDynamics`.
     pub simulation_type: SimulationType,
     /// Free text: the goal of the run or the material it models. Printed
     /// and recorded, never interpreted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The ensemble: `NVT`, `NPT` or `Gibbs`.
+    /// The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`
+    /// (MolecularDynamics).
     pub ensemble: EnsembleKind,
-    /// The length of the run in cycles (at least 100). A cycle is
-    /// max(20, number of particles) trial moves.
+    /// The length of the run in cycles (at least 100). A MonteCarlo
+    /// cycle is max(20, number of particles) trial moves; a
+    /// MolecularDynamics cycle is one time step.
     pub number_of_cycles: usize,
     /// The equilibration cycles at the start of the run: no sampling,
     /// and the step sizes adjust when `AdjustMoveSizes` is set.
     pub number_of_initialization_cycles: usize,
+    /// The time step in fs of the production cycles (MolecularDynamics,
+    /// mandatory; unused by MonteCarlo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_step: Option<f64>,
+    /// The time step in fs of the initialization cycles
+    /// (MolecularDynamics); absent: `TimeStep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equilibration_time_step: Option<f64>,
+    /// Rescale the velocities to `ExternalTemperature` every
+    /// `RescaleFrequency` initialization cycles (MolecularDynamics): NVE
+    /// conserves the energy, so the equilibration sets the temperature
+    /// the production keeps (a NEMD run needs it). Never in the
+    /// production. Default `false`.
+    #[serde(default)]
+    pub rescale_velocities: bool,
+    /// The initialization cycles between two velocity rescalings.
+    /// Default 10.
+    #[serde(default = "ten")]
+    pub rescale_frequency: usize,
     /// The seed of the MT19937 random number generator; absent: from the
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,8 +119,9 @@ pub struct SimulationInput {
     #[serde(default = "yes")]
     pub initialize_from_scratch: bool,
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
-    /// box with `_1`/`_2` appended in the Gibbs ensemble). Default
-    /// `coordold.xyz`.
+    /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
+    /// `output.h5` of a previous run (its `final_state` group, every box
+    /// in one file). Default `coordold.xyz`.
     #[serde(default = "restart_file")]
     pub restart_file: String,
     /// The final coordinates, named like `RestartFile`. Default
@@ -157,7 +188,7 @@ pub struct SimulationInput {
     #[serde(default = "one")]
     pub radial_frequency: usize,
     /// Sample the radial distribution function of box 1 up to half the
-    /// box (the `radial_long` table); fixed boxes only (NVT).
+    /// box (the `radial_long` table); fixed boxes only (NVT, NVE).
     /// Default `false`.
     #[serde(default)]
     pub write_radial_long: bool,
@@ -192,13 +223,84 @@ pub struct SimulationInput {
     pub components: Vec<ComponentInput>,
 }
 
+/// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
+/// `NumberOfSlabs` slabs along z, slab 0 the source and slab
+/// `NumberOfSlabs / 2` the sink.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct NemdInput {
+    /// `MullerPlathe` (the shear viscosity: x momentum exchanged, its
+    /// gradient along z) or `eHEX` (the thermal conductivity: heat
+    /// exchanged, the temperature gradient along z).
+    pub method: NemdMethod,
+    /// The slabs along z: even, at least 6 (each half keeps two slabs
+    /// for the gradient besides the source and the sink). Default 20.
+    #[serde(default = "twenty")]
+    pub number_of_slabs: usize,
+    /// The time steps between two momentum exchanges (MullerPlathe
+    /// only, mandatory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange_frequency: Option<usize>,
+    /// The heat added to the source and removed from the sink per time
+    /// unit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,
+    /// mandatory; 1 K/fs is 1.380649e-8 W).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heat_rate: Option<f64>,
+    /// The first production cycles: the method acts, building the
+    /// steady state, but nothing is measured. Default 0.
+    #[serde(default)]
+    pub steady_state_cycles: usize,
+}
+
+impl NemdInput {
+    /// Check the settings for a run of `production` production cycles.
+    fn validate(&self, production: usize) -> Result<(), String> {
+        if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
+            return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
+        }
+        match self.method {
+            NemdMethod::MullerPlathe => {
+                let frequency = self.exchange_frequency.ok_or_else(|| {
+                    "Error ExchangeFrequency !!! MullerPlathe needs the time steps between two exchanges".to_string()
+                })?;
+                if frequency < 1 {
+                    return Err("Error ExchangeFrequency !!! Must be at least 1".to_string());
+                }
+                if self.heat_rate.is_some() {
+                    return Err("Error HeatRate !!! Only eHEX exchanges heat".to_string());
+                }
+            }
+            NemdMethod::Ehex => {
+                let rate = self.heat_rate.ok_or_else(|| {
+                    "Error HeatRate !!! eHEX needs the heat rate in K/fs".to_string()
+                })?;
+                if !rate.is_finite() || rate <= 0.0 {
+                    return Err("Error HeatRate !!! Must be positive".to_string());
+                }
+                if self.exchange_frequency.is_some() {
+                    return Err(
+                        "Error ExchangeFrequency !!! Only MullerPlathe exchanges momentum"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        if self.steady_state_cycles >= production {
+            return Err(format!(
+                "Error SteadyStateCycles !!! Must be below the {production} production cycles"
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// One box and the trial moves within it. The move probabilities of all
 /// boxes and the Gibbs moves are relative weights, normalized by their
 /// sum.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
-    /// The edges of the box in Angstrom; only cubic boxes.
+    /// The edges of the box along x, y and z in Angstrom (a cuboid).
     pub box_lengths: [f64; 3],
     /// The temperature in Kelvin, equal in all boxes.
     pub external_temperature: f64,
@@ -208,9 +310,35 @@ pub struct SystemInput {
     /// The weight of the translation. Default 1.
     #[serde(default = "unit_weight")]
     pub translation_probability: f64,
-    /// The maximum displacement of a translation per axis in Angstrom; at
-    /// most the largest cut-off.
-    pub maximum_displacement: f64,
+    /// The maximum displacement of a translation per axis in Angstrom
+    /// (MonteCarlo, required); at most the largest cut-off. Ignored by
+    /// MolecularDynamics, which has no trial moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_displacement: Option<f64>,
+    /// The weight of the hybrid Monte Carlo/molecular dynamics move
+    /// (MonteCarlo, every ensemble): Boltzmann velocities for the whole
+    /// box, then 1..=`HybridMCMaximumSteps` NVE time steps of
+    /// `HybridMCTimeStep` fs, accepted on the total energy. Default 0.
+    #[serde(default, rename = "HybridMCProbability")]
+    pub hybrid_mc_probability: f64,
+    /// The (initial) time step of the hybrid move in fs; required when
+    /// `HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it
+    /// towards 65% acceptance during the initialization cycles.
+    #[serde(
+        default,
+        rename = "HybridMCTimeStep",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hybrid_mc_time_step: Option<f64>,
+    /// The maximum number of time steps of the hybrid move; the move
+    /// draws its length uniformly from 1..=this. Required when
+    /// `HybridMCProbability` is positive.
+    #[serde(
+        default,
+        rename = "HybridMCMaximumSteps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hybrid_mc_maximum_steps: Option<usize>,
     /// The weight of the volume change (NPT). Default 0.
     #[serde(default)]
     pub volume_change_probability: f64,
@@ -218,6 +346,11 @@ pub struct SystemInput {
     /// volume.
     #[serde(default)]
     pub maximum_volume_change: f64,
+    /// Reverse non-equilibrium molecular dynamics in the production of
+    /// this box (MolecularDynamics, NVE): the shear viscosity
+    /// (Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nemd: Option<NemdInput>,
 }
 
 /// One particle species.
@@ -242,15 +375,24 @@ pub struct ComponentInput {
     pub force_field: ForceFieldInput,
 }
 
-/// The format of a coordinate file from its extension.
+/// The format of a coordinate file from its extension: `.xyz`,
+/// `.extxyz` or `.pdb`; `.h5` (the `output.h5` of a previous run) only
+/// for the restart file.
 ///
 /// # Errors
 ///
-/// `Error <key> !!! ...` for an unknown extension.
+/// `Error <key> !!! ...` for an unknown extension, or an HDF5 file
+/// where no restart is read.
 fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
-    FileFormat::from_path(path).ok_or_else(|| {
+    let format = FileFormat::from_path(path).ok_or_else(|| {
         format!("Error {key} !!! '{path}' needs the extension .xyz, .extxyz or .pdb")
-    })
+    })?;
+    if format == FileFormat::Hdf5 && key != "RestartFile" {
+        return Err(format!(
+            "Error {key} !!! '{path}' is the HDF5 output of a run; only RestartFile reads one"
+        ));
+    }
+    Ok(format)
 }
 
 impl SimulationInput {
@@ -274,6 +416,31 @@ impl SimulationInput {
     #[allow(clippy::too_many_lines, clippy::float_cmp)]
     pub fn validate(&self) -> Result<(), String> {
         let kind = self.ensemble;
+        let md = self.simulation_type == SimulationType::MolecularDynamics;
+        match (self.simulation_type, kind) {
+            (SimulationType::MonteCarlo, EnsembleKind::Nve) => {
+                return Err("Error Ensemble !!! MonteCarlo has no NVE ensemble".to_string());
+            }
+            (SimulationType::MolecularDynamics, EnsembleKind::Nvt) => {
+                return Err(
+                    "Error Ensemble !!! The NVT thermostat of molecular dynamics is not yet implemented"
+                        .to_string(),
+                );
+            }
+            (SimulationType::MolecularDynamics, EnsembleKind::Npt) => {
+                return Err(
+                    "Error Ensemble !!! The NPT thermostat of molecular dynamics is not yet implemented"
+                        .to_string(),
+                );
+            }
+            (SimulationType::MolecularDynamics, EnsembleKind::Gibbs) => {
+                return Err(
+                    "Error Ensemble !!! Molecular dynamics runs a single box, not the Gibbs ensemble"
+                        .to_string(),
+                );
+            }
+            _ => {}
+        }
         if self.systems.len() != kind.number_of_systems() {
             return Err(format!(
                 "Error Systems !!! The {kind} ensemble needs {} system(s), got {}",
@@ -292,7 +459,30 @@ impl SimulationInput {
                 "Error NumberOfInitializationCycles !!! At most NumberOfCycles".to_string(),
             );
         }
+        if md {
+            let dt = self.time_step.ok_or_else(|| {
+                "Error TimeStep !!! Molecular dynamics needs the time step in fs".to_string()
+            })?;
+            if !dt.is_finite() || dt <= 0.0 {
+                return Err("Error TimeStep !!! Must be positive".to_string());
+            }
+            if let Some(dt) = self.equilibration_time_step
+                && (!dt.is_finite() || dt <= 0.0)
+            {
+                return Err("Error EquilibrationTimeStep !!! Must be positive".to_string());
+            }
+        }
+        if self.rescale_velocities && !md {
+            return Err("Error RescaleVelocities !!! Needs molecular dynamics".to_string());
+        }
+        for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
+            if !md {
+                return Err("Error Nemd !!! Needs molecular dynamics".to_string());
+            }
+            nemd.validate(self.number_of_cycles - self.number_of_initialization_cycles)?;
+        }
         for (key, frequency) in [
+            ("RescaleFrequency", self.rescale_frequency),
             ("PrintFrequency", self.print_frequency),
             ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),
@@ -312,7 +502,7 @@ impl SimulationInput {
         }
         if self.write_radial_long && kind.has_volume_moves() {
             return Err(format!(
-                "Error WriteRadialLong !!! Needs a fixed box (NVT), not {kind}"
+                "Error WriteRadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
             ));
         }
         if self.write_density_histogram && !kind.has_volume_moves() {
@@ -347,13 +537,11 @@ impl SimulationInput {
             .fold(0.0, f64::max);
         let temperature = self.systems[0].external_temperature;
         for sys in &self.systems {
-            let [x, y, z] = sys.box_lengths;
-            if !(x == y && y == z) {
-                return Err("Error BoxLengths !!! Only cubic boxes are supported".to_string());
-            }
-            if self.initialize_from_scratch && x < 2.0 * max_cutoff {
+            let volume: f64 = sys.box_lengths.iter().product();
+            let shortest = sys.box_lengths.into_iter().fold(f64::INFINITY, f64::min);
+            if self.initialize_from_scratch && (shortest.is_nan() || shortest < 2.0 * max_cutoff) {
                 return Err(format!(
-                    "Error BoxLengths !!! The box {x} A is smaller than twice the cut-off {max_cutoff} A"
+                    "Error BoxLengths !!! The shortest edge {shortest} A is smaller than twice the cut-off {max_cutoff} A"
                 ));
             }
             if sys.external_temperature.is_nan() || sys.external_temperature <= 0.0 {
@@ -366,8 +554,7 @@ impl SimulationInput {
             }
             for (key, value) in [
                 ("ExternalPressure", sys.external_pressure),
-                ("TranslationProbability", sys.translation_probability),
-                ("MaximumDisplacement", sys.maximum_displacement),
+                ("HybridMCProbability", sys.hybrid_mc_probability),
                 ("VolumeChangeProbability", sys.volume_change_probability),
                 ("MaximumVolumeChange", sys.maximum_volume_change),
             ] {
@@ -375,29 +562,60 @@ impl SimulationInput {
                     return Err(format!("Error {key} !!! Must not be negative"));
                 }
             }
-            if sys.maximum_volume_change > 0.4 * x.powi(3) {
-                return Err(format!(
-                    "Error MaximumVolumeChange !!! At most 40% of the box volume {} A^3",
-                    x.powi(3)
-                ));
+            if !md {
+                let displacement = sys.maximum_displacement.ok_or_else(|| {
+                    "Error MaximumDisplacement !!! MonteCarlo needs the maximum displacement of the translations"
+                        .to_string()
+                })?;
+                for (key, value) in [
+                    ("TranslationProbability", sys.translation_probability),
+                    ("MaximumDisplacement", displacement),
+                ] {
+                    if value.is_nan() || value < 0.0 {
+                        return Err(format!("Error {key} !!! Must not be negative"));
+                    }
+                }
+                if displacement > max_cutoff {
+                    return Err(format!(
+                        "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
+                    ));
+                }
+                // The hybrid Monte Carlo/molecular dynamics move: its
+                // time step and its maximum number of time steps.
+                if sys.hybrid_mc_probability > 0.0 {
+                    let dt = sys.hybrid_mc_time_step.ok_or_else(|| {
+                        "Error HybridMCTimeStep !!! The hybrid move needs its time step in fs"
+                            .to_string()
+                    })?;
+                    if !dt.is_finite() || dt <= 0.0 {
+                        return Err("Error HybridMCTimeStep !!! Must be positive".to_string());
+                    }
+                    let steps = sys.hybrid_mc_maximum_steps.ok_or_else(|| {
+                        "Error HybridMCMaximumSteps !!! The hybrid move needs its maximum number of time steps"
+                            .to_string()
+                    })?;
+                    if steps == 0 {
+                        return Err("Error HybridMCMaximumSteps !!! Must be at least 1".to_string());
+                    }
+                }
             }
-            if sys.maximum_displacement > max_cutoff {
+            if sys.maximum_volume_change > 0.4 * volume {
                 return Err(format!(
-                    "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
+                    "Error MaximumVolumeChange !!! At most 40% of the box volume {volume} A^3"
                 ));
             }
         }
         let smallest = self
             .systems
             .iter()
-            .map(|s| s.box_lengths[0].powi(3))
+            .map(|s| s.box_lengths.iter().product::<f64>())
             .fold(f64::INFINITY, f64::min);
         if self.gibbs_maximum_volume_change > 0.4 * smallest {
             return Err(format!(
                 "Error GibbsMaximumVolumeChange !!! At most 40% of the smaller box volume {smallest} A^3"
             ));
         }
-        if self.normalized().move_weight() <= 0.0 {
+        if !md && self.normalized().move_weight() <= 0.0 {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());
         }
 
@@ -405,6 +623,22 @@ impl SimulationInput {
             return Err(
                 "Error ForceField !!! KickMorse and KickWF need a single component".to_string(),
             );
+        }
+        // The Kick potentials have no force kernel yet: no molecular
+        // dynamics and no hybrid move on them.
+        if self.components.iter().any(|c| c.force_field.is_kick()) {
+            if md {
+                return Err(
+                    "Error ForceField !!! Molecular dynamics needs forces; KickMorse and KickWF have no force kernel yet"
+                        .to_string(),
+                );
+            }
+            if self.systems.iter().any(|s| s.hybrid_mc_probability > 0.0) {
+                return Err(
+                    "Error HybridMCProbability !!! The hybrid move needs forces; KickMorse and KickWF have no force kernel yet"
+                        .to_string(),
+                );
+            }
         }
         for (i, comp) in self.components.iter().enumerate() {
             if comp.name.trim().is_empty() {
@@ -440,18 +674,28 @@ impl SimulationInput {
         Ok(())
     }
 
-    /// This input with the moves the ensemble does not run switched off.
+    /// This input with the moves the run does not run switched off.
     fn normalized(&self) -> SimulationInput {
         let mut input = self.clone();
         let kind = input.ensemble;
-        if kind != EnsembleKind::Npt {
+        if input.simulation_type == SimulationType::MolecularDynamics {
             for sys in &mut input.systems {
+                sys.translation_probability = 0.0;
+                sys.hybrid_mc_probability = 0.0;
                 sys.volume_change_probability = 0.0;
             }
-        }
-        if kind != EnsembleKind::Gibbs {
             input.gibbs_volume_change_probability = 0.0;
             input.gibbs_swap_probability = 0.0;
+        } else {
+            if kind != EnsembleKind::Npt {
+                for sys in &mut input.systems {
+                    sys.volume_change_probability = 0.0;
+                }
+            }
+            if kind != EnsembleKind::Gibbs {
+                input.gibbs_volume_change_probability = 0.0;
+                input.gibbs_swap_probability = 0.0;
+            }
         }
         input
     }
@@ -460,10 +704,112 @@ impl SimulationInput {
     fn move_weight(&self) -> f64 {
         self.systems
             .iter()
-            .map(|s| s.translation_probability + s.volume_change_probability)
+            .map(|s| {
+                s.translation_probability + s.hybrid_mc_probability + s.volume_change_probability
+            })
             .sum::<f64>()
             + self.gibbs_volume_change_probability
             + self.gibbs_swap_probability
+    }
+
+    /// The input record of a run with the random seed `seed`: this input
+    /// with every setting the run does not use dropped - the settings of
+    /// a move whose (normalized) weight is zero, the switches and
+    /// frequencies of the samplers that are off by default, the
+    /// frequencies of the other switched-off outputs, the restart file
+    /// of a run built from scratch, the file and frequency of a run
+    /// without a trajectory, the trial moves and the step adjustment of
+    /// a molecular dynamics run, the time steps of a MonteCarlo run. An
+    /// off switch whose default is on stays (it is a setting of the
+    /// run); the applied defaults stay, so the record is a valid input
+    /// that reproduces the run, and a setting absent from it played no
+    /// part in the run.
+    ///
+    /// # Panics
+    ///
+    /// Never: the input serializes to JSON.
+    #[must_use]
+    pub fn record(&self, seed: u32) -> String {
+        let mut input = self.normalized();
+        input.random_seed = Some(seed);
+        let mut value = serde_json::to_value(&input).expect("the input serializes");
+        if input.gibbs_volume_change_probability == 0.0 {
+            for key in ["GibbsVolumeChangeProbability", "GibbsMaximumVolumeChange"] {
+                value
+                    .as_object_mut()
+                    .expect("the input is an object")
+                    .remove(key);
+            }
+        }
+        if input.gibbs_swap_probability == 0.0 {
+            value
+                .as_object_mut()
+                .expect("the input is an object")
+                .remove("GibbsSwapProbability");
+        }
+        // Molecular dynamics runs no trial move and no step adjustment;
+        // MonteCarlo runs no time steps.
+        let md = input.simulation_type == SimulationType::MolecularDynamics;
+        for (used, keys) in [
+            (md, &["TimeStep", "EquilibrationTimeStep"][..]),
+            (
+                md && input.rescale_velocities,
+                &["RescaleVelocities", "RescaleFrequency"][..],
+            ),
+            (!md, &["AdjustMoveSizes"][..]),
+        ] {
+            if !used {
+                for key in keys {
+                    value
+                        .as_object_mut()
+                        .expect("the input is an object")
+                        .remove(*key);
+                }
+            }
+        }
+        for (used, keys) in [
+            (
+                input.write_trajectory,
+                &[
+                    "TrajectoryFile",
+                    "TrajectoryFrequency",
+                    "UnwrappedTrajectory",
+                ][..],
+            ),
+            (input.write_widom, &["WriteWidom", "WidomFrequency"][..]),
+            (input.write_radial, &["WriteRadial", "RadialFrequency"][..]),
+            (
+                input.write_radial_long,
+                &["WriteRadialLong", "RadialLongFrequency"][..],
+            ),
+            (
+                input.write_density_histogram,
+                &["WriteDensityHistogram", "DensityHistogramFrequency"][..],
+            ),
+            // The switches that default to on stay in the record when
+            // they are off (an off switch is a setting of the run);
+            // only their frequency is unused.
+            (input.write_equilibration, &["EquilibrationFrequency"][..]),
+            (input.write_results, &["ResultsFrequency"][..]),
+            (!input.initialize_from_scratch, &["RestartFile"][..]),
+        ] {
+            if !used {
+                for key in keys {
+                    value
+                        .as_object_mut()
+                        .expect("the input is an object")
+                        .remove(*key);
+                }
+            }
+        }
+        let systems = value
+            .get_mut("Systems")
+            .and_then(serde_json::Value::as_array_mut)
+            .expect("the input holds its systems");
+        for (system, s) in systems.iter_mut().zip(&input.systems) {
+            record_system(system, s, md);
+        }
+        serde_json::to_string_pretty(&value).expect("the input serializes")
     }
 
     /// Validate and complete the input into the settings of a run.
@@ -485,6 +831,53 @@ impl SimulationInput {
             });
         }
         Ok(Settings { input, components })
+    }
+}
+
+/// Drop the keys of the settings one system of the record does not
+/// use: its off moves (`volume_change`, `hybrid_mc`), or - in
+/// molecular dynamics - every move.
+fn record_system(system: &mut serde_json::Value, s: &SystemInput, md: bool) {
+    let remove = |system: &mut serde_json::Value, keys: &[&str]| {
+        for key in keys {
+            system
+                .as_object_mut()
+                .expect("a system is an object")
+                .remove(*key);
+        }
+    };
+    if s.volume_change_probability == 0.0 {
+        remove(
+            system,
+            &[
+                "ExternalPressure",
+                "VolumeChangeProbability",
+                "MaximumVolumeChange",
+            ],
+        );
+    }
+    // The hybrid move is off unless its weight is positive.
+    if s.hybrid_mc_probability == 0.0 {
+        remove(
+            system,
+            &[
+                "HybridMCProbability",
+                "HybridMCTimeStep",
+                "HybridMCMaximumSteps",
+            ],
+        );
+    }
+    if md {
+        remove(
+            system,
+            &[
+                "TranslationProbability",
+                "MaximumDisplacement",
+                "HybridMCProbability",
+                "HybridMCTimeStep",
+                "HybridMCMaximumSteps",
+            ],
+        );
     }
 }
 

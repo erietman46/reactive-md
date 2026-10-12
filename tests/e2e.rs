@@ -8,6 +8,7 @@
 #![allow(clippy::float_cmp)]
 
 use serde_json::{Value, json};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -168,6 +169,17 @@ impl Run {
         hdf5_pure::File::open(self.dir.join("output.h5")).unwrap()
     }
 
+    /// The input record of the run: the `input/json` attribute of
+    /// `output.h5`.
+    fn recorded_input(&self) -> Value {
+        let hdf5_pure::AttrValue::String(json) =
+            self.h5().group("input").unwrap().attrs().unwrap()["json"].clone()
+        else {
+            panic!("the input is recorded as JSON");
+        };
+        serde_json::from_str(&json).unwrap()
+    }
+
     /// The number of frames of an XYZ movie.
     fn frames(&self, file: &str) -> usize {
         let text = std::fs::read_to_string(self.dir.join(file)).unwrap();
@@ -224,6 +236,48 @@ fn npt_and_gibbs_change_their_volumes() {
     assert!(gibbs.stdout.contains("gibbs_swap"), "{}", gibbs.stdout);
     assert_eq!(gibbs.csv("density_histogram.csv").0.len(), 3);
     assert!(gibbs.exists("coordnew_1.pdb") && gibbs.exists("coordnew_2.pdb"));
+}
+
+#[test]
+fn a_cuboid_box_keeps_its_shape_and_restarts() {
+    // An NPT run in a box twice as long along z: the volume changes scale
+    // every edge alike, and a restart from output.h5 takes back all three.
+    let box_row = |r: &Run, last: bool| -> Vec<f64> {
+        ["box_x_A", "box_y_A", "box_z_A"]
+            .iter()
+            .map(|axis| {
+                let rows: Vec<&str> = r
+                    .stdout
+                    .lines()
+                    .filter(|l| l.split_whitespace().next() == Some(*axis))
+                    .collect();
+                let line = if last { rows.last() } else { rows.first() }.expect(axis);
+                line.split_whitespace().nth(1).unwrap().parse().unwrap()
+            })
+            .collect()
+    };
+    let cuboid = json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1,
+        "Systems": [ { "BoxLengths": [18.6, 18.6, 37.2], "MaximumVolumeChange": 400.0 } ] });
+    let npt = run("cuboid_npt", &example("npt.json", &cuboid));
+    assert_eq!(box_row(&npt, false), [18.6, 18.6, 37.2]);
+    let [x, y, z] = box_row(&npt, true)[..] else {
+        unreachable!()
+    };
+    assert!(x != 18.6, "the volume changed");
+    assert!(
+        (y / x - 1.0).abs() < 1e-9 && (z / x - 2.0).abs() < 1e-9,
+        "{x} {y} {z}"
+    );
+
+    let dir = workdir("cuboid_restart");
+    std::fs::copy(npt.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut patch = cuboid.clone();
+    merge(
+        &mut patch,
+        &json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" }),
+    );
+    let again = run_in(dir, &example("npt.json", &patch));
+    assert_eq!(box_row(&again, false), [x, y, z]);
 }
 
 #[test]
@@ -332,6 +386,9 @@ fn every_output_is_written_in_both_formats() {
             .len(),
         108
     );
+    // A MonteCarlo run writes no velocities anywhere.
+    assert!(h5.dataset("input/initial_state/box1/vx_A_per_fs").is_err());
+    assert!(h5.dataset("final_state/box1/vx_A_per_fs").is_err());
     assert!(
         h5.dataset("radial_long/g")
             .unwrap()
@@ -340,17 +397,21 @@ fn every_output_is_written_in_both_formats() {
             .len()
             > 100
     );
-    let hdf5_pure::AttrValue::String(json) =
-        h5.group("input").unwrap().attrs().unwrap()["json"].clone()
-    else {
-        panic!("the input is recorded as JSON");
-    };
-    let recorded: Value = serde_json::from_str(&json).unwrap();
+    let recorded = r.recorded_input();
     assert_eq!(recorded["RandomSeed"], 42);
     assert_eq!(
         recorded["Components"][0]["ForceField"]["Parameters"]["Cutoff"],
         8.5
     );
+    // Only the settings the run uses are recorded, none of the unused.
+    let unused = [
+        "RestartFile",
+        "WriteDensityHistogram",
+        "DensityHistogramFrequency",
+        "GibbsSwapProbability",
+    ];
+    assert!(unused.iter().all(|k| recorded.get(*k).is_none()));
+    assert!(recorded["Systems"][0].get("ExternalPressure").is_none());
 }
 
 #[test]
@@ -521,6 +582,86 @@ fn unwrapped_positions_differ_by_whole_boxes() {
 }
 
 #[test]
+fn nemd_runs_write_their_profile_and_result() {
+    // A small cuboid argon box, twice as long along z: the equilibration
+    // rescales the velocities, the production runs the method. Six
+    // slabs: source 0, sink 3.
+    for (method, settings, column, coefficient) in [
+        (
+            "MullerPlathe",
+            json!({ "Method": "MullerPlathe", "NumberOfSlabs": 6, "ExchangeFrequency": 5, "SteadyStateCycles": 500 }),
+            4,
+            "viscosity_mPa_s",
+        ),
+        (
+            "eHEX",
+            json!({ "Method": "eHEX", "NumberOfSlabs": 6, "HeatRate": 5.0, "SteadyStateCycles": 500 }),
+            3,
+            "thermal_conductivity_W_per_m_K",
+        ),
+    ] {
+        let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+            "NumberOfCycles": 3000, "NumberOfInitializationCycles": 500,
+            "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
+            "RescaleVelocities": true, "RescaleFrequency": 10,
+            "WriteTrajectory": false,
+            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
+            "Components": [ { "CreateNumberOfMolecules": 216 } ] });
+        let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
+        // The equilibration ended at the target temperature.
+        let (header, rows) = r.csv("equilibration.csv");
+        let t = header
+            .iter()
+            .position(|h| h == "temperature_box1_K")
+            .unwrap();
+        assert!((rows.last().unwrap()[t] - 87.3).abs() < 1e-6, "{method}");
+        let (header, profile) = r.csv("nemd_profile.csv");
+        assert_eq!(
+            header,
+            [
+                "slab",
+                "z_A",
+                "npart",
+                "temperature_K",
+                "velocity_x_A_per_fs"
+            ]
+        );
+        assert_eq!(profile.len(), 6);
+        let npart: f64 = profile.iter().map(|row| row[2]).sum();
+        assert!((npart - 216.0).abs() < 1e-6, "{npart}");
+        // eHEX: the source is the hottest slab, the sink the coldest;
+        // Müller-Plathe: the sink is the fastest along x, the source the
+        // slowest.
+        let (source, sink) = (profile[0][column], profile[3][column]);
+        if method == "eHEX" {
+            assert!(source > sink + 5.0, "T {source} -> {sink}");
+        } else {
+            assert!(sink > source, "vx {source} -> {sink}");
+        }
+        let (header, result) = r.csv("nemd.csv");
+        let value = result[0][header.iter().position(|h| h == coefficient).unwrap()];
+        assert!(value.is_finite(), "{method}: {value}");
+        assert!(r.stdout.contains(coefficient), "the result is printed");
+        let groups = r.h5().root().groups().unwrap();
+        assert!(
+            groups.contains(&"nemd".to_string()) && groups.contains(&"nemd_profile".to_string())
+        );
+    }
+}
+
+#[test]
+fn nemd_stops_on_a_cubic_box() {
+    let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 5.0,
+        "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] });
+    let text = input(BASE, &patch).to_string();
+    let stderr = run_failing("nemd_cubic", &text, &[]);
+    assert!(
+        stderr.contains("Error Nemd !!! The box must be longer along z"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn pdb_files_are_written_and_read() {
     let first = run(
         "pdb",
@@ -529,7 +670,12 @@ fn pdb_files_are_written_and_read() {
             &json!({ "TrajectoryFile": "traject.pdb", "FinalCoordinateFile": "coordnew.pdb" }),
         ),
     );
-    assert!(first.stdout.contains("Warning FinalCoordinateFile !!!"));
+    assert!(
+        first
+            .stdout
+            .contains("\"FinalCoordinateFile\": \"coordnew.pdb\""),
+        "the used settings are recorded"
+    );
     let text = std::fs::read_to_string(first.dir.join("traject.pdb")).unwrap();
     assert_eq!(text.matches("CRYST1").count(), 100);
     let restart = workdir("pdb_restart");
@@ -542,6 +688,360 @@ fn pdb_files_are_written_and_read() {
         ),
     );
     assert_eq!(second.report_row("npart")[0], 108.0);
+}
+
+#[test]
+fn nve_molecular_dynamics_conserves_the_energy() {
+    // The argon box of BASE as NVE molecular dynamics: every cycle one
+    // time step of 1 fs.
+    let md = input(
+        BASE,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 }),
+    );
+    let r = run("md_nve", &md);
+    // The row tables and the stdout carry the kinetic state.
+    let (header, rows) = r.csv("results.csv");
+    assert_eq!(
+        header,
+        [
+            "cycle",
+            "density_box1_per_A3",
+            "energy_per_particle_box1_K",
+            "virial_box1_K",
+            "pressure_box1_Pa",
+            "kinetic_energy_box1_K",
+            "temperature_box1_K"
+        ]
+    );
+    // 20 equilibration and 80 production time steps.
+    assert_eq!(rows.len(), 80);
+    // The total energy (potential per particle x N plus kinetic) of
+    // every production row stays within a fraction of a percent of
+    // its first value: the conserved quantity of NVE.
+    let total = |row: &[f64]| row[2] * 108.0 + row[5];
+    let first = total(&rows[0]);
+    for row in &rows {
+        let e = total(row);
+        assert!(
+            (e - first).abs() < 5.0e-3 * first.abs(),
+            "total energy {e} vs {first}"
+        );
+        assert!(row[6] > 0.0, "the temperature is positive");
+    }
+    assert!(r.stdout.contains("timesteps_per_second"));
+    assert!(r.stdout.contains("temperature_K"));
+    // The averages table carries the kinetic columns too.
+    let (header, _) = r.csv("averages.csv");
+    assert_eq!(
+        header,
+        [
+            "box",
+            "energy_K",
+            "virial_K",
+            "pressure_Pa",
+            "density_per_A3",
+            "volume_A3",
+            "npart",
+            "kinetic_energy_K",
+            "temperature_K"
+        ]
+    );
+    // The record holds the time step and none of the trial moves.
+    let record = r.recorded_input();
+    assert_eq!(record["TimeStep"], 1.0);
+    assert!(record.get("EquilibrationTimeStep").is_none());
+    for key in ["AdjustMoveSizes", "GibbsSwapProbability"] {
+        assert!(record.get(key).is_none(), "{key}");
+    }
+    for key in ["TranslationProbability", "MaximumDisplacement"] {
+        assert!(record["Systems"][0].get(key).is_none(), "{key}");
+    }
+    // The same seed repeats the trajectory.
+    let again = run("md_nve_repeat", &md);
+    assert_eq!(r.csv("results.csv"), again.csv("results.csv"));
+}
+
+#[test]
+fn a_blown_up_md_run_stops_with_an_error() {
+    // 1000 fs: argon moves about its own size per step, the particles
+    // overlap and the energy runs away within a few steps.
+    let patch = json!({
+        "SimulationType": "MolecularDynamics",
+        "Ensemble": "NVE",
+        "TimeStep": 1000.0
+    });
+    let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
+    let stderr = run_failing("md_blow_up", &text, &[]);
+    assert!(
+        stderr.contains("Error TimeStep !!! The total energy of box 1 drifted"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn md_nvt_and_npt_are_not_implemented_yet() {
+    for ensemble in ["NVT", "NPT"] {
+        let mut patch = json!({
+            "SimulationType": "MolecularDynamics",
+            "Ensemble": ensemble,
+            "TimeStep": 1.0
+        });
+        if ensemble == "NPT" {
+            patch["Systems"] = json!([{ "ExternalPressure": 1.0e5 }]);
+        }
+        let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
+        let stderr = run_failing(&format!("md_{ensemble}"), &text, &[]);
+        assert!(
+            stderr.contains("not yet implemented"),
+            "{ensemble}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn md_restarts_from_the_velocities_of_the_restart_file() {
+    // A lattice of 108 atoms, every one at [1e-3, 0, 0] A/fs: the
+    // initial temperature is the one these velocities carry
+    // (2 Ekin / (3 N kB) ~ 16.02 K), not a drawn Boltzmann one.
+    let dir = workdir("md_restart_velocities");
+    let step = 17.6 / 5.0;
+    let at = |i: usize, k: usize| ((i / 5usize.pow(k as u32)) % 5) as f64 + 0.5;
+    let mut atoms = String::new();
+    for i in 0..108 {
+        let _ = writeln!(
+            atoms,
+            "Ar {:.4} {:.4} {:.4} 1.0e-3 0.0 0.0",
+            at(i, 2) * step,
+            at(i, 1) * step,
+            at(i, 0) * step
+        );
+    }
+    std::fs::write(
+        dir.join("coordold.xyz"),
+        format!(
+            "108\nLattice=\"17.6 0.0 0.0 0.0 17.6 0.0 0.0 0.0 17.6\" Properties=species:S:1:pos:R:3:velocities:R:3\n{atoms}"
+        ),
+    )
+    .unwrap();
+    let md = input(
+        BASE,
+        &json!({
+            "SimulationType": "MolecularDynamics",
+            "Ensemble": "NVE",
+            "TimeStep": 1.0,
+            "InitializeFromScratch": false
+        }),
+    );
+    let r = run_in(dir, &md);
+    let initial_temp: f64 = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("temperature_K"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|x| x.parse().ok())
+        .expect("the Initial State holds the temperature");
+    // 0.5 m v^2 per particle per axis: T = 2 Ekin / (3 N kB).
+    let expect = 39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0;
+    assert!(
+        (initial_temp - expect).abs() < 1e-2,
+        "{initial_temp} vs {expect}"
+    );
+    assert!(r.stdout.contains("\"RestartFile\": \"coordold.xyz\""));
+}
+
+#[test]
+fn the_final_state_group_holds_every_box() {
+    // A MonteCarlo Gibbs run: the final state of both boxes, one group
+    // each, with the names, positions, images and species; MonteCarlo
+    // writes no velocities.
+    let gibbs = run(
+        "final_state_gibbs",
+        &example(
+            "gibbs.json",
+            &json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 }),
+        ),
+    );
+    let h5 = gibbs.h5();
+    assert!(
+        h5.root()
+            .groups()
+            .unwrap()
+            .contains(&"final_state".to_string())
+    );
+    let mut total = 0;
+    for b in [1, 2] {
+        let npart = match &h5
+            .group(&format!("final_state/box{b}"))
+            .unwrap()
+            .attrs()
+            .unwrap()["npart"]
+        {
+            hdf5_pure::AttrValue::U64(n) => *n,
+            other => panic!("box{b}: {other:?}"),
+        };
+        total += npart;
+        let at = |what: &str| {
+            h5.dataset(&format!("final_state/box{b}/{what}"))
+                .unwrap_or_else(|e| panic!("box{b}: {e}"))
+        };
+        assert_eq!(at("name").read_string().unwrap().len(), npart as usize);
+        assert_eq!(at("x_A").read_f64().unwrap().len(), npart as usize);
+        assert_eq!(at("image_x").read_i64().unwrap().len(), npart as usize);
+        assert_eq!(at("species").read_i64().unwrap().len(), npart as usize);
+        assert!(
+            h5.dataset(&format!("final_state/box{b}/vx_A_per_fs"))
+                .is_err(),
+            "MonteCarlo writes no velocities"
+        );
+    }
+    assert_eq!(total, 256, "the boxes hold every particle");
+    // A molecular dynamics run writes the velocities of both states.
+    let md = run(
+        "final_state_md",
+        &input(
+            BASE,
+            &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 }),
+        ),
+    );
+    let h5 = md.h5();
+    let v0 = h5
+        .dataset("input/initial_state/box1/vx_A_per_fs")
+        .unwrap()
+        .read_f64()
+        .unwrap();
+    let v1 = h5
+        .dataset("final_state/box1/vx_A_per_fs")
+        .unwrap()
+        .read_f64()
+        .unwrap();
+    assert_eq!(v0.len(), 108);
+    assert!(v0.iter().all(|v| v.is_finite()));
+    assert_ne!(v0, v1, "the velocities evolved");
+    assert!(v0.iter().any(|v| *v != 0.0) && v1.iter().any(|v| *v != 0.0));
+}
+
+#[test]
+fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
+    // A state row of the stdout report: the first (the Initial State
+    // section) or the last (the Final State one).
+    fn state_row(r: &Run, name: &str, first: bool) -> Vec<f64> {
+        let rows: Vec<&str> = r
+            .stdout
+            .lines()
+            .filter(|l| l.split_whitespace().next() == Some(name))
+            .collect();
+        let line = if first { rows.first() } else { rows.last() }.expect(name);
+        line.split_whitespace()
+            .skip(1)
+            .map(|x| x.parse().unwrap_or(f64::NAN))
+            .collect()
+    }
+    let restart = |name: &str, from: &Run, run_input: &Value| {
+        let dir = workdir(name);
+        std::fs::copy(from.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+        run_in(dir, run_input)
+    };
+    let reads = json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" });
+
+    // MonteCarlo NVT: the final state of the first run is the initial
+    // state of the second, recomputed to the same energy.
+    let first = run("h5_restart_mc", &input(BASE, &json!({})));
+    let patch = reads.clone();
+    let second = restart("h5_restart_mc2", &first, &input(BASE, &patch));
+    assert_eq!(state_row(&second, "npart", true), [108.0]);
+    assert_eq!(
+        state_row(&second, "energy_K", true),
+        state_row(&first, "energy_K", false),
+        "the initial energy of the restart is the final one of the run"
+    );
+    assert_eq!(second.recorded_input()["RestartFile"], "old.h5");
+
+    // MonteCarlo Gibbs: both boxes come back from the one file, with
+    // their particles and their box lengths.
+    let short =
+        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+    let gibbs = run("h5_restart_gibbs", &example("gibbs.json", &short));
+    let mut again_patch = short.clone();
+    merge(&mut again_patch, &reads);
+    let again = restart(
+        "h5_restart_gibbs2",
+        &gibbs,
+        &example("gibbs.json", &again_patch),
+    );
+    assert_eq!(
+        state_row(&again, "npart", true),
+        state_row(&gibbs, "npart", false)
+    );
+    for axis in ["box_x_A", "box_y_A", "box_z_A"] {
+        assert_eq!(
+            state_row(&again, axis, true),
+            state_row(&gibbs, axis, false)
+        );
+    }
+
+    // Molecular dynamics: the velocities ride along, and the initial
+    // temperature of the restart is the final one of the run.
+    let md = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 });
+    let first = run("h5_restart_md", &input(BASE, &md));
+    let mut md_restart = md.clone();
+    merge(&mut md_restart, &reads);
+    let second = restart("h5_restart_md2", &first, &input(BASE, &md_restart));
+    let final_temp = state_row(&first, "temperature_K", false)[0];
+    assert!(final_temp > 0.0);
+    assert_eq!(state_row(&second, "temperature_K", true), [final_temp]);
+
+    // A MonteCarlo output.h5 carries no velocities: the molecular
+    // dynamics restart draws them from the Boltzmann distribution.
+    let mc = run("h5_restart_mc_novelocity", &input(BASE, &json!({})));
+    let drawn = restart("h5_restart_mc_to_md", &mc, &input(BASE, &md_restart));
+    let temp = state_row(&drawn, "temperature_K", true)[0];
+    assert!((temp - 87.3).abs() < 15.0, "drawn at 87.3 K, got {temp}");
+}
+
+#[test]
+fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
+    let hybrid = json!({ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 3 } ] });
+    // NVT: alongside the translations, one hybrid_mc row per phase of
+    // the moves report, attempted and accepted, the time step as its
+    // maximum step: adjusted in the equilibration (about 700 hybrid
+    // trials, windows of 100), kept in the production.
+    let hybrid_rows = |r: &Run| -> Vec<Vec<String>> {
+        r.stdout
+            .lines()
+            .filter(|l| l.starts_with("hybrid_mc"))
+            .map(|l| l.split_whitespace().map(String::from).collect())
+            .collect()
+    };
+    let r = run("hybrid_nvt", &input(BASE, &hybrid));
+    let rows = hybrid_rows(&r);
+    assert_eq!(rows.len(), 2, "one row per phase\n{}", r.stdout);
+    for row in &rows {
+        assert!(row[2].parse::<u64>().unwrap() > 0, "attempted: {row:?}");
+        assert!(row[3].parse::<u64>().unwrap() > 0, "accepted: {row:?}");
+    }
+    // move, box, attempted, accepted, acceptance_percent, max_step,
+    // adjustments
+    assert!(rows[0][6].parse::<u64>().unwrap() > 0, "{:?}", rows[0]);
+    assert_ne!(rows[0][5], "1", "the time step was adjusted");
+    assert_eq!(rows[1][5], rows[0][5], "the production keeps it");
+    // Without AdjustMoveSizes the time step stays.
+    let mut fixed = hybrid.clone();
+    merge(&mut fixed, &json!({ "AdjustMoveSizes": false }));
+    let rows = hybrid_rows(&run("hybrid_nvt_fixed", &input(BASE, &fixed)));
+    assert!(rows.iter().all(|row| row[5] == "1"), "{rows:?}");
+    assert_eq!(
+        r.recorded_input()["Systems"][0]["HybridMCProbability"],
+        json!(0.5)
+    );
+    // NPT and Gibbs: the volume changes and the swaps run alongside.
+    let short =
+        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+    let mut patch = hybrid.clone();
+    merge(&mut patch, &short);
+    for (name, example_name) in [("hybrid_npt", "npt.json"), ("hybrid_gibbs", "gibbs.json")] {
+        let r = run(name, &example(example_name, &patch));
+        assert!(r.stdout.contains("hybrid_mc"), "{name}: {}", r.stdout);
+    }
 }
 
 #[test]

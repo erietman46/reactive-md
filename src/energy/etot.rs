@@ -15,7 +15,7 @@ impl System {
         self.etotal = e + self.coordination_reset();
     }
 
-    /// The energy and virial `(vir, energy)` from full scans: the pair
+    /// The virial and energy `(vir, energy)` from full scans: the pair
     /// terms plus the coordination penalty of a full count. The
     /// reference of the running `etotal` and `vtotal`.
     pub fn energy_full_scan(&self) -> (f64, f64) {
@@ -24,7 +24,7 @@ impl System {
         (v, e + self.coordination_energy(&counts))
     }
 
-    /// The energy and virial `(vir, upot)` of all pairs. `scale` is the
+    /// The virial and energy `(vir, upot)` of all pairs. `scale` is the
     /// linear scale of the current positions relative to the list's
     /// geometry (the volume moves rescale in place and pass their `df`;
     /// otherwise `1.0`). [`WalkMode::Auto`] needs fresh lists.
@@ -41,7 +41,7 @@ impl System {
             scale,
             |i, j, pi, pj| {
                 let r2 = distance2(pi.position, pj.position, bx);
-                let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].energy_virial(r2);
+                let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].virial_energy(r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -86,7 +86,7 @@ mod tests {
             mass: 2.0,
             force_field: ForceField::lennard_jones(4.0, 2.0, 3.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[a.clone(), b.clone()]);
+        let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, &[a.clone(), b.clone()]);
         s.systems[0].add_particle(a.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(b.make_particle([2.0, 0.0, 0.0], 1));
 
@@ -106,7 +106,7 @@ mod tests {
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
+        let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));
 
@@ -114,7 +114,7 @@ mod tests {
 
         let expected = WangFrenkel::new(119.8, 3.405, 6.0)
             .kernel()
-            .energy_virial(4.0 * 4.0);
+            .virial_energy(4.0 * 4.0);
         assert!((upot - expected.1).abs() < 1e-9);
         assert!((vir - expected.0).abs() < 1e-9);
         assert!(upot < 0.0);
@@ -258,7 +258,7 @@ mod tests {
                     *c *= df;
                 }
             }
-            sys.box_.set_length(sys.box_.length() * df);
+            sys.box_.scale(df);
             // The total energy of the rescaled configuration, list vs
             // exact: the serviceability bound decides which tier
             // runs, the answer must not care.

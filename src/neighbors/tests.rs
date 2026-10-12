@@ -208,6 +208,58 @@ fn every_level_walks_the_same_candidates() {
 }
 
 #[test]
+fn a_cuboid_box_walks_the_same_candidates_at_every_level() {
+    // An elongated box (cells and stencil reach differ per axis): the
+    // list matches brute force, and every level accepts the same pairs.
+    let bl = [40.0, 50.0, 150.0];
+    let mut ens = Ensemble::new(&[bl], 87.3, 42, &[argon()]);
+    let mut rng = Mt::new(3);
+    for _ in 0..1024 {
+        let position = bl.map(|l| rng.random::<f64>() * l);
+        let particle = ens.components[0].make_particle(position, 0);
+        ens.systems[0].add_particle(particle);
+    }
+    ens.systems[0].ensure_neighbor_list(0.5);
+    let v = &ens.systems[0].verlet;
+    assert!(v.valid && v.grid_usable(), "the list and the grid are live");
+    assert!(v.cell_nc[0] < v.cell_nc[2], "{:?}", v.cell_nc);
+    let radius = ens.systems[0].verlet_policy(0.5).0;
+    for i in 0..1024 {
+        let mut listed = v.neighbors_of(i).to_vec();
+        listed.sort_unstable();
+        assert_eq!(listed, brute_neighbors(&ens.systems[0], i, radius), "{i}");
+    }
+    assert_chains_hold_every_particle_once(v, 1024, "cuboid");
+    let rcut2 = 8.5 * 8.5;
+    let pairs = |sys: &System, mode| {
+        let at = |j: usize| sys.particles[j].position;
+        let mut found = Vec::new();
+        sys.for_each_candidate_pair(mode, ListKind::Pair, 1.0, |i, j| {
+            if distance2(at(i), at(j), bl) < rcut2 {
+                found.push((i, j));
+            }
+        });
+        found.sort_unstable();
+        found
+    };
+    let exact = pairs(&ens.systems[0], WalkMode::FullScan);
+    assert_ne!(exact.len(), 0);
+    for cap in [WalkLevel::List, WalkLevel::Grid] {
+        let sys = &mut ens.systems[0];
+        sys.max_walk_level = cap;
+        assert_eq!(sys.pair_level(ListKind::Pair, 1.0), cap);
+        assert_eq!(pairs(&ens.systems[0], WalkMode::Auto), exact, "{cap:?}");
+        for i in (0..1024).step_by(97) {
+            let position = ens.systems[0].particles[i].position;
+            assert_probe_exact(&ens.systems[0], position, Some(i), &format!("{cap:?} {i}"));
+        }
+        // An insertion probe runs on the grid.
+        let position = bl.map(|l| rng.random::<f64>() * l);
+        assert_probe_exact(&ens.systems[0], position, None, &format!("{cap:?} insert"));
+    }
+}
+
+#[test]
 fn trial_moves_stay_valid_within_the_skin() {
     // While no particle has drifted more than the threshold, a probe at
     // any trial offset up to sqrt(3) delta sees the pairs of the full
@@ -222,7 +274,7 @@ fn trial_moves_stay_valid_within_the_skin() {
         let i = (rng.random::<f64>() * 256.0) as usize % 256;
         let offsets = [0; 3].map(|_| (2.0 * rng.random::<f64>() - 1.0) * DELTA);
         let old = ens.systems[0].particles[i].position;
-        let trial = [0, 1, 2].map(|k| (old[k] + offsets[k]).rem_euclid(bl));
+        let trial = [0, 1, 2].map(|k| (old[k] + offsets[k]).rem_euclid(bl[k]));
         ens.systems[0].ensure_neighbor_list(DELTA);
         assert!(ens.systems[0].verlet.displacement_max <= threshold);
         assert_probe_exact(&ens.systems[0], trial, Some(i), &format!("step {step}"));
@@ -292,7 +344,7 @@ fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
         ens.systems[0].ensure_neighbor_list(0.5);
         let sys = &mut ens.systems[0];
         if step % 2 == 0 {
-            let position = [0; 3].map(|_| rng.random::<f64>() * bl);
+            let position = bl.map(|l| rng.random::<f64>() * l);
             sys.add_particle(component.make_particle(position, 0));
             assert_probe_exact(sys, position, None, &format!("insert {step}"));
         } else if sys.npart() > 1 {
@@ -309,7 +361,7 @@ fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
         // A displacement, so the drift budget runs out now and then.
         let i = (rng.random::<f64>() * sys.npart() as f64) as usize;
         let old = sys.particles[i].position;
-        sys.particles[i].position = [(old[0] + 0.1).rem_euclid(bl), old[1], old[2]];
+        sys.particles[i].position = [(old[0] + 0.1).rem_euclid(bl[0]), old[1], old[2]];
         sys.note_accepted_move(i, 0.1);
     }
     let rebuilds = ens.systems[0].verlet.rebuilds;
@@ -357,7 +409,7 @@ struct Coverage {
 /// the move caused, and the list or grid against brute force.
 fn check_after_move(
     sys: &System,
-    before: (usize, f64, bool, f64, usize),
+    before: (usize, [f64; 3], bool, f64, usize),
     cov: &mut Coverage,
     rng: &mut Mt,
     what: &str,
@@ -365,7 +417,7 @@ fn check_after_move(
     let v = &sys.verlet;
     let (npart, bl, valid, scale, rebuilds) = before;
     assert!(v.grid_valid, "{what}: the grid stays live in this geometry");
-    let rescaled = (sys.box_.length() - bl).abs() > 1e-12;
+    let rescaled = (sys.box_.length()[0] - bl[0]).abs() > 1e-12;
     if sys.npart() != npart {
         assert!(!v.valid, "{what}: an accepted swap dirties the list");
     } else if v.rebuilds != rebuilds {
@@ -375,7 +427,7 @@ fn check_after_move(
     }
     if rescaled {
         assert_eq!(v.valid, valid, "{what}: a rescale never invalidates");
-        let df = sys.box_.length() / bl;
+        let df = sys.box_.length()[0] / bl[0];
         assert!(
             (v.volume_scale_since_rebuild - scale * df).abs() < 1e-12,
             "{what}"
@@ -420,7 +472,7 @@ fn trajectory(
     steps: usize,
     step: impl Fn(&mut Ensemble, usize),
 ) -> (Coverage, Ensemble) {
-    let lengths = vec![40.0; counts.len()];
+    let lengths = vec![[40.0; 3]; counts.len()];
     let mut ens = Ensemble::new(&lengths, 87.3, seed, &[argon()]);
     let mut jit = Mt::new(seed.rotate_left(13) | 1);
     for (b, &n) in counts.iter().enumerate() {

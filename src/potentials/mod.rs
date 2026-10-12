@@ -1,7 +1,7 @@
 //! The pair potentials. Every potential has its own module with the same
 //! layout: a parameter struct (what the input sets) whose `kernel()`
 //! builds a precomputed kernel struct with
-//! `energy_virial(r2) -> (vir, upot)` and `cutoff()`.
+//! `virial_energy(r2) -> (vir, upot)` and `cutoff()`.
 //!
 //! - [`ForceField`]: the parameters of a species - an enum over the
 //!   potentials;
@@ -129,11 +129,11 @@ impl PairPotential {
     /// distance `r2` (Angstrom^2); the virial is `-r dU/dr`. `(0, 0)` at
     /// and beyond the cut-off.
     #[inline]
-    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
+    pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
         match self {
-            PairPotential::LennardJones(k) => k.energy_virial(r2),
-            PairPotential::WangFrenkel(k) => k.energy_virial(r2),
-            PairPotential::Kick(k) => k.energy_virial(r2),
+            PairPotential::LennardJones(k) => k.virial_energy(r2),
+            PairPotential::WangFrenkel(k) => k.virial_energy(r2),
+            PairPotential::Kick(k) => k.virial_energy(r2),
         }
     }
 
@@ -143,6 +143,26 @@ impl PairPotential {
             PairPotential::LennardJones(k) => k.cutoff(),
             PairPotential::WangFrenkel(k) => k.cutoff(),
             PairPotential::Kick(k) => k.cutoff(),
+        }
+    }
+
+    /// The pair force coefficient, virial and energy `(c, vir, upot)`
+    /// in Kelvin at the squared distance `r2` (each kernel's own
+    /// `forces_virial_energy`): `c = -dU/dr / r` in K/Angstrom^2, so
+    /// the force on one particle of the pair is `c (r_i - r_j)` and
+    /// its partner's the mirror; the virial and the energy are the
+    /// ones of [`PairPotential::virial_energy`] in the same order.
+    /// `(0, 0, 0)` at and beyond the cut-off.
+    ///
+    /// # Panics
+    ///
+    /// On a Kick potential (no force kernel yet).
+    #[inline]
+    pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
+        match self {
+            PairPotential::LennardJones(k) => k.forces_virial_energy(r2),
+            PairPotential::WangFrenkel(k) => k.forces_virial_energy(r2),
+            PairPotential::Kick(k) => k.forces_virial_energy(r2),
         }
     }
 }

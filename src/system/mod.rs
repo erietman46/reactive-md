@@ -2,16 +2,17 @@
 //!
 //! - [`Ensemble`]: the boxes, the components, the temperature, the RNG and
 //!   the moves between boxes (`ensemble.rs`);
-//! - [`System`]: one box with its particles, running energy, neighbor
-//!   lists and the moves within it (this file);
-//! - [`SimulationBox`]: the cubic box and the minimum-image distance
+//! - [`System`]: one box with its particles, running energy, forces
+//!   (molecular dynamics), neighbor lists and the moves within it (this
+//!   file);
+//! - [`SimulationBox`]: the cuboid box and the minimum-image distance
 //!   (`simulation_box.rs`);
 //! - [`Particle`] and [`Component`]: one particle and its species
 //!   (`particle.rs`).
 //!
 //! Indices are 0-based; the particles of a box are one contiguous
 //! `Vec<Particle>`. Units: lengths in Angstrom, masses in amu, energies
-//! in Kelvin. The test fixtures of the crate are in `testing.rs`.
+//! in Kelvin, velocities in Angstrom/fs, forces in Kelvin/Angstrom. The test fixtures of the crate are in `testing.rs`.
 
 mod ensemble;
 mod particle;
@@ -21,7 +22,7 @@ pub mod testing;
 
 pub use ensemble::Ensemble;
 pub use particle::{Component, Particle};
-pub use simulation_box::{SimulationBox, distance, distance2, wrap_into_box};
+pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
 
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
@@ -53,23 +54,42 @@ pub struct System {
     pub vcoord: f64,
     /// The particles whose trial coordination the move in progress set.
     pub cn_touched: Vec<usize>,
+    /// The force on each particle in Kelvin/Angstrom (molecular
+    /// dynamics; refreshed once per time step by
+    /// [`System::compute_forces`](crate::energy::forces), empty in
+    /// MonteCarlo).
+    pub force: Vec<[f64; 3]>,
+    /// The largest per-axis drift of one time step seen so far
+    /// (molecular dynamics): the delta the neighbor-list skin is
+    /// built for. It only grows, so the skin policy stays put between
+    /// rebuilds.
+    pub md_drift: f64,
     /// The pressure of the volume changes in Kelvin / Angstrom^3.
     pub pressure: f64,
     /// The moves within this box.
     pub translation: TrialMove,
+    /// The hybrid Monte Carlo/molecular dynamics move of this box: the
+    /// weight in the selection, the time step in fs in `max_step`
+    /// (adjusted towards 65% acceptance in the initialization cycles),
+    /// and its acceptance counts.
+    pub hybrid_mc: TrialMove,
+    /// The maximum number of time steps of the hybrid move: the move
+    /// draws its length uniformly from `1..=this`.
+    pub hybrid_mc_steps: usize,
     pub volume_change: TrialMove,
 }
 
 /// The box and positions of a system before a volume change.
 pub struct Snapshot {
-    length: f64,
+    length: [f64; 3],
     positions: Vec<[f64; 3]>,
 }
 
 impl System {
-    /// An empty box of edge `length` for the species `components`, with
-    /// translations of 0.5 A (`init.f`) and no other move.
-    pub fn new(id: usize, length: f64, components: &[Component]) -> System {
+    /// An empty box of edges `length` (x, y, z) for the species
+    /// `components`, with translations of 0.5 A (`init.f`) and no other
+    /// move.
+    pub fn new(id: usize, length: [f64; 3], components: &[Component]) -> System {
         System {
             id,
             box_: SimulationBox::new(length),
@@ -91,8 +111,12 @@ impl System {
             },
             vcoord: 0.0,
             cn_touched: Vec::new(),
+            force: Vec::new(),
+            md_drift: 0.0,
             pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
+            hybrid_mc: TrialMove::new(0.0, 0.0),
+            hybrid_mc_steps: 0,
             volume_change: TrialMove::new(0.0, 0.0),
         }
     }
@@ -159,29 +183,29 @@ impl System {
         }
     }
 
-    /// Scale the box to `volume` and the positions with it; returns the
-    /// linear scale and the state before, for [`System::restore`].
+    /// Scale the box to `volume` and the positions with it, keeping the
+    /// shape (every edge scales by the same factor); returns the linear
+    /// scale and the state before, for [`System::restore`].
     ///
     /// # Panics
     ///
-    /// When the box edge would fall below twice the largest cut-off (a
-    /// zero or negative volume included), as `volume_npt.f` and
+    /// When the shortest edge would fall below twice the largest cut-off
+    /// (a zero or negative volume included), as `volume_npt.f` and
     /// `volume_gibbs.f` stop.
     pub fn rescale(&mut self, volume: f64) -> (f64, Snapshot) {
         let rcut = self.max_cutoff();
+        let df = (volume / self.box_.volume()).cbrt();
+        let shortest = df * self.box_.min_length();
         assert!(
-            volume >= (2.0 * rcut).powi(3),
-            "Error Volume !!! Box {} would shrink to {volume} A^3 (edge {} A), below twice the cut-off {rcut} A: a box under 2 x cut-off is not allowed; lower the maximum volume change",
-            self.id + 1,
-            volume.cbrt()
+            volume > 0.0 && shortest >= 2.0 * rcut * (1.0 - 1e-12),
+            "Error Volume !!! Box {} would shrink to {volume} A^3 (shortest edge {shortest} A), below twice the cut-off {rcut} A: a box under 2 x cut-off is not allowed; lower the maximum volume change",
+            self.id + 1
         );
         let before = Snapshot {
             length: self.box_.length(),
             positions: self.particles.iter().map(|p| p.position).collect(),
         };
-        let length = volume.powf(1.0 / 3.0);
-        let df = length / before.length;
-        self.box_.set_length(length);
+        self.box_.scale(df);
         for p in &mut self.particles {
             for c in &mut p.position {
                 *c *= df;
@@ -206,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_system_counts_its_particles() {
-        let mut s = System::new(1, 8.0, &[lj()]);
+        let mut s = System::new(1, [8.0; 3], &[lj()]);
         assert_eq!((s.id, s.npart(), s.etotal), (1, 0, 0.0));
         assert_eq!(s.max_cutoff(), 2.5);
         s.add_particle(lj().make_particle([0.0; 3], 0));
@@ -219,7 +243,7 @@ mod tests {
 
     #[test]
     fn remove_particle_keeps_the_array_contiguous() {
-        let mut s = System::new(0, 8.0, &[lj()]);
+        let mut s = System::new(0, [8.0; 3], &[lj()]);
         for i in 0..3 {
             s.add_particle(lj().make_particle([f64::from(i); 3], 0));
         }
@@ -230,28 +254,28 @@ mod tests {
 
     #[test]
     fn wrap_positions_keeps_the_unwrapped_positions() {
-        let mut s = System::new(0, 10.0, &[lj()]);
+        let mut s = System::new(0, [10.0; 3], &[lj()]);
         s.add_particle(lj().make_particle([-1.0, 12.0, 5.0], 0));
         s.wrap_positions();
         let p = &s.particles[0];
         assert_eq!((p.position, p.image), ([9.0, 2.0, 5.0], [-1, 1, 0]));
-        assert_eq!(p.unwrapped(10.0), [-1.0, 12.0, 5.0]);
+        assert_eq!(p.unwrapped([10.0; 3]), [-1.0, 12.0, 5.0]);
     }
 
     #[test]
     fn rescale_allows_a_box_of_exactly_twice_the_cutoff() {
         // LJ cut-off 2.5 A: the smallest box is 5 A, 125 A^3.
-        let mut s = System::new(0, 10.0, &[lj()]);
+        let mut s = System::new(0, [10.0; 3], &[lj()]);
         let (df, _) = s.rescale(125.0);
         assert!((df - 0.5).abs() < 1e-12);
-        assert!((s.box_.length() - 5.0).abs() < 1e-12);
+        assert!((s.box_.length()[0] - 5.0).abs() < 1e-12);
     }
 
     #[test]
     fn rescale_below_twice_the_cutoff_panics() {
         for volume in [124.9, 1.0, 0.0, -1.0, -1.0e6, f64::NAN] {
             let result = std::panic::catch_unwind(|| {
-                System::new(1, 10.0, &[lj()]).rescale(volume);
+                System::new(1, [10.0; 3], &[lj()]).rescale(volume);
             });
             let message = result.expect_err(&format!("volume {volume}"));
             let message = message.downcast_ref::<String>().unwrap();
@@ -265,7 +289,7 @@ mod tests {
 
     #[test]
     fn rescale_and_restore() {
-        let mut s = System::new(0, 10.0, &[lj()]);
+        let mut s = System::new(0, [10.0; 3], &[lj()]);
         s.add_particle(lj().make_particle([2.0, 4.0, 6.0], 0));
         let (df, before) = s.rescale(8000.0);
         assert!((df - 2.0).abs() < 1e-12);
@@ -273,7 +297,7 @@ mod tests {
         s.restore(before);
         assert_eq!(
             (s.box_.length(), s.particles[0].position),
-            (10.0, [2.0, 4.0, 6.0])
+            ([10.0; 3], [2.0, 4.0, 6.0])
         );
     }
 }

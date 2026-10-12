@@ -3,8 +3,9 @@
 //! Each [`System`] keeps a [`VerletList`] of all pairs within the list
 //! radius `rcut + 2 * threshold + sqrt(3) * delta` (`delta` the maximum
 //! displacement per axis), stored in CSR layout, plus the cell grid it
-//! is built from: doubly linked per-cell chains, cells of half the list
-//! radius, a `(2 * reach + 1)^3` stencil around a position. Kick systems
+//! is built from: doubly linked per-cell chains, cells of about half the
+//! list radius per axis, a stencil of `2 * reach + 1` cells per axis
+//! around a position. Kick systems
 //! keep a second list with the coordination switch as cut-off
 //! (`System::verlet_coord`). Both are derived state; the positions stay
 //! the single source of truth.
@@ -83,9 +84,10 @@ pub struct VerletList {
     pub(crate) threshold: f64,
     /// The number of rebuilds.
     pub rebuilds: usize,
-    /// Cells per dimension and the stencil reach in cells (0: no grid).
-    pub(crate) cell_nc: usize,
-    pub(crate) cell_reach: usize,
+    /// Cells per axis and the stencil reach in cells per axis (0: no
+    /// grid).
+    pub(crate) cell_nc: [usize; 3],
+    pub(crate) cell_reach: [usize; 3],
     /// The first particle of each cell chain, the next and previous
     /// particle of each chain node (`-1`: none), the cell of each
     /// particle.
@@ -110,8 +112,8 @@ impl Default for VerletList {
             radius: 0.0,
             threshold: 0.0,
             rebuilds: 0,
-            cell_nc: 0,
-            cell_reach: 0,
+            cell_nc: [0; 3],
+            cell_reach: [0; 3],
             cell_head: Vec::new(),
             cell_next: Vec::new(),
             cell_prev: Vec::new(),
@@ -143,10 +145,15 @@ impl VerletList {
     /// Whether the stencil is fine enough not to wrap the box and small
     /// enough to beat the full scan.
     fn stencil_pays(&self) -> bool {
-        let stencil = 2 * self.cell_reach + 1;
-        self.cell_reach > 0
-            && self.cell_nc >= stencil
-            && (stencil as f64 / self.cell_nc as f64).powi(3) < MAX_STENCIL_FRACTION
+        let mut fraction = 1.0;
+        for (&nc, &reach) in self.cell_nc.iter().zip(&self.cell_reach) {
+            let stencil = 2 * reach + 1;
+            if reach == 0 || nc < stencil {
+                return false;
+            }
+            fraction *= stencil as f64 / nc as f64;
+        }
+        fraction < MAX_STENCIL_FRACTION
     }
 
     /// Whether the grid serves probes: live and worth its stencil.
@@ -154,21 +161,27 @@ impl VerletList {
         self.grid_valid && self.stencil_pays()
     }
 
-    /// The cell coordinates of `position` in a box of edge `bl`.
+    /// The cell coordinates of `position` in a box of edges `bl`.
     #[inline]
-    pub(crate) fn cell_coords(&self, position: [f64; 3], bl: f64) -> [isize; 3] {
-        let nc = self.cell_nc as isize;
-        let inv = self.cell_nc as f64 / bl;
+    pub(crate) fn cell_coords(&self, position: [f64; 3], bl: [f64; 3]) -> [isize; 3] {
         // The clamp guards the rounding at the upper box edge.
-        position.map(|x| ((x * inv).floor() as isize).clamp(0, nc - 1))
+        std::array::from_fn(|k| {
+            let nc = self.cell_nc[k];
+            ((position[k] * nc as f64 / bl[k]).floor() as isize).clamp(0, nc as isize - 1)
+        })
     }
 
-    /// The flat cell index of `position` in a box of edge `bl`.
+    /// The flat index of the cell `[x, y, z]`.
     #[inline]
-    pub(crate) fn cell_index(&self, position: [f64; 3], bl: f64) -> usize {
-        let nc = self.cell_nc as isize;
-        let [x, y, z] = self.cell_coords(position, bl);
-        ((x * nc + y) * nc + z) as usize
+    pub(crate) fn flat_cell(&self, [x, y, z]: [isize; 3]) -> usize {
+        let [_, ny, nz] = self.cell_nc.map(|n| n as isize);
+        ((x * ny + y) * nz + z) as usize
+    }
+
+    /// The flat cell index of `position` in a box of edges `bl`.
+    #[inline]
+    pub(crate) fn cell_index(&self, position: [f64; 3], bl: [f64; 3]) -> usize {
+        self.flat_cell(self.cell_coords(position, bl))
     }
 
     /// The neighbors of particle `index`.

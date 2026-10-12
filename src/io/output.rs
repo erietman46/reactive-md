@@ -21,13 +21,20 @@
 //!
 //! ```text
 //! input            attrs: json, code_version
-//!   initial_state/box<k>   attrs: box_length_A, npart; x_A y_A z_A species
+//!   initial_state/box<k>   attrs: box_length_A [x, y, z], npart; x_A y_A z_A
+//!                          vx_A_per_fs vy_A_per_fs vz_A_per_fs species
 //! equilibration    one 1-D dataset per column, one value per row
 //! results          the same, the production rows
-//! trajectory/box<k>  per frame: cycle, box_length_A, npart; per particle
+//! trajectory/box<k>  per frame: cycle, box_x_A box_y_A box_z_A, npart; per particle
 //!                    of every frame: x_A y_A z_A image_x image_y image_z species
+//! final_state/box<k>  attrs: box_length_A [x, y, z], npart; per particle: name
+//!                    x_A y_A z_A image_x image_y image_z species
+//!                    vx_A_per_fs vy_A_per_fs vz_A_per_fs
 //! <table>          one 1-D dataset per column
 //! ```
+//!
+//! The final state is the state a restart reads back (`RestartFile`:
+//! `output.h5`).
 
 use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
@@ -119,9 +126,11 @@ fn appendable(group: &mut hdf5_pure::GroupBuilder, name: &str, integer: bool) {
 
 /// The trajectory datasets of a box and whether they hold integers: per
 /// frame, then per particle of the frame.
-const TRAJECTORY: [(&str, bool); 10] = [
+const TRAJECTORY: [(&str, bool); 12] = [
     ("cycle", true),
-    ("box_length_A", false),
+    ("box_x_A", false),
+    ("box_y_A", false),
+    ("box_z_A", false),
     ("npart", true),
     ("x_A", false),
     ("y_A", false),
@@ -237,11 +246,25 @@ impl Output {
         let mut initial = input.create_group("initial_state");
         for sys in &ens.systems {
             let mut b = initial.create_group(&format!("box{}", sys.id + 1));
-            b.set_attr("box_length_A", AttrValue::F64(sys.box_.length()));
+            b.set_attr(
+                "box_length_A",
+                AttrValue::F64Array(sys.box_.length().to_vec()),
+            );
             b.set_attr("npart", AttrValue::U64(sys.npart() as u64));
             for (k, name) in ["x_A", "y_A", "z_A"].iter().enumerate() {
                 let x: Vec<f64> = sys.particles.iter().map(|p| p.position[k]).collect();
                 b.create_dataset(name).with_f64_data(&x);
+            }
+            // The velocities only exist in molecular dynamics; a
+            // MonteCarlo file carries none (a restart then draws).
+            if ens.md {
+                for (k, name) in ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"]
+                    .iter()
+                    .enumerate()
+                {
+                    let v: Vec<f64> = sys.particles.iter().map(|p| p.velocity[k]).collect();
+                    b.create_dataset(name).with_f64_data(&v);
+                }
             }
             let species: Vec<i64> = sys.particles.iter().map(|p| p.species as i64).collect();
             b.create_dataset("species").with_i64_data(&species);
@@ -333,13 +356,15 @@ impl Output {
                     positions.push([at[0] + shift, at[1], at[2]]);
                     names.push(ens.components[p.species].name.clone());
                 }
-                shift += bl + 10.0;
+                shift += bl[0] + 10.0;
             }
+            // The boxes side by side along x, 10 A apart.
             let lengths = ens.systems.iter().map(|s| s.box_.length());
-            let height = lengths.clone().fold(0.0, f64::max);
-            let width = lengths.sum::<f64>() + 10.0 * (ens.nbox() - 1) as f64;
+            let width = lengths.clone().map(|l| l[0]).sum::<f64>() + 10.0 * (ens.nbox() - 1) as f64;
+            let height = lengths.clone().map(|l| l[1]).fold(0.0, f64::max);
+            let depth = lengths.map(|l| l[2]).fold(0.0, f64::max);
             movie
-                .write_frame([width, height, height], &positions, &names)
+                .write_frame([width, height, depth], &positions, &names)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
         if let Some(h5) = &mut self.h5 {
@@ -347,28 +372,32 @@ impl Output {
             for sys in &ens.systems {
                 let first = columns + sys.id * TRAJECTORY.len();
                 h5.push(first, cycle as f64);
-                h5.push(first + 1, sys.box_.length());
-                h5.push(first + 2, sys.npart() as f64);
+                for (k, &l) in sys.box_.length().iter().enumerate() {
+                    h5.push(first + 1 + k, l);
+                }
+                h5.push(first + 4, sys.npart() as f64);
                 for k in 0..3 {
-                    h5.extend(first + 3 + k, sys.particles.iter().map(|p| p.position[k]));
+                    h5.extend(first + 5 + k, sys.particles.iter().map(|p| p.position[k]));
                     h5.extend(
-                        first + 6 + k,
+                        first + 8 + k,
                         sys.particles.iter().map(|p| f64::from(p.image[k])),
                     );
                 }
-                h5.extend(first + 9, sys.particles.iter().map(|p| p.species as f64));
+                h5.extend(first + 11, sys.particles.iter().map(|p| p.species as f64));
             }
             h5.flush_if_full();
         }
     }
 
-    /// Close the files, adding the end-of-run `tables` (`<name>.csv` and
-    /// the `<name>` group of `output.h5`) and the final coordinates.
+    /// Close the files, writing the final state of every box into
+    /// `output.h5` (the `final_state` group a restart reads back), and
+    /// adding the end-of-run `tables` (`<name>.csv` and the `<name>`
+    /// group of `output.h5`).
     ///
     /// # Panics
     ///
     /// If writing fails.
-    pub fn finish(self, tables: &[(&str, Table)], csv: bool) {
+    pub fn finish(self, ens: &Ensemble, tables: &[(&str, Table)], csv: bool) {
         for table in self.tables {
             if let Some(mut f) = table.csv {
                 f.flush()
@@ -391,6 +420,7 @@ impl Output {
             let result = (|| {
                 h5.flush()?;
                 let root = h5.file.root();
+                write_final_state(&root, ens)?;
                 for (name, table) in tables {
                     root.create_group(name)?;
                     for ((column, values), &integer) in
@@ -411,6 +441,63 @@ impl Output {
             result.unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"));
         }
     }
+}
+
+/// Write the `final_state` group: per box its edge, and per particle the
+/// name, the position, the image, the species and (molecular dynamics)
+/// the velocity. The state a restart reads back.
+fn write_final_state(root: &hdf5_pure::Group, ens: &Ensemble) -> Result<(), hdf5_pure::Error> {
+    root.create_group("final_state")?;
+    for sys in &ens.systems {
+        let path = format!("final_state/box{}", sys.id + 1);
+        let group = root.create_group(&path)?;
+        group.set_attr(
+            "box_length_A",
+            AttrValue::F64Array(sys.box_.length().to_vec()),
+        )?;
+        group.set_attr("npart", AttrValue::U64(sys.npart() as u64))?;
+        drop(group);
+        let names: Vec<&str> = sys
+            .particles
+            .iter()
+            .map(|p| ens.components[p.species].name.as_str())
+            .collect();
+        root.create_dataset(&format!("{path}/name"), |b| {
+            b.with_vlen_strings(&names);
+        })?;
+        for (k, name) in ["x_A", "y_A", "z_A"].iter().enumerate() {
+            let x: Vec<f64> = sys.particles.iter().map(|p| p.position[k]).collect();
+            root.create_dataset(&format!("{path}/{name}"), |b| {
+                b.with_f64_data(&x);
+            })?;
+        }
+        for (k, name) in ["image_x", "image_y", "image_z"].iter().enumerate() {
+            let image: Vec<i64> = sys
+                .particles
+                .iter()
+                .map(|p| i64::from(p.image[k]))
+                .collect();
+            root.create_dataset(&format!("{path}/{name}"), |b| {
+                b.with_i64_data(&image);
+            })?;
+        }
+        let species: Vec<i64> = sys.particles.iter().map(|p| p.species as i64).collect();
+        root.create_dataset(&format!("{path}/species"), |b| {
+            b.with_i64_data(&species);
+        })?;
+        if ens.md {
+            for (k, name) in ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"]
+                .iter()
+                .enumerate()
+            {
+                let v: Vec<f64> = sys.particles.iter().map(|p| p.velocity[k]).collect();
+                root.create_dataset(&format!("{path}/{name}"), |b| {
+                    b.with_f64_data(&v);
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Write the final coordinates: one file per box, named after `file`.

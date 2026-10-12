@@ -38,7 +38,7 @@
       ]
     },
     "Ensemble": {
-      "description": "The ensemble: `NVT`, `NPT` or `Gibbs`.",
+      "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`\n(MolecularDynamics).",
       "$ref": "#/$defs/EnsembleKind"
     },
     "EquilibrationFrequency": {
@@ -47,6 +47,14 @@
       "format": "uint",
       "default": 1,
       "minimum": 0
+    },
+    "EquilibrationTimeStep": {
+      "description": "The time step in fs of the initialization cycles\n(MolecularDynamics); absent: `TimeStep`.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
     },
     "FinalCoordinateFile": {
       "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
@@ -82,7 +90,7 @@
       "default": "List"
     },
     "NumberOfCycles": {
-      "description": "The length of the run in cycles (at least 100). A cycle is\nmax(20, number of particles) trial moves.",
+      "description": "The length of the run in cycles (at least 100). A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
       "type": "integer",
       "format": "uint",
       "minimum": 0
@@ -128,8 +136,20 @@
       "format": "uint32",
       "minimum": 0
     },
+    "RescaleFrequency": {
+      "description": "The initialization cycles between two velocity rescalings.\nDefault 10.",
+      "type": "integer",
+      "format": "uint",
+      "default": 10,
+      "minimum": 0
+    },
+    "RescaleVelocities": {
+      "description": "Rescale the velocities to `ExternalTemperature` every\n`RescaleFrequency` initialization cycles (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "RestartFile": {
-      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble). Default\n`coordold.xyz`.",
+      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
       "type": "string",
       "default": "coordold.xyz"
     },
@@ -141,7 +161,7 @@
       "minimum": 0
     },
     "SimulationType": {
-      "description": "The kind of simulation.",
+      "description": "The kind of simulation: `MonteCarlo` or `MolecularDynamics`.",
       "$ref": "#/$defs/SimulationType"
     },
     "Systems": {
@@ -150,6 +170,14 @@
       "items": {
         "$ref": "#/$defs/SystemInput"
       }
+    },
+    "TimeStep": {
+      "description": "The time step in fs of the production cycles (MolecularDynamics,\nmandatory; unused by MonteCarlo).",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
     },
     "TrajectoryFile": {
       "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
@@ -191,7 +219,7 @@
       "default": false
     },
     "WriteRadialLong": {
-      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT).\nDefault `false`.",
+      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT, NVE).\nDefault `false`.",
       "type": "boolean",
       "default": false
     },
@@ -268,6 +296,11 @@
       "description": "The statistical-mechanical ensemble: the number of boxes and the\ntrial moves that run.",
       "oneOf": [
         {
+          "description": "One box of fixed volume: molecular dynamics at conserved\nenergy; no Monte Carlo run.",
+          "type": "string",
+          "const": "NVE"
+        },
+        {
           "description": "One box of fixed volume: translations.",
           "type": "string",
           "const": "NVT"
@@ -301,6 +334,66 @@
       "additionalProperties": false,
       "required": [
         "Potential"
+      ]
+    },
+    "NemdInput": {
+      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink.",
+      "type": "object",
+      "properties": {
+        "ExchangeFrequency": {
+          "description": "The time steps between two momentum exchanges (MullerPlathe\nonly, mandatory).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "HeatRate": {
+          "description": "The heat added to the source and removed from the sink per time\nunit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,\nmandatory; 1 K/fs is 1.380649e-8 W).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "Method": {
+          "description": "`MullerPlathe` (the shear viscosity: x momentum exchanged, its\ngradient along z) or `eHEX` (the thermal conductivity: heat\nexchanged, the temperature gradient along z).",
+          "$ref": "#/$defs/NemdMethod"
+        },
+        "NumberOfSlabs": {
+          "description": "The slabs along z: even, at least 6 (each half keeps two slabs\nfor the gradient besides the source and the sink). Default 20.",
+          "type": "integer",
+          "format": "uint",
+          "default": 20,
+          "minimum": 0
+        },
+        "SteadyStateCycles": {
+          "description": "The first production cycles: the method acts, building the\nsteady state, but nothing is measured. Default 0.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Method"
+      ]
+    },
+    "NemdMethod": {
+      "description": "The NEMD method of a run.",
+      "oneOf": [
+        {
+          "description": "The momentum exchange of Müller-Plathe: the shear viscosity.",
+          "type": "string",
+          "const": "MullerPlathe"
+        },
+        {
+          "description": "The enhanced heat exchange: the thermal conductivity.",
+          "type": "string",
+          "const": "eHEX"
+        }
       ]
     },
     "OutputFormat": {
@@ -443,9 +536,18 @@
     },
     "SimulationType": {
       "description": "The kind of simulation.",
-      "type": "string",
-      "enum": [
-        "MonteCarlo"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "MonteCarlo"
+          ]
+        },
+        {
+          "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE).",
+          "type": "string",
+          "const": "MolecularDynamics"
+        }
       ]
     },
     "SystemInput": {
@@ -453,7 +555,7 @@
       "type": "object",
       "properties": {
         "BoxLengths": {
-          "description": "The edges of the box in Angstrom; only cubic boxes.",
+          "description": "The edges of the box along x, y and z in Angstrom (a cuboid).",
           "type": "array",
           "items": {
             "type": "number",
@@ -473,9 +575,35 @@
           "type": "number",
           "format": "double"
         },
-        "MaximumDisplacement": {
-          "description": "The maximum displacement of a translation per axis in Angstrom; at\nmost the largest cut-off.",
+        "HybridMCMaximumSteps": {
+          "description": "The maximum number of time steps of the hybrid move; the move\ndraws its length uniformly from 1..=this. Required when\n`HybridMCProbability` is positive.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "HybridMCProbability": {
+          "description": "The weight of the hybrid Monte Carlo/molecular dynamics move\n(MonteCarlo, every ensemble): Boltzmann velocities for the whole\nbox, then 1..=`HybridMCMaximumSteps` NVE time steps of\n`HybridMCTimeStep` fs, accepted on the total energy. Default 0.",
           "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "HybridMCTimeStep": {
+          "description": "The (initial) time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the initialization cycles.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "MaximumDisplacement": {
+          "description": "The maximum displacement of a translation per axis in Angstrom\n(MonteCarlo, required); at most the largest cut-off. Ignored by\nMolecularDynamics, which has no trial moves.",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double"
         },
         "MaximumVolumeChange": {
@@ -483,6 +611,17 @@
           "type": "number",
           "format": "double",
           "default": 0.0
+        },
+        "Nemd": {
+          "description": "Reverse non-equilibrium molecular dynamics in the production of\nthis box (MolecularDynamics, NVE): the shear viscosity\n(Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NemdInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "TranslationProbability": {
           "description": "The weight of the translation. Default 1.",
@@ -500,8 +639,7 @@
       "additionalProperties": false,
       "required": [
         "BoxLengths",
-        "ExternalTemperature",
-        "MaximumDisplacement"
+        "ExternalTemperature"
       ]
     },
     "WalkLevel": {

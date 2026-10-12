@@ -1,0 +1,47 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Description": "An argon-xenon mixture in NVT at 87.3 K with translations and the hybrid MC/MD move (about 2.5 per cycle, up to 10 velocity-Verlet steps; the 20 fs time step adjusted towards 65% acceptance in the equilibration)",
+  "Ensemble": "NVT",
+  "NumberOfCycles": 1000,
+  "NumberOfInitializationCycles": 400,
+  "InitializeFromScratch": true,
+  "Systems": [
+    {
+      "BoxLengths": [23.4, 23.4, 23.4],
+      "ExternalTemperature": 87.3,
+      "TranslationProbability": 1.0,
+      "MaximumDisplacement": 0.5,
+      "HybridMCProbability": 0.01,
+      "HybridMCTimeStep": 20.0,
+      "HybridMCMaximumSteps": 10
+    }
+  ],
+  "Components": [
+    {
+      "Name": "Ar",
+      "Mass": 39.948,
+      "CreateNumberOfMolecules": 216,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5
+        }
+      }
+    },
+    {
+      "Name": "Xe",
+      "Mass": 131.29,
+      "CreateNumberOfMolecules": 32,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 229.0,
+          "Sigma": 4.1,
+          "Cutoff": 8.5
+        }
+      }
+    }
+  ]
+}

@@ -17,15 +17,24 @@ pub struct Ensemble {
     pub beta: f64,
     /// The MT19937 random number generator.
     pub rng: Mt,
+    /// Whether this run is molecular dynamics (the velocity-Verlet
+    /// integrator of `crate::md`) instead of MonteCarlo (trial moves).
+    pub md: bool,
     /// The moves between the boxes (Gibbs).
     pub gibbs_volume_change: TrialMove,
     pub gibbs_swap: TrialMove,
 }
 
 impl Ensemble {
-    /// One empty box per entry of `box_lengths` at temperature `temp`,
-    /// RNG `seed`, species `components`; no Gibbs moves.
-    pub fn new(box_lengths: &[f64], temp: f64, seed: u32, components: &[Component]) -> Ensemble {
+    /// One empty box per entry of `box_lengths` (the edges along x, y
+    /// and z) at temperature `temp`, RNG `seed`, species `components`;
+    /// no Gibbs moves.
+    pub fn new(
+        box_lengths: &[[f64; 3]],
+        temp: f64,
+        seed: u32,
+        components: &[Component],
+    ) -> Ensemble {
         Ensemble {
             systems: box_lengths
                 .iter()
@@ -35,6 +44,7 @@ impl Ensemble {
             components: components.to_vec(),
             beta: 1.0 / temp,
             rng: Mt::new(seed),
+            md: false,
             gibbs_volume_change: TrialMove::new(0.0, 0.0),
             gibbs_swap: TrialMove::new(0.0, 0.0),
         }

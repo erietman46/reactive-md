@@ -30,7 +30,7 @@ impl System {
     }
 
     /// Apply `f` to every list this system keeps.
-    fn for_each_list(&mut self, mut f: impl FnMut(&mut VerletList, &[Particle], f64)) {
+    fn for_each_list(&mut self, mut f: impl FnMut(&mut VerletList, &[Particle], [f64; 3])) {
         let bl = self.box_.length();
         f(&mut self.verlet, &self.particles, bl);
         if self.coordination.is_some() {
@@ -68,12 +68,14 @@ impl System {
 
 impl VerletList {
     /// The policy `(radius, threshold)` for a cut-off `rcut` in a box of
-    /// edge `bl` and trial displacements of at most `delta` per axis: the
+    /// edges `bl` and trial displacements of at most `delta` per axis: the
     /// threshold is [`SKIN_MOVES`] full-size moves, capped so the radius
-    /// `rcut + 2 * threshold + sqrt(3) * delta` stays within half the box.
-    pub fn policy(rcut: f64, bl: f64, delta: f64) -> (f64, f64) {
+    /// `rcut + 2 * threshold + sqrt(3) * delta` stays within half the
+    /// shortest edge.
+    pub fn policy(rcut: f64, bl: [f64; 3], delta: f64) -> (f64, f64) {
         let tmax = SQRT_3 * delta;
-        let cap = ((0.5 * bl - rcut - tmax) / 2.0).max(0.0);
+        let shortest = bl.into_iter().fold(f64::INFINITY, f64::min);
+        let cap = ((0.5 * shortest - rcut - tmax) / 2.0).max(0.0);
         let threshold = (SKIN_MOVES * tmax).min(cap);
         (rcut + 2.0 * threshold + tmax, threshold)
     }
@@ -82,9 +84,10 @@ impl VerletList {
     /// policy changed; leave list and grid off when the list sphere
     /// covers more than [`MAX_LIST_FRACTION`] of the box. A dirty list
     /// alone does not rebuild: the grid serves until the budget is spent.
-    pub fn ensure(&mut self, particles: &[Particle], bl: f64, rcut: f64, delta: f64) {
+    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], rcut: f64, delta: f64) {
         let (radius, threshold) = VerletList::policy(rcut, bl, delta);
-        let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / bl.powi(3);
+        let volume: f64 = bl.iter().product();
+        let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
         if fraction > MAX_LIST_FRACTION {
             self.invalidate();
             return;
@@ -126,7 +129,7 @@ impl VerletList {
 
     /// Rebuild grid and list for `(radius, threshold)`. The buffers are
     /// reused: after the first rebuilds this allocates nothing.
-    fn rebuild(&mut self, particles: &[Particle], bl: f64, radius: f64, threshold: f64) {
+    fn rebuild(&mut self, particles: &[Particle], bl: [f64; 3], radius: f64, threshold: f64) {
         let n = particles.len();
         self.valid = true;
         self.grid_valid = true;
@@ -138,21 +141,25 @@ impl VerletList {
         self.displacement_since_rebuild.resize(n, 0.0);
         self.rebuilds += 1;
 
-        // Cells of half the radius (at most one per particle per
-        // dimension); the stencil reach covers the list sphere.
-        let nc = if n == 0 || radius <= 0.0 {
-            1
-        } else {
-            ((bl / (0.5 * radius)).floor() as usize).clamp(1, n)
-        };
+        // Cells of half the radius (at most one per particle per axis);
+        // the stencil reach covers the list sphere.
+        let nc = bl.map(|l| {
+            if n == 0 || radius <= 0.0 {
+                1
+            } else {
+                ((l / (0.5 * radius)).floor() as usize).clamp(1, n)
+            }
+        });
         self.cell_nc = nc;
-        self.cell_reach = if radius > 0.0 {
-            (radius / (bl / nc as f64)).ceil() as usize
-        } else {
-            1
-        };
+        self.cell_reach = std::array::from_fn(|k| {
+            if radius > 0.0 {
+                (radius / (bl[k] / nc[k] as f64)).ceil() as usize
+            } else {
+                1
+            }
+        });
         self.cell_head.clear();
-        self.cell_head.resize(nc * nc * nc, -1);
+        self.cell_head.resize(nc.iter().product(), -1);
         self.cell_next.clear();
         self.cell_prev.clear();
         self.particle_cell.clear();
@@ -208,13 +215,13 @@ impl VerletList {
 
     /// Push the just-appended last particle onto its cell chain (O(1))
     /// and dirty the list.
-    pub fn note_inserted(&mut self, particles: &[Particle], bl: f64) {
+    pub fn note_inserted(&mut self, particles: &[Particle], bl: [f64; 3]) {
         let n = particles.len();
         self.valid = false;
         if n == self.displacement_since_rebuild.len() + 1 {
             self.displacement_since_rebuild.push(0.0);
         }
-        if !self.grid_valid || self.cell_nc == 0 {
+        if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
         let c = self.cell_index(particles[n - 1].position, bl);
@@ -237,7 +244,7 @@ impl VerletList {
             self.displacement_since_rebuild.swap_remove(index);
         }
         let n = self.cell_next.len();
-        if !self.grid_valid || n == 0 || self.cell_nc == 0 {
+        if !self.grid_valid || n == 0 || self.cell_nc[0] == 0 {
             return;
         }
         let last = n - 1;

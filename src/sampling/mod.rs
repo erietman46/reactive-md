@@ -11,9 +11,15 @@
 //! | [`Widom`]          | `WriteWidom`, `WidomFrequency` | `widom`      | `sample.f` |
 //! | [`Radial`]         | `WriteRadial`, `RadialFrequency`; `WriteRadialLong`, `RadialLongFrequency` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
+//!
+//! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
+//! drives a flux through the box in every production time step and
+//! samples the profile it builds - the `nemd_profile` and `nemd`
+//! tables, the shear viscosity or the thermal conductivity.
 
 pub mod averages;
 pub mod density_histogram;
+pub mod nemd;
 pub mod radial;
 pub mod widom;
 

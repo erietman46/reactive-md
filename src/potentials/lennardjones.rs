@@ -85,7 +85,7 @@ impl LjKernel {
     /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
     /// the cut-off.
     #[inline]
-    pub fn energy_virial(&self, r2: f64) -> (f64, f64) {
+    pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
         if r2 < self.rcutsq {
             let inv2 = 1.0 / r2;
             let inv6 = inv2 * inv2 * inv2;
@@ -95,6 +95,25 @@ impl LjKernel {
             )
         } else {
             (0.0, 0.0)
+        }
+    }
+
+    /// The pair force coefficient, virial and energy `(c, vir, upot)`
+    /// in Kelvin at the squared distance `r2`: `c = -dU/dr / r` in
+    /// K/Angstrom^2, so the force on one particle of the pair is
+    /// `c (r_i - r_j)` and its partner's the mirror; the virial and
+    /// the energy are the ones of [`LjKernel::virial_energy`] in the
+    /// same order. `(0, 0, 0)` at and beyond the cut-off.
+    #[inline]
+    pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
+        if r2 < self.rcutsq {
+            let inv2 = 1.0 / r2;
+            let inv6 = inv2 * inv2 * inv2;
+            // c = vir / r^2 without the division.
+            let vir = inv6 * (self.a12 * inv6 - self.b6);
+            (inv2 * vir, vir, inv6 * (self.a * inv6 - self.b) - self.ecut)
+        } else {
+            (0.0, 0.0, 0.0)
         }
     }
 
@@ -124,7 +143,7 @@ mod tests {
             let k = lj.kernel();
             for x in [0.9, 1.0, 1.12, 1.5, 2.0, 2.4] {
                 let r = x * lj.sigma;
-                let (vir, u) = k.energy_virial(r * r);
+                let (vir, u) = k.virial_energy(r * r);
                 let (vir_ref, u_ref) = textbook(&lj, r);
                 let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * lj.epsilon * (1.0 + b.abs());
                 assert!(close(u, u_ref) && close(vir, vir_ref), "r = {r}");
@@ -135,10 +154,10 @@ mod tests {
     #[test]
     fn the_kernel_is_zero_at_and_beyond_the_cut_off() {
         let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
-        assert_eq!(k.energy_virial(k.rcutsq), (0.0, 0.0));
-        assert_eq!(k.energy_virial(81.0), (0.0, 0.0));
+        assert_eq!(k.virial_energy(k.rcutsq), (0.0, 0.0));
+        assert_eq!(k.virial_energy(81.0), (0.0, 0.0));
         // The shift is the kernel at the cut-off: just inside, ~0.
-        let (_, u) = k.energy_virial(k.rcutsq * (1.0 - 1e-12));
+        let (_, u) = k.virial_energy(k.rcutsq * (1.0 - 1e-12));
         assert!(u.abs() < 1e-12 * 119.8);
         assert_eq!(k.cutoff(), 8.5);
     }
@@ -148,10 +167,35 @@ mod tests {
         let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
         for r in [3.0, 3.405, 3.8, 5.0, 8.0] {
             let h = 1e-6 * r;
-            let du = (k.energy_virial((r + h) * (r + h)).1 - k.energy_virial((r - h) * (r - h)).1)
+            let du = (k.virial_energy((r + h) * (r + h)).1 - k.virial_energy((r - h) * (r - h)).1)
                 / (2.0 * h);
-            let (vir, _) = k.energy_virial(r * r);
+            let (vir, _) = k.virial_energy(r * r);
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r = {r}");
         }
+    }
+
+    #[test]
+    fn the_force_is_the_gradient_over_r() {
+        // c = -dU/dr / r, the textbook force magnitude over r; the
+        // virial and the energy are the ones of virial_energy.
+        for lj in [
+            LennardJones::default(),
+            LennardJones::new(119.8, 3.405, 8.5),
+        ] {
+            let k = lj.kernel();
+            for r in [0.9, 1.0, 1.12, 1.5, 2.0, 2.4].map(|x| x * lj.sigma) {
+                let (c, vir, u) = k.forces_virial_energy(r * r);
+                let x = (lj.sigma / r).powi(6);
+                let force = 24.0 * lj.epsilon * (2.0 * x * x - x) / r;
+                let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * lj.epsilon * (1.0 + b.abs());
+                assert!(close(c, force / r), "r = {r}");
+                assert!(close(vir, k.virial_energy(r * r).0));
+                assert!(close(u, k.virial_energy(r * r).1));
+            }
+        }
+        // Zero at and beyond the cut-off.
+        let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
+        assert_eq!(k.forces_virial_energy(k.rcutsq), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces_virial_energy(81.0), (0.0, 0.0, 0.0));
     }
 }

@@ -147,7 +147,11 @@ fn fortran_input(json: &str, case: &str) -> String {
     let sys = &s.systems[0];
     let box1 = sys.box_lengths[0];
     let box2 = s.systems.get(1).map_or(box1, |b| b.box_lengths[0]);
-    let (radius, _) = VerletList::policy(lj.cutoff, box1.min(box2), sys.maximum_displacement);
+    let (radius, _) = VerletList::policy(
+        lj.cutoff,
+        [box1.min(box2); 3],
+        sys.maximum_displacement.unwrap_or(0.0),
+    );
     let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box1.powi(3);
     assert!(
         fraction < MAX_LIST_FRACTION,
@@ -173,6 +177,8 @@ fn fortran_input(json: &str, case: &str) -> String {
             s.gibbs_maximum_volume_change,
             0.0,
         ),
+        // Molecular dynamics has no FORTRAN case.
+        EnsembleKind::Nve => unreachable!("the comparison runs MonteCarlo inputs"),
     };
     let pdisp: f64 = s.systems.iter().map(|b| b.translation_probability).sum();
     let u = ReducedUnits::new(lj.epsilon, lj.sigma);
@@ -189,7 +195,7 @@ fn fortran_input(json: &str, case: &str) -> String {
         s.number_of_initialization_cycles,
         comp.create_number_of_molecules,
         u.kelvin_to_reduced_temperature(sys.external_temperature),
-        u.angstrom_to_reduced_length(sys.maximum_displacement),
+        u.angstrom_to_reduced_length(sys.maximum_displacement.unwrap_or(0.0)),
         u.angstrom3_to_reduced_volume(deltav),
         u.pa_to_reduced_pressure(press),
         u.angstrom_to_reduced_length(box1),

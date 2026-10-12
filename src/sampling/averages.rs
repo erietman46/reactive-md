@@ -13,12 +13,18 @@ const PRESSURE: usize = 2;
 const DENSITY: usize = 3;
 const VOLUME: usize = 4;
 const NPART: usize = 5;
+const KINETIC: usize = 6;
+const TEMPERATURE: usize = 7;
 
 /// The running sums of the averages.
 pub struct Averages {
     samples: f64,
-    /// Per box: energy, virial, pressure, density, volume, particles.
-    sums: Vec<[f64; 6]>,
+    /// Per box: energy, virial, pressure, density, volume, particles,
+    /// kinetic energy and temperature (the last two molecular dynamics).
+    sums: Vec<[f64; 8]>,
+    /// Whether the run is molecular dynamics (the kinetic energy and
+    /// the temperature are averages of it).
+    md: bool,
     /// Per box and species: particles.
     species: Vec<Vec<f64>>,
 }
@@ -27,7 +33,8 @@ impl Averages {
     pub fn new(ens: &Ensemble) -> Averages {
         Averages {
             samples: 0.0,
-            sums: vec![[0.0; 6]; ens.nbox()],
+            sums: vec![[0.0; 8]; ens.nbox()],
+            md: ens.md,
             species: vec![vec![0.0; ens.components.len()]; ens.nbox()],
         }
     }
@@ -41,10 +48,18 @@ impl Averages {
         {
             sums[ENERGY] += sys.etotal;
             sums[VIRIAL] += sys.virial();
-            sums[PRESSURE] += sys.pressure(ens.beta);
+            sums[PRESSURE] += if ens.md {
+                sys.md_pressure()
+            } else {
+                sys.pressure(ens.beta)
+            };
             sums[DENSITY] += sys.density();
             sums[VOLUME] += sys.box_.volume();
             sums[NPART] += sys.npart() as f64;
+            if ens.md {
+                sums[KINETIC] += sys.ekin();
+                sums[TEMPERATURE] += sys.temperature();
+            }
             for (s, sum) in species.iter_mut().enumerate() {
                 *sum += sys.npart_of_species(s) as f64;
             }
@@ -52,8 +67,9 @@ impl Averages {
     }
 
     /// One row per box: `box`, `energy_K`, `virial_K`, `pressure_Pa`,
-    /// `density_per_A3`, `volume_A3`, `npart`, and `npart_<name>` per
-    /// component of a mixture.
+    /// `density_per_A3`, `volume_A3`, `npart`, then (molecular
+    /// dynamics) `kinetic_energy_K` and `temperature_K`, and
+    /// `npart_<name>` per component of a mixture.
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mixture = ens.components.len() > 1;
         let mut names: Vec<String> = [
@@ -68,6 +84,13 @@ impl Averages {
         .iter()
         .map(ToString::to_string)
         .collect();
+        if self.md {
+            names.extend(
+                ["kinetic_energy_K", "temperature_K"]
+                    .iter()
+                    .map(ToString::to_string),
+            );
+        }
         if mixture {
             names.extend(ens.components.iter().map(|c| format!("npart_{}", c.name)));
         }
@@ -83,6 +106,10 @@ impl Averages {
                 sums[VOLUME] / n,
                 sums[NPART] / n,
             ];
+            if self.md {
+                row.push(sums[KINETIC] / n);
+                row.push(sums[TEMPERATURE] / n);
+            }
             if mixture {
                 row.extend(species.iter().map(|s| s / n));
             }

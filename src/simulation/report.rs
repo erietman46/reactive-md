@@ -118,7 +118,9 @@ pub fn diff_percent(sim: f64, exact: f64) -> f64 {
 /// The state of the boxes: geometry, particles, density, running energy.
 pub fn print_state(ens: &Ensemble) {
     let mut t = BoxTable::new(ens.nbox());
-    t.of("box_length_A", ens, |s| s.box_.length());
+    for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+        t.of(&format!("box_{axis}_A"), ens, |s| s.box_.length()[k]);
+    }
     t.of("npart", ens, |s| s.npart() as f64);
     if ens.components.len() > 1 {
         for (species, c) in ens.components.iter().enumerate() {
@@ -131,8 +133,18 @@ pub fn print_state(ens: &Ensemble) {
     t.of("energy_K", ens, |s| s.etotal);
     t.of("virial_K", ens, |s| s.vtotal);
     t.of("pressure_Pa", ens, |s| {
-        units::kelvin_per_a3_to_pressure_pa(s.pressure(ens.beta))
+        let pressure = if ens.md {
+            s.md_pressure()
+        } else {
+            s.pressure(ens.beta)
+        };
+        units::kelvin_per_a3_to_pressure_pa(pressure)
     });
+    if ens.md {
+        t.of("kinetic_energy_K", ens, System::ekin);
+        t.of("temperature_K", ens, System::temperature);
+        t.of("total_energy_K", ens, |s| s.etotal + s.ekin());
+    }
     if ens.systems[0].coordination.is_some() {
         t.of("coordination", ens, System::mean_coordination);
     }
@@ -184,6 +196,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     for sys in &ens.systems {
         let b = (sys.id + 1).to_string();
         push("translation", b.clone(), &sys.translation);
+        push("hybrid_mc", b.clone(), &sys.hybrid_mc);
         push("volume_change", b, &sys.volume_change);
     }
     push(
@@ -213,6 +226,30 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     println!("wall_time_s          : {}", cell(seconds));
 }
 
+/// The timing summary of a molecular dynamics phase of `cycles` time
+/// steps that took `seconds`.
+pub fn print_timesteps(seconds: f64, cycles: usize) {
+    println!();
+    println!("timesteps_per_second : {}", cell(cycles as f64 / seconds));
+    println!(
+        "cycles_per_hour      : {}",
+        cell(cycles as f64 * 3600.0 / seconds)
+    );
+    println!("wall_time_s          : {}", cell(seconds));
+}
+
+/// The first row of `table`, one `name : value` line per column.
+pub fn print_row_table(table: &Table) {
+    let width = table.names.iter().map(String::len).max().unwrap_or(0);
+    println!();
+    for (name, column) in table.names.iter().zip(&table.columns) {
+        println!(
+            "{name:<width$} : {}",
+            cell(column.first().copied().unwrap_or(f64::NAN))
+        );
+    }
+}
+
 /// The running block averages of the production, printed as a table
 /// with one line per block of `every` cycles: the cycle, then per box the
 /// mean density, energy, virial (pair plus coordination) and pressure
@@ -231,13 +268,17 @@ const VALUE_WIDTH: usize = 16;
 
 impl BlockAverages {
     pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
-        let mut names = Vec::new();
-        for q in [
+        let mut quantities = vec![
             "density_box{}_per_A3",
             "energy_box{}_K",
             "virial_box{}_K",
             "pressure_box{}_Pa",
-        ] {
+        ];
+        if ens.md {
+            quantities.push("temperature_box{}_K");
+        }
+        let mut names = Vec::new();
+        for q in quantities {
             names.extend((1..=ens.nbox()).map(|b| q.replace("{}", &b.to_string())));
         }
         BlockAverages {
@@ -253,11 +294,17 @@ impl BlockAverages {
         let mut values: Vec<f64> = ens.systems.iter().map(System::density).collect();
         values.extend(ens.systems.iter().map(|s| s.etotal));
         values.extend(ens.systems.iter().map(System::virial));
-        values.extend(
-            ens.systems
-                .iter()
-                .map(|s| units::kelvin_per_a3_to_pressure_pa(s.pressure(ens.beta))),
-        );
+        values.extend(ens.systems.iter().map(|s| {
+            let pressure = if ens.md {
+                s.md_pressure()
+            } else {
+                s.pressure(ens.beta)
+            };
+            units::kelvin_per_a3_to_pressure_pa(pressure)
+        }));
+        if ens.md {
+            values.extend(ens.systems.iter().map(System::temperature));
+        }
         values
     }
 
@@ -343,6 +390,11 @@ pub fn print_energy_check(ens: &Ensemble) {
             })
             .collect();
         t.row("coordination_max_diff", &max_diff);
+    }
+    if ens.md {
+        t.of("kinetic_energy_K", ens, System::ekin);
+        t.of("temperature_K", ens, System::temperature);
+        t.of("total_energy_K", ens, |s| s.etotal + s.ekin());
     }
     t.print();
 }

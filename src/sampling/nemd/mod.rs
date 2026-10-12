@@ -1,0 +1,366 @@
+//! Non-equilibrium molecular dynamics (reverse NEMD) in an NVE run: the
+//! box is cut into `NumberOfSlabs` slabs along z; slab 0 is the source
+//! and slab `N/2` the sink, so the two halves of the box carry the same
+//! flux in opposite directions.
+//!
+//! - **Shear viscosity, Müller-Plathe** (`muller_plathe.rs`; LAMMPS
+//!   `fix viscosity`): every `ExchangeFrequency` time steps the particle
+//!   of slab 0 with the largest positive vx and the particle of slab
+//!   `N/2` with the most negative vx exchange their x momentum as an
+//!   elastic collision (exact for unequal masses). The imposed momentum
+//!   flux `J = P / (2 A t)` builds a vx(z) profile; `eta = J / |dvx/dz|`.
+//! - **Thermal conductivity, eHEX** (`ehex.rs`; LAMMPS `fix ehex`,
+//!   Wirnsberger et al., J. Chem. Phys. 143, 124104, 2015): every time
+//!   step the velocities of slab 0 are scaled about their centre of
+//!   mass to add `HeatRate * dt`, those of slab `N/2` to remove it, with
+//!   the position correction that removes the energy drift of plain HEX.
+//!   The imposed heat flux `J = HeatRate / (2 A)` builds a T(z) profile;
+//!   `kappa = J / |dT/dz|`.
+//!
+//! Both conserve the total energy and momentum: the mean temperature is
+//! the one the run brings into the production (`RescaleVelocities` sets
+//! it in the equilibration). The method acts in every production cycle;
+//! the first `SteadyStateCycles` build the profile and are not
+//! measured, the rest add to the profile and the flux. The gradient is
+//! a least-squares line through each half of the box without the source
+//! and sink slabs, the mean of the two magnitudes.
+
+mod ehex;
+mod muller_plathe;
+
+use crate::io::table::Table;
+use crate::system::System;
+use crate::units;
+
+crate::input::input_enum! {
+    /// The NEMD method of a run.
+    pub enum NemdMethod {
+        /// The momentum exchange of Müller-Plathe: the shear viscosity.
+        MullerPlathe = "MullerPlathe",
+        /// The enhanced heat exchange: the thermal conductivity.
+        Ehex = "eHEX",
+    }
+}
+
+/// The NEMD of a run: the method, its settings and what it measured.
+#[derive(Debug, Clone)]
+pub struct Nemd {
+    method: NemdMethod,
+    nslab: usize,
+    /// Müller-Plathe: time steps between two exchanges.
+    exchange_frequency: usize,
+    /// eHEX: the heat added to slab 0 and removed from slab `N/2` in
+    /// Kelvin / fs.
+    heat_rate: f64,
+    steady_state_cycles: usize,
+    /// The x momentum moved into slab `N/2` during the measurement in
+    /// amu Angstrom / fs, and the measured time in fs.
+    exchanged: f64,
+    time: f64,
+    /// The measured time steps.
+    samples: usize,
+    /// Per slab, summed over the measured time steps: the particles, the
+    /// kinetic energy in Kelvin, the mass in amu and the x momentum in
+    /// amu Angstrom / fs.
+    count: Vec<f64>,
+    kinetic: Vec<f64>,
+    mass: Vec<f64>,
+    momentum_x: Vec<f64>,
+}
+
+/// Check that a box of edges `length` suits NEMD: longer along z (the
+/// gradient direction) than along x and y. A cubic box puts the source
+/// and the sink as close as its periodic images in x and y, so the
+/// finite-size error of the profile is at its largest.
+///
+/// # Panics
+///
+/// When z is not the longest edge (a cubic box included).
+pub fn check_box(length: [f64; 3]) {
+    let [x, y, z] = length;
+    assert!(
+        z > x && z > y,
+        "Error Nemd !!! The box must be longer along z (the gradient) than along x and y, not {x} x {y} x {z} A: a cubic box is not allowed (LAMMPS uses Lz = 2 Lx = 2 Ly)"
+    );
+}
+
+/// The slab of `z` in a box of height `lz` cut into `nslab` slabs.
+fn slab_of(z: f64, lz: f64, nslab: usize) -> usize {
+    ((z / lz * nslab as f64) as usize).min(nslab - 1)
+}
+
+/// The slope of the least-squares line through the points `(x, y)`.
+fn slope(points: &[(f64, f64)]) -> f64 {
+    let n = points.len() as f64;
+    let (mx, my) = points
+        .iter()
+        .fold((0.0, 0.0), |(a, b), &(x, y)| (a + x / n, b + y / n));
+    let (sxy, sxx) = points.iter().fold((0.0, 0.0), |(a, b), &(x, y)| {
+        (a + (x - mx) * (y - my), b + (x - mx) * (x - mx))
+    });
+    sxy / sxx
+}
+
+impl Nemd {
+    /// A NEMD of `method` over `nslab` slabs; `exchange_frequency`
+    /// (Müller-Plathe) and `heat_rate` in Kelvin / fs (eHEX) are the
+    /// settings of the method, the other one unused.
+    pub fn new(
+        method: NemdMethod,
+        nslab: usize,
+        exchange_frequency: usize,
+        heat_rate: f64,
+        steady_state_cycles: usize,
+    ) -> Nemd {
+        Nemd {
+            method,
+            nslab,
+            exchange_frequency,
+            heat_rate,
+            steady_state_cycles,
+            exchanged: 0.0,
+            time: 0.0,
+            samples: 0,
+            count: vec![0.0; nslab],
+            kinetic: vec![0.0; nslab],
+            mass: vec![0.0; nslab],
+            momentum_x: vec![0.0; nslab],
+        }
+    }
+
+    /// The slab of every particle of `sys`.
+    fn slabs(&self, sys: &System) -> Vec<usize> {
+        let lz = sys.box_.length()[2];
+        sys.particles
+            .iter()
+            .map(|p| slab_of(p.position[2], lz, self.nslab))
+            .collect()
+    }
+
+    /// Apply the method after the time step `dt` fs of production cycle
+    /// `cycle` (1-based), and sample the profile once the steady state
+    /// is built.
+    ///
+    /// # Panics
+    ///
+    /// eHEX: when the heat to remove exceeds the kinetic energy of the
+    /// sink slab (see `ehex::exchange`).
+    pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize) {
+        let measuring = cycle > self.steady_state_cycles;
+        let slabs = self.slabs(sys);
+        let sink = self.nslab / 2;
+        match self.method {
+            NemdMethod::MullerPlathe => {
+                if cycle.is_multiple_of(self.exchange_frequency) {
+                    let moved = muller_plathe::exchange(sys, &slabs, 0, sink);
+                    if measuring {
+                        self.exchanged += moved;
+                    }
+                }
+            }
+            NemdMethod::Ehex => {
+                ehex::exchange(sys, &slabs, 0, self.heat_rate, dt);
+                ehex::exchange(sys, &slabs, sink, -self.heat_rate, dt);
+            }
+        }
+        if measuring {
+            self.time += dt;
+            self.samples += 1;
+            // The correction of eHEX moves particles by O(dt^3): the
+            // profile takes the slabs of the step's end.
+            for (p, s) in sys.particles.iter().zip(self.slabs(sys)) {
+                self.count[s] += 1.0;
+                self.kinetic[s] += units::kinetic_kelvin(p.mass, p.velocity);
+                self.mass[s] += p.mass;
+                self.momentum_x[s] += p.mass * p.velocity[0];
+            }
+        }
+    }
+
+    /// Close the run: the eHEX position correction follows the force
+    /// pass of every step, so one more pass makes the forces and the
+    /// running energy of the final state match its positions (every
+    /// earlier step's pass already did).
+    pub fn finish(&self, sys: &mut System) {
+        if self.method == NemdMethod::Ehex {
+            sys.compute_forces();
+        }
+    }
+
+    /// The profile of the measured time steps per slab: the centre z,
+    /// the mean number of particles, the kinetic temperature
+    /// `2 K / (3 n)` and the mass-weighted (barycentric) vx.
+    fn profile(&self, lz: f64) -> Vec<[f64; 4]> {
+        (0..self.nslab)
+            .map(|s| {
+                let z = (s as f64 + 0.5) * lz / self.nslab as f64;
+                let temperature = 2.0 * self.kinetic[s] / (3.0 * self.count[s]);
+                let vx = self.momentum_x[s] / self.mass[s];
+                [z, self.count[s], temperature, vx]
+            })
+            .collect()
+    }
+
+    /// The slopes of the profile column `k` (2: temperature, 3: vx)
+    /// through the first half (slabs `1..N/2`) and the second half
+    /// (slabs `N/2 + 1..N`) of the box.
+    fn slopes(&self, profile: &[[f64; 4]], k: usize) -> (f64, f64) {
+        let sink = self.nslab / 2;
+        let half = |range: std::ops::Range<usize>| {
+            let points: Vec<(f64, f64)> = range.map(|s| (profile[s][0], profile[s][k])).collect();
+            slope(&points)
+        };
+        (half(1..sink), half(sink + 1..self.nslab))
+    }
+
+    /// The flux, the gradients of the two halves and the transport
+    /// coefficient in SI units, with their column names.
+    fn result(&self, sys: &System) -> (Vec<&'static str>, Vec<f64>) {
+        let [lx, ly, lz] = sys.box_.length();
+        let area = lx * ly;
+        let profile = self.profile(lz);
+        match self.method {
+            NemdMethod::MullerPlathe => {
+                // The exchange drives vx up in the sink half way and down
+                // in the source: the first half rises, the second falls.
+                let (rise, fall) = self.slopes(&profile, 3);
+                let gradient = 0.5 * (rise - fall);
+                let flux = self.exchanged / (2.0 * area * self.time);
+                // amu / (Angstrom fs) in Pa s, reported in mPa s.
+                let eta = flux / gradient * units::AMU / (units::ANGSTROM * units::FS) * 1.0e3;
+                (
+                    vec![
+                        "momentum_flux_amu_per_A_fs2",
+                        "gradient_first_half_per_fs",
+                        "gradient_second_half_per_fs",
+                        "viscosity_mPa_s",
+                    ],
+                    vec![flux, rise, fall, eta],
+                )
+            }
+            NemdMethod::Ehex => {
+                // Hot source, cold sink: the first half falls, the second
+                // rises.
+                let (fall, rise) = self.slopes(&profile, 2);
+                let gradient = 0.5 * (rise - fall);
+                let flux = self.heat_rate / (2.0 * area);
+                // Kelvin / (fs Angstrom^2) over Kelvin / Angstrom is
+                // kB / (fs Angstrom) in W / (m K).
+                let kappa = flux / gradient * units::KB / (units::FS * units::ANGSTROM);
+                (
+                    vec![
+                        "heat_flux_K_per_fs_A2",
+                        "gradient_first_half_K_per_A",
+                        "gradient_second_half_K_per_A",
+                        "thermal_conductivity_W_per_m_K",
+                    ],
+                    vec![flux, fall, rise, kappa],
+                )
+            }
+        }
+    }
+
+    /// The tables at the end of the run: `nemd_profile` (one row per
+    /// slab) and `nemd` (one row: the flux, the gradients of the two
+    /// halves and the transport coefficient).
+    pub fn tables(&self, sys: &System) -> Vec<(&'static str, Table)> {
+        let mut profile = Table::new(
+            &[
+                "slab",
+                "z_A",
+                "npart",
+                "temperature_K",
+                "velocity_x_A_per_fs",
+            ],
+            &["slab"],
+        );
+        let samples = self.samples.max(1) as f64;
+        for (s, [z, count, temperature, vx]) in
+            self.profile(sys.box_.length()[2]).into_iter().enumerate()
+        {
+            profile.push_row(&[s as f64, z, count / samples, temperature, vx]);
+        }
+        let (names, values) = self.result(sys);
+        let mut result = Table::new(&names, &[]);
+        result.push_row(&values);
+        vec![("nemd_profile", profile), ("nemd", result)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_methods_keep_the_total_energy_and_build_their_profile() {
+        use crate::system::testing::{argon, ensemble, jitter};
+        use rand_mt::Mt;
+        for method in [NemdMethod::MullerPlathe, NemdMethod::Ehex] {
+            let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 120.0, 5);
+            jitter(&mut ens, &mut Mt::new(9), 0.5);
+            ens.init_velocities();
+            let sys = &mut ens.systems[0];
+            sys.compute_forces();
+            let mut nemd = Nemd::new(method, 6, 5, 2.0, 500);
+            let h0 = sys.etotal + sys.ekin();
+            for cycle in 1..=3000 {
+                sys.verlet_step(2.0);
+                nemd.step(sys, 2.0, cycle);
+            }
+            // Both exchange energy between two slabs, never with the
+            // outside: the total stays within the integration error
+            // (0.01 kT per particle), far below the 12000 K eHEX moves
+            // each way here.
+            let h1 = sys.etotal + sys.ekin();
+            assert!(
+                (h1 - h0).abs() < 1e-2 * sys.npart() as f64 * 120.0,
+                "{method}: {h0} -> {h1}"
+            );
+            assert_eq!(nemd.samples, 2500);
+            let profile = nemd.profile(23.4);
+            let (source, sink) = (profile[0], profile[3]);
+            match method {
+                NemdMethod::MullerPlathe => {
+                    assert!(nemd.exchanged > 0.0);
+                    assert!(sink[3] > source[3], "vx {} -> {}", source[3], sink[3]);
+                }
+                NemdMethod::Ehex => {
+                    assert!(source[2] > sink[2], "T {} -> {}", source[2], sink[2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_box_elongated_along_z_is_accepted() {
+        check_box([20.0, 20.0, 40.0]);
+        check_box([20.0, 25.0, 25.5]);
+        for length in [[20.0; 3], [20.0, 20.0, 10.0], [20.0, 30.0, 25.0]] {
+            let result = std::panic::catch_unwind(|| check_box(length));
+            let message = result.expect_err(&format!("{length:?}"));
+            let message = message.downcast_ref::<String>().unwrap();
+            assert!(
+                message.starts_with("Error Nemd !!! The box must be longer along z"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_slabs_cover_the_box() {
+        assert_eq!(slab_of(0.0, 40.0, 20), 0);
+        assert_eq!(slab_of(1.99, 40.0, 20), 0);
+        assert_eq!(slab_of(2.0, 40.0, 20), 1);
+        assert_eq!(slab_of(39.999, 40.0, 20), 19);
+        // A position rounded onto the upper face stays in the last slab.
+        assert_eq!(slab_of(40.0, 40.0, 20), 19);
+    }
+
+    #[test]
+    fn the_fit_recovers_a_line() {
+        let points: Vec<(f64, f64)> = (0..9)
+            .map(|i| (f64::from(i), 3.0 - 0.25 * f64::from(i)))
+            .collect();
+        assert!((slope(&points) + 0.25).abs() < 1e-12);
+    }
+}

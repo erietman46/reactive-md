@@ -137,7 +137,7 @@ fn allocations_and_leaks_of_the_moves() {
     // A full setup from scratch, with every potential: no leaks, and a
     // small peak.
     for (_, component, temp) in all_potentials() {
-        let mut ens = Ensemble::new(&[23.4], temp, 42, &[component]);
+        let mut ens = Ensemble::new(&[[23.4; 3]], temp, 42, &[component]);
         ens.init(&[256], None);
         for sys in &mut ens.systems {
             sys.reset_energy();

@@ -5,6 +5,7 @@
 # Simulation outputs (the Rust code writes lowercase names)
 *.equilibration.csv
 *.production.csv
+widom.csv
 *.h5
 flamegraph.svg
 traject.*

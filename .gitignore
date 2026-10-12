@@ -21,3 +21,6 @@ Coordnew*
 
 Agents.md
 
+# large tests to avoid cluttering the repo
+larger_tests/*
+

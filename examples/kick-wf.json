@@ -3,8 +3,8 @@
   "Description": "Reactive NO2 (KickWF) in NVT at 300 K",
   "Ensemble": "NVT",
   "ExternalTemperature": 300.0,
-  "NumberOfCycles": 1000,
-  "NumberOfEquilibrationCycles": 100,
+  "NumberOfCycles": 100000,
+  "NumberOfEquilibrationCycles": 1000,
   "InitializeFromScratch": true,
   "WriteWidom": true,
   "Systems": [
@@ -18,8 +18,8 @@
     {
       "Name": "NO2",
       "Mass": 46.0055,
-      "CreateNumberOfMolecules": 256,
-      "InitialDimerFraction": 0.6667,
+      "CreateNumberOfMolecules": 1000,
+      "InitialDimerFraction": 0.0,
       "ForceField": {
         "Potential": "KickWF",
         "Parameters": {

@@ -4,7 +4,7 @@
   "Ensemble": "NVE",
   "ExternalTemperature": 100.0,
   "NumberOfCycles": 40000,
-  "NumberOfInitializationCycles": 4000,
+  "NumberOfEquilibrationCycles": 4000,
   "TimeStep": 5.0,
   "EquilibrationTimeStep": 2.0,
   "RescaleVelocities": true,

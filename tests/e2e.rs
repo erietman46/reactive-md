@@ -19,7 +19,7 @@ const BASE: &str = r#"{
     "ExternalTemperature": 87.3,
     "RandomSeed": 42,
     "NumberOfCycles": 100,
-    "NumberOfInitializationCycles": 20,
+    "NumberOfEquilibrationCycles": 20,
     "Systems": [
         { "BoxLengths": [17.6, 17.6, 17.6], "MaximumDisplacement": 0.5 }
     ],
@@ -204,7 +204,7 @@ fn nvt_runs_every_potential() {
             name,
             &example(
                 name,
-                &json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 }),
+                &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 }),
             ),
         );
         let (header, rows) = r.csv("results.csv");
@@ -220,7 +220,7 @@ fn nvt_runs_every_potential() {
 #[test]
 fn npt_and_gibbs_change_their_volumes() {
     let short =
-        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
     let npt = run("npt", &example("npt.json", &short));
     let densities: Vec<f64> = npt.csv("results.csv").1.iter().map(|r| r[1]).collect();
     assert!(
@@ -257,7 +257,7 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
             })
             .collect()
     };
-    let cuboid = json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1,
+    let cuboid = json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1,
         "Systems": [ { "BoxLengths": [18.6, 18.6, 37.2], "MaximumVolumeChange": 400.0 } ] });
     let npt = run("cuboid_npt", &example("npt.json", &cuboid));
     assert_eq!(box_row(&npt, false), [18.6, 18.6, 37.2]);
@@ -284,7 +284,7 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
 #[test]
 fn a_mixture_restarts_from_its_final_coordinates() {
     let short =
-        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
     let first = run("mixture", &example("mixture.json", &short));
     let counts = (first.report_row("npart_Ar"), first.report_row("npart_Xe"));
     assert_eq!((counts.0[0], counts.1[0]), (216.0, 32.0));
@@ -422,7 +422,7 @@ fn the_samplers_sample_only_the_production_cycles() {
     // 108 particles throughout.
     let samplers = json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true });
     let mut none = samplers.clone();
-    merge(&mut none, &json!({ "NumberOfInitializationCycles": 100 }));
+    merge(&mut none, &json!({ "NumberOfEquilibrationCycles": 100 }));
     let r = run("samplers_equilibration_only", &input(BASE, &none));
     assert_eq!(r.csv("averages.csv").1[0][6], 0.0, "npart");
     for file in ["radial.csv", "radial_long.csv"] {
@@ -430,7 +430,7 @@ fn the_samplers_sample_only_the_production_cycles() {
     }
     // One production cycle: one sample of each.
     let mut one = samplers;
-    merge(&mut one, &json!({ "NumberOfInitializationCycles": 99 }));
+    merge(&mut one, &json!({ "NumberOfEquilibrationCycles": 99 }));
     let r = run("samplers_one_production_cycle", &input(BASE, &one));
     assert_eq!(r.csv("averages.csv").1[0][6], 108.0, "npart");
     for file in ["radial.csv", "radial_long.csv"] {
@@ -450,7 +450,7 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
         "equilibration_summary",
         &input(
             BASE,
-            &json!({ "NumberOfCycles": 150, "NumberOfInitializationCycles": 100 }),
+            &json!({ "NumberOfCycles": 150, "NumberOfEquilibrationCycles": 100 }),
         ),
     );
     let rows: Vec<Vec<&str>> = r
@@ -602,7 +602,7 @@ fn nemd_runs_write_their_profile_and_result() {
         ),
     ] {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-            "NumberOfCycles": 3000, "NumberOfInitializationCycles": 500,
+            "NumberOfCycles": 3000, "NumberOfEquilibrationCycles": 500,
             "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
             "RescaleVelocities": true, "RescaleFrequency": 10,
             "WriteTrajectory": false,
@@ -859,7 +859,7 @@ fn the_final_state_group_holds_every_box() {
         "final_state_gibbs",
         &example(
             "gibbs.json",
-            &json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 }),
+            &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 }),
         ),
     );
     let h5 = gibbs.h5();
@@ -960,7 +960,7 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
     // MonteCarlo Gibbs: both boxes come back from the one file, with
     // their particles and their box lengths.
     let short =
-        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
     let gibbs = run("h5_restart_gibbs", &example("gibbs.json", &short));
     let mut again_patch = short.clone();
     merge(&mut again_patch, &reads);
@@ -1036,7 +1036,7 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
     );
     // NPT and Gibbs: the volume changes and the swaps run alongside.
     let short =
-        json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
+        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
     let mut patch = hybrid.clone();
     merge(&mut patch, &short);
     for (name, example_name) in [("hybrid_npt", "npt.json"), ("hybrid_gibbs", "gibbs.json")] {

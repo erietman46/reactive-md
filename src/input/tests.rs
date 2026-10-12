@@ -7,7 +7,7 @@ const NVT: &str = r#"{
     "Ensemble": "NVT",
     "ExternalTemperature": 0.7,
     "NumberOfCycles": 1000,
-    "NumberOfInitializationCycles": 100,
+    "NumberOfEquilibrationCycles": 100,
     "Systems": [
         { "BoxLengths": [8.0, 8.0, 8.0], "MaximumDisplacement": 0.5 }
     ],
@@ -59,7 +59,7 @@ const MD: &str = r#"{
     "Ensemble": "NVE",
     "ExternalTemperature": 0.7,
     "NumberOfCycles": 1000,
-    "NumberOfInitializationCycles": 100,
+    "NumberOfEquilibrationCycles": 100,
     "TimeStep": 1.0,
     "Systems": [
         { "BoxLengths": [8.0, 8.0, 8.0] }
@@ -271,8 +271,8 @@ fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),
         (
-            r#"{ "NumberOfInitializationCycles": 1001 }"#,
-            "Error NumberOfInitializationCycles !!!",
+            r#"{ "NumberOfEquilibrationCycles": 1001 }"#,
+            "Error NumberOfEquilibrationCycles !!!",
         ),
         (
             r#"{ "EquilibrationFrequency": 0 }"#,

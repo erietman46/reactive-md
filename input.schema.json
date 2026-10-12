@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "AdjustMoveSizes": {
-      "description": "Adjust every maximum step towards 50% acceptance during the\ninitialization cycles (Brick-CFCMC): after every window of more\nthan 5000 trials the step is scaled by 2 x acceptance, clamped to\n0.5..2. Default `true`.",
+      "description": "Adjust every maximum step towards 50% acceptance during the\nequilibration cycles (Brick-CFCMC): after every window of more\nthan 5000 trials the step is scaled by 2 x acceptance, clamped to\n0.5..2. Default `true`.",
       "type": "boolean",
       "default": true
     },
@@ -42,14 +42,14 @@
       "$ref": "#/$defs/EnsembleKind"
     },
     "EquilibrationFrequency": {
-      "description": "One `equilibration` row every this many initialization cycles.\nDefault 1.",
+      "description": "One `equilibration` row every this many equilibration cycles.\nDefault 1.",
       "type": "integer",
       "format": "uint",
       "default": 1,
       "minimum": 0
     },
     "EquilibrationTimeStep": {
-      "description": "The time step in fs of the initialization cycles\n(MolecularDynamics); absent: `TimeStep`.",
+      "description": "The time step in fs of the equilibration cycles\n(MolecularDynamics); absent: `TimeStep`.",
       "type": [
         "number",
         "null"
@@ -100,7 +100,7 @@
       "format": "uint",
       "minimum": 0
     },
-    "NumberOfInitializationCycles": {
+    "NumberOfEquilibrationCycles": {
       "description": "The equilibration cycles at the start of the run: no sampling,\nand the step sizes adjust when `AdjustMoveSizes` is set.",
       "type": "integer",
       "format": "uint",
@@ -142,14 +142,14 @@
       "minimum": 0
     },
     "RescaleFrequency": {
-      "description": "The initialization cycles between two velocity rescalings.\nDefault 10.",
+      "description": "The equilibration cycles between two velocity rescalings.\nDefault 10.",
       "type": "integer",
       "format": "uint",
       "default": 10,
       "minimum": 0
     },
     "RescaleVelocities": {
-      "description": "Rescale the velocities to `ExternalTemperature` every\n`RescaleFrequency` initialization cycles (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
+      "description": "Rescale the velocities to `ExternalTemperature` every\n`RescaleFrequency` equilibration cycles (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
       "type": "boolean",
       "default": false
     },
@@ -214,7 +214,7 @@
       "default": false
     },
     "WriteEquilibration": {
-      "description": "Write the `equilibration` table: the `results` columns during\nthe initialization cycles. Default `true`.",
+      "description": "Write the `equilibration` table: the `results` columns during\nthe equilibration cycles. Default `true`.",
       "type": "boolean",
       "default": true
     },
@@ -250,7 +250,7 @@
     "Ensemble",
     "ExternalTemperature",
     "NumberOfCycles",
-    "NumberOfInitializationCycles",
+    "NumberOfEquilibrationCycles",
     "Systems",
     "Components"
   ],
@@ -592,7 +592,7 @@
           "default": 0.0
         },
         "HybridMCTimeStep": {
-          "description": "The (initial) time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the initialization cycles.",
+          "description": "The (initial) time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the equilibration cycles.",
           "type": [
             "number",
             "null"

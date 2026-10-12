@@ -1,5 +1,5 @@
 //! The files of a run, written as it goes: the row tables
-//! (`equilibration.csv` during the initialization cycles, `results.csv`
+//! (`equilibration.csv` during the equilibration cycles, `results.csv`
 //! during the production) and the movie file (`OutputFormat` CSV or
 //! Both), and `output.h5` (HDF5 or Both).
 //!

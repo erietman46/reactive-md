@@ -174,7 +174,7 @@ impl Ensemble {
     }
 
     /// Adjust every maximum step towards its target acceptance (once per
-    /// initialization cycle), each move with the rule of its own file.
+    /// equilibration cycle), each move with the rule of its own file.
     pub fn adjust_steps(&mut self) {
         self.adjust_translation();
         self.adjust_hybrid_md();

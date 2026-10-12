@@ -4,7 +4,7 @@
   "Ensemble": "NVT",
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
-  "NumberOfInitializationCycles": 400,
+  "NumberOfEquilibrationCycles": 400,
   "InitializeFromScratch": true,
   "Systems": [
     {

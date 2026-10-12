@@ -5,7 +5,7 @@
   "ExternalTemperature": 150.0,
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
-  "NumberOfInitializationCycles": 250,
+  "NumberOfEquilibrationCycles": 250,
   "AdjustMoveSizes": false,
   "MaxWalkLevel": "List",
   "InitializeFromScratch": true,

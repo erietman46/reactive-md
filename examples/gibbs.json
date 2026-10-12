@@ -4,7 +4,7 @@
   "Ensemble": "Gibbs",
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
-  "NumberOfInitializationCycles": 100,
+  "NumberOfEquilibrationCycles": 100,
   "InitializeFromScratch": true,
   "FinalCoordinateFile": "coordnew.pdb",
   "TrajectoryFile": "traject.pdb",

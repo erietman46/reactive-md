@@ -82,23 +82,23 @@ pub struct SimulationInput {
     pub number_of_cycles: usize,
     /// The equilibration cycles at the start of the run: no sampling,
     /// and the step sizes adjust when `AdjustMoveSizes` is set.
-    pub number_of_initialization_cycles: usize,
+    pub number_of_equilibration_cycles: usize,
     /// The time step in fs of the production cycles (MolecularDynamics,
     /// mandatory; unused by MonteCarlo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_step: Option<f64>,
-    /// The time step in fs of the initialization cycles
+    /// The time step in fs of the equilibration cycles
     /// (MolecularDynamics); absent: `TimeStep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equilibration_time_step: Option<f64>,
     /// Rescale the velocities to `ExternalTemperature` every
-    /// `RescaleFrequency` initialization cycles (MolecularDynamics): NVE
+    /// `RescaleFrequency` equilibration cycles (MolecularDynamics): NVE
     /// conserves the energy, so the equilibration sets the temperature
     /// the production keeps (a NEMD run needs it). Never in the
     /// production. Default `false`.
     #[serde(default)]
     pub rescale_velocities: bool,
-    /// The initialization cycles between two velocity rescalings.
+    /// The equilibration cycles between two velocity rescalings.
     /// Default 10.
     #[serde(default = "ten")]
     pub rescale_frequency: usize,
@@ -107,7 +107,7 @@ pub struct SimulationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub random_seed: Option<u32>,
     /// Adjust every maximum step towards 50% acceptance during the
-    /// initialization cycles (Brick-CFCMC): after every window of more
+    /// equilibration cycles (Brick-CFCMC): after every window of more
     /// than 5000 trials the step is scaled by 2 x acceptance, clamped to
     /// 0.5..2. Default `true`.
     #[serde(default = "yes")]
@@ -140,10 +140,10 @@ pub struct SimulationInput {
     #[serde(default = "print_frequency")]
     pub print_frequency: usize,
     /// Write the `equilibration` table: the `results` columns during
-    /// the initialization cycles. Default `true`.
+    /// the equilibration cycles. Default `true`.
     #[serde(default = "yes")]
     pub write_equilibration: bool,
-    /// One `equilibration` row every this many initialization cycles.
+    /// One `equilibration` row every this many equilibration cycles.
     /// Default 1.
     #[serde(default = "one")]
     pub equilibration_frequency: usize,
@@ -324,7 +324,7 @@ pub struct SystemInput {
     pub hybrid_mc_probability: f64,
     /// The (initial) time step of the hybrid move in fs; required when
     /// `HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it
-    /// towards 65% acceptance during the initialization cycles.
+    /// towards 65% acceptance during the equilibration cycles.
     #[serde(
         default,
         rename = "HybridMCTimeStep",
@@ -454,10 +454,8 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
-        if self.number_of_initialization_cycles > self.number_of_cycles {
-            return Err(
-                "Error NumberOfInitializationCycles !!! At most NumberOfCycles".to_string(),
-            );
+        if self.number_of_equilibration_cycles > self.number_of_cycles {
+            return Err("Error NumberOfEquilibrationCycles !!! At most NumberOfCycles".to_string());
         }
         if md {
             let dt = self.time_step.ok_or_else(|| {
@@ -479,7 +477,7 @@ impl SimulationInput {
             if !md {
                 return Err("Error Nemd !!! Needs molecular dynamics".to_string());
             }
-            nemd.validate(self.number_of_cycles - self.number_of_initialization_cycles)?;
+            nemd.validate(self.number_of_cycles - self.number_of_equilibration_cycles)?;
         }
         for (key, frequency) in [
             ("RescaleFrequency", self.rescale_frequency),
@@ -503,7 +501,7 @@ impl SimulationInput {
         // A sampler that never samples reports zeros (averages) or NaN.
         // A run without production (equilibration only) samples nothing
         // by design.
-        let production = self.number_of_cycles - self.number_of_initialization_cycles;
+        let production = self.number_of_cycles - self.number_of_equilibration_cycles;
         for (on, key, frequency) in [
             (true, "AveragesFrequency", self.averages_frequency),
             (self.write_widom, "WidomFrequency", self.widom_frequency),

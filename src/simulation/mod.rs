@@ -7,7 +7,7 @@
 //! the normalized move probabilities; a molecular dynamics run steps
 //! the NVE integrator (`crate::md`) once per cycle instead. Then, once
 //! per cycle: during the
-//! initialization (equilibration) cycles the step adjustment
+//! equilibration cycles the step adjustment
 //! (`AdjustMoveSizes`) and an `equilibration` row (every
 //! `EquilibrationFrequency`-th); during the production cycles the
 //! sampling (each sampler every `<Name>Frequency`-th) and a `results` row (every
@@ -310,7 +310,7 @@ impl Dynamics {
     /// rescaling (every `RescaleFrequency`-th; the blow-up check restarts
     /// from the new total energy), in the production the NEMD.
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
-        let ninit = input.number_of_initialization_cycles;
+        let ninit = input.number_of_equilibration_cycles;
         let equilibration = cycle <= ninit;
         let dt = if equilibration {
             self.dt_equil
@@ -356,7 +356,7 @@ pub fn run(settings: &Settings) {
     let mut block = report::BlockAverages::new(&ens, input.print_frequency);
 
     let mut clock = std::time::Instant::now();
-    let ninit = input.number_of_initialization_cycles;
+    let ninit = input.number_of_equilibration_cycles;
     for cycle in 1..=input.number_of_cycles {
         let equilibration = cycle <= ninit;
         // A molecular dynamics cycle is one time step.

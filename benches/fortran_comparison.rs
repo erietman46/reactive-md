@@ -192,7 +192,7 @@ fn fortran_input(json: &str, case: &str) -> String {
          Box(1)   Box(2)\n\
          {}   {}\n",
         s.number_of_cycles,
-        s.number_of_initialization_cycles,
+        s.number_of_equilibration_cycles,
         comp.create_number_of_molecules,
         u.kelvin_to_reduced_temperature(s.external_temperature),
         u.angstrom_to_reduced_length(sys.maximum_displacement.unwrap_or(0.0)),

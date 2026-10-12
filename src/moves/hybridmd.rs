@@ -44,7 +44,7 @@ impl Ensemble {
     /// Adjust the hybrid time step of every box towards
     /// [`HYBRID_TARGET_ACCEPTANCE`], once its window holds more than
     /// [`HYBRID_MIN_TRIALS`] trials; the acceptance bounds it, so no
-    /// cap. Called in the initialization cycles only
+    /// cap. Called in the equilibration cycles only
     /// (`AdjustMoveSizes`): a time step that changed during the
     /// production would break detailed balance.
     pub fn adjust_hybrid_md(&mut self) {

@@ -47,7 +47,7 @@ amu. The smallest input:
   "Ensemble": "NVT",
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
-  "NumberOfInitializationCycles": 100,
+  "NumberOfEquilibrationCycles": 100,
   "Systems": [ { "BoxLengths": [23.4, 23.4, 23.4], "MaximumDisplacement": 0.5 } ],
   "Components": [ { "Name": "Ar", "CreateNumberOfMolecules": 256 } ]
 }
@@ -62,10 +62,10 @@ amu. The smallest input:
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | at least 100, the equilibration included; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
-| `NumberOfInitializationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
+| `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
-| `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the initialization cycles (molecular dynamics) |
-| `RescaleVelocities`, `RescaleFrequency` | `false`, 10 | molecular dynamics: rescale the velocities to `ExternalTemperature` every N initialization cycles (never in the production); NVE keeps the energy, so this sets the temperature the production runs at |
+| `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles (molecular dynamics) |
+| `RescaleVelocities`, `RescaleFrequency` | `false`, 10 | molecular dynamics: rescale the velocities to `ExternalTemperature` every N equilibration cycles (never in the production); NVE keeps the energy, so this sets the temperature the production runs at |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
@@ -176,7 +176,7 @@ Every output has a switch and a frequency:
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N production cycles |
-| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `equilibration`: the `results` columns, one row every N initialization cycles |
+| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `equilibration`: the `results` columns, one row every N equilibration cycles |
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `results`: one row every N production cycles |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group |
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
@@ -201,7 +201,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `equilibration.csv`, `results.csv` | the initialization and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
+| `equilibration.csv`, `results.csv` | the equilibration and the production cycles; per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
 | `averages.csv`, `widom.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `radial.csv`, `radial_long.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
@@ -246,7 +246,7 @@ The stdout report has the sections:
 
 - `Input`: the input record, as JSON;
 - `Initial State`;
-- `Equilibration`, after the initialization cycles: attempts,
+- `Equilibration`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
   adjusted (MD: the time step throughput);
 - `Production`: one line per `PrintFrequency` cycles - the cycle, then

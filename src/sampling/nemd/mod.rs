@@ -144,7 +144,7 @@ impl Nemd {
     /// # Panics
     ///
     /// eHEX: when the heat to remove exceeds the kinetic energy of the
-    /// sink slab (see [`ehex::exchange`]).
+    /// sink slab (see `ehex::exchange`).
     pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize) {
         let measuring = cycle > self.steady_state_cycles;
         let slabs = self.slabs(sys);

@@ -19,7 +19,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
-use crate::nemd::NemdMethod;
+use crate::sampling::nemd::NemdMethod;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
 
@@ -228,7 +228,7 @@ pub struct SimulationInput {
     pub components: Vec<ComponentInput>,
 }
 
-/// The NEMD of a run (`crate::nemd`): the box is cut into
+/// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
 /// `NumberOfSlabs` slabs along z, slab 0 the source and slab
 /// `NumberOfSlabs / 2` the sink.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]

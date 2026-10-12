@@ -348,7 +348,7 @@
       ]
     },
     "NemdInput": {
-      "description": "The NEMD of a run (`crate::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink.",
+      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink.",
       "type": "object",
       "properties": {
         "ExchangeFrequency": {

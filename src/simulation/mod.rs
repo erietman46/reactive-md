@@ -24,8 +24,8 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
-use crate::nemd::Nemd;
 use crate::sampling::Samplers;
+use crate::sampling::nemd::Nemd;
 use crate::system::Ensemble;
 use crate::units;
 
@@ -277,11 +277,11 @@ impl Dynamics {
     /// # Panics
     ///
     /// On NEMD in a box not elongated along z (see
-    /// [`crate::nemd::check_box`]): the box of the input or of the
+    /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
     /// restart file.
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
         if input.nemd.is_some() {
-            crate::nemd::check_box(ens.systems[0].box_.length());
+            crate::sampling::nemd::check_box(ens.systems[0].box_.length());
         }
         for sys in &mut ens.systems {
             sys.compute_forces();

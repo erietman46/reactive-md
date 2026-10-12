@@ -1,6 +1,6 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "Argon vapour-liquid coexistence in the Gibbs ensemble at 87.3 K - PROBLEMS: ExternalPressure is set, but only NPT uses it (ignored)",
+  "Description": "Argon vapour-liquid coexistence in the Gibbs ensemble at 87.3 K",
   "Ensemble": "Gibbs",
   "NumberOfCycles": 1000,
   "NumberOfInitializationCycles": 100,
@@ -16,14 +16,12 @@
     {
       "BoxLengths": [23.4, 23.4, 23.4],
       "ExternalTemperature": 87.3,
-      "ExternalPressure": 100000.0,
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 2.0
     },
     {
       "BoxLengths": [23.4, 23.4, 23.4],
       "ExternalTemperature": 87.3,
-      "ExternalPressure": 100000.0,
       "TranslationProbability": 0.5,
       "MaximumDisplacement": 2.0
     }

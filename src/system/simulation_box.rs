@@ -7,13 +7,13 @@
 #[inline]
 pub fn distance2(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
     let mut r2 = 0.0;
-    for k in 0..3 {
-        let half = 0.5 * bl[k];
-        let mut d = a[k] - b[k];
+    for dim in 0..3 {
+        let half = 0.5 * bl[dim];
+        let mut d = a[dim] - b[dim];
         if d > half {
-            d -= bl[k];
+            d -= bl[dim];
         } else if d < -half {
-            d += bl[k];
+            d += bl[dim];
         }
         debug_assert!(
             d.abs() <= half * (1.0 + 1e-12),
@@ -36,16 +36,16 @@ pub fn distance(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
 #[inline]
 pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
     let mut d = [0.0; 3];
-    for k in 0..3 {
-        let half = 0.5 * bl[k];
-        d[k] = a[k] - b[k];
-        if d[k] > half {
-            d[k] -= bl[k];
-        } else if d[k] < -half {
-            d[k] += bl[k];
+    for dim in 0..3 {
+        let half = 0.5 * bl[dim];
+        d[dim] = a[dim] - b[dim];
+        if d[dim] > half {
+            d[dim] -= bl[dim];
+        } else if d[dim] < -half {
+            d[dim] += bl[dim];
         }
         debug_assert!(
-            d[k].abs() <= half * (1.0 + 1e-12),
+            d[dim].abs() <= half * (1.0 + 1e-12),
             "a position outside the box"
         );
     }

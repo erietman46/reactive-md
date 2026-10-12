@@ -118,7 +118,9 @@ pub fn diff_percent(sim: f64, exact: f64) -> f64 {
 /// The state of the boxes: geometry, particles, density, running energy.
 pub fn print_state(ens: &Ensemble) {
     let mut t = BoxTable::new(ens.nbox());
-    t.of("box_length_A", ens, |s| s.box_.length());
+    for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+        t.of(&format!("box_{axis}_A"), ens, |s| s.box_.length()[k]);
+    }
     t.of("npart", ens, |s| s.npart() as f64);
     if ens.components.len() > 1 {
         for (species, c) in ens.components.iter().enumerate() {
@@ -234,6 +236,18 @@ pub fn print_timesteps(seconds: f64, cycles: usize) {
         cell(cycles as f64 * 3600.0 / seconds)
     );
     println!("wall_time_s          : {}", cell(seconds));
+}
+
+/// The first row of `table`, one `name : value` line per column.
+pub fn print_row_table(table: &Table) {
+    let width = table.names.iter().map(String::len).max().unwrap_or(0);
+    println!();
+    for (name, column) in table.names.iter().zip(&table.columns) {
+        println!(
+            "{name:<width$} : {}",
+            cell(column.first().copied().unwrap_or(f64::NAN))
+        );
+    }
 }
 
 /// The running block averages of the production, printed as a table

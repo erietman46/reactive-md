@@ -149,7 +149,7 @@ fn fortran_input(json: &str, case: &str) -> String {
     let box2 = s.systems.get(1).map_or(box1, |b| b.box_lengths[0]);
     let (radius, _) = VerletList::policy(
         lj.cutoff,
-        box1.min(box2),
+        [box1.min(box2); 3],
         sys.maximum_displacement.unwrap_or(0.0),
     );
     let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box1.powi(3);

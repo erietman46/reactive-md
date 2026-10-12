@@ -113,7 +113,7 @@ pub fn ensemble(
     temp: f64,
     seed: u32,
 ) -> Ensemble {
-    let mut ens = Ensemble::new(&vec![box_len; counts.len()], temp, seed, components);
+    let mut ens = Ensemble::new(&vec![[box_len; 3]; counts.len()], temp, seed, components);
     for (b, per_species) in counts.iter().enumerate() {
         let mut sites = lattice(per_species.iter().sum(), box_len).into_iter();
         for (species, &n) in per_species.iter().enumerate() {
@@ -137,7 +137,7 @@ pub fn liquid_box(npart: usize) -> f64 {
 pub fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
     let bl = ens.systems[0].box_.length();
     for p in &mut ens.systems[0].particles {
-        for c in &mut p.position {
+        for (c, bl) in p.position.iter_mut().zip(bl) {
             *c = (*c + (rng.random::<f64>() - 0.5) * amp).rem_euclid(bl);
         }
     }

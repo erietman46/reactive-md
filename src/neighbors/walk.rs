@@ -137,16 +137,16 @@ impl System {
 macro_rules! for_each_stencil_cell {
     ($list:expr, $position:expr, $bl:expr, |$c:ident| $body:block) => {{
         let list: &$crate::neighbors::VerletList = $list;
-        let nc = list.cell_nc as isize;
-        let reach = list.cell_reach as isize;
+        let [nx, ny, nz] = list.cell_nc.map(|n| n as isize);
+        let [rx, ry, rz] = list.cell_reach.map(|r| r as isize);
         let [cx, cy, cz] = list.cell_coords($position, $bl);
-        for dz in -reach..=reach {
-            let z = (cz + dz).rem_euclid(nc);
-            for dy in -reach..=reach {
-                let y = (cy + dy).rem_euclid(nc);
-                for dx in -reach..=reach {
-                    let x = (cx + dx).rem_euclid(nc);
-                    let $c = ((x * nc + y) * nc + z) as usize;
+        for dz in -rz..=rz {
+            let z = (cz + dz).rem_euclid(nz);
+            for dy in -ry..=ry {
+                let y = (cy + dy).rem_euclid(ny);
+                for dx in -rx..=rx {
+                    let x = (cx + dx).rem_euclid(nx);
+                    let $c = list.flat_cell([x, y, z]);
                     $body
                 }
             }

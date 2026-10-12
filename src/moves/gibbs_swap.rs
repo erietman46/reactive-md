@@ -49,7 +49,11 @@ impl Ensemble {
         let (virdel, udel) =
             self.systems[idel].epart(position, Some(ipart), species, WalkMode::Auto);
         let bl = self.systems[iadd].box_.length();
-        let new_position = [self.random() * bl, self.random() * bl, self.random() * bl];
+        let new_position = [
+            self.random() * bl[0],
+            self.random() * bl[1],
+            self.random() * bl[2],
+        ];
         let (viradd, uadd) = self.systems[iadd].epart(new_position, None, species, WalkMode::Auto);
 
         // The coordination penalty: the donor loses the particle's
@@ -152,7 +156,7 @@ mod tests {
         // Dilute and hot: every particle is in box 1 with probability
         // V1 / (V1 + V2) = 8/9, whatever its species.
         let mut s = ensemble(&[argon(), xenon()], &[&[40, 8], &[0, 0]], 200.0, 1.0e6, 5);
-        s.systems[1].box_ = SimulationBox::new(100.0);
+        s.systems[1].box_ = SimulationBox::new([100.0; 3]);
         let (mut sum, mut n) = (0.0, 0.0);
         for step in 0..200_000 {
             s.gibbs_swap();

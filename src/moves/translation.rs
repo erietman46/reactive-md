@@ -154,11 +154,11 @@ mod tests {
         // unwrapped position never jumps.
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 3);
         s.systems[0].translation.max_step = 1.5;
-        let mut last = s.systems[0].particles[0].unwrapped(8.0);
+        let mut last = s.systems[0].particles[0].unwrapped([8.0; 3]);
         for _ in 0..2000 {
             s.translation();
             let p = &s.systems[0].particles[0];
-            let now = p.unwrapped(8.0);
+            let now = p.unwrapped([8.0; 3]);
             for k in 0..3 {
                 assert!((now[k] - last[k]).abs() <= 1.5 + 1e-12);
                 assert!((0.0..8.0).contains(&p.position[k]));
@@ -227,7 +227,7 @@ mod tests {
                 s.translation();
                 if step >= 10_000 {
                     let p = &s.systems[0].particles;
-                    let r = distance(p[0].position, p[1].position, box_len);
+                    let r = distance(p[0].position, p[1].position, [box_len; 3]);
                     if r < far {
                         total += 1.0;
                         if r < near {

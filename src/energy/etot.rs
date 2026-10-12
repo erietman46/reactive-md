@@ -86,7 +86,7 @@ mod tests {
             mass: 2.0,
             force_field: ForceField::lennard_jones(4.0, 2.0, 3.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, &[a.clone(), b.clone()]);
+        let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, &[a.clone(), b.clone()]);
         s.systems[0].add_particle(a.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(b.make_particle([2.0, 0.0, 0.0], 1));
 
@@ -106,7 +106,7 @@ mod tests {
             mass: 39.948,
             force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
         };
-        let mut s = Ensemble::new(&[20.0], 1.0, 1, std::slice::from_ref(&component));
+        let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));
 
@@ -258,7 +258,7 @@ mod tests {
                     *c *= df;
                 }
             }
-            sys.box_.set_length(sys.box_.length() * df);
+            sys.box_.scale(df);
             // The total energy of the rescaled configuration, list vs
             // exact: the serviceability bound decides which tier
             // runs, the answer must not care.

@@ -25,6 +25,7 @@ use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
 use crate::sampling::Samplers;
+use crate::sampling::nemd::Nemd;
 use crate::system::Ensemble;
 use crate::units;
 
@@ -39,7 +40,7 @@ fn time_seed() -> u32 {
 /// The ensemble of the settings: the boxes, the components, the moves.
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
-    let lengths: Vec<f64> = input.systems.iter().map(|s| s.box_lengths[0]).collect();
+    let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
     let temperature = input.systems[0].external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
@@ -94,8 +95,7 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
         };
     let mut with_velocities = vec![false; nbox];
     for (b, read) in boxes.iter().enumerate() {
-        let box_len = read.length;
-        ens.systems[b].box_.set_length(box_len);
+        ens.systems[b].box_.set_length(read.length);
         for (i, (name, &position)) in read.names.iter().zip(&read.positions).enumerate() {
             let species = ens
                 .components
@@ -115,9 +115,10 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
         }
         ens.systems[b].wrap_positions();
         let max_cutoff = ens.systems[b].max_cutoff();
+        let shortest = ens.systems[b].box_.min_length();
         assert!(
-            box_len >= 2.0 * max_cutoff,
-            "Error RestartFile !!! The box {box_len} A of {file} is smaller than twice the cut-off {max_cutoff} A"
+            shortest >= 2.0 * max_cutoff,
+            "Error RestartFile !!! The shortest box edge {shortest} A of {file} is smaller than twice the cut-off {max_cutoff} A"
         );
         with_velocities[b] = read.velocities.is_some();
     }
@@ -259,6 +260,78 @@ fn md_step(ens: &mut Ensemble, dt: f64, conserved: &[f64], cycle: usize) {
     }
 }
 
+/// The state of a molecular dynamics run beyond the boxes: the time
+/// steps, the total energies the blow-up check holds the boxes to, and
+/// the NEMD of the production.
+struct Dynamics {
+    dt_equil: f64,
+    dt_prod: f64,
+    conserved: Vec<f64>,
+    nemd: Option<Nemd>,
+}
+
+impl Dynamics {
+    /// Compute the forces of the initial state (the integrator starts
+    /// from them) and take its total energies as the reference.
+    ///
+    /// # Panics
+    ///
+    /// On NEMD in a box not elongated along z (see
+    /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
+    /// restart file.
+    fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
+        // Molecular dynamics runs one box.
+        let nemd = input.systems[0].nemd.as_ref();
+        if nemd.is_some() {
+            crate::sampling::nemd::check_box(ens.systems[0].box_.length());
+        }
+        for sys in &mut ens.systems {
+            sys.compute_forces();
+        }
+        let dt_prod = input.time_step.unwrap_or_default();
+        Dynamics {
+            // The equilibration cycles may run their own time step.
+            dt_equil: input.equilibration_time_step.unwrap_or(dt_prod),
+            dt_prod,
+            conserved: ens.systems.iter().map(|s| s.etotal + s.ekin()).collect(),
+            nemd: nemd.map(|n| {
+                Nemd::new(
+                    n.method,
+                    n.number_of_slabs,
+                    n.exchange_frequency.unwrap_or(0),
+                    n.heat_rate.unwrap_or(0.0),
+                    n.steady_state_cycles,
+                )
+            }),
+        }
+    }
+
+    /// One cycle: a time step, then in the equilibration the velocity
+    /// rescaling (every `RescaleFrequency`-th; the blow-up check restarts
+    /// from the new total energy), in the production the NEMD.
+    fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
+        let ninit = input.number_of_initialization_cycles;
+        let equilibration = cycle <= ninit;
+        let dt = if equilibration {
+            self.dt_equil
+        } else {
+            self.dt_prod
+        };
+        md_step(ens, dt, &self.conserved, cycle);
+        if equilibration {
+            if input.rescale_velocities && cycle.is_multiple_of(input.rescale_frequency) {
+                let temperature = input.systems[0].external_temperature;
+                for (sys, h0) in ens.systems.iter_mut().zip(&mut self.conserved) {
+                    sys.rescale_velocities(temperature);
+                    *h0 = sys.etotal + sys.ekin();
+                }
+            }
+        } else if let Some(nemd) = &mut self.nemd {
+            nemd.step(&mut ens.systems[0], dt, cycle - ninit);
+        }
+    }
+}
+
 /// Run the simulation of `settings`.
 ///
 /// # Panics
@@ -274,33 +347,21 @@ pub fn run(settings: &Settings) {
     println!("{json}");
 
     let mut ens = initial_ensemble(settings, seed);
-    if md {
-        // The integrator starts from the forces of the initial state.
-        for sys in &mut ens.systems {
-            sys.compute_forces();
-        }
-    }
-    // The total energy NVE conserves, per box: the reference of the
-    // blow-up check.
-    let conserved: Vec<f64> = ens.systems.iter().map(|s| s.etotal + s.ekin()).collect();
+    let mut dynamics = md.then(|| Dynamics::new(input, &mut ens));
     report::header("Initial State");
     report::print_state(&ens);
 
     let mut output = create_output(input, &ens, json);
     let mut samplers = Samplers::new(input, &ens);
     let mut block = report::BlockAverages::new(&ens, input.print_frequency);
-    // A molecular dynamics cycle is one time step; the equilibration
-    // cycles run their own time step.
-    let dt_prod = input.time_step.unwrap_or_default();
-    let dt_equil = input.equilibration_time_step.unwrap_or(dt_prod);
 
     let mut clock = std::time::Instant::now();
     let ninit = input.number_of_initialization_cycles;
     for cycle in 1..=input.number_of_cycles {
         let equilibration = cycle <= ninit;
-        if md {
-            let dt = if equilibration { dt_equil } else { dt_prod };
-            md_step(&mut ens, dt, &conserved, cycle);
+        // A molecular dynamics cycle is one time step.
+        if let Some(dynamics) = &mut dynamics {
+            dynamics.cycle(&mut ens, input, cycle);
         } else {
             for _ in 0..20.max(ens.npart()) {
                 if let Some(mv) = ens.select_move() {
@@ -352,7 +413,14 @@ pub fn run(settings: &Settings) {
         println!("{line}");
     }
 
-    let tables = samplers.tables(&ens);
+    let mut tables = samplers.tables(&ens);
+    if let Some(nemd) = dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
+        nemd.finish(&mut ens.systems[0]);
+        let nemd_tables = nemd.tables(&ens.systems[0]);
+        report::header("NEMD");
+        report::print_row_table(&nemd_tables[1].1);
+        tables.extend(nemd_tables);
+    }
     report::header("Averages");
     let mut averages = report::BoxTable::new(ens.nbox());
     for (name, table) in &tables {
@@ -414,7 +482,7 @@ mod tests {
             (true, [[1.0e-3, 0.0, 0.0], [-2.0e-3, 0.0, 0.0]]),
             (false, [[0.0; 3]; 2]),
         ] {
-            let mut ens = Ensemble::new(&[8.0], 1.0, 1, &[lj()]);
+            let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
             let from_file = read_restart(&mut ens, &restart_file("velocities", with));
             assert_eq!(from_file, vec![with]);
             let sys = &ens.systems[0];
@@ -428,7 +496,7 @@ mod tests {
             .unwrap()
             .replace("LJ 1.5", "Xe 1.5");
         std::fs::write(&path, text).unwrap();
-        let mut ens = Ensemble::new(&[8.0], 1.0, 1, &[lj()]);
+        let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             read_restart(&mut ens, &path);
         }));

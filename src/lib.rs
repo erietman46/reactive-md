@@ -14,7 +14,7 @@
 //! | `energy`       | the energies of one particle and of a box, the forces (MD) |
 //! | `md`           | molecular dynamics: the NVE velocity-Verlet integrator     |
 //! | `moves`        | the trial moves (with the hybrid MC/MD move), the Metropolis test |
-//! | `sampling`     | the averages, Widom, radial and density histograms         |
+//! | `sampling`     | the averages, Widom, radial and density histograms; reverse NEMD (Müller-Plathe viscosity, eHEX thermal conductivity) |
 //! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |
 //! | `random`       | random integers, uniform and Gaussian draws                |
 //! | `units`        | the unit system and the reduced units                      |

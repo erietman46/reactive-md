@@ -5,6 +5,10 @@
   "NumberOfCycles": 10000,
   "NumberOfInitializationCycles": 1000,
   "TimeStep": 1.0,
+    "EquilibrationTimeStep": 0.5,
+  "ResultsFrequency": 1000,
+  "RadialFrequency": 5000,
+  "PrintFrequency": 1000,
   "Systems": [
     {
       "BoxLengths": [23.4, 23.4, 23.4],

@@ -304,12 +304,16 @@ fn every_check_names_its_key() {
         ),
         (r#"{ "RestartFile": "coordold" }"#, "Error RestartFile !!!"),
         (
-            r#"{ "Systems": [ { "BoxLengths": [8.0, 8.0, 9.0] } ] }"#,
-            "Error BoxLengths !!! Only cubic",
+            r#"{ "Systems": [ { "BoxLengths": [4.0, 4.0, 4.0] } ] }"#,
+            "Error BoxLengths !!! The shortest edge 4",
         ),
         (
-            r#"{ "Systems": [ { "BoxLengths": [4.0, 4.0, 4.0] } ] }"#,
-            "Error BoxLengths !!! The box 4",
+            r#"{ "Systems": [ { "BoxLengths": [8.0, 4.9, 30.0] } ] }"#,
+            "Error BoxLengths !!! The shortest edge 4.9",
+        ),
+        (
+            r#"{ "Systems": [ { "BoxLengths": [8.0, -8.0, 8.0] } ] }"#,
+            "Error BoxLengths !!! The shortest edge -8",
         ),
         (
             r#"{ "Systems": [ { "ExternalTemperature": -0.7 } ] }"#,
@@ -438,6 +442,101 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
 }
 
 #[test]
+fn nemd_and_the_rescaling_are_checked() {
+    let md_with = |extra: &str| {
+        let mut input: serde_json::Value = serde_json::from_str(MD).unwrap();
+        merge(&mut input, &serde_json::from_str(extra).unwrap());
+        input.to_string()
+    };
+    let mp = r#"{ "RescaleVelocities": true, "Systems": [ { "Nemd": { "Method": "muller-plathe", "ExchangeFrequency": 20 } } ] }"#;
+    let s = settings(&md_with(mp));
+    let nemd = s.input.systems[0].nemd.as_ref().unwrap();
+    assert_eq!(nemd.method, NemdMethod::MullerPlathe);
+    assert_eq!((nemd.number_of_slabs, nemd.steady_state_cycles), (20, 0));
+    assert!(s.input.rescale_velocities);
+    assert_eq!(s.input.rescale_frequency, 10);
+    // The record keeps both: they are settings of the run.
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert_eq!(record["Systems"][0]["Nemd"]["Method"], "MullerPlathe");
+    assert_eq!(record["RescaleFrequency"], 10);
+    let s = settings(&md_with(
+        r#"{ "Systems": [ { "Nemd": { "Method": "ehex", "HeatRate": 0.5 } } ] }"#,
+    ));
+    assert_eq!(
+        s.input.systems[0].nemd.as_ref().unwrap().method,
+        NemdMethod::Ehex
+    );
+    let record: serde_json::Value = serde_json::from_str(&settings(MD).input.record(1)).unwrap();
+    assert!(
+        record.get("RescaleVelocities").is_none() && record["Systems"][0].get("Nemd").is_none()
+    );
+    for (text, needle) in [
+        (
+            nvt_with(r#"{ "RescaleVelocities": true }"#),
+            "Error RescaleVelocities !!! Needs molecular dynamics",
+        ),
+        (
+            nvt_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }"#),
+            "Error Nemd !!! Needs molecular dynamics",
+        ),
+        (
+            md_with(r#"{ "RescaleVelocities": true, "RescaleFrequency": 0 }"#),
+            "Error RescaleFrequency !!!",
+        ),
+        (
+            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe" } } ] }"#),
+            "Error ExchangeFrequency !!! MullerPlathe needs",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 0 } } ] }"#,
+            ),
+            "Error ExchangeFrequency !!! Must be at least 1",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 5, "HeatRate": 1.0 } } ] }"#,
+            ),
+            "Error HeatRate !!! Only eHEX",
+        ),
+        (
+            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX" } } ] }"#),
+            "Error HeatRate !!! eHEX needs",
+        ),
+        (
+            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": -1.0 } } ] }"#),
+            "Error HeatRate !!! Must be positive",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "ExchangeFrequency": 5 } } ] }"#,
+            ),
+            "Error ExchangeFrequency !!! Only MullerPlathe",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 7 } } ] }"#,
+            ),
+            "Error NumberOfSlabs !!!",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 4 } } ] }"#,
+            ),
+            "Error NumberOfSlabs !!!",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "SteadyStateCycles": 900 } } ] }"#,
+            ),
+            "Error SteadyStateCycles !!! Must be below the 900 production cycles",
+        ),
+    ] {
+        expect_error(&text, needle);
+    }
+}
+
+#[test]
 fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
     // Molecular dynamics: the time step is a setting of the run, the
     // trial moves are not (even when the input sets them).
@@ -555,6 +654,14 @@ fn example_inputs_validate() {
         (
             "hybrid-mixture",
             include_str!("../../examples/hybrid-mixture.json"),
+        ),
+        (
+            "nemd-viscosity",
+            include_str!("../../examples/nemd-viscosity.json"),
+        ),
+        (
+            "nemd-conductivity",
+            include_str!("../../examples/nemd-conductivity.json"),
         ),
     ] {
         let input: SimulationInput =

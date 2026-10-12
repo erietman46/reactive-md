@@ -1,0 +1,157 @@
+//! The enhanced heat exchange (eHEX) of Wirnsberger, Frenkel and
+//! Dellago (J. Chem. Phys. 143, 124104, 2015), as LAMMPS `fix ehex`
+//! applies it at the end of a velocity-Verlet step.
+//!
+//! The kinetic energy is carried in amu Angstrom^2 / fs^2 (`m v^2 / 2`
+//! with the velocities in Angstrom / fs); the heat rate and the forces
+//! arrive in Kelvin / fs and Kelvin / Angstrom and are converted.
+
+use crate::system::{System, wrap_into_box};
+use crate::units;
+
+/// One Kelvin in amu Angstrom^2 / fs^2: `kB / (amu (Angstrom / fs)^2)`.
+fn kelvin_in_internal() -> f64 {
+    units::KB / (units::AMU * (units::ANGSTROM / units::FS).powi(2))
+}
+
+/// Add `heat_rate * dt` (Kelvin; negative removes) to the kinetic energy
+/// of slab `slab` (`slabs`: the slab of every particle) relative to its
+/// centre of mass: every velocity becomes `v_cm + xi (v - v_cm)` with
+/// `xi^2 = 1 + heat_rate dt / K_rel`, so the momentum of the slab is
+/// kept. Before the scaling every position moves by `-dt^3 eps_i`, the
+/// correction of Eq. (20) of the paper (with the forces of the step's
+/// end), which removes the energy drift of plain HEX.
+///
+/// # Panics
+///
+/// When the slab is empty, or the heat to remove exceeds its kinetic
+/// energy relative to the centre of mass (`xi^2 < 0`), or the scaling
+/// is out of hand (`xi^2 > 100`) - as `fix ehex` stops.
+pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, dt: f64) {
+    let c = kelvin_in_internal();
+    let members: Vec<usize> = (0..sys.npart()).filter(|&i| slabs[i] == slab).collect();
+    let mut mass = 0.0;
+    let mut momentum = [0.0; 3];
+    let mut kinetic = 0.0;
+    let mut force = [0.0; 3];
+    let mut force_velocity = 0.0;
+    for &i in &members {
+        let (p, f) = (&sys.particles[i], sys.force[i]);
+        mass += p.mass;
+        for k in 0..3 {
+            momentum[k] += p.mass * p.velocity[k];
+            force[k] += f[k];
+            force_velocity += f[k] * p.velocity[k];
+            kinetic += 0.5 * p.mass * p.velocity[k] * p.velocity[k];
+        }
+    }
+    assert!(
+        mass > 0.0,
+        "Error eHEX !!! Slab {slab} holds no particle; use fewer slabs (NumberOfSlabs)"
+    );
+    let vcm = momentum.map(|p| p / mass);
+    let kinetic_rel = kinetic - 0.5 * mass * vcm.iter().map(|v| v * v).sum::<f64>();
+    // sum_i f_i . (v_i - v_cm), in amu Angstrom^2 / fs^3.
+    let sfv = c * (force_velocity - (0..3).map(|k| vcm[k] * force[k]).sum::<f64>());
+    let rate = c * heat_rate;
+    let escale = 1.0 + rate * dt / kinetic_rel;
+    assert!(
+        (0.0..=100.0).contains(&escale),
+        "Error eHEX !!! The kinetic energy scale {escale} of slab {slab} is out of range (0 to 100): lower the heat rate (HeatRate) or use fewer slabs"
+    );
+    let xi = escale.sqrt();
+    // The acceleration of the slab's centre of mass.
+    let a_cm = force.map(|f| units::acceleration(f, mass));
+    let bl = sys.box_.length();
+    let dt3 = dt * dt * dt;
+    for &i in &members {
+        let f = sys.force[i];
+        let p = &mut sys.particles[i];
+        let mut shift = [0.0; 3];
+        for k in 0..3 {
+            let a = units::acceleration(f[k], p.mass);
+            let eps = rate / (2.0 * kinetic_rel * kinetic_rel)
+                * (p.velocity[k] - vcm[k])
+                * (rate / 48.0 + sfv / 6.0)
+                - rate / (12.0 * kinetic_rel) * (a - a_cm[k]);
+            shift[k] = -dt3 * eps;
+            p.position[k] += shift[k];
+            p.velocity[k] = vcm[k] + xi * (p.velocity[k] - vcm[k]);
+        }
+        wrap_into_box(&mut p.position, &mut p.image, bl);
+        let distance = shift.iter().map(|s| s * s).sum::<f64>().sqrt();
+        sys.note_accepted_move(i, distance);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::testing::{argon, ensemble, jitter};
+    use rand_mt::Mt;
+
+    #[test]
+    fn the_slab_gains_the_heat_and_keeps_its_momentum() {
+        let mut ens = ensemble(&[argon()], &[&[64]], 20.0, 87.3, 7);
+        jitter(&mut ens, &mut Mt::new(3), 1.0);
+        ens.init_velocities();
+        let sys = &mut ens.systems[0];
+        sys.compute_forces();
+        // Two slabs along z: the lower and the upper half.
+        let slabs: Vec<usize> = sys
+            .particles
+            .iter()
+            .map(|p| usize::from(p.position[2] >= 10.0))
+            .collect();
+        let of_slab = |sys: &System, s: usize| {
+            let mut momentum = [0.0; 3];
+            let mut kinetic = 0.0;
+            for (p, _) in sys.particles.iter().zip(&slabs).filter(|(_, x)| **x == s) {
+                for (m, v) in momentum.iter_mut().zip(p.velocity) {
+                    *m += p.mass * v;
+                }
+                kinetic += units::kinetic_kelvin(p.mass, p.velocity);
+            }
+            (momentum, kinetic)
+        };
+        let (p0, k0) = of_slab(sys, 0);
+        let (q0, l0) = of_slab(sys, 1);
+        let (heat, dt) = (0.05, 4.0);
+        exchange(sys, &slabs, 0, heat, dt);
+        exchange(sys, &slabs, 1, -heat, dt);
+        let (p1, k1) = of_slab(sys, 0);
+        let (q1, l1) = of_slab(sys, 1);
+        // The kinetic energy relative to the centre of mass gains exactly
+        // heat dt (the centre-of-mass part is kept), the other slab loses it.
+        assert!((k1 - k0 - heat * dt).abs() < 1e-9 * k0, "{k0} -> {k1}");
+        assert!((l1 - l0 + heat * dt).abs() < 1e-9 * l0, "{l0} -> {l1}");
+        for k in 0..3 {
+            assert!((p1[k] - p0[k]).abs() < 1e-15 && (q1[k] - q0[k]).abs() < 1e-15);
+        }
+    }
+
+    #[test]
+    fn removing_more_than_the_slab_holds_stops() {
+        let mut ens = ensemble(&[argon()], &[&[8]], 20.0, 87.3, 7);
+        ens.init_velocities();
+        let sys = &mut ens.systems[0];
+        sys.compute_forces();
+        let kinetic: f64 = sys
+            .particles
+            .iter()
+            .map(|p| units::kinetic_kelvin(p.mass, p.velocity))
+            .sum();
+        let slabs = vec![0; 8];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            exchange(sys, &slabs, 0, -2.0 * kinetic, 1.0);
+        }));
+        let message = result.unwrap_err();
+        let message = message.downcast_ref::<String>().unwrap();
+        assert!(message.starts_with("Error eHEX !!!"), "{message}");
+        // An empty slab stops as well.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            exchange(sys, &slabs, 1, 1.0, 1.0);
+        }));
+        assert!(result.is_err());
+    }
+}

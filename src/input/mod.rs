@@ -19,6 +19,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
+use crate::sampling::nemd::NemdMethod;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +33,14 @@ fn one() -> usize {
 
 fn unit_weight() -> f64 {
     1.0
+}
+
+fn ten() -> usize {
+    10
+}
+
+fn twenty() -> usize {
+    20
 }
 
 fn print_frequency() -> usize {
@@ -80,6 +89,17 @@ pub struct SimulationInput {
     /// (MolecularDynamics); absent: `TimeStep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equilibration_time_step: Option<f64>,
+    /// Rescale the velocities to `ExternalTemperature` every
+    /// `RescaleFrequency` initialization cycles (MolecularDynamics): NVE
+    /// conserves the energy, so the equilibration sets the temperature
+    /// the production keeps (a NEMD run needs it). Never in the
+    /// production. Default `false`.
+    #[serde(default)]
+    pub rescale_velocities: bool,
+    /// The initialization cycles between two velocity rescalings.
+    /// Default 10.
+    #[serde(default = "ten")]
+    pub rescale_frequency: usize,
     /// The seed of the MT19937 random number generator; absent: from the
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,13 +223,84 @@ pub struct SimulationInput {
     pub components: Vec<ComponentInput>,
 }
 
+/// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
+/// `NumberOfSlabs` slabs along z, slab 0 the source and slab
+/// `NumberOfSlabs / 2` the sink.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct NemdInput {
+    /// `MullerPlathe` (the shear viscosity: x momentum exchanged, its
+    /// gradient along z) or `eHEX` (the thermal conductivity: heat
+    /// exchanged, the temperature gradient along z).
+    pub method: NemdMethod,
+    /// The slabs along z: even, at least 6 (each half keeps two slabs
+    /// for the gradient besides the source and the sink). Default 20.
+    #[serde(default = "twenty")]
+    pub number_of_slabs: usize,
+    /// The time steps between two momentum exchanges (MullerPlathe
+    /// only, mandatory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange_frequency: Option<usize>,
+    /// The heat added to the source and removed from the sink per time
+    /// unit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,
+    /// mandatory; 1 K/fs is 1.380649e-8 W).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heat_rate: Option<f64>,
+    /// The first production cycles: the method acts, building the
+    /// steady state, but nothing is measured. Default 0.
+    #[serde(default)]
+    pub steady_state_cycles: usize,
+}
+
+impl NemdInput {
+    /// Check the settings for a run of `production` production cycles.
+    fn validate(&self, production: usize) -> Result<(), String> {
+        if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
+            return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
+        }
+        match self.method {
+            NemdMethod::MullerPlathe => {
+                let frequency = self.exchange_frequency.ok_or_else(|| {
+                    "Error ExchangeFrequency !!! MullerPlathe needs the time steps between two exchanges".to_string()
+                })?;
+                if frequency < 1 {
+                    return Err("Error ExchangeFrequency !!! Must be at least 1".to_string());
+                }
+                if self.heat_rate.is_some() {
+                    return Err("Error HeatRate !!! Only eHEX exchanges heat".to_string());
+                }
+            }
+            NemdMethod::Ehex => {
+                let rate = self.heat_rate.ok_or_else(|| {
+                    "Error HeatRate !!! eHEX needs the heat rate in K/fs".to_string()
+                })?;
+                if !rate.is_finite() || rate <= 0.0 {
+                    return Err("Error HeatRate !!! Must be positive".to_string());
+                }
+                if self.exchange_frequency.is_some() {
+                    return Err(
+                        "Error ExchangeFrequency !!! Only MullerPlathe exchanges momentum"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        if self.steady_state_cycles >= production {
+            return Err(format!(
+                "Error SteadyStateCycles !!! Must be below the {production} production cycles"
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// One box and the trial moves within it. The move probabilities of all
 /// boxes and the Gibbs moves are relative weights, normalized by their
 /// sum.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
-    /// The edges of the box in Angstrom; only cubic boxes.
+    /// The edges of the box along x, y and z in Angstrom (a cuboid).
     pub box_lengths: [f64; 3],
     /// The temperature in Kelvin, equal in all boxes.
     pub external_temperature: f64,
@@ -255,6 +346,11 @@ pub struct SystemInput {
     /// volume.
     #[serde(default)]
     pub maximum_volume_change: f64,
+    /// Reverse non-equilibrium molecular dynamics in the production of
+    /// this box (MolecularDynamics, NVE): the shear viscosity
+    /// (Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nemd: Option<NemdInput>,
 }
 
 /// One particle species.
@@ -376,7 +472,17 @@ impl SimulationInput {
                 return Err("Error EquilibrationTimeStep !!! Must be positive".to_string());
             }
         }
+        if self.rescale_velocities && !md {
+            return Err("Error RescaleVelocities !!! Needs molecular dynamics".to_string());
+        }
+        for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
+            if !md {
+                return Err("Error Nemd !!! Needs molecular dynamics".to_string());
+            }
+            nemd.validate(self.number_of_cycles - self.number_of_initialization_cycles)?;
+        }
         for (key, frequency) in [
+            ("RescaleFrequency", self.rescale_frequency),
             ("PrintFrequency", self.print_frequency),
             ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),
@@ -431,13 +537,11 @@ impl SimulationInput {
             .fold(0.0, f64::max);
         let temperature = self.systems[0].external_temperature;
         for sys in &self.systems {
-            let [x, y, z] = sys.box_lengths;
-            if !(x == y && y == z) {
-                return Err("Error BoxLengths !!! Only cubic boxes are supported".to_string());
-            }
-            if self.initialize_from_scratch && x < 2.0 * max_cutoff {
+            let volume: f64 = sys.box_lengths.iter().product();
+            let shortest = sys.box_lengths.into_iter().fold(f64::INFINITY, f64::min);
+            if self.initialize_from_scratch && (shortest.is_nan() || shortest < 2.0 * max_cutoff) {
                 return Err(format!(
-                    "Error BoxLengths !!! The box {x} A is smaller than twice the cut-off {max_cutoff} A"
+                    "Error BoxLengths !!! The shortest edge {shortest} A is smaller than twice the cut-off {max_cutoff} A"
                 ));
             }
             if sys.external_temperature.is_nan() || sys.external_temperature <= 0.0 {
@@ -495,17 +599,16 @@ impl SimulationInput {
                     }
                 }
             }
-            if sys.maximum_volume_change > 0.4 * x.powi(3) {
+            if sys.maximum_volume_change > 0.4 * volume {
                 return Err(format!(
-                    "Error MaximumVolumeChange !!! At most 40% of the box volume {} A^3",
-                    x.powi(3)
+                    "Error MaximumVolumeChange !!! At most 40% of the box volume {volume} A^3"
                 ));
             }
         }
         let smallest = self
             .systems
             .iter()
-            .map(|s| s.box_lengths[0].powi(3))
+            .map(|s| s.box_lengths.iter().product::<f64>())
             .fold(f64::INFINITY, f64::min);
         if self.gibbs_maximum_volume_change > 0.4 * smallest {
             return Err(format!(
@@ -649,6 +752,10 @@ impl SimulationInput {
         let md = input.simulation_type == SimulationType::MolecularDynamics;
         for (used, keys) in [
             (md, &["TimeStep", "EquilibrationTimeStep"][..]),
+            (
+                md && input.rescale_velocities,
+                &["RescaleVelocities", "RescaleFrequency"][..],
+            ),
             (!md, &["AdjustMoveSizes"][..]),
         ] {
             if !used {

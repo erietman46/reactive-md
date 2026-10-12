@@ -1,0 +1,83 @@
+//! The momentum exchange of Müller-Plathe (J. Chem. Phys. 106, 6082,
+//! 1997, in the unequal-mass form of LAMMPS `fix viscosity`).
+
+use crate::system::System;
+
+/// Exchange x momentum between the particle of slab `source` with the
+/// largest positive vx and the particle of slab `sink` with the most
+/// negative vx (`slabs`: the slab of every particle), as an elastic
+/// collision along x: `v' = 2 v_cm - v` for both, which keeps the total
+/// momentum and kinetic energy for any two masses. Returns the x
+/// momentum moved into the sink in amu Angstrom / fs (0: a slab had no
+/// candidate).
+pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize) -> f64 {
+    let mut fast: Option<usize> = None;
+    let mut slow: Option<usize> = None;
+    for (i, (p, &s)) in sys.particles.iter().zip(slabs).enumerate() {
+        let vx = p.velocity[0];
+        if s == source && vx > 0.0 && fast.is_none_or(|j| vx > sys.particles[j].velocity[0]) {
+            fast = Some(i);
+        }
+        if s == sink && vx < 0.0 && slow.is_none_or(|j| vx < sys.particles[j].velocity[0]) {
+            slow = Some(i);
+        }
+    }
+    let (Some(i), Some(j)) = (fast, slow) else {
+        return 0.0;
+    };
+    let (mi, vi) = (sys.particles[i].mass, sys.particles[i].velocity[0]);
+    let (mj, vj) = (sys.particles[j].mass, sys.particles[j].velocity[0]);
+    let vcm = (mi * vi + mj * vj) / (mi + mj);
+    sys.particles[i].velocity[0] = 2.0 * vcm - vi;
+    sys.particles[j].velocity[0] = 2.0 * vcm - vj;
+    // What the source particle lost, the sink particle gained.
+    2.0 * mi * (vi - vcm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::testing::{argon, ensemble};
+    use crate::units::kinetic_kelvin;
+
+    #[test]
+    fn the_exchange_keeps_momentum_and_energy_for_unequal_masses() {
+        let mut ens = ensemble(&[argon()], &[&[4]], 20.0, 87.3, 1);
+        let sys = &mut ens.systems[0];
+        // Slab 0: a fast and a slower argon; slab 1: a heavy particle
+        // moving backwards and one moving forwards.
+        let setup = [
+            (39.948, [0.004, 0.001, 0.0]),
+            (39.948, [0.002, 0.0, 0.0]),
+            (131.29, [-0.003, 0.0, 0.002]),
+            (131.29, [0.001, 0.0, 0.0]),
+        ];
+        for (p, (m, v)) in sys.particles.iter_mut().zip(setup) {
+            (p.mass, p.velocity) = (m, v);
+        }
+        let momentum =
+            |sys: &System| -> f64 { sys.particles.iter().map(|p| p.mass * p.velocity[0]).sum() };
+        let energy = |sys: &System| -> f64 {
+            sys.particles
+                .iter()
+                .map(|p| kinetic_kelvin(p.mass, p.velocity))
+                .sum()
+        };
+        let (p0, e0) = (momentum(sys), energy(sys));
+        let moved = exchange(sys, &[0, 0, 1, 1], 0, 1);
+        assert!((momentum(sys) - p0).abs() < 1e-15);
+        assert!((energy(sys) - e0).abs() < 1e-12 * e0);
+        // The fastest of slab 0 and the most negative of slab 1 swapped;
+        // the other two and the y, z components are untouched.
+        let vcm = (39.948 * 0.004 - 131.29 * 0.003) / (39.948 + 131.29);
+        assert!((sys.particles[0].velocity[0] - (2.0 * vcm - 0.004)).abs() < 1e-15);
+        assert!((sys.particles[2].velocity[0] - (2.0 * vcm + 0.003)).abs() < 1e-15);
+        assert_eq!(sys.particles[0].velocity[1..], [0.001, 0.0]);
+        assert_eq!(sys.particles[1].velocity, [0.002, 0.0, 0.0]);
+        assert_eq!(sys.particles[3].velocity, [0.001, 0.0, 0.0]);
+        let gained = 131.29 * (sys.particles[2].velocity[0] + 0.003);
+        assert!(moved > 0.0 && (moved - gained).abs() < 1e-15);
+        // No forward particle in the source: nothing to exchange.
+        assert_eq!(exchange(sys, &[1, 1, 0, 0], 1, 0), 0.0);
+    }
+}

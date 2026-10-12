@@ -36,7 +36,7 @@ impl Radial {
         let sys = &ens.systems[0];
         let rmax = match range {
             RadialRange::Cutoff => sys.max_cutoff(),
-            RadialRange::HalfBox => 0.5 * sys.box_.length(),
+            RadialRange::HalfBox => 0.5 * sys.box_.min_length(),
         };
         Radial {
             range,
@@ -157,7 +157,7 @@ mod tests {
                     if distance(
                         sys.particles[i].position,
                         sys.particles[j].position,
-                        box_len,
+                        [box_len; 3],
                     ) < 8.5
                     {
                         expected += 2.0;

@@ -1,7 +1,7 @@
 //! Coordinate files through molio: extended XYZ (`.xyz`, `.extxyz`) or
 //! PDB (`.pdb`), the format from the extension; a restart also reads
 //! the `final_state` group of the `output.h5` of a previous run
-//! (`io::h5`). Every file holds one box (its edge in the XYZ `Lattice`
+//! (`io::h5`). Every file holds one box (its edges in the XYZ `Lattice`
 //! entry or the PDB `CRYST1` record); the Gibbs ensemble writes one
 //! file per box (`coordold_1.xyz`, `coordold_2.xyz`). The atom names
 //! are the component names.
@@ -73,8 +73,8 @@ pub fn coord_file(file: &str, ibox: usize, nbox: usize) -> String {
 /// One box of a coordinate file.
 #[derive(Debug, PartialEq)]
 pub struct CoordinateBox {
-    /// The edge of the cubic box in Angstrom.
-    pub length: f64,
+    /// The box edges along x, y and z in Angstrom.
+    pub length: [f64; 3],
     /// The atom names: the component names.
     pub names: Vec<String>,
     pub positions: Vec<[f64; 3]>,
@@ -87,14 +87,12 @@ pub struct CoordinateBox {
     pub images: Option<Vec<[i32; 3]>>,
 }
 
-/// Read one box (the cell must be cubic).
+/// Read one box (the cell must be rectangular).
 ///
 /// # Errors
 ///
 /// `Error ... !!!` for an unreadable file, no frame, no cell or a
-/// non-cubic cell.
-// The cell must be a cube, not close to one.
-#[allow(clippy::float_cmp)]
+/// triclinic cell.
 pub fn read_box(path: &str) -> Result<CoordinateBox, String> {
     let mut trajectory = Trajectory::open_with_format(path, FileFormat::of(path)?)
         .map_err(|e| format!("Error Opening {path} !!! {e}"))?;
@@ -107,13 +105,12 @@ pub fn read_box(path: &str) -> Result<CoordinateBox, String> {
             "Error Box !!! No unit cell found in {path} (the XYZ Lattice entry or the PDB CRYST1 record)"
         ));
     }
-    let lengths = frame.cell().lengths();
-    let (x, y, z) = (lengths[0], lengths[1], lengths[2]);
-    if !(x == y && y == z) {
+    if frame.cell().shape == CellShape::Triclinic {
         return Err(format!(
-            "Error Box !!! Only cubic boxes are supported in {path}"
+            "Error Box !!! Only rectangular boxes (all angles 90 degrees) are supported in {path}"
         ));
     }
+    let lengths = frame.cell().lengths();
     // The XYZ reader stores the label in `symbol`, the PDB reader in `name`.
     let names = frame
         .topology()
@@ -140,7 +137,7 @@ pub fn read_box(path: &str) -> Result<CoordinateBox, String> {
         })
         .collect();
     Ok(CoordinateBox {
-        length: x,
+        length: [lengths[0], lengths[1], lengths[2]],
         names,
         positions: frame.positions().clone(),
         velocities,
@@ -156,10 +153,10 @@ pub fn read_box(path: &str) -> Result<CoordinateBox, String> {
 pub fn write_box(
     path: &str,
     names: &[String],
-    box_len: f64,
+    box_len: [f64; 3],
     positions: &[[f64; 3]],
 ) -> Result<(), String> {
-    TrajectoryFile::create(path)?.write_frame([box_len; 3], positions, names)
+    TrajectoryFile::create(path)?.write_frame(box_len, positions, names)
 }
 
 /// A movie file: one frame after the other.
@@ -241,9 +238,18 @@ mod tests {
         for (ext, tol) in [("xyz", 1e-6), ("extxyz", 1e-6), ("pdb", 1e-3)] {
             let path = temp_path(&format!("roundtrip.{ext}"));
             let positions = [[1.5, 2.5, 3.5], [4.0, 0.5, 7.25], [7.9, 7.9, 0.1]];
-            write_box(&path, &names(&["Ar", "Xe", "Ar"]), 8.0, &positions).unwrap();
+            write_box(
+                &path,
+                &names(&["Ar", "Xe", "Ar"]),
+                [8.0, 9.0, 10.0],
+                &positions,
+            )
+            .unwrap();
             let read = read_box(&path).unwrap();
-            assert_eq!((read.length, read.names), (8.0, names(&["Ar", "Xe", "Ar"])));
+            assert_eq!(
+                (read.length, read.names),
+                ([8.0, 9.0, 10.0], names(&["Ar", "Xe", "Ar"]))
+            );
             for (got, want) in read.positions.iter().zip(&positions) {
                 for (g, w) in got.iter().zip(want) {
                     assert!((g - w).abs() < tol, "{ext}");
@@ -253,20 +259,20 @@ mod tests {
         }
         // An empty box.
         let path = temp_path("empty.xyz");
-        write_box(&path, &[], 6.5, &[]).unwrap();
+        write_box(&path, &[], [6.5; 3], &[]).unwrap();
         let empty = read_box(&path).unwrap();
-        assert_eq!((empty.length, empty.positions.len()), (6.5, 0));
+        assert_eq!((empty.length, empty.positions.len()), ([6.5; 3], 0));
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn the_files_carry_the_box() {
         let path = temp_path("box.xyz");
-        write_box(&path, &names(&["LJ"]), 8.0, &[[1.0, 2.0, 3.0]]).unwrap();
+        write_box(&path, &names(&["LJ"]), [8.0; 3], &[[1.0, 2.0, 3.0]]).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.lines().nth(1).unwrap().contains("Lattice="), "{text}");
         let path = temp_path("box.pdb");
-        write_box(&path, &names(&["LJ"]), 8.0, &[[1.0, 2.0, 3.0]]).unwrap();
+        write_box(&path, &names(&["LJ"]), [8.0; 3], &[[1.0, 2.0, 3.0]]).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("CRYST1    8.000    8.000    8.000"), "{text}");
     }
@@ -275,21 +281,24 @@ mod tests {
     fn bad_files_are_clear_errors() {
         // No cell.
         let path = temp_path("nocell.pdb");
-        write_box(&path, &names(&["LJ"]), 8.0, &[[1.0, 2.0, 3.0]]).unwrap();
+        write_box(&path, &names(&["LJ"]), [8.0; 3], &[[1.0, 2.0, 3.0]]).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let without: Vec<&str> = text.lines().filter(|l| !l.starts_with("CRYST1")).collect();
         std::fs::write(&path, without.join("\n")).unwrap();
         assert!(read_box(&path).unwrap_err().contains("No unit cell found"));
-        // A non-cubic cell.
-        let path = temp_path("noncubic.xyz");
+        // A triclinic cell.
+        let path = temp_path("triclinic.xyz");
         let mut frame = Frame::new();
-        frame.set_unit_cell(UnitCell::new_from_lengths([8.0, 9.0, 8.0].into()));
+        frame.set_unit_cell(
+            UnitCell::new_from_lengths_angles([8.0, 9.0, 8.0].into(), [90.0, 80.0, 90.0].into())
+                .unwrap(),
+        );
         frame.add_atom(Atom::new("LJ"), [1.0, 1.0, 1.0]);
         Trajectory::create_with_format(&path, FormatKind::XYZ)
             .unwrap()
             .write(&frame)
             .unwrap();
-        assert!(read_box(&path).unwrap_err().contains("cubic"));
+        assert!(read_box(&path).unwrap_err().contains("rectangular"));
         // A missing file and an unknown extension.
         assert!(
             read_box(&temp_path("missing.xyz"))
@@ -322,7 +331,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         // A plain XYZ (and a PDB) carries no velocities.
         let path = temp_path("plain.xyz");
-        write_box(&path, &names(&["Ar"]), 8.0, &[[1.0; 3]]).unwrap();
+        write_box(&path, &names(&["Ar"]), [8.0; 3], &[[1.0; 3]]).unwrap();
         assert_eq!(read_box(&path).unwrap().velocities, None);
         let _ = std::fs::remove_file(&path);
     }

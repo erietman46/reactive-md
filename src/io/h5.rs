@@ -49,8 +49,10 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
             .map_err(|_| format!("Error RestartFile !!! {path} has no {group} group"))?
             .attrs()
             .map_err(|e| format!("Error Reading {group} !!! {e}"))?;
+        // A scalar edge: a cubic box written before the cuboid boxes.
         let length = match attrs.get("box_length_A") {
-            Some(AttrValue::F64(x)) => *x,
+            Some(AttrValue::F64(x)) => [*x; 3],
+            Some(AttrValue::F64Array(x)) if x.len() == 3 => [x[0], x[1], x[2]],
             _ => return Err(format!("Error RestartFile !!! {group} has no box_length_A")),
         };
         let names = file

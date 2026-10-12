@@ -239,6 +239,48 @@ fn npt_and_gibbs_change_their_volumes() {
 }
 
 #[test]
+fn a_cuboid_box_keeps_its_shape_and_restarts() {
+    // An NPT run in a box twice as long along z: the volume changes scale
+    // every edge alike, and a restart from output.h5 takes back all three.
+    let box_row = |r: &Run, last: bool| -> Vec<f64> {
+        ["box_x_A", "box_y_A", "box_z_A"]
+            .iter()
+            .map(|axis| {
+                let rows: Vec<&str> = r
+                    .stdout
+                    .lines()
+                    .filter(|l| l.split_whitespace().next() == Some(*axis))
+                    .collect();
+                let line = if last { rows.last() } else { rows.first() }.expect(axis);
+                line.split_whitespace().nth(1).unwrap().parse().unwrap()
+            })
+            .collect()
+    };
+    let cuboid = json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1,
+        "Systems": [ { "BoxLengths": [18.6, 18.6, 37.2], "MaximumVolumeChange": 400.0 } ] });
+    let npt = run("cuboid_npt", &example("npt.json", &cuboid));
+    assert_eq!(box_row(&npt, false), [18.6, 18.6, 37.2]);
+    let [x, y, z] = box_row(&npt, true)[..] else {
+        unreachable!()
+    };
+    assert!(x != 18.6, "the volume changed");
+    assert!(
+        (y / x - 1.0).abs() < 1e-9 && (z / x - 2.0).abs() < 1e-9,
+        "{x} {y} {z}"
+    );
+
+    let dir = workdir("cuboid_restart");
+    std::fs::copy(npt.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut patch = cuboid.clone();
+    merge(
+        &mut patch,
+        &json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" }),
+    );
+    let again = run_in(dir, &example("npt.json", &patch));
+    assert_eq!(box_row(&again, false), [x, y, z]);
+}
+
+#[test]
 fn a_mixture_restarts_from_its_final_coordinates() {
     let short =
         json!({ "NumberOfCycles": 100, "NumberOfInitializationCycles": 20, "RandomSeed": 1 });
@@ -537,6 +579,86 @@ fn unwrapped_positions_differ_by_whole_boxes() {
         }
     }
     assert!(crossed > 0, "some particle must cross a face");
+}
+
+#[test]
+fn nemd_runs_write_their_profile_and_result() {
+    // A small cuboid argon box, twice as long along z: the equilibration
+    // rescales the velocities, the production runs the method. Six
+    // slabs: source 0, sink 3.
+    for (method, settings, column, coefficient) in [
+        (
+            "MullerPlathe",
+            json!({ "Method": "MullerPlathe", "NumberOfSlabs": 6, "ExchangeFrequency": 5, "SteadyStateCycles": 500 }),
+            4,
+            "viscosity_mPa_s",
+        ),
+        (
+            "eHEX",
+            json!({ "Method": "eHEX", "NumberOfSlabs": 6, "HeatRate": 5.0, "SteadyStateCycles": 500 }),
+            3,
+            "thermal_conductivity_W_per_m_K",
+        ),
+    ] {
+        let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+            "NumberOfCycles": 3000, "NumberOfInitializationCycles": 500,
+            "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
+            "RescaleVelocities": true, "RescaleFrequency": 10,
+            "WriteTrajectory": false,
+            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
+            "Components": [ { "CreateNumberOfMolecules": 216 } ] });
+        let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
+        // The equilibration ended at the target temperature.
+        let (header, rows) = r.csv("equilibration.csv");
+        let t = header
+            .iter()
+            .position(|h| h == "temperature_box1_K")
+            .unwrap();
+        assert!((rows.last().unwrap()[t] - 87.3).abs() < 1e-6, "{method}");
+        let (header, profile) = r.csv("nemd_profile.csv");
+        assert_eq!(
+            header,
+            [
+                "slab",
+                "z_A",
+                "npart",
+                "temperature_K",
+                "velocity_x_A_per_fs"
+            ]
+        );
+        assert_eq!(profile.len(), 6);
+        let npart: f64 = profile.iter().map(|row| row[2]).sum();
+        assert!((npart - 216.0).abs() < 1e-6, "{npart}");
+        // eHEX: the source is the hottest slab, the sink the coldest;
+        // Müller-Plathe: the sink is the fastest along x, the source the
+        // slowest.
+        let (source, sink) = (profile[0][column], profile[3][column]);
+        if method == "eHEX" {
+            assert!(source > sink + 5.0, "T {source} -> {sink}");
+        } else {
+            assert!(sink > source, "vx {source} -> {sink}");
+        }
+        let (header, result) = r.csv("nemd.csv");
+        let value = result[0][header.iter().position(|h| h == coefficient).unwrap()];
+        assert!(value.is_finite(), "{method}: {value}");
+        assert!(r.stdout.contains(coefficient), "the result is printed");
+        let groups = r.h5().root().groups().unwrap();
+        assert!(
+            groups.contains(&"nemd".to_string()) && groups.contains(&"nemd_profile".to_string())
+        );
+    }
+}
+
+#[test]
+fn nemd_stops_on_a_cubic_box() {
+    let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 5.0,
+        "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] });
+    let text = input(BASE, &patch).to_string();
+    let stderr = run_failing("nemd_cubic", &text, &[]);
+    assert!(
+        stderr.contains("Error Nemd !!! The box must be longer along z"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -850,10 +972,12 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
         state_row(&again, "npart", true),
         state_row(&gibbs, "npart", false)
     );
-    assert_eq!(
-        state_row(&again, "box_length_A", true),
-        state_row(&gibbs, "box_length_A", false)
-    );
+    for axis in ["box_x_A", "box_y_A", "box_z_A"] {
+        assert_eq!(
+            state_row(&again, axis, true),
+            state_row(&gibbs, axis, false)
+        );
+    }
 
     // Molecular dynamics: the velocities ride along, and the initial
     // temperature of the restart is the final one of the run.

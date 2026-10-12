@@ -399,10 +399,54 @@ pub fn print_energy_check(ens: &Ensemble) {
     t.print();
 }
 
+/// The `coordination` table of a Kick run (`None` without a Kick
+/// potential): one row per particle of every box with its running
+/// coordination number, a full recount and `running - full`. `particle`
+/// is the 1-based position of the particle in its box.
+pub fn coordination_table(ens: &Ensemble) -> Option<Table> {
+    ens.systems[0].coordination?;
+    let mut table = Table::new(
+        &[
+            "box",
+            "particle",
+            "coordination_running",
+            "coordination_full",
+            "coordination_diff",
+        ],
+        &["box", "particle"],
+    );
+    for (b, sys) in ens.systems.iter().enumerate() {
+        let counts = sys.coordination_counts(WalkMode::FullScan, 1.0);
+        for (i, (p, &n)) in sys.particles.iter().zip(&counts).enumerate() {
+            table.push_row(&[(b + 1) as f64, (i + 1) as f64, p.cn_old, n, p.cn_old - n]);
+        }
+    }
+    Some(table)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    fn the_coordination_table_compares_every_particle() {
+        use crate::system::testing::kick_morse;
+        assert!(coordination_table(&ensemble(&[lj()], &[&[4]], 8.0, 2.0, 1)).is_none());
+        let mut ens = ensemble(&[kick_morse(300.0)], &[&[20], &[10]], 18.0, 300.0, 3);
+        for sys in &mut ens.systems {
+            sys.coordination_reset();
+        }
+        ens.systems[1].particles[4].cn_old += 0.5;
+        let table = coordination_table(&ens).unwrap();
+        assert_eq!(table.columns[0].len(), 30);
+        assert_eq!(table.columns[0][20], 2.0, "box of the first box-2 row");
+        assert_eq!(table.columns[1][24], 5.0, "particle numbers are 1-based");
+        for (k, &diff) in table.columns[4].iter().enumerate() {
+            assert_eq!(diff, if k == 24 { 0.5 } else { 0.0 }, "row {k}");
+            assert_eq!(table.columns[2][k] - table.columns[3][k], diff);
+        }
+    }
 
     #[test]
     fn diff_is_a_percentage_unless_the_exact_value_is_zero() {

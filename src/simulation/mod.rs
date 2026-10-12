@@ -385,6 +385,9 @@ fn end_tables(
             );
         }
     }
+    tables.extend(
+        report::coordination_table(ens).map(|t| ("production/coordination".to_string(), t)),
+    );
     report::header("Averages");
     let mut averages = report::BoxTable::new(ens.nbox());
     for (name, table) in &tables {

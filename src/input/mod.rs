@@ -248,10 +248,6 @@ pub struct NemdInput {
     /// mandatory; 1 K/fs is 1.380649e-8 W).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heat_rate: Option<f64>,
-    /// The first production cycles: the method acts, building the
-    /// steady state, but nothing is measured. Default 0.
-    #[serde(default)]
-    pub steady_state_cycles: usize,
 }
 
 impl NemdInput {
@@ -287,10 +283,10 @@ impl NemdInput {
                 }
             }
         }
-        if self.steady_state_cycles >= production {
-            return Err(format!(
-                "Error SteadyStateCycles !!! Must be below the {production} production cycles"
-            ));
+        if production == 0 {
+            return Err(
+                "Error Nemd !!! Measures in the production cycles: there are none".to_string(),
+            );
         }
         Ok(())
     }

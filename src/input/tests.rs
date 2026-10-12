@@ -480,7 +480,7 @@ fn nemd_and_the_rescaling_are_checked() {
     let s = settings(&md_with(mp));
     let nemd = s.input.systems[0].nemd.as_ref().unwrap();
     assert_eq!(nemd.method, NemdMethod::MullerPlathe);
-    assert_eq!((nemd.number_of_slabs, nemd.steady_state_cycles), (20, 0));
+    assert_eq!(nemd.number_of_slabs, 20);
     assert!(s.input.rescale_velocities);
     assert_eq!(s.input.rescale_frequency, 10);
     // The record keeps both: they are settings of the run.
@@ -555,9 +555,9 @@ fn nemd_and_the_rescaling_are_checked() {
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "SteadyStateCycles": 900 } } ] }"#,
+                r#"{ "NumberOfEquilibrationCycles": 1000, "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }"#,
             ),
-            "Error SteadyStateCycles !!! Must be below the 900 production cycles",
+            "Error Nemd !!! Measures in the production cycles",
         ),
     ] {
         expect_error(&text, needle);

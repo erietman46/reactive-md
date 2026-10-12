@@ -145,7 +145,6 @@ between them through both halves of the (periodic) box:
 | `NumberOfSlabs` | 20 | even, at least 6 |
 | `ExchangeFrequency` | required (MullerPlathe) | time steps between two momentum exchanges |
 | `HeatRate` | required (eHEX) | the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
-| `SteadyStateCycles` | 0 | the first production cycles: the method acts, nothing is measured |
 
 - **Müller-Plathe** (J. Chem. Phys. 106, 6082, 1997): every
   `ExchangeFrequency` steps the particle of the source with the largest
@@ -159,8 +158,11 @@ between them through both halves of the (periodic) box:
   remove it, with the position correction that removes the energy drift
   of plain HEX. `kappa = J / |dT/dz|` with `J = HeatRate / (2 A)`.
 
-Both keep the total energy and momentum, so the mean temperature is the
-one the production starts with: set it with `RescaleVelocities`. The
+The method acts in every cycle: the equilibration builds the steady
+state (`NumberOfEquilibrationCycles` long enough for the profile to
+settle), the production measures. Both keep the total energy and
+momentum, so the mean temperature is the one the production starts
+with: set it with `RescaleVelocities`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes; vx is the
 mass-weighted (barycentric) velocity of a slab, T its kinetic

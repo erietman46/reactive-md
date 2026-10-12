@@ -300,15 +300,15 @@ impl Dynamics {
                     n.number_of_slabs,
                     n.exchange_frequency.unwrap_or(0),
                     n.heat_rate.unwrap_or(0.0),
-                    n.steady_state_cycles,
                 )
             }),
         }
     }
 
-    /// One cycle: a time step, then in the equilibration the velocity
-    /// rescaling (every `RescaleFrequency`-th; the blow-up check restarts
-    /// from the new total energy), in the production the NEMD.
+    /// One cycle: a time step, the NEMD (building the steady state in
+    /// the equilibration, measured in the production), then in the
+    /// equilibration the velocity rescaling (every `RescaleFrequency`-th;
+    /// the blow-up check restarts from the new total energy).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
         let ninit = input.number_of_equilibration_cycles;
         let equilibration = cycle <= ninit;
@@ -318,16 +318,18 @@ impl Dynamics {
             self.dt_prod
         };
         md_step(ens, dt, &self.conserved, cycle);
-        if equilibration {
-            if input.rescale_velocities && cycle.is_multiple_of(input.rescale_frequency) {
-                let temperature = input.external_temperature;
-                for (sys, h0) in ens.systems.iter_mut().zip(&mut self.conserved) {
-                    sys.rescale_velocities(temperature);
-                    *h0 = sys.etotal + sys.ekin();
-                }
+        if let Some(nemd) = &mut self.nemd {
+            nemd.step(&mut ens.systems[0], dt, cycle, !equilibration);
+        }
+        if equilibration
+            && input.rescale_velocities
+            && cycle.is_multiple_of(input.rescale_frequency)
+        {
+            let temperature = input.external_temperature;
+            for (sys, h0) in ens.systems.iter_mut().zip(&mut self.conserved) {
+                sys.rescale_velocities(temperature);
+                *h0 = sys.etotal + sys.ekin();
             }
-        } else if let Some(nemd) = &mut self.nemd {
-            nemd.step(&mut ens.systems[0], dt, cycle - ninit);
         }
     }
 }

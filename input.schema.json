@@ -373,13 +373,6 @@
           "format": "uint",
           "default": 20,
           "minimum": 0
-        },
-        "SteadyStateCycles": {
-          "description": "The first production cycles: the method acts, building the\nsteady state, but nothing is measured. Default 0.",
-          "type": "integer",
-          "format": "uint",
-          "default": 0,
-          "minimum": 0
         }
       },
       "additionalProperties": false,

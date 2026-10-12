@@ -19,9 +19,9 @@
 //!
 //! Both conserve the total energy and momentum: the mean temperature is
 //! the one the run brings into the production (`RescaleVelocities` sets
-//! it in the equilibration). The method acts in every production cycle;
-//! the first `SteadyStateCycles` build the profile and are not
-//! measured, the rest add to the profile and the flux. The gradient is
+//! it in the equilibration). The method acts in every cycle: the
+//! equilibration builds the steady state, the production cycles add to
+//! the profile and the flux. The gradient is
 //! a least-squares line through each half of the box without the source
 //! and sink slabs, the mean of the two magnitudes.
 
@@ -52,7 +52,6 @@ pub struct Nemd {
     /// eHEX: the heat added to slab 0 and removed from slab `N/2` in
     /// Kelvin / fs.
     heat_rate: f64,
-    steady_state_cycles: usize,
     /// The x momentum moved into slab `N/2` during the measurement in
     /// amu Angstrom / fs, and the measured time in fs.
     exchanged: f64,
@@ -110,14 +109,12 @@ impl Nemd {
         nslab: usize,
         exchange_frequency: usize,
         heat_rate: f64,
-        steady_state_cycles: usize,
     ) -> Nemd {
         Nemd {
             method,
             nslab,
             exchange_frequency,
             heat_rate,
-            steady_state_cycles,
             exchanged: 0.0,
             time: 0.0,
             samples: 0,
@@ -137,16 +134,15 @@ impl Nemd {
             .collect()
     }
 
-    /// Apply the method after the time step `dt` fs of production cycle
-    /// `cycle` (1-based), and sample the profile once the steady state
-    /// is built.
+    /// Apply the method after the time step `dt` fs of cycle `cycle`
+    /// (1-based), and sample the profile when `measuring` (the
+    /// production).
     ///
     /// # Panics
     ///
     /// eHEX: when the heat to remove exceeds the kinetic energy of the
     /// sink slab (see `ehex::exchange`).
-    pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize) {
-        let measuring = cycle > self.steady_state_cycles;
+    pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize, measuring: bool) {
         let slabs = self.slabs(sys);
         let sink = self.nslab / 2;
         match self.method {
@@ -301,11 +297,11 @@ mod tests {
             ens.init_velocities();
             let sys = &mut ens.systems[0];
             sys.compute_forces();
-            let mut nemd = Nemd::new(method, 6, 5, 2.0, 500);
+            let mut nemd = Nemd::new(method, 6, 5, 2.0);
             let h0 = sys.etotal + sys.ekin();
             for cycle in 1..=3000 {
                 sys.verlet_step(2.0);
-                nemd.step(sys, 2.0, cycle);
+                nemd.step(sys, 2.0, cycle, cycle > 500);
             }
             // Both exchange energy between two slabs, never with the
             // outside: the total stays within the integration error

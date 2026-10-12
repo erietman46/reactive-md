@@ -1,12 +1,11 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The thermal conductivity of a liquid argon-xenon mixture at 100 K by reverse NEMD (eHEX): 0.7 K/fs (about 1e-8 W) added to slab 1 and removed from slab 11 of 20 along z; the equilibration rescales the velocities to 100 K",
+  "Description": "The thermal conductivity of a liquid argon-xenon mixture at 100 K by reverse NEMD (eHEX): 0.7 K/fs (about 1e-8 W) added to slab 1 and removed from slab 11 of 20 along z; the equilibration builds the steady state and rescales the velocities to 100 K",
   "Ensemble": "NVE",
   "ExternalTemperature": 100.0,
   "NumberOfCycles": 40000,
-  "NumberOfEquilibrationCycles": 4000,
+  "NumberOfEquilibrationCycles": 14000,
   "TimeStep": 5.0,
-  "EquilibrationTimeStep": 2.0,
   "RescaleVelocities": true,
   "RescaleFrequency": 10,
   "WriteTrajectory": false,
@@ -23,8 +22,7 @@
       "Nemd": {
         "Method": "eHEX",
         "NumberOfSlabs": 20,
-        "HeatRate": 0.7,
-        "SteadyStateCycles": 10000
+        "HeatRate": 0.7
       }
     }
   ],

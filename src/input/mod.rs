@@ -139,28 +139,29 @@ pub struct SimulationInput {
     /// this many production cycles. Default 10000.
     #[serde(default = "print_frequency")]
     pub print_frequency: usize,
-    /// Write the `results` table of the equilibration
-    /// (`results.equilibration.csv`). Default `true`.
+    /// Write the `samples` table of the equilibration
+    /// (`samples.equilibration.csv`). Default `true`.
     #[serde(default = "yes")]
     pub write_equilibration: bool,
-    /// One `results.equilibration` row every this many equilibration
+    /// One `samples.equilibration` row every this many equilibration
     /// cycles, from cycle 0 (the initial state). Default 1.
     #[serde(default = "one")]
     pub equilibration_frequency: usize,
-    /// Write the `results` table of the production
-    /// (`results.production.csv`): density, energy per particle and
+    /// Write the `samples` table of the production
+    /// (`samples.production.csv`): density, energy per particle and
     /// pressure of every box. Default `true`.
     #[serde(default = "yes")]
     pub write_results: bool,
-    /// One `results.production` row every this many production cycles,
+    /// One `samples.production` row every this many production cycles,
     /// from cycle 0 (the state the equilibration left). Default 1.
     #[serde(default = "one")]
     pub results_frequency: usize,
     /// Write the trajectory: the movie file `TrajectoryFile` and the
-    /// `trajectory` group of `output.h5`. Default `true`.
+    /// `<stage>/trajectory` groups of `output.h5`. Default `true`.
     #[serde(default = "yes")]
     pub write_trajectory: bool,
-    /// One trajectory frame every this many cycles. Default 1.
+    /// One trajectory frame every this many cycles of each stage.
+    /// Default 1.
     #[serde(default = "one")]
     pub trajectory_frequency: usize,
     /// The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by

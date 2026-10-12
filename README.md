@@ -180,9 +180,9 @@ Every output has a switch and a frequency:
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N production cycles |
-| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `results.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
-| `WriteResults`, `ResultsFrequency` | `true`, 1 | `results.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
-| `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group |
+| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
+| `WriteResults`, `ResultsFrequency` | `true`, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
+| `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
 | (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
 | `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
@@ -210,16 +210,16 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `results.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
+| `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_per_A3`, `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
 | `averages.<stage>.csv`, `widom.<stage>.csv` | one row per box (`box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_per_A3`, `volume_A3`, `npart`, then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_per_A3` (bin centre), `probability_box<k>` |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
-| `traject.xyz` | the movie; Gibbs box 2 next to box 1 |
+| `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); Gibbs box 2 next to box 1 |
 | `coordnew.xyz` | the final coordinates, one file per box |
-| `output.h5` | every table at full precision, the input record, the trajectory and the final state of every box (the `final_state` group a restart reads back) |
+| `output.h5` | the input record and the initial state, then per stage every table at full precision and the trajectory, the state at the end of the equilibration and the final state of every box (the `final_state` group a restart reads back) |
 
 Every column is named the same way in the CSV header, the HDF5 dataset
 and the stdout report: lowercase words, the unit last (`pressure_Pa`,
@@ -227,17 +227,21 @@ and the stdout report: lowercase words, the unit last (`pressure_Pa`,
 holds the exact numbers:
 
 ```text
-input                    attrs: json (the input record), code_version
-  initial_state/box<k>   attrs: box_length_A [x, y, z], npart; x_A y_A z_A species
-                         (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
-equilibration/results/<column>   the equilibration rows
-production/results/<column>      the production rows
-trajectory/box<k>        per frame: cycle, box_x_A box_y_A box_z_A, npart;
-                         per particle of every frame: x_A y_A z_A image_x image_y image_z species
-final_state/box<k>       attrs: box_length_A [x, y, z], npart; per particle: name
-                         x_A y_A z_A image_x image_y image_z species
-                         (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
-<stage>/<table>/<column> averages, widom, radial, radial_long, density_histogram, nemd_profile, nemd
+initial_state             attrs: json (the input record), code_version
+  box<k>                  a state: the boxes the run starts from
+equilibration
+  samples/<column>        the rows of the equilibration, from cycle 0
+  averages, widom, radial, radial_long, density_histogram, nemd_profile, nemd
+                          the end-of-stage tables, one dataset per column
+  trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, npart;
+                          per particle of every frame: x_A y_A z_A image_x image_y image_z species
+  final_state/box<k>      a state: the boxes the equilibration ends in
+production                the same for the production, without final_state
+final_state/box<k>        a state: the boxes the run ends in (what a restart reads)
+
+a state:                  attrs: box_length_A [x, y, z], npart; per particle: name,
+                          x_A y_A z_A, image_x image_y image_z, species
+                          (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 ```
 
 The input record holds the settings the run uses and nothing else: the

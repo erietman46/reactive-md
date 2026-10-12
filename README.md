@@ -31,7 +31,7 @@ case (argon in every ensemble, an argon-xenon mixture, the two Kick
 potentials, NVE molecular dynamics with the Lennard-Jones and the
 Wang-Frenkel potential, the argon-xenon mixture with the hybrid MC/MD
 move, and its shear viscosity (`nemd-viscosity.json`) and thermal
-conductivity (`nemd-conductivity.json`) by reverse NEMD).
+conductivity (`nemd-tconductivity.json`) by reverse NEMD).
 
 ## Input reference
 

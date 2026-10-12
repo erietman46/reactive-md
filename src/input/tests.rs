@@ -680,8 +680,8 @@ fn example_inputs_validate() {
             include_str!("../../examples/nemd-viscosity.json"),
         ),
         (
-            "nemd-conductivity",
-            include_str!("../../examples/nemd-conductivity.json"),
+            "nemd-tconductivity",
+            include_str!("../../examples/nemd-tconductivity.json"),
         ),
     ] {
         let input: SimulationInput =

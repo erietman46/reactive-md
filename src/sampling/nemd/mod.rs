@@ -179,6 +179,11 @@ impl Nemd {
         )
     }
 
+    /// Whether a time step of the stage was measured.
+    pub fn measured(&self) -> bool {
+        self.samples > 0
+    }
+
     /// Close the run: the eHEX position correction follows the force
     /// pass of every step, so one more pass makes the forces and the
     /// running energy of the final state match its positions (every

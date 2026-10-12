@@ -3,7 +3,7 @@
 
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
-use crate::system::{Ensemble, wrap_into_box};
+use crate::system::{Ensemble, System, wrap_into_box};
 use rand::RngExt;
 
 /// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
@@ -17,18 +17,25 @@ impl Ensemble {
     /// probability of its box: uniform over all particles when the boxes
     /// have equal probabilities (`mc.f`). `None` without a candidate.
     fn select_translation(&mut self) -> Option<(usize, usize)> {
-        let pmax = self
-            .systems
-            .iter()
-            .map(|s| s.translation.probability)
-            .fold(0.0, f64::max);
-        let weight = |s: &crate::system::System| s.translation.probability / pmax;
+        self.select_particle_by(|s| s.translation.probability)
+    }
+
+    /// A random particle `(box, index)`, each weighted by `probability`
+    /// of its box (see [`Ensemble::select_translation`]). `None` without
+    /// a candidate.
+    pub(crate) fn select_particle_by(
+        &mut self,
+        probability: impl Fn(&System) -> f64,
+    ) -> Option<(usize, usize)> {
+        let pmax = self.systems.iter().map(&probability).fold(0.0, f64::max);
+        let weight = |s: &System| probability(s) / pmax;
         let total: f64 = self
             .systems
             .iter()
             .map(|s| weight(s) * s.npart() as f64)
             .sum();
-        if total <= 0.0 {
+        // NaN when every probability is 0.
+        if total.is_nan() || total <= 0.0 {
             return None;
         }
         let mut x = loop {

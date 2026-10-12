@@ -7,6 +7,7 @@
 //! | Move                | Acts on       | File                     | FORTRAN          |
 //! |---------------------|---------------|--------------------------|------------------|
 //! | translation         | one box       | `translation.rs`         | `move.f`         |
+//! | regrow              | one box       | `regrow.rs`              | -                |
 //! | hybrid MD           | one box       | `hybridmd.rs`            | - (RASPA3 `hybridmc`) |
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
@@ -27,6 +28,7 @@ pub mod accept;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
 pub mod hybridmd;
+pub mod regrow;
 pub mod translation;
 pub mod volume_change;
 
@@ -111,6 +113,9 @@ impl TrialMove {
 pub enum Move {
     /// A particle of any box (weighted by the boxes' probabilities).
     Translation,
+    /// A particle of any box regrown anywhere in its box (weighted by
+    /// the boxes' probabilities).
+    Regrow,
     /// The hybrid Monte Carlo/molecular dynamics move of one box.
     HybridMd(usize),
     VolumeChange(usize),
@@ -121,7 +126,7 @@ pub enum Move {
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
     /// the volume changes, the hybrid MD moves, the Gibbs swap, the
-    /// translations.
+    /// translations, then the regrows.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
         let volume = (0..n).map(|b| {
@@ -132,6 +137,7 @@ impl Ensemble {
         });
         let hybrid = (0..n).map(|b| (Move::HybridMd(b), self.systems[b].hybrid_mc.probability));
         let translation: f64 = self.systems.iter().map(|s| s.translation.probability).sum();
+        let regrow: f64 = self.systems.iter().map(|s| s.regrow.probability).sum();
         volume
             .chain(hybrid)
             .chain([(
@@ -141,6 +147,7 @@ impl Ensemble {
             .chain([
                 (Move::GibbsSwap, self.gibbs_swap.probability),
                 (Move::Translation, translation),
+                (Move::Regrow, regrow),
             ])
             .filter(|&(_, p)| p > 0.0)
     }
@@ -166,6 +173,7 @@ impl Ensemble {
     pub fn attempt(&mut self, mv: Move) {
         match mv {
             Move::Translation => self.translation(),
+            Move::Regrow => self.regrow(),
             Move::HybridMd(b) => self.hybrid_md(b),
             Move::VolumeChange(b) => self.volume_change(b),
             Move::GibbsVolumeChange => self.gibbs_volume_change(),
@@ -186,6 +194,7 @@ impl Ensemble {
     pub fn reset_move_counts(&mut self) {
         for sys in &mut self.systems {
             sys.translation.reset_counts();
+            sys.regrow.reset_counts();
             sys.hybrid_mc.reset_counts();
             sys.volume_change.reset_counts();
         }
@@ -193,7 +202,8 @@ impl Ensemble {
         self.gibbs_swap.reset_counts();
     }
 
-    /// Ensure fresh neighbor lists of box `isys` for its translations.
+    /// Ensure fresh neighbor lists of box `isys` for its translations
+    /// (also the walks of a regrow).
     fn ensure_list(&mut self, isys: usize) {
         let delta = self.systems[isys].translation.max_step;
         self.systems[isys].ensure_neighbor_list(delta);
@@ -249,23 +259,22 @@ mod tests {
         ens.systems[0].hybrid_mc.probability = 0.5;
         ens.gibbs_volume_change.probability = 0.5;
         ens.gibbs_swap.probability = 0.5;
-        let mut counts = [0usize; 4];
+        ens.systems[1].regrow.probability = 0.5;
+        let mut counts = [0usize; 5];
         for _ in 0..30_000 {
             match ens.select_move().unwrap() {
                 Move::GibbsVolumeChange => counts[0] += 1,
                 Move::HybridMd(0) => counts[3] += 1,
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
+                Move::Regrow => counts[4] += 1,
                 other @ (Move::VolumeChange(_) | Move::HybridMd(1..)) => {
                     panic!("{other:?} has no weight")
                 }
             }
         }
-        // Weights 0.5 : 0.5 : 2 : 0.5.
-        for (count, expected) in counts
-            .iter()
-            .zip([1.0 / 7.0, 1.0 / 7.0, 4.0 / 7.0, 1.0 / 7.0])
-        {
+        // Weights 0.5 : 0.5 : 2 : 0.5 : 0.5.
+        for (count, expected) in counts.iter().zip([0.125, 0.125, 0.5, 0.125, 0.125]) {
             assert!(
                 (*count as f64 / 30_000.0 - expected).abs() < 0.01,
                 "{counts:?}"

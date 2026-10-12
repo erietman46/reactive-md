@@ -33,20 +33,36 @@ use crate::input::SimulationInput;
 use crate::io::table::Table;
 use crate::system::Ensemble;
 
-/// A sampler and its frequency in the cycles of its stage.
+/// A sampler, its frequency in the cycles of its stage and the number
+/// of times it sampled.
 struct Every<T> {
     sampler: T,
     frequency: usize,
+    samples: usize,
 }
 
 impl<T> Every<T> {
     fn new(sampler: T, frequency: usize) -> Every<T> {
-        Every { sampler, frequency }
+        Every {
+            sampler,
+            frequency,
+            samples: 0,
+        }
     }
 
-    /// Whether the sampler samples at cycle `cycle` of its stage.
-    fn due(&self, cycle: usize) -> bool {
-        cycle.is_multiple_of(self.frequency)
+    /// The sampler when it samples at cycle `cycle` of its stage,
+    /// counting the sample.
+    fn due(&mut self, cycle: usize) -> Option<&mut T> {
+        cycle.is_multiple_of(self.frequency).then(|| {
+            self.samples += 1;
+            &mut self.sampler
+        })
+    }
+
+    /// The sampler when it sampled at least once (a run stopped early
+    /// can end a stage before a sampler's first sample).
+    fn sampled(&self) -> Option<&T> {
+        (self.samples > 0).then_some(&self.sampler)
     }
 }
 
@@ -106,40 +122,40 @@ impl Samplers {
     /// Sample with every sampler due at cycle `cycle` (1-based) of the
     /// stage.
     pub fn sample(&mut self, ens: &mut Ensemble, cycle: usize) {
-        if let Some(s) = self.averages.as_mut().filter(|s| s.due(cycle)) {
-            s.sampler.sample(ens);
+        if let Some(s) = self.averages.as_mut().and_then(|s| s.due(cycle)) {
+            s.sample(ens);
         }
-        if let Some(s) = self.widom.as_mut().filter(|s| s.due(cycle)) {
-            s.sampler.sample(ens);
+        if let Some(s) = self.widom.as_mut().and_then(|s| s.due(cycle)) {
+            s.sample(ens);
         }
-        if let Some(s) = self.radial.as_mut().filter(|s| s.due(cycle)) {
-            s.sampler.sample(ens);
+        if let Some(s) = self.radial.as_mut().and_then(|s| s.due(cycle)) {
+            s.sample(ens);
         }
-        if let Some(s) = self.radial_long.as_mut().filter(|s| s.due(cycle)) {
-            s.sampler.sample(ens);
+        if let Some(s) = self.radial_long.as_mut().and_then(|s| s.due(cycle)) {
+            s.sample(ens);
         }
-        if let Some(s) = self.density_histogram.as_mut().filter(|s| s.due(cycle)) {
-            s.sampler.sample(ens);
+        if let Some(s) = self.density_histogram.as_mut().and_then(|s| s.due(cycle)) {
+            s.sample(ens);
         }
     }
 
-    /// The tables, by path `<stage>/<name>`.
+    /// The tables of the samplers that sampled, by path `<stage>/<name>`.
     pub fn tables(&self, ens: &Ensemble) -> Vec<(String, Table)> {
         let mut tables = Vec::new();
-        if let Some(s) = &self.averages {
-            tables.push(("averages", s.sampler.table(ens)));
+        if let Some(s) = self.averages.as_ref().and_then(Every::sampled) {
+            tables.push(("averages", s.table(ens)));
         }
-        if let Some(s) = &self.widom {
-            tables.push(("widom", s.sampler.table(ens)));
+        if let Some(s) = self.widom.as_ref().and_then(Every::sampled) {
+            tables.push(("widom", s.table(ens)));
         }
-        if let Some(s) = &self.radial {
-            tables.push(("radial", s.sampler.table(ens)));
+        if let Some(s) = self.radial.as_ref().and_then(Every::sampled) {
+            tables.push(("radial", s.table(ens)));
         }
-        if let Some(s) = &self.radial_long {
-            tables.push(("radial_long", s.sampler.table(ens)));
+        if let Some(s) = self.radial_long.as_ref().and_then(Every::sampled) {
+            tables.push(("radial_long", s.table(ens)));
         }
-        if let Some(s) = &self.density_histogram {
-            tables.push(("density_histogram", s.sampler.table(ens)));
+        if let Some(s) = self.density_histogram.as_ref().and_then(Every::sampled) {
+            tables.push(("density_histogram", s.table(ens)));
         }
         tables
             .into_iter()
@@ -154,10 +170,16 @@ mod tests {
 
     #[test]
     fn a_sampler_is_due_every_frequency_production_cycles() {
-        let every = Every::new((), 3);
-        let due: Vec<usize> = (1..=10).filter(|&c| every.due(c)).collect();
+        let mut every = Every::new((), 3);
+        assert!(
+            every.sampled().is_none(),
+            "no table before the first sample"
+        );
+        let due: Vec<usize> = (1..=10).filter(|&c| every.due(c).is_some()).collect();
         assert_eq!(due, [3, 6, 9]);
-        let always = Every::new((), 1);
-        assert!((1..=10).all(|c| always.due(c)));
+        assert_eq!(every.samples, 3);
+        assert!(every.sampled().is_some());
+        let mut always = Every::new((), 1);
+        assert!((1..=10).all(|c| always.due(c).is_some()));
     }
 }

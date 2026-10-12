@@ -17,8 +17,9 @@
 //!   when the budget is spent or the grid is dirty.
 //! - **Events.** An accepted displacement adds its length to the
 //!   particle's drift counter; an accepted volume move scales the budget
-//!   by `df` and keeps list and grid; an insertion or removal dirties the
-//!   index-based list and updates the grid in O(1).
+//!   by `df` and keeps list and grid; an insertion, removal or
+//!   relocation (a regrow) dirties the index-based list and updates the
+//!   grid in O(1).
 //! - **Self-off.** A list whose sphere covers more than
 //!   [`MAX_LIST_FRACTION`] of the box is not built (the walks fall back
 //!   to the full scan); a grid stencil covering more than

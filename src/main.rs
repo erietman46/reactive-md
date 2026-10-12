@@ -8,8 +8,10 @@
 
 use mc::input::{Settings, SimulationInput};
 use mc::simulation::run;
+use mc::simulation::status::Stop;
 #[cfg(feature = "profiling")]
 use std::fs::File;
+use std::io::Write;
 
 /// Load and validate the JSON input file: the command line argument, or
 /// `input.json` in the working directory without one.
@@ -27,14 +29,22 @@ fn load_input() -> Settings {
     input.into_settings().unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The stop request of the termination signals (see
+/// [`Stop::on_signals`]).
+fn stop_on_signals() -> Stop {
+    Stop::on_signals()
+        .unwrap_or_else(|e| panic!("Error Signals !!! Cannot install the signal handlers: {e}"))
+}
+
 /// With the `profiling` feature the run is sampled by pprof and the
-/// flamegraph written to `flamegraph.svg`.
+/// flamegraph written to `flamegraph.svg`. The exit code is that of the
+/// run's status.
 #[cfg(feature = "profiling")]
 fn main() {
     let guard =
         pprof::ProfilerGuard::new(997).expect("Error Profiler !!! Cannot start the profiler");
 
-    run(&load_input());
+    let end = run(&load_input(), &stop_on_signals());
 
     if let Ok(report) = guard.report().build() {
         let mut file = File::create("flamegraph.svg")
@@ -46,9 +56,17 @@ fn main() {
     } else {
         panic!("Error Profiler !!! No report");
     }
+    // `exit` runs no destructors: the report goes out first.
+    std::io::stdout().flush().ok();
+    std::process::exit(end.status.exit_code());
 }
 
+/// The exit code is that of the run's status: 0 completed, 1 failed, 2
+/// interrupted.
 #[cfg(not(feature = "profiling"))]
 fn main() {
-    run(&load_input());
+    let end = run(&load_input(), &stop_on_signals());
+    // `exit` runs no destructors: the report goes out first.
+    std::io::stdout().flush().ok();
+    std::process::exit(end.status.exit_code());
 }

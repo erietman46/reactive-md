@@ -40,6 +40,11 @@ pub enum WalkMode {
     Auto,
     /// Always the full scan.
     FullScan,
+    /// A probe of an existing particle away from its own position (a
+    /// regrow trial): the fastest valid level except the list, which
+    /// holds the neighbors of the particle's current position. Walks
+    /// over all pairs treat it as `Auto`.
+    Away,
 }
 
 crate::input::input_enum! {
@@ -165,6 +170,7 @@ macro_rules! walk_probe {
         let exclude: Option<usize> = $exclude;
         let level = match $mode {
             $crate::neighbors::WalkMode::Auto => sys.probe_level(exclude, $kind),
+            $crate::neighbors::WalkMode::Away => sys.probe_level(None, $kind),
             $crate::neighbors::WalkMode::FullScan => $crate::neighbors::WalkLevel::FullScan,
         };
         let list = sys.list_of($kind);
@@ -213,7 +219,9 @@ macro_rules! walk_pairs {
      |$i:ident, $j:ident, $pi:ident, $pj:ident| $kernel:block) => {{
         let sys: &$crate::system::System = $sys;
         let level = match $mode {
-            $crate::neighbors::WalkMode::Auto => sys.pair_level($kind, $scale),
+            $crate::neighbors::WalkMode::Auto | $crate::neighbors::WalkMode::Away => {
+                sys.pair_level($kind, $scale)
+            }
             $crate::neighbors::WalkMode::FullScan => $crate::neighbors::WalkLevel::FullScan,
         };
         let list = sys.list_of($kind);

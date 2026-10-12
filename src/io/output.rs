@@ -24,6 +24,11 @@
 //! `output.h5` layout:
 //!
 //! ```text
+//! /                         attrs: status (running until the file is
+//!                           closed, then completed, interrupted or
+//!                           failed), status_message,
+//!                           equilibration_cycles_completed,
+//!                           production_cycles_completed, final_state_cycle
 //! initial_state             attrs: json, code_version
 //!   box<k>                  a state (below): the boxes the run starts from
 //! equilibration
@@ -50,6 +55,7 @@
 use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
+use crate::simulation::status::RunEnd;
 use crate::system::{Ensemble, Particle};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
 use std::fs::File;
@@ -328,6 +334,7 @@ impl Output {
             AttrValue::String(env!("CARGO_PKG_VERSION").to_string()),
         )?;
         drop(initial);
+        write_status(&root, "running", "", [0, 0, 0])?;
         drop(root);
         Ok(H5 {
             file,
@@ -430,14 +437,15 @@ impl Output {
     }
 
     /// Close the files, writing the final state of every box into
-    /// `output.h5` (the `final_state` group a restart reads back), and
-    /// adding the end-of-stage `tables` (`<name>.<stage>.csv` and the
-    /// `<stage>/<name>` group of `output.h5`).
+    /// `output.h5` (the `final_state` group a restart reads back), adding
+    /// the end-of-stage `tables` (`<name>.<stage>.csv` and the
+    /// `<stage>/<name>` group of `output.h5`) and the status of the run
+    /// `end`.
     ///
     /// # Panics
     ///
     /// If writing fails.
-    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], csv: bool) {
+    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], csv: bool, end: &RunEnd) {
         for table in self.tables {
             if let Some(mut f) = table.csv {
                 f.flush()
@@ -465,6 +473,16 @@ impl Output {
                 }
                 write_state(&root, &State::of(ens), "final_state")?;
                 write_final_coordination(&root, ens)?;
+                write_status(
+                    &root,
+                    end.status.name(),
+                    end.status.message(),
+                    [
+                        end.equilibration_cycles,
+                        end.production_cycles,
+                        end.final_state_cycle,
+                    ],
+                )?;
                 for (name, table) in tables {
                     root.create_group(name)?;
                     for ((column, values), &integer) in
@@ -540,6 +558,30 @@ fn write_state(
         }
     }
     Ok(())
+}
+
+/// Set the status attributes of the root group: `status` (`running`
+/// while the run writes the file, then `completed`, `interrupted` or
+/// `failed`), `status_message` (the reason or the error) and the
+/// `cycles`: the equilibration and the production cycles completed, and
+/// the cycle of the final state.
+fn write_status(
+    root: &hdf5_pure::Group,
+    status: &str,
+    message: &str,
+    cycles: [usize; 3],
+) -> Result<(), hdf5_pure::Error> {
+    root.set_attr("status", AttrValue::String(status.to_string()))?;
+    root.set_attr("status_message", AttrValue::String(message.to_string()))?;
+    root.set_attr(
+        "equilibration_cycles_completed",
+        AttrValue::U64(cycles[0] as u64),
+    )?;
+    root.set_attr(
+        "production_cycles_completed",
+        AttrValue::U64(cycles[1] as u64),
+    )?;
+    root.set_attr("final_state_cycle", AttrValue::U64(cycles[2] as u64))
 }
 
 /// Add the coordination check of a Kick run to `final_state/box<k>`:

@@ -16,7 +16,8 @@
 //! the move in progress (`cn_new`; equal outside a move). A move computes
 //! the trial counts of the particles it touches and the change of `E_c`
 //! (`coordination_trial_*`), the acceptance uses that change, and the
-//! move then commits or restores them. `E_c` is part of the running
+//! move then commits or restores them. A regrow (`coordination_trial_regrow`)
+//! walks both its old and its new position. `E_c` is part of the running
 //! energy `System::etotal`; its virial `System::vcoord` is refreshed once
 //! per cycle. The pairs within the switch come from the walks of
 //! `crate::neighbors` on the coordination list.
@@ -159,30 +160,61 @@ impl System {
         de + self.coordination_set_trial(i, n_i)
     }
 
+    /// Trial of a regrow of particle `i` from `old` to `new` (anywhere in
+    /// the box): the neighbors within the switch of `old` lose their
+    /// contact with `i`, those of `new` gain one, a neighbor of both
+    /// changes by `s_new - s_old`; `i` is counted afresh at `new`.
+    /// Returns the change of `E_c`. The move has ensured the neighbor
+    /// list.
+    // As in `coordination_trial_move`: an exact comparison on purpose.
+    #[allow(clippy::float_cmp)]
+    pub fn coordination_trial_regrow(&mut self, i: usize, old: [f64; 3], new: [f64; 3]) -> f64 {
+        let Some(pen) = self.coordination else {
+            return 0.0;
+        };
+        // (j, s_old, s_new) of every neighbor of either position.
+        let mut contacts: Vec<(usize, f64, f64)> = self
+            .coordination_contacts(&pen, WalkMode::Auto, Some(i), old)
+            .into_iter()
+            .map(|(j, s)| (j, s, 0.0))
+            .collect();
+        let mut n_i = 0.0;
+        for (j, s) in self.coordination_contacts(&pen, WalkMode::Away, Some(i), new) {
+            n_i += s;
+            match contacts.iter_mut().find(|c| c.0 == j) {
+                Some(c) => c.2 = s,
+                None => contacts.push((j, 0.0, s)),
+            }
+        }
+        let mut de = 0.0;
+        for (j, s_old, s_new) in contacts {
+            if s_new != s_old {
+                de += self.coordination_set_trial(j, self.particles[j].cn_old - s_old + s_new);
+            }
+        }
+        de + self.coordination_set_trial(i, n_i)
+    }
+
     /// The neighbors of a probe at `position` within the switch (`j`,
-    /// `s(r_j)`), from the candidates of [`System::for_each_candidate`].
+    /// `s(r_j)`), from the candidates of [`System::for_each_candidate`]
+    /// with walk `mode`.
     fn coordination_contacts(
         &self,
         pen: &CoordinationPenalty,
+        mode: WalkMode,
         index: Option<usize>,
         position: [f64; 3],
     ) -> Vec<(usize, f64)> {
         let bl = self.box_.length();
         let mut contacts = Vec::new();
-        self.for_each_candidate(
-            WalkMode::Auto,
-            index,
-            position,
-            ListKind::Coordination,
-            |j| {
-                let s = pen
-                    .switch(distance(self.particles[j].position, position, bl))
-                    .0;
-                if s > 0.0 {
-                    contacts.push((j, s));
-                }
-            },
-        );
+        self.for_each_candidate(mode, index, position, ListKind::Coordination, |j| {
+            let s = pen
+                .switch(distance(self.particles[j].position, position, bl))
+                .0;
+            if s > 0.0 {
+                contacts.push((j, s));
+            }
+        });
         contacts
     }
 
@@ -194,7 +226,7 @@ impl System {
         };
         let mut n_new = 0.0;
         let mut de = 0.0;
-        for (j, s) in self.coordination_contacts(&pen, None, position) {
+        for (j, s) in self.coordination_contacts(&pen, WalkMode::Auto, None, position) {
             n_new += s;
             de += self.coordination_set_trial(j, self.particles[j].cn_old + s);
         }
@@ -208,7 +240,9 @@ impl System {
             return 0.0;
         };
         let mut de = -pen.energy(self.particles[i].cn_old);
-        for (j, s) in self.coordination_contacts(&pen, Some(i), self.particles[i].position) {
+        for (j, s) in
+            self.coordination_contacts(&pen, WalkMode::Auto, Some(i), self.particles[i].position)
+        {
             de += self.coordination_set_trial(j, self.particles[j].cn_old - s);
         }
         de
@@ -507,7 +541,7 @@ mod tests {
                         for (i, &n_full) in full.iter().enumerate() {
                             let pos = probe.particles[i].position;
                             let n: f64 = probe
-                                .coordination_contacts(&pen, Some(i), pos)
+                                .coordination_contacts(&pen, WalkMode::Auto, Some(i), pos)
                                 .iter()
                                 .map(|c| c.1)
                                 .sum();
@@ -517,7 +551,7 @@ mod tests {
                             );
                             // An insertion probe on top of i also counts i (s(0) = 1).
                             let m: f64 = probe
-                                .coordination_contacts(&pen, None, pos)
+                                .coordination_contacts(&pen, WalkMode::Auto, None, pos)
                                 .iter()
                                 .map(|c| c.1)
                                 .sum();

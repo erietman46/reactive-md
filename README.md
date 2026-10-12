@@ -33,6 +33,32 @@ Wang-Frenkel potential, the argon-xenon mixture with the hybrid MC/MD
 move, and its shear viscosity (`nemd-viscosity.json`) and thermal
 conductivity (`nemd-tconductivity.json`) by reverse NEMD).
 
+### Stopping early and continuing (batch jobs)
+
+A run that cannot finish closes like a completed one, with the cycles
+it completed: the end-of-stage tables, the averages, `output.h5` with
+its `final_state`, the final coordinates and the stdout report.
+
+- **Interrupted**: SIGTERM (a batch scheduler at its time limit,
+  `kill`), SIGINT (Ctrl-C) or SIGUSR1 (an early warning, e.g. SLURM
+  `--signal=USR1@120`) stops the run after the cycle in progress; the
+  final state is the state of the last cycle. A second signal exits at
+  once, without the outputs.
+- **Failed**: an illegal state stops a cycle (a blown-up MD time step, a
+  volume move below twice the cut-off, a non-finite energy, any other
+  error). The boxes go back to the restart point kept in memory - the
+  last trajectory cycle (every `TrajectoryFrequency`-th cycle of each
+  stage, also without a trajectory file) - and the run closes with that
+  state; the cycles since are lost to the final state, not to the
+  tables.
+
+The status is the `Status` section that ends the stdout report and the
+root attributes of `output.h5` (`running` while the run writes it); the
+exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
+restart from the final state: `"InitializeFromScratch": false,
+"RestartFile": "output.h5"` (a copy: the new run writes `output.h5`)
+with the cycles still to run.
+
 ## Input reference
 
 One JSON object with PascalCase keys. Unknown keys are an error at every
@@ -85,6 +111,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 | Key | Where | Default | Move |
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
+| `RegrowProbability` | system | 0 | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
 | `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones and Wang-Frenkel (the Kick potentials have no force kernel yet) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
@@ -227,6 +254,10 @@ and the stdout report: lowercase words, the unit last (`pressure_Pa`,
 holds the exact numbers:
 
 ```text
+/                         attrs: status (running, then completed, interrupted or failed),
+                          status_message (the signal or the error),
+                          equilibration_cycles_completed, production_cycles_completed,
+                          final_state_cycle (the cycle of final_state, over the whole run)
 initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
@@ -276,7 +307,13 @@ The stdout report has the sections:
 - `Final State` (MD: with the kinetic energy, the temperature and the
   total energy);
 - `Energy Check`: the running energy, virial and coordination against
-  full recomputations (MD: and the kinetic state).
+  full recomputations (MD: and the kinetic state);
+- `Status`: `completed`, `interrupted` or `failed`, the signal or the
+  error, the cycles completed per stage and the cycle of the final state.
+
+A run that stops early reports `Stopped` when it stops, its
+`Equilibration` section there when it stops inside the equilibration,
+and the sections of the stages it reached.
 
 ## Units
 
@@ -379,7 +416,7 @@ src/
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator, the velocity rescaling
-├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move); accept.rs the Metropolis test (accept.f)
+├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
 ├── sampling/          averages, widom, radial, density_histogram; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)

@@ -5,6 +5,7 @@
 use crate::io::table::{Table, rounded};
 use crate::moves::TrialMove;
 use crate::neighbors::WalkMode;
+use crate::simulation::status::RunEnd;
 use crate::system::{Ensemble, System};
 use crate::units;
 use std::fmt::Write as _;
@@ -196,6 +197,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     for sys in &ens.systems {
         let b = (sys.id + 1).to_string();
         push("translation", b.clone(), &sys.translation);
+        push("regrow", b.clone(), &sys.regrow);
         push("hybrid_mc", b.clone(), &sys.hybrid_mc);
         push("volume_change", b, &sys.volume_change);
     }
@@ -210,7 +212,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
     let attempted: u64 = ens
         .systems
         .iter()
-        .flat_map(|s| [s.translation, s.volume_change])
+        .flat_map(|s| [s.translation, s.regrow, s.volume_change])
         .chain([ens.gibbs_volume_change, ens.gibbs_swap])
         .map(|m| m.attempted)
         .sum();
@@ -349,6 +351,25 @@ impl BlockAverages {
         self.count = 0;
         self.line(cycle, &means)
     }
+}
+
+/// The end of the run: the status, its reason or error, the cycles
+/// completed of the `equilibration` and `production` cycles of the input
+/// and the cycle of the final state.
+pub fn print_status(end: &RunEnd, equilibration: usize, production: usize) {
+    println!("status               : {}", end.status.name());
+    if !end.status.message().is_empty() {
+        println!("message              : {}", end.status.message());
+    }
+    println!(
+        "equilibration_cycles : {} of {equilibration}",
+        end.equilibration_cycles
+    );
+    println!(
+        "production_cycles    : {} of {production}",
+        end.production_cycles
+    );
+    println!("final_state_cycle    : {}", end.final_state_cycle);
 }
 
 /// The end-of-run check: the running energy, virial and coordination of

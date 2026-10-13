@@ -32,6 +32,11 @@ pub struct Radial {
 }
 
 impl Radial {
+    /// The range of the histogram.
+    pub fn range(&self) -> RadialRange {
+        self.range
+    }
+
     pub fn new(ens: &Ensemble, range: RadialRange) -> Radial {
         let sys = &ens.systems[0];
         let rmax = match range {

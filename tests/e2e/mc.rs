@@ -16,13 +16,7 @@ fn nvt_runs_every_potential() {
         assert_eq!(r.csv("samples.production.csv").1.len(), 101);
     }
     for name in ["kick-morse.json", "kick-wf.json"] {
-        let r = run(
-            name,
-            &example(
-                name,
-                &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 }),
-            ),
-        );
+        let r = run(name, &example(name, &short()));
         let (header, rows) = r.csv("samples.production.csv");
         assert_eq!(header.last().unwrap(), "coordination_box1");
         assert!(
@@ -54,8 +48,7 @@ fn nvt_runs_every_potential() {
 
 #[test]
 fn npt_and_gibbs_change_their_volumes() {
-    let short =
-        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
+    let short = short();
     let npt = run("npt", &example("npt.json", &short));
     let densities: Vec<f64> = npt
         .csv("samples.production.csv")
@@ -213,8 +206,7 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
         json!(0.5)
     );
     // NPT and Gibbs: the volume changes and the swaps run alongside.
-    let short =
-        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
+    let short = short();
     let mut patch = hybrid.clone();
     merge(&mut patch, &short);
     for (name, example_name) in [("hybrid_npt", "npt.json"), ("hybrid_gibbs", "gibbs.json")] {

@@ -45,8 +45,7 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
 
 #[test]
 fn a_mixture_restarts_from_its_final_coordinates() {
-    let short =
-        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
+    let short = short();
     let first = run("mixture", &example("mixture.json", &short));
     let counts = (
         first.report_row("particles_Ar"),
@@ -100,8 +99,7 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
 
     // MonteCarlo Gibbs: both boxes come back from the one file, with
     // their particles and their box lengths.
-    let short =
-        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
+    let short = short();
     let gibbs = run("h5_restart_gibbs", &example("gibbs.json", &short));
     let mut again_patch = short.clone();
     merge(&mut again_patch, &reads);

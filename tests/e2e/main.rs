@@ -66,6 +66,12 @@ fn input(base: &str, patch: &Value) -> Value {
     value
 }
 
+/// The patch of a short run: 100 production and 20 equilibration
+/// cycles, seed 1.
+fn short() -> Value {
+    json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 })
+}
+
 /// An example input with `patch` merged in.
 fn example(name: &str, patch: &Value) -> Value {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -176,6 +182,16 @@ impl Run {
             })
             .collect();
         (header, rows)
+    }
+
+    /// The column `name` of the CSV table `file`.
+    fn column(&self, file: &str, name: &str) -> Vec<f64> {
+        let (header, rows) = self.csv(file);
+        let k = header
+            .iter()
+            .position(|h| h == name)
+            .unwrap_or_else(|| panic!("{file} has no column {name}: {header:?}"));
+        rows.iter().map(|row| row[k]).collect()
     }
 
     fn h5(&self) -> hdf5_pure::File {

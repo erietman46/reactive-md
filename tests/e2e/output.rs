@@ -58,7 +58,6 @@ fn every_output_is_written_as_csv() {
 #[test]
 fn output_h5_holds_the_tables_and_the_states() {
     let r = run("outputs_all_h5", &all_outputs());
-    let rows = r.csv("samples.production.csv").1;
     // output.h5 holds the same tables at full precision, the recorded
     // input with the seed, the initial state and the trajectory.
     let h5 = r.h5();
@@ -80,7 +79,8 @@ fn output_h5_holds_the_tables_and_the_states() {
         .unwrap()
         .read_f64()
         .unwrap();
-    for (csv, exact) in rows.iter().map(|row| row[2]).zip(&energy) {
+    let csv = r.column("samples.production.csv", "energy_per_particle_box1_K");
+    for (csv, exact) in csv.iter().zip(&energy) {
         assert!((csv - exact).abs() < 1e-6, "{csv} vs {exact}");
     }
     // The trajectory of each stage counts its cycles: every 25th of the
@@ -331,13 +331,7 @@ fn the_final_state_group_holds_every_box() {
     // A MonteCarlo Gibbs run: the final state of both boxes, one group
     // each, with the names, positions, images and species; MonteCarlo
     // writes no velocities.
-    let gibbs = run(
-        "final_state_gibbs",
-        &example(
-            "gibbs.json",
-            &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 }),
-        ),
-    );
+    let gibbs = run("final_state_gibbs", &example("gibbs.json", &short()));
     let h5 = gibbs.h5();
     assert!(
         h5.root()

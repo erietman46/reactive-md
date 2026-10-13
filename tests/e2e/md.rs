@@ -3,6 +3,20 @@
 
 use super::*;
 
+/// The total energy of every production samples row of the box of
+/// `npart` particles: the potential energy per particle times `npart`
+/// plus the kinetic energy.
+fn total_energies(r: &Run, npart: f64) -> Vec<f64> {
+    let file = "samples.production.csv";
+    let potential = r.column(file, "energy_per_particle_box1_K");
+    let kinetic = r.column(file, "kinetic_energy_box1_K");
+    potential
+        .iter()
+        .zip(&kinetic)
+        .map(|(u, k)| u * npart + k)
+        .collect()
+}
+
 #[test]
 fn nvt_molecular_dynamics_holds_the_temperature() {
     // The argon box of BASE as NVT molecular dynamics: the SVR
@@ -16,8 +30,8 @@ fn nvt_molecular_dynamics_holds_the_temperature() {
             "Systems": [ { "Translation": null } ] }),
     );
     let r = run("md_nvt", &md);
-    let (_, rows) = r.csv("samples.production.csv");
-    let mean = rows.iter().map(|row| row[6]).sum::<f64>() / rows.len() as f64;
+    let temperature = r.column("samples.production.csv", "temperature_box1_K");
+    let mean = temperature.iter().sum::<f64>() / temperature.len() as f64;
     assert!((mean / 87.3 - 1.0).abs() < 0.03, "mean temperature {mean}");
     assert!(r.stdout.contains("\"TimeConstant\": 100.0"));
 }
@@ -75,11 +89,9 @@ fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
             "Systems": [ { "Translation": null } ] }),
     );
     let r = run("morse_md", &input(BASE, &md));
-    let (_, rows) = r.csv("samples.production.csv");
-    let total = |row: &[f64]| row[2] * 108.0 + row[5];
-    let first = total(&rows[0]);
-    for row in &rows {
-        let e = total(row);
+    let total = total_energies(&r, 108.0);
+    let first = total[0];
+    for &e in &total {
         assert!(
             (e - first).abs() < 5.0e-3 * first.abs(),
             "total energy {e} vs {first}"
@@ -116,16 +128,19 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     // The total energy (potential per particle x N plus kinetic) of
     // every production row stays within a fraction of a percent of
     // its first value: the conserved quantity of NVE.
-    let total = |row: &[f64]| row[2] * 108.0 + row[5];
-    let first = total(&rows[0]);
-    for row in &rows {
-        let e = total(row);
+    let total = total_energies(&r, 108.0);
+    let first = total[0];
+    for &e in &total {
         assert!(
             (e - first).abs() < 5.0e-3 * first.abs(),
             "total energy {e} vs {first}"
         );
-        assert!(row[6] > 0.0, "the temperature is positive");
     }
+    let temperature = r.column("samples.production.csv", "temperature_box1_K");
+    assert!(
+        temperature.iter().all(|&t| t > 0.0),
+        "the temperature is positive"
+    );
     assert!(r.stdout.contains("timesteps_per_second"));
     assert!(r.stdout.contains("temperature_K"));
     // The averages table carries the kinetic columns too.

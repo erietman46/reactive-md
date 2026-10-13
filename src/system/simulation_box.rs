@@ -2,26 +2,13 @@
 //! and the wrap into the primary box. `bl` is the edge per axis.
 
 /// The minimum-image distance squared between `a` and `b` in a box of
-/// edges `bl`. Both positions lie in the primary box `[0, bl)`, so a
-/// component beyond half the box is moved by exactly one box length.
+/// edges `bl` (the length squared of [`displacement`]).
 #[inline]
 pub fn distance2(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
-    let mut r2 = 0.0;
-    for dim in 0..3 {
-        let half = 0.5 * bl[dim];
-        let mut d = a[dim] - b[dim];
-        if d > half {
-            d -= bl[dim];
-        } else if d < -half {
-            d += bl[dim];
-        }
-        debug_assert!(
-            d.abs() <= half * (1.0 + 1e-12),
-            "a position outside the box"
-        );
-        r2 += d * d;
-    }
-    r2
+    // Inlined, the displacement array stays in registers: the code is
+    // the same as a loop summing the squared components.
+    let d = displacement(a, b, bl);
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
 /// The minimum-image distance between `a` and `b` (see [`distance2`]).
@@ -30,9 +17,10 @@ pub fn distance(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
     distance2(a, b, bl).sqrt()
 }
 
-/// The minimum-image displacement `a - b` in a box of edges `bl` (the
-/// vector of [`distance2`]): the shortest image of the line from `b` to
-/// `a`.
+/// The minimum-image displacement `a - b` in a box of edges `bl`: the
+/// shortest image of the line from `b` to `a`. Both positions lie in
+/// the primary box `[0, bl)`, so a component beyond half the box is
+/// moved by exactly one box length.
 #[inline]
 pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
     let mut d = [0.0; 3];

@@ -199,3 +199,46 @@ impl CfcSampler {
         [("lambda", lambda), ("cfc", cfc)]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::io::table::Table;
+    use crate::moves::cfc::Fractional;
+    use crate::system::testing::{argon, ensemble};
+
+    /// The column `name` of `table`.
+    fn column<'a>(table: &'a Table, name: &str) -> &'a [f64] {
+        let k = table.names.iter().position(|n| n == name).unwrap();
+        &table.columns[k]
+    }
+
+    #[test]
+    fn a_flat_distribution_has_no_excess_and_the_ideal_term_of_its_box() {
+        // Ten argon molecules in 8000 A^3 at 150 K and an NVT group
+        // without weights (no Wang-Landau: every sample weighs 1),
+        // visiting every bin once: p is flat, so mu_excess is 0 and mu
+        // is the ideal term -kT ln(V / (N + 1)).
+        let mut ens = ensemble(&[argon()], &[&[10]], 20.0, 150.0, 7);
+        ens.fractionals = vec![Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.3, 0.0)];
+        let mut sampler = CfcSampler::new(&ens);
+        for bin in 0..10 {
+            ens.fractionals[0].lambda = (f64::from(bin) + 0.5) / 10.0;
+            sampler.sample(&mut ens);
+        }
+        let [(_, lambda), (_, cfc)] = sampler.tables(&ens);
+        assert!(
+            column(&lambda, "p")
+                .iter()
+                .all(|&p| (p - 0.1).abs() < 1e-12)
+        );
+        assert!(
+            column(&lambda, "p_biased")
+                .iter()
+                .all(|&p| (p - 0.1).abs() < 1e-12)
+        );
+        assert_eq!(column(&cfc, "mu_excess_K"), [0.0]);
+        let ideal = -150.0 * (8000.0_f64 / 11.0).ln();
+        assert!((column(&cfc, "mu_K")[0] - ideal).abs() < 1e-9, "{ideal}");
+    }
+}

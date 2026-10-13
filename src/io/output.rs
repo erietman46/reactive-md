@@ -54,7 +54,6 @@
 
 use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
-use crate::neighbors::WalkMode;
 use crate::simulation::status::RunEnd;
 use crate::system::{Configuration, Ensemble};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
@@ -593,8 +592,7 @@ fn write_final_coordination(
     }
     for (b, sys) in ens.systems.iter().enumerate() {
         let path = format!("final_state/box{}", b + 1);
-        let running: Vec<f64> = sys.particles.iter().map(|p| p.cn_old).collect();
-        let full = sys.coordination_counts(WalkMode::FullScan, 1.0);
+        let (running, full) = sys.coordination_check();
         let diff: Vec<f64> = running.iter().zip(&full).map(|(r, f)| r - f).collect();
         for (name, values) in [
             ("coordination_running", &running),

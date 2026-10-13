@@ -439,11 +439,11 @@ pub fn print_energy_check(ens: &Ensemble) {
             .systems
             .iter()
             .map(|s| {
-                let counts = s.coordination_counts(WalkMode::FullScan, 1.0);
-                s.particles
+                let (running, full) = s.coordination_check();
+                running
                     .iter()
-                    .zip(&counts)
-                    .map(|(p, n)| (p.cn_old - n).abs())
+                    .zip(&full)
+                    .map(|(r, f)| (r - f).abs())
                     .fold(0.0, f64::max)
             })
             .collect();

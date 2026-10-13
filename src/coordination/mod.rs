@@ -81,6 +81,13 @@ impl CoordinationPenalty {
 }
 
 impl System {
+    /// The end-of-run coordination check: per particle the running
+    /// coordination number and a full recount.
+    pub fn coordination_check(&self) -> (Vec<f64>, Vec<f64>) {
+        let running = self.particles.iter().map(|p| p.cn_old).collect();
+        (running, self.coordination_counts(WalkMode::FullScan, 1.0))
+    }
+
     /// The coordination numbers of all particles of the configuration
     /// rescaled by `scale` (see `System::pair_level`); zeros without a
     /// penalty.

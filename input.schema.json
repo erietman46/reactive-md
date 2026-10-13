@@ -48,6 +48,11 @@
       "default": 1,
       "minimum": 0
     },
+    "EquilibrationThermostat": {
+      "description": "Run the SVR thermostat at `ExternalTemperature` after every\nequilibration time step of an NVE run (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "EquilibrationTimeStep": {
       "description": "The time step in fs of the equilibration cycles\n(MolecularDynamics); absent: `TimeStep`.",
       "type": [
@@ -141,18 +146,6 @@
       "format": "uint32",
       "minimum": 0
     },
-    "RescaleFrequency": {
-      "description": "The equilibration cycles between two velocity rescalings.\nDefault 10.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10,
-      "minimum": 0
-    },
-    "RescaleVelocities": {
-      "description": "Rescale the velocities to `ExternalTemperature` every\n`RescaleFrequency` equilibration cycles (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
-      "type": "boolean",
-      "default": false
-    },
     "RestartFile": {
       "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
       "type": "string",
@@ -177,7 +170,7 @@
       }
     },
     "ThermostatTimeConstant": {
-      "description": "The time constant `tau` in fs of the SVR thermostat\n(MolecularDynamics NVT): the relaxation time of the kinetic\nenergy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.",
+      "description": "The time constant `tau` in fs of the SVR thermostat\n(MolecularDynamics NVT, and `EquilibrationThermostat`): the\nrelaxation time of the kinetic\nenergy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.",
       "type": [
         "number",
         "null"

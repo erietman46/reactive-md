@@ -1,6 +1,6 @@
 //! The kinetic quantities of a box in molecular dynamics: the kinetic
-//! energy, the instantaneous temperature, the pressure at that
-//! temperature and the velocity rescaling.
+//! energy, its degrees of freedom, the instantaneous temperature and
+//! the pressure of the velocities.
 
 use crate::system::System;
 use crate::units;
@@ -28,22 +28,6 @@ impl System {
         2.0 * self.ekin() / self.kinetic_dof().max(1) as f64
     }
 
-    /// Scale every velocity by `sqrt(target / T)` so the kinetic
-    /// temperature becomes `target` Kelvin (the equilibration of a NEMD
-    /// run, `RescaleVelocities`). The total momentum scales with it, so a
-    /// box without drift keeps none. A box at rest stays at rest.
-    pub fn rescale_velocities(&mut self, target: f64) {
-        let temperature = self.temperature();
-        if temperature > 0.0 {
-            let factor = (target / temperature).sqrt();
-            for p in &mut self.particles {
-                for v in &mut p.velocity {
-                    *v *= factor;
-                }
-            }
-        }
-    }
-
     /// The pressure in Kelvin / Angstrom^3 of the velocities
     /// (molecular dynamics): the kinetic term `2 Ekin / (3 V)` plus the
     /// virial term `W / (3 V)`.
@@ -57,21 +41,14 @@ mod tests {
     use crate::system::testing::{ensemble, lj};
 
     #[test]
-    fn rescaling_sets_the_temperature_and_keeps_zero_drift() {
+    fn the_temperature_counts_3n_minus_3_degrees_of_freedom() {
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
         s.init_velocities();
-        let sys = &mut s.systems[0];
-        sys.rescale_velocities(2.5);
-        assert!((sys.temperature() - 2.5).abs() < 1e-12);
-        for k in 0..3 {
-            let p: f64 = sys.particles.iter().map(|q| q.mass * q.velocity[k]).sum();
-            assert!(p.abs() < 1e-12, "drift {p} along {k}");
-        }
-        // A box at rest stays at rest.
-        for q in &mut sys.particles {
-            q.velocity = [0.0; 3];
-        }
-        sys.rescale_velocities(2.5);
-        assert_eq!(sys.ekin(), 0.0);
+        let sys = &s.systems[0];
+        assert_eq!(sys.kinetic_dof(), 189);
+        assert!((sys.temperature() - 2.0 * sys.ekin() / 189.0).abs() < 1e-12);
+        // The kinetic term of the pressure is 2 Ekin / (3 V).
+        let kinetic = sys.md_pressure() - sys.virial() / (3.0 * sys.box_.volume());
+        assert!((kinetic - 2.0 * sys.ekin() / (3.0 * 512.0)).abs() < 1e-12);
     }
 }

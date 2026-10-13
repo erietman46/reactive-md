@@ -18,8 +18,8 @@
 //!   `kappa = J / |dT/dz|`.
 //!
 //! Both conserve the total energy and momentum: the mean temperature is
-//! the one the run brings into the production (`RescaleVelocities` sets
-//! it in the equilibration). The method acts in every cycle: the
+//! the one the run brings into the production (`EquilibrationThermostat`
+//! sets it in the equilibration with the SVR thermostat). The method acts in every cycle: the
 //! equilibration builds the steady state, the production measures it;
 //! each stage samples its own profile and flux. The gradient is
 //! a least-squares line through each half of the box without the source

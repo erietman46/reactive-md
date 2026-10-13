@@ -280,14 +280,17 @@ fn md_step(
 }
 
 /// The state of a molecular dynamics run beyond the boxes: the time
-/// steps, the SVR time constant of an NVT run, the conserved energies
+/// steps, the SVR time constant of the equilibration and of the
+/// production (NVT: both; `EquilibrationThermostat`: the
+/// equilibration only), the conserved energies
 /// the blow-up check holds the boxes to with the energy the thermostat
 /// removed from each box, and the NEMD: the running one, and the
 /// equilibration's once it ended.
 struct Dynamics {
     dt_equil: f64,
     dt_prod: f64,
-    thermostat: Option<f64>,
+    thermostat_equil: Option<f64>,
+    thermostat_prod: Option<f64>,
     conserved: Vec<f64>,
     removed: Vec<f64>,
     nemd: Option<Nemd>,
@@ -317,7 +320,10 @@ impl Dynamics {
             // The equilibration cycles may run their own time step.
             dt_equil: input.equilibration_time_step.unwrap_or(dt_prod),
             dt_prod,
-            thermostat: (input.ensemble == EnsembleKind::Nvt).then(|| input.thermostat_tau()),
+            thermostat_equil: (input.ensemble == EnsembleKind::Nvt
+                || input.equilibration_thermostat)
+                .then(|| input.thermostat_tau()),
+            thermostat_prod: (input.ensemble == EnsembleKind::Nvt).then(|| input.thermostat_tau()),
             conserved: ens.systems.iter().map(|s| s.etotal + s.ekin()).collect(),
             removed: vec![0.0; ens.nbox()],
             nemd: nemd.map(|n| {
@@ -332,24 +338,22 @@ impl Dynamics {
         }
     }
 
-    /// One cycle: a time step, the NEMD (building the steady state in
-    /// the equilibration, measured in the production; the last
-    /// equilibration cycle sets the equilibration's sample aside), then
-    /// in the equilibration the velocity rescaling (every
-    /// `RescaleFrequency`-th; the blow-up check restarts from the new
-    /// total energy).
+    /// One cycle: a time step with the thermostat of its stage, then
+    /// the NEMD (building the steady state in the equilibration,
+    /// measured in the production; the last equilibration cycle sets
+    /// the equilibration's sample aside).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
         let ninit = input.number_of_equilibration_cycles;
         let equilibration = cycle <= ninit;
-        let dt = if equilibration {
-            self.dt_equil
+        let (dt, thermostat) = if equilibration {
+            (self.dt_equil, self.thermostat_equil)
         } else {
-            self.dt_prod
+            (self.dt_prod, self.thermostat_prod)
         };
         md_step(
             ens,
             dt,
-            self.thermostat,
+            thermostat,
             &self.conserved,
             &mut self.removed,
             cycle,
@@ -358,21 +362,6 @@ impl Dynamics {
             nemd.step(&mut ens.systems[0], dt, cycle);
             if cycle == ninit {
                 self.nemd_equilibration = Some(std::mem::replace(nemd, nemd.restarted()));
-            }
-        }
-        if equilibration
-            && input.rescale_velocities
-            && cycle.is_multiple_of(input.rescale_frequency)
-        {
-            let temperature = input.external_temperature;
-            for ((sys, h0), removed) in ens
-                .systems
-                .iter_mut()
-                .zip(&mut self.conserved)
-                .zip(&self.removed)
-            {
-                sys.rescale_velocities(temperature);
-                *h0 = sys.etotal + sys.ekin() + removed;
             }
         }
     }

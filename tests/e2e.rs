@@ -658,7 +658,7 @@ fn unwrapped_positions_differ_by_whole_boxes() {
 #[test]
 fn nemd_runs_write_their_profile_and_result() {
     // A small cuboid argon box, twice as long along z: the method acts
-    // throughout, the equilibration also rescales the velocities, the
+    // throughout, the equilibration also runs the thermostat, the
     // production measures. Six
     // slabs: source 0, sink 3.
     for (method, settings, column, coefficient) in [
@@ -678,18 +678,21 @@ fn nemd_runs_write_their_profile_and_result() {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
             "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,
             "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
-            "RescaleVelocities": true, "RescaleFrequency": 10,
+            "EquilibrationThermostat": true, "ThermostatTimeConstant": 100.0,
             "WriteTrajectory": false,
             "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
             "Components": [ { "CreateNumberOfMolecules": 216 } ] });
         let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
-        // The equilibration ended at the target temperature.
+        // The thermostat held the second half of the equilibration at
+        // the target temperature.
         let (header, rows) = r.csv("samples.equilibration.csv");
         let t = header
             .iter()
             .position(|h| h == "temperature_box1_K")
             .unwrap();
-        assert!((rows.last().unwrap()[t] - 87.3).abs() < 1e-6, "{method}");
+        let half = &rows[rows.len() / 2..];
+        let mean = half.iter().map(|row| row[t]).sum::<f64>() / half.len() as f64;
+        assert!((mean / 87.3 - 1.0).abs() < 0.03, "{method}: {mean}");
         let (header, profile) = r.csv("nemd_profile.production.csv");
         assert_eq!(
             header,

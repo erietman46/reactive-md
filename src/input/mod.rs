@@ -35,10 +35,6 @@ fn unit_weight() -> f64 {
     1.0
 }
 
-fn ten() -> usize {
-    10
-}
-
 fn twenty() -> usize {
     20
 }
@@ -93,21 +89,18 @@ pub struct SimulationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equilibration_time_step: Option<f64>,
     /// The time constant `tau` in fs of the SVR thermostat
-    /// (MolecularDynamics NVT): the relaxation time of the kinetic
+    /// (MolecularDynamics NVT, and `EquilibrationThermostat`): the
+    /// relaxation time of the kinetic
     /// energy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thermostat_time_constant: Option<f64>,
-    /// Rescale the velocities to `ExternalTemperature` every
-    /// `RescaleFrequency` equilibration cycles (MolecularDynamics): NVE
+    /// Run the SVR thermostat at `ExternalTemperature` after every
+    /// equilibration time step of an NVE run (MolecularDynamics): NVE
     /// conserves the energy, so the equilibration sets the temperature
     /// the production keeps (a NEMD run needs it). Never in the
     /// production. Default `false`.
     #[serde(default)]
-    pub rescale_velocities: bool,
-    /// The equilibration cycles between two velocity rescalings.
-    /// Default 10.
-    #[serde(default = "ten")]
-    pub rescale_frequency: usize,
+    pub equilibration_thermostat: bool,
     /// The seed of the MT19937 random number generator; absent: from the
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -487,8 +480,11 @@ impl SimulationInput {
                 return Err("Error ThermostatTimeConstant !!! Must be positive".to_string());
             }
         }
-        if self.rescale_velocities && !md {
-            return Err("Error RescaleVelocities !!! Needs molecular dynamics".to_string());
+        if self.equilibration_thermostat && !(md && kind == EnsembleKind::Nve) {
+            return Err(
+                "Error EquilibrationThermostat !!! Needs NVE molecular dynamics (NVT runs the thermostat in every cycle)"
+                    .to_string(),
+            );
         }
         for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
             if !md {
@@ -503,7 +499,6 @@ impl SimulationInput {
             nemd.validate(self.number_of_cycles)?;
         }
         for (key, frequency) in [
-            ("RescaleFrequency", self.rescale_frequency),
             ("PrintFrequency", self.print_frequency),
             ("EquilibrationFrequency", self.equilibration_frequency),
             ("ResultsFrequency", self.results_frequency),
@@ -802,12 +797,12 @@ impl SimulationInput {
         for (used, keys) in [
             (md, &["TimeStep", "EquilibrationTimeStep"][..]),
             (
-                md && input.ensemble == EnsembleKind::Nvt,
-                &["ThermostatTimeConstant"][..],
+                md && input.equilibration_thermostat,
+                &["EquilibrationThermostat"][..],
             ),
             (
-                md && input.rescale_velocities,
-                &["RescaleVelocities", "RescaleFrequency"][..],
+                md && (input.ensemble == EnsembleKind::Nvt || input.equilibration_thermostat),
+                &["ThermostatTimeConstant"][..],
             ),
             (!md, &["AdjustMoveSizes"][..]),
         ] {

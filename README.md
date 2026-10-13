@@ -89,13 +89,13 @@ amu. The smallest input:
 | `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones and Wang-Frenkel; the Kick potentials have no force kernel yet) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
-| `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
+| `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT and `EquilibrationThermostat`: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles (molecular dynamics) |
-| `RescaleVelocities`, `RescaleFrequency` | `false`, 10 | molecular dynamics: rescale the velocities to `ExternalTemperature` every N equilibration cycles (never in the production); NVE keeps the energy, so this sets the temperature the production runs at |
+| `EquilibrationThermostat` | `false` | molecular dynamics NVE: the SVR thermostat at `ExternalTemperature` (time constant `ThermostatTimeConstant`) after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
@@ -195,7 +195,7 @@ The method acts in every cycle: the equilibration builds the steady
 state (`NumberOfEquilibrationCycles` long enough for the profile to
 settle), the production measures. Both keep the total energy and
 momentum, so the mean temperature is the one the production starts
-with: set it with `RescaleVelocities`. The
+with: set it with `EquilibrationThermostat`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes; vx is the
 mass-weighted (barycentric) velocity of a slab, T its kinetic
@@ -382,7 +382,7 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
   for unequal masses; eHEX adds exactly `HeatRate dt` to a slab and
   keeps its momentum, and stops on a slab it would drain; both keep
   the total energy of a run and build their profile the right way
-  round; the velocity rescaling hits its temperature with zero drift.
+  round.
 - The SVR thermostat: the chi-squared draws have their mean and
   variance, the kinetic energy relaxes to its canonical distribution,
   the momentum stays zero, and NVT dynamics holds its temperature and
@@ -442,7 +442,7 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, temperature and velocity rescaling
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
 ├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD (empty); nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
@@ -525,8 +525,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - Forces of the Kick potentials (the bond, barrier and dispersion
   kernel and the coordination penalty), for molecular dynamics and the
   hybrid move on them; the input rejects both for now.
-- The NPT barostat of molecular dynamics; the NVE
-  equilibration only rescales the velocities (`RescaleVelocities`).
+- The NPT barostat of molecular dynamics.
 - NEMD: more flux directions (now x momentum and heat along z), the
   mass-weighted heat exchange of molecules, and block error bars of
   the transport coefficients.

@@ -1,6 +1,7 @@
 //! Port of the averages of `FORTRAN_SMIT_VLUGT/Source/sample.f`: the mean
 //! energy, virial, pressure, density, volume and particle counts of
-//! every box, with their standard errors from the block averages
+//! every box (and the mean coordination number of a Kick run), with
+//! their standard errors from the block averages
 //! ([`crate::sampling::blocks`]).
 
 use crate::io::table::Table;
@@ -11,26 +12,37 @@ use crate::units;
 /// The position of the pressure among the values of a sample (in
 /// `Kelvin / Angstrom^3`, converted to Pascal in the table).
 const PRESSURE: usize = 2;
+/// The position of the particle count among the values of a sample.
+const NPART: usize = 5;
+/// The position of the summed coordination numbers of a Kick run.
+const COORDINATION: usize = 6;
 
 /// The block averages of every box.
 pub struct Averages {
     /// Per box: energy, virial, pressure, density, volume, particles,
-    /// then (molecular dynamics) kinetic energy and temperature, then the
+    /// then (Kick) the summed coordination numbers, then (molecular dynamics) kinetic energy and temperature, then the
     /// particles per species of a mixture.
     blocks: Vec<Blocks>,
     /// Whether the run is molecular dynamics (the kinetic energy and
     /// the temperature are averages of it).
     md: bool,
+    /// Whether the run has a coordination penalty (a Kick potential).
+    coordination: bool,
     mixture: bool,
 }
 
 impl Averages {
     pub fn new(ens: &Ensemble) -> Averages {
         let mixture = ens.components.len() > 1;
-        let len = 6 + if ens.md { 2 } else { 0 } + if mixture { ens.components.len() } else { 0 };
+        let coordination = ens.systems[0].coordination.is_some();
+        let len = 6
+            + usize::from(coordination)
+            + if ens.md { 2 } else { 0 }
+            + if mixture { ens.components.len() } else { 0 };
         Averages {
             blocks: (0..ens.nbox()).map(|_| Blocks::new(len)).collect(),
             md: ens.md,
+            coordination,
             mixture,
         }
     }
@@ -49,6 +61,9 @@ impl Averages {
                 sys.box_.volume(),
                 sys.npart() as f64,
             ];
+            if self.coordination {
+                values.push(sys.mean_coordination() * sys.npart() as f64);
+            }
             if ens.md {
                 values.extend([sys.ekin(), sys.temperature()]);
             }
@@ -62,7 +77,9 @@ impl Averages {
     /// Two rows per box, `statistic` `mean` (the average over the stage)
     /// and `std` (its standard error over the blocks): `box`, `energy_K`,
     /// `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`,
-    /// `npart`, then (molecular dynamics) `kinetic_energy_K` and
+    /// `npart`, then (Kick) `coordination` (the summed coordination
+    /// numbers over the summed particle counts: the mean per particle,
+    /// 0 for a box that stayed empty), then (molecular dynamics) `kinetic_energy_K` and
     /// `temperature_K`, and `npart_<name>` per component of a mixture.
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names: Vec<String> = [
@@ -77,6 +94,9 @@ impl Averages {
         .iter()
         .map(ToString::to_string)
         .collect();
+        if self.coordination {
+            names.push("coordination".to_string());
+        }
         if self.md {
             names.extend(
                 ["kinetic_energy_K", "temperature_K"]
@@ -92,6 +112,13 @@ impl Averages {
             let (mean, error) = mean_and_error(blocks, |n, sums| {
                 let mut values: Vec<f64> = sums.iter().map(|s| s / n).collect();
                 values[PRESSURE] = units::kelvin_per_a3_to_pressure_pa(values[PRESSURE]);
+                if self.coordination {
+                    values[COORDINATION] = if sums[NPART] > 0.0 {
+                        sums[COORDINATION] / sums[NPART]
+                    } else {
+                        0.0
+                    };
+                }
                 values
             });
             let id = (b + 1) as f64;
@@ -160,5 +187,26 @@ mod tests {
         let t = a.table(&ens);
         assert_eq!(&t.names[7..], ["npart_Ar", "npart_Xe"]);
         assert_eq!((t.columns[7][0], t.columns[8][0]), (3.0, 1.0));
+    }
+
+    #[test]
+    fn kick_runs_average_the_coordination_per_particle() {
+        use crate::system::testing::kick_morse;
+        let mut ens = ensemble(&[kick_morse(300.0)], &[&[4], &[0]], 18.0, 300.0, 1);
+        let mut a = Averages::new(&ens);
+        for p in &mut ens.systems[0].particles {
+            p.cn_old = 1.0;
+        }
+        a.sample(&mut ens);
+        ens.systems[0].particles.truncate(2);
+        for p in &mut ens.systems[0].particles {
+            p.cn_old = 0.5;
+        }
+        a.sample(&mut ens);
+        let t = a.table(&ens);
+        assert_eq!(t.names[7], "coordination");
+        // Weighted by the particles: (4 * 1 + 2 * 0.5) / (4 + 2).
+        assert!((t.columns[7][0] - 5.0 / 6.0).abs() < 1e-12);
+        assert_eq!(t.columns[7][2], 0.0, "an empty box");
     }
 }

@@ -20,7 +20,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
 use crate::potentials::ForceField;
-use crate::sampling::nemd::NemdMethod;
+use crate::sampling::nemd::{NemdDrive, NemdMethod};
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
 
@@ -329,6 +329,18 @@ pub struct NemdInput {
 }
 
 impl NemdInput {
+    /// The method with its setting (a validated input).
+    pub fn drive(&self) -> NemdDrive {
+        match self.method {
+            NemdMethod::MullerPlathe => NemdDrive::MullerPlathe {
+                exchange_frequency: self.exchange_frequency.unwrap_or(1),
+            },
+            NemdMethod::Ehex => NemdDrive::Ehex {
+                heat_rate: self.heat_rate.unwrap_or(0.0),
+            },
+        }
+    }
+
     /// Check the settings.
     fn validate(&self) -> Result<(), String> {
         if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {

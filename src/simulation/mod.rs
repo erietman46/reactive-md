@@ -382,14 +382,7 @@ impl Dynamics {
             thermostat_prod: (input.ensemble == EnsembleKind::Nvt).then(|| input.thermostat_tau()),
             conserved: ens.systems.iter().map(System::total_energy).collect(),
             removed: vec![0.0; ens.nbox()],
-            nemd: nemd.map(|n| {
-                Nemd::new(
-                    n.method,
-                    n.number_of_slabs,
-                    n.exchange_frequency.unwrap_or(0),
-                    n.heat_rate.unwrap_or(0.0),
-                )
-            }),
+            nemd: nemd.map(|n| Nemd::new(n.drive(), n.number_of_slabs)),
             nemd_equilibration: None,
         }
     }

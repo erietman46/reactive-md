@@ -42,16 +42,21 @@ crate::input::input_enum! {
     }
 }
 
-/// The NEMD of a run: the method, its settings and what it measured.
-#[derive(Debug, Clone)]
-pub struct Nemd {
-    method: NemdMethod,
-    nslab: usize,
-    /// Müller-Plathe: time steps between two exchanges.
-    exchange_frequency: usize,
+/// The NEMD method of a run with its setting.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NemdDrive {
+    /// Müller-Plathe: the time steps between two momentum exchanges.
+    MullerPlathe { exchange_frequency: usize },
     /// eHEX: the heat added to slab 0 and removed from slab `N/2` in
     /// Kelvin / fs.
-    heat_rate: f64,
+    Ehex { heat_rate: f64 },
+}
+
+/// The NEMD of a run: the method, its setting and what it measured.
+#[derive(Debug, Clone)]
+pub struct Nemd {
+    drive: NemdDrive,
+    nslab: usize,
     /// The x momentum moved into slab `N/2` during the measurement in
     /// amu Angstrom / fs, and the measured time in fs.
     exchanged: f64,
@@ -101,20 +106,11 @@ fn slope(points: &[(f64, f64)]) -> f64 {
 }
 
 impl Nemd {
-    /// A NEMD of `method` over `nslab` slabs; `exchange_frequency`
-    /// (Müller-Plathe) and `heat_rate` in Kelvin / fs (eHEX) are the
-    /// settings of the method, the other one unused.
-    pub fn new(
-        method: NemdMethod,
-        nslab: usize,
-        exchange_frequency: usize,
-        heat_rate: f64,
-    ) -> Nemd {
+    /// A NEMD driven by `drive` over `nslab` slabs.
+    pub fn new(drive: NemdDrive, nslab: usize) -> Nemd {
         Nemd {
-            method,
+            drive,
             nslab,
-            exchange_frequency,
-            heat_rate,
             exchanged: 0.0,
             time: 0.0,
             samples: 0,
@@ -144,15 +140,15 @@ impl Nemd {
     pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize) {
         let slabs = self.slabs(sys);
         let sink = self.nslab / 2;
-        match self.method {
-            NemdMethod::MullerPlathe => {
-                if cycle.is_multiple_of(self.exchange_frequency) {
+        match self.drive {
+            NemdDrive::MullerPlathe { exchange_frequency } => {
+                if cycle.is_multiple_of(exchange_frequency) {
                     self.exchanged += muller_plathe::exchange(sys, &slabs, 0, sink);
                 }
             }
-            NemdMethod::Ehex => {
-                ehex::exchange(sys, &slabs, 0, self.heat_rate, dt);
-                ehex::exchange(sys, &slabs, sink, -self.heat_rate, dt);
+            NemdDrive::Ehex { heat_rate } => {
+                ehex::exchange(sys, &slabs, 0, heat_rate, dt);
+                ehex::exchange(sys, &slabs, sink, -heat_rate, dt);
             }
         }
         self.time += dt;
@@ -171,12 +167,7 @@ impl Nemd {
     /// the next stage.
     #[must_use]
     pub fn restarted(&self) -> Nemd {
-        Nemd::new(
-            self.method,
-            self.nslab,
-            self.exchange_frequency,
-            self.heat_rate,
-        )
+        Nemd::new(self.drive, self.nslab)
     }
 
     /// Whether a time step of the stage was measured.
@@ -189,7 +180,7 @@ impl Nemd {
     /// running energy of the final state match its positions (every
     /// earlier step's pass already did).
     pub fn finish(&self, sys: &mut System) {
-        if self.method == NemdMethod::Ehex {
+        if matches!(self.drive, NemdDrive::Ehex { .. }) {
             sys.compute_forces();
         }
     }
@@ -227,8 +218,8 @@ impl Nemd {
         let [lx, ly, lz] = sys.box_.length();
         let area = lx * ly;
         let profile = self.profile(lz);
-        match self.method {
-            NemdMethod::MullerPlathe => {
+        match self.drive {
+            NemdDrive::MullerPlathe { .. } => {
                 // The exchange drives vx up in the sink half way and down
                 // in the source: the first half rises, the second falls.
                 let (rise, fall) = self.slopes(&profile, 3);
@@ -246,12 +237,12 @@ impl Nemd {
                     vec![flux, rise, fall, eta],
                 )
             }
-            NemdMethod::Ehex => {
+            NemdDrive::Ehex { heat_rate } => {
                 // Hot source, cold sink: the first half falls, the second
                 // rises.
                 let (fall, rise) = self.slopes(&profile, 2);
                 let gradient = 0.5 * (rise - fall);
-                let flux = self.heat_rate / (2.0 * area);
+                let flux = heat_rate / (2.0 * area);
                 // Kelvin / (fs Angstrom^2) over Kelvin / Angstrom is
                 // kB / (fs Angstrom) in W / (m K).
                 let kappa = flux / gradient * units::KB / (units::FS * units::ANGSTROM);
@@ -303,13 +294,18 @@ mod tests {
     fn both_methods_keep_the_total_energy_and_build_their_profile() {
         use crate::system::testing::{argon, ensemble, jitter};
         use rand_mt::Mt;
-        for method in [NemdMethod::MullerPlathe, NemdMethod::Ehex] {
+        for drive in [
+            NemdDrive::MullerPlathe {
+                exchange_frequency: 5,
+            },
+            NemdDrive::Ehex { heat_rate: 2.0 },
+        ] {
             let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 120.0, 5);
             jitter(&mut ens, &mut Mt::new(9), 0.5);
             ens.init_velocities();
             let sys = &mut ens.systems[0];
             sys.compute_forces();
-            let mut nemd = Nemd::new(method, 6, 5, 2.0);
+            let mut nemd = Nemd::new(drive, 6);
             let h0 = sys.total_energy();
             for cycle in 1..=3000 {
                 sys.nve_verlet_step(2.0);
@@ -326,17 +322,17 @@ mod tests {
             let h1 = sys.total_energy();
             assert!(
                 (h1 - h0).abs() < 1e-2 * sys.npart() as f64 * 120.0,
-                "{method}: {h0} -> {h1}"
+                "{drive:?}: {h0} -> {h1}"
             );
             assert_eq!(nemd.samples, 2500);
             let profile = nemd.profile(23.4);
             let (source, sink) = (profile[0], profile[3]);
-            match method {
-                NemdMethod::MullerPlathe => {
+            match drive {
+                NemdDrive::MullerPlathe { .. } => {
                     assert!(nemd.exchanged > 0.0);
                     assert!(sink[3] > source[3], "vx {} -> {}", source[3], sink[3]);
                 }
-                NemdMethod::Ehex => {
+                NemdDrive::Ehex { .. } => {
                     assert!(source[2] > sink[2], "T {} -> {}", source[2], sink[2]);
                 }
             }

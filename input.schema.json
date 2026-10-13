@@ -84,6 +84,14 @@
       "format": "double",
       "default": 0.0
     },
+    "InitialBox1Fraction": {
+      "description": "Gibbs: the probability that an initial particle is placed in box\n1 (0 to 1), e.g. most of them in the liquid box when the vapour\nbox is large; absent: the volume fraction of box 1.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
+    },
     "InitializeFromScratch": {
       "description": "Build the initial configuration (default `true`); `false` reads it\nfrom `RestartFile`.",
       "type": "boolean",

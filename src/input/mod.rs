@@ -120,6 +120,11 @@ pub struct SimulationInput {
     /// from `RestartFile`.
     #[serde(default = "yes")]
     pub initialize_from_scratch: bool,
+    /// Gibbs: the probability that an initial particle is placed in box
+    /// 1 (0 to 1), e.g. most of them in the liquid box when the vapour
+    /// box is large; absent: the volume fraction of box 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_box1_fraction: Option<f64>,
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
     /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
     /// `output.h5` of a previous run (its `final_state` group, every box
@@ -672,6 +677,17 @@ impl SimulationInput {
             ));
         }
         self.validate_reactions()?;
+        if let Some(x) = self.initial_box1_fraction {
+            if kind != EnsembleKind::Gibbs {
+                return Err(
+                    "Error InitialBox1Fraction !!! Only the Gibbs ensemble has two boxes"
+                        .to_string(),
+                );
+            }
+            if !(0.0..=1.0).contains(&x) {
+                return Err("Error InitialBox1Fraction !!! Must lie between 0 and 1".to_string());
+            }
+        }
         if !md && self.normalized().move_weight() <= 0.0 {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());
         }

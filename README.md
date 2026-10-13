@@ -100,6 +100,7 @@ amu. The smallest input:
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
+| `InitialBox1Fraction` | volume fraction | Gibbs: the probability that an initial particle starts in box 1 (e.g. most of them in a small liquid box next to a large vapour box) |
 | `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
 | `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named the same way |
 

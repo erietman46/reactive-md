@@ -214,7 +214,11 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             .iter()
             .map(|c| c.create_number_of_molecules)
             .collect();
-        ens.init(&counts, input.components[0].initial_dimer_fraction);
+        ens.init(
+            &counts,
+            input.components[0].initial_dimer_fraction,
+            input.initial_box1_fraction,
+        );
         if input.simulation_type == SimulationType::MolecularDynamics {
             ens.init_velocities();
         }

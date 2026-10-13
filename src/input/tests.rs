@@ -811,6 +811,10 @@ fn reactions_are_built_in_component_order_and_checked() {
         expect_error(&input.to_string(), needle);
     }
     expect_error(
+        &nvt_with(r#"{ "InitialBox1Fraction": 0.9 }"#),
+        "Error InitialBox1Fraction !!! Only the Gibbs ensemble",
+    );
+    expect_error(
         &nvt_with(r#"{ "ReactionProbability": 1.0 }"#),
         "Error Reactions !!! The reaction move needs at least one reaction",
     );

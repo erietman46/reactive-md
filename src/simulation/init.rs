@@ -48,15 +48,21 @@ const EQUIL_DELTA: f64 = 0.5;
 impl Ensemble {
     /// Build the initial configuration (FORTRAN `Subroutine Init`):
     /// `counts[s]` particles of species `s`, each in box 1 with the
-    /// volume fraction of box 1; random positions, then translations that
+    /// probability `box1_fraction` (absent: the volume fraction of box
+    /// 1); random positions, then translations that
     /// remove the overlaps. A Kick potential starts from monomers and
     /// dimers (`Ensemble::init_kick`; `dimer_fraction` as in the input).
-    pub fn init(&mut self, counts: &[usize], dimer_fraction: Option<f64>) {
+    pub fn init(
+        &mut self,
+        counts: &[usize],
+        dimer_fraction: Option<f64>,
+        box1_fraction: Option<f64>,
+    ) {
         let v0 = self.systems[0].box_.volume();
         let v1 = self.systems.get(1).map_or(0.0, |s| s.box_.volume());
 
         // Fraction of the total volume of box 1.
-        let fac = v0 / (v0 + v1);
+        let fac = box1_fraction.unwrap_or(v0 / (v0 + v1));
 
         for sys in &mut self.systems {
             sys.particles.clear();
@@ -249,7 +255,7 @@ mod tests {
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
         let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 42, &[crate::system::testing::lj()]);
-        s.init(&[27], None);
+        s.init(&[27], None, None);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
         for p in &s.systems[0].particles {
@@ -262,9 +268,12 @@ mod tests {
     #[test]
     fn two_boxes_split_the_particles() {
         let mut s = ensemble(&[lj()], &[&[0], &[0]], 8.0, 1.0, 7);
-        s.init(&[40], None);
+        s.init(&[40], None, None);
         assert_eq!(s.npart(), 40);
         assert!(s.systems[0].npart() > 0 && s.systems[1].npart() > 0);
+        // InitialBox1Fraction overrides the volume fraction.
+        s.init(&[40], None, Some(1.0));
+        assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (40, 0));
         for sys in &s.systems {
             for p in &sys.particles {
                 for c in p.position {
@@ -280,8 +289,8 @@ mod tests {
     fn deterministic_for_fixed_seed() {
         let mut a = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
         let mut b = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
-        a.init(&[8], None);
-        b.init(&[8], None);
+        a.init(&[8], None, None);
+        b.init(&[8], None, None);
         assert_eq!(positions(&a), positions(&b));
         assert_eq!(a.npart(), b.npart());
     }
@@ -289,7 +298,7 @@ mod tests {
     #[test]
     fn overlaps_are_reduced_by_the_equilibration_moves() {
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 42);
-        s.init(&[32], None);
+        s.init(&[32], None, None);
         // After 50*Npart equilibration moves at effective temperature 2,
         // no two particles may sit on top of each other.
         for sys in &s.systems {
@@ -337,7 +346,7 @@ mod tests {
         use crate::system::testing::*;
         for boxes in [&[[30.0; 3]][..], &[[30.0; 3], [30.0; 3]][..]] {
             let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_morse(300.0)]);
-            ens.init(&[200], None);
+            ens.init(&[200], None, None);
             assert_eq!(ens.npart(), 200);
             let ForceField::Kick(kick) = ens.components[0].force_field.clone() else {
                 unreachable!()
@@ -366,7 +375,7 @@ mod tests {
     fn a_given_dimer_fraction_overrides_the_equilibrium() {
         use crate::system::testing::*;
         let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
-        ens.init(&[201], Some(2.0 / 3.0));
+        ens.init(&[201], Some(2.0 / 3.0), None);
         let sys = &mut ens.systems[0];
         sys.coordination_reset();
         let bonded = sys.particles.iter().filter(|p| p.cn_old == 1.0).count();
@@ -376,7 +385,7 @@ mod tests {
     #[test]
     fn empty_system_initializes_cleanly() {
         let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[crate::system::testing::lj()]);
-        s.init(&[0], None);
+        s.init(&[0], None, None);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
     }
@@ -404,7 +413,7 @@ mod tests {
         use crate::system::testing::*;
         // 2000 particles of two masses: the width must follow each mass.
         let mut ens = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
-        ens.init(&[1000, 1000], None);
+        ens.init(&[1000, 1000], None, None);
         ens.init_velocities();
         let sys = &ens.systems[0];
         let (mean, temp) = drift_and_temperature(sys);
@@ -435,7 +444,7 @@ mod tests {
         }
         // The same seed repeats the velocities.
         let mut other = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
-        other.init(&[1000, 1000], None);
+        other.init(&[1000, 1000], None, None);
         other.init_velocities();
         let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
         let b: Vec<[f64; 3]> = other.systems[0]
@@ -452,7 +461,7 @@ mod tests {
         // Dimers draw their two atoms independently; the drift
         // correction runs over the whole box.
         let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
-        ens.init(&[200], None);
+        ens.init(&[200], None, None);
         ens.init_velocities();
         let (mean, temp) = drift_and_temperature(&ens.systems[0]);
         for m in &mean {

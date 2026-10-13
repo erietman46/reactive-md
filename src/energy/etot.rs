@@ -41,7 +41,10 @@ impl System {
             scale,
             |i, j, pi, pj| {
                 let r2 = distance2(pi.position, pj.position, bx);
-                let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].virial_energy(r2);
+                let (dvir, dupot) = self
+                    .pair_potentials
+                    .pair(pi.species, pj.species)
+                    .virial_energy(r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -54,17 +57,14 @@ impl System {
 
     /// Whether the pairs carry tail corrections (`TailCorrections`).
     pub fn has_tail(&self) -> bool {
-        self.pair_potentials
-            .iter()
-            .flatten()
-            .any(|p| p.tail().is_some())
+        self.pair_potentials.iter().any(|p| p.tail().is_some())
     }
 
     /// The particle counts of the tail corrections per species: the
     /// whole particles plus every fractional one at its scale (Brick
     /// `N_FracmolLJ`).
     pub fn tail_counts(&self) -> Vec<f64> {
-        let mut counts = vec![0.0; self.pair_potentials.len()];
+        let mut counts = vec![0.0; self.pair_potentials.nspecies()];
         for p in &self.particles {
             counts[p.species] += 1.0;
         }
@@ -79,8 +79,8 @@ impl System {
     /// (Brick `energy_correction.f`); `(0, 0)` without tail corrections.
     pub fn tail_terms(&self, counts: &[f64]) -> (f64, f64) {
         let (mut vir, mut upot) = (0.0, 0.0);
-        for (i, row) in self.pair_potentials.iter().enumerate() {
-            for (j, pair) in row.iter().enumerate() {
+        for i in 0..self.pair_potentials.nspecies() {
+            for (j, pair) in self.pair_potentials.row(i).iter().enumerate() {
                 if let Some([u, w]) = pair.tail() {
                     upot += counts[i] * counts[j] * u;
                     vir += counts[i] * counts[j] * w;
@@ -120,7 +120,7 @@ impl System {
         if !self.has_tail() {
             return (0.0, 0.0);
         }
-        let mut dn = vec![0.0; self.pair_potentials.len()];
+        let mut dn = vec![0.0; self.pair_potentials.nspecies()];
         dn[species] = sign;
         self.tail_change(&dn)
     }

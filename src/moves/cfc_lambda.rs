@@ -189,7 +189,8 @@ fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
     let skip: Vec<usize> = sites.iter().filter_map(|s| s.frac).collect();
     let bx = sys.box_.length();
     let pair = |s: &Site, position: [f64; 3], species: usize, lambda: f64| {
-        sys.pair_potentials[s.species][species]
+        sys.pair_potentials
+            .pair(s.species, species)
             .virial_energy_lambda(distance2(s.position, position, bx), lambda)
     };
     let (mut vir, mut upot) = (0.0, 0.0);
@@ -228,7 +229,7 @@ fn sites_tail(sys: &System, old: &[Site], new: &[Site]) -> (f64, f64) {
     if !sys.has_tail() {
         return (0.0, 0.0);
     }
-    let mut dn = vec![0.0; sys.pair_potentials.len()];
+    let mut dn = vec![0.0; sys.pair_potentials.nspecies()];
     for s in new {
         dn[s.species] += s.lambda;
     }

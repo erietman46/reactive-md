@@ -39,7 +39,7 @@ impl System {
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let table = &self.pair_potentials[probe_species];
+        let table = self.pair_potentials.row(probe_species);
 
         walk_probe!(
             self,
@@ -99,7 +99,7 @@ mod tests {
         // its entry is the kernel of the component's force field.
         let s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
         assert_eq!(
-            s.systems[0].pair_potentials[0][0],
+            *s.systems[0].pair_potentials.pair(0, 0),
             s.components[0].force_field.kernel()
         );
     }

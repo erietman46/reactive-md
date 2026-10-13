@@ -945,7 +945,7 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
 fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
     let s = settings(&nvt_with(r#"{ "TailCorrections": true }"#));
     let ens = crate::simulation::build_ensemble(&s, 1);
-    let pair = &ens.systems[0].pair_potentials[0][0];
+    let pair = ens.systems[0].pair_potentials.pair(0, 0);
     assert!(pair.tail().is_some());
     assert_eq!(pair.virial_energy(6.24).1, {
         let x = (1.0f64 / 6.24).powi(3);

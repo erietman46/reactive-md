@@ -39,8 +39,10 @@ impl System {
             // coefficient times the displacement vector.
             let r_vec = displacement(pi.position, pj.position, bl);
             let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
-            let (c, dvir, dupot) =
-                self.pair_potentials[pi.species][pj.species].forces_virial_energy(r2);
+            let (c, dvir, dupot) = self
+                .pair_potentials
+                .pair(pi.species, pj.species)
+                .forces_virial_energy(r2);
             // c = -dU/dr / r: c r is the force on i, its mirror
             // the force on j.
             for (f, &rk) in forces[i].iter_mut().zip(&r_vec) {

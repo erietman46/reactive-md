@@ -7,8 +7,8 @@
 //! - [`ForceField`]: the parameters of a species - an enum over the
 //!   potentials;
 //! - [`PairPotential`]: the kernel of a pair of species - an enum over
-//!   the kernels, built once per species pair by [`PairPotential::table`]
-//!   and evaluated by the hot loops.
+//!   the kernels, built once per species pair into a [`PairTable`] and
+//!   evaluated by the hot loops.
 //!
 //! Pair parameters of two species follow the Lorentz-Berthelot combining
 //! rules ([`ForceField::combine`]; Morse: the geometric mean of the
@@ -138,21 +138,56 @@ pub enum PairPotential {
     Kick(Box<KickKernel>),
 }
 
-impl PairPotential {
-    /// The kernel table of a set of species: entry `(i, j)` is the
-    /// kernel of species `i` with species `j` (Lorentz-Berthelot mixed).
-    pub fn table(components: &[Component]) -> Vec<Vec<PairPotential>> {
-        components
-            .iter()
-            .map(|a| {
-                components
-                    .iter()
-                    .map(|b| ForceField::combine(&a.force_field, &b.force_field).kernel())
-                    .collect()
-            })
-            .collect()
+/// The kernel of every pair of species in one flat table: the kernel of
+/// species `i` with species `j` (Lorentz-Berthelot mixed) at
+/// `i * nspecies + j`, one lookup per pair.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairTable {
+    nspecies: usize,
+    kernels: Vec<PairPotential>,
+}
+
+impl PairTable {
+    /// The table of the species `components`.
+    pub fn new(components: &[Component]) -> PairTable {
+        PairTable {
+            nspecies: components.len(),
+            kernels: components
+                .iter()
+                .flat_map(|a| {
+                    components
+                        .iter()
+                        .map(|b| ForceField::combine(&a.force_field, &b.force_field).kernel())
+                })
+                .collect(),
+        }
     }
 
+    /// The number of species.
+    pub fn nspecies(&self) -> usize {
+        self.nspecies
+    }
+
+    /// The kernel of species `i` with species `j`.
+    #[inline]
+    pub fn pair(&self, i: usize, j: usize) -> &PairPotential {
+        &self.kernels[i * self.nspecies + j]
+    }
+
+    /// The kernels of species `i` with every species, indexed by the
+    /// other species.
+    #[inline]
+    pub fn row(&self, i: usize) -> &[PairPotential] {
+        &self.kernels[i * self.nspecies..(i + 1) * self.nspecies]
+    }
+
+    /// Every kernel, row by row.
+    pub fn iter(&self) -> impl Iterator<Item = &PairPotential> {
+        self.kernels.iter()
+    }
+}
+
+impl PairPotential {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2` (Angstrom^2); the virial is `-r dU/dr`. `(0, 0)` at
     /// and beyond the cut-off.
@@ -271,12 +306,17 @@ mod tests {
             component("Ar", ForceField::lennard_jones(119.8, 3.405, 8.5)),
             component("Xe", ForceField::lennard_jones(229.0, 4.1, 9.0)),
         ];
-        let table = PairPotential::table(&components);
-        assert_eq!(table[0][0], components[0].force_field.kernel());
-        assert_eq!(table[1][1], components[1].force_field.kernel());
-        assert_eq!(table[0][1], table[1][0]);
+        let table = PairTable::new(&components);
+        assert_eq!(table.nspecies(), 2);
+        assert_eq!(*table.pair(0, 0), components[0].force_field.kernel());
+        assert_eq!(*table.pair(1, 1), components[1].force_field.kernel());
+        assert_eq!(table.pair(0, 1), table.pair(1, 0));
+        assert_eq!(
+            table.row(1),
+            [table.pair(1, 0).clone(), table.pair(1, 1).clone()]
+        );
         let mixed = ForceField::combine(&components[0].force_field, &components[1].force_field);
-        assert_eq!(table[0][1], mixed.kernel());
-        assert_eq!(table[0][1].cutoff(), 8.75);
+        assert_eq!(*table.pair(0, 1), mixed.kernel());
+        assert_eq!(table.pair(0, 1).cutoff(), 8.75);
     }
 }

@@ -110,7 +110,9 @@ impl Ensemble {
         self.ensure_list(b);
         let sys = &self.systems[b];
         let pair = |si: usize, ri: [f64; 3], sj: usize, rj: [f64; 3]| {
-            sys.pair_potentials[si][sj].virial_energy(distance2(ri, rj, bl))
+            sys.pair_potentials
+                .pair(si, sj)
+                .virial_energy(distance2(ri, rj, bl))
         };
         // The energy of the reactants: their probes, each pair among
         // them counted once.

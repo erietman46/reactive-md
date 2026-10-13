@@ -27,7 +27,7 @@ impl System {
         } else {
             let (mut vir, mut upot) = (0.0, 0.0);
             let bx = self.box_.length();
-            let table = &self.pair_potentials[species];
+            let table = self.pair_potentials.row(species);
             walk_probe!(self, mode, exclude, position, ListKind::Pair, |_j, p| {
                 let r2 = distance2(p.position, position, bx);
                 let (dvir, dupot) = table[p.species].virial_energy_lambda(r2, lambda);
@@ -59,7 +59,9 @@ impl System {
                 continue;
             }
             let r2 = distance2(f.particle.position, position, bx);
-            let (dvir, dupot) = self.pair_potentials[species][f.particle.species]
+            let (dvir, dupot) = self
+                .pair_potentials
+                .pair(species, f.particle.species)
                 .virial_energy_lambda(r2, lambda * f.lambda);
             upot += dupot;
             vir += dvir;

@@ -27,7 +27,7 @@ pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
 use crate::neighbors::{VerletList, WalkLevel};
-use crate::potentials::{ForceField, PairPotential};
+use crate::potentials::{ForceField, PairPotential, PairTable};
 
 /// One box with its particles.
 #[derive(Debug, Clone)]
@@ -41,8 +41,8 @@ pub struct System {
     /// whole molecules alone make the counts, densities and coordinate
     /// files; the energies add their scaled interactions.
     pub fractional: Vec<FracParticle>,
-    /// The pair kernel of species `i` with species `j`.
-    pub pair_potentials: Vec<Vec<PairPotential>>,
+    /// The pair kernel of every pair of species.
+    pub pair_potentials: PairTable,
     /// The neighbor list of the pair energies (see `crate::neighbors`).
     pub verlet: VerletList,
     /// The neighbor list of the coordination counts (Kick potentials).
@@ -104,7 +104,7 @@ impl System {
             box_: SimulationBox::new(length),
             particles: Vec::new(),
             fractional: Vec::new(),
-            pair_potentials: PairPotential::table(components),
+            pair_potentials: PairTable::new(components),
             verlet: VerletList::default(),
             verlet_coord: VerletList::default(),
             max_walk_level: WalkLevel::List,
@@ -187,7 +187,6 @@ impl System {
     pub fn max_cutoff(&self) -> f64 {
         self.pair_potentials
             .iter()
-            .flatten()
             .map(PairPotential::cutoff)
             .fold(0.0, f64::max)
     }

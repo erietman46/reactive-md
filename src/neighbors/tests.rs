@@ -83,7 +83,7 @@ fn radius_covers_cutoff_and_skin() {
     xe.force_field = crate::potentials::ForceField::lennard_jones(229.0, 4.1, 9.0);
     let mixed = ensemble(&[argon(), xe], &[&[1, 1]], 20.0, 200.0, 1);
     let sys = &mixed.systems[0];
-    assert_eq!(sys.pair_potentials[0][1].cutoff(), 8.75);
+    assert_eq!(sys.pair_potentials.pair(0, 1).cutoff(), 8.75);
     assert_eq!(sys.max_cutoff(), 9.0);
 }
 

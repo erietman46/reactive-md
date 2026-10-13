@@ -42,7 +42,7 @@ mod tests;
 mod walk;
 
 pub use walk::{ListKind, WalkLevel, WalkMode};
-pub(crate) use walk::{for_each_stencil_cell, walk_pairs, walk_probe};
+pub(crate) use walk::{for_each_stencil_cell, for_each_stencil_particle, walk_pairs, walk_probe};
 
 /// `sqrt(3)`: the norm of a trial displacement with per-axis maximum
 /// `delta` (all three axes at the extreme).

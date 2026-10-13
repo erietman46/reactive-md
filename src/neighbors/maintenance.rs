@@ -2,7 +2,9 @@
 //! rebuild of list and grid, and the bookkeeping of accepted moves,
 //! insertions and removals (see the module docs of `crate::neighbors`).
 
-use super::{MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_cell};
+use super::{
+    MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_particle,
+};
 use crate::system::distance2;
 use crate::system::{Particle, System};
 
@@ -188,15 +190,8 @@ impl VerletList {
         self.particle_cell.clear();
         self.scratch_positions.clear();
         for (i, p) in particles.iter().enumerate() {
-            let c = self.cell_index(p.position, bl);
-            let head = self.cell_head[c];
-            self.particle_cell.push(c as u32);
-            self.cell_next.push(head);
-            self.cell_prev.push(-1);
-            if head >= 0 {
-                self.cell_prev[head as usize] = i as i32;
-            }
-            self.cell_head[c] = i as i32;
+            self.push_cell_slot();
+            self.link(i, self.cell_index(p.position, bl));
             self.scratch_positions.extend_from_slice(&p.position);
         }
 
@@ -218,12 +213,8 @@ impl VerletList {
         for i in 0..n {
             offsets.push(neighbors.len() as u32);
             if use_stencil {
-                for_each_stencil_cell!(self, at(i), bl, |c| {
-                    let mut k = self.cell_head[c];
-                    while k >= 0 {
-                        push(&mut neighbors, i, k as usize);
-                        k = self.cell_next[k as usize];
-                    }
+                for_each_stencil_particle!(self, at(i), bl, |j| {
+                    push(&mut neighbors, i, j);
                 });
             } else {
                 for j in 0..n {
@@ -247,15 +238,8 @@ impl VerletList {
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
-        let c = self.cell_index(particles[n - 1].position, bl);
-        let head = self.cell_head[c];
-        self.particle_cell.push(c as u32);
-        self.cell_next.push(head);
-        self.cell_prev.push(-1);
-        if head >= 0 {
-            self.cell_prev[head as usize] = (n - 1) as i32;
-        }
-        self.cell_head[c] = (n - 1) as i32;
+        self.push_cell_slot();
+        self.link(n - 1, self.cell_index(particles[n - 1].position, bl));
     }
 
     /// Move particle `index`, now at `position`, from its chain to the
@@ -266,24 +250,8 @@ impl VerletList {
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
-        let c = self.cell_index(position, bl);
-        let (prev, next) = (self.cell_prev[index], self.cell_next[index]);
-        if prev >= 0 {
-            self.cell_next[prev as usize] = next;
-        } else {
-            self.cell_head[self.particle_cell[index] as usize] = next;
-        }
-        if next >= 0 {
-            self.cell_prev[next as usize] = prev;
-        }
-        let head = self.cell_head[c];
-        self.particle_cell[index] = c as u32;
-        self.cell_next[index] = head;
-        self.cell_prev[index] = -1;
-        if head >= 0 {
-            self.cell_prev[head as usize] = index as i32;
-        }
-        self.cell_head[c] = index as i32;
+        self.unlink(index);
+        self.link(index, self.cell_index(position, bl));
     }
 
     /// Unlink particle `index` from its chain and relabel the moved last
@@ -299,15 +267,7 @@ impl VerletList {
             return;
         }
         let last = n - 1;
-        let (prev, next) = (self.cell_prev[index], self.cell_next[index]);
-        if prev >= 0 {
-            self.cell_next[prev as usize] = next;
-        } else {
-            self.cell_head[self.particle_cell[index] as usize] = next;
-        }
-        if next >= 0 {
-            self.cell_prev[next as usize] = prev;
-        }
+        self.unlink(index);
         if index != last {
             let (mprev, mnext) = (self.cell_prev[last], self.cell_next[last]);
             if mprev >= 0 {
@@ -325,5 +285,38 @@ impl VerletList {
         self.particle_cell.truncate(last);
         self.cell_next.truncate(last);
         self.cell_prev.truncate(last);
+    }
+
+    /// Append an unlinked chain slot for one more particle.
+    fn push_cell_slot(&mut self) {
+        self.particle_cell.push(0);
+        self.cell_next.push(-1);
+        self.cell_prev.push(-1);
+    }
+
+    /// Put particle `index` (unlinked) at the front of the chain of cell
+    /// `c`.
+    fn link(&mut self, index: usize, c: usize) {
+        let head = self.cell_head[c];
+        self.particle_cell[index] = c as u32;
+        self.cell_next[index] = head;
+        self.cell_prev[index] = -1;
+        if head >= 0 {
+            self.cell_prev[head as usize] = index as i32;
+        }
+        self.cell_head[c] = index as i32;
+    }
+
+    /// Take particle `index` out of its cell chain.
+    fn unlink(&mut self, index: usize) {
+        let (prev, next) = (self.cell_prev[index], self.cell_next[index]);
+        if prev >= 0 {
+            self.cell_next[prev as usize] = next;
+        } else {
+            self.cell_head[self.particle_cell[index] as usize] = next;
+        }
+        if next >= 0 {
+            self.cell_prev[next as usize] = prev;
+        }
     }
 }

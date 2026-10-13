@@ -667,8 +667,10 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - **Molecular dynamics.** One velocity-Verlet step per cycle: the half
   kick, the drift (wrapped, the images counting the crossings), one
   force pass over the pair walk (which also refreshes the running
-  energy and virial), the second half kick. The neighbor lists count
-  the drift of every particle like accepted moves. A run whose total
+  energy and virial), the second half kick. The neighbor lists hold
+  the pairs within the cut-off plus a 2 Å skin and rebuild once a
+  particle is half the skin away from its position at the last rebuild
+  (its net displacement). A run whose total
   energy drifts from its start by more than kT per particle has blown
   up (far too large a time step) and stops with `Error TimeStep !!!`.
 - **NEMD.** The method acts once per production time step, after the
@@ -729,7 +731,6 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - NEMD: more flux directions (now x momentum and heat along z), the
   mass-weighted heat exchange of molecules, and block error bars of
   the transport coefficients.
-- The neighbor-list skin of molecular dynamics: it follows the largest
-  drift of one time step seen so far and never shrinks, and the hybrid
-  move and the translations size the shared list differently (a
-  rebuild when they alternate, and on every rejected hybrid move).
+- The neighbor-list skin of the hybrid move: it follows the largest
+  drift of one time step seen so far and never shrinks, and every
+  rejected hybrid move rebuilds the list.

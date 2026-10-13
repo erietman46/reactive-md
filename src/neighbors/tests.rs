@@ -88,6 +88,40 @@ fn radius_covers_cutoff_and_skin() {
 }
 
 #[test]
+fn the_md_skin_rebuilds_on_the_net_displacement() {
+    // Argon (cut-off 8.5 A) in a 60 A box with the molecular dynamics
+    // skin: the radius is the cut-off plus the skin, the threshold half
+    // the skin; a small box caps the skin at half the box.
+    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
+    jitter(&mut ens, &mut Mt::new(17), 2.0);
+    let sys = &mut ens.systems[0];
+    sys.md_skin = Some(MD_SKIN);
+    assert_eq!(sys.verlet_policy(0.5), (8.5 + MD_SKIN, 0.5 * MD_SKIN));
+    assert_eq!(VerletList::md_policy(8.5, [20.0; 3], MD_SKIN), (10.0, 0.75));
+    sys.ensure_neighbor_list(0.0);
+    let rebuilds = sys.verlet.rebuilds;
+    // A particle rattling 0.9 A back and forth: its path grows far past
+    // the threshold of 1 A, its net displacement never does.
+    let bl = sys.box_.length();
+    for k in 0..50 {
+        let shift = if k % 2 == 0 { 0.9 } else { -0.9 };
+        let p = &mut sys.particles[0];
+        p.position[0] += shift;
+        crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+        sys.note_net_drift();
+        sys.ensure_neighbor_list(0.0);
+        assert_eq!(sys.verlet.rebuilds, rebuilds, "rattle {k}");
+    }
+    // Back at the start, 1.1 A net away: the list rebuilds.
+    let p = &mut sys.particles[0];
+    p.position[0] += 1.1;
+    crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+    sys.note_net_drift();
+    sys.ensure_neighbor_list(0.0);
+    assert_eq!(sys.verlet.rebuilds, rebuilds + 1);
+}
+
+#[test]
 fn rebuild_matches_the_bruteforce_neighbors() {
     // The contiguous fill (256 in 40 A: the stencil covers most of the
     // box) and the stencil fill (1024 in 60 A).

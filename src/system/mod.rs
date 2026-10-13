@@ -70,6 +70,11 @@ pub struct System {
     /// only grows between hybrid time-step adjustments, so the skin
     /// policy stays put between rebuilds.
     pub md_drift: f64,
+    /// The neighbor-list skin in Angstrom of a molecular dynamics run
+    /// (`None`: MonteCarlo, the hybrid move included). It sets the list
+    /// policy ([`System::verlet_policy`]) and the time steps track the
+    /// net displacements since the rebuild.
+    pub md_skin: Option<f64>,
     /// The pressure of the volume changes in Kelvin / Angstrom^3.
     pub pressure: f64,
     /// The moves within this box.
@@ -123,6 +128,7 @@ impl System {
             cn_touched: Vec::new(),
             force: Vec::new(),
             md_drift: 0.0,
+            md_skin: None,
             pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
             regrow: TrialMove::new(0.0, 0.0),

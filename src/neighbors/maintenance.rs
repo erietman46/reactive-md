@@ -9,10 +9,21 @@ use crate::system::distance2;
 use crate::system::{Particle, System};
 
 impl System {
-    /// The pair-list policy `(radius, threshold)` for trial displacements
-    /// of at most `delta` per axis (see [`VerletList::policy`]).
+    /// The pair-list policy `(radius, threshold)`: the skin policy of a
+    /// molecular dynamics run ([`System::md_skin`]), else the one for
+    /// trial displacements of at most `delta` per axis.
     pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
-        VerletList::policy(self.max_cutoff(), self.box_.length(), delta)
+        self.list_policy(self.max_cutoff(), delta)
+    }
+
+    /// The policy of a list with cut-off `rcut` (see
+    /// [`System::verlet_policy`]).
+    fn list_policy(&self, rcut: f64, delta: f64) -> (f64, f64) {
+        let bl = self.box_.length();
+        match self.md_skin {
+            Some(skin) => VerletList::md_policy(rcut, bl, skin),
+            None => VerletList::policy(rcut, bl, delta),
+        }
     }
 
     /// The per-axis displacement the lists of this box are built for:
@@ -31,18 +42,19 @@ impl System {
     }
 
     /// Ensure fresh lists for trial displacements of at most `delta` per
-    /// axis: the pair list and, for a Kick potential, the coordination
-    /// list. A no-op under the `FullScan` cap.
+    /// axis (a molecular dynamics run: for its skin): the pair list and,
+    /// for a Kick potential, the coordination list. A no-op under the
+    /// `FullScan` cap.
     pub fn ensure_neighbor_list(&mut self, delta: f64) {
         if self.max_walk_level == WalkLevel::FullScan {
             return;
         }
         let bl = self.box_.length();
-        let rcut = self.max_cutoff();
-        self.verlet.ensure(&self.particles, bl, rcut, delta);
+        let policy = self.list_policy(self.max_cutoff(), delta);
+        self.verlet.ensure(&self.particles, bl, policy);
         if let Some(pen) = self.coordination {
-            self.verlet_coord
-                .ensure(&self.particles, bl, pen.cutoff, delta);
+            let policy = self.list_policy(pen.cutoff, delta);
+            self.verlet_coord.ensure(&self.particles, bl, policy);
         }
     }
 
@@ -58,6 +70,12 @@ impl System {
     /// Mark the lists and grids for a rebuild (a new configuration).
     pub fn invalidate_neighbor_list(&mut self) {
         self.for_each_list(|v, _, _| v.invalidate());
+    }
+
+    /// Set the drift counters to the net displacements since the
+    /// rebuild (a time step of a molecular dynamics run).
+    pub fn note_net_drift(&mut self) {
+        self.for_each_list(VerletList::note_net_drift);
     }
 
     /// Record the |delta r| of an accepted displacement of particle
@@ -105,12 +123,25 @@ impl VerletList {
         (rcut + 2.0 * threshold + tmax, threshold)
     }
 
-    /// Rebuild when the grid is dirty, the skin budget spent or the
-    /// policy changed; leave list and grid off when the list sphere
-    /// covers more than [`MAX_LIST_FRACTION`] of the box. A dirty list
-    /// alone does not rebuild: the grid serves until the budget is spent.
-    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], rcut: f64, delta: f64) {
-        let (radius, threshold) = VerletList::policy(rcut, bl, delta);
+    /// The policy `(radius, threshold)` for a cut-off `rcut` in a box of
+    /// edges `bl` in a molecular dynamics run with the list skin `skin`:
+    /// the radius `rcut + skin`, a rebuild once a particle is `skin / 2`
+    /// away from its position at the rebuild (its net displacement, see
+    /// [`VerletList::note_net_drift`]). The skin is capped so the radius
+    /// stays within half the shortest edge.
+    pub fn md_policy(rcut: f64, bl: [f64; 3], skin: f64) -> (f64, f64) {
+        let shortest = bl.into_iter().fold(f64::INFINITY, f64::min);
+        let skin = skin.min(0.5 * shortest - rcut).max(0.0);
+        (rcut + skin, 0.5 * skin)
+    }
+
+    /// Rebuild for the policy `(radius, threshold)` when the grid is
+    /// dirty, the skin budget spent or the policy changed; leave list
+    /// and grid off when the list sphere covers more than
+    /// [`MAX_LIST_FRACTION`] of the box. A dirty list alone does not
+    /// rebuild: the grid serves until the budget is spent.
+    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], policy: (f64, f64)) {
+        let (radius, threshold) = policy;
         let volume: f64 = bl.iter().product();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
         if fraction > MAX_LIST_FRACTION {
@@ -134,6 +165,29 @@ impl VerletList {
             *d += distance;
             self.displacement_max = self.displacement_max.max(*d);
         }
+    }
+
+    /// Set the drift counter of every particle to its minimum-image net
+    /// displacement from its position at the rebuild. Only a molecular
+    /// dynamics run calls it: nothing inserts, removes, relocates or
+    /// rescales particles there, so the rebuild positions stay the
+    /// reference.
+    pub fn note_net_drift(&mut self, particles: &[Particle], bl: [f64; 3]) {
+        if !self.grid_valid {
+            return;
+        }
+        debug_assert_eq!(self.rebuild_positions.len(), 3 * particles.len());
+        let mut max = 0.0_f64;
+        for ((d, p), r) in self
+            .displacement_since_rebuild
+            .iter_mut()
+            .zip(particles)
+            .zip(self.rebuild_positions.as_chunks::<3>().0)
+        {
+            *d = distance2(p.position, *r, bl).sqrt();
+            max = max.max(*d);
+        }
+        self.displacement_max = max;
     }
 
     /// Scale the skin budget by `df`: the net scale and every drift
@@ -188,11 +242,11 @@ impl VerletList {
         self.cell_next.clear();
         self.cell_prev.clear();
         self.particle_cell.clear();
-        self.scratch_positions.clear();
+        self.rebuild_positions.clear();
         for (i, p) in particles.iter().enumerate() {
             self.push_cell_slot();
             self.link(i, self.cell_index(p.position, bl));
-            self.scratch_positions.extend_from_slice(&p.position);
+            self.rebuild_positions.extend_from_slice(&p.position);
         }
 
         // The list: every pair within the radius, from the stencil where
@@ -201,7 +255,7 @@ impl VerletList {
         let mut offsets = std::mem::take(&mut self.offsets);
         neighbors.clear();
         offsets.clear();
-        let soa = &self.scratch_positions;
+        let soa = &self.rebuild_positions;
         let at = |k: usize| [soa[3 * k], soa[3 * k + 1], soa[3 * k + 2]];
         let r2list = radius * radius;
         let push = |neighbors: &mut Vec<u32>, i: usize, j: usize| {

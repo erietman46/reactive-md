@@ -29,6 +29,7 @@ use crate::io::table::Table;
 use crate::moves::TrialMove;
 use crate::moves::cfc_lambda::{Cfc, Fractional, FractionalKind, WangLandau};
 use crate::moves::reaction::Reaction;
+use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
 use crate::system::{Ensemble, Particle};
@@ -363,6 +364,7 @@ impl Dynamics {
             crate::sampling::nemd::check_box(ens.systems[0].box_.length());
         }
         for sys in &mut ens.systems {
+            sys.md_skin = Some(MD_SKIN);
             sys.compute_forces();
         }
         let dt_prod = input.time_step.unwrap_or_default();

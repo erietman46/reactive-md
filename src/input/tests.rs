@@ -685,6 +685,10 @@ fn example_inputs_validate() {
             "reaction-gibbs",
             include_str!("../../examples/reaction-gibbs.json"),
         ),
+        (
+            "cfc-gibbs-lj",
+            include_str!("../../examples/cfc-gibbs-lj.json"),
+        ),
     ] {
         let input: SimulationInput =
             serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));

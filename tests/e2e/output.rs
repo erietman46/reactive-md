@@ -3,14 +3,17 @@
 
 use super::*;
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn every_output_is_written_in_both_formats() {
-    // Every output on, both formats.
-    let all = input(
+/// Every output on, both formats.
+fn all_outputs() -> Value {
+    input(
         BASE,
         &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "EquilibrationFrequency": 5, "ResultsFrequency": 10, "TrajectoryFrequency": 25, "AveragesFrequency": 2, "WidomFrequency": 3, "RadialFrequency": 4, "RadialLongFrequency": 5 }),
-    );
+    )
+}
+
+#[test]
+fn every_output_is_written_as_csv() {
+    let all = all_outputs();
     let r = run("outputs_all", &all);
     let (header, rows) = r.csv("samples.production.csv");
     assert_eq!(
@@ -50,6 +53,12 @@ fn every_output_is_written_in_both_formats() {
             assert_eq!(r.csv(&file).0[0], first, "{file}");
         }
     }
+}
+
+#[test]
+fn output_h5_holds_the_tables_and_the_states() {
+    let r = run("outputs_all_h5", &all_outputs());
+    let rows = r.csv("samples.production.csv").1;
     // output.h5 holds the same tables at full precision, the recorded
     // input with the seed, the initial state and the trajectory.
     let h5 = r.h5();
@@ -127,6 +136,11 @@ fn every_output_is_written_in_both_formats() {
             .len()
             > 100
     );
+}
+
+#[test]
+fn the_recorded_input_holds_the_used_settings() {
+    let r = run("outputs_recorded", &all_outputs());
     let recorded = r.recorded_input();
     assert_eq!(recorded["RandomSeed"], 42);
     assert_eq!(

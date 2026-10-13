@@ -38,7 +38,8 @@ fn triple(file: &File, group: &str, names: [&str; 3]) -> Result<Vec<[f64; 3]>, S
 /// # Errors
 ///
 /// `Error ... !!!` for an unreadable file, a missing `final_state`
-/// group or box, and datasets of mismatched lengths.
+/// group or box, and datasets of mismatched lengths (the velocities
+/// included).
 pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, String> {
     let file = File::open(path).map_err(|e| format!("Error Opening {path} !!! {e}"))?;
     let mut boxes = Vec::new();
@@ -87,11 +88,21 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
         let images: Vec<[i32; 3]> = (0..names.len())
             .map(|i| [axes[0][i] as i32, axes[1][i] as i32, axes[2][i] as i32])
             .collect();
-        // The velocities of a molecular dynamics run.
-        let velocities = match triple(&file, &group, ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"])
-        {
-            Ok(v) if v.len() == names.len() => Some(v),
-            _ => None,
+        // The velocities of a molecular dynamics run: absent in the file
+        // of a MonteCarlo run, an error when present but unreadable or
+        // not one per particle.
+        let velocities = if file.dataset(&format!("{group}/vx_A_per_fs")).is_ok() {
+            let v = triple(&file, &group, ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"])?;
+            if v.len() != names.len() {
+                return Err(format!(
+                    "Error RestartFile !!! {group} holds {} names and {} velocities",
+                    names.len(),
+                    v.len()
+                ));
+            }
+            Some(v)
+        } else {
+            None
         };
         boxes.push(CoordinateBox {
             length,
@@ -102,4 +113,71 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
         });
     }
     Ok(boxes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_final_state;
+    use hdf5_pure::{AttrValue, File, FileAccessProperties, FileBuilder, SyncPolicy};
+
+    /// A `final_state` of one box with two particles at `path`, and
+    /// `nv` values per velocity dataset (`None`: no velocities).
+    fn write(path: &std::path::Path, nv: Option<usize>) {
+        FileBuilder::new().write(path).unwrap();
+        let file = File::open_rw_with_options(
+            path,
+            FileAccessProperties::new().with_sync_policy(SyncPolicy::OnClose),
+        )
+        .unwrap();
+        let root = file.root();
+        root.create_group("final_state").unwrap();
+        let group = root.create_group("final_state/box1").unwrap();
+        group
+            .set_attr("box_length_A", AttrValue::F64Array(vec![10.0; 3]))
+            .unwrap();
+        drop(group);
+        let box1 = "final_state/box1";
+        root.create_dataset(&format!("{box1}/name"), |b| {
+            b.with_vlen_strings(&["Ar", "Ar"]);
+        })
+        .unwrap();
+        for name in ["x_A", "y_A", "z_A"] {
+            root.create_dataset(&format!("{box1}/{name}"), |b| {
+                b.with_f64_data(&[1.0, 2.0]);
+            })
+            .unwrap();
+        }
+        for name in ["image_x", "image_y", "image_z"] {
+            root.create_dataset(&format!("{box1}/{name}"), |b| {
+                b.with_i64_data(&[0, 1]);
+            })
+            .unwrap();
+        }
+        if let Some(nv) = nv {
+            for name in ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"] {
+                root.create_dataset(&format!("{box1}/{name}"), |b| {
+                    b.with_f64_data(&vec![0.1; nv]);
+                })
+                .unwrap();
+            }
+        }
+        drop(root);
+        file.close().unwrap();
+    }
+
+    #[test]
+    fn velocities_are_absent_present_or_an_error() {
+        let dir = std::env::temp_dir().join(format!("mc_h5_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.h5");
+        let read = || read_final_state(path.to_str().unwrap(), 1);
+        write(&path, None);
+        assert_eq!(read().unwrap()[0].velocities, None);
+        write(&path, Some(2));
+        assert_eq!(read().unwrap()[0].velocities, Some(vec![[0.1; 3]; 2]));
+        write(&path, Some(3));
+        let err = read().unwrap_err();
+        assert!(err.contains("2 names and 3 velocities"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

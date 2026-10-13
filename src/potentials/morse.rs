@@ -1,20 +1,20 @@
 //! The Morse pair potential (P. M. Morse, Phys. Rev. 34, 57 (1929)),
 //! shifted to zero at the cut-off radius:
 //!
-//! `U(r) = epsilon (e^{-2 beta (r - r_min)} - 2 e^{-beta (r - r_min)}) - U_cut`
+//! `U(r) = epsilon (e^{-2 beta (r - bond_distance)} - 2 e^{-beta (r - bond_distance)}) - U_cut`
 //!
-//! with its minimum `-epsilon` (before the shift) at `r_min`; finite at
+//! with its minimum `-epsilon` (before the shift) at `bond_distance`; finite at
 //! `r = 0`. The bond well of the KickMorse potential is the unshifted
 //! Morse kernel (an infinite cut-off, [`Morse::unshifted`]).
 
-/// The Morse parameters of a species. `epsilon` in Kelvin, `r_min` and
+/// The Morse parameters of a species. `epsilon` in Kelvin, `bond_distance` and
 /// the cut-off in Angstrom, `beta` in 1/Angstrom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Morse {
     /// Well depth `epsilon` in Kelvin.
     pub epsilon: f64,
     /// The position of the minimum in Angstrom.
-    pub r_min: f64,
+    pub bond_distance: f64,
     /// The width `beta` in 1/Angstrom: the larger, the narrower the well.
     pub beta: f64,
     /// Cut-off radius in Angstrom.
@@ -22,21 +22,21 @@ pub struct Morse {
 }
 
 impl Morse {
-    /// Depth `epsilon` in Kelvin, minimum at `r_min` in Angstrom, width
+    /// Depth `epsilon` in Kelvin, minimum at `bond_distance` in Angstrom, width
     /// `beta` in 1/Angstrom and cut-off `cutoff` in Angstrom.
-    pub fn new(epsilon: f64, r_min: f64, beta: f64, cutoff: f64) -> Morse {
+    pub fn new(epsilon: f64, bond_distance: f64, beta: f64, cutoff: f64) -> Morse {
         Morse {
             epsilon,
-            r_min,
+            bond_distance,
             beta,
             cutoff,
         }
     }
 
-    /// The Morse well without cut-off and shift: `U(r_min) = -epsilon`
+    /// The Morse well without cut-off and shift: `U(bond_distance) = -epsilon`
     /// exactly.
-    pub fn unshifted(epsilon: f64, r_min: f64, beta: f64) -> Morse {
-        Morse::new(epsilon, r_min, beta, f64::INFINITY)
+    pub fn unshifted(epsilon: f64, bond_distance: f64, beta: f64) -> Morse {
+        Morse::new(epsilon, bond_distance, beta, f64::INFINITY)
     }
 
     /// `d^2U/dr^2` at the minimum, `2 epsilon beta^2`.
@@ -46,11 +46,11 @@ impl Morse {
 
     /// The precomputed pair kernel of these parameters.
     pub fn kernel(&self) -> MorseKernel {
-        let e = (-self.beta * (self.cutoff - self.r_min)).exp();
+        let e = (-self.beta * (self.cutoff - self.bond_distance)).exp();
         MorseKernel {
             epsilon: self.epsilon,
             beta: self.beta,
-            r_min: self.r_min,
+            bond_distance: self.bond_distance,
             rcut2: self.cutoff * self.cutoff,
             ecut: self.epsilon * (e * e - 2.0 * e),
         }
@@ -61,7 +61,7 @@ impl Morse {
 /// exponential per pair.
 ///
 /// ```text
-/// e    = exp(-beta (r - r_min))
+/// e    = exp(-beta (r - bond_distance))
 /// upot = epsilon (e^2 - 2 e) - ecut
 /// vir  = 2 epsilon beta r (e^2 - e)
 /// ```
@@ -75,7 +75,7 @@ pub struct MorseKernel {
     /// The width `beta` in 1/Angstrom.
     pub beta: f64,
     /// The position of the minimum in Angstrom.
-    pub r_min: f64,
+    pub bond_distance: f64,
     /// The squared cut-off radius in Angstrom^2.
     pub rcut2: f64,
     /// The shift: the unshifted kernel at the cut-off.
@@ -92,7 +92,7 @@ impl MorseKernel {
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
         if r2 < self.rcut2 {
             let r = r2.sqrt();
-            let e = (-self.beta * (r - self.r_min)).exp();
+            let e = (-self.beta * (r - self.bond_distance)).exp();
             (
                 2.0 * self.epsilon * self.beta * r * (e * e - e),
                 self.epsilon * (e * e - 2.0 * e) - self.ecut,
@@ -112,7 +112,7 @@ impl MorseKernel {
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
         if r2 < self.rcut2 {
             let r = r2.sqrt();
-            let e = (-self.beta * (r - self.r_min)).exp();
+            let e = (-self.beta * (r - self.bond_distance)).exp();
             // c = vir / r^2 = 2 epsilon beta (e^2 - e) / r.
             let f = 2.0 * self.epsilon * self.beta * (e * e - e);
             (f / r, f * r, self.epsilon * (e * e - 2.0 * e) - self.ecut)
@@ -135,10 +135,10 @@ mod tests {
     /// The textbook formula, shifted at the cut-off: `(vir, upot)`.
     fn textbook(m: &Morse, r: f64) -> (f64, f64) {
         let u = |r: f64| {
-            let e = (-m.beta * (r - m.r_min)).exp();
+            let e = (-m.beta * (r - m.bond_distance)).exp();
             m.epsilon * (e * e - 2.0 * e)
         };
-        let e = (-m.beta * (r - m.r_min)).exp();
+        let e = (-m.beta * (r - m.bond_distance)).exp();
         let du = 2.0 * m.epsilon * m.beta * (e - e * e);
         (-r * du, u(r) - u(m.cutoff))
     }

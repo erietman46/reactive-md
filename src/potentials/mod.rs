@@ -12,7 +12,7 @@
 //!
 //! Pair parameters of two species follow the Lorentz-Berthelot combining
 //! rules ([`ForceField::combine`]; Morse: the geometric mean of the
-//! depths, the arithmetic means of `r_min` and `beta`); different
+//! depths, the arithmetic means of `bond_distance` and `beta`); different
 //! potential types do not mix.
 //! Units are the RASPA3 unit system (see [`crate::units`]): energies in
 //! Kelvin, lengths in Angstrom.
@@ -64,8 +64,8 @@ impl ForceField {
     }
 
     /// Morse (see [`Morse::new`]).
-    pub fn morse(epsilon: f64, r_min: f64, beta: f64, cutoff: f64) -> ForceField {
-        ForceField::Morse(Morse::new(epsilon, r_min, beta, cutoff))
+    pub fn morse(epsilon: f64, bond_distance: f64, beta: f64, cutoff: f64) -> ForceField {
+        ForceField::Morse(Morse::new(epsilon, bond_distance, beta, cutoff))
     }
 
     /// The cut-off radius in Angstrom.
@@ -90,7 +90,7 @@ impl ForceField {
 
     /// The pair force field of two species: Lorentz-Berthelot,
     /// `epsilon_ij = sqrt(epsilon_i epsilon_j)`, `sigma_ij = (sigma_i +
-    /// sigma_j)/2` (Morse: `r_min` and `beta` the same way) and the
+    /// sigma_j)/2` (Morse: `bond_distance` and `beta` the same way) and the
     /// mean of the two cut-off radii (cut-offs of `k sigma_i` combine to
     /// `k sigma_ij`, as in the reaction/Gibbs code of Polat et al.).
     ///
@@ -119,7 +119,14 @@ impl ForceField {
                 ForceField::wang_frenkel(e, s, c)
             }
             (ForceField::Morse(x), ForceField::Morse(y)) => {
-                let (e, r, c) = mix(x.epsilon, x.r_min, x.cutoff, y.epsilon, y.r_min, y.cutoff);
+                let (e, r, c) = mix(
+                    x.epsilon,
+                    x.bond_distance,
+                    x.cutoff,
+                    y.epsilon,
+                    y.bond_distance,
+                    y.cutoff,
+                );
                 ForceField::morse(e, r, f64::midpoint(x.beta, y.beta), c)
             }
             (ForceField::Kick(x), ForceField::Kick(y)) if x == y => ForceField::Kick(x.clone()),

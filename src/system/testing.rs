@@ -87,7 +87,7 @@ pub fn kick(bond: KickBond, kt: f64, cutoff_ratio: f64) -> Component {
         2.6,
         0.7 * kt,
         None,
-        WangFrenkel::with_minimum_at(3.5, 0.2 * kt, cutoff_ratio),
+        WangFrenkel::with_minimum_at(0.2 * kt, 3.5, cutoff_ratio),
         CoordinationPenalty {
             lambda: 3.0 * kt,
             cutoff: 2.8,

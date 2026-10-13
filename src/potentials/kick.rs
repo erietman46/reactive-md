@@ -213,7 +213,7 @@ impl Kick {
 
     /// The Wang-Frenkel bond well of KickWF.
     fn bond_well(&self, cutoff_ratio: f64) -> WangFrenkel {
-        WangFrenkel::with_minimum_at(self.bond_distance, self.bond_depth, cutoff_ratio)
+        WangFrenkel::with_minimum_at(self.bond_depth, self.bond_distance, cutoff_ratio)
     }
 
     /// The unshifted Morse bond well of KickMorse.
@@ -437,7 +437,7 @@ pub(crate) mod tests {
             2.6,
             10.0 * k,
             kh,
-            WangFrenkel::with_minimum_at(3.5, 1.0 * k, 2.0),
+            WangFrenkel::with_minimum_at(1.0 * k, 3.5, 2.0),
             CoordinationPenalty {
                 lambda: 50.0 * k,
                 cutoff: 2.8,
@@ -584,7 +584,7 @@ pub(crate) mod tests {
         };
         let morse = KickBond::Morse { beta: 2.5 };
         // The page's dispersion well: minimum at 3.5 A, cut-off 6.06 A.
-        let wf = WangFrenkel::with_minimum_at(3.5, 1.0, 2.0);
+        let wf = WangFrenkel::with_minimum_at(1.0, 3.5, 2.0);
         let new = |rb: f64, eb: f64, rh: f64, eh: f64, kh: Option<f64>, wf, pen| {
             Kick::new(morse, rb, eb, rh, eh, kh, wf, pen)
         };

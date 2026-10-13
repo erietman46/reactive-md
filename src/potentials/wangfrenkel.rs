@@ -33,7 +33,7 @@ impl WangFrenkel {
 
     /// The well with its minimum `-epsilon` at `r_min` and
     /// `cutoff / sigma = ratio`.
-    pub fn with_minimum_at(r_min: f64, epsilon: f64, ratio: f64) -> WangFrenkel {
+    pub fn with_minimum_at(epsilon: f64, r_min: f64, ratio: f64) -> WangFrenkel {
         let sigma = r_min / (ratio * (3.0 / (1.0 + 2.0 * ratio * ratio)).sqrt());
         WangFrenkel::new(epsilon, sigma, ratio * sigma)
     }
@@ -163,7 +163,7 @@ mod tests {
             assert!(wf.curvature(wf.r_min()) > 0.0);
         }
         // with_minimum_at places that minimum.
-        let wf = WangFrenkel::with_minimum_at(3.5, 50.0, 2.0);
+        let wf = WangFrenkel::with_minimum_at(50.0, 3.5, 2.0);
         assert!((wf.r_min() - 3.5).abs() < 1e-12);
         assert!((wf.cutoff / wf.sigma - 2.0).abs() < 1e-12);
     }

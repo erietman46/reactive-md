@@ -130,14 +130,14 @@ impl Parameters {
 fn check_morse(morse: &Morse) -> Result<(), String> {
     for (name, v) in [
         ("Epsilon", morse.epsilon),
-        ("BondDistance", morse.r_min),
+        ("BondDistance", morse.bond_distance),
         ("BondBeta", morse.beta),
     ] {
         if v <= 0.0 {
             return Err(format!("Error ForceField !!! {name} must be positive"));
         }
     }
-    if morse.cutoff <= morse.r_min {
+    if morse.cutoff <= morse.bond_distance {
         return Err(
             "Error ForceField !!! The Morse Cutoff must be larger than BondDistance".to_string(),
         );

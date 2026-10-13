@@ -16,6 +16,17 @@
       "default": 1,
       "minimum": 0
     },
+    "CFC": {
+      "description": "The continuous fractional component (CFC) moves of Brick-CFCMC\n(MonteCarlo, Lennard-Jones). Absent: none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CfcInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "Components": {
       "description": "The particle species.",
       "type": "array",
@@ -276,6 +287,70 @@
     "Components"
   ],
   "$defs": {
+    "CfcInput": {
+      "description": "The CFC moves (`crate::moves::cfc_lambda`, Brick-CFCMC): fractional\ngroups whose interactions scale with a parameter lambda, biased by a\nWang-Landau weight function built in the equilibration. The move\nweights join the other move weights of the run.",
+      "type": "object",
+      "properties": {
+        "ChangeSwitch": {
+          "description": "Default 0.7.",
+          "type": "number",
+          "format": "double",
+          "default": 0.7
+        },
+        "Fractionals": {
+          "description": "The fractional groups.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FractionalInput"
+          }
+        },
+        "HybridProbability": {
+          "description": "The weight of the hybrid move: the swap of a group's type below\n`SwapSwitch`, its identity change above `ChangeSwitch`. Default 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "LambdaProbability": {
+          "description": "The weight of the lambda move. Default 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "SwapSwitch": {
+          "description": "Default 0.3.",
+          "type": "number",
+          "format": "double",
+          "default": 0.3
+        },
+        "WangLandau": {
+          "description": "Build the weight function with the Wang-Landau scheme in the\nequilibration (`false`: no bias). Default `true`.",
+          "type": "boolean",
+          "default": true
+        },
+        "WangLandauFlatness": {
+          "description": "A histogram is flat when its spread is below this times its mean\n(Brick `Flatc`, 0 to 1). Default 0.2.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "WangLandauModification": {
+          "description": "The initial modification of the weights per visit (Brick\n`Fmod`). Default 0.1.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "WangLandauReduction": {
+          "description": "The division of the modification at every flat histogram (Brick\n`Fred`, at least 1). Default 4.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Fractionals"
+      ]
+    },
     "ComponentInput": {
       "description": "One particle species.",
       "type": "object",
@@ -369,6 +444,76 @@
       "additionalProperties": false,
       "required": [
         "Potential"
+      ]
+    },
+    "FractionalInput": {
+      "description": "One fractional group of the CFC moves.",
+      "type": "object",
+      "properties": {
+        "Box": {
+          "description": "The box it starts in (1-based). Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Component": {
+          "description": "The component of an `NVT` or `Gibbs` group (one molecule).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "LambdaBins": {
+          "description": "The bins of lambda (at least 3): lambda_LJ is 0 in the first, 1\nin the last. Default 50.",
+          "type": "integer",
+          "format": "uint",
+          "default": 50,
+          "minimum": 0
+        },
+        "MaximumLambdaChange": {
+          "description": "The maximum change of lambda in a lambda move (0 to 1). Default\n0.1.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "Reaction": {
+          "description": "The reaction (1-based, of `Reactions`) of a `Reaction` group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "Type": {
+          "description": "`NVT` (NVT, NPT), `Gibbs` or `Reaction`.",
+          "$ref": "#/$defs/FractionalType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Type"
+      ]
+    },
+    "FractionalType": {
+      "description": "The type of a fractional group of the CFC moves.",
+      "oneOf": [
+        {
+          "description": "One molecule of a component in a fixed box (NVT, NPT): the\nchemical potential from p(lambda).",
+          "type": "string",
+          "const": "NVT"
+        },
+        {
+          "description": "One molecule of a component moving between the Gibbs boxes.",
+          "type": "string",
+          "const": "Gibbs"
+        },
+        {
+          "description": "The reactants or the products of a reaction in a fixed box.",
+          "type": "string",
+          "const": "Reaction"
+        }
       ]
     },
     "NemdInput": {

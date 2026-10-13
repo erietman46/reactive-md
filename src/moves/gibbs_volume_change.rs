@@ -69,7 +69,7 @@ impl Ensemble {
             unew,
             volold,
             volnew,
-            [self.systems[0].npart(), self.systems[1].npart()],
+            [self.systems[0].nscaled(), self.systems[1].nscaled()],
         );
 
         let accepted = accept(&mut self.rng, factor);

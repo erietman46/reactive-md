@@ -819,3 +819,70 @@ fn reactions_are_built_in_component_order_and_checked() {
         "Error Reactions !!! The reaction move needs at least one reaction",
     );
 }
+
+/// `NVT` with a CFC block of one NVT fractional group of `LJ`.
+const CFC: &str = r#"{
+    "CFC": { "LambdaProbability": 1.0, "HybridProbability": 1.0,
+             "Fractionals": [ { "Type": "NVT", "Component": "LJ" } ] }
+}"#;
+
+#[test]
+fn the_cfc_block_builds_its_groups_and_is_checked() {
+    let s = settings(&nvt_with(CFC));
+    let ens = crate::simulation::build_ensemble(&s, 1);
+    assert_eq!(ens.fractionals.len(), 1);
+    let f = &ens.fractionals[0];
+    assert_eq!(
+        (f.kind, f.box_, f.bins, f.lambda_move.max_step),
+        (crate::moves::cfc_lambda::FractionalKind::Nvt(0), 0, 50, 0.1)
+    );
+    assert_eq!((ens.cfc.swap_switch, ens.cfc.change_switch), (0.3, 0.7));
+    assert!(ens.cfc.learning && ens.cfc.wang_landau.is_some());
+
+    for (patch, needle) in [
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Type": "Gibbs" } ] } }"#,
+            "Error Type !!! A Gibbs fractional group in the NVT ensemble",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Component": "Xe" } ] } }"#,
+            "Error Component !!! 'Xe' is no component",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Box": 2 } ] } }"#,
+            "Error Box !!! Box 2 of a fractional group does not exist",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "LambdaBins": 2 } ] } }"#,
+            "Error LambdaBins !!! At least 3",
+        ),
+        (
+            r#"{ "CFC": { "SwapSwitch": 0.8 } }"#,
+            "Error SwapSwitch !!!",
+        ),
+        (
+            r#"{ "CFC": { "WangLandauReduction": 0.5 } }"#,
+            "Error WangLandauReduction !!! At least 1",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Type": "Reaction", "Component": null } ] } }"#,
+            "Error Reaction !!! A Reaction group needs the number of one of Reactions",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMCProbability": 1.0, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 5 } ] }"#,
+            "Error HybridMCProbability !!! The hybrid move has no forces of fractional molecules",
+        ),
+        (
+            r#"{ "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,
+            "Error CFC !!! Fractional molecules need the LennardJones potential",
+        ),
+    ] {
+        let mut input: serde_json::Value = serde_json::from_str(&nvt_with(CFC)).unwrap();
+        merge(&mut input, &serde_json::from_str(patch).unwrap());
+        // `null` drops the key.
+        if let Some(f) = input["CFC"]["Fractionals"][0].as_object_mut() {
+            f.retain(|_, v| !v.is_null());
+        }
+        expect_error(&input.to_string(), needle);
+    }
+}

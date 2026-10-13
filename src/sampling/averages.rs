@@ -48,6 +48,7 @@ impl Averages {
     }
 
     pub fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
         for (sys, blocks) in ens.systems.iter().zip(&mut self.blocks) {
             let mut values = vec![
                 sys.etotal,
@@ -70,7 +71,7 @@ impl Averages {
             if self.mixture {
                 values.extend((0..ens.components.len()).map(|s| sys.npart_of_species(s) as f64));
             }
-            blocks.add(&values);
+            blocks.add_weighted(&values, weight);
         }
     }
 

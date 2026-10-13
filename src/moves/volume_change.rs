@@ -55,7 +55,7 @@ impl Ensemble {
             sys.pressure,
             volold,
             volnew,
-            sys.npart(),
+            sys.nscaled(),
         );
 
         let accepted = accept(&mut self.rng, factor);

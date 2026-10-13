@@ -26,6 +26,7 @@ impl Widom {
     }
 
     pub fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
         for b in 0..ens.nbox() {
             let delta = ens.systems[b].translation.max_step;
             ens.systems[b].ensure_neighbor_list(delta);
@@ -53,7 +54,7 @@ impl Widom {
                     ens.systems[b].npart_of_species(s) as f64,
                 ]);
             }
-            self.blocks[b].add(&values);
+            self.blocks[b].add_weighted(&values, weight);
         }
     }
 

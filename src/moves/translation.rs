@@ -65,8 +65,17 @@ impl Ensemble {
         }
     }
 
-    /// Translate a random particle (FORTRAN `Subroutine Mcmove`).
+    /// Translate a random particle (FORTRAN `Subroutine Mcmove`); with
+    /// fractional molecules (CFC), one of them with their share of all
+    /// the molecules.
     pub fn translation(&mut self) {
+        let nfrac: usize = self.systems.iter().map(|s| s.fractional.len()).sum();
+        if nfrac > 0 {
+            let all = (nfrac + self.npart()) as f64;
+            if self.random() * all < nfrac as f64 {
+                return self.cfc_translation();
+            }
+        }
         let Some((isys, ipart)) = self.select_translation() else {
             return;
         };

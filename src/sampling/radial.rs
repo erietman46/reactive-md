@@ -48,7 +48,8 @@ impl Radial {
     }
 
     pub fn sample(&mut self, ens: &mut Ensemble) {
-        self.samples += 1.0;
+        let weight = ens.sample_weight();
+        self.samples += weight;
         let mode = match self.range {
             RadialRange::Cutoff => {
                 let delta = ens.systems[0].translation.max_step;
@@ -62,7 +63,7 @@ impl Radial {
         walk_pairs!(sys, mode, ListKind::Pair, 1.0, |i, j, pi, pj| {
             let r = distance(pi.position, pj.position, bl);
             if r < self.rmax {
-                self.hist[(r * self.inv_bin) as usize] += 2.0;
+                self.hist[(r * self.inv_bin) as usize] += 2.0 * weight;
             }
         });
     }

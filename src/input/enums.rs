@@ -124,6 +124,19 @@ input_enum! {
     }
 }
 
+input_enum! {
+    /// The type of a fractional group of the CFC moves.
+    pub enum FractionalType {
+        /// One molecule of a component in a fixed box (NVT, NPT): the
+        /// chemical potential from p(lambda).
+        Nvt = "NVT",
+        /// One molecule of a component moving between the Gibbs boxes.
+        Gibbs = "Gibbs",
+        /// The reactants or the products of a reaction in a fixed box.
+        Reaction = "Reaction",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

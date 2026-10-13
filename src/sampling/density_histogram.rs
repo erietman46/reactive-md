@@ -24,11 +24,12 @@ impl DensityHistogram {
     }
 
     pub fn sample(&mut self, ens: &mut Ensemble) {
-        self.samples += 1.0;
+        let weight = ens.sample_weight();
+        self.samples += weight;
         for (counts, sys) in self.counts.iter_mut().zip(&ens.systems) {
             let bin = (sys.density() / BIN_WIDTH) as usize;
             if bin < BINS {
-                counts[bin] += 1.0;
+                counts[bin] += weight;
             }
         }
     }

@@ -9,9 +9,26 @@ use crate::system::distance2;
 impl System {
     /// The virial and energy `(vir, upot)` of a particle of species
     /// `probe_species` at `position`, without the particle `exclude`
-    /// (itself; `None` for a test insertion). [`WalkMode::Auto`] needs
-    /// fresh lists ([`System::ensure_neighbor_list`]).
+    /// (itself; `None` for a test insertion), with the whole particles
+    /// and (scaled) the fractional ones. [`WalkMode::Auto`] needs fresh
+    /// lists ([`System::ensure_neighbor_list`]).
     pub fn epart(
+        &self,
+        position: [f64; 3],
+        exclude: Option<usize>,
+        probe_species: usize,
+        mode: WalkMode,
+    ) -> (f64, f64) {
+        let (vir, upot) = self.epart_wholes(position, exclude, probe_species, mode);
+        if self.fractional.is_empty() {
+            return (vir, upot);
+        }
+        let (v, u) = self.fractional_terms(position, probe_species, 1.0, &[]);
+        (vir + v, upot + u)
+    }
+
+    /// [`System::epart`] with the whole particles only.
+    pub(crate) fn epart_wholes(
         &self,
         position: [f64; 3],
         exclude: Option<usize>,

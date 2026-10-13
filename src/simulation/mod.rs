@@ -21,11 +21,12 @@ pub mod init;
 pub mod report;
 pub mod status;
 
-use crate::input::{Settings, SimulationInput, SimulationType};
+use crate::input::{FractionalType, Settings, SimulationInput, SimulationType};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
+use crate::moves::cfc_lambda::{Cfc, Fractional, FractionalKind, WangLandau};
 use crate::moves::reaction::Reaction;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
@@ -42,6 +43,11 @@ fn time_seed() -> u32 {
 }
 
 /// The ensemble of the settings: the boxes, the components, the moves.
+///
+/// # Panics
+///
+/// On settings that did not pass `SimulationInput::validate` (a CFC
+/// group of an unknown component or reaction).
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
@@ -83,6 +89,48 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             ),
         })
         .collect();
+    if let Some(cfc) = &input.cfc {
+        let wang_landau = cfc.wang_landau.then_some(WangLandau {
+            modification: cfc.wang_landau_modification,
+            reduction: cfc.wang_landau_reduction,
+            flatness: cfc.wang_landau_flatness,
+        });
+        ens.cfc = Cfc {
+            lambda_probability: cfc.lambda_probability,
+            hybrid_probability: cfc.hybrid_probability,
+            swap_switch: cfc.swap_switch,
+            change_switch: cfc.change_switch,
+            wang_landau,
+            learning: input.number_of_equilibration_cycles > 0,
+        };
+        let species = |name: &Option<String>| {
+            input
+                .components
+                .iter()
+                .position(|c| Some(&c.name) == name.as_ref())
+                .expect("a validated component")
+        };
+        ens.fractionals = cfc
+            .fractionals
+            .iter()
+            .map(|f| {
+                let kind = match f.kind {
+                    FractionalType::Nvt => FractionalKind::Nvt(species(&f.component)),
+                    FractionalType::Gibbs => FractionalKind::Gibbs(species(&f.component)),
+                    FractionalType::Reaction => {
+                        FractionalKind::Reaction(f.reaction.expect("a validated reaction") - 1)
+                    }
+                };
+                Fractional::new(
+                    kind,
+                    f.box_ - 1,
+                    f.lambda_bins,
+                    f.maximum_lambda_change,
+                    cfc.wang_landau_modification,
+                )
+            })
+            .collect();
+    }
     // ran_uniform.f draws ten numbers when it starts; so does the port,
     // which keeps the FORTRAN random stream.
     for _ in 0..10 {
@@ -232,6 +280,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             }
         }
     }
+    ens.init_fractionals();
     for sys in &mut ens.systems {
         sys.reset_energy();
     }
@@ -541,6 +590,9 @@ impl Cycles<'_> {
             if equilibration && input.adjust_move_sizes {
                 ens.adjust_steps();
             }
+            if equilibration {
+                ens.wang_landau_check();
+            }
         }
         check_state(ens, cycle);
         for sys in &mut ens.systems {
@@ -578,6 +630,7 @@ impl Cycles<'_> {
             } else {
                 report::print_moves(ens, seconds, ninit, input.adjust_move_sizes);
                 ens.reset_move_counts();
+                ens.wang_landau_finish();
             }
             if input.number_of_cycles > ninit {
                 self.start_stage("Production");

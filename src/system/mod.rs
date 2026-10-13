@@ -21,7 +21,7 @@ mod simulation_box;
 pub mod testing;
 
 pub use ensemble::Ensemble;
-pub use particle::{Component, Particle};
+pub use particle::{Component, FracParticle, Particle};
 pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
 
 use crate::coordination::CoordinationPenalty;
@@ -36,6 +36,11 @@ pub struct System {
     pub id: usize,
     pub box_: SimulationBox,
     pub particles: Vec<Particle>,
+    /// The fractional molecules of the CFC moves in this box
+    /// (`crate::moves::cfc_lambda`): kept out of `particles`, so the
+    /// whole molecules alone make the counts, densities and coordinate
+    /// files; the energies add their scaled interactions.
+    pub fractional: Vec<FracParticle>,
     /// The pair kernel of species `i` with species `j`.
     pub pair_potentials: Vec<Vec<PairPotential>>,
     /// The neighbor list of the pair energies (see `crate::neighbors`).
@@ -85,6 +90,7 @@ pub struct System {
 pub struct Snapshot {
     length: [f64; 3],
     positions: Vec<[f64; 3]>,
+    fractional: Vec<[f64; 3]>,
 }
 
 impl System {
@@ -96,6 +102,7 @@ impl System {
             id,
             box_: SimulationBox::new(length),
             particles: Vec::new(),
+            fractional: Vec::new(),
             pair_potentials: PairPotential::table(components),
             verlet: VerletList::default(),
             verlet_coord: VerletList::default(),
@@ -124,9 +131,15 @@ impl System {
         }
     }
 
-    /// The number of particles (`Npbox`).
+    /// The number of (whole) particles (`Npbox`).
     pub fn npart(&self) -> usize {
         self.particles.len()
+    }
+
+    /// The particles whose positions scale with the box: the whole and
+    /// the fractional ones (`N + N_frac` of the volume moves).
+    pub fn nscaled(&self) -> usize {
+        self.particles.len() + self.fractional.len()
     }
 
     /// The number of particles of `species`.
@@ -208,9 +221,15 @@ impl System {
         let before = Snapshot {
             length: self.box_.length(),
             positions: self.particles.iter().map(|p| p.position).collect(),
+            fractional: self
+                .fractional
+                .iter()
+                .map(|f| f.particle.position)
+                .collect(),
         };
         self.box_.scale(df);
-        for p in &mut self.particles {
+        let fractional = self.fractional.iter_mut().map(|f| &mut f.particle);
+        for p in self.particles.iter_mut().chain(fractional) {
             for c in &mut p.position {
                 *c *= df;
             }
@@ -223,6 +242,9 @@ impl System {
         self.box_.set_length(before.length);
         for (p, position) in self.particles.iter_mut().zip(before.positions) {
             p.position = position;
+        }
+        for (f, position) in self.fractional.iter_mut().zip(before.fractional) {
+            f.particle.position = position;
         }
     }
 }

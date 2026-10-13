@@ -46,8 +46,9 @@ impl System {
                 vir += dvir;
             }
         );
+        let (v, u) = self.fractional_energy();
 
-        (vir, upot)
+        (vir + v, upot + u)
     }
 }
 

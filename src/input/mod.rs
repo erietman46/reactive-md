@@ -14,7 +14,7 @@ mod enums;
 mod forcefield;
 
 pub(crate) use enums::input_enum;
-pub use enums::{EnsembleKind, OutputFormat, PotentialKind, SimulationType};
+pub use enums::{EnsembleKind, FractionalType, OutputFormat, PotentialKind, SimulationType};
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
@@ -41,6 +41,34 @@ fn ten() -> usize {
 
 fn twenty() -> usize {
     20
+}
+
+fn fifty() -> usize {
+    50
+}
+
+fn swap_switch() -> f64 {
+    0.3
+}
+
+fn change_switch() -> f64 {
+    0.7
+}
+
+fn lambda_change() -> f64 {
+    0.1
+}
+
+fn wang_landau_modification() -> f64 {
+    0.1
+}
+
+fn wang_landau_reduction() -> f64 {
+    4.0
+}
+
+fn wang_landau_flatness() -> f64 {
+    0.2
 }
 
 fn print_frequency() -> usize {
@@ -238,6 +266,10 @@ pub struct SimulationInput {
     /// taking part needs its `LnQ`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<ReactionInput>,
+    /// The continuous fractional component (CFC) moves of Brick-CFCMC
+    /// (MonteCarlo, Lennard-Jones). Absent: none.
+    #[serde(default, rename = "CFC", skip_serializing_if = "Option::is_none")]
+    pub cfc: Option<CfcInput>,
     /// The boxes: two for Gibbs, one otherwise.
     pub systems: Vec<SystemInput>,
     /// The particle species.
@@ -402,6 +434,72 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
+}
+
+/// The CFC moves (`crate::moves::cfc_lambda`, Brick-CFCMC): fractional
+/// groups whose interactions scale with a parameter lambda, biased by a
+/// Wang-Landau weight function built in the equilibration. The move
+/// weights join the other move weights of the run.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct CfcInput {
+    /// The weight of the lambda move. Default 0.
+    #[serde(default)]
+    pub lambda_probability: f64,
+    /// The weight of the hybrid move: the swap of a group's type below
+    /// `SwapSwitch`, its identity change above `ChangeSwitch`. Default 0.
+    #[serde(default)]
+    pub hybrid_probability: f64,
+    /// Default 0.3.
+    #[serde(default = "swap_switch")]
+    pub swap_switch: f64,
+    /// Default 0.7.
+    #[serde(default = "change_switch")]
+    pub change_switch: f64,
+    /// Build the weight function with the Wang-Landau scheme in the
+    /// equilibration (`false`: no bias). Default `true`.
+    #[serde(default = "yes")]
+    pub wang_landau: bool,
+    /// The initial modification of the weights per visit (Brick
+    /// `Fmod`). Default 0.1.
+    #[serde(default = "wang_landau_modification")]
+    pub wang_landau_modification: f64,
+    /// The division of the modification at every flat histogram (Brick
+    /// `Fred`, at least 1). Default 4.
+    #[serde(default = "wang_landau_reduction")]
+    pub wang_landau_reduction: f64,
+    /// A histogram is flat when its spread is below this times its mean
+    /// (Brick `Flatc`, 0 to 1). Default 0.2.
+    #[serde(default = "wang_landau_flatness")]
+    pub wang_landau_flatness: f64,
+    /// The fractional groups.
+    pub fractionals: Vec<FractionalInput>,
+}
+
+/// One fractional group of the CFC moves.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct FractionalInput {
+    /// `NVT` (NVT, NPT), `Gibbs` or `Reaction`.
+    #[serde(rename = "Type")]
+    pub kind: FractionalType,
+    /// The component of an `NVT` or `Gibbs` group (one molecule).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    /// The reaction (1-based, of `Reactions`) of a `Reaction` group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<usize>,
+    /// The box it starts in (1-based). Default 1.
+    #[serde(default = "one", rename = "Box")]
+    pub box_: usize,
+    /// The bins of lambda (at least 3): lambda_LJ is 0 in the first, 1
+    /// in the last. Default 50.
+    #[serde(default = "fifty")]
+    pub lambda_bins: usize,
+    /// The maximum change of lambda in a lambda move (0 to 1). Default
+    /// 0.1.
+    #[serde(default = "lambda_change")]
+    pub maximum_lambda_change: f64,
 }
 
 /// One chemical reaction of the reaction move.
@@ -677,6 +775,9 @@ impl SimulationInput {
             ));
         }
         self.validate_reactions()?;
+        if let Some(cfc) = &self.cfc {
+            self.validate_cfc(cfc)?;
+        }
         if let Some(x) = self.initial_box1_fraction {
             if kind != EnsembleKind::Gibbs {
                 return Err(
@@ -780,6 +881,101 @@ impl SimulationInput {
         Ok(())
     }
 
+    /// Check the CFC block.
+    fn validate_cfc(&self, cfc: &CfcInput) -> Result<(), String> {
+        if self.simulation_type == SimulationType::MolecularDynamics {
+            return Err("Error CFC !!! The CFC moves need MonteCarlo".to_string());
+        }
+        for (key, value) in [
+            ("LambdaProbability", cfc.lambda_probability),
+            ("HybridProbability", cfc.hybrid_probability),
+        ] {
+            if value.is_nan() || value < 0.0 {
+                return Err(format!("Error {key} !!! Must not be negative"));
+            }
+        }
+        if !((0.0..=1.0).contains(&cfc.swap_switch)
+            && (0.0..=1.0).contains(&cfc.change_switch)
+            && cfc.swap_switch <= cfc.change_switch)
+        {
+            return Err("Error SwapSwitch !!! SwapSwitch and ChangeSwitch lie between 0 and 1, SwapSwitch not above ChangeSwitch".to_string());
+        }
+        if cfc.wang_landau_modification.is_nan() || cfc.wang_landau_modification < 0.0 {
+            return Err("Error WangLandauModification !!! Must not be negative".to_string());
+        }
+        if cfc.wang_landau_reduction.is_nan() || cfc.wang_landau_reduction < 1.0 {
+            return Err("Error WangLandauReduction !!! At least 1".to_string());
+        }
+        if !(cfc.wang_landau_flatness > 0.0 && cfc.wang_landau_flatness <= 1.0) {
+            return Err("Error WangLandauFlatness !!! Must lie in (0, 1]".to_string());
+        }
+        if cfc.fractionals.is_empty() {
+            return Err("Error Fractionals !!! The CFC moves need a fractional group".to_string());
+        }
+        if self
+            .components
+            .iter()
+            .any(|c| c.force_field.potential != PotentialKind::LennardJones)
+        {
+            return Err("Error CFC !!! Fractional molecules need the LennardJones potential (the soft core)".to_string());
+        }
+        if self.systems.iter().any(|s| s.hybrid_mc_probability > 0.0) {
+            return Err("Error HybridMCProbability !!! The hybrid move has no forces of fractional molecules".to_string());
+        }
+        for f in &cfc.fractionals {
+            if f.box_ < 1 || f.box_ > self.systems.len() {
+                return Err(format!(
+                    "Error Box !!! Box {} of a fractional group does not exist",
+                    f.box_
+                ));
+            }
+            if f.lambda_bins < 3 {
+                return Err("Error LambdaBins !!! At least 3".to_string());
+            }
+            if !(f.maximum_lambda_change > 0.0 && f.maximum_lambda_change <= 1.0) {
+                return Err("Error MaximumLambdaChange !!! Must lie in (0, 1]".to_string());
+            }
+            match f.kind {
+                FractionalType::Nvt | FractionalType::Gibbs => {
+                    let name = f.component.as_ref().ok_or_else(|| {
+                        format!(
+                            "Error Component !!! A {} fractional group needs its component",
+                            f.kind
+                        )
+                    })?;
+                    if !self.components.iter().any(|c| &c.name == name) {
+                        return Err(format!("Error Component !!! '{name}' is no component"));
+                    }
+                    if f.reaction.is_some() {
+                        return Err(format!(
+                            "Error Reaction !!! Only a Reaction group has a reaction, not {}",
+                            f.kind
+                        ));
+                    }
+                    let gibbs = self.ensemble == EnsembleKind::Gibbs;
+                    if gibbs != (f.kind == FractionalType::Gibbs) {
+                        return Err(format!(
+                            "Error Type !!! A {} fractional group in the {} ensemble: NVT groups for NVT and NPT, Gibbs groups for Gibbs",
+                            f.kind, self.ensemble
+                        ));
+                    }
+                }
+                FractionalType::Reaction => {
+                    if !f
+                        .reaction
+                        .is_some_and(|r| (1..=self.reactions.len()).contains(&r))
+                    {
+                        return Err("Error Reaction !!! A Reaction group needs the number of one of Reactions".to_string());
+                    }
+                    if f.component.is_some() {
+                        return Err("Error Component !!! A Reaction group takes its molecules from its reaction".to_string());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The stoichiometric coefficients of reaction `reaction` per
     /// component (0 for the components not taking part).
     pub fn stoichiometry(&self, reaction: &ReactionInput) -> Vec<i32> {
@@ -803,6 +999,10 @@ impl SimulationInput {
             input.gibbs_volume_change_probability = 0.0;
             input.gibbs_swap_probability = 0.0;
             input.reaction_probability = 0.0;
+            if let Some(cfc) = &mut input.cfc {
+                cfc.lambda_probability = 0.0;
+                cfc.hybrid_probability = 0.0;
+            }
         } else {
             if kind != EnsembleKind::Npt {
                 for sys in &mut input.systems {
@@ -831,6 +1031,10 @@ impl SimulationInput {
             + self.gibbs_volume_change_probability
             + self.gibbs_swap_probability
             + self.reaction_probability
+            + self
+                .cfc
+                .as_ref()
+                .map_or(0.0, |c| c.lambda_probability + c.hybrid_probability)
     }
 
     /// The input record of a run with the random seed `seed`: this input

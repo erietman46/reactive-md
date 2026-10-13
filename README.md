@@ -122,6 +122,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
 | `ReactionProbability` | run | 0 | one of `Reactions` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
+| `CFC.LambdaProbability`, `CFC.HybridProbability` | run | 0 | the CFC moves of the fractional groups (see [CFC](#continuous-fractional-component-cfc-moves)) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
@@ -206,6 +207,88 @@ the move report. A Kick run (single component) has no reactions.
 1 of Polat et al. at 400 K (single LJ sites for NO2 and N2O4, their
 moves: 79% translations, 10% swaps, 1% volume changes, 10% reactions).
 
+### Continuous fractional component (CFC) moves
+
+The `CFC` block ports the CFC moves of Brick-CFCMC
+(`FORTRAN_VLUGT_HENS/SOURCE`) to `src/moves/cfc_lambda.rs`. A fractional
+group interacts at the scale `lambda_LJ` of its fractional parameter
+`lambda` through the soft-core Lennard-Jones potential of Brick
+(`energy_intermolecular.f`, `alpha = 0.5`, `C = 6`):
+
+```text
+R0 = 1 / ((r / sigma)^6 + alpha (1 - lambda_LJ))
+U  = lambda_LJ 4 eps [R0 (R0 - 1) - R0(rcut) (R0(rcut) - 1)]
+```
+
+`lambda_LJ` is 0 in the first of the `LambdaBins` bins of `lambda`, 1
+in the last and linear between. Two fractional molecules interact at the
+product of their scales. Fractional molecules are kept out of the whole
+ones: the counts, densities, coordinate files and restarts hold the whole
+molecules only (a run places its fractional groups anew, `lambda` in the
+first bin). The volume moves scale them with their box and count them in
+`N + N_frac`. The translations move them too (with their share of all
+molecules). Lennard-Jones only, MonteCarlo only, no hybrid MC/MD move.
+
+```json
+"CFC": {
+  "LambdaProbability": 0.1, "HybridProbability": 0.1,
+  "Fractionals": [ { "Type": "Gibbs", "Component": "NO2" },
+                   { "Type": "Reaction", "Reaction": 1, "Box": 1 } ]
+}
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `LambdaProbability` | 0 | the lambda move (`lambdamove.f`): `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) |
+| `HybridProbability` | 0 | the hybrid move of the group's type: below `SwapSwitch` a swap, above `ChangeSwitch` an identity change (`*_hybrid.f`) |
+| `SwapSwitch`, `ChangeSwitch` | 0.3, 0.7 | the switches of the hybrid move |
+| `WangLandau` | `true` | build the weight function `W(lambda bin, box, step)` in the equilibration |
+| `WangLandauModification`, `WangLandauReduction`, `WangLandauFlatness` | 0.1, 4, 0.2 | Brick `Fmod`, `Fred`, `Flatc` |
+| `Fractionals` | required | the groups: `Type`, `Component` (`NVT`, `Gibbs`) or `Reaction` (1-based, `Reaction`), `Box` (1), `LambdaBins` (50), `MaximumLambdaChange` (0.1) |
+
+| `Type` | Ensembles | Swap (`lambda < SwapSwitch`) | Identity change (`lambda > ChangeSwitch`) |
+|--------|-----------|------------------------------|-------------------------------------------|
+| `NVT` | NVT, NPT | reinsertion at a random position, `exp(-beta dU)` | with a random whole molecule of the box, `exp(-beta dU)` |
+| `Gibbs` | Gibbs | to a random position in the other box, `exp(-beta dU + dW + n ln(V_new / V_old))` | the group becomes whole, a random whole molecule of the other box fractional, `N_new / (N_old + 1) exp(-beta dU + dW)` |
+| `Reaction` | every MonteCarlo | reactants replaced by products at random positions (or back), `exp(-beta dU + dW + sum_new (ln V + LnQ) - sum_old (ln V + LnQ))` | the group becomes whole, random whole molecules of the other side fractional, `prod_s N_s! / (N_s + n_old,s - n_new,s)! exp(-beta dU + dW)` |
+
+The lambda move is accepted with `exp(-beta dU + W(new) - W(old))`. The
+Wang-Landau scheme lowers `W` by the modification at the group's state
+after every CFC move of the equilibration. Once per cycle it checks the
+histogram over the blocks the group visits. When the spread is below
+`WangLandauFlatness` times the mean, it shifts `W` to a zero minimum,
+keeps these weights and divides the modification by
+`WangLandauReduction`. The production keeps the weights of the last flat
+histogram (zero when none was flat).
+
+**Reweighting.** Every sampled average of the production (the
+`averages`, `widom`, `radial`, `density_histogram` and `cfc` tables) is
+weighted by `exp(-sum W)` over the groups' states, which undoes the bias
+of the weights (Brick `update_averages.f`). The `samples` rows and the
+stdout block averages are not weighted. The tables `lambda` and `cfc`
+(see [outputs](#outputs)) give `p(lambda)` and the chemical potentials
+from `p(1) / p(0)`.
+
+Not ported: the GCMC fractional groups (`GCMC_lambdamove.f`, no MuVT
+ensemble on this branch), interpolated weight functions, weight
+functions read from a file, `dU/dlambda`, charges.
+
+**Validation.**
+
+- *NVT argon (150 K, 200 atoms, 5 seeds).* The CFC `mu_excess`
+  is -202.9 +/- 3 K, against Widom's -203.4 K.
+- *Gibbs CFC transfers.* In the ideal-gas limit they give the
+  volume-fraction split (unit test).
+- *Plain swaps with the CFC moves together.* Two-phase argon keeps
+  the plain-swap coexistence.
+- *Reaction groups.* They reproduce the NO2/N2O4 composition of the
+  plain reaction move.
+
+The Gibbs transfers by identity changes alone mix slowly: one
+transfer needs a full `lambda` round trip and a swap, so give them
+long runs. The reaction `sum_nu_mu_K` of the `cfc` table is noisy (tens
+of K per run) and carries a finite-size offset.
+
 ### NEMD
 
 `"Nemd": { "Method": ..., ... }` in a `Systems` entry cuts that box into
@@ -287,6 +370,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
+| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per (box, step) |
+| `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess - kT LnQ` (`NVT`, `Gibbs`); `mu_reactants_K`, `mu_products_K` (`-kT ln<prod V^n N! / (N + n)!> - kT sum n LnQ - kT ln(p(1) / p(0))` per side) and `sum_nu_mu_K` (`Reaction`) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
 | `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
@@ -470,10 +555,10 @@ src/
 ├── potentials/        one module per potential: parameters + precomputed kernel
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
-├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
+├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD), fractional.rs the CFC fractional molecules
 ├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator, the velocity rescaling
-├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow, reaction.rs the reaction move); accept.rs the Metropolis test (accept.f)
-├── sampling/          averages, widom, radial, density_histogram; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
+├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow, reaction.rs the reaction move, cfc_lambda.rs the CFC moves); accept.rs the Metropolis test (accept.f)
+├── sampling/          averages, widom, radial, density_histogram, cfc (p(lambda)); nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and reduced units

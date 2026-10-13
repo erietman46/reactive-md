@@ -226,6 +226,12 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
             &reaction.trial,
         );
     }
+    for (g, f) in ens.fractionals.iter().enumerate() {
+        let place = format!("frac{}", g + 1);
+        push("cfc_lambda", place.clone(), &f.lambda_move);
+        push("cfc_swap", place.clone(), &f.swap);
+        push("cfc_change", place, &f.change);
+    }
     print!("{}", aligned(&rows));
 
     let attempted: u64 = ens
@@ -234,6 +240,11 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
         .flat_map(|s| [s.translation, s.regrow, s.volume_change])
         .chain([ens.gibbs_volume_change, ens.gibbs_swap])
         .chain(ens.reactions.iter().map(|r| r.trial))
+        .chain(
+            ens.fractionals
+                .iter()
+                .flat_map(|f| [f.lambda_move, f.swap, f.change]),
+        )
         .map(|m| m.attempted)
         .sum();
     println!();

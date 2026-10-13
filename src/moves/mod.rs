@@ -13,6 +13,7 @@
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
 //! | reaction            | a random box  | `reaction.rs`            | `reaction.f` (Polat et al. 2024) |
+//! | CFC lambda, hybrid  | a fractional group | `cfc_lambda.rs`     | Brick-CFCMC `lambdamove.f`, `*_hybrid.f` |
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
@@ -26,6 +27,7 @@
 use crate::system::Ensemble;
 
 pub mod accept;
+pub mod cfc_lambda;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
 pub mod hybridmd;
@@ -126,12 +128,17 @@ pub enum Move {
     /// Reaction `r` of `Ensemble::reactions`, forward or reverse, in a
     /// random box.
     Reaction(usize),
+    /// The lambda move of a random fractional group (CFC).
+    CfcLambda,
+    /// The hybrid move (swap or identity change) of a random fractional
+    /// group (CFC).
+    CfcHybrid,
 }
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
     /// the volume changes, the hybrid MD moves, the Gibbs swap, the
-    /// translations, the regrows, then the reactions.
+    /// translations, the regrows, the reactions, then the CFC moves.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
         let volume = (0..n).map(|b| {
@@ -160,6 +167,14 @@ impl Ensemble {
                     .enumerate()
                     .map(|(r, reaction)| (Move::Reaction(r), reaction.trial.probability)),
             )
+            .chain(
+                [
+                    (Move::CfcLambda, self.cfc.lambda_probability),
+                    (Move::CfcHybrid, self.cfc.hybrid_probability),
+                ]
+                .into_iter()
+                .filter(|_| !self.fractionals.is_empty()),
+            )
             .filter(|&(_, p)| p > 0.0)
     }
 
@@ -184,6 +199,16 @@ impl Ensemble {
     pub fn attempt(&mut self, mv: Move) {
         match mv {
             Move::Translation => self.translation(),
+            Move::CfcLambda => {
+                let g = self.select_fractional();
+                self.cfc_lambda_move(g);
+                self.wang_landau_update(g);
+            }
+            Move::CfcHybrid => {
+                let g = self.select_fractional();
+                self.cfc_hybrid(g);
+                self.wang_landau_update(g);
+            }
             Move::Regrow => self.regrow(),
             Move::HybridMd(b) => self.hybrid_md(b),
             Move::VolumeChange(b) => self.volume_change(b),
@@ -214,6 +239,11 @@ impl Ensemble {
         self.gibbs_swap.reset_counts();
         for reaction in &mut self.reactions {
             reaction.trial.reset_counts();
+        }
+        for f in &mut self.fractionals {
+            f.lambda_move.reset_counts();
+            f.swap.reset_counts();
+            f.change.reset_counts();
         }
     }
 
@@ -283,7 +313,11 @@ mod tests {
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
                 Move::Regrow => counts[4] += 1,
-                other @ (Move::VolumeChange(_) | Move::HybridMd(1..) | Move::Reaction(_)) => {
+                other @ (Move::VolumeChange(_)
+                | Move::HybridMd(1..)
+                | Move::Reaction(_)
+                | Move::CfcLambda
+                | Move::CfcHybrid) => {
                     panic!("{other:?} has no weight")
                 }
             }

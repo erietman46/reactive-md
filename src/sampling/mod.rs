@@ -13,6 +13,7 @@
 //! | [`Widom`]          | `WriteWidom`, `WidomFrequency` | `widom`      | `sample.f` |
 //! | [`Radial`]         | `WriteRadial`, `RadialFrequency`; `WriteRadialLong`, `RadialLongFrequency` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
+//! | [`CfcSampler`]     | a `CFC` block, `AveragesFrequency` | `lambda`, `cfc` | Brick `write_lambda_properties.f` |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -21,12 +22,14 @@
 
 pub mod averages;
 pub mod blocks;
+pub mod cfc;
 pub mod density_histogram;
 pub mod nemd;
 pub mod radial;
 pub mod widom;
 
 pub use averages::Averages;
+pub use cfc::CfcSampler;
 pub use density_histogram::DensityHistogram;
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
@@ -78,6 +81,7 @@ pub struct Samplers {
     radial: Option<Every<Radial>>,
     radial_long: Option<Every<Radial>>,
     density_histogram: Option<Every<DensityHistogram>>,
+    cfc: Option<Every<CfcSampler>>,
 }
 
 impl Samplers {
@@ -118,6 +122,8 @@ impl Samplers {
                     input.density_histogram_frequency,
                 )
             }),
+            cfc: on(!ens.fractionals.is_empty(), input.averages_frequency)
+                .then(|| Every::new(CfcSampler::new(ens), input.averages_frequency)),
         }
     }
 
@@ -139,6 +145,9 @@ impl Samplers {
         if let Some(s) = self.density_histogram.as_mut().and_then(|s| s.due(cycle)) {
             s.sample(ens);
         }
+        if let Some(s) = self.cfc.as_mut().and_then(|s| s.due(cycle)) {
+            s.sample(ens);
+        }
     }
 
     /// The tables of the samplers that sampled, by path `<stage>/<name>`.
@@ -158,6 +167,9 @@ impl Samplers {
         }
         if let Some(s) = self.density_histogram.as_ref().and_then(Every::sampled) {
             tables.push(("density_histogram", s.table(ens)));
+        }
+        if let Some(s) = self.cfc.as_ref().and_then(Every::sampled) {
+            tables.extend(s.tables(ens));
         }
         tables
             .into_iter()

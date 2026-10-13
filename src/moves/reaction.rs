@@ -26,7 +26,7 @@ pub struct Reaction {
 
 /// `ln(N! / (N + nu)!)`: the count factor of `nu` particles of a species
 /// with `n` particles removed (`nu < 0`) or added (`nu > 0`).
-fn ln_count_factor(n: usize, nu: i32) -> f64 {
+pub(crate) fn ln_count_factor(n: usize, nu: i32) -> f64 {
     let range = |a: usize, b: usize| (a + 1..=b).map(|k| (k as f64).ln()).sum::<f64>();
     let m = nu.unsigned_abs() as usize;
     if nu > 0 {

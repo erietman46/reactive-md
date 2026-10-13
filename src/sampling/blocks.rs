@@ -8,6 +8,12 @@
 //! [`MAX_BINS`] bins of equal width; when the bins are full, neighbouring
 //! pairs merge and the width doubles, so the memory stays bounded
 //! however long the stage runs.
+//!
+//! A sample can carry a weight (the reweighting of the CFC bias, see
+//! `Ensemble::sample_weight`): a bin then sums the weights and the
+//! weighted values, and the "count" handed to the averages is the sum
+//! of the weights, so `sums / count` is the weighted mean. Unit weights
+//! give the plain sums and counts.
 
 /// The number of blocks of a stage.
 pub const NUMBER_OF_BLOCKS: usize = 5;
@@ -22,8 +28,9 @@ const MAX_BINS: usize = 200;
 pub struct Blocks {
     /// The samples per full bin.
     width: usize,
-    /// Per bin: the number of samples and the sums of their values.
-    bins: Vec<(usize, Vec<f64>)>,
+    /// Per bin: the number of samples, the sum of their weights and the
+    /// sums of their weighted values.
+    bins: Vec<(usize, f64, Vec<f64>)>,
     len: usize,
 }
 
@@ -43,17 +50,27 @@ impl Blocks {
     ///
     /// Never: a bin is open once the first branch ran.
     pub fn add(&mut self, values: &[f64]) {
+        self.add_weighted(values, 1.0);
+    }
+
+    /// Add one sample of weight `weight`: its `len` values.
+    ///
+    /// # Panics
+    ///
+    /// Never: a bin is open once the first branch ran.
+    pub fn add_weighted(&mut self, values: &[f64], weight: f64) {
         debug_assert_eq!(values.len(), self.len);
         if self.bins.last().is_none_or(|b| b.0 == self.width) {
             if self.bins.len() == MAX_BINS {
                 self.merge();
             }
-            self.bins.push((0, vec![0.0; self.len]));
+            self.bins.push((0, 0.0, vec![0.0; self.len]));
         }
-        let (count, sums) = self.bins.last_mut().expect("a bin");
+        let (count, weights, sums) = self.bins.last_mut().expect("a bin");
         *count += 1;
+        *weights += weight;
         for (sum, x) in sums.iter_mut().zip(values) {
-            *sum += x;
+            *sum += weight * x;
         }
     }
 
@@ -63,7 +80,8 @@ impl Blocks {
         let mut pairs = bins.into_iter();
         while let (Some(mut a), Some(b)) = (pairs.next(), pairs.next()) {
             a.0 += b.0;
-            for (x, y) in a.1.iter_mut().zip(&b.1) {
+            a.1 += b.1;
+            for (x, y) in a.2.iter_mut().zip(&b.2) {
                 *x += y;
             }
             self.bins.push(a);
@@ -71,30 +89,31 @@ impl Blocks {
         self.width *= 2;
     }
 
-    /// The number of samples and the sums of their values over the
-    /// whole stage.
+    /// The weight (unit weights: the number of samples) and the sums of
+    /// the weighted values over the whole stage.
     pub fn total(&self) -> (f64, Vec<f64>) {
         let mut sums = vec![0.0; self.len];
-        let mut count = 0;
-        for (n, s) in &self.bins {
-            count += n;
+        let mut count = 0.0;
+        for (_, w, s) in &self.bins {
+            count += w;
             for (x, y) in sums.iter_mut().zip(s) {
                 *x += y;
             }
         }
-        (count as f64, sums)
+        (count, sums)
     }
 
-    /// The blocks: per block the number of samples and the sums of their
-    /// values. A bin goes to the block its first sample falls in; with
-    /// fewer samples than blocks some blocks stay empty and are left out.
+    /// The blocks: per block the weight (unit weights: the number of
+    /// samples) and the sums of the weighted values. A bin goes to the
+    /// block its first sample falls in; with fewer samples than blocks
+    /// some blocks stay empty and are left out.
     pub fn blocks(&self) -> Vec<(f64, Vec<f64>)> {
         let total: usize = self.bins.iter().map(|b| b.0).sum();
         let mut blocks = vec![(0.0, vec![0.0; self.len]); NUMBER_OF_BLOCKS];
         let mut start = 0;
-        for (n, s) in &self.bins {
+        for (n, w, s) in &self.bins {
             let (count, sums) = &mut blocks[start * NUMBER_OF_BLOCKS / total];
-            *count += *n as f64;
+            *count += *w;
             for (x, y) in sums.iter_mut().zip(s) {
                 *x += y;
             }

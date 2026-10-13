@@ -68,11 +68,6 @@
       ],
       "format": "double"
     },
-    "InitializeFromScratch": {
-      "description": "Build the initial configuration (default `true`); `false` reads it\nfrom `RestartFile`.",
-      "type": "boolean",
-      "default": true
-    },
     "MolecularDynamics": {
       "description": "The settings of a molecular dynamics run (required there, an\nerror in a MonteCarlo run).",
       "anyOf": [
@@ -144,9 +139,11 @@
       ]
     },
     "RestartFile": {
-      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
-      "type": "string",
-      "default": "coordold.xyz"
+      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Absent: the run builds its initial configuration.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "Sampling": {
       "description": "The samplers of each stage. Absent: the averages every cycle,\nno other sampler.",

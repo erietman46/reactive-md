@@ -251,7 +251,16 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let mut ens = build_ensemble(settings, seed);
     ens.md = input.is_md();
-    if input.initialize_from_scratch {
+    if let Some(file) = &input.restart_file {
+        let from_file = read_restart(&mut ens, file);
+        if input.is_md() {
+            for (b, &has_velocities) in from_file.iter().enumerate() {
+                if !has_velocities {
+                    ens.init_velocity_box(b);
+                }
+            }
+        }
+    } else {
         let counts: Vec<usize> = input
             .components
             .iter()
@@ -264,15 +273,6 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         );
         if input.is_md() {
             ens.init_velocities();
-        }
-    } else {
-        let from_file = read_restart(&mut ens, &input.restart_file);
-        if input.is_md() {
-            for (b, &has_velocities) in from_file.iter().enumerate() {
-                if !has_velocities {
-                    ens.init_velocity_box(b);
-                }
-            }
         }
     }
     ens.init_fractionals();

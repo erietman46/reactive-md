@@ -321,10 +321,7 @@ fn pdb_files_are_written_and_read() {
     std::fs::copy(first.dir.join("coordnew.pdb"), restart.join("start.pdb")).unwrap();
     let second = run_in(
         restart,
-        &input(
-            BASE,
-            &json!({ "InitializeFromScratch": false, "RestartFile": "start.pdb" }),
-        ),
+        &input(BASE, &json!({ "RestartFile": "start.pdb" })),
     );
     assert_eq!(second.report_row("particles")[0], 108.0);
 }

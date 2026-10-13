@@ -38,10 +38,7 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
     let dir = workdir("cuboid_restart");
     std::fs::copy(npt.dir.join("output.h5"), dir.join("old.h5")).unwrap();
     let mut patch = cuboid.clone();
-    merge(
-        &mut patch,
-        &json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" }),
-    );
+    merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
     let again = run_in(dir, &example("npt.json", &patch));
     assert_eq!(box_row(&again, false), [x, y, z]);
 }
@@ -59,7 +56,7 @@ fn a_mixture_restarts_from_its_final_coordinates() {
     let restart = workdir("mixture_restart");
     std::fs::copy(first.dir.join("coordnew.xyz"), restart.join("coordold.xyz")).unwrap();
     let mut patch = short.clone();
-    merge(&mut patch, &json!({ "InitializeFromScratch": false }));
+    merge(&mut patch, &json!({ "RestartFile": "coordold.xyz" }));
     let second = run_in(restart, &example("mixture.json", &patch));
     assert_eq!(second.report_row("particles_Ar")[0], 216.0);
     assert_eq!(second.report_row("particles_Xe")[0], 32.0);
@@ -86,7 +83,7 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
         std::fs::copy(from.dir.join("output.h5"), dir.join("old.h5")).unwrap();
         run_in(dir, run_input)
     };
-    let reads = json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" });
+    let reads = json!({ "RestartFile": "old.h5" });
 
     // MonteCarlo NVT: the final state of the first run is the initial
     // state of the second, recomputed to the same energy.
@@ -176,7 +173,7 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
             "Ensemble": "NVE",
             "MolecularDynamics": { "TimeStep": 1.0 },
             "Systems": [ { "Translation": null } ],
-            "InitializeFromScratch": false
+            "RestartFile": "coordold.xyz"
         }),
     );
     let r = run_in(dir, &md);

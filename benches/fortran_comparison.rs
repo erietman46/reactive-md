@@ -168,8 +168,8 @@ fn fortran_input(json: &str, case: &str) -> String {
         lj.cutoff
     );
     assert!(
-        s.initialize_from_scratch && !s.adjust_move_sizes(),
-        "{case}/input.json: the comparison starts from scratch with fixed steps (InitializeFromScratch: true, AdjustMoveSizes: false)"
+        s.restart_file.is_none() && !s.adjust_move_sizes(),
+        "{case}/input.json: the comparison starts from scratch with fixed steps (no RestartFile, MonteCarlo.AdjustMoveSizes: false)"
     );
 
     // The Verlet list must be on from the start: its sphere far below the

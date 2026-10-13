@@ -82,10 +82,6 @@ fn print_frequency() -> usize {
     10_000
 }
 
-fn restart_file() -> String {
-    "coordold.xyz".to_string()
-}
-
 fn trajectory_file() -> String {
     "traject.xyz".to_string()
 }
@@ -142,10 +138,6 @@ pub struct SimulationInput {
     /// The neighbor walks and lists of the run. Absent: its defaults.
     #[serde(default)]
     pub neighbor_list: NeighborListInput,
-    /// Build the initial configuration (default `true`); `false` reads it
-    /// from `RestartFile`.
-    #[serde(default = "yes")]
-    pub initialize_from_scratch: bool,
     /// Gibbs: the share of each component placed in box 1 (0 to 1,
     /// rounded), e.g. most of them in the liquid box when the vapour box
     /// is large; absent: half of them.
@@ -160,9 +152,9 @@ pub struct SimulationInput {
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
     /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
     /// `output.h5` of a previous run (its `final_state` group, every box
-    /// in one file). Default `coordold.xyz`.
-    #[serde(default = "restart_file")]
-    pub restart_file: String,
+    /// in one file). Absent: the run builds its initial configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_file: Option<String>,
     /// The files and the stdout report of the run. Absent: the
     /// defaults of [`OutputInput`], no samples tables, no trajectory.
     #[serde(default)]
@@ -866,7 +858,9 @@ impl SimulationInput {
             }
         }
         self.validate_sampling()?;
-        file_format("RestartFile", &self.restart_file)?;
+        if let Some(file) = &self.restart_file {
+            file_format("RestartFile", file)?;
+        }
         file_format("FinalCoordinateFile", &self.output.final_coordinate_file)?;
         if let Some(trajectory) = &self.output.trajectory {
             file_format("Trajectory.File", &trajectory.file)?;
@@ -883,7 +877,7 @@ impl SimulationInput {
         }
         for sys in &self.systems {
             let shortest = sys.box_lengths.into_iter().fold(f64::INFINITY, f64::min);
-            if self.initialize_from_scratch && (shortest.is_nan() || shortest < 2.0 * max_cutoff) {
+            if self.restart_file.is_none() && (shortest.is_nan() || shortest < 2.0 * max_cutoff) {
                 return Err(format!(
                     "Error BoxLengths !!! The shortest edge {shortest} A is smaller than twice the cut-off {max_cutoff} A"
                 ));
@@ -1402,14 +1396,7 @@ impl SimulationInput {
     pub fn record(&self, seed: u32) -> String {
         let mut input = self.normalized();
         input.random_seed = Some(seed);
-        let mut value = serde_json::to_value(&input).expect("the input serializes");
-        if input.initialize_from_scratch {
-            value
-                .as_object_mut()
-                .expect("the input is an object")
-                .remove("RestartFile");
-        }
-        serde_json::to_string_pretty(&value).expect("the input serializes")
+        serde_json::to_string_pretty(&input).expect("the input serializes")
     }
 
     /// Validate and complete the input into the settings of a run.

@@ -5,7 +5,6 @@
   "ExternalTemperature": 110.0,
   "NumberOfCycles": 10000,
   "NumberOfEquilibrationCycles": 5000,
-  "InitializeFromScratch": true,
   "Output": {
     "FinalCoordinateFile": "coordnew.pdb",
     "EquilibrationSamples": { "Frequency": 1 },

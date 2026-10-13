@@ -250,7 +250,7 @@ fn bad_input_is_reported() {
     check("two_args", BASE, &["input.json", "x"], "Error Argument !!!");
     let restart = BASE.replace(
         "\"RandomSeed\": 42,",
-        "\"RandomSeed\": 42, \"InitializeFromScratch\": false,",
+        "\"RandomSeed\": 42, \"RestartFile\": \"coordold.xyz\",",
     );
     check(
         "no_restart",

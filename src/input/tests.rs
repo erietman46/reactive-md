@@ -84,7 +84,7 @@ fn a_minimal_input_takes_every_default() {
     let input = &s.input;
     assert_eq!(input.ensemble, EnsembleKind::Nvt);
     assert_eq!(input.random_seed, None);
-    assert!(input.adjust_move_sizes() && input.initialize_from_scratch);
+    assert!(input.adjust_move_sizes() && input.restart_file.is_none());
     assert_eq!(input.neighbor_list.max_walk_level, WalkLevel::List);
     assert_eq!(input.neighbor_list.skin, None);
     assert_eq!(input.output.format, OutputFormat::Both);
@@ -103,13 +103,7 @@ fn a_minimal_input_takes_every_default() {
             && sampling.density_histogram.is_none()
             && sampling.diffusion.is_none()
     );
-    assert_eq!(
-        (
-            input.restart_file.as_str(),
-            input.output.final_coordinate_file.as_str()
-        ),
-        ("coordold.xyz", "coordnew.xyz")
-    );
+    assert_eq!(input.output.final_coordinate_file, "coordnew.xyz");
     // An empty block switches an output on with its defaults.
     let on = settings(&nvt_with(
         r#"{ "Output": { "ProductionSamples": {}, "Trajectory": {} } }"#,
@@ -247,9 +241,7 @@ fn the_record_holds_only_the_settings_the_run_uses() {
     // An NVT run with Widom on and the trajectory off: the settings of
     // the switched-off samplers are gone, the applied defaults stay and
     // the record is a valid input.
-    let s = settings(&nvt_with(
-        r#"{ "Sampling": { "Widom": {} }, "RestartFile": "old.pdb" }"#,
-    ));
+    let s = settings(&nvt_with(r#"{ "Sampling": { "Widom": {} } }"#));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(7)).unwrap();
     for key in ["RestartFile", "GibbsSwap"] {
         assert!(record.get(key).is_none(), "{key} is unused");
@@ -433,9 +425,7 @@ fn every_check_names_its_key() {
         expect_error(&nvt_with(extra), needle);
     }
     // The restart file itself may be the output.h5 of a previous run.
-    settings(&nvt_with(
-        r#"{ "InitializeFromScratch": false, "RestartFile": "old.h5" }"#,
-    ));
+    settings(&nvt_with(r#"{ "RestartFile": "old.h5" }"#));
     // A displacement of exactly the cut-off and a volume change of
     // exactly 40% of the box are allowed.
     settings(&nvt_with(

@@ -86,13 +86,7 @@ fn a_terminated_run_closes_cleanly_and_restarts_from_its_final_state() {
     // and completes.
     let dir = workdir("sigterm_restart");
     std::fs::copy(r.dir.join("output.h5"), dir.join("old.h5")).unwrap();
-    let again = run_in(
-        dir,
-        &input(
-            BASE,
-            &json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" }),
-        ),
-    );
+    let again = run_in(dir, &input(BASE, &json!({ "RestartFile": "old.h5" })));
     assert_eq!(status_line(&again, "status"), "completed");
     let x = |run: &Run, state: &str| {
         run.h5()

@@ -69,8 +69,8 @@ its `final_state`, the final coordinates and the stdout report.
 The status is the `Status` section that ends the stdout report and the
 root attributes of `output.h5` (`running` while the run writes it); the
 exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
-restart from the final state: `"InitializeFromScratch": false,
-"RestartFile": "output.h5"` (a copy: the new run writes `output.h5`)
+restart from the final state: `"RestartFile": "output.h5"` (a copy:
+the new run writes `output.h5`)
 with the cycles still to run.
 
 ## Input reference
@@ -104,10 +104,9 @@ amu. The smallest input:
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
-| `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
-| `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
+| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
 
 ### Neighbor lists
 

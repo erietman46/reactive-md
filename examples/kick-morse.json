@@ -5,7 +5,6 @@
   "ExternalTemperature": 300.0,
   "NumberOfCycles": 10000,
   "NumberOfEquilibrationCycles": 1000,
-  "InitializeFromScratch": true,
   "Output": {
     "EquilibrationSamples": { "Frequency": 1 },
     "ProductionSamples": { "Frequency": 1 },

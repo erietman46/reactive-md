@@ -172,6 +172,16 @@ const TRAJECTORY: [(&str, bool); 12] = [
     ("species", true),
 ];
 
+/// The offsets of the trajectory datasets of a box in [`TRAJECTORY`]:
+/// the cycle, the first of the three box edges, the particle count, the
+/// first of the three positions and of the three images, the species.
+const TRAJ_CYCLE: usize = 0;
+const TRAJ_BOX: usize = 1;
+const TRAJ_NPART: usize = 4;
+const TRAJ_POSITION: usize = 5;
+const TRAJ_IMAGE: usize = 8;
+const TRAJ_SPECIES: usize = 11;
+
 impl Pending {
     fn new(integer: bool) -> Pending {
         if integer {
@@ -410,19 +420,25 @@ impl Output {
             let start = h5.trajectory[s].expect("the trajectory is on");
             for sys in &ens.systems {
                 let first = start + sys.id * TRAJECTORY.len();
-                h5.push(first, cycle as f64);
+                h5.push(first + TRAJ_CYCLE, cycle as f64);
                 for (k, &l) in sys.box_.length().iter().enumerate() {
-                    h5.push(first + 1 + k, l);
+                    h5.push(first + TRAJ_BOX + k, l);
                 }
-                h5.push(first + 4, sys.npart() as f64);
+                h5.push(first + TRAJ_NPART, sys.npart() as f64);
                 for k in 0..3 {
-                    h5.extend(first + 5 + k, sys.particles.iter().map(|p| p.position[k]));
                     h5.extend(
-                        first + 8 + k,
+                        first + TRAJ_POSITION + k,
+                        sys.particles.iter().map(|p| p.position[k]),
+                    );
+                    h5.extend(
+                        first + TRAJ_IMAGE + k,
                         sys.particles.iter().map(|p| f64::from(p.image[k])),
                     );
                 }
-                h5.extend(first + 11, sys.particles.iter().map(|p| p.species as f64));
+                h5.extend(
+                    first + TRAJ_SPECIES,
+                    sys.particles.iter().map(|p| p.species as f64),
+                );
             }
             h5.flush_if_full();
         }
@@ -645,6 +661,17 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    fn the_trajectory_offsets_name_their_datasets() {
+        let name = |k: usize| TRAJECTORY[k].0;
+        assert_eq!(name(TRAJ_CYCLE), "cycle");
+        assert_eq!(name(TRAJ_BOX), "box_x_A");
+        assert_eq!(name(TRAJ_NPART), "npart");
+        assert_eq!(name(TRAJ_POSITION), "x_A");
+        assert_eq!(name(TRAJ_IMAGE), "image_x");
+        assert_eq!(name(TRAJ_SPECIES), "species");
+    }
 
     #[test]
     fn a_two_box_run_writes_one_movie_per_box() {

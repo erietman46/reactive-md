@@ -342,12 +342,9 @@ impl Ensemble {
         let global = selectint(&mut self.rng, total);
         let (b, k) = self.locate_fractional(global);
         let delta = self.systems[b].translation.max_step;
-        let d = [0; 3].map(|_| (2.0 * self.random() - 1.0) * delta);
-        let sys = &self.systems[b];
-        let fp = &sys.fractional[k];
-        let mut position = [0, 1, 2].map(|i| fp.particle.position[i] + d[i]);
-        let mut crossings = [0; 3];
-        crate::system::wrap_into_box(&mut position, &mut crossings, sys.box_.length());
+        let current = self.systems[b].fractional[k].particle.position;
+        let (position, _, crossings) = self.random_displacement(b, current, delta);
+        let fp = &self.systems[b].fractional[k];
         let old = Site {
             species: fp.particle.species,
             position: fp.particle.position,

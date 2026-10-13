@@ -449,7 +449,7 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
     if cycle == 0 && ninit > 0 && input.write_equilibration {
         output.row("equilibration/samples", &samples_row(ens, 0));
     }
-    if cycle == ninit && input.number_of_cycles > 0 && input.write_results {
+    if cycle == ninit && input.write_results {
         output.row("production/samples", &samples_row(ens, 0));
     }
 }
@@ -654,9 +654,7 @@ impl Cycles<'_> {
                 ens.reset_move_counts();
                 ens.wang_landau_finish();
             }
-            if input.number_of_cycles > 0 {
-                self.start_stage("Production");
-            }
+            self.start_stage("Production");
             self.clock = std::time::Instant::now();
         }
         trajectory_cycle
@@ -716,7 +714,7 @@ impl Cycles<'_> {
             .finish(ens, &tables, input.output_format.csv(), end);
         write_final_coordinates(ens, &input.final_coordinate_file);
 
-        if end.production_cycles > 0 || completed == input.total_cycles() {
+        if end.production_cycles > 0 {
             report::header(if self.md { "Timesteps" } else { "Moves" });
             if self.md {
                 report::print_timesteps(seconds, end.production_cycles);
@@ -775,7 +773,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     };
     if ninit > 0 {
         run.start_stage("Equilibration");
-    } else if nprod > 0 {
+    } else {
         run.start_stage("Production");
     }
     let mut checkpoint = Checkpoint::of(&run.ens);

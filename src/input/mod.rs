@@ -329,8 +329,8 @@ pub struct NemdInput {
 }
 
 impl NemdInput {
-    /// Check the settings for a run of `production` production cycles.
-    fn validate(&self, production: usize) -> Result<(), String> {
+    /// Check the settings.
+    fn validate(&self) -> Result<(), String> {
         if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
@@ -360,11 +360,6 @@ impl NemdInput {
                     );
                 }
             }
-        }
-        if production == 0 {
-            return Err(
-                "Error Nemd !!! Measures in the production cycles: there are none".to_string(),
-            );
         }
         Ok(())
     }
@@ -660,7 +655,7 @@ impl SimulationInput {
                         .to_string(),
                 );
             }
-            nemd.validate(self.number_of_cycles)?;
+            nemd.validate()?;
         }
         for (key, frequency) in [
             ("PrintFrequency", self.print_frequency),
@@ -705,7 +700,7 @@ impl SimulationInput {
                 self.diffusion_frequency,
             ),
         ] {
-            if on && production > 0 && frequency > production {
+            if on && frequency > production {
                 return Err(format!(
                     "Error {key} !!! {frequency} is more than the {production} production cycles: the sampler would never sample"
                 ));

@@ -5,7 +5,7 @@
 //! The blocks are formed at the end from the samples the stage
 //! completed, so a run stopped early (a signal, a failed cycle) still
 //! has its samples in equal blocks. The samples are summed into at most
-//! [`MAX_BINS`] bins of equal width; when the bins are full, neighbouring
+//! `MAX_BINS` bins of equal width; when the bins are full, neighbouring
 //! pairs merge and the width doubles, so the memory stays bounded
 //! however long the stage runs.
 //!

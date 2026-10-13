@@ -195,6 +195,7 @@ pub const SOFT_CORE_ALPHA: f64 = 0.5;
 #[cfg(test)]
 mod tests {
     use super::LennardJones;
+    use crate::system::testing::du_dr;
 
     /// The textbook formula, shifted at the cut-off: `(vir, upot)`.
     fn textbook(lj: &LennardJones, r: f64) -> (f64, f64) {
@@ -232,10 +233,7 @@ mod tests {
             // Finite at the origin below full strength.
             assert!(k.virial_energy_lambda(1e-12, 0.5).1.is_finite());
             // The virial is -r dU/dr at an intermediate lambda.
-            let h = 1e-6 * r;
-            let du = (k.virial_energy_lambda((r + h) * (r + h), 0.4).1
-                - k.virial_energy_lambda((r - h) * (r - h), 0.4).1)
-                / (2.0 * h);
+            let du = du_dr(|r2| k.virial_energy_lambda(r2, 0.4).1, r);
             let vir = k.virial_energy_lambda(r * r, 0.4).0;
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r {r}");
         }
@@ -296,9 +294,7 @@ mod tests {
     fn the_virial_is_minus_r_du_dr() {
         let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
         for r in [3.0, 3.405, 3.8, 5.0, 8.0] {
-            let h = 1e-6 * r;
-            let du = (k.virial_energy((r + h) * (r + h)).1 - k.virial_energy((r - h) * (r - h)).1)
-                / (2.0 * h);
+            let du = du_dr(|r2| k.virial_energy(r2).1, r);
             let (vir, _) = k.virial_energy(r * r);
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r = {r}");
         }

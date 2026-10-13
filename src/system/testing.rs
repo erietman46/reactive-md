@@ -21,7 +21,8 @@ pub fn lattice(npart: usize, box_len: f64) -> Vec<[f64; 3]> {
         .collect()
 }
 
-fn component(name: &str, mass: f64, force_field: ForceField) -> Component {
+/// A component `name` of mass `mass` amu with `force_field`.
+pub fn component(name: &str, mass: f64, force_field: ForceField) -> Component {
     Component {
         name: name.to_string(),
         mass,
@@ -33,6 +34,18 @@ fn component(name: &str, mass: f64, force_field: ForceField) -> Component {
 /// sigma, cut-off 2.5.
 pub fn lj() -> Component {
     component("LJ", 1.0, ForceField::default())
+}
+
+/// Argon with the Wang-Frenkel potential (cut-off 6 A).
+pub fn wf_argon() -> Component {
+    component("WF", 39.948, ForceField::wang_frenkel(119.8, 3.405, 6.0))
+}
+
+/// `dU/dr` at `r` of the pair energy `energy(r^2)`: the central
+/// difference with step `1e-6 r`.
+pub fn du_dr(energy: impl Fn(f64) -> f64, r: f64) -> f64 {
+    let h = 1e-6 * r;
+    (energy((r + h) * (r + h)) - energy((r - h) * (r - h))) / (2.0 * h)
 }
 
 /// Argon (as in `examples/`).
@@ -106,11 +119,7 @@ pub fn all_potentials() -> Vec<(&'static str, Component, f64)> {
             component("LJ", 39.948, ForceField::lennard_jones(119.8, 3.405, 6.0)),
             150.0,
         ),
-        (
-            "WangFrenkel",
-            component("WF", 39.948, ForceField::wang_frenkel(119.8, 3.405, 6.0)),
-            150.0,
-        ),
+        ("WangFrenkel", wf_argon(), 150.0),
         ("KickMorse", kick_morse(300.0), 300.0),
         ("KickWF", kick_wf(300.0), 300.0),
     ]

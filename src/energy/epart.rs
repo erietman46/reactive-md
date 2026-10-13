@@ -82,9 +82,9 @@ impl System {
 #[cfg(test)]
 mod tests {
     use crate::neighbors::{ListKind, WalkLevel, WalkMode};
-    use crate::potentials::{ForceField, LennardJones, WangFrenkel};
+    use crate::potentials::{LennardJones, WangFrenkel};
+    use crate::system::Ensemble;
     use crate::system::testing::*;
-    use crate::system::{Component, Ensemble};
     use rand::RngExt;
     use rand_mt::Mt;
 
@@ -127,11 +127,7 @@ mod tests {
     #[test]
     fn wang_frenkel_pairs_are_seen_by_epart() {
         // An ensemble whose single species is Wang-Frenkel argon.
-        let component = Component {
-            name: "Ar".to_string(),
-            mass: 39.948,
-            force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-        };
+        let component = wf_argon();
         let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
 

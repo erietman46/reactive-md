@@ -123,7 +123,6 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_md_factor};
-    use crate::potentials::ForceField;
     use crate::system::Component;
     use crate::system::distance;
     use crate::system::testing::{check_running_state, ensemble, lj, midpoint_integral};
@@ -133,15 +132,7 @@ mod tests {
     fn supported_potentials() -> Vec<(&'static str, Component, f64)> {
         vec![
             ("LennardJones", crate::system::testing::lj(), 1.0),
-            (
-                "WangFrenkel",
-                Component {
-                    name: "WF".to_string(),
-                    mass: 39.948,
-                    force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-                },
-                150.0,
-            ),
+            ("WangFrenkel", crate::system::testing::wf_argon(), 150.0),
         ]
     }
 

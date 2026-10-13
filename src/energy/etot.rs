@@ -176,11 +176,7 @@ mod tests {
 
     #[test]
     fn wang_frenkel_pairs_counted_by_etot() {
-        let component = Component {
-            name: "Ar".to_string(),
-            mass: 39.948,
-            force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-        };
+        let component = wf_argon();
         let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));

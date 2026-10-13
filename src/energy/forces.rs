@@ -64,9 +64,9 @@ impl System {
 #[cfg(test)]
 mod tests {
     use crate::neighbors::WalkLevel;
-    use crate::potentials::{ForceField, LennardJones, WangFrenkel};
-    use crate::system::testing::{argon, ensemble, jitter, kick_morse, lj};
-    use crate::system::{Component, System};
+    use crate::potentials::{LennardJones, WangFrenkel};
+    use crate::system::System;
+    use crate::system::testing::{argon, ensemble, jitter, kick_morse, lj, wf_argon};
     use rand_mt::Mt;
 
     /// The forces and the potential energy of a fresh box.
@@ -98,14 +98,7 @@ mod tests {
         // components, for Lennard-Jones and Wang-Frenkel. A probe
         // beyond a box face wraps (the minimum-image energy does not
         // care which image it evaluates).
-        for component in [
-            argon(),
-            Component {
-                name: "WF".to_string(),
-                mass: 39.948,
-                force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-            },
-        ] {
+        for component in [argon(), wf_argon()] {
             let mut s = ensemble(&[component], &[&[64]], 20.0, 87.3, 42);
             let mut rng = Mt::new(9);
             jitter(&mut s, &mut rng, 2.0);
@@ -202,11 +195,7 @@ mod tests {
         );
         // The Wang-Frenkel dispersion keeps its forces: the force on
         // each particle is (vir / r) along the pair axis.
-        let wf = Component {
-            name: "WF".to_string(),
-            mass: 39.948,
-            force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-        };
+        let wf = wf_argon();
         let mut s = ensemble(&[wf], &[&[2]], 10.0, 300.0, 1);
         s.systems[0].particles[0].position = [0.0; 3];
         s.systems[0].particles[1].position = [3.0, 0.0, 0.0];

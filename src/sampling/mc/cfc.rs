@@ -40,6 +40,7 @@ pub struct CfcSampler {
 }
 
 impl CfcSampler {
+    /// The sampler of the fractional groups of `ens`.
     pub fn new(ens: &Ensemble) -> CfcSampler {
         let ncomp = ens.components.len();
         CfcSampler {
@@ -54,6 +55,8 @@ impl CfcSampler {
         }
     }
 
+    /// Count the current lambda bins and add the insertion terms of the
+    /// chemical potentials.
     pub fn sample(&mut self, ens: &mut Ensemble) {
         for (visits, f) in self.visits.iter_mut().zip(&ens.fractionals) {
             visits[f.index(f.box_, f.step, f.bin(f.lambda))] += 1.0;

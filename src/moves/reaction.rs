@@ -20,7 +20,9 @@ use crate::system::{Ensemble, distance2};
 /// reactions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reaction {
+    /// The stoichiometric coefficient of every component.
     pub stoichiometry: Vec<i32>,
+    /// The weight and the acceptance counts of the reaction.
     pub trial: TrialMove,
 }
 

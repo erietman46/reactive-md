@@ -21,6 +21,8 @@ pub struct WangFrenkel {
 }
 
 impl WangFrenkel {
+    /// Depth `epsilon` in Kelvin, size `sigma` and cut-off `cutoff` in
+    /// Angstrom.
     pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> WangFrenkel {
         WangFrenkel {
             epsilon,

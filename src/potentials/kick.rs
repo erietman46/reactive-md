@@ -28,16 +28,23 @@ use crate::coordination::CoordinationPenalty;
 pub enum KickBond {
     /// Morse, `D (e^{-2 beta (r - r_b)} - 2 e^{-beta (r - r_b)})`: finite at
     /// `r = 0` (KickMorse). `beta` in 1/Angstrom.
-    Morse { beta: f64 },
+    Morse {
+        /// The well width `beta` in 1/Angstrom.
+        beta: f64,
+    },
     /// Wang-Frenkel with its minimum at `r_b` and `r_c / sigma =
     /// cutoff_ratio` (KickWF); diverges at `r = 0`.
-    WangFrenkel { cutoff_ratio: f64 },
+    WangFrenkel {
+        /// The cut-off over the size, `r_c / sigma`.
+        cutoff_ratio: f64,
+    },
 }
 
 /// The parameters of a Kick potential with its coordination penalty,
 /// validated by [`Kick::new`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Kick {
+    /// The bond-well function.
     pub bond: KickBond,
     /// `r_b`: the bond length (position of the bond minimum).
     pub bond_distance: f64,

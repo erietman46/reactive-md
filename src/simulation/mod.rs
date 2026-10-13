@@ -546,7 +546,9 @@ fn check_state(ens: &Ensemble, cycle: usize) {
 /// The two stages of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    /// The first `NumberOfEquilibrationCycles` cycles.
     Equilibration,
+    /// The `NumberOfCycles` cycles after them.
     Production,
 }
 

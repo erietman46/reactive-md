@@ -37,6 +37,7 @@ impl Radial {
         self.range
     }
 
+    /// The histogram of box 1 of `ens` over `range`.
     pub fn new(ens: &Ensemble, range: RadialRange) -> Radial {
         let sys = &ens.systems[0];
         let rmax = match range {
@@ -52,6 +53,7 @@ impl Radial {
         }
     }
 
+    /// Add every pair distance of box 1 within the range.
     pub fn sample(&mut self, ens: &mut Ensemble) {
         let weight = ens.sample_weight();
         self.samples += weight;

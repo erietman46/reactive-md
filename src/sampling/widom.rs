@@ -17,6 +17,7 @@ pub struct Widom {
 }
 
 impl Widom {
+    /// The block averages of every box of `ens`.
     pub fn new(ens: &Ensemble) -> Widom {
         Widom {
             blocks: (0..ens.nbox())
@@ -25,6 +26,9 @@ impl Widom {
         }
     }
 
+    /// Test-insert into every box as many molecules of each component
+    /// as the run holds of it (over all boxes) and add the mean
+    /// insertion weights.
     pub fn sample(&mut self, ens: &mut Ensemble) {
         let weight = ens.sample_weight();
         for b in 0..ens.nbox() {

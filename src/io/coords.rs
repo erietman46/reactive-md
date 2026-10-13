@@ -91,6 +91,7 @@ pub struct CoordinateBox {
     pub length: [f64; 3],
     /// The atom names: the component names.
     pub names: Vec<String>,
+    /// The positions in Angstrom.
     pub positions: Vec<[f64; 3]>,
     /// The velocities in Angstrom/fs of an extended XYZ
     /// `velocities:R:3` column, when every atom carries one.

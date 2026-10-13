@@ -65,6 +65,7 @@ pub struct SimulationBox {
 }
 
 impl SimulationBox {
+    /// A box with the edges `length` in Angstrom.
     pub fn new(length: [f64; 3]) -> SimulationBox {
         SimulationBox { length }
     }
@@ -84,6 +85,7 @@ impl SimulationBox {
         self.length.iter().product()
     }
 
+    /// Set the edges to `length` in Angstrom.
     pub fn set_length(&mut self, length: [f64; 3]) {
         self.length = length;
     }

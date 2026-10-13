@@ -11,7 +11,9 @@ use std::io::{self, Write};
 /// Named columns of equal length.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
+    /// The column names.
     pub names: Vec<String>,
+    /// The values, one vector per column.
     pub columns: Vec<Vec<f64>>,
     /// Which columns hold whole numbers.
     pub integers: Vec<bool>,

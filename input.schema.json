@@ -602,11 +602,22 @@
     },
     "OutputFormat": {
       "description": "Where the tabular outputs go: CSV files, `output.h5`, or both.",
-      "type": "string",
-      "enum": [
-        "CSV",
-        "HDF5",
-        "Both"
+      "oneOf": [
+        {
+          "description": "CSV files (and the movie file) only.",
+          "type": "string",
+          "const": "CSV"
+        },
+        {
+          "description": "`output.h5` only.",
+          "type": "string",
+          "const": "HDF5"
+        },
+        {
+          "description": "Both.",
+          "type": "string",
+          "const": "Both"
+        }
       ]
     },
     "Parameters": {
@@ -730,13 +741,32 @@
     },
     "PotentialKind": {
       "description": "A pair potential.",
-      "type": "string",
-      "enum": [
-        "LennardJones",
-        "WangFrenkel",
-        "Morse",
-        "KickMorse",
-        "KickWF"
+      "oneOf": [
+        {
+          "description": "Lennard-Jones.",
+          "type": "string",
+          "const": "LennardJones"
+        },
+        {
+          "description": "Wang-Frenkel.",
+          "type": "string",
+          "const": "WangFrenkel"
+        },
+        {
+          "description": "Morse.",
+          "type": "string",
+          "const": "Morse"
+        },
+        {
+          "description": "Kick with a Morse bond well.",
+          "type": "string",
+          "const": "KickMorse"
+        },
+        {
+          "description": "Kick with a Wang-Frenkel bond well.",
+          "type": "string",
+          "const": "KickWF"
+        }
       ]
     },
     "ReactionInput": {
@@ -761,10 +791,9 @@
       "description": "The kind of simulation.",
       "oneOf": [
         {
+          "description": "Monte Carlo: every cycle is `max(20, N)` trial moves.",
           "type": "string",
-          "enum": [
-            "MonteCarlo"
-          ]
+          "const": "MonteCarlo"
         },
         {
           "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE, or NVT with the SVR thermostat).",

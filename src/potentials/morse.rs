@@ -22,6 +22,8 @@ pub struct Morse {
 }
 
 impl Morse {
+    /// Depth `epsilon` in Kelvin, minimum at `r_min` in Angstrom, width
+    /// `beta` in 1/Angstrom and cut-off `cutoff` in Angstrom.
     pub fn new(epsilon: f64, r_min: f64, beta: f64, cutoff: f64) -> Morse {
         Morse {
             epsilon,
@@ -68,8 +70,11 @@ impl Morse {
 /// infinite cut-off), so `upot(rcut) = 0` exactly.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MorseKernel {
+    /// The well depth in Kelvin.
     pub epsilon: f64,
+    /// The width `beta` in 1/Angstrom.
     pub beta: f64,
+    /// The position of the minimum in Angstrom.
     pub r_min: f64,
     /// The squared cut-off radius in Angstrom^2.
     pub rcutsq: f64,

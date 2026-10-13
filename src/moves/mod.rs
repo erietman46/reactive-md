@@ -53,8 +53,9 @@ pub struct TrialMove {
     pub probability: f64,
     /// The maximum step.
     pub max_step: f64,
-    /// Accepted and attempted trials of the run.
+    /// The accepted trials of the run.
     pub accepted: u64,
+    /// The attempted trials of the run.
     pub attempted: u64,
     /// The step adjustments of the run.
     pub adjustments: u64,
@@ -63,6 +64,8 @@ pub struct TrialMove {
 }
 
 impl TrialMove {
+    /// A move of weight `probability` and maximum step `max_step`, no
+    /// trials yet.
     pub fn new(probability: f64, max_step: f64) -> TrialMove {
         TrialMove {
             probability,
@@ -126,8 +129,11 @@ pub enum Move {
     Regrow,
     /// The hybrid Monte Carlo/molecular dynamics move of one box.
     HybridMd(usize),
+    /// The volume change of one box (NPT).
     VolumeChange(usize),
+    /// The volume exchange between the two boxes (Gibbs).
     GibbsVolumeChange,
+    /// A particle moved to the other box (Gibbs).
     GibbsSwap,
     /// Reaction `r` of `Ensemble::reactions`, forward or reverse, in a
     /// random box.

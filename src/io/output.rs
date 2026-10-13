@@ -225,7 +225,9 @@ pub struct Output {
 
 /// What a run writes as it goes.
 pub struct OutputSpec<'a> {
+    /// Whether the run writes CSV files (and the movie file).
     pub csv: bool,
+    /// Whether the run writes `output.h5`.
     pub hdf5: bool,
     /// The row tables: path (`<stage>/<name>`) and columns.
     pub tables: Vec<(&'static str, Table)>,

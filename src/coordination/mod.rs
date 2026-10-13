@@ -36,9 +36,13 @@ use crate::system::distance;
 /// up to `r_s - w`), and the penalty width `delta`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoordinationPenalty {
+    /// The strength `lambda` in Kelvin.
     pub lambda: f64,
+    /// The switch cut-off `r_s` in Angstrom: `s(r_s) = 0`.
     pub cutoff: f64,
+    /// The switch width `w` in Angstrom: `s = 1` up to `r_s - w`.
     pub width: f64,
+    /// The penalty width `delta` (in coordination numbers).
     pub delta: f64,
 }
 

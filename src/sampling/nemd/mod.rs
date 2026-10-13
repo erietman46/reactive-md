@@ -45,11 +45,17 @@ crate::input::input_enum! {
 /// The NEMD method of a run with its setting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum NemdDrive {
-    /// Müller-Plathe: the time steps between two momentum exchanges.
-    MullerPlathe { exchange_frequency: usize },
-    /// eHEX: the heat added to slab 0 and removed from slab `N/2` in
-    /// Kelvin / fs.
-    Ehex { heat_rate: f64 },
+    /// Müller-Plathe momentum exchange.
+    MullerPlathe {
+        /// The time steps between two exchanges.
+        exchange_frequency: usize,
+    },
+    /// eHEX heat exchange.
+    Ehex {
+        /// The heat added to slab 0 and removed from slab `N/2` in
+        /// Kelvin / fs.
+        heat_rate: f64,
+    },
 }
 
 /// The NEMD of a run: the method, its setting and what it measured.

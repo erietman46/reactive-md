@@ -158,6 +158,7 @@ impl VerletList {
         }
     }
 
+    /// Mark list and grid for a rebuild.
     pub fn invalidate(&mut self) {
         self.valid = false;
         self.grid_valid = false;

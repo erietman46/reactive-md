@@ -14,6 +14,7 @@ use rand_mt::Mt;
 /// configuration, kept to be put back or written later.
 #[derive(Debug, Clone)]
 pub struct Configuration {
+    /// Per box its edges and its particles.
     pub boxes: Vec<([f64; 3], Vec<Particle>)>,
 }
 
@@ -27,6 +28,8 @@ impl Configuration {
     }
 }
 
+/// The whole simulation: the boxes, the species, the temperature, the
+/// random number generator and the moves between the boxes.
 pub struct Ensemble {
     /// The boxes: two for Gibbs, one otherwise.
     pub systems: Vec<System>,
@@ -39,8 +42,9 @@ pub struct Ensemble {
     /// Whether this run is molecular dynamics (the velocity-Verlet
     /// integrator of `crate::md`) instead of MonteCarlo (trial moves).
     pub md: bool,
-    /// The moves between the boxes (Gibbs).
+    /// The volume exchange between the boxes (Gibbs).
     pub gibbs_volume_change: TrialMove,
+    /// The particle swap between the boxes (Gibbs).
     pub gibbs_swap: TrialMove,
     /// The reactions of the reaction move (`crate::moves::reaction`).
     pub reactions: Vec<Reaction>,
@@ -48,9 +52,9 @@ pub struct Ensemble {
     /// the isolated-molecule partition function without its
     /// translational part over the de Broglie volume (0 without one).
     pub ln_q: Vec<f64>,
-    /// The fractional groups of the CFC moves (`crate::moves::cfc`)
-    /// and their settings.
+    /// The fractional groups of the CFC moves (`crate::moves::cfc`).
     pub fractionals: Vec<Fractional>,
+    /// The settings of the CFC moves.
     pub cfc: Cfc,
 }
 

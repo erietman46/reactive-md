@@ -82,12 +82,13 @@ pub enum WangLandauState {
 /// The settings of the CFC moves.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Cfc {
-    /// The weights of the lambda and the hybrid moves in the selection.
+    /// The weight of the lambda move in the selection.
     pub lambda_probability: f64,
+    /// The weight of the hybrid move in the selection.
     pub hybrid_probability: f64,
-    /// The hybrid move swaps below `swap_switch` and changes identity
-    /// above `change_switch`.
+    /// The hybrid move swaps below this lambda.
     pub swap_switch: f64,
+    /// The hybrid move changes identity above this lambda.
     pub change_switch: f64,
     /// The Wang-Landau scheme.
     pub wang_landau: WangLandauState,
@@ -101,6 +102,7 @@ const WEIGHT_BLOCKS: usize = 4;
 /// One fractional group, its weight function and its move counts.
 #[derive(Debug, Clone)]
 pub struct Fractional {
+    /// The type of the group.
     pub kind: FractionalKind,
     /// The box it is in.
     pub box_: usize,
@@ -108,6 +110,7 @@ pub struct Fractional {
     pub lambda: f64,
     /// The reaction step (0 reactants, 1 products; 0 otherwise).
     pub step: usize,
+    /// The number of lambda bins of the weight function.
     pub bins: usize,
     /// `W` per (box, step, bin), see [`Fractional::index`].
     pub weight: Vec<f64>,
@@ -115,9 +118,14 @@ pub struct Fractional {
     weight_prev: Vec<f64>,
     /// The Wang-Landau visit histogram.
     histogram: Vec<f64>,
+    /// The Wang-Landau modification of the weights (Brick `Fmod`).
     fmod: f64,
+    /// The trials and the step of the lambda move.
     pub lambda_move: TrialMove,
+    /// The trials of the hybrid swaps (reinsertion, box swap, reaction
+    /// swap).
     pub swap: TrialMove,
+    /// The trials of the hybrid identity changes.
     pub change: TrialMove,
 }
 

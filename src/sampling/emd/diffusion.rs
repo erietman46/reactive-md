@@ -62,6 +62,7 @@ impl Diffusion {
         }
     }
 
+    /// Add the current positions (unwrapped) to the correlators.
     pub fn sample(&mut self, ens: &Ensemble) {
         let sys = &ens.systems[0];
         let bl = sys.box_.length();

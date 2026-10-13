@@ -44,8 +44,11 @@ impl Particle {
 /// strength).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FracParticle {
+    /// The molecule.
     pub particle: Particle,
+    /// Its fractional group.
     pub group: usize,
+    /// Its interaction scale, 0 to 1.
     pub lambda: f64,
 }
 

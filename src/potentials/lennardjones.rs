@@ -28,6 +28,8 @@ impl Default for LennardJones {
 }
 
 impl LennardJones {
+    /// Depth `epsilon` in Kelvin, size `sigma` and cut-off `cutoff` in
+    /// Angstrom.
     pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> LennardJones {
         LennardJones {
             epsilon,
@@ -62,9 +64,13 @@ impl LennardJones {
 /// so `upot(rcut) = 0` exactly; 0 with the tail corrections.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LjKernel {
+    /// `4 eps sigma^12` in Kelvin Angstrom^12.
     pub a: f64,
+    /// `4 eps sigma^6` in Kelvin Angstrom^6.
     pub b: f64,
+    /// `12 a`: the repulsion of the virial.
     pub a12: f64,
+    /// `6 b`: the attraction of the virial.
     pub b6: f64,
     /// The squared cut-off radius in Angstrom^2.
     pub rcutsq: f64,

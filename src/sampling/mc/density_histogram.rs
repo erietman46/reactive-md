@@ -5,8 +5,9 @@
 use crate::io::table::Table;
 use crate::system::Ensemble;
 
-/// The number of bins and their width in kg/m^3: 0 to 5000.
+/// The number of bins: 0 to 5000 kg/m^3.
 pub const BINS: usize = 2000;
+/// The width of a bin in kg/m^3.
 pub const BIN_WIDTH: f64 = 2.5;
 
 /// The density histogram of every box.
@@ -16,6 +17,7 @@ pub struct DensityHistogram {
 }
 
 impl DensityHistogram {
+    /// An empty histogram for every box of `ens`.
     pub fn new(ens: &Ensemble) -> DensityHistogram {
         DensityHistogram {
             counts: vec![vec![0.0; BINS]; ens.nbox()],
@@ -23,6 +25,9 @@ impl DensityHistogram {
         }
     }
 
+    /// Bin the density of every box. A density beyond the last bin
+    /// (5000 kg/m^3, denser than any liquid of the supported fluids)
+    /// counts as a sample but in no bin.
     pub fn sample(&mut self, ens: &mut Ensemble) {
         let weight = ens.sample_weight();
         self.samples += weight;

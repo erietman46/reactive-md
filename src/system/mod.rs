@@ -34,7 +34,9 @@ use crate::potentials::{ForceField, PairPotential, PairTable};
 pub struct System {
     /// The index of this box in the ensemble.
     pub id: usize,
+    /// The box edges.
     pub box_: SimulationBox,
+    /// The whole particles.
     pub particles: Vec<Particle>,
     /// The fractional molecules of the CFC moves in this box
     /// (`crate::moves::cfc`): kept out of `particles`, so the
@@ -49,8 +51,9 @@ pub struct System {
     pub verlet_coord: VerletList,
     /// The fastest walk the neighbor walks may use (`MaxWalkLevel`).
     pub max_walk_level: WalkLevel,
-    /// The running energy and virial in Kelvin (`Etotal`, `Vtotal`).
+    /// The running energy in Kelvin (`Etotal`).
     pub etotal: f64,
+    /// The running pair virial in Kelvin (`Vtotal`).
     pub vtotal: f64,
     /// The coordination penalty of a Kick component (`None` otherwise).
     pub coordination: Option<CoordinationPenalty>,
@@ -89,6 +92,8 @@ pub struct System {
     /// The maximum number of time steps of the hybrid move: the move
     /// draws its length uniformly from `1..=this`.
     pub hybrid_mc_steps: usize,
+    /// The volume change of this box (NPT): the weight, the maximum
+    /// change in Angstrom^3 and the acceptance counts.
     pub volume_change: TrialMove,
 }
 

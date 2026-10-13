@@ -71,6 +71,7 @@ pub struct BoxTable {
 }
 
 impl BoxTable {
+    /// An empty table of `nbox` boxes.
     pub fn new(nbox: usize) -> BoxTable {
         let mut head = vec!["quantity".to_string()];
         head.extend((1..=nbox).map(|b| format!("box{b}")));
@@ -112,6 +113,7 @@ impl BoxTable {
         }
     }
 
+    /// Print the aligned table.
     pub fn print(&self) {
         print!("{}", aligned(&self.rows));
     }
@@ -320,6 +322,7 @@ const CYCLE_WIDTH: usize = 12;
 const VALUE_WIDTH: usize = 16;
 
 impl BlockAverages {
+    /// The running averages of `ens` over blocks of `every` cycles.
     pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
         let mut columns: Vec<BoxColumn> = vec![
             ("density_box{}_kg_per_m3", |_, s| s.density()),

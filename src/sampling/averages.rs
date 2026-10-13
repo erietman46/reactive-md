@@ -32,6 +32,7 @@ pub struct Averages {
 }
 
 impl Averages {
+    /// The block averages of every box of `ens`.
     pub fn new(ens: &Ensemble) -> Averages {
         let mixture = ens.components.len() > 1;
         let coordination = ens.systems[0].coordination.is_some();
@@ -47,6 +48,8 @@ impl Averages {
         }
     }
 
+    /// Add the current state of every box, weighted by the CFC sample
+    /// weight.
     pub fn sample(&mut self, ens: &mut Ensemble) {
         let weight = ens.sample_weight();
         for (sys, blocks) in ens.systems.iter().zip(&mut self.blocks) {

@@ -53,14 +53,17 @@ impl Default for ForceField {
 }
 
 impl ForceField {
+    /// Lennard-Jones (see [`LennardJones::new`]).
     pub fn lennard_jones(epsilon: f64, sigma: f64, cutoff: f64) -> ForceField {
         ForceField::LennardJones(LennardJones::new(epsilon, sigma, cutoff))
     }
 
+    /// Wang-Frenkel (see [`WangFrenkel::new`]).
     pub fn wang_frenkel(epsilon: f64, sigma: f64, cutoff: f64) -> ForceField {
         ForceField::WangFrenkel(WangFrenkel::new(epsilon, sigma, cutoff))
     }
 
+    /// Morse (see [`Morse::new`]).
     pub fn morse(epsilon: f64, r_min: f64, beta: f64, cutoff: f64) -> ForceField {
         ForceField::Morse(Morse::new(epsilon, r_min, beta, cutoff))
     }
@@ -131,8 +134,11 @@ impl ForceField {
 /// loops.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PairPotential {
+    /// Lennard-Jones, truncated and shifted or with tail corrections.
     LennardJones(LjKernel),
+    /// Wang-Frenkel.
     WangFrenkel(WfKernel),
+    /// Morse, truncated and shifted.
     Morse(MorseKernel),
     /// Boxed: keeps the table entries of the other kernels small.
     Kick(Box<KickKernel>),

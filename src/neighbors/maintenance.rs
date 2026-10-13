@@ -50,11 +50,13 @@ impl System {
             return;
         }
         let bl = self.box_.length();
+        // Molecular dynamics walks only pairs: half lists.
+        let half = self.md_skin.is_some();
         let policy = self.list_policy(self.max_cutoff(), delta);
-        self.verlet.ensure(&self.particles, bl, policy);
+        self.verlet.ensure(&self.particles, bl, policy, half);
         if let Some(pen) = self.coordination {
             let policy = self.list_policy(pen.cutoff, delta);
-            self.verlet_coord.ensure(&self.particles, bl, policy);
+            self.verlet_coord.ensure(&self.particles, bl, policy, half);
         }
     }
 
@@ -135,12 +137,13 @@ impl VerletList {
         (rcut + skin, 0.5 * skin)
     }
 
-    /// Rebuild for the policy `(radius, threshold)` when the grid is
-    /// dirty, the skin budget spent or the policy changed; leave list
-    /// and grid off when the list sphere covers more than
-    /// [`MAX_LIST_FRACTION`] of the box. A dirty list alone does not
-    /// rebuild: the grid serves until the budget is spent.
-    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], policy: (f64, f64)) {
+    /// Rebuild for the policy `(radius, threshold)` and the layout
+    /// (`half`: every pair once) when the grid is dirty, the skin budget
+    /// spent or the policy or layout changed; leave list and grid off
+    /// when the list sphere covers more than [`MAX_LIST_FRACTION`] of
+    /// the box. A dirty list alone does not rebuild: the grid serves
+    /// until the budget is spent.
+    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], policy: (f64, f64), half: bool) {
         let (radius, threshold) = policy;
         let volume: f64 = bl.iter().product();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
@@ -148,8 +151,9 @@ impl VerletList {
             self.invalidate();
             return;
         }
-        let other_radius = (self.radius - radius).abs() > 1e-12;
-        if !self.grid_valid || !self.is_fresh() || other_radius {
+        let other_layout = (self.radius - radius).abs() > 1e-12 || self.half != half;
+        if !self.grid_valid || !self.is_fresh() || other_layout {
+            self.half = half;
             self.rebuild(particles, bl, radius, threshold);
         }
     }
@@ -249,8 +253,9 @@ impl VerletList {
             self.rebuild_positions.extend_from_slice(&p.position);
         }
 
-        // The list: every pair within the radius, from the stencil where
-        // it pays, else from one contiguous pass over all pairs.
+        // The list: every pair within the radius (a half list: `j > i`
+        // only), from the stencil where it pays, else from one
+        // contiguous pass over all pairs.
         let mut neighbors = std::mem::take(&mut self.neighbors);
         let mut offsets = std::mem::take(&mut self.offsets);
         neighbors.clear();
@@ -258,8 +263,9 @@ impl VerletList {
         let soa = &self.rebuild_positions;
         let at = |k: usize| [soa[3 * k], soa[3 * k + 1], soa[3 * k + 2]];
         let r2list = radius * radius;
+        let half = self.half;
         let push = |neighbors: &mut Vec<u32>, i: usize, j: usize| {
-            if j != i && distance2(at(j), at(i), bl) < r2list {
+            if (if half { j > i } else { j != i }) && distance2(at(j), at(i), bl) < r2list {
                 neighbors.push(j as u32);
             }
         };

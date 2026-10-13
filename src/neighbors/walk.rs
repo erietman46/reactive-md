@@ -6,6 +6,7 @@
 //! give identical results:
 //!
 //! - [`WalkLevel::List`]: the Verlet list (probes of existing particles,
+//!   whole-box walks; a half list of molecular dynamics serves only the
 //!   whole-box walks);
 //! - [`WalkLevel::Grid`]: the cell-grid stencil around a position;
 //! - [`WalkLevel::FullScan`]: all particles / all pairs.
@@ -81,9 +82,11 @@ impl System {
     }
 
     /// The level of the walk of one probe; `exclude` is the probed
-    /// particle (`None`: an insertion, which is in no list).
+    /// particle (`None`: an insertion, which is in no list). A half list
+    /// misses the neighbors `j < i`, so a probe walks the grid instead.
     pub fn probe_level(&self, exclude: Option<usize>, kind: ListKind) -> WalkLevel {
-        self.level(kind, exclude.is_some(), true)
+        let in_list = exclude.is_some() && !self.list_of(kind).half;
+        self.level(kind, in_list, true)
     }
 
     /// The level of the walk over all pairs of the configuration

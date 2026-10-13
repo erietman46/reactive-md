@@ -122,6 +122,35 @@ fn the_md_skin_rebuilds_on_the_net_displacement() {
 }
 
 #[test]
+fn a_molecular_dynamics_box_keeps_a_half_list() {
+    // With the MD skin the list holds every pair once (`j > i`); the
+    // pair walk still finds every pair, and a probe walks the grid.
+    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
+    jitter(&mut ens, &mut Mt::new(17), 2.0);
+    let sys = &mut ens.systems[0];
+    sys.md_skin = Some(MD_SKIN);
+    sys.ensure_neighbor_list(0.0);
+    let radius = sys.verlet_policy(0.0).0;
+    assert!(sys.verlet.valid && sys.verlet.half);
+    for i in 0..sys.npart() {
+        let mut listed = sys.verlet.neighbors_of(i).to_vec();
+        listed.sort_unstable();
+        let above: Vec<u32> = brute_neighbors(sys, i, radius)
+            .into_iter()
+            .filter(|&j| j as usize > i)
+            .collect();
+        assert_eq!(listed, above, "particle {i}");
+    }
+    assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
+    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
+    let (vir, upot) = sys.energy_full_scan();
+    let (v, u) = sys.etot(1.0, WalkMode::Auto);
+    assert!((u - upot).abs() < 1e-9 * upot.abs(), "{u} vs {upot}");
+    assert!((v - vir).abs() < 1e-9 * vir.abs(), "{v} vs {vir}");
+    assert_probe_exact(sys, sys.particles[3].position, Some(3), "probe");
+}
+
+#[test]
 fn rebuild_matches_the_bruteforce_neighbors() {
     // The contiguous fill (256 in 40 A: the stencil covers most of the
     // box) and the stencil fill (1024 in 60 A).

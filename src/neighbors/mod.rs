@@ -85,6 +85,10 @@ pub struct VerletList {
     pub valid: bool,
     /// Whether the cell grid matches the particle array.
     pub grid_valid: bool,
+    /// Whether the list holds every pair once, `j > i` in the list of
+    /// `i` (a molecular dynamics run: all its walks are pair walks). A
+    /// probe never walks a half list.
+    pub(crate) half: bool,
     /// The radius and threshold the list was built with.
     pub(crate) radius: f64,
     pub(crate) threshold: f64,
@@ -116,6 +120,7 @@ impl Default for VerletList {
             volume_scale_since_rebuild: 1.0,
             valid: false,
             grid_valid: false,
+            half: false,
             radius: 0.0,
             threshold: 0.0,
             rebuilds: 0,

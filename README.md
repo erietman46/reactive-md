@@ -209,7 +209,7 @@ Every output has a switch and a frequency:
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N cycles of each stage after the line of its cycle 0 |
 | `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
-| `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
+| `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`; per box with `_1`/`_2` in Gibbs) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
 | `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
 | (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
 | `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
@@ -244,7 +244,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
-| `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); Gibbs box 2 next to box 1 |
+| `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
 | `coordnew.xyz` | the final coordinates, one file per box |
 | `output.h5` | the input record and the initial state, then per stage every table at full precision and the trajectory, the state at the end of the equilibration and the final state of every box (the `final_state` group a restart reads back) |
 

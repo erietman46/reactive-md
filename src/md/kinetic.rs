@@ -14,6 +14,12 @@ impl System {
             .sum()
     }
 
+    /// The total energy in Kelvin: the running potential energy plus
+    /// the kinetic energy (what the NVE dynamics conserves).
+    pub fn total_energy(&self) -> f64 {
+        self.etotal + self.ekin()
+    }
+
     /// The degrees of freedom of the kinetic energy, `3 N - 3`: the
     /// velocities start without drift and the dynamics conserves the
     /// total momentum, which takes three.

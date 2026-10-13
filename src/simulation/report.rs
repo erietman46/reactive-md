@@ -151,7 +151,7 @@ pub fn print_state(ens: &Ensemble) {
     if ens.md {
         t.of("kinetic_energy_K", ens, System::ekin);
         t.of("temperature_K", ens, System::temperature);
-        t.of("total_energy_K", ens, |s| s.etotal + s.ekin());
+        t.of("total_energy_K", ens, System::total_energy);
     }
     if ens.systems[0].coordination.is_some() {
         t.of("coordination", ens, System::mean_coordination);
@@ -452,7 +452,7 @@ pub fn print_energy_check(ens: &Ensemble) {
     if ens.md {
         t.of("kinetic_energy_K", ens, System::ekin);
         t.of("temperature_K", ens, System::temperature);
-        t.of("total_energy_K", ens, |s| s.etotal + s.ekin());
+        t.of("total_energy_K", ens, System::total_energy);
     }
     t.print();
 }

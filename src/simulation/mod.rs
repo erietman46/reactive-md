@@ -32,7 +32,7 @@ use crate::moves::reaction::Reaction;
 use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
-use crate::system::{Configuration, Ensemble};
+use crate::system::{Configuration, Ensemble, System};
 use crate::units;
 use status::{RunEnd, RunStatus, Stop, panic_message};
 
@@ -320,7 +320,7 @@ fn md_step(
         if let Some(tau) = thermostat {
             *removed += sys.svr_thermostat(kt, tau, dt, rng);
         }
-        let h = sys.etotal + sys.ekin() + *removed;
+        let h = sys.total_energy() + *removed;
         let limit = sys.npart().max(1) as f64 * kt;
         assert!(
             (h - h0).abs() <= limit,
@@ -376,7 +376,7 @@ impl Dynamics {
                 || input.equilibration_thermostat)
                 .then(|| input.thermostat_tau()),
             thermostat_prod: (input.ensemble == EnsembleKind::Nvt).then(|| input.thermostat_tau()),
-            conserved: ens.systems.iter().map(|s| s.etotal + s.ekin()).collect(),
+            conserved: ens.systems.iter().map(System::total_energy).collect(),
             removed: vec![0.0; ens.nbox()],
             nemd: nemd.map(|n| {
                 Nemd::new(

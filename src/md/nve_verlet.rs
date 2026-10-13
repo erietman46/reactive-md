@@ -66,12 +66,6 @@ mod tests {
     use crate::neighbors::MD_SKIN;
     use crate::system::testing::{argon, ensemble, lj};
 
-    /// The total energy of the first box: potential plus kinetic.
-    fn total(ens: &crate::system::Ensemble) -> f64 {
-        let sys = &ens.systems[0];
-        sys.etotal + sys.ekin()
-    }
-
     #[test]
     fn the_total_energy_is_conserved() {
         // The Lennard-Jones fluid of the FORTRAN code on a dense
@@ -84,12 +78,12 @@ mod tests {
         s.systems[0].translation.probability = 0.0;
         s.init_velocities();
         s.systems[0].compute_forces();
-        let e0 = total(&s);
+        let e0 = s.systems[0].total_energy();
         assert!(s.systems[0].ekin() > 0.0);
         for _ in 0..500 {
             s.systems[0].nve_verlet_step(1.0);
         }
-        let e1 = total(&s);
+        let e1 = s.systems[0].total_energy();
         assert!(
             (e1 - e0).abs() < 1e-5 * (1.0 + e0.abs()),
             "total energy drifted from {e0} to {e1}"
@@ -120,7 +114,7 @@ mod tests {
         s.systems[0].md_skin = Some(MD_SKIN);
         s.init_velocities();
         s.systems[0].compute_forces();
-        let e0 = total(&s);
+        let e0 = s.systems[0].total_energy();
         for _ in 0..2000 {
             s.systems[0].nve_verlet_step(5.0);
         }
@@ -136,7 +130,7 @@ mod tests {
             "running {} vs full {vir}",
             sys.vtotal
         );
-        let e1 = total(&s);
+        let e1 = s.systems[0].total_energy();
         assert!(
             (e1 - e0).abs() < 1e-3 * e0.abs(),
             "total energy drifted from {e0} to {e1}"

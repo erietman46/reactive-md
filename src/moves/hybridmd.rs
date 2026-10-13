@@ -95,13 +95,13 @@ impl Ensemble {
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
         sys.compute_forces();
-        let hold = sys.etotal + sys.ekin();
+        let hold = sys.total_energy();
 
         let steps = 1 + selectint(&mut self.rng, nmax);
         for _ in 0..steps {
             sys.nve_verlet_step(dt);
         }
-        let hnew = sys.etotal + sys.ekin();
+        let hnew = sys.total_energy();
 
         let accepted = accept(&mut self.rng, hybrid_md_factor(self.beta, hnew, hold));
         let sys = &mut self.systems[isys];

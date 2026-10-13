@@ -310,7 +310,7 @@ mod tests {
             let sys = &mut ens.systems[0];
             sys.compute_forces();
             let mut nemd = Nemd::new(method, 6, 5, 2.0);
-            let h0 = sys.etotal + sys.ekin();
+            let h0 = sys.total_energy();
             for cycle in 1..=3000 {
                 sys.nve_verlet_step(2.0);
                 if cycle == 501 {
@@ -323,7 +323,7 @@ mod tests {
             // outside: the total stays within the integration error
             // (0.01 kT per particle), far below the 12000 K eHEX moves
             // each way here.
-            let h1 = sys.etotal + sys.ekin();
+            let h1 = sys.total_energy();
             assert!(
                 (h1 - h0).abs() < 1e-2 * sys.npart() as f64 * 120.0,
                 "{method}: {h0} -> {h1}"

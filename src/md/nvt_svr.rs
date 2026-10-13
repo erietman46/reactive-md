@@ -130,7 +130,7 @@ mod tests {
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
         s.init_velocities();
         s.systems[0].compute_forces();
-        let h0 = s.systems[0].etotal + s.systems[0].ekin();
+        let h0 = s.systems[0].total_energy();
         let mut removed = 0.0;
         let mut temperatures = Vec::new();
         for step in 0..20_000 {
@@ -144,7 +144,7 @@ mod tests {
         let sys = &s.systems[0];
         let mean = temperatures.iter().sum::<f64>() / temperatures.len() as f64;
         assert!((mean - 1.0).abs() < 0.03, "mean temperature {mean}");
-        let h = sys.etotal + sys.ekin() + removed;
+        let h = sys.total_energy() + removed;
         assert!(
             (h - h0).abs() < 1e-3 * 64.0,
             "conserved energy moved from {h0} to {h}"

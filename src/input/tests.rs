@@ -60,7 +60,7 @@ const MD: &str = r#"{
     "ExternalTemperature": 0.7,
     "NumberOfCycles": 1000,
     "NumberOfEquilibrationCycles": 100,
-    "TimeStep": 1.0,
+    "MolecularDynamics": { "TimeStep": 1.0 },
     "Systems": [
         { "BoxLengths": [8.0, 8.0, 8.0] }
     ],
@@ -84,7 +84,7 @@ fn a_minimal_input_takes_every_default() {
     let input = &s.input;
     assert_eq!(input.ensemble, EnsembleKind::Nvt);
     assert_eq!(input.random_seed, None);
-    assert!(input.adjust_move_sizes && input.initialize_from_scratch);
+    assert!(input.adjust_move_sizes() && input.initialize_from_scratch);
     assert_eq!(input.max_walk_level, WalkLevel::List);
     assert_eq!(input.output.format, OutputFormat::Both);
     assert_eq!(input.sampling.averages.frequency, 1);
@@ -280,11 +280,11 @@ fn every_check_names_its_key() {
             "Error Diffusion.Frequency !!!",
         ),
         (
-            r#"{ "SimulationType": "MolecularDynamics", "TimeStep": 1.0, "Sampling": { "Diffusion": { "OrderNBlocks": 0 } } }"#,
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Diffusion": { "OrderNBlocks": 0 } } }"#,
             "Error Diffusion.OrderNBlocks !!!",
         ),
         (
-            r#"{ "SimulationType": "MolecularDynamics", "TimeStep": 1.0, "Sampling": { "Diffusion": { "OrderNBlockElements": 1 } } }"#,
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Diffusion": { "OrderNBlockElements": 1 } } }"#,
             "Error Diffusion.OrderNBlockElements !!!",
         ),
         (
@@ -467,27 +467,41 @@ fn mixtures_need_unique_names_and_one_potential() {
 fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
     let s = settings(MD);
     assert_eq!(s.input.ensemble, EnsembleKind::Nve);
-    assert_eq!(s.input.time_step, Some(1.0));
-    assert_eq!(s.input.equilibration_time_step, None);
+    let md = s.input.molecular_dynamics.as_ref().unwrap();
+    assert_eq!(
+        (md.time_step, md.equilibration_dt(), md.neighbor_skin),
+        (1.0, 1.0, crate::neighbors::MD_SKIN)
+    );
+    let block = r#""MolecularDynamics": { "TimeStep": 1.0 },"#;
+    let with = |inner: &str| MD.replace(block, &format!(r#""MolecularDynamics": {inner},"#));
     for (text, needle) in [
-        (MD.replace(r#""TimeStep": 1.0,"#, ""), "Error TimeStep !!!"),
+        (MD.replace(block, ""), "Error MolecularDynamics !!!"),
         (
-            MD.replace("1.0", "-1.0"),
+            with(r#"{ "TimeStep": -1.0 }"#),
             "Error TimeStep !!! Must be positive",
         ),
         (
-            MD.replace(
-                r#""TimeStep": 1.0,"#,
-                r#""TimeStep": 1.0, "EquilibrationTimeStep": 0.0,"#,
-            ),
+            with(r#"{ "TimeStep": 1.0, "EquilibrationTimeStep": 0.0 }"#),
             "Error EquilibrationTimeStep !!!",
         ),
         (
+            with(r#"{ "TimeStep": 1.0, "NeighborSkin": 0.0 }"#),
+            "Error NeighborSkin !!!",
+        ),
+        (
+            with(r#"{ "TimeStep": 1.0, "EquilibrationThermostat": { "TimeConstant": 0.0 } }"#),
+            "Error EquilibrationThermostat.TimeConstant !!!",
+        ),
+        (
+            with(r#"{ "TimeStep": 1.0, "Thermostat": {} }"#),
+            "Error Thermostat !!! Only NVT runs the thermostat",
+        ),
+        (
             MD.replace(
-                r#""TimeStep": 1.0,"#,
-                r#""TimeStep": 1.0, "ThermostatTimeConstant": 0.0,"#,
+                block,
+                r#""MonteCarlo": {}, "MolecularDynamics": { "TimeStep": 1.0 },"#,
             ),
-            "Error ThermostatTimeConstant !!!",
+            "Error MonteCarlo !!! Only a MonteCarlo run",
         ),
         (
             MD.replace("NVE", "npt"),
@@ -495,8 +509,15 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
         ),
         (MD.replace("NVE", "Gibbs"), "Error Ensemble !!!"),
         (
-            MD.replace("MolecularDynamics", "MonteCarlo"),
+            MD.replace(
+                r#""SimulationType": "MolecularDynamics""#,
+                r#""SimulationType": "MonteCarlo""#,
+            ),
             "Error Ensemble !!! MonteCarlo has no NVE",
+        ),
+        (
+            nvt_with(r#"{ "MolecularDynamics": { "TimeStep": 2.0 } }"#),
+            "Error MolecularDynamics !!! Only a molecular dynamics run",
         ),
     ] {
         expect_error(&text, needle);
@@ -506,21 +527,34 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
 #[test]
 fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
     // NVT: the time constant defaults to 100 time steps and is recorded.
-    let s = settings(&MD.replace("NVE", "NVT"));
+    let nvt = MD.replace("NVE", "NVT");
+    let s = settings(&nvt);
     assert_eq!(s.input.ensemble, EnsembleKind::Nvt);
-    assert_eq!(s.input.thermostat_tau(), 100.0);
+    assert_eq!(s.input.production_thermostat(), Some(100.0));
+    assert_eq!(s.input.equilibration_thermostat(), Some(100.0));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert_eq!(record["ThermostatTimeConstant"], 100.0);
-    let s = settings(&MD.replace(
-        r#""TimeStep": 1.0,"#,
-        r#""TimeStep": 1.0, "ThermostatTimeConstant": 50.0,"#,
+    assert_eq!(
+        record["MolecularDynamics"]["Thermostat"]["TimeConstant"],
+        100.0
+    );
+    let s = settings(&nvt.replace(
+        r#"{ "TimeStep": 1.0 }"#,
+        r#"{ "TimeStep": 1.0, "Thermostat": { "TimeConstant": 50.0 } }"#,
     ));
-    assert_eq!(s.input.thermostat_tau(), 50.0);
-    // NVE runs no thermostat: the record drops the key.
+    assert_eq!(s.input.production_thermostat(), Some(50.0));
+    // NVE runs no thermostat.
+    let s = settings(MD);
+    assert_eq!(
+        (
+            s.input.production_thermostat(),
+            s.input.equilibration_thermostat()
+        ),
+        (None, None)
+    );
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert!(record.get("ThermostatTimeConstant").is_none());
+    assert!(record["MolecularDynamics"].get("Thermostat").is_none());
     // NEMD needs NVE.
-    let mut nemd: serde_json::Value = serde_json::from_str(&MD.replace("NVE", "NVT")).unwrap();
+    let mut nemd: serde_json::Value = serde_json::from_str(&nvt).unwrap();
     merge(
         &mut nemd,
         &serde_json::json!({ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }),
@@ -535,18 +569,25 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         merge(&mut input, &serde_json::from_str(extra).unwrap());
         input.to_string()
     };
-    let mp = r#"{ "EquilibrationThermostat": true, "Systems": [ { "Nemd": { "Method": "muller-plathe", "ExchangeFrequency": 20 } } ] }"#;
+    let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "Method": "muller-plathe", "ExchangeFrequency": 20 } } ] }"#;
     let s = settings(&md_with(mp));
     let nemd = s.input.systems[0].nemd.as_ref().unwrap();
     assert_eq!(nemd.method, NemdMethod::MullerPlathe);
     assert_eq!(nemd.number_of_slabs, 20);
-    assert!(s.input.equilibration_thermostat);
-    // The record keeps the switch and the time constant used: they are
-    // settings of the run.
+    assert_eq!(
+        (
+            s.input.production_thermostat(),
+            s.input.equilibration_thermostat()
+        ),
+        (None, Some(100.0))
+    );
+    // The record keeps the thermostat with the time constant used.
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(record["Systems"][0]["Nemd"]["Method"], "MullerPlathe");
-    assert_eq!(record["EquilibrationThermostat"], true);
-    assert_eq!(record["ThermostatTimeConstant"], 100.0);
+    assert_eq!(
+        record["MolecularDynamics"]["EquilibrationThermostat"]["TimeConstant"],
+        100.0
+    );
     let s = settings(&md_with(
         r#"{ "Systems": [ { "Nemd": { "Method": "ehex", "HeatRate": 0.5 } } ] }"#,
     ));
@@ -556,21 +597,20 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
     );
     let record: serde_json::Value = serde_json::from_str(&settings(MD).input.record(1)).unwrap();
     assert!(
-        record.get("EquilibrationThermostat").is_none()
-            && record.get("ThermostatTimeConstant").is_none()
+        record["MolecularDynamics"]
+            .get("EquilibrationThermostat")
+            .is_none()
             && record["Systems"][0].get("Nemd").is_none()
     );
     for (text, needle) in [
-        (
-            nvt_with(r#"{ "EquilibrationThermostat": true }"#),
-            "Error EquilibrationThermostat !!! Needs NVE molecular dynamics",
-        ),
         (
             nvt_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }"#),
             "Error Nemd !!! Needs molecular dynamics",
         ),
         (
-            md_with(r#"{ "Ensemble": "NVT", "EquilibrationThermostat": true }"#),
+            md_with(
+                r#"{ "Ensemble": "NVT", "MolecularDynamics": { "EquilibrationThermostat": {} } }"#,
+            ),
             "Error EquilibrationThermostat !!! Needs NVE molecular dynamics",
         ),
         (
@@ -628,19 +668,21 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
     merge(
         &mut with_moves,
         &serde_json::from_str::<serde_json::Value>(
-            r#"{ "AdjustMoveSizes": false, "Systems": [ { "TranslationProbability": 2.0, "MaximumDisplacement": 1.0, "ExternalPressure": 1.0e5 } ] }"#,
+            r#"{ "Systems": [ { "TranslationProbability": 2.0, "MaximumDisplacement": 1.0, "ExternalPressure": 1.0e5 } ] }"#,
         )
         .unwrap(),
     );
     let s = settings(&with_moves.to_string());
     let record: serde_json::Value = serde_json::from_str(&s.input.record(3)).unwrap();
     assert_eq!(record["RandomSeed"], 3);
-    assert_eq!(record["TimeStep"], 1.0);
+    assert_eq!(record["MolecularDynamics"]["TimeStep"], 1.0);
     assert!(
-        record.get("EquilibrationTimeStep").is_none(),
+        record["MolecularDynamics"]
+            .get("EquilibrationTimeStep")
+            .is_none(),
         "it defaults to TimeStep"
     );
-    for key in ["AdjustMoveSizes", "GibbsSwapProbability"] {
+    for key in ["MonteCarlo", "GibbsSwapProbability"] {
         assert!(
             record.get(key).is_none(),
             "{key} is unused in molecular dynamics"
@@ -664,19 +706,14 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
         .into_settings()
         .unwrap();
     assert_eq!(
-        (again.input.time_step, again.input.ensemble),
-        (Some(1.0), EnsembleKind::Nve)
+        (
+            again.input.molecular_dynamics.unwrap().time_step,
+            again.input.ensemble
+        ),
+        (1.0, EnsembleKind::Nve)
     );
-
-    // MonteCarlo with time steps set: not its settings.
-    let s = settings(&nvt_with(
-        r#"{ "TimeStep": 2.0, "EquilibrationTimeStep": 3.0 }"#,
-    ));
-    let record: serde_json::Value = serde_json::from_str(&s.input.record(5)).unwrap();
-    assert!(
-        record.get("TimeStep").is_none() && record.get("EquilibrationTimeStep").is_none(),
-        "the time steps are unused in MonteCarlo"
-    );
+    // MonteCarlo: its record keeps the maximum displacement.
+    let record: serde_json::Value = serde_json::from_str(&settings(NVT).input.record(5)).unwrap();
     assert_eq!(record["Systems"][0]["MaximumDisplacement"], 0.5);
 }
 
@@ -808,7 +845,8 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
     settings(&kick.to_string());
     expect_error(
         &with(serde_json::json!({
-            "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0
+            "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+            "MolecularDynamics": { "TimeStep": 1.0 }
         })),
         "Error ForceField !!! Molecular dynamics needs forces",
     );

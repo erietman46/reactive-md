@@ -385,7 +385,7 @@ fn the_final_state_group_holds_every_box() {
         "final_state_md",
         &input(
             BASE,
-            &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 }),
+            &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 } }),
         ),
     );
     let h5 = md.h5();

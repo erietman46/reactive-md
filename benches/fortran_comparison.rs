@@ -168,7 +168,7 @@ fn fortran_input(json: &str, case: &str) -> String {
         lj.cutoff
     );
     assert!(
-        s.initialize_from_scratch && !s.adjust_move_sizes,
+        s.initialize_from_scratch && !s.adjust_move_sizes(),
         "{case}/input.json: the comparison starts from scratch with fixed steps (InitializeFromScratch: true, AdjustMoveSizes: false)"
     );
 

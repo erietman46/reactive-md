@@ -10,15 +10,15 @@ fn nvt_molecular_dynamics_holds_the_temperature() {
     // ExternalTemperature, and the record holds the time constant used.
     let md = input(
         BASE,
-        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "TimeStep": 5.0,
-            "ThermostatTimeConstant": 100.0, "NumberOfEquilibrationCycles": 200,
-            "NumberOfCycles": 400 }),
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT",
+            "MolecularDynamics": { "TimeStep": 5.0, "Thermostat": { "TimeConstant": 100.0 } },
+            "NumberOfEquilibrationCycles": 200, "NumberOfCycles": 400 }),
     );
     let r = run("md_nvt", &md);
     let (_, rows) = r.csv("samples.production.csv");
     let mean = rows.iter().map(|row| row[6]).sum::<f64>() / rows.len() as f64;
     assert!((mean / 87.3 - 1.0).abs() < 0.03, "mean temperature {mean}");
-    assert!(r.stdout.contains("\"ThermostatTimeConstant\": 100.0"));
+    assert!(r.stdout.contains("\"TimeConstant\": 100.0"));
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn molecular_dynamics_samples_the_diffusion_msd() {
     // order of an Angstrom^2 within a picosecond (D ~ 2e-9 m^2/s).
     let md = input(
         BASE,
-        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "TimeStep": 5.0,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "MolecularDynamics": { "TimeStep": 5.0 },
             "NumberOfCycles": 400,
             "Sampling": { "Diffusion": { "Frequency": 2, "OrderNBlocks": 4, "OrderNBlockElements": 5 } } }),
     );
@@ -70,7 +70,7 @@ fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
     let mut md = morse.clone();
     merge(
         &mut md,
-        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 2.0 }),
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 2.0 } }),
     );
     let r = run("morse_md", &input(BASE, &md));
     let (_, rows) = r.csv("samples.production.csv");
@@ -91,7 +91,7 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     // time step of 1 fs.
     let md = input(
         BASE,
-        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 }),
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 } }),
     );
     let r = run("md_nve", &md);
     // The row tables and the stdout carry the kinetic state.
@@ -144,9 +144,13 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     );
     // The record holds the time step and none of the trial moves.
     let record = r.recorded_input();
-    assert_eq!(record["TimeStep"], 1.0);
-    assert!(record.get("EquilibrationTimeStep").is_none());
-    for key in ["AdjustMoveSizes", "GibbsSwapProbability"] {
+    assert_eq!(record["MolecularDynamics"]["TimeStep"], 1.0);
+    assert!(
+        record["MolecularDynamics"]
+            .get("EquilibrationTimeStep")
+            .is_none()
+    );
+    for key in ["MonteCarlo", "GibbsSwapProbability"] {
         assert!(record.get(key).is_none(), "{key}");
     }
     for key in ["TranslationProbability", "MaximumDisplacement"] {
@@ -167,7 +171,7 @@ fn a_blown_up_md_run_stops_with_an_error() {
     let patch = json!({
         "SimulationType": "MolecularDynamics",
         "Ensemble": "NVE",
-        "TimeStep": 1000.0,
+        "MolecularDynamics": { "TimeStep": 1000.0 },
         "Output": { "Trajectory": { "Frequency": 10 } }
     });
     let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
@@ -213,7 +217,7 @@ fn molecular_dynamics_has_no_npt_ensemble() {
     let patch = json!({
         "SimulationType": "MolecularDynamics",
         "Ensemble": "NPT",
-        "TimeStep": 1.0,
+        "MolecularDynamics": { "TimeStep": 1.0 },
         "Systems": [{ "ExternalPressure": 1.0e5 }]
     });
     let text = serde_json::to_string(&input(BASE, &patch)).unwrap();

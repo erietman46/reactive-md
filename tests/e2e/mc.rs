@@ -202,7 +202,10 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
     assert_eq!(rows[1][5], rows[0][5], "the production keeps it");
     // Without AdjustMoveSizes the time step stays.
     let mut fixed = hybrid.clone();
-    merge(&mut fixed, &json!({ "AdjustMoveSizes": false }));
+    merge(
+        &mut fixed,
+        &json!({ "MonteCarlo": { "AdjustMoveSizes": false } }),
+    );
     let rows = hybrid_rows(&run("hybrid_nvt_fixed", &input(BASE, &fixed)));
     assert!(rows.iter().all(|row| row[5] == "1"), "{rows:?}");
     assert_eq!(

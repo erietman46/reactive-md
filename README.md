@@ -100,20 +100,40 @@ amu. The smallest input:
 | `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
-| `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT and `EquilibrationThermostat`: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
-| `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
-| `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles (molecular dynamics) |
-| `EquilibrationThermostat` | `false` | molecular dynamics NVE: the SVR thermostat at `ExternalTemperature` (time constant `ThermostatTimeConstant`) after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
-| `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
 | `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
+
+### Molecular dynamics and MonteCarlo
+
+A molecular dynamics run needs the `MolecularDynamics` block (an error
+in a MonteCarlo run); a MonteCarlo run may set the `MonteCarlo` block
+(an error in molecular dynamics):
+
+```json
+"MolecularDynamics": {
+  "TimeStep": 2.0,
+  "EquilibrationTimeStep": 1.0,
+  "NeighborSkin": 2.0,
+  "Thermostat": { "TimeConstant": 200.0 }
+},
+"MonteCarlo": { "AdjustMoveSizes": true }
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `TimeStep` | required | the time step in fs of the production cycles |
+| `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles |
+| `NeighborSkin` | 2 | the neighbor-list skin in Angstrom: the list holds the pairs within the cut-off plus the skin and rebuilds once a particle is half the skin away from its position at the last rebuild |
+| `Thermostat.TimeConstant` | 100 x `TimeStep` | NVT only: the time constant `tau` in fs of the SVR thermostat after every time step, the relaxation time of the kinetic energy towards `ExternalTemperature` (an NVT run thermostats with the defaults when the block is absent) |
+| `EquilibrationThermostat.TimeConstant` | 100 x `TimeStep` | NVE only: the SVR thermostat at `ExternalTemperature` after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
+| `AdjustMoveSizes` | `true` | MonteCarlo: scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 
 ### The moves
 
@@ -371,7 +391,7 @@ The method acts in every cycle: the equilibration builds the steady
 state (`NumberOfEquilibrationCycles` long enough for the profile to
 settle), the production measures. Both keep the total energy and
 momentum, so the mean temperature is the one the production starts
-with: set it with `EquilibrationThermostat`. The
+with: set it with `MolecularDynamics.EquilibrationThermostat`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes; vx is the
 mass-weighted (barycentric) velocity of a slab, T its kinetic
@@ -698,7 +718,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   kick, the drift (wrapped, the images counting the crossings), one
   force pass over the pair walk (which also refreshes the running
   energy and virial), the second half kick. The neighbor lists hold
-  the pairs within the cut-off plus a 2 Å skin and rebuild once a
+  the pairs within the cut-off plus a skin (`NeighborSkin`, 2 Å) and rebuild once a
   particle is half the skin away from its position at the last rebuild
   (its net displacement). A run whose total
   energy drifts from its start by more than kT per particle has blown

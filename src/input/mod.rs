@@ -72,6 +72,10 @@ fn wang_landau_flatness() -> f64 {
     0.2
 }
 
+fn neighbor_skin() -> f64 {
+    crate::neighbors::MD_SKIN
+}
+
 fn print_frequency() -> usize {
     10_000
 }
@@ -113,37 +117,26 @@ pub struct SimulationInput {
     /// The equilibration cycles at the start of the run: no sampling,
     /// and the step sizes adjust when `AdjustMoveSizes` is set.
     pub number_of_equilibration_cycles: usize,
-    /// The time step in fs of the production cycles (MolecularDynamics,
-    /// mandatory; unused by MonteCarlo).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time_step: Option<f64>,
-    /// The time step in fs of the equilibration cycles
-    /// (MolecularDynamics); absent: `TimeStep`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub equilibration_time_step: Option<f64>,
-    /// The time constant `tau` in fs of the SVR thermostat
-    /// (MolecularDynamics NVT, and `EquilibrationThermostat`): the
-    /// relaxation time of the kinetic
-    /// energy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thermostat_time_constant: Option<f64>,
-    /// Run the SVR thermostat at `ExternalTemperature` after every
-    /// equilibration time step of an NVE run (MolecularDynamics): NVE
-    /// conserves the energy, so the equilibration sets the temperature
-    /// the production keeps (a NEMD run needs it). Never in the
-    /// production. Default `false`.
-    #[serde(default)]
-    pub equilibration_thermostat: bool,
+    /// The settings of a molecular dynamics run (required there, an
+    /// error in a MonteCarlo run).
+    #[serde(
+        default,
+        rename = "MolecularDynamics",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub molecular_dynamics: Option<MolecularDynamicsInput>,
+    /// The settings of a MonteCarlo run (an error in a molecular
+    /// dynamics run). Absent: the defaults of [`MonteCarloInput`].
+    #[serde(
+        default,
+        rename = "MonteCarlo",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub monte_carlo: Option<MonteCarloInput>,
     /// The seed of the MT19937 random number generator; absent: from the
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub random_seed: Option<u32>,
-    /// Adjust every maximum step towards 50% acceptance during the
-    /// equilibration cycles (Brick-CFCMC): after every window of more
-    /// than 5000 trials the step is scaled by 2 x acceptance, clamped to
-    /// 0.5..2. Default `true`.
-    #[serde(default = "yes")]
-    pub adjust_move_sizes: bool,
     /// The fastest neighbor walk the run may use: `List` (the default),
     /// `Grid` or `FullScan` (no list or grid is built).
     #[serde(default)]
@@ -208,6 +201,70 @@ pub struct SimulationInput {
     pub systems: Vec<SystemInput>,
     /// The particle species.
     pub components: Vec<ComponentInput>,
+}
+
+/// The settings of a molecular dynamics run.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct MolecularDynamicsInput {
+    /// The time step in fs of the production cycles.
+    pub time_step: f64,
+    /// The time step in fs of the equilibration cycles; absent:
+    /// `TimeStep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equilibration_time_step: Option<f64>,
+    /// The neighbor-list skin in Angstrom: the list holds the pairs
+    /// within the cut-off plus the skin and rebuilds once a particle is
+    /// half the skin away from its position at the last rebuild.
+    /// Default 2.
+    #[serde(default = "neighbor_skin")]
+    pub neighbor_skin: f64,
+    /// The SVR thermostat of an NVT run after every time step (an error
+    /// in NVE). Absent: its defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermostat: Option<ThermostatInput>,
+    /// The SVR thermostat at `ExternalTemperature` after every
+    /// equilibration time step of an NVE run, never in the production
+    /// (an error in NVT): NVE conserves the energy, so the equilibration
+    /// sets the temperature the production keeps (a NEMD run needs it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equilibration_thermostat: Option<ThermostatInput>,
+}
+
+impl MolecularDynamicsInput {
+    /// The time step in fs of the equilibration cycles.
+    pub fn equilibration_dt(&self) -> f64 {
+        self.equilibration_time_step.unwrap_or(self.time_step)
+    }
+
+    /// The time constant in fs of `thermostat`: its own, or 100 x
+    /// `TimeStep`.
+    fn tau(&self, thermostat: &ThermostatInput) -> f64 {
+        thermostat.time_constant.unwrap_or(100.0 * self.time_step)
+    }
+}
+
+/// The SVR thermostat (Bussi, Donadio and Parrinello).
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct ThermostatInput {
+    /// The time constant `tau` in fs: the relaxation time of the
+    /// kinetic energy towards `ExternalTemperature`. Absent: 100 x
+    /// `TimeStep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_constant: Option<f64>,
+}
+
+/// The settings of a MonteCarlo run.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct MonteCarloInput {
+    /// Adjust every maximum step towards 50% acceptance during the
+    /// equilibration cycles (Brick-CFCMC): after every window of more
+    /// than 5000 trials the step is scaled by 2 x acceptance, clamped to
+    /// 0.5..2. Default `true`.
+    #[serde(default = "yes")]
+    pub adjust_move_sizes: bool,
 }
 
 /// The files and the stdout report of a run. A table or a trajectory
@@ -614,11 +671,25 @@ impl SimulationInput {
         self.simulation_type == SimulationType::MolecularDynamics
     }
 
-    /// The time constant in fs of the SVR thermostat: the input's, or
-    /// 100 x `TimeStep`.
-    pub fn thermostat_tau(&self) -> f64 {
-        self.thermostat_time_constant
-            .unwrap_or(100.0 * self.time_step.unwrap_or_default())
+    /// Whether the step sizes adjust in the equilibration (MonteCarlo).
+    pub fn adjust_move_sizes(&self) -> bool {
+        self.monte_carlo.is_none_or(|m| m.adjust_move_sizes)
+    }
+
+    /// The time constant in fs of the SVR thermostat of the production
+    /// cycles (NVT molecular dynamics); `None`: no thermostat.
+    pub fn production_thermostat(&self) -> Option<f64> {
+        let md = self.molecular_dynamics.as_ref()?;
+        (self.ensemble == EnsembleKind::Nvt).then(|| md.tau(&md.thermostat.unwrap_or_default()))
+    }
+
+    /// The time constant in fs of the SVR thermostat of the
+    /// equilibration cycles (NVT, or NVE with `EquilibrationThermostat`);
+    /// `None`: no thermostat.
+    pub fn equilibration_thermostat(&self) -> Option<f64> {
+        let md = self.molecular_dynamics.as_ref()?;
+        self.production_thermostat()
+            .or_else(|| md.equilibration_thermostat.map(|t| md.tau(&t)))
     }
 
     /// The cycles of the whole run: the equilibration, then the production.
@@ -677,30 +748,7 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
-        if md {
-            let dt = self.time_step.ok_or_else(|| {
-                "Error TimeStep !!! Molecular dynamics needs the time step in fs".to_string()
-            })?;
-            if !dt.is_finite() || dt <= 0.0 {
-                return Err("Error TimeStep !!! Must be positive".to_string());
-            }
-            if let Some(dt) = self.equilibration_time_step
-                && (!dt.is_finite() || dt <= 0.0)
-            {
-                return Err("Error EquilibrationTimeStep !!! Must be positive".to_string());
-            }
-            if let Some(tau) = self.thermostat_time_constant
-                && (!tau.is_finite() || tau <= 0.0)
-            {
-                return Err("Error ThermostatTimeConstant !!! Must be positive".to_string());
-            }
-        }
-        if self.equilibration_thermostat && !(md && kind == EnsembleKind::Nve) {
-            return Err(
-                "Error EquilibrationThermostat !!! Needs NVE molecular dynamics (NVT runs the thermostat in every cycle)"
-                    .to_string(),
-            );
-        }
+        self.validate_dynamics()?;
         for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
             if !md {
                 return Err("Error Nemd !!! Needs molecular dynamics".to_string());
@@ -914,6 +962,56 @@ impl SimulationInput {
         Ok(())
     }
 
+    /// Check the `MolecularDynamics` and `MonteCarlo` blocks.
+    fn validate_dynamics(&self) -> Result<(), String> {
+        let positive = |key: &str, x: f64| {
+            if x.is_finite() && x > 0.0 {
+                Ok(())
+            } else {
+                Err(format!("Error {key} !!! Must be positive"))
+            }
+        };
+        if !self.is_md() {
+            if self.molecular_dynamics.is_some() {
+                return Err("Error MolecularDynamics !!! Only a molecular dynamics run".to_string());
+            }
+            return Ok(());
+        }
+        if self.monte_carlo.is_some() {
+            return Err("Error MonteCarlo !!! Only a MonteCarlo run".to_string());
+        }
+        let md = self.molecular_dynamics.as_ref().ok_or_else(|| {
+            "Error MolecularDynamics !!! Molecular dynamics needs its block with the TimeStep"
+                .to_string()
+        })?;
+        positive("TimeStep", md.time_step)?;
+        if let Some(dt) = md.equilibration_time_step {
+            positive("EquilibrationTimeStep", dt)?;
+        }
+        positive("NeighborSkin", md.neighbor_skin)?;
+        for (key, thermostat) in [
+            ("Thermostat", md.thermostat),
+            ("EquilibrationThermostat", md.equilibration_thermostat),
+        ] {
+            if let Some(tau) = thermostat.and_then(|t| t.time_constant) {
+                positive(&format!("{key}.TimeConstant"), tau)?;
+            }
+        }
+        if md.thermostat.is_some() && self.ensemble != EnsembleKind::Nvt {
+            return Err(
+                "Error Thermostat !!! Only NVT runs the thermostat (NVE: EquilibrationThermostat)"
+                    .to_string(),
+            );
+        }
+        if md.equilibration_thermostat.is_some() && self.ensemble != EnsembleKind::Nve {
+            return Err(
+                "Error EquilibrationThermostat !!! Needs NVE molecular dynamics (NVT runs the thermostat in every cycle)"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
     /// Check the `Sampling` block. A sampler that never samples in the
     /// production reports zeros (averages) or NaN; an equilibration
     /// shorter than a frequency just skips that sampler's equilibration
@@ -1120,7 +1218,19 @@ impl SimulationInput {
                 cfc.lambda_probability = 0.0;
                 cfc.hybrid_probability = 0.0;
             }
-            input.thermostat_time_constant = Some(self.thermostat_tau());
+            // The record holds the applied thermostat time constants.
+            let md = input
+                .molecular_dynamics
+                .as_mut()
+                .expect("a validated molecular dynamics input");
+            if kind == EnsembleKind::Nvt {
+                md.thermostat = Some(ThermostatInput {
+                    time_constant: self.production_thermostat(),
+                });
+            }
+            if let Some(t) = &mut md.equilibration_thermostat {
+                t.time_constant = self.equilibration_thermostat();
+            }
         } else {
             if kind != EnsembleKind::Npt {
                 for sys in &mut input.systems {
@@ -1198,30 +1308,7 @@ impl SimulationInput {
                     .remove(key);
             }
         }
-        // Molecular dynamics runs no trial move and no step adjustment;
-        // MonteCarlo runs no time steps.
         let md = input.is_md();
-        for (used, keys) in [
-            (md, &["TimeStep", "EquilibrationTimeStep"][..]),
-            (
-                md && input.equilibration_thermostat,
-                &["EquilibrationThermostat"][..],
-            ),
-            (
-                md && (input.ensemble == EnsembleKind::Nvt || input.equilibration_thermostat),
-                &["ThermostatTimeConstant"][..],
-            ),
-            (!md, &["AdjustMoveSizes"][..]),
-        ] {
-            if !used {
-                for key in keys {
-                    value
-                        .as_object_mut()
-                        .expect("the input is an object")
-                        .remove(*key);
-                }
-            }
-        }
         for (used, keys) in [(!input.initialize_from_scratch, &["RestartFile"][..])] {
             if !used {
                 for key in keys {

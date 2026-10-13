@@ -23,14 +23,13 @@ pub mod init;
 pub mod report;
 pub mod status;
 
-use crate::input::{EnsembleKind, FractionalType, Settings, SimulationInput};
+use crate::input::{FractionalType, Settings, SimulationInput};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
 use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau, WangLandauState};
 use crate::moves::reaction::Reaction;
-use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
 use crate::system::{Configuration, Ensemble, System};
@@ -371,27 +370,28 @@ impl Dynamics {
     ///
     /// On NEMD in a box not elongated along z (see
     /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
-    /// restart file.
+    /// restart file; on an input without its `MolecularDynamics` block
+    /// (validation rejects it).
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
+        let md = input
+            .molecular_dynamics
+            .as_ref()
+            .expect("a molecular dynamics run has its block");
         // Molecular dynamics runs one box.
         let nemd = input.systems[0].nemd.as_ref();
         if nemd.is_some() {
             crate::sampling::nemd::check_box(ens.systems[0].box_.length());
         }
         for sys in &mut ens.systems {
-            sys.md_skin = Some(MD_SKIN);
+            sys.md_skin = Some(md.neighbor_skin);
             sys.compute_forces();
         }
-        let dt_production = input.time_step.unwrap_or_default();
         Dynamics {
             // The equilibration cycles may run their own time step.
-            dt_equilibration: input.equilibration_time_step.unwrap_or(dt_production),
-            dt_production,
-            thermostat_equilibration: (input.ensemble == EnsembleKind::Nvt
-                || input.equilibration_thermostat)
-                .then(|| input.thermostat_tau()),
-            thermostat_production: (input.ensemble == EnsembleKind::Nvt)
-                .then(|| input.thermostat_tau()),
+            dt_equilibration: md.equilibration_dt(),
+            dt_production: md.time_step,
+            thermostat_equilibration: input.equilibration_thermostat(),
+            thermostat_production: input.production_thermostat(),
             conserved: ens.systems.iter().map(System::total_energy).collect(),
             removed: vec![0.0; ens.nbox()],
             nemd: nemd.map(|n| Nemd::new(n.drive(), n.number_of_slabs)),
@@ -622,7 +622,7 @@ impl Cycles<'_> {
                     ens.attempt(mv);
                 }
             }
-            if equilibration && input.adjust_move_sizes {
+            if equilibration && input.adjust_move_sizes() {
                 ens.adjust_steps();
             }
             if equilibration {
@@ -669,7 +669,12 @@ impl Cycles<'_> {
             }
             report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
-            report::print_stage_moves(ens, seconds, equilibration_cycles, input.adjust_move_sizes);
+            report::print_stage_moves(
+                ens,
+                seconds,
+                equilibration_cycles,
+                input.adjust_move_sizes(),
+            );
             if !ens.md {
                 ens.reset_move_counts();
                 ens.wang_landau_finish();
@@ -712,7 +717,7 @@ impl Cycles<'_> {
         // A run stopped inside the equilibration reports its moves here.
         if completed < equilibration_cycles {
             report::header("Equilibration Moves");
-            report::print_stage_moves(&self.ens, seconds, completed, input.adjust_move_sizes);
+            report::print_stage_moves(&self.ens, seconds, completed, input.adjust_move_sizes());
         }
 
         let tables = end_tables(

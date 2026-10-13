@@ -126,7 +126,7 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
 
     // Molecular dynamics: the velocities ride along, and the initial
     // temperature of the restart is the final one of the run.
-    let md = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 });
+    let md = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 } });
     let first = run("h5_restart_md", &input(BASE, &md));
     let mut md_restart = md.clone();
     merge(&mut md_restart, &reads);
@@ -173,7 +173,7 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         &json!({
             "SimulationType": "MolecularDynamics",
             "Ensemble": "NVE",
-            "TimeStep": 1.0,
+            "MolecularDynamics": { "TimeStep": 1.0 },
             "InitializeFromScratch": false
         }),
     );

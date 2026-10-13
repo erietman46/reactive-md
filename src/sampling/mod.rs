@@ -155,6 +155,11 @@ pub struct Samplers {
 impl Samplers {
     /// The samplers of `stage`, a stage of `cycles` cycles (molecular
     /// dynamics: of the stage's time step).
+    ///
+    /// # Panics
+    ///
+    /// On a diffusion sampler without the `MolecularDynamics` block
+    /// (validation rejects it).
     pub fn new(input: &SimulationInput, ens: &Ensemble, stage: Stage, cycles: usize) -> Samplers {
         let mut samplers: Vec<Every<Box<dyn Sampler>>> = Vec::new();
         let sampling = &input.sampling;
@@ -184,10 +189,14 @@ impl Samplers {
         );
         if let Some(diffusion) = sampling.diffusion {
             add(Some(diffusion.frequency), &|| {
-                let dt_production = input.time_step.unwrap_or_default();
+                // Validation keeps the diffusion to molecular dynamics.
+                let md = input
+                    .molecular_dynamics
+                    .as_ref()
+                    .expect("a molecular dynamics run has its block");
                 let dt = match stage {
-                    Stage::Equilibration => input.equilibration_time_step.unwrap_or(dt_production),
-                    Stage::Production => dt_production,
+                    Stage::Equilibration => md.equilibration_dt(),
+                    Stage::Production => md.time_step,
                 };
                 Box::new(Diffusion::new(
                     ens,

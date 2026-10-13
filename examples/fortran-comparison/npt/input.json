@@ -6,9 +6,9 @@
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfEquilibrationCycles": 250,
-  "AdjustMoveSizes": false,
   "MaxWalkLevel": "List",
   "InitializeFromScratch": true,
+  "MonteCarlo": { "AdjustMoveSizes": false },
   "Output": {
     "EquilibrationSamples": { "Frequency": 1 },
     "ProductionSamples": { "Frequency": 1 },

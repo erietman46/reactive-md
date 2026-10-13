@@ -5,14 +5,15 @@
   "ExternalTemperature": 100.0,
   "NumberOfCycles": 40000,
   "NumberOfEquilibrationCycles": 14000,
+  "MolecularDynamics": {
+    "TimeStep": 5.0,
+    "EquilibrationThermostat": { "TimeConstant": 500.0 }
+  },
   "Output": {
     "PrintFrequency": 4000,
     "EquilibrationSamples": { "Frequency": 100 },
     "ProductionSamples": { "Frequency": 100 }
   },
-  "TimeStep": 5.0,
-  "EquilibrationThermostat": true,
-  "ThermostatTimeConstant": 500.0,
   "Systems": [
     {
       "BoxLengths": [30.0, 30.0, 90.0],

@@ -5,6 +5,10 @@
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 10000,
   "NumberOfEquilibrationCycles": 1000,
+  "MolecularDynamics": {
+    "TimeStep": 2.0,
+    "EquilibrationTimeStep": 0.5
+  },
   "Output": {
     "PrintFrequency": 1000,
     "EquilibrationSamples": { "Frequency": 1 },
@@ -14,8 +18,6 @@
   "Sampling": {
     "RadialLong": { "Frequency": 5000 }
   },
-  "TimeStep": 2.0,
-  "EquilibrationTimeStep": 0.5,
   "Systems": [
     {
       "BoxLengths": [23.4, 23.4, 23.4]

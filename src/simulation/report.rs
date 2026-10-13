@@ -271,9 +271,37 @@ pub fn print_row_table(table: &Table) {
 /// values in scientific notation) keep the lines aligned as they stream.
 pub struct BlockAverages {
     every: usize,
+    columns: Vec<BoxColumn>,
     names: Vec<String>,
     sums: Vec<f64>,
     count: usize,
+}
+
+/// A quantity with one column per box: the name, `{}` standing for the
+/// 1-based box number, and its value of a box.
+pub type BoxColumn = (&'static str, fn(&Ensemble, &System) -> f64);
+
+/// The pressure of a box in Pascal.
+pub fn pressure_pa(ens: &Ensemble, sys: &System) -> f64 {
+    units::kelvin_per_a3_to_pressure_pa(ens.pressure(sys))
+}
+
+/// The column names of `columns`, each quantity over all boxes.
+pub fn box_names(ens: &Ensemble, columns: &[BoxColumn]) -> Vec<String> {
+    columns
+        .iter()
+        .flat_map(|(name, _)| (1..=ens.nbox()).map(move |b| name.replace("{}", &b.to_string())))
+        .collect()
+}
+
+/// The values of `columns` in the order of [`box_names`].
+pub fn box_values<'a>(
+    ens: &'a Ensemble,
+    columns: &'a [BoxColumn],
+) -> impl Iterator<Item = f64> + 'a {
+    columns
+        .iter()
+        .flat_map(move |(_, value)| ens.systems.iter().map(move |s| value(ens, s)))
 }
 
 /// The width of the cycle column and of every value column.
@@ -282,45 +310,25 @@ const VALUE_WIDTH: usize = 16;
 
 impl BlockAverages {
     pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
-        let mut quantities = vec![
-            "density_box{}_kg_per_m3",
-            "energy_box{}_K",
-            "pressure_box{}_Pa",
+        let mut columns: Vec<BoxColumn> = vec![
+            ("density_box{}_kg_per_m3", |_, s| s.density()),
+            ("energy_box{}_K", |_, s| s.etotal),
+            ("pressure_box{}_Pa", pressure_pa),
         ];
         if ens.md {
-            quantities.push("temperature_box{}_K");
+            columns.push(("temperature_box{}_K", |_, s| s.temperature()));
         }
         if ens.nbox() > 1 {
-            quantities.push("npart_box{}");
+            columns.push(("npart_box{}", |_, s| s.npart() as f64));
         }
-        let mut names = Vec::new();
-        for q in quantities {
-            names.extend((1..=ens.nbox()).map(|b| q.replace("{}", &b.to_string())));
-        }
+        let names = box_names(ens, &columns);
         BlockAverages {
             every,
             sums: vec![0.0; names.len()],
+            columns,
             names,
             count: 0,
         }
-    }
-
-    /// The values averaged per cycle.
-    fn values(ens: &Ensemble) -> Vec<f64> {
-        let mut values: Vec<f64> = ens.systems.iter().map(System::density).collect();
-        values.extend(ens.systems.iter().map(|s| s.etotal));
-        values.extend(
-            ens.systems
-                .iter()
-                .map(|s| units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))),
-        );
-        if ens.md {
-            values.extend(ens.systems.iter().map(System::temperature));
-        }
-        if ens.nbox() > 1 {
-            values.extend(ens.systems.iter().map(|s| s.npart() as f64));
-        }
-        values
     }
 
     /// The header and its rule.
@@ -335,7 +343,7 @@ impl BlockAverages {
 
     /// The line of cycle 0: the current state, outside every block.
     pub fn state_line(&self, ens: &Ensemble) -> String {
-        self.line(0, &Self::values(ens))
+        self.line(0, &box_values(ens, &self.columns).collect::<Vec<_>>())
     }
 
     /// One table line: `cycle` and the block means.
@@ -351,7 +359,7 @@ impl BlockAverages {
     /// Add the state after `cycle`; the line of a full block, if this
     /// cycle completes one.
     pub fn add(&mut self, ens: &Ensemble, cycle: usize) -> Option<String> {
-        for (sum, x) in self.sums.iter_mut().zip(Self::values(ens)) {
+        for (sum, x) in self.sums.iter_mut().zip(box_values(ens, &self.columns)) {
             *sum += x;
         }
         self.count += 1;

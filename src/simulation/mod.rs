@@ -194,56 +194,40 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     with_velocities
 }
 
-/// The columns of the `samples` table of each stage: per box the
+/// The per-box quantities of the `samples` table of each stage: the
 /// density, the energy per particle, the virial, the pressure and (Kick
 /// potentials) the mean coordination number; a molecular dynamics run
 /// adds the kinetic energy and the instantaneous temperature.
-fn samples_table(ens: &Ensemble) -> Table {
-    let mut names = vec!["cycle".to_string()];
-    let mut quantities = vec![
-        "density_box{}_kg_per_m3",
-        "energy_per_particle_box{}_K",
-        "virial_box{}_K",
-        "pressure_box{}_Pa",
+fn samples_columns(ens: &Ensemble) -> Vec<report::BoxColumn> {
+    let mut columns: Vec<report::BoxColumn> = vec![
+        ("density_box{}_kg_per_m3", |_, s| s.density()),
+        ("energy_per_particle_box{}_K", |_, s| {
+            s.etotal / 0.5f64.max(s.npart() as f64)
+        }),
+        ("virial_box{}_K", |_, s| s.virial()),
+        ("pressure_box{}_Pa", report::pressure_pa),
     ];
     if ens.md {
-        quantities.extend(["kinetic_energy_box{}_K", "temperature_box{}_K"]);
+        columns.push(("kinetic_energy_box{}_K", |_, s| s.ekin()));
+        columns.push(("temperature_box{}_K", |_, s| s.temperature()));
     }
     if ens.systems[0].coordination.is_some() {
-        quantities.push("coordination_box{}");
+        columns.push(("coordination_box{}", |_, s| s.mean_coordination()));
     }
-    for q in quantities {
-        names.extend((1..=ens.nbox()).map(|b| q.replace("{}", &b.to_string())));
-    }
+    columns
+}
+
+/// The `samples` table of each stage: the cycle and [`samples_columns`].
+fn samples_table(ens: &Ensemble) -> Table {
+    let mut names = vec!["cycle".to_string()];
+    names.extend(report::box_names(ens, &samples_columns(ens)));
     Table::new(&names, &["cycle"])
 }
 
 /// The `samples` row of the current state.
 fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     let mut row = vec![cycle as f64];
-    row.extend(ens.systems.iter().map(crate::system::System::density));
-    row.extend(
-        ens.systems
-            .iter()
-            .map(|s| s.etotal / 0.5f64.max(s.npart() as f64)),
-    );
-    row.extend(ens.systems.iter().map(crate::system::System::virial));
-    row.extend(
-        ens.systems
-            .iter()
-            .map(|s| units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))),
-    );
-    if ens.md {
-        row.extend(ens.systems.iter().map(crate::system::System::ekin));
-        row.extend(ens.systems.iter().map(crate::system::System::temperature));
-    }
-    if ens.systems[0].coordination.is_some() {
-        row.extend(
-            ens.systems
-                .iter()
-                .map(crate::system::System::mean_coordination),
-        );
-    }
+    row.extend(report::box_values(ens, &samples_columns(ens)));
     row
 }
 

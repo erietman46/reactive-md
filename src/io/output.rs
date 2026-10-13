@@ -204,7 +204,8 @@ struct RowTable {
 /// The files of a run.
 pub struct Output {
     tables: Vec<RowTable>,
-    movie: Option<(TrajectoryFile, bool)>,
+    /// The movie file of every box and the unwrapped flag.
+    movie: Option<(Vec<TrajectoryFile>, bool)>,
     h5: Option<H5>,
     /// The boxes the equilibration ended in, written by `finish`: the
     /// HDF5 appends all come before any group created in the open file.
@@ -217,7 +218,8 @@ pub struct OutputSpec<'a> {
     pub hdf5: bool,
     /// The row tables: path (`<stage>/<name>`) and columns.
     pub tables: Vec<(&'static str, Table)>,
-    /// The movie file and its unwrapped flag (`None`: no trajectory).
+    /// The movie file and its unwrapped flag (`None`: no trajectory);
+    /// a two-box run writes one file per box (see `coord_file`).
     pub trajectory: Option<(&'a str, bool)>,
     /// The input as recorded in `output.h5`.
     pub input_json: String,
@@ -268,10 +270,13 @@ impl Output {
             .trajectory
             .filter(|_| spec.csv)
             .map(|(path, unwrapped)| {
-                (
-                    TrajectoryFile::create(path).unwrap_or_else(|e| panic!("{e}")),
-                    unwrapped,
-                )
+                let files = (0..ens.nbox())
+                    .map(|b| {
+                        TrajectoryFile::create(&coord_file(path, b, ens.nbox()))
+                            .unwrap_or_else(|e| panic!("{e}"))
+                    })
+                    .collect();
+                (files, unwrapped)
             });
         Output {
             tables,
@@ -368,39 +373,36 @@ impl Output {
     }
 
     /// Write one trajectory frame taken at cycle `cycle` of `stage`
-    /// (`equilibration` or `production`). The movie file (one for the
-    /// whole run) shows box 2 next to box 1 (shifted by box 1's edge plus
-    /// 10 A).
+    /// (`equilibration` or `production`). Every box has its own movie
+    /// file (one for the whole run), each frame with that box's cell.
     ///
     /// # Panics
     ///
     /// If writing fails.
     pub fn trajectory_frame(&mut self, ens: &Ensemble, stage: &str, cycle: usize) {
-        if let Some((movie, unwrapped)) = &mut self.movie {
-            let mut positions = Vec::new();
-            let mut names = Vec::new();
-            let mut shift = 0.0;
-            for sys in &ens.systems {
+        if let Some((movies, unwrapped)) = &mut self.movie {
+            for (sys, movie) in ens.systems.iter().zip(movies) {
                 let bl = sys.box_.length();
-                for p in &sys.particles {
-                    let at = if *unwrapped {
-                        p.unwrapped(bl)
-                    } else {
-                        p.position
-                    };
-                    positions.push([at[0] + shift, at[1], at[2]]);
-                    names.push(ens.components[p.species].name.clone());
-                }
-                shift += bl[0] + 10.0;
+                let positions: Vec<[f64; 3]> = sys
+                    .particles
+                    .iter()
+                    .map(|p| {
+                        if *unwrapped {
+                            p.unwrapped(bl)
+                        } else {
+                            p.position
+                        }
+                    })
+                    .collect();
+                let names: Vec<String> = sys
+                    .particles
+                    .iter()
+                    .map(|p| ens.components[p.species].name.clone())
+                    .collect();
+                movie
+                    .write_frame(bl, &positions, &names)
+                    .unwrap_or_else(|e| panic!("{e}"));
             }
-            // The boxes side by side along x, 10 A apart.
-            let lengths = ens.systems.iter().map(|s| s.box_.length());
-            let width = lengths.clone().map(|l| l[0]).sum::<f64>() + 10.0 * (ens.nbox() - 1) as f64;
-            let height = lengths.clone().map(|l| l[1]).fold(0.0, f64::max);
-            let depth = lengths.map(|l| l[2]).fold(0.0, f64::max);
-            movie
-                .write_frame([width, height, depth], &positions, &names)
-                .unwrap_or_else(|e| panic!("{e}"));
         }
         if let Some(h5) = &mut self.h5 {
             let s = STAGES
@@ -659,5 +661,44 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
         let path = coord_file(file, sys.id, ens.nbox());
         crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    fn a_two_box_run_writes_one_movie_per_box() {
+        let dir = std::env::temp_dir().join(format!("mc_output_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("traject.xyz").to_string_lossy().into_owned();
+        let ens = ensemble(&[lj()], &[&[4], &[2]], 8.0, 2.0, 1);
+        let spec = OutputSpec {
+            csv: true,
+            hdf5: false,
+            tables: Vec::new(),
+            trajectory: Some((&path, false)),
+            input_json: String::new(),
+        };
+        let mut output = Output::create(&spec, &ens);
+        output.trajectory_frame(&ens, "production", 0);
+        drop(output);
+        for (b, npart) in [(0, 4), (1, 2)] {
+            let file = coord_file(&path, b, 2);
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(
+                text.lines().next().unwrap().trim(),
+                npart.to_string(),
+                "{file}"
+            );
+            assert!(
+                text.contains("Lattice=\"8.0 0.0 0.0 0.0 8.0 0.0 0.0 0.0 8.0\""),
+                "{text}"
+            );
+        }
+        assert!(!std::path::Path::new(&path).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

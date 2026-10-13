@@ -46,18 +46,22 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
 const EQUIL_DELTA: f64 = 0.5;
 
 impl Ensemble {
+    /// The particles of `count` that start in box 1: all of them with one
+    /// box, half (rounded up) in a Gibbs run, whatever the box volumes.
+    fn box_1_share(&self, count: usize) -> usize {
+        if self.nbox() == 1 {
+            count
+        } else {
+            count.div_ceil(2)
+        }
+    }
+
     /// Build the initial configuration (FORTRAN `Subroutine Init`):
-    /// `counts[s]` particles of species `s`, each in box 1 with the
-    /// volume fraction of box 1; random positions, then translations that
-    /// remove the overlaps. A Kick potential starts from monomers and
+    /// `counts[s]` particles of species `s`, half of them in each box of
+    /// a Gibbs run (box 1 takes the odd one); random positions, then
+    /// translations that remove the overlaps. A Kick potential starts from monomers and
     /// dimers (`Ensemble::init_kick`; `dimer_fraction` as in the input).
     pub fn init(&mut self, counts: &[usize], dimer_fraction: Option<f64>) {
-        let v0 = self.systems[0].box_.volume();
-        let v1 = self.systems.get(1).map_or(0.0, |s| s.box_.volume());
-
-        // Fraction of the total volume of box 1.
-        let fac = v0 / (v0 + v1);
-
         for sys in &mut self.systems {
             sys.particles.clear();
             sys.invalidate_neighbor_list();
@@ -65,15 +69,15 @@ impl Ensemble {
 
         if let ForceField::Kick(kick) = &self.components[0].force_field {
             let kick = **kick;
-            return self.init_kick(&kick, counts[0], fac, dimer_fraction);
+            return self.init_kick(&kick, counts[0], dimer_fraction);
         }
 
         // Generate random coordinates and place particles in a box.
         let npart: usize = counts.iter().sum();
         for (species, &count) in counts.iter().enumerate() {
-            for _ in 0..count {
-                // One box draws no random number (as in init.f).
-                let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
+            let in_box_1 = self.box_1_share(count);
+            for i in 0..count {
+                let ib = usize::from(i >= in_box_1);
 
                 let bl = self.systems[ib].box_.length();
                 let position = [
@@ -158,8 +162,8 @@ impl Ensemble {
     }
 
     /// The start of a (single-component) Kick system: the `npart`
-    /// particles are spread over the boxes like in [`Ensemble::init`]
-    /// (box 0 with probability `fac`); each box gets the equilibrium
+    /// particles are split over the boxes like in [`Ensemble::init`];
+    /// each box gets the equilibrium
     /// number of dimers of its density and temperature
     /// ([`dimer_fraction`], or the `initial_dimer_fraction` given in the
     /// input), the rest are monomers. Dimers (bond length
@@ -167,11 +171,11 @@ impl Ensemble {
     /// where no particle of another unit is closer than the switch
     /// cut-off (and the barrier): every dimer starts with `n = 1`, every
     /// monomer with `n = 0`, and no overlap moves change that ratio.
-    fn init_kick(&mut self, kick: &Kick, npart: usize, fac: f64, fraction: Option<f64>) {
-        let mut per_box = vec![0usize; self.nbox()];
-        for _ in 0..npart {
-            let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
-            per_box[ib] += 1;
+    fn init_kick(&mut self, kick: &Kick, npart: usize, fraction: Option<f64>) {
+        let in_box_1 = self.box_1_share(npart);
+        let mut per_box = vec![in_box_1];
+        if self.nbox() > 1 {
+            per_box.push(npart - in_box_1);
         }
         let d_min = kick.coordination.cutoff.max(kick.barrier_distance);
         for (b, &n) in per_box.iter().enumerate() {

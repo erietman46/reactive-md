@@ -130,7 +130,7 @@ production of the box, NVE; see [NEMD](#nemd)).
 |-----|---------|---------|
 | `Name` | required | non-empty and unique; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
-| `CreateNumberOfMolecules` | required | particles of the initial configuration, spread over the boxes by volume |
+| `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
 

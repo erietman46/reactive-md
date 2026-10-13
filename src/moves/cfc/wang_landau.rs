@@ -1,6 +1,7 @@
 //! The Wang-Landau scheme of the CFC weight functions (Brick
 //! `wang_landau.f`) and the sample weight that undoes their bias.
 
+use super::WangLandauState;
 use crate::system::Ensemble;
 
 impl Ensemble {
@@ -9,7 +10,9 @@ impl Ensemble {
     /// (Brick `update_averages.f`, `Myweight`); 1 without fractional
     /// groups and while the Wang-Landau scheme still changes the weights.
     pub fn sample_weight(&self) -> f64 {
-        if self.fractionals.is_empty() || self.cfc.learning {
+        if self.fractionals.is_empty()
+            || matches!(self.cfc.wang_landau, WangLandauState::Learning(_))
+        {
             return 1.0;
         }
         let w: f64 = self
@@ -22,9 +25,9 @@ impl Ensemble {
 
     /// The Wang-Landau update after a CFC move of group `g` (`Wang_Landau_Update`).
     pub(crate) fn wang_landau_update(&mut self, g: usize) {
-        if !self.cfc.learning || self.cfc.wang_landau.is_none() {
+        let WangLandauState::Learning(_) = self.cfc.wang_landau else {
             return;
-        }
+        };
         let f = &mut self.fractionals[g];
         if f.fmod < 1e-6 {
             return;
@@ -40,7 +43,7 @@ impl Ensemble {
     /// its weights to a zero minimum, keeps them as the last flat
     /// weights, divides `Fmod` by `Fred` and starts again.
     pub fn wang_landau_check(&mut self) {
-        let Some(wl) = self.cfc.wang_landau.filter(|_| self.cfc.learning) else {
+        let WangLandauState::Learning(wl) = self.cfc.wang_landau else {
             return;
         };
         let nbox = self.nbox();
@@ -77,14 +80,12 @@ impl Ensemble {
     /// every group keeps the weights of its last flat histogram
     /// (`Wang_Landau_Finalize_Weightfunction`; zero when none was flat).
     pub fn wang_landau_finish(&mut self) {
-        if !self.cfc.learning {
+        let WangLandauState::Learning(_) = self.cfc.wang_landau else {
             return;
-        }
-        self.cfc.learning = false;
-        if self.cfc.wang_landau.is_some() {
-            for f in &mut self.fractionals {
-                f.weight.clone_from(&f.weight_prev);
-            }
+        };
+        self.cfc.wang_landau = WangLandauState::Done;
+        for f in &mut self.fractionals {
+            f.weight.clone_from(&f.weight_prev);
         }
     }
 }

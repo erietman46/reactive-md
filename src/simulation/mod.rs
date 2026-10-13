@@ -27,7 +27,7 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
-use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau};
+use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau, WangLandauState};
 use crate::moves::reaction::Reaction;
 use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;
@@ -92,17 +92,21 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         })
         .collect();
     if let Some(cfc) = &input.cfc {
-        let wang_landau = cfc.wang_landau.then_some(WangLandau {
-            reduction: cfc.wang_landau_reduction,
-            flatness: cfc.wang_landau_flatness,
-        });
+        // Without equilibration cycles the weights stay 0.
+        let wang_landau = if cfc.wang_landau && input.number_of_equilibration_cycles > 0 {
+            WangLandauState::Learning(WangLandau {
+                reduction: cfc.wang_landau_reduction,
+                flatness: cfc.wang_landau_flatness,
+            })
+        } else {
+            WangLandauState::Off
+        };
         ens.cfc = Cfc {
             lambda_probability: cfc.lambda_probability,
             hybrid_probability: cfc.hybrid_probability,
             swap_switch: cfc.swap_switch,
             change_switch: cfc.change_switch,
             wang_landau,
-            learning: input.number_of_equilibration_cycles > 0,
         };
         let species = |name: &Option<String>| {
             input

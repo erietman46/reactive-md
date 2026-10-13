@@ -66,6 +66,19 @@ pub struct WangLandau {
     pub flatness: f64,
 }
 
+/// Where the Wang-Landau scheme of the weight functions stands.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum WangLandauState {
+    /// No scheme: the weights stay 0.
+    #[default]
+    Off,
+    /// The equilibration: the scheme updates the weights.
+    Learning(WangLandau),
+    /// The production: every group keeps the weights of its last flat
+    /// histogram.
+    Done,
+}
+
 /// The settings of the CFC moves.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Cfc {
@@ -76,11 +89,8 @@ pub struct Cfc {
     /// above `change_switch`.
     pub swap_switch: f64,
     pub change_switch: f64,
-    /// The Wang-Landau scheme (`None`: the weights stay 0).
-    pub wang_landau: Option<WangLandau>,
-    /// Whether the Wang-Landau scheme updates the weights (the
-    /// equilibration).
-    pub learning: bool,
+    /// The Wang-Landau scheme.
+    pub wang_landau: WangLandauState,
 }
 
 /// The (box, step) blocks of a weight function: box 0 or 1 (at most two

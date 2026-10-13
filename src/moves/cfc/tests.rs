@@ -29,11 +29,10 @@ fn cfc_ensemble_of(
         hybrid_probability: 1.0,
         swap_switch: 0.3,
         change_switch: 0.7,
-        wang_landau: Some(WangLandau {
+        wang_landau: WangLandauState::Learning(WangLandau {
             reduction: 4.0,
             flatness: 0.2,
         }),
-        learning: true,
     };
     ens.fractionals = kinds
         .iter()
@@ -151,7 +150,7 @@ fn gibbs_identity_changes_sample_the_ideal_gas_split() {
     // V2) = 8/35 (edges 20 and 30 A).
     let mut ens = cfc_ensemble(&[&[20, 0], &[0, 0]], 1.0e7, &[FractionalKind::Gibbs(0)]);
     ens.systems[1].box_ = crate::system::SimulationBox::new([30.0; 3]);
-    ens.cfc.wang_landau = None;
+    ens.cfc.wang_landau = WangLandauState::Off;
     let (mut sum, mut n) = (0.0, 0.0);
     for step in 0..400_000 {
         let g = 0;

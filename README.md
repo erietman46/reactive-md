@@ -103,6 +103,7 @@ amu. The smallest input:
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
+| `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
 | `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
 | `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named the same way |
@@ -147,10 +148,30 @@ production of the box, NVE; see [NEMD](#nemd)).
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
-| `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off |
+| `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
+
+#### Tail corrections
+
+With `TailCorrections` every Lennard-Jones pair is cut at its cut-off
+without the shift, and each box adds the pairs beyond it as a uniform
+fluid (Brick `energy_correction.f`):
+
+```text
+U_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 U_ij(r) dr        = sum_ij N_i N_j / V  2 pi [a / (9 rc^9) - b / (3 rc^3)]
+W_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 (-r dU_ij/dr) dr  = sum_ij N_i N_j / V  2 pi [4 a / (3 rc^9) - 2 b / rc^3]
+```
+
+with `a = 4 eps sigma^12`, `b = 4 eps sigma^6` per species pair; the
+pressure gets `W_tail / (3V)`. A fractional molecule of the CFC moves
+counts in `N` at its scale `lambda_LJ` (Brick `N_FracmolLJ`), and its
+soft core loses the shift too. The tails are part of the running energy
+and virial (and the full-scan check): every move that changes a volume,
+a count or a scale adds the change of the tails to its energy change -
+the volume changes, the Gibbs swaps, the reactions, the CFC lambda and
+hybrid moves and the Widom insertions.
 
 Mixtures combine with the Lorentz-Berthelot rules (the cut-off of an
 unlike pair is the mean of the two, so cut-offs of `k Sigma` combine to
@@ -223,7 +244,7 @@ R0 = 1 / ((r / sigma)^6 + alpha (1 - lambda_LJ))
 U  = lambda_LJ 4 eps [R0 (R0 - 1) - R0(rcut) (R0(rcut) - 1)]
 ```
 
-`lambda_LJ` is 0 in the first of the `LambdaBins` bins of `lambda`, 1
+(`TailCorrections`: no `R0(rcut)` shift.) `lambda_LJ` is 0 in the first of the `LambdaBins` bins of `lambda`, 1
 in the last and linear between. Two fractional molecules interact at the
 product of their scales. Fractional molecules are kept out of the whole
 ones: the counts, densities, coordinate files and restarts hold the whole

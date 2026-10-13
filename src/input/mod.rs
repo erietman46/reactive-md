@@ -19,6 +19,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
+use crate::potentials::ForceField;
 use crate::sampling::nemd::NemdMethod;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
@@ -154,6 +155,12 @@ pub struct SimulationInput {
     /// is large; absent: half of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_box1_fraction: Option<f64>,
+    /// Lennard-Jones truncated at the cut-off without the shift, with
+    /// the analytic tail corrections of the energy and the pressure
+    /// (Brick-CFCMC `LJ_Truncation TailCorrections`). Default `false`:
+    /// shifted to zero at the cut-off, no tail.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tail_corrections: bool,
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
     /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
     /// `output.h5` of a previous run (its `final_state` group, every box
@@ -777,6 +784,21 @@ impl SimulationInput {
             ));
         }
         self.validate_reactions()?;
+        if self.tail_corrections {
+            if md {
+                return Err("Error TailCorrections !!! MonteCarlo only (molecular dynamics needs the shifted potential)".to_string());
+            }
+            if self
+                .components
+                .iter()
+                .any(|c| c.force_field.potential != PotentialKind::LennardJones)
+            {
+                return Err(
+                    "Error TailCorrections !!! Only the LennardJones potential has them"
+                        .to_string(),
+                );
+            }
+        }
         if let Some(cfc) = &self.cfc {
             self.validate_cfc(cfc)?;
         }
@@ -1157,8 +1179,11 @@ impl SimulationInput {
         let mut input = self.normalized();
         let mut components = Vec::new();
         for comp in &mut input.components {
-            let force_field = comp.force_field.to_force_field()?;
+            let mut force_field = comp.force_field.to_force_field()?;
             comp.force_field = comp.force_field.completed(&force_field);
+            if let ForceField::LennardJones(lj) = &mut force_field {
+                lj.tail = input.tail_corrections;
+            }
             components.push(Component {
                 name: comp.name.clone(),
                 mass: comp.mass,

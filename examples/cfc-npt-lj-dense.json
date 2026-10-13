@@ -1,0 +1,54 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Description": "Brick-CFCMC EXAMPLES/NPT_Ensemble/Example_8_Partial_Molar_Properties in argon units: LJ fluid in NPT at T* = 2 (239.6 K), P* = 6.5 (272.3 MPa), 200 atoms, one NVT/NPT fractional group (Brick weights: 30 translations, 1 volume change, 30 lambda moves, 30 hybrid moves; switches 0.2/0.7, 30 lambda bins)",
+  "Ensemble": "NPT",
+  "ExternalTemperature": 239.6,
+  "NumberOfCycles": 50000,
+  "NumberOfEquilibrationCycles": 20100,
+  "WriteWidom": true,
+  "CFC": {
+    "LambdaProbability": 0.3,
+    "HybridProbability": 0.3,
+    "SwapSwitch": 0.2,
+    "ChangeSwitch": 0.7,
+    "WangLandauReduction": 4.0,
+    "Fractionals": [
+      {
+        "Type": "NVT",
+        "Component": "Ar",
+        "Box": 1,
+        "LambdaBins": 30,
+        "MaximumLambdaChange": 0.2
+      }
+    ]
+  },
+  "Systems": [
+    {
+      "BoxLengths": [
+        27.24,
+        27.24,
+        27.24
+      ],
+      "ExternalPressure": 272338560,
+      "TranslationProbability": 0.3,
+      "MaximumDisplacement": 0.545,
+      "VolumeChangeProbability": 0.01,
+      "MaximumVolumeChange": 202.0
+    }
+  ],
+  "Components": [
+    {
+      "Name": "Ar",
+      "Mass": 39.948,
+      "CreateNumberOfMolecules": 200,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5125
+        }
+      }
+    }
+  ]
+}

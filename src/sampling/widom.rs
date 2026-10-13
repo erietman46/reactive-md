@@ -34,6 +34,7 @@ impl Widom {
             for s in 0..ens.components.len() {
                 let mut weights = 0.0;
                 let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
+                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
                 for _ in 0..inserts {
                     let bl = ens.systems[b].box_.length();
                     let position = [
@@ -46,7 +47,7 @@ impl Widom {
                     let (dcoord, _) = sys.coordination_trial_insert(position);
                     sys.coordination_restore();
                     weights += sys.box_.volume() / (sys.npart_of_species(s) + 1) as f64
-                        * (-ens.beta * (u + dcoord)).exp();
+                        * (-ens.beta * (u + dcoord + tail)).exp();
                 }
                 values.extend([
                     weights,

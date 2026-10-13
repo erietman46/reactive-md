@@ -61,6 +61,13 @@ impl Ensemble {
         let udel = udel - self.systems[idel].coordination_trial_remove(ipart);
         let (dc_add, cn) = self.systems[iadd].coordination_trial_insert(new_position);
         let uadd = uadd + dc_add;
+        // The tail corrections of one particle fewer and one more.
+        let tail = [-1.0, 1.0].map(|sign| {
+            let b = if sign < 0.0 { idel } else { iadd };
+            self.systems[b].tail_change_one(species, sign)
+        });
+        let (udel, virdel) = (udel - tail[0].1, virdel - tail[0].0);
+        let (uadd, viradd) = (uadd + tail[1].1, viradd + tail[1].0);
 
         let factor = gibbs_swap_factor(
             self.beta,

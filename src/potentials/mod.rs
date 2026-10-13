@@ -28,7 +28,8 @@ use crate::system::Component;
 /// The default is the pure Lennard-Jones fluid of the FORTRAN code.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ForceField {
-    /// The 12-6 Lennard-Jones potential, shifted at the cut-off.
+    /// The 12-6 Lennard-Jones potential, shifted at the cut-off (or with
+    /// the tail corrections).
     LennardJones(LennardJones),
     /// The Wang-Frenkel potential.
     WangFrenkel(WangFrenkel),
@@ -92,7 +93,10 @@ impl ForceField {
         match (a, b) {
             (ForceField::LennardJones(x), ForceField::LennardJones(y)) => {
                 let (e, s, c) = mix(x.epsilon, x.sigma, x.cutoff, y.epsilon, y.sigma, y.cutoff);
-                ForceField::lennard_jones(e, s, c)
+                ForceField::LennardJones(LennardJones {
+                    tail: x.tail || y.tail,
+                    ..LennardJones::new(e, s, c)
+                })
             }
             (ForceField::WangFrenkel(x), ForceField::WangFrenkel(y)) => {
                 let (e, s, c) = mix(x.epsilon, x.sigma, x.cutoff, y.epsilon, y.sigma, y.cutoff);
@@ -158,6 +162,15 @@ impl PairPotential {
             _ if lambda >= 1.0 => self.virial_energy(r2),
             PairPotential::LennardJones(k) => k.virial_energy_lambda(r2, lambda),
             _ => panic!("Error CFC !!! Fractional molecules need the Lennard-Jones potential"),
+        }
+    }
+
+    /// The tail corrections `[energy, virial]` of the pair (see
+    /// [`LjKernel::tail`]); `None` without them.
+    pub fn tail(&self) -> Option<[f64; 2]> {
+        match self {
+            PairPotential::LennardJones(k) => k.tail,
+            _ => None,
         }
     }
 

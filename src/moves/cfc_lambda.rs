@@ -206,6 +206,23 @@ fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
     (vir, upot)
 }
 
+/// The change `(dvir, dupot)` of the tail corrections of box `sys` when
+/// the sites `old` become `new`: the counts change by the scales of the
+/// new sites minus those of the old ones.
+fn sites_tail(sys: &System, old: &[Site], new: &[Site]) -> (f64, f64) {
+    if !sys.has_tail() {
+        return (0.0, 0.0);
+    }
+    let mut dn = vec![0.0; sys.pair_potentials.len()];
+    for s in new {
+        dn[s.species] += s.lambda;
+    }
+    for s in old {
+        dn[s.species] -= s.lambda;
+    }
+    sys.tail_change(&dn)
+}
+
 impl Ensemble {
     /// The species of the molecules of fractional group `g` at reaction
     /// step `step`, one entry per molecule.
@@ -387,6 +404,8 @@ impl Ensemble {
             .map(|s| Site { lambda: ln, ..s })
             .collect();
         let (vn, un) = sites_energy(&self.systems[b], &sites);
+        let (vt, ut) = sites_tail(&self.systems[b], &self.member_sites(g, lo), &sites);
+        let (vn, un) = (vn + vt, un + ut);
         let accepted = accept(&mut self.rng, (-self.beta * (un - uo) + dw).exp());
         self.fractionals[g].lambda_move.record(accepted);
         if accepted {
@@ -495,8 +514,14 @@ impl Ensemble {
             .collect();
         self.ensure_list(a);
         self.ensure_list(b);
+        // The energies of the group in its box (including the tail it
+        // takes away) and in the other (including the tail it brings).
         let (vo, uo) = sites_energy(&self.systems[a], &old);
+        let (vta, uta) = sites_tail(&self.systems[a], &old, &[]);
+        let (vo, uo) = (vo - vta, uo - uta);
         let (vn, un) = sites_energy(&self.systems[b], &new);
+        let (vtb, utb) = sites_tail(&self.systems[b], &[], &new);
+        let (vn, un) = (vn + vtb, un + utb);
         let f = &self.fractionals[g];
         let dw = f.w(b, 0, lambda_f) - f.w(a, 0, lambda_f);
         let ln_v = (self.systems[b].box_.volume() / self.systems[a].box_.volume()).ln();
@@ -552,7 +577,8 @@ impl Ensemble {
         let change = |sys: &System, old: &[Site], new: &[Site]| {
             let (v_old, u_old) = sites_energy(sys, old);
             let (v_new, u_new) = sites_energy(sys, new);
-            (v_new - v_old, u_new - u_old)
+            let (vt, ut) = sites_tail(sys, old, new);
+            (v_new - v_old + vt, u_new - u_old + ut)
         };
         let delta = [
             change(&self.systems[a], &old_a, &new_a),
@@ -610,6 +636,8 @@ impl Ensemble {
         let mut sites: Vec<Site> = old.iter().map(|s| Site { lambda: 0.0, ..*s }).collect();
         sites.extend(&new);
         let (vn, un) = sites_energy(sys, &sites);
+        let (vt, ut) = sites_tail(sys, &old, &sites);
+        let (vn, un) = (vn + vt, un + ut);
         let f = &self.fractionals[g];
         let dw = f.w(b, new_step, lambda_f) - f.w(b, step, lambda_f);
         let ln_v = sys.box_.volume().ln();
@@ -670,6 +698,8 @@ impl Ensemble {
             .collect();
         let (vo, uo) = sites_energy(sys, &old);
         let (vn, un) = sites_energy(sys, &new);
+        let (vt, ut) = sites_tail(sys, &old, &new);
+        let (vn, un) = (vn + vt, un + ut);
         let f = &self.fractionals[g];
         let dw = f.w(b, new_step, lambda_f) - f.w(b, step, lambda_f);
         let mut ln_factor = -self.beta * (un - uo) + dw;
@@ -806,13 +836,22 @@ impl Ensemble {
 mod tests {
     use super::*;
     use crate::moves::reaction::Reaction;
-    use crate::system::testing::{argon, check_running_state, ensemble, xenon};
+    use crate::system::testing::{argon, check_running_state, ensemble, with_tail, xenon};
 
     /// Argon (and xenon) at `temp` in `boxes` boxes of edge 20 A with
     /// the fractional groups `kinds` (box 0) and the reaction 2 Ar <->
     /// Xe.
     fn cfc_ensemble(counts: &[&[usize]], temp: f64, kinds: &[FractionalKind]) -> Ensemble {
-        let mut ens = ensemble(&[argon(), xenon()], counts, 20.0, temp, 7);
+        cfc_ensemble_of(&[argon(), xenon()], counts, temp, kinds)
+    }
+
+    fn cfc_ensemble_of(
+        components: &[crate::system::Component],
+        counts: &[&[usize]],
+        temp: f64,
+        kinds: &[FractionalKind],
+    ) -> Ensemble {
+        let mut ens = ensemble(components, counts, 20.0, temp, 7);
         ens.reactions = vec![Reaction {
             stoichiometry: vec![-2, 1],
             trial: TrialMove::new(0.0, 0.0),
@@ -867,12 +906,30 @@ mod tests {
 
     #[test]
     fn every_cfc_move_keeps_the_running_state_and_the_atoms() {
+        for tail in [false, true] {
+            every_move_keeps_the_running_state(tail);
+        }
+    }
+
+    /// The CFC moves, together with the plain swaps, reactions and
+    /// volume moves, with and without the tail corrections: the running
+    /// state (tails included) stays the full scan's.
+    fn every_move_keeps_the_running_state(tail: bool) {
         let kinds = [
             FractionalKind::Nvt(0),
             FractionalKind::Gibbs(0),
             FractionalKind::Reaction(0),
         ];
-        let mut ens = cfc_ensemble(&[&[40, 10], &[20, 5]], 150.0, &kinds);
+        let components = if tail {
+            [with_tail(argon()), with_tail(xenon())]
+        } else {
+            [argon(), xenon()]
+        };
+        let mut ens = cfc_ensemble_of(&components, &[&[40, 10], &[20, 5]], 150.0, &kinds);
+        assert_eq!(ens.systems[0].has_tail(), tail);
+        ens.gibbs_volume_change.max_step = 30.0;
+        ens.systems[0].volume_change.max_step = 30.0;
+        ens.systems[0].pressure = 1.0e-3;
         let atoms = |ens: &Ensemble| -> usize {
             ens.systems
                 .iter()
@@ -891,9 +948,17 @@ mod tests {
         let total = atoms(&ens) + frac_atoms(&ens);
         for step in 0..6000 {
             let g = ens.select_fractional();
-            match step % 3 {
-                0 => ens.cfc_lambda_move(g),
-                1 => ens.cfc_hybrid(g),
+            match step % 12 {
+                0 | 3 | 6 => ens.cfc_lambda_move(g),
+                1 | 4 | 7 => ens.cfc_hybrid(g),
+                9 => ens.gibbs_swap(),
+                10 => ens.reaction(0),
+                // The volume moves recompute the energies from full
+                // scans: none in the second half, so the running state
+                // there is the other moves' alone.
+                11 if step >= 3000 => ens.translation(),
+                11 if step % 24 == 11 => ens.gibbs_volume_change(),
+                11 => ens.volume_change(0),
                 _ => ens.translation(),
             }
             ens.wang_landau_update(g);
@@ -909,7 +974,7 @@ mod tests {
             );
         }
         assert_eq!(atoms(&ens) + frac_atoms(&ens), total);
-        check_running_state(&ens, 1e-7, "cfc");
+        check_running_state(&ens, 1e-7, if tail { "cfc, tail" } else { "cfc" });
     }
 
     #[test]

@@ -1,10 +1,12 @@
 //! The 12-6 Lennard-Jones potential, shifted to zero at the cut-off
 //! radius - the default force field of the FORTRAN code (`Rcut = 2.5` in
-//! `mc.f`).
+//! `mc.f`) - or truncated with the analytic tail corrections
+//! (`TailCorrections`, Brick-CFCMC `energy_correction.f`).
 
 /// The Lennard-Jones parameters of a species: the 12-6 potential,
-/// shifted to zero at the cut-off radius. `epsilon` in Kelvin, `sigma`
-/// and the cut-off in Angstrom.
+/// shifted to zero at the cut-off radius, or (`tail`) truncated there
+/// with the tail corrections. `epsilon` in Kelvin, `sigma` and the
+/// cut-off in Angstrom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LennardJones {
     /// Well depth `epsilon` in Kelvin.
@@ -13,6 +15,8 @@ pub struct LennardJones {
     pub sigma: f64,
     /// Cut-off radius in Angstrom.
     pub cutoff: f64,
+    /// Truncated without the shift, with the tail corrections.
+    pub tail: bool,
 }
 
 impl Default for LennardJones {
@@ -29,12 +33,18 @@ impl LennardJones {
             epsilon,
             sigma,
             cutoff,
+            tail: false,
         }
     }
 
     /// The precomputed pair kernel of these parameters.
     pub fn kernel(&self) -> LjKernel {
-        LjKernel::new(self.epsilon, self.sigma, self.cutoff)
+        let kernel = LjKernel::new(self.epsilon, self.sigma, self.cutoff);
+        if self.tail {
+            kernel.with_tail()
+        } else {
+            kernel
+        }
     }
 }
 
@@ -49,7 +59,7 @@ impl LennardJones {
 ///
 /// with `a = 4 eps sigma^12`, `b = 4 eps sigma^6`, `a12 = 12 a`,
 /// `b6 = 6 b`. The shift `ecut` is this kernel evaluated at the cut-off,
-/// so `upot(rcut) = 0` exactly.
+/// so `upot(rcut) = 0` exactly; 0 with the tail corrections.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LjKernel {
     pub a: f64,
@@ -58,8 +68,14 @@ pub struct LjKernel {
     pub b6: f64,
     /// The squared cut-off radius in Angstrom^2.
     pub rcutsq: f64,
-    /// The shift: the unshifted kernel at the cut-off.
+    /// The shift: the unshifted kernel at the cut-off (0 with `tail`).
     pub ecut: f64,
+    /// The tail corrections `[energy, virial]` of the pair beyond the
+    /// cut-off: `2 pi int_rc^inf r^2 f(r) dr` of `f = U` and `f = -r
+    /// dU/dr`, so a box of volume `V` holding `N_i` and `N_j` of the two
+    /// species gets `N_i N_j / V` times them per ordered species pair
+    /// (`None`: shifted, no tail).
+    pub tail: Option<[f64; 2]>,
 }
 
 impl LjKernel {
@@ -78,6 +94,25 @@ impl LjKernel {
             b6: 6.0 * b,
             rcutsq,
             ecut: inv6 * (a * inv6 - b),
+            tail: None,
+        }
+    }
+
+    /// This kernel truncated without the shift, with its tail
+    /// corrections: `2 pi [a / (9 rc^9) - b / (3 rc^3)]` and `2 pi [4 a /
+    /// (3 rc^9) - 2 b / rc^3]`.
+    #[must_use]
+    pub fn with_tail(self) -> LjKernel {
+        let rc3 = self.rcutsq * self.rcutsq.sqrt();
+        let rc9 = rc3 * rc3 * rc3;
+        let two_pi = 2.0 * std::f64::consts::PI;
+        LjKernel {
+            ecut: 0.0,
+            tail: Some([
+                two_pi * (self.a / (9.0 * rc9) - self.b / (3.0 * rc3)),
+                two_pi * (4.0 * self.a / (3.0 * rc9) - 2.0 * self.b / rc3),
+            ]),
+            ..self
         }
     }
 
@@ -146,10 +181,16 @@ impl LjKernel {
         let offset = SOFT_CORE_ALPHA * (1.0 - lambda);
         let s = r2 * r2 * r2 / sigma6;
         let r0 = 1.0 / (s + offset);
+        // The shift at the cut-off (none with the tail corrections).
         let r0c = 1.0 / (self.rcutsq * self.rcutsq * self.rcutsq / sigma6 + offset);
+        let shift = if self.tail.is_some() {
+            0.0
+        } else {
+            r0c * (r0c - 1.0)
+        };
         (
             lambda * four_eps * 6.0 * r0 * r0 * (2.0 * r0 - 1.0) * s,
-            lambda * four_eps * (r0 * (r0 - 1.0) - r0c * (r0c - 1.0)),
+            lambda * four_eps * (r0 * (r0 - 1.0) - shift),
         )
     }
 }
@@ -206,6 +247,45 @@ mod tests {
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r {r}");
         }
         assert_eq!(k.virial_energy_lambda(k.rcutsq, 0.4), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_tail_kernel_is_unshifted_and_its_tail_is_the_integral_beyond_the_cut_off() {
+        let lj = LennardJones {
+            tail: true,
+            ..LennardJones::new(119.8, 3.405, 8.5)
+        };
+        let k = lj.kernel();
+        let shifted = LennardJones::new(119.8, 3.405, 8.5).kernel();
+        for r in [3.0, 4.0, 8.0] {
+            let (v, u) = k.virial_energy(r * r);
+            let (v_ref, u_ref) = shifted.virial_energy(r * r);
+            assert!((u - u_ref - shifted.ecut).abs() < 1e-9 && (v - v_ref).abs() < 1e-9);
+            // The soft core at full strength is the unshifted kernel too.
+            let (vl, ul) = k.virial_energy_lambda(r * r, 1.0 - 1e-12);
+            assert!(
+                (ul - u).abs() < 1e-6 * (1.0 + u.abs()) && (vl - v).abs() < 1e-6 * (1.0 + v.abs())
+            );
+        }
+        // 2 pi int_rc^R r^2 f(r) dr by the midpoint rule out to R = 40 rc.
+        let integral = |f: &dyn Fn(f64) -> f64| {
+            let (rc, n) = (lj.cutoff, 400_000);
+            let h = 39.0 * rc / f64::from(n);
+            (0..n)
+                .map(|i| rc + (f64::from(i) + 0.5) * h)
+                .map(|r| r * r * f(r) * h)
+                .sum::<f64>()
+                * 2.0
+                * std::f64::consts::PI
+        };
+        let unshifted =
+            |r: f64| 4.0 * lj.epsilon * ((lj.sigma / r).powi(12) - (lj.sigma / r).powi(6));
+        let virial =
+            |r: f64| 48.0 * lj.epsilon * ((lj.sigma / r).powi(12) - 0.5 * (lj.sigma / r).powi(6));
+        let [u, w] = k.tail.unwrap();
+        assert!((u / integral(&unshifted) - 1.0).abs() < 1e-4, "{u}");
+        assert!((w / integral(&virial) - 1.0).abs() < 1e-4, "{w}");
+        assert_eq!(shifted.tail, None);
     }
 
     #[test]

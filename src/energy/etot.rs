@@ -47,8 +47,82 @@ impl System {
             }
         );
         let (v, u) = self.fractional_energy();
+        let (vt, ut) = self.tail_total();
 
-        (vir + v, upot + u)
+        (vir + v + vt, upot + u + ut)
+    }
+
+    /// Whether the pairs carry tail corrections (`TailCorrections`).
+    pub fn has_tail(&self) -> bool {
+        self.pair_potentials
+            .iter()
+            .flatten()
+            .any(|p| p.tail().is_some())
+    }
+
+    /// The particle counts of the tail corrections per species: the
+    /// whole particles plus every fractional one at its scale (Brick
+    /// `N_FracmolLJ`).
+    pub fn tail_counts(&self) -> Vec<f64> {
+        let mut counts = vec![0.0; self.pair_potentials.len()];
+        for p in &self.particles {
+            counts[p.species] += 1.0;
+        }
+        for f in &self.fractional {
+            counts[f.particle.species] += f.lambda;
+        }
+        counts
+    }
+
+    /// The tail virial and energy `(vir, upot)` of `counts` particles
+    /// per species at the box volume: `sum_ij N_i N_j tail_ij / V`
+    /// (Brick `energy_correction.f`); `(0, 0)` without tail corrections.
+    pub fn tail_terms(&self, counts: &[f64]) -> (f64, f64) {
+        let (mut vir, mut upot) = (0.0, 0.0);
+        for (i, row) in self.pair_potentials.iter().enumerate() {
+            for (j, pair) in row.iter().enumerate() {
+                if let Some([u, w]) = pair.tail() {
+                    upot += counts[i] * counts[j] * u;
+                    vir += counts[i] * counts[j] * w;
+                }
+            }
+        }
+        let volume = self.box_.volume();
+        (vir / volume, upot / volume)
+    }
+
+    /// The tail virial and energy `(vir, upot)` of the box as it is;
+    /// `(0, 0)` without tail corrections (and no allocation).
+    pub fn tail_total(&self) -> (f64, f64) {
+        if self.has_tail() {
+            self.tail_terms(&self.tail_counts())
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// The change `(dvir, dupot)` of the tail terms when the counts per
+    /// species change by `dn`.
+    pub fn tail_change(&self, dn: &[f64]) -> (f64, f64) {
+        if !self.has_tail() {
+            return (0.0, 0.0);
+        }
+        let counts = self.tail_counts();
+        let new: Vec<f64> = counts.iter().zip(dn).map(|(n, d)| n + d).collect();
+        let (v0, u0) = self.tail_terms(&counts);
+        let (v1, u1) = self.tail_terms(&new);
+        (v1 - v0, u1 - u0)
+    }
+
+    /// The tail change of one particle of `species` added (`sign` 1) or
+    /// removed (`sign` -1).
+    pub fn tail_change_one(&self, species: usize, sign: f64) -> (f64, f64) {
+        if !self.has_tail() {
+            return (0.0, 0.0);
+        }
+        let mut dn = vec![0.0; self.pair_potentials.len()];
+        dn[species] = sign;
+        self.tail_change(&dn)
     }
 }
 

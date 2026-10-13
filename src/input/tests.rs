@@ -689,6 +689,11 @@ fn example_inputs_validate() {
             "cfc-gibbs-lj",
             include_str!("../../examples/cfc-gibbs-lj.json"),
         ),
+        ("cfc-npt-lj", include_str!("../../examples/cfc-npt-lj.json")),
+        (
+            "cfc-npt-lj-dense",
+            include_str!("../../examples/cfc-npt-lj-dense.json"),
+        ),
     ] {
         let input: SimulationInput =
             serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -879,4 +884,32 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
         }
         expect_error(&input.to_string(), needle);
     }
+}
+
+#[test]
+fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
+    let s = settings(&nvt_with(r#"{ "TailCorrections": true }"#));
+    let ens = crate::simulation::build_ensemble(&s, 1);
+    let pair = &ens.systems[0].pair_potentials[0][0];
+    assert!(pair.tail().is_some());
+    assert_eq!(pair.virial_energy(6.24).1, {
+        let x = (1.0f64 / 6.24).powi(3);
+        4.0 * (x * x - x)
+    });
+    assert!(
+        settings(NVT).components[0]
+            .force_field
+            .kernel()
+            .tail()
+            .is_none()
+    );
+    expect_error(
+        &nvt_with(
+            r#"{ "TailCorrections": true, "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,
+        ),
+        "Error TailCorrections !!! Only the LennardJones potential",
+    );
+    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
+    md["TailCorrections"] = serde_json::json!(true);
+    expect_error(&md.to_string(), "Error TailCorrections !!! MonteCarlo only");
 }

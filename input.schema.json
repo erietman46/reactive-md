@@ -208,6 +208,10 @@
         "$ref": "#/$defs/SystemInput"
       }
     },
+    "TailCorrections": {
+      "description": "Lennard-Jones truncated at the cut-off without the shift, with\nthe analytic tail corrections of the energy and the pressure\n(Brick-CFCMC `LJ_Truncation TailCorrections`). Default `false`:\nshifted to zero at the cut-off, no tail.",
+      "type": "boolean"
+    },
     "TimeStep": {
       "description": "The time step in fs of the production cycles (MolecularDynamics,\nmandatory; unused by MonteCarlo).",
       "type": [

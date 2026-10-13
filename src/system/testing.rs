@@ -40,6 +40,19 @@ pub fn argon() -> Component {
     component("Ar", 39.948, ForceField::lennard_jones(119.8, 3.405, 8.5))
 }
 
+/// `c` (Lennard-Jones) truncated with the tail corrections.
+///
+/// # Panics
+///
+/// If `c` is not Lennard-Jones.
+pub fn with_tail(mut c: Component) -> Component {
+    let ForceField::LennardJones(lj) = &mut c.force_field else {
+        panic!("tail corrections need Lennard-Jones")
+    };
+    lj.tail = true;
+    c
+}
+
 /// A xenon-like partner of [`argon`] for mixtures.
 pub fn xenon() -> Component {
     component("Xe", 131.29, ForceField::lennard_jones(229.0, 4.1, 8.5))

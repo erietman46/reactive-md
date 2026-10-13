@@ -54,8 +54,9 @@ impl System {
             upot += dupot;
         });
         self.force = forces;
-        self.etotal = upot;
-        self.vtotal = vir;
+        let (vt, ut) = self.tail_total();
+        self.etotal = upot + ut;
+        self.vtotal = vir + vt;
     }
 }
 

@@ -151,6 +151,10 @@ impl Ensemble {
             }
         }
 
+        // The tail corrections of the changed counts.
+        let (vt, ut) = sys.tail_change(&nu.iter().map(|&n| f64::from(n)).collect::<Vec<_>>());
+        (vir_new, u_new) = (vir_new + vt, u_new + ut);
+
         let factor = reaction_factor(
             self.beta,
             &counts,

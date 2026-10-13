@@ -429,7 +429,7 @@ src/
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator, the velocity rescaling
 ├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
-├── sampling/          averages, widom, radial, density_histogram; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD (empty); nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and reduced units

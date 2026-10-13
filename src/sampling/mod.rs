@@ -1,4 +1,8 @@
-//! The sampling methods. Every one has the same shape: `new(&Ensemble)`
+//! The sampling methods. The ones in this module apply to every run,
+//! Monte Carlo and molecular dynamics alike, since they only look at the
+//! configuration; [`mc`] holds those of Monte Carlo runs only, [`nemd`]
+//! and [`emd`] the non-equilibrium and equilibrium molecular dynamics
+//! methods. Every sampler has the same shape: `new(&Ensemble)`
 //! at the start of the run, `sample(&mut self, &mut Ensemble)` once
 //! every `<Name>Frequency` cycles of its stage (default every cycle),
 //! and `table(&self, &Ensemble)` at the end - a `mean` and a `std` row
@@ -12,7 +16,7 @@
 //! | [`Averages`]       | always, `AveragesFrequency` | `averages`      | `sample.f` |
 //! | [`Widom`]          | `WriteWidom`, `WidomFrequency` | `widom`      | `sample.f` |
 //! | [`Radial`]         | `WriteRadial`, `RadialFrequency`; `WriteRadialLong`, `RadialLongFrequency` | `radial`, `radial_long` | `sample_radial.f` |
-//! | [`DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
+//! | [`mc::DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -21,13 +25,14 @@
 
 pub mod averages;
 pub mod blocks;
-pub mod density_histogram;
+pub mod emd;
+pub mod mc;
 pub mod nemd;
 pub mod radial;
 pub mod widom;
 
 pub use averages::Averages;
-pub use density_histogram::DensityHistogram;
+pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
 

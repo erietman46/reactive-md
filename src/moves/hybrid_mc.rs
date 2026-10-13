@@ -5,8 +5,8 @@
 //!
 //! The velocities of the box are drawn from the Boltzmann distribution
 //! at the run temperature (the centre-of-mass drift removed), then `1..=
-//! HybridMCMaximumSteps` NVE velocity-Verlet time steps of
-//! `HybridMCTimeStep` fs propagate the box, and the move is accepted
+//! HybridMC.MaximumSteps` NVE velocity-Verlet time steps of
+//! `HybridMC.TimeStep` fs propagate the box, and the move is accepted
 //! on the Boltzmann factor of the total (potential plus kinetic)
 //! energy change. The velocities are drawn fresh every trial, so the
 //! proposal is symmetric and the rule is plain Metropolis. A

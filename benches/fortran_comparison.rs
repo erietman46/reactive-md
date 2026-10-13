@@ -175,13 +175,10 @@ fn fortran_input(json: &str, case: &str) -> String {
     // The Verlet list must be on from the start: its sphere far below the
     // self-off fraction of the box.
     let sys = &s.systems[0];
+    let displacement = sys.translation.map_or(0.0, |t| t.maximum_displacement);
     let box1 = sys.box_lengths[0];
     let box2 = s.systems.get(1).map_or(box1, |b| b.box_lengths[0]);
-    let (radius, _) = VerletList::policy(
-        lj.cutoff,
-        [box1.min(box2); 3],
-        sys.maximum_displacement.unwrap_or(0.0),
-    );
+    let (radius, _) = VerletList::policy(lj.cutoff, [box1.min(box2); 3], displacement);
     let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box1.powi(3);
     assert!(
         fraction < MAX_LIST_FRACTION,
@@ -196,21 +193,25 @@ fn fortran_input(json: &str, case: &str) -> String {
         EnsembleKind::Npt => (
             2,
             0.0,
-            sys.volume_change_probability,
-            sys.maximum_volume_change,
+            sys.volume_change.map_or(0.0, |v| v.probability),
+            sys.volume_change.map_or(0.0, |v| v.maximum_change),
             sys.external_pressure,
         ),
         EnsembleKind::Gibbs => (
             4,
-            s.gibbs_swap_probability,
-            s.gibbs_volume_change_probability,
-            s.gibbs_maximum_volume_change,
+            s.gibbs_swap.map_or(0.0, |g| g.probability),
+            s.gibbs_volume_change.map_or(0.0, |v| v.probability),
+            s.gibbs_volume_change.map_or(0.0, |v| v.maximum_change),
             0.0,
         ),
         // Molecular dynamics has no FORTRAN case.
         EnsembleKind::Nve => unreachable!("the comparison runs MonteCarlo inputs"),
     };
-    let pdisp: f64 = s.systems.iter().map(|b| b.translation_probability).sum();
+    let pdisp: f64 = s
+        .systems
+        .iter()
+        .map(|b| b.translation.map_or(0.0, |t| t.probability))
+        .sum();
     let u = ReducedUnits::new(lj.epsilon, lj.sigma);
     format!(
         "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
@@ -225,7 +226,7 @@ fn fortran_input(json: &str, case: &str) -> String {
         s.number_of_equilibration_cycles,
         comp.create_number_of_molecules,
         u.kelvin_to_reduced_temperature(s.external_temperature),
-        u.angstrom_to_reduced_length(sys.maximum_displacement.unwrap_or(0.0)),
+        u.angstrom_to_reduced_length(displacement),
         u.angstrom3_to_reduced_volume(deltav),
         u.pa_to_reduced_pressure(press),
         u.angstrom_to_reduced_length(box1),

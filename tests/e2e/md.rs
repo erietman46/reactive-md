@@ -12,7 +12,8 @@ fn nvt_molecular_dynamics_holds_the_temperature() {
         BASE,
         &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT",
             "MolecularDynamics": { "TimeStep": 5.0, "Thermostat": { "TimeConstant": 100.0 } },
-            "NumberOfEquilibrationCycles": 200, "NumberOfCycles": 400 }),
+            "NumberOfEquilibrationCycles": 200, "NumberOfCycles": 400,
+            "Systems": [ { "Translation": null } ] }),
     );
     let r = run("md_nvt", &md);
     let (_, rows) = r.csv("samples.production.csv");
@@ -30,7 +31,7 @@ fn molecular_dynamics_samples_the_diffusion_msd() {
     let md = input(
         BASE,
         &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "MolecularDynamics": { "TimeStep": 5.0 },
-            "NumberOfCycles": 400,
+            "NumberOfCycles": 400, "Systems": [ { "Translation": null } ],
             "Sampling": { "Diffusion": { "Frequency": 2, "OrderNBlocks": 4, "OrderNBlockElements": 5 } } }),
     );
     let r = run("md_diffusion", &md);
@@ -70,7 +71,8 @@ fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
     let mut md = morse.clone();
     merge(
         &mut md,
-        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 2.0 } }),
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 2.0 },
+            "Systems": [ { "Translation": null } ] }),
     );
     let r = run("morse_md", &input(BASE, &md));
     let (_, rows) = r.csv("samples.production.csv");
@@ -91,7 +93,8 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     // time step of 1 fs.
     let md = input(
         BASE,
-        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 } }),
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 },
+            "Systems": [ { "Translation": null } ] }),
     );
     let r = run("md_nve", &md);
     // The row tables and the stdout carry the kinetic state.
@@ -150,12 +153,10 @@ fn nve_molecular_dynamics_conserves_the_energy() {
             .get("EquilibrationTimeStep")
             .is_none()
     );
-    for key in ["MonteCarlo", "GibbsSwapProbability"] {
+    for key in ["MonteCarlo", "GibbsSwap"] {
         assert!(record.get(key).is_none(), "{key}");
     }
-    for key in ["TranslationProbability", "MaximumDisplacement"] {
-        assert!(record["Systems"][0].get(key).is_none(), "{key}");
-    }
+    assert!(record["Systems"][0].get("Translation").is_none());
     // The same seed repeats the trajectory.
     let again = run("md_nve_repeat", &md);
     assert_eq!(
@@ -172,7 +173,8 @@ fn a_blown_up_md_run_stops_with_an_error() {
         "SimulationType": "MolecularDynamics",
         "Ensemble": "NVE",
         "MolecularDynamics": { "TimeStep": 1000.0 },
-        "Output": { "Trajectory": { "Frequency": 10 } }
+        "Output": { "Trajectory": { "Frequency": 10 } },
+        "Systems": [ { "Translation": null } ]
     });
     let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
     let dir = workdir("md_blow_up");

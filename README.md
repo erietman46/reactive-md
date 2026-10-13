@@ -16,7 +16,7 @@ have no force kernel), the initial velocities drawn from the Boltzmann distribut
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
 momentum, mixtures included), and the same neighbor lists as the Monte
 Carlo moves. The same integrator drives the hybrid
-Monte Carlo/molecular dynamics move (`HybridMCProbability`) of every
+Monte Carlo/molecular dynamics move (`HybridMC`) of every
 Monte Carlo ensemble. On top of NVE it runs reverse non-equilibrium
 molecular dynamics (`Nemd`): the shear viscosity by the momentum
 exchange of Müller-Plathe and the thermal conductivity by the enhanced
@@ -25,7 +25,7 @@ NVE and NVT runs sample the mean squared displacements of
 self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
 ordern` (`Sampling.Diffusion`).
-Chemical reactions run as trial moves (`ReactionProbability`): the
+Chemical reactions run as trial moves (`Reactions`): the
 reaction ensemble, alone or combined with the Gibbs ensemble, as in
 the code of Polat et al. for the NO2/N2O4 dimerization
 ([reactions](#reactions)). The continuous fractional component moves
@@ -88,7 +88,7 @@ amu. The smallest input:
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
   "NumberOfEquilibrationCycles": 100,
-  "Systems": [ { "BoxLengths": [23.4, 23.4, 23.4], "MaximumDisplacement": 0.5 } ],
+  "Systems": [ { "BoxLengths": [23.4, 23.4, 23.4], "Translation": { "MaximumDisplacement": 0.5 } } ],
   "Components": [ { "Name": "Ar", "CreateNumberOfMolecules": 256 } ]
 }
 ```
@@ -137,30 +137,45 @@ in a MonteCarlo run); a MonteCarlo run may set the `MonteCarlo` block
 
 ### The moves
 
-The move probabilities are relative weights, normalized over every move
-of every box. A box's moves are keys of its `Systems` entry; the moves
-between the two Gibbs boxes are keys of the run. A key of a move the
-ensemble does not run is ignored and dropped from the input record.
-Molecular dynamics runs no trial move: every move key is ignored and
-dropped, and MonteCarlo needs `MaximumDisplacement`.
+A move runs when its block is present; a block of a move the ensemble
+does not run is an error, and molecular dynamics runs no trial move at
+all. `Probability` is a relative weight (default 1), normalized over
+every move of every box. A box's moves are blocks of its `Systems`
+entry; the moves between the two Gibbs boxes and the reactions are
+blocks of the run:
 
-| Key | Where | Default | Move |
-|-----|-------|---------|------|
-| `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
-| `RegrowProbability` | system | 0 | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
-| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel) |
-| `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
-| `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
-| `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
-| `ReactionProbability` | run | 0 | one of `Reactions` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
-| `CFC.LambdaProbability`, `CFC.HybridProbability` | run | 0 | the CFC moves of the fractional groups (see [CFC](#continuous-fractional-component-cfc-moves)) |
+```json
+"Systems": [ {
+  "BoxLengths": [23.4, 23.4, 23.4],
+  "ExternalPressure": 1.0e5,
+  "Translation": { "Probability": 1.0, "MaximumDisplacement": 0.5 },
+  "Regrow": { "Probability": 0.1 },
+  "HybridMC": { "Probability": 0.1, "TimeStep": 2.0, "MaximumSteps": 10 },
+  "VolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 }
+} ],
+"GibbsVolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 },
+"GibbsSwap": { "Probability": 0.5 },
+"Reactions": { "Probability": 0.1, "List": [ ... ] }
+```
+
+| Block | Where | Move |
+|-------|-------|------|
+| `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; at most the cut-off, also when adjusted) |
+| `Regrow` | system | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
+| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel) |
+| `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT; 0 to 40% of the box volume, also when adjusted) |
+| `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
+| `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
+| `Reactions` | run | one of `List` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
+| `CFC.LambdaProbability`, `CFC.HybridProbability` | run | the CFC moves of the fractional groups (see [CFC](#continuous-fractional-component-cfc-moves)) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
-changes scale all three alike), `ExternalPressure` (NPT; an error in
-Gibbs, where the total volume is fixed and the boxes reach equal
-pressure) and `Nemd` (reverse non-equilibrium molecular dynamics in the
-production of the box, NVE; see [NEMD](#nemd)).
+changes scale all three alike), `ExternalPressure` (in Pascal, default
+0; only with the `VolumeChange` of its box: in Gibbs the total volume
+is fixed and the boxes reach equal pressure) and `Nemd` (reverse
+non-equilibrium molecular dynamics in the production of the box, NVE;
+see [NEMD](#nemd)).
 
 ### The components
 
@@ -224,13 +239,15 @@ Carlo moves update the coordination numbers and the penalty energy.
 
 ### Reactions
 
-`Reactions` lists the chemical reactions of the reaction move, each by
-the stoichiometric coefficients of the components taking part
-(reactants negative, products positive):
+The `Reactions` block holds the weight of the reaction move and the
+list of chemical reactions, each by the stoichiometric coefficients of
+the components taking part (reactants negative, products positive):
 
 ```json
-"ReactionProbability": 0.10,
-"Reactions": [ { "Stoichiometry": { "NO2": -2, "N2O4": 1 } } ]
+"Reactions": {
+  "Probability": 0.10,
+  "List": [ { "Stoichiometry": { "NO2": -2, "N2O4": 1 } } ]
+}
 ```
 
 A reaction trial picks one reaction uniformly, the direction (50%

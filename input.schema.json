@@ -38,23 +38,27 @@
       "type": "number",
       "format": "double"
     },
-    "GibbsMaximumVolumeChange": {
-      "description": "The maximum volume change of the Gibbs volume move in Angstrom^3;\n0 to 40% of the smaller box volume.",
-      "type": "number",
-      "format": "double",
-      "default": 0.0
+    "GibbsSwap": {
+      "description": "The swap of a particle from one box to the other (Gibbs only).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WeightInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
-    "GibbsSwapProbability": {
-      "description": "The weight of the Gibbs swap (Gibbs only): a particle moves from\none box to the other. Default 0.",
-      "type": "number",
-      "format": "double",
-      "default": 0.0
-    },
-    "GibbsVolumeChangeProbability": {
-      "description": "The weight of the Gibbs volume change (Gibbs only): the boxes\nexchange volume at fixed total volume. Default 0.",
-      "type": "number",
-      "format": "double",
-      "default": 0.0
+    "GibbsVolumeChange": {
+      "description": "The volume exchange between the two boxes at fixed total volume\n(Gibbs only).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VolumeChangeInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "InitialBox1Fraction": {
       "description": "Gibbs: the share of each component placed in box 1 (0 to 1,\nrounded), e.g. most of them in the liquid box when the vapour box\nis large; absent: half of them.",
@@ -126,18 +130,16 @@
       "format": "uint32",
       "minimum": 0
     },
-    "ReactionProbability": {
-      "description": "The weight of the reaction move (MonteCarlo, every ensemble): one\nof `Reactions`, picked uniformly, runs forward or reverse in a\nrandom box - its reactants removed, its products inserted at\nrandom positions (the reaction ensemble; Polat et al., Fluid\nPhase Equilib. 582, 114084, 2024). Default 0.",
-      "type": "number",
-      "format": "double",
-      "default": 0.0
-    },
     "Reactions": {
-      "description": "The chemical reactions of the reaction move. Every component\ntaking part needs its `LnQ`.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ReactionInput"
-      }
+      "description": "The reaction move (MonteCarlo, every ensemble): one of the\nreactions, picked uniformly, runs forward or reverse in a random\nbox - its reactants removed, its products inserted at random\npositions (the reaction ensemble; Polat et al., Fluid Phase\nEquilib. 582, 114084, 2024). Every component taking part needs\nits `LnQ`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReactionsInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "RestartFile": {
       "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
@@ -450,6 +452,34 @@
         }
       },
       "additionalProperties": false
+    },
+    "HybridMcInput": {
+      "description": "The hybrid Monte Carlo/molecular dynamics move of a box.",
+      "type": "object",
+      "properties": {
+        "MaximumSteps": {
+          "description": "The maximum number of time steps: the move draws its length\nuniformly from 1..=this.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "TimeStep": {
+          "description": "The (initial) time step in fs; `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the equilibration cycles.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "TimeStep",
+        "MaximumSteps"
+      ]
     },
     "MolecularDynamicsInput": {
       "description": "The settings of a molecular dynamics run.",
@@ -811,6 +841,29 @@
         "Stoichiometry"
       ]
     },
+    "ReactionsInput": {
+      "description": "The reaction move and its reactions.",
+      "type": "object",
+      "properties": {
+        "List": {
+          "description": "The reactions (at least one).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactionInput"
+          }
+        },
+        "Probability": {
+          "description": "The relative weight of the reaction move. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "List"
+      ]
+    },
     "SamplingInput": {
       "description": "The samplers of each stage (`crate::sampling`). A sampler runs when\nits block is present; `{}` takes its defaults.",
       "type": "object",
@@ -896,7 +949,7 @@
       ]
     },
     "SystemInput": {
-      "description": "One box and the trial moves within it. The move probabilities of all\nboxes and the Gibbs moves are relative weights, normalized by their\nsum.",
+      "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes, the Gibbs\nmoves, the reactions and the CFC moves) is a relative weight,\nnormalized by their sum.",
       "type": "object",
       "properties": {
         "BoxLengths": {
@@ -910,47 +963,20 @@
           "minItems": 3
         },
         "ExternalPressure": {
-          "description": "The pressure of the volume changes in Pascal (NPT; an error in\nGibbs, where the boxes reach equal pressure). Default 0.",
+          "description": "The pressure of the volume changes in Pascal (an error without\nthe `VolumeChange` of this box). Default 0.",
           "type": "number",
-          "format": "double",
-          "default": 0.0
-        },
-        "HybridMCMaximumSteps": {
-          "description": "The maximum number of time steps of the hybrid move; the move\ndraws its length uniformly from 1..=this. Required when\n`HybridMCProbability` is positive.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "HybridMCProbability": {
-          "description": "The weight of the hybrid Monte Carlo/molecular dynamics move\n(MonteCarlo, every ensemble): Boltzmann velocities for the whole\nbox, then 1..=`HybridMCMaximumSteps` NVE time steps of\n`HybridMCTimeStep` fs, accepted on the total energy. Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
-        },
-        "HybridMCTimeStep": {
-          "description": "The (initial) time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the equilibration cycles.",
-          "type": [
-            "number",
-            "null"
-          ],
           "format": "double"
         },
-        "MaximumDisplacement": {
-          "description": "The maximum displacement of a translation per axis in Angstrom\n(MonteCarlo, required); at most the largest cut-off. Ignored by\nMolecularDynamics, which has no trial moves.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "MaximumVolumeChange": {
-          "description": "The maximum volume change in Angstrom^3; 0 to 40% of the box\nvolume.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+        "HybridMC": {
+          "description": "The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,\nevery ensemble): Boltzmann velocities for the whole box, then\n1..=`MaximumSteps` NVE time steps of `TimeStep` fs, accepted on\nthe total energy.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HybridMcInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "Nemd": {
           "description": "Reverse non-equilibrium molecular dynamics in the production of\nthis box (MolecularDynamics, NVE): the shear viscosity\n(Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.",
@@ -963,23 +989,38 @@
             }
           ]
         },
-        "RegrowProbability": {
-          "description": "The weight of the regrow: a random particle moved to a uniformly\nrandom position anywhere in its box (MonteCarlo). Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+        "Regrow": {
+          "description": "The regrow: a random particle moved to a uniformly random\nposition anywhere in its box (MonteCarlo).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeightInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "TranslationProbability": {
-          "description": "The weight of the translation. Default 1.",
-          "type": "number",
-          "format": "double",
-          "default": 1.0
+        "Translation": {
+          "description": "The translation of a random particle by up to\n`MaximumDisplacement` per axis (MonteCarlo).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TranslationInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "VolumeChangeProbability": {
-          "description": "The weight of the volume change (NPT). Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+        "VolumeChange": {
+          "description": "The volume change of this box (NPT only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VolumeChangeInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1026,6 +1067,48 @@
       },
       "additionalProperties": false
     },
+    "TranslationInput": {
+      "description": "The translation of a box.",
+      "type": "object",
+      "properties": {
+        "MaximumDisplacement": {
+          "description": "The maximum displacement per axis in Angstrom; at most the\nlargest cut-off.",
+          "type": "number",
+          "format": "double"
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "MaximumDisplacement"
+      ]
+    },
+    "VolumeChangeInput": {
+      "description": "A volume change (of one box, or between the two Gibbs boxes).",
+      "type": "object",
+      "properties": {
+        "MaximumChange": {
+          "description": "The maximum volume change in Angstrom^3; 0 to 40% of the box\nvolume (the smaller box in Gibbs).",
+          "type": "number",
+          "format": "double"
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "MaximumChange"
+      ]
+    },
     "WalkLevel": {
       "description": "The level a walk runs at, ordered slow to fast. Also the cap of\nthe automatic selection (the input's `MaxWalkLevel`).",
       "oneOf": [
@@ -1045,6 +1128,19 @@
           "const": "List"
         }
       ]
+    },
+    "WeightInput": {
+      "description": "A move without a step: its weight.",
+      "type": "object",
+      "properties": {
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

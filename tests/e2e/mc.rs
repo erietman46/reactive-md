@@ -176,7 +176,7 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
 
 #[test]
 fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
-    let hybrid = json!({ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 3 } ] });
+    let hybrid = json!({ "Systems": [ { "HybridMC": { "Probability": 0.5, "TimeStep": 1.0, "MaximumSteps": 3 } } ] });
     // NVT: alongside the translations, one hybrid_mc row per stage of
     // the moves report, attempted and accepted, the time step as its
     // maximum step: adjusted in the equilibration (about 700 hybrid
@@ -209,7 +209,7 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
     let rows = hybrid_rows(&run("hybrid_nvt_fixed", &input(BASE, &fixed)));
     assert!(rows.iter().all(|row| row[5] == "1"), "{rows:?}");
     assert_eq!(
-        r.recorded_input()["Systems"][0]["HybridMCProbability"],
+        r.recorded_input()["Systems"][0]["HybridMC"]["Probability"],
         json!(0.5)
     );
     // NPT and Gibbs: the volume changes and the swaps run alongside.

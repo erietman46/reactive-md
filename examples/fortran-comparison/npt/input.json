@@ -21,11 +21,15 @@
   "Systems": [
     {
       "BoxLengths": [30.24, 30.24, 30.24],
+      "Translation": {
+        "Probability": 1.0,
+        "MaximumDisplacement": 0.15
+      },
       "ExternalPressure": 51100000.0,
-      "TranslationProbability": 1.0,
-      "MaximumDisplacement": 0.15,
-      "VolumeChangeProbability": 0.005,
-      "MaximumVolumeChange": 27.0
+      "VolumeChange": {
+        "Probability": 0.005,
+        "MaximumChange": 27.0
+      }
     }
   ],
   "Components": [

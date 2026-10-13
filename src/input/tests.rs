@@ -9,7 +9,7 @@ const NVT: &str = r#"{
     "NumberOfCycles": 1000,
     "NumberOfEquilibrationCycles": 100,
     "Systems": [
-        { "BoxLengths": [8.0, 8.0, 8.0], "MaximumDisplacement": 0.5 }
+        { "BoxLengths": [8.0, 8.0, 8.0], "Translation": { "MaximumDisplacement": 0.5 } }
     ],
     "Components": [
         { "Name": "LJ", "CreateNumberOfMolecules": 256 }
@@ -125,8 +125,12 @@ fn a_minimal_input_takes_every_default() {
     assert_eq!(on.input.output.production_samples.unwrap().frequency, 1);
     let sys = &input.systems[0];
     assert_eq!(
-        (sys.translation_probability, sys.volume_change_probability),
-        (1.0, 0.0)
+        (
+            sys.translation.map(|t| t.probability),
+            sys.regrow,
+            sys.volume_change
+        ),
+        (Some(1.0), None, None)
     );
     let comp = &s.components[0];
     assert_eq!((comp.name.as_str(), comp.mass), ("LJ", 1.0));
@@ -175,38 +179,52 @@ fn unknown_and_missing_keys_fail_when_the_file_is_read() {
 }
 
 #[test]
-fn the_moves_the_ensemble_does_not_run_are_switched_off() {
-    let all = r#"{ "Systems": [ { "VolumeChangeProbability": 0.1 } ], "GibbsVolumeChangeProbability": 0.3, "GibbsSwapProbability": 0.4 }"#;
-    let s = settings(&nvt_with(all));
-    let sys = &s.input.systems[0];
-    assert_eq!(sys.volume_change_probability, 0.0);
-    assert_eq!(
-        (
-            s.input.gibbs_volume_change_probability,
-            s.input.gibbs_swap_probability
-        ),
-        (0.0, 0.0)
-    );
+fn a_move_of_another_ensemble_is_an_error() {
+    let volume =
+        r#"{ "Systems": [ { "VolumeChange": { "Probability": 0.1, "MaximumChange": 10.0 } } ] }"#;
     let s = settings(&nvt_with(
-        &all.replace("{ \"Systems\"", "{ \"Ensemble\": \"NPT\", \"Systems\""),
+        &volume.replace("{ \"Systems\"", "{ \"Ensemble\": \"NPT\", \"Systems\""),
     ));
-    assert_eq!(s.input.systems[0].volume_change_probability, 0.1);
+    let v = s.input.systems[0].volume_change.unwrap();
+    assert_eq!((v.probability, v.maximum_change), (0.1, 10.0));
+    for (patch, needle) in [
+        (volume, "Error VolumeChange !!! Only the NPT ensemble"),
+        (
+            r#"{ "GibbsVolumeChange": { "MaximumChange": 10.0 } }"#,
+            "Error GibbsVolumeChange !!! Only the Gibbs ensemble",
+        ),
+        (
+            r#"{ "GibbsSwap": {} }"#,
+            "Error GibbsSwap !!! Only the Gibbs ensemble",
+        ),
+        (
+            r#"{ "Systems": [ { "ExternalPressure": 1.0e5 } ] }"#,
+            "Error ExternalPressure !!! Needs the VolumeChange of its box",
+        ),
+    ] {
+        expect_error(&nvt_with(patch), needle);
+    }
 }
 
 #[test]
 fn gibbs_has_two_boxes_and_its_moves_at_the_top_level() {
     let gibbs = nvt_with(
-        r#"{ "Ensemble": "Gibbs", "GibbsVolumeChangeProbability": 0.05, "GibbsMaximumVolumeChange": 20.0, "GibbsSwapProbability": 1.0,
-             "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "MaximumDisplacement": 0.5 } ] }"#,
+        r#"{ "Ensemble": "Gibbs", "GibbsVolumeChange": { "Probability": 0.05, "MaximumChange": 20.0 }, "GibbsSwap": {},
+             "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "Translation": { "MaximumDisplacement": 0.5 } } ] }"#,
     );
     let s = settings(&gibbs);
     assert_eq!(s.input.systems[1].box_lengths, [9.0; 3]);
-    assert_eq!(s.input.gibbs_maximum_volume_change, 20.0);
+    assert_eq!(s.input.gibbs_volume_change.unwrap().maximum_change, 20.0);
+    assert_eq!(s.input.gibbs_swap.unwrap().probability, 1.0);
     expect_error(
         &nvt_with(
-            r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "MaximumDisplacement": 0.5, "ExternalPressure": 1.0e5 } ] }"#,
+            r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "Translation": { "MaximumDisplacement": 0.5 }, "ExternalPressure": 1.0e5 } ] }"#,
         ),
-        "Error ExternalPressure !!! Not an input of the Gibbs ensemble",
+        "Error ExternalPressure !!! Needs the VolumeChange of its box",
+    );
+    expect_error(
+        &gibbs.replace("20.0", "204.9"),
+        "Error GibbsVolumeChange.MaximumChange !!! At most 40% of the smaller box volume 512 A^3",
     );
     expect_error(
         NVT.replace("NVT", "Gibbs").as_str(),
@@ -216,30 +234,23 @@ fn gibbs_has_two_boxes_and_its_moves_at_the_top_level() {
 
 #[test]
 fn the_record_holds_only_the_settings_the_run_uses() {
-    // A Gibbs run: the pressure and the volume change are not its
-    // settings (even when the input sets them), its own moves stay.
+    // A Gibbs run: its moves are in the record, the pressure is not.
     let gibbs = settings(include_str!("../../examples/gibbs.json"));
     let record: serde_json::Value = serde_json::from_str(&gibbs.input.record(1)).unwrap();
     assert_eq!(record["RandomSeed"], 1);
-    assert_eq!(record["GibbsSwapProbability"], 1.0);
-    for key in [
-        "ExternalPressure",
-        "VolumeChangeProbability",
-        "MaximumVolumeChange",
-    ] {
-        for system in record["Systems"].as_array().unwrap() {
-            assert!(system.get(key).is_none(), "{key} is unused in Gibbs");
-        }
+    assert_eq!(record["GibbsSwap"]["Probability"], 1.0);
+    for system in record["Systems"].as_array().unwrap() {
+        assert!(system.get("ExternalPressure").is_none());
+        assert!(system.get("VolumeChange").is_none());
     }
     // An NVT run with Widom on and the trajectory off: the settings of
     // the switched-off samplers are gone, the applied defaults stay and
     // the record is a valid input.
     let s = settings(&nvt_with(
-        r#"{ "Sampling": { "Widom": {} }, "RestartFile": "old.pdb",
-             "Systems": [ { "ExternalPressure": 1.0e5 } ] }"#,
+        r#"{ "Sampling": { "Widom": {} }, "RestartFile": "old.pdb" }"#,
     ));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(7)).unwrap();
-    for key in ["RestartFile", "GibbsSwapProbability"] {
+    for key in ["RestartFile", "GibbsSwap"] {
         assert!(record.get(key).is_none(), "{key} is unused");
     }
     assert!(record["Output"].get("Trajectory").is_none());
@@ -373,23 +384,23 @@ fn every_check_names_its_key() {
             "Error ExternalTemperature !!!",
         ),
         (
-            r#"{ "Systems": [ { "MaximumDisplacement": 2.6 } ] }"#,
-            "Error MaximumDisplacement !!! At most the cut-off 2.5 A",
+            r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": 2.6 } } ] }"#,
+            "Error Translation.MaximumDisplacement !!! At most the cut-off 2.5 A",
         ),
         (
-            r#"{ "Systems": [ { "MaximumVolumeChange": 204.9 } ] }"#,
-            "Error MaximumVolumeChange !!! At most 40% of the box volume 512 A^3",
+            r#"{ "Ensemble": "NPT", "Systems": [ { "VolumeChange": { "MaximumChange": 204.9 } } ] }"#,
+            "Error VolumeChange.MaximumChange !!! At most 40% of the box volume 512 A^3",
         ),
         (
-            r#"{ "GibbsMaximumVolumeChange": 204.9 }"#,
-            "Error GibbsMaximumVolumeChange !!! At most 40% of the smaller box volume 512 A^3",
+            r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": -0.5 } } ] }"#,
+            "Error Translation.MaximumDisplacement !!!",
         ),
         (
-            r#"{ "Systems": [ { "MaximumDisplacement": -0.5 } ] }"#,
-            "Error MaximumDisplacement !!!",
+            r#"{ "Systems": [ { "Translation": { "Probability": 0.0 } } ] }"#,
+            "Error Moves !!!",
         ),
         (
-            r#"{ "Systems": [ { "TranslationProbability": 0.0 } ] }"#,
+            r#"{ "Systems": [ { "Translation": null } ] }"#,
             "Error Moves !!!",
         ),
         (r#"{ "Components": [ { "Name": " " } ] }"#, "Error Name !!!"),
@@ -406,24 +417,16 @@ fn every_check_names_its_key() {
             "is the HDF5 output of a run; only RestartFile reads one",
         ),
         (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5 } ] }"#,
-            "Error HybridMCTimeStep !!!",
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 0.0, "MaximumSteps": 5 } } ] }"#,
+            "Error HybridMC.TimeStep !!! Must be positive",
         ),
         (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 0.0 } ] }"#,
-            "Error HybridMCTimeStep !!! Must be positive",
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 0 } } ] }"#,
+            "Error HybridMC.MaximumSteps !!! Must be at least 1",
         ),
         (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0 } ] }"#,
-            "Error HybridMCMaximumSteps !!!",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 0 } ] }"#,
-            "Error HybridMCMaximumSteps !!! Must be at least 1",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMCProbability": -0.5 } ] }"#,
-            "Error HybridMCProbability !!!",
+            r#"{ "Systems": [ { "HybridMC": { "Probability": -0.5, "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
+            "Error HybridMC.Probability !!!",
         ),
     ] {
         expect_error(&nvt_with(extra), needle);
@@ -432,11 +435,21 @@ fn every_check_names_its_key() {
     settings(&nvt_with(
         r#"{ "InitializeFromScratch": false, "RestartFile": "old.h5" }"#,
     ));
-    // A displacement of exactly the cut-off and volume changes of
+    // A displacement of exactly the cut-off and a volume change of
     // exactly 40% of the box are allowed.
     settings(&nvt_with(
-        r#"{ "Systems": [ { "MaximumDisplacement": 2.5, "MaximumVolumeChange": 204.8 } ], "GibbsMaximumVolumeChange": 204.8 }"#,
+        r#"{ "Ensemble": "NPT", "Systems": [ { "Translation": { "MaximumDisplacement": 2.5 }, "VolumeChange": { "MaximumChange": 204.8 } } ] }"#,
     ));
+    // A block without its required step does not parse.
+    for missing in [
+        NVT.replace(r#"{ "MaximumDisplacement": 0.5 }"#, "{}"),
+        nvt_with(r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0 } } ] }"#),
+    ] {
+        assert!(
+            serde_json::from_str::<SimulationInput>(&missing).is_err(),
+            "{missing}"
+        );
+    }
 }
 
 #[test]
@@ -662,17 +675,9 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
 
 #[test]
 fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
-    // Molecular dynamics: the time step is a setting of the run, the
-    // trial moves are not (even when the input sets them).
-    let mut with_moves = serde_json::from_str::<serde_json::Value>(MD).unwrap();
-    merge(
-        &mut with_moves,
-        &serde_json::from_str::<serde_json::Value>(
-            r#"{ "Systems": [ { "TranslationProbability": 2.0, "MaximumDisplacement": 1.0, "ExternalPressure": 1.0e5 } ] }"#,
-        )
-        .unwrap(),
-    );
-    let s = settings(&with_moves.to_string());
+    // Molecular dynamics: the time step is a setting of the run; a
+    // trial move is an error.
+    let s = settings(MD);
     let record: serde_json::Value = serde_json::from_str(&s.input.record(3)).unwrap();
     assert_eq!(record["RandomSeed"], 3);
     assert_eq!(record["MolecularDynamics"]["TimeStep"], 1.0);
@@ -682,24 +687,17 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
             .is_none(),
         "it defaults to TimeStep"
     );
-    for key in ["MonteCarlo", "GibbsSwapProbability"] {
-        assert!(
-            record.get(key).is_none(),
-            "{key} is unused in molecular dynamics"
-        );
-    }
-    for key in [
-        "TranslationProbability",
-        "MaximumDisplacement",
-        "ExternalPressure",
-        "VolumeChangeProbability",
-        "MaximumVolumeChange",
-    ] {
-        assert!(
-            record["Systems"][0].get(key).is_none(),
-            "{key} is unused in molecular dynamics"
-        );
-    }
+    assert!(record.get("MonteCarlo").is_none());
+    assert!(record["Systems"][0].get("Translation").is_none());
+    let mut with_moves = serde_json::from_str::<serde_json::Value>(MD).unwrap();
+    merge(
+        &mut with_moves,
+        &serde_json::json!({ "Systems": [ { "Translation": { "MaximumDisplacement": 1.0 } } ] }),
+    );
+    expect_error(
+        &with_moves.to_string(),
+        "Error Translation !!! Molecular dynamics runs no trial moves",
+    );
     // The record is a valid input that reproduces the run.
     let again = serde_json::from_value::<SimulationInput>(record)
         .unwrap()
@@ -712,53 +710,40 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
         ),
         (1.0, EnsembleKind::Nve)
     );
-    // MonteCarlo: its record keeps the maximum displacement.
+    // MonteCarlo: its record keeps the translation.
     let record: serde_json::Value = serde_json::from_str(&settings(NVT).input.record(5)).unwrap();
-    assert_eq!(record["Systems"][0]["MaximumDisplacement"], 0.5);
+    assert_eq!(
+        record["Systems"][0]["Translation"]["MaximumDisplacement"],
+        0.5
+    );
 }
 
 #[test]
-fn the_hybrid_move_is_off_by_default_and_its_record_follows_its_weight() {
-    // Off by default: the keys are not the run's settings, whatever the
-    // input sets them to.
-    let mut input: serde_json::Value = serde_json::from_str(NVT).unwrap();
-    merge(
-        &mut input,
-        &serde_json::from_str::<serde_json::Value>(
-            r#"{ "Systems": [ { "HybridMCTimeStep": 2.0, "HybridMCMaximumSteps": 5 } ] }"#,
-        )
-        .unwrap(),
-    );
-    let s = settings(&input.to_string());
-    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    for key in [
-        "HybridMCProbability",
-        "HybridMCTimeStep",
-        "HybridMCMaximumSteps",
-    ] {
-        assert!(record["Systems"][0].get(key).is_none(), "{key} is unused");
-    }
-    // A positive weight makes them settings of the run.
-    let hybrid = r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 2.0, "HybridMCMaximumSteps": 5 } ] }"#;
+fn the_hybrid_move_runs_when_its_block_is_present() {
+    let record: serde_json::Value = serde_json::from_str(&settings(NVT).input.record(1)).unwrap();
+    assert!(record["Systems"][0].get("HybridMC").is_none());
+    let hybrid = r#"{ "Systems": [ { "HybridMC": { "Probability": 0.5, "TimeStep": 2.0, "MaximumSteps": 5 } } ] }"#;
     let s = settings(&nvt_with(hybrid));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(2)).unwrap();
-    let system = &record["Systems"][0];
-    assert_eq!(system["HybridMCProbability"], serde_json::json!(0.5));
-    assert_eq!(system["HybridMCTimeStep"], serde_json::json!(2.0));
-    assert_eq!(system["HybridMCMaximumSteps"], serde_json::json!(5));
+    assert_eq!(
+        record["Systems"][0]["HybridMC"],
+        serde_json::json!({ "Probability": 0.5, "TimeStep": 2.0, "MaximumSteps": 5 })
+    );
     // The record is a valid input that reproduces the run.
     serde_json::from_value::<SimulationInput>(record)
         .unwrap()
         .into_settings()
         .unwrap();
-    // A molecular dynamics run ignores the hybrid move like every move.
+    // Molecular dynamics runs no hybrid move.
     let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
     merge(
         &mut md,
         &serde_json::from_str::<serde_json::Value>(hybrid).unwrap(),
     );
-    let s = settings(&md.to_string());
-    assert_eq!(s.input.systems[0].hybrid_mc_probability, 0.0);
+    expect_error(
+        &md.to_string(),
+        "Error HybridMC !!! Molecular dynamics runs no trial moves",
+    );
 }
 
 #[test]
@@ -846,24 +831,22 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
     expect_error(
         &with(serde_json::json!({
             "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-            "MolecularDynamics": { "TimeStep": 1.0 }
+            "MolecularDynamics": { "TimeStep": 1.0 },
+            "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ]
         })),
         "Error ForceField !!! Molecular dynamics needs forces",
     );
     let mut system = kick["Systems"][0].clone();
-    system["HybridMCProbability"] = serde_json::json!(0.5);
-    system["HybridMCTimeStep"] = serde_json::json!(1.0);
-    system["HybridMCMaximumSteps"] = serde_json::json!(5);
+    system["HybridMC"] = serde_json::json!({ "TimeStep": 1.0, "MaximumSteps": 5 });
     expect_error(
         &with(serde_json::json!({ "Systems": [system] })),
-        "Error HybridMCProbability !!! The hybrid move needs forces",
+        "Error HybridMC !!! The hybrid move needs forces",
     );
 }
 
 /// `NVT` with two components and the reaction 2 A <-> B.
 const REACTIVE: &str = r#"{
-    "ReactionProbability": 0.1,
-    "Reactions": [ { "Stoichiometry": { "A": -2, "B": 1 } } ],
+    "Reactions": { "Probability": 0.1, "List": [ { "Stoichiometry": { "A": -2, "B": 1 } } ] },
     "Components": [
         { "Name": "A", "CreateNumberOfMolecules": 20, "LnQ": 1.0 },
         { "Name": "B", "CreateNumberOfMolecules": 10, "LnQ": 3.0 }
@@ -879,18 +862,15 @@ fn reactions_are_built_in_component_order_and_checked() {
     assert_eq!(ens.reactions[0].stoichiometry, vec![-2, 1]);
     assert_eq!(ens.reactions[0].trial.weight, 0.1);
     let record = s.input.record(1);
-    assert!(record.contains("ReactionProbability") && record.contains("Stoichiometry"));
-    // Off: no reaction in the record.
-    let off = settings(&nvt_with(&REACTIVE.replace("0.1", "0.0")));
-    assert!(!off.input.record(1).contains("Reactions"));
+    assert!(record.contains("\"Reactions\"") && record.contains("Stoichiometry"));
 
     for (patch, needle) in [
         (
-            r#"{ "Reactions": [ { "Stoichiometry": { "A": -2, "C": 1 } } ] }"#,
+            r#"{ "Reactions": { "List": [ { "Stoichiometry": { "A": -2, "C": 1 } } ] } }"#,
             "Error Stoichiometry !!! 'C' is no component",
         ),
         (
-            r#"{ "Reactions": [ { "Stoichiometry": { "A": -2, "B": -1 } } ] }"#,
+            r#"{ "Reactions": { "List": [ { "Stoichiometry": { "A": -2, "B": -1 } } ] } }"#,
             "Error Stoichiometry !!! A reaction needs a reactant",
         ),
         (
@@ -898,8 +878,8 @@ fn reactions_are_built_in_component_order_and_checked() {
             "Error LnQ !!! 'B' takes part in a reaction",
         ),
         (
-            r#"{ "ReactionProbability": -1.0 }"#,
-            "Error ReactionProbability !!!",
+            r#"{ "Reactions": { "Probability": -1.0 } }"#,
+            "Error Reactions.Probability !!!",
         ),
     ] {
         let mut input: serde_json::Value = serde_json::from_str(&nvt_with(REACTIVE)).unwrap();
@@ -911,10 +891,11 @@ fn reactions_are_built_in_component_order_and_checked() {
             c.remove("LnQ");
         }
         // A replaced map keeps the keys of the original: rebuild it.
-        if let Some(nu) = serde_json::from_str::<serde_json::Value>(patch).unwrap()["Reactions"][0]
-            .get("Stoichiometry")
+        if let Some(nu) =
+            serde_json::from_str::<serde_json::Value>(patch).unwrap()["Reactions"]["List"][0]
+                .get("Stoichiometry")
         {
-            input["Reactions"][0]["Stoichiometry"] = nu.clone();
+            input["Reactions"]["List"][0]["Stoichiometry"] = nu.clone();
         }
         expect_error(&input.to_string(), needle);
     }
@@ -923,8 +904,8 @@ fn reactions_are_built_in_component_order_and_checked() {
         "Error InitialBox1Fraction !!! Only the Gibbs ensemble",
     );
     expect_error(
-        &nvt_with(r#"{ "ReactionProbability": 1.0 }"#),
-        "Error Reactions !!! The reaction move needs at least one reaction",
+        &nvt_with(r#"{ "Reactions": { "List": [] } }"#),
+        "Error Reactions.List !!! The reaction move needs at least one reaction",
     );
 }
 
@@ -980,8 +961,8 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
             "Error Reaction !!! A Reaction group needs the number of one of Reactions",
         ),
         (
-            r#"{ "Systems": [ { "HybridMCProbability": 1.0, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 5 } ] }"#,
-            "Error HybridMCProbability !!! The hybrid move has no forces of fractional molecules",
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
+            "Error HybridMC !!! The hybrid move has no forces of fractional molecules",
         ),
         (
             r#"{ "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,

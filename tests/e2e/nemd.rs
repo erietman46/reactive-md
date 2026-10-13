@@ -27,7 +27,7 @@ fn nemd_runs_write_their_profile_and_result() {
             "MolecularDynamics": { "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
                 "EquilibrationThermostat": { "TimeConstant": 100.0 } },
             "Output": { "Trajectory": null },
-            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
+            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Translation": null, "Nemd": settings } ],
             "Components": [ { "CreateNumberOfMolecules": 216 } ] });
         let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
         // The thermostat held the second half of the equilibration at
@@ -86,7 +86,7 @@ fn nemd_runs_write_their_profile_and_result() {
 #[test]
 fn nemd_stops_on_a_cubic_box() {
     let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 5.0 },
-        "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] });
+        "Systems": [ { "Translation": null, "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] });
     let text = input(BASE, &patch).to_string();
     let stderr = run_failing("nemd_cubic", &text, &[]);
     assert!(

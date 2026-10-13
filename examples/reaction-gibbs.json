@@ -13,30 +13,38 @@
   "Sampling": {
     "Widom": { "Frequency": 10 }
   },
-  "GibbsVolumeChangeProbability": 0.01,
-  "GibbsMaximumVolumeChange": 1000.0,
-  "GibbsSwapProbability": 0.1,
-  "ReactionProbability": 0.1,
-  "Reactions": [
-    {
-      "Stoichiometry": {
-        "NO2": -2,
-        "N2O4": 1
-      }
-    }
-  ],
   "Systems": [
     {
       "BoxLengths": [50.0, 50.0, 50.0],
-      "TranslationProbability": 0.395,
-      "MaximumDisplacement": 1.0
+      "Translation": {
+        "Probability": 0.395,
+        "MaximumDisplacement": 1.0
+      }
     },
     {
       "BoxLengths": [50.0, 50.0, 50.0],
-      "TranslationProbability": 0.395,
-      "MaximumDisplacement": 1.0
+      "Translation": {
+        "Probability": 0.395,
+        "MaximumDisplacement": 1.0
+      }
     }
   ],
+  "GibbsVolumeChange": {
+    "Probability": 0.01,
+    "MaximumChange": 1000.0
+  },
+  "GibbsSwap": { "Probability": 0.1 },
+  "Reactions": {
+    "Probability": 0.1,
+    "List": [
+      {
+        "Stoichiometry": {
+          "NO2": -2,
+          "N2O4": 1
+        }
+      }
+    ]
+  },
   "Components": [
     {
       "Name": "NO2",

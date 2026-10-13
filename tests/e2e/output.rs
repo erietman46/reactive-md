@@ -148,7 +148,7 @@ fn the_recorded_input_holds_the_used_settings() {
         8.5
     );
     // Only the settings the run uses are recorded, none of the unused.
-    let unused = ["RestartFile", "GibbsSwapProbability"];
+    let unused = ["RestartFile", "GibbsSwap"];
     assert!(unused.iter().all(|k| recorded.get(*k).is_none()));
     assert!(recorded["Sampling"].get("DensityHistogram").is_none());
     assert!(recorded["Systems"][0].get("ExternalPressure").is_none());
@@ -270,7 +270,7 @@ fn one_format_at_a_time_and_the_switches_off() {
 
 #[test]
 fn unwrapped_positions_differ_by_whole_boxes() {
-    let patch = |unwrapped| json!({ "Output": { "Format": "CSV", "Trajectory": { "Unwrapped": unwrapped } }, "Systems": [ { "MaximumDisplacement": 2.0 } ] });
+    let patch = |unwrapped| json!({ "Output": { "Format": "CSV", "Trajectory": { "Unwrapped": unwrapped } }, "Systems": [ { "Translation": { "MaximumDisplacement": 2.0 } } ] });
     let read = |r: &Run| -> Vec<[f64; 3]> {
         let text = std::fs::read_to_string(r.dir.join("traject.xyz")).unwrap();
         let last: Vec<&str> = text.lines().collect();
@@ -385,7 +385,8 @@ fn the_final_state_group_holds_every_box() {
         "final_state_md",
         &input(
             BASE,
-            &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 } }),
+            &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 },
+                "Systems": [ { "Translation": null } ] }),
         ),
     );
     let h5 = md.h5();

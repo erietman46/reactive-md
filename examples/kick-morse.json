@@ -18,8 +18,10 @@
   "Systems": [
     {
       "BoxLengths": [50.0, 50.0, 50.0],
-      "TranslationProbability": 1.0,
-      "MaximumDisplacement": 0.5
+      "Translation": {
+        "Probability": 1.0,
+        "MaximumDisplacement": 0.5
+      }
     }
   ],
   "Components": [

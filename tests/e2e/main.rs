@@ -29,7 +29,7 @@ const BASE: &str = r#"{
     "NumberOfEquilibrationCycles": 20,
     "Output": { "EquilibrationSamples": {}, "ProductionSamples": {}, "Trajectory": {} },
     "Systems": [
-        { "BoxLengths": [17.6, 17.6, 17.6], "MaximumDisplacement": 0.5 }
+        { "BoxLengths": [17.6, 17.6, 17.6], "Translation": { "MaximumDisplacement": 0.5 } }
     ],
     "Components": [
         { "Name": "Ar", "Mass": 39.948, "CreateNumberOfMolecules": 108,

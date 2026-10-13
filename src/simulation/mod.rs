@@ -58,39 +58,42 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
         sys.max_walk_level = input.max_walk_level;
         sys.external_pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
+        let weight = |p: Option<f64>| p.unwrap_or(0.0);
         sys.translation = TrialMove::new(
-            s.translation_probability,
-            s.maximum_displacement.unwrap_or(0.0),
+            weight(s.translation.map(|t| t.probability)),
+            s.translation.map_or(0.0, |t| t.maximum_displacement),
         );
-        sys.regrow = TrialMove::new(s.regrow_probability, 0.0);
+        sys.regrow = TrialMove::new(weight(s.regrow.map(|r| r.probability)), 0.0);
         sys.hybrid_mc = TrialMove::new(
-            s.hybrid_mc_probability,
-            s.hybrid_mc_time_step.unwrap_or(0.0),
+            weight(s.hybrid_mc.map(|h| h.probability)),
+            s.hybrid_mc.map_or(0.0, |h| h.time_step),
         );
-        sys.hybrid_mc_steps = s.hybrid_mc_maximum_steps.unwrap_or(0);
-        sys.volume_change = TrialMove::new(s.volume_change_probability, s.maximum_volume_change);
+        sys.hybrid_mc_steps = s.hybrid_mc.map_or(0, |h| h.maximum_steps);
+        sys.volume_change = TrialMove::new(
+            weight(s.volume_change.map(|v| v.probability)),
+            s.volume_change.map_or(0.0, |v| v.maximum_change),
+        );
     }
     ens.gibbs_volume_change = TrialMove::new(
-        input.gibbs_volume_change_probability,
-        input.gibbs_maximum_volume_change,
+        input.gibbs_volume_change.map_or(0.0, |v| v.probability),
+        input.gibbs_volume_change.map_or(0.0, |v| v.maximum_change),
     );
-    ens.gibbs_swap = TrialMove::new(input.gibbs_swap_probability, 0.0);
+    ens.gibbs_swap = TrialMove::new(input.gibbs_swap.map_or(0.0, |g| g.probability), 0.0);
     ens.ln_q = input
         .components
         .iter()
         .map(|c| c.ln_q.unwrap_or(0.0))
         .collect();
-    ens.reactions = input
-        .reactions
-        .iter()
-        .map(|r| Reaction {
-            stoichiometry: input.stoichiometry(r),
-            trial: TrialMove::new(
-                input.reaction_probability / input.reactions.len() as f64,
-                0.0,
-            ),
-        })
-        .collect();
+    if let Some(reactions) = &input.reactions {
+        ens.reactions = reactions
+            .list
+            .iter()
+            .map(|r| Reaction {
+                stoichiometry: input.stoichiometry(r),
+                trial: TrialMove::new(reactions.probability / reactions.list.len() as f64, 0.0),
+            })
+            .collect();
+    }
     if let Some(cfc) = &input.cfc {
         // Without equilibration cycles the weights stay 0.
         let wang_landau = if cfc.wang_landau && input.number_of_equilibration_cycles > 0 {

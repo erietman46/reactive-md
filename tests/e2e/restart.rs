@@ -22,7 +22,7 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
             .collect()
     };
     let cuboid = json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1,
-        "Systems": [ { "BoxLengths": [18.6, 18.6, 37.2], "MaximumVolumeChange": 400.0 } ] });
+        "Systems": [ { "BoxLengths": [18.6, 18.6, 37.2], "VolumeChange": { "MaximumChange": 400.0 } } ] });
     let npt = run("cuboid_npt", &example("npt.json", &cuboid));
     assert_eq!(box_row(&npt, false), [18.6, 18.6, 37.2]);
     let [x, y, z] = box_row(&npt, true)[..] else {
@@ -126,7 +126,8 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
 
     // Molecular dynamics: the velocities ride along, and the initial
     // temperature of the restart is the final one of the run.
-    let md = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 } });
+    let md = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "Translation": null } ] });
     let first = run("h5_restart_md", &input(BASE, &md));
     let mut md_restart = md.clone();
     merge(&mut md_restart, &reads);
@@ -174,6 +175,7 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
             "SimulationType": "MolecularDynamics",
             "Ensemble": "NVE",
             "MolecularDynamics": { "TimeStep": 1.0 },
+            "Systems": [ { "Translation": null } ],
             "InitializeFromScratch": false
         }),
     );

@@ -18,21 +18,27 @@
     "Widom": {},
     "DensityHistogram": {}
   },
-  "GibbsVolumeChangeProbability": 0.002,
-  "GibbsMaximumVolumeChange": 27.0,
-  "GibbsSwapProbability": 1.0,
   "Systems": [
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "TranslationProbability": 0.5,
-      "MaximumDisplacement": 0.15
+      "Translation": {
+        "Probability": 0.5,
+        "MaximumDisplacement": 0.15
+      }
     },
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "TranslationProbability": 0.5,
-      "MaximumDisplacement": 0.15
+      "Translation": {
+        "Probability": 0.5,
+        "MaximumDisplacement": 0.15
+      }
     }
   ],
+  "GibbsVolumeChange": {
+    "Probability": 0.002,
+    "MaximumChange": 27.0
+  },
+  "GibbsSwap": { "Probability": 1.0 },
   "Components": [
     {
       "Name": "Verlium",

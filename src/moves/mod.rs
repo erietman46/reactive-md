@@ -12,10 +12,11 @@
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
+//! | reaction            | a random box  | `reaction.rs`            | `reaction.f` (Polat et al. 2024) |
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
-//! in the `Ensemble`. The step adjustment towards 50% acceptance is
+//! and the reactions in the `Ensemble`. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
 //! hybrid MD move adjusts its time step (its `TrialMove` `max_step`)
@@ -28,6 +29,7 @@ pub mod accept;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
 pub mod hybridmd;
+pub mod reaction;
 pub mod regrow;
 pub mod translation;
 pub mod volume_change;
@@ -121,12 +123,15 @@ pub enum Move {
     VolumeChange(usize),
     GibbsVolumeChange,
     GibbsSwap,
+    /// Reaction `r` of `Ensemble::reactions`, forward or reverse, in a
+    /// random box.
+    Reaction(usize),
 }
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
     /// the volume changes, the hybrid MD moves, the Gibbs swap, the
-    /// translations, then the regrows.
+    /// translations, the regrows, then the reactions.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
         let volume = (0..n).map(|b| {
@@ -149,6 +154,12 @@ impl Ensemble {
                 (Move::Translation, translation),
                 (Move::Regrow, regrow),
             ])
+            .chain(
+                self.reactions
+                    .iter()
+                    .enumerate()
+                    .map(|(r, reaction)| (Move::Reaction(r), reaction.trial.probability)),
+            )
             .filter(|&(_, p)| p > 0.0)
     }
 
@@ -178,6 +189,7 @@ impl Ensemble {
             Move::VolumeChange(b) => self.volume_change(b),
             Move::GibbsVolumeChange => self.gibbs_volume_change(),
             Move::GibbsSwap => self.gibbs_swap(),
+            Move::Reaction(r) => self.reaction(r),
         }
     }
 
@@ -200,6 +212,9 @@ impl Ensemble {
         }
         self.gibbs_volume_change.reset_counts();
         self.gibbs_swap.reset_counts();
+        for reaction in &mut self.reactions {
+            reaction.trial.reset_counts();
+        }
     }
 
     /// Ensure fresh neighbor lists of box `isys` for its translations
@@ -268,7 +283,7 @@ mod tests {
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
                 Move::Regrow => counts[4] += 1,
-                other @ (Move::VolumeChange(_) | Move::HybridMd(1..)) => {
+                other @ (Move::VolumeChange(_) | Move::HybridMd(1..) | Move::Reaction(_)) => {
                     panic!("{other:?} has no weight")
                 }
             }

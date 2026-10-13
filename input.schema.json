@@ -141,6 +141,19 @@
       "format": "uint32",
       "minimum": 0
     },
+    "ReactionProbability": {
+      "description": "The weight of the reaction move (MonteCarlo, every ensemble): one\nof `Reactions`, picked uniformly, runs forward or reverse in a\nrandom box - its reactants removed, its products inserted at\nrandom positions (the reaction ensemble; Polat et al., Fluid\nPhase Equilib. 582, 114084, 2024). Default 0.",
+      "type": "number",
+      "format": "double",
+      "default": 0.0
+    },
+    "Reactions": {
+      "description": "The chemical reactions of the reaction move. Every component\ntaking part needs its `LnQ`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReactionInput"
+      }
+    },
     "RescaleFrequency": {
       "description": "The equilibration cycles between two velocity rescalings.\nDefault 10.",
       "type": "integer",
@@ -275,6 +288,14 @@
         },
         "InitialDimerFraction": {
           "description": "Kick potentials: the fraction of the initial particles bound in\ndimers (0 to 1); absent: the ideal monomer-dimer equilibrium.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "LnQ": {
+          "description": "`ln(q / Lambda^3)` with `Lambda` in Angstrom: the logarithm of the\nisolated-molecule partition function without its translational\npart over the cubed de Broglie wavelength, at\n`ExternalTemperature` (the `ln[Q]` of Polat et al.; e.g. NO2\n`110983.613 / T + 16.403`, N2O4 `228591.177 / T + 23.218`).\nNeeded by the components of `Reactions`; the Widom chemical\npotential includes `-kT LnQ`. Absent: 0.",
           "type": [
             "number",
             "null"
@@ -531,6 +552,24 @@
         "WangFrenkel",
         "KickMorse",
         "KickWF"
+      ]
+    },
+    "ReactionInput": {
+      "description": "One chemical reaction of the reaction move.",
+      "type": "object",
+      "properties": {
+        "Stoichiometry": {
+          "description": "The stoichiometric coefficient of every component taking part,\nby name: reactants negative, products positive, e.g. `{ \"NO2\":\n-2, \"N2O4\": 1 }` for 2 NO2 <-> N2O4.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Stoichiometry"
       ]
     },
     "SimulationType": {

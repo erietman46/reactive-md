@@ -691,6 +691,10 @@ fn example_inputs_validate() {
             "nemd-tconductivity",
             include_str!("../../examples/nemd-tconductivity.json"),
         ),
+        (
+            "reaction-gibbs",
+            include_str!("../../examples/reaction-gibbs.json"),
+        ),
     ] {
         let input: SimulationInput =
             serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -745,5 +749,69 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
     expect_error(
         &with(serde_json::json!({ "Systems": [system] })),
         "Error HybridMCProbability !!! The hybrid move needs forces",
+    );
+}
+
+/// `NVT` with two components and the reaction 2 A <-> B.
+const REACTIVE: &str = r#"{
+    "ReactionProbability": 0.1,
+    "Reactions": [ { "Stoichiometry": { "A": -2, "B": 1 } } ],
+    "Components": [
+        { "Name": "A", "CreateNumberOfMolecules": 20, "LnQ": 1.0 },
+        { "Name": "B", "CreateNumberOfMolecules": 10, "LnQ": 3.0 }
+    ]
+}"#;
+
+#[test]
+fn reactions_are_built_in_component_order_and_checked() {
+    let s = settings(&nvt_with(REACTIVE));
+    let ens = crate::simulation::build_ensemble(&s, 1);
+    assert_eq!(ens.ln_q, vec![1.0, 3.0]);
+    assert_eq!(ens.reactions.len(), 1);
+    assert_eq!(ens.reactions[0].stoichiometry, vec![-2, 1]);
+    assert_eq!(ens.reactions[0].trial.probability, 0.1);
+    let record = s.input.record(1);
+    assert!(record.contains("ReactionProbability") && record.contains("Stoichiometry"));
+    // Off: no reaction in the record.
+    let off = settings(&nvt_with(&REACTIVE.replace("0.1", "0.0")));
+    assert!(!off.input.record(1).contains("Reactions"));
+
+    for (patch, needle) in [
+        (
+            r#"{ "Reactions": [ { "Stoichiometry": { "A": -2, "C": 1 } } ] }"#,
+            "Error Stoichiometry !!! 'C' is no component",
+        ),
+        (
+            r#"{ "Reactions": [ { "Stoichiometry": { "A": -2, "B": -1 } } ] }"#,
+            "Error Stoichiometry !!! A reaction needs a reactant",
+        ),
+        (
+            r#"{ "Components": [ {}, { "LnQ": null } ] }"#,
+            "Error LnQ !!! 'B' takes part in a reaction",
+        ),
+        (
+            r#"{ "ReactionProbability": -1.0 }"#,
+            "Error ReactionProbability !!!",
+        ),
+    ] {
+        let mut input: serde_json::Value = serde_json::from_str(&nvt_with(REACTIVE)).unwrap();
+        merge(&mut input, &serde_json::from_str(patch).unwrap());
+        // `null` drops the key (an absent LnQ).
+        if let Some(c) = input["Components"][1].as_object_mut()
+            && c.get("LnQ").is_some_and(serde_json::Value::is_null)
+        {
+            c.remove("LnQ");
+        }
+        // A replaced map keeps the keys of the original: rebuild it.
+        if let Some(nu) = serde_json::from_str::<serde_json::Value>(patch).unwrap()["Reactions"][0]
+            .get("Stoichiometry")
+        {
+            input["Reactions"][0]["Stoichiometry"] = nu.clone();
+        }
+        expect_error(&input.to_string(), needle);
+    }
+    expect_error(
+        &nvt_with(r#"{ "ReactionProbability": 1.0 }"#),
+        "Error Reactions !!! The reaction move needs at least one reaction",
     );
 }

@@ -73,7 +73,9 @@ impl ForceField {
 
     /// The pair force field of two species: Lorentz-Berthelot,
     /// `epsilon_ij = sqrt(epsilon_i epsilon_j)`, `sigma_ij = (sigma_i +
-    /// sigma_j)/2` and the smaller of the two cut-off radii.
+    /// sigma_j)/2` and the mean of the two cut-off radii (cut-offs of
+    /// `k sigma_i` combine to `k sigma_ij`, as in the reaction/Gibbs
+    /// code of Polat et al.).
     ///
     /// # Panics
     ///
@@ -81,7 +83,11 @@ impl ForceField {
     /// different Kick potentials.
     pub fn combine(a: &ForceField, b: &ForceField) -> ForceField {
         let mix = |e1: f64, s1: f64, c1: f64, e2: f64, s2: f64, c2: f64| {
-            ((e1 * e2).sqrt(), f64::midpoint(s1, s2), c1.min(c2))
+            (
+                (e1 * e2).sqrt(),
+                f64::midpoint(s1, s2),
+                f64::midpoint(c1, c2),
+            )
         };
         match (a, b) {
             (ForceField::LennardJones(x), ForceField::LennardJones(y)) => {
@@ -186,7 +192,7 @@ mod tests {
             ),
         ] {
             let pair = ForceField::combine(&a, &b);
-            assert_eq!(pair, ctor(6.0, 2.0, 2.5));
+            assert_eq!(pair, ctor(6.0, 2.0, 2.75));
             assert_eq!(pair, ForceField::combine(&b, &a));
             assert_eq!(ForceField::combine(&a, &a), a);
         }
@@ -213,6 +219,6 @@ mod tests {
         assert_eq!(table[0][1], table[1][0]);
         let mixed = ForceField::combine(&components[0].force_field, &components[1].force_field);
         assert_eq!(table[0][1], mixed.kernel());
-        assert_eq!(table[0][1].cutoff(), 8.5);
+        assert_eq!(table[0][1].cutoff(), 8.75);
     }
 }

@@ -59,8 +59,10 @@ impl Widom {
 
     /// Two rows per box, `statistic` `mean` (the stage) and `std` (its
     /// standard error over the blocks): `box`, then per component
-    /// `mu_<name>_K` (the chemical potential), `mu_excess_<name>_K` and
-    /// `mu_ideal_<name>_K`.
+    /// `mu_<name>_K` (the chemical potential: ideal plus excess minus
+    /// `kT LnQ`), `mu_excess_<name>_K` and `mu_ideal_<name>_K`, then per
+    /// reaction `sum_nu_mu_reaction<r>_K`, `sum_i nu_i mu_i` (0 at
+    /// chemical equilibrium).
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names = vec!["box".to_string()];
         for c in &ens.components {
@@ -68,20 +70,34 @@ impl Widom {
                 names.push(format!("{part}_{}_K", c.name));
             }
         }
+        for r in 1..=ens.reactions.len() {
+            names.push(format!("sum_nu_mu_reaction{r}_K"));
+        }
         let mut table = Table::new(&names, &["box"]).labelled("statistic");
         let kt = 1.0 / ens.beta;
         for (b, blocks) in self.blocks.iter().enumerate() {
             let (mean, error) = mean_and_error(blocks, |_, sums| {
                 let volume = sums[0];
-                sums[1..]
+                let mut values: Vec<f64> = sums[1..]
                     .chunks(3)
-                    .flat_map(|species| {
+                    .zip(&ens.ln_q)
+                    .flat_map(|(species, ln_q)| {
                         let [weights, insertions, npart] = [species[0], species[1], species[2]];
                         let mu = -kt * (weights / insertions).ln();
                         let ideal = kt * (npart / volume).ln();
-                        [mu, mu - ideal, ideal]
+                        [mu - kt * ln_q, mu - ideal, ideal]
                     })
-                    .collect()
+                    .collect();
+                for reaction in &ens.reactions {
+                    let sum = reaction
+                        .stoichiometry
+                        .iter()
+                        .enumerate()
+                        .map(|(s, &nu)| f64::from(nu) * values[3 * s])
+                        .sum();
+                    values.push(sum);
+                }
+                values
             });
             let id = (b + 1) as f64;
             table.push_labelled_row("mean", &[&[id], mean.as_slice()].concat());

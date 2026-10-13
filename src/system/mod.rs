@@ -169,7 +169,7 @@ impl System {
     }
 
     /// The largest cut-off of the species pairs; no pair's cut-off
-    /// exceeds it (Lorentz-Berthelot takes the smaller one).
+    /// exceeds it (Lorentz-Berthelot takes the mean).
     pub fn max_cutoff(&self) -> f64 {
         self.pair_potentials
             .iter()

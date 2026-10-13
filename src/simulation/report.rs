@@ -219,6 +219,13 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
         &ens.gibbs_volume_change,
     );
     push("gibbs_swap", "all".to_string(), &ens.gibbs_swap);
+    for (r, reaction) in ens.reactions.iter().enumerate() {
+        push(
+            &format!("reaction_{}", r + 1),
+            "all".to_string(),
+            &reaction.trial,
+        );
+    }
     print!("{}", aligned(&rows));
 
     let attempted: u64 = ens
@@ -226,6 +233,7 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
         .iter()
         .flat_map(|s| [s.translation, s.regrow, s.volume_change])
         .chain([ens.gibbs_volume_change, ens.gibbs_swap])
+        .chain(ens.reactions.iter().map(|r| r.trial))
         .map(|m| m.attempted)
         .sum();
     println!();

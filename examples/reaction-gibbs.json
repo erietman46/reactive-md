@@ -1,0 +1,72 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Description": "The reactive NO2/N2O4 mixture (2 NO2 <-> N2O4) in the combined reaction/Gibbs ensemble at 400 K: system 1 of Polat et al., Fluid Phase Equilib. 582, 114084 (2024), single LJ sites, LnQ from their Eqs. 11-12; their Table 3: P = 5495 kPa and sum nu mu = 0 in both boxes",
+  "Ensemble": "Gibbs",
+  "ExternalTemperature": 400.0,
+  "NumberOfCycles": 50000,
+  "NumberOfEquilibrationCycles": 20000,
+  "WriteWidom": true,
+  "WidomFrequency": 10,
+  "GibbsVolumeChangeProbability": 0.01,
+  "GibbsMaximumVolumeChange": 1000.0,
+  "GibbsSwapProbability": 0.1,
+  "ReactionProbability": 0.1,
+  "Reactions": [
+    {
+      "Stoichiometry": {
+        "NO2": -2,
+        "N2O4": 1
+      }
+    }
+  ],
+  "Systems": [
+    {
+      "BoxLengths": [
+        50.0,
+        50.0,
+        50.0
+      ],
+      "TranslationProbability": 0.395,
+      "MaximumDisplacement": 1.0
+    },
+    {
+      "BoxLengths": [
+        50.0,
+        50.0,
+        50.0
+      ],
+      "TranslationProbability": 0.395,
+      "MaximumDisplacement": 1.0
+    }
+  ],
+  "Components": [
+    {
+      "Name": "NO2",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 500,
+      "LnQ": 293.862032,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 262.17,
+          "Sigma": 3.727,
+          "Cutoff": 9.3175
+        }
+      }
+    },
+    {
+      "Name": "N2O4",
+      "Mass": 92.011,
+      "CreateNumberOfMolecules": 250,
+      "LnQ": 594.695943,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 445.0,
+          "Sigma": 4.45,
+          "Cutoff": 11.125
+        }
+      }
+    }
+  ]
+}

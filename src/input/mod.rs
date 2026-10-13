@@ -222,6 +222,17 @@ pub struct SimulationInput {
     /// one box to the other. Default 0.
     #[serde(default)]
     pub gibbs_swap_probability: f64,
+    /// The weight of the reaction move (MonteCarlo, every ensemble): one
+    /// of `Reactions`, picked uniformly, runs forward or reverse in a
+    /// random box - its reactants removed, its products inserted at
+    /// random positions (the reaction ensemble; Polat et al., Fluid
+    /// Phase Equilib. 582, 114084, 2024). Default 0.
+    #[serde(default)]
+    pub reaction_probability: f64,
+    /// The chemical reactions of the reaction move. Every component
+    /// taking part needs its `LnQ`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<ReactionInput>,
     /// The boxes: two for Gibbs, one otherwise.
     pub systems: Vec<SystemInput>,
     /// The particle species.
@@ -373,10 +384,29 @@ pub struct ComponentInput {
     /// dimers (0 to 1); absent: the ideal monomer-dimer equilibrium.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_dimer_fraction: Option<f64>,
+    /// `ln(q / Lambda^3)` with `Lambda` in Angstrom: the logarithm of the
+    /// isolated-molecule partition function without its translational
+    /// part over the cubed de Broglie wavelength, at
+    /// `ExternalTemperature` (the `ln[Q]` of Polat et al.; e.g. NO2
+    /// `110983.613 / T + 16.403`, N2O4 `228591.177 / T + 23.218`).
+    /// Needed by the components of `Reactions`; the Widom chemical
+    /// potential includes `-kT LnQ`. Absent: 0.
+    #[serde(default, rename = "LnQ", skip_serializing_if = "Option::is_none")]
+    pub ln_q: Option<f64>,
     /// The pair potential; absent: Lennard-Jones with epsilon 1 K,
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
+}
+
+/// One chemical reaction of the reaction move.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct ReactionInput {
+    /// The stoichiometric coefficient of every component taking part,
+    /// by name: reactants negative, products positive, e.g. `{ "NO2":
+    /// -2, "N2O4": 1 }` for 2 NO2 <-> N2O4.
+    pub stoichiometry: std::collections::BTreeMap<String, i32>,
 }
 
 /// The format of a coordinate file from its extension: `.xyz`,
@@ -549,6 +579,7 @@ impl SimulationInput {
             ),
             ("GibbsMaximumVolumeChange", self.gibbs_maximum_volume_change),
             ("GibbsSwapProbability", self.gibbs_swap_probability),
+            ("ReactionProbability", self.reaction_probability),
         ] {
             if value.is_nan() || value < 0.0 {
                 return Err(format!("Error {key} !!! Must not be negative"));
@@ -640,6 +671,7 @@ impl SimulationInput {
                 "Error GibbsMaximumVolumeChange !!! At most 40% of the smaller box volume {smallest} A^3"
             ));
         }
+        self.validate_reactions()?;
         if !md && self.normalized().move_weight() <= 0.0 {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());
         }
@@ -699,6 +731,48 @@ impl SimulationInput {
         Ok(())
     }
 
+    /// Check `Reactions`, `ReactionProbability` and `LnQ`.
+    fn validate_reactions(&self) -> Result<(), String> {
+        if self.reaction_probability > 0.0 && self.reactions.is_empty() {
+            return Err(
+                "Error Reactions !!! The reaction move needs at least one reaction".to_string(),
+            );
+        }
+        for comp in &self.components {
+            if comp.ln_q.is_some_and(|q| !q.is_finite()) {
+                return Err(format!("Error LnQ !!! '{}': must be finite", comp.name));
+            }
+        }
+        for reaction in &self.reactions {
+            let nu = &reaction.stoichiometry;
+            if !(nu.values().any(|&n| n < 0) && nu.values().any(|&n| n > 0)) {
+                return Err("Error Stoichiometry !!! A reaction needs a reactant (negative) and a product (positive)".to_string());
+            }
+            for name in nu.keys() {
+                let comp = self
+                    .components
+                    .iter()
+                    .find(|c| &c.name == name)
+                    .ok_or_else(|| format!("Error Stoichiometry !!! '{name}' is no component"))?;
+                if comp.ln_q.is_none() {
+                    return Err(format!(
+                        "Error LnQ !!! '{name}' takes part in a reaction and needs its LnQ"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The stoichiometric coefficients of reaction `reaction` per
+    /// component (0 for the components not taking part).
+    pub fn stoichiometry(&self, reaction: &ReactionInput) -> Vec<i32> {
+        self.components
+            .iter()
+            .map(|c| reaction.stoichiometry.get(&c.name).copied().unwrap_or(0))
+            .collect()
+    }
+
     /// This input with the moves the run does not run switched off.
     fn normalized(&self) -> SimulationInput {
         let mut input = self.clone();
@@ -712,6 +786,7 @@ impl SimulationInput {
             }
             input.gibbs_volume_change_probability = 0.0;
             input.gibbs_swap_probability = 0.0;
+            input.reaction_probability = 0.0;
         } else {
             if kind != EnsembleKind::Npt {
                 for sys in &mut input.systems {
@@ -739,6 +814,7 @@ impl SimulationInput {
             .sum::<f64>()
             + self.gibbs_volume_change_probability
             + self.gibbs_swap_probability
+            + self.reaction_probability
     }
 
     /// The input record of a run with the random seed `seed`: this input
@@ -775,6 +851,14 @@ impl SimulationInput {
                 .as_object_mut()
                 .expect("the input is an object")
                 .remove("GibbsSwapProbability");
+        }
+        if input.reaction_probability == 0.0 {
+            for key in ["ReactionProbability", "Reactions"] {
+                value
+                    .as_object_mut()
+                    .expect("the input is an object")
+                    .remove(key);
+            }
         }
         // Molecular dynamics runs no trial move and no step adjustment;
         // MonteCarlo runs no time steps.

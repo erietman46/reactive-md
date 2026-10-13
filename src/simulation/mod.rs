@@ -26,6 +26,7 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
+use crate::moves::reaction::Reaction;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
 use crate::system::{Ensemble, Particle};
@@ -66,6 +67,22 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         input.gibbs_maximum_volume_change,
     );
     ens.gibbs_swap = TrialMove::new(input.gibbs_swap_probability, 0.0);
+    ens.ln_q = input
+        .components
+        .iter()
+        .map(|c| c.ln_q.unwrap_or(0.0))
+        .collect();
+    ens.reactions = input
+        .reactions
+        .iter()
+        .map(|r| Reaction {
+            stoichiometry: input.stoichiometry(r),
+            trial: TrialMove::new(
+                input.reaction_probability / input.reactions.len() as f64,
+                0.0,
+            ),
+        })
+        .collect();
     // ran_uniform.f draws ten numbers when it starts; so does the port,
     // which keeps the FORTRAN random stream.
     for _ in 0..10 {

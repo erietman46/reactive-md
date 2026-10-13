@@ -18,6 +18,10 @@ Monte Carlo ensemble. On top of NVE it runs reverse non-equilibrium
 molecular dynamics (`Nemd`): the shear viscosity by the momentum
 exchange of Müller-Plathe and the thermal conductivity by the enhanced
 heat exchange (eHEX), as LAMMPS `fix viscosity` and `fix ehex`.
+Chemical reactions run as trial moves (`ReactionProbability`): the
+reaction ensemble, alone or combined with the Gibbs ensemble, as in
+the code of Polat et al. for the NO2/N2O4 dimerization
+([reactions](#reactions)).
 
 ## Usage
 
@@ -116,6 +120,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
+| `ReactionProbability` | run | 0 | one of `Reactions` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
@@ -132,6 +137,7 @@ production of the box, NVE; see [NEMD](#nemd)).
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration, spread over the boxes by volume |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
+| `LnQ` | 0 | `ln(q / Lambda^3)` with `Lambda` in A at `ExternalTemperature` (required by the components of `Reactions`; see [reactions](#reactions)) |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
 
 | `Potential` | `Parameters` (* optional) |
@@ -141,8 +147,9 @@ production of the box, NVE; see [NEMD](#nemd)).
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
 
-Mixtures combine with the Lorentz-Berthelot rules and need one potential
-type. The Kick potentials ("Potential 1" of the pair potential explorer)
+Mixtures combine with the Lorentz-Berthelot rules (the cut-off of an
+unlike pair is the mean of the two, so cut-offs of `k Sigma` combine to
+`k Sigma_ij`) and need one potential type. The Kick potentials ("Potential 1" of the pair potential explorer)
 join a bond well (Morse or Wang-Frenkel, minimum `-BondDepth` at
 `BondDistance`) and a Wang-Frenkel dispersion well (`Epsilon`, `Sigma`,
 `Cutoff`) through a barrier (`BarrierHeight` at `BarrierSigma`) with C²
@@ -160,6 +167,43 @@ configuration places separated monomers and dimers (the ideal
 monomer-dimer equilibrium, or `InitialDimerFraction`).
 [kick-coordination.md](kick-coordination.md) explains how the Monte
 Carlo moves update the coordination numbers and the penalty energy.
+
+### Reactions
+
+`Reactions` lists the chemical reactions of the reaction move, each by
+the stoichiometric coefficients of the components taking part
+(reactants negative, products positive):
+
+```json
+"ReactionProbability": 0.10,
+"Reactions": [ { "Stoichiometry": { "NO2": -2, "N2O4": 1 } } ]
+```
+
+A reaction trial picks one reaction uniformly, the direction (50%
+each) and a box at random, removes random reactant particles and
+inserts the products at random positions; too few reactants in the box
+is a rejected trial. It is accepted with (Johnson, Panagiotopoulos and
+Gubbins, Mol. Phys. 81, 717, 1994; Polat et al., Fluid Phase Equilib.
+582, 114084, 2024, Eq. 9)
+
+```text
+acc = min(1, prod_i N_i! / (N_i + nu_i)! * (V q_i / Lambda_i^3)^nu_i * exp(-beta dU))
+```
+
+with `nu_i` the coefficients of the direction run and `N_i` the counts
+of the box. `LnQ` is `ln(q_i / Lambda_i^3)` of a component (`q_i` the
+isolated-molecule partition function without its translational part,
+`Lambda_i` the de Broglie wavelength in A) at `ExternalTemperature`: it
+sets the ideal-gas equilibrium constant `K_IG = prod_i (q_i /
+Lambda_i^3)^nu_i`. Polat et al. fit NO2 and N2O4 as `LnQ = 110983.613 /
+T + 16.403` and `228591.177 / T + 23.218`. With `WriteWidom` the
+chemical potential `mu_<name>_K` includes `-kT LnQ`, and the `widom`
+table adds `sum_nu_mu_reaction<r>_K`, `sum_i nu_i mu_i` per box (0 at
+chemical equilibrium). The move counts are the `reaction_<r>` rows of
+the move report. A Kick run (single component) has no reactions.
+[examples/reaction-gibbs.json](examples/reaction-gibbs.json) is system
+1 of Polat et al. at 400 K (single LJ sites for NO2 and N2O4, their
+moves: 79% translations, 10% swaps, 1% volume changes, 10% reactions).
 
 ### NEMD
 
@@ -238,7 +282,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | File | Content |
 |------|---------|
 | `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
-| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `npart`, then (Kick) `coordination` (the mean per particle: summed coordination over summed particles), then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
+| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `npart`, then (Kick) `coordination` (the mean per particle: summed coordination over summed particles), then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K` (with `-kT LnQ`), `mu_excess_<name>_K`, `mu_ideal_<name>_K`, then `sum_nu_mu_reaction<r>_K` per reaction) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
@@ -427,7 +471,7 @@ src/
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator, the velocity rescaling
-├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
+├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow, reaction.rs the reaction move); accept.rs the Metropolis test (accept.f)
 ├── sampling/          averages, widom, radial, density_histogram; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
@@ -449,7 +493,8 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   coordination), its running energy, its forces (MD), its neighbor
   lists and the moves within it; the `Ensemble` holds the boxes, the
   components, the temperature, the RNG, whether the run is molecular
-  dynamics, and the moves between boxes.
+  dynamics, the moves between boxes, and the reactions with the
+  `LnQ` of every component.
 - **Potentials.** Every potential is a parameter struct and a
   precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
   Wang-Frenkel) `forces_virial_energy(r2)`; a table of kernels per
@@ -481,7 +526,9 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   full scan, whichever is valid and pays (capped by `MaxWalkLevel`). The
   lists are derived state: a skin keeps them valid across trial moves,
   accepted moves and volume changes spend its budget, Gibbs swaps
-  update the grid in O(1), and a list whose sphere covers too
+  and accepted reactions update the grid in O(1) (a reaction computes
+  its energy change from probes and pair corrections without touching
+  the box, so a rejected one keeps the list), and a list whose sphere covers too
   much of the box is not built. The start and end energy checks use the
   full scan.
 - **Positions.** Positions stay in the primary box; every particle

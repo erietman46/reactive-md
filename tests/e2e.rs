@@ -269,6 +269,21 @@ fn npt_and_gibbs_change_their_volumes() {
 }
 
 #[test]
+fn reactions_conserve_the_atoms_and_report_the_reaction_balance() {
+    let short = json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1,
+        "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] }, { "BoxLengths": [30.0, 30.0, 30.0] } ],
+        "Components": [ { "CreateNumberOfMolecules": 100 }, { "CreateNumberOfMolecules": 50 } ] });
+    let run = run("reaction", &example("reaction-gibbs.json", &short));
+    let (no2, n2o4) = (run.report_row("npart_NO2"), run.report_row("npart_N2O4"));
+    let dimers: f64 = n2o4.iter().sum();
+    assert_eq!(no2.iter().sum::<f64>() + 2.0 * dimers, 200.0);
+    assert!(dimers != 50.0, "the reactions changed the composition");
+    assert!(run.stdout.contains("reaction_1"), "{}", run.stdout);
+    let header = run.csv("widom.production.csv").0;
+    assert_eq!(header.last().unwrap(), "sum_nu_mu_reaction1_K");
+}
+
+#[test]
 fn a_cuboid_box_keeps_its_shape_and_restarts() {
     // An NPT run in a box twice as long along z: the volume changes scale
     // every edge alike, and a restart from output.h5 takes back all three.

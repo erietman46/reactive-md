@@ -206,7 +206,7 @@ Every output has a switch and a frequency:
 | Key | Default | Output |
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
-| `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N cycles of each stage after the line of its cycle 0 |
+| `PrintFrequency` | 10000 | stdout: the block averages of density, energy and pressure (Gibbs: and particles per box), one line per N cycles of each stage after the line of its cycle 0 |
 | `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`; per box with `_1`/`_2` in Gibbs) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
@@ -306,8 +306,9 @@ The stdout report has the sections:
 - `Equilibration` and `Production`, each as the stage runs: the line of
   its cycle 0 (the state the stage starts from), then one line per
   `PrintFrequency` cycles and one for a last partial block - the cycle,
-  counted from 0 per stage, then per box the mean density, energy,
-  virial and pressure of those cycles (MD: and the mean temperature);
+  counted from 0 per stage, then per box the mean density, energy and
+  pressure of those cycles (MD: and the mean temperature; Gibbs: and the
+  mean number of particles);
 - `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
   adjusted (MD: the time step throughput);

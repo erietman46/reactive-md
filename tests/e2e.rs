@@ -578,7 +578,6 @@ fn every_stage_prints_block_averages() {
             "cycle",
             "density_box1_kg_per_m3",
             "energy_box1_K",
-            "virial_box1_K",
             "pressure_box1_Pa"
         ]
     );

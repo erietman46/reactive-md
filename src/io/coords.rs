@@ -38,16 +38,30 @@ impl FileFormat {
         }
     }
 
-    fn of(path: &str) -> Result<FormatKind, String> {
+    /// The format of the coordinate file `path`; `hdf5`: whether an
+    /// HDF5 file is one (a restart file).
+    ///
+    /// # Errors
+    ///
+    /// An unknown extension, or an HDF5 file without `hdf5`: the reason,
+    /// without the `Error <key> !!!` prefix.
+    pub fn checked(path: &str, hdf5: bool) -> Result<FileFormat, String> {
         match FileFormat::from_path(path) {
-            Some(FileFormat::Xyz) => Ok(FormatKind::XYZ),
-            Some(FileFormat::Pdb) => Ok(FormatKind::PDB),
-            Some(FileFormat::Hdf5) => Err(format!(
-                "Error Format !!! '{path}' is the HDF5 output of a run; only a RestartFile reads it"
+            Some(FileFormat::Hdf5) if !hdf5 => Err(format!(
+                "'{path}' is the HDF5 output of a run; only RestartFile reads one"
             )),
+            Some(format) => Ok(format),
             None => Err(format!(
-                "Error Format !!! '{path}' needs the extension .xyz, .extxyz or .pdb"
+                "'{path}' needs the extension .xyz, .extxyz or .pdb"
             )),
+        }
+    }
+
+    fn of(path: &str) -> Result<FormatKind, String> {
+        match FileFormat::checked(path, false).map_err(|e| format!("Error Format !!! {e}"))? {
+            FileFormat::Xyz => Ok(FormatKind::XYZ),
+            FileFormat::Pdb => Ok(FormatKind::PDB),
+            FileFormat::Hdf5 => unreachable!("an HDF5 file is no coordinate file"),
         }
     }
 }

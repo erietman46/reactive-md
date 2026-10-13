@@ -546,15 +546,16 @@ pub struct ReactionInput {
 /// `Error <key> !!! ...` for an unknown extension, or an HDF5 file
 /// where no restart is read.
 fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
-    let format = FileFormat::from_path(path).ok_or_else(|| {
-        format!("Error {key} !!! '{path}' needs the extension .xyz, .extxyz or .pdb")
-    })?;
-    if format == FileFormat::Hdf5 && key != "RestartFile" {
-        return Err(format!(
-            "Error {key} !!! '{path}' is the HDF5 output of a run; only RestartFile reads one"
-        ));
+    FileFormat::checked(path, key == "RestartFile").map_err(|e| format!("Error {key} !!! {e}"))
+}
+
+/// `Error <key> !!! Must not be negative` for the first `(key, value)`
+/// that is negative or NaN.
+fn non_negative(values: &[(&str, f64)]) -> Result<(), String> {
+    match values.iter().find(|(_, v)| v.is_nan() || *v < 0.0) {
+        Some((key, _)) => Err(format!("Error {key} !!! Must not be negative")),
+        None => Ok(()),
     }
-    Ok(format)
 }
 
 impl SimulationInput {
@@ -735,7 +736,7 @@ impl SimulationInput {
         if self.write_trajectory {
             file_format("TrajectoryFile", &self.trajectory_file)?;
         }
-        for (key, value) in [
+        non_negative(&[
             (
                 "GibbsVolumeChangeProbability",
                 self.gibbs_volume_change_probability,
@@ -743,11 +744,7 @@ impl SimulationInput {
             ("GibbsMaximumVolumeChange", self.gibbs_maximum_volume_change),
             ("GibbsSwapProbability", self.gibbs_swap_probability),
             ("ReactionProbability", self.reaction_probability),
-        ] {
-            if value.is_nan() || value < 0.0 {
-                return Err(format!("Error {key} !!! Must not be negative"));
-            }
-        }
+        ])?;
 
         let max_cutoff = self
             .components
@@ -770,30 +767,22 @@ impl SimulationInput {
             if kind == EnsembleKind::Gibbs && sys.external_pressure != 0.0 {
                 return Err("Error ExternalPressure !!! Not an input of the Gibbs ensemble: the total volume is fixed and the boxes reach equal pressure".to_string());
             }
-            for (key, value) in [
+            non_negative(&[
                 ("ExternalPressure", sys.external_pressure),
                 ("HybridMCProbability", sys.hybrid_mc_probability),
                 ("VolumeChangeProbability", sys.volume_change_probability),
                 ("MaximumVolumeChange", sys.maximum_volume_change),
-            ] {
-                if value.is_nan() || value < 0.0 {
-                    return Err(format!("Error {key} !!! Must not be negative"));
-                }
-            }
+            ])?;
             if !md {
                 let displacement = sys.maximum_displacement.ok_or_else(|| {
                     "Error MaximumDisplacement !!! MonteCarlo needs the maximum displacement of the translations"
                         .to_string()
                 })?;
-                for (key, value) in [
+                non_negative(&[
                     ("TranslationProbability", sys.translation_probability),
                     ("MaximumDisplacement", displacement),
                     ("RegrowProbability", sys.regrow_probability),
-                ] {
-                    if value.is_nan() || value < 0.0 {
-                        return Err(format!("Error {key} !!! Must not be negative"));
-                    }
-                }
+                ])?;
                 if displacement > max_cutoff {
                     return Err(format!(
                         "Error MaximumDisplacement !!! At most the cut-off {max_cutoff} A"
@@ -961,22 +950,16 @@ impl SimulationInput {
         if self.is_md() {
             return Err("Error CFC !!! The CFC moves need MonteCarlo".to_string());
         }
-        for (key, value) in [
+        non_negative(&[
             ("LambdaProbability", cfc.lambda_probability),
             ("HybridProbability", cfc.hybrid_probability),
-        ] {
-            if value.is_nan() || value < 0.0 {
-                return Err(format!("Error {key} !!! Must not be negative"));
-            }
-        }
+            ("WangLandauModification", cfc.wang_landau_modification),
+        ])?;
         if !((0.0..=1.0).contains(&cfc.swap_switch)
             && (0.0..=1.0).contains(&cfc.change_switch)
             && cfc.swap_switch <= cfc.change_switch)
         {
             return Err("Error SwapSwitch !!! SwapSwitch and ChangeSwitch lie between 0 and 1, SwapSwitch not above ChangeSwitch".to_string());
-        }
-        if cfc.wang_landau_modification.is_nan() || cfc.wang_landau_modification < 0.0 {
-            return Err("Error WangLandauModification !!! Must not be negative".to_string());
         }
         if cfc.wang_landau_reduction.is_nan() || cfc.wang_landau_reduction < 1.0 {
             return Err("Error WangLandauReduction !!! At least 1".to_string());

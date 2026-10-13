@@ -76,6 +76,11 @@ pub struct Cfc {
     pub learning: bool,
 }
 
+/// The (box, step) blocks of a weight function: box 0 or 1 (at most two
+/// boxes) times step 0 or 1 (reactants, products), see
+/// [`Fractional::index`].
+const WEIGHT_BLOCKS: usize = 4;
+
 /// One fractional group, its weight function and its move counts.
 #[derive(Debug, Clone)]
 pub struct Fractional {
@@ -116,10 +121,14 @@ impl Fractional {
             lambda: 0.5 / bins as f64,
             step: 0,
             bins,
-            weight: vec![0.0; 4 * bins],
-            weight_prev: vec![0.0; 4 * bins],
-            histogram: vec![0.0; 4 * bins],
+            weight: vec![0.0; WEIGHT_BLOCKS * bins],
+            weight_prev: vec![0.0; WEIGHT_BLOCKS * bins],
+            histogram: vec![0.0; WEIGHT_BLOCKS * bins],
             fmod,
+            // These count the trials and hold the lambda step; their
+            // `probability` is not read: the CFC settings
+            // (`Cfc::lambda_probability`, `Cfc::hybrid_probability`)
+            // weigh the moves.
             lambda_move: TrialMove::new(1.0, max_lambda_change),
             swap: TrialMove::new(1.0, 0.0),
             change: TrialMove::new(1.0, 0.0),

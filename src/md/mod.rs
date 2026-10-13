@@ -6,4 +6,4 @@
 
 pub mod kinetic;
 pub mod nve_verlet;
-pub mod svr;
+pub mod nvt_svr;

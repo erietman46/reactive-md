@@ -36,13 +36,13 @@
 //!   averages widom radial radial_long density_histogram diffusion lambda cfc nemd_profile nemd
 //!                           one 1-D dataset per column
 //!   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A
-//!                           box_z_A, npart; per particle of every frame: x_A
+//!                           box_z_A, particles; per particle of every frame: x_A
 //!                           y_A z_A image_x image_y image_z species
 //!   final_state/box<k>      a state: the boxes the equilibration ends in
 //! production                the same, without final_state
 //! final_state/box<k>        a state: the boxes the run ends in
 //!
-//! a state: attrs box_length_A [x, y, z], npart; per particle name, x_A
+//! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
 //! final_state of a Kick run, per particle also: coordination_running,
@@ -162,7 +162,7 @@ const TRAJECTORY: [(&str, bool); 12] = [
     ("box_x_A", false),
     ("box_y_A", false),
     ("box_z_A", false),
-    ("npart", true),
+    ("particles", true),
     ("x_A", false),
     ("y_A", false),
     ("z_A", false),
@@ -177,7 +177,7 @@ const TRAJECTORY: [(&str, bool); 12] = [
 /// first of the three positions and of the three images, the species.
 const TRAJ_CYCLE: usize = 0;
 const TRAJ_BOX: usize = 1;
-const TRAJ_NPART: usize = 4;
+const TRAJ_PARTICLES: usize = 4;
 const TRAJ_POSITION: usize = 5;
 const TRAJ_IMAGE: usize = 8;
 const TRAJ_SPECIES: usize = 11;
@@ -426,7 +426,7 @@ impl Output {
                 for (k, &l) in sys.box_.length().iter().enumerate() {
                     h5.push(first + TRAJ_BOX + k, l);
                 }
-                h5.push(first + TRAJ_NPART, sys.npart() as f64);
+                h5.push(first + TRAJ_PARTICLES, sys.npart() as f64);
                 for k in 0..3 {
                     h5.extend(
                         first + TRAJ_POSITION + k,
@@ -535,7 +535,7 @@ fn write_state(
         let path = format!("{group}/box{}", b + 1);
         let group = root.create_group(&path)?;
         group.set_attr("box_length_A", AttrValue::F64Array(length.to_vec()))?;
-        group.set_attr("npart", AttrValue::U64(particles.len() as u64))?;
+        group.set_attr("particles", AttrValue::U64(particles.len() as u64))?;
         drop(group);
         let names: Vec<&str> = particles
             .iter()
@@ -669,7 +669,7 @@ mod tests {
         let name = |k: usize| TRAJECTORY[k].0;
         assert_eq!(name(TRAJ_CYCLE), "cycle");
         assert_eq!(name(TRAJ_BOX), "box_x_A");
-        assert_eq!(name(TRAJ_NPART), "npart");
+        assert_eq!(name(TRAJ_PARTICLES), "particles");
         assert_eq!(name(TRAJ_POSITION), "x_A");
         assert_eq!(name(TRAJ_IMAGE), "image_x");
         assert_eq!(name(TRAJ_SPECIES), "species");

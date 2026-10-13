@@ -73,7 +73,7 @@ fn npt_and_gibbs_change_their_volumes() {
     );
 
     let gibbs = run("gibbs", &example("gibbs.json", &short));
-    assert_eq!(gibbs.report_row("npart").iter().sum::<f64>(), 256.0);
+    assert_eq!(gibbs.report_row("particles").iter().sum::<f64>(), 256.0);
     assert!(gibbs.stdout.contains("gibbs_swap"), "{}", gibbs.stdout);
     assert_eq!(gibbs.csv("density_histogram.production.csv").0.len(), 3);
     assert!(gibbs.exists("coordnew_1.pdb") && gibbs.exists("coordnew_2.pdb"));
@@ -85,7 +85,10 @@ fn reactions_conserve_the_atoms_and_report_the_reaction_balance() {
         "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] }, { "BoxLengths": [30.0, 30.0, 30.0] } ],
         "Components": [ { "CreateNumberOfMolecules": 100 }, { "CreateNumberOfMolecules": 50 } ] });
     let run = run("reaction", &example("reaction-gibbs.json", &short));
-    let (no2, n2o4) = (run.report_row("npart_NO2"), run.report_row("npart_N2O4"));
+    let (no2, n2o4) = (
+        run.report_row("particles_NO2"),
+        run.report_row("particles_N2O4"),
+    );
     let dimers: f64 = n2o4.iter().sum();
     assert_eq!(no2.iter().sum::<f64>() + 2.0 * dimers, 200.0);
     assert!(dimers != 50.0, "the reactions changed the composition");

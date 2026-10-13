@@ -77,10 +77,10 @@ impl Averages {
     /// Two rows per box, `statistic` `mean` (the average over the stage)
     /// and `std` (its standard error over the blocks): `box`, `energy_K`,
     /// `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`,
-    /// `npart`, then (Kick) `coordination` (the summed coordination
+    /// `particles`, then (Kick) `coordination` (the summed coordination
     /// numbers over the summed particle counts: the mean per particle,
     /// 0 for a box that stayed empty), then (molecular dynamics) `kinetic_energy_K` and
-    /// `temperature_K`, and `npart_<name>` per component of a mixture.
+    /// `temperature_K`, and `particles_<name>` per component of a mixture.
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names: Vec<String> = [
             "box",
@@ -89,7 +89,7 @@ impl Averages {
             "pressure_Pa",
             "density_kg_per_m3",
             "volume_A3",
-            "npart",
+            "particles",
         ]
         .iter()
         .map(ToString::to_string)
@@ -105,7 +105,11 @@ impl Averages {
             );
         }
         if self.mixture {
-            names.extend(ens.components.iter().map(|c| format!("npart_{}", c.name)));
+            names.extend(
+                ens.components
+                    .iter()
+                    .map(|c| format!("particles_{}", c.name)),
+            );
         }
         box_statistics_table(&names, &self.blocks, |n, sums| {
             let mut values: Vec<f64> = sums.iter().map(|s| s / n).collect();
@@ -144,7 +148,7 @@ mod tests {
                 "pressure_Pa",
                 "density_kg_per_m3",
                 "volume_A3",
-                "npart"
+                "particles"
             ]
         );
         // Per box a mean row and a std row.
@@ -178,7 +182,7 @@ mod tests {
         let mut a = Averages::new(&ens);
         a.sample(&mut ens);
         let t = a.table(&ens);
-        assert_eq!(&t.names[7..], ["npart_Ar", "npart_Xe"]);
+        assert_eq!(&t.names[7..], ["particles_Ar", "particles_Xe"]);
         assert_eq!((t.columns[7][0], t.columns[8][0]), (3.0, 1.0));
     }
 

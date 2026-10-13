@@ -165,7 +165,7 @@ fn each_stage_samples_on_its_own() {
     let short = json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true,
         "NumberOfEquilibrationCycles": 5, "RadialLongFrequency": 10 });
     let r = run("samplers_short_equilibration", &input(BASE, &short));
-    assert_eq!(r.csv("averages.production.csv").1[0][7], 108.0, "npart");
+    assert_eq!(r.csv("averages.production.csv").1[0][7], 108.0, "particles");
     assert!(!r.exists("radial_long.equilibration.csv"));
     assert!(r.exists("radial_long.production.csv") && r.exists("radial.equilibration.csv"));
     for file in ["radial.production.csv", "radial.equilibration.csv"] {
@@ -330,7 +330,7 @@ fn pdb_files_are_written_and_read() {
             &json!({ "InitializeFromScratch": false, "RestartFile": "start.pdb" }),
         ),
     );
-    assert_eq!(second.report_row("npart")[0], 108.0);
+    assert_eq!(second.report_row("particles")[0], 108.0);
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn the_final_state_group_holds_every_box() {
             .group(&format!("final_state/box{b}"))
             .unwrap()
             .attrs()
-            .unwrap()["npart"]
+            .unwrap()["particles"]
         {
             hdf5_pure::AttrValue::U64(n) => *n,
             other => panic!("box{b}: {other:?}"),

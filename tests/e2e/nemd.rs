@@ -46,7 +46,7 @@ fn nemd_runs_write_their_profile_and_result() {
             [
                 "slab",
                 "z_A",
-                "npart",
+                "particles",
                 "temperature_K",
                 "velocity_x_A_per_fs"
             ]

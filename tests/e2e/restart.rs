@@ -51,15 +51,18 @@ fn a_mixture_restarts_from_its_final_coordinates() {
     let short =
         json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
     let first = run("mixture", &example("mixture.json", &short));
-    let counts = (first.report_row("npart_Ar"), first.report_row("npart_Xe"));
+    let counts = (
+        first.report_row("particles_Ar"),
+        first.report_row("particles_Xe"),
+    );
     assert_eq!((counts.0[0], counts.1[0]), (216.0, 32.0));
     let restart = workdir("mixture_restart");
     std::fs::copy(first.dir.join("coordnew.xyz"), restart.join("coordold.xyz")).unwrap();
     let mut patch = short.clone();
     merge(&mut patch, &json!({ "InitializeFromScratch": false }));
     let second = run_in(restart, &example("mixture.json", &patch));
-    assert_eq!(second.report_row("npart_Ar")[0], 216.0);
-    assert_eq!(second.report_row("npart_Xe")[0], 32.0);
+    assert_eq!(second.report_row("particles_Ar")[0], 216.0);
+    assert_eq!(second.report_row("particles_Xe")[0], 32.0);
 }
 
 #[test]
@@ -90,7 +93,7 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
     let first = run("h5_restart_mc", &input(BASE, &json!({})));
     let patch = reads.clone();
     let second = restart("h5_restart_mc2", &first, &input(BASE, &patch));
-    assert_eq!(state_row(&second, "npart", true), [108.0]);
+    assert_eq!(state_row(&second, "particles", true), [108.0]);
     assert_eq!(
         state_row(&second, "energy_K", true),
         state_row(&first, "energy_K", false),
@@ -111,8 +114,8 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
         &example("gibbs.json", &again_patch),
     );
     assert_eq!(
-        state_row(&again, "npart", true),
-        state_row(&gibbs, "npart", false)
+        state_row(&again, "particles", true),
+        state_row(&gibbs, "particles", false)
     );
     for axis in ["box_x_A", "box_y_A", "box_z_A"] {
         assert_eq!(

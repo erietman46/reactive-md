@@ -258,7 +258,7 @@ impl Nemd {
                 let kappa = flux / gradient * units::KB / (units::FS * units::ANGSTROM);
                 (
                     vec![
-                        "heat_flux_K_per_fs_A2",
+                        "heat_flux_K_per_A2_fs",
                         "gradient_first_half_K_per_A",
                         "gradient_second_half_K_per_A",
                         "thermal_conductivity_W_per_m_K",
@@ -277,7 +277,7 @@ impl Nemd {
             &[
                 "slab",
                 "z_A",
-                "npart",
+                "particles",
                 "temperature_K",
                 "velocity_x_A_per_fs",
             ],

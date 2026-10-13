@@ -137,7 +137,7 @@ fn nve_molecular_dynamics_conserves_the_energy() {
             "pressure_Pa",
             "density_kg_per_m3",
             "volume_A3",
-            "npart",
+            "particles",
             "kinetic_energy_K",
             "temperature_K"
         ]

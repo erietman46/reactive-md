@@ -136,10 +136,10 @@ pub fn print_state(ens: &Ensemble) {
     for (k, axis) in ["x", "y", "z"].iter().enumerate() {
         t.of(&format!("box_{axis}_A"), ens, |s| s.box_.length()[k]);
     }
-    t.of("npart", ens, |s| s.npart() as f64);
+    t.of("particles", ens, |s| s.npart() as f64);
     if ens.components.len() > 1 {
         for (species, c) in ens.components.iter().enumerate() {
-            t.of(&format!("npart_{}", c.name), ens, |s| {
+            t.of(&format!("particles_{}", c.name), ens, |s| {
                 s.npart_of_species(species) as f64
             });
         }
@@ -333,7 +333,7 @@ impl BlockAverages {
             columns.push(("temperature_box{}_K", |_, s| s.temperature()));
         }
         if ens.nbox() > 1 {
-            columns.push(("npart_box{}", |_, s| s.npart() as f64));
+            columns.push(("particles_box{}", |_, s| s.npart() as f64));
         }
         let names = box_names(ens, &columns);
         BlockAverages {

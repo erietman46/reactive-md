@@ -181,72 +181,57 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
         head.push("adjustments");
     }
     let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
-    let mut push = |name: &str, place: String, m: &TrialMove| {
-        if m.attempted > 0 {
-            let has_step = m.max_step > 0.0;
-            let mut row = vec![
-                name.to_string(),
-                place,
-                m.attempted.to_string(),
-                m.accepted.to_string(),
-                cell(100.0 * m.acceptance()),
-                if has_step {
-                    cell(m.max_step)
-                } else {
-                    "-".to_string()
-                },
-            ];
-            if adjusted {
-                row.push(if has_step {
-                    m.adjustments.to_string()
-                } else {
-                    "-".to_string()
-                });
-            }
-            rows.push(row);
-        }
-    };
+    // Every move of the run with its name and place: the rows and the
+    // total below come from this one list.
+    let mut moves: Vec<(String, String, &TrialMove)> = Vec::new();
     for sys in &ens.systems {
         let b = (sys.id + 1).to_string();
-        push("translation", b.clone(), &sys.translation);
-        push("regrow", b.clone(), &sys.regrow);
-        push("hybrid_mc", b.clone(), &sys.hybrid_mc);
-        push("volume_change", b, &sys.volume_change);
+        moves.push(("translation".into(), b.clone(), &sys.translation));
+        moves.push(("regrow".into(), b.clone(), &sys.regrow));
+        moves.push(("hybrid_mc".into(), b.clone(), &sys.hybrid_mc));
+        moves.push(("volume_change".into(), b, &sys.volume_change));
     }
-    push(
-        "gibbs_volume_change",
-        "all".to_string(),
+    moves.push((
+        "gibbs_volume_change".into(),
+        "all".into(),
         &ens.gibbs_volume_change,
-    );
-    push("gibbs_swap", "all".to_string(), &ens.gibbs_swap);
+    ));
+    moves.push(("gibbs_swap".into(), "all".into(), &ens.gibbs_swap));
     for (r, reaction) in ens.reactions.iter().enumerate() {
-        push(
-            &format!("reaction_{}", r + 1),
-            "all".to_string(),
-            &reaction.trial,
-        );
+        moves.push((format!("reaction_{}", r + 1), "all".into(), &reaction.trial));
     }
     for (g, f) in ens.fractionals.iter().enumerate() {
         let place = format!("frac{}", g + 1);
-        push("cfc_lambda", place.clone(), &f.lambda_move);
-        push("cfc_swap", place.clone(), &f.swap);
-        push("cfc_change", place, &f.change);
+        moves.push(("cfc_lambda".into(), place.clone(), &f.lambda_move));
+        moves.push(("cfc_swap".into(), place.clone(), &f.swap));
+        moves.push(("cfc_change".into(), place, &f.change));
+    }
+    for (name, place, m) in moves.iter().filter(|(_, _, m)| m.attempted > 0) {
+        let has_step = m.max_step > 0.0;
+        let mut row = vec![
+            name.clone(),
+            place.clone(),
+            m.attempted.to_string(),
+            m.accepted.to_string(),
+            cell(100.0 * m.acceptance()),
+            if has_step {
+                cell(m.max_step)
+            } else {
+                "-".to_string()
+            },
+        ];
+        if adjusted {
+            row.push(if has_step {
+                m.adjustments.to_string()
+            } else {
+                "-".to_string()
+            });
+        }
+        rows.push(row);
     }
     print!("{}", aligned(&rows));
 
-    let attempted: u64 = ens
-        .systems
-        .iter()
-        .flat_map(|s| [s.translation, s.regrow, s.volume_change])
-        .chain([ens.gibbs_volume_change, ens.gibbs_swap])
-        .chain(ens.reactions.iter().map(|r| r.trial))
-        .chain(
-            ens.fractionals
-                .iter()
-                .flat_map(|f| [f.lambda_move, f.swap, f.change]),
-        )
-        .map(|m| m.attempted)
-        .sum();
+    let attempted: u64 = moves.iter().map(|(_, _, m)| m.attempted).sum();
     println!();
     println!(
         "moves_per_second     : {}",

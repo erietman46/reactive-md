@@ -38,7 +38,7 @@
       ]
     },
     "Ensemble": {
-      "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`\n(MolecularDynamics).",
+      "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE` or\n`NVT` (MolecularDynamics; NVT runs the SVR thermostat).",
       "$ref": "#/$defs/EnsembleKind"
     },
     "EquilibrationFrequency": {
@@ -176,6 +176,14 @@
         "$ref": "#/$defs/SystemInput"
       }
     },
+    "ThermostatTimeConstant": {
+      "description": "The time constant `tau` in fs of the SVR thermostat\n(MolecularDynamics NVT): the relaxation time of the kinetic\nenergy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
+    },
     "TimeStep": {
       "description": "The time step in fs of the production cycles (MolecularDynamics,\nmandatory; unused by MonteCarlo).",
       "type": [
@@ -307,7 +315,7 @@
           "const": "NVE"
         },
         {
-          "description": "One box of fixed volume: translations.",
+          "description": "One box of fixed volume: translations (MonteCarlo), or the\nSVR thermostat after every time step (MolecularDynamics).",
           "type": "string",
           "const": "NVT"
         },
@@ -543,7 +551,7 @@
           ]
         },
         {
-          "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE).",
+          "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE, or NVT with the SVR thermostat).",
           "type": "string",
           "const": "MolecularDynamics"
         }

@@ -453,7 +453,13 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
             ),
             "Error EquilibrationTimeStep !!!",
         ),
-        (MD.replace("NVE", "NVT"), "not yet implemented"),
+        (
+            MD.replace(
+                r#""TimeStep": 1.0,"#,
+                r#""TimeStep": 1.0, "ThermostatTimeConstant": 0.0,"#,
+            ),
+            "Error ThermostatTimeConstant !!!",
+        ),
         (MD.replace("NVE", "npt"), "not yet implemented"),
         (MD.replace("NVE", "Gibbs"), "Error Ensemble !!!"),
         (
@@ -463,6 +469,31 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
     ] {
         expect_error(&text, needle);
     }
+}
+
+#[test]
+fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
+    // NVT: the time constant defaults to 100 time steps and is recorded.
+    let s = settings(&MD.replace("NVE", "NVT"));
+    assert_eq!(s.input.ensemble, EnsembleKind::Nvt);
+    assert_eq!(s.input.thermostat_tau(), 100.0);
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert_eq!(record["ThermostatTimeConstant"], 100.0);
+    let s = settings(&MD.replace(
+        r#""TimeStep": 1.0,"#,
+        r#""TimeStep": 1.0, "ThermostatTimeConstant": 50.0,"#,
+    ));
+    assert_eq!(s.input.thermostat_tau(), 50.0);
+    // NVE runs no thermostat: the record drops the key.
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert!(record.get("ThermostatTimeConstant").is_none());
+    // NEMD needs NVE.
+    let mut nemd: serde_json::Value = serde_json::from_str(&MD.replace("NVE", "NVT")).unwrap();
+    merge(
+        &mut nemd,
+        &serde_json::json!({ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }),
+    );
+    expect_error(&nemd.to_string(), "Error Nemd !!! Needs the NVE ensemble");
 }
 
 #[test]

@@ -775,6 +775,24 @@ fn pdb_files_are_written_and_read() {
 }
 
 #[test]
+fn nvt_molecular_dynamics_holds_the_temperature() {
+    // The argon box of BASE as NVT molecular dynamics: the SVR
+    // thermostat holds the mean temperature of the production at
+    // ExternalTemperature, and the record holds the time constant used.
+    let md = input(
+        BASE,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "TimeStep": 5.0,
+            "ThermostatTimeConstant": 100.0, "NumberOfEquilibrationCycles": 200,
+            "NumberOfCycles": 400 }),
+    );
+    let r = run("md_nvt", &md);
+    let (_, rows) = r.csv("samples.production.csv");
+    let mean = rows.iter().map(|row| row[6]).sum::<f64>() / rows.len() as f64;
+    assert!((mean / 87.3 - 1.0).abs() < 0.03, "mean temperature {mean}");
+    assert!(r.stdout.contains("\"ThermostatTimeConstant\": 100.0"));
+}
+
+#[test]
 fn nve_molecular_dynamics_conserves_the_energy() {
     // The argon box of BASE as NVE molecular dynamics: every cycle one
     // time step of 1 fs.
@@ -898,23 +916,16 @@ fn a_blown_up_md_run_stops_with_an_error() {
 }
 
 #[test]
-fn md_nvt_and_npt_are_not_implemented_yet() {
-    for ensemble in ["NVT", "NPT"] {
-        let mut patch = json!({
-            "SimulationType": "MolecularDynamics",
-            "Ensemble": ensemble,
-            "TimeStep": 1.0
-        });
-        if ensemble == "NPT" {
-            patch["Systems"] = json!([{ "ExternalPressure": 1.0e5 }]);
-        }
-        let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
-        let stderr = run_failing(&format!("md_{ensemble}"), &text, &[]);
-        assert!(
-            stderr.contains("not yet implemented"),
-            "{ensemble}: {stderr}"
-        );
-    }
+fn md_npt_is_not_implemented_yet() {
+    let patch = json!({
+        "SimulationType": "MolecularDynamics",
+        "Ensemble": "NPT",
+        "TimeStep": 1.0,
+        "Systems": [{ "ExternalPressure": 1.0e5 }]
+    });
+    let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
+    let stderr = run_failing("md_NPT", &text, &[]);
+    assert!(stderr.contains("not yet implemented"), "{stderr}");
 }
 
 #[test]
@@ -959,8 +970,9 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|x| x.parse().ok())
         .expect("the Initial State holds the temperature");
-    // 0.5 m v^2 per particle per axis: T = 2 Ekin / (3 N kB).
-    let expect = 39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0;
+    // 0.5 m v^2 per particle per axis: T = 2 Ekin / ((3 N - 3) kB).
+    let expect =
+        39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0 * 108.0 / 107.0;
     assert!(
         (initial_temp - expect).abs() < 1e-2,
         "{initial_temp} vs {expect}"

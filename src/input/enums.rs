@@ -57,7 +57,7 @@ input_enum! {
     pub enum SimulationType {
         MonteCarlo = "MonteCarlo",
         /// Molecular dynamics: every cycle is one time step of the
-        /// integrator (`Ensemble`: NVE).
+        /// integrator (`Ensemble`: NVE, or NVT with the SVR thermostat).
         MolecularDynamics = "MolecularDynamics",
     }
 }
@@ -69,7 +69,8 @@ input_enum! {
         /// One box of fixed volume: molecular dynamics at conserved
         /// energy; no Monte Carlo run.
         Nve = "NVE",
-        /// One box of fixed volume: translations.
+        /// One box of fixed volume: translations (MonteCarlo), or the
+        /// SVR thermostat after every time step (MolecularDynamics).
         Nvt = "NVT",
         /// One box at `ExternalPressure`: translations and volume changes.
         Npt = "NPT",

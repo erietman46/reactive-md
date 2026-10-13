@@ -14,10 +14,18 @@ impl System {
             .sum()
     }
 
+    /// The degrees of freedom of the kinetic energy, `3 N - 3`: the
+    /// velocities start without drift and the dynamics conserves the
+    /// total momentum, which takes three.
+    pub fn kinetic_dof(&self) -> usize {
+        (3 * self.npart()).saturating_sub(3)
+    }
+
     /// The instantaneous kinetic temperature in Kelvin:
-    /// `2 Ekin / (3 N kB)` - with the energies in Kelvin, `2 Ekin / (3 N)`.
+    /// `2 Ekin / (Nf kB)` with `Nf` the [`System::kinetic_dof`] - with
+    /// the energies in Kelvin, `2 Ekin / Nf`.
     pub fn temperature(&self) -> f64 {
-        2.0 * self.ekin() / (3.0 * self.npart().max(1) as f64)
+        2.0 * self.ekin() / self.kinetic_dof().max(1) as f64
     }
 
     /// Scale every velocity by `sqrt(target / T)` so the kinetic
@@ -36,11 +44,11 @@ impl System {
         }
     }
 
-    /// The pressure in Kelvin / Angstrom^3 at the instantaneous kinetic
-    /// temperature (molecular dynamics): the ideal gas `N kT / V` with
-    /// the temperature the velocities carry, plus the virial term.
+    /// The pressure in Kelvin / Angstrom^3 of the velocities
+    /// (molecular dynamics): the kinetic term `2 Ekin / (3 V)` plus the
+    /// virial term `W / (3 V)`.
     pub fn md_pressure(&self) -> f64 {
-        self.pressure(1.0 / self.temperature())
+        (2.0 * self.ekin() + self.virial()) / (3.0 * self.box_.volume())
     }
 }
 

@@ -71,8 +71,8 @@ pub struct SimulationInput {
     /// and recorded, never interpreted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`
-    /// (MolecularDynamics).
+    /// The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE` or
+    /// `NVT` (MolecularDynamics; NVT runs the SVR thermostat).
     pub ensemble: EnsembleKind,
     /// The temperature in Kelvin, one for all boxes.
     pub external_temperature: f64,
@@ -92,6 +92,11 @@ pub struct SimulationInput {
     /// (MolecularDynamics); absent: `TimeStep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equilibration_time_step: Option<f64>,
+    /// The time constant `tau` in fs of the SVR thermostat
+    /// (MolecularDynamics NVT): the relaxation time of the kinetic
+    /// energy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermostat_time_constant: Option<f64>,
     /// Rescale the velocities to `ExternalTemperature` every
     /// `RescaleFrequency` equilibration cycles (MolecularDynamics): NVE
     /// conserves the energy, so the equilibration sets the temperature
@@ -401,6 +406,13 @@ fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
 }
 
 impl SimulationInput {
+    /// The time constant in fs of the SVR thermostat: the input's, or
+    /// 100 x `TimeStep`.
+    pub fn thermostat_tau(&self) -> f64 {
+        self.thermostat_time_constant
+            .unwrap_or(100.0 * self.time_step.unwrap_or_default())
+    }
+
     /// The cycles of the whole run: the equilibration, then the production.
     pub fn total_cycles(&self) -> usize {
         self.number_of_equilibration_cycles + self.number_of_cycles
@@ -429,12 +441,6 @@ impl SimulationInput {
         match (self.simulation_type, kind) {
             (SimulationType::MonteCarlo, EnsembleKind::Nve) => {
                 return Err("Error Ensemble !!! MonteCarlo has no NVE ensemble".to_string());
-            }
-            (SimulationType::MolecularDynamics, EnsembleKind::Nvt) => {
-                return Err(
-                    "Error Ensemble !!! The NVT thermostat of molecular dynamics is not yet implemented"
-                        .to_string(),
-                );
             }
             (SimulationType::MolecularDynamics, EnsembleKind::Npt) => {
                 return Err(
@@ -475,6 +481,11 @@ impl SimulationInput {
             {
                 return Err("Error EquilibrationTimeStep !!! Must be positive".to_string());
             }
+            if let Some(tau) = self.thermostat_time_constant
+                && (!tau.is_finite() || tau <= 0.0)
+            {
+                return Err("Error ThermostatTimeConstant !!! Must be positive".to_string());
+            }
         }
         if self.rescale_velocities && !md {
             return Err("Error RescaleVelocities !!! Needs molecular dynamics".to_string());
@@ -482,6 +493,12 @@ impl SimulationInput {
         for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
             if !md {
                 return Err("Error Nemd !!! Needs molecular dynamics".to_string());
+            }
+            if kind != EnsembleKind::Nve {
+                return Err(
+                    "Error Nemd !!! Needs the NVE ensemble: a thermostat in the production disturbs the imposed flux"
+                        .to_string(),
+                );
             }
             nemd.validate(self.number_of_cycles)?;
         }
@@ -714,6 +731,7 @@ impl SimulationInput {
             }
             input.gibbs_volume_change_probability = 0.0;
             input.gibbs_swap_probability = 0.0;
+            input.thermostat_time_constant = Some(self.thermostat_tau());
         } else {
             if kind != EnsembleKind::Npt {
                 for sys in &mut input.systems {
@@ -783,6 +801,10 @@ impl SimulationInput {
         let md = input.simulation_type == SimulationType::MolecularDynamics;
         for (used, keys) in [
             (md, &["TimeStep", "EquilibrationTimeStep"][..]),
+            (
+                md && input.ensemble == EnsembleKind::Nvt,
+                &["ThermostatTimeConstant"][..],
+            ),
             (
                 md && input.rescale_velocities,
                 &["RescaleVelocities", "RescaleFrequency"][..],

@@ -1,13 +1,16 @@
-# mc — Monte Carlo in the NVT, NPT and Gibbs ensembles, and NVE molecular dynamics
+# mc — Monte Carlo in the NVT, NPT and Gibbs ensembles, and NVE and NVT molecular dynamics
 
 A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
 (`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones and
 Wang-Frenkel potentials (also mixtures) and the reactive Kick
 bond-barrier-dispersion potentials with a coordination penalty: cuboid
 boxes, translations, volume changes, Gibbs volume changes and swaps,
-and the matching averages and histograms. It also runs NVE molecular
-dynamics (`SimulationType: MolecularDynamics`, `Ensemble: NVE`): the
-velocity-Verlet integrator, one time step per cycle, on the
+and the matching averages and histograms. It also runs NVE and NVT
+molecular dynamics (`SimulationType: MolecularDynamics`, `Ensemble:
+NVE` or `NVT`): the velocity-Verlet integrator, one time step per
+cycle (NVT: with the stochastic velocity rescaling thermostat of
+Bussi, Donadio and Parrinello after every step, as LAMMPS `fix
+temp/csvr`), on the
 Lennard-Jones and Wang-Frenkel potentials (the Kick potentials not
 yet), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
@@ -29,7 +32,7 @@ cargo build --release
 The input file is the only argument; `examples/` holds one input per use
 case (argon in every ensemble, an argon-xenon mixture, the two Kick
 potentials, NVE molecular dynamics with the Lennard-Jones and the
-Wang-Frenkel potential, the argon-xenon mixture with the hybrid MC/MD
+Wang-Frenkel potential, NVT molecular dynamics (`md-nvt.json`), the argon-xenon mixture with the hybrid MC/MD
 move, and its shear viscosity (`nemd-viscosity.json`) and thermal
 conductivity (`nemd-tconductivity.json`) by reverse NEMD).
 
@@ -85,7 +88,8 @@ amu. The smallest input:
 |-----|---------|---------|
 | `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones and Wang-Frenkel; the Kick potentials have no force kernel yet) |
 | `Description` | none | free text, printed and recorded |
-| `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
+| `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
+| `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
@@ -338,7 +342,14 @@ FORTRAN code.
 The virial `W` (pair plus coordination) is an energy, in Kelvin. The
 pressure is the ideal gas plus the virial term, `P = N kT / V + W /
 (3V)`, written in Pascal; molecular dynamics takes `T` from the
-velocities (the instantaneous kinetic temperature `2 Ekin / (3 N)`).
+velocities (the kinetic term `2 Ekin / (3V)` in place of `N kT / V`).
+The reported temperature of molecular dynamics is `2 Ekin / (3N - 3)`:
+the total momentum is zero and conserved, which takes three degrees of
+freedom. The SVR thermostat draws its kinetic energy from the
+canonical distribution of the same `3N - 3` degrees of freedom; the
+energy it removes is added to the potential plus kinetic energy, so
+the blow-up check of NVT holds that sum as NVE holds the total
+energy.
 
 Molecular dynamics: time in fs, velocities in Angstrom/fs, forces in
 Kelvin/Angstrom, the kinetic energy in Kelvin (`units::kinetic_kelvin`,
@@ -372,6 +383,10 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
   keeps its momentum, and stops on a slab it would drain; both keep
   the total energy of a run and build their profile the right way
   round; the velocity rescaling hits its temperature with zero drift.
+- The SVR thermostat: the chi-squared draws have their mean and
+  variance, the kinetic energy relaxes to its canonical distribution,
+  the momentum stays zero, and NVT dynamics holds its temperature and
+  its conserved energy.
 - Every sampler: its table against values computed by hand.
 - The neighbor lists: against brute force after every move type, every
   walk level against the full scan, also in an elongated cuboid box.
@@ -427,7 +442,7 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; kinetic.rs the kinetic energy, temperature and velocity rescaling
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, temperature and velocity rescaling
 ├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD (empty); nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
@@ -510,7 +525,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - Forces of the Kick potentials (the bond, barrier and dispersion
   kernel and the coordination penalty), for molecular dynamics and the
   hybrid move on them; the input rejects both for now.
-- The NVT and NPT thermostats of molecular dynamics; the NVE
+- The NPT barostat of molecular dynamics; the NVE
   equilibration only rescales the velocities (`RescaleVelocities`).
 - NEMD: more flux directions (now x momentum and heat along z), the
   mass-weighted heat exchange of molecules, and block error bars of

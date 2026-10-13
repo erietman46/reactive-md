@@ -53,11 +53,7 @@ impl Averages {
             let mut values = vec![
                 sys.etotal,
                 sys.virial(),
-                if ens.md {
-                    sys.md_pressure()
-                } else {
-                    sys.pressure(ens.beta)
-                },
+                ens.pressure(sys),
                 sys.density(),
                 sys.box_.volume(),
                 sys.npart() as f64,

@@ -228,14 +228,11 @@ fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
             .map(|s| s.etotal / 0.5f64.max(s.npart() as f64)),
     );
     row.extend(ens.systems.iter().map(crate::system::System::virial));
-    row.extend(ens.systems.iter().map(|s| {
-        let pressure = if ens.md {
-            s.md_pressure()
-        } else {
-            s.pressure(ens.beta)
-        };
-        units::kelvin_per_a3_to_pressure_pa(pressure)
-    }));
+    row.extend(
+        ens.systems
+            .iter()
+            .map(|s| units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))),
+    );
     if ens.md {
         row.extend(ens.systems.iter().map(crate::system::System::ekin));
         row.extend(ens.systems.iter().map(crate::system::System::temperature));

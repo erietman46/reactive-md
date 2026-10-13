@@ -66,6 +66,17 @@ impl Ensemble {
         }
     }
 
+    /// The pressure of box `sys` in Kelvin / Angstrom^3: of the
+    /// velocities in a molecular dynamics run ([`System::md_pressure`]),
+    /// of the temperature otherwise ([`System::pressure`]).
+    pub fn pressure(&self, sys: &System) -> f64 {
+        if self.md {
+            sys.md_pressure()
+        } else {
+            sys.pressure(self.beta)
+        }
+    }
+
     /// The number of boxes (`Nbox`).
     pub fn nbox(&self) -> usize {
         self.systems.len()

@@ -146,12 +146,7 @@ pub fn print_state(ens: &Ensemble) {
     t.of("energy_K", ens, |s| s.etotal);
     t.of("virial_K", ens, |s| s.vtotal);
     t.of("pressure_Pa", ens, |s| {
-        let pressure = if ens.md {
-            s.md_pressure()
-        } else {
-            s.pressure(ens.beta)
-        };
-        units::kelvin_per_a3_to_pressure_pa(pressure)
+        units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))
     });
     if ens.md {
         t.of("kinetic_energy_K", ens, System::ekin);
@@ -314,14 +309,11 @@ impl BlockAverages {
     fn values(ens: &Ensemble) -> Vec<f64> {
         let mut values: Vec<f64> = ens.systems.iter().map(System::density).collect();
         values.extend(ens.systems.iter().map(|s| s.etotal));
-        values.extend(ens.systems.iter().map(|s| {
-            let pressure = if ens.md {
-                s.md_pressure()
-            } else {
-                s.pressure(ens.beta)
-            };
-            units::kelvin_per_a3_to_pressure_pa(pressure)
-        }));
+        values.extend(
+            ens.systems
+                .iter()
+                .map(|s| units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))),
+        );
         if ens.md {
             values.extend(ens.systems.iter().map(System::temperature));
         }

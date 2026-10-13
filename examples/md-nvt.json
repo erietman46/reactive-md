@@ -9,6 +9,7 @@
   "EquilibrationTimeStep": 0.5,
   "ThermostatTimeConstant": 100.0,
   "ResultsFrequency": 1000,
+  "WriteRadial": true,
   "RadialFrequency": 5000,
   "PrintFrequency": 1000,
   "Systems": [

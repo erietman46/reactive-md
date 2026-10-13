@@ -716,6 +716,7 @@ fn example_inputs_validate() {
         ("kick-wf", include_str!("../../examples/kick-wf.json")),
         ("md-nve", include_str!("../../examples/md-nve.json")),
         ("md-nve-wf", include_str!("../../examples/md-nve-wf.json")),
+        ("md-nvt", include_str!("../../examples/md-nvt.json")),
         (
             "hybrid-mixture",
             include_str!("../../examples/hybrid-mixture.json"),

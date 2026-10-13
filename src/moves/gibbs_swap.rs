@@ -48,12 +48,7 @@ impl Ensemble {
         self.ensure_list(iadd);
         let (virdel, udel) =
             self.systems[idel].epart(position, Some(ipart), species, WalkMode::Auto);
-        let bl = self.systems[iadd].box_.length();
-        let new_position = [
-            self.random() * bl[0],
-            self.random() * bl[1],
-            self.random() * bl[2],
-        ];
+        let new_position = self.random_position(iadd);
         let (viradd, uadd) = self.systems[iadd].epart(new_position, None, species, WalkMode::Auto);
 
         // The coordination penalty: the donor loses the particle's

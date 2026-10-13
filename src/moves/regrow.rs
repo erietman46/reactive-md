@@ -24,13 +24,8 @@ impl Ensemble {
         };
         let species = self.systems[isys].particles[ipart].species;
 
-        let bl = self.systems[isys].box_.length();
         let old = self.systems[isys].particles[ipart].position;
-        let new = [
-            self.random() * bl[0],
-            self.random() * bl[1],
-            self.random() * bl[2],
-        ];
+        let new = self.random_position(isys);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];

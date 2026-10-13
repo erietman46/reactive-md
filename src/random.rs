@@ -69,6 +69,13 @@ impl Ensemble {
     pub fn random(&mut self) -> f64 {
         self.rng.random()
     }
+
+    /// A uniformly random position in box `b`: three draws, x then y
+    /// then z.
+    pub fn random_position(&mut self, b: usize) -> [f64; 3] {
+        let bl = self.systems[b].box_.length();
+        [0, 1, 2].map(|k| self.random() * bl[k])
+    }
 }
 
 #[cfg(test)]

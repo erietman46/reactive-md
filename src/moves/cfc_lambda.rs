@@ -278,12 +278,6 @@ impl Ensemble {
             .collect()
     }
 
-    /// A uniformly random position in box `b`.
-    fn random_position(&mut self, b: usize) -> [f64; 3] {
-        let bl = self.systems[b].box_.length();
-        [0, 1, 2].map(|k| self.random() * bl[k])
-    }
-
     /// `n` distinct random whole particles of `species` in box `b` per
     /// entry of `species`, or `None` when the box has too few.
     fn pick_wholes(&mut self, b: usize, species: &[usize]) -> Option<Vec<usize>> {

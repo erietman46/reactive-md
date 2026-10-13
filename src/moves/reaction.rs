@@ -102,11 +102,7 @@ impl Ensemble {
         let mut added = Vec::new();
         for (s, &n) in nu.iter().enumerate().filter(|&(_, &n)| n > 0) {
             for _ in 0..n {
-                let position = [
-                    self.random() * bl[0],
-                    self.random() * bl[1],
-                    self.random() * bl[2],
-                ];
+                let position = self.random_position(b);
                 added.push((s, position));
             }
         }

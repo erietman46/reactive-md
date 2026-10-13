@@ -87,12 +87,7 @@ impl Ensemble {
             for i in 0..count {
                 let ib = usize::from(i >= in_box_1);
 
-                let bl = self.systems[ib].box_.length();
-                let position = [
-                    self.random() * bl[0],
-                    self.random() * bl[1],
-                    self.random() * bl[2],
-                ];
+                let position = self.random_position(ib);
 
                 let particle = self.components[species].make_particle(position, species);
                 self.systems[ib].add_particle(particle);
@@ -204,11 +199,7 @@ impl Ensemble {
                 // largest clearance wins if the box is too dense.
                 let mut best = (f64::NEG_INFINITY, Vec::new());
                 for _ in 0..10_000 {
-                    let centre = [
-                        self.random() * bl[0],
-                        self.random() * bl[1],
-                        self.random() * bl[2],
-                    ];
+                    let centre = self.random_position(b);
                     let z = 2.0 * self.random() - 1.0;
                     let phi = 2.0 * std::f64::consts::PI * self.random();
                     let s = (1.0 - z * z).sqrt();

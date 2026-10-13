@@ -36,12 +36,7 @@ impl Widom {
                 let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
                 let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
                 for _ in 0..inserts {
-                    let bl = ens.systems[b].box_.length();
-                    let position = [
-                        ens.random() * bl[0],
-                        ens.random() * bl[1],
-                        ens.random() * bl[2],
-                    ];
+                    let position = ens.random_position(b);
                     let sys = &mut ens.systems[b];
                     let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
                     let (dcoord, _) = sys.coordination_trial_insert(position);

@@ -11,6 +11,7 @@
 //! |----------------|------------|
 //! | `LennardJones` | `Epsilon`, `Sigma`, `Cutoff` (optional: 1 K, 1 A, 2.5 A) |
 //! | `WangFrenkel`  | `Epsilon`, `Sigma`, `Cutoff` (as above; `Cutoff` > `Sigma`) |
+//! | `Morse`        | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta`, `Cutoff` (> `BondDistance`) |
 //! | `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta`, `BarrierSigma`, `BarrierHeight`, `BarrierCurvature` (optional), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 //! | `KickWF`       | as `KickMorse`, with `BondCutoffRatio` in place of `BondBeta` |
 //!
@@ -23,7 +24,7 @@
 
 use super::enums::PotentialKind;
 use crate::coordination::CoordinationPenalty;
-use crate::potentials::{ForceField, Kick, KickBond, WangFrenkel};
+use crate::potentials::{ForceField, Kick, KickBond, Morse, WangFrenkel};
 use serde::{Deserialize, Serialize};
 
 /// The pair potential of a component and its parameters.
@@ -61,13 +62,14 @@ pub struct Parameters {
     /// Cut-off radius in Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cutoff: Option<f64>,
-    /// Kick: the bond length in Angstrom.
+    /// Kick: the bond length in Angstrom; Morse: the position of the
+    /// minimum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_distance: Option<f64>,
     /// Kick: the bond-well depth in Kelvin.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_depth: Option<f64>,
-    /// KickMorse: the Morse width in 1/Angstrom.
+    /// Morse, KickMorse: the Morse width in 1/Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_beta: Option<f64>,
     /// KickWF: cut-off over sigma of the Wang-Frenkel bond well.
@@ -119,6 +121,30 @@ impl Parameters {
     }
 }
 
+/// Check a Morse potential of the input: a positive depth, minimum and
+/// width, the cut-off beyond the minimum.
+///
+/// # Errors
+///
+/// `Error ForceField !!! ...` for the first failed check.
+fn check_morse(morse: &Morse) -> Result<(), String> {
+    for (name, v) in [
+        ("Epsilon", morse.epsilon),
+        ("BondDistance", morse.r_min),
+        ("BondBeta", morse.beta),
+    ] {
+        if v <= 0.0 {
+            return Err(format!("Error ForceField !!! {name} must be positive"));
+        }
+    }
+    if morse.cutoff <= morse.r_min {
+        return Err(
+            "Error ForceField !!! The Morse Cutoff must be larger than BondDistance".to_string(),
+        );
+    }
+    Ok(())
+}
+
 impl ForceFieldInput {
     /// Whether this is one of the Kick potentials (single component only).
     pub fn is_kick(&self) -> bool {
@@ -134,6 +160,7 @@ impl ForceFieldInput {
             PotentialKind::LennardJones | PotentialKind::WangFrenkel => {
                 &["Epsilon", "Sigma", "Cutoff"]
             }
+            PotentialKind::Morse => &["Epsilon", "BondDistance", "BondBeta", "Cutoff"],
             PotentialKind::KickMorse => &[
                 "Epsilon",
                 "Sigma",
@@ -223,6 +250,16 @@ impl ForceFieldInput {
                     Ok(ForceField::wang_frenkel(e, s, c))
                 }
             }
+            PotentialKind::Morse => {
+                let morse = Morse::new(
+                    required("Epsilon", p.epsilon)?,
+                    required("BondDistance", p.bond_distance)?,
+                    required("BondBeta", p.bond_beta)?,
+                    required("Cutoff", p.cutoff)?,
+                );
+                check_morse(&morse)?;
+                Ok(ForceField::Morse(morse))
+            }
             PotentialKind::KickMorse | PotentialKind::KickWf => {
                 let bond = if self.potential == PotentialKind::KickMorse {
                     KickBond::Morse {
@@ -272,6 +309,7 @@ impl ForceFieldInput {
                 (p.epsilon, p.sigma, p.cutoff) =
                     (Some(wf.epsilon), Some(wf.sigma), Some(wf.cutoff));
             }
+            ForceField::Morse(_) => {}
             ForceField::Kick(k) => p.barrier_curvature = Some(k.barrier_curvature),
         }
         done
@@ -303,6 +341,13 @@ mod tests {
         assert_eq!(
             wf.to_force_field(),
             Ok(ForceField::wang_frenkel(119.8, 3.405, 6.0))
+        );
+        let morse = parse(
+            r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 119.8, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 9.0 } }"#,
+        );
+        assert_eq!(
+            morse.to_force_field(),
+            Ok(ForceField::morse(119.8, 3.8, 1.6, 9.0))
         );
         for (potential, bond, expected) in [
             (
@@ -359,6 +404,10 @@ mod tests {
             .contains("Cutoff must be larger than Sigma")
         );
         assert!(error(&format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierCurvature": 1.0e9 }} }}"#)).contains("Error Kick !!!"));
+        assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6 } }"#).contains("Morse needs the parameter Cutoff"));
+        assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 9.0, "Sigma": 3.0 } }"#).contains("Morse does not take the parameter Sigma"));
+        assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 0.0, "Cutoff": 9.0 } }"#).contains("BondBeta must be positive"));
+        assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 3.0 } }"#).contains("Cutoff must be larger than BondDistance"));
         // Unknown names and potentials fail when the file is read.
         assert!(
             serde_json::from_str::<ForceFieldInput>(

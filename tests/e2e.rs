@@ -832,6 +832,34 @@ fn molecular_dynamics_samples_the_diffusion_msd() {
 }
 
 #[test]
+fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
+    // Argon as a Morse fluid with the Lennard-Jones well (depth,
+    // minimum and curvature): Monte Carlo keeps its running energy
+    // (checked by `run`) and NVE molecular dynamics its total energy.
+    let morse = json!({ "Components": [ { "ForceField": { "Potential": "Morse",
+        "Parameters": { "Epsilon": 119.8, "Sigma": null, "BondDistance": 3.822, "BondBeta": 1.57,
+            "Cutoff": 8.5 } } } ] });
+    let mc = run("morse_mc", &input(BASE, &morse));
+    assert!(mc.report_row("energy_K")[0] < 0.0);
+    let mut md = morse.clone();
+    merge(
+        &mut md,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 2.0 }),
+    );
+    let r = run("morse_md", &input(BASE, &md));
+    let (_, rows) = r.csv("samples.production.csv");
+    let total = |row: &[f64]| row[2] * 108.0 + row[5];
+    let first = total(&rows[0]);
+    for row in &rows {
+        let e = total(row);
+        assert!(
+            (e - first).abs() < 5.0e-3 * first.abs(),
+            "total energy {e} vs {first}"
+        );
+    }
+}
+
+#[test]
 fn nve_molecular_dynamics_conserves_the_energy() {
     // The argon box of BASE as NVE molecular dynamics: every cycle one
     // time step of 1 fs.

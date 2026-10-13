@@ -1,8 +1,8 @@
 # mc — Monte Carlo in the NVT, NPT and Gibbs ensembles, and NVE and NVT molecular dynamics
 
 A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
-(`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones and
-Wang-Frenkel potentials (also mixtures) and the reactive Kick
+(`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones,
+Wang-Frenkel and Morse potentials (also mixtures) and the reactive Kick
 bond-barrier-dispersion potentials with a coordination penalty: cuboid
 boxes, translations, volume changes, Gibbs volume changes and swaps,
 and the matching averages and histograms. It also runs NVE and NVT
@@ -11,8 +11,8 @@ NVE` or `NVT`): the velocity-Verlet integrator, one time step per
 cycle (NVT: with the stochastic velocity rescaling thermostat of
 Bussi, Donadio and Parrinello after every step, as LAMMPS `fix
 temp/csvr`), on the
-Lennard-Jones and Wang-Frenkel potentials (the Kick potentials not
-yet), the initial velocities drawn from the Boltzmann distribution at
+Lennard-Jones, Wang-Frenkel and Morse potentials (the Kick potentials
+not yet), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
 momentum, mixtures included), and the same neighbor lists as the Monte
 Carlo moves. The same integrator drives the hybrid
@@ -90,7 +90,7 @@ amu. The smallest input:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones and Wang-Frenkel; the Kick potentials have no force kernel yet) |
+| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel yet) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
 | `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT and `EquilibrationThermostat`: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
@@ -120,7 +120,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
 | `RegrowProbability` | system | 0 | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
-| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones and Wang-Frenkel (the Kick potentials have no force kernel yet) |
+| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel yet) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
@@ -146,6 +146,7 @@ production of the box, NVE; see [NEMD](#nemd)).
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
+| `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; `Epsilon (e^(-2 beta (r - r_min)) - 2 e^(-beta (r - r_min)))`, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
 
@@ -372,7 +373,9 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
 
 - Every potential: the kernel against the textbook formula, zero at the
   cut-off, the virial against a finite difference; the force kernels
-  (Lennard-Jones, Wang-Frenkel) against the gradient.
+  (Lennard-Jones, Wang-Frenkel, Morse) against the gradient. Morse
+  argon runs Monte Carlo with an exact running energy and NVE
+  molecular dynamics with a conserved total energy.
 - The forces of a box: minus the gradient of the energy, summing to
   zero, the same at every walk level.
 - The integrator: the total energy and the momentum conserved, the
@@ -479,7 +482,9 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   dynamics, and the moves between boxes.
 - **Potentials.** Every potential is a parameter struct and a
   precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
-  Wang-Frenkel) `forces_virial_energy(r2)`; a table of kernels per
+  Wang-Frenkel, Morse) `forces_virial_energy(r2)`; the Kick kernel
+  reuses the unshifted Morse or a Wang-Frenkel kernel as its bond well
+  and a Wang-Frenkel kernel as its dispersion well; a table of kernels per
   species pair (Lorentz-Berthelot) feeds the pair loops.
 - **Molecular dynamics.** One velocity-Verlet step per cycle: the half
   kick, the drift (wrapped, the images counting the crossings), one

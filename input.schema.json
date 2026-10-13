@@ -460,7 +460,7 @@
           "format": "double"
         },
         "BondBeta": {
-          "description": "KickMorse: the Morse width in 1/Angstrom.",
+          "description": "Morse, KickMorse: the Morse width in 1/Angstrom.",
           "type": [
             "number",
             "null"
@@ -484,7 +484,7 @@
           "format": "double"
         },
         "BondDistance": {
-          "description": "Kick: the bond length in Angstrom.",
+          "description": "Kick: the bond length in Angstrom; Morse: the position of the\nminimum.",
           "type": [
             "number",
             "null"
@@ -556,6 +556,7 @@
       "enum": [
         "LennardJones",
         "WangFrenkel",
+        "Morse",
         "KickMorse",
         "KickWF"
       ]

@@ -120,6 +120,7 @@ input_enum! {
     pub enum PotentialKind {
         LennardJones = "LennardJones",
         WangFrenkel = "WangFrenkel",
+        Morse = "Morse",
         KickMorse = "KickMorse",
         KickWf = "KickWF",
     }

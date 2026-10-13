@@ -79,7 +79,10 @@ pub struct LjKernel {
 }
 
 impl LjKernel {
-    pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> LjKernel {
+    /// The kernel of depth `epsilon`, diameter `sigma` and cut-off
+    /// `cutoff`, shifted to zero at the cut-off (see
+    /// [`LennardJones::kernel`]).
+    fn new(epsilon: f64, sigma: f64, cutoff: f64) -> LjKernel {
         let s2 = sigma * sigma;
         let s6 = s2 * s2 * s2;
         let a = 4.0 * epsilon * s6 * s6;

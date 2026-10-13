@@ -212,8 +212,10 @@ impl PairPotential {
     /// input allows fractional molecules only on Lennard-Jones).
     #[inline]
     pub fn virial_energy_lambda(&self, r2: f64, lambda: f64) -> (f64, f64) {
+        if lambda >= 1.0 {
+            return self.virial_energy(r2);
+        }
         match self {
-            _ if lambda >= 1.0 => self.virial_energy(r2),
             PairPotential::LennardJones(k) => k.virial_energy_lambda(r2, lambda),
             _ => panic!("Error CFC !!! Fractional molecules need the Lennard-Jones potential"),
         }

@@ -18,6 +18,11 @@ pub const FS: f64 = 1.0e-15;
 /// Cubic Angstrom in cubic meter.
 pub const A3_TO_M3: f64 = ANGSTROM * ANGSTROM * ANGSTROM;
 
+/// The energy `amu (Angstrom/fs)^2` in Kelvin: the unit of `m v^2` and
+/// of `force * length` per `mass * acceleration` in the molecular
+/// dynamics conversions.
+pub const AMU_A2_PER_FS2_IN_K: f64 = AMU * (ANGSTROM / FS) * (ANGSTROM / FS) / KB;
+
 /// `amu / Angstrom^3` to kg/m^3.
 pub fn amu_per_a3_to_kg_per_m3(density: f64) -> f64 {
     density * AMU / A3_TO_M3
@@ -37,20 +42,20 @@ pub fn kelvin_per_a3_to_pressure_pa(pressure: f64) -> f64 {
 /// `velocity` in Angstrom/fs: `0.5 m v^2 / kB`.
 pub fn kinetic_kelvin(mass: f64, velocity: [f64; 3]) -> f64 {
     let v2 = velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2];
-    0.5 * mass * v2 * AMU * (ANGSTROM / FS) * (ANGSTROM / FS) / KB
+    0.5 * mass * v2 * AMU_A2_PER_FS2_IN_K
 }
 
 /// The thermal velocity `sqrt(kB T / m)` in Angstrom/fs: the standard
 /// deviation of one Maxwell-Boltzmann velocity component of a mass
 /// `mass` in amu at temperature `temp` in Kelvin.
 pub fn thermal_velocity(temp: f64, mass: f64) -> f64 {
-    (KB * temp / (mass * AMU)).sqrt() * FS / ANGSTROM
+    (temp / (mass * AMU_A2_PER_FS2_IN_K)).sqrt()
 }
 
 /// The acceleration in Angstrom/fs^2 of a mass `mass` in amu under the
 /// force `force` in Kelvin/Angstrom.
 pub fn acceleration(force: f64, mass: f64) -> f64 {
-    force * KB * FS * FS / (mass * AMU * ANGSTROM * ANGSTROM)
+    force / (mass * AMU_A2_PER_FS2_IN_K)
 }
 
 #[cfg(test)]

@@ -9,11 +9,6 @@
 use crate::system::{System, wrap_into_box};
 use crate::units;
 
-/// One Kelvin in amu Angstrom^2 / fs^2: `kB / (amu (Angstrom / fs)^2)`.
-fn kelvin_in_internal() -> f64 {
-    units::KB / (units::AMU * (units::ANGSTROM / units::FS).powi(2))
-}
-
 /// Add `heat_rate * dt` (Kelvin; negative removes) to the kinetic energy
 /// of slab `slab` (`slabs`: the slab of every particle) relative to its
 /// centre of mass: every velocity becomes `v_cm + xi (v - v_cm)` with
@@ -28,7 +23,8 @@ fn kelvin_in_internal() -> f64 {
 /// energy relative to the centre of mass (`xi^2 < 0`), or the scaling
 /// is out of hand (`xi^2 > 100`) - as `fix ehex` stops.
 pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, dt: f64) {
-    let c = kelvin_in_internal();
+    // One Kelvin in amu Angstrom^2 / fs^2.
+    let c = 1.0 / units::AMU_A2_PER_FS2_IN_K;
     let members: Vec<usize> = (0..sys.npart()).filter(|&i| slabs[i] == slab).collect();
     let mut mass = 0.0;
     let mut momentum = [0.0; 3];

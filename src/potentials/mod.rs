@@ -10,16 +10,20 @@
 //!   and evaluated by the hot loops.
 //!
 //! Pair parameters of two species follow the Lorentz-Berthelot combining
-//! rules ([`ForceField::combine`]); different potential types do not mix.
+//! rules ([`ForceField::combine`]; Morse: the geometric mean of the
+//! depths, the arithmetic means of `r_min` and `beta`); different
+//! potential types do not mix.
 //! Units are the RASPA3 unit system (see [`crate::units`]): energies in
 //! Kelvin, lengths in Angstrom.
 
 pub mod kick;
 pub mod lennardjones;
+pub mod morse;
 pub mod wangfrenkel;
 
 pub use kick::{Kick, KickBond, KickKernel};
 pub use lennardjones::{LennardJones, LjKernel};
+pub use morse::{Morse, MorseKernel};
 pub use wangfrenkel::{WangFrenkel, WfKernel};
 
 use crate::system::Component;
@@ -33,6 +37,8 @@ pub enum ForceField {
     LennardJones(LennardJones),
     /// The Wang-Frenkel potential.
     WangFrenkel(WangFrenkel),
+    /// The Morse potential, shifted at the cut-off.
+    Morse(Morse),
     /// The Kick potential with its coordination penalty (KickMorse /
     /// KickWF); single component only. Boxed: it is much larger than the
     /// other variants.
@@ -54,11 +60,16 @@ impl ForceField {
         ForceField::WangFrenkel(WangFrenkel::new(epsilon, sigma, cutoff))
     }
 
+    pub fn morse(epsilon: f64, r_min: f64, beta: f64, cutoff: f64) -> ForceField {
+        ForceField::Morse(Morse::new(epsilon, r_min, beta, cutoff))
+    }
+
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
         match self {
             ForceField::LennardJones(lj) => lj.cutoff,
             ForceField::WangFrenkel(wf) => wf.cutoff,
+            ForceField::Morse(m) => m.cutoff,
             ForceField::Kick(k) => k.cutoff(),
         }
     }
@@ -68,15 +79,16 @@ impl ForceField {
         match self {
             ForceField::LennardJones(lj) => PairPotential::LennardJones(lj.kernel()),
             ForceField::WangFrenkel(wf) => PairPotential::WangFrenkel(wf.kernel()),
+            ForceField::Morse(m) => PairPotential::Morse(m.kernel()),
             ForceField::Kick(k) => PairPotential::Kick(Box::new(k.kernel())),
         }
     }
 
     /// The pair force field of two species: Lorentz-Berthelot,
     /// `epsilon_ij = sqrt(epsilon_i epsilon_j)`, `sigma_ij = (sigma_i +
-    /// sigma_j)/2` and the mean of the two cut-off radii (cut-offs of
-    /// `k sigma_i` combine to `k sigma_ij`, as in the reaction/Gibbs
-    /// code of Polat et al.).
+    /// sigma_j)/2` (Morse: `r_min` and `beta` the same way) and the
+    /// mean of the two cut-off radii (cut-offs of `k sigma_i` combine to
+    /// `k sigma_ij`, as in the reaction/Gibbs code of Polat et al.).
     ///
     /// # Panics
     ///
@@ -102,6 +114,10 @@ impl ForceField {
                 let (e, s, c) = mix(x.epsilon, x.sigma, x.cutoff, y.epsilon, y.sigma, y.cutoff);
                 ForceField::wang_frenkel(e, s, c)
             }
+            (ForceField::Morse(x), ForceField::Morse(y)) => {
+                let (e, r, c) = mix(x.epsilon, x.r_min, x.cutoff, y.epsilon, y.r_min, y.cutoff);
+                ForceField::morse(e, r, f64::midpoint(x.beta, y.beta), c)
+            }
             (ForceField::Kick(x), ForceField::Kick(y)) if x == y => ForceField::Kick(x.clone()),
             _ => panic!(
                 "Error ForceField !!! Mixing different potentials (or two different Kick potentials) is not supported"
@@ -116,6 +132,7 @@ impl ForceField {
 pub enum PairPotential {
     LennardJones(LjKernel),
     WangFrenkel(WfKernel),
+    Morse(MorseKernel),
     /// Boxed: keeps the table entries of the other kernels small.
     Kick(Box<KickKernel>),
 }
@@ -143,6 +160,7 @@ impl PairPotential {
         match self {
             PairPotential::LennardJones(k) => k.virial_energy(r2),
             PairPotential::WangFrenkel(k) => k.virial_energy(r2),
+            PairPotential::Morse(k) => k.virial_energy(r2),
             PairPotential::Kick(k) => k.virial_energy(r2),
         }
     }
@@ -179,6 +197,7 @@ impl PairPotential {
         match self {
             PairPotential::LennardJones(k) => k.cutoff(),
             PairPotential::WangFrenkel(k) => k.cutoff(),
+            PairPotential::Morse(k) => k.cutoff(),
             PairPotential::Kick(k) => k.cutoff(),
         }
     }
@@ -199,6 +218,7 @@ impl PairPotential {
         match self {
             PairPotential::LennardJones(k) => k.forces_virial_energy(r2),
             PairPotential::WangFrenkel(k) => k.forces_virial_energy(r2),
+            PairPotential::Morse(k) => k.forces_virial_energy(r2),
             PairPotential::Kick(k) => k.forces_virial_energy(r2),
         }
     }
@@ -227,6 +247,12 @@ mod tests {
             assert_eq!(pair, ForceField::combine(&b, &a));
             assert_eq!(ForceField::combine(&a, &a), a);
         }
+        // Morse mixes its width like the minimum.
+        let pair = ForceField::combine(
+            &ForceField::morse(4.0, 3.0, 1.0, 9.0),
+            &ForceField::morse(9.0, 4.0, 2.0, 8.0),
+        );
+        assert_eq!(pair, ForceField::morse(6.0, 3.5, 1.5, 8.5));
         // Mixing potential types is rejected.
         let lj = ForceField::default();
         let wf = ForceField::wang_frenkel(1.0, 1.0, 2.5);

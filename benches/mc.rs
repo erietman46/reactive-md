@@ -163,7 +163,7 @@ fn molecular_dynamics(c: &mut Criterion) {
     md_bench(c, "forces", mc::system::System::compute_forces);
     // One velocity-Verlet time step of 1 fs: half kick, drift, one
     // force pass, half kick - the lists kept by the step itself.
-    md_bench(c, "verlet_step", |sys| sys.verlet_step(1.0));
+    md_bench(c, "nve_verlet_step", |sys| sys.nve_verlet_step(1.0));
 }
 
 criterion_group!(benches, energies, moves, sampling, molecular_dynamics);

@@ -48,8 +48,15 @@
         "null"
       ]
     },
+    "DiffusionFrequency": {
+      "description": "One diffusion sample every this many cycles (time steps) of each\nstage: the shortest lag. Default 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
     "Ensemble": {
-      "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE`\n(MolecularDynamics).",
+      "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE` or\n`NVT` (MolecularDynamics; NVT runs the SVR thermostat).",
       "$ref": "#/$defs/EnsembleKind"
     },
     "EquilibrationFrequency": {
@@ -58,6 +65,11 @@
       "format": "uint",
       "default": 1,
       "minimum": 0
+    },
+    "EquilibrationThermostat": {
+      "description": "Run the SVR thermostat at `ExternalTemperature` after every\nequilibration time step of an NVE run (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
+      "type": "boolean",
+      "default": false
     },
     "EquilibrationTimeStep": {
       "description": "The time step in fs of the equilibration cycles\n(MolecularDynamics); absent: `TimeStep`.",
@@ -125,6 +137,20 @@
       "format": "uint",
       "minimum": 0
     },
+    "OrderNBlockElements": {
+      "description": "The elements of every order-n block (at least 2). Default 10.",
+      "type": "integer",
+      "format": "uint",
+      "default": 10,
+      "minimum": 0
+    },
+    "OrderNBlocks": {
+      "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+      "type": "integer",
+      "format": "uint",
+      "default": 10,
+      "minimum": 0
+    },
     "OutputFormat": {
       "description": "The files of the tables and the trajectory: `CSV` (CSV and movie\nfiles), `HDF5` (`output.h5`) or `Both` (the default).",
       "$ref": "#/$defs/OutputFormat",
@@ -173,18 +199,6 @@
         "$ref": "#/$defs/ReactionInput"
       }
     },
-    "RescaleFrequency": {
-      "description": "The equilibration cycles between two velocity rescalings.\nDefault 10.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10,
-      "minimum": 0
-    },
-    "RescaleVelocities": {
-      "description": "Rescale the velocities to `ExternalTemperature` every\n`RescaleFrequency` equilibration cycles (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
-      "type": "boolean",
-      "default": false
-    },
     "RestartFile": {
       "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
       "type": "string",
@@ -211,6 +225,14 @@
     "TailCorrections": {
       "description": "Lennard-Jones truncated at the cut-off without the shift, with\nthe analytic tail corrections of the energy and the pressure\n(Brick-CFCMC `LJ_Truncation TailCorrections`). Default `false`:\nshifted to zero at the cut-off, no tail.",
       "type": "boolean"
+    },
+    "ThermostatTimeConstant": {
+      "description": "The time constant `tau` in fs of the SVR thermostat\n(MolecularDynamics NVT, and `EquilibrationThermostat`): the\nrelaxation time of the kinetic\nenergy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
     },
     "TimeStep": {
       "description": "The time step in fs of the production cycles (MolecularDynamics,\nmandatory; unused by MonteCarlo).",
@@ -246,6 +268,11 @@
     },
     "WriteDensityHistogram": {
       "description": "Sample the density histogram of every box (the\n`density_histogram` table); changing boxes only (NPT, Gibbs).\nDefault `false`.",
+      "type": "boolean",
+      "default": false
+    },
+    "WriteDiffusion": {
+      "description": "Sample the mean squared displacements of self-diffusion and of\nthe Onsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only. Default `false`.",
       "type": "boolean",
       "default": false
     },
@@ -415,7 +442,7 @@
           "const": "NVE"
         },
         {
-          "description": "One box of fixed volume: translations.",
+          "description": "One box of fixed volume: translations (MonteCarlo), or the\nSVR thermostat after every time step (MolecularDynamics).",
           "type": "string",
           "const": "NVT"
         },
@@ -611,7 +638,7 @@
           "format": "double"
         },
         "BondBeta": {
-          "description": "KickMorse: the Morse width in 1/Angstrom.",
+          "description": "Morse, KickMorse: the Morse width in 1/Angstrom.",
           "type": [
             "number",
             "null"
@@ -635,7 +662,7 @@
           "format": "double"
         },
         "BondDistance": {
-          "description": "Kick: the bond length in Angstrom.",
+          "description": "Kick: the bond length in Angstrom; Morse: the position of the\nminimum.",
           "type": [
             "number",
             "null"
@@ -707,6 +734,7 @@
       "enum": [
         "LennardJones",
         "WangFrenkel",
+        "Morse",
         "KickMorse",
         "KickWF"
       ]
@@ -739,7 +767,7 @@
           ]
         },
         {
-          "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE).",
+          "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE, or NVT with the SVR thermostat).",
           "type": "string",
           "const": "MolecularDynamics"
         }

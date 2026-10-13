@@ -92,7 +92,7 @@ impl Ensemble {
 
         let steps = 1 + selectint(&mut self.rng, nmax);
         for _ in 0..steps {
-            sys.verlet_step(dt);
+            sys.nve_verlet_step(dt);
         }
         let hnew = sys.etotal + sys.ekin();
 

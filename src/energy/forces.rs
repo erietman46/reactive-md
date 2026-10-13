@@ -34,20 +34,18 @@ impl System {
         let mut vir = 0.0;
         let bl = self.box_.length();
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            // TODO: Maybe compute r2 only, not r, and pass it to the kernel, which can compute r if it needs it.
-            // It should be posible to construct the Force from r2 directly for at least LJ and WF . If kick
-            // requires r instead of r2, then we can compute r from r2 in the kernel, as already done for the
-            // virial_energy() function.
-            let r = displacement(pi.position, pj.position, bl);
-            let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+            // The kernels work on r^2 and the displacement vector: no
+            // square root per pair.
+            let r_vec = displacement(pi.position, pj.position, bl);
+            let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
             let (c, dvir, dupot) =
                 self.pair_potentials[pi.species][pj.species].forces_virial_energy(r2);
             // c = -dU/dr / r: c r is the force on i, its mirror
             // the force on j.
-            for (f, &rk) in forces[i].iter_mut().zip(&r) {
+            for (f, &rk) in forces[i].iter_mut().zip(&r_vec) {
                 *f += c * rk;
             }
-            for (f, &rk) in forces[j].iter_mut().zip(&r) {
+            for (f, &rk) in forces[j].iter_mut().zip(&r_vec) {
                 *f -= c * rk;
             }
             vir += dvir;

@@ -73,7 +73,7 @@ pub struct LjKernel {
     /// `6 b`: the attraction of the virial.
     pub b6: f64,
     /// The squared cut-off radius in Angstrom^2.
-    pub rcutsq: f64,
+    pub rcut2: f64,
     /// The shift: the unshifted kernel at the cut-off (0 with `tail`).
     pub ecut: f64,
     /// The tail corrections `[energy, virial]` of the pair beyond the
@@ -93,15 +93,15 @@ impl LjKernel {
         let s6 = s2 * s2 * s2;
         let a = 4.0 * epsilon * s6 * s6;
         let b = 4.0 * epsilon * s6;
-        let rcutsq = cutoff * cutoff;
-        let inv2 = 1.0 / rcutsq;
+        let rcut2 = cutoff * cutoff;
+        let inv2 = 1.0 / rcut2;
         let inv6 = inv2 * inv2 * inv2;
         LjKernel {
             a,
             b,
             a12: 12.0 * a,
             b6: 6.0 * b,
-            rcutsq,
+            rcut2,
             ecut: inv6 * (a * inv6 - b),
             tail: None,
         }
@@ -112,7 +112,7 @@ impl LjKernel {
     /// (3 rc^9) - 2 b / rc^3]`.
     #[must_use]
     pub fn with_tail(self) -> LjKernel {
-        let rc3 = self.rcutsq * self.rcutsq.sqrt();
+        let rc3 = self.rcut2 * self.rcut2.sqrt();
         let rc9 = rc3 * rc3 * rc3;
         let two_pi = 2.0 * std::f64::consts::PI;
         LjKernel {
@@ -143,7 +143,7 @@ impl LjKernel {
     /// 0)` at and beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
-        if r2 < self.rcutsq {
+        if r2 < self.rcut2 {
             let inv2 = 1.0 / r2;
             let inv6 = inv2 * inv2 * inv2;
             // c = vir / r^2 without the division.
@@ -156,7 +156,7 @@ impl LjKernel {
 
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
-        self.rcutsq.sqrt()
+        self.rcut2.sqrt()
     }
 
     /// The soft-core pair virial and energy `(vir, upot)` at the
@@ -174,7 +174,7 @@ impl LjKernel {
     /// cut-off.
     #[inline]
     pub fn virial_energy_lambda(&self, r2: f64, lambda: f64) -> (f64, f64) {
-        if r2 >= self.rcutsq || lambda <= 0.0 {
+        if r2 >= self.rcut2 || lambda <= 0.0 {
             return (0.0, 0.0);
         }
         // sigma^6 = a / b, 4 eps = b^2 / a.
@@ -184,7 +184,7 @@ impl LjKernel {
         let s = r2 * r2 * r2 / sigma6;
         let r0 = 1.0 / (s + offset);
         // The shift at the cut-off (none with the tail corrections).
-        let r0c = 1.0 / (self.rcutsq * self.rcutsq * self.rcutsq / sigma6 + offset);
+        let r0c = 1.0 / (self.rcut2 * self.rcut2 * self.rcut2 / sigma6 + offset);
         let shift = if self.tail.is_some() {
             0.0
         } else {
@@ -246,7 +246,7 @@ mod tests {
             let vir = k.virial_energy_lambda(r * r, 0.4).0;
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r {r}");
         }
-        assert_eq!(k.virial_energy_lambda(k.rcutsq, 0.4), (0.0, 0.0));
+        assert_eq!(k.virial_energy_lambda(k.rcut2, 0.4), (0.0, 0.0));
     }
 
     #[test]
@@ -291,10 +291,10 @@ mod tests {
     #[test]
     fn the_kernel_is_zero_at_and_beyond_the_cut_off() {
         let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
-        assert_eq!(k.virial_energy(k.rcutsq), (0.0, 0.0));
+        assert_eq!(k.virial_energy(k.rcut2), (0.0, 0.0));
         assert_eq!(k.virial_energy(81.0), (0.0, 0.0));
         // The shift is the kernel at the cut-off: just inside, ~0.
-        let (_, u) = k.virial_energy(k.rcutsq * (1.0 - 1e-12));
+        let (_, u) = k.virial_energy(k.rcut2 * (1.0 - 1e-12));
         assert!(u.abs() < 1e-12 * 119.8);
         assert_eq!(k.cutoff(), 8.5);
     }
@@ -330,7 +330,7 @@ mod tests {
         }
         // Zero at and beyond the cut-off.
         let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
-        assert_eq!(k.forces_virial_energy(k.rcutsq), (0.0, 0.0, 0.0));
+        assert_eq!(k.forces_virial_energy(k.rcut2), (0.0, 0.0, 0.0));
         assert_eq!(k.forces_virial_energy(81.0), (0.0, 0.0, 0.0));
     }
 }

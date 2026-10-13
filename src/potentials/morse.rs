@@ -51,7 +51,7 @@ impl Morse {
             epsilon: self.epsilon,
             beta: self.beta,
             r_min: self.r_min,
-            rcutsq: self.cutoff * self.cutoff,
+            rcut2: self.cutoff * self.cutoff,
             ecut: self.epsilon * (e * e - 2.0 * e),
         }
     }
@@ -77,7 +77,7 @@ pub struct MorseKernel {
     /// The position of the minimum in Angstrom.
     pub r_min: f64,
     /// The squared cut-off radius in Angstrom^2.
-    pub rcutsq: f64,
+    pub rcut2: f64,
     /// The shift: the unshifted kernel at the cut-off.
     pub ecut: f64,
 }
@@ -90,7 +90,7 @@ impl MorseKernel {
     /// (the force coefficient shares its factors) and rounds differently.
     #[inline]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
-        if r2 < self.rcutsq {
+        if r2 < self.rcut2 {
             let r = r2.sqrt();
             let e = (-self.beta * (r - self.r_min)).exp();
             (
@@ -110,7 +110,7 @@ impl MorseKernel {
     /// same order. `(0, 0, 0)` at and beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
-        if r2 < self.rcutsq {
+        if r2 < self.rcut2 {
             let r = r2.sqrt();
             let e = (-self.beta * (r - self.r_min)).exp();
             // c = vir / r^2 = 2 epsilon beta (e^2 - e) / r.
@@ -123,7 +123,7 @@ impl MorseKernel {
 
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
-        self.rcutsq.sqrt()
+        self.rcut2.sqrt()
     }
 }
 
@@ -154,9 +154,9 @@ mod tests {
             assert!(close(u, u_ref) && close(vir, vir_ref), "r = {r}");
         }
         // Zero at and beyond the cut-off, ~0 just inside it.
-        assert_eq!(k.virial_energy(k.rcutsq), (0.0, 0.0));
+        assert_eq!(k.virial_energy(k.rcut2), (0.0, 0.0));
         assert_eq!(k.virial_energy(100.0), (0.0, 0.0));
-        assert!(k.virial_energy(k.rcutsq * (1.0 - 1e-12)).1.abs() < 1e-9);
+        assert!(k.virial_energy(k.rcut2 * (1.0 - 1e-12)).1.abs() < 1e-9);
         assert_eq!(k.cutoff(), 9.0);
     }
 

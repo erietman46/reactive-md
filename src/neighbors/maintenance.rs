@@ -263,10 +263,10 @@ impl VerletList {
         offsets.clear();
         let soa = &self.rebuild_positions;
         let at = |k: usize| [soa[3 * k], soa[3 * k + 1], soa[3 * k + 2]];
-        let r2list = radius * radius;
+        let radius2 = radius * radius;
         let half = self.half;
         let push = |neighbors: &mut Vec<u32>, i: usize, j: usize| {
-            if (if half { j > i } else { j != i }) && distance2(at(j), at(i), bl) < r2list {
+            if (if half { j > i } else { j != i }) && distance2(at(j), at(i), bl) < radius2 {
                 neighbors.push(j as u32);
             }
         };

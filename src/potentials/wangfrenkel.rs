@@ -67,7 +67,7 @@ impl WangFrenkel {
         WfKernel {
             pref: self.epsilon * self.alpha(),
             sigma2: self.sigma * self.sigma,
-            rcutsq: self.cutoff * self.cutoff,
+            rcut2: self.cutoff * self.cutoff,
         }
     }
 }
@@ -88,7 +88,7 @@ pub struct WfKernel {
     /// `sigma^2` in Angstrom^2.
     pub sigma2: f64,
     /// The squared cut-off radius in Angstrom^2.
-    pub rcutsq: f64,
+    pub rcut2: f64,
 }
 
 impl WfKernel {
@@ -110,10 +110,10 @@ impl WfKernel {
     /// 0)` at and beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
-        if r2 < self.rcutsq {
+        if r2 < self.rcut2 {
             let inv2 = 1.0 / r2;
             let s2 = self.sigma2 * inv2;
-            let c2 = self.rcutsq * inv2;
+            let c2 = self.rcut2 * inv2;
             let a = s2 - 1.0;
             let b = c2 - 1.0;
             // c = vir / r^2 without the division.
@@ -126,7 +126,7 @@ impl WfKernel {
 
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
-        self.rcutsq.sqrt()
+        self.rcut2.sqrt()
     }
 }
 

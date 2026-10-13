@@ -4,7 +4,7 @@
 //! the product of both scales (Brick-CFCMC `energy_intermolecular.f`),
 //! through the soft core of `PairPotential::virial_energy_lambda`.
 
-use crate::neighbors::{ListKind, WalkMode, walk_probe};
+use crate::neighbors::WalkMode;
 use crate::system::{System, distance2};
 
 impl System {
@@ -25,16 +25,9 @@ impl System {
         let (mut vir, mut upot) = if lambda >= 1.0 {
             self.epart_wholes(position, exclude, species, mode)
         } else {
-            let (mut vir, mut upot) = (0.0, 0.0);
-            let bx = self.box_.length();
-            let table = self.pair_potentials.row(species);
-            walk_probe!(self, mode, exclude, position, ListKind::Pair, |_j, p| {
-                let r2 = distance2(p.position, position, bx);
-                let (dvir, dupot) = table[p.species].virial_energy_lambda(r2, lambda);
-                upot += dupot;
-                vir += dvir;
-            });
-            (vir, upot)
+            self.probe_wholes(position, exclude, species, mode, |k, r2| {
+                k.virial_energy_lambda(r2, lambda)
+            })
         };
         let (v, u) = self.fractional_terms(position, species, lambda, skip);
         vir += v;

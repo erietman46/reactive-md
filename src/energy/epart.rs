@@ -3,6 +3,7 @@
 
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_probe;
+use crate::potentials::PairPotential;
 use crate::system::System;
 use crate::system::distance2;
 
@@ -35,6 +36,25 @@ impl System {
         probe_species: usize,
         mode: WalkMode,
     ) -> (f64, f64) {
+        self.probe_wholes(position, exclude, probe_species, mode, |k, r2| {
+            k.virial_energy(r2)
+        })
+    }
+
+    /// The virial and energy `(vir, upot)` of a probe of species
+    /// `probe_species` at `position` with the whole particles but
+    /// `exclude`, each pair from `kernel(pair kernel, r^2)`. Inlined
+    /// with its kernel: the walk of [`System::epart_wholes`] and of the
+    /// scaled probes of the CFC moves.
+    #[inline]
+    pub(crate) fn probe_wholes(
+        &self,
+        position: [f64; 3],
+        exclude: Option<usize>,
+        probe_species: usize,
+        mode: WalkMode,
+        kernel: impl Fn(&PairPotential, f64) -> (f64, f64),
+    ) -> (f64, f64) {
         let mut upot = 0.0;
         let mut vir = 0.0;
 
@@ -49,7 +69,7 @@ impl System {
             crate::neighbors::ListKind::Pair,
             |j, p| {
                 let r2 = distance2(p.position, position, bx);
-                let (dvir, dupot) = table[p.species].virial_energy(r2);
+                let (dvir, dupot) = kernel(&table[p.species], r2);
                 upot += dupot;
                 vir += dvir;
             }

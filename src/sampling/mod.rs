@@ -186,10 +186,10 @@ impl Samplers {
             &|| Box::new(CfcSampler::new(ens)),
         );
         add(input.write_diffusion, input.diffusion_frequency, &|| {
-            let dt_prod = input.time_step.unwrap_or_default();
+            let dt_production = input.time_step.unwrap_or_default();
             let dt = match stage {
-                Stage::Equilibration => input.equilibration_time_step.unwrap_or(dt_prod),
-                Stage::Production => dt_prod,
+                Stage::Equilibration => input.equilibration_time_step.unwrap_or(dt_production),
+                Stage::Production => dt_production,
             };
             Box::new(emd::Diffusion::new(
                 ens,

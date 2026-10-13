@@ -31,11 +31,11 @@ impl Ensemble {
         let f = &mut self.fractionals[g];
         // A modification this small no longer changes the weights:
         // Brick stops updating (`IF(Fmod(Ifrac).LT.1.0D-6) RETURN`).
-        if f.fmod < 1e-6 {
+        if f.modification < 1e-6 {
             return;
         }
         let i = f.index(f.box_, f.step, f.bin(f.lambda));
-        f.weight[i] -= f.fmod;
+        f.weight[i] -= f.modification;
         f.histogram[i] += 1.0;
     }
 
@@ -73,7 +73,7 @@ impl Ensemble {
                     f.weight_prev[i] = f.weight[i];
                     f.histogram[i] = 0.0;
                 }
-                f.fmod /= wl.reduction;
+                f.modification /= wl.reduction;
             }
         }
     }

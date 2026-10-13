@@ -33,7 +33,7 @@
 use crate::moves::TrialMove;
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
-use crate::random::selectint;
+use crate::random::select_int;
 use crate::system::{Ensemble, FracParticle, System, distance2};
 
 mod hybrid;
@@ -53,7 +53,7 @@ pub enum FractionalKind {
 }
 
 /// The settings of the Wang-Landau scheme (Brick `Fred`, `Flatc`); the
-/// modification itself (Brick `Fmod`) is the `fmod` of every fractional
+/// modification itself (Brick `Fmod`) is the `modification` of every fractional
 /// group, which starts at `WangLandauModification` and shrinks on its
 /// own.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,7 +119,7 @@ pub struct Fractional {
     /// The Wang-Landau visit histogram.
     histogram: Vec<f64>,
     /// The Wang-Landau modification of the weights (Brick `Fmod`).
-    fmod: f64,
+    modification: f64,
     /// The trials and the step of the lambda move.
     pub lambda_move: TrialMove,
     /// The trials of the hybrid swaps (reinsertion, box swap, reaction
@@ -132,13 +132,13 @@ pub struct Fractional {
 impl Fractional {
     /// A group of `kind` in box `box_` with `bins` lambda bins, lambda
     /// steps up to `max_lambda_change` and the Wang-Landau modification
-    /// `fmod`; lambda in its first bin (`lambda_LJ = 0`).
+    /// `modification`; lambda in its first bin (`lambda_LJ = 0`).
     pub fn new(
         kind: FractionalKind,
         box_: usize,
         bins: usize,
         max_lambda_change: f64,
-        fmod: f64,
+        modification: f64,
     ) -> Fractional {
         Fractional {
             kind,
@@ -149,7 +149,7 @@ impl Fractional {
             weight: vec![0.0; WEIGHT_BLOCKS * bins],
             weight_prev: vec![0.0; WEIGHT_BLOCKS * bins],
             histogram: vec![0.0; WEIGHT_BLOCKS * bins],
-            fmod,
+            modification,
             // These count the trials and hold the lambda step; their
             // `weight` is not read: the CFC settings
             // (`Cfc::lambda_probability`, `Cfc::hybrid_probability`)
@@ -315,7 +315,7 @@ impl Ensemble {
             if candidates.is_empty() {
                 return None;
             }
-            picked.push(candidates[selectint(&mut self.rng, candidates.len())]);
+            picked.push(candidates[select_int(&mut self.rng, candidates.len())]);
         }
         Some(picked)
     }
@@ -342,7 +342,7 @@ impl Ensemble {
         }
         for g in 0..self.fractionals.len() {
             if matches!(self.fractionals[g].kind, FractionalKind::Reaction(_)) {
-                self.fractionals[g].step = selectint(&mut self.rng, 2);
+                self.fractionals[g].step = select_int(&mut self.rng, 2);
             }
             let f = &self.fractionals[g];
             let (b, step, lambda) = (f.box_, f.step, f.lambda);
@@ -365,7 +365,7 @@ impl Ensemble {
     /// the box's translations.
     pub(crate) fn cfc_translation(&mut self) {
         let total: usize = self.systems.iter().map(|s| s.fractional.len()).sum();
-        let global = selectint(&mut self.rng, total);
+        let global = select_int(&mut self.rng, total);
         let (b, k) = self.locate_fractional(global);
         let delta = self.systems[b].translation.max_step;
         let current = self.systems[b].fractional[k].particle.position;
@@ -412,7 +412,7 @@ impl Ensemble {
     /// A uniformly random fractional group.
     pub(crate) fn select_fractional(&mut self) -> usize {
         let n = self.fractionals.len();
-        selectint(&mut self.rng, n)
+        select_int(&mut self.rng, n)
     }
 }
 

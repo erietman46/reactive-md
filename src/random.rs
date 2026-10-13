@@ -1,4 +1,4 @@
-//! Random numbers from the ensemble's MT19937 generator: `selectint`
+//! Random numbers from the ensemble's MT19937 generator: `select_int`
 //! (port of `FORTRAN_SMIT_VLUGT/selectint.f`), `Ensemble::random` (the
 //! role of `ran_uniform.f`), the Gaussian `standard_normal` and the
 //! chi-squared draws of the SVR thermostat.
@@ -8,7 +8,7 @@ use rand::RngExt;
 
 /// A random integer in `0..j` (FORTRAN: 1 to J); the retry guards the
 /// rounding of `j * u` to `j`. Returns 0 for `j == 0`.
-pub fn selectint<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
+pub fn select_int<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
     if j == 0 {
         return 0;
     }
@@ -110,8 +110,8 @@ mod tests {
         let mut rng = Mt::new(1);
         for j in 1..64usize {
             for _ in 0..200 {
-                let i = selectint(&mut rng, j);
-                assert!(i < j, "selectint({j}) returned {i}");
+                let i = select_int(&mut rng, j);
+                assert!(i < j, "select_int({j}) returned {i}");
             }
         }
     }
@@ -120,7 +120,7 @@ mod tests {
     fn j_one_always_returns_zero() {
         let mut rng = Mt::new(2);
         for _ in 0..100 {
-            assert_eq!(selectint(&mut rng, 1), 0);
+            assert_eq!(select_int(&mut rng, 1), 0);
         }
     }
 
@@ -130,7 +130,7 @@ mod tests {
         let j = 5;
         let mut seen = [false; 5];
         for _ in 0..1000 {
-            seen[selectint(&mut rng, j)] = true;
+            seen[select_int(&mut rng, j)] = true;
         }
         assert!(seen.iter().all(|&b| b), "every value must be selected");
     }
@@ -140,14 +140,14 @@ mod tests {
         let mut a = Mt::new(10);
         let mut b = Mt::new(10);
         for _ in 0..100 {
-            assert_eq!(selectint(&mut a, 7), selectint(&mut b, 7));
+            assert_eq!(select_int(&mut a, 7), select_int(&mut b, 7));
         }
     }
 
     #[test]
     fn zero_returns_zero_instead_of_looping() {
         let mut rng = Mt::new(4);
-        assert_eq!(selectint(&mut rng, 0), 0);
+        assert_eq!(select_int(&mut rng, 0), 0);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::{Component, Particle, System};
 use crate::moves::TrialMove;
 use crate::moves::cfc::{Cfc, Fractional};
 use crate::moves::reaction::Reaction;
-use crate::random::selectint;
+use crate::random::select_int;
 use rand_mt::Mt;
 
 /// The edges and the particles of every box: a copy of the
@@ -151,7 +151,7 @@ impl Ensemble {
     /// ensemble (FORTRAN `Ipart = 1 + Int(Dble(Npart)*Randomnumber())`).
     pub fn select_particle(&mut self) -> (usize, usize) {
         let total = self.npart();
-        let global = selectint(&mut self.rng, total);
+        let global = select_int(&mut self.rng, total);
         self.locate(global)
     }
 }

@@ -344,10 +344,10 @@ fn md_step(
 /// removed from each box, and the NEMD: the running one, and the
 /// equilibration's once it ended.
 struct Dynamics {
-    dt_equil: f64,
-    dt_prod: f64,
-    thermostat_equil: Option<f64>,
-    thermostat_prod: Option<f64>,
+    dt_equilibration: f64,
+    dt_production: f64,
+    thermostat_equilibration: Option<f64>,
+    thermostat_production: Option<f64>,
     conserved: Vec<f64>,
     removed: Vec<f64>,
     nemd: Option<Nemd>,
@@ -373,15 +373,16 @@ impl Dynamics {
             sys.md_skin = Some(MD_SKIN);
             sys.compute_forces();
         }
-        let dt_prod = input.time_step.unwrap_or_default();
+        let dt_production = input.time_step.unwrap_or_default();
         Dynamics {
             // The equilibration cycles may run their own time step.
-            dt_equil: input.equilibration_time_step.unwrap_or(dt_prod),
-            dt_prod,
-            thermostat_equil: (input.ensemble == EnsembleKind::Nvt
+            dt_equilibration: input.equilibration_time_step.unwrap_or(dt_production),
+            dt_production,
+            thermostat_equilibration: (input.ensemble == EnsembleKind::Nvt
                 || input.equilibration_thermostat)
                 .then(|| input.thermostat_tau()),
-            thermostat_prod: (input.ensemble == EnsembleKind::Nvt).then(|| input.thermostat_tau()),
+            thermostat_production: (input.ensemble == EnsembleKind::Nvt)
+                .then(|| input.thermostat_tau()),
             conserved: ens.systems.iter().map(System::total_energy).collect(),
             removed: vec![0.0; ens.nbox()],
             nemd: nemd.map(|n| Nemd::new(n.drive(), n.number_of_slabs)),
@@ -395,9 +396,9 @@ impl Dynamics {
     /// the equilibration's sample aside).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
         let (dt, thermostat) = if stage(input, cycle).0 == Stage::Equilibration {
-            (self.dt_equil, self.thermostat_equil)
+            (self.dt_equilibration, self.thermostat_equilibration)
         } else {
-            (self.dt_prod, self.thermostat_prod)
+            (self.dt_production, self.thermostat_production)
         };
         md_step(
             ens,
@@ -421,14 +422,14 @@ impl Dynamics {
 /// from 0 - the cycle-0 row of the stage that starts there, the state it
 /// starts from.
 fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, cycle: usize) {
-    let ninit = input.number_of_equilibration_cycles;
-    if cycle == ninit && ninit > 0 {
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    if cycle == equilibration_cycles && equilibration_cycles > 0 {
         output.equilibration_end(ens);
     }
-    if cycle == 0 && ninit > 0 && input.write_equilibration {
+    if cycle == 0 && equilibration_cycles > 0 && input.write_equilibration {
         output.row("equilibration/samples", &samples_row(ens, 0));
     }
-    if cycle == ninit && input.write_results {
+    if cycle == equilibration_cycles && input.write_results {
         output.row("production/samples", &samples_row(ens, 0));
     }
 }
@@ -570,11 +571,11 @@ impl Stage {
 /// number within that stage: the first `NumberOfEquilibrationCycles`
 /// cycles (and cycle 0) are the equilibration.
 fn stage(input: &SimulationInput, cycle: usize) -> (Stage, usize) {
-    let ninit = input.number_of_equilibration_cycles;
-    if cycle <= ninit {
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    if cycle <= equilibration_cycles {
         (Stage::Equilibration, cycle)
     } else {
-        (Stage::Production, cycle - ninit)
+        (Stage::Production, cycle - equilibration_cycles)
     }
 }
 
@@ -600,7 +601,7 @@ impl Cycles<'_> {
     fn cycle(&mut self, cycle: usize) -> bool {
         let input = self.input;
         let ens = &mut self.ens;
-        let ninit = input.number_of_equilibration_cycles;
+        let equilibration_cycles = input.number_of_equilibration_cycles;
         let (stage, stage_cycle) = stage(input, cycle);
         let equilibration = stage == Stage::Equilibration;
         // A molecular dynamics cycle is one time step.
@@ -644,13 +645,13 @@ impl Cycles<'_> {
             self.output.trajectory_frame(ens, stage.name(), stage_cycle);
         }
         stage_boundary(&mut self.output, input, ens, cycle);
-        if cycle == ninit {
-            if let Some(line) = self.block.finish(ninit) {
+        if cycle == equilibration_cycles {
+            if let Some(line) = self.block.finish(equilibration_cycles) {
                 println!("{line}");
             }
             report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
-            report::print_stage_moves(ens, seconds, ninit, input.adjust_move_sizes);
+            report::print_stage_moves(ens, seconds, equilibration_cycles, input.adjust_move_sizes);
             if !ens.md {
                 ens.reset_move_counts();
                 ens.wang_landau_finish();
@@ -675,7 +676,7 @@ impl Cycles<'_> {
     /// files and the closing reports.
     fn close(mut self, end: &RunEnd, completed: usize) {
         let input = self.input;
-        let ninit = input.number_of_equilibration_cycles;
+        let equilibration_cycles = input.number_of_equilibration_cycles;
         let seconds = self.clock.elapsed().as_secs_f64();
         let (_, stage_cycle) = stage(input, completed);
         if let Some(line) = self.block.finish(stage_cycle) {
@@ -691,7 +692,7 @@ impl Cycles<'_> {
             );
         }
         // A run stopped inside the equilibration reports its moves here.
-        if completed < ninit {
+        if completed < equilibration_cycles {
             report::header("Equilibration Moves");
             report::print_stage_moves(&self.ens, seconds, completed, input.adjust_move_sizes);
         }
@@ -715,7 +716,7 @@ impl Cycles<'_> {
         report::header("Energy Check");
         report::print_energy_check(ens);
         report::header("Status");
-        report::print_status(end, ninit, input.number_of_cycles);
+        report::print_status(end, equilibration_cycles, input.number_of_cycles);
     }
 }
 
@@ -741,23 +742,28 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     report::print_state(&ens);
 
     let mut output = create_output(input, &ens, json);
-    let ninit = input.number_of_equilibration_cycles;
-    let nprod = input.number_of_cycles;
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    let production_cycles = input.number_of_cycles;
     for sys in &mut ens.systems {
         sys.vcoord = sys.coordination_virial();
     }
     stage_boundary(&mut output, input, &ens, 0);
     let mut run = Cycles {
         input,
-        equilibration_samplers: Samplers::new(input, &ens, Stage::Equilibration, ninit),
-        samplers: Samplers::new(input, &ens, Stage::Production, nprod),
+        equilibration_samplers: Samplers::new(
+            input,
+            &ens,
+            Stage::Equilibration,
+            equilibration_cycles,
+        ),
+        samplers: Samplers::new(input, &ens, Stage::Production, production_cycles),
         block: report::BlockAverages::new(&ens, input.print_frequency),
         dynamics,
         output,
         clock: std::time::Instant::now(),
         ens,
     };
-    if ninit > 0 {
+    if equilibration_cycles > 0 {
         run.start_stage("Equilibration");
     } else {
         run.start_stage("Production");
@@ -791,8 +797,8 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     };
     let end = RunEnd {
         status,
-        equilibration_cycles: completed.min(ninit),
-        production_cycles: completed.saturating_sub(ninit),
+        equilibration_cycles: completed.min(equilibration_cycles),
+        production_cycles: completed.saturating_sub(equilibration_cycles),
         final_state_cycle,
     };
     run.close(&end, completed);

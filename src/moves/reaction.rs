@@ -10,7 +10,7 @@
 use crate::moves::TrialMove;
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
-use crate::random::selectint;
+use crate::random::select_int;
 use crate::system::{Ensemble, distance2};
 
 /// One chemical reaction of the reaction move: its stoichiometric
@@ -70,7 +70,7 @@ impl Ensemble {
     pub fn reaction(&mut self, r: usize) {
         let sign = if self.random() < 0.5 { 1 } else { -1 };
         let nbox = self.nbox();
-        let b = selectint(&mut self.rng, nbox);
+        let b = select_int(&mut self.rng, nbox);
         let nu: Vec<i32> = self.reactions[r]
             .stoichiometry
             .iter()
@@ -95,7 +95,7 @@ impl Ensemble {
                 .filter(|&i| self.systems[b].particles[i].species == s)
                 .collect();
             for _ in 0..n.unsigned_abs() {
-                let k = selectint(&mut self.rng, candidates.len());
+                let k = select_int(&mut self.rng, candidates.len());
                 removed.push(candidates.swap_remove(k));
             }
         }

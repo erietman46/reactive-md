@@ -187,7 +187,7 @@ fn an_ideal_gas_nvt_fractional_has_a_flat_unbiased_lambda() {
         }
     }
     let f = &ens.fractionals[0];
-    assert!(f.fmod < 0.1, "a flat histogram was reached");
+    assert!(f.modification < 0.1, "a flat histogram was reached");
     let w = &f.weight[..f.bins];
     let spread = w.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b))
         - w.iter().fold(f64::INFINITY, |a, &b| a.min(b));

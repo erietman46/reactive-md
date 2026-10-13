@@ -17,7 +17,7 @@
 //! one and the move runs in every ensemble.
 
 use crate::moves::accept::accept;
-use crate::random::selectint;
+use crate::random::select_int;
 use crate::system::Ensemble;
 
 /// The acceptance the hybrid time step adjusts towards: near the
@@ -97,7 +97,7 @@ impl Ensemble {
         sys.compute_forces();
         let h_old = sys.total_energy();
 
-        let steps = 1 + selectint(&mut self.rng, nmax);
+        let steps = 1 + select_int(&mut self.rng, nmax);
         for _ in 0..steps {
             sys.nve_verlet_step(dt);
         }

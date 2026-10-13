@@ -37,6 +37,13 @@
         "null"
       ]
     },
+    "DiffusionFrequency": {
+      "description": "One diffusion sample every this many cycles (time steps) of each\nstage: the shortest lag. Default 1.",
+      "type": "integer",
+      "format": "uint",
+      "default": 1,
+      "minimum": 0
+    },
     "Ensemble": {
       "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE` or\n`NVT` (MolecularDynamics; NVT runs the SVR thermostat).",
       "$ref": "#/$defs/EnsembleKind"
@@ -109,6 +116,20 @@
       "description": "The equilibration cycles at the start of the run: no sampling,\nand the step sizes adjust when `AdjustMoveSizes` is set.",
       "type": "integer",
       "format": "uint",
+      "minimum": 0
+    },
+    "OrderNBlockElements": {
+      "description": "The elements of every order-n block (at least 2). Default 10.",
+      "type": "integer",
+      "format": "uint",
+      "default": 10,
+      "minimum": 0
+    },
+    "OrderNBlocks": {
+      "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+      "type": "integer",
+      "format": "uint",
+      "default": 10,
       "minimum": 0
     },
     "OutputFormat": {
@@ -211,6 +232,11 @@
     },
     "WriteDensityHistogram": {
       "description": "Sample the density histogram of every box (the\n`density_histogram` table); changing boxes only (NPT, Gibbs).\nDefault `false`.",
+      "type": "boolean",
+      "default": false
+    },
+    "WriteDiffusion": {
+      "description": "Sample the mean squared displacements of self-diffusion and of\nthe Onsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only. Default `false`.",
       "type": "boolean",
       "default": false
     },

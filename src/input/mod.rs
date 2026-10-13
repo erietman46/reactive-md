@@ -35,6 +35,10 @@ fn unit_weight() -> f64 {
     1.0
 }
 
+fn ten() -> usize {
+    10
+}
+
 fn twenty() -> usize {
     20
 }
@@ -209,6 +213,22 @@ pub struct SimulationInput {
     /// stage. Default 1.
     #[serde(default = "one")]
     pub density_histogram_frequency: usize,
+    /// Sample the mean squared displacements of self-diffusion and of
+    /// the Onsager coefficients of box 1 with the order-n algorithm (the
+    /// `diffusion` table); molecular dynamics only. Default `false`.
+    #[serde(default)]
+    pub write_diffusion: bool,
+    /// One diffusion sample every this many cycles (time steps) of each
+    /// stage: the shortest lag. Default 1.
+    #[serde(default = "one")]
+    pub diffusion_frequency: usize,
+    /// The blocks of the order-n algorithm: the longest lag is
+    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
+    #[serde(default = "ten")]
+    pub order_n_blocks: usize,
+    /// The elements of every order-n block (at least 2). Default 10.
+    #[serde(default = "ten")]
+    pub order_n_block_elements: usize,
     /// The weight of the Gibbs volume change (Gibbs only): the boxes
     /// exchange volume at fixed total volume. Default 0.
     #[serde(default)]
@@ -511,6 +531,7 @@ impl SimulationInput {
                 "DensityHistogramFrequency",
                 self.density_histogram_frequency,
             ),
+            ("DiffusionFrequency", self.diffusion_frequency),
         ] {
             if frequency < 1 {
                 return Err(format!("Error {key} !!! Must be at least 1"));
@@ -534,12 +555,26 @@ impl SimulationInput {
                 "DensityHistogramFrequency",
                 self.density_histogram_frequency,
             ),
+            (
+                self.write_diffusion,
+                "DiffusionFrequency",
+                self.diffusion_frequency,
+            ),
         ] {
             if on && production > 0 && frequency > production {
                 return Err(format!(
                     "Error {key} !!! {frequency} is more than the {production} production cycles: the sampler would never sample"
                 ));
             }
+        }
+        if self.write_diffusion && !md {
+            return Err("Error WriteDiffusion !!! Needs molecular dynamics".to_string());
+        }
+        if self.order_n_blocks < 1 {
+            return Err("Error OrderNBlocks !!! Must be at least 1".to_string());
+        }
+        if self.order_n_block_elements < 2 {
+            return Err("Error OrderNBlockElements !!! Must be at least 2".to_string());
         }
         if self.write_radial_long && kind.has_volume_moves() {
             return Err(format!(

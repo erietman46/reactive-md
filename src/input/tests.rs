@@ -271,6 +271,19 @@ fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),
         (
+            r#"{ "WriteDiffusion": true }"#,
+            "Error WriteDiffusion !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "DiffusionFrequency": 0 }"#,
+            "Error DiffusionFrequency !!!",
+        ),
+        (r#"{ "OrderNBlocks": 0 }"#, "Error OrderNBlocks !!!"),
+        (
+            r#"{ "OrderNBlockElements": 1 }"#,
+            "Error OrderNBlockElements !!!",
+        ),
+        (
             r#"{ "EquilibrationFrequency": 0 }"#,
             "Error EquilibrationFrequency !!!",
         ),

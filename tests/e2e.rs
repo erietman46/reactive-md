@@ -796,6 +796,42 @@ fn nvt_molecular_dynamics_holds_the_temperature() {
 }
 
 #[test]
+fn molecular_dynamics_samples_the_diffusion_msd() {
+    // The argon box of BASE as NVT molecular dynamics with the order-n
+    // MSD every 2 time steps of 5 fs: blocks of 5 elements give lags of
+    // 10 fs up to 1250 fs; the liquid's MSD grows with the lag, to the
+    // order of an Angstrom^2 within a picosecond (D ~ 2e-9 m^2/s).
+    let md = input(
+        BASE,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "TimeStep": 5.0,
+            "NumberOfCycles": 400, "WriteDiffusion": true, "DiffusionFrequency": 2,
+            "OrderNBlocks": 4, "OrderNBlockElements": 5 }),
+    );
+    let r = run("md_diffusion", &md);
+    let (header, rows) = r.csv("diffusion.production.csv");
+    assert_eq!(
+        header,
+        ["time_fs", "correlations", "msd_Ar_A2", "onsager_Ar_Ar_A2"]
+    );
+    let times: Vec<f64> = rows.iter().map(|row| row[0]).collect();
+    assert_eq!(
+        times,
+        [
+            10.0, 20.0, 30.0, 40.0, 50.0, 100.0, 150.0, 200.0, 250.0, 500.0, 750.0, 1000.0, 1250.0
+        ]
+    );
+    assert!(rows.windows(2).all(|w| w[1][2] > w[0][2]), "{rows:?}");
+    let last = rows.last().unwrap()[2];
+    assert!((0.2..5.0).contains(&last), "MSD {last} A^2 after 1250 fs");
+    // One component: the centre of mass stays at rest.
+    assert!(
+        rows.iter().all(|row| row[3].abs() < 1e-6 * row[2]),
+        "{rows:?}"
+    );
+    assert!(r.exists("diffusion.equilibration.csv"));
+}
+
+#[test]
 fn nve_molecular_dynamics_conserves_the_energy() {
     // The argon box of BASE as NVE molecular dynamics: every cycle one
     // time step of 1 fs.

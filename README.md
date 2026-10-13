@@ -91,7 +91,7 @@ amu. The smallest input:
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
-| `NumberOfCycles` | required | at least 100, the equilibration included; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
+| `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles (molecular dynamics) |
@@ -100,7 +100,7 @@ amu. The smallest input:
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
 | `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
-| `InitialBox1Fraction` | volume fraction | Gibbs: the probability that an initial particle starts in box 1 (e.g. most of them in a small liquid box next to a large vapour box) |
+| `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
 | `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
 | `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named the same way |
 
@@ -137,7 +137,7 @@ production of the box, NVE; see [NEMD](#nemd)).
 |-----|---------|---------|
 | `Name` | required | non-empty and unique; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
-| `CreateNumberOfMolecules` | required | particles of the initial configuration, spread over the boxes by volume |
+| `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `LnQ` | 0 | `ln(q / Lambda^3)` with `Lambda` in A at `ExternalTemperature` (required by the components of `Reactions`; see [reactions](#reactions)) |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
@@ -334,7 +334,7 @@ Every output has a switch and a frequency:
 | Key | Default | Output |
 |-----|---------|--------|
 | `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
-| `PrintFrequency` | 10000 | stdout: the block averages of density, energy, virial and pressure, one line per N cycles of each stage after the line of its cycle 0 |
+| `PrintFrequency` | 10000 | stdout: the block averages of density, energy and pressure (Gibbs: and particles per box), one line per N cycles of each stage after the line of its cycle 0 |
 | `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
 | `WriteResults`, `ResultsFrequency` | `true`, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`; per box with `_1`/`_2` in Gibbs) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
@@ -351,9 +351,9 @@ and `<name>.production.csv` (the `equilibration/<name>` and
 `production/<name>` groups of `output.h5`). The samplers (`averages` and
 below) and the NEMD sample each stage on its own, every
 `<Name>Frequency`-th cycle of it. A frequency above the number of
-production cycles is an error (the sampler would never sample); a stage
-shorter than a frequency (or a run without production) writes no table
-of that sampler for it. The trajectory counts the cycles of the whole
+production cycles is an error (the sampler would never sample); an
+equilibration shorter than a frequency writes no equilibration table of
+that sampler. The trajectory counts the cycles of the whole
 run.
 
 `input.schema.json` (JSON Schema, generated from the input structs)
@@ -436,8 +436,9 @@ The stdout report has the sections:
 - `Equilibration` and `Production`, each as the stage runs: the line of
   its cycle 0 (the state the stage starts from), then one line per
   `PrintFrequency` cycles and one for a last partial block - the cycle,
-  counted from 0 per stage, then per box the mean density, energy,
-  virial and pressure of those cycles (MD: and the mean temperature);
+  counted from 0 per stage, then per box the mean density, energy and
+  pressure of those cycles (MD: and the mean temperature; Gibbs: and the
+  mean number of particles);
 - `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
   adjusted (MD: the time step throughput);

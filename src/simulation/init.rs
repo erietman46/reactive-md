@@ -46,10 +46,21 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
 const EQUIL_DELTA: f64 = 0.5;
 
 impl Ensemble {
+    /// The particles of `count` that start in box 1: all of them with one
+    /// box, half (rounded up) in a Gibbs run, whatever the box volumes,
+    /// or the share `box1_fraction` (`InitialBox1Fraction`, rounded).
+    fn box_1_share(&self, count: usize, box1_fraction: Option<f64>) -> usize {
+        match box1_fraction {
+            _ if self.nbox() == 1 => count,
+            Some(f) => (count as f64 * f).round() as usize,
+            None => count.div_ceil(2),
+        }
+    }
+
     /// Build the initial configuration (FORTRAN `Subroutine Init`):
-    /// `counts[s]` particles of species `s`, each in box 1 with the
-    /// probability `box1_fraction` (absent: the volume fraction of box
-    /// 1); random positions, then translations that
+    /// `counts[s]` particles of species `s`, half of them in each box of
+    /// a Gibbs run (box 1 takes the odd one), or the share
+    /// `box1_fraction` in box 1; random positions, then translations that
     /// remove the overlaps. A Kick potential starts from monomers and
     /// dimers (`Ensemble::init_kick`; `dimer_fraction` as in the input).
     pub fn init(
@@ -58,12 +69,6 @@ impl Ensemble {
         dimer_fraction: Option<f64>,
         box1_fraction: Option<f64>,
     ) {
-        let v0 = self.systems[0].box_.volume();
-        let v1 = self.systems.get(1).map_or(0.0, |s| s.box_.volume());
-
-        // Fraction of the total volume of box 1.
-        let fac = box1_fraction.unwrap_or(v0 / (v0 + v1));
-
         for sys in &mut self.systems {
             sys.particles.clear();
             sys.invalidate_neighbor_list();
@@ -71,15 +76,15 @@ impl Ensemble {
 
         if let ForceField::Kick(kick) = &self.components[0].force_field {
             let kick = **kick;
-            return self.init_kick(&kick, counts[0], fac, dimer_fraction);
+            return self.init_kick(&kick, counts[0], dimer_fraction, box1_fraction);
         }
 
         // Generate random coordinates and place particles in a box.
         let npart: usize = counts.iter().sum();
         for (species, &count) in counts.iter().enumerate() {
-            for _ in 0..count {
-                // One box draws no random number (as in init.f).
-                let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
+            let in_box_1 = self.box_1_share(count, box1_fraction);
+            for i in 0..count {
+                let ib = usize::from(i >= in_box_1);
 
                 let bl = self.systems[ib].box_.length();
                 let position = [
@@ -164,8 +169,8 @@ impl Ensemble {
     }
 
     /// The start of a (single-component) Kick system: the `npart`
-    /// particles are spread over the boxes like in [`Ensemble::init`]
-    /// (box 0 with probability `fac`); each box gets the equilibrium
+    /// particles are split over the boxes like in [`Ensemble::init`];
+    /// each box gets the equilibrium
     /// number of dimers of its density and temperature
     /// ([`dimer_fraction`], or the `initial_dimer_fraction` given in the
     /// input), the rest are monomers. Dimers (bond length
@@ -173,11 +178,17 @@ impl Ensemble {
     /// where no particle of another unit is closer than the switch
     /// cut-off (and the barrier): every dimer starts with `n = 1`, every
     /// monomer with `n = 0`, and no overlap moves change that ratio.
-    fn init_kick(&mut self, kick: &Kick, npart: usize, fac: f64, fraction: Option<f64>) {
-        let mut per_box = vec![0usize; self.nbox()];
-        for _ in 0..npart {
-            let ib = usize::from(!(self.nbox() == 1 || self.random() < fac));
-            per_box[ib] += 1;
+    fn init_kick(
+        &mut self,
+        kick: &Kick,
+        npart: usize,
+        fraction: Option<f64>,
+        box1_fraction: Option<f64>,
+    ) {
+        let in_box_1 = self.box_1_share(npart, box1_fraction);
+        let mut per_box = vec![in_box_1];
+        if self.nbox() > 1 {
+            per_box.push(npart - in_box_1);
         }
         let d_min = kick.coordination.cutoff.max(kick.barrier_distance);
         for (b, &n) in per_box.iter().enumerate() {
@@ -271,9 +282,9 @@ mod tests {
         s.init(&[40], None, None);
         assert_eq!(s.npart(), 40);
         assert!(s.systems[0].npart() > 0 && s.systems[1].npart() > 0);
-        // InitialBox1Fraction overrides the volume fraction.
-        s.init(&[40], None, Some(1.0));
-        assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (40, 0));
+        // InitialBox1Fraction overrides the half split.
+        s.init(&[40], None, Some(0.8));
+        assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (32, 8));
         for sys in &s.systems {
             for p in &sys.particles {
                 for c in p.position {

@@ -3,7 +3,7 @@
   "Description": "The reactive NO2/N2O4 mixture (2 NO2 <-> N2O4) in the combined reaction/Gibbs ensemble at 400 K: system 1 of Polat et al., Fluid Phase Equilib. 582, 114084 (2024), single LJ sites, LnQ from their Eqs. 11-12; their Table 3: P = 5495 kPa and sum nu mu = 0 in both boxes",
   "Ensemble": "Gibbs",
   "ExternalTemperature": 400.0,
-  "NumberOfCycles": 50000,
+  "NumberOfCycles": 30000,
   "NumberOfEquilibrationCycles": 20000,
   "WriteWidom": true,
   "WidomFrequency": 10,

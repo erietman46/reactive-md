@@ -96,7 +96,7 @@
       "default": 0.0
     },
     "InitialBox1Fraction": {
-      "description": "Gibbs: the probability that an initial particle is placed in box\n1 (0 to 1), e.g. most of them in the liquid box when the vapour\nbox is large; absent: the volume fraction of box 1.",
+      "description": "Gibbs: the share of each component placed in box 1 (0 to 1,\nrounded), e.g. most of them in the liquid box when the vapour box\nis large; absent: half of them.",
       "type": [
         "number",
         "null"
@@ -114,7 +114,7 @@
       "default": "List"
     },
     "NumberOfCycles": {
-      "description": "The length of the run in cycles (at least 100). A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
+      "description": "The production cycles (at least 100); the equilibration cycles\nrun before them, on top of this number. A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
       "type": "integer",
       "format": "uint",
       "minimum": 0

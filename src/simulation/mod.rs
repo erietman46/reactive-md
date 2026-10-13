@@ -427,7 +427,7 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
     if cycle == 0 && ninit > 0 && input.write_equilibration {
         output.row("equilibration/samples", &samples_row(ens, 0));
     }
-    if cycle == ninit && input.number_of_cycles > ninit && input.write_results {
+    if cycle == ninit && input.number_of_cycles > 0 && input.write_results {
         output.row("production/samples", &samples_row(ens, 0));
     }
 }
@@ -632,7 +632,7 @@ impl Cycles<'_> {
                 ens.reset_move_counts();
                 ens.wang_landau_finish();
             }
-            if input.number_of_cycles > ninit {
+            if input.number_of_cycles > 0 {
                 self.start_stage("Production");
             }
             self.clock = std::time::Instant::now();
@@ -694,7 +694,7 @@ impl Cycles<'_> {
             .finish(ens, &tables, input.output_format.csv(), end);
         write_final_coordinates(ens, &input.final_coordinate_file);
 
-        if end.production_cycles > 0 || completed == input.number_of_cycles {
+        if end.production_cycles > 0 || completed == input.total_cycles() {
             report::header(if self.md { "Timesteps" } else { "Moves" });
             if self.md {
                 report::print_timesteps(seconds, end.production_cycles);
@@ -707,7 +707,7 @@ impl Cycles<'_> {
         report::header("Energy Check");
         report::print_energy_check(ens);
         report::header("Status");
-        report::print_status(end, ninit, input.number_of_cycles - ninit);
+        report::print_status(end, ninit, input.number_of_cycles);
     }
 }
 
@@ -735,7 +735,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
 
     let mut output = create_output(input, &ens, json);
     let ninit = input.number_of_equilibration_cycles;
-    let nprod = input.number_of_cycles - ninit;
+    let nprod = input.number_of_cycles;
     for sys in &mut ens.systems {
         sys.vcoord = sys.coordination_virial();
     }
@@ -759,7 +759,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let mut checkpoint = Checkpoint::of(&run.ens);
     let mut completed = 0;
     let mut status = RunStatus::Completed;
-    for cycle in 1..=input.number_of_cycles {
+    for cycle in 1..=input.total_cycles() {
         if let Some(reason) = stop.requested() {
             status = RunStatus::Interrupted(reason);
             break;

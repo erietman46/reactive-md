@@ -286,8 +286,8 @@ pub fn print_row_table(table: &Table) {
 /// The running block averages of a stage, printed as a table with one
 /// line per block of `every` cycles of the stage: the cycle (counted from
 /// 0 per stage), then per box the
-/// mean density, energy, virial (pair plus coordination) and pressure
-/// of the block's cycles. Fixed column widths (the cycle up to 12 digits, the
+/// mean density, energy and pressure of the block's cycles (Gibbs: and
+/// the mean number of particles). Fixed column widths (the cycle up to 12 digits, the
 /// values in scientific notation) keep the lines aligned as they stream.
 pub struct BlockAverages {
     every: usize,
@@ -305,11 +305,13 @@ impl BlockAverages {
         let mut quantities = vec![
             "density_box{}_kg_per_m3",
             "energy_box{}_K",
-            "virial_box{}_K",
             "pressure_box{}_Pa",
         ];
         if ens.md {
             quantities.push("temperature_box{}_K");
+        }
+        if ens.nbox() > 1 {
+            quantities.push("npart_box{}");
         }
         let mut names = Vec::new();
         for q in quantities {
@@ -327,7 +329,6 @@ impl BlockAverages {
     fn values(ens: &Ensemble) -> Vec<f64> {
         let mut values: Vec<f64> = ens.systems.iter().map(System::density).collect();
         values.extend(ens.systems.iter().map(|s| s.etotal));
-        values.extend(ens.systems.iter().map(System::virial));
         values.extend(ens.systems.iter().map(|s| {
             let pressure = if ens.md {
                 s.md_pressure()
@@ -338,6 +339,9 @@ impl BlockAverages {
         }));
         if ens.md {
             values.extend(ens.systems.iter().map(System::temperature));
+        }
+        if ens.nbox() > 1 {
+            values.extend(ens.systems.iter().map(|s| s.npart() as f64));
         }
         values
     }

@@ -199,10 +199,10 @@ fn nvt_runs_every_potential() {
     let wf = run("nvt_wf", &input(BASE, &wf));
     for r in [&lj, &wf] {
         assert!(r.report_row("energy_K")[0] < 0.0);
-        // 20 equilibration and 80 production cycles, each stage from
+        // 20 equilibration and 100 production cycles, each stage from
         // its cycle 0.
         assert_eq!(r.csv("samples.equilibration.csv").1.len(), 21);
-        assert_eq!(r.csv("samples.production.csv").1.len(), 81);
+        assert_eq!(r.csv("samples.production.csv").1.len(), 101);
     }
     for name in ["kick-morse.json", "kick-wf.json"] {
         let r = run(
@@ -408,12 +408,12 @@ fn every_output_is_written_in_both_formats() {
             "pressure_box1_Pa"
         ]
     );
-    // Each stage counts its own cycles from 0: every 10th of the 80
+    // Each stage counts its own cycles from 0: every 10th of the 100
     // production cycles, every 5th of the 20 equilibration cycles, with
     // the same columns.
     assert_eq!(
         rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
-        (0..=8).map(|k| f64::from(10 * k)).collect::<Vec<_>>()
+        (0..=10).map(|k| f64::from(10 * k)).collect::<Vec<_>>()
     );
     let (eq_header, eq_rows) = r.csv("samples.equilibration.csv");
     assert_eq!(eq_header, header);
@@ -423,7 +423,7 @@ fn every_output_is_written_in_both_formats() {
     );
     // The production starts from the state the equilibration left.
     assert_eq!(rows[0][1..], eq_rows[4][1..]);
-    assert_eq!(r.frames("traject.xyz"), 3);
+    assert_eq!(r.frames("traject.xyz"), 4);
     for stage in ["equilibration", "production"] {
         for (name, first) in [
             ("averages", "statistic"),
@@ -443,7 +443,7 @@ fn every_output_is_written_in_both_formats() {
         .unwrap()
         .read_i64()
         .unwrap();
-    assert_eq!(cycles.len(), 9);
+    assert_eq!(cycles.len(), 11);
     assert_eq!(
         h5.dataset("equilibration/samples/cycle")
             .unwrap()
@@ -460,7 +460,7 @@ fn every_output_is_written_in_both_formats() {
         assert!((csv - exact).abs() < 1e-6, "{csv} vs {exact}");
     }
     // The trajectory of each stage counts its cycles: every 25th of the
-    // 80 production cycles, none of the 20 equilibration cycles.
+    // 100 production cycles, none of the 20 equilibration cycles.
     let frames = |stage: &str| {
         h5.dataset(&format!("{stage}/trajectory/box1/cycle"))
             .unwrap()
@@ -468,14 +468,14 @@ fn every_output_is_written_in_both_formats() {
             .unwrap()
     };
     assert_eq!(frames("equilibration"), Vec::<i64>::new());
-    assert_eq!(frames("production"), [25, 50, 75]);
+    assert_eq!(frames("production"), [25, 50, 75, 100]);
     assert_eq!(
         h5.dataset("production/trajectory/box1/x_A")
             .unwrap()
             .read_f64()
             .unwrap()
             .len(),
-        3 * 108
+        4 * 108
     );
     // The initial state, the end of the equilibration and the final
     // state hold the same per-particle datasets.
@@ -531,22 +531,14 @@ fn every_output_is_written_in_both_formats() {
 
 #[test]
 fn each_stage_samples_on_its_own() {
-    // 100 equilibration cycles and no production: the equilibration
-    // tables hold the samples, there are no production tables.
-    let samplers = json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true });
-    let mut none = samplers.clone();
-    merge(&mut none, &json!({ "NumberOfEquilibrationCycles": 100 }));
-    let r = run("samplers_equilibration_only", &input(BASE, &none));
-    assert_eq!(r.csv("averages.equilibration.csv").1[0][7], 108.0, "npart");
-    for name in ["averages", "widom", "radial", "radial_long"] {
-        assert!(!r.exists(&format!("{name}.production.csv")), "{name}");
-    }
-    // One production cycle: one sample of each, apart from the 99 of
-    // the equilibration.
-    let mut one = samplers.clone();
-    merge(&mut one, &json!({ "NumberOfEquilibrationCycles": 99 }));
-    let r = run("samplers_one_production_cycle", &input(BASE, &one));
+    // An equilibration shorter than a frequency writes no table of that
+    // sampler; each stage's radial table holds its own samples.
+    let short = json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true,
+        "NumberOfEquilibrationCycles": 5, "RadialLongFrequency": 10 });
+    let r = run("samplers_short_equilibration", &input(BASE, &short));
     assert_eq!(r.csv("averages.production.csv").1[0][7], 108.0, "npart");
+    assert!(!r.exists("radial_long.equilibration.csv"));
+    assert!(r.exists("radial_long.production.csv") && r.exists("radial.equilibration.csv"));
     for file in ["radial.production.csv", "radial.equilibration.csv"] {
         let g: Vec<f64> = r.csv(file).1.iter().map(|row| row[1]).collect();
         assert!(
@@ -554,27 +546,17 @@ fn each_stage_samples_on_its_own() {
             "{file}"
         );
     }
-    // An equilibration shorter than a frequency writes no table of that
-    // sampler.
-    let mut short = samplers;
-    merge(
-        &mut short,
-        &json!({ "NumberOfEquilibrationCycles": 5, "RadialLongFrequency": 10 }),
-    );
-    let r = run("samplers_short_equilibration", &input(BASE, &short));
-    assert!(!r.exists("radial_long.equilibration.csv"));
-    assert!(r.exists("radial_long.production.csv") && r.exists("radial.equilibration.csv"));
 }
 
 #[test]
 fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
     // 100 equilibration cycles of 108 translations: two windows of
-    // 5000 trials adjust the step; the 50 production cycles keep it.
+    // 5000 trials adjust the step; the 100 production cycles keep it.
     let r = run(
         "equilibration_summary",
         &input(
             BASE,
-            &json!({ "NumberOfCycles": 150, "NumberOfEquilibrationCycles": 100 }),
+            &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 100 }),
         ),
     );
     let rows: Vec<Vec<&str>> = r
@@ -593,7 +575,7 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
     assert_eq!(equilibration[6], "2");
     assert_ne!(equilibration[5], "0.500000", "the step was adjusted");
     // The production counts start at zero; the step stays.
-    assert_eq!((production.len(), production[2]), (6, "5400"));
+    assert_eq!((production.len(), production[2]), (6, "10800"));
     assert_eq!(production[5], equilibration[5]);
 }
 
@@ -601,8 +583,8 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
 fn every_stage_prints_block_averages() {
     // Each stage counts its cycles from 0, the state it starts from: the
     // 20 equilibration cycles in blocks of 30 end in the partial block
-    // at 20; the 80 production cycles have lines at 30 and 60 and the
-    // partial block at 80.
+    // at 20; the 100 production cycles have lines at 30, 60 and 90 and
+    // the partial block at 100.
     let r = run(
         "block_averages",
         &input(BASE, &json!({ "PrintFrequency": 30 })),
@@ -629,11 +611,10 @@ fn every_stage_prints_block_averages() {
             "cycle",
             "density_box1_kg_per_m3",
             "energy_box1_K",
-            "virial_box1_K",
             "pressure_box1_Pa"
         ]
     );
-    assert_eq!(cycles(&table), ["0", "30", "60", "80"]);
+    assert_eq!(cycles(&table), ["0", "30", "60", "90", "100"]);
     assert!(
         table.iter().all(|l| l.len() == table[0].len()),
         "{table:#?}"
@@ -746,7 +727,7 @@ fn nemd_runs_write_their_profile_and_result() {
         ),
     ] {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-            "NumberOfCycles": 2500, "NumberOfEquilibrationCycles": 1000,
+            "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,
             "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
             "RescaleVelocities": true, "RescaleFrequency": 10,
             "WriteTrajectory": false,
@@ -831,7 +812,7 @@ fn pdb_files_are_written_and_read() {
         "the used settings are recorded"
     );
     let text = std::fs::read_to_string(first.dir.join("traject.pdb")).unwrap();
-    assert_eq!(text.matches("CRYST1").count(), 100);
+    assert_eq!(text.matches("CRYST1").count(), 120);
     let restart = workdir("pdb_restart");
     std::fs::copy(first.dir.join("coordnew.pdb"), restart.join("start.pdb")).unwrap();
     let second = run_in(
@@ -867,8 +848,8 @@ fn nve_molecular_dynamics_conserves_the_energy() {
             "temperature_box1_K"
         ]
     );
-    // 80 production time steps from cycle 0.
-    assert_eq!(rows.len(), 81);
+    // 100 production time steps from cycle 0.
+    assert_eq!(rows.len(), 101);
     // The total energy (potential per particle x N plus kinetic) of
     // every production row stays within a fraction of a percent of
     // its first value: the conserved quantity of NVE.
@@ -1439,7 +1420,7 @@ fn an_interrupt_in_the_equilibration_writes_no_production_tables() {
 fn a_completed_run_says_so() {
     let r = run("completed", &input(BASE, &json!({})));
     assert_eq!(status_line(&r, "status"), "completed");
-    assert_eq!(status_line(&r, "production_cycles"), "80 of 80");
+    assert_eq!(status_line(&r, "production_cycles"), "100 of 100");
     let attrs = r.h5().root().attrs().unwrap();
     assert_eq!(attr_string(&attrs, "status"), "completed");
     assert_eq!(attr_string(&attrs, "status_message"), "");

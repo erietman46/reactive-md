@@ -18,7 +18,9 @@ impl System {
     /// all-pairs walk (the faster valid level of `MaxWalkLevel`; fresh
     /// neighbor lists when it is the list), stored in
     /// [`System::force`] and the running [`System::etotal`] and
-    /// [`System::vtotal`]. Positions are not touched.
+    /// [`System::vtotal`]. Positions are not touched. The fractional
+    /// molecules of the CFC moves have no forces: the input allows them
+    /// neither in molecular dynamics nor with the hybrid move.
     ///
     /// # Panics
     ///
@@ -27,6 +29,10 @@ impl System {
         if self.coordination.is_some() {
             unimplemented!("the Kick potentials have no force kernel");
         }
+        debug_assert!(
+            self.fractional.is_empty(),
+            "the forces leave out the fractional molecules"
+        );
         let mut forces = std::mem::take(&mut self.force);
         forces.clear();
         forces.resize(self.npart(), [0.0; 3]);

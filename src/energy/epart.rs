@@ -271,9 +271,9 @@ mod tests {
                     rng.random::<f64>() * bl[2],
                 ];
                 let sys = &ens.systems[0];
-                // The grid level is only forcible where a grid exists
-                // (the small boxes disable the list before building
-                // one); Auto there is the full-scan fallback.
+                // Auto walks the cell grid where one exists and falls
+                // back to the full scan in the small boxes (no list or
+                // grid there); either way it matches the full scan.
                 let (v_c, u_c) = sys.epart(position, None, 0, WalkMode::Auto);
                 let (v_f, u_f) = sys.epart(position, None, 0, WalkMode::FullScan);
                 assert!(

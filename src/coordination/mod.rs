@@ -2,9 +2,11 @@
 //! that lets every particle form one bond but not more.
 //!
 //! ```text
-//! s(r)  = smooth5((r - r_s)/W + 1)    1 below r_s - W, 0 beyond r_s (C²)
-//! n_i   = sum_j s(r_ij)                the coordination number of particle i
-//! E_c   = lambda sum_i [P(n_i) - P(0)] P(n) = (n - 1)^2 (1 + tanh((n - 1)/delta))/2
+//! t     = (r - r_s)/W + 1
+//! s(r)  = 1 - t^3 (10 - 15 t + 6 t^2)  1 below r_s - W (t <= 0), 0 beyond r_s (t >= 1); C²
+//! n_i   = sum_j s(r_ij)                 the coordination number of particle i
+//! P(n)  = (n - 1)^2 (1 + tanh((n - 1)/delta))/2
+//! E_c   = lambda sum_i [P(n_i) - P(0)]
 //! ```
 //!
 //! `P` is (nearly) zero for `n <= 1` and grows as `(n - 1)^2` above it.

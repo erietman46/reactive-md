@@ -1,7 +1,8 @@
 //! The pair potentials. Every potential has its own module with the same
 //! layout: a parameter struct (what the input sets) whose `kernel()`
 //! builds a precomputed kernel struct with
-//! `virial_energy(r2) -> (vir, upot)` and `cutoff()`.
+//! `virial_energy(r2) -> (vir, upot)`, `forces_virial_energy(r2) ->
+//! (c, vir, upot)` and `cutoff()`.
 //!
 //! - [`ForceField`]: the parameters of a species - an enum over the
 //!   potentials;
@@ -212,7 +213,7 @@ impl PairPotential {
     ///
     /// # Panics
     ///
-    /// On a Kick potential (no force kernel yet).
+    /// On a Kick potential (no force kernel).
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
         match self {

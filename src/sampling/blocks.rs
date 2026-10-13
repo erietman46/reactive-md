@@ -45,19 +45,11 @@ impl Blocks {
     }
 
     /// Add one sample: its `len` values.
-    ///
-    /// # Panics
-    ///
-    /// Never: a bin is open once the first branch ran.
     pub fn add(&mut self, values: &[f64]) {
         self.add_weighted(values, 1.0);
     }
 
     /// Add one sample of weight `weight`: its `len` values.
-    ///
-    /// # Panics
-    ///
-    /// Never: a bin is open once the first branch ran.
     pub fn add_weighted(&mut self, values: &[f64], weight: f64) {
         debug_assert_eq!(values.len(), self.len);
         if self.bins.last().is_none_or(|b| b.0 == self.width) {
@@ -66,7 +58,9 @@ impl Blocks {
             }
             self.bins.push((0, 0.0, vec![0.0; self.len]));
         }
-        let (count, weights, sums) = self.bins.last_mut().expect("a bin");
+        // The branch above leaves a bin open: the last one.
+        let last = self.bins.len() - 1;
+        let (count, weights, sums) = &mut self.bins[last];
         *count += 1;
         *weights += weight;
         for (sum, x) in sums.iter_mut().zip(values) {

@@ -473,7 +473,10 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
             ),
             "Error ThermostatTimeConstant !!!",
         ),
-        (MD.replace("NVE", "npt"), "not yet implemented"),
+        (
+            MD.replace("NVE", "npt"),
+            "Molecular dynamics has no NPT ensemble",
+        ),
         (MD.replace("NVE", "Gibbs"), "Error Ensemble !!!"),
         (
             MD.replace("MolecularDynamics", "MonteCarlo"),

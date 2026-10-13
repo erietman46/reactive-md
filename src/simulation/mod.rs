@@ -6,17 +6,17 @@
 //! A cycle is max(20, number of particles) trial moves, each drawn with
 //! the normalized move probabilities; a molecular dynamics run steps
 //! the velocity-Verlet integrator (`crate::md`; NVT adds the SVR
-//! thermostat) once per cycle instead. Then, once
-//! per cycle: during the
-//! equilibration cycles the step adjustment
-//! (`AdjustMoveSizes`) and a `samples` row (every
-//! `EquilibrationFrequency`-th); during the production cycles a
-//! `samples` row (every `ResultsFrequency`-th); in both the sampling
-//! (each sampler every `<Name>Frequency`-th) and a trajectory frame
-//! (every `TrajectoryFrequency`-th), each stage counting its cycles
-//! from 0. The production prints the block averages
-//! of density, energy and virial (every `PrintFrequency` cycles). `mc.f` samples after every trial move; the
-//! cycle convention is RASPA's.
+//! thermostat) once per cycle instead. Then, once per cycle: during
+//! the equilibration cycles the step adjustment (`AdjustMoveSizes`)
+//! and a `samples` row (every `EquilibrationFrequency`-th); during the
+//! production cycles a `samples` row (every `ResultsFrequency`-th); in
+//! both the sampling (each sampler every `<Name>Frequency`-th) and a
+//! trajectory frame (every `TrajectoryFrequency`-th), each stage
+//! counting its cycles from 0. Both stages print the block averages of
+//! density, energy and pressure (molecular dynamics: and temperature;
+//! Gibbs: and the particles per box) every `PrintFrequency` cycles.
+//! `mc.f` samples after every trial move; the cycle convention is
+//! RASPA's.
 
 pub mod init;
 pub mod report;

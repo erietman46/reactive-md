@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The shear viscosity of a liquid argon-xenon mixture at 100 K by reverse NEMD (Müller-Plathe): x momentum exchanged between slab 1 and slab 11 of 20 along z every 100 time steps; the equilibration builds the steady state with the SVR thermostat at 100 K",
+  "Description": "The shear viscosity of a liquid argon-xenon mixture at 100 K by reverse NEMD (Müller-Plathe): x momentum exchanged between slab 0 and slab 10 (counted from 0) of 20 along z every 100 time steps; the equilibration builds the steady state with the SVR thermostat at 100 K",
   "Ensemble": "NVE",
   "ExternalTemperature": 100.0,
   "NumberOfCycles": 40000,

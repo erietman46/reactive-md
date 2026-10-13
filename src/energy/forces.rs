@@ -22,10 +22,10 @@ impl System {
     ///
     /// # Panics
     ///
-    /// On a Kick potential (no force kernel yet).
+    /// On a Kick potential (no force kernel).
     pub fn compute_forces(&mut self) {
         if self.coordination.is_some() {
-            unimplemented!("the Kick potentials have no force kernel yet");
+            unimplemented!("the Kick potentials have no force kernel");
         }
         let mut forces = std::mem::take(&mut self.force);
         forces.clear();
@@ -34,8 +34,9 @@ impl System {
         let mut vir = 0.0;
         let bl = self.box_.length();
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            // The kernels work on r^2 and the displacement vector: no
-            // square root per pair.
+            // The kernels take r^2 (Lennard-Jones and Wang-Frenkel need
+            // no square root; Morse takes one) and the force is the
+            // coefficient times the displacement vector.
             let r_vec = displacement(pi.position, pj.position, bl);
             let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
             let (c, dvir, dupot) =

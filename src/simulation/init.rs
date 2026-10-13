@@ -41,8 +41,9 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
     2.0 * a / (2.0 * a + 1.0 + (4.0 * a + 1.0).sqrt())
 }
 
-/// The maximum displacement per axis of the overlap-removal moves (0.5,
-/// as in init.f).
+/// The maximum displacement per axis of the overlap-removal moves: their
+/// draws `random() - 0.5` span +-0.5 Angstrom, as in init.f; also the
+/// delta their neighbor list is built for.
 const EQUIL_DELTA: f64 = 0.5;
 
 impl Ensemble {
@@ -199,8 +200,8 @@ impl Ensemble {
             let ndimer = ((x * n as f64 / 2.0).round() as usize).min(n / 2);
             for unit in 0..n - ndimer {
                 let size = if unit < ndimer { 2 } else { 1 };
-                // ponytail: random placement with retries; the unit with
-                // the largest clearance wins if the box is too dense.
+                // Random placement with retries; the unit with the
+                // largest clearance wins if the box is too dense.
                 let mut best = (f64::NEG_INFINITY, Vec::new());
                 for _ in 0..10_000 {
                     let centre = [
@@ -280,8 +281,8 @@ mod tests {
     fn two_boxes_split_the_particles() {
         let mut s = ensemble(&[lj()], &[&[0], &[0]], 8.0, 1.0, 7);
         s.init(&[40], None, None);
-        assert_eq!(s.npart(), 40);
-        assert!(s.systems[0].npart() > 0 && s.systems[1].npart() > 0);
+        // Half of the 40 particles start in each box.
+        assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (20, 20));
         // InitialBox1Fraction overrides the half split.
         s.init(&[40], None, Some(0.8));
         assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (32, 8));
@@ -292,8 +293,6 @@ mod tests {
                 }
             }
         }
-        // Both boxes are roughly equally likely (equal sizes).
-        assert_eq!(s.systems[0].npart() + s.systems[1].npart(), 40);
     }
 
     #[test]

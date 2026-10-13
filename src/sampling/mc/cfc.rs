@@ -31,7 +31,7 @@ use crate::system::Ensemble;
 pub struct CfcSampler {
     /// Per group, per (box, step, bin) index of `Fractional::index`.
     visits: Vec<Vec<f64>>,
-    /// Per box and species: the sums of `V / (N + 1)` and `N / V`.
+    /// Per box and species: the weighted sums of `V / (N + 1)`.
     volume_per_molecule: Vec<Vec<f64>>,
     /// Per group, per reaction side: the sums of `prod_i V^n_i N_i! /
     /// (N_i + n_i)!` (reaction groups).

@@ -9,7 +9,7 @@
 //! counts at the density of `examples/kick-morse.json`. A sweep is one
 //! trial per particle. The molecular dynamics benchmarks (the force
 //! pass and one time step) run the argon workloads of Lennard-Jones and
-//! Wang-Frenkel - the Kick potentials have no force kernel yet.
+//! Wang-Frenkel - the Kick potentials have no force kernel.
 
 use std::hint::black_box;
 
@@ -117,7 +117,7 @@ fn sampling(c: &mut Criterion) {
 
 /// The molecular dynamics workloads: the argon geometry of the `lj`
 /// workload with the Lennard-Jones and the Wang-Frenkel potential (the
-/// Kick potentials have no force kernel yet).
+/// Kick potentials have no force kernel).
 fn md_workloads() -> Vec<(&'static str, Component)> {
     vec![
         ("lj", argon()),

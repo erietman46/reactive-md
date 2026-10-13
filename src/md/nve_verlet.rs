@@ -1,9 +1,9 @@
-//! The NVE velocity-Verlet integrator: one time step per cycle - the
-//! half kick with the forces of the last step, the drift, one force
-//! pass (which also refreshes the running potential energy and
-//! virial), the second half kick. The neighbor lists track the drift
-//! of every particle; the skin they are built for is the largest
-//! per-axis drift of a step seen so far (see [`System::md_drift`]).
+//! The NVE velocity-Verlet time step: the half kick with the forces of
+//! the last step, the drift, one force pass (which also refreshes the
+//! running potential energy and virial), the second half kick. The
+//! neighbor lists track the drift of every particle; the skin they are
+//! built for follows [`System::list_delta`], which holds the largest
+//! per-axis drift of a step seen so far.
 
 use crate::system::{System, wrap_into_box};
 use crate::units;

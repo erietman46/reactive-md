@@ -1034,7 +1034,7 @@ fn a_blown_up_md_run_stops_with_an_error() {
 }
 
 #[test]
-fn md_npt_is_not_implemented_yet() {
+fn molecular_dynamics_has_no_npt_ensemble() {
     let patch = json!({
         "SimulationType": "MolecularDynamics",
         "Ensemble": "NPT",
@@ -1043,7 +1043,10 @@ fn md_npt_is_not_implemented_yet() {
     });
     let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
     let stderr = run_failing("md_NPT", &text, &[]);
-    assert!(stderr.contains("not yet implemented"), "{stderr}");
+    assert!(
+        stderr.contains("Molecular dynamics has no NPT ensemble"),
+        "{stderr}"
+    );
 }
 
 #[test]

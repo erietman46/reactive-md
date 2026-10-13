@@ -177,9 +177,10 @@ pub struct SimulationInput {
     /// files), `HDF5` (`output.h5`) or `Both` (the default).
     #[serde(default)]
     pub output_format: OutputFormat,
-    /// Print the running block averages of the production (density,
-    /// energy and virial of every box) to stdout: one line per block of
-    /// this many production cycles. Default 10000.
+    /// Print the running block averages of each stage to stdout (per
+    /// box the density, energy and pressure; molecular dynamics: and the
+    /// temperature; Gibbs: and the particles): one line per block of
+    /// this many cycles of the stage. Default 10000.
     #[serde(default = "print_frequency")]
     pub print_frequency: usize,
     /// Write the `samples` table of the equilibration
@@ -440,8 +441,11 @@ pub struct ComponentInput {
     /// The mass in amu. Default 1.
     #[serde(default = "unit_weight")]
     pub mass: f64,
-    /// The particles of the initial configuration (spread over the boxes
-    /// by volume).
+    /// The particles of the initial configuration. With one box they all
+    /// start in it; a Gibbs run splits each component over the two boxes
+    /// whatever their volumes: the share `InitialBox1Fraction` (rounded)
+    /// in box 1, absent half of them (box 1 takes an odd one), the rest
+    /// in box 2.
     pub create_number_of_molecules: usize,
     /// Kick potentials: the fraction of the initial particles bound in
     /// dimers (0 to 1); absent: the ideal monomer-dimer equilibrium.
@@ -597,7 +601,7 @@ impl SimulationInput {
             }
             (SimulationType::MolecularDynamics, EnsembleKind::Npt) => {
                 return Err(
-                    "Error Ensemble !!! The NPT thermostat of molecular dynamics is not yet implemented"
+                    "Error Ensemble !!! Molecular dynamics has no NPT ensemble (no barostat)"
                         .to_string(),
                 );
             }
@@ -869,18 +873,18 @@ impl SimulationInput {
                 "Error ForceField !!! KickMorse and KickWF need a single component".to_string(),
             );
         }
-        // The Kick potentials have no force kernel yet: no molecular
+        // The Kick potentials have no force kernel: no molecular
         // dynamics and no hybrid move on them.
         if self.components.iter().any(|c| c.force_field.is_kick()) {
             if md {
                 return Err(
-                    "Error ForceField !!! Molecular dynamics needs forces; KickMorse and KickWF have no force kernel yet"
+                    "Error ForceField !!! Molecular dynamics needs forces; KickMorse and KickWF have no force kernel"
                         .to_string(),
                 );
             }
             if self.systems.iter().any(|s| s.hybrid_mc_probability > 0.0) {
                 return Err(
-                    "Error HybridMCProbability !!! The hybrid move needs forces; KickMorse and KickWF have no force kernel yet"
+                    "Error HybridMCProbability !!! The hybrid move needs forces; KickMorse and KickWF have no force kernel"
                         .to_string(),
                 );
             }

@@ -15,7 +15,7 @@ impl System {
         self.etotal = e + self.coordination_reset();
     }
 
-    /// The virial and energy `(vir, energy)` from full scans: the pair
+    /// The virial and energy `(vir, upot)` from full scans: the pair
     /// terms plus the coordination penalty of a full count. The
     /// reference of the running `etotal` and `vtotal`.
     pub fn energy_full_scan(&self) -> (f64, f64) {

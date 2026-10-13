@@ -157,7 +157,7 @@
       "default": "Both"
     },
     "PrintFrequency": {
-      "description": "Print the running block averages of the production (density,\nenergy and virial of every box) to stdout: one line per block of\nthis many production cycles. Default 10000.",
+      "description": "Print the running block averages of each stage to stdout (per\nbox the density, energy and pressure; molecular dynamics: and the\ntemperature; Gibbs: and the particles): one line per block of\nthis many cycles of the stage. Default 10000.",
       "type": "integer",
       "format": "uint",
       "default": 10000,
@@ -387,7 +387,7 @@
       "type": "object",
       "properties": {
         "CreateNumberOfMolecules": {
-          "description": "The particles of the initial configuration (spread over the boxes\nby volume).",
+          "description": "The particles of the initial configuration. With one box they all\nstart in it; a Gibbs run splits each component over the two boxes\nwhatever their volumes: the share `InitialBox1Fraction` (rounded)\nin box 1, absent half of them (box 1 takes an odd one), the rest\nin box 2.",
           "type": "integer",
           "format": "uint",
           "minimum": 0

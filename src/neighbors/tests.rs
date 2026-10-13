@@ -77,9 +77,14 @@ fn radius_covers_cutoff_and_skin() {
     // A small box caps the radius at half the box.
     let (radius, _) = ensemble(&[argon()], &[&[2]], 23.4, 87.3, 42).systems[0].verlet_policy(0.5);
     assert!((radius - 0.5 * 23.4).abs() < 1e-12, "radius {radius}");
-    // The mix takes the smaller cut-off, so no pair exceeds the max.
-    let mixed = ensemble(&[argon(), xenon()], &[&[1, 1]], 20.0, 200.0, 1);
-    assert_eq!(mixed.systems[0].max_cutoff(), 8.5);
+    // The mix takes the mean of the two cut-offs (8.75 A), which never
+    // exceeds the larger pure one: the max is xenon's 9 A.
+    let mut xe = xenon();
+    xe.force_field = crate::potentials::ForceField::lennard_jones(229.0, 4.1, 9.0);
+    let mixed = ensemble(&[argon(), xe], &[&[1, 1]], 20.0, 200.0, 1);
+    let sys = &mixed.systems[0];
+    assert_eq!(sys.pair_potentials[0][1].cutoff(), 8.75);
+    assert_eq!(sys.max_cutoff(), 9.0);
 }
 
 #[test]

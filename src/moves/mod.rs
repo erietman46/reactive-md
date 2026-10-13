@@ -41,8 +41,12 @@ pub mod volume_change;
 pub const MIN_TRIALS: u64 = 5000;
 
 /// One trial move: its weight in the move selection, its maximum step
-/// (displacement in Angstrom, volume change in Angstrom^3; unused by the
-/// swaps) and its acceptance counts.
+/// and its acceptance counts. The step depends on the move: the
+/// displacement per axis in Angstrom (translation, CFC translation),
+/// the volume change in Angstrom^3 (volume and Gibbs volume changes),
+/// the time step in fs (hybrid MC) and the lambda change (CFC lambda).
+/// The regrow, the swaps, the reactions and the CFC swap and change
+/// moves have no step (0).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrialMove {
     /// The relative weight in the move selection (0: off).

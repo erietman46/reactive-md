@@ -12,7 +12,7 @@ cycle (NVT: with the stochastic velocity rescaling thermostat of
 Bussi, Donadio and Parrinello after every step, as LAMMPS `fix
 temp/csvr`), on the
 Lennard-Jones, Wang-Frenkel and Morse potentials (the Kick potentials
-not yet), the initial velocities drawn from the Boltzmann distribution at
+have no force kernel), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
 momentum, mixtures included), and the same neighbor lists as the Monte
 Carlo moves. The same integrator drives the hybrid
@@ -97,7 +97,7 @@ amu. The smallest input:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel yet) |
+| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
 | `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT and `EquilibrationThermostat`: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
@@ -129,7 +129,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
 | `RegrowProbability` | system | 0 | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
-| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel yet) |
+| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
@@ -457,7 +457,7 @@ initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
   samples/<column>        the rows of the equilibration, from cycle 0
-  averages, widom, radial, radial_long, density_histogram, diffusion, nemd_profile, nemd
+  averages, widom, radial, radial_long, density_histogram, diffusion, lambda, cfc, nemd_profile, nemd
                           the end-of-stage tables, one dataset per column
   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, npart;
                           per particle of every frame: x_A y_A z_A image_x image_y image_z species

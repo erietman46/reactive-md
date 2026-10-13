@@ -72,7 +72,7 @@ impl Ensemble {
     ///
     /// # Panics
     ///
-    /// On a Kick potential (no force kernel yet).
+    /// On a Kick potential (no force kernel).
     pub fn hybrid_md(&mut self, isys: usize) {
         let nmax = self.systems[isys].hybrid_mc_steps;
         if nmax == 0 || self.systems[isys].npart() == 0 {
@@ -129,7 +129,7 @@ mod tests {
     use crate::system::testing::{check_running_state, ensemble, lj, midpoint_integral};
 
     /// The Lennard-Jones and Wang-Frenkel fluids (the Kick potentials
-    /// have no force kernel yet).
+    /// have no force kernel).
     fn supported_potentials() -> Vec<(&'static str, Component, f64)> {
         vec![
             ("LennardJones", crate::system::testing::lj(), 1.0),

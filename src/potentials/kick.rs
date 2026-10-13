@@ -401,13 +401,13 @@ impl KickKernel {
 
     /// The pair force coefficient, virial and energy (the shape of
     /// [`crate::potentials::LjKernel::forces_virial_energy`]); the
-    /// Kick potentials have no force kernel yet.
+    /// Kick potentials have no force kernel.
     ///
     /// # Panics
     ///
     /// Always.
     pub fn forces_virial_energy(&self, _r2: f64) -> (f64, f64, f64) {
-        unimplemented!("the Kick potentials have no force kernel yet");
+        unimplemented!("the Kick potentials have no force kernel");
     }
 }
 

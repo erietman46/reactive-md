@@ -220,8 +220,9 @@ impl Nemd {
         (half(1..sink), half(sink + 1..self.nslab))
     }
 
-    /// The flux, the gradients of the two halves and the transport
-    /// coefficient in SI units, with their column names.
+    /// The flux and the gradients of the two halves in the internal
+    /// units (amu, Angstrom, fs, Kelvin) and the transport coefficient
+    /// in mPa s or W/(m K), with their column names.
     fn result(&self, sys: &System) -> (Vec<&'static str>, Vec<f64>) {
         let [lx, ly, lz] = sys.box_.length();
         let area = lx * ly;

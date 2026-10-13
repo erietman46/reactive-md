@@ -18,9 +18,8 @@
     {
       "BoxLengths": [30.0, 30.0, 90.0],
       "Nemd": {
-        "Method": "MullerPlathe",
         "NumberOfSlabs": 20,
-        "ExchangeFrequency": 100
+        "MullerPlathe": { "ExchangeFrequency": 100 }
       }
     }
   ],

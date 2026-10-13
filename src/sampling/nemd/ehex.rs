@@ -53,7 +53,7 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
     let escale = 1.0 + rate * dt / kinetic_rel;
     assert!(
         (0.0..=100.0).contains(&escale),
-        "Error eHEX !!! The kinetic energy scale {escale} of slab {slab} is out of range (0 to 100): lower the heat rate (HeatRate) or use fewer slabs"
+        "Error eHEX !!! The kinetic energy scale {escale} of slab {slab} is out of range (0 to 100): lower the heat rate (eHEX.HeatRate) or use fewer slabs"
     );
     let xi = escale.sqrt();
     // The acceleration of the slab's centre of mass.

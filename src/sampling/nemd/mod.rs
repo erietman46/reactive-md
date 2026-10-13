@@ -32,16 +32,6 @@ use crate::io::table::Table;
 use crate::system::System;
 use crate::units;
 
-crate::input::input_enum! {
-    /// The NEMD method of a run.
-    pub enum NemdMethod {
-        /// The momentum exchange of Müller-Plathe: the shear viscosity.
-        MullerPlathe = "MullerPlathe",
-        /// The enhanced heat exchange: the thermal conductivity.
-        Ehex = "eHEX",
-    }
-}
-
 /// The NEMD method of a run with its setting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum NemdDrive {

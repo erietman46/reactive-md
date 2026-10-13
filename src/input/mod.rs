@@ -20,7 +20,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
 use crate::potentials::ForceField;
-use crate::sampling::nemd::{NemdDrive, NemdMethod};
+use crate::sampling::nemd::NemdDrive;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
 
@@ -398,39 +398,58 @@ pub struct TrajectoryInput {
 
 /// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
 /// `NumberOfSlabs` slabs along z, slab 0 the source and slab
-/// `NumberOfSlabs / 2` the sink.
+/// `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe` or
+/// `eHEX`.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct NemdInput {
-    /// `MullerPlathe` (the shear viscosity: x momentum exchanged, its
-    /// gradient along z) or `eHEX` (the thermal conductivity: heat
-    /// exchanged, the temperature gradient along z).
-    pub method: NemdMethod,
     /// The slabs along z: even, at least 6 (each half keeps two slabs
     /// for the gradient besides the source and the sink). Default 20.
     #[serde(default = "twenty")]
     pub number_of_slabs: usize,
-    /// The time steps between two momentum exchanges (MullerPlathe
-    /// only, mandatory).
+    /// The momentum exchange of Müller-Plathe: the shear viscosity (x
+    /// momentum exchanged, its gradient along z).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exchange_frequency: Option<usize>,
+    pub muller_plathe: Option<MullerPlatheInput>,
+    /// The enhanced heat exchange: the thermal conductivity (heat
+    /// exchanged, the temperature gradient along z).
+    #[serde(default, rename = "eHEX", skip_serializing_if = "Option::is_none")]
+    pub ehex: Option<EhexInput>,
+}
+
+/// The Müller-Plathe momentum exchange.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct MullerPlatheInput {
+    /// The time steps between two momentum exchanges (at least 1).
+    pub exchange_frequency: usize,
+}
+
+/// The eHEX heat exchange.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct EhexInput {
     /// The heat added to the source and removed from the sink per time
-    /// unit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,
-    /// mandatory; 1 K/fs is 1.380649e-8 W).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub heat_rate: Option<f64>,
+    /// unit in Kelvin / fs, energies in Kelvin as everywhere (positive;
+    /// 1 K/fs is 1.380649e-8 W).
+    pub heat_rate: f64,
 }
 
 impl NemdInput {
-    /// The method with its setting (a validated input).
+    /// The method with its setting.
+    ///
+    /// # Panics
+    ///
+    /// Without a method block (validation rejects it).
     pub fn drive(&self) -> NemdDrive {
-        match self.method {
-            NemdMethod::MullerPlathe => NemdDrive::MullerPlathe {
-                exchange_frequency: self.exchange_frequency.unwrap_or(1),
+        match (self.muller_plathe, self.ehex) {
+            (Some(m), _) => NemdDrive::MullerPlathe {
+                exchange_frequency: m.exchange_frequency,
             },
-            NemdMethod::Ehex => NemdDrive::Ehex {
-                heat_rate: self.heat_rate.unwrap_or(0.0),
+            (None, Some(e)) => NemdDrive::Ehex {
+                heat_rate: e.heat_rate,
             },
+            (None, None) => panic!("a validated Nemd block has its method"),
         }
     }
 
@@ -439,31 +458,24 @@ impl NemdInput {
         if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
-        match self.method {
-            NemdMethod::MullerPlathe => {
-                let frequency = self.exchange_frequency.ok_or_else(|| {
-                    "Error ExchangeFrequency !!! MullerPlathe needs the time steps between two exchanges".to_string()
-                })?;
-                if frequency < 1 {
-                    return Err("Error ExchangeFrequency !!! Must be at least 1".to_string());
-                }
-                if self.heat_rate.is_some() {
-                    return Err("Error HeatRate !!! Only eHEX exchanges heat".to_string());
-                }
-            }
-            NemdMethod::Ehex => {
-                let rate = self.heat_rate.ok_or_else(|| {
-                    "Error HeatRate !!! eHEX needs the heat rate in K/fs".to_string()
-                })?;
-                if !rate.is_finite() || rate <= 0.0 {
-                    return Err("Error HeatRate !!! Must be positive".to_string());
-                }
-                if self.exchange_frequency.is_some() {
+        match (self.muller_plathe, self.ehex) {
+            (Some(m), None) => {
+                if m.exchange_frequency < 1 {
                     return Err(
-                        "Error ExchangeFrequency !!! Only MullerPlathe exchanges momentum"
-                            .to_string(),
+                        "Error MullerPlathe.ExchangeFrequency !!! Must be at least 1".to_string(),
                     );
                 }
+            }
+            (None, Some(e)) => {
+                if !e.heat_rate.is_finite() || e.heat_rate <= 0.0 {
+                    return Err("Error eHEX.HeatRate !!! Must be positive".to_string());
+                }
+            }
+            _ => {
+                return Err(
+                    "Error Nemd !!! Needs exactly one method block: MullerPlathe or eHEX"
+                        .to_string(),
+                );
             }
         }
         Ok(())

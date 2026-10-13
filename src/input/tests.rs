@@ -570,7 +570,7 @@ fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
     let mut nemd: serde_json::Value = serde_json::from_str(&nvt).unwrap();
     merge(
         &mut nemd,
-        &serde_json::json!({ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }),
+        &serde_json::json!({ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }),
     );
     expect_error(&nemd.to_string(), "Error Nemd !!! Needs the NVE ensemble");
 }
@@ -582,10 +582,15 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         merge(&mut input, &serde_json::from_str(extra).unwrap());
         input.to_string()
     };
-    let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "Method": "muller-plathe", "ExchangeFrequency": 20 } } ] }"#;
+    let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     let s = settings(&md_with(mp));
     let nemd = s.input.systems[0].nemd.as_ref().unwrap();
-    assert_eq!(nemd.method, NemdMethod::MullerPlathe);
+    assert_eq!(
+        nemd.drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlathe {
+            exchange_frequency: 20
+        }
+    );
     assert_eq!(nemd.number_of_slabs, 20);
     assert_eq!(
         (
@@ -596,17 +601,20 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
     );
     // The record keeps the thermostat with the time constant used.
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert_eq!(record["Systems"][0]["Nemd"]["Method"], "MullerPlathe");
+    assert_eq!(
+        record["Systems"][0]["Nemd"]["MullerPlathe"]["ExchangeFrequency"],
+        20
+    );
     assert_eq!(
         record["MolecularDynamics"]["EquilibrationThermostat"]["TimeConstant"],
         100.0
     );
     let s = settings(&md_with(
-        r#"{ "Systems": [ { "Nemd": { "Method": "ehex", "HeatRate": 0.5 } } ] }"#,
+        r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 0.5 } } } ] }"#,
     ));
     assert_eq!(
-        s.input.systems[0].nemd.as_ref().unwrap().method,
-        NemdMethod::Ehex
+        s.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::Ehex { heat_rate: 0.5 }
     );
     let record: serde_json::Value = serde_json::from_str(&settings(MD).input.record(1)).unwrap();
     assert!(
@@ -617,7 +625,7 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
     );
     for (text, needle) in [
         (
-            nvt_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }"#),
+            nvt_with(r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#),
             "Error Nemd !!! Needs molecular dynamics",
         ),
         (
@@ -627,44 +635,34 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
             "Error EquilibrationThermostat !!! Needs NVE molecular dynamics",
         ),
         (
-            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe" } } ] }"#),
-            "Error ExchangeFrequency !!! MullerPlathe needs",
+            md_with(r#"{ "Systems": [ { "Nemd": {} } ] }"#),
+            "Error Nemd !!! Needs exactly one method block",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 0 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 0 } } } ] }"#,
             ),
-            "Error ExchangeFrequency !!! Must be at least 1",
+            "Error MullerPlathe.ExchangeFrequency !!! Must be at least 1",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 5, "HeatRate": 1.0 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "eHEX": { "HeatRate": 1.0 } } } ] }"#,
             ),
-            "Error HeatRate !!! Only eHEX",
+            "Error Nemd !!! Needs exactly one method block",
         ),
         (
-            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX" } } ] }"#),
-            "Error HeatRate !!! eHEX needs",
-        ),
-        (
-            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": -1.0 } } ] }"#),
-            "Error HeatRate !!! Must be positive",
+            md_with(r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": -1.0 } } } ] }"#),
+            "Error eHEX.HeatRate !!! Must be positive",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "ExchangeFrequency": 5 } } ] }"#,
-            ),
-            "Error ExchangeFrequency !!! Only MullerPlathe",
-        ),
-        (
-            md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 7 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 }, "NumberOfSlabs": 7 } } ] }"#,
             ),
             "Error NumberOfSlabs !!!",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 4 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 }, "NumberOfSlabs": 4 } } ] }"#,
             ),
             "Error NumberOfSlabs !!!",
         ),

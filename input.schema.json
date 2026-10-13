@@ -325,6 +325,21 @@
       },
       "additionalProperties": false
     },
+    "EhexInput": {
+      "description": "The eHEX heat exchange.",
+      "type": "object",
+      "properties": {
+        "HeatRate": {
+          "description": "The heat added to the source and removed from the sink per time\nunit in Kelvin / fs, energies in Kelvin as everywhere (positive;\n1 K/fs is 1.380649e-8 W).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "HeatRate"
+      ]
+    },
     "EnsembleKind": {
       "description": "The statistical-mechanical ensemble: the number of boxes and the\ntrial moves that run.",
       "oneOf": [
@@ -544,30 +559,36 @@
       },
       "additionalProperties": false
     },
-    "NemdInput": {
-      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink.",
+    "MullerPlatheInput": {
+      "description": "The Müller-Plathe momentum exchange.",
       "type": "object",
       "properties": {
         "ExchangeFrequency": {
-          "description": "The time steps between two momentum exchanges (MullerPlathe\nonly, mandatory).",
-          "type": [
-            "integer",
-            "null"
-          ],
+          "description": "The time steps between two momentum exchanges (at least 1).",
+          "type": "integer",
           "format": "uint",
           "minimum": 0
-        },
-        "HeatRate": {
-          "description": "The heat added to the source and removed from the sink per time\nunit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,\nmandatory; 1 K/fs is 1.380649e-8 W).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "Method": {
-          "description": "`MullerPlathe` (the shear viscosity: x momentum exchanged, its\ngradient along z) or `eHEX` (the thermal conductivity: heat\nexchanged, the temperature gradient along z).",
-          "$ref": "#/$defs/NemdMethod"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ExchangeFrequency"
+      ]
+    },
+    "NemdInput": {
+      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe` or\n`eHEX`.",
+      "type": "object",
+      "properties": {
+        "MullerPlathe": {
+          "description": "The momentum exchange of Müller-Plathe: the shear viscosity (x\nmomentum exchanged, its gradient along z).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MullerPlatheInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "NumberOfSlabs": {
           "description": "The slabs along z: even, at least 6 (each half keeps two slabs\nfor the gradient besides the source and the sink). Default 20.",
@@ -575,27 +596,20 @@
           "format": "uint",
           "default": 20,
           "minimum": 0
+        },
+        "eHEX": {
+          "description": "The enhanced heat exchange: the thermal conductivity (heat\nexchanged, the temperature gradient along z).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EhexInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "Method"
-      ]
-    },
-    "NemdMethod": {
-      "description": "The NEMD method of a run.",
-      "oneOf": [
-        {
-          "description": "The momentum exchange of Müller-Plathe: the shear viscosity.",
-          "type": "string",
-          "const": "MullerPlathe"
-        },
-        {
-          "description": "The enhanced heat exchange: the thermal conductivity.",
-          "type": "string",
-          "const": "eHEX"
-        }
-      ]
+      "additionalProperties": false
     },
     "OutputFormat": {
       "description": "Where the tabular outputs go: CSV files, `output.h5`, or both.",

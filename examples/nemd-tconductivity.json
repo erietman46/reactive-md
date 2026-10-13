@@ -18,9 +18,8 @@
     {
       "BoxLengths": [30.0, 30.0, 90.0],
       "Nemd": {
-        "Method": "eHEX",
         "NumberOfSlabs": 20,
-        "HeatRate": 0.7
+        "eHEX": { "HeatRate": 0.7 }
       }
     }
   ],

@@ -11,13 +11,13 @@ fn nemd_runs_write_their_profile_and_result() {
     for (method, settings, column, coefficient) in [
         (
             "MullerPlathe",
-            json!({ "Method": "MullerPlathe", "NumberOfSlabs": 6, "ExchangeFrequency": 5 }),
+            json!({ "NumberOfSlabs": 6, "MullerPlathe": { "ExchangeFrequency": 5 } }),
             4,
             "viscosity_mPa_s",
         ),
         (
             "eHEX",
-            json!({ "Method": "eHEX", "NumberOfSlabs": 6, "HeatRate": 5.0 }),
+            json!({ "NumberOfSlabs": 6, "eHEX": { "HeatRate": 5.0 } }),
             3,
             "thermal_conductivity_W_per_m_K",
         ),
@@ -86,7 +86,7 @@ fn nemd_runs_write_their_profile_and_result() {
 #[test]
 fn nemd_stops_on_a_cubic_box() {
     let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 5.0 },
-        "Systems": [ { "Translation": null, "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] });
+        "Systems": [ { "Translation": null, "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] });
     let text = input(BASE, &patch).to_string();
     let stderr = run_failing("nemd_cubic", &text, &[]);
     assert!(

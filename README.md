@@ -380,17 +380,17 @@ of K per run) and carries a finite-size offset.
 
 ### NEMD
 
-`"Nemd": { "Method": ..., ... }` in a `Systems` entry cuts that box into
-slabs along z, slab
-0 the source and slab `NumberOfSlabs / 2` the sink, and drives a flux
-between them through both halves of the (periodic) box:
+`"Nemd": { "NumberOfSlabs": 20, "MullerPlathe": { "ExchangeFrequency": 20 } }`
+(or `"eHEX": { "HeatRate": 0.5 }` in place of the `MullerPlathe` block)
+in a `Systems` entry cuts that box into slabs along z, slab 0 the source
+and slab `NumberOfSlabs / 2` the sink, and drives a flux between them
+through both halves of the (periodic) box. Exactly one method block:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `Method` | required | `MullerPlathe`: the shear viscosity; `eHEX`: the thermal conductivity |
 | `NumberOfSlabs` | 20 | even, at least 6 |
-| `ExchangeFrequency` | required (MullerPlathe) | time steps between two momentum exchanges |
-| `HeatRate` | required (eHEX) | the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
+| `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
+| `eHEX.HeatRate` | required | the thermal conductivity: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 
 - **Müller-Plathe** (J. Chem. Phys. 106, 6082, 1997): every
   `ExchangeFrequency` steps the particle of the source with the largest

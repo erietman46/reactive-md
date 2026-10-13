@@ -319,7 +319,7 @@
   ],
   "$defs": {
     "CfcInput": {
-      "description": "The CFC moves (`crate::moves::cfc_lambda`, Brick-CFCMC): fractional\ngroups whose interactions scale with a parameter lambda, biased by a\nWang-Landau weight function built in the equilibration. The move\nweights join the other move weights of the run.",
+      "description": "The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional\ngroups whose interactions scale with a parameter lambda, biased by a\nWang-Landau weight function built in the equilibration. The move\nweights join the other move weights of the run.",
       "type": "object",
       "properties": {
         "ChangeSwitch": {

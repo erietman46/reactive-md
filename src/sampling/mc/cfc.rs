@@ -23,7 +23,7 @@
 //!     equilibrium).
 
 use crate::io::table::Table;
-use crate::moves::cfc_lambda::FractionalKind;
+use crate::moves::cfc::FractionalKind;
 use crate::system::Ensemble;
 
 /// The visits of every group's states and the box averages the

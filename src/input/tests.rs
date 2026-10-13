@@ -888,7 +888,7 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
     let f = &ens.fractionals[0];
     assert_eq!(
         (f.kind, f.box_, f.bins, f.lambda_move.max_step),
-        (crate::moves::cfc_lambda::FractionalKind::Nvt(0), 0, 50, 0.1)
+        (crate::moves::cfc::FractionalKind::Nvt(0), 0, 50, 0.1)
     );
     assert_eq!((ens.cfc.swap_switch, ens.cfc.change_switch), (0.3, 0.7));
     assert!(ens.cfc.learning && ens.cfc.wang_landau.is_some());

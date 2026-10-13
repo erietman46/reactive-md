@@ -27,7 +27,7 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
-use crate::moves::cfc_lambda::{Cfc, Fractional, FractionalKind, WangLandau};
+use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau};
 use crate::moves::reaction::Reaction;
 use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;

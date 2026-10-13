@@ -37,7 +37,7 @@ pub struct System {
     pub box_: SimulationBox,
     pub particles: Vec<Particle>,
     /// The fractional molecules of the CFC moves in this box
-    /// (`crate::moves::cfc_lambda`): kept out of `particles`, so the
+    /// (`crate::moves::cfc`): kept out of `particles`, so the
     /// whole molecules alone make the counts, densities and coordinate
     /// files; the energies add their scaled interactions.
     pub fractional: Vec<FracParticle>,

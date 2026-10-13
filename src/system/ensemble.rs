@@ -5,7 +5,7 @@
 
 use super::{Component, Particle, System};
 use crate::moves::TrialMove;
-use crate::moves::cfc_lambda::{Cfc, Fractional};
+use crate::moves::cfc::{Cfc, Fractional};
 use crate::moves::reaction::Reaction;
 use crate::random::selectint;
 use rand_mt::Mt;
@@ -48,7 +48,7 @@ pub struct Ensemble {
     /// the isolated-molecule partition function without its
     /// translational part over the de Broglie volume (0 without one).
     pub ln_q: Vec<f64>,
-    /// The fractional groups of the CFC moves (`crate::moves::cfc_lambda`)
+    /// The fractional groups of the CFC moves (`crate::moves::cfc`)
     /// and their settings.
     pub fractionals: Vec<Fractional>,
     pub cfc: Cfc,

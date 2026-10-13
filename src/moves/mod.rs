@@ -13,7 +13,7 @@
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
 //! | reaction            | a random box  | `reaction.rs`            | `reaction.f` (Polat et al. 2024) |
-//! | CFC lambda, hybrid  | a fractional group | `cfc_lambda.rs`     | Brick-CFCMC `lambdamove.f`, `*_hybrid.f` |
+//! | CFC lambda, hybrid  | a fractional group | `cfc/`     | Brick-CFCMC `lambdamove.f`, `*_hybrid.f` |
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
@@ -27,7 +27,7 @@
 use crate::system::Ensemble;
 
 pub mod accept;
-pub mod cfc_lambda;
+pub mod cfc;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
 pub mod hybridmd;

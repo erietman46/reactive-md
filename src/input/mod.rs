@@ -461,7 +461,7 @@ pub struct ComponentInput {
     pub force_field: ForceFieldInput,
 }
 
-/// The CFC moves (`crate::moves::cfc_lambda`, Brick-CFCMC): fractional
+/// The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional
 /// groups whose interactions scale with a parameter lambda, biased by a
 /// Wang-Landau weight function built in the equilibration. The move
 /// weights join the other move weights of the run.

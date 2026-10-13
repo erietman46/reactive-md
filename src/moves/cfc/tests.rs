@@ -1,0 +1,196 @@
+//! Tests of the CFC moves: the running state through every move, the
+//! weights and the sampled distributions.
+
+use super::*;
+use crate::moves::reaction::Reaction;
+use crate::system::testing::{argon, check_running_state, ensemble, with_tail, xenon};
+
+/// Argon (and xenon) at `temp` in `boxes` boxes of edge 20 A with
+/// the fractional groups `kinds` (box 0) and the reaction 2 Ar <->
+/// Xe.
+fn cfc_ensemble(counts: &[&[usize]], temp: f64, kinds: &[FractionalKind]) -> Ensemble {
+    cfc_ensemble_of(&[argon(), xenon()], counts, temp, kinds)
+}
+
+fn cfc_ensemble_of(
+    components: &[crate::system::Component],
+    counts: &[&[usize]],
+    temp: f64,
+    kinds: &[FractionalKind],
+) -> Ensemble {
+    let mut ens = ensemble(components, counts, 20.0, temp, 7);
+    ens.reactions = vec![Reaction {
+        stoichiometry: vec![-2, 1],
+        trial: TrialMove::new(0.0, 0.0),
+    }];
+    ens.ln_q = vec![0.0, 2.0];
+    ens.cfc = Cfc {
+        lambda_probability: 1.0,
+        hybrid_probability: 1.0,
+        swap_switch: 0.3,
+        change_switch: 0.7,
+        wang_landau: Some(WangLandau {
+            reduction: 4.0,
+            flatness: 0.2,
+        }),
+        learning: true,
+    };
+    ens.fractionals = kinds
+        .iter()
+        .map(|&k| Fractional::new(k, 0, 10, 0.3, 0.1))
+        .collect();
+    ens.init_fractionals();
+    for sys in &mut ens.systems {
+        sys.translation.max_step = 0.8;
+        sys.reset_energy();
+    }
+    ens
+}
+
+#[test]
+fn lambda_lj_is_zero_in_the_first_bin_and_one_at_lambda_one() {
+    let f = Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.1, 0.0);
+    assert_eq!((f.lambda_lj(0.05), f.lambda_lj(1.0)), (0.0, 1.0));
+    assert!((f.lambda_lj(0.55) - 0.5).abs() < 1e-12);
+    assert!((f.lambda_lj(0.95) - 17.0 / 18.0).abs() < 1e-12);
+    assert_eq!((f.bin(0.0), f.bin(0.999), f.bin(1.0)), (0, 9, 9));
+    assert_eq!(f.lambda_lj(f.lambda), 0.0, "starts without interaction");
+}
+
+#[test]
+fn the_sites_energy_of_a_full_strength_fractional_is_a_whole_ones() {
+    // A fractional argon at lambda_LJ = 1 sees the box as a whole
+    // argon at its place would.
+    let mut ens = cfc_ensemble(&[&[30, 0]], 120.0, &[FractionalKind::Nvt(0)]);
+    ens.set_lambda(0, 0.99);
+    let sys = &ens.systems[0];
+    let site = ens.member_sites(0, 1.0)[0];
+    let (v, u) = sites_energy(sys, &[site]);
+    let (v_ref, u_ref) = sys.epart_wholes(site.position, None, 0, WalkMode::FullScan);
+    assert!((u - u_ref).abs() < 1e-9 * (1.0 + u_ref.abs()));
+    assert!((v - v_ref).abs() < 1e-9 * (1.0 + v_ref.abs()));
+}
+
+#[test]
+fn every_cfc_move_keeps_the_running_state_and_the_atoms() {
+    for tail in [false, true] {
+        every_move_keeps_the_running_state(tail);
+    }
+}
+
+/// The CFC moves, together with the plain swaps, reactions and
+/// volume moves, with and without the tail corrections: the running
+/// state (tails included) stays the full scan's.
+fn every_move_keeps_the_running_state(tail: bool) {
+    let kinds = [
+        FractionalKind::Nvt(0),
+        FractionalKind::Gibbs(0),
+        FractionalKind::Reaction(0),
+    ];
+    let components = if tail {
+        [with_tail(argon()), with_tail(xenon())]
+    } else {
+        [argon(), xenon()]
+    };
+    let mut ens = cfc_ensemble_of(&components, &[&[40, 10], &[20, 5]], 150.0, &kinds);
+    assert_eq!(ens.systems[0].has_tail(), tail);
+    ens.gibbs_volume_change.max_step = 30.0;
+    ens.systems[0].volume_change.max_step = 30.0;
+    ens.systems[0].pressure = 1.0e-3;
+    let atoms = |ens: &Ensemble| -> usize {
+        ens.systems
+            .iter()
+            .map(|s| s.npart_of_species(0) + 2 * s.npart_of_species(1))
+            .sum::<usize>()
+    };
+    // Atoms (Ar 1, Xe 2) over the whole and the fractional molecules:
+    // every CFC move keeps them.
+    let frac_atoms = |ens: &Ensemble| -> usize {
+        ens.systems
+            .iter()
+            .flat_map(|s| &s.fractional)
+            .map(|f| 1 + f.particle.species)
+            .sum::<usize>()
+    };
+    let total = atoms(&ens) + frac_atoms(&ens);
+    for step in 0..6000 {
+        let g = ens.select_fractional();
+        match step % 12 {
+            0 | 3 | 6 => ens.cfc_lambda_move(g),
+            1 | 4 | 7 => ens.cfc_hybrid(g),
+            9 => ens.gibbs_swap(),
+            10 => ens.reaction(0),
+            // The volume moves recompute the energies from full
+            // scans: none in the second half, so the running state
+            // there is the other moves' alone.
+            11 if step >= 3000 => ens.translation(),
+            11 if step % 24 == 11 => ens.gibbs_volume_change(),
+            11 => ens.volume_change(0),
+            _ => ens.translation(),
+        }
+        ens.wang_landau_update(g);
+    }
+    for f in &ens.fractionals {
+        assert!(f.lambda_move.accepted > 0, "{:?}", f.kind);
+        assert!(
+            f.swap.accepted > 0 && f.change.accepted > 0,
+            "{:?}: {:?} {:?}",
+            f.kind,
+            f.swap,
+            f.change
+        );
+    }
+    assert_eq!(atoms(&ens) + frac_atoms(&ens), total);
+    check_running_state(&ens, 1e-7, if tail { "cfc, tail" } else { "cfc" });
+}
+
+#[test]
+fn gibbs_identity_changes_sample_the_ideal_gas_split() {
+    // Hot and dilute, the whole molecules moved only by the CFC
+    // identity changes: each in box 1 with probability V1 / (V1 +
+    // V2) = 8/35 (edges 20 and 30 A).
+    let mut ens = cfc_ensemble(&[&[20, 0], &[0, 0]], 1.0e7, &[FractionalKind::Gibbs(0)]);
+    ens.systems[1].box_ = crate::system::SimulationBox::new([30.0; 3]);
+    ens.cfc.wang_landau = None;
+    let (mut sum, mut n) = (0.0, 0.0);
+    for step in 0..400_000 {
+        let g = 0;
+        if step % 2 == 0 {
+            ens.cfc_lambda_move(g);
+        } else {
+            ens.cfc_hybrid(g);
+        }
+        if step >= 20_000 {
+            sum += ens.systems[0].npart() as f64;
+            n += 1.0;
+        }
+    }
+    let expected = 20.0 * 8.0 / 35.0;
+    assert!(
+        (sum / n - expected).abs() < 0.3,
+        "<N_1> = {} vs {expected}",
+        sum / n
+    );
+}
+
+#[test]
+fn an_ideal_gas_nvt_fractional_has_a_flat_unbiased_lambda() {
+    // Without interactions every lambda is as likely, and so is
+    // every bin of the Wang-Landau histogram: the weights stay flat.
+    let mut ens = cfc_ensemble(&[&[5, 0]], 1.0e7, &[FractionalKind::Nvt(0)]);
+    for cycle in 0..400 {
+        for _ in 0..100 {
+            ens.cfc_lambda_move(0);
+            ens.wang_landau_update(0);
+        }
+        if cycle % 10 == 0 {
+            ens.wang_landau_check();
+        }
+    }
+    let f = &ens.fractionals[0];
+    assert!(f.fmod < 0.1, "a flat histogram was reached");
+    let w = &f.weight[..f.bins];
+    let spread = w.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b))
+        - w.iter().fold(f64::INFINITY, |a, &b| a.min(b));
+    assert!(spread < 0.5, "{w:?}");
+}

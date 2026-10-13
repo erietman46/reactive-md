@@ -1,5 +1,5 @@
 //! The energies of the fractional molecules of the CFC moves
-//! (`crate::moves::cfc_lambda`): a fractional molecule interacts with
+//! (`crate::moves::cfc`): a fractional molecule interacts with
 //! the whole ones at its scale `lambda`, with another fractional one at
 //! the product of both scales (Brick-CFCMC `energy_intermolecular.f`),
 //! through the soft core of `PairPotential::virial_energy_lambda`.

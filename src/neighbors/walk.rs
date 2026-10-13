@@ -91,7 +91,7 @@ impl System {
 
     /// The level of the walk over all pairs of the configuration
     /// rescaled by `scale` (`1.0`: the current one; the volume moves pass
-    /// their `df`).
+    /// their scale).
     pub fn pair_level(&self, kind: ListKind, scale: f64) -> WalkLevel {
         let covers = self.list_of(kind).covers(scale, self.walk_cutoff(kind));
         self.level(kind, true, covers)

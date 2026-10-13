@@ -116,10 +116,10 @@ impl Ensemble {
             let species = self.systems[isys].particles[ipart].species;
 
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
-            let (_, uold) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
-            let (_, unew) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
+            let (_, u_old) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
+            let (_, u_new) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
 
-            if accept(&mut self.rng, (-0.5 * (unew - uold)).exp()) {
+            if accept(&mut self.rng, (-0.5 * (u_new - u_old)).exp()) {
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
                 self.systems[isys].note_accepted_move(ipart, dist);
                 self.systems[isys].particles[ipart].position = new;

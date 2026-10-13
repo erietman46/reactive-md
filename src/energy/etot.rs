@@ -26,7 +26,7 @@ impl System {
 
     /// The virial and energy `(vir, upot)` of all pairs. `scale` is the
     /// linear scale of the current positions relative to the list's
-    /// geometry (the volume moves rescale in place and pass their `df`;
+    /// geometry (the volume moves rescale in place and pass their scale;
     /// otherwise `1.0`). [`WalkMode::Auto`] needs fresh lists.
     pub fn etot(&self, scale: f64, mode: WalkMode) -> (f64, f64) {
         let mut upot = 0.0;
@@ -321,24 +321,24 @@ mod tests {
         ens.systems[0].ensure_neighbor_list(0.5);
         assert!(ens.systems[0].verlet.valid);
         let rebuilds0 = ens.systems[0].verlet.rebuilds;
-        let df = 0.97;
+        let scale = 0.97;
         for _ in 0..40 {
             let sys = &mut ens.systems[0];
             for p in &mut sys.particles {
                 for c in &mut p.position {
-                    *c *= df;
+                    *c *= scale;
                 }
             }
-            sys.box_.scale(df);
+            sys.box_.scale(scale);
             // The total energy of the rescaled configuration, list vs
             // exact: the serviceability bound decides which tier
             // runs, the answer must not care.
-            let (v_l, u_l) = sys.etot(df, WalkMode::Auto);
-            let (v_e, u_e) = sys.etot(df, WalkMode::FullScan);
+            let (v_l, u_l) = sys.etot(scale, WalkMode::Auto);
+            let (v_e, u_e) = sys.etot(scale, WalkMode::FullScan);
             assert!((u_l - u_e).abs() < 1e-9 * (1.0 + u_e.abs()));
             assert!((v_l - v_e).abs() < 1e-9 * (1.0 + v_e.abs()));
             // Accept the rescale, then keep the plain probes honest.
-            sys.note_volume_accepted(df);
+            sys.note_volume_accepted(scale);
             sys.ensure_neighbor_list(0.5);
             let sys = &ens.systems[0];
             for i in 0..sys.npart() {

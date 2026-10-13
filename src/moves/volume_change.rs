@@ -14,15 +14,16 @@ use crate::system::Ensemble;
 #[inline]
 pub fn volume_change_factor(
     beta: f64,
-    uold: f64,
-    unew: f64,
+    u_old: f64,
+    u_new: f64,
     press: f64,
-    volold: f64,
-    volnew: f64,
+    vol_old: f64,
+    vol_new: f64,
     npart: usize,
 ) -> f64 {
     (-beta
-        * (unew - uold + press * (volnew - volold) - npart as f64 * (volnew / volold).ln() / beta))
+        * (u_new - u_old + press * (vol_new - vol_old)
+            - npart as f64 * (vol_new / vol_old).ln() / beta))
         .exp()
 }
 
@@ -44,19 +45,19 @@ impl Ensemble {
     /// `System::rescale`).
     pub fn volume_change(&mut self, isys: usize) {
         let delta = self.systems[isys].volume_change.max_step;
-        let volold = self.systems[isys].box_.volume();
-        let volnew = volold + (2.0 * self.random() - 1.0) * delta;
+        let vol_old = self.systems[isys].box_.volume();
+        let vol_new = vol_old + (2.0 * self.random() - 1.0) * delta;
         let sys = &mut self.systems[isys];
-        let (df, before) = sys.rescale(volnew);
-        let (virnew, unew) = sys.etot(df, WalkMode::Auto);
-        let unew = unew + sys.coordination_trial_volume(df);
+        let (scale, before) = sys.rescale(vol_new);
+        let (vir_new, u_new) = sys.etot(scale, WalkMode::Auto);
+        let u_new = u_new + sys.coordination_trial_volume(scale);
         let factor = volume_change_factor(
             self.beta,
             sys.etotal,
-            unew,
+            u_new,
             sys.pressure,
-            volold,
-            volnew,
+            vol_old,
+            vol_new,
             sys.nscaled(),
         );
 
@@ -65,9 +66,9 @@ impl Ensemble {
         sys.volume_change.record(accepted);
         sys.coordination_finish(accepted);
         if accepted {
-            sys.etotal = unew;
-            sys.vtotal = virnew;
-            sys.note_volume_accepted(df);
+            sys.etotal = u_new;
+            sys.vtotal = vir_new;
+            sys.note_volume_accepted(scale);
         } else {
             sys.restore(before);
         }

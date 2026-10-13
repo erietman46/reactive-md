@@ -495,9 +495,9 @@ fn check_after_move(
     }
     if rescaled {
         assert_eq!(v.valid, valid, "{what}: a rescale never invalidates");
-        let df = sys.box_.length()[0] / bl[0];
+        let step_scale = sys.box_.length()[0] / bl[0];
         assert!(
-            (v.volume_scale_since_rebuild - scale * df).abs() < 1e-12,
+            (v.volume_scale_since_rebuild - scale * step_scale).abs() < 1e-12,
             "{what}"
         );
         cov.folds += 1;

@@ -222,8 +222,8 @@ impl System {
     /// `volume_gibbs.f` stop.
     pub fn rescale(&mut self, volume: f64) -> (f64, Snapshot) {
         let rcut = self.max_cutoff();
-        let df = (volume / self.box_.volume()).cbrt();
-        let shortest = df * self.box_.min_length();
+        let scale = (volume / self.box_.volume()).cbrt();
+        let shortest = scale * self.box_.min_length();
         assert!(
             volume > 0.0 && shortest >= 2.0 * rcut * (1.0 - 1e-12),
             "Error Volume !!! Box {} would shrink to {volume} A^3 (shortest edge {shortest} A), below twice the cut-off {rcut} A: a box under 2 x cut-off is not allowed; lower the maximum volume change",
@@ -238,14 +238,14 @@ impl System {
                 .map(|f| f.particle.position)
                 .collect(),
         };
-        self.box_.scale(df);
+        self.box_.scale(scale);
         let fractional = self.fractional.iter_mut().map(|f| &mut f.particle);
         for p in self.particles.iter_mut().chain(fractional) {
             for c in &mut p.position {
-                *c *= df;
+                *c *= scale;
             }
         }
-        (df, before)
+        (scale, before)
     }
 
     /// Undo a [`System::rescale`].
@@ -307,8 +307,8 @@ mod tests {
     fn rescale_allows_a_box_of_exactly_twice_the_cutoff() {
         // LJ cut-off 2.5 A: the smallest box is 5 A, 125 A^3.
         let mut s = System::new(0, [10.0; 3], &[lj()]);
-        let (df, _) = s.rescale(125.0);
-        assert!((df - 0.5).abs() < 1e-12);
+        let (scale, _) = s.rescale(125.0);
+        assert!((scale - 0.5).abs() < 1e-12);
         assert!((s.box_.length()[0] - 5.0).abs() < 1e-12);
     }
 
@@ -332,8 +332,8 @@ mod tests {
     fn rescale_and_restore() {
         let mut s = System::new(0, [10.0; 3], &[lj()]);
         s.add_particle(lj().make_particle([2.0, 4.0, 6.0], 0));
-        let (df, before) = s.rescale(8000.0);
-        assert!((df - 2.0).abs() < 1e-12);
+        let (scale, before) = s.rescale(8000.0);
+        assert!((scale - 2.0).abs() < 1e-12);
         assert!((s.particles[0].position[0] - 4.0).abs() < 1e-12);
         s.restore(before);
         assert_eq!(

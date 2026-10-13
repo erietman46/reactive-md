@@ -18,7 +18,7 @@
 //! - **Events.** An accepted displacement adds its length to the
 //!   particle's drift counter; a time step of a molecular dynamics run
 //!   sets every counter to the net displacement since the rebuild; an accepted volume move scales the budget
-//!   by `df` and keeps list and grid; an insertion, removal or
+//!   by its linear scale and keeps list and grid; an insertion, removal or
 //!   relocation (a regrow) dirties the index-based list and updates the
 //!   grid in O(1).
 //! - **Self-off.** A list whose sphere covers more than

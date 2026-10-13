@@ -8,8 +8,8 @@ use rand::RngExt;
 
 /// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
 #[inline]
-pub fn translation_factor(beta: f64, uold: f64, unew: f64) -> f64 {
-    (-beta * (unew - uold)).exp()
+pub fn translation_factor(beta: f64, u_old: f64, u_new: f64) -> f64 {
+    (-beta * (u_new - u_old)).exp()
 }
 
 impl Ensemble {
@@ -97,20 +97,20 @@ impl Ensemble {
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
-        let (virold, uold) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
-        let (virnew, unew) = sys.epart(new, Some(ipart), species, WalkMode::Auto);
+        let (vir_old, u_old) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
+        let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Auto);
         let dcoord = sys.coordination_trial_move(ipart, old, new);
 
         let accepted = accept(
             &mut self.rng,
-            translation_factor(self.beta, uold, unew + dcoord),
+            translation_factor(self.beta, u_old, u_new + dcoord),
         );
         let sys = &mut self.systems[isys];
         sys.translation.record(accepted);
         sys.coordination_finish(accepted);
         if accepted {
-            sys.etotal += unew - uold + dcoord;
-            sys.vtotal += virnew - virold;
+            sys.etotal += u_new - u_old + dcoord;
+            sys.vtotal += vir_new - vir_old;
             sys.note_accepted_move(ipart, d2.sqrt());
             let p = &mut sys.particles[ipart];
             p.position = new;

@@ -36,8 +36,8 @@ pub const HYBRID_MIN_TRIALS: u64 = 100;
 /// with `H` the total energy (potential plus kinetic) - the quantity
 /// the NVE trajectory conserves.
 #[inline]
-pub fn hybrid_mc_factor(beta: f64, hnew: f64, hold: f64) -> f64 {
-    (-beta * (hnew - hold)).exp()
+pub fn hybrid_mc_factor(beta: f64, h_new: f64, h_old: f64) -> f64 {
+    (-beta * (h_new - h_old)).exp()
 }
 
 impl Ensemble {
@@ -95,15 +95,15 @@ impl Ensemble {
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
         sys.compute_forces();
-        let hold = sys.total_energy();
+        let h_old = sys.total_energy();
 
         let steps = 1 + selectint(&mut self.rng, nmax);
         for _ in 0..steps {
             sys.nve_verlet_step(dt);
         }
-        let hnew = sys.total_energy();
+        let h_new = sys.total_energy();
 
-        let accepted = accept(&mut self.rng, hybrid_mc_factor(self.beta, hnew, hold));
+        let accepted = accept(&mut self.rng, hybrid_mc_factor(self.beta, h_new, h_old));
         let sys = &mut self.systems[isys];
         sys.hybrid_mc.record(accepted);
         if !accepted {

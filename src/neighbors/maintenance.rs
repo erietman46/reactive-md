@@ -94,9 +94,9 @@ impl System {
         });
     }
 
-    /// Record an accepted volume move of linear scale `df`.
-    pub fn note_volume_accepted(&mut self, df: f64) {
-        self.for_each_list(|v, _, _| v.note_volume_accepted(df));
+    /// Record an accepted volume move of linear scale `scale`.
+    pub fn note_volume_accepted(&mut self, scale: f64) {
+        self.for_each_list(|v, _, _| v.note_volume_accepted(scale));
     }
 
     /// Fold the just-appended last particle into the lists.
@@ -195,14 +195,14 @@ impl VerletList {
         self.displacement_max = max;
     }
 
-    /// Scale the skin budget by `df`: the net scale and every drift
+    /// Scale the skin budget by `scale`: the net scale and every drift
     /// counter (still an upper bound of the drift: the offsets scale
     /// with the positions). List and grid stay valid: pair distances
     /// scale with the box and the cell assignment is unchanged.
-    pub fn note_volume_accepted(&mut self, df: f64) {
-        self.volume_scale_since_rebuild *= df;
+    pub fn note_volume_accepted(&mut self, scale: f64) {
+        self.volume_scale_since_rebuild *= scale;
         for d in &mut self.displacement_since_rebuild {
-            *d *= df;
+            *d *= scale;
         }
         self.displacement_max = self
             .displacement_since_rebuild

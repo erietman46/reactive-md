@@ -262,7 +262,7 @@ impl System {
     }
 
     /// Trial of a volume move whose positions are already rescaled by
-    /// `scale` (the move's `df`): the trial counts of all particles and
+    /// `scale` (the move's scale): the trial counts of all particles and
     /// the new `E_c` (the total, not the change).
     pub fn coordination_trial_volume(&mut self, scale: f64) -> f64 {
         if self.coordination.is_none() {

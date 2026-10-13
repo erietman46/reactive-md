@@ -79,7 +79,7 @@ mod tests {
         s.init_velocities();
         s.systems[0].compute_forces();
         let e0 = s.systems[0].total_energy();
-        assert!(s.systems[0].ekin() > 0.0);
+        assert!(s.systems[0].kinetic_energy() > 0.0);
         for _ in 0..500 {
             s.systems[0].nve_verlet_step(1.0);
         }

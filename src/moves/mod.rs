@@ -212,7 +212,7 @@ impl Ensemble {
             Move::Translation => self.translation(),
             Move::CfcLambda => {
                 let g = self.select_fractional();
-                self.cfc_lambda_move(g);
+                self.cfc_lambda(g);
                 self.wang_landau_update(g);
             }
             Move::CfcHybrid => {

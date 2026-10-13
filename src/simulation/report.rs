@@ -151,7 +151,7 @@ pub fn print_state(ens: &Ensemble) {
         units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))
     });
     if ens.md {
-        t.of("kinetic_energy_K", ens, System::ekin);
+        t.of("kinetic_energy_K", ens, System::kinetic_energy);
         t.of("temperature_K", ens, System::temperature);
         t.of("total_energy_K", ens, System::total_energy);
     }
@@ -453,7 +453,7 @@ pub fn print_energy_check(ens: &Ensemble) {
         t.row("coordination_max_diff", &max_diff);
     }
     if ens.md {
-        t.of("kinetic_energy_K", ens, System::ekin);
+        t.of("kinetic_energy_K", ens, System::kinetic_energy);
         t.of("temperature_K", ens, System::temperature);
         t.of("total_energy_K", ens, System::total_energy);
     }

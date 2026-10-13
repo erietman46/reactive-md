@@ -7,7 +7,7 @@ use crate::system::Ensemble;
 impl Ensemble {
     /// Change the fractional parameter of group `g` (`lambdamove.f`):
     /// `exp(-beta dU + W(new) - W(old))`.
-    pub fn cfc_lambda_move(&mut self, g: usize) {
+    pub fn cfc_lambda(&mut self, g: usize) {
         let f = &self.fractionals[g];
         let (b, step, old, delta) = (f.box_, f.step, f.lambda, f.lambda_move.max_step);
         let new = old + (2.0 * self.random() - 1.0) * delta;

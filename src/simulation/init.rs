@@ -398,17 +398,17 @@ mod tests {
         let n = sys.npart() as f64;
         let mut momentum = [0.0; 3];
         let mut mass = 0.0;
-        let mut ekin = 0.0;
+        let mut kinetic_energy = 0.0;
         for p in &sys.particles {
             for (m, &v) in momentum.iter_mut().zip(&p.velocity) {
                 *m += p.mass * v;
             }
             mass += p.mass;
-            ekin += crate::units::kinetic_kelvin(p.mass, p.velocity);
+            kinetic_energy += crate::units::kinetic_kelvin(p.mass, p.velocity);
         }
         // The centre-of-mass velocity: the total momentum over the mass.
         let com = momentum.map(|m| m / f64::max(mass, 1.0));
-        (com, 2.0 * ekin / (3.0 * n))
+        (com, 2.0 * kinetic_energy / (3.0 * n))
     }
 
     #[test]

@@ -65,7 +65,7 @@ impl Averages {
                 values.push(sys.mean_coordination() * sys.npart() as f64);
             }
             if ens.md {
-                values.extend([sys.ekin(), sys.temperature()]);
+                values.extend([sys.kinetic_energy(), sys.temperature()]);
             }
             if self.mixture {
                 values.extend((0..ens.components.len()).map(|s| sys.npart_of_species(s) as f64));

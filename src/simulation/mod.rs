@@ -215,7 +215,7 @@ fn samples_columns(ens: &Ensemble) -> Vec<report::BoxColumn> {
         ("pressure_box{}_Pa", report::pressure_pa),
     ];
     if ens.md {
-        columns.push(("kinetic_energy_box{}_K", |_, s| s.ekin()));
+        columns.push(("kinetic_energy_box{}_K", |_, s| s.kinetic_energy()));
         columns.push(("temperature_box{}_K", |_, s| s.temperature()));
     }
     if ens.systems[0].coordination.is_some() {
@@ -324,7 +324,7 @@ fn md_step(
     for ((sys, &h0), removed) in systems.iter_mut().zip(conserved).zip(removed) {
         sys.nve_verlet_step(dt);
         if let Some(tau) = thermostat {
-            *removed += sys.svr_thermostat(kt, tau, dt, rng);
+            *removed += sys.svr_step(kt, tau, dt, rng);
         }
         let h = sys.total_energy() + *removed;
         let limit = sys.npart().max(1) as f64 * kt;

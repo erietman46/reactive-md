@@ -115,7 +115,7 @@ fn every_move_keeps_the_running_state(tail: bool) {
     for step in 0..6000 {
         let g = ens.select_fractional();
         match step % 12 {
-            0 | 3 | 6 => ens.cfc_lambda_move(g),
+            0 | 3 | 6 => ens.cfc_lambda(g),
             1 | 4 | 7 => ens.cfc_hybrid(g),
             9 => ens.gibbs_swap(),
             10 => ens.reaction(0),
@@ -155,7 +155,7 @@ fn gibbs_identity_changes_sample_the_ideal_gas_split() {
     for step in 0..400_000 {
         let g = 0;
         if step % 2 == 0 {
-            ens.cfc_lambda_move(g);
+            ens.cfc_lambda(g);
         } else {
             ens.cfc_hybrid(g);
         }
@@ -179,7 +179,7 @@ fn an_ideal_gas_nvt_fractional_has_a_flat_unbiased_lambda() {
     let mut ens = cfc_ensemble(&[&[5, 0]], 1.0e7, &[FractionalKind::Nvt(0)]);
     for cycle in 0..400 {
         for _ in 0..100 {
-            ens.cfc_lambda_move(0);
+            ens.cfc_lambda(0);
             ens.wang_landau_update(0);
         }
         if cycle % 10 == 0 {

@@ -7,7 +7,7 @@ use crate::units;
 
 impl System {
     /// The kinetic energy of the box in Kelvin.
-    pub fn ekin(&self) -> f64 {
+    pub fn kinetic_energy(&self) -> f64 {
         self.particles
             .iter()
             .map(|p| units::kinetic_kelvin(p.mass, p.velocity))
@@ -17,7 +17,7 @@ impl System {
     /// The total energy in Kelvin: the running potential energy plus
     /// the kinetic energy (what the NVE dynamics conserves).
     pub fn total_energy(&self) -> f64 {
-        self.etotal + self.ekin()
+        self.etotal + self.kinetic_energy()
     }
 
     /// The degrees of freedom of the kinetic energy, `3 N - 3`: the
@@ -31,14 +31,14 @@ impl System {
     /// `2 Ekin / (Nf kB)` with `Nf` the [`System::kinetic_dof`] - with
     /// the energies in Kelvin, `2 Ekin / Nf`.
     pub fn temperature(&self) -> f64 {
-        2.0 * self.ekin() / self.kinetic_dof().max(1) as f64
+        2.0 * self.kinetic_energy() / self.kinetic_dof().max(1) as f64
     }
 
     /// The pressure in Kelvin / Angstrom^3 of the velocities
     /// (molecular dynamics): the kinetic term `2 Ekin / (3 V)` plus the
     /// virial term `W / (3 V)`.
     pub fn md_pressure(&self) -> f64 {
-        (2.0 * self.ekin() + self.virial()) / (3.0 * self.box_.volume())
+        (2.0 * self.kinetic_energy() + self.virial()) / (3.0 * self.box_.volume())
     }
 }
 
@@ -52,9 +52,9 @@ mod tests {
         s.init_velocities();
         let sys = &s.systems[0];
         assert_eq!(sys.kinetic_dof(), 189);
-        assert!((sys.temperature() - 2.0 * sys.ekin() / 189.0).abs() < 1e-12);
+        assert!((sys.temperature() - 2.0 * sys.kinetic_energy() / 189.0).abs() < 1e-12);
         // The kinetic term of the pressure is 2 Ekin / (3 V).
         let kinetic = sys.md_pressure() - sys.virial() / (3.0 * sys.box_.volume());
-        assert!((kinetic - 2.0 * sys.ekin() / (3.0 * 512.0)).abs() < 1e-12);
+        assert!((kinetic - 2.0 * sys.kinetic_energy() / (3.0 * 512.0)).abs() < 1e-12);
     }
 }

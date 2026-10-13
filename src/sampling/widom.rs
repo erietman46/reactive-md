@@ -5,7 +5,7 @@
 
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
-use crate::sampling::blocks::{Blocks, mean_and_error};
+use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 
 /// The block sums of the Widom insertions, per box. The values of a
@@ -70,37 +70,30 @@ impl Widom {
         for r in 1..=ens.reactions.len() {
             names.push(format!("sum_nu_mu_reaction{r}_K"));
         }
-        let mut table = Table::new(&names, &["box"]).labelled("statistic");
         let kt = 1.0 / ens.beta;
-        for (b, blocks) in self.blocks.iter().enumerate() {
-            let (mean, error) = mean_and_error(blocks, |_, sums| {
-                let volume = sums[0];
-                let mut values: Vec<f64> = sums[1..]
-                    .chunks(3)
-                    .zip(&ens.ln_q)
-                    .flat_map(|(species, ln_q)| {
-                        let [weights, insertions, npart] = [species[0], species[1], species[2]];
-                        let mu = -kt * (weights / insertions).ln();
-                        let ideal = kt * (npart / volume).ln();
-                        [mu - kt * ln_q, mu - ideal, ideal]
-                    })
-                    .collect();
-                for reaction in &ens.reactions {
-                    let sum = reaction
-                        .stoichiometry
-                        .iter()
-                        .enumerate()
-                        .map(|(s, &nu)| f64::from(nu) * values[3 * s])
-                        .sum();
-                    values.push(sum);
-                }
-                values
-            });
-            let id = (b + 1) as f64;
-            table.push_labelled_row("mean", &[&[id], mean.as_slice()].concat());
-            table.push_labelled_row("std", &[&[id], error.as_slice()].concat());
-        }
-        table
+        box_statistics_table(&names, &self.blocks, |_, sums| {
+            let volume = sums[0];
+            let mut values: Vec<f64> = sums[1..]
+                .chunks(3)
+                .zip(&ens.ln_q)
+                .flat_map(|(species, ln_q)| {
+                    let [weights, insertions, npart] = [species[0], species[1], species[2]];
+                    let mu = -kt * (weights / insertions).ln();
+                    let ideal = kt * (npart / volume).ln();
+                    [mu - kt * ln_q, mu - ideal, ideal]
+                })
+                .collect();
+            for reaction in &ens.reactions {
+                let sum = reaction
+                    .stoichiometry
+                    .iter()
+                    .enumerate()
+                    .map(|(s, &nu)| f64::from(nu) * values[3 * s])
+                    .sum();
+                values.push(sum);
+            }
+            values
+        })
     }
 }
 

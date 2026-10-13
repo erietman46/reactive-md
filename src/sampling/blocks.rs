@@ -15,6 +15,8 @@
 //! of the weights, so `sums / count` is the weighted mean. Unit weights
 //! give the plain sums and counts.
 
+use crate::io::table::Table;
+
 /// The number of blocks of a stage.
 pub const NUMBER_OF_BLOCKS: usize = 5;
 
@@ -132,6 +134,24 @@ pub fn mean_and_error(
         .map(|k| standard_error(&per_block.iter().map(|v| v[k]).collect::<Vec<_>>()))
         .collect();
     (mean, error)
+}
+
+/// The table of columns `names` (`box` first) with two rows per box,
+/// `statistic` `mean` and `std`: the 1-based box and the
+/// [`mean_and_error`] of `f` over the box's `blocks`.
+pub fn box_statistics_table(
+    names: &[String],
+    blocks: &[Blocks],
+    f: impl Fn(f64, &[f64]) -> Vec<f64>,
+) -> Table {
+    let mut table = Table::new(names, &["box"]).labelled("statistic");
+    for (b, blocks) in blocks.iter().enumerate() {
+        let (mean, error) = mean_and_error(blocks, &f);
+        let id = (b + 1) as f64;
+        table.push_labelled_row("mean", &[&[id], mean.as_slice()].concat());
+        table.push_labelled_row("std", &[&[id], error.as_slice()].concat());
+    }
+    table
 }
 
 /// The standard error of the mean of the block values `values`:

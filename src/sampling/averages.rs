@@ -5,7 +5,7 @@
 //! ([`crate::sampling::blocks`]).
 
 use crate::io::table::Table;
-use crate::sampling::blocks::{Blocks, mean_and_error};
+use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 use crate::units;
 
@@ -104,25 +104,18 @@ impl Averages {
         if self.mixture {
             names.extend(ens.components.iter().map(|c| format!("npart_{}", c.name)));
         }
-        let mut table = Table::new(&names, &["box"]).labelled("statistic");
-        for (b, blocks) in self.blocks.iter().enumerate() {
-            let (mean, error) = mean_and_error(blocks, |n, sums| {
-                let mut values: Vec<f64> = sums.iter().map(|s| s / n).collect();
-                values[PRESSURE] = units::kelvin_per_a3_to_pressure_pa(values[PRESSURE]);
-                if self.coordination {
-                    values[COORDINATION] = if sums[NPART] > 0.0 {
-                        sums[COORDINATION] / sums[NPART]
-                    } else {
-                        0.0
-                    };
-                }
-                values
-            });
-            let id = (b + 1) as f64;
-            table.push_labelled_row("mean", &[&[id], mean.as_slice()].concat());
-            table.push_labelled_row("std", &[&[id], error.as_slice()].concat());
-        }
-        table
+        box_statistics_table(&names, &self.blocks, |n, sums| {
+            let mut values: Vec<f64> = sums.iter().map(|s| s / n).collect();
+            values[PRESSURE] = units::kelvin_per_a3_to_pressure_pa(values[PRESSURE]);
+            if self.coordination {
+                values[COORDINATION] = if sums[NPART] > 0.0 {
+                    sums[COORDINATION] / sums[NPART]
+                } else {
+                    0.0
+                };
+            }
+            values
+        })
     }
 }
 

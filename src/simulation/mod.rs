@@ -32,7 +32,7 @@ use crate::moves::reaction::Reaction;
 use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
-use crate::system::{Ensemble, Particle};
+use crate::system::{Configuration, Ensemble};
 use crate::units;
 use status::{RunEnd, RunStatus, Stop, panic_message};
 
@@ -495,18 +495,14 @@ fn end_tables(
 struct Checkpoint {
     /// The cycle of the boxes (0: the start of the run).
     cycle: usize,
-    boxes: Vec<([f64; 3], Vec<Particle>)>,
+    configuration: Configuration,
 }
 
 impl Checkpoint {
     fn of(ens: &Ensemble) -> Checkpoint {
         Checkpoint {
             cycle: 0,
-            boxes: ens
-                .systems
-                .iter()
-                .map(|s| (s.box_.length(), s.particles.clone()))
-                .collect(),
+            configuration: ens.configuration(),
         }
     }
 
@@ -514,16 +510,13 @@ impl Checkpoint {
     /// buffers).
     fn update(&mut self, ens: &Ensemble, cycle: usize) {
         self.cycle = cycle;
-        for ((length, particles), sys) in self.boxes.iter_mut().zip(&ens.systems) {
-            *length = sys.box_.length();
-            particles.clone_from(&sys.particles);
-        }
+        self.configuration.update(ens);
     }
 
     /// Put the boxes back into `ens`, with fresh energies, coordination
     /// numbers and virials, and lists to rebuild.
     fn restore(&self, ens: &mut Ensemble) {
-        for ((length, particles), sys) in self.boxes.iter().zip(&mut ens.systems) {
+        for ((length, particles), sys) in self.configuration.boxes.iter().zip(&mut ens.systems) {
             sys.box_.set_length(*length);
             sys.particles.clone_from(particles);
             sys.invalidate_neighbor_list();
@@ -828,7 +821,7 @@ mod tests {
         ens.systems[0].particles[0].position = [5.0; 3];
         later.update(&ens, 40);
         assert_eq!(later.cycle, 40);
-        assert_eq!(later.boxes[0].1[0].position, [5.0; 3]);
+        assert_eq!(later.configuration.boxes[0].1[0].position, [5.0; 3]);
     }
 
     #[test]

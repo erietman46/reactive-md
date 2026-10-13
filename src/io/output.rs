@@ -56,7 +56,7 @@ use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
 use crate::simulation::status::RunEnd;
-use crate::system::{Ensemble, Particle};
+use crate::system::{Configuration, Ensemble};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -397,11 +397,7 @@ impl Output {
                         }
                     })
                     .collect();
-                let names: Vec<String> = sys
-                    .particles
-                    .iter()
-                    .map(|p| ens.components[p.species].name.clone())
-                    .collect();
+                let names = ens.particle_names(sys);
                 movie
                     .write_frame(bl, &positions, &names)
                     .unwrap_or_else(|e| panic!("{e}"));
@@ -518,7 +514,7 @@ fn write_state(
     group: &str,
 ) -> Result<(), hdf5_pure::Error> {
     root.create_group(group)?;
-    for (b, (length, particles)) in state.boxes.iter().enumerate() {
+    for (b, (length, particles)) in state.configuration.boxes.iter().enumerate() {
         let path = format!("{group}/box{}", b + 1);
         let group = root.create_group(&path)?;
         group.set_attr("box_length_A", AttrValue::F64Array(length.to_vec()))?;
@@ -619,7 +615,7 @@ fn write_final_coordination(
 struct State {
     names: Vec<String>,
     md: bool,
-    boxes: Vec<([f64; 3], Vec<Particle>)>,
+    configuration: Configuration,
 }
 
 impl State {
@@ -627,11 +623,7 @@ impl State {
         State {
             names: ens.components.iter().map(|c| c.name.clone()).collect(),
             md: ens.md,
-            boxes: ens
-                .systems
-                .iter()
-                .map(|s| (s.box_.length(), s.particles.clone()))
-                .collect(),
+            configuration: ens.configuration(),
         }
     }
 }
@@ -644,11 +636,7 @@ impl State {
 pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
     for sys in &ens.systems {
         let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
-        let names: Vec<String> = sys
-            .particles
-            .iter()
-            .map(|p| ens.components[p.species].name.clone())
-            .collect();
+        let names = ens.particle_names(sys);
         let path = coord_file(file, sys.id, ens.nbox());
         crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)
             .unwrap_or_else(|e| panic!("{e}"));

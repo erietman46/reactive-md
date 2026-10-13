@@ -20,7 +20,7 @@ mod simulation_box;
 #[doc(hidden)]
 pub mod testing;
 
-pub use ensemble::Ensemble;
+pub use ensemble::{Configuration, Ensemble};
 pub use particle::{Component, FracParticle, Particle};
 pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
 

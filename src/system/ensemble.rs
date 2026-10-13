@@ -3,12 +3,29 @@
 //! the boxes. The uniform draw `Ensemble::random` lives in
 //! `crate::random`.
 
-use super::{Component, System};
+use super::{Component, Particle, System};
 use crate::moves::TrialMove;
 use crate::moves::cfc_lambda::{Cfc, Fractional};
 use crate::moves::reaction::Reaction;
 use crate::random::selectint;
 use rand_mt::Mt;
+
+/// The edges and the particles of every box: a copy of the
+/// configuration, kept to be put back or written later.
+#[derive(Debug, Clone)]
+pub struct Configuration {
+    pub boxes: Vec<([f64; 3], Vec<Particle>)>,
+}
+
+impl Configuration {
+    /// Take the boxes of `ens`, reusing the particle buffers.
+    pub fn update(&mut self, ens: &Ensemble) {
+        for ((length, particles), sys) in self.boxes.iter_mut().zip(&ens.systems) {
+            *length = sys.box_.length();
+            particles.clone_from(&sys.particles);
+        }
+    }
+}
 
 pub struct Ensemble {
     /// The boxes: two for Gibbs, one otherwise.
@@ -75,6 +92,25 @@ impl Ensemble {
         } else {
             sys.pressure(self.beta)
         }
+    }
+
+    /// A copy of the edges and particles of every box.
+    pub fn configuration(&self) -> Configuration {
+        Configuration {
+            boxes: self
+                .systems
+                .iter()
+                .map(|s| (s.box_.length(), s.particles.clone()))
+                .collect(),
+        }
+    }
+
+    /// The component name of every particle of box `sys`.
+    pub fn particle_names(&self, sys: &System) -> Vec<String> {
+        sys.particles
+            .iter()
+            .map(|p| self.components[p.species].name.clone())
+            .collect()
     }
 
     /// The number of boxes (`Nbox`).

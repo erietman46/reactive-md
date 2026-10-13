@@ -104,7 +104,7 @@ fn cfc_runs_write_their_lambda_and_chemical_potential_tables() {
     let patch = json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 3,
         "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] }, { "BoxLengths": [30.0, 30.0, 30.0] } ],
         "Components": [ { "CreateNumberOfMolecules": 60 }, { "CreateNumberOfMolecules": 30 } ],
-        "CFC": { "LambdaProbability": 0.2, "HybridProbability": 0.2, "Fractionals": [
+        "CFC": { "Lambda": { "Probability": 0.2 }, "SwapChange": { "Probability": 0.2 }, "WangLandau": {}, "Fractionals": [
             { "Type": "Gibbs", "Component": "NO2", "LambdaBins": 10 },
             { "Type": "Reaction", "Reaction": 1, "Box": 1, "LambdaBins": 10 },
             { "Type": "Reaction", "Reaction": 1, "Box": 2, "LambdaBins": 10 } ] } });

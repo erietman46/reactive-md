@@ -910,7 +910,7 @@ fn reactions_are_built_in_component_order_and_checked() {
 
 /// `NVT` with a CFC block of one NVT fractional group of `LJ`.
 const CFC: &str = r#"{
-    "CFC": { "LambdaProbability": 1.0, "HybridProbability": 1.0,
+    "CFC": { "Lambda": { "Probability": 1.0 }, "SwapChange": { "Probability": 1.0 }, "WangLandau": {},
              "Fractionals": [ { "Type": "NVT", "Component": "LJ" } ] }
 }"#;
 
@@ -948,12 +948,12 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
             "Error LambdaBins !!! At least 3",
         ),
         (
-            r#"{ "CFC": { "SwapSwitch": 0.8 } }"#,
-            "Error SwapSwitch !!!",
+            r#"{ "CFC": { "SwapChange": { "SwapSwitch": 0.8 } } }"#,
+            "Error SwapChange.SwapSwitch !!!",
         ),
         (
-            r#"{ "CFC": { "WangLandauReduction": 0.5 } }"#,
-            "Error WangLandauReduction !!! At least 1",
+            r#"{ "CFC": { "WangLandau": { "Reduction": 0.5 } } }"#,
+            "Error WangLandau.Reduction !!! At least 1",
         ),
         (
             r#"{ "CFC": { "Fractionals": [ { "Type": "Reaction", "Component": null } ] } }"#,

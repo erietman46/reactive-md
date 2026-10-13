@@ -185,15 +185,9 @@
   ],
   "$defs": {
     "CfcInput": {
-      "description": "The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional\ngroups whose interactions scale with a parameter lambda, biased by a\nWang-Landau weight function built in the equilibration. The move\nweights join the other move weights of the run.",
+      "description": "The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional\ngroups whose interactions scale with a parameter lambda, biased by a\nWang-Landau weight function built in the equilibration. A move runs\nwhen its block is present; its weight joins the other move weights\nof the run.",
       "type": "object",
       "properties": {
-        "ChangeSwitch": {
-          "description": "Default 0.7.",
-          "type": "number",
-          "format": "double",
-          "default": 0.7
-        },
         "Fractionals": {
           "description": "The fractional groups.",
           "type": "array",
@@ -201,46 +195,38 @@
             "$ref": "#/$defs/FractionalInput"
           }
         },
-        "HybridProbability": {
-          "description": "The weight of the hybrid move: the swap of a group's type below\n`SwapSwitch`, its identity change above `ChangeSwitch`. Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+        "Lambda": {
+          "description": "The lambda move of a random group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeightInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "LambdaProbability": {
-          "description": "The weight of the lambda move. Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
-        },
-        "SwapSwitch": {
-          "description": "Default 0.3.",
-          "type": "number",
-          "format": "double",
-          "default": 0.3
+        "SwapChange": {
+          "description": "The swap and identity change of a random group: the swap of its\ntype below `SwapSwitch`, its identity change above\n`ChangeSwitch`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwapChangeInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "WangLandau": {
-          "description": "Build the weight function with the Wang-Landau scheme in the\nequilibration (`false`: no bias). Default `true`.",
-          "type": "boolean",
-          "default": true
-        },
-        "WangLandauFlatness": {
-          "description": "A histogram is flat when its spread is below this times its mean\n(Brick `Flatc`, 0 to 1). Default 0.2.",
-          "type": "number",
-          "format": "double",
-          "default": 0.2
-        },
-        "WangLandauModification": {
-          "description": "The initial modification of the weights per visit (Brick\n`Fmod`). Default 0.1.",
-          "type": "number",
-          "format": "double",
-          "default": 0.1
-        },
-        "WangLandauReduction": {
-          "description": "The division of the modification at every flat histogram (Brick\n`Fred`, at least 1). Default 4.",
-          "type": "number",
-          "format": "double",
-          "default": 4.0
+          "description": "The Wang-Landau scheme that builds the weight function in the\nequilibration. Absent: no bias (the weights stay 0).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WangLandauInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -978,6 +964,31 @@
         }
       ]
     },
+    "SwapChangeInput": {
+      "description": "The swap and identity change of the CFC moves.",
+      "type": "object",
+      "properties": {
+        "ChangeSwitch": {
+          "description": "The identity change runs above this lambda. Default 0.7.",
+          "type": "number",
+          "format": "double",
+          "default": 0.7
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "SwapSwitch": {
+          "description": "The swap runs below this lambda. Default 0.3.",
+          "type": "number",
+          "format": "double",
+          "default": 0.3
+        }
+      },
+      "additionalProperties": false
+    },
     "SystemInput": {
       "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes, the Gibbs\nmoves, the reactions and the CFC moves) is a relative weight,\nnormalized by their sum.",
       "type": "object",
@@ -1158,6 +1169,31 @@
           "const": "List"
         }
       ]
+    },
+    "WangLandauInput": {
+      "description": "The Wang-Landau scheme of the CFC weight functions.",
+      "type": "object",
+      "properties": {
+        "Flatness": {
+          "description": "A histogram is flat when its spread is below this times its mean\n(Brick `Flatc`, 0 to 1). Default 0.2.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "Modification": {
+          "description": "The initial modification of the weights per visit (Brick\n`Fmod`). Default 0.1.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "Reduction": {
+          "description": "The division of the modification at every flat histogram (Brick\n`Fred`, at least 1). Default 4.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
+        }
+      },
+      "additionalProperties": false
     },
     "WeightInput": {
       "description": "A move without a step: its weight.",

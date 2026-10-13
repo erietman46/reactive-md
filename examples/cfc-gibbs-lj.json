@@ -15,10 +15,13 @@
   },
   "InitialBox1Fraction": 0.945,
   "CFC": {
-    "LambdaProbability": 0.2,
-    "HybridProbability": 0.3,
-    "SwapSwitch": 0.3,
-    "ChangeSwitch": 0.7,
+    "Lambda": { "Probability": 0.2 },
+    "SwapChange": {
+      "Probability": 0.3,
+      "SwapSwitch": 0.3,
+      "ChangeSwitch": 0.7
+    },
+    "WangLandau": {},
     "Fractionals": [
       {
         "Type": "Gibbs",

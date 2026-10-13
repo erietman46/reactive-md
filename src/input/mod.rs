@@ -621,42 +621,71 @@ pub struct ComponentInput {
 
 /// The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional
 /// groups whose interactions scale with a parameter lambda, biased by a
-/// Wang-Landau weight function built in the equilibration. The move
-/// weights join the other move weights of the run.
+/// Wang-Landau weight function built in the equilibration. A move runs
+/// when its block is present; its weight joins the other move weights
+/// of the run.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct CfcInput {
-    /// The weight of the lambda move. Default 0.
-    #[serde(default)]
-    pub lambda_probability: f64,
-    /// The weight of the hybrid move: the swap of a group's type below
-    /// `SwapSwitch`, its identity change above `ChangeSwitch`. Default 0.
-    #[serde(default)]
-    pub hybrid_probability: f64,
-    /// Default 0.3.
+    /// The lambda move of a random group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lambda: Option<WeightInput>,
+    /// The swap and identity change of a random group: the swap of its
+    /// type below `SwapSwitch`, its identity change above
+    /// `ChangeSwitch`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_change: Option<SwapChangeInput>,
+    /// The Wang-Landau scheme that builds the weight function in the
+    /// equilibration. Absent: no bias (the weights stay 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wang_landau: Option<WangLandauInput>,
+    /// The fractional groups.
+    pub fractionals: Vec<FractionalInput>,
+}
+
+impl CfcInput {
+    /// The weight of the lambda move (0 without it).
+    pub fn lambda_weight(&self) -> f64 {
+        self.lambda.map_or(0.0, |l| l.probability)
+    }
+
+    /// The weight of the swap and identity change (0 without it).
+    pub fn swap_change_weight(&self) -> f64 {
+        self.swap_change.map_or(0.0, |s| s.probability)
+    }
+}
+
+/// The swap and identity change of the CFC moves.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct SwapChangeInput {
+    /// The relative weight. Default 1.
+    #[serde(default = "unit_weight")]
+    pub probability: f64,
+    /// The swap runs below this lambda. Default 0.3.
     #[serde(default = "swap_switch")]
     pub swap_switch: f64,
-    /// Default 0.7.
+    /// The identity change runs above this lambda. Default 0.7.
     #[serde(default = "change_switch")]
     pub change_switch: f64,
-    /// Build the weight function with the Wang-Landau scheme in the
-    /// equilibration (`false`: no bias). Default `true`.
-    #[serde(default = "yes")]
-    pub wang_landau: bool,
+}
+
+/// The Wang-Landau scheme of the CFC weight functions.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct WangLandauInput {
     /// The initial modification of the weights per visit (Brick
     /// `Fmod`). Default 0.1.
     #[serde(default = "wang_landau_modification")]
-    pub wang_landau_modification: f64,
+    pub modification: f64,
     /// The division of the modification at every flat histogram (Brick
     /// `Fred`, at least 1). Default 4.
     #[serde(default = "wang_landau_reduction")]
-    pub wang_landau_reduction: f64,
+    pub reduction: f64,
     /// A histogram is flat when its spread is below this times its mean
     /// (Brick `Flatc`, 0 to 1). Default 0.2.
     #[serde(default = "wang_landau_flatness")]
-    pub wang_landau_flatness: f64,
-    /// The fractional groups.
-    pub fractionals: Vec<FractionalInput>,
+    pub flatness: f64,
 }
 
 /// One fractional group of the CFC moves.
@@ -1216,22 +1245,26 @@ impl SimulationInput {
         if self.is_md() {
             return Err("Error CFC !!! The CFC moves need MonteCarlo".to_string());
         }
-        non_negative(&[
-            ("LambdaProbability", cfc.lambda_probability),
-            ("HybridProbability", cfc.hybrid_probability),
-            ("WangLandauModification", cfc.wang_landau_modification),
-        ])?;
-        if !((0.0..=1.0).contains(&cfc.swap_switch)
-            && (0.0..=1.0).contains(&cfc.change_switch)
-            && cfc.swap_switch <= cfc.change_switch)
-        {
-            return Err("Error SwapSwitch !!! SwapSwitch and ChangeSwitch lie between 0 and 1, SwapSwitch not above ChangeSwitch".to_string());
+        if let Some(lambda) = cfc.lambda {
+            non_negative(&[("Lambda.Probability", lambda.probability)])?;
         }
-        if cfc.wang_landau_reduction.is_nan() || cfc.wang_landau_reduction < 1.0 {
-            return Err("Error WangLandauReduction !!! At least 1".to_string());
+        if let Some(sc) = cfc.swap_change {
+            non_negative(&[("SwapChange.Probability", sc.probability)])?;
+            if !((0.0..=1.0).contains(&sc.swap_switch)
+                && (0.0..=1.0).contains(&sc.change_switch)
+                && sc.swap_switch <= sc.change_switch)
+            {
+                return Err("Error SwapChange.SwapSwitch !!! SwapSwitch and ChangeSwitch lie between 0 and 1, SwapSwitch not above ChangeSwitch".to_string());
+            }
         }
-        if !(cfc.wang_landau_flatness > 0.0 && cfc.wang_landau_flatness <= 1.0) {
-            return Err("Error WangLandauFlatness !!! Must lie in (0, 1]".to_string());
+        if let Some(wl) = cfc.wang_landau {
+            non_negative(&[("WangLandau.Modification", wl.modification)])?;
+            if wl.reduction.is_nan() || wl.reduction < 1.0 {
+                return Err("Error WangLandau.Reduction !!! At least 1".to_string());
+            }
+            if !(wl.flatness > 0.0 && wl.flatness <= 1.0) {
+                return Err("Error WangLandau.Flatness !!! Must lie in (0, 1]".to_string());
+            }
         }
         if cfc.fractionals.is_empty() {
             return Err("Error Fractionals !!! The CFC moves need a fractional group".to_string());
@@ -1350,7 +1383,7 @@ impl SimulationInput {
                 self.reactions.as_ref().map(|r| r.probability),
                 self.cfc
                     .as_ref()
-                    .map(|c| c.lambda_probability + c.hybrid_probability),
+                    .map(|c| c.lambda_weight() + c.swap_change_weight()),
             ])
             .flatten()
             .sum()

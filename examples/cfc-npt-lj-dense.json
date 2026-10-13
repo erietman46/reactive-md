@@ -14,11 +14,13 @@
     "Widom": {}
   },
   "CFC": {
-    "LambdaProbability": 0.3,
-    "HybridProbability": 0.3,
-    "SwapSwitch": 0.2,
-    "ChangeSwitch": 0.7,
-    "WangLandauReduction": 4.0,
+    "Lambda": { "Probability": 0.3 },
+    "SwapChange": {
+      "Probability": 0.3,
+      "SwapSwitch": 0.2,
+      "ChangeSwitch": 0.7
+    },
+    "WangLandau": { "Reduction": 4.0 },
     "Fractionals": [
       {
         "Type": "NVT",

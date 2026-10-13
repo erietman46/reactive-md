@@ -54,7 +54,7 @@ pub enum FractionalKind {
 
 /// The settings of the Wang-Landau scheme (Brick `Fred`, `Flatc`); the
 /// modification itself (Brick `Fmod`) is the `modification` of every fractional
-/// group, which starts at `WangLandauModification` and shrinks on its
+/// group, which starts at `WangLandau.Modification` and shrinks on its
 /// own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WangLandau {

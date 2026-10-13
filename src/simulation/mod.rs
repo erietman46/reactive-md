@@ -98,19 +98,21 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     }
     if let Some(cfc) = &input.cfc {
         // Without equilibration cycles the weights stay 0.
-        let wang_landau = if cfc.wang_landau && input.number_of_equilibration_cycles > 0 {
-            WangLandauState::Learning(WangLandau {
-                reduction: cfc.wang_landau_reduction,
-                flatness: cfc.wang_landau_flatness,
-            })
-        } else {
-            WangLandauState::Off
+        let wang_landau = match cfc.wang_landau {
+            Some(wl) if input.number_of_equilibration_cycles > 0 => {
+                WangLandauState::Learning(WangLandau {
+                    reduction: wl.reduction,
+                    flatness: wl.flatness,
+                })
+            }
+            _ => WangLandauState::Off,
         };
+        let swap_change = cfc.swap_change;
         ens.cfc = Cfc {
-            lambda_probability: cfc.lambda_probability,
-            hybrid_probability: cfc.hybrid_probability,
-            swap_switch: cfc.swap_switch,
-            change_switch: cfc.change_switch,
+            lambda_probability: cfc.lambda_weight(),
+            hybrid_probability: cfc.swap_change_weight(),
+            swap_switch: swap_change.map_or(0.0, |s| s.swap_switch),
+            change_switch: swap_change.map_or(1.0, |s| s.change_switch),
             wang_landau,
         };
         let species = |name: &Option<String>| {
@@ -136,7 +138,7 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
                     f.box_ - 1,
                     f.lambda_bins,
                     f.maximum_lambda_change,
-                    cfc.wang_landau_modification,
+                    cfc.wang_landau.map_or(0.0, |wl| wl.modification),
                 )
             })
             .collect();

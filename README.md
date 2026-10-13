@@ -177,7 +177,7 @@ blocks of the run:
 | `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
 | `Reactions` | run | one of `List` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
-| `CFC.LambdaProbability`, `CFC.HybridProbability` | run | the CFC moves of the fractional groups (see [CFC](#continuous-fractional-component-cfc-moves)) |
+| `CFC.Lambda`, `CFC.SwapChange` | run | the CFC moves of the fractional groups (see [CFC](#continuous-fractional-component-cfc-moves)) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
@@ -314,7 +314,9 @@ The move report counts the moves of group `g` in the rows
 
 ```json
 "CFC": {
-  "LambdaProbability": 0.1, "HybridProbability": 0.1,
+  "Lambda": { "Probability": 0.1 },
+  "SwapChange": { "Probability": 0.1, "SwapSwitch": 0.3, "ChangeSwitch": 0.7 },
+  "WangLandau": { "Modification": 0.1, "Reduction": 4.0, "Flatness": 0.2 },
   "Fractionals": [ { "Type": "Gibbs", "Component": "NO2" },
                    { "Type": "Reaction", "Reaction": 1, "Box": 1 } ]
 }
@@ -322,11 +324,11 @@ The move report counts the moves of group `g` in the rows
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `LambdaProbability` | 0 | the lambda move (`lambdamove.f`): `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) |
-| `HybridProbability` | 0 | the hybrid move of the group's type: below `SwapSwitch` a swap, above `ChangeSwitch` an identity change (`*_hybrid.f`) |
-| `SwapSwitch`, `ChangeSwitch` | 0.3, 0.7 | the switches of the hybrid move |
-| `WangLandau` | `true` | build the weight function `W(lambda bin, box, step)` in the equilibration |
-| `WangLandauModification`, `WangLandauReduction`, `WangLandauFlatness` | 0.1, 4, 0.2 | Brick `Fmod`, `Fred`, `Flatc` |
+| `Lambda.Probability` | off, 1 | the lambda move (`lambdamove.f`): `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) |
+| `SwapChange.Probability` | off, 1 | the hybrid move of the group's type: below `SwapSwitch` a swap, above `ChangeSwitch` an identity change (`*_hybrid.f`) |
+| `SwapChange.SwapSwitch`, `ChangeSwitch` | 0.3, 0.7 | the switches of the hybrid move |
+| `WangLandau` | off | build the weight function `W(lambda bin, box, step)` in the equilibration (absent: no bias) |
+| `WangLandau.Modification`, `Reduction`, `Flatness` | 0.1, 4, 0.2 | Brick `Fmod`, `Fred`, `Flatc` |
 | `Fractionals` | required | the groups: `Type`, `Component` (`NVT`, `Gibbs`) or `Reaction` (1-based, `Reaction`), `Box` (1), `LambdaBins` (50), `MaximumLambdaChange` (0.1) |
 
 | `Type` | Ensembles | Swap (`lambda < SwapSwitch`) | Identity change (`lambda > ChangeSwitch`) |
@@ -339,9 +341,9 @@ The lambda move is accepted with `exp(-beta dU + W(new) - W(old))`. The
 Wang-Landau scheme lowers `W` by the modification at the group's state
 after every CFC move of the equilibration. Once per cycle it checks the
 histogram over the blocks the group visits. When the spread is below
-`WangLandauFlatness` times the mean, it shifts `W` to a zero minimum,
+`WangLandau.Flatness` times the mean, it shifts `W` to a zero minimum,
 keeps these weights and divides the modification by
-`WangLandauReduction`. The production keeps the weights of the last flat
+`WangLandau.Reduction`. The production keeps the weights of the last flat
 histogram (zero when none was flat).
 
 **Reweighting.** Every sampled average of the production (the

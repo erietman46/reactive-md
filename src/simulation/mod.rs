@@ -393,9 +393,7 @@ impl Dynamics {
     /// measured in the production; the last equilibration cycle sets
     /// the equilibration's sample aside).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
-        let ninit = input.number_of_equilibration_cycles;
-        let equilibration = cycle <= ninit;
-        let (dt, thermostat) = if equilibration {
+        let (dt, thermostat) = if stage(input, cycle).0 == Stage::Equilibration {
             (self.dt_equil, self.thermostat_equil)
         } else {
             (self.dt_prod, self.thermostat_prod)
@@ -410,7 +408,7 @@ impl Dynamics {
         );
         if let Some(nemd) = &mut self.nemd {
             nemd.step(&mut ens.systems[0], dt, cycle);
-            if cycle == ninit {
+            if cycle == input.number_of_equilibration_cycles {
                 self.nemd_equilibration = Some(std::mem::replace(nemd, nemd.restarted()));
             }
         }
@@ -550,6 +548,36 @@ fn check_state(ens: &Ensemble, cycle: usize) {
     }
 }
 
+/// The two stages of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Equilibration,
+    Production,
+}
+
+impl Stage {
+    /// `equilibration` or `production`: the stage in file and group
+    /// names.
+    fn name(self) -> &'static str {
+        match self {
+            Stage::Equilibration => "equilibration",
+            Stage::Production => "production",
+        }
+    }
+}
+
+/// The stage of run cycle `cycle` (counted over the whole run) and its
+/// number within that stage: the first `NumberOfEquilibrationCycles`
+/// cycles (and cycle 0) are the equilibration.
+fn stage(input: &SimulationInput, cycle: usize) -> (Stage, usize) {
+    let ninit = input.number_of_equilibration_cycles;
+    if cycle <= ninit {
+        (Stage::Equilibration, cycle)
+    } else {
+        (Stage::Production, cycle - ninit)
+    }
+}
+
 /// The state of a run between its setup and its end: the boxes, the
 /// integrator, the files, the samplers of both stages, the block
 /// averages and the clock of the stage in progress.
@@ -573,12 +601,8 @@ impl Cycles<'_> {
         let input = self.input;
         let ens = &mut self.ens;
         let ninit = input.number_of_equilibration_cycles;
-        let equilibration = cycle <= ninit;
-        let (stage, stage_cycle) = if equilibration {
-            ("equilibration", cycle)
-        } else {
-            ("production", cycle - ninit)
-        };
+        let (stage, stage_cycle) = stage(input, cycle);
+        let equilibration = stage == Stage::Equilibration;
         // A molecular dynamics cycle is one time step.
         if let Some(dynamics) = &mut self.dynamics {
             dynamics.cycle(ens, input, cycle);
@@ -617,7 +641,7 @@ impl Cycles<'_> {
         }
         let trajectory_cycle = stage_cycle.is_multiple_of(input.trajectory_frequency);
         if input.write_trajectory && trajectory_cycle {
-            self.output.trajectory_frame(ens, stage, stage_cycle);
+            self.output.trajectory_frame(ens, stage.name(), stage_cycle);
         }
         stage_boundary(&mut self.output, input, ens, cycle);
         if cycle == ninit {
@@ -626,10 +650,8 @@ impl Cycles<'_> {
             }
             report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
-            if ens.md {
-                report::print_timesteps(seconds, ninit);
-            } else {
-                report::print_moves(ens, seconds, ninit, input.adjust_move_sizes);
+            report::print_stage_moves(ens, seconds, ninit, input.adjust_move_sizes);
+            if !ens.md {
                 ens.reset_move_counts();
                 ens.wang_landau_finish();
             }
@@ -655,11 +677,7 @@ impl Cycles<'_> {
         let input = self.input;
         let ninit = input.number_of_equilibration_cycles;
         let seconds = self.clock.elapsed().as_secs_f64();
-        let stage_cycle = if completed <= ninit {
-            completed
-        } else {
-            completed - ninit
-        };
+        let (_, stage_cycle) = stage(input, completed);
         if let Some(line) = self.block.finish(stage_cycle) {
             println!("{line}");
         }
@@ -675,11 +693,7 @@ impl Cycles<'_> {
         // A run stopped inside the equilibration reports its moves here.
         if completed < ninit {
             report::header("Equilibration Moves");
-            if self.ens.md {
-                report::print_timesteps(seconds, completed);
-            } else {
-                report::print_moves(&self.ens, seconds, completed, input.adjust_move_sizes);
-            }
+            report::print_stage_moves(&self.ens, seconds, completed, input.adjust_move_sizes);
         }
 
         let tables = end_tables(
@@ -694,11 +708,7 @@ impl Cycles<'_> {
 
         if end.production_cycles > 0 {
             report::header(if ens.md { "Timesteps" } else { "Moves" });
-            if ens.md {
-                report::print_timesteps(seconds, end.production_cycles);
-            } else {
-                report::print_moves(ens, seconds, end.production_cycles, false);
-            }
+            report::print_stage_moves(ens, seconds, end.production_cycles, false);
         }
         report::header("Final State");
         report::print_state(ens);

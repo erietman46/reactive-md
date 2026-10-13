@@ -159,6 +159,17 @@ pub fn print_state(ens: &Ensemble) {
     t.print();
 }
 
+/// The report of a stage of `cycles` cycles that took `seconds`: the
+/// time steps of a molecular dynamics run ([`print_timesteps`]), the
+/// trial moves otherwise ([`print_moves`]).
+pub fn print_stage_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
+    if ens.md {
+        print_timesteps(seconds, cycles);
+    } else {
+        print_moves(ens, seconds, cycles, adjusted);
+    }
+}
+
 /// The trial moves of a stage of `cycles` cycles that took `seconds`:
 /// one row per move and box with trials. `adjusted` (the equilibration
 /// with `AdjustMoveSizes`) adds the column `adjustments`: how often the

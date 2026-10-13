@@ -21,7 +21,10 @@ heat exchange (eHEX), as LAMMPS `fix viscosity` and `fix ehex`.
 Chemical reactions run as trial moves (`ReactionProbability`): the
 reaction ensemble, alone or combined with the Gibbs ensemble, as in
 the code of Polat et al. for the NO2/N2O4 dimerization
-([reactions](#reactions)).
+([reactions](#reactions)). The continuous fractional component moves
+of Brick-CFCMC (`CFC`) add fractional molecules for the NVT, Gibbs
+and reaction ensembles, with Wang-Landau weights
+([CFC](#continuous-fractional-component-cfc-moves)).
 
 ## Usage
 
@@ -137,7 +140,7 @@ production of the box, NVE; see [NEMD](#nemd)).
 |-----|---------|---------|
 | `Name` | required | non-empty and unique; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
-| `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes |
+| `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `LnQ` | 0 | `ln(q / Lambda^3)` with `Lambda` in A at `ExternalTemperature` (required by the components of `Reactions`; see [reactions](#reactions)) |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
@@ -228,6 +231,8 @@ molecules only (a run places its fractional groups anew, `lambda` in the
 first bin). The volume moves scale them with their box and count them in
 `N + N_frac`. The translations move them too (with their share of all
 molecules). Lennard-Jones only, MonteCarlo only, no hybrid MC/MD move.
+The move report counts the moves of group `g` in the rows
+`cfc_lambda`, `cfc_swap` and `cfc_change` of `frac<g>`.
 
 ```json
 "CFC": {
@@ -567,7 +572,8 @@ tests/                 e2e.rs, memory.rs
 benches/               mc.rs, fortran_comparison.rs
 examples/              example inputs; fortran-comparison/ the comparison cases
 FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports
-FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment
+FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment and the CFC moves
+OCTP/                  the OCTP LAMMPS plugin (order-n transport, RDF), a reference to port later
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
 .cargo/config.toml     the `cargo clippy-all` alias
 .cargo-husky/hooks/    the pre-commit and pre-push hooks
@@ -580,8 +586,10 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   coordination), its running energy, its forces (MD), its neighbor
   lists and the moves within it; the `Ensemble` holds the boxes, the
   components, the temperature, the RNG, whether the run is molecular
-  dynamics, the moves between boxes, and the reactions with the
-  `LnQ` of every component.
+  dynamics, the moves between boxes, the reactions with the
+  `LnQ` of every component, and the CFC fractional groups (their
+  `lambda` and Wang-Landau weights; the fractional molecules of a box
+  sit in `System::fractional`, apart from the whole ones).
 - **Potentials.** Every potential is a parameter struct and a
   precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
   Wang-Frenkel) `forces_virial_energy(r2)`; a table of kernels per
@@ -625,14 +633,18 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   same draw order (and the ten initial draws of `ran_uniform.f`), so a
   seed reproduces a run.
 - **Sampling.** Once per cycle - max(20, N) trial moves (RASPA), not
-  after every move (`mc.f`), or one MD time step.
+  after every move (`mc.f`), or one MD time step. With CFC groups every
+  sample is weighted by `exp(-sum W)` (Brick `update_averages.f`).
 
 ## TODO
 
 - The MuVT (grand-canonical) ensemble is temporarily parked as part of
   the project: it lives on the `muvt` branch (insertions and removals
   at the component fugacities, `src/moves/swap.rs`) and returns to
-  `main` once the core is settled.
+  `main` once the core is settled. The GCMC fractional groups of the
+  CFC moves (`GCMC_lambdamove.f`) come with it.
+- CFC: interpolated weight functions, weight functions read from a
+  file, `dU/dlambda`, charges.
 - Per-system position arrays and SIMD for the pair loops (the full
   scans and the list gather).
 - Parallel sampling (radial, Widom) with rayon: random numbers drawn

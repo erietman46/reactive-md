@@ -218,7 +218,9 @@ fn nvt_runs_every_potential() {
             rows.iter().all(|row| row.last().unwrap() > &0.0),
             "{name}: bonds"
         );
-        assert_eq!(r.report_row("coordination_max_diff")[0], 0.0);
+        // The running counts accumulate rounding over the accepted moves.
+        let max_diff = r.report_row("coordination_max_diff")[0];
+        assert!(max_diff < 1e-9, "{name}: coordination_max_diff {max_diff}");
         // The final state holds the coordination check per particle.
         let h5 = r.h5();
         let at = |what: &str| {

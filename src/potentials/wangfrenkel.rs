@@ -92,30 +92,20 @@ pub struct WfKernel {
 impl WfKernel {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
-    /// the cut-off.
+    /// the cut-off. Inlined, the unused force coefficient of
+    /// [`WfKernel::forces_virial_energy`] is not computed.
     #[inline]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
-        if r2 < self.rcutsq {
-            let inv2 = 1.0 / r2;
-            let s2 = self.sigma2 * inv2;
-            let c2 = self.rcutsq * inv2;
-            let a = s2 - 1.0;
-            let b = c2 - 1.0;
-            (
-                self.pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
-                self.pref * a * b * b,
-            )
-        } else {
-            (0.0, 0.0)
-        }
+        let (_, vir, upot) = self.forces_virial_energy(r2);
+        (vir, upot)
     }
 
     /// The pair force coefficient, virial and energy `(c, vir, upot)`
     /// in Kelvin at the squared distance `r2`: `c = -dU/dr / r` in
     /// K/Angstrom^2, so the force on one particle of the pair is
     /// `c (r_i - r_j)` and its partner's the mirror; the virial and
-    /// the energy are the ones of [`WfKernel::virial_energy`] in the
-    /// same order. `(0, 0, 0)` at and beyond the cut-off.
+    /// the energy are the ones of [`WfKernel::virial_energy`]. `(0, 0,
+    /// 0)` at and beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
         if r2 < self.rcutsq {

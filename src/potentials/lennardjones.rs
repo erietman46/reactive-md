@@ -118,27 +118,20 @@ impl LjKernel {
 
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
-    /// the cut-off.
+    /// the cut-off. Inlined, the unused force coefficient of
+    /// [`LjKernel::forces_virial_energy`] is not computed.
     #[inline]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
-        if r2 < self.rcutsq {
-            let inv2 = 1.0 / r2;
-            let inv6 = inv2 * inv2 * inv2;
-            (
-                inv6 * (self.a12 * inv6 - self.b6),
-                inv6 * (self.a * inv6 - self.b) - self.ecut,
-            )
-        } else {
-            (0.0, 0.0)
-        }
+        let (_, vir, upot) = self.forces_virial_energy(r2);
+        (vir, upot)
     }
 
     /// The pair force coefficient, virial and energy `(c, vir, upot)`
     /// in Kelvin at the squared distance `r2`: `c = -dU/dr / r` in
     /// K/Angstrom^2, so the force on one particle of the pair is
     /// `c (r_i - r_j)` and its partner's the mirror; the virial and
-    /// the energy are the ones of [`LjKernel::virial_energy`] in the
-    /// same order. `(0, 0, 0)` at and beyond the cut-off.
+    /// the energy are the ones of [`LjKernel::virial_energy`]. `(0, 0,
+    /// 0)` at and beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
         if r2 < self.rcutsq {

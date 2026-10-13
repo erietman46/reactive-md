@@ -80,7 +80,9 @@ pub struct MorseKernel {
 impl MorseKernel {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
-    /// the cut-off.
+    /// the cut-off. A kernel of its own: the virial of
+    /// [`MorseKernel::forces_virial_energy`] multiplies in another order
+    /// (the force coefficient shares its factors) and rounds differently.
     #[inline]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
         if r2 < self.rcutsq {

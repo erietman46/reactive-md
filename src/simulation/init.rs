@@ -188,7 +188,7 @@ impl Ensemble {
         if self.nbox() > 1 {
             per_box.push(npart - in_box_1);
         }
-        let d_min = kick.coordination.cutoff.max(kick.barrier_distance);
+        let d_min = kick.coordination.switch_cutoff.max(kick.barrier_distance);
         for (b, &n) in per_box.iter().enumerate() {
             let bl = self.systems[b].box_.length();
             let x = fraction.unwrap_or_else(|| {

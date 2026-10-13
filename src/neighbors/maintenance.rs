@@ -55,7 +55,7 @@ impl System {
         let policy = self.list_policy(self.max_cutoff(), delta);
         self.verlet.ensure(&self.particles, bl, policy, half);
         if let Some(pen) = self.coordination {
-            let policy = self.list_policy(pen.cutoff, delta);
+            let policy = self.list_policy(pen.switch_cutoff, delta);
             self.verlet_coord.ensure(&self.particles, bl, policy, half);
         }
     }

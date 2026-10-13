@@ -36,25 +36,28 @@ use crate::system::distance;
 /// up to `r_s - w`), and the penalty width `delta`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoordinationPenalty {
-    /// The strength `lambda` in Kelvin.
-    pub lambda: f64,
-    /// The switch cut-off `r_s` in Angstrom: `s(r_s) = 0`.
-    pub cutoff: f64,
-    /// The switch width `w` in Angstrom: `s = 1` up to `r_s - w`.
-    pub width: f64,
-    /// The penalty width `delta` (in coordination numbers).
-    pub delta: f64,
+    /// The strength `lambda` in Kelvin (`CoordinationStrength`).
+    pub strength: f64,
+    /// The switch cut-off `r_s` in Angstrom: `s(r_s) = 0`
+    /// (`SwitchCutoff`).
+    pub switch_cutoff: f64,
+    /// The switch width `w` in Angstrom: `s = 1` up to `r_s - w`
+    /// (`SwitchWidth`).
+    pub switch_width: f64,
+    /// The penalty width `delta` in coordination numbers
+    /// (`PenaltyWidth`).
+    pub penalty_width: f64,
 }
 
 impl CoordinationPenalty {
     /// The distance up to which a neighbor counts fully (`s = 1`).
     pub fn start(&self) -> f64 {
-        self.cutoff - self.width
+        self.switch_cutoff - self.switch_width
     }
 
     /// The switch `s(r)` and `ds/dr`.
     pub fn switch(&self, r: f64) -> (f64, f64) {
-        let t = (r - self.cutoff) / self.width + 1.0;
+        let t = (r - self.switch_cutoff) / self.switch_width + 1.0;
         if t <= 0.0 {
             (1.0, 0.0)
         } else if t >= 1.0 {
@@ -63,7 +66,7 @@ impl CoordinationPenalty {
             let t2 = t * t;
             (
                 1.0 - t2 * t * (10.0 - 15.0 * t + 6.0 * t2),
-                -30.0 * t2 * (1.0 - t) * (1.0 - t) / self.width,
+                -30.0 * t2 * (1.0 - t) * (1.0 - t) / self.switch_width,
             )
         }
     }
@@ -71,16 +74,16 @@ impl CoordinationPenalty {
     /// `P(n)` and `dP/dn`.
     pub fn penalty(&self, n: f64) -> (f64, f64) {
         let x = n - 1.0;
-        let th = (x / self.delta).tanh();
+        let th = (x / self.penalty_width).tanh();
         (
             x * x * 0.5 * (1.0 + th),
-            x * (1.0 + th) + x * x * 0.5 * (1.0 - th * th) / self.delta,
+            x * (1.0 + th) + x * x * 0.5 * (1.0 - th * th) / self.penalty_width,
         )
     }
 
     /// The energy of one particle with coordination `n`: `lambda (P(n) - P(0))`.
     pub fn energy(&self, n: f64) -> f64 {
-        self.lambda * (self.penalty(n).0 - self.penalty(0.0).0)
+        self.strength * (self.penalty(n).0 - self.penalty(0.0).0)
     }
 }
 
@@ -321,7 +324,7 @@ impl System {
             if ds != 0.0 {
                 let dp = pen.penalty(self.particles[i].cn_old).1
                     + pen.penalty(self.particles[j].cn_old).1;
-                vir -= pen.lambda * dp * ds * r;
+                vir -= pen.strength * dp * ds * r;
             }
         });
         vir
@@ -351,10 +354,10 @@ mod tests {
     fn switch_and_penalty_match_the_explorer_page() {
         // Cut-off 2.8, width 1.2: the page's switch with r1 = 2.2, W = 1.2.
         let pen = CoordinationPenalty {
-            lambda: 1.0,
-            cutoff: 2.8,
-            width: 1.2,
-            delta: 0.05,
+            strength: 1.0,
+            switch_cutoff: 2.8,
+            switch_width: 1.2,
+            penalty_width: 0.05,
         };
         // smooth5((r - r1)/W + 1/2) from the page's JavaScript.
         for (r, s) in [
@@ -414,7 +417,7 @@ mod tests {
     fn a_dimer_is_free_and_a_trimer_pays_about_lambda() {
         let lambda = page_kick(KickBond::Morse { beta: 2.5 }, None)
             .coordination
-            .lambda;
+            .strength;
         // The switch starts beyond the bond length: a bonded neighbor
         // counts fully.
         let s_b = page_kick(KickBond::Morse { beta: 2.5 }, None)

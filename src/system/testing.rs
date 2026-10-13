@@ -89,10 +89,10 @@ pub fn kick(bond: KickBond, kt: f64, cutoff_ratio: f64) -> Component {
         None,
         WangFrenkel::with_minimum_at(0.2 * kt, 3.5, cutoff_ratio),
         CoordinationPenalty {
-            lambda: 3.0 * kt,
-            cutoff: 2.8,
-            width: 1.0,
-            delta: 0.05,
+            strength: 3.0 * kt,
+            switch_cutoff: 2.8,
+            switch_width: 1.0,
+            penalty_width: 0.05,
         },
     )
     .expect("a valid Kick potential");

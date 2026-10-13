@@ -17,7 +17,7 @@
 //! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms and the CFC lambda tables; `emd`: the order-n diffusion MSDs; `nemd`: reverse NEMD (Müller-Plathe viscosity, eHEX thermal conductivity) |
 //! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |
 //! | `random`       | random integers, uniform and Gaussian draws                |
-//! | `units`        | the unit system and the reduced units                      |
+//! | `units`        | the unit system and its conversions                        |
 
 // Exact float comparisons are the norm in the tests; in src/ each
 // deliberate site carries a local `#[allow]`.

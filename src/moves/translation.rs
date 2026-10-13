@@ -13,16 +13,9 @@ pub fn translation_factor(beta: f64, uold: f64, unew: f64) -> f64 {
 }
 
 impl Ensemble {
-    /// A random particle `(box, index)`, each weighted by the translation
-    /// probability of its box: uniform over all particles when the boxes
-    /// have equal probabilities (`mc.f`). `None` without a candidate.
-    fn select_translation(&mut self) -> Option<(usize, usize)> {
-        self.select_particle_by(|s| s.translation.probability)
-    }
-
     /// A random particle `(box, index)`, each weighted by `probability`
-    /// of its box (see [`Ensemble::select_translation`]). `None` without
-    /// a candidate.
+    /// of its box: uniform over all particles when the boxes have equal
+    /// probabilities (`mc.f`). `None` without a candidate.
     pub(crate) fn select_particle_by(
         &mut self,
         probability: impl Fn(&System) -> f64,
@@ -76,7 +69,7 @@ impl Ensemble {
                 return self.cfc_translation();
             }
         }
-        let Some((isys, ipart)) = self.select_translation() else {
+        let Some((isys, ipart)) = self.select_particle_by(|s| s.translation.probability) else {
             return;
         };
         let delta = self.systems[isys].translation.max_step;

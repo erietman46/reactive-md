@@ -88,10 +88,40 @@ use std::fmt::Write as _;
 use mc::input::{EnsembleKind, SimulationInput};
 use mc::neighbors::{MAX_LIST_FRACTION, VerletList};
 use mc::potentials::ForceField;
-use mc::units::ReducedUnits;
+use mc::units::pressure_pa_to_kelvin_per_a3;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
+
+/// The reduced Lennard-Jones units of a fluid with well depth `epsilon`
+/// (Kelvin) and size `sigma` (Angstrom): lengths in sigma, energies and
+/// temperatures in epsilon, pressures in epsilon / sigma^3.
+struct ReducedUnits {
+    epsilon: f64,
+    sigma: f64,
+}
+
+impl ReducedUnits {
+    fn new(epsilon: f64, sigma: f64) -> ReducedUnits {
+        ReducedUnits { epsilon, sigma }
+    }
+
+    fn angstrom_to_reduced_length(&self, length: f64) -> f64 {
+        length / self.sigma
+    }
+
+    fn angstrom3_to_reduced_volume(&self, volume: f64) -> f64 {
+        volume / self.sigma.powi(3)
+    }
+
+    fn kelvin_to_reduced_temperature(&self, temp: f64) -> f64 {
+        temp / self.epsilon
+    }
+
+    fn pa_to_reduced_pressure(&self, pressure: f64) -> f64 {
+        pressure_pa_to_kelvin_per_a3(pressure) * self.sigma.powi(3) / self.epsilon
+    }
+}
 
 /// The ensembles with a matched FORTRAN/Rust input pair, see the
 /// module docs. The name is also the directory under

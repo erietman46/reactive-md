@@ -1,7 +1,7 @@
 //! Random numbers from the ensemble's MT19937 generator: `selectint`
 //! (port of `FORTRAN_SMIT_VLUGT/selectint.f`), `Ensemble::random` (the
 //! role of `ran_uniform.f`), the Gaussian `standard_normal` and the
-//! Gamma and chi-squared draws of the SVR thermostat.
+//! chi-squared draws of the SVR thermostat.
 
 use crate::system::Ensemble;
 use rand::RngExt;
@@ -33,7 +33,7 @@ pub fn standard_normal<R: RngExt + ?Sized>(rng: &mut R) -> f64 {
 /// A Gamma(`shape`, 1) random number for `shape >= 1` (Marsaglia and
 /// Tsang, ACM Trans. Math. Softw. 26, 363 (2000)): a cubed shifted
 /// normal, accepted by the squeeze-free log test.
-pub fn gamma<R: RngExt + ?Sized>(rng: &mut R, shape: f64) -> f64 {
+fn gamma<R: RngExt + ?Sized>(rng: &mut R, shape: f64) -> f64 {
     debug_assert!(shape >= 1.0, "gamma needs shape >= 1, not {shape}");
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
@@ -68,11 +68,6 @@ impl Ensemble {
     /// A uniform random number in [0, 1) (FORTRAN `Ran_Uniform()`).
     pub fn random(&mut self) -> f64 {
         self.rng.random()
-    }
-
-    /// A standard normal random number (see [`standard_normal`]).
-    pub fn gaussian(&mut self) -> f64 {
-        standard_normal(&mut self.rng)
     }
 }
 
@@ -193,14 +188,6 @@ mod tests {
         let (mut a, mut b) = (Mt::new(9), Mt::new(9));
         for _ in 0..100 {
             assert_eq!(standard_normal(&mut a), standard_normal(&mut b));
-        }
-        // Deterministic draws through the ensemble as well.
-        let (mut a, mut b) = (
-            ensemble(&[lj()], &[&[0]], 8.0, 1.0, 11),
-            ensemble(&[lj()], &[&[0]], 8.0, 1.0, 11),
-        );
-        for _ in 0..100 {
-            assert_eq!(a.gaussian(), b.gaussian());
         }
     }
 }

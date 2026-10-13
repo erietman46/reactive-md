@@ -49,7 +49,7 @@ pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [i32; 3], bl: [f64; 3]
         if w >= bl {
             w = 0.0;
         }
-        // Saturating: a blown-up trajectory (a hybrid MD trial at far too
+        // Saturating: a blown-up trajectory (a hybrid MC trial at far too
         // large a time step, rejected and restored afterwards) must not
         // overflow the count.
         *img = img.saturating_add(((*x - w) / bl).round() as i32);

@@ -36,7 +36,7 @@ pub const HYBRID_MIN_TRIALS: u64 = 100;
 /// with `H` the total energy (potential plus kinetic) - the quantity
 /// the NVE trajectory conserves.
 #[inline]
-pub fn hybrid_md_factor(beta: f64, hnew: f64, hold: f64) -> f64 {
+pub fn hybrid_mc_factor(beta: f64, hnew: f64, hold: f64) -> f64 {
     (-beta * (hnew - hold)).exp()
 }
 
@@ -50,7 +50,7 @@ impl Ensemble {
     /// resets the box's [`md_drift`](crate::system::System::md_drift),
     /// so the list skin follows the new step instead of the largest one
     /// tried.
-    pub fn adjust_hybrid_md(&mut self) {
+    pub fn adjust_hybrid_mc(&mut self) {
         for sys in &mut self.systems {
             let adjustments = sys.hybrid_mc.adjustments;
             sys.hybrid_mc.adjust_towards(
@@ -73,7 +73,7 @@ impl Ensemble {
     /// # Panics
     ///
     /// On a Kick potential (no force kernel).
-    pub fn hybrid_md(&mut self, isys: usize) {
+    pub fn hybrid_mc(&mut self, isys: usize) {
         let nmax = self.systems[isys].hybrid_mc_steps;
         if nmax == 0 || self.systems[isys].npart() == 0 {
             return;
@@ -103,7 +103,7 @@ impl Ensemble {
         }
         let hnew = sys.total_energy();
 
-        let accepted = accept(&mut self.rng, hybrid_md_factor(self.beta, hnew, hold));
+        let accepted = accept(&mut self.rng, hybrid_mc_factor(self.beta, hnew, hold));
         let sys = &mut self.systems[isys];
         sys.hybrid_mc.record(accepted);
         if !accepted {
@@ -122,7 +122,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_md_factor};
+    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_mc_factor};
     use crate::system::Component;
     use crate::system::distance;
     use crate::system::testing::{check_running_state, ensemble, lj, midpoint_integral};
@@ -145,7 +145,7 @@ mod tests {
         let mut s = ensemble(&[lj()], &[&[256]], 12.0, 1.0, 3);
         s.systems[0].hybrid_mc = crate::moves::TrialMove::new(1.0, 1.0);
         s.systems[0].hybrid_mc_steps = 1;
-        s.hybrid_md(0);
+        s.hybrid_mc(0);
         let radius = s.systems[0].verlet.radius;
         for _ in 0..20 {
             s.translation();
@@ -160,7 +160,7 @@ mod tests {
         for _ in 0..=HYBRID_MIN_TRIALS {
             m.record(true);
         }
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].md_drift, 0.0);
     }
 
@@ -177,21 +177,21 @@ mod tests {
         // Exactly on target: the step stays, the window restarts.
         set(&mut s, 65, 100 + 1);
         s.systems[0].hybrid_mc.window = [65 * 101, 100 * 101];
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].hybrid_mc.max_step, 2.0);
         assert_eq!(s.systems[0].hybrid_mc.adjustments, 1);
         // Every trial accepted: up by 1 / 0.65.
         set(&mut s, 101, 101);
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         let up = s.systems[0].hybrid_mc.max_step;
         assert!((up - 2.0 / HYBRID_TARGET_ACCEPTANCE).abs() < 1e-12, "{up}");
         // Every trial rejected: halved (the clamp).
         set(&mut s, 0, 101);
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].hybrid_mc.max_step, 1.0);
         // Not before the window is full.
         set(&mut s, 0, HYBRID_MIN_TRIALS);
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].hybrid_mc.max_step, 2.0);
         // Through adjust_steps, as the run calls it.
         set(&mut s, 101, 101);
@@ -213,13 +213,13 @@ mod tests {
             // Up by at most 1 / 0.65 per window, so 80 windows.
             for _ in 0..80 {
                 for _ in 0..=HYBRID_MIN_TRIALS {
-                    s.hybrid_md(0);
+                    s.hybrid_mc(0);
                 }
-                s.adjust_hybrid_md();
+                s.adjust_hybrid_mc();
             }
             let before = s.systems[0].hybrid_mc;
             for _ in 0..2000 {
-                s.hybrid_md(0);
+                s.hybrid_mc(0);
             }
             let after = s.systems[0].hybrid_mc;
             let acceptance = (after.accepted - before.accepted) as f64
@@ -234,16 +234,16 @@ mod tests {
 
     #[test]
     fn the_rule_is_the_boltzmann_factor_of_the_total_energy_change() {
-        assert_eq!(hybrid_md_factor(0.5, 3.0, 1.0), (-1.0f64).exp());
-        assert_eq!(hybrid_md_factor(0.5, 1.0, 3.0), 1.0f64.exp());
-        assert_eq!(hybrid_md_factor(2.0, -4.0, -4.0), 1.0);
+        assert_eq!(hybrid_mc_factor(0.5, 3.0, 1.0), (-1.0f64).exp());
+        assert_eq!(hybrid_mc_factor(0.5, 1.0, 3.0), 1.0f64.exp());
+        assert_eq!(hybrid_mc_factor(2.0, -4.0, -4.0), 1.0);
     }
 
     #[test]
     fn a_rejection_restores_the_state_and_an_empty_box_is_skipped() {
         // No particle: nothing counted.
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 1);
-        s.hybrid_md(0);
+        s.hybrid_mc(0);
         assert_eq!(s.systems[0].hybrid_mc.attempted, 0);
         // Two particles close together at a huge time step: the total
         // energy shoots up, the move is rejected, and the state comes
@@ -256,7 +256,7 @@ mod tests {
         s.systems[0].hybrid_mc_steps = 1;
         let before = s.systems[0].particles.clone();
         let (etotal, vtotal) = (s.systems[0].etotal, s.systems[0].vtotal);
-        s.hybrid_md(0);
+        s.hybrid_mc(0);
         assert_eq!(
             (
                 s.systems[0].hybrid_mc.attempted,
@@ -276,7 +276,7 @@ mod tests {
             s.systems[0].hybrid_mc.max_step = 0.5;
             s.systems[0].hybrid_mc_steps = 3;
             for _ in 0..500 {
-                s.hybrid_md(0);
+                s.hybrid_mc(0);
             }
             assert!(
                 s.systems[0].hybrid_mc.acceptance() > 0.1,
@@ -312,7 +312,7 @@ mod tests {
         s.systems[0].hybrid_mc_steps = 2;
         let (mut inside, mut total) = (0.0, 0.0);
         for step in 0..400_000 {
-            s.hybrid_md(0);
+            s.hybrid_mc(0);
             if step >= 10_000 {
                 let p = &s.systems[0].particles;
                 let r = distance(p[0].position, p[1].position, [box_len; 3]);

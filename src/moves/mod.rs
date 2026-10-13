@@ -8,7 +8,7 @@
 //! |---------------------|---------------|--------------------------|------------------|
 //! | translation         | one box       | `translation.rs`         | `move.f`         |
 //! | regrow              | one box       | `regrow.rs`              | -                |
-//! | hybrid MD           | one box       | `hybridmd.rs`            | - (RASPA3 `hybridmc`) |
+//! | hybrid MC           | one box       | `hybrid_mc.rs`            | - (RASPA3 `hybridmc`) |
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
@@ -20,7 +20,7 @@
 //! and the reactions in the `Ensemble`. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
-//! hybrid MD move adjusts its time step (its `TrialMove` `max_step`)
+//! hybrid MC move adjusts its time step (its `TrialMove` `max_step`)
 //! towards 65% acceptance instead. The Metropolis test is `accept.rs`
 //! (`accept.f`).
 
@@ -30,7 +30,7 @@ pub mod accept;
 pub mod cfc;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
-pub mod hybridmd;
+pub mod hybrid_mc;
 pub mod reaction;
 pub mod regrow;
 pub mod translation;
@@ -128,7 +128,7 @@ pub enum Move {
     /// the boxes' probabilities).
     Regrow,
     /// The hybrid Monte Carlo/molecular dynamics move of one box.
-    HybridMd(usize),
+    HybridMc(usize),
     /// The volume change of one box (NPT).
     VolumeChange(usize),
     /// The volume exchange between the two boxes (Gibbs).
@@ -147,7 +147,7 @@ pub enum Move {
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
-    /// the volume changes, the hybrid MD moves, the Gibbs swap, the
+    /// the volume changes, the hybrid MC moves, the Gibbs swap, the
     /// translations, the regrows, the reactions, then the CFC moves.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
@@ -157,7 +157,7 @@ impl Ensemble {
                 self.systems[b].volume_change.probability,
             )
         });
-        let hybrid = (0..n).map(|b| (Move::HybridMd(b), self.systems[b].hybrid_mc.probability));
+        let hybrid = (0..n).map(|b| (Move::HybridMc(b), self.systems[b].hybrid_mc.probability));
         let translation: f64 = self.systems.iter().map(|s| s.translation.probability).sum();
         let regrow: f64 = self.systems.iter().map(|s| s.regrow.probability).sum();
         volume
@@ -220,7 +220,7 @@ impl Ensemble {
                 self.wang_landau_update(g);
             }
             Move::Regrow => self.regrow(),
-            Move::HybridMd(b) => self.hybrid_md(b),
+            Move::HybridMc(b) => self.hybrid_mc(b),
             Move::VolumeChange(b) => self.volume_change(b),
             Move::GibbsVolumeChange => self.gibbs_volume_change(),
             Move::GibbsSwap => self.gibbs_swap(),
@@ -232,7 +232,7 @@ impl Ensemble {
     /// equilibration cycle), each move with the rule of its own file.
     pub fn adjust_steps(&mut self) {
         self.adjust_translation();
-        self.adjust_hybrid_md();
+        self.adjust_hybrid_mc();
         self.adjust_volume_change();
         self.adjust_gibbs_volume_change();
     }
@@ -319,12 +319,12 @@ mod tests {
         for _ in 0..30_000 {
             match ens.select_move().unwrap() {
                 Move::GibbsVolumeChange => counts[0] += 1,
-                Move::HybridMd(0) => counts[3] += 1,
+                Move::HybridMc(0) => counts[3] += 1,
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
                 Move::Regrow => counts[4] += 1,
                 other @ (Move::VolumeChange(_)
-                | Move::HybridMd(1..)
+                | Move::HybridMc(1..)
                 | Move::Reaction(_)
                 | Move::CfcLambda
                 | Move::CfcHybrid) => {

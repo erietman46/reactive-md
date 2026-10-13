@@ -212,7 +212,7 @@ impl Kick {
     }
 
     /// The Wang-Frenkel bond well of KickWF.
-    fn bond_well(&self, cutoff_ratio: f64) -> WangFrenkel {
+    fn wf_bond_well(&self, cutoff_ratio: f64) -> WangFrenkel {
         WangFrenkel::with_minimum_at(self.bond_depth, self.bond_distance, cutoff_ratio)
     }
 
@@ -225,9 +225,9 @@ impl Kick {
     fn bond_curvature(&self) -> f64 {
         match self.bond {
             KickBond::Morse { beta } => self.morse_well(beta).curvature_at_minimum(),
-            KickBond::WangFrenkel { cutoff_ratio } => {
-                self.bond_well(cutoff_ratio).curvature(self.bond_distance)
-            }
+            KickBond::WangFrenkel { cutoff_ratio } => self
+                .wf_bond_well(cutoff_ratio)
+                .curvature(self.bond_distance),
         }
     }
 
@@ -294,7 +294,7 @@ impl Kick {
         let bond = match self.bond {
             KickBond::Morse { beta } => BondKernel::Morse(self.morse_well(beta).kernel()),
             KickBond::WangFrenkel { cutoff_ratio } => {
-                BondKernel::WangFrenkel(self.bond_well(cutoff_ratio).kernel())
+                BondKernel::WangFrenkel(self.wf_bond_well(cutoff_ratio).kernel())
             }
         };
         let r_f = self.dispersion.r_min();

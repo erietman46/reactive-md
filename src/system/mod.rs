@@ -67,12 +67,13 @@ pub struct System {
     /// [`System::compute_forces`](crate::energy::forces), empty in
     /// MonteCarlo).
     pub force: Vec<[f64; 3]>,
-    /// The largest per-axis drift of one time step seen so far
-    /// (molecular dynamics and the hybrid move): part of the delta the
-    /// neighbor-list skin is built for ([`System::list_delta`]). It
-    /// only grows between hybrid time-step adjustments, so the skin
-    /// policy stays put between rebuilds.
-    pub md_drift: f64,
+    /// The largest per-axis drift of one time step of the hybrid move
+    /// seen so far: part of the delta the neighbor-list skin is built
+    /// for ([`System::list_delta`]). It only grows between hybrid
+    /// time-step adjustments, so the skin policy stays put between
+    /// rebuilds. A molecular dynamics run keeps its fixed skin instead
+    /// ([`System::md_skin`]).
+    pub hybrid_drift: f64,
     /// The neighbor-list skin in Angstrom of a molecular dynamics run
     /// (`None`: MonteCarlo, the hybrid move included). It sets the list
     /// policy ([`System::verlet_policy`]) and the time steps track the
@@ -133,7 +134,7 @@ impl System {
             vcoord: 0.0,
             cn_touched: Vec::new(),
             force: Vec::new(),
-            md_drift: 0.0,
+            hybrid_drift: 0.0,
             md_skin: None,
             external_pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),

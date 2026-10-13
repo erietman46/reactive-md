@@ -6,7 +6,7 @@
 //!
 //! The new position can lie far from the old one: its energy and
 //! coordination come from a walk that does not use the particle's own
-//! neighbor list (`WalkMode::Away`), and an accepted regrow moves the
+//! neighbor list (`WalkMode::Relocated`), and an accepted regrow moves the
 //! particle to the cell of its new position and dirties the lists
 //! (`System::note_relocated`), as an insertion does. The images stay as
 //! they are: the unwrapped trajectory of a regrown particle jumps.
@@ -30,7 +30,7 @@ impl Ensemble {
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
         let (vir_old, u_old) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
-        let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Away);
+        let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Relocated);
         let dcoord = sys.coordination_trial_regrow(ipart, old, new);
 
         let accepted = accept(

@@ -195,7 +195,7 @@ impl System {
             .map(|(j, s)| (j, s, 0.0))
             .collect();
         let mut n_i = 0.0;
-        for (j, s) in self.coordination_contacts(&pen, WalkMode::Away, Some(i), new) {
+        for (j, s) in self.coordination_contacts(&pen, WalkMode::Relocated, Some(i), new) {
             n_i += s;
             match contacts.iter_mut().find(|c| c.0 == j) {
                 Some(c) => c.2 = s,

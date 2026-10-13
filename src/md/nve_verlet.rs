@@ -47,7 +47,7 @@ impl System {
                 let dist = dt * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 self.note_accepted_move(i, dist);
             }
-            self.md_drift = self.md_drift.max(step);
+            self.hybrid_drift = self.hybrid_drift.max(step);
         }
         self.ensure_neighbor_list(self.list_delta());
         self.compute_forces();
@@ -136,7 +136,7 @@ mod tests {
             "total energy drifted from {e0} to {e1}"
         );
         assert!(sys.verlet.valid && sys.verlet.rebuilds > 1);
-        assert_eq!(sys.md_drift, 0.0);
+        assert_eq!(sys.hybrid_drift, 0.0);
     }
 
     #[test]

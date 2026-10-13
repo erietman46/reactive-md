@@ -47,7 +47,7 @@ impl Ensemble {
     /// cap. Called in the equilibration cycles only
     /// (`AdjustMoveSizes`): a time step that changed during the
     /// production would break detailed balance. A changed time step
-    /// resets the box's [`md_drift`](crate::system::System::md_drift),
+    /// resets the box's [`hybrid_drift`](crate::system::System::hybrid_drift),
     /// so the list skin follows the new step instead of the largest one
     /// tried.
     pub fn adjust_hybrid_mc(&mut self) {
@@ -59,7 +59,7 @@ impl Ensemble {
                 f64::INFINITY,
             );
             if sys.hybrid_mc.adjustments != adjustments {
-                sys.md_drift = 0.0;
+                sys.hybrid_drift = 0.0;
             }
         }
     }
@@ -153,7 +153,10 @@ mod tests {
         }
         assert_eq!(
             s.systems[0].list_delta(),
-            s.systems[0].translation.max_step.max(s.systems[0].md_drift)
+            s.systems[0]
+                .translation
+                .max_step
+                .max(s.systems[0].hybrid_drift)
         );
         // A changed hybrid time step resets the drift.
         let m = &mut s.systems[0].hybrid_mc;
@@ -161,7 +164,7 @@ mod tests {
             m.record(true);
         }
         s.adjust_hybrid_mc();
-        assert_eq!(s.systems[0].md_drift, 0.0);
+        assert_eq!(s.systems[0].hybrid_drift, 0.0);
     }
 
     #[test]

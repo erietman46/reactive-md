@@ -5,6 +5,11 @@
   "ExternalTemperature": 239.6,
   "NumberOfCycles": 50000,
   "NumberOfEquilibrationCycles": 20100,
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": { "Frequency": 1 }
+  },
   "WriteWidom": true,
   "CFC": {
     "LambdaProbability": 0.3,
@@ -24,11 +29,7 @@
   },
   "Systems": [
     {
-      "BoxLengths": [
-        27.24,
-        27.24,
-        27.24
-      ],
+      "BoxLengths": [27.24, 27.24, 27.24],
       "ExternalPressure": 272338560,
       "TranslationProbability": 0.3,
       "MaximumDisplacement": 0.545,

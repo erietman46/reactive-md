@@ -5,18 +5,29 @@
   "ExternalTemperature": 95.84,
   "NumberOfCycles": 100000,
   "NumberOfEquilibrationCycles": 51000,
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": { "Frequency": 1 }
+  },
   "InitialBox1Fraction": 0.945,
   "WriteWidom": true,
   "GibbsVolumeChangeProbability": 0.01,
   "GibbsMaximumVolumeChange": 100.0,
   "GibbsSwapProbability": 0.0,
   "CFC": {
-    "LambdaProbability": 0.20,
-    "HybridProbability": 0.30,
+    "LambdaProbability": 0.2,
+    "HybridProbability": 0.3,
     "SwapSwitch": 0.3,
     "ChangeSwitch": 0.7,
     "Fractionals": [
-      { "Type": "Gibbs", "Component": "Ar", "Box": 1, "LambdaBins": 100, "MaximumLambdaChange": 0.2 }
+      {
+        "Type": "Gibbs",
+        "Component": "Ar",
+        "Box": 1,
+        "LambdaBins": 100,
+        "MaximumLambdaChange": 0.2
+      }
     ]
   },
   "Systems": [
@@ -38,7 +49,11 @@
       "CreateNumberOfMolecules": 255,
       "ForceField": {
         "Potential": "LennardJones",
-        "Parameters": { "Epsilon": 119.8, "Sigma": 3.405, "Cutoff": 8.5125 }
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5125
+        }
       }
     }
   ]

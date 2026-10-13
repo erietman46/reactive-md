@@ -86,22 +86,23 @@ fn a_minimal_input_takes_every_default() {
     assert_eq!(input.random_seed, None);
     assert!(input.adjust_move_sizes && input.initialize_from_scratch);
     assert_eq!(input.max_walk_level, WalkLevel::List);
-    assert_eq!(input.output_format, OutputFormat::Both);
+    assert_eq!(input.output.format, OutputFormat::Both);
     assert_eq!(
         [
-            input.equilibration_frequency,
-            input.results_frequency,
-            input.trajectory_frequency,
             input.averages_frequency,
             input.widom_frequency,
             input.radial_frequency,
             input.radial_long_frequency,
             input.density_histogram_frequency,
         ],
-        [1; 8]
+        [1; 5]
     );
-    assert_eq!(input.print_frequency, 10_000);
-    assert!(input.write_results && input.write_trajectory && input.unwrapped_trajectory);
+    assert_eq!(input.output.print_frequency, 10_000);
+    assert!(
+        input.output.equilibration_samples.is_none()
+            && input.output.production_samples.is_none()
+            && input.output.trajectory.is_none()
+    );
     assert!(
         !(input.write_widom
             || input.write_radial
@@ -111,11 +112,24 @@ fn a_minimal_input_takes_every_default() {
     assert_eq!(
         (
             input.restart_file.as_str(),
-            input.trajectory_file.as_str(),
-            input.final_coordinate_file.as_str()
+            input.output.final_coordinate_file.as_str()
         ),
-        ("coordold.xyz", "traject.xyz", "coordnew.xyz")
+        ("coordold.xyz", "coordnew.xyz")
     );
+    // An empty block switches an output on with its defaults.
+    let on = settings(&nvt_with(
+        r#"{ "Output": { "ProductionSamples": {}, "Trajectory": {} } }"#,
+    ));
+    let trajectory = on.input.output.trajectory.as_ref().unwrap();
+    assert_eq!(
+        (
+            trajectory.frequency,
+            trajectory.file.as_str(),
+            trajectory.unwrapped
+        ),
+        (1, "traject.xyz", true)
+    );
+    assert_eq!(on.input.output.production_samples.unwrap().frequency, 1);
     let sys = &input.systems[0];
     assert_eq!(
         (sys.translation_probability, sys.volume_change_probability),
@@ -135,13 +149,13 @@ fn a_minimal_input_takes_every_default() {
 #[test]
 fn enum_values_ignore_case() {
     let s = settings(&nvt_with(
-        r#"{ "Ensemble": "nvt", "OutputFormat": "csv", "MaxWalkLevel": "full-scan", "SimulationType": "montecarlo" }"#,
+        r#"{ "Ensemble": "nvt", "Output": { "Format": "csv" }, "MaxWalkLevel": "full-scan", "SimulationType": "montecarlo" }"#,
     ));
-    assert_eq!(s.input.output_format, OutputFormat::Csv);
+    assert_eq!(s.input.output.format, OutputFormat::Csv);
     assert_eq!(s.input.max_walk_level, WalkLevel::FullScan);
     for bad in [
         r#"{ "Ensemble": "NVZ" }"#,
-        r#"{ "OutputFormat": "NetCDF" }"#,
+        r#"{ "Output": { "Format": "NetCDF" } }"#,
         r#"{ "MaxWalkLevel": "Cells" }"#,
     ] {
         assert!(
@@ -228,14 +242,11 @@ fn the_record_holds_only_the_settings_the_run_uses() {
     // the switched-off samplers are gone, the applied defaults stay and
     // the record is a valid input.
     let s = settings(&nvt_with(
-        r#"{ "WriteWidom": true, "WriteTrajectory": false, "RestartFile": "old.pdb",
+        r#"{ "WriteWidom": true, "RestartFile": "old.pdb",
              "Systems": [ { "ExternalPressure": 1.0e5 } ] }"#,
     ));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(7)).unwrap();
     for key in [
-        "TrajectoryFile",
-        "TrajectoryFrequency",
-        "UnwrappedTrajectory",
         "WriteRadial",
         "WriteDensityHistogram",
         "RestartFile",
@@ -243,11 +254,10 @@ fn the_record_holds_only_the_settings_the_run_uses() {
     ] {
         assert!(record.get(key).is_none(), "{key} is unused");
     }
-    // The switches that default to on are settings of the run.
-    assert_eq!(record["WriteTrajectory"], false);
+    assert!(record["Output"].get("Trajectory").is_none());
     assert_eq!(record["WriteWidom"], true);
     assert_eq!(record["WidomFrequency"], 1);
-    assert_eq!(record["PrintFrequency"], 10_000);
+    assert_eq!(record["Output"]["PrintFrequency"], 10_000);
     assert!(record["Systems"][0].get("ExternalPressure").is_none());
     assert_eq!(
         record["Components"][0]["ForceField"]["Parameters"]["Cutoff"],
@@ -259,8 +269,11 @@ fn the_record_holds_only_the_settings_the_run_uses() {
         .unwrap();
     assert_eq!(again.input.random_seed, Some(7));
     assert_eq!(
-        (again.input.write_widom, again.input.write_trajectory),
-        (true, false)
+        (
+            again.input.write_widom,
+            again.input.output.trajectory.is_none()
+        ),
+        (true, true)
     );
 }
 
@@ -284,14 +297,20 @@ fn every_check_names_its_key() {
             "Error OrderNBlockElements !!!",
         ),
         (
-            r#"{ "EquilibrationFrequency": 0 }"#,
-            "Error EquilibrationFrequency !!!",
+            r#"{ "Output": { "EquilibrationSamples": { "Frequency": 0 } } }"#,
+            "Error EquilibrationSamples.Frequency !!!",
         ),
-        (r#"{ "PrintFrequency": 0 }"#, "Error PrintFrequency !!!"),
-        (r#"{ "ResultsFrequency": 0 }"#, "Error ResultsFrequency !!!"),
         (
-            r#"{ "TrajectoryFrequency": 0 }"#,
-            "Error TrajectoryFrequency !!!",
+            r#"{ "Output": { "PrintFrequency": 0 } }"#,
+            "Error PrintFrequency !!!",
+        ),
+        (
+            r#"{ "Output": { "ProductionSamples": { "Frequency": 0 } } }"#,
+            "Error ProductionSamples.Frequency !!!",
+        ),
+        (
+            r#"{ "Output": { "Trajectory": { "Frequency": 0 } } }"#,
+            "Error Trajectory.Frequency !!!",
         ),
         (
             r#"{ "AveragesFrequency": 0 }"#,
@@ -336,8 +355,8 @@ fn every_check_names_its_key() {
             "Error DensityHistogramFrequency !!!",
         ),
         (
-            r#"{ "TrajectoryFile": "movie.dcd" }"#,
-            "Error TrajectoryFile !!!",
+            r#"{ "Output": { "Trajectory": { "File": "movie.dcd" } } }"#,
+            "Error Trajectory.File !!!",
         ),
         (r#"{ "RestartFile": "coordold" }"#, "Error RestartFile !!!"),
         (
@@ -382,11 +401,11 @@ fn every_check_names_its_key() {
             "Error InitialDimerFraction !!!",
         ),
         (
-            r#"{ "FinalCoordinateFile": "coordnew.h5" }"#,
+            r#"{ "Output": { "FinalCoordinateFile": "coordnew.h5" } }"#,
             "is the HDF5 output of a run; only RestartFile reads one",
         ),
         (
-            r#"{ "TrajectoryFile": "movie.h5" }"#,
+            r#"{ "Output": { "Trajectory": { "File": "movie.h5" } } }"#,
             "is the HDF5 output of a run; only RestartFile reads one",
         ),
         (

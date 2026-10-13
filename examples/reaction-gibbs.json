@@ -5,6 +5,11 @@
   "ExternalTemperature": 400.0,
   "NumberOfCycles": 30000,
   "NumberOfEquilibrationCycles": 20000,
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": { "Frequency": 1 }
+  },
   "WriteWidom": true,
   "WidomFrequency": 10,
   "GibbsVolumeChangeProbability": 0.01,
@@ -21,20 +26,12 @@
   ],
   "Systems": [
     {
-      "BoxLengths": [
-        50.0,
-        50.0,
-        50.0
-      ],
+      "BoxLengths": [50.0, 50.0, 50.0],
       "TranslationProbability": 0.395,
       "MaximumDisplacement": 1.0
     },
     {
-      "BoxLengths": [
-        50.0,
-        50.0,
-        50.0
-      ],
+      "BoxLengths": [50.0, 50.0, 50.0],
       "TranslationProbability": 0.395,
       "MaximumDisplacement": 1.0
     }

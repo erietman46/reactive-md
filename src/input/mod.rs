@@ -169,54 +169,10 @@ pub struct SimulationInput {
     /// in one file). Default `coordold.xyz`.
     #[serde(default = "restart_file")]
     pub restart_file: String,
-    /// The final coordinates, named like `RestartFile`. Default
-    /// `coordnew.xyz`.
-    #[serde(default = "final_coordinate_file")]
-    pub final_coordinate_file: String,
-    /// The files of the tables and the trajectory: `CSV` (CSV and movie
-    /// files), `HDF5` (`output.h5`) or `Both` (the default).
+    /// The files and the stdout report of the run. Absent: the
+    /// defaults of [`OutputInput`], no samples tables, no trajectory.
     #[serde(default)]
-    pub output_format: OutputFormat,
-    /// Print the running block averages of each stage to stdout (per
-    /// box the density, energy and pressure; molecular dynamics: and the
-    /// temperature; Gibbs: and the particles): one line per block of
-    /// this many cycles of the stage. Default 10000.
-    #[serde(default = "print_frequency")]
-    pub print_frequency: usize,
-    /// Write the `samples` table of the equilibration
-    /// (`samples.equilibration.csv`). Default `true`.
-    #[serde(default = "yes")]
-    pub write_equilibration: bool,
-    /// One `samples.equilibration` row every this many equilibration
-    /// cycles, from cycle 0 (the initial state). Default 1.
-    #[serde(default = "one")]
-    pub equilibration_frequency: usize,
-    /// Write the `samples` table of the production
-    /// (`samples.production.csv`): density, energy per particle and
-    /// pressure of every box. Default `true`.
-    #[serde(default = "yes")]
-    pub write_results: bool,
-    /// One `samples.production` row every this many production cycles,
-    /// from cycle 0 (the state the equilibration left). Default 1.
-    #[serde(default = "one")]
-    pub results_frequency: usize,
-    /// Write the trajectory: the movie file `TrajectoryFile` and the
-    /// `<stage>/trajectory` groups of `output.h5`. Default `true`.
-    #[serde(default = "yes")]
-    pub write_trajectory: bool,
-    /// One trajectory frame every this many cycles of each stage.
-    /// Default 1.
-    #[serde(default = "one")]
-    pub trajectory_frequency: usize,
-    /// The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by
-    /// side). Default `traject.xyz`.
-    #[serde(default = "trajectory_file")]
-    pub trajectory_file: String,
-    /// Unwrapped positions (position + L * image) in the movie file, so
-    /// particles crossing the box faces move continuously. Default
-    /// `true`.
-    #[serde(default = "yes")]
-    pub unwrapped_trajectory: bool,
+    pub output: OutputInput,
     /// Sample the `averages` table (always written) every this many
     /// cycles of each stage. Default 1.
     #[serde(default = "one")]
@@ -301,6 +257,83 @@ pub struct SimulationInput {
     pub systems: Vec<SystemInput>,
     /// The particle species.
     pub components: Vec<ComponentInput>,
+}
+
+/// The files and the stdout report of a run. A table or a trajectory
+/// is written when its block is present.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct OutputInput {
+    /// The files of the tables and the trajectory: `CSV` (CSV and movie
+    /// files), `HDF5` (`output.h5`) or `Both` (the default).
+    #[serde(default)]
+    pub format: OutputFormat,
+    /// Print the running block averages of each stage to stdout (per
+    /// box the density, energy and pressure; molecular dynamics: and the
+    /// temperature; Gibbs: and the particles): one line per block of
+    /// this many cycles of the stage. Default 10000.
+    #[serde(default = "print_frequency")]
+    pub print_frequency: usize,
+    /// The final coordinates, named like `RestartFile`. Default
+    /// `coordnew.xyz`.
+    #[serde(default = "final_coordinate_file")]
+    pub final_coordinate_file: String,
+    /// The `samples` table of the equilibration
+    /// (`samples.equilibration.csv`), one row every `Frequency`
+    /// equilibration cycles from cycle 0 (the initial state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equilibration_samples: Option<FrequencyInput>,
+    /// The `samples` table of the production (`samples.production.csv`:
+    /// density, energy per particle, virial and pressure of every box),
+    /// one row every `Frequency` production cycles from cycle 0 (the
+    /// state the equilibration left).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_samples: Option<FrequencyInput>,
+    /// The trajectory: the movie file and the `<stage>/trajectory`
+    /// groups of `output.h5`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trajectory: Option<TrajectoryInput>,
+}
+
+impl Default for OutputInput {
+    fn default() -> OutputInput {
+        OutputInput {
+            format: OutputFormat::default(),
+            print_frequency: print_frequency(),
+            final_coordinate_file: final_coordinate_file(),
+            equilibration_samples: None,
+            production_samples: None,
+            trajectory: None,
+        }
+    }
+}
+
+/// An output or a sampler that is on: every `Frequency` cycles of each
+/// stage.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct FrequencyInput {
+    /// Every this many cycles of each stage. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+}
+
+/// The trajectory of a run.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct TrajectoryInput {
+    /// One frame every this many cycles of each stage. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+    /// The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by
+    /// side). Default `traject.xyz`.
+    #[serde(default = "trajectory_file")]
+    pub file: String,
+    /// Unwrapped positions (position + L * image) in the movie file, so
+    /// particles crossing the box faces move continuously. Default
+    /// `true`.
+    #[serde(default = "yes")]
+    pub unwrapped: bool,
 }
 
 /// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
@@ -676,10 +709,19 @@ impl SimulationInput {
             nemd.validate()?;
         }
         for (key, frequency) in [
-            ("PrintFrequency", self.print_frequency),
-            ("EquilibrationFrequency", self.equilibration_frequency),
-            ("ResultsFrequency", self.results_frequency),
-            ("TrajectoryFrequency", self.trajectory_frequency),
+            ("PrintFrequency", self.output.print_frequency),
+            (
+                "EquilibrationSamples.Frequency",
+                self.output.equilibration_samples.map_or(1, |e| e.frequency),
+            ),
+            (
+                "ProductionSamples.Frequency",
+                self.output.production_samples.map_or(1, |e| e.frequency),
+            ),
+            (
+                "Trajectory.Frequency",
+                self.output.trajectory.as_ref().map_or(1, |t| t.frequency),
+            ),
             ("AveragesFrequency", self.averages_frequency),
             ("WidomFrequency", self.widom_frequency),
             ("RadialFrequency", self.radial_frequency),
@@ -744,9 +786,9 @@ impl SimulationInput {
             ));
         }
         file_format("RestartFile", &self.restart_file)?;
-        file_format("FinalCoordinateFile", &self.final_coordinate_file)?;
-        if self.write_trajectory {
-            file_format("TrajectoryFile", &self.trajectory_file)?;
+        file_format("FinalCoordinateFile", &self.output.final_coordinate_file)?;
+        if let Some(trajectory) = &self.output.trajectory {
+            file_format("Trajectory.File", &trajectory.file)?;
         }
         non_negative(&[
             (
@@ -1176,14 +1218,6 @@ impl SimulationInput {
             }
         }
         for (used, keys) in [
-            (
-                input.write_trajectory,
-                &[
-                    "TrajectoryFile",
-                    "TrajectoryFrequency",
-                    "UnwrappedTrajectory",
-                ][..],
-            ),
             (input.write_widom, &["WriteWidom", "WidomFrequency"][..]),
             (input.write_radial, &["WriteRadial", "RadialFrequency"][..]),
             (
@@ -1194,11 +1228,6 @@ impl SimulationInput {
                 input.write_density_histogram,
                 &["WriteDensityHistogram", "DensityHistogramFrequency"][..],
             ),
-            // The switches that default to on stay in the record when
-            // they are off (an off switch is a setting of the run);
-            // only their frequency is unused.
-            (input.write_equilibration, &["EquilibrationFrequency"][..]),
-            (input.write_results, &["ResultsFrequency"][..]),
             (!input.initialize_from_scratch, &["RestartFile"][..]),
         ] {
             if !used {

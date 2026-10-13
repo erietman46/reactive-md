@@ -168,7 +168,7 @@ fn a_blown_up_md_run_stops_with_an_error() {
         "SimulationType": "MolecularDynamics",
         "Ensemble": "NVE",
         "TimeStep": 1000.0,
-        "TrajectoryFrequency": 10
+        "Output": { "Trajectory": { "Frequency": 10 } }
     });
     let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
     let dir = workdir("md_blow_up");

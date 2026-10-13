@@ -26,7 +26,7 @@ fn nemd_runs_write_their_profile_and_result() {
             "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,
             "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
             "EquilibrationThermostat": true, "ThermostatTimeConstant": 100.0,
-            "WriteTrajectory": false,
+            "Output": { "Trajectory": null },
             "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
             "Components": [ { "CreateNumberOfMolecules": 216 } ] });
         let r = run(&format!("nemd_{method}"), &input(BASE, &patch));

@@ -8,10 +8,11 @@
 //! the velocity-Verlet integrator (`crate::md`; NVT adds the SVR
 //! thermostat) once per cycle instead. Then, once per cycle: during
 //! the equilibration cycles the step adjustment (`AdjustMoveSizes`)
-//! and a `samples` row (every `EquilibrationFrequency`-th); during the
-//! production cycles a `samples` row (every `ResultsFrequency`-th); in
+//! and a `samples` row (every `EquilibrationSamples.Frequency`-th);
+//! during the production cycles a `samples` row (every
+//! `ProductionSamples.Frequency`-th); in
 //! both the sampling (each sampler every `<Name>Frequency`-th) and a
-//! trajectory frame (every `TrajectoryFrequency`-th), each stage
+//! trajectory frame (every `Trajectory.Frequency`-th), each stage
 //! counting its cycles from 0. Both stages print the block averages of
 //! density, energy and pressure (molecular dynamics: and temperature;
 //! Gibbs: and the particles per box) every `PrintFrequency` cycles.
@@ -279,19 +280,27 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) -> Output {
     Output::create(
         &OutputSpec {
-            csv: input.output_format.csv(),
-            hdf5: input.output_format.hdf5(),
+            csv: input.output.format.csv(),
+            hdf5: input.output.format.hdf5(),
             tables: [
-                ("equilibration/samples", input.write_equilibration),
-                ("production/samples", input.write_results),
+                (
+                    "equilibration/samples",
+                    input.output.equilibration_samples.is_some(),
+                ),
+                (
+                    "production/samples",
+                    input.output.production_samples.is_some(),
+                ),
             ]
             .into_iter()
             .filter(|&(_, on)| on)
             .map(|(name, _)| (name, samples_table(ens)))
             .collect(),
             trajectory: input
-                .write_trajectory
-                .then_some((input.trajectory_file.as_str(), input.unwrapped_trajectory)),
+                .output
+                .trajectory
+                .as_ref()
+                .map(|t| (t.file.as_str(), t.unwrapped)),
             input_json,
         },
         ens,
@@ -426,10 +435,10 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
     if cycle == equilibration_cycles && equilibration_cycles > 0 {
         output.equilibration_end(ens);
     }
-    if cycle == 0 && equilibration_cycles > 0 && input.write_equilibration {
+    if cycle == 0 && equilibration_cycles > 0 && input.output.equilibration_samples.is_some() {
         output.row("equilibration/samples", &samples_row(ens, 0));
     }
-    if cycle == equilibration_cycles && input.write_results {
+    if cycle == equilibration_cycles && input.output.production_samples.is_some() {
         output.row("production/samples", &samples_row(ens, 0));
     }
 }
@@ -493,8 +502,8 @@ fn end_tables(
 
 /// The restart point of a failed run, kept in memory: the boxes (edges
 /// and particles) at the end of the last trajectory cycle (every
-/// `TrajectoryFrequency`-th cycle of each stage, also without a
-/// trajectory file), the start of the run before the first. A failed
+/// `Trajectory.Frequency`-th cycle of each stage; every cycle without a
+/// trajectory), the start of the run before the first. A failed
 /// cycle rolls the boxes back to it, losing the cycles since.
 struct Checkpoint {
     /// The cycle of the boxes (0: the start of the run).
@@ -597,7 +606,7 @@ impl Cycles<'_> {
     /// Run cycle `cycle`: the moves (MD: a time step), the illegal-state
     /// check, the sampling, the rows and the trajectory frame of its
     /// stage, and the end of the equilibration. Returns whether it is a
-    /// trajectory cycle (every `TrajectoryFrequency`-th of its stage).
+    /// trajectory cycle (every `Trajectory.Frequency`-th of its stage).
     fn cycle(&mut self, cycle: usize) -> bool {
         let input = self.input;
         let ens = &mut self.ens;
@@ -626,13 +635,21 @@ impl Cycles<'_> {
         }
         if equilibration {
             self.equilibration_samplers.sample(ens, cycle);
-            if input.write_equilibration && cycle.is_multiple_of(input.equilibration_frequency) {
+            if input
+                .output
+                .equilibration_samples
+                .is_some_and(|e| cycle.is_multiple_of(e.frequency))
+            {
                 self.output
                     .row("equilibration/samples", &samples_row(ens, cycle));
             }
         } else {
             self.samplers.sample(ens, stage_cycle);
-            if input.write_results && stage_cycle.is_multiple_of(input.results_frequency) {
+            if input
+                .output
+                .production_samples
+                .is_some_and(|e| stage_cycle.is_multiple_of(e.frequency))
+            {
                 self.output
                     .row("production/samples", &samples_row(ens, stage_cycle));
             }
@@ -640,8 +657,9 @@ impl Cycles<'_> {
         if let Some(line) = self.block.add(ens, stage_cycle) {
             println!("{line}");
         }
-        let trajectory_cycle = stage_cycle.is_multiple_of(input.trajectory_frequency);
-        if input.write_trajectory && trajectory_cycle {
+        let trajectory = input.output.trajectory.as_ref();
+        let trajectory_cycle = stage_cycle.is_multiple_of(trajectory.map_or(1, |t| t.frequency));
+        if trajectory.is_some() && trajectory_cycle {
             self.output.trajectory_frame(ens, stage.name(), stage_cycle);
         }
         stage_boundary(&mut self.output, input, ens, cycle);
@@ -705,7 +723,7 @@ impl Cycles<'_> {
         );
         let ens = &self.ens;
         self.output.finish(ens, &tables, end);
-        write_final_coordinates(ens, &input.final_coordinate_file);
+        write_final_coordinates(ens, &input.output.final_coordinate_file);
 
         if end.production_cycles > 0 {
             report::header(if ens.md { "Timesteps" } else { "Moves" });
@@ -757,7 +775,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
             equilibration_cycles,
         ),
         samplers: Samplers::new(input, &ens, Stage::Production, production_cycles),
-        block: report::BlockAverages::new(&ens, input.print_frequency),
+        block: report::BlockAverages::new(&ens, input.output.print_frequency),
         dynamics,
         output,
         clock: std::time::Instant::now(),

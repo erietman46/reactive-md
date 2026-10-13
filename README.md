@@ -61,8 +61,8 @@ its `final_state`, the final coordinates and the stdout report.
 - **Failed**: an illegal state stops a cycle (a blown-up MD time step, a
   volume move below twice the cut-off, a non-finite energy, any other
   error). The boxes go back to the restart point kept in memory - the
-  last trajectory cycle (every `TrajectoryFrequency`-th cycle of each
-  stage, also without a trajectory file) - and the run closes with that
+  last trajectory cycle (every `Trajectory.Frequency`-th cycle of each
+  stage; every cycle without a trajectory) - and the run closes with that
   state; the cycles since are lost to the final state, not to the
   tables.
 
@@ -114,7 +114,6 @@ amu. The smallest input:
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
 | `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
-| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named the same way |
 
 ### The moves
 
@@ -383,16 +382,34 @@ stops with `Error Nemd !!!` (LAMMPS uses Lz = 2 Lx = 2 Ly).
 
 ### The outputs
 
-Every output has a switch and a frequency:
+The `Output` block (absent: its defaults, no samples tables and no
+trajectory). A table or the trajectory is written when its block is
+present; `{}` takes the defaults:
+
+```json
+"Output": {
+  "Format": "Both",
+  "PrintFrequency": 10000,
+  "FinalCoordinateFile": "coordnew.xyz",
+  "EquilibrationSamples": { "Frequency": 1 },
+  "ProductionSamples": { "Frequency": 1 },
+  "Trajectory": { "Frequency": 1, "File": "traject.xyz", "Unwrapped": true }
+}
+```
 
 | Key | Default | Output |
 |-----|---------|--------|
-| `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
+| `Format` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy and pressure (Gibbs: and particles per box), one line per N cycles of each stage after the line of its cycle 0 |
-| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
-| `WriteResults`, `ResultsFrequency` | `true`, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
-| `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`; per box with `_1`/`_2` in Gibbs) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
-| `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
+| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` |
+| `EquilibrationSamples.Frequency` | off, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
+| `ProductionSamples.Frequency` | off, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
+| `Trajectory.Frequency`, `File`, `Unwrapped` | off, 1, `traject.xyz`, `true` | the movie file (per box with `_1`/`_2` in Gibbs; unwrapped positions, position + L x image) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
+
+The samplers have a switch and a frequency:
+
+| Key | Default | Output |
+|-----|---------|--------|
 | (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
 | `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
 | `WriteRadial`, `RadialFrequency` | `false`, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
@@ -431,7 +448,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
-| `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
+| `traject.xyz` | the movie of the whole run (every `Trajectory.Frequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
 | `coordnew.xyz` | the final coordinates, one file per box |
 | `output.h5` | the input record and the initial state, then per stage every table at full precision and the trajectory, the state at the end of the equilibration and the final state of every box (the `final_state` group a restart reads back) |
 

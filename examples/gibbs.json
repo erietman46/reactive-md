@@ -6,8 +6,15 @@
   "NumberOfCycles": 10000,
   "NumberOfEquilibrationCycles": 5000,
   "InitializeFromScratch": true,
-  "FinalCoordinateFile": "coordnew.pdb",
-  "TrajectoryFile": "traject.pdb",
+  "Output": {
+    "FinalCoordinateFile": "coordnew.pdb",
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": {
+      "Frequency": 1,
+      "File": "traject.pdb"
+    }
+  },
   "WriteWidom": true,
   "WriteDensityHistogram": true,
   "GibbsVolumeChangeProbability": 0.05,

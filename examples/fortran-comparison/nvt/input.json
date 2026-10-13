@@ -9,7 +9,11 @@
   "AdjustMoveSizes": false,
   "MaxWalkLevel": "List",
   "InitializeFromScratch": true,
-  "TrajectoryFrequency": 10,
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": { "Frequency": 10 }
+  },
   "WriteWidom": true,
   "Systems": [
     {

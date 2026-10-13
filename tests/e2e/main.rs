@@ -27,6 +27,7 @@ const BASE: &str = r#"{
     "RandomSeed": 42,
     "NumberOfCycles": 100,
     "NumberOfEquilibrationCycles": 20,
+    "Output": { "EquilibrationSamples": {}, "ProductionSamples": {}, "Trajectory": {} },
     "Systems": [
         { "BoxLengths": [17.6, 17.6, 17.6], "MaximumDisplacement": 0.5 }
     ],

@@ -1,7 +1,7 @@
 //! The files of a run, written as it goes: the row tables
 //! (`samples.equilibration.csv` during the equilibration cycles,
 //! `samples.production.csv` during the production) and the movie file
-//! (`OutputFormat` CSV or Both), and `output.h5` (HDF5 or Both).
+//! (`Output.Format` CSV or Both), and `output.h5` (HDF5 or Both).
 //!
 //! Every table belongs to a stage: its path is `<stage>/<name>`, written
 //! as `<name>.<stage>.csv` and the `<stage>/<name>` group of `output.h5`.

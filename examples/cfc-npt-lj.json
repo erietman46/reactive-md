@@ -6,6 +6,11 @@
   "NumberOfCycles": 100000,
   "NumberOfEquilibrationCycles": 100100,
   "TailCorrections": true,
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": { "Frequency": 1 }
+  },
   "WriteWidom": true,
   "CFC": {
     "LambdaProbability": 0.17,
@@ -25,11 +30,7 @@
   },
   "Systems": [
     {
-      "BoxLengths": [
-        22.8135,
-        22.8135,
-        22.8135
-      ],
+      "BoxLengths": [22.8135, 22.8135, 22.8135],
       "ExternalPressure": 41898240,
       "TranslationProbability": 0.8,
       "MaximumDisplacement": 0.375,

@@ -7,7 +7,7 @@ use super::*;
 fn all_outputs() -> Value {
     input(
         BASE,
-        &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "EquilibrationFrequency": 5, "ResultsFrequency": 10, "TrajectoryFrequency": 25, "AveragesFrequency": 2, "WidomFrequency": 3, "RadialFrequency": 4, "RadialLongFrequency": 5 }),
+        &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "Output": { "EquilibrationSamples": { "Frequency": 5 }, "ProductionSamples": { "Frequency": 10 }, "Trajectory": { "Frequency": 25 } }, "AveragesFrequency": 2, "WidomFrequency": 3, "RadialFrequency": 4, "RadialLongFrequency": 5 }),
     )
 }
 
@@ -185,7 +185,7 @@ fn every_stage_prints_block_averages() {
     // the partial block at 100.
     let r = run(
         "block_averages",
-        &input(BASE, &json!({ "PrintFrequency": 30 })),
+        &input(BASE, &json!({ "Output": { "PrintFrequency": 30 } })),
     );
     let stage = |title: &str| -> Vec<&str> {
         r.stdout
@@ -228,7 +228,7 @@ fn one_format_at_a_time_and_the_switches_off() {
     // One format at a time; the switches off.
     let csv = run(
         "outputs_csv",
-        &input(BASE, &json!({ "OutputFormat": "csv" })),
+        &input(BASE, &json!({ "Output": { "Format": "csv" } })),
     );
     assert!(
         csv.exists("samples.equilibration.csv")
@@ -238,7 +238,7 @@ fn one_format_at_a_time_and_the_switches_off() {
     );
     let h5 = run(
         "outputs_h5",
-        &input(BASE, &json!({ "OutputFormat": "HDF5" })),
+        &input(BASE, &json!({ "Output": { "Format": "HDF5" } })),
     );
     assert!(
         !h5.exists("samples.production.csv") && !h5.exists("traject.xyz") && h5.exists("output.h5")
@@ -251,7 +251,7 @@ fn one_format_at_a_time_and_the_switches_off() {
         "outputs_off",
         &input(
             BASE,
-            &json!({ "WriteEquilibration": false, "WriteResults": false, "WriteTrajectory": false }),
+            &json!({ "Output": { "EquilibrationSamples": null, "ProductionSamples": null, "Trajectory": null } }),
         ),
     );
     for file in [
@@ -274,7 +274,7 @@ fn one_format_at_a_time_and_the_switches_off() {
 
 #[test]
 fn unwrapped_positions_differ_by_whole_boxes() {
-    let patch = |unwrapped| json!({ "UnwrappedTrajectory": unwrapped, "OutputFormat": "CSV", "Systems": [ { "MaximumDisplacement": 2.0 } ] });
+    let patch = |unwrapped| json!({ "Output": { "Format": "CSV", "Trajectory": { "Unwrapped": unwrapped } }, "Systems": [ { "MaximumDisplacement": 2.0 } ] });
     let read = |r: &Run| -> Vec<[f64; 3]> {
         let text = std::fs::read_to_string(r.dir.join("traject.xyz")).unwrap();
         let last: Vec<&str> = text.lines().collect();
@@ -310,7 +310,7 @@ fn pdb_files_are_written_and_read() {
         "pdb",
         &input(
             BASE,
-            &json!({ "TrajectoryFile": "traject.pdb", "FinalCoordinateFile": "coordnew.pdb" }),
+            &json!({ "Output": { "Trajectory": { "File": "traject.pdb" }, "FinalCoordinateFile": "coordnew.pdb" } }),
         ),
     );
     assert!(

@@ -5,20 +5,17 @@
   "ExternalTemperature": 100.0,
   "NumberOfCycles": 40000,
   "NumberOfEquilibrationCycles": 14000,
+  "Output": {
+    "PrintFrequency": 4000,
+    "EquilibrationSamples": { "Frequency": 100 },
+    "ProductionSamples": { "Frequency": 100 }
+  },
   "TimeStep": 5.0,
   "EquilibrationThermostat": true,
   "ThermostatTimeConstant": 500.0,
-  "WriteTrajectory": false,
-  "EquilibrationFrequency": 100,
-  "ResultsFrequency": 100,
-  "PrintFrequency": 4000,
   "Systems": [
     {
-      "BoxLengths": [
-        30.0,
-        30.0,
-        90.0
-      ],
+      "BoxLengths": [30.0, 30.0, 90.0],
       "Nemd": {
         "Method": "eHEX",
         "NumberOfSlabs": 20,

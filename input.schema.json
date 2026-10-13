@@ -59,13 +59,6 @@
       "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE` or\n`NVT` (MolecularDynamics; NVT runs the SVR thermostat).",
       "$ref": "#/$defs/EnsembleKind"
     },
-    "EquilibrationFrequency": {
-      "description": "One `samples.equilibration` row every this many equilibration\ncycles, from cycle 0 (the initial state). Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
     "EquilibrationThermostat": {
       "description": "Run the SVR thermostat at `ExternalTemperature` after every\nequilibration time step of an NVE run (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
       "type": "boolean",
@@ -83,11 +76,6 @@
       "description": "The temperature in Kelvin, one for all boxes.",
       "type": "number",
       "format": "double"
-    },
-    "FinalCoordinateFile": {
-      "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
-      "type": "string",
-      "default": "coordnew.xyz"
     },
     "GibbsMaximumVolumeChange": {
       "description": "The maximum volume change of the Gibbs volume move in Angstrom^3;\n0 to 40% of the smaller box volume.",
@@ -151,17 +139,14 @@
       "default": 10,
       "minimum": 0
     },
-    "OutputFormat": {
-      "description": "The files of the tables and the trajectory: `CSV` (CSV and movie\nfiles), `HDF5` (`output.h5`) or `Both` (the default).",
-      "$ref": "#/$defs/OutputFormat",
-      "default": "Both"
-    },
-    "PrintFrequency": {
-      "description": "Print the running block averages of each stage to stdout (per\nbox the density, energy and pressure; molecular dynamics: and the\ntemperature; Gibbs: and the particles): one line per block of\nthis many cycles of the stage. Default 10000.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10000,
-      "minimum": 0
+    "Output": {
+      "description": "The files and the stdout report of the run. Absent: the\ndefaults of [`OutputInput`], no samples tables, no trajectory.",
+      "$ref": "#/$defs/OutputInput",
+      "default": {
+        "FinalCoordinateFile": "coordnew.xyz",
+        "Format": "Both",
+        "PrintFrequency": 10000
+      }
     },
     "RadialFrequency": {
       "description": "One `radial` sample every this many cycles of each stage.\nDefault 1.",
@@ -204,13 +189,6 @@
       "type": "string",
       "default": "coordold.xyz"
     },
-    "ResultsFrequency": {
-      "description": "One `samples.production` row every this many production cycles,\nfrom cycle 0 (the state the equilibration left). Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
     "SimulationType": {
       "description": "The kind of simulation: `MonteCarlo` or `MolecularDynamics`.",
       "$ref": "#/$defs/SimulationType"
@@ -242,23 +220,6 @@
       ],
       "format": "double"
     },
-    "TrajectoryFile": {
-      "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
-      "type": "string",
-      "default": "traject.xyz"
-    },
-    "TrajectoryFrequency": {
-      "description": "One trajectory frame every this many cycles of each stage.\nDefault 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "UnwrappedTrajectory": {
-      "description": "Unwrapped positions (position + L * image) in the movie file, so\nparticles crossing the box faces move continuously. Default\n`true`.",
-      "type": "boolean",
-      "default": true
-    },
     "WidomFrequency": {
       "description": "One Widom sample every this many cycles of each stage. Default 1.",
       "type": "integer",
@@ -276,11 +237,6 @@
       "type": "boolean",
       "default": false
     },
-    "WriteEquilibration": {
-      "description": "Write the `samples` table of the equilibration\n(`samples.equilibration.csv`). Default `true`.",
-      "type": "boolean",
-      "default": true
-    },
     "WriteRadial": {
       "description": "Sample the radial distribution function of box 1 up to the\nlargest cut-off (the `radial` table). Default `false`.",
       "type": "boolean",
@@ -290,16 +246,6 @@
       "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT, NVE).\nDefault `false`.",
       "type": "boolean",
       "default": false
-    },
-    "WriteResults": {
-      "description": "Write the `samples` table of the production\n(`samples.production.csv`): density, energy per particle and\npressure of every box. Default `true`.",
-      "type": "boolean",
-      "default": true
-    },
-    "WriteTrajectory": {
-      "description": "Write the trajectory: the movie file `TrajectoryFile` and the\n`<stage>/trajectory` groups of `output.h5`. Default `true`.",
-      "type": "boolean",
-      "default": true
     },
     "WriteWidom": {
       "description": "Sample the Widom chemical potential of every component (the\n`widom` table). Default `false`.",
@@ -547,6 +493,20 @@
         }
       ]
     },
+    "FrequencyInput": {
+      "description": "An output or a sampler that is on: every `Frequency` cycles of each\nstage.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "Every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "NemdInput": {
       "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink.",
       "type": "object",
@@ -619,6 +579,63 @@
           "const": "Both"
         }
       ]
+    },
+    "OutputInput": {
+      "description": "The files and the stdout report of a run. A table or a trajectory\nis written when its block is present.",
+      "type": "object",
+      "properties": {
+        "EquilibrationSamples": {
+          "description": "The `samples` table of the equilibration\n(`samples.equilibration.csv`), one row every `Frequency`\nequilibration cycles from cycle 0 (the initial state).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "FinalCoordinateFile": {
+          "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
+          "type": "string",
+          "default": "coordnew.xyz"
+        },
+        "Format": {
+          "description": "The files of the tables and the trajectory: `CSV` (CSV and movie\nfiles), `HDF5` (`output.h5`) or `Both` (the default).",
+          "$ref": "#/$defs/OutputFormat",
+          "default": "Both"
+        },
+        "PrintFrequency": {
+          "description": "Print the running block averages of each stage to stdout (per\nbox the density, energy and pressure; molecular dynamics: and the\ntemperature; Gibbs: and the particles): one line per block of\nthis many cycles of the stage. Default 10000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10000,
+          "minimum": 0
+        },
+        "ProductionSamples": {
+          "description": "The `samples` table of the production (`samples.production.csv`:\ndensity, energy per particle, virial and pressure of every box),\none row every `Frequency` production cycles from cycle 0 (the\nstate the equilibration left).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Trajectory": {
+          "description": "The trajectory: the movie file and the `<stage>/trajectory`\ngroups of `output.h5`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrajectoryInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Parameters": {
       "description": "The parameters of every potential; each potential takes its own\nsubset.",
@@ -893,6 +910,30 @@
       "required": [
         "BoxLengths"
       ]
+    },
+    "TrajectoryInput": {
+      "description": "The trajectory of a run.",
+      "type": "object",
+      "properties": {
+        "File": {
+          "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
+          "type": "string",
+          "default": "traject.xyz"
+        },
+        "Frequency": {
+          "description": "One frame every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Unwrapped": {
+          "description": "Unwrapped positions (position + L * image) in the movie file, so\nparticles crossing the box faces move continuously. Default\n`true`.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
     },
     "WalkLevel": {
       "description": "The level a walk runs at, ordered slow to fast. Also the cap of\nthe automatic selection (the input's `MaxWalkLevel`).",

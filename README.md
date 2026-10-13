@@ -518,8 +518,8 @@ and the sections of the stages it reached.
 RASPA3 units: Angstrom, amu, Kelvin; energies in Kelvin (`E / kB`), so
 the Metropolis factor is `exp(-dU / T)`. Pressures are Pascal outside
 and `Kelvin / Angstrom^3` inside, where `P V` is an energy.
-`units::ReducedUnits` converts to the reduced Lennard-Jones units of the
-FORTRAN code.
+The FORTRAN comparison bench (`benches/fortran_comparison.rs`) converts
+to the reduced Lennard-Jones units of the FORTRAN code.
 
 The virial `W` (pair plus coordination) is an energy, in Kelvin. The
 pressure is the ideal gas plus the virial term, `P = N kT / V + W /
@@ -635,7 +635,7 @@ src/
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram, cfc (p(lambda)); emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
-└── units.rs           units and reduced units
+└── units.rs           units and their conversions
 tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs, fortran_comparison.rs
 examples/              example inputs; fortran-comparison/ the comparison cases

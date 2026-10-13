@@ -1,5 +1,7 @@
-//! Criterion benchmarks of every move, every sampler, the energies and
-//! the molecular dynamics time step, named
+//! Criterion benchmarks of the translation, volume and Gibbs moves, the
+//! configuration samplers (averages, Widom, radial, density histogram;
+//! not the CFC and diffusion samplers), the energies and the molecular
+//! dynamics time step, named
 //! `<operation>/<potential>/<particles>` (`cargo bench --bench mc`, a
 //! filter selects: `cargo bench --bench mc -- translation`).
 //!
@@ -16,7 +18,7 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use mc::neighbors::WalkMode;
 use mc::potentials::ForceField;
-use mc::sampling::{Averages, DensityHistogram, Radial, RadialRange, Widom};
+use mc::sampling::{Averages, DensityHistogram, Radial, RadialRange, Sampler, Widom};
 use mc::system::testing::{argon, ensemble, kick_morse, liquid_box};
 use mc::system::{Component, Ensemble};
 
@@ -92,26 +94,37 @@ fn moves(c: &mut Criterion) {
     bench(c, "gibbs_swap", 2, |ens, _| ens.gibbs_swap());
 }
 
+/// Benchmark one `sample` of the sampler `make` builds on every workload
+/// and size, the sampler built once outside the timed loop.
+fn bench_sampler(c: &mut Criterion, name: &str, make: impl Fn(&Ensemble) -> Box<dyn Sampler>) {
+    let mut group = c.benchmark_group(name);
+    group.sample_size(20);
+    for (potential, build) in workloads() {
+        for n in SIZES {
+            let mut ens = build(n, 1);
+            for sys in &mut ens.systems {
+                sys.ensure_neighbor_list(sys.translation.max_step);
+            }
+            let mut sampler = make(&ens);
+            group.bench_function(BenchmarkId::new(potential, n), |b| {
+                b.iter(|| sampler.sample(&mut ens));
+            });
+        }
+    }
+    group.finish();
+}
+
 fn sampling(c: &mut Criterion) {
-    bench(c, "averages", 1, |ens, _| {
-        let mut a = Averages::new(ens);
-        a.sample(ens);
+    bench_sampler(c, "averages", |ens| Box::new(Averages::new(ens)));
+    bench_sampler(c, "widom", |ens| Box::new(Widom::new(ens)));
+    bench_sampler(c, "radial", |ens| {
+        Box::new(Radial::new(ens, RadialRange::Cutoff))
     });
-    bench(c, "widom", 1, |ens, _| {
-        let mut w = Widom::new(ens);
-        w.sample(ens);
+    bench_sampler(c, "radial_long", |ens| {
+        Box::new(Radial::new(ens, RadialRange::HalfBox))
     });
-    bench(c, "radial", 1, |ens, _| {
-        let mut r = Radial::new(ens, RadialRange::Cutoff);
-        r.sample(ens);
-    });
-    bench(c, "radial_long", 1, |ens, _| {
-        let mut r = Radial::new(ens, RadialRange::HalfBox);
-        r.sample(ens);
-    });
-    bench(c, "density_histogram", 1, |ens, _| {
-        let mut d = DensityHistogram::new(ens);
-        d.sample(ens);
+    bench_sampler(c, "density_histogram", |ens| {
+        Box::new(DensityHistogram::new(ens))
     });
 }
 

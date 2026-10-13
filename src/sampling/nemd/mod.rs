@@ -193,7 +193,11 @@ impl Nemd {
 
     /// The profile of the measured time steps per slab: the centre z,
     /// the mean number of particles, the kinetic temperature
-    /// `2 K / (3 n)` and the mass-weighted (barycentric) vx.
+    /// `2 K / (3 n)` and the mass-weighted (barycentric) vx. The
+    /// temperature keeps the slab's centre-of-mass motion and all `3 n`
+    /// degrees of freedom, as LAMMPS `fix ave/chunk temp` (`adof = 3`,
+    /// `cdof = 0`); the vx of the Müller-Plathe flow adds `m vx^2 / 3`
+    /// per particle.
     fn profile(&self, lz: f64) -> Vec<[f64; 4]> {
         (0..self.nslab)
             .map(|s| {

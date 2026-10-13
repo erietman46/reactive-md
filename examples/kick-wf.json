@@ -11,7 +11,9 @@
     "ProductionSamples": { "Frequency": 1 },
     "Trajectory": { "Frequency": 1 }
   },
-  "WriteWidom": true,
+  "Sampling": {
+    "Widom": {}
+  },
   "Systems": [
     {
       "BoxLengths": [30.0, 30.0, 30.0],

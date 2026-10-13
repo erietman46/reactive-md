@@ -11,7 +11,7 @@
 //! and a `samples` row (every `EquilibrationSamples.Frequency`-th);
 //! during the production cycles a `samples` row (every
 //! `ProductionSamples.Frequency`-th); in
-//! both the sampling (each sampler every `<Name>Frequency`-th) and a
+//! both the sampling (each sampler every `Frequency`-th of its `Sampling` block) and a
 //! trajectory frame (every `Trajectory.Frequency`-th), each stage
 //! counting its cycles from 0. Both stages print the block averages of
 //! density, energy and pressure (molecular dynamics: and temperature;

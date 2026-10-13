@@ -1,7 +1,7 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/sample_radial.f`: the radial
 //! distribution function of box 1, over one of two ranges - up to the
-//! largest pair cut-off (`WriteRadial`, any ensemble; walked over the
-//! neighbor list or grid) or up to half the box (`WriteRadialLong`, the
+//! largest pair cut-off (`Sampling.Radial`, any ensemble; walked over the
+//! neighbor list or grid) or up to half the box (`Sampling.RadialLong`, the
 //! FORTRAN range, fixed boxes only; a full scan).
 
 use crate::io::table::Table;

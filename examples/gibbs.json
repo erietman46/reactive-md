@@ -15,8 +15,10 @@
       "File": "traject.pdb"
     }
   },
-  "WriteWidom": true,
-  "WriteDensityHistogram": true,
+  "Sampling": {
+    "Widom": {},
+    "DensityHistogram": {}
+  },
   "GibbsVolumeChangeProbability": 0.05,
   "GibbsMaximumVolumeChange": 2000.0,
   "GibbsSwapProbability": 1.0,

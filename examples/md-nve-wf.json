@@ -11,10 +11,11 @@
     "ProductionSamples": { "Frequency": 1000 },
     "Trajectory": { "Frequency": 1 }
   },
+  "Sampling": {
+    "RadialLong": { "Frequency": 5000 }
+  },
   "TimeStep": 2.0,
   "EquilibrationTimeStep": 0.5,
-  "WriteRadialLong": true,
-  "RadialLongFrequency": 5000,
   "Systems": [
     {
       "BoxLengths": [23.4, 23.4, 23.4]

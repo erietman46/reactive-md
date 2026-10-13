@@ -30,8 +30,8 @@ fn molecular_dynamics_samples_the_diffusion_msd() {
     let md = input(
         BASE,
         &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "TimeStep": 5.0,
-            "NumberOfCycles": 400, "WriteDiffusion": true, "DiffusionFrequency": 2,
-            "OrderNBlocks": 4, "OrderNBlockElements": 5 }),
+            "NumberOfCycles": 400,
+            "Sampling": { "Diffusion": { "Frequency": 2, "OrderNBlocks": 4, "OrderNBlockElements": 5 } } }),
     );
     let r = run("md_diffusion", &md);
     let (header, rows) = r.csv("diffusion.production.csv");

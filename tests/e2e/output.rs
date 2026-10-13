@@ -7,7 +7,7 @@ use super::*;
 fn all_outputs() -> Value {
     input(
         BASE,
-        &json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true, "Output": { "EquilibrationSamples": { "Frequency": 5 }, "ProductionSamples": { "Frequency": 10 }, "Trajectory": { "Frequency": 25 } }, "AveragesFrequency": 2, "WidomFrequency": 3, "RadialFrequency": 4, "RadialLongFrequency": 5 }),
+        &json!({ "Output": { "EquilibrationSamples": { "Frequency": 5 }, "ProductionSamples": { "Frequency": 10 }, "Trajectory": { "Frequency": 25 } }, "Sampling": { "Averages": { "Frequency": 2 }, "Widom": { "Frequency": 3 }, "Radial": { "Frequency": 4 }, "RadialLong": { "Frequency": 5 } } }),
     )
 }
 
@@ -148,13 +148,9 @@ fn the_recorded_input_holds_the_used_settings() {
         8.5
     );
     // Only the settings the run uses are recorded, none of the unused.
-    let unused = [
-        "RestartFile",
-        "WriteDensityHistogram",
-        "DensityHistogramFrequency",
-        "GibbsSwapProbability",
-    ];
+    let unused = ["RestartFile", "GibbsSwapProbability"];
     assert!(unused.iter().all(|k| recorded.get(*k).is_none()));
+    assert!(recorded["Sampling"].get("DensityHistogram").is_none());
     assert!(recorded["Systems"][0].get("ExternalPressure").is_none());
 }
 
@@ -162,8 +158,8 @@ fn the_recorded_input_holds_the_used_settings() {
 fn each_stage_samples_on_its_own() {
     // An equilibration shorter than a frequency writes no table of that
     // sampler; each stage's radial table holds its own samples.
-    let short = json!({ "WriteWidom": true, "WriteRadial": true, "WriteRadialLong": true,
-        "NumberOfEquilibrationCycles": 5, "RadialLongFrequency": 10 });
+    let short = json!({ "Sampling": { "Widom": {}, "Radial": {}, "RadialLong": { "Frequency": 10 } },
+        "NumberOfEquilibrationCycles": 5 });
     let r = run("samplers_short_equilibration", &input(BASE, &short));
     assert_eq!(r.csv("averages.production.csv").1[0][7], 108.0, "particles");
     assert!(!r.exists("radial_long.equilibration.csv"));

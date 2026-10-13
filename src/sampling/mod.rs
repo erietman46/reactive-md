@@ -3,22 +3,22 @@
 //! configuration; [`mc`] holds those of Monte Carlo runs only, [`nemd`]
 //! and [`emd`] the non-equilibrium and equilibrium molecular dynamics
 //! methods. Every sampler is built at the start of its stage and is a
-//! [`Sampler`]: `sample` once every `<Name>Frequency` cycles of its
-//! stage (default every cycle), `tables` at the end - a `mean` and a
-//! `std` row per box (averages, Widom: the block averages of
-//! [`blocks`]), one row per bin (histograms) or one per time lag
+//! [`Sampler`]: `sample` once every `Frequency` cycles of its stage (its
+//! block of `Sampling`, default every cycle), `tables` at the end - a
+//! `mean` and a `std` row per box (averages, Widom: the block averages
+//! of [`blocks`]), one row per bin (histograms) or one per time lag
 //! (diffusion). The equilibration and the production
 //! each sample on their own, written as `<name>.equilibration.csv` and
 //! `<name>.production.csv` (the `<stage>/<name>` groups of `output.h5`).
 //!
-//! | Sampler            | Input switch, frequency | Table               | FORTRAN |
-//! |--------------------|-------------------------|---------------------|---------|
-//! | [`Averages`]       | always, `AveragesFrequency` | `averages`      | `sample.f` |
-//! | [`Widom`]          | `WriteWidom`, `WidomFrequency` | `widom`      | `sample.f` |
-//! | [`Radial`]         | `WriteRadial`, `RadialFrequency`; `WriteRadialLong`, `RadialLongFrequency` | `radial`, `radial_long` | `sample_radial.f` |
-//! | [`mc::DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
-//! | [`mc::LambdaProperties`] | a `CFC` block, `AveragesFrequency` | `lambda`, `cfc` | Brick `write_lambda_properties.f` |
-//! | [`Diffusion`] | `WriteDiffusion`, `DiffusionFrequency` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
+//! | Sampler            | `Sampling` block | Table               | FORTRAN |
+//! |--------------------|------------------|---------------------|---------|
+//! | [`Averages`]       | always, `Averages` | `averages`        | `sample.f` |
+//! | [`Widom`]          | `Widom`          | `widom`             | `sample.f` |
+//! | [`Radial`]         | `Radial`, `RadialLong` | `radial`, `radial_long` | `sample_radial.f` |
+//! | [`DensityHistogram`] | `DensityHistogram` | `density_histogram` | `sample.f` |
+//! | [`LambdaProperties`] | a `CFC` block, at the `Averages` frequency | `lambda`, `cfc` | Brick `write_lambda_properties.f` |
+//! | [`Diffusion`]      | `Diffusion` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -157,48 +157,46 @@ impl Samplers {
     /// dynamics: of the stage's time step).
     pub fn new(input: &SimulationInput, ens: &Ensemble, stage: Stage, cycles: usize) -> Samplers {
         let mut samplers: Vec<Every<Box<dyn Sampler>>> = Vec::new();
-        let mut add = |switch: bool, frequency: usize, make: &dyn Fn() -> Box<dyn Sampler>| {
-            if switch && frequency <= cycles {
+        let sampling = &input.sampling;
+        let mut add = |frequency: Option<usize>, make: &dyn Fn() -> Box<dyn Sampler>| {
+            if let Some(frequency) = frequency.filter(|&f| f <= cycles) {
                 samplers.push(Every::new(make(), frequency));
             }
         };
-        add(true, input.averages_frequency, &|| {
+        add(Some(sampling.averages.frequency), &|| {
             Box::new(Averages::new(ens))
         });
-        add(input.write_widom, input.widom_frequency, &|| {
+        add(sampling.widom.map(|w| w.frequency), &|| {
             Box::new(Widom::new(ens))
         });
-        add(input.write_radial, input.radial_frequency, &|| {
+        add(sampling.radial.map(|r| r.frequency), &|| {
             Box::new(Radial::new(ens, RadialRange::Cutoff))
         });
+        add(sampling.radial_long.map(|r| r.frequency), &|| {
+            Box::new(Radial::new(ens, RadialRange::HalfBox))
+        });
+        add(sampling.density_histogram.map(|d| d.frequency), &|| {
+            Box::new(DensityHistogram::new(ens))
+        });
         add(
-            input.write_radial_long,
-            input.radial_long_frequency,
-            &|| Box::new(Radial::new(ens, RadialRange::HalfBox)),
-        );
-        add(
-            input.write_density_histogram,
-            input.density_histogram_frequency,
-            &|| Box::new(DensityHistogram::new(ens)),
-        );
-        add(
-            !ens.fractionals.is_empty(),
-            input.averages_frequency,
+            (!ens.fractionals.is_empty()).then_some(sampling.averages.frequency),
             &|| Box::new(LambdaProperties::new(ens)),
         );
-        add(input.write_diffusion, input.diffusion_frequency, &|| {
-            let dt_production = input.time_step.unwrap_or_default();
-            let dt = match stage {
-                Stage::Equilibration => input.equilibration_time_step.unwrap_or(dt_production),
-                Stage::Production => dt_production,
-            };
-            Box::new(Diffusion::new(
-                ens,
-                input.order_n_blocks,
-                input.order_n_block_elements,
-                dt * input.diffusion_frequency as f64,
-            ))
-        });
+        if let Some(diffusion) = sampling.diffusion {
+            add(Some(diffusion.frequency), &|| {
+                let dt_production = input.time_step.unwrap_or_default();
+                let dt = match stage {
+                    Stage::Equilibration => input.equilibration_time_step.unwrap_or(dt_production),
+                    Stage::Production => dt_production,
+                };
+                Box::new(Diffusion::new(
+                    ens,
+                    diffusion.order_n_blocks,
+                    diffusion.order_n_block_elements,
+                    dt * diffusion.frequency as f64,
+                ))
+            });
+        }
         Samplers { stage, samplers }
     }
 

@@ -87,27 +87,20 @@ fn a_minimal_input_takes_every_default() {
     assert!(input.adjust_move_sizes && input.initialize_from_scratch);
     assert_eq!(input.max_walk_level, WalkLevel::List);
     assert_eq!(input.output.format, OutputFormat::Both);
-    assert_eq!(
-        [
-            input.averages_frequency,
-            input.widom_frequency,
-            input.radial_frequency,
-            input.radial_long_frequency,
-            input.density_histogram_frequency,
-        ],
-        [1; 5]
-    );
+    assert_eq!(input.sampling.averages.frequency, 1);
     assert_eq!(input.output.print_frequency, 10_000);
     assert!(
         input.output.equilibration_samples.is_none()
             && input.output.production_samples.is_none()
             && input.output.trajectory.is_none()
     );
+    let sampling = &input.sampling;
     assert!(
-        !(input.write_widom
-            || input.write_radial
-            || input.write_radial_long
-            || input.write_density_histogram)
+        sampling.widom.is_none()
+            && sampling.radial.is_none()
+            && sampling.radial_long.is_none()
+            && sampling.density_histogram.is_none()
+            && sampling.diffusion.is_none()
     );
     assert_eq!(
         (
@@ -242,21 +235,16 @@ fn the_record_holds_only_the_settings_the_run_uses() {
     // the switched-off samplers are gone, the applied defaults stay and
     // the record is a valid input.
     let s = settings(&nvt_with(
-        r#"{ "WriteWidom": true, "RestartFile": "old.pdb",
+        r#"{ "Sampling": { "Widom": {} }, "RestartFile": "old.pdb",
              "Systems": [ { "ExternalPressure": 1.0e5 } ] }"#,
     ));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(7)).unwrap();
-    for key in [
-        "WriteRadial",
-        "WriteDensityHistogram",
-        "RestartFile",
-        "GibbsSwapProbability",
-    ] {
+    for key in ["RestartFile", "GibbsSwapProbability"] {
         assert!(record.get(key).is_none(), "{key} is unused");
     }
     assert!(record["Output"].get("Trajectory").is_none());
-    assert_eq!(record["WriteWidom"], true);
-    assert_eq!(record["WidomFrequency"], 1);
+    assert_eq!(record["Sampling"]["Widom"]["Frequency"], 1);
+    assert!(record["Sampling"].get("Radial").is_none());
     assert_eq!(record["Output"]["PrintFrequency"], 10_000);
     assert!(record["Systems"][0].get("ExternalPressure").is_none());
     assert_eq!(
@@ -270,7 +258,7 @@ fn the_record_holds_only_the_settings_the_run_uses() {
     assert_eq!(again.input.random_seed, Some(7));
     assert_eq!(
         (
-            again.input.write_widom,
+            again.input.sampling.widom.is_some(),
             again.input.output.trajectory.is_none()
         ),
         (true, true)
@@ -284,17 +272,20 @@ fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),
         (
-            r#"{ "WriteDiffusion": true }"#,
-            "Error WriteDiffusion !!! Needs molecular dynamics",
+            r#"{ "Sampling": { "Diffusion": {} } }"#,
+            "Error Diffusion !!! Needs molecular dynamics",
         ),
         (
-            r#"{ "DiffusionFrequency": 0 }"#,
-            "Error DiffusionFrequency !!!",
+            r#"{ "Sampling": { "Diffusion": { "Frequency": 0 } } }"#,
+            "Error Diffusion.Frequency !!!",
         ),
-        (r#"{ "OrderNBlocks": 0 }"#, "Error OrderNBlocks !!!"),
         (
-            r#"{ "OrderNBlockElements": 1 }"#,
-            "Error OrderNBlockElements !!!",
+            r#"{ "SimulationType": "MolecularDynamics", "TimeStep": 1.0, "Sampling": { "Diffusion": { "OrderNBlocks": 0 } } }"#,
+            "Error Diffusion.OrderNBlocks !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "TimeStep": 1.0, "Sampling": { "Diffusion": { "OrderNBlockElements": 1 } } }"#,
+            "Error Diffusion.OrderNBlockElements !!!",
         ),
         (
             r#"{ "Output": { "EquilibrationSamples": { "Frequency": 0 } } }"#,
@@ -313,46 +304,52 @@ fn every_check_names_its_key() {
             "Error Trajectory.Frequency !!!",
         ),
         (
-            r#"{ "AveragesFrequency": 0 }"#,
-            "Error AveragesFrequency !!!",
-        ),
-        (r#"{ "WidomFrequency": 0 }"#, "Error WidomFrequency !!!"),
-        (r#"{ "RadialFrequency": 0 }"#, "Error RadialFrequency !!!"),
-        (
-            r#"{ "RadialLongFrequency": 0 }"#,
-            "Error RadialLongFrequency !!!",
+            r#"{ "Sampling": { "Averages": { "Frequency": 0 } } }"#,
+            "Error Averages.Frequency !!!",
         ),
         (
-            r#"{ "DensityHistogramFrequency": 0 }"#,
-            "Error DensityHistogramFrequency !!!",
+            r#"{ "Sampling": { "Widom": { "Frequency": 0 } } }"#,
+            "Error Widom.Frequency !!!",
         ),
         (
-            r#"{ "Ensemble": "NPT", "WriteRadialLong": true }"#,
-            "Error WriteRadialLong !!!",
+            r#"{ "Sampling": { "Radial": { "Frequency": 0 } } }"#,
+            "Error Radial.Frequency !!!",
         ),
         (
-            r#"{ "WriteDensityHistogram": true }"#,
-            "Error WriteDensityHistogram !!!",
+            r#"{ "Sampling": { "RadialLong": { "Frequency": 0 } } }"#,
+            "Error RadialLong.Frequency !!!",
         ),
         (
-            r#"{ "AveragesFrequency": 1001 }"#,
-            "Error AveragesFrequency !!! 1001 is more than the 1000 production cycles",
+            r#"{ "Ensemble": "NPT", "Sampling": { "DensityHistogram": { "Frequency": 0 } } }"#,
+            "Error DensityHistogram.Frequency !!!",
         ),
         (
-            r#"{ "WriteWidom": true, "WidomFrequency": 1001 }"#,
-            "Error WidomFrequency !!! 1001 is more than the 1000",
+            r#"{ "Ensemble": "NPT", "Sampling": { "RadialLong": {} } }"#,
+            "Error RadialLong !!!",
         ),
         (
-            r#"{ "WriteRadial": true, "RadialFrequency": 5000 }"#,
-            "Error RadialFrequency !!!",
+            r#"{ "Sampling": { "DensityHistogram": {} } }"#,
+            "Error DensityHistogram !!!",
         ),
         (
-            r#"{ "WriteRadialLong": true, "RadialLongFrequency": 5000 }"#,
-            "Error RadialLongFrequency !!!",
+            r#"{ "Sampling": { "Averages": { "Frequency": 1001 } } }"#,
+            "Error Averages.Frequency !!! 1001 is more than the 1000 production cycles",
         ),
         (
-            r#"{ "Ensemble": "NPT", "WriteDensityHistogram": true, "DensityHistogramFrequency": 5000 }"#,
-            "Error DensityHistogramFrequency !!!",
+            r#"{ "Sampling": { "Widom": { "Frequency": 1001 } } }"#,
+            "Error Widom.Frequency !!! 1001 is more than the 1000",
+        ),
+        (
+            r#"{ "Sampling": { "Radial": { "Frequency": 5000 } } }"#,
+            "Error Radial.Frequency !!!",
+        ),
+        (
+            r#"{ "Sampling": { "RadialLong": { "Frequency": 5000 } } }"#,
+            "Error RadialLong.Frequency !!!",
+        ),
+        (
+            r#"{ "Ensemble": "NPT", "Sampling": { "DensityHistogram": { "Frequency": 5000 } } }"#,
+            "Error DensityHistogram.Frequency !!!",
         ),
         (
             r#"{ "Output": { "Trajectory": { "File": "movie.dcd" } } }"#,

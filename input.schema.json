@@ -9,13 +9,6 @@
       "type": "boolean",
       "default": true
     },
-    "AveragesFrequency": {
-      "description": "Sample the `averages` table (always written) every this many\ncycles of each stage. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
     "CFC": {
       "description": "The continuous fractional component (CFC) moves of Brick-CFCMC\n(MonteCarlo, Lennard-Jones). Absent: none.",
       "anyOf": [
@@ -34,26 +27,12 @@
         "$ref": "#/$defs/ComponentInput"
       }
     },
-    "DensityHistogramFrequency": {
-      "description": "One density histogram sample every this many cycles of each\nstage. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
     "Description": {
       "description": "Free text: the goal of the run or the material it models. Printed\nand recorded, never interpreted.",
       "type": [
         "string",
         "null"
       ]
-    },
-    "DiffusionFrequency": {
-      "description": "One diffusion sample every this many cycles (time steps) of each\nstage: the shortest lag. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
     },
     "Ensemble": {
       "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE` or\n`NVT` (MolecularDynamics; NVT runs the SVR thermostat).",
@@ -125,20 +104,6 @@
       "format": "uint",
       "minimum": 0
     },
-    "OrderNBlockElements": {
-      "description": "The elements of every order-n block (at least 2). Default 10.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10,
-      "minimum": 0
-    },
-    "OrderNBlocks": {
-      "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10,
-      "minimum": 0
-    },
     "Output": {
       "description": "The files and the stdout report of the run. Absent: the\ndefaults of [`OutputInput`], no samples tables, no trajectory.",
       "$ref": "#/$defs/OutputInput",
@@ -147,20 +112,6 @@
         "Format": "Both",
         "PrintFrequency": 10000
       }
-    },
-    "RadialFrequency": {
-      "description": "One `radial` sample every this many cycles of each stage.\nDefault 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "RadialLongFrequency": {
-      "description": "One `radial_long` sample every this many cycles of each stage.\nDefault 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
     },
     "RandomSeed": {
       "description": "The seed of the MT19937 random number generator; absent: from the\nwall clock. The recorded input holds the seed the run used.",
@@ -188,6 +139,15 @@
       "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
       "type": "string",
       "default": "coordold.xyz"
+    },
+    "Sampling": {
+      "description": "The samplers of each stage. Absent: the averages every cycle,\nno other sampler.",
+      "$ref": "#/$defs/SamplingInput",
+      "default": {
+        "Averages": {
+          "Frequency": 1
+        }
+      }
     },
     "SimulationType": {
       "description": "The kind of simulation: `MonteCarlo` or `MolecularDynamics`.",
@@ -219,38 +179,6 @@
         "null"
       ],
       "format": "double"
-    },
-    "WidomFrequency": {
-      "description": "One Widom sample every this many cycles of each stage. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "WriteDensityHistogram": {
-      "description": "Sample the density histogram of every box (the\n`density_histogram` table); changing boxes only (NPT, Gibbs).\nDefault `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteDiffusion": {
-      "description": "Sample the mean squared displacements of self-diffusion and of\nthe Onsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only. Default `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteRadial": {
-      "description": "Sample the radial distribution function of box 1 up to the\nlargest cut-off (the `radial` table). Default `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteRadialLong": {
-      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT, NVE).\nDefault `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteWidom": {
-      "description": "Sample the Widom chemical potential of every component (the\n`widom` table). Default `false`.",
-      "type": "boolean",
-      "default": false
     }
   },
   "additionalProperties": false,
@@ -378,6 +306,34 @@
         "Name",
         "CreateNumberOfMolecules"
       ]
+    },
+    "DiffusionInput": {
+      "description": "The order-n diffusion sampler.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "OrderNBlockElements": {
+          "description": "The elements of every order-n block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "EnsembleKind": {
       "description": "The statistical-mechanical ensemble: the number of boxes and the\ntrial moves that run.",
@@ -803,6 +759,75 @@
       "required": [
         "Stoichiometry"
       ]
+    },
+    "SamplingInput": {
+      "description": "The samplers of each stage (`crate::sampling`). A sampler runs when\nits block is present; `{}` takes its defaults.",
+      "type": "object",
+      "properties": {
+        "Averages": {
+          "description": "The `averages` table, always sampled: every `Frequency` cycles.",
+          "$ref": "#/$defs/FrequencyInput",
+          "default": {
+            "Frequency": 1
+          }
+        },
+        "DensityHistogram": {
+          "description": "The density histogram of every box (the `density_histogram`\ntable); changing boxes only (NPT, Gibbs).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Diffusion": {
+          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiffusionInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Radial": {
+          "description": "The radial distribution function of box 1 up to the largest\ncut-off (the `radial` table).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "RadialLong": {
+          "description": "The radial distribution function of box 1 up to half the box\n(the `radial_long` table); fixed boxes only (NVT, NVE).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Widom": {
+          "description": "The Widom chemical potential of every component (the `widom`\ntable).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "SimulationType": {
       "description": "The kind of simulation.",

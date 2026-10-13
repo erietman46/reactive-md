@@ -173,59 +173,10 @@ pub struct SimulationInput {
     /// defaults of [`OutputInput`], no samples tables, no trajectory.
     #[serde(default)]
     pub output: OutputInput,
-    /// Sample the `averages` table (always written) every this many
-    /// cycles of each stage. Default 1.
-    #[serde(default = "one")]
-    pub averages_frequency: usize,
-    /// Sample the Widom chemical potential of every component (the
-    /// `widom` table). Default `false`.
+    /// The samplers of each stage. Absent: the averages every cycle,
+    /// no other sampler.
     #[serde(default)]
-    pub write_widom: bool,
-    /// One Widom sample every this many cycles of each stage. Default 1.
-    #[serde(default = "one")]
-    pub widom_frequency: usize,
-    /// Sample the radial distribution function of box 1 up to the
-    /// largest cut-off (the `radial` table). Default `false`.
-    #[serde(default)]
-    pub write_radial: bool,
-    /// One `radial` sample every this many cycles of each stage.
-    /// Default 1.
-    #[serde(default = "one")]
-    pub radial_frequency: usize,
-    /// Sample the radial distribution function of box 1 up to half the
-    /// box (the `radial_long` table); fixed boxes only (NVT, NVE).
-    /// Default `false`.
-    #[serde(default)]
-    pub write_radial_long: bool,
-    /// One `radial_long` sample every this many cycles of each stage.
-    /// Default 1.
-    #[serde(default = "one")]
-    pub radial_long_frequency: usize,
-    /// Sample the density histogram of every box (the
-    /// `density_histogram` table); changing boxes only (NPT, Gibbs).
-    /// Default `false`.
-    #[serde(default)]
-    pub write_density_histogram: bool,
-    /// One density histogram sample every this many cycles of each
-    /// stage. Default 1.
-    #[serde(default = "one")]
-    pub density_histogram_frequency: usize,
-    /// Sample the mean squared displacements of self-diffusion and of
-    /// the Onsager coefficients of box 1 with the order-n algorithm (the
-    /// `diffusion` table); molecular dynamics only. Default `false`.
-    #[serde(default)]
-    pub write_diffusion: bool,
-    /// One diffusion sample every this many cycles (time steps) of each
-    /// stage: the shortest lag. Default 1.
-    #[serde(default = "one")]
-    pub diffusion_frequency: usize,
-    /// The blocks of the order-n algorithm: the longest lag is
-    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
-    #[serde(default = "ten")]
-    pub order_n_blocks: usize,
-    /// The elements of every order-n block (at least 2). Default 10.
-    #[serde(default = "ten")]
-    pub order_n_block_elements: usize,
+    pub sampling: SamplingInput,
     /// The weight of the Gibbs volume change (Gibbs only): the boxes
     /// exchange volume at fixed total volume. Default 0.
     #[serde(default)]
@@ -316,6 +267,60 @@ pub struct FrequencyInput {
     /// Every this many cycles of each stage. Default 1.
     #[serde(default = "one")]
     pub frequency: usize,
+}
+
+impl Default for FrequencyInput {
+    fn default() -> FrequencyInput {
+        FrequencyInput { frequency: 1 }
+    }
+}
+
+/// The samplers of each stage (`crate::sampling`). A sampler runs when
+/// its block is present; `{}` takes its defaults.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Default)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct SamplingInput {
+    /// The `averages` table, always sampled: every `Frequency` cycles.
+    #[serde(default)]
+    pub averages: FrequencyInput,
+    /// The Widom chemical potential of every component (the `widom`
+    /// table).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widom: Option<FrequencyInput>,
+    /// The radial distribution function of box 1 up to the largest
+    /// cut-off (the `radial` table).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radial: Option<FrequencyInput>,
+    /// The radial distribution function of box 1 up to half the box
+    /// (the `radial_long` table); fixed boxes only (NVT, NVE).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radial_long: Option<FrequencyInput>,
+    /// The density histogram of every box (the `density_histogram`
+    /// table); changing boxes only (NPT, Gibbs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density_histogram: Option<FrequencyInput>,
+    /// The mean squared displacements of self-diffusion and of the
+    /// Onsager coefficients of box 1 with the order-n algorithm (the
+    /// `diffusion` table); molecular dynamics only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diffusion: Option<DiffusionInput>,
+}
+
+/// The order-n diffusion sampler.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct DiffusionInput {
+    /// One sample every this many cycles (time steps) of each stage:
+    /// the shortest lag. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+    /// The blocks of the order-n algorithm: the longest lag is
+    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
+    #[serde(default = "ten")]
+    pub order_n_blocks: usize,
+    /// The elements of every order-n block (at least 2). Default 10.
+    #[serde(default = "ten")]
+    pub order_n_block_elements: usize,
 }
 
 /// The trajectory of a run.
@@ -722,69 +727,12 @@ impl SimulationInput {
                 "Trajectory.Frequency",
                 self.output.trajectory.as_ref().map_or(1, |t| t.frequency),
             ),
-            ("AveragesFrequency", self.averages_frequency),
-            ("WidomFrequency", self.widom_frequency),
-            ("RadialFrequency", self.radial_frequency),
-            ("RadialLongFrequency", self.radial_long_frequency),
-            (
-                "DensityHistogramFrequency",
-                self.density_histogram_frequency,
-            ),
-            ("DiffusionFrequency", self.diffusion_frequency),
         ] {
             if frequency < 1 {
                 return Err(format!("Error {key} !!! Must be at least 1"));
             }
         }
-        // A sampler that never samples in the production reports zeros
-        // (averages) or NaN; an equilibration shorter than a frequency
-        // just skips that sampler's equilibration table.
-        let production = self.number_of_cycles;
-        for (on, key, frequency) in [
-            (true, "AveragesFrequency", self.averages_frequency),
-            (self.write_widom, "WidomFrequency", self.widom_frequency),
-            (self.write_radial, "RadialFrequency", self.radial_frequency),
-            (
-                self.write_radial_long,
-                "RadialLongFrequency",
-                self.radial_long_frequency,
-            ),
-            (
-                self.write_density_histogram,
-                "DensityHistogramFrequency",
-                self.density_histogram_frequency,
-            ),
-            (
-                self.write_diffusion,
-                "DiffusionFrequency",
-                self.diffusion_frequency,
-            ),
-        ] {
-            if on && frequency > production {
-                return Err(format!(
-                    "Error {key} !!! {frequency} is more than the {production} production cycles: the sampler would never sample"
-                ));
-            }
-        }
-        if self.write_diffusion && !md {
-            return Err("Error WriteDiffusion !!! Needs molecular dynamics".to_string());
-        }
-        if self.order_n_blocks < 1 {
-            return Err("Error OrderNBlocks !!! Must be at least 1".to_string());
-        }
-        if self.order_n_block_elements < 2 {
-            return Err("Error OrderNBlockElements !!! Must be at least 2".to_string());
-        }
-        if self.write_radial_long && kind.has_volume_moves() {
-            return Err(format!(
-                "Error WriteRadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
-            ));
-        }
-        if self.write_density_histogram && !kind.has_volume_moves() {
-            return Err(format!(
-                "Error WriteDensityHistogram !!! Needs volume changes (NPT or Gibbs), not {kind}"
-            ));
-        }
+        self.validate_sampling()?;
         file_format("RestartFile", &self.restart_file)?;
         file_format("FinalCoordinateFile", &self.output.final_coordinate_file)?;
         if let Some(trajectory) = &self.output.trajectory {
@@ -962,6 +910,63 @@ impl SimulationInput {
                     );
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Check the `Sampling` block. A sampler that never samples in the
+    /// production reports zeros (averages) or NaN; an equilibration
+    /// shorter than a frequency just skips that sampler's equilibration
+    /// table.
+    fn validate_sampling(&self) -> Result<(), String> {
+        let kind = self.ensemble;
+        let sampling = &self.sampling;
+        let production = self.number_of_cycles;
+        for (key, frequency) in [
+            ("Averages", Some(sampling.averages.frequency)),
+            ("Widom", sampling.widom.map(|w| w.frequency)),
+            ("Radial", sampling.radial.map(|w| w.frequency)),
+            ("RadialLong", sampling.radial_long.map(|w| w.frequency)),
+            (
+                "DensityHistogram",
+                sampling.density_histogram.map(|w| w.frequency),
+            ),
+            ("Diffusion", sampling.diffusion.map(|d| d.frequency)),
+        ] {
+            let Some(frequency) = frequency else {
+                continue;
+            };
+            if frequency < 1 {
+                return Err(format!("Error {key}.Frequency !!! Must be at least 1"));
+            }
+            if frequency > production {
+                return Err(format!(
+                    "Error {key}.Frequency !!! {frequency} is more than the {production} production cycles: the sampler would never sample"
+                ));
+            }
+        }
+        if let Some(diffusion) = sampling.diffusion {
+            if !self.is_md() {
+                return Err("Error Diffusion !!! Needs molecular dynamics".to_string());
+            }
+            if diffusion.order_n_blocks < 1 {
+                return Err("Error Diffusion.OrderNBlocks !!! Must be at least 1".to_string());
+            }
+            if diffusion.order_n_block_elements < 2 {
+                return Err(
+                    "Error Diffusion.OrderNBlockElements !!! Must be at least 2".to_string()
+                );
+            }
+        }
+        if sampling.radial_long.is_some() && kind.has_volume_moves() {
+            return Err(format!(
+                "Error RadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
+            ));
+        }
+        if sampling.density_histogram.is_some() && !kind.has_volume_moves() {
+            return Err(format!(
+                "Error DensityHistogram !!! Needs volume changes (NPT or Gibbs), not {kind}"
+            ));
         }
         Ok(())
     }
@@ -1217,19 +1222,7 @@ impl SimulationInput {
                 }
             }
         }
-        for (used, keys) in [
-            (input.write_widom, &["WriteWidom", "WidomFrequency"][..]),
-            (input.write_radial, &["WriteRadial", "RadialFrequency"][..]),
-            (
-                input.write_radial_long,
-                &["WriteRadialLong", "RadialLongFrequency"][..],
-            ),
-            (
-                input.write_density_histogram,
-                &["WriteDensityHistogram", "DensityHistogramFrequency"][..],
-            ),
-            (!input.initialize_from_scratch, &["RestartFile"][..]),
-        ] {
+        for (used, keys) in [(!input.initialize_from_scratch, &["RestartFile"][..])] {
             if !used {
                 for key in keys {
                     value

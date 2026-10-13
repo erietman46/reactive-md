@@ -10,8 +10,10 @@
     "ProductionSamples": { "Frequency": 1 },
     "Trajectory": { "Frequency": 1 }
   },
+  "Sampling": {
+    "Widom": {}
+  },
   "InitialBox1Fraction": 0.945,
-  "WriteWidom": true,
   "GibbsVolumeChangeProbability": 0.01,
   "GibbsMaximumVolumeChange": 100.0,
   "GibbsSwapProbability": 0.0,

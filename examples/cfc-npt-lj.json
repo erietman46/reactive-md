@@ -11,7 +11,9 @@
     "ProductionSamples": { "Frequency": 1 },
     "Trajectory": { "Frequency": 1 }
   },
-  "WriteWidom": true,
+  "Sampling": {
+    "Widom": {}
+  },
   "CFC": {
     "LambdaProbability": 0.17,
     "HybridProbability": 0.02,

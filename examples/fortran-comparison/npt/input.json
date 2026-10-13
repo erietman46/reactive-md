@@ -14,8 +14,10 @@
     "ProductionSamples": { "Frequency": 1 },
     "Trajectory": { "Frequency": 10 }
   },
-  "WriteWidom": true,
-  "WriteDensityHistogram": true,
+  "Sampling": {
+    "Widom": {},
+    "DensityHistogram": {}
+  },
   "Systems": [
     {
       "BoxLengths": [30.24, 30.24, 30.24],

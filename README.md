@@ -24,7 +24,7 @@ heat exchange (eHEX), as LAMMPS `fix viscosity` and `fix ehex`. Equilibrium
 NVE and NVT runs sample the mean squared displacements of
 self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
-ordern` (`WriteDiffusion`).
+ordern` (`Sampling.Diffusion`).
 Chemical reactions run as trial moves (`ReactionProbability`): the
 reaction ensemble, alone or combined with the Gibbs ensemble, as in
 the code of Polat et al. for the NO2/N2O4 dimerization
@@ -230,7 +230,7 @@ isolated-molecule partition function without its translational part,
 `Lambda_i` the de Broglie wavelength in A) at `ExternalTemperature`: it
 sets the ideal-gas equilibrium constant `K_IG = prod_i (q_i /
 Lambda_i^3)^nu_i`. Polat et al. fit NO2 and N2O4 as `LnQ = 110983.613 /
-T + 16.403` and `228591.177 / T + 23.218`. With `WriteWidom` the
+T + 16.403` and `228591.177 / T + 23.218`. With `Sampling.Widom` the
 chemical potential `mu_<name>_K` includes `-kT LnQ`, and the `widom`
 table adds `sum_nu_mu_reaction<r>_K`, `sum_i nu_i mu_i` per box (0 at
 chemical equilibrium). The move counts are the `reaction_<r>` rows of
@@ -406,24 +406,34 @@ present; `{}` takes the defaults:
 | `ProductionSamples.Frequency` | off, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `Trajectory.Frequency`, `File`, `Unwrapped` | off, 1, `traject.xyz`, `true` | the movie file (per box with `_1`/`_2` in Gibbs; unwrapped positions, position + L x image) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
 
-The samplers have a switch and a frequency:
+The `Sampling` block: a sampler runs when its block is present (`{}`
+takes its defaults); the averages always run:
 
-| Key | Default | Output |
-|-----|---------|--------|
-| (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
-| `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
-| `WriteRadial`, `RadialFrequency` | `false`, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
-| `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
-| `WriteDensityHistogram`, `DensityHistogramFrequency` | `false`, 1 | `density_histogram` of every box (NPT, Gibbs) |
-| `WriteDiffusion`, `DiffusionFrequency` | `false`, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics); one sample every N time steps, the shortest lag |
-| `OrderNBlocks`, `OrderNBlockElements` | 10, 10 | the order-n blocks and their elements (at least 2): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
+```json
+"Sampling": {
+  "Averages": { "Frequency": 1 },
+  "Widom": { "Frequency": 1 },
+  "Radial": { "Frequency": 1 },
+  "RadialLong": { "Frequency": 1 },
+  "DensityHistogram": { "Frequency": 1 },
+  "Diffusion": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 }
+}
+```
+
+| Block | Default | Output |
+|-------|---------|--------|
+| `Averages` | always, 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
+| `Widom` | off, 1 | `widom`: the chemical potential per component |
+| `Radial` | off, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
+| `RadialLong` | off, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
+| `DensityHistogram` | off, 1 | `density_histogram` of every box (NPT, Gibbs) |
+| `Diffusion` | off, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics); one sample every N time steps, the shortest lag; `OrderNBlocks` and `OrderNBlockElements` (10, 10; at least 2 elements): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
 
 A run has two stages, the equilibration and the production; each counts
 its cycles from 0 and writes its own files, `<name>.equilibration.csv`
 and `<name>.production.csv` (the `equilibration/<name>` and
-`production/<name>` groups of `output.h5`). The samplers (`averages` and
-below) and the NEMD sample each stage on its own, every
-`<Name>Frequency`-th cycle of it. A frequency above the number of
+`production/<name>` groups of `output.h5`). The samplers and the NEMD
+sample each stage on its own, every `Frequency`-th cycle of it. A frequency above the number of
 production cycles is an error (the sampler would never sample); an
 equilibration shorter than a frequency writes no equilibration table of
 that sampler. The trajectory counts the cycles of the whole

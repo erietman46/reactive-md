@@ -271,10 +271,6 @@ fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),
         (
-            r#"{ "NumberOfEquilibrationCycles": 1001 }"#,
-            "Error NumberOfEquilibrationCycles !!!",
-        ),
-        (
             r#"{ "EquilibrationFrequency": 0 }"#,
             "Error EquilibrationFrequency !!!",
         ),
@@ -307,12 +303,12 @@ fn every_check_names_its_key() {
             "Error WriteDensityHistogram !!!",
         ),
         (
-            r#"{ "AveragesFrequency": 901 }"#,
-            "Error AveragesFrequency !!! 901 is more than the 900 production cycles",
+            r#"{ "AveragesFrequency": 1001 }"#,
+            "Error AveragesFrequency !!! 1001 is more than the 1000 production cycles",
         ),
         (
-            r#"{ "WriteWidom": true, "WidomFrequency": 1000 }"#,
-            "Error WidomFrequency !!! 1000 is more than the 900",
+            r#"{ "WriteWidom": true, "WidomFrequency": 1001 }"#,
+            "Error WidomFrequency !!! 1001 is more than the 1000",
         ),
         (
             r#"{ "WriteRadial": true, "RadialFrequency": 5000 }"#,
@@ -552,12 +548,6 @@ fn nemd_and_the_rescaling_are_checked() {
                 r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 4 } } ] }"#,
             ),
             "Error NumberOfSlabs !!!",
-        ),
-        (
-            md_with(
-                r#"{ "NumberOfEquilibrationCycles": 1000, "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }"#,
-            ),
-            "Error Nemd !!! Measures in the production cycles",
         ),
     ] {
         expect_error(&text, needle);

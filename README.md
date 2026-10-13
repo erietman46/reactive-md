@@ -87,7 +87,7 @@ amu. The smallest input:
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
-| `NumberOfCycles` | required | at least 100, the equilibration included; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
+| `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles (molecular dynamics) |
@@ -223,9 +223,9 @@ and `<name>.production.csv` (the `equilibration/<name>` and
 `production/<name>` groups of `output.h5`). The samplers (`averages` and
 below) and the NEMD sample each stage on its own, every
 `<Name>Frequency`-th cycle of it. A frequency above the number of
-production cycles is an error (the sampler would never sample); a stage
-shorter than a frequency (or a run without production) writes no table
-of that sampler for it. The trajectory counts the cycles of the whole
+production cycles is an error (the sampler would never sample); an
+equilibration shorter than a frequency writes no equilibration table of
+that sampler. The trajectory counts the cycles of the whole
 run.
 
 `input.schema.json` (JSON Schema, generated from the input structs)

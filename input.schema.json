@@ -95,7 +95,7 @@
       "default": "List"
     },
     "NumberOfCycles": {
-      "description": "The length of the run in cycles (at least 100). A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
+      "description": "The production cycles (at least 100); the equilibration cycles\nrun before them, on top of this number. A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
       "type": "integer",
       "format": "uint",
       "minimum": 0

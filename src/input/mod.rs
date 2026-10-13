@@ -76,7 +76,8 @@ pub struct SimulationInput {
     pub ensemble: EnsembleKind,
     /// The temperature in Kelvin, one for all boxes.
     pub external_temperature: f64,
-    /// The length of the run in cycles (at least 100). A MonteCarlo
+    /// The production cycles (at least 100); the equilibration cycles
+    /// run before them, on top of this number. A MonteCarlo
     /// cycle is max(20, number of particles) trial moves; a
     /// MolecularDynamics cycle is one time step.
     pub number_of_cycles: usize,
@@ -400,6 +401,11 @@ fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
 }
 
 impl SimulationInput {
+    /// The cycles of the whole run: the equilibration, then the production.
+    pub fn total_cycles(&self) -> usize {
+        self.number_of_equilibration_cycles + self.number_of_cycles
+    }
+
     /// The JSON schema of `input.json`, pretty printed.
     ///
     /// # Panics
@@ -457,9 +463,6 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
-        if self.number_of_equilibration_cycles > self.number_of_cycles {
-            return Err("Error NumberOfEquilibrationCycles !!! At most NumberOfCycles".to_string());
-        }
         if md {
             let dt = self.time_step.ok_or_else(|| {
                 "Error TimeStep !!! Molecular dynamics needs the time step in fs".to_string()
@@ -480,7 +483,7 @@ impl SimulationInput {
             if !md {
                 return Err("Error Nemd !!! Needs molecular dynamics".to_string());
             }
-            nemd.validate(self.number_of_cycles - self.number_of_equilibration_cycles)?;
+            nemd.validate(self.number_of_cycles)?;
         }
         for (key, frequency) in [
             ("RescaleFrequency", self.rescale_frequency),
@@ -502,10 +505,9 @@ impl SimulationInput {
             }
         }
         // A sampler that never samples in the production reports zeros
-        // (averages) or NaN. A run without production (equilibration
-        // only) writes no production tables; an equilibration shorter
-        // than a frequency just skips that sampler's equilibration table.
-        let production = self.number_of_cycles - self.number_of_equilibration_cycles;
+        // (averages) or NaN; an equilibration shorter than a frequency
+        // just skips that sampler's equilibration table.
+        let production = self.number_of_cycles;
         for (on, key, frequency) in [
             (true, "AveragesFrequency", self.averages_frequency),
             (self.write_widom, "WidomFrequency", self.widom_frequency),

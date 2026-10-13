@@ -179,7 +179,7 @@ mod tests {
         };
         // Exactly on target: the step stays, the window restarts.
         set(&mut s, 65, 100 + 1);
-        s.systems[0].hybrid_mc.window = [65 * 101, 100 * 101];
+        s.systems[0].hybrid_mc.set_window(65 * 101, 100 * 101);
         s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].hybrid_mc.max_step, 2.0);
         assert_eq!(s.systems[0].hybrid_mc.adjustments, 1);

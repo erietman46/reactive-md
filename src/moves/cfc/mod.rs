@@ -151,7 +151,7 @@ impl Fractional {
             histogram: vec![0.0; WEIGHT_BLOCKS * bins],
             fmod,
             // These count the trials and hold the lambda step; their
-            // `probability` is not read: the CFC settings
+            // `weight` is not read: the CFC settings
             // (`Cfc::lambda_probability`, `Cfc::hybrid_probability`)
             // weigh the moves.
             lambda_move: TrialMove::new(1.0, max_lambda_change),

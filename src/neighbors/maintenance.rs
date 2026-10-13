@@ -33,7 +33,7 @@ impl System {
     /// list radius, so switching between them does not force a rebuild;
     /// a molecular dynamics run uses its skin instead.
     pub fn list_delta(&self) -> f64 {
-        let translation = if self.translation.probability > 0.0 {
+        let translation = if self.translation.weight > 0.0 {
             self.translation.max_step
         } else {
             0.0

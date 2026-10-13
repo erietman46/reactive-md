@@ -75,7 +75,7 @@ mod tests {
         // put. No translations, as in a molecular dynamics run: the
         // list skin follows the drift of the time steps alone.
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
-        s.systems[0].translation.probability = 0.0;
+        s.systems[0].translation.weight = 0.0;
         s.init_velocities();
         s.systems[0].compute_forces();
         let e0 = s.systems[0].total_energy();

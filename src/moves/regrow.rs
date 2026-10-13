@@ -19,7 +19,7 @@ use crate::system::Ensemble;
 impl Ensemble {
     /// Regrow a random particle anywhere in its box.
     pub fn regrow(&mut self) {
-        let Some((isys, ipart)) = self.select_particle_by(|s| s.regrow.probability) else {
+        let Some((isys, ipart)) = self.select_particle_by(|s| s.regrow.weight) else {
             return;
         };
         let species = self.systems[isys].particles[ipart].species;
@@ -60,7 +60,7 @@ mod tests {
     fn the_bookkeeping_counts_every_trial_and_keeps_the_particles_in_the_box() {
         // No particle, or no regrow weight: nothing to do.
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 1);
-        s.systems[0].regrow.probability = 1.0;
+        s.systems[0].regrow.weight = 1.0;
         s.regrow();
         assert_eq!(s.systems[0].regrow.attempted, 0);
         let mut s = ensemble(&[lj()], &[&[8]], 8.0, 1.0, 1);
@@ -69,7 +69,7 @@ mod tests {
         // One free particle lands anywhere: every trial is accepted, the
         // images never change.
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 3);
-        s.systems[0].regrow.probability = 1.0;
+        s.systems[0].regrow.weight = 1.0;
         let image = s.systems[0].particles[0].image;
         let (mut far, mut last) = (0, s.systems[0].particles[0].position);
         for _ in 0..1000 {
@@ -92,7 +92,7 @@ mod tests {
         // in box 2: only box 1 regrows.
         let mut s = ensemble(&[lj()], &[&[10], &[30]], 10.0, 1.0, 1);
         for sys in &mut s.systems {
-            sys.regrow.probability = 1.0;
+            sys.regrow.weight = 1.0;
         }
         for _ in 0..4000 {
             s.regrow();
@@ -100,7 +100,7 @@ mod tests {
         let share = s.systems[0].regrow.attempted as f64 / 4000.0;
         assert!((share - 0.25).abs() < 0.03, "{share}");
         let in_box_2 = s.systems[1].regrow.attempted;
-        s.systems[1].regrow.probability = 0.0;
+        s.systems[1].regrow.weight = 0.0;
         for _ in 0..100 {
             s.regrow();
         }
@@ -113,7 +113,7 @@ mod tests {
         // The Kick potentials check the coordination trial of a regrow.
         for (name, component, temp) in all_potentials() {
             let mut s = ensemble(&[component], &[&[25]], 14.0, temp, 3);
-            s.systems[0].regrow.probability = 1.0;
+            s.systems[0].regrow.weight = 1.0;
             for _ in 0..3000 {
                 s.regrow();
             }
@@ -133,7 +133,7 @@ mod tests {
                 let what = format!("{name}, box {box_len}");
                 let mut s = ensemble(std::slice::from_ref(&component), &[&[n]], box_len, temp, 11);
                 let sys = &mut s.systems[0];
-                sys.regrow.probability = 1.0;
+                sys.regrow.weight = 1.0;
                 sys.translation.max_step = 0.5;
                 for _ in 0..4 {
                     for _ in 0..5_000 {
@@ -169,7 +169,7 @@ mod tests {
                 / midpoint_integral(&mut weight, 0.0, far);
 
             let mut s = ensemble(&[component], &[&[2]], box_len, temp, 7);
-            s.systems[0].regrow.probability = 1.0;
+            s.systems[0].regrow.weight = 1.0;
             let (mut inside, mut total) = (0.0, 0.0);
             for step in 0..steps {
                 s.regrow();

@@ -823,7 +823,7 @@ fn reactions_are_built_in_component_order_and_checked() {
     assert_eq!(ens.ln_q, vec![1.0, 3.0]);
     assert_eq!(ens.reactions.len(), 1);
     assert_eq!(ens.reactions[0].stoichiometry, vec![-2, 1]);
-    assert_eq!(ens.reactions[0].trial.probability, 0.1);
+    assert_eq!(ens.reactions[0].trial.weight, 0.1);
     let record = s.input.record(1);
     assert!(record.contains("ReactionProbability") && record.contains("Stoichiometry"));
     // Off: no reaction in the record.

@@ -13,21 +13,21 @@ pub fn translation_factor(beta: f64, u_old: f64, u_new: f64) -> f64 {
 }
 
 impl Ensemble {
-    /// A random particle `(box, index)`, each weighted by `probability`
+    /// A random particle `(box, index)`, each weighted by `box_weight`
     /// of its box: uniform over all particles when the boxes have equal
-    /// probabilities (`mc.f`). `None` without a candidate.
+    /// weights (`mc.f`). `None` without a candidate.
     pub(crate) fn select_particle_by(
         &mut self,
-        probability: impl Fn(&System) -> f64,
+        box_weight: impl Fn(&System) -> f64,
     ) -> Option<(usize, usize)> {
-        let pmax = self.systems.iter().map(&probability).fold(0.0, f64::max);
-        let weight = |s: &System| probability(s) / pmax;
+        let pmax = self.systems.iter().map(&box_weight).fold(0.0, f64::max);
+        let weight = |s: &System| box_weight(s) / pmax;
         let total: f64 = self
             .systems
             .iter()
             .map(|s| weight(s) * s.npart() as f64)
             .sum();
-        // NaN when every probability is 0.
+        // NaN when every weight is 0.
         if total.is_nan() || total <= 0.0 {
             return None;
         }
@@ -86,7 +86,7 @@ impl Ensemble {
                 return self.cfc_translation();
             }
         }
-        let Some((isys, ipart)) = self.select_particle_by(|s| s.translation.probability) else {
+        let Some((isys, ipart)) = self.select_particle_by(|s| s.translation.weight) else {
             return;
         };
         let delta = self.systems[isys].translation.max_step;
@@ -198,7 +198,7 @@ mod tests {
         let share = s.systems[0].translation.attempted as f64 / 4000.0;
         assert!((share - 0.25).abs() < 0.03, "{share}");
         let in_box_2 = s.systems[1].translation.attempted;
-        s.systems[1].translation.probability = 0.0;
+        s.systems[1].translation.weight = 0.0;
         for _ in 0..100 {
             s.translation();
         }

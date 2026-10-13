@@ -50,7 +50,7 @@ pub const MIN_TRIALS: u64 = 5000;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrialMove {
     /// The relative weight in the move selection (0: off).
-    pub probability: f64,
+    pub weight: f64,
     /// The maximum step.
     pub max_step: f64,
     /// The accepted trials of the run.
@@ -59,38 +59,47 @@ pub struct TrialMove {
     pub attempted: u64,
     /// The step adjustments of the run.
     pub adjustments: u64,
-    /// Accepted and attempted trials since the last step adjustment.
-    window: [u64; 2],
+    /// The accepted trials since the last step adjustment.
+    window_accepted: u64,
+    /// The attempted trials since the last step adjustment.
+    window_attempted: u64,
 }
 
 impl TrialMove {
-    /// A move of weight `probability` and maximum step `max_step`, no
+    /// A move of weight `weight` and maximum step `max_step`, no
     /// trials yet.
-    pub fn new(probability: f64, max_step: f64) -> TrialMove {
+    pub fn new(weight: f64, max_step: f64) -> TrialMove {
         TrialMove {
-            probability,
+            weight,
             max_step,
             accepted: 0,
             attempted: 0,
             adjustments: 0,
-            window: [0; 2],
+            window_accepted: 0,
+            window_attempted: 0,
         }
+    }
+
+    /// Set the counts of the adjustment window (tests).
+    #[cfg(test)]
+    pub(crate) fn set_window(&mut self, accepted: u64, attempted: u64) {
+        (self.window_accepted, self.window_attempted) = (accepted, attempted);
     }
 
     /// Count one trial.
     pub fn record(&mut self, accepted: bool) {
         self.attempted += 1;
-        self.window[1] += 1;
+        self.window_attempted += 1;
         if accepted {
             self.accepted += 1;
-            self.window[0] += 1;
+            self.window_accepted += 1;
         }
     }
 
     /// Clear the counts, keeping the weight and the step (the start of
     /// the production).
     pub fn reset_counts(&mut self) {
-        *self = TrialMove::new(self.probability, self.max_step);
+        *self = TrialMove::new(self.weight, self.max_step);
     }
 
     /// The accepted fraction of the trials (0 without trials).
@@ -109,11 +118,11 @@ impl TrialMove {
     /// acceptance over `target`, clamped to `[0.5, 2]` and capped at
     /// `cap`, once the window holds more than `min_trials` trials.
     pub fn adjust_towards(&mut self, target: f64, min_trials: u64, cap: f64) {
-        if self.window[1] > min_trials {
-            let acceptance = self.window[0] as f64 / self.window[1] as f64;
+        if self.window_attempted > min_trials {
+            let acceptance = self.window_accepted as f64 / self.window_attempted as f64;
             let factor = (acceptance / target).clamp(0.5, 2.0);
             self.max_step = (factor * self.max_step).min(cap);
-            self.window = [0; 2];
+            (self.window_accepted, self.window_attempted) = (0, 0);
             self.adjustments += 1;
         }
     }
@@ -151,23 +160,15 @@ impl Ensemble {
     /// translations, the regrows, the reactions, then the CFC moves.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
-        let volume = (0..n).map(|b| {
-            (
-                Move::VolumeChange(b),
-                self.systems[b].volume_change.probability,
-            )
-        });
-        let hybrid = (0..n).map(|b| (Move::HybridMc(b), self.systems[b].hybrid_mc.probability));
-        let translation: f64 = self.systems.iter().map(|s| s.translation.probability).sum();
-        let regrow: f64 = self.systems.iter().map(|s| s.regrow.probability).sum();
+        let volume = (0..n).map(|b| (Move::VolumeChange(b), self.systems[b].volume_change.weight));
+        let hybrid = (0..n).map(|b| (Move::HybridMc(b), self.systems[b].hybrid_mc.weight));
+        let translation: f64 = self.systems.iter().map(|s| s.translation.weight).sum();
+        let regrow: f64 = self.systems.iter().map(|s| s.regrow.weight).sum();
         volume
             .chain(hybrid)
-            .chain([(
-                Move::GibbsVolumeChange,
-                self.gibbs_volume_change.probability,
-            )])
+            .chain([(Move::GibbsVolumeChange, self.gibbs_volume_change.weight)])
             .chain([
-                (Move::GibbsSwap, self.gibbs_swap.probability),
+                (Move::GibbsSwap, self.gibbs_swap.weight),
                 (Move::Translation, translation),
                 (Move::Regrow, regrow),
             ])
@@ -175,7 +176,7 @@ impl Ensemble {
                 self.reactions
                     .iter()
                     .enumerate()
-                    .map(|(r, reaction)| (Move::Reaction(r), reaction.trial.probability)),
+                    .map(|(r, reaction)| (Move::Reaction(r), reaction.trial.weight)),
             )
             .chain(
                 [
@@ -280,17 +281,20 @@ mod tests {
             (6000, 1.0),
         ] {
             let mut m = TrialMove::new(1.0, 0.5);
-            m.window = [accepted, 6000];
+            m.set_window(accepted, 6000);
             m.adjust(10.0);
             assert!((m.max_step - expected).abs() < 1e-12, "{accepted}");
-            assert_eq!((m.window, m.adjustments), ([0; 2], 1));
+            assert_eq!(
+                (m.window_accepted, m.window_attempted, m.adjustments),
+                (0, 0, 1)
+            );
         }
         // Not before the window is full; capped.
         let mut m = TrialMove::new(1.0, 0.5);
-        m.window = [0, MIN_TRIALS];
+        m.set_window(0, MIN_TRIALS);
         m.adjust(10.0);
         assert_eq!(m.max_step, 0.5);
-        m.window = [6000, 6000];
+        m.set_window(6000, 6000);
         m.adjust(0.7);
         assert_eq!(m.max_step, 0.7);
     }
@@ -309,12 +313,12 @@ mod tests {
     #[test]
     fn the_selection_follows_the_normalized_weights() {
         let mut ens = ensemble(&[lj()], &[&[4], &[4]], 10.0, 1.0, 5);
-        ens.systems[0].translation.probability = 1.0;
-        ens.systems[1].translation.probability = 1.0;
-        ens.systems[0].hybrid_mc.probability = 0.5;
-        ens.gibbs_volume_change.probability = 0.5;
-        ens.gibbs_swap.probability = 0.5;
-        ens.systems[1].regrow.probability = 0.5;
+        ens.systems[0].translation.weight = 1.0;
+        ens.systems[1].translation.weight = 1.0;
+        ens.systems[0].hybrid_mc.weight = 0.5;
+        ens.gibbs_volume_change.weight = 0.5;
+        ens.gibbs_swap.weight = 0.5;
+        ens.systems[1].regrow.weight = 0.5;
         let mut counts = [0usize; 5];
         for _ in 0..30_000 {
             match ens.select_move().unwrap() {
@@ -341,7 +345,7 @@ mod tests {
         }
         // No weight, no move.
         let mut none = ensemble(&[lj()], &[&[4]], 10.0, 1.0, 5);
-        none.systems[0].translation.probability = 0.0;
+        none.systems[0].translation.weight = 0.0;
         assert_eq!(none.select_move(), None);
     }
 

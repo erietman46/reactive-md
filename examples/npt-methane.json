@@ -1,0 +1,31 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Description": "Brick-CFCMC EXAMPLES/NPT_Ensemble/Example_1_Methane: liquid methane (TraPPE united atom, 148 K, 3.73 A) in NPT at 175 K and 27.93 bar, 400 molecules, cut-off 14 A with tail corrections (Brick weights: 95 translations, 5 volume changes)",
+  "Ensemble": "NPT",
+  "ExternalTemperature": 175.0,
+  "NumberOfCycles": 20000,
+  "NumberOfEquilibrationCycles": 5100,
+  "TailCorrections": true,
+  "WriteWidom": true,
+  "Systems": [
+    {
+      "BoxLengths": [30.0, 30.0, 30.0],
+      "ExternalPressure": 2793000.0,
+      "TranslationProbability": 0.95,
+      "MaximumDisplacement": 0.6,
+      "VolumeChangeProbability": 0.05,
+      "MaximumVolumeChange": 80.0
+    }
+  ],
+  "Components": [
+    {
+      "Name": "CH4",
+      "Mass": 16.042,
+      "CreateNumberOfMolecules": 400,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": { "Epsilon": 148.0, "Sigma": 3.73, "Cutoff": 14.0 }
+      }
+    }
+  ]
+}

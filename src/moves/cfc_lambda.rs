@@ -17,9 +17,9 @@
 //! | hybrid, `Reaction` | `< SwapSwitch` | reactants replaced by products (or back) at random positions | `RXMC_hybrid.f` |
 //! | hybrid, `Reaction` | `> ChangeSwitch` | identity change: the group becomes whole, whole molecules of the other side fractional | `RXMC_hybrid.f` |
 //!
-//! `lambda_LJ` is 0 in the first of the `LambdaBins` bins, 1 in the last
-//! and linear between (`interactionlambda.f` with `LambdaSwitch` at the
-//! last bin: Lennard-Jones only). A weight function `W(bin, box, step)`
+//! `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins, then
+//! `(lambda - 1/N) / (1 - 1/N)` up to 1 at `lambda = 1`
+//! (`interactionlambda.f` with `LambdaSwitch = 1`: Lennard-Jones only). A weight function `W(bin, box, step)`
 //! biases the moves towards a flat `p(lambda)`; the Wang-Landau scheme
 //! builds it in the equilibration (`W -= Fmod` at the state after every
 //! CFC move; once the histogram is flat, `Fmod /= Fred`), and the
@@ -137,10 +137,11 @@ impl Fractional {
     }
 
     /// The interaction scale `lambda_LJ` of `lambda`: 0 in the first
-    /// bin, 1 in the last, linear between.
+    /// bin, then linear up to 1 at `lambda = 1` (`interactionlambda.f`,
+    /// `LambdaSwitch = 1`).
     pub fn lambda_lj(&self, lambda: f64) -> f64 {
         let n = self.bins as f64;
-        ((lambda - 1.0 / n) / (1.0 - 2.0 / n)).clamp(0.0, 1.0)
+        ((lambda - 1.0 / n) / (1.0 - 1.0 / n)).clamp(0.0, 1.0)
     }
 
     /// The (box, step) blocks of the weight function it visits among
@@ -882,10 +883,11 @@ mod tests {
     }
 
     #[test]
-    fn lambda_lj_is_zero_in_the_first_bin_and_one_in_the_last() {
+    fn lambda_lj_is_zero_in_the_first_bin_and_one_at_lambda_one() {
         let f = Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.1, 0.0);
-        assert_eq!((f.lambda_lj(0.05), f.lambda_lj(0.95)), (0.0, 1.0));
-        assert!((f.lambda_lj(0.5) - 0.5).abs() < 1e-12);
+        assert_eq!((f.lambda_lj(0.05), f.lambda_lj(1.0)), (0.0, 1.0));
+        assert!((f.lambda_lj(0.55) - 0.5).abs() < 1e-12);
+        assert!((f.lambda_lj(0.95) - 17.0 / 18.0).abs() < 1e-12);
         assert_eq!((f.bin(0.0), f.bin(0.999), f.bin(1.0)), (0, 9, 9));
         assert_eq!(f.lambda_lj(f.lambda), 0.0, "starts without interaction");
     }

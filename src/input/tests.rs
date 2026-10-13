@@ -691,6 +691,10 @@ fn example_inputs_validate() {
         ),
         ("cfc-npt-lj", include_str!("../../examples/cfc-npt-lj.json")),
         (
+            "npt-methane",
+            include_str!("../../examples/npt-methane.json"),
+        ),
+        (
             "cfc-npt-lj-dense",
             include_str!("../../examples/cfc-npt-lj-dense.json"),
         ),

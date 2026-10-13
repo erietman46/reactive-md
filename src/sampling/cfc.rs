@@ -8,8 +8,8 @@
 //!   its (box, step) block.
 //! - `cfc`: per group and box the chemical potentials of the Brick
 //!   manual (Eqs. 6.17, 6.84, 6.105-6.106), `p(1)` and `p(0)` the
-//!   unbiased probabilities of the last and the first bin (lambda_LJ 1
-//!   and 0), `<>` the averages over the samples, the de Broglie volume
+//!   unbiased probabilities of the last and the first bin (lambda_LJ
+//!   near 1 and 0, as in Brick), `<>` the averages over the samples, the de Broglie volume
 //!   taken into `LnQ` as in the `widom` table (the averages reweighted
 //!   by `exp(-W)`, see `Ensemble::sample_weight`):
 //!   - `NVT`, `Gibbs`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K =

@@ -244,8 +244,10 @@ R0 = 1 / ((r / sigma)^6 + alpha (1 - lambda_LJ))
 U  = lambda_LJ 4 eps [R0 (R0 - 1) - R0(rcut) (R0(rcut) - 1)]
 ```
 
-(`TailCorrections`: no `R0(rcut)` shift.) `lambda_LJ` is 0 in the first of the `LambdaBins` bins of `lambda`, 1
-in the last and linear between. Two fractional molecules interact at the
+(`TailCorrections`: no `R0(rcut)` shift.) `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins of
+`lambda`, then `(lambda - 1/N) / (1 - 1/N)` up to 1 at `lambda = 1`
+(Brick `interactionlambda.f` with `LambdaSwitch = 1`; Brick's `dU/dlambda`
+path, `(20/9) lambda` up to 1 at 0.5, is not ported). Two fractional molecules interact at the
 product of their scales. Fractional molecules are kept out of the whole
 ones: the counts, densities, coordinate files and restarts hold the whole
 molecules only (a run places its fractional groups anew, `lambda` in the

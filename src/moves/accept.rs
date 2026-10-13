@@ -5,6 +5,9 @@ use rand::RngExt;
 /// Test acceptance of a trial move; draw a random number for this.
 ///
 /// Returns true when the trial move with Boltzmann `factor` is accepted.
+/// A factor above 1 is accepted and one below `1e-10` rejected without
+/// a draw, as in `accept.f`: the random stream stays that of the
+/// FORTRAN code.
 pub fn accept<R: RngExt + ?Sized>(rng: &mut R, factor: f64) -> bool {
     if factor > 1.0 {
         true

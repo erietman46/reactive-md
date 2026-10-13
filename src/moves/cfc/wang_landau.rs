@@ -29,6 +29,8 @@ impl Ensemble {
             return;
         };
         let f = &mut self.fractionals[g];
+        // A modification this small no longer changes the weights:
+        // Brick stops updating (`IF(Fmod(Ifrac).LT.1.0D-6) RETURN`).
         if f.fmod < 1e-6 {
             return;
         }

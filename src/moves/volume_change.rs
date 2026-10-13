@@ -8,7 +8,9 @@ use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
 /// Acceptance rule of a volume change of a box with `npart` particles
-/// (uniform in V): `exp(-beta (dU + P dV) + N ln(V_new / V_old))`.
+/// (uniform in V): `exp(-beta (dU + P dV) + N ln(V_new / V_old))`,
+/// written with `N ln(V_new / V_old) / beta` inside the bracket as in
+/// `volume_npt.f` (the NPT algorithm of Frenkel and Smit).
 #[inline]
 pub fn volume_change_factor(
     beta: f64,

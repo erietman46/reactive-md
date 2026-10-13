@@ -34,6 +34,8 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
         .sum::<f64>()
         * h;
     let ln_a = rho.ln() + shift + sum.ln();
+    // Beyond ln a = 600 the fraction is 1 to machine precision (1 -
+    // O(a^-1/2)), and exp(ln a) overflows from ln a = 709 on.
     if ln_a > 600.0 {
         return 1.0;
     }

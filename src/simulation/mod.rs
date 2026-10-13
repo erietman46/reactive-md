@@ -206,6 +206,8 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
 fn samples_columns(ens: &Ensemble) -> Vec<report::BoxColumn> {
     let mut columns: Vec<report::BoxColumn> = vec![
         ("density_box{}_kg_per_m3", |_, s| s.density()),
+        // An empty box (energy 0) divides by 0.5, not 0, as `mc.f`
+        // does (`Max(0.5d0, Dble(Npbox))`).
         ("energy_per_particle_box{}_K", |_, s| {
             s.etotal / 0.5f64.max(s.npart() as f64)
         }),
@@ -464,6 +466,7 @@ fn end_tables(
             let nemd_tables = nemd.tables(&ens.systems[0]);
             if stage == Stage::Production {
                 report::header("NEMD");
+                // The `nemd` table (the result row); 0 is the profile.
                 report::print_row_table(&nemd_tables[1].1);
             }
             tables.extend(

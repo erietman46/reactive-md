@@ -92,7 +92,6 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         .collect();
     if let Some(cfc) = &input.cfc {
         let wang_landau = cfc.wang_landau.then_some(WangLandau {
-            modification: cfc.wang_landau_modification,
             reduction: cfc.wang_landau_reduction,
             flatness: cfc.wang_landau_flatness,
         });

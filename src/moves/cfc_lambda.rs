@@ -45,12 +45,17 @@ pub enum FractionalKind {
     Reaction(usize),
 }
 
-/// The settings of the Wang-Landau scheme (Brick `Fmod`, `Fred`,
-/// `Flatc`).
+/// The settings of the Wang-Landau scheme (Brick `Fred`, `Flatc`); the
+/// modification itself (Brick `Fmod`) is the `fmod` of every fractional
+/// group, which starts at `WangLandauModification` and shrinks on its
+/// own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WangLandau {
-    pub modification: f64,
+    /// The factor the modification of a group is divided by once its
+    /// histogram is flat.
     pub reduction: f64,
+    /// The flatness criterion: a histogram is flat once the spread of
+    /// its visits (max - min) is below this fraction of their mean.
     pub flatness: f64,
 }
 
@@ -870,7 +875,6 @@ mod tests {
             swap_switch: 0.3,
             change_switch: 0.7,
             wang_landau: Some(WangLandau {
-                modification: 0.1,
                 reduction: 4.0,
                 flatness: 0.2,
             }),

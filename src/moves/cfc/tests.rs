@@ -95,7 +95,7 @@ fn every_move_keeps_the_running_state(tail: bool) {
     assert_eq!(ens.systems[0].has_tail(), tail);
     ens.gibbs_volume_change.max_step = 30.0;
     ens.systems[0].volume_change.max_step = 30.0;
-    ens.systems[0].pressure = 1.0e-3;
+    ens.systems[0].external_pressure = 1.0e-3;
     let atoms = |ens: &Ensemble| -> usize {
         ens.systems
             .iter()

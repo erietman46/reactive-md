@@ -57,7 +57,7 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
         sys.max_walk_level = input.max_walk_level;
-        sys.pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
+        sys.external_pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
         sys.translation = TrialMove::new(
             s.translation_probability,
             s.maximum_displacement.unwrap_or(0.0),

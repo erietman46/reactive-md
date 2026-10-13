@@ -55,7 +55,7 @@ impl Ensemble {
             self.beta,
             sys.etotal,
             u_new,
-            sys.pressure,
+            sys.external_pressure,
             vol_old,
             vol_new,
             sys.nscaled(),
@@ -133,7 +133,7 @@ mod tests {
             let mut s = ensemble(&[component], &[&[30]], 16.0, temp, 5);
             s.systems[0].translation.max_step = 0.8;
             s.systems[0].volume_change.max_step = 150.0;
-            s.systems[0].pressure = 1.5;
+            s.systems[0].external_pressure = 1.5;
             for _ in 0..300 {
                 for _ in 0..10 {
                     s.translation();
@@ -152,7 +152,7 @@ mod tests {
         // P(V) ~ V^N exp(-beta P V), so <V> = (N + 1) / (beta P).
         let (n, temp, mean_v) = (30, 1.0e6, 1.0e5_f64);
         let mut s = ensemble(&[lj()], &[&[n]], mean_v.cbrt(), temp, 3);
-        s.systems[0].pressure = (n + 1) as f64 * temp / mean_v;
+        s.systems[0].external_pressure = (n + 1) as f64 * temp / mean_v;
         s.systems[0].volume_change.max_step = 3.0e4;
         let (mut sum, mut count) = (0.0, 0.0);
         for step in 0..200_000 {

@@ -78,8 +78,9 @@ pub struct System {
     /// policy ([`System::verlet_policy`]) and the time steps track the
     /// net displacements since the rebuild.
     pub md_skin: Option<f64>,
-    /// The pressure of the volume changes in Kelvin / Angstrom^3.
-    pub pressure: f64,
+    /// The external pressure of the volume changes in Kelvin /
+    /// Angstrom^3 (`ExternalPressure`).
+    pub external_pressure: f64,
     /// The moves within this box.
     pub translation: TrialMove,
     /// The regrow of a particle anywhere in this box (no step).
@@ -134,7 +135,7 @@ impl System {
             force: Vec::new(),
             md_drift: 0.0,
             md_skin: None,
-            pressure: 0.0,
+            external_pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
             regrow: TrialMove::new(0.0, 0.0),
             hybrid_mc: TrialMove::new(0.0, 0.0),

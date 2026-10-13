@@ -554,7 +554,7 @@ fn trajectory(
         ens.systems[b].ensure_neighbor_list(0.5);
     }
     ens.systems[0].volume_change.max_step = 600.0;
-    ens.systems[0].pressure = crate::units::pressure_pa_to_kelvin_per_a3(1.0e5);
+    ens.systems[0].external_pressure = crate::units::pressure_pa_to_kelvin_per_a3(1.0e5);
     ens.gibbs_volume_change.max_step = 600.0;
     let mut cov = Coverage::default();
     let mut rng = Mt::new(seed.rotate_left(7) | 1);

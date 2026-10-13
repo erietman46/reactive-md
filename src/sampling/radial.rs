@@ -8,8 +8,8 @@ use crate::io::table::Table;
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
 use crate::system::{Ensemble, distance};
 
-/// The number of bin edges: `BINS - 1` bins cover the range (`Maxx`).
-pub const BINS: usize = 500;
+/// The number of bin edges: `RADIAL_EDGES - 1` bins cover the range (`Maxx`).
+pub const RADIAL_EDGES: usize = 500;
 
 /// The range of a radial distribution function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +47,8 @@ impl Radial {
         Radial {
             range,
             rmax,
-            inv_bin: (BINS - 1) as f64 / rmax,
-            hist: vec![0.0; BINS],
+            inv_bin: (RADIAL_EDGES - 1) as f64 / rmax,
+            hist: vec![0.0; RADIAL_EDGES],
             samples: 0.0,
         }
     }
@@ -85,7 +85,7 @@ impl Radial {
         // 16 atan(1) / 3 = 4 pi / 3 as in sample_radial.f.
         let shell = 16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / sys.box_.volume()) * bin.powi(3);
         let mut table = Table::new(&["r_A", "g"], &[]);
-        for i in 1..BINS {
+        for i in 1..RADIAL_EDGES {
             let ideal = shell * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
             table.push_row(&[
                 (i as f64 - 0.5) * bin,

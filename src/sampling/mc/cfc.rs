@@ -28,7 +28,7 @@ use crate::system::Ensemble;
 
 /// The visits of every group's states and the box averages the
 /// chemical potentials need.
-pub struct CfcSampler {
+pub struct LambdaProperties {
     /// Per group, per (box, step, bin) index of `Fractional::index`.
     visits: Vec<Vec<f64>>,
     /// Per box and species: the weighted sums of `V / (N + 1)`.
@@ -39,11 +39,11 @@ pub struct CfcSampler {
     samples: f64,
 }
 
-impl CfcSampler {
+impl LambdaProperties {
     /// The sampler of the fractional groups of `ens`.
-    pub fn new(ens: &Ensemble) -> CfcSampler {
+    pub fn new(ens: &Ensemble) -> LambdaProperties {
         let ncomp = ens.components.len();
-        CfcSampler {
+        LambdaProperties {
             visits: ens
                 .fractionals
                 .iter()
@@ -221,7 +221,7 @@ mod tests {
         // is the ideal term -kT ln(V / (N + 1)).
         let mut ens = ensemble(&[argon()], &[&[10]], 20.0, 150.0, 7);
         ens.fractionals = vec![Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.3, 0.0)];
-        let mut sampler = CfcSampler::new(&ens);
+        let mut sampler = LambdaProperties::new(&ens);
         for bin in 0..10 {
             ens.fractionals[0].lambda = (f64::from(bin) + 0.5) / 10.0;
             sampler.sample(&mut ens);

@@ -17,8 +17,8 @@
 //! | [`Widom`]          | `WriteWidom`, `WidomFrequency` | `widom`      | `sample.f` |
 //! | [`Radial`]         | `WriteRadial`, `RadialFrequency`; `WriteRadialLong`, `RadialLongFrequency` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`mc::DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
-//! | [`mc::CfcSampler`] | a `CFC` block, `AveragesFrequency` | `lambda`, `cfc` | Brick `write_lambda_properties.f` |
-//! | [`emd::Diffusion`] | `WriteDiffusion`, `DiffusionFrequency` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
+//! | [`mc::LambdaProperties`] | a `CFC` block, `AveragesFrequency` | `lambda`, `cfc` | Brick `write_lambda_properties.f` |
+//! | [`Diffusion`] | `WriteDiffusion`, `DiffusionFrequency` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -34,7 +34,8 @@ pub mod radial;
 pub mod widom;
 
 pub use averages::Averages;
-pub use mc::{CfcSampler, DensityHistogram};
+pub use emd::Diffusion;
+pub use mc::{DensityHistogram, LambdaProperties};
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
 
@@ -91,18 +92,18 @@ impl Sampler for DensityHistogram {
     }
 }
 
-impl Sampler for CfcSampler {
+impl Sampler for LambdaProperties {
     fn sample(&mut self, ens: &mut Ensemble) {
-        CfcSampler::sample(self, ens);
+        LambdaProperties::sample(self, ens);
     }
     fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        CfcSampler::tables(self, ens).into()
+        LambdaProperties::tables(self, ens).into()
     }
 }
 
-impl Sampler for emd::Diffusion {
+impl Sampler for Diffusion {
     fn sample(&mut self, ens: &mut Ensemble) {
-        emd::Diffusion::sample(self, ens);
+        Diffusion::sample(self, ens);
     }
     fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
         vec![("diffusion", self.table())]
@@ -183,7 +184,7 @@ impl Samplers {
         add(
             !ens.fractionals.is_empty(),
             input.averages_frequency,
-            &|| Box::new(CfcSampler::new(ens)),
+            &|| Box::new(LambdaProperties::new(ens)),
         );
         add(input.write_diffusion, input.diffusion_frequency, &|| {
             let dt_production = input.time_step.unwrap_or_default();
@@ -191,7 +192,7 @@ impl Samplers {
                 Stage::Equilibration => input.equilibration_time_step.unwrap_or(dt_production),
                 Stage::Production => dt_production,
             };
-            Box::new(emd::Diffusion::new(
+            Box::new(Diffusion::new(
                 ens,
                 input.order_n_blocks,
                 input.order_n_block_elements,

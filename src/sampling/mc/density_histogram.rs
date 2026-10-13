@@ -6,7 +6,7 @@ use crate::io::table::Table;
 use crate::system::Ensemble;
 
 /// The number of bins: 0 to 5000 kg/m^3.
-pub const BINS: usize = 2000;
+pub const DENSITY_BINS: usize = 2000;
 /// The width of a bin in kg/m^3.
 pub const BIN_WIDTH: f64 = 2.5;
 
@@ -20,7 +20,7 @@ impl DensityHistogram {
     /// An empty histogram for every box of `ens`.
     pub fn new(ens: &Ensemble) -> DensityHistogram {
         DensityHistogram {
-            counts: vec![vec![0.0; BINS]; ens.nbox()],
+            counts: vec![vec![0.0; DENSITY_BINS]; ens.nbox()],
             samples: 0.0,
         }
     }
@@ -33,7 +33,7 @@ impl DensityHistogram {
         self.samples += weight;
         for (counts, sys) in self.counts.iter_mut().zip(&ens.systems) {
             let bin = (sys.density() / BIN_WIDTH) as usize;
-            if bin < BINS {
+            if bin < DENSITY_BINS {
                 counts[bin] += weight;
             }
         }
@@ -46,7 +46,7 @@ impl DensityHistogram {
         names.extend((1..=ens.nbox()).map(|b| format!("probability_box{b}")));
         let mut table = Table::new(&names, &[]);
         let n = self.samples.max(1.0);
-        for i in 0..BINS {
+        for i in 0..DENSITY_BINS {
             let mut row = vec![(i as f64 + 0.5) * BIN_WIDTH];
             row.extend(self.counts.iter().map(|c| c[i] / n));
             table.push_row(&row);
@@ -70,7 +70,7 @@ mod tests {
             t.names,
             ["density_kg_per_m3", "probability_box1", "probability_box2"]
         );
-        assert_eq!(t.rows(), BINS);
+        assert_eq!(t.rows(), DENSITY_BINS);
         for (column, amu_per_a3) in [(1, 4.0 / 512.0), (2, 2.0 / 512.0)] {
             let density = crate::units::amu_per_a3_to_kg_per_m3(amu_per_a3);
             let bin = (density / BIN_WIDTH) as usize;

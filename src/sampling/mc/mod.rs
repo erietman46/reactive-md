@@ -3,11 +3,11 @@
 //!
 //! - [`DensityHistogram`]: the density of every box, which only the
 //!   volume moves of NPT and Gibbs change;
-//! - [`CfcSampler`]: the lambda histograms and the reweighted averages
+//! - [`LambdaProperties`]: the lambda histograms and the reweighted averages
 //!   of the fractional groups of the CFC moves.
 
 pub mod cfc;
 pub mod density_histogram;
 
-pub use cfc::CfcSampler;
+pub use cfc::LambdaProperties;
 pub use density_histogram::DensityHistogram;

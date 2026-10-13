@@ -784,8 +784,8 @@ impl SimulationInput {
     /// # Errors
     ///
     /// `Error <key> !!! <reason>` for the first failed check.
-    // Reads top to bottom: the run, the boxes, the components.
-    #[allow(clippy::too_many_lines, clippy::float_cmp)]
+    // Reads top to bottom: the run, the outputs, the boxes, the
+    // components.
     pub fn validate(&self) -> Result<(), String> {
         let kind = self.ensemble;
         let md = self.is_md();
@@ -838,33 +838,8 @@ impl SimulationInput {
             }
             nemd.validate()?;
         }
-        for (key, frequency) in [
-            ("PrintFrequency", self.output.print_frequency),
-            (
-                "EquilibrationSamples.Frequency",
-                self.output.equilibration_samples.map_or(1, |e| e.frequency),
-            ),
-            (
-                "ProductionSamples.Frequency",
-                self.output.production_samples.map_or(1, |e| e.frequency),
-            ),
-            (
-                "Trajectory.Frequency",
-                self.output.trajectory.as_ref().map_or(1, |t| t.frequency),
-            ),
-        ] {
-            if frequency < 1 {
-                return Err(format!("Error {key} !!! Must be at least 1"));
-            }
-        }
+        self.validate_output()?;
         self.validate_sampling()?;
-        if let Some(file) = &self.restart_file {
-            file_format("RestartFile", file)?;
-        }
-        file_format("FinalCoordinateFile", &self.output.final_coordinate_file)?;
-        if let Some(trajectory) = &self.output.trajectory {
-            file_format("Trajectory.File", &trajectory.file)?;
-        }
         let max_cutoff = self
             .components
             .iter()
@@ -884,22 +859,6 @@ impl SimulationInput {
             }
         }
         self.validate_moves(max_cutoff)?;
-        self.validate_reactions()?;
-        if self.tail_corrections {
-            if md {
-                return Err("Error TailCorrections !!! MonteCarlo only (molecular dynamics needs the shifted potential)".to_string());
-            }
-            if self
-                .components
-                .iter()
-                .any(|c| c.force_field.potential != PotentialKind::LennardJones)
-            {
-                return Err(
-                    "Error TailCorrections !!! Only the LennardJones potential has them"
-                        .to_string(),
-                );
-            }
-        }
         if let Some(cfc) = &self.cfc {
             self.validate_cfc(cfc)?;
         }
@@ -917,7 +876,58 @@ impl SimulationInput {
         if !md && self.move_weight() <= 0.0 {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());
         }
+        self.validate_components()
+    }
 
+    /// Check the `Output` block and the coordinate files.
+    fn validate_output(&self) -> Result<(), String> {
+        for (key, frequency) in [
+            ("PrintFrequency", self.output.print_frequency),
+            (
+                "EquilibrationSamples.Frequency",
+                self.output.equilibration_samples.map_or(1, |e| e.frequency),
+            ),
+            (
+                "ProductionSamples.Frequency",
+                self.output.production_samples.map_or(1, |e| e.frequency),
+            ),
+            (
+                "Trajectory.Frequency",
+                self.output.trajectory.as_ref().map_or(1, |t| t.frequency),
+            ),
+        ] {
+            if frequency < 1 {
+                return Err(format!("Error {key} !!! Must be at least 1"));
+            }
+        }
+        if let Some(file) = &self.restart_file {
+            file_format("RestartFile", file)?;
+        }
+        file_format("FinalCoordinateFile", &self.output.final_coordinate_file)?;
+        if let Some(trajectory) = &self.output.trajectory {
+            file_format("Trajectory.File", &trajectory.file)?;
+        }
+        Ok(())
+    }
+
+    /// Check the components and their force fields.
+    fn validate_components(&self) -> Result<(), String> {
+        let md = self.is_md();
+        if self.tail_corrections {
+            if md {
+                return Err("Error TailCorrections !!! MonteCarlo only (molecular dynamics needs the shifted potential)".to_string());
+            }
+            if self
+                .components
+                .iter()
+                .any(|c| c.force_field.potential != PotentialKind::LennardJones)
+            {
+                return Err(
+                    "Error TailCorrections !!! Only the LennardJones potential has them"
+                        .to_string(),
+                );
+            }
+        }
         if self.components.len() > 1 && self.components.iter().any(|c| c.force_field.is_kick()) {
             return Err(
                 "Error ForceField !!! KickMorse and KickWF need a single component".to_string(),

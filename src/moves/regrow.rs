@@ -39,14 +39,12 @@ impl Ensemble {
         );
         let sys = &mut self.systems[isys];
         sys.regrow.record(accepted);
+        sys.coordination_finish(accepted);
         if accepted {
             sys.etotal += unew - uold + dcoord;
             sys.vtotal += virnew - virold;
             sys.particles[ipart].position = new;
             sys.note_relocated(ipart);
-            sys.coordination_commit();
-        } else {
-            sys.coordination_restore();
         }
     }
 }

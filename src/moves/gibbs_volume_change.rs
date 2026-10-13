@@ -75,13 +75,12 @@ impl Ensemble {
         let accepted = accept(&mut self.rng, factor);
         self.gibbs_volume_change.record(accepted);
         for ((i, sys), snapshot) in self.systems.iter_mut().enumerate().zip(before) {
+            sys.coordination_finish(accepted);
             if accepted {
                 sys.etotal = unew[i];
                 sys.vtotal = virnew[i];
                 sys.note_volume_accepted(df[i]);
-                sys.coordination_commit();
             } else {
-                sys.coordination_restore();
                 sys.restore(snapshot);
             }
         }

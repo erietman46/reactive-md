@@ -266,6 +266,17 @@ impl System {
         self.coordination_energy(&counts)
     }
 
+    /// Close the trial: commit it when `accepted`, else restore. Runs
+    /// before any particle of the trial is removed or added: the touched
+    /// particles are indices of the configuration of the trial.
+    pub fn coordination_finish(&mut self, accepted: bool) {
+        if accepted {
+            self.coordination_commit();
+        } else {
+            self.coordination_restore();
+        }
+    }
+
     /// Accept the trial: `cn_old = cn_new` for the touched particles.
     pub fn coordination_commit(&mut self) {
         for &j in &self.cn_touched {

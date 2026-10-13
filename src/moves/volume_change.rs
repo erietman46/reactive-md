@@ -61,13 +61,12 @@ impl Ensemble {
         let accepted = accept(&mut self.rng, factor);
         let sys = &mut self.systems[isys];
         sys.volume_change.record(accepted);
+        sys.coordination_finish(accepted);
         if accepted {
             sys.etotal = unew;
             sys.vtotal = virnew;
             sys.note_volume_accepted(df);
-            sys.coordination_commit();
         } else {
-            sys.coordination_restore();
             sys.restore(before);
         }
     }

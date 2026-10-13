@@ -107,6 +107,7 @@ impl Ensemble {
         );
         let sys = &mut self.systems[isys];
         sys.translation.record(accepted);
+        sys.coordination_finish(accepted);
         if accepted {
             sys.etotal += unew - uold + dcoord;
             sys.vtotal += virnew - virold;
@@ -116,9 +117,6 @@ impl Ensemble {
             for (image, k) in p.image.iter_mut().zip(crossings) {
                 *image += k;
             }
-            sys.coordination_commit();
-        } else {
-            sys.coordination_restore();
         }
     }
 }

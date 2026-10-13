@@ -75,9 +75,9 @@ impl Ensemble {
         );
         let accepted = accept(&mut self.rng, factor);
         self.gibbs_swap.record(accepted);
+        self.systems[idel].coordination_finish(accepted);
+        self.systems[iadd].coordination_finish(accepted);
         if accepted {
-            self.systems[idel].coordination_commit();
-            self.systems[iadd].coordination_commit();
             let mut particle = self.systems[idel].remove_particle(ipart);
             particle.position = new_position;
             particle.image = [0; 3];
@@ -87,9 +87,6 @@ impl Ensemble {
             self.systems[iadd].vtotal += viradd;
             self.systems[idel].etotal -= udel;
             self.systems[idel].vtotal -= virdel;
-        } else {
-            self.systems[idel].coordination_restore();
-            self.systems[iadd].coordination_restore();
         }
     }
 }

@@ -4,26 +4,33 @@
 //! velocities of its particles, and the box edge in the attributes.
 
 use crate::io::coords::CoordinateBox;
-use hdf5_pure::{AttrValue, File};
+use hdf5_pure::{AttrValue, Dataset, File};
 
-/// The per-particle datasets `<group>/<names>[0..3]` interleaved into
-/// one value per particle; every dataset must hold one value per
-/// particle.
-fn triple(file: &File, group: &str, names: [&str; 3]) -> Result<Vec<[f64; 3]>, String> {
-    let read = |name: &str| {
-        file.dataset(&format!("{group}/{name}"))
-            .and_then(|d| d.read_f64())
-            .map_err(|e| format!("Error Reading {group}/{name} !!! {e}"))
-    };
-    let axes = [read(names[0])?, read(names[1])?, read(names[2])?];
-    let npart = axes[0].len();
-    if !axes.iter().all(|a| a.len() == npart) {
-        return Err(format!(
-            "Error RestartFile !!! The {group} datasets hold {} x {} x {} values",
-            axes[0].len(),
-            axes[1].len(),
-            axes[2].len()
-        ));
+/// The per-particle datasets `<group>/<names>[0..3]`, each read by
+/// `read`, interleaved into one value per particle; every dataset must
+/// hold one value per particle of the `npart` names (`what` names the
+/// values in the error).
+fn triple<T: Copy>(
+    file: &File,
+    group: &str,
+    names: [&str; 3],
+    npart: usize,
+    what: &str,
+    read: impl Fn(&Dataset) -> Result<Vec<T>, hdf5_pure::Error>,
+) -> Result<Vec<[T; 3]>, String> {
+    let mut axes = Vec::with_capacity(3);
+    for name in names {
+        let values = file
+            .dataset(&format!("{group}/{name}"))
+            .and_then(|d| read(&d))
+            .map_err(|e| format!("Error Reading {group}/{name} !!! {e}"))?;
+        if values.len() != npart {
+            return Err(format!(
+                "Error RestartFile !!! {group} holds {npart} names and {} {what}",
+                values.len()
+            ));
+        }
+        axes.push(values);
     }
     Ok((0..npart)
         .map(|i| [axes[0][i], axes[1][i], axes[2][i]])
@@ -60,47 +67,40 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
             .dataset(&format!("{group}/name"))
             .and_then(|d| d.read_string())
             .map_err(|e| format!("Error Reading {group}/name !!! {e}"))?;
-        let positions = triple(&file, &group, ["x_A", "y_A", "z_A"])?;
-        if names.len() != positions.len() {
-            return Err(format!(
-                "Error RestartFile !!! {group} holds {} names and {} positions",
-                names.len(),
-                positions.len()
-            ));
-        }
+        let npart = names.len();
+        let positions = triple(
+            &file,
+            &group,
+            ["x_A", "y_A", "z_A"],
+            npart,
+            "positions",
+            Dataset::read_f64,
+        )?;
         // The images count the box crossings of the run that wrote the
         // file; they keep the unwrapped trajectory continuous.
-        let read_image = |name: &str| {
-            file.dataset(&format!("{group}/{name}"))
-                .and_then(|d| d.read_i64())
-                .map_err(|e| format!("Error Reading {group}/{name} !!! {e}"))
-        };
-        let axes = [
-            read_image("image_x")?,
-            read_image("image_y")?,
-            read_image("image_z")?,
-        ];
-        if !axes.iter().all(|a| a.len() == names.len()) {
-            return Err(format!(
-                "Error RestartFile !!! The {group} image datasets do not hold one value per particle"
-            ));
-        }
-        let images: Vec<[i32; 3]> = (0..names.len())
-            .map(|i| [axes[0][i] as i32, axes[1][i] as i32, axes[2][i] as i32])
-            .collect();
+        let images = triple(
+            &file,
+            &group,
+            ["image_x", "image_y", "image_z"],
+            npart,
+            "images",
+            Dataset::read_i64,
+        )?
+        .into_iter()
+        .map(|i| i.map(|k| k as i32))
+        .collect();
         // The velocities of a molecular dynamics run: absent in the file
         // of a MonteCarlo run, an error when present but unreadable or
         // not one per particle.
         let velocities = if file.dataset(&format!("{group}/vx_A_per_fs")).is_ok() {
-            let v = triple(&file, &group, ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"])?;
-            if v.len() != names.len() {
-                return Err(format!(
-                    "Error RestartFile !!! {group} holds {} names and {} velocities",
-                    names.len(),
-                    v.len()
-                ));
-            }
-            Some(v)
+            Some(triple(
+                &file,
+                &group,
+                ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"],
+                npart,
+                "velocities",
+                Dataset::read_f64,
+            )?)
         } else {
             None
         };

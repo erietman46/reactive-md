@@ -40,6 +40,7 @@ pub use widom::Widom;
 
 use crate::input::SimulationInput;
 use crate::io::table::Table;
+use crate::simulation::Stage;
 use crate::system::Ensemble;
 
 /// A sampler of a stage.
@@ -146,20 +147,14 @@ impl<T> Every<T> {
 /// would never sample writes no table), in a fixed order (the Widom
 /// insertions draw random numbers).
 pub struct Samplers {
-    stage: &'static str,
+    stage: Stage,
     samplers: Vec<Every<Box<dyn Sampler>>>,
 }
 
 impl Samplers {
-    /// The samplers of `stage` (`equilibration` or `production`), a
-    /// stage of `cycles` cycles (molecular dynamics: of the stage's time
-    /// step).
-    pub fn new(
-        input: &SimulationInput,
-        ens: &Ensemble,
-        stage: &'static str,
-        cycles: usize,
-    ) -> Samplers {
+    /// The samplers of `stage`, a stage of `cycles` cycles (molecular
+    /// dynamics: of the stage's time step).
+    pub fn new(input: &SimulationInput, ens: &Ensemble, stage: Stage, cycles: usize) -> Samplers {
         let mut samplers: Vec<Every<Box<dyn Sampler>>> = Vec::new();
         let mut add = |switch: bool, frequency: usize, make: &dyn Fn() -> Box<dyn Sampler>| {
             if switch && frequency <= cycles {
@@ -192,10 +187,9 @@ impl Samplers {
         );
         add(input.write_diffusion, input.diffusion_frequency, &|| {
             let dt_prod = input.time_step.unwrap_or_default();
-            let dt = if stage == "equilibration" {
-                input.equilibration_time_step.unwrap_or(dt_prod)
-            } else {
-                dt_prod
+            let dt = match stage {
+                Stage::Equilibration => input.equilibration_time_step.unwrap_or(dt_prod),
+                Stage::Production => dt_prod,
             };
             Box::new(emd::Diffusion::new(
                 ens,
@@ -223,7 +217,7 @@ impl Samplers {
             .iter()
             .filter_map(Every::sampled)
             .flat_map(|s| s.tables(ens))
-            .map(|(name, table)| (format!("{}/{name}", self.stage), table))
+            .map(|(name, table)| (format!("{}/{name}", self.stage.name()), table))
             .collect()
     }
 }

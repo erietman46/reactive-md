@@ -453,20 +453,23 @@ fn end_tables(
             None if production_cycles == 0 => (Some(nemd), None),
             None => (None, Some(nemd)),
         };
-        let stages = [("equilibration", equilibration), ("production", production)];
+        let stages = [
+            (Stage::Equilibration, equilibration),
+            (Stage::Production, production),
+        ];
         for (stage, nemd) in stages {
             let Some(nemd) = nemd.filter(|n| n.measured()) else {
                 continue;
             };
             let nemd_tables = nemd.tables(&ens.systems[0]);
-            if stage == "production" {
+            if stage == Stage::Production {
                 report::header("NEMD");
                 report::print_row_table(&nemd_tables[1].1);
             }
             tables.extend(
                 nemd_tables
                     .into_iter()
-                    .map(|(name, table)| (format!("{stage}/{name}"), table)),
+                    .map(|(name, table)| (format!("{}/{name}", stage.name()), table)),
             );
         }
     }
@@ -542,7 +545,7 @@ fn check_state(ens: &Ensemble, cycle: usize) {
 
 /// The two stages of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
+pub enum Stage {
     Equilibration,
     Production,
 }
@@ -550,7 +553,7 @@ enum Stage {
 impl Stage {
     /// `equilibration` or `production`: the stage in file and group
     /// names.
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Stage::Equilibration => "equilibration",
             Stage::Production => "production",
@@ -741,8 +744,8 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     stage_boundary(&mut output, input, &ens, 0);
     let mut run = Cycles {
         input,
-        equilibration_samplers: Samplers::new(input, &ens, "equilibration", ninit),
-        samplers: Samplers::new(input, &ens, "production", nprod),
+        equilibration_samplers: Samplers::new(input, &ens, Stage::Equilibration, ninit),
+        samplers: Samplers::new(input, &ens, Stage::Production, nprod),
         block: report::BlockAverages::new(&ens, input.print_frequency),
         dynamics,
         output,

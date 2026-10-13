@@ -1,0 +1,193 @@
+//! Restarts from coordinate files and from the `output.h5` of a
+//! previous run.
+
+use super::*;
+
+#[test]
+fn a_cuboid_box_keeps_its_shape_and_restarts() {
+    // An NPT run in a box twice as long along z: the volume changes scale
+    // every edge alike, and a restart from output.h5 takes back all three.
+    let box_row = |r: &Run, last: bool| -> Vec<f64> {
+        ["box_x_A", "box_y_A", "box_z_A"]
+            .iter()
+            .map(|axis| {
+                let rows: Vec<&str> = r
+                    .stdout
+                    .lines()
+                    .filter(|l| l.split_whitespace().next() == Some(*axis))
+                    .collect();
+                let line = if last { rows.last() } else { rows.first() }.expect(axis);
+                line.split_whitespace().nth(1).unwrap().parse().unwrap()
+            })
+            .collect()
+    };
+    let cuboid = json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1,
+        "Systems": [ { "BoxLengths": [18.6, 18.6, 37.2], "MaximumVolumeChange": 400.0 } ] });
+    let npt = run("cuboid_npt", &example("npt.json", &cuboid));
+    assert_eq!(box_row(&npt, false), [18.6, 18.6, 37.2]);
+    let [x, y, z] = box_row(&npt, true)[..] else {
+        unreachable!()
+    };
+    assert!(x != 18.6, "the volume changed");
+    assert!(
+        // The edges are printed to 6 decimals.
+        (y / x - 1.0).abs() < 1e-6 && (z / x - 2.0).abs() < 1e-6,
+        "{x} {y} {z}"
+    );
+
+    let dir = workdir("cuboid_restart");
+    std::fs::copy(npt.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut patch = cuboid.clone();
+    merge(
+        &mut patch,
+        &json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" }),
+    );
+    let again = run_in(dir, &example("npt.json", &patch));
+    assert_eq!(box_row(&again, false), [x, y, z]);
+}
+
+#[test]
+fn a_mixture_restarts_from_its_final_coordinates() {
+    let short =
+        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
+    let first = run("mixture", &example("mixture.json", &short));
+    let counts = (first.report_row("npart_Ar"), first.report_row("npart_Xe"));
+    assert_eq!((counts.0[0], counts.1[0]), (216.0, 32.0));
+    let restart = workdir("mixture_restart");
+    std::fs::copy(first.dir.join("coordnew.xyz"), restart.join("coordold.xyz")).unwrap();
+    let mut patch = short.clone();
+    merge(&mut patch, &json!({ "InitializeFromScratch": false }));
+    let second = run_in(restart, &example("mixture.json", &patch));
+    assert_eq!(second.report_row("npart_Ar")[0], 216.0);
+    assert_eq!(second.report_row("npart_Xe")[0], 32.0);
+}
+
+#[test]
+fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
+    // A state row of the stdout report: the first (the Initial State
+    // section) or the last (the Final State one).
+    fn state_row(r: &Run, name: &str, first: bool) -> Vec<f64> {
+        let rows: Vec<&str> = r
+            .stdout
+            .lines()
+            .filter(|l| l.split_whitespace().next() == Some(name))
+            .collect();
+        let line = if first { rows.first() } else { rows.last() }.expect(name);
+        line.split_whitespace()
+            .skip(1)
+            .map(|x| x.parse().unwrap_or(f64::NAN))
+            .collect()
+    }
+    let restart = |name: &str, from: &Run, run_input: &Value| {
+        let dir = workdir(name);
+        std::fs::copy(from.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+        run_in(dir, run_input)
+    };
+    let reads = json!({ "InitializeFromScratch": false, "RestartFile": "old.h5" });
+
+    // MonteCarlo NVT: the final state of the first run is the initial
+    // state of the second, recomputed to the same energy.
+    let first = run("h5_restart_mc", &input(BASE, &json!({})));
+    let patch = reads.clone();
+    let second = restart("h5_restart_mc2", &first, &input(BASE, &patch));
+    assert_eq!(state_row(&second, "npart", true), [108.0]);
+    assert_eq!(
+        state_row(&second, "energy_K", true),
+        state_row(&first, "energy_K", false),
+        "the initial energy of the restart is the final one of the run"
+    );
+    assert_eq!(second.recorded_input()["RestartFile"], "old.h5");
+
+    // MonteCarlo Gibbs: both boxes come back from the one file, with
+    // their particles and their box lengths.
+    let short =
+        json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1 });
+    let gibbs = run("h5_restart_gibbs", &example("gibbs.json", &short));
+    let mut again_patch = short.clone();
+    merge(&mut again_patch, &reads);
+    let again = restart(
+        "h5_restart_gibbs2",
+        &gibbs,
+        &example("gibbs.json", &again_patch),
+    );
+    assert_eq!(
+        state_row(&again, "npart", true),
+        state_row(&gibbs, "npart", false)
+    );
+    for axis in ["box_x_A", "box_y_A", "box_z_A"] {
+        assert_eq!(
+            state_row(&again, axis, true),
+            state_row(&gibbs, axis, false)
+        );
+    }
+
+    // Molecular dynamics: the velocities ride along, and the initial
+    // temperature of the restart is the final one of the run.
+    let md = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0 });
+    let first = run("h5_restart_md", &input(BASE, &md));
+    let mut md_restart = md.clone();
+    merge(&mut md_restart, &reads);
+    let second = restart("h5_restart_md2", &first, &input(BASE, &md_restart));
+    let final_temp = state_row(&first, "temperature_K", false)[0];
+    assert!(final_temp > 0.0);
+    assert_eq!(state_row(&second, "temperature_K", true), [final_temp]);
+
+    // A MonteCarlo output.h5 carries no velocities: the molecular
+    // dynamics restart draws them from the Boltzmann distribution.
+    let mc = run("h5_restart_mc_novelocity", &input(BASE, &json!({})));
+    let drawn = restart("h5_restart_mc_to_md", &mc, &input(BASE, &md_restart));
+    let temp = state_row(&drawn, "temperature_K", true)[0];
+    assert!((temp - 87.3).abs() < 15.0, "drawn at 87.3 K, got {temp}");
+}
+
+#[test]
+fn md_restarts_from_the_velocities_of_the_restart_file() {
+    // A lattice of 108 atoms, every one at [1e-3, 0, 0] A/fs: the
+    // initial temperature is the one these velocities carry
+    // (2 Ekin / (3 N kB) ~ 16.02 K), not a drawn Boltzmann one.
+    let dir = workdir("md_restart_velocities");
+    let step = 17.6 / 5.0;
+    let at = |i: usize, k: usize| ((i / 5usize.pow(k as u32)) % 5) as f64 + 0.5;
+    let mut atoms = String::new();
+    for i in 0..108 {
+        let _ = writeln!(
+            atoms,
+            "Ar {:.4} {:.4} {:.4} 1.0e-3 0.0 0.0",
+            at(i, 2) * step,
+            at(i, 1) * step,
+            at(i, 0) * step
+        );
+    }
+    std::fs::write(
+        dir.join("coordold.xyz"),
+        format!(
+            "108\nLattice=\"17.6 0.0 0.0 0.0 17.6 0.0 0.0 0.0 17.6\" Properties=species:S:1:pos:R:3:velocities:R:3\n{atoms}"
+        ),
+    )
+    .unwrap();
+    let md = input(
+        BASE,
+        &json!({
+            "SimulationType": "MolecularDynamics",
+            "Ensemble": "NVE",
+            "TimeStep": 1.0,
+            "InitializeFromScratch": false
+        }),
+    );
+    let r = run_in(dir, &md);
+    let initial_temp: f64 = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("temperature_K"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|x| x.parse().ok())
+        .expect("the Initial State holds the temperature");
+    // 0.5 m v^2 per particle per axis: T = 2 Ekin / ((3 N - 3) kB).
+    let expect =
+        39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0 * 108.0 / 107.0;
+    assert!(
+        (initial_temp - expect).abs() < 1e-2,
+        "{initial_temp} vs {expect}"
+    );
+    assert!(r.stdout.contains("\"RestartFile\": \"coordold.xyz\""));
+}

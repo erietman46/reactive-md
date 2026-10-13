@@ -1,0 +1,96 @@
+//! Reverse non-equilibrium molecular dynamics runs.
+
+use super::*;
+
+#[test]
+fn nemd_runs_write_their_profile_and_result() {
+    // A small cuboid argon box, twice as long along z: the method acts
+    // throughout, the equilibration also runs the thermostat, the
+    // production measures. Six
+    // slabs: source 0, sink 3.
+    for (method, settings, column, coefficient) in [
+        (
+            "MullerPlathe",
+            json!({ "Method": "MullerPlathe", "NumberOfSlabs": 6, "ExchangeFrequency": 5 }),
+            4,
+            "viscosity_mPa_s",
+        ),
+        (
+            "eHEX",
+            json!({ "Method": "eHEX", "NumberOfSlabs": 6, "HeatRate": 5.0 }),
+            3,
+            "thermal_conductivity_W_per_m_K",
+        ),
+    ] {
+        let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+            "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,
+            "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
+            "EquilibrationThermostat": true, "ThermostatTimeConstant": 100.0,
+            "WriteTrajectory": false,
+            "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
+            "Components": [ { "CreateNumberOfMolecules": 216 } ] });
+        let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
+        // The thermostat held the second half of the equilibration at
+        // the target temperature.
+        let (header, rows) = r.csv("samples.equilibration.csv");
+        let t = header
+            .iter()
+            .position(|h| h == "temperature_box1_K")
+            .unwrap();
+        let half = &rows[rows.len() / 2..];
+        let mean = half.iter().map(|row| row[t]).sum::<f64>() / half.len() as f64;
+        assert!((mean / 87.3 - 1.0).abs() < 0.03, "{method}: {mean}");
+        let (header, profile) = r.csv("nemd_profile.production.csv");
+        assert_eq!(
+            header,
+            [
+                "slab",
+                "z_A",
+                "npart",
+                "temperature_K",
+                "velocity_x_A_per_fs"
+            ]
+        );
+        assert_eq!(profile.len(), 6);
+        let npart: f64 = profile.iter().map(|row| row[2]).sum();
+        assert!((npart - 216.0).abs() < 1e-4, "{npart}");
+        // eHEX: the source is the hottest slab, the sink the coldest;
+        // Müller-Plathe: the sink is the fastest along x, the source the
+        // slowest.
+        let (source, sink) = (profile[0][column], profile[3][column]);
+        if method == "eHEX" {
+            assert!(source > sink + 5.0, "T {source} -> {sink}");
+        } else {
+            assert!(sink > source, "vx {source} -> {sink}");
+        }
+        let (header, result) = r.csv("nemd.production.csv");
+        let value = result[0][header.iter().position(|h| h == coefficient).unwrap()];
+        assert!(value.is_finite(), "{method}: {value}");
+        assert!(r.stdout.contains(coefficient), "the result is printed");
+        // The equilibration builds the steady state and samples it on
+        // its own.
+        let (_, built) = r.csv("nemd_profile.equilibration.csv");
+        assert_eq!(built.len(), 6);
+        let h5 = r.h5();
+        for stage in ["equilibration", "production"] {
+            for dataset in [
+                format!("{stage}/nemd_profile/slab"),
+                format!("{stage}/nemd/{coefficient}"),
+            ] {
+                assert!(h5.dataset(&dataset).is_ok(), "{dataset}");
+            }
+        }
+    }
+}
+
+#[test]
+fn nemd_stops_on_a_cubic_box() {
+    let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 5.0,
+        "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] });
+    let text = input(BASE, &patch).to_string();
+    let stderr = run_failing("nemd_cubic", &text, &[]);
+    assert!(
+        stderr.contains("Error Nemd !!! The box must be longer along z"),
+        "{stderr}"
+    );
+}

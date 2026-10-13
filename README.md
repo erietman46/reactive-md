@@ -578,7 +578,7 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
 - Every sampler: its table against values computed by hand.
 - The neighbor lists: against brute force after every move type, every
   walk level against the full scan, also in an elongated cuboid box.
-- `tests/e2e.rs`: every ensemble and potential through the binary,
+- `tests/e2e/`: every ensemble and potential through the binary,
   molecular dynamics, NEMD, a cuboid box keeping its shape under NPT,
   the output switches and formats, restarts (from coordinate files and
   from `output.h5`), bad input.
@@ -636,7 +636,7 @@ src/
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and reduced units
-tests/                 e2e.rs, memory.rs
+tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs, fortran_comparison.rs
 examples/              example inputs; fortran-comparison/ the comparison cases
 FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports

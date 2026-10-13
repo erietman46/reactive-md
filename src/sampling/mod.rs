@@ -1,4 +1,8 @@
-//! The sampling methods. Every one has the same shape: `new(&Ensemble)`
+//! The sampling methods. The ones in this module apply to every run,
+//! Monte Carlo and molecular dynamics alike, since they only look at the
+//! configuration; [`mc`] holds those of Monte Carlo runs only, [`nemd`]
+//! and [`emd`] the non-equilibrium and equilibrium molecular dynamics
+//! methods. Every sampler has the same shape: `new(&Ensemble)`
 //! at the start of the run, `sample(&mut self, &mut Ensemble)` once
 //! every `<Name>Frequency` cycles of its stage (default every cycle),
 //! and `table(&self, &Ensemble)` at the end - a `mean` and a `std` row
@@ -12,7 +16,8 @@
 //! | [`Averages`]       | always, `AveragesFrequency` | `averages`      | `sample.f` |
 //! | [`Widom`]          | `WriteWidom`, `WidomFrequency` | `widom`      | `sample.f` |
 //! | [`Radial`]         | `WriteRadial`, `RadialFrequency`; `WriteRadialLong`, `RadialLongFrequency` | `radial`, `radial_long` | `sample_radial.f` |
-//! | [`DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
+//! | [`mc::DensityHistogram`] | `WriteDensityHistogram`, `DensityHistogramFrequency` | `density_histogram` | `sample.f` |
+//! | [`emd::Diffusion`] | `WriteDiffusion`, `DiffusionFrequency` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -21,13 +26,14 @@
 
 pub mod averages;
 pub mod blocks;
-pub mod density_histogram;
+pub mod emd;
+pub mod mc;
 pub mod nemd;
 pub mod radial;
 pub mod widom;
 
 pub use averages::Averages;
-pub use density_histogram::DensityHistogram;
+pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
 
@@ -78,11 +84,13 @@ pub struct Samplers {
     radial: Option<Every<Radial>>,
     radial_long: Option<Every<Radial>>,
     density_histogram: Option<Every<DensityHistogram>>,
+    diffusion: Option<Every<emd::Diffusion>>,
 }
 
 impl Samplers {
     /// The samplers of `stage` (`equilibration` or `production`), a
-    /// stage of `cycles` cycles.
+    /// stage of `cycles` cycles (molecular dynamics: of the stage's time
+    /// step).
     pub fn new(
         input: &SimulationInput,
         ens: &Ensemble,
@@ -118,6 +126,23 @@ impl Samplers {
                     input.density_histogram_frequency,
                 )
             }),
+            diffusion: on(input.write_diffusion, input.diffusion_frequency).then(|| {
+                let dt_prod = input.time_step.unwrap_or_default();
+                let dt = if stage == "equilibration" {
+                    input.equilibration_time_step.unwrap_or(dt_prod)
+                } else {
+                    dt_prod
+                };
+                Every::new(
+                    emd::Diffusion::new(
+                        ens,
+                        input.order_n_blocks,
+                        input.order_n_block_elements,
+                        dt * input.diffusion_frequency as f64,
+                    ),
+                    input.diffusion_frequency,
+                )
+            }),
         }
     }
 
@@ -139,6 +164,9 @@ impl Samplers {
         if let Some(s) = self.density_histogram.as_mut().and_then(|s| s.due(cycle)) {
             s.sample(ens);
         }
+        if let Some(s) = self.diffusion.as_mut().and_then(|s| s.due(cycle)) {
+            s.sample(ens);
+        }
     }
 
     /// The tables of the samplers that sampled, by path `<stage>/<name>`.
@@ -158,6 +186,9 @@ impl Samplers {
         }
         if let Some(s) = self.density_histogram.as_ref().and_then(Every::sampled) {
             tables.push(("density_histogram", s.table(ens)));
+        }
+        if let Some(s) = self.diffusion.as_ref().and_then(Every::sampled) {
+            tables.push(("diffusion", s.table()));
         }
         tables
             .into_iter()

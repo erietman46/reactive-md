@@ -18,8 +18,8 @@
 //!   `kappa = J / |dT/dz|`.
 //!
 //! Both conserve the total energy and momentum: the mean temperature is
-//! the one the run brings into the production (`RescaleVelocities` sets
-//! it in the equilibration). The method acts in every cycle: the
+//! the one the run brings into the production (`EquilibrationThermostat`
+//! sets it in the equilibration with the SVR thermostat). The method acts in every cycle: the
 //! equilibration builds the steady state, the production measures it;
 //! each stage samples its own profile and flux. The gradient is
 //! a least-squares line through each half of the box without the source
@@ -311,7 +311,7 @@ mod tests {
             let mut nemd = Nemd::new(method, 6, 5, 2.0);
             let h0 = sys.etotal + sys.ekin();
             for cycle in 1..=3000 {
-                sys.verlet_step(2.0);
+                sys.nve_verlet_step(2.0);
                 if cycle == 501 {
                     // The steady state is built: measure from here.
                     nemd = nemd.restarted();

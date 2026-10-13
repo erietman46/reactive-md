@@ -15,14 +15,12 @@
 //! Each segment matches value, slope (zero: all four points are extrema)
 //! and curvature at both ends, so `u` is C² everywhere. Energies are in
 //! Kelvin, distances in Angstrom, the curvatures in Kelvin / Angstrom^2.
-//!
-//! TODO: build the Kick potential from other pair potentials - a bond
-//! potential, a dispersion potential and a stitching zone between them.
-//! The bond and dispersion parts would then be pure potentials of their
-//! own with a precomputed kernel (e.g. the existing Wang-Frenkel
-//! potential), and the Kick kernel would only add the stitching zone.
+//! The two wells are the kernels of the pair potentials of their own
+//! (the unshifted [`Morse`] or a [`WangFrenkel`] bond, the
+//! [`WangFrenkel`] dispersion); the Kick kernel adds the two Hermite
+//! segments between them.
 
-use super::{WangFrenkel, WfKernel};
+use super::{Morse, MorseKernel, WangFrenkel, WfKernel};
 use crate::coordination::CoordinationPenalty;
 
 /// The bond-well function of a Kick potential.
@@ -211,10 +209,15 @@ impl Kick {
         WangFrenkel::with_minimum_at(self.bond_distance, self.bond_depth, cutoff_ratio)
     }
 
+    /// The unshifted Morse bond well of KickMorse.
+    fn morse_well(&self, beta: f64) -> Morse {
+        Morse::unshifted(self.bond_depth, self.bond_distance, beta)
+    }
+
     /// `k_b = u''(r_b)`.
     fn bond_curvature(&self) -> f64 {
         match self.bond {
-            KickBond::Morse { beta } => 2.0 * self.bond_depth * beta * beta,
+            KickBond::Morse { beta } => self.morse_well(beta).curvature_at_minimum(),
             KickBond::WangFrenkel { cutoff_ratio } => {
                 self.bond_well(cutoff_ratio).curvature(self.bond_distance)
             }
@@ -282,11 +285,7 @@ impl Kick {
     /// The precomputed pair kernel of this potential.
     pub fn kernel(&self) -> KickKernel {
         let bond = match self.bond {
-            KickBond::Morse { beta } => BondKernel::Morse {
-                depth: self.bond_depth,
-                beta,
-                r_b: self.bond_distance,
-            },
+            KickBond::Morse { beta } => BondKernel::Morse(self.morse_well(beta).kernel()),
             KickBond::WangFrenkel { cutoff_ratio } => {
                 BondKernel::WangFrenkel(self.bond_well(cutoff_ratio).kernel())
             }
@@ -354,7 +353,7 @@ impl Quintic {
 /// The bond well of a [`KickKernel`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum BondKernel {
-    Morse { depth: f64, beta: f64, r_b: f64 },
+    Morse(MorseKernel),
     WangFrenkel(WfKernel),
 }
 
@@ -380,16 +379,14 @@ impl KickKernel {
         if r2 >= self.rf2 {
             return self.dispersion.virial_energy(r2);
         }
+        if r2 <= self.rb2 {
+            return match self.bond {
+                BondKernel::WangFrenkel(wf) => wf.virial_energy(r2),
+                BondKernel::Morse(morse) => morse.virial_energy(r2),
+            };
+        }
         let r = r2.sqrt();
-        let (u, du) = if r2 <= self.rb2 {
-            match self.bond {
-                BondKernel::WangFrenkel(wf) => return wf.virial_energy(r2),
-                BondKernel::Morse { depth, beta, r_b } => {
-                    let e = (-beta * (r - r_b)).exp();
-                    (depth * (e * e - 2.0 * e), 2.0 * depth * beta * (e - e * e))
-                }
-            }
-        } else if r2 < self.rh2 {
+        let (u, du) = if r2 < self.rh2 {
             self.rising.eval(r)
         } else {
             self.falling.eval(r)

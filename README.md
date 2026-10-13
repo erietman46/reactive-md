@@ -1,15 +1,18 @@
-# mc — Monte Carlo in the NVT, NPT and Gibbs ensembles, and NVE molecular dynamics
+# mc — Monte Carlo in the NVT, NPT and Gibbs ensembles, and NVE and NVT molecular dynamics
 
 A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
-(`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones and
-Wang-Frenkel potentials (also mixtures) and the reactive Kick
+(`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones,
+Wang-Frenkel and Morse potentials (also mixtures) and the reactive Kick
 bond-barrier-dispersion potentials with a coordination penalty: cuboid
 boxes, translations, volume changes, Gibbs volume changes and swaps,
-and the matching averages and histograms. It also runs NVE molecular
-dynamics (`SimulationType: MolecularDynamics`, `Ensemble: NVE`): the
-velocity-Verlet integrator, one time step per cycle, on the
-Lennard-Jones and Wang-Frenkel potentials (the Kick potentials not
-yet), the initial velocities drawn from the Boltzmann distribution at
+and the matching averages and histograms. It also runs NVE and NVT
+molecular dynamics (`SimulationType: MolecularDynamics`, `Ensemble:
+NVE` or `NVT`): the velocity-Verlet integrator, one time step per
+cycle (NVT: with the stochastic velocity rescaling thermostat of
+Bussi, Donadio and Parrinello after every step, as LAMMPS `fix
+temp/csvr`), on the
+Lennard-Jones, Wang-Frenkel and Morse potentials (the Kick potentials
+not yet), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
 momentum, mixtures included), and the same neighbor lists as the Monte
 Carlo moves. The same integrator drives the hybrid
@@ -17,7 +20,11 @@ Monte Carlo/molecular dynamics move (`HybridMCProbability`) of every
 Monte Carlo ensemble. On top of NVE it runs reverse non-equilibrium
 molecular dynamics (`Nemd`): the shear viscosity by the momentum
 exchange of Müller-Plathe and the thermal conductivity by the enhanced
-heat exchange (eHEX), as LAMMPS `fix viscosity` and `fix ehex`.
+heat exchange (eHEX), as LAMMPS `fix viscosity` and `fix ehex`. Equilibrium
+NVE and NVT runs sample the mean squared displacements of
+self-diffusion and of the Onsager coefficients (pure components and
+mixtures) with the multiple-window order-n algorithm of OCTP `fix
+ordern` (`WriteDiffusion`).
 
 ## Usage
 
@@ -29,7 +36,7 @@ cargo build --release
 The input file is the only argument; `examples/` holds one input per use
 case (argon in every ensemble, an argon-xenon mixture, the two Kick
 potentials, NVE molecular dynamics with the Lennard-Jones and the
-Wang-Frenkel potential, the argon-xenon mixture with the hybrid MC/MD
+Wang-Frenkel potential, NVT molecular dynamics (`md-nvt.json`), the argon-xenon mixture with the hybrid MC/MD
 move, and its shear viscosity (`nemd-viscosity.json`) and thermal
 conductivity (`nemd-tconductivity.json`) by reverse NEMD).
 
@@ -83,15 +90,16 @@ amu. The smallest input:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones and Wang-Frenkel; the Kick potentials have no force kernel yet) |
+| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel yet) |
 | `Description` | none | free text, printed and recorded |
-| `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` (MolecularDynamics) |
+| `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
+| `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT and `EquilibrationThermostat`: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles (molecular dynamics) |
-| `RescaleVelocities`, `RescaleFrequency` | `false`, 10 | molecular dynamics: rescale the velocities to `ExternalTemperature` every N equilibration cycles (never in the production); NVE keeps the energy, so this sets the temperature the production runs at |
+| `EquilibrationThermostat` | `false` | molecular dynamics NVE: the SVR thermostat at `ExternalTemperature` (time constant `ThermostatTimeConstant`) after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
 | `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
@@ -112,7 +120,7 @@ dropped, and MonteCarlo needs `MaximumDisplacement`.
 |-----|-------|---------|------|
 | `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
 | `RegrowProbability` | system | 0 | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
-| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones and Wang-Frenkel (the Kick potentials have no force kernel yet) |
+| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel yet) |
 | `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
 | `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
@@ -138,6 +146,7 @@ production of the box, NVE; see [NEMD](#nemd)).
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
+| `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; `Epsilon (e^(-2 beta (r - r_min)) - 2 e^(-beta (r - r_min)))`, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
 
@@ -191,7 +200,7 @@ The method acts in every cycle: the equilibration builds the steady
 state (`NumberOfEquilibrationCycles` long enough for the profile to
 settle), the production measures. Both keep the total energy and
 momentum, so the mean temperature is the one the production starts
-with: set it with `RescaleVelocities`. The
+with: set it with `EquilibrationThermostat`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes; vx is the
 mass-weighted (barycentric) velocity of a slab, T its kinetic
@@ -216,6 +225,8 @@ Every output has a switch and a frequency:
 | `WriteRadial`, `RadialFrequency` | `false`, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
 | `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `WriteDensityHistogram`, `DensityHistogramFrequency` | `false`, 1 | `density_histogram` of every box (NPT, Gibbs) |
+| `WriteDiffusion`, `DiffusionFrequency` | `false`, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics); one sample every N time steps, the shortest lag |
+| `OrderNBlocks`, `OrderNBlockElements` | 10, 10 | the order-n blocks and their elements (at least 2): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
 
 A run has two stages, the equilibration and the production; each counts
 its cycles from 0 and writes its own files, `<name>.equilibration.csv`
@@ -242,6 +253,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
+| `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
 | `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
@@ -271,7 +283,7 @@ initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
   samples/<column>        the rows of the equilibration, from cycle 0
-  averages, widom, radial, radial_long, density_histogram, nemd_profile, nemd
+  averages, widom, radial, radial_long, density_histogram, diffusion, nemd_profile, nemd
                           the end-of-stage tables, one dataset per column
   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, npart;
                           per particle of every frame: x_A y_A z_A image_x image_y image_z species
@@ -338,7 +350,14 @@ FORTRAN code.
 The virial `W` (pair plus coordination) is an energy, in Kelvin. The
 pressure is the ideal gas plus the virial term, `P = N kT / V + W /
 (3V)`, written in Pascal; molecular dynamics takes `T` from the
-velocities (the instantaneous kinetic temperature `2 Ekin / (3 N)`).
+velocities (the kinetic term `2 Ekin / (3V)` in place of `N kT / V`).
+The reported temperature of molecular dynamics is `2 Ekin / (3N - 3)`:
+the total momentum is zero and conserved, which takes three degrees of
+freedom. The SVR thermostat draws its kinetic energy from the
+canonical distribution of the same `3N - 3` degrees of freedom; the
+energy it removes is added to the potential plus kinetic energy, so
+the blow-up check of NVT holds that sum as NVE holds the total
+energy.
 
 Molecular dynamics: time in fs, velocities in Angstrom/fs, forces in
 Kelvin/Angstrom, the kinetic energy in Kelvin (`units::kinetic_kelvin`,
@@ -354,7 +373,9 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
 
 - Every potential: the kernel against the textbook formula, zero at the
   cut-off, the virial against a finite difference; the force kernels
-  (Lennard-Jones, Wang-Frenkel) against the gradient.
+  (Lennard-Jones, Wang-Frenkel, Morse) against the gradient. Morse
+  argon runs Monte Carlo with an exact running energy and NVE
+  molecular dynamics with a conserved total energy.
 - The forces of a box: minus the gradient of the energy, summing to
   zero, the same at every walk level.
 - The integrator: the total energy and the momentum conserved, the
@@ -371,7 +392,15 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
   for unequal masses; eHEX adds exactly `HeatRate dt` to a slab and
   keeps its momentum, and stops on a slab it would drain; both keep
   the total energy of a run and build their profile the right way
-  round; the velocity rescaling hits its temperature with zero drift.
+  round.
+- The SVR thermostat: the chi-squared draws have their mean and
+  variance, the kinetic energy relaxes to its canonical distribution,
+  the momentum stays zero, and NVT dynamics holds its temperature and
+  its conserved energy.
+- The order-n correlator: every lag against the sample that many
+  steps back; the diffusion MSD of ballistic motion across the
+  periodic boundaries, and of liquid argon (ballistic at short lags,
+  diffusive within a picosecond, a centre of mass at rest).
 - Every sampler: its table against values computed by hand.
 - The neighbor lists: against brute force after every move type, every
   walk level against the full scan, also in an elongated cuboid box.
@@ -395,7 +424,7 @@ cargo bench --bench fortran_comparison -- 5 nvt   # 5 runs of one case
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`:
 argon at liquid density (1024, 2048 particles; 256 in a 40 A box where
 the Verlet list is on) and KickMorse; the molecular dynamics
-benchmarks `forces` (one force pass) and `verlet_step` (one 1 fs
+benchmarks `forces` (one force pass) and `nve_verlet_step` (one 1 fs
 velocity-Verlet step) run the Lennard-Jones and Wang-Frenkel argon
 workloads. `benches/fortran_comparison.rs`
 runs the cases of `examples/fortran-comparison/` with the FORTRAN code
@@ -427,9 +456,9 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator, the velocity rescaling
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
 ├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
-├── sampling/          averages, widom, radial, density_histogram; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and reduced units
@@ -453,7 +482,9 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   dynamics, and the moves between boxes.
 - **Potentials.** Every potential is a parameter struct and a
   precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
-  Wang-Frenkel) `forces_virial_energy(r2)`; a table of kernels per
+  Wang-Frenkel, Morse) `forces_virial_energy(r2)`; the Kick kernel
+  reuses the unshifted Morse or a Wang-Frenkel kernel as its bond well
+  and a Wang-Frenkel kernel as its dispersion well; a table of kernels per
   species pair (Lorentz-Berthelot) feeds the pair loops.
 - **Molecular dynamics.** One velocity-Verlet step per cycle: the half
   kick, the drift (wrapped, the images counting the crossings), one
@@ -510,8 +541,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - Forces of the Kick potentials (the bond, barrier and dispersion
   kernel and the coordination penalty), for molecular dynamics and the
   hybrid move on them; the input rejects both for now.
-- The NVT and NPT thermostats of molecular dynamics; the NVE
-  equilibration only rescales the velocities (`RescaleVelocities`).
+- The NPT barostat of molecular dynamics.
 - NEMD: more flux directions (now x momentum and heat along z), the
   mass-weighted heat exchange of molecules, and block error bars of
   the transport coefficients.

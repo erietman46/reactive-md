@@ -5,7 +5,8 @@
 //!
 //! A cycle is max(20, number of particles) trial moves, each drawn with
 //! the normalized move probabilities; a molecular dynamics run steps
-//! the NVE integrator (`crate::md`) once per cycle instead. Then, once
+//! the velocity-Verlet integrator (`crate::md`; NVT adds the SVR
+//! thermostat) once per cycle instead. Then, once
 //! per cycle: during the
 //! equilibration cycles the step adjustment
 //! (`AdjustMoveSizes`) and a `samples` row (every
@@ -21,7 +22,7 @@ pub mod init;
 pub mod report;
 pub mod status;
 
-use crate::input::{Settings, SimulationInput, SimulationType};
+use crate::input::{EnsembleKind, Settings, SimulationInput, SimulationType};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
@@ -241,20 +242,34 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 }
 
 /// One molecular dynamics cycle: a time step of `dt` fs in every box,
-/// then the blow-up check - a total energy that drifted from its start
-/// `conserved` by more than kT per particle means the integration blew
-/// up (far too large a time step, or overlapping particles). A stable
-/// NVE run drifts by a tiny fraction of that; a blown-up one runs away
-/// by many orders of magnitude, or to a non-finite value.
+/// with `thermostat` (the SVR time constant in fs) the thermostat at
+/// `ExternalTemperature` after it, the energy it removed added to
+/// `removed`; then the blow-up check - a conserved energy (potential
+/// plus kinetic plus removed) that drifted from its start `conserved`
+/// by more than kT per particle means the integration blew up (far too
+/// large a time step, or overlapping particles). A stable run drifts by
+/// a tiny fraction of that; a blown-up one runs away by many orders of
+/// magnitude, or to a non-finite value.
 ///
 /// # Panics
 ///
 /// When the drift of a box exceeds `npart kT`.
-fn md_step(ens: &mut Ensemble, dt: f64, conserved: &[f64], cycle: usize) {
+fn md_step(
+    ens: &mut Ensemble,
+    dt: f64,
+    thermostat: Option<f64>,
+    conserved: &[f64],
+    removed: &mut [f64],
+    cycle: usize,
+) {
     let kt = 1.0 / ens.beta;
-    for (sys, &h0) in ens.systems.iter_mut().zip(conserved) {
-        sys.verlet_step(dt);
-        let h = sys.etotal + sys.ekin();
+    let Ensemble { systems, rng, .. } = ens;
+    for ((sys, &h0), removed) in systems.iter_mut().zip(conserved).zip(removed) {
+        sys.nve_verlet_step(dt);
+        if let Some(tau) = thermostat {
+            *removed += sys.svr_thermostat(kt, tau, dt, rng);
+        }
+        let h = sys.etotal + sys.ekin() + *removed;
         let limit = sys.npart().max(1) as f64 * kt;
         assert!(
             (h - h0).abs() <= limit,
@@ -265,12 +280,19 @@ fn md_step(ens: &mut Ensemble, dt: f64, conserved: &[f64], cycle: usize) {
 }
 
 /// The state of a molecular dynamics run beyond the boxes: the time
-/// steps, the total energies the blow-up check holds the boxes to, and
-/// the NEMD: the running one, and the equilibration's once it ended.
+/// steps, the SVR time constant of the equilibration and of the
+/// production (NVT: both; `EquilibrationThermostat`: the
+/// equilibration only), the conserved energies
+/// the blow-up check holds the boxes to with the energy the thermostat
+/// removed from each box, and the NEMD: the running one, and the
+/// equilibration's once it ended.
 struct Dynamics {
     dt_equil: f64,
     dt_prod: f64,
+    thermostat_equil: Option<f64>,
+    thermostat_prod: Option<f64>,
     conserved: Vec<f64>,
+    removed: Vec<f64>,
     nemd: Option<Nemd>,
     nemd_equilibration: Option<Nemd>,
 }
@@ -298,7 +320,12 @@ impl Dynamics {
             // The equilibration cycles may run their own time step.
             dt_equil: input.equilibration_time_step.unwrap_or(dt_prod),
             dt_prod,
+            thermostat_equil: (input.ensemble == EnsembleKind::Nvt
+                || input.equilibration_thermostat)
+                .then(|| input.thermostat_tau()),
+            thermostat_prod: (input.ensemble == EnsembleKind::Nvt).then(|| input.thermostat_tau()),
             conserved: ens.systems.iter().map(|s| s.etotal + s.ekin()).collect(),
+            removed: vec![0.0; ens.nbox()],
             nemd: nemd.map(|n| {
                 Nemd::new(
                     n.method,
@@ -311,35 +338,30 @@ impl Dynamics {
         }
     }
 
-    /// One cycle: a time step, the NEMD (building the steady state in
-    /// the equilibration, measured in the production; the last
-    /// equilibration cycle sets the equilibration's sample aside), then
-    /// in the equilibration the velocity rescaling (every
-    /// `RescaleFrequency`-th; the blow-up check restarts from the new
-    /// total energy).
+    /// One cycle: a time step with the thermostat of its stage, then
+    /// the NEMD (building the steady state in the equilibration,
+    /// measured in the production; the last equilibration cycle sets
+    /// the equilibration's sample aside).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
         let ninit = input.number_of_equilibration_cycles;
         let equilibration = cycle <= ninit;
-        let dt = if equilibration {
-            self.dt_equil
+        let (dt, thermostat) = if equilibration {
+            (self.dt_equil, self.thermostat_equil)
         } else {
-            self.dt_prod
+            (self.dt_prod, self.thermostat_prod)
         };
-        md_step(ens, dt, &self.conserved, cycle);
+        md_step(
+            ens,
+            dt,
+            thermostat,
+            &self.conserved,
+            &mut self.removed,
+            cycle,
+        );
         if let Some(nemd) = &mut self.nemd {
             nemd.step(&mut ens.systems[0], dt, cycle);
             if cycle == ninit {
                 self.nemd_equilibration = Some(std::mem::replace(nemd, nemd.restarted()));
-            }
-        }
-        if equilibration
-            && input.rescale_velocities
-            && cycle.is_multiple_of(input.rescale_frequency)
-        {
-            let temperature = input.external_temperature;
-            for (sys, h0) in ens.systems.iter_mut().zip(&mut self.conserved) {
-                sys.rescale_velocities(temperature);
-                *h0 = sys.etotal + sys.ekin();
             }
         }
     }

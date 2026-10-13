@@ -1,0 +1,204 @@
+//! The mean squared displacements of self-diffusion and of the Onsager
+//! coefficients of box 1 (OCTP `fix ordern diffusivity`; Jamali et al.,
+//! J. Chem. Theory Comput. 14, 2667 (2018)), over the lags of the
+//! order-n correlator ([`super::order_n`]) on the unwrapped positions.
+//! Per lag `t` and species `a`, `b`:
+//!
+//! ```text
+//! msd_a(t)       = < sum_{k in a} |r_k(t) - r_k(0)|^2 > / N_a
+//! onsager_ab(t)  = < (sum_{k in a} dr_k(t)) . (sum_{l in b} dr_l(t)) > / N
+//! ```
+//!
+//! with `N_a` the particles of species `a` and `N` all particles. In
+//! the diffusive regime both grow linearly in `t`: the self-diffusion
+//! coefficient is `D_a = slope(msd_a) / 6` and the Onsager coefficient
+//! `Lambda_ab = slope(onsager_ab) / 6`, from which the Maxwell-Stefan
+//! diffusivities of a mixture follow. A pure component's
+//! `onsager_aa` is the displacement of the centre of mass, zero while
+//! the total momentum is.
+
+use super::order_n::OrderN;
+use crate::io::table::Table;
+use crate::system::Ensemble;
+
+/// The order-n displacement correlations of box 1.
+pub struct Diffusion {
+    order: OrderN<Vec<[f64; 3]>>,
+    /// The species of every particle and the particles per species.
+    species: Vec<usize>,
+    npart: Vec<usize>,
+    names: Vec<String>,
+    /// The time between two samples in fs.
+    interval: f64,
+    /// Per block and element: per species the summed `|dr|^2`, per
+    /// species pair `a * nspecies + b` the summed product of the
+    /// species' displacement sums.
+    self_sums: Vec<Vec<Vec<f64>>>,
+    cross_sums: Vec<Vec<Vec<f64>>>,
+    /// The unwrapped positions of the sample being taken.
+    current: Vec<[f64; 3]>,
+}
+
+impl Diffusion {
+    /// The correlations of box 1 with `blocks` blocks of `elements`
+    /// elements, one sample every `interval` fs.
+    pub fn new(ens: &Ensemble, blocks: usize, elements: usize, interval: f64) -> Diffusion {
+        let sys = &ens.systems[0];
+        let nspecies = ens.components.len();
+        let species: Vec<usize> = sys.particles.iter().map(|p| p.species).collect();
+        let mut npart = vec![0; nspecies];
+        for &s in &species {
+            npart[s] += 1;
+        }
+        Diffusion {
+            order: OrderN::new(blocks, elements),
+            npart,
+            names: ens.components.iter().map(|c| c.name.clone()).collect(),
+            interval,
+            self_sums: vec![vec![vec![0.0; nspecies]; elements]; blocks],
+            cross_sums: vec![vec![vec![0.0; nspecies * nspecies]; elements]; blocks],
+            current: vec![[0.0; 3]; species.len()],
+            species,
+        }
+    }
+
+    pub fn sample(&mut self, ens: &Ensemble) {
+        let sys = &ens.systems[0];
+        let bl = sys.box_.length();
+        for (r, p) in self.current.iter_mut().zip(&sys.particles) {
+            *r = p.unwrapped(bl);
+        }
+        let nspecies = self.npart.len();
+        let Diffusion {
+            order,
+            species,
+            self_sums,
+            cross_sums,
+            current,
+            ..
+        } = self;
+        let mut sums = vec![[0.0; 3]; nspecies];
+        order.sample(current, |i, j, stored| {
+            sums.fill([0.0; 3]);
+            let msd = &mut self_sums[i][j];
+            for ((r, r0), &s) in current.iter().zip(stored).zip(species.iter()) {
+                let d = [r[0] - r0[0], r[1] - r0[1], r[2] - r0[2]];
+                msd[s] += d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                for (sum, dk) in sums[s].iter_mut().zip(d) {
+                    *sum += dk;
+                }
+            }
+            let cross = &mut cross_sums[i][j];
+            for a in 0..nspecies {
+                for b in 0..nspecies {
+                    let (x, y) = (sums[a], sums[b]);
+                    cross[a * nspecies + b] += x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+                }
+            }
+        });
+    }
+
+    /// One row per lag: `time_fs`, the `correlations` behind it, per
+    /// species `msd_<name>_A2`, per species pair `a <= b`
+    /// `onsager_<a>_<b>_A2`.
+    pub fn table(&self) -> Table {
+        let nspecies = self.npart.len();
+        let mut names = vec!["time_fs".to_string(), "correlations".to_string()];
+        names.extend(self.names.iter().map(|n| format!("msd_{n}_A2")));
+        for a in 0..nspecies {
+            for b in a..nspecies {
+                names.push(format!("onsager_{}_{}_A2", self.names[a], self.names[b]));
+            }
+        }
+        let total = self.species.len().max(1) as f64;
+        let mut table = Table::new(&names, &["correlations"]);
+        for (i, j, lag, n) in self.order.lags() {
+            let mut row = vec![lag as f64 * self.interval, n];
+            row.extend(
+                self.self_sums[i][j]
+                    .iter()
+                    .zip(&self.npart)
+                    .map(|(sum, &na)| sum / (n * na.max(1) as f64)),
+            );
+            for a in 0..nspecies {
+                for b in a..nspecies {
+                    row.push(self.cross_sums[i][j][a * nspecies + b] / (n * total));
+                }
+            }
+            table.push_row(&row);
+        }
+        table
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::potentials::ForceField;
+    use crate::system::Component;
+    use crate::system::testing::{argon, ensemble};
+
+    /// Two species, two particles each; species 0 moves along x at
+    /// `v0`, species 1 along y at `v1` (A per sample), by hand.
+    fn drifting(v0: f64, v1: f64, samples: usize) -> (Diffusion, Ensemble) {
+        let xe = Component {
+            name: "Xe".to_string(),
+            mass: 131.29,
+            force_field: ForceField::lennard_jones(221.0, 4.1, 10.0),
+        };
+        let mut ens = ensemble(&[argon(), xe], &[&[2, 2]], 40.0, 87.3, 1);
+        let mut d = Diffusion::new(&ens, 2, 4, 5.0);
+        for _ in 0..samples {
+            d.sample(&ens);
+            let bl = ens.systems[0].box_.length();
+            for p in &mut ens.systems[0].particles {
+                let step = if p.species == 0 {
+                    [v0, 0.0, 0.0]
+                } else {
+                    [0.0, v1, 0.0]
+                };
+                for (x, dx) in p.position.iter_mut().zip(step) {
+                    *x += dx;
+                }
+                crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+            }
+        }
+        (d, ens)
+    }
+
+    #[test]
+    fn ballistic_motion_gives_the_squared_displacement_at_every_lag() {
+        // Uniform motion: |dr|^2 = (v lag)^2 per particle, also across
+        // the periodic boundaries (the steps add up to many boxes).
+        let (v0, v1) = (3.0, 7.0);
+        let (d, _) = drifting(v0, v1, 40);
+        let table = d.table();
+        assert_eq!(
+            table.names,
+            [
+                "time_fs",
+                "correlations",
+                "msd_Ar_A2",
+                "msd_Xe_A2",
+                "onsager_Ar_Ar_A2",
+                "onsager_Ar_Xe_A2",
+                "onsager_Xe_Xe_A2"
+            ]
+        );
+        let mut lags = Vec::new();
+        for r in 0..table.rows() {
+            let row: Vec<f64> = table.columns.iter().map(|c| c[r]).collect();
+            let lag = row[0] / 5.0;
+            lags.push(lag);
+            let close = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + b.abs());
+            assert!(close(row[2], (v0 * lag).powi(2)), "{row:?}");
+            assert!(close(row[3], (v1 * lag).powi(2)), "{row:?}");
+            // Two particles each, four in all: (2 v lag)^2 / 4.
+            assert!(close(row[4], (v0 * lag).powi(2)), "{row:?}");
+            assert!(close(row[6], (v1 * lag).powi(2)), "{row:?}");
+            // x and y displacements: no cross correlation.
+            assert!(close(row[5], 0.0), "{row:?}");
+        }
+        assert_eq!(lags, [1.0, 2.0, 3.0, 4.0, 8.0, 12.0, 16.0]);
+    }
+}

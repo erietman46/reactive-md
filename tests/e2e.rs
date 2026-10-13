@@ -658,7 +658,7 @@ fn unwrapped_positions_differ_by_whole_boxes() {
 #[test]
 fn nemd_runs_write_their_profile_and_result() {
     // A small cuboid argon box, twice as long along z: the method acts
-    // throughout, the equilibration also rescales the velocities, the
+    // throughout, the equilibration also runs the thermostat, the
     // production measures. Six
     // slabs: source 0, sink 3.
     for (method, settings, column, coefficient) in [
@@ -678,18 +678,21 @@ fn nemd_runs_write_their_profile_and_result() {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
             "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,
             "TimeStep": 5.0, "EquilibrationTimeStep": 2.0,
-            "RescaleVelocities": true, "RescaleFrequency": 10,
+            "EquilibrationThermostat": true, "ThermostatTimeConstant": 100.0,
             "WriteTrajectory": false,
             "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Nemd": settings } ],
             "Components": [ { "CreateNumberOfMolecules": 216 } ] });
         let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
-        // The equilibration ended at the target temperature.
+        // The thermostat held the second half of the equilibration at
+        // the target temperature.
         let (header, rows) = r.csv("samples.equilibration.csv");
         let t = header
             .iter()
             .position(|h| h == "temperature_box1_K")
             .unwrap();
-        assert!((rows.last().unwrap()[t] - 87.3).abs() < 1e-6, "{method}");
+        let half = &rows[rows.len() / 2..];
+        let mean = half.iter().map(|row| row[t]).sum::<f64>() / half.len() as f64;
+        assert!((mean / 87.3 - 1.0).abs() < 0.03, "{method}: {mean}");
         let (header, profile) = r.csv("nemd_profile.production.csv");
         assert_eq!(
             header,
@@ -772,6 +775,88 @@ fn pdb_files_are_written_and_read() {
         ),
     );
     assert_eq!(second.report_row("npart")[0], 108.0);
+}
+
+#[test]
+fn nvt_molecular_dynamics_holds_the_temperature() {
+    // The argon box of BASE as NVT molecular dynamics: the SVR
+    // thermostat holds the mean temperature of the production at
+    // ExternalTemperature, and the record holds the time constant used.
+    let md = input(
+        BASE,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "TimeStep": 5.0,
+            "ThermostatTimeConstant": 100.0, "NumberOfEquilibrationCycles": 200,
+            "NumberOfCycles": 400 }),
+    );
+    let r = run("md_nvt", &md);
+    let (_, rows) = r.csv("samples.production.csv");
+    let mean = rows.iter().map(|row| row[6]).sum::<f64>() / rows.len() as f64;
+    assert!((mean / 87.3 - 1.0).abs() < 0.03, "mean temperature {mean}");
+    assert!(r.stdout.contains("\"ThermostatTimeConstant\": 100.0"));
+}
+
+#[test]
+fn molecular_dynamics_samples_the_diffusion_msd() {
+    // The argon box of BASE as NVT molecular dynamics with the order-n
+    // MSD every 2 time steps of 5 fs: blocks of 5 elements give lags of
+    // 10 fs up to 1250 fs; the liquid's MSD grows with the lag, to the
+    // order of an Angstrom^2 within a picosecond (D ~ 2e-9 m^2/s).
+    let md = input(
+        BASE,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT", "TimeStep": 5.0,
+            "NumberOfCycles": 400, "WriteDiffusion": true, "DiffusionFrequency": 2,
+            "OrderNBlocks": 4, "OrderNBlockElements": 5 }),
+    );
+    let r = run("md_diffusion", &md);
+    let (header, rows) = r.csv("diffusion.production.csv");
+    assert_eq!(
+        header,
+        ["time_fs", "correlations", "msd_Ar_A2", "onsager_Ar_Ar_A2"]
+    );
+    let times: Vec<f64> = rows.iter().map(|row| row[0]).collect();
+    assert_eq!(
+        times,
+        [
+            10.0, 20.0, 30.0, 40.0, 50.0, 100.0, 150.0, 200.0, 250.0, 500.0, 750.0, 1000.0, 1250.0
+        ]
+    );
+    assert!(rows.windows(2).all(|w| w[1][2] > w[0][2]), "{rows:?}");
+    let last = rows.last().unwrap()[2];
+    assert!((0.2..5.0).contains(&last), "MSD {last} A^2 after 1250 fs");
+    // One component: the centre of mass stays at rest.
+    assert!(
+        rows.iter().all(|row| row[3].abs() < 1e-6 * row[2]),
+        "{rows:?}"
+    );
+    assert!(r.exists("diffusion.equilibration.csv"));
+}
+
+#[test]
+fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
+    // Argon as a Morse fluid with the Lennard-Jones well (depth,
+    // minimum and curvature): Monte Carlo keeps its running energy
+    // (checked by `run`) and NVE molecular dynamics its total energy.
+    let morse = json!({ "Components": [ { "ForceField": { "Potential": "Morse",
+        "Parameters": { "Epsilon": 119.8, "Sigma": null, "BondDistance": 3.822, "BondBeta": 1.57,
+            "Cutoff": 8.5 } } } ] });
+    let mc = run("morse_mc", &input(BASE, &morse));
+    assert!(mc.report_row("energy_K")[0] < 0.0);
+    let mut md = morse.clone();
+    merge(
+        &mut md,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 2.0 }),
+    );
+    let r = run("morse_md", &input(BASE, &md));
+    let (_, rows) = r.csv("samples.production.csv");
+    let total = |row: &[f64]| row[2] * 108.0 + row[5];
+    let first = total(&rows[0]);
+    for row in &rows {
+        let e = total(row);
+        assert!(
+            (e - first).abs() < 5.0e-3 * first.abs(),
+            "total energy {e} vs {first}"
+        );
+    }
 }
 
 #[test]
@@ -898,23 +983,16 @@ fn a_blown_up_md_run_stops_with_an_error() {
 }
 
 #[test]
-fn md_nvt_and_npt_are_not_implemented_yet() {
-    for ensemble in ["NVT", "NPT"] {
-        let mut patch = json!({
-            "SimulationType": "MolecularDynamics",
-            "Ensemble": ensemble,
-            "TimeStep": 1.0
-        });
-        if ensemble == "NPT" {
-            patch["Systems"] = json!([{ "ExternalPressure": 1.0e5 }]);
-        }
-        let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
-        let stderr = run_failing(&format!("md_{ensemble}"), &text, &[]);
-        assert!(
-            stderr.contains("not yet implemented"),
-            "{ensemble}: {stderr}"
-        );
-    }
+fn md_npt_is_not_implemented_yet() {
+    let patch = json!({
+        "SimulationType": "MolecularDynamics",
+        "Ensemble": "NPT",
+        "TimeStep": 1.0,
+        "Systems": [{ "ExternalPressure": 1.0e5 }]
+    });
+    let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
+    let stderr = run_failing("md_NPT", &text, &[]);
+    assert!(stderr.contains("not yet implemented"), "{stderr}");
 }
 
 #[test]
@@ -959,8 +1037,9 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|x| x.parse().ok())
         .expect("the Initial State holds the temperature");
-    // 0.5 m v^2 per particle per axis: T = 2 Ekin / (3 N kB).
-    let expect = 39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0;
+    // 0.5 m v^2 per particle per axis: T = 2 Ekin / ((3 N - 3) kB).
+    let expect =
+        39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0 * 108.0 / 107.0;
     assert!(
         (initial_temp - expect).abs() < 1e-2,
         "{initial_temp} vs {expect}"

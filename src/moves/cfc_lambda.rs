@@ -465,6 +465,8 @@ impl Ensemble {
         };
         let f = &self.fractionals[g];
         let (b, lambda) = (f.box_, f.lambda_lj(f.lambda));
+        // No whole molecules to change with: no trial, as Brick's
+        // `NVPT_hybrid.f` returns before it counts one.
         let Some(picked) = self.pick_wholes(b, &[s]) else {
             return;
         };
@@ -556,6 +558,8 @@ impl Ensemble {
         let (a, lambda_f, lambda) = (f.box_, f.lambda, f.lambda_lj(f.lambda));
         let b = 1 - a;
         let species = self.group_species(g, 0);
+        // No whole molecules to change with: no trial, as Brick's
+        // `GE_hybrid.f` returns before it counts one.
         let Some(picked) = self.pick_wholes(b, &species) else {
             return;
         };
@@ -675,6 +679,8 @@ impl Ensemble {
         let (b, step, lambda_f, lambda) = (f.box_, f.step, f.lambda, f.lambda_lj(f.lambda));
         let new_step = 1 - step;
         let species_new = self.group_species(g, new_step);
+        // No whole molecules to change with: no trial, as Brick's
+        // `RXMC_hybrid.f` returns before it counts one.
         let Some(picked) = self.pick_wholes(b, &species_new) else {
             return;
         };

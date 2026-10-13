@@ -1,6 +1,8 @@
 //! Molecular dynamics: the NVE velocity-Verlet integrator
-//! (`verlet.rs`) - one time step per cycle, the forces from
+//! (`nve_verlet.rs`) - one time step per cycle, the forces from
 //! `crate::energy::forces`, the neighbor lists tracking the drift of
-//! every particle.
+//! every particle - and the kinetic quantities of a box
+//! (`kinetic.rs`).
 
-pub mod verlet;
+pub mod kinetic;
+pub mod nve_verlet;

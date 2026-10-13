@@ -311,7 +311,7 @@ mod tests {
             let mut nemd = Nemd::new(method, 6, 5, 2.0);
             let h0 = sys.etotal + sys.ekin();
             for cycle in 1..=3000 {
-                sys.verlet_step(2.0);
+                sys.nve_verlet_step(2.0);
                 if cycle == 501 {
                     // The steady state is built: measure from here.
                     nemd = nemd.restarted();

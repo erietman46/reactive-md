@@ -253,7 +253,7 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 fn md_step(ens: &mut Ensemble, dt: f64, conserved: &[f64], cycle: usize) {
     let kt = 1.0 / ens.beta;
     for (sys, &h0) in ens.systems.iter_mut().zip(conserved) {
-        sys.verlet_step(dt);
+        sys.nve_verlet_step(dt);
         let h = sys.etotal + sys.ekin();
         let limit = sys.npart().max(1) as f64 * kt;
         assert!(

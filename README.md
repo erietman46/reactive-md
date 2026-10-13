@@ -395,7 +395,7 @@ cargo bench --bench fortran_comparison -- 5 nvt   # 5 runs of one case
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`:
 argon at liquid density (1024, 2048 particles; 256 in a 40 A box where
 the Verlet list is on) and KickMorse; the molecular dynamics
-benchmarks `forces` (one force pass) and `verlet_step` (one 1 fs
+benchmarks `forces` (one force pass) and `nve_verlet_step` (one 1 fs
 velocity-Verlet step) run the Lennard-Jones and Wang-Frenkel argon
 workloads. `benches/fortran_comparison.rs`
 runs the cases of `examples/fortran-comparison/` with the FORTRAN code
@@ -427,7 +427,7 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: verlet.rs the NVE velocity-Verlet integrator, the velocity rescaling
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; kinetic.rs the kinetic energy, temperature and velocity rescaling
 ├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD (empty); nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run

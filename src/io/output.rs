@@ -207,6 +207,8 @@ pub struct Output {
     /// The movie file of every box and the unwrapped flag.
     movie: Option<(Vec<TrajectoryFile>, bool)>,
     h5: Option<H5>,
+    /// Whether the run writes CSV files (the end-of-stage tables too).
+    csv: bool,
     /// The boxes the equilibration ended in, written by `finish`: the
     /// HDF5 appends all come before any group created in the open file.
     equilibration_end: Option<State>,
@@ -282,6 +284,7 @@ impl Output {
             tables,
             movie,
             h5,
+            csv: spec.csv,
             equilibration_end: None,
         }
     }
@@ -339,7 +342,7 @@ impl Output {
             AttrValue::String(env!("CARGO_PKG_VERSION").to_string()),
         )?;
         drop(initial);
-        write_status(&root, "running", "", [0, 0, 0])?;
+        write_status(&root, None)?;
         drop(root);
         Ok(H5 {
             file,
@@ -447,7 +450,7 @@ impl Output {
     /// # Panics
     ///
     /// If writing fails.
-    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], csv: bool, end: &RunEnd) {
+    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], end: &RunEnd) {
         for table in self.tables {
             if let Some(mut f) = table.csv {
                 f.flush()
@@ -455,7 +458,7 @@ impl Output {
             }
         }
         drop(self.movie);
-        if csv {
+        if self.csv {
             for (name, table) in tables {
                 let path = csv_path(name);
                 let mut f = BufWriter::new(
@@ -475,16 +478,7 @@ impl Output {
                 }
                 write_state(&root, &State::of(ens), "final_state")?;
                 write_final_coordination(&root, ens)?;
-                write_status(
-                    &root,
-                    end.status.name(),
-                    end.status.message(),
-                    [
-                        end.equilibration_cycles,
-                        end.production_cycles,
-                        end.final_state_cycle,
-                    ],
-                )?;
+                write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;
                     if let Some((column, labels)) = &table.labels {
@@ -569,27 +563,24 @@ fn write_state(
 }
 
 /// Set the status attributes of the root group: `status` (`running`
-/// while the run writes the file, then `completed`, `interrupted` or
-/// `failed`), `status_message` (the reason or the error) and the
-/// `cycles`: the equilibration and the production cycles completed, and
-/// the cycle of the final state.
-fn write_status(
-    root: &hdf5_pure::Group,
-    status: &str,
-    message: &str,
-    cycles: [usize; 3],
-) -> Result<(), hdf5_pure::Error> {
+/// while the run writes the file, `end` `None`; then `completed`,
+/// `interrupted` or `failed`), `status_message` (the reason or the
+/// error) and the cycles: the equilibration and the production cycles
+/// completed, and the cycle of the final state (0 while running).
+fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf5_pure::Error> {
+    let (status, message) = end.map_or(("running", ""), |e| (e.status.name(), e.status.message()));
+    let cycle = |f: fn(&RunEnd) -> usize| AttrValue::U64(end.map_or(0, f) as u64);
     root.set_attr("status", AttrValue::String(status.to_string()))?;
     root.set_attr("status_message", AttrValue::String(message.to_string()))?;
     root.set_attr(
         "equilibration_cycles_completed",
-        AttrValue::U64(cycles[0] as u64),
+        cycle(|e| e.equilibration_cycles),
     )?;
     root.set_attr(
         "production_cycles_completed",
-        AttrValue::U64(cycles[1] as u64),
+        cycle(|e| e.production_cycles),
     )?;
-    root.set_attr("final_state_cycle", AttrValue::U64(cycles[2] as u64))
+    root.set_attr("final_state_cycle", cycle(|e| e.final_state_cycle))
 }
 
 /// Add the coordination check of a Kick run to `final_state/box<k>`:

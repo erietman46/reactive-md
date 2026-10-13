@@ -709,8 +709,7 @@ impl Cycles<'_> {
             end.production_cycles,
         );
         let ens = &self.ens;
-        self.output
-            .finish(ens, &tables, input.output_format.csv(), end);
+        self.output.finish(ens, &tables, end);
         write_final_coordinates(ens, &input.final_coordinate_file);
 
         if end.production_cycles > 0 {

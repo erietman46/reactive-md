@@ -558,6 +558,11 @@ fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
 }
 
 impl SimulationInput {
+    /// Whether this is a molecular dynamics run (else MonteCarlo).
+    pub fn is_md(&self) -> bool {
+        self.simulation_type == SimulationType::MolecularDynamics
+    }
+
     /// The time constant in fs of the SVR thermostat: the input's, or
     /// 100 x `TimeStep`.
     pub fn thermostat_tau(&self) -> f64 {
@@ -589,7 +594,7 @@ impl SimulationInput {
     #[allow(clippy::too_many_lines, clippy::float_cmp)]
     pub fn validate(&self) -> Result<(), String> {
         let kind = self.ensemble;
-        let md = self.simulation_type == SimulationType::MolecularDynamics;
+        let md = self.is_md();
         match (self.simulation_type, kind) {
             (SimulationType::MonteCarlo, EnsembleKind::Nve) => {
                 return Err("Error Ensemble !!! MonteCarlo has no NVE ensemble".to_string());
@@ -953,7 +958,7 @@ impl SimulationInput {
 
     /// Check the CFC block.
     fn validate_cfc(&self, cfc: &CfcInput) -> Result<(), String> {
-        if self.simulation_type == SimulationType::MolecularDynamics {
+        if self.is_md() {
             return Err("Error CFC !!! The CFC moves need MonteCarlo".to_string());
         }
         for (key, value) in [
@@ -1059,7 +1064,7 @@ impl SimulationInput {
     fn normalized(&self) -> SimulationInput {
         let mut input = self.clone();
         let kind = input.ensemble;
-        if input.simulation_type == SimulationType::MolecularDynamics {
+        if input.is_md() {
             for sys in &mut input.systems {
                 sys.translation_probability = 0.0;
                 sys.regrow_probability = 0.0;
@@ -1153,7 +1158,7 @@ impl SimulationInput {
         }
         // Molecular dynamics runs no trial move and no step adjustment;
         // MonteCarlo runs no time steps.
-        let md = input.simulation_type == SimulationType::MolecularDynamics;
+        let md = input.is_md();
         for (used, keys) in [
             (md, &["TimeStep", "EquilibrationTimeStep"][..]),
             (

@@ -22,7 +22,7 @@ pub mod init;
 pub mod report;
 pub mod status;
 
-use crate::input::{EnsembleKind, FractionalType, Settings, SimulationInput, SimulationType};
+use crate::input::{EnsembleKind, FractionalType, Settings, SimulationInput};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
@@ -252,7 +252,7 @@ fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
 fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let mut ens = build_ensemble(settings, seed);
-    ens.md = input.simulation_type == SimulationType::MolecularDynamics;
+    ens.md = input.is_md();
     if input.initialize_from_scratch {
         let counts: Vec<usize> = input
             .components
@@ -264,12 +264,12 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             input.components[0].initial_dimer_fraction,
             input.initial_box1_fraction,
         );
-        if input.simulation_type == SimulationType::MolecularDynamics {
+        if input.is_md() {
             ens.init_velocities();
         }
     } else {
         let from_file = read_restart(&mut ens, &input.restart_file);
-        if input.simulation_type == SimulationType::MolecularDynamics {
+        if input.is_md() {
             for (b, &has_velocities) in from_file.iter().enumerate() {
                 if !has_velocities {
                     ens.init_velocity_box(b);
@@ -571,7 +571,6 @@ fn check_state(ens: &Ensemble, cycle: usize) {
 /// averages and the clock of the stage in progress.
 struct Cycles<'a> {
     input: &'a SimulationInput,
-    md: bool,
     ens: Ensemble,
     dynamics: Option<Dynamics>,
     output: Output,
@@ -643,7 +642,7 @@ impl Cycles<'_> {
             }
             report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
-            if self.md {
+            if ens.md {
                 report::print_timesteps(seconds, ninit);
             } else {
                 report::print_moves(ens, seconds, ninit, input.adjust_move_sizes);
@@ -692,7 +691,7 @@ impl Cycles<'_> {
         // A run stopped inside the equilibration reports its moves here.
         if completed < ninit {
             report::header("Equilibration Moves");
-            if self.md {
+            if self.ens.md {
                 report::print_timesteps(seconds, completed);
             } else {
                 report::print_moves(&self.ens, seconds, completed, input.adjust_move_sizes);
@@ -710,8 +709,8 @@ impl Cycles<'_> {
         write_final_coordinates(ens, &input.final_coordinate_file);
 
         if end.production_cycles > 0 {
-            report::header(if self.md { "Timesteps" } else { "Moves" });
-            if self.md {
+            report::header(if ens.md { "Timesteps" } else { "Moves" });
+            if ens.md {
                 report::print_timesteps(seconds, end.production_cycles);
             } else {
                 report::print_moves(ens, seconds, end.production_cycles, false);
@@ -737,14 +736,13 @@ impl Cycles<'_> {
 /// that does not fit the input.
 pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let input = &settings.input;
-    let md = input.simulation_type == SimulationType::MolecularDynamics;
     let seed = input.random_seed.unwrap_or_else(time_seed);
     let json = input.record(seed);
     report::header("Input");
     println!("{json}");
 
     let mut ens = initial_ensemble(settings, seed);
-    let dynamics = md.then(|| Dynamics::new(input, &mut ens));
+    let dynamics = input.is_md().then(|| Dynamics::new(input, &mut ens));
     report::header("Initial State");
     report::print_state(&ens);
 
@@ -757,7 +755,6 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     stage_boundary(&mut output, input, &ens, 0);
     let mut run = Cycles {
         input,
-        md,
         equilibration_samplers: Samplers::new(input, &ens, "equilibration", ninit),
         samplers: Samplers::new(input, &ens, "production", nprod),
         block: report::BlockAverages::new(&ens, input.print_frequency),

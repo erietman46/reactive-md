@@ -247,10 +247,10 @@ impl Ensemble {
         }
     }
 
-    /// Ensure fresh neighbor lists of box `isys` for its translations
-    /// (also the walks of a regrow).
+    /// Ensure fresh neighbor lists of box `isys` for its moves (see
+    /// [`System::list_delta`](crate::system::System::list_delta)).
     fn ensure_list(&mut self, isys: usize) {
-        let delta = self.systems[isys].translation.max_step;
+        let delta = self.systems[isys].list_delta();
         self.systems[isys].ensure_neighbor_list(delta);
     }
 }

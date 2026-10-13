@@ -43,7 +43,7 @@ impl System {
             self.note_accepted_move(i, dist);
         }
         self.md_drift = self.md_drift.max(step);
-        self.ensure_neighbor_list(self.md_drift);
+        self.ensure_neighbor_list(self.list_delta());
         self.compute_forces();
         // The second half kick with the new forces.
         for (p, &f) in self.particles.iter_mut().zip(&self.force) {
@@ -71,8 +71,10 @@ mod tests {
         // lattice (a box the Verlet list serves), thermal velocities
         // at T = 0.7 K: the time step of 1 fs is far below the natural
         // time ~1.1 ps of these units, so the conserved energy stays
-        // put.
+        // put. No translations, as in a molecular dynamics run: the
+        // list skin follows the drift of the time steps alone.
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
+        s.systems[0].translation.probability = 0.0;
         s.init_velocities();
         s.systems[0].compute_forces();
         let e0 = total(&s);

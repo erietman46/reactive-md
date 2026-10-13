@@ -65,9 +65,10 @@ pub struct System {
     /// MonteCarlo).
     pub force: Vec<[f64; 3]>,
     /// The largest per-axis drift of one time step seen so far
-    /// (molecular dynamics): the delta the neighbor-list skin is
-    /// built for. It only grows, so the skin policy stays put between
-    /// rebuilds.
+    /// (molecular dynamics and the hybrid move): part of the delta the
+    /// neighbor-list skin is built for ([`System::list_delta`]). It
+    /// only grows between hybrid time-step adjustments, so the skin
+    /// policy stays put between rebuilds.
     pub md_drift: f64,
     /// The pressure of the volume changes in Kelvin / Angstrom^3.
     pub pressure: f64,

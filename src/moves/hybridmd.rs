@@ -46,14 +46,21 @@ impl Ensemble {
     /// [`HYBRID_MIN_TRIALS`] trials; the acceptance bounds it, so no
     /// cap. Called in the equilibration cycles only
     /// (`AdjustMoveSizes`): a time step that changed during the
-    /// production would break detailed balance.
+    /// production would break detailed balance. A changed time step
+    /// resets the box's [`md_drift`](crate::system::System::md_drift),
+    /// so the list skin follows the new step instead of the largest one
+    /// tried.
     pub fn adjust_hybrid_md(&mut self) {
         for sys in &mut self.systems {
+            let adjustments = sys.hybrid_mc.adjustments;
             sys.hybrid_mc.adjust_towards(
                 HYBRID_TARGET_ACCEPTANCE,
                 HYBRID_MIN_TRIALS,
                 f64::INFINITY,
             );
+            if sys.hybrid_mc.adjustments != adjustments {
+                sys.md_drift = 0.0;
+            }
         }
     }
 
@@ -136,6 +143,34 @@ mod tests {
                 150.0,
             ),
         ]
+    }
+
+    #[test]
+    fn hybrid_trials_and_translations_share_one_list() {
+        // 256 particles in a box the Verlet list serves: once the
+        // hybrid steps set the drift, further hybrid trials and the
+        // translations between them ask for the same list radius and
+        // only rebuild when a particle drifted through the skin.
+        let mut s = ensemble(&[lj()], &[&[256]], 12.0, 1.0, 3);
+        s.systems[0].hybrid_mc = crate::moves::TrialMove::new(1.0, 1.0);
+        s.systems[0].hybrid_mc_steps = 1;
+        s.hybrid_md(0);
+        let radius = s.systems[0].verlet.radius;
+        for _ in 0..20 {
+            s.translation();
+            assert_eq!(s.systems[0].verlet.radius, radius);
+        }
+        assert_eq!(
+            s.systems[0].list_delta(),
+            s.systems[0].translation.max_step.max(s.systems[0].md_drift)
+        );
+        // A changed hybrid time step resets the drift.
+        let m = &mut s.systems[0].hybrid_mc;
+        for _ in 0..=HYBRID_MIN_TRIALS {
+            m.record(true);
+        }
+        s.adjust_hybrid_md();
+        assert_eq!(s.systems[0].md_drift, 0.0);
     }
 
     #[test]

@@ -13,6 +13,21 @@ impl System {
         VerletList::policy(self.max_cutoff(), self.box_.length(), delta)
     }
 
+    /// The per-axis displacement the lists of this box are built for:
+    /// the larger of the translation step (when translations run) and
+    /// the largest time step drift seen ([`System::md_drift`]). The
+    /// translations, the hybrid moves and the molecular dynamics of a
+    /// box share this one list radius, so switching between them does
+    /// not force a rebuild.
+    pub fn list_delta(&self) -> f64 {
+        let translation = if self.translation.probability > 0.0 {
+            self.translation.max_step
+        } else {
+            0.0
+        };
+        translation.max(self.md_drift)
+    }
+
     /// Ensure fresh lists for trial displacements of at most `delta` per
     /// axis: the pair list and, for a Kick potential, the coordination
     /// list. A no-op under the `FullScan` cap.

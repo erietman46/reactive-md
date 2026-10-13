@@ -5,12 +5,19 @@
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 10000,
   "NumberOfEquilibrationCycles": 1000,
-  "TimeStep": 2.0,
-  "EquilibrationTimeStep": 0.5,
-  "ResultsFrequency": 1000,
-  "WriteRadialLong": true,
-  "RadialLongFrequency": 5000,
-  "PrintFrequency": 1000,
+  "MolecularDynamics": {
+    "TimeStep": 2.0,
+    "EquilibrationTimeStep": 0.5
+  },
+  "Output": {
+    "PrintFrequency": 1000,
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1000 },
+    "Trajectory": { "Frequency": 1 }
+  },
+  "Sampling": {
+    "RadialLong": { "Frequency": 5000 }
+  },
   "Systems": [
     {
       "BoxLengths": [23.4, 23.4, 23.4]

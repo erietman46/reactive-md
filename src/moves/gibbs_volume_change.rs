@@ -13,15 +13,15 @@ use crate::system::Ensemble;
 #[inline]
 pub fn gibbs_volume_change_factor(
     beta: f64,
-    uold: [f64; 2],
-    unew: [f64; 2],
-    volold: [f64; 2],
-    volnew: [f64; 2],
+    u_old: [f64; 2],
+    u_new: [f64; 2],
+    vol_old: [f64; 2],
+    vol_new: [f64; 2],
     npart: [usize; 2],
 ) -> f64 {
-    (-beta * (unew[0] + unew[1] - uold[0] - uold[1])
-        + npart[0] as f64 * (volnew[0] / volold[0]).ln()
-        + npart[1] as f64 * (volnew[1] / volold[1]).ln())
+    (-beta * (u_new[0] + u_new[1] - u_old[0] - u_old[1])
+        + npart[0] as f64 * (vol_new[0] / vol_old[0]).ln()
+        + npart[1] as f64 * (vol_new[1] / vol_old[1]).ln())
     .exp()
 }
 
@@ -47,41 +47,40 @@ impl Ensemble {
     /// `System::rescale`).
     pub fn gibbs_volume_change(&mut self) {
         let delta = self.gibbs_volume_change.max_step;
-        let volold = [self.systems[0].box_.volume(), self.systems[1].box_.volume()];
-        let volnew1 = volold[0] + (2.0 * self.random() - 1.0) * delta;
-        let volnew = [volnew1, volold[0] + volold[1] - volnew1];
+        let vol_old = [self.systems[0].box_.volume(), self.systems[1].box_.volume()];
+        let volnew1 = vol_old[0] + (2.0 * self.random() - 1.0) * delta;
+        let vol_new = [volnew1, vol_old[0] + vol_old[1] - volnew1];
 
-        let mut df = [0.0; 2];
+        let mut scales = [0.0; 2];
         let mut before = Vec::new();
-        let mut unew = [0.0; 2];
-        let mut virnew = [0.0; 2];
+        let mut u_new = [0.0; 2];
+        let mut vir_new = [0.0; 2];
         for (i, sys) in self.systems.iter_mut().enumerate() {
-            let (scale, snapshot) = sys.rescale(volnew[i]);
-            df[i] = scale;
+            let (scale, snapshot) = sys.rescale(vol_new[i]);
+            scales[i] = scale;
             before.push(snapshot);
             let (v, u) = sys.etot(scale, WalkMode::Auto);
-            unew[i] = u + sys.coordination_trial_volume(scale);
-            virnew[i] = v;
+            u_new[i] = u + sys.coordination_trial_volume(scale);
+            vir_new[i] = v;
         }
         let factor = gibbs_volume_change_factor(
             self.beta,
             [self.systems[0].etotal, self.systems[1].etotal],
-            unew,
-            volold,
-            volnew,
-            [self.systems[0].npart(), self.systems[1].npart()],
+            u_new,
+            vol_old,
+            vol_new,
+            [self.systems[0].nscaled(), self.systems[1].nscaled()],
         );
 
         let accepted = accept(&mut self.rng, factor);
         self.gibbs_volume_change.record(accepted);
         for ((i, sys), snapshot) in self.systems.iter_mut().enumerate().zip(before) {
+            sys.coordination_finish(accepted);
             if accepted {
-                sys.etotal = unew[i];
-                sys.vtotal = virnew[i];
-                sys.note_volume_accepted(df[i]);
-                sys.coordination_commit();
+                sys.etotal = u_new[i];
+                sys.vtotal = vir_new[i];
+                sys.note_volume_accepted(scales[i]);
             } else {
-                sys.coordination_restore();
                 sys.restore(snapshot);
             }
         }

@@ -1,14 +1,14 @@
-//! Random numbers from the ensemble's MT19937 generator: `selectint`
+//! Random numbers from the ensemble's MT19937 generator: `select_int`
 //! (port of `FORTRAN_SMIT_VLUGT/selectint.f`), `Ensemble::random` (the
 //! role of `ran_uniform.f`), the Gaussian `standard_normal` and the
-//! Gamma and chi-squared draws of the SVR thermostat.
+//! chi-squared draws of the SVR thermostat.
 
 use crate::system::Ensemble;
 use rand::RngExt;
 
 /// A random integer in `0..j` (FORTRAN: 1 to J); the retry guards the
 /// rounding of `j * u` to `j`. Returns 0 for `j == 0`.
-pub fn selectint<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
+pub fn select_int<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
     if j == 0 {
         return 0;
     }
@@ -33,7 +33,7 @@ pub fn standard_normal<R: RngExt + ?Sized>(rng: &mut R) -> f64 {
 /// A Gamma(`shape`, 1) random number for `shape >= 1` (Marsaglia and
 /// Tsang, ACM Trans. Math. Softw. 26, 363 (2000)): a cubed shifted
 /// normal, accepted by the squeeze-free log test.
-pub fn gamma<R: RngExt + ?Sized>(rng: &mut R, shape: f64) -> f64 {
+fn gamma<R: RngExt + ?Sized>(rng: &mut R, shape: f64) -> f64 {
     debug_assert!(shape >= 1.0, "gamma needs shape >= 1, not {shape}");
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
@@ -70,9 +70,11 @@ impl Ensemble {
         self.rng.random()
     }
 
-    /// A standard normal random number (see [`standard_normal`]).
-    pub fn gaussian(&mut self) -> f64 {
-        standard_normal(&mut self.rng)
+    /// A uniformly random position in box `b`: three draws, x then y
+    /// then z.
+    pub fn random_position(&mut self, b: usize) -> [f64; 3] {
+        let bl = self.systems[b].box_.length();
+        [0, 1, 2].map(|k| self.random() * bl[k])
     }
 }
 
@@ -108,8 +110,8 @@ mod tests {
         let mut rng = Mt::new(1);
         for j in 1..64usize {
             for _ in 0..200 {
-                let i = selectint(&mut rng, j);
-                assert!(i < j, "selectint({j}) returned {i}");
+                let i = select_int(&mut rng, j);
+                assert!(i < j, "select_int({j}) returned {i}");
             }
         }
     }
@@ -118,7 +120,7 @@ mod tests {
     fn j_one_always_returns_zero() {
         let mut rng = Mt::new(2);
         for _ in 0..100 {
-            assert_eq!(selectint(&mut rng, 1), 0);
+            assert_eq!(select_int(&mut rng, 1), 0);
         }
     }
 
@@ -128,7 +130,7 @@ mod tests {
         let j = 5;
         let mut seen = [false; 5];
         for _ in 0..1000 {
-            seen[selectint(&mut rng, j)] = true;
+            seen[select_int(&mut rng, j)] = true;
         }
         assert!(seen.iter().all(|&b| b), "every value must be selected");
     }
@@ -138,14 +140,14 @@ mod tests {
         let mut a = Mt::new(10);
         let mut b = Mt::new(10);
         for _ in 0..100 {
-            assert_eq!(selectint(&mut a, 7), selectint(&mut b, 7));
+            assert_eq!(select_int(&mut a, 7), select_int(&mut b, 7));
         }
     }
 
     #[test]
     fn zero_returns_zero_instead_of_looping() {
         let mut rng = Mt::new(4);
-        assert_eq!(selectint(&mut rng, 0), 0);
+        assert_eq!(select_int(&mut rng, 0), 0);
     }
 
     #[test]
@@ -193,14 +195,6 @@ mod tests {
         let (mut a, mut b) = (Mt::new(9), Mt::new(9));
         for _ in 0..100 {
             assert_eq!(standard_normal(&mut a), standard_normal(&mut b));
-        }
-        // Deterministic draws through the ensemble as well.
-        let (mut a, mut b) = (
-            ensemble(&[lj()], &[&[0]], 8.0, 1.0, 11),
-            ensemble(&[lj()], &[&[0]], 8.0, 1.0, 11),
-        );
-        for _ in 0..100 {
-            assert_eq!(a.gaussian(), b.gaussian());
         }
     }
 }

@@ -71,6 +71,7 @@ pub struct BoxTable {
 }
 
 impl BoxTable {
+    /// An empty table of `nbox` boxes.
     pub fn new(nbox: usize) -> BoxTable {
         let mut head = vec!["quantity".to_string()];
         head.extend((1..=nbox).map(|b| format!("box{b}")));
@@ -112,6 +113,7 @@ impl BoxTable {
         }
     }
 
+    /// Print the aligned table.
     pub fn print(&self) {
         print!("{}", aligned(&self.rows));
     }
@@ -134,10 +136,10 @@ pub fn print_state(ens: &Ensemble) {
     for (k, axis) in ["x", "y", "z"].iter().enumerate() {
         t.of(&format!("box_{axis}_A"), ens, |s| s.box_.length()[k]);
     }
-    t.of("npart", ens, |s| s.npart() as f64);
+    t.of("particles", ens, |s| s.npart() as f64);
     if ens.components.len() > 1 {
         for (species, c) in ens.components.iter().enumerate() {
-            t.of(&format!("npart_{}", c.name), ens, |s| {
+            t.of(&format!("particles_{}", c.name), ens, |s| {
                 s.npart_of_species(species) as f64
             });
         }
@@ -146,22 +148,28 @@ pub fn print_state(ens: &Ensemble) {
     t.of("energy_K", ens, |s| s.etotal);
     t.of("virial_K", ens, |s| s.vtotal);
     t.of("pressure_Pa", ens, |s| {
-        let pressure = if ens.md {
-            s.md_pressure()
-        } else {
-            s.pressure(ens.beta)
-        };
-        units::kelvin_per_a3_to_pressure_pa(pressure)
+        units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))
     });
     if ens.md {
-        t.of("kinetic_energy_K", ens, System::ekin);
+        t.of("kinetic_energy_K", ens, System::kinetic_energy);
         t.of("temperature_K", ens, System::temperature);
-        t.of("total_energy_K", ens, |s| s.etotal + s.ekin());
+        t.of("total_energy_K", ens, System::total_energy);
     }
     if ens.systems[0].coordination.is_some() {
         t.of("coordination", ens, System::mean_coordination);
     }
     t.print();
+}
+
+/// The report of a stage of `cycles` cycles that took `seconds`: the
+/// time steps of a molecular dynamics run ([`print_timesteps`]), the
+/// trial moves otherwise ([`print_moves`]).
+pub fn print_stage_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
+    if ens.md {
+        print_timesteps(seconds, cycles);
+    } else {
+        print_moves(ens, seconds, cycles, adjusted);
+    }
 }
 
 /// The trial moves of a stage of `cycles` cycles that took `seconds`:
@@ -181,53 +189,57 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
         head.push("adjustments");
     }
     let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
-    let mut push = |name: &str, place: String, m: &TrialMove| {
-        if m.attempted > 0 {
-            let has_step = m.max_step > 0.0;
-            let mut row = vec![
-                name.to_string(),
-                place,
-                m.attempted.to_string(),
-                m.accepted.to_string(),
-                cell(100.0 * m.acceptance()),
-                if has_step {
-                    cell(m.max_step)
-                } else {
-                    "-".to_string()
-                },
-            ];
-            if adjusted {
-                row.push(if has_step {
-                    m.adjustments.to_string()
-                } else {
-                    "-".to_string()
-                });
-            }
-            rows.push(row);
-        }
-    };
+    // Every move of the run with its name and place: the rows and the
+    // total below come from this one list.
+    let mut moves: Vec<(String, String, &TrialMove)> = Vec::new();
     for sys in &ens.systems {
         let b = (sys.id + 1).to_string();
-        push("translation", b.clone(), &sys.translation);
-        push("regrow", b.clone(), &sys.regrow);
-        push("hybrid_mc", b.clone(), &sys.hybrid_mc);
-        push("volume_change", b, &sys.volume_change);
+        moves.push(("translation".into(), b.clone(), &sys.translation));
+        moves.push(("regrow".into(), b.clone(), &sys.regrow));
+        moves.push(("hybrid_mc".into(), b.clone(), &sys.hybrid_mc));
+        moves.push(("volume_change".into(), b, &sys.volume_change));
     }
-    push(
-        "gibbs_volume_change",
-        "all".to_string(),
+    moves.push((
+        "gibbs_volume_change".into(),
+        "all".into(),
         &ens.gibbs_volume_change,
-    );
-    push("gibbs_swap", "all".to_string(), &ens.gibbs_swap);
+    ));
+    moves.push(("gibbs_swap".into(), "all".into(), &ens.gibbs_swap));
+    for (r, reaction) in ens.reactions.iter().enumerate() {
+        moves.push((format!("reaction_{}", r + 1), "all".into(), &reaction.trial));
+    }
+    for (g, f) in ens.fractionals.iter().enumerate() {
+        let place = format!("frac{}", g + 1);
+        moves.push(("cfc_lambda".into(), place.clone(), &f.lambda_move));
+        moves.push(("cfc_swap".into(), place.clone(), &f.swap));
+        moves.push(("cfc_change".into(), place, &f.change));
+    }
+    for (name, place, m) in moves.iter().filter(|(_, _, m)| m.attempted > 0) {
+        let has_step = m.max_step > 0.0;
+        let mut row = vec![
+            name.clone(),
+            place.clone(),
+            m.attempted.to_string(),
+            m.accepted.to_string(),
+            cell(100.0 * m.acceptance()),
+            if has_step {
+                cell(m.max_step)
+            } else {
+                "-".to_string()
+            },
+        ];
+        if adjusted {
+            row.push(if has_step {
+                m.adjustments.to_string()
+            } else {
+                "-".to_string()
+            });
+        }
+        rows.push(row);
+    }
     print!("{}", aligned(&rows));
 
-    let attempted: u64 = ens
-        .systems
-        .iter()
-        .flat_map(|s| [s.translation, s.regrow, s.volume_change])
-        .chain([ens.gibbs_volume_change, ens.gibbs_swap])
-        .map(|m| m.attempted)
-        .sum();
+    let attempted: u64 = moves.iter().map(|(_, _, m)| m.attempted).sum();
     println!();
     println!(
         "moves_per_second     : {}",
@@ -272,9 +284,37 @@ pub fn print_row_table(table: &Table) {
 /// values in scientific notation) keep the lines aligned as they stream.
 pub struct BlockAverages {
     every: usize,
+    columns: Vec<BoxColumn>,
     names: Vec<String>,
     sums: Vec<f64>,
     count: usize,
+}
+
+/// A quantity with one column per box: the name, `{}` standing for the
+/// 1-based box number, and its value of a box.
+pub type BoxColumn = (&'static str, fn(&Ensemble, &System) -> f64);
+
+/// The pressure of a box in Pascal.
+pub fn pressure_pa(ens: &Ensemble, sys: &System) -> f64 {
+    units::kelvin_per_a3_to_pressure_pa(ens.pressure(sys))
+}
+
+/// The column names of `columns`, each quantity over all boxes.
+pub fn box_names(ens: &Ensemble, columns: &[BoxColumn]) -> Vec<String> {
+    columns
+        .iter()
+        .flat_map(|(name, _)| (1..=ens.nbox()).map(move |b| name.replace("{}", &b.to_string())))
+        .collect()
+}
+
+/// The values of `columns` in the order of [`box_names`].
+pub fn box_values<'a>(
+    ens: &'a Ensemble,
+    columns: &'a [BoxColumn],
+) -> impl Iterator<Item = f64> + 'a {
+    columns
+        .iter()
+        .flat_map(move |(_, value)| ens.systems.iter().map(move |s| value(ens, s)))
 }
 
 /// The width of the cycle column and of every value column.
@@ -282,49 +322,27 @@ const CYCLE_WIDTH: usize = 12;
 const VALUE_WIDTH: usize = 16;
 
 impl BlockAverages {
+    /// The running averages of `ens` over blocks of `every` cycles.
     pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
-        let mut quantities = vec![
-            "density_box{}_kg_per_m3",
-            "energy_box{}_K",
-            "pressure_box{}_Pa",
+        let mut columns: Vec<BoxColumn> = vec![
+            ("density_box{}_kg_per_m3", |_, s| s.density()),
+            ("energy_box{}_K", |_, s| s.etotal),
+            ("pressure_box{}_Pa", pressure_pa),
         ];
         if ens.md {
-            quantities.push("temperature_box{}_K");
+            columns.push(("temperature_box{}_K", |_, s| s.temperature()));
         }
         if ens.nbox() > 1 {
-            quantities.push("npart_box{}");
+            columns.push(("particles_box{}", |_, s| s.npart() as f64));
         }
-        let mut names = Vec::new();
-        for q in quantities {
-            names.extend((1..=ens.nbox()).map(|b| q.replace("{}", &b.to_string())));
-        }
+        let names = box_names(ens, &columns);
         BlockAverages {
             every,
             sums: vec![0.0; names.len()],
+            columns,
             names,
             count: 0,
         }
-    }
-
-    /// The values averaged per cycle.
-    fn values(ens: &Ensemble) -> Vec<f64> {
-        let mut values: Vec<f64> = ens.systems.iter().map(System::density).collect();
-        values.extend(ens.systems.iter().map(|s| s.etotal));
-        values.extend(ens.systems.iter().map(|s| {
-            let pressure = if ens.md {
-                s.md_pressure()
-            } else {
-                s.pressure(ens.beta)
-            };
-            units::kelvin_per_a3_to_pressure_pa(pressure)
-        }));
-        if ens.md {
-            values.extend(ens.systems.iter().map(System::temperature));
-        }
-        if ens.nbox() > 1 {
-            values.extend(ens.systems.iter().map(|s| s.npart() as f64));
-        }
-        values
     }
 
     /// The header and its rule.
@@ -339,7 +357,7 @@ impl BlockAverages {
 
     /// The line of cycle 0: the current state, outside every block.
     pub fn state_line(&self, ens: &Ensemble) -> String {
-        self.line(0, &Self::values(ens))
+        self.line(0, &box_values(ens, &self.columns).collect::<Vec<_>>())
     }
 
     /// One table line: `cycle` and the block means.
@@ -355,7 +373,7 @@ impl BlockAverages {
     /// Add the state after `cycle`; the line of a full block, if this
     /// cycle completes one.
     pub fn add(&mut self, ens: &Ensemble, cycle: usize) -> Option<String> {
-        for (sum, x) in self.sums.iter_mut().zip(Self::values(ens)) {
+        for (sum, x) in self.sums.iter_mut().zip(box_values(ens, &self.columns)) {
             *sum += x;
         }
         self.count += 1;
@@ -424,20 +442,20 @@ pub fn print_energy_check(ens: &Ensemble) {
             .systems
             .iter()
             .map(|s| {
-                let counts = s.coordination_counts(WalkMode::FullScan, 1.0);
-                s.particles
+                let (running, full) = s.coordination_check();
+                running
                     .iter()
-                    .zip(&counts)
-                    .map(|(p, n)| (p.cn_old - n).abs())
+                    .zip(&full)
+                    .map(|(r, f)| (r - f).abs())
                     .fold(0.0, f64::max)
             })
             .collect();
         t.row("coordination_max_diff", &max_diff);
     }
     if ens.md {
-        t.of("kinetic_energy_K", ens, System::ekin);
+        t.of("kinetic_energy_K", ens, System::kinetic_energy);
         t.of("temperature_K", ens, System::temperature);
-        t.of("total_energy_K", ens, |s| s.etotal + s.ekin());
+        t.of("total_energy_K", ens, System::total_energy);
     }
     t.print();
 }

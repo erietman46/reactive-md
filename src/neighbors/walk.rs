@@ -6,6 +6,7 @@
 //! give identical results:
 //!
 //! - [`WalkLevel::List`]: the Verlet list (probes of existing particles,
+//!   whole-box walks; a half list of molecular dynamics serves only the
 //!   whole-box walks);
 //! - [`WalkLevel::Grid`]: the cell-grid stencil around a position;
 //! - [`WalkLevel::FullScan`]: all particles / all pairs.
@@ -44,7 +45,7 @@ pub enum WalkMode {
     /// regrow trial): the fastest valid level except the list, which
     /// holds the neighbors of the particle's current position. Walks
     /// over all pairs treat it as `Auto`.
-    Away,
+    Relocated,
 }
 
 crate::input::input_enum! {
@@ -76,19 +77,23 @@ impl System {
     fn walk_cutoff(&self, kind: ListKind) -> f64 {
         match kind {
             ListKind::Pair => self.max_cutoff(),
-            ListKind::Coordination => self.coordination.map_or(f64::INFINITY, |pen| pen.cutoff),
+            ListKind::Coordination => self
+                .coordination
+                .map_or(f64::INFINITY, |pen| pen.switch_cutoff),
         }
     }
 
     /// The level of the walk of one probe; `exclude` is the probed
-    /// particle (`None`: an insertion, which is in no list).
+    /// particle (`None`: an insertion, which is in no list). A half list
+    /// misses the neighbors `j < i`, so a probe walks the grid instead.
     pub fn probe_level(&self, exclude: Option<usize>, kind: ListKind) -> WalkLevel {
-        self.level(kind, exclude.is_some(), true)
+        let in_list = exclude.is_some() && !self.list_of(kind).half;
+        self.level(kind, in_list, true)
     }
 
     /// The level of the walk over all pairs of the configuration
     /// rescaled by `scale` (`1.0`: the current one; the volume moves pass
-    /// their `df`).
+    /// their scale).
     pub fn pair_level(&self, kind: ListKind, scale: f64) -> WalkLevel {
         let covers = self.list_of(kind).covers(scale, self.walk_cutoff(kind));
         self.level(kind, true, covers)
@@ -159,6 +164,23 @@ macro_rules! for_each_stencil_cell {
     }};
 }
 
+/// `for_each_stencil_particle!(list, position, bl, |j| { body })`: the
+/// body once for every particle `j` on the cell chains of the stencil
+/// around `position` (see [`for_each_stencil_cell`]).
+macro_rules! for_each_stencil_particle {
+    ($list:expr, $position:expr, $bl:expr, |$j:ident| $body:block) => {{
+        let list: &$crate::neighbors::VerletList = $list;
+        $crate::neighbors::for_each_stencil_cell!(list, $position, $bl, |c| {
+            let mut k = list.cell_head[c];
+            while k >= 0 {
+                let $j = k as usize;
+                k = list.cell_next[$j];
+                $body
+            }
+        });
+    }};
+}
+
 /// `walk_probe!(sys, mode, exclude, position, kind, |j, p| { kernel })`:
 /// the kernel once for every candidate neighbor `j` (`p` its
 /// `&Particle`) of a probe at `position`, never the probed particle
@@ -170,7 +192,7 @@ macro_rules! walk_probe {
         let exclude: Option<usize> = $exclude;
         let level = match $mode {
             $crate::neighbors::WalkMode::Auto => sys.probe_level(exclude, $kind),
-            $crate::neighbors::WalkMode::Away => sys.probe_level(None, $kind),
+            $crate::neighbors::WalkMode::Relocated => sys.probe_level(None, $kind),
             $crate::neighbors::WalkMode::FullScan => $crate::neighbors::WalkLevel::FullScan,
         };
         let list = sys.list_of($kind);
@@ -187,17 +209,17 @@ macro_rules! walk_probe {
             $crate::neighbors::WalkLevel::Grid => {
                 debug_assert!(list.is_fresh(), "walk on a stale cell grid");
                 let position: [f64; 3] = $position;
-                $crate::neighbors::for_each_stencil_cell!(list, position, sys.box_.length(), |c| {
-                    let mut k = list.cell_head[c];
-                    while k >= 0 {
-                        let $j = k as usize;
-                        k = list.cell_next[$j];
+                $crate::neighbors::for_each_stencil_particle!(
+                    list,
+                    position,
+                    sys.box_.length(),
+                    |$j| {
                         if Some($j) != exclude {
                             let $p = &sys.particles[$j];
                             $kernel
                         }
                     }
-                });
+                );
             }
             $crate::neighbors::WalkLevel::FullScan => {
                 for ($j, $p) in sys.particles.iter().enumerate() {
@@ -219,7 +241,7 @@ macro_rules! walk_pairs {
      |$i:ident, $j:ident, $pi:ident, $pj:ident| $kernel:block) => {{
         let sys: &$crate::system::System = $sys;
         let level = match $mode {
-            $crate::neighbors::WalkMode::Auto | $crate::neighbors::WalkMode::Away => {
+            $crate::neighbors::WalkMode::Auto | $crate::neighbors::WalkMode::Relocated => {
                 sys.pair_level($kind, $scale)
             }
             $crate::neighbors::WalkMode::FullScan => $crate::neighbors::WalkLevel::FullScan,
@@ -243,15 +265,10 @@ macro_rules! walk_pairs {
                 let bl = sys.box_.length();
                 for $i in 0..n {
                     let $pi = &sys.particles[$i];
-                    $crate::neighbors::for_each_stencil_cell!(list, $pi.position, bl, |c| {
-                        let mut k = list.cell_head[c];
-                        while k >= 0 {
-                            let $j = k as usize;
-                            k = list.cell_next[$j];
-                            if $j > $i {
-                                let $pj = &sys.particles[$j];
-                                $kernel
-                            }
+                    $crate::neighbors::for_each_stencil_particle!(list, $pi.position, bl, |$j| {
+                        if $j > $i {
+                            let $pj = &sys.particles[$j];
+                            $kernel
                         }
                     });
                 }
@@ -270,5 +287,6 @@ macro_rules! walk_pairs {
 }
 
 pub(crate) use for_each_stencil_cell;
+pub(crate) use for_each_stencil_particle;
 pub(crate) use walk_pairs;
 pub(crate) use walk_probe;

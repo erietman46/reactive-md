@@ -5,7 +5,7 @@
 
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
-use crate::sampling::blocks::{Blocks, mean_and_error};
+use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 
 /// The block sums of the Widom insertions, per box. The values of a
@@ -17,6 +17,7 @@ pub struct Widom {
 }
 
 impl Widom {
+    /// The block averages of every box of `ens`.
     pub fn new(ens: &Ensemble) -> Widom {
         Widom {
             blocks: (0..ens.nbox())
@@ -25,7 +26,11 @@ impl Widom {
         }
     }
 
+    /// Test-insert into every box as many molecules of each component
+    /// as the run holds of it (over all boxes) and add the mean
+    /// insertion weights.
     pub fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
         for b in 0..ens.nbox() {
             let delta = ens.systems[b].translation.max_step;
             ens.systems[b].ensure_neighbor_list(delta);
@@ -33,19 +38,15 @@ impl Widom {
             for s in 0..ens.components.len() {
                 let mut weights = 0.0;
                 let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
+                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
                 for _ in 0..inserts {
-                    let bl = ens.systems[b].box_.length();
-                    let position = [
-                        ens.random() * bl[0],
-                        ens.random() * bl[1],
-                        ens.random() * bl[2],
-                    ];
+                    let position = ens.random_position(b);
                     let sys = &mut ens.systems[b];
                     let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
                     let (dcoord, _) = sys.coordination_trial_insert(position);
                     sys.coordination_restore();
                     weights += sys.box_.volume() / (sys.npart_of_species(s) + 1) as f64
-                        * (-ens.beta * (u + dcoord)).exp();
+                        * (-ens.beta * (u + dcoord + tail)).exp();
                 }
                 values.extend([
                     weights,
@@ -53,14 +54,16 @@ impl Widom {
                     ens.systems[b].npart_of_species(s) as f64,
                 ]);
             }
-            self.blocks[b].add(&values);
+            self.blocks[b].add_weighted(&values, weight);
         }
     }
 
     /// Two rows per box, `statistic` `mean` (the stage) and `std` (its
     /// standard error over the blocks): `box`, then per component
-    /// `mu_<name>_K` (the chemical potential), `mu_excess_<name>_K` and
-    /// `mu_ideal_<name>_K`.
+    /// `mu_<name>_K` (the chemical potential: ideal plus excess minus
+    /// `kT LnQ`), `mu_excess_<name>_K` and `mu_ideal_<name>_K`, then per
+    /// reaction `sum_nu_mu_reaction<r>_K`, `sum_i nu_i mu_i` (0 at
+    /// chemical equilibrium).
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names = vec!["box".to_string()];
         for c in &ens.components {
@@ -68,26 +71,33 @@ impl Widom {
                 names.push(format!("{part}_{}_K", c.name));
             }
         }
-        let mut table = Table::new(&names, &["box"]).labelled("statistic");
-        let kt = 1.0 / ens.beta;
-        for (b, blocks) in self.blocks.iter().enumerate() {
-            let (mean, error) = mean_and_error(blocks, |_, sums| {
-                let volume = sums[0];
-                sums[1..]
-                    .chunks(3)
-                    .flat_map(|species| {
-                        let [weights, insertions, npart] = [species[0], species[1], species[2]];
-                        let mu = -kt * (weights / insertions).ln();
-                        let ideal = kt * (npart / volume).ln();
-                        [mu, mu - ideal, ideal]
-                    })
-                    .collect()
-            });
-            let id = (b + 1) as f64;
-            table.push_labelled_row("mean", &[&[id], mean.as_slice()].concat());
-            table.push_labelled_row("std", &[&[id], error.as_slice()].concat());
+        for r in 1..=ens.reactions.len() {
+            names.push(format!("sum_nu_mu_reaction{r}_K"));
         }
-        table
+        let kt = 1.0 / ens.beta;
+        box_statistics_table(&names, &self.blocks, |_, sums| {
+            let volume = sums[0];
+            let mut values: Vec<f64> = sums[1..]
+                .chunks(3)
+                .zip(&ens.ln_q)
+                .flat_map(|(species, ln_q)| {
+                    let [weights, insertions, npart] = [species[0], species[1], species[2]];
+                    let mu = -kt * (weights / insertions).ln();
+                    let ideal = kt * (npart / volume).ln();
+                    [mu - kt * ln_q, mu - ideal, ideal]
+                })
+                .collect();
+            for reaction in &ens.reactions {
+                let sum = reaction
+                    .stoichiometry
+                    .iter()
+                    .enumerate()
+                    .map(|(s, &nu)| f64::from(nu) * values[3 * s])
+                    .sum();
+                values.push(sum);
+            }
+            values
+        })
     }
 }
 

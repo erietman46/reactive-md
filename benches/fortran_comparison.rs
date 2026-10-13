@@ -33,7 +33,7 @@
 //! `MAX_LIST_FRACTION` self-off threshold of 40%. The run length is
 //! 1250 cycles (250 equilibration + 1000 production) with the step
 //! sizes fixed (`AdjustMoveSizes: false`, like the FORTRAN code) and
-//! `MaxWalkLevel: List` - the input files ship the production
+//! `NeighborList.MaxWalkLevel: List` - the input files ship the production
 //! configuration; each level below is written into a copy of it.
 //!
 //! # The measured levels
@@ -44,15 +44,15 @@
 //! - `fortran` - the reference `mc.f` (compiled `gfortran -O3`):
 //!   the plain full scans, `epart` O(N) per probe and `etot` O(N^2)
 //!   per volume move, FORTRAN's own movie file at its own rate.
-//! - `FullScan` - the port with `MaxWalkLevel: FullScan`: the
+//! - `FullScan` - the port with `NeighborList.MaxWalkLevel: FullScan`: the
 //!   same plain scans everywhere (no list or grid is even built) -
 //!   the apples-to-apples comparison with the FORTRAN code, the
 //!   quality of the port's kernels.
-//! - `Grid` - the port with `MaxWalkLevel: Grid`: the cell-grid
+//! - `Grid` - the port with `NeighborList.MaxWalkLevel: Grid`: the cell-grid
 //!   stencil serves the probes and the whole-box energies; the
 //!   list is built but never walked. The chain hops of the stencil
 //!   cost more per candidate than the list gather.
-//! - `List` - the port with `MaxWalkLevel: List`: the Verlet-list
+//! - `List` - the port with `NeighborList.MaxWalkLevel: List`: the Verlet-list
 //!   gather - the full acceleration.
 //!
 //! The table prints the mean wall time of each cell, plus the
@@ -88,17 +88,47 @@ use std::fmt::Write as _;
 use mc::input::{EnsembleKind, SimulationInput};
 use mc::neighbors::{MAX_LIST_FRACTION, VerletList};
 use mc::potentials::ForceField;
-use mc::units::ReducedUnits;
+use mc::units::pressure_pa_to_kelvin_per_a3;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
+
+/// The reduced Lennard-Jones units of a fluid with well depth `epsilon`
+/// (Kelvin) and size `sigma` (Angstrom): lengths in sigma, energies and
+/// temperatures in epsilon, pressures in epsilon / sigma^3.
+struct ReducedUnits {
+    epsilon: f64,
+    sigma: f64,
+}
+
+impl ReducedUnits {
+    fn new(epsilon: f64, sigma: f64) -> ReducedUnits {
+        ReducedUnits { epsilon, sigma }
+    }
+
+    fn angstrom_to_reduced_length(&self, length: f64) -> f64 {
+        length / self.sigma
+    }
+
+    fn angstrom3_to_reduced_volume(&self, volume: f64) -> f64 {
+        volume / self.sigma.powi(3)
+    }
+
+    fn kelvin_to_reduced_temperature(&self, temp: f64) -> f64 {
+        temp / self.epsilon
+    }
+
+    fn pa_to_reduced_pressure(&self, pressure: f64) -> f64 {
+        pressure_pa_to_kelvin_per_a3(pressure) * self.sigma.powi(3) / self.epsilon
+    }
+}
 
 /// The ensembles with a matched FORTRAN/Rust input pair, see the
 /// module docs. The name is also the directory under
 /// `examples/fortran-comparison/`.
 const CASES: &[&str] = &["nvt", "npt", "gibbs"];
 
-/// The accelerator levels the Rust binary runs at: the `MaxWalkLevel`
+/// The accelerator levels the Rust binary runs at: the `NeighborList.MaxWalkLevel`
 /// written into the run's copy of the input, and the label of the
 /// table column.
 const LEVELS: &[&str] = &["FullScan", "Grid", "List"];
@@ -138,20 +168,17 @@ fn fortran_input(json: &str, case: &str) -> String {
         lj.cutoff
     );
     assert!(
-        s.initialize_from_scratch && !s.adjust_move_sizes,
-        "{case}/input.json: the comparison starts from scratch with fixed steps (InitializeFromScratch: true, AdjustMoveSizes: false)"
+        s.restart_file.is_none() && !s.adjust_move_sizes(),
+        "{case}/input.json: the comparison starts from scratch with fixed steps (no RestartFile, MonteCarlo.AdjustMoveSizes: false)"
     );
 
     // The Verlet list must be on from the start: its sphere far below the
     // self-off fraction of the box.
     let sys = &s.systems[0];
+    let displacement = sys.translation.map_or(0.0, |t| t.maximum_displacement);
     let box1 = sys.box_lengths[0];
     let box2 = s.systems.get(1).map_or(box1, |b| b.box_lengths[0]);
-    let (radius, _) = VerletList::policy(
-        lj.cutoff,
-        [box1.min(box2); 3],
-        sys.maximum_displacement.unwrap_or(0.0),
-    );
+    let (radius, _) = VerletList::policy(lj.cutoff, [box1.min(box2); 3], displacement, None);
     let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box1.powi(3);
     assert!(
         fraction < MAX_LIST_FRACTION,
@@ -166,21 +193,25 @@ fn fortran_input(json: &str, case: &str) -> String {
         EnsembleKind::Npt => (
             2,
             0.0,
-            sys.volume_change_probability,
-            sys.maximum_volume_change,
+            sys.volume_change.map_or(0.0, |v| v.probability),
+            sys.volume_change.map_or(0.0, |v| v.maximum_change),
             sys.external_pressure,
         ),
         EnsembleKind::Gibbs => (
             4,
-            s.gibbs_swap_probability,
-            s.gibbs_volume_change_probability,
-            s.gibbs_maximum_volume_change,
+            s.gibbs_swap.map_or(0.0, |g| g.probability),
+            s.gibbs_volume_change.map_or(0.0, |v| v.probability),
+            s.gibbs_volume_change.map_or(0.0, |v| v.maximum_change),
             0.0,
         ),
         // Molecular dynamics has no FORTRAN case.
         EnsembleKind::Nve => unreachable!("the comparison runs MonteCarlo inputs"),
     };
-    let pdisp: f64 = s.systems.iter().map(|b| b.translation_probability).sum();
+    let pdisp: f64 = s
+        .systems
+        .iter()
+        .map(|b| b.translation.map_or(0.0, |t| t.probability))
+        .sum();
     let u = ReducedUnits::new(lj.epsilon, lj.sigma);
     format!(
         "Ncycle   Ninit   Npart   Linit   Temp   Iensemble\n\
@@ -195,7 +226,7 @@ fn fortran_input(json: &str, case: &str) -> String {
         s.number_of_equilibration_cycles,
         comp.create_number_of_molecules,
         u.kelvin_to_reduced_temperature(s.external_temperature),
-        u.angstrom_to_reduced_length(sys.maximum_displacement.unwrap_or(0.0)),
+        u.angstrom_to_reduced_length(displacement),
         u.angstrom3_to_reduced_volume(deltav),
         u.pa_to_reduced_pressure(press),
         u.angstrom_to_reduced_length(box1),
@@ -326,7 +357,7 @@ fn main() {
 
     // The Rust binary: built by `cargo bench` with this bench (bench
     // profile = release optimizations), no second cargo build needed.
-    // It runs at each accelerator level through the MaxWalkLevel of
+    // It runs at each accelerator level through the NeighborList.MaxWalkLevel of
     // its copy of the input.
     let rust = PathBuf::from(env!("CARGO_BIN_EXE_mc"));
 
@@ -373,11 +404,11 @@ fn main() {
             row.fortran.push(ms);
 
             // The Rust runs: the same case at every accelerator level,
-            // set as the MaxWalkLevel of the run's copy of the input.
+            // set as the NeighborList.MaxWalkLevel of the run's copy of the input.
             for (l, &label) in LEVELS.iter().enumerate() {
                 let dir = run_dir(&work, format!("r-{case}-{run}-{label}"));
                 let mut level_json: serde_json::Value = serde_json::from_str(&json).unwrap();
-                level_json["MaxWalkLevel"] = label.into();
+                level_json["NeighborList"]["MaxWalkLevel"] = label.into();
                 std::fs::write(dir.join("input.json"), level_json.to_string()).unwrap();
                 let mut cmd = Command::new(&rust);
                 cmd.current_dir(&dir).arg("input.json");

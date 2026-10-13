@@ -6,7 +6,7 @@
 //!
 //! The new position can lie far from the old one: its energy and
 //! coordination come from a walk that does not use the particle's own
-//! neighbor list (`WalkMode::Away`), and an accepted regrow moves the
+//! neighbor list (`WalkMode::Relocated`), and an accepted regrow moves the
 //! particle to the cell of its new position and dirties the lists
 //! (`System::note_relocated`), as an insertion does. The images stay as
 //! they are: the unwrapped trajectory of a regrown particle jumps.
@@ -19,39 +19,32 @@ use crate::system::Ensemble;
 impl Ensemble {
     /// Regrow a random particle anywhere in its box.
     pub fn regrow(&mut self) {
-        let Some((isys, ipart)) = self.select_particle_by(|s| s.regrow.probability) else {
+        let Some((isys, ipart)) = self.select_particle_by(|s| s.regrow.weight) else {
             return;
         };
         let species = self.systems[isys].particles[ipart].species;
 
-        let bl = self.systems[isys].box_.length();
         let old = self.systems[isys].particles[ipart].position;
-        let new = [
-            self.random() * bl[0],
-            self.random() * bl[1],
-            self.random() * bl[2],
-        ];
+        let new = self.random_position(isys);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
-        let (virold, uold) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
-        let (virnew, unew) = sys.epart(new, Some(ipart), species, WalkMode::Away);
+        let (vir_old, u_old) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
+        let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Relocated);
         let dcoord = sys.coordination_trial_regrow(ipart, old, new);
 
         let accepted = accept(
             &mut self.rng,
-            translation_factor(self.beta, uold, unew + dcoord),
+            translation_factor(self.beta, u_old, u_new + dcoord),
         );
         let sys = &mut self.systems[isys];
         sys.regrow.record(accepted);
+        sys.coordination_finish(accepted);
         if accepted {
-            sys.etotal += unew - uold + dcoord;
-            sys.vtotal += virnew - virold;
+            sys.etotal += u_new - u_old + dcoord;
+            sys.vtotal += vir_new - vir_old;
             sys.particles[ipart].position = new;
             sys.note_relocated(ipart);
-            sys.coordination_commit();
-        } else {
-            sys.coordination_restore();
         }
     }
 }
@@ -67,7 +60,7 @@ mod tests {
     fn the_bookkeeping_counts_every_trial_and_keeps_the_particles_in_the_box() {
         // No particle, or no regrow weight: nothing to do.
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 1);
-        s.systems[0].regrow.probability = 1.0;
+        s.systems[0].regrow.weight = 1.0;
         s.regrow();
         assert_eq!(s.systems[0].regrow.attempted, 0);
         let mut s = ensemble(&[lj()], &[&[8]], 8.0, 1.0, 1);
@@ -76,7 +69,7 @@ mod tests {
         // One free particle lands anywhere: every trial is accepted, the
         // images never change.
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 3);
-        s.systems[0].regrow.probability = 1.0;
+        s.systems[0].regrow.weight = 1.0;
         let image = s.systems[0].particles[0].image;
         let (mut far, mut last) = (0, s.systems[0].particles[0].position);
         for _ in 0..1000 {
@@ -99,7 +92,7 @@ mod tests {
         // in box 2: only box 1 regrows.
         let mut s = ensemble(&[lj()], &[&[10], &[30]], 10.0, 1.0, 1);
         for sys in &mut s.systems {
-            sys.regrow.probability = 1.0;
+            sys.regrow.weight = 1.0;
         }
         for _ in 0..4000 {
             s.regrow();
@@ -107,7 +100,7 @@ mod tests {
         let share = s.systems[0].regrow.attempted as f64 / 4000.0;
         assert!((share - 0.25).abs() < 0.03, "{share}");
         let in_box_2 = s.systems[1].regrow.attempted;
-        s.systems[1].regrow.probability = 0.0;
+        s.systems[1].regrow.weight = 0.0;
         for _ in 0..100 {
             s.regrow();
         }
@@ -120,7 +113,7 @@ mod tests {
         // The Kick potentials check the coordination trial of a regrow.
         for (name, component, temp) in all_potentials() {
             let mut s = ensemble(&[component], &[&[25]], 14.0, temp, 3);
-            s.systems[0].regrow.probability = 1.0;
+            s.systems[0].regrow.weight = 1.0;
             for _ in 0..3000 {
                 s.regrow();
             }
@@ -140,7 +133,7 @@ mod tests {
                 let what = format!("{name}, box {box_len}");
                 let mut s = ensemble(std::slice::from_ref(&component), &[&[n]], box_len, temp, 11);
                 let sys = &mut s.systems[0];
-                sys.regrow.probability = 1.0;
+                sys.regrow.weight = 1.0;
                 sys.translation.max_step = 0.5;
                 for _ in 0..4 {
                     for _ in 0..5_000 {
@@ -176,7 +169,7 @@ mod tests {
                 / midpoint_integral(&mut weight, 0.0, far);
 
             let mut s = ensemble(&[component], &[&[2]], box_len, temp, 7);
-            s.systems[0].regrow.probability = 1.0;
+            s.systems[0].regrow.weight = 1.0;
             let (mut inside, mut total) = (0.0, 0.0);
             for step in 0..steps {
                 s.regrow();

@@ -55,6 +55,7 @@ pub(crate) use input_enum;
 input_enum! {
     /// The kind of simulation.
     pub enum SimulationType {
+        /// Monte Carlo: every cycle is `max(20, N)` trial moves.
         MonteCarlo = "MonteCarlo",
         /// Molecular dynamics: every cycle is one time step of the
         /// integrator (`Ensemble`: NVE, or NVT with the SVR thermostat).
@@ -96,8 +97,11 @@ input_enum! {
     /// Where the tabular outputs go: CSV files, `output.h5`, or both.
     #[derive(Default)]
     pub enum OutputFormat {
+        /// CSV files (and the movie file) only.
         Csv = "CSV",
+        /// `output.h5` only.
         Hdf5 = "HDF5",
+        /// Both.
         #[default]
         Both = "Both",
     }
@@ -118,11 +122,29 @@ impl OutputFormat {
 input_enum! {
     /// A pair potential.
     pub enum PotentialKind {
+        /// Lennard-Jones.
         LennardJones = "LennardJones",
+        /// Wang-Frenkel.
         WangFrenkel = "WangFrenkel",
+        /// Morse.
         Morse = "Morse",
+        /// Kick with a Morse bond well.
         KickMorse = "KickMorse",
+        /// Kick with a Wang-Frenkel bond well.
         KickWf = "KickWF",
+    }
+}
+
+input_enum! {
+    /// The type of a fractional group of the CFC moves.
+    pub enum FractionalType {
+        /// One molecule of a component in a fixed box (NVT, NPT): the
+        /// chemical potential from p(lambda).
+        Nvt = "NVT",
+        /// One molecule of a component moving between the Gibbs boxes.
+        Gibbs = "Gibbs",
+        /// The reactants or the products of a reaction in a fixed box.
+        Reaction = "Reaction",
     }
 }
 

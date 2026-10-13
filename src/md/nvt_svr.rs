@@ -29,14 +29,14 @@ impl System {
     /// `rng`; the kinetic energy it removed in Kelvin (negative when it
     /// heated the box). A box at rest or without particles is left
     /// alone.
-    pub fn svr_thermostat<R: RngExt + ?Sized>(
+    pub fn svr_step<R: RngExt + ?Sized>(
         &mut self,
         temperature: f64,
         tau: f64,
         dt: f64,
         rng: &mut R,
     ) -> f64 {
-        let kinetic = self.ekin();
+        let kinetic = self.kinetic_energy();
         let ndof = self.kinetic_dof();
         if kinetic <= 0.0 || ndof == 0 {
             return 0.0;
@@ -76,9 +76,9 @@ mod tests {
         let mut samples = Vec::new();
         for step in 0..60_000 {
             let crate::system::Ensemble { systems, rng, .. } = &mut s;
-            let before = systems[0].ekin();
-            let removed = systems[0].svr_thermostat(target, 2.0, 1.0, rng);
-            let after = systems[0].ekin();
+            let before = systems[0].kinetic_energy();
+            let removed = systems[0].svr_step(target, 2.0, 1.0, rng);
+            let after = systems[0].kinetic_energy();
             assert!((before - after - removed).abs() < 1e-9 * (1.0 + before));
             if step >= 1000 {
                 samples.push(after);
@@ -104,7 +104,7 @@ mod tests {
         s.init_velocities();
         let crate::system::Ensemble { systems, rng, .. } = &mut s;
         for _ in 0..100 {
-            systems[0].svr_thermostat(2.0, 10.0, 1.0, rng);
+            systems[0].svr_step(2.0, 10.0, 1.0, rng);
         }
         for k in 0..3 {
             let p: f64 = systems[0]
@@ -117,8 +117,8 @@ mod tests {
         for q in &mut systems[0].particles {
             q.velocity = [0.0; 3];
         }
-        assert_eq!(systems[0].svr_thermostat(2.0, 10.0, 1.0, rng), 0.0);
-        assert_eq!(systems[0].ekin(), 0.0);
+        assert_eq!(systems[0].svr_step(2.0, 10.0, 1.0, rng), 0.0);
+        assert_eq!(systems[0].kinetic_energy(), 0.0);
     }
 
     #[test]
@@ -130,13 +130,13 @@ mod tests {
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
         s.init_velocities();
         s.systems[0].compute_forces();
-        let h0 = s.systems[0].etotal + s.systems[0].ekin();
+        let h0 = s.systems[0].total_energy();
         let mut removed = 0.0;
         let mut temperatures = Vec::new();
         for step in 0..20_000 {
             let crate::system::Ensemble { systems, rng, .. } = &mut s;
             systems[0].nve_verlet_step(5.0);
-            removed += systems[0].svr_thermostat(1.0, 200.0, 5.0, rng);
+            removed += systems[0].svr_step(1.0, 200.0, 5.0, rng);
             if step >= 10_000 {
                 temperatures.push(systems[0].temperature());
             }
@@ -144,7 +144,7 @@ mod tests {
         let sys = &s.systems[0];
         let mean = temperatures.iter().sum::<f64>() / temperatures.len() as f64;
         assert!((mean - 1.0).abs() < 0.03, "mean temperature {mean}");
-        let h = sys.etotal + sys.ekin() + removed;
+        let h = sys.total_energy() + removed;
         assert!(
             (h - h0).abs() < 1e-3 * 64.0,
             "conserved energy moved from {h0} to {h}"

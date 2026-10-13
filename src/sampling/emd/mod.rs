@@ -4,7 +4,7 @@
 //! - [`order_n`]: the multiple-window order-n correlator the methods
 //!   share;
 //! - [`Diffusion`]: the mean squared displacements of self-diffusion
-//!   and of the Onsager coefficients (`WriteDiffusion`).
+//!   and of the Onsager coefficients (`Sampling.Diffusion`).
 
 pub mod diffusion;
 pub mod order_n;

@@ -2,9 +2,11 @@
 //! that lets every particle form one bond but not more.
 //!
 //! ```text
-//! s(r)  = smooth5((r - r_s)/W + 1)    1 below r_s - W, 0 beyond r_s (C²)
-//! n_i   = sum_j s(r_ij)                the coordination number of particle i
-//! E_c   = lambda sum_i [P(n_i) - P(0)] P(n) = (n - 1)^2 (1 + tanh((n - 1)/delta))/2
+//! t     = (r - r_s)/W + 1
+//! s(r)  = 1 - t^3 (10 - 15 t + 6 t^2)  1 below r_s - W (t <= 0), 0 beyond r_s (t >= 1); C²
+//! n_i   = sum_j s(r_ij)                 the coordination number of particle i
+//! P(n)  = (n - 1)^2 (1 + tanh((n - 1)/delta))/2
+//! E_c   = lambda sum_i [P(n_i) - P(0)]
 //! ```
 //!
 //! `P` is (nearly) zero for `n <= 1` and grows as `(n - 1)^2` above it.
@@ -34,21 +36,28 @@ use crate::system::distance;
 /// up to `r_s - w`), and the penalty width `delta`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoordinationPenalty {
-    pub lambda: f64,
-    pub cutoff: f64,
-    pub width: f64,
-    pub delta: f64,
+    /// The strength `lambda` in Kelvin (`CoordinationStrength`).
+    pub strength: f64,
+    /// The switch cut-off `r_s` in Angstrom: `s(r_s) = 0`
+    /// (`SwitchCutoff`).
+    pub switch_cutoff: f64,
+    /// The switch width `w` in Angstrom: `s = 1` up to `r_s - w`
+    /// (`SwitchWidth`).
+    pub switch_width: f64,
+    /// The penalty width `delta` in coordination numbers
+    /// (`PenaltyWidth`).
+    pub penalty_width: f64,
 }
 
 impl CoordinationPenalty {
     /// The distance up to which a neighbor counts fully (`s = 1`).
     pub fn start(&self) -> f64 {
-        self.cutoff - self.width
+        self.switch_cutoff - self.switch_width
     }
 
     /// The switch `s(r)` and `ds/dr`.
     pub fn switch(&self, r: f64) -> (f64, f64) {
-        let t = (r - self.cutoff) / self.width + 1.0;
+        let t = (r - self.switch_cutoff) / self.switch_width + 1.0;
         if t <= 0.0 {
             (1.0, 0.0)
         } else if t >= 1.0 {
@@ -57,7 +66,7 @@ impl CoordinationPenalty {
             let t2 = t * t;
             (
                 1.0 - t2 * t * (10.0 - 15.0 * t + 6.0 * t2),
-                -30.0 * t2 * (1.0 - t) * (1.0 - t) / self.width,
+                -30.0 * t2 * (1.0 - t) * (1.0 - t) / self.switch_width,
             )
         }
     }
@@ -65,20 +74,27 @@ impl CoordinationPenalty {
     /// `P(n)` and `dP/dn`.
     pub fn penalty(&self, n: f64) -> (f64, f64) {
         let x = n - 1.0;
-        let th = (x / self.delta).tanh();
+        let th = (x / self.penalty_width).tanh();
         (
             x * x * 0.5 * (1.0 + th),
-            x * (1.0 + th) + x * x * 0.5 * (1.0 - th * th) / self.delta,
+            x * (1.0 + th) + x * x * 0.5 * (1.0 - th * th) / self.penalty_width,
         )
     }
 
     /// The energy of one particle with coordination `n`: `lambda (P(n) - P(0))`.
     pub fn energy(&self, n: f64) -> f64 {
-        self.lambda * (self.penalty(n).0 - self.penalty(0.0).0)
+        self.strength * (self.penalty(n).0 - self.penalty(0.0).0)
     }
 }
 
 impl System {
+    /// The end-of-run coordination check: per particle the running
+    /// coordination number and a full recount.
+    pub fn coordination_check(&self) -> (Vec<f64>, Vec<f64>) {
+        let running = self.particles.iter().map(|p| p.cn_old).collect();
+        (running, self.coordination_counts(WalkMode::FullScan, 1.0))
+    }
+
     /// The coordination numbers of all particles of the configuration
     /// rescaled by `scale` (see `System::pair_level`); zeros without a
     /// penalty.
@@ -179,7 +195,7 @@ impl System {
             .map(|(j, s)| (j, s, 0.0))
             .collect();
         let mut n_i = 0.0;
-        for (j, s) in self.coordination_contacts(&pen, WalkMode::Away, Some(i), new) {
+        for (j, s) in self.coordination_contacts(&pen, WalkMode::Relocated, Some(i), new) {
             n_i += s;
             match contacts.iter_mut().find(|c| c.0 == j) {
                 Some(c) => c.2 = s,
@@ -249,7 +265,7 @@ impl System {
     }
 
     /// Trial of a volume move whose positions are already rescaled by
-    /// `scale` (the move's `df`): the trial counts of all particles and
+    /// `scale` (the move's scale): the trial counts of all particles and
     /// the new `E_c` (the total, not the change).
     pub fn coordination_trial_volume(&mut self, scale: f64) -> f64 {
         if self.coordination.is_none() {
@@ -262,6 +278,17 @@ impl System {
             self.cn_touched.push(j);
         }
         self.coordination_energy(&counts)
+    }
+
+    /// Close the trial: commit it when `accepted`, else restore. Runs
+    /// before any particle of the trial is removed or added: the touched
+    /// particles are indices of the configuration of the trial.
+    pub fn coordination_finish(&mut self, accepted: bool) {
+        if accepted {
+            self.coordination_commit();
+        } else {
+            self.coordination_restore();
+        }
     }
 
     /// Accept the trial: `cn_old = cn_new` for the touched particles.
@@ -297,7 +324,7 @@ impl System {
             if ds != 0.0 {
                 let dp = pen.penalty(self.particles[i].cn_old).1
                     + pen.penalty(self.particles[j].cn_old).1;
-                vir -= pen.lambda * dp * ds * r;
+                vir -= pen.strength * dp * ds * r;
             }
         });
         vir
@@ -327,10 +354,10 @@ mod tests {
     fn switch_and_penalty_match_the_explorer_page() {
         // Cut-off 2.8, width 1.2: the page's switch with r1 = 2.2, W = 1.2.
         let pen = CoordinationPenalty {
-            lambda: 1.0,
-            cutoff: 2.8,
-            width: 1.2,
-            delta: 0.05,
+            strength: 1.0,
+            switch_cutoff: 2.8,
+            switch_width: 1.2,
+            penalty_width: 0.05,
         };
         // smooth5((r - r1)/W + 1/2) from the page's JavaScript.
         for (r, s) in [
@@ -390,7 +417,7 @@ mod tests {
     fn a_dimer_is_free_and_a_trimer_pays_about_lambda() {
         let lambda = page_kick(KickBond::Morse { beta: 2.5 }, None)
             .coordination
-            .lambda;
+            .strength;
         // The switch starts beyond the bond length: a bonded neighbor
         // counts fully.
         let s_b = page_kick(KickBond::Morse { beta: 2.5 }, None)

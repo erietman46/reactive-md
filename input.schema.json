@@ -4,17 +4,16 @@
   "description": "The `input.json` file.",
   "type": "object",
   "properties": {
-    "AdjustMoveSizes": {
-      "description": "Adjust every maximum step towards 50% acceptance during the\nequilibration cycles (Brick-CFCMC): after every window of more\nthan 5000 trials the step is scaled by 2 x acceptance, clamped to\n0.5..2. Default `true`.",
-      "type": "boolean",
-      "default": true
-    },
-    "AveragesFrequency": {
-      "description": "Sample the `averages` table (always written) every this many\ncycles of each stage. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
+    "CFC": {
+      "description": "The continuous fractional component (CFC) moves of Brick-CFCMC\n(MonteCarlo, Lennard-Jones). Absent: none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CfcInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "Components": {
       "description": "The particle species.",
@@ -23,13 +22,6 @@
         "$ref": "#/$defs/ComponentInput"
       }
     },
-    "DensityHistogramFrequency": {
-      "description": "One density histogram sample every this many cycles of each\nstage. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
     "Description": {
       "description": "Free text: the goal of the run or the material it models. Printed\nand recorded, never interpreted.",
       "type": [
@@ -37,74 +29,73 @@
         "null"
       ]
     },
-    "DiffusionFrequency": {
-      "description": "One diffusion sample every this many cycles (time steps) of each\nstage: the shortest lag. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
     "Ensemble": {
       "description": "The ensemble: `NVT`, `NPT` or `Gibbs` (MonteCarlo), `NVE` or\n`NVT` (MolecularDynamics; NVT runs the SVR thermostat).",
       "$ref": "#/$defs/EnsembleKind"
-    },
-    "EquilibrationFrequency": {
-      "description": "One `samples.equilibration` row every this many equilibration\ncycles, from cycle 0 (the initial state). Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "EquilibrationThermostat": {
-      "description": "Run the SVR thermostat at `ExternalTemperature` after every\nequilibration time step of an NVE run (MolecularDynamics): NVE\nconserves the energy, so the equilibration sets the temperature\nthe production keeps (a NEMD run needs it). Never in the\nproduction. Default `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "EquilibrationTimeStep": {
-      "description": "The time step in fs of the equilibration cycles\n(MolecularDynamics); absent: `TimeStep`.",
-      "type": [
-        "number",
-        "null"
-      ],
-      "format": "double"
     },
     "ExternalTemperature": {
       "description": "The temperature in Kelvin, one for all boxes.",
       "type": "number",
       "format": "double"
     },
-    "FinalCoordinateFile": {
-      "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
-      "type": "string",
-      "default": "coordnew.xyz"
+    "GibbsSwap": {
+      "description": "The swap of a particle from one box to the other (Gibbs only).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WeightInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
-    "GibbsMaximumVolumeChange": {
-      "description": "The maximum volume change of the Gibbs volume move in Angstrom^3;\n0 to 40% of the smaller box volume.",
-      "type": "number",
-      "format": "double",
-      "default": 0.0
+    "GibbsVolumeChange": {
+      "description": "The volume exchange between the two boxes at fixed total volume\n(Gibbs only).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VolumeChangeInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
-    "GibbsSwapProbability": {
-      "description": "The weight of the Gibbs swap (Gibbs only): a particle moves from\none box to the other. Default 0.",
-      "type": "number",
-      "format": "double",
-      "default": 0.0
+    "InitialBox1Fraction": {
+      "description": "Gibbs: the share of each component placed in box 1 (0 to 1,\nrounded), e.g. most of them in the liquid box when the vapour box\nis large; absent: half of them.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
     },
-    "GibbsVolumeChangeProbability": {
-      "description": "The weight of the Gibbs volume change (Gibbs only): the boxes\nexchange volume at fixed total volume. Default 0.",
-      "type": "number",
-      "format": "double",
-      "default": 0.0
+    "MolecularDynamics": {
+      "description": "The settings of a molecular dynamics run (required there, an\nerror in a MonteCarlo run).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MolecularDynamicsInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
-    "InitializeFromScratch": {
-      "description": "Build the initial configuration (default `true`); `false` reads it\nfrom `RestartFile`.",
-      "type": "boolean",
-      "default": true
+    "MonteCarlo": {
+      "description": "The settings of a MonteCarlo run (an error in a molecular\ndynamics run). Absent: the defaults of [`MonteCarloInput`].",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MonteCarloInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
-    "MaxWalkLevel": {
-      "description": "The fastest neighbor walk the run may use: `List` (the default),\n`Grid` or `FullScan` (no list or grid is built).",
-      "$ref": "#/$defs/WalkLevel",
-      "default": "List"
+    "NeighborList": {
+      "description": "The neighbor walks and lists of the run. Absent: its defaults.",
+      "$ref": "#/$defs/NeighborListInput",
+      "default": {
+        "MaxWalkLevel": "List"
+      }
     },
     "NumberOfCycles": {
       "description": "The production cycles (at least 100); the equilibration cycles\nrun before them, on top of this number. A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
@@ -118,45 +109,14 @@
       "format": "uint",
       "minimum": 0
     },
-    "OrderNBlockElements": {
-      "description": "The elements of every order-n block (at least 2). Default 10.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10,
-      "minimum": 0
-    },
-    "OrderNBlocks": {
-      "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10,
-      "minimum": 0
-    },
-    "OutputFormat": {
-      "description": "The files of the tables and the trajectory: `CSV` (CSV and movie\nfiles), `HDF5` (`output.h5`) or `Both` (the default).",
-      "$ref": "#/$defs/OutputFormat",
-      "default": "Both"
-    },
-    "PrintFrequency": {
-      "description": "Print the running block averages of the production (density,\nenergy and virial of every box) to stdout: one line per block of\nthis many production cycles. Default 10000.",
-      "type": "integer",
-      "format": "uint",
-      "default": 10000,
-      "minimum": 0
-    },
-    "RadialFrequency": {
-      "description": "One `radial` sample every this many cycles of each stage.\nDefault 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "RadialLongFrequency": {
-      "description": "One `radial_long` sample every this many cycles of each stage.\nDefault 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
+    "Output": {
+      "description": "The files and the stdout report of the run. Absent: the\ndefaults of [`OutputInput`], no samples tables, no trajectory.",
+      "$ref": "#/$defs/OutputInput",
+      "default": {
+        "FinalCoordinateFile": "coordnew.xyz",
+        "Format": "Both",
+        "PrintFrequency": 10000
+      }
     },
     "RandomSeed": {
       "description": "The seed of the MT19937 random number generator; absent: from the\nwall clock. The recorded input holds the seed the run used.",
@@ -167,17 +127,32 @@
       "format": "uint32",
       "minimum": 0
     },
-    "RestartFile": {
-      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Default `coordold.xyz`.",
-      "type": "string",
-      "default": "coordold.xyz"
+    "Reactions": {
+      "description": "The reaction move (MonteCarlo, every ensemble): one of the\nreactions, picked uniformly, runs forward or reverse in a random\nbox - its reactants removed, its products inserted at random\npositions (the reaction ensemble; Polat et al., Fluid Phase\nEquilib. 582, 114084, 2024). Every component taking part needs\nits `LnQ`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReactionsInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
-    "ResultsFrequency": {
-      "description": "One `samples.production` row every this many production cycles,\nfrom cycle 0 (the state the equilibration left). Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
+    "RestartFile": {
+      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Absent: the run builds its initial configuration.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "Sampling": {
+      "description": "The samplers of each stage. Absent: the averages every cycle,\nno other sampler.",
+      "$ref": "#/$defs/SamplingInput",
+      "default": {
+        "Averages": {
+          "Frequency": 1
+        }
+      }
     },
     "SimulationType": {
       "description": "The kind of simulation: `MonteCarlo` or `MolecularDynamics`.",
@@ -190,85 +165,9 @@
         "$ref": "#/$defs/SystemInput"
       }
     },
-    "ThermostatTimeConstant": {
-      "description": "The time constant `tau` in fs of the SVR thermostat\n(MolecularDynamics NVT, and `EquilibrationThermostat`): the\nrelaxation time of the kinetic\nenergy towards `ExternalTemperature`. Absent: 100 x `TimeStep`.",
-      "type": [
-        "number",
-        "null"
-      ],
-      "format": "double"
-    },
-    "TimeStep": {
-      "description": "The time step in fs of the production cycles (MolecularDynamics,\nmandatory; unused by MonteCarlo).",
-      "type": [
-        "number",
-        "null"
-      ],
-      "format": "double"
-    },
-    "TrajectoryFile": {
-      "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
-      "type": "string",
-      "default": "traject.xyz"
-    },
-    "TrajectoryFrequency": {
-      "description": "One trajectory frame every this many cycles of each stage.\nDefault 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "UnwrappedTrajectory": {
-      "description": "Unwrapped positions (position + L * image) in the movie file, so\nparticles crossing the box faces move continuously. Default\n`true`.",
-      "type": "boolean",
-      "default": true
-    },
-    "WidomFrequency": {
-      "description": "One Widom sample every this many cycles of each stage. Default 1.",
-      "type": "integer",
-      "format": "uint",
-      "default": 1,
-      "minimum": 0
-    },
-    "WriteDensityHistogram": {
-      "description": "Sample the density histogram of every box (the\n`density_histogram` table); changing boxes only (NPT, Gibbs).\nDefault `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteDiffusion": {
-      "description": "Sample the mean squared displacements of self-diffusion and of\nthe Onsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only. Default `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteEquilibration": {
-      "description": "Write the `samples` table of the equilibration\n(`samples.equilibration.csv`). Default `true`.",
-      "type": "boolean",
-      "default": true
-    },
-    "WriteRadial": {
-      "description": "Sample the radial distribution function of box 1 up to the\nlargest cut-off (the `radial` table). Default `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteRadialLong": {
-      "description": "Sample the radial distribution function of box 1 up to half the\nbox (the `radial_long` table); fixed boxes only (NVT, NVE).\nDefault `false`.",
-      "type": "boolean",
-      "default": false
-    },
-    "WriteResults": {
-      "description": "Write the `samples` table of the production\n(`samples.production.csv`): density, energy per particle and\npressure of every box. Default `true`.",
-      "type": "boolean",
-      "default": true
-    },
-    "WriteTrajectory": {
-      "description": "Write the trajectory: the movie file `TrajectoryFile` and the\n`<stage>/trajectory` groups of `output.h5`. Default `true`.",
-      "type": "boolean",
-      "default": true
-    },
-    "WriteWidom": {
-      "description": "Sample the Widom chemical potential of every component (the\n`widom` table). Default `false`.",
-      "type": "boolean",
-      "default": false
+    "TailCorrections": {
+      "description": "Lennard-Jones truncated at the cut-off without the shift, with\nthe analytic tail corrections of the energy and the pressure\n(Brick-CFCMC `LJ_Truncation TailCorrections`). Default `false`:\nshifted to zero at the cut-off, no tail.",
+      "type": "boolean"
     }
   },
   "additionalProperties": false,
@@ -282,12 +181,62 @@
     "Components"
   ],
   "$defs": {
+    "CfcInput": {
+      "description": "The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional\ngroups whose interactions scale with a parameter lambda, biased by a\nWang-Landau weight function built in the equilibration. A move runs\nwhen its block is present; its weight joins the other move weights\nof the run.",
+      "type": "object",
+      "properties": {
+        "Fractionals": {
+          "description": "The fractional groups.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FractionalInput"
+          }
+        },
+        "Lambda": {
+          "description": "The lambda move of a random group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeightInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "SwapChange": {
+          "description": "The swap and identity change of a random group: the swap of its\ntype below `SwapSwitch`, its identity change above\n`ChangeSwitch`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwapChangeInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "WangLandau": {
+          "description": "The Wang-Landau scheme that builds the weight function in the\nequilibration. Absent: no bias (the weights stay 0).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WangLandauInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Fractionals"
+      ]
+    },
     "ComponentInput": {
       "description": "One particle species.",
       "type": "object",
       "properties": {
         "CreateNumberOfMolecules": {
-          "description": "The particles of the initial configuration (spread over the boxes\nby volume).",
+          "description": "The particles of the initial configuration. With one box they all\nstart in it; a Gibbs run splits each component over the two boxes\nwhatever their volumes: the share `InitialBox1Fraction` (rounded)\nin box 1, absent half of them (box 1 takes an odd one), the rest\nin box 2.",
           "type": "integer",
           "format": "uint",
           "minimum": 0
@@ -302,6 +251,14 @@
         },
         "InitialDimerFraction": {
           "description": "Kick potentials: the fraction of the initial particles bound in\ndimers (0 to 1); absent: the ideal monomer-dimer equilibrium.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "LnQ": {
+          "description": "`ln(q / Lambda^3)` with `Lambda` in Angstrom: the logarithm of the\nisolated-molecule partition function without its translational\npart over the cubed de Broglie wavelength, at\n`ExternalTemperature` (the `ln[Q]` of Polat et al.; e.g. NO2\n`110983.613 / T + 16.403`, N2O4 `228591.177 / T + 23.218`).\nNeeded by the components of `Reactions`; the Widom chemical\npotential includes `-kT LnQ`. Absent: 0.",
           "type": [
             "number",
             "null"
@@ -323,6 +280,49 @@
       "required": [
         "Name",
         "CreateNumberOfMolecules"
+      ]
+    },
+    "DiffusionInput": {
+      "description": "The order-n diffusion sampler.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "OrderNBlockElements": {
+          "description": "The elements of every order-n block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "EhexInput": {
+      "description": "The eHEX heat exchange.",
+      "type": "object",
+      "properties": {
+        "HeatRate": {
+          "description": "The heat added to the source and removed from the sink per time\nunit in Kelvin / fs, energies in Kelvin as everywhere (positive;\n1 K/fs is 1.380649e-8 W).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "HeatRate"
       ]
     },
     "EnsembleKind": {
@@ -369,12 +369,39 @@
         "Potential"
       ]
     },
-    "NemdInput": {
-      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink.",
+    "FractionalInput": {
+      "description": "One fractional group of the CFC moves.",
       "type": "object",
       "properties": {
-        "ExchangeFrequency": {
-          "description": "The time steps between two momentum exchanges (MullerPlathe\nonly, mandatory).",
+        "Box": {
+          "description": "The box it starts in (1-based). Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Component": {
+          "description": "The component of an `NVT` or `Gibbs` group (one molecule).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "LambdaBins": {
+          "description": "The bins of lambda (at least 3): lambda_LJ is 0 in the first, 1\nin the last. Default 50.",
+          "type": "integer",
+          "format": "uint",
+          "default": 50,
+          "minimum": 0
+        },
+        "MaximumLambdaChange": {
+          "description": "The maximum change of lambda in a lambda move (0 to 1). Default\n0.1.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "Reaction": {
+          "description": "The reaction (1-based, of `Reactions`) of a `Reaction` group.",
           "type": [
             "integer",
             "null"
@@ -382,17 +409,185 @@
           "format": "uint",
           "minimum": 0
         },
-        "HeatRate": {
-          "description": "The heat added to the source and removed from the sink per time\nunit in Kelvin / fs, energies in Kelvin as everywhere (eHEX only,\nmandatory; 1 K/fs is 1.380649e-8 W).",
+        "Type": {
+          "description": "`NVT` (NVT, NPT), `Gibbs` or `Reaction`.",
+          "$ref": "#/$defs/FractionalType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Type"
+      ]
+    },
+    "FractionalType": {
+      "description": "The type of a fractional group of the CFC moves.",
+      "oneOf": [
+        {
+          "description": "One molecule of a component in a fixed box (NVT, NPT): the\nchemical potential from p(lambda).",
+          "type": "string",
+          "const": "NVT"
+        },
+        {
+          "description": "One molecule of a component moving between the Gibbs boxes.",
+          "type": "string",
+          "const": "Gibbs"
+        },
+        {
+          "description": "The reactants or the products of a reaction in a fixed box.",
+          "type": "string",
+          "const": "Reaction"
+        }
+      ]
+    },
+    "FrequencyInput": {
+      "description": "An output or a sampler that is on: every `Frequency` cycles of each\nstage.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "Every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "HybridMcInput": {
+      "description": "The hybrid Monte Carlo/molecular dynamics move of a box.",
+      "type": "object",
+      "properties": {
+        "MaximumSteps": {
+          "description": "The maximum number of time steps: the move draws its length\nuniformly from 1..=this.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "TimeStep": {
+          "description": "The (initial) time step in fs; `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the equilibration cycles.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "TimeStep",
+        "MaximumSteps"
+      ]
+    },
+    "MolecularDynamicsInput": {
+      "description": "The settings of a molecular dynamics run.",
+      "type": "object",
+      "properties": {
+        "EquilibrationThermostat": {
+          "description": "The SVR thermostat at `ExternalTemperature` after every\nequilibration time step of an NVE run, never in the production\n(an error in NVT): NVE conserves the energy, so the equilibration\nsets the temperature the production keeps (a NEMD run needs it).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThermostatInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "EquilibrationTimeStep": {
+          "description": "The time step in fs of the equilibration cycles; absent:\n`TimeStep`.",
           "type": [
             "number",
             "null"
           ],
           "format": "double"
         },
-        "Method": {
-          "description": "`MullerPlathe` (the shear viscosity: x momentum exchanged, its\ngradient along z) or `eHEX` (the thermal conductivity: heat\nexchanged, the temperature gradient along z).",
-          "$ref": "#/$defs/NemdMethod"
+        "Thermostat": {
+          "description": "The SVR thermostat of an NVT run after every time step (an error\nin NVE). Absent: its defaults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThermostatInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "TimeStep": {
+          "description": "The time step in fs of the production cycles.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "TimeStep"
+      ]
+    },
+    "MonteCarloInput": {
+      "description": "The settings of a MonteCarlo run.",
+      "type": "object",
+      "properties": {
+        "AdjustMoveSizes": {
+          "description": "Adjust every maximum step towards 50% acceptance during the\nequilibration cycles (Brick-CFCMC): after every window of more\nthan 5000 trials the step is scaled by 2 x acceptance, clamped to\n0.5..2. Default `true`.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "MullerPlatheInput": {
+      "description": "The Müller-Plathe momentum exchange.",
+      "type": "object",
+      "properties": {
+        "ExchangeFrequency": {
+          "description": "The time steps between two momentum exchanges (at least 1).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ExchangeFrequency"
+      ]
+    },
+    "NeighborListInput": {
+      "description": "The neighbor walks and the Verlet lists of a run.",
+      "type": "object",
+      "properties": {
+        "MaxWalkLevel": {
+          "description": "The fastest neighbor walk the run may use: `List` (the default),\n`Grid` or `FullScan` (no list or grid is built).",
+          "$ref": "#/$defs/WalkLevel",
+          "default": "List"
+        },
+        "Skin": {
+          "description": "The skin of the Verlet lists in Angstrom: a list holds the pairs\nwithin the cut-off plus the skin. Molecular dynamics: absent 2,\na rebuild once a particle is half the skin away from its\nposition at the last rebuild. MonteCarlo: at least `7 sqrt(3)\nMaximumDisplacement` (the rebuild after three full-size moves,\nfollowing the adjusted displacement), absent that minimum.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NemdInput": {
+      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe` or\n`eHEX`.",
+      "type": "object",
+      "properties": {
+        "MullerPlathe": {
+          "description": "The momentum exchange of Müller-Plathe: the shear viscosity (x\nmomentum exchanged, its gradient along z).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MullerPlatheInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "NumberOfSlabs": {
           "description": "The slabs along z: even, at least 6 (each half keeps two slabs\nfor the gradient besides the source and the sink). Default 20.",
@@ -400,36 +595,97 @@
           "format": "uint",
           "default": 20,
           "minimum": 0
+        },
+        "eHEX": {
+          "description": "The enhanced heat exchange: the thermal conductivity (heat\nexchanged, the temperature gradient along z).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EhexInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "Method"
-      ]
-    },
-    "NemdMethod": {
-      "description": "The NEMD method of a run.",
-      "oneOf": [
-        {
-          "description": "The momentum exchange of Müller-Plathe: the shear viscosity.",
-          "type": "string",
-          "const": "MullerPlathe"
-        },
-        {
-          "description": "The enhanced heat exchange: the thermal conductivity.",
-          "type": "string",
-          "const": "eHEX"
-        }
-      ]
+      "additionalProperties": false
     },
     "OutputFormat": {
       "description": "Where the tabular outputs go: CSV files, `output.h5`, or both.",
-      "type": "string",
-      "enum": [
-        "CSV",
-        "HDF5",
-        "Both"
+      "oneOf": [
+        {
+          "description": "CSV files (and the movie file) only.",
+          "type": "string",
+          "const": "CSV"
+        },
+        {
+          "description": "`output.h5` only.",
+          "type": "string",
+          "const": "HDF5"
+        },
+        {
+          "description": "Both.",
+          "type": "string",
+          "const": "Both"
+        }
       ]
+    },
+    "OutputInput": {
+      "description": "The files and the stdout report of a run. A table or a trajectory\nis written when its block is present.",
+      "type": "object",
+      "properties": {
+        "EquilibrationSamples": {
+          "description": "The `samples` table of the equilibration\n(`samples.equilibration.csv`), one row every `Frequency`\nequilibration cycles from cycle 0 (the initial state).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "FinalCoordinateFile": {
+          "description": "The final coordinates, named like `RestartFile`. Default\n`coordnew.xyz`.",
+          "type": "string",
+          "default": "coordnew.xyz"
+        },
+        "Format": {
+          "description": "The files of the tables and the trajectory: `CSV` (CSV and movie\nfiles), `HDF5` (`output.h5`) or `Both` (the default).",
+          "$ref": "#/$defs/OutputFormat",
+          "default": "Both"
+        },
+        "PrintFrequency": {
+          "description": "Print the running block averages of each stage to stdout (per\nbox the density, energy and pressure; molecular dynamics: and the\ntemperature; Gibbs: and the particles): one line per block of\nthis many cycles of the stage. Default 10000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10000,
+          "minimum": 0
+        },
+        "ProductionSamples": {
+          "description": "The `samples` table of the production (`samples.production.csv`:\ndensity, energy per particle, virial and pressure of every box),\none row every `Frequency` production cycles from cycle 0 (the\nstate the equilibration left).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Trajectory": {
+          "description": "The trajectory: the movie file and the `<stage>/trajectory`\ngroups of `output.h5`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrajectoryInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Parameters": {
       "description": "The parameters of every potential; each potential takes its own\nsubset.",
@@ -552,23 +808,151 @@
     },
     "PotentialKind": {
       "description": "A pair potential.",
-      "type": "string",
-      "enum": [
-        "LennardJones",
-        "WangFrenkel",
-        "Morse",
-        "KickMorse",
-        "KickWF"
+      "oneOf": [
+        {
+          "description": "Lennard-Jones.",
+          "type": "string",
+          "const": "LennardJones"
+        },
+        {
+          "description": "Wang-Frenkel.",
+          "type": "string",
+          "const": "WangFrenkel"
+        },
+        {
+          "description": "Morse.",
+          "type": "string",
+          "const": "Morse"
+        },
+        {
+          "description": "Kick with a Morse bond well.",
+          "type": "string",
+          "const": "KickMorse"
+        },
+        {
+          "description": "Kick with a Wang-Frenkel bond well.",
+          "type": "string",
+          "const": "KickWF"
+        }
       ]
+    },
+    "ReactionInput": {
+      "description": "One chemical reaction of the reaction move.",
+      "type": "object",
+      "properties": {
+        "Stoichiometry": {
+          "description": "The stoichiometric coefficient of every component taking part,\nby name: reactants negative, products positive, e.g. `{ \"NO2\":\n-2, \"N2O4\": 1 }` for 2 NO2 <-> N2O4.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Stoichiometry"
+      ]
+    },
+    "ReactionsInput": {
+      "description": "The reaction move and its reactions.",
+      "type": "object",
+      "properties": {
+        "List": {
+          "description": "The reactions (at least one).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactionInput"
+          }
+        },
+        "Probability": {
+          "description": "The relative weight of the reaction move. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "List"
+      ]
+    },
+    "SamplingInput": {
+      "description": "The samplers of each stage (`crate::sampling`). A sampler runs when\nits block is present; `{}` takes its defaults.",
+      "type": "object",
+      "properties": {
+        "Averages": {
+          "description": "The `averages` table, always sampled: every `Frequency` cycles.",
+          "$ref": "#/$defs/FrequencyInput",
+          "default": {
+            "Frequency": 1
+          }
+        },
+        "DensityHistogram": {
+          "description": "The density histogram of every box (the `density_histogram`\ntable); changing boxes only (NPT, Gibbs).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Diffusion": {
+          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiffusionInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Radial": {
+          "description": "The radial distribution function of box 1 up to the largest\ncut-off (the `radial` table).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "RadialLong": {
+          "description": "The radial distribution function of box 1 up to half the box\n(the `radial_long` table); fixed boxes only (NVT, NVE).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Widom": {
+          "description": "The Widom chemical potential of every component (the `widom`\ntable).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "SimulationType": {
       "description": "The kind of simulation.",
       "oneOf": [
         {
+          "description": "Monte Carlo: every cycle is `max(20, N)` trial moves.",
           "type": "string",
-          "enum": [
-            "MonteCarlo"
-          ]
+          "const": "MonteCarlo"
         },
         {
           "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE, or NVT with the SVR thermostat).",
@@ -577,8 +961,33 @@
         }
       ]
     },
+    "SwapChangeInput": {
+      "description": "The swap and identity change of the CFC moves.",
+      "type": "object",
+      "properties": {
+        "ChangeSwitch": {
+          "description": "The identity change runs above this lambda. Default 0.7.",
+          "type": "number",
+          "format": "double",
+          "default": 0.7
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "SwapSwitch": {
+          "description": "The swap runs below this lambda. Default 0.3.",
+          "type": "number",
+          "format": "double",
+          "default": 0.3
+        }
+      },
+      "additionalProperties": false
+    },
     "SystemInput": {
-      "description": "One box and the trial moves within it. The move probabilities of all\nboxes and the Gibbs moves are relative weights, normalized by their\nsum.",
+      "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes, the Gibbs\nmoves, the reactions and the CFC moves) is a relative weight,\nnormalized by their sum.",
       "type": "object",
       "properties": {
         "BoxLengths": {
@@ -592,47 +1001,20 @@
           "minItems": 3
         },
         "ExternalPressure": {
-          "description": "The pressure of the volume changes in Pascal (NPT; an error in\nGibbs, where the boxes reach equal pressure). Default 0.",
+          "description": "The pressure of the volume changes in Pascal (an error without\nthe `VolumeChange` of this box). Default 0.",
           "type": "number",
-          "format": "double",
-          "default": 0.0
-        },
-        "HybridMCMaximumSteps": {
-          "description": "The maximum number of time steps of the hybrid move; the move\ndraws its length uniformly from 1..=this. Required when\n`HybridMCProbability` is positive.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "HybridMCProbability": {
-          "description": "The weight of the hybrid Monte Carlo/molecular dynamics move\n(MonteCarlo, every ensemble): Boltzmann velocities for the whole\nbox, then 1..=`HybridMCMaximumSteps` NVE time steps of\n`HybridMCTimeStep` fs, accepted on the total energy. Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
-        },
-        "HybridMCTimeStep": {
-          "description": "The (initial) time step of the hybrid move in fs; required when\n`HybridMCProbability` is positive. `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the equilibration cycles.",
-          "type": [
-            "number",
-            "null"
-          ],
           "format": "double"
         },
-        "MaximumDisplacement": {
-          "description": "The maximum displacement of a translation per axis in Angstrom\n(MonteCarlo, required); at most the largest cut-off. Ignored by\nMolecularDynamics, which has no trial moves.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "MaximumVolumeChange": {
-          "description": "The maximum volume change in Angstrom^3; 0 to 40% of the box\nvolume.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+        "HybridMC": {
+          "description": "The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,\nevery ensemble): Boltzmann velocities for the whole box, then\n1..=`MaximumSteps` NVE time steps of `TimeStep` fs, accepted on\nthe total energy.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HybridMcInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "Nemd": {
           "description": "Reverse non-equilibrium molecular dynamics in the production of\nthis box (MolecularDynamics, NVE): the shear viscosity\n(Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.",
@@ -645,28 +1027,124 @@
             }
           ]
         },
-        "RegrowProbability": {
-          "description": "The weight of the regrow: a random particle moved to a uniformly\nrandom position anywhere in its box (MonteCarlo). Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+        "Regrow": {
+          "description": "The regrow: a random particle moved to a uniformly random\nposition anywhere in its box (MonteCarlo).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeightInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "TranslationProbability": {
-          "description": "The weight of the translation. Default 1.",
-          "type": "number",
-          "format": "double",
-          "default": 1.0
+        "Translation": {
+          "description": "The translation of a random particle by up to\n`MaximumDisplacement` per axis (MonteCarlo).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TranslationInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "VolumeChangeProbability": {
-          "description": "The weight of the volume change (NPT). Default 0.",
-          "type": "number",
-          "format": "double",
-          "default": 0.0
+        "VolumeChange": {
+          "description": "The volume change of this box (NPT only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VolumeChangeInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "BoxLengths"
+      ]
+    },
+    "ThermostatInput": {
+      "description": "The SVR thermostat (Bussi, Donadio and Parrinello).",
+      "type": "object",
+      "properties": {
+        "TimeConstant": {
+          "description": "The time constant `tau` in fs: the relaxation time of the\nkinetic energy towards `ExternalTemperature`. Absent: 100 x\n`TimeStep`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrajectoryInput": {
+      "description": "The trajectory of a run.",
+      "type": "object",
+      "properties": {
+        "File": {
+          "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
+          "type": "string",
+          "default": "traject.xyz"
+        },
+        "Frequency": {
+          "description": "One frame every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Unwrapped": {
+          "description": "Unwrapped positions (position + L * image) in the movie file, so\nparticles crossing the box faces move continuously. Default\n`true`.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "TranslationInput": {
+      "description": "The translation of a box.",
+      "type": "object",
+      "properties": {
+        "MaximumDisplacement": {
+          "description": "The maximum displacement per axis in Angstrom; at most the\nlargest cut-off.",
+          "type": "number",
+          "format": "double"
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "MaximumDisplacement"
+      ]
+    },
+    "VolumeChangeInput": {
+      "description": "A volume change (of one box, or between the two Gibbs boxes).",
+      "type": "object",
+      "properties": {
+        "MaximumChange": {
+          "description": "The maximum volume change in Angstrom^3; 0 to 40% of the box\nvolume (the smaller box in Gibbs).",
+          "type": "number",
+          "format": "double"
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "MaximumChange"
       ]
     },
     "WalkLevel": {
@@ -688,6 +1166,44 @@
           "const": "List"
         }
       ]
+    },
+    "WangLandauInput": {
+      "description": "The Wang-Landau scheme of the CFC weight functions.",
+      "type": "object",
+      "properties": {
+        "Flatness": {
+          "description": "A histogram is flat when its spread is below this times its mean\n(Brick `Flatc`, 0 to 1). Default 0.2.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "Modification": {
+          "description": "The initial modification of the weights per visit (Brick\n`Fmod`). Default 0.1.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "Reduction": {
+          "description": "The division of the modification at every flat histogram (Brick\n`Fred`, at least 1). Default 4.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "WeightInput": {
+      "description": "A move without a step: its weight.",
+      "type": "object",
+      "properties": {
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

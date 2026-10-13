@@ -16,8 +16,9 @@
 //!   `radius - 2 * threshold`. [`System::ensure_neighbor_list`] rebuilds
 //!   when the budget is spent or the grid is dirty.
 //! - **Events.** An accepted displacement adds its length to the
-//!   particle's drift counter; an accepted volume move scales the budget
-//!   by `df` and keeps list and grid; an insertion, removal or
+//!   particle's drift counter; a time step of a molecular dynamics run
+//!   sets every counter to the net displacement since the rebuild; an accepted volume move scales the budget
+//!   by its linear scale and keeps list and grid; an insertion, removal or
 //!   relocation (a regrow) dirties the index-based list and updates the
 //!   grid in O(1).
 //! - **Self-off.** A list whose sphere covers more than
@@ -42,7 +43,7 @@ mod tests;
 mod walk;
 
 pub use walk::{ListKind, WalkLevel, WalkMode};
-pub(crate) use walk::{for_each_stencil_cell, walk_pairs, walk_probe};
+pub(crate) use walk::{for_each_stencil_cell, for_each_stencil_particle, walk_pairs, walk_probe};
 
 /// `sqrt(3)`: the norm of a trial displacement with per-axis maximum
 /// `delta` (all three axes at the extreme).
@@ -55,6 +56,10 @@ pub const MAX_LIST_FRACTION: f64 = 0.4;
 /// The largest fraction of the box volume the grid stencil may cover;
 /// beyond it the contiguous full scan is faster than the chain walk.
 pub const MAX_STENCIL_FRACTION: f64 = 0.6;
+
+/// The list skin in Angstrom of a molecular dynamics run: the list
+/// radius is the cut-off plus the skin (see [`VerletList::md_policy`]).
+pub const MD_SKIN: f64 = 2.0;
 
 /// The rebuild threshold in full-size trial displacements
 /// (`sqrt(3) * delta` each).
@@ -80,6 +85,10 @@ pub struct VerletList {
     pub valid: bool,
     /// Whether the cell grid matches the particle array.
     pub grid_valid: bool,
+    /// Whether the list holds every pair once, `j > i` in the list of
+    /// `i` (a molecular dynamics run: all its walks are pair walks). A
+    /// probe never walks a half list.
+    pub(crate) half: bool,
     /// The radius and threshold the list was built with.
     pub(crate) radius: f64,
     pub(crate) threshold: f64,
@@ -96,8 +105,9 @@ pub struct VerletList {
     pub(crate) cell_next: Vec<i32>,
     pub(crate) cell_prev: Vec<i32>,
     pub(crate) particle_cell: Vec<u32>,
-    /// The rebuild's positions in SoA layout (a reused buffer).
-    scratch_positions: Vec<f64>,
+    /// The positions at the rebuild in SoA layout: the reference of the
+    /// net displacements of a molecular dynamics run.
+    rebuild_positions: Vec<f64>,
 }
 
 impl Default for VerletList {
@@ -110,6 +120,7 @@ impl Default for VerletList {
             volume_scale_since_rebuild: 1.0,
             valid: false,
             grid_valid: false,
+            half: false,
             radius: 0.0,
             threshold: 0.0,
             rebuilds: 0,
@@ -119,7 +130,7 @@ impl Default for VerletList {
             cell_next: Vec::new(),
             cell_prev: Vec::new(),
             particle_cell: Vec::new(),
-            scratch_positions: Vec::new(),
+            rebuild_positions: Vec::new(),
         }
     }
 }

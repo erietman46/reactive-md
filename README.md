@@ -12,11 +12,11 @@ cycle (NVT: with the stochastic velocity rescaling thermostat of
 Bussi, Donadio and Parrinello after every step, as LAMMPS `fix
 temp/csvr`), on the
 Lennard-Jones, Wang-Frenkel and Morse potentials (the Kick potentials
-not yet), the initial velocities drawn from the Boltzmann distribution at
+have no force kernel), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
 momentum, mixtures included), and the same neighbor lists as the Monte
 Carlo moves. The same integrator drives the hybrid
-Monte Carlo/molecular dynamics move (`HybridMCProbability`) of every
+Monte Carlo/molecular dynamics move (`HybridMC`) of every
 Monte Carlo ensemble. On top of NVE it runs reverse non-equilibrium
 molecular dynamics (`Nemd`): the shear viscosity by the momentum
 exchange of Müller-Plathe and the thermal conductivity by the enhanced
@@ -24,7 +24,14 @@ heat exchange (eHEX), as LAMMPS `fix viscosity` and `fix ehex`. Equilibrium
 NVE and NVT runs sample the mean squared displacements of
 self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
-ordern` (`WriteDiffusion`).
+ordern` (`Sampling.Diffusion`).
+Chemical reactions run as trial moves (`Reactions`): the
+reaction ensemble, alone or combined with the Gibbs ensemble, as in
+the code of Polat et al. for the NO2/N2O4 dimerization
+([reactions](#reactions)). The continuous fractional component moves
+of Brick-CFCMC (`CFC`) add fractional molecules for the NVT, Gibbs
+and reaction ensembles, with Wang-Landau weights
+([CFC](#continuous-fractional-component-cfc-moves)).
 
 ## Usage
 
@@ -54,16 +61,16 @@ its `final_state`, the final coordinates and the stdout report.
 - **Failed**: an illegal state stops a cycle (a blown-up MD time step, a
   volume move below twice the cut-off, a non-finite energy, any other
   error). The boxes go back to the restart point kept in memory - the
-  last trajectory cycle (every `TrajectoryFrequency`-th cycle of each
-  stage, also without a trajectory file) - and the run closes with that
+  last trajectory cycle (every `Trajectory.Frequency`-th cycle of each
+  stage; every cycle without a trajectory) - and the run closes with that
   state; the cycles since are lost to the final state, not to the
   tables.
 
 The status is the `Status` section that ends the stdout report and the
 root attributes of `output.h5` (`running` while the run writes it); the
 exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
-restart from the final state: `"InitializeFromScratch": false,
-"RestartFile": "output.h5"` (a copy: the new run writes `output.h5`)
+restart from the final state: `"RestartFile": "output.h5"` (a copy:
+the new run writes `output.h5`)
 with the cycles still to run.
 
 ## Input reference
@@ -81,7 +88,7 @@ amu. The smallest input:
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 1000,
   "NumberOfEquilibrationCycles": 100,
-  "Systems": [ { "BoxLengths": [23.4, 23.4, 23.4], "MaximumDisplacement": 0.5 } ],
+  "Systems": [ { "BoxLengths": [23.4, 23.4, 23.4], "Translation": { "MaximumDisplacement": 0.5 } } ],
   "Components": [ { "Name": "Ar", "CreateNumberOfMolecules": 256 } ]
 }
 ```
@@ -90,47 +97,94 @@ amu. The smallest input:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel yet) |
+| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
-| `ThermostatTimeConstant` | 100 x `TimeStep` | molecular dynamics NVT and `EquilibrationThermostat`: the time constant `tau` in fs of the SVR thermostat, the relaxation time of the kinetic energy towards `ExternalTemperature` |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
-| `TimeStep` | required (MD) | the time step in fs of the production cycles (molecular dynamics) |
-| `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles (molecular dynamics) |
-| `EquilibrationThermostat` | `false` | molecular dynamics NVE: the SVR thermostat at `ExternalTemperature` (time constant `ThermostatTimeConstant`) after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
 | `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
-| `AdjustMoveSizes` | `true` | scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
+| `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
+| `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
+| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
+
+### Neighbor lists
+
+The `NeighborList` block (absent: its defaults):
+
+```json
+"NeighborList": { "MaxWalkLevel": "List", "Skin": 2.0 }
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
-| `InitializeFromScratch` | `true` | build the initial configuration; `false` reads `RestartFile` |
-| `RestartFile` | `coordold.xyz` | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
-| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named the same way |
+| `Skin` | see right | the skin of the Verlet lists in Angstrom: a list holds the pairs within the cut-off plus the skin. Molecular dynamics: default 2, a rebuild once a particle is half the skin away from its position at the last rebuild. MonteCarlo: at least `7 sqrt(3) x MaximumDisplacement` (a rebuild after three full-size moves; it follows the adjusted displacement), default that minimum; a larger value widens the list and spaces the rebuilds |
+
+### Molecular dynamics and MonteCarlo
+
+A molecular dynamics run needs the `MolecularDynamics` block (an error
+in a MonteCarlo run); a MonteCarlo run may set the `MonteCarlo` block
+(an error in molecular dynamics):
+
+```json
+"MolecularDynamics": {
+  "TimeStep": 2.0,
+  "EquilibrationTimeStep": 1.0,
+  "Thermostat": { "TimeConstant": 200.0 }
+},
+"MonteCarlo": { "AdjustMoveSizes": true }
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `TimeStep` | required | the time step in fs of the production cycles |
+| `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles |
+| `Thermostat.TimeConstant` | 100 x `TimeStep` | NVT only: the time constant `tau` in fs of the SVR thermostat after every time step, the relaxation time of the kinetic energy towards `ExternalTemperature` (an NVT run thermostats with the defaults when the block is absent) |
+| `EquilibrationThermostat.TimeConstant` | 100 x `TimeStep` | NVE only: the SVR thermostat at `ExternalTemperature` after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
+| `AdjustMoveSizes` | `true` | MonteCarlo: scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
 
 ### The moves
 
-The move probabilities are relative weights, normalized over every move
-of every box. A box's moves are keys of its `Systems` entry; the moves
-between the two Gibbs boxes are keys of the run. A key of a move the
-ensemble does not run is ignored and dropped from the input record.
-Molecular dynamics runs no trial move: every move key is ignored and
-dropped, and MonteCarlo needs `MaximumDisplacement`.
+A move runs when its block is present; a block of a move the ensemble
+does not run is an error, and molecular dynamics runs no trial move at
+all. `Probability` is a relative weight (default 1), normalized over
+every move of every box. A box's moves are blocks of its `Systems`
+entry; the moves between the two Gibbs boxes and the reactions are
+blocks of the run:
 
-| Key | Where | Default | Move |
-|-----|-------|---------|------|
-| `TranslationProbability` | system | 1 | translation, up to `MaximumDisplacement` per axis (at most the cut-off, also when adjusted) |
-| `RegrowProbability` | system | 0 | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
-| `HybridMCProbability` | system | 0 | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=HybridMCMaximumSteps` NVE time steps of `HybridMCTimeStep` fs (both keys required with a positive weight; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel yet) |
-| `VolumeChangeProbability` | system | 0 | volume change at `ExternalPressure`, up to `MaximumVolumeChange` (NPT; 0 to 40% of the box volume, also when adjusted) |
-| `GibbsVolumeChangeProbability` | run | 0 | volume exchange between the boxes, up to `GibbsMaximumVolumeChange` (Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
-| `GibbsSwapProbability` | run | 0 | a particle moves to the other box (Gibbs) |
+```json
+"Systems": [ {
+  "BoxLengths": [23.4, 23.4, 23.4],
+  "ExternalPressure": 1.0e5,
+  "Translation": { "Probability": 1.0, "MaximumDisplacement": 0.5 },
+  "Regrow": { "Probability": 0.1 },
+  "HybridMC": { "Probability": 0.1, "TimeStep": 2.0, "MaximumSteps": 10 },
+  "VolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 }
+} ],
+"GibbsVolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 },
+"GibbsSwap": { "Probability": 0.5 },
+"Reactions": { "Probability": 0.1, "List": [ ... ] }
+```
+
+| Block | Where | Move |
+|-------|-------|------|
+| `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; at most the cut-off, also when adjusted) |
+| `Regrow` | system | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
+| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel) |
+| `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT; 0 to 40% of the box volume, also when adjusted) |
+| `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
+| `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
+| `Reactions` | run | one of `List` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
+| `CFC.Lambda`, `CFC.SwapChange` | run | the CFC moves of the fractional groups (see [CFC](#continuous-fractional-component-cfc-moves)) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
-changes scale all three alike), `ExternalPressure` (NPT; an error in
-Gibbs, where the total volume is fixed and the boxes reach equal
-pressure) and `Nemd` (reverse non-equilibrium molecular dynamics in the
-production of the box, NVE; see [NEMD](#nemd)).
+changes scale all three alike), `ExternalPressure` (in Pascal, default
+0; only with the `VolumeChange` of its box: in Gibbs the total volume
+is fixed and the boxes reach equal pressure) and `Nemd` (reverse
+non-equilibrium molecular dynamics in the production of the box, NVE;
+see [NEMD](#nemd)).
 
 ### The components
 
@@ -138,20 +192,42 @@ production of the box, NVE; see [NEMD](#nemd)).
 |-----|---------|---------|
 | `Name` | required | non-empty and unique; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
-| `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes |
+| `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
+| `LnQ` | 0 | `ln(q / Lambda^3)` with `Lambda` in A at `ExternalTemperature` (required by the components of `Reactions`; see [reactions](#reactions)) |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
-| `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off |
+| `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
 | `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; `Epsilon (e^(-2 beta (r - r_min)) - 2 e^(-beta (r - r_min)))`, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
 
-Mixtures combine with the Lorentz-Berthelot rules and need one potential
-type. The Kick potentials ("Potential 1" of the pair potential explorer)
+#### Tail corrections
+
+With `TailCorrections` every Lennard-Jones pair is cut at its cut-off
+without the shift, and each box adds the pairs beyond it as a uniform
+fluid (Brick `energy_correction.f`):
+
+```text
+U_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 U_ij(r) dr        = sum_ij N_i N_j / V  2 pi [a / (9 rc^9) - b / (3 rc^3)]
+W_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 (-r dU_ij/dr) dr  = sum_ij N_i N_j / V  2 pi [4 a / (3 rc^9) - 2 b / rc^3]
+```
+
+with `a = 4 eps sigma^12`, `b = 4 eps sigma^6` per species pair; the
+pressure gets `W_tail / (3V)`. A fractional molecule of the CFC moves
+counts in `N` at its scale `lambda_LJ` (Brick `N_FracmolLJ`), and its
+soft core loses the shift too. The tails are part of the running energy
+and virial (and the full-scan check): every move that changes a volume,
+a count or a scale adds the change of the tails to its energy change -
+the volume changes, the Gibbs swaps, the reactions, the CFC lambda and
+hybrid moves and the Widom insertions.
+
+Mixtures combine with the Lorentz-Berthelot rules (the cut-off of an
+unlike pair is the mean of the two, so cut-offs of `k Sigma` combine to
+`k Sigma_ij`) and need one potential type. The Kick potentials ("Potential 1" of the pair potential explorer)
 join a bond well (Morse or Wang-Frenkel, minimum `-BondDepth` at
 `BondDistance`) and a Wang-Frenkel dispersion well (`Epsilon`, `Sigma`,
 `Cutoff`) through a barrier (`BarrierHeight` at `BarrierSigma`) with C²
@@ -170,19 +246,162 @@ monomer-dimer equilibrium, or `InitialDimerFraction`).
 [kick-coordination.md](kick-coordination.md) explains how the Monte
 Carlo moves update the coordination numbers and the penalty energy.
 
-### NEMD
+### Reactions
 
-`"Nemd": { "Method": ..., ... }` in a `Systems` entry cuts that box into
-slabs along z, slab
-0 the source and slab `NumberOfSlabs / 2` the sink, and drives a flux
-between them through both halves of the (periodic) box:
+The `Reactions` block holds the weight of the reaction move and the
+list of chemical reactions, each by the stoichiometric coefficients of
+the components taking part (reactants negative, products positive):
+
+```json
+"Reactions": {
+  "Probability": 0.10,
+  "List": [ { "Stoichiometry": { "NO2": -2, "N2O4": 1 } } ]
+}
+```
+
+A reaction trial picks one reaction uniformly, the direction (50%
+each) and a box at random, removes random reactant particles and
+inserts the products at random positions; too few reactants in the box
+is a rejected trial. It is accepted with (Johnson, Panagiotopoulos and
+Gubbins, Mol. Phys. 81, 717, 1994; Polat et al., Fluid Phase Equilib.
+582, 114084, 2024, Eq. 9)
+
+```text
+acc = min(1, prod_i N_i! / (N_i + nu_i)! * (V q_i / Lambda_i^3)^nu_i * exp(-beta dU))
+```
+
+with `nu_i` the coefficients of the direction run and `N_i` the counts
+of the box. `LnQ` is `ln(q_i / Lambda_i^3)` of a component (`q_i` the
+isolated-molecule partition function without its translational part,
+`Lambda_i` the de Broglie wavelength in A) at `ExternalTemperature`: it
+sets the ideal-gas equilibrium constant `K_IG = prod_i (q_i /
+Lambda_i^3)^nu_i`. Polat et al. fit NO2 and N2O4 as `LnQ = 110983.613 /
+T + 16.403` and `228591.177 / T + 23.218`. With `Sampling.Widom` the
+chemical potential `mu_<name>_K` includes `-kT LnQ`, and the `widom`
+table adds `sum_nu_mu_reaction<r>_K`, `sum_i nu_i mu_i` per box (0 at
+chemical equilibrium). The move counts are the `reaction_<r>` rows of
+the move report. A Kick run (single component) has no reactions.
+[examples/reaction-gibbs.json](examples/reaction-gibbs.json) is system
+1 of Polat et al. at 400 K (single LJ sites for NO2 and N2O4, their
+moves: 79% translations, 10% swaps, 1% volume changes, 10% reactions).
+
+### Continuous fractional component (CFC) moves
+
+The `CFC` block ports the CFC moves of Brick-CFCMC
+(`FORTRAN_VLUGT_HENS/SOURCE`) to `src/moves/cfc/`. A fractional
+group interacts at the scale `lambda_LJ` of its fractional parameter
+`lambda` through the soft-core Lennard-Jones potential of Brick
+(`energy_intermolecular.f`, `alpha = 0.5`, `C = 6`):
+
+```text
+R0 = 1 / ((r / sigma)^6 + alpha (1 - lambda_LJ))
+U  = lambda_LJ 4 eps [R0 (R0 - 1) - R0(rcut) (R0(rcut) - 1)]
+```
+
+(`TailCorrections`: no `R0(rcut)` shift.) `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins of
+`lambda`, then `(lambda - 1/N) / (1 - 1/N)` up to 1 at `lambda = 1`
+(Brick `interactionlambda.f` with `LambdaSwitch = 1`; Brick's `dU/dlambda`
+path, `(20/9) lambda` up to 1 at 0.5, is not ported). Two fractional molecules interact at the
+product of their scales. Fractional molecules are kept out of the whole
+ones: the counts, densities, coordinate files and restarts hold the whole
+molecules only (a run places its fractional groups anew, `lambda` in the
+first bin). The volume moves scale them with their box and count them in
+`N + N_frac`. The translations move them too (with their share of all
+molecules). Lennard-Jones only, MonteCarlo only, no hybrid MC/MD move.
+The move report counts the moves of group `g` in the rows
+`cfc_lambda`, `cfc_swap` and `cfc_change` of `frac<g>`.
+
+```json
+"CFC": {
+  "Lambda": { "Probability": 0.1 },
+  "SwapChange": { "Probability": 0.1, "SwapSwitch": 0.3, "ChangeSwitch": 0.7 },
+  "WangLandau": { "Modification": 0.1, "Reduction": 4.0, "Flatness": 0.2 },
+  "Fractionals": [ { "Type": "Gibbs", "Component": "NO2" },
+                   { "Type": "Reaction", "Reaction": 1, "Box": 1 } ]
+}
+```
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `Method` | required | `MullerPlathe`: the shear viscosity; `eHEX`: the thermal conductivity |
+| `Lambda.Probability` | off, 1 | the lambda move (`lambdamove.f`): `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) |
+| `SwapChange.Probability` | off, 1 | the hybrid move of the group's type: below `SwapSwitch` a swap, above `ChangeSwitch` an identity change (`*_hybrid.f`) |
+| `SwapChange.SwapSwitch`, `ChangeSwitch` | 0.3, 0.7 | the switches of the hybrid move |
+| `WangLandau` | off | build the weight function `W(lambda bin, box, step)` in the equilibration (absent: no bias) |
+| `WangLandau.Modification`, `Reduction`, `Flatness` | 0.1, 4, 0.2 | Brick `Fmod`, `Fred`, `Flatc` |
+| `Fractionals` | required | the groups: `Type`, `Component` (`NVT`, `Gibbs`) or `Reaction` (1-based, `Reaction`), `Box` (1), `LambdaBins` (50), `MaximumLambdaChange` (0.1) |
+
+| `Type` | Ensembles | Swap (`lambda < SwapSwitch`) | Identity change (`lambda > ChangeSwitch`) |
+|--------|-----------|------------------------------|-------------------------------------------|
+| `NVT` | NVT, NPT | reinsertion at a random position, `exp(-beta dU)` | with a random whole molecule of the box, `exp(-beta dU)` |
+| `Gibbs` | Gibbs | to a random position in the other box, `exp(-beta dU + dW + n ln(V_new / V_old))` | the group becomes whole, a random whole molecule of the other box fractional, `N_new / (N_old + 1) exp(-beta dU + dW)` |
+| `Reaction` | every MonteCarlo | reactants replaced by products at random positions (or back), `exp(-beta dU + dW + sum_new (ln V + LnQ) - sum_old (ln V + LnQ))` | the group becomes whole, random whole molecules of the other side fractional, `prod_s N_s! / (N_s + n_old,s - n_new,s)! exp(-beta dU + dW)` |
+
+The lambda move is accepted with `exp(-beta dU + W(new) - W(old))`. The
+Wang-Landau scheme lowers `W` by the modification at the group's state
+after every CFC move of the equilibration. Once per cycle it checks the
+histogram over the blocks the group visits. When the spread is below
+`WangLandau.Flatness` times the mean, it shifts `W` to a zero minimum,
+keeps these weights and divides the modification by
+`WangLandau.Reduction`. The production keeps the weights of the last flat
+histogram (zero when none was flat).
+
+**Reweighting.** Every sampled average of the production (the
+`averages`, `widom`, `radial`, `density_histogram` and `cfc` tables) is
+weighted by `exp(-sum W)` over the groups' states, which undoes the bias
+of the weights (Brick `update_averages.f`). The `samples` rows and the
+stdout block averages are not weighted. The tables `lambda` and `cfc`
+(see [outputs](#outputs)) give `p(lambda)` and the chemical potentials
+from `p(1) / p(0)`.
+
+Not ported: the GCMC fractional groups (`GCMC_lambdamove.f`, no MuVT
+ensemble on this branch), interpolated weight functions, weight
+functions read from a file, `dU/dlambda`, charges.
+
+**Validation.**
+
+- *Brick's Gibbs LJ example* (`EXAMPLES/Gibbs_Ensemble/Example_1_VLE_LJ`,
+  T* = 0.8, 255 atoms, CFC transfers only), ported as
+  [examples/cfc-gibbs-lj.json](examples/cfc-gibbs-lj.json) in argon units
+  and run next to Brick (gfortran build) on 3 seeds each (`runs/BrickLJ`
+  on hal), in reduced units:
+
+  | | Brick | this code |
+  |---|---|---|
+  | liquid / vapour density | 0.7278(4) / 0.0193(5) | 0.7286(1) / 0.0194(1) |
+  | liquid / vapour molecules | 241.4(4) / 13.6(4) | 241.3(1) / 13.7(1) |
+  | liquid / vapour energy | -1081(1) / -2.59(16) | -1082.1(1) / -2.64(5) |
+  | liquid `mu_excess`, `-T ln(p(1) / p(0))` | -3.10(2) | -3.08(2) (Widom -3.09(2)) |
+  | vapour `mu_excess` | -0.221(5) | -0.198(8) (Widom -0.195(7)) |
+
+  The vapour `mu_excess` differs by 2.4 standard errors, and this code's
+  CFC value agrees with its Widom insertions.
+- *NVT argon (150 K, 200 atoms, 5 seeds).* The CFC `mu_excess`
+  is -202.9 +/- 3 K, against Widom's -203.4 K.
+- *Gibbs CFC transfers.* In the ideal-gas limit they give the
+  volume-fraction split (unit test).
+- *Plain swaps with the CFC moves together.* Two-phase argon keeps
+  the plain-swap coexistence.
+- *Reaction groups.* They reproduce the NO2/N2O4 composition of the
+  plain reaction move.
+
+The Gibbs transfers by identity changes alone mix slowly: one
+transfer needs a full `lambda` round trip and a swap, so give them
+long runs. The reaction `sum_nu_mu_K` of the `cfc` table is noisy (tens
+of K per run) and carries a finite-size offset.
+
+### NEMD
+
+`"Nemd": { "NumberOfSlabs": 20, "MullerPlathe": { "ExchangeFrequency": 20 } }`
+(or `"eHEX": { "HeatRate": 0.5 }` in place of the `MullerPlathe` block)
+in a `Systems` entry cuts that box into slabs along z, slab 0 the source
+and slab `NumberOfSlabs / 2` the sink, and drives a flux between them
+through both halves of the (periodic) box. Exactly one method block:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
 | `NumberOfSlabs` | 20 | even, at least 6 |
-| `ExchangeFrequency` | required (MullerPlathe) | time steps between two momentum exchanges |
-| `HeatRate` | required (eHEX) | the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
+| `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
+| `eHEX.HeatRate` | required | the thermal conductivity: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 
 - **Müller-Plathe** (J. Chem. Phys. 106, 6082, 1997): every
   `ExchangeFrequency` steps the particle of the source with the largest
@@ -200,40 +419,69 @@ The method acts in every cycle: the equilibration builds the steady
 state (`NumberOfEquilibrationCycles` long enough for the profile to
 settle), the production measures. Both keep the total energy and
 momentum, so the mean temperature is the one the production starts
-with: set it with `EquilibrationThermostat`. The
+with: set it with `MolecularDynamics.EquilibrationThermostat`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes; vx is the
 mass-weighted (barycentric) velocity of a slab, T its kinetic
-temperature `2 K / (3 n)`. The box must be longer along z than along
+temperature `2 K / (3 n)` with the slab's flow included, as LAMMPS
+`fix ave/chunk temp` computes it. The box must be longer along z than along
 x and y (`BoxLengths`, or the box of the restart file): a cubic box
 stops with `Error Nemd !!!` (LAMMPS uses Lz = 2 Lx = 2 Ly).
 
 ### The outputs
 
-Every output has a switch and a frequency:
+The `Output` block (absent: its defaults, no samples tables and no
+trajectory). A table or the trajectory is written when its block is
+present; `{}` takes the defaults:
+
+```json
+"Output": {
+  "Format": "Both",
+  "PrintFrequency": 10000,
+  "FinalCoordinateFile": "coordnew.xyz",
+  "EquilibrationSamples": { "Frequency": 1 },
+  "ProductionSamples": { "Frequency": 1 },
+  "Trajectory": { "Frequency": 1, "File": "traject.xyz", "Unwrapped": true }
+}
+```
 
 | Key | Default | Output |
 |-----|---------|--------|
-| `OutputFormat` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
+| `Format` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy and pressure (Gibbs: and particles per box), one line per N cycles of each stage after the line of its cycle 0 |
-| `WriteEquilibration`, `EquilibrationFrequency` | `true`, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
-| `WriteResults`, `ResultsFrequency` | `true`, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
-| `WriteTrajectory`, `TrajectoryFrequency` | `true`, 1 | the movie `TrajectoryFile` (default `traject.xyz`; per box with `_1`/`_2` in Gibbs) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
-| `UnwrappedTrajectory` | `true` | unwrapped positions (position + L x image) in the movie |
-| (always), `AveragesFrequency` | 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
-| `WriteWidom`, `WidomFrequency` | `false`, 1 | `widom`: the chemical potential per component |
-| `WriteRadial`, `RadialFrequency` | `false`, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
-| `WriteRadialLong`, `RadialLongFrequency` | `false`, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
-| `WriteDensityHistogram`, `DensityHistogramFrequency` | `false`, 1 | `density_histogram` of every box (NPT, Gibbs) |
-| `WriteDiffusion`, `DiffusionFrequency` | `false`, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics); one sample every N time steps, the shortest lag |
-| `OrderNBlocks`, `OrderNBlockElements` | 10, 10 | the order-n blocks and their elements (at least 2): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
+| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` |
+| `EquilibrationSamples.Frequency` | off, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
+| `ProductionSamples.Frequency` | off, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
+| `Trajectory.Frequency`, `File`, `Unwrapped` | off, 1, `traject.xyz`, `true` | the movie file (per box with `_1`/`_2` in Gibbs; unwrapped positions, position + L x image) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
+
+The `Sampling` block: a sampler runs when its block is present (`{}`
+takes its defaults); the averages always run:
+
+```json
+"Sampling": {
+  "Averages": { "Frequency": 1 },
+  "Widom": { "Frequency": 1 },
+  "Radial": { "Frequency": 1 },
+  "RadialLong": { "Frequency": 1 },
+  "DensityHistogram": { "Frequency": 1 },
+  "Diffusion": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 }
+}
+```
+
+| Block | Default | Output |
+|-------|---------|--------|
+| `Averages` | always, 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
+| `Widom` | off, 1 | `widom`: the chemical potential per component |
+| `Radial` | off, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
+| `RadialLong` | off, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
+| `DensityHistogram` | off, 1 | `density_histogram` of every box (NPT, Gibbs) |
+| `Diffusion` | off, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics); one sample every N time steps, the shortest lag; `OrderNBlocks` and `OrderNBlockElements` (10, 10; at least 2 elements): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
 
 A run has two stages, the equilibration and the production; each counts
 its cycles from 0 and writes its own files, `<name>.equilibration.csv`
 and `<name>.production.csv` (the `equilibration/<name>` and
-`production/<name>` groups of `output.h5`). The samplers (`averages` and
-below) and the NEMD sample each stage on its own, every
-`<Name>Frequency`-th cycle of it. A frequency above the number of
+`production/<name>` groups of `output.h5`). The samplers and the NEMD
+sample each stage on its own, every `Frequency`-th cycle of it. A frequency above the number of
 production cycles is an error (the sampler would never sample); an
 equilibration shorter than a frequency writes no equilibration table of
 that sampler. The trajectory counts the cycles of the whole
@@ -249,14 +497,16 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | File | Content |
 |------|---------|
 | `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
-| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `npart`, then (Kick) `coordination` (the mean per particle: summed coordination over summed particles), then (MD) `kinetic_energy_K` and `temperature_K`, and `npart_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
+| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle: summed coordination over summed particles), then (MD) `kinetic_energy_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K` (with `-kT LnQ`), `mu_excess_<name>_K`, `mu_ideal_<name>_K`, then `sum_nu_mu_reaction<r>_K` per reaction) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
+| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per (box, step) |
+| `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess - kT LnQ` (`NVT`, `Gibbs`); `mu_reactants_K`, `mu_products_K` (`-kT ln<prod V^n N! / (N + n)!> - kT sum n LnQ - kT ln(p(1) / p(0))` per side) and `sum_nu_mu_K` (`Reaction`) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
-| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `npart` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
+| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
-| `traject.xyz` | the movie of the whole run (every `TrajectoryFrequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
+| `traject.xyz` | the movie of the whole run (every `Trajectory.Frequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
 | `coordnew.xyz` | the final coordinates, one file per box |
 | `output.h5` | the input record and the initial state, then per stage every table at full precision and the trajectory, the state at the end of the equilibration and the final state of every box (the `final_state` group a restart reads back) |
 
@@ -271,7 +521,9 @@ completed cycles in 5 blocks with their uncertainty.
 
 Every column is named the same way in the CSV header, the HDF5 dataset
 and the stdout report: lowercase words, the unit last (`pressure_Pa`,
-`density_kg_per_m3`). The CSV values are rounded to six digits; `output.h5`
+`density_kg_per_m3`; lengths before times, `K_per_A2_fs`). Boxes and
+fractional groups count from 1 (`box1`, `fractional` 1); bins, slabs and
+reaction steps from 0. The CSV values are rounded to six digits; `output.h5`
 holds the exact numbers:
 
 ```text
@@ -283,15 +535,15 @@ initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
   samples/<column>        the rows of the equilibration, from cycle 0
-  averages, widom, radial, radial_long, density_histogram, diffusion, nemd_profile, nemd
+  averages, widom, radial, radial_long, density_histogram, diffusion, lambda, cfc, nemd_profile, nemd
                           the end-of-stage tables, one dataset per column
-  trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, npart;
+  trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, particles;
                           per particle of every frame: x_A y_A z_A image_x image_y image_z species
   final_state/box<k>      a state: the boxes the equilibration ends in
 production                the same for the production, without final_state
 final_state/box<k>        a state: the boxes the run ends in (what a restart reads)
 
-a state:                  attrs: box_length_A [x, y, z], npart; per particle: name,
+a state:                  attrs: box_length_A [x, y, z], particles; per particle: name,
                           x_A y_A z_A, image_x image_y image_z, species
                           (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
                           final_state of a Kick run, per particle also:
@@ -344,8 +596,8 @@ and the sections of the stages it reached.
 RASPA3 units: Angstrom, amu, Kelvin; energies in Kelvin (`E / kB`), so
 the Metropolis factor is `exp(-dU / T)`. Pressures are Pascal outside
 and `Kelvin / Angstrom^3` inside, where `P V` is an energy.
-`units::ReducedUnits` converts to the reduced Lennard-Jones units of the
-FORTRAN code.
+The FORTRAN comparison bench (`benches/fortran_comparison.rs`) converts
+to the reduced Lennard-Jones units of the FORTRAN code.
 
 The virial `W` (pair plus coordination) is an energy, in Kelvin. The
 pressure is the ideal gas plus the virial term, `P = N kT / V + W /
@@ -404,7 +656,7 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
 - Every sampler: its table against values computed by hand.
 - The neighbor lists: against brute force after every move type, every
   walk level against the full scan, also in an elongated cuboid box.
-- `tests/e2e.rs`: every ensemble and potential through the binary,
+- `tests/e2e/`: every ensemble and potential through the binary,
   molecular dynamics, NEMD, a cuboid box keeping its shape under NPT,
   the output switches and formats, restarts (from coordinate files and
   from `output.h5`), bad input.
@@ -429,7 +681,7 @@ velocity-Verlet step) run the Lennard-Jones and Wang-Frenkel argon
 workloads. `benches/fortran_comparison.rs`
 runs the cases of `examples/fortran-comparison/` with the FORTRAN code
 (`gfortran -O3`, its `Input` generated from the case's `input.json`) and
-with this code at every `MaxWalkLevel`, and tabulates the wall times.
+with this code at every `NeighborList.MaxWalkLevel`, and tabulates the wall times.
 With `--features profiling` the binary writes `flamegraph.svg` of every
 run (`cargo run --release --features profiling`).
 
@@ -455,18 +707,19 @@ src/
 ├── potentials/        one module per potential: parameters + precomputed kernel
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
-├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
+├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD), fractional.rs the CFC fractional molecules
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
-├── moves/             one file per move (hybridmd.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
-├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
+├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow, reaction.rs the reaction move, cfc/ the CFC moves); accept.rs the Metropolis test (accept.f)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram, cfc (p(lambda)); emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
-├── random.rs          selectint (selectint.f), Ensemble::random, standard_normal (Box-Muller)
-└── units.rs           units and reduced units
-tests/                 e2e.rs, memory.rs
+├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
+└── units.rs           units and their conversions
+tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs, fortran_comparison.rs
 examples/              example inputs; fortran-comparison/ the comparison cases
 FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports
-FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment
+FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment and the CFC moves
+OCTP/                  the OCTP LAMMPS plugin (order-n transport, RDF), a reference to port later
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
 .cargo/config.toml     the `cargo clippy-all` alias
 .cargo-husky/hooks/    the pre-commit and pre-push hooks
@@ -479,7 +732,10 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   coordination), its running energy, its forces (MD), its neighbor
   lists and the moves within it; the `Ensemble` holds the boxes, the
   components, the temperature, the RNG, whether the run is molecular
-  dynamics, and the moves between boxes.
+  dynamics, the moves between boxes, the reactions with the
+  `LnQ` of every component, and the CFC fractional groups (their
+  `lambda` and Wang-Landau weights; the fractional molecules of a box
+  sit in `System::fractional`, apart from the whole ones).
 - **Potentials.** Every potential is a parameter struct and a
   precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
   Wang-Frenkel, Morse) `forces_virial_energy(r2)`; the Kick kernel
@@ -489,8 +745,10 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - **Molecular dynamics.** One velocity-Verlet step per cycle: the half
   kick, the drift (wrapped, the images counting the crossings), one
   force pass over the pair walk (which also refreshes the running
-  energy and virial), the second half kick. The neighbor lists count
-  the drift of every particle like accepted moves. A run whose total
+  energy and virial), the second half kick. The neighbor lists hold
+  the pairs within the cut-off plus a skin (`NeighborList.Skin`, 2 Å) and rebuild once a
+  particle is half the skin away from its position at the last rebuild
+  (its net displacement). A run whose total
   energy drifts from its start by more than kT per particle has blown
   up (far too large a time step) and stops with `Error TimeStep !!!`.
 - **NEMD.** The method acts once per production time step, after the
@@ -510,10 +768,12 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - **Neighbor walks.** Every computation over the neighbors of a
   position or over all pairs is a kernel handed to the walks of
   `src/neighbors/walk.rs`: the Verlet list, the cell-grid stencil or the
-  full scan, whichever is valid and pays (capped by `MaxWalkLevel`). The
+  full scan, whichever is valid and pays (capped by `NeighborList.MaxWalkLevel`). The
   lists are derived state: a skin keeps them valid across trial moves,
   accepted moves and volume changes spend its budget, Gibbs swaps
-  update the grid in O(1), and a list whose sphere covers too
+  and accepted reactions update the grid in O(1) (a reaction computes
+  its energy change from probes and pair corrections without touching
+  the box, so a rejected one keeps the list), and a list whose sphere covers too
   much of the box is not built. The start and end energy checks use the
   full scan.
 - **Positions.** Positions stay in the primary box; every particle
@@ -523,14 +783,18 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   same draw order (and the ten initial draws of `ran_uniform.f`), so a
   seed reproduces a run.
 - **Sampling.** Once per cycle - max(20, N) trial moves (RASPA), not
-  after every move (`mc.f`), or one MD time step.
+  after every move (`mc.f`), or one MD time step. With CFC groups every
+  sample is weighted by `exp(-sum W)` (Brick `update_averages.f`).
 
 ## TODO
 
 - The MuVT (grand-canonical) ensemble is temporarily parked as part of
   the project: it lives on the `muvt` branch (insertions and removals
   at the component fugacities, `src/moves/swap.rs`) and returns to
-  `main` once the core is settled.
+  `main` once the core is settled. The GCMC fractional groups of the
+  CFC moves (`GCMC_lambdamove.f`) come with it.
+- CFC: interpolated weight functions, weight functions read from a
+  file, `dU/dlambda`, charges.
 - Per-system position arrays and SIMD for the pair loops (the full
   scans and the list gather).
 - Parallel sampling (radial, Widom) with rayon: random numbers drawn
@@ -545,7 +809,6 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - NEMD: more flux directions (now x momentum and heat along z), the
   mass-weighted heat exchange of molecules, and block error bars of
   the transport coefficients.
-- The neighbor-list skin of molecular dynamics: it follows the largest
-  drift of one time step seen so far and never shrinks, and the hybrid
-  move and the translations size the shared list differently (a
-  rebuild when they alternate, and on every rejected hybrid move).
+- The neighbor-list skin of the hybrid move: it follows the largest
+  drift of one time step seen so far and never shrinks, and every
+  rejected hybrid move rebuilds the list.

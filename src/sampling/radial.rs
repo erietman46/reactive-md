@@ -1,15 +1,15 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/sample_radial.f`: the radial
 //! distribution function of box 1, over one of two ranges - up to the
-//! largest pair cut-off (`WriteRadial`, any ensemble; walked over the
-//! neighbor list or grid) or up to half the box (`WriteRadialLong`, the
+//! largest pair cut-off (`Sampling.Radial`, any ensemble; walked over the
+//! neighbor list or grid) or up to half the box (`Sampling.RadialLong`, the
 //! FORTRAN range, fixed boxes only; a full scan).
 
 use crate::io::table::Table;
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
 use crate::system::{Ensemble, distance};
 
-/// The number of bin edges: `BINS - 1` bins cover the range (`Maxx`).
-pub const BINS: usize = 500;
+/// The number of bin edges: `RADIAL_EDGES - 1` bins cover the range (`Maxx`).
+pub const RADIAL_EDGES: usize = 500;
 
 /// The range of a radial distribution function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,12 @@ pub struct Radial {
 }
 
 impl Radial {
+    /// The range of the histogram.
+    pub fn range(&self) -> RadialRange {
+        self.range
+    }
+
+    /// The histogram of box 1 of `ens` over `range`.
     pub fn new(ens: &Ensemble, range: RadialRange) -> Radial {
         let sys = &ens.systems[0];
         let rmax = match range {
@@ -41,14 +47,16 @@ impl Radial {
         Radial {
             range,
             rmax,
-            inv_bin: (BINS - 1) as f64 / rmax,
-            hist: vec![0.0; BINS],
+            inv_bin: (RADIAL_EDGES - 1) as f64 / rmax,
+            hist: vec![0.0; RADIAL_EDGES],
             samples: 0.0,
         }
     }
 
+    /// Add every pair distance of box 1 within the range.
     pub fn sample(&mut self, ens: &mut Ensemble) {
-        self.samples += 1.0;
+        let weight = ens.sample_weight();
+        self.samples += weight;
         let mode = match self.range {
             RadialRange::Cutoff => {
                 let delta = ens.systems[0].translation.max_step;
@@ -62,7 +70,7 @@ impl Radial {
         walk_pairs!(sys, mode, ListKind::Pair, 1.0, |i, j, pi, pj| {
             let r = distance(pi.position, pj.position, bl);
             if r < self.rmax {
-                self.hist[(r * self.inv_bin) as usize] += 2.0;
+                self.hist[(r * self.inv_bin) as usize] += 2.0 * weight;
             }
         });
     }
@@ -77,7 +85,7 @@ impl Radial {
         // 16 atan(1) / 3 = 4 pi / 3 as in sample_radial.f.
         let shell = 16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / sys.box_.volume()) * bin.powi(3);
         let mut table = Table::new(&["r_A", "g"], &[]);
-        for i in 1..BINS {
+        for i in 1..RADIAL_EDGES {
             let ideal = shell * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
             table.push_row(&[
                 (i as f64 - 0.5) * bin,

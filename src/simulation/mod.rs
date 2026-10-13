@@ -6,30 +6,34 @@
 //! A cycle is max(20, number of particles) trial moves, each drawn with
 //! the normalized move probabilities; a molecular dynamics run steps
 //! the velocity-Verlet integrator (`crate::md`; NVT adds the SVR
-//! thermostat) once per cycle instead. Then, once
-//! per cycle: during the
-//! equilibration cycles the step adjustment
-//! (`AdjustMoveSizes`) and a `samples` row (every
-//! `EquilibrationFrequency`-th); during the production cycles a
-//! `samples` row (every `ResultsFrequency`-th); in both the sampling
-//! (each sampler every `<Name>Frequency`-th) and a trajectory frame
-//! (every `TrajectoryFrequency`-th), each stage counting its cycles
-//! from 0. The production prints the block averages
-//! of density, energy and virial (every `PrintFrequency` cycles). `mc.f` samples after every trial move; the
-//! cycle convention is RASPA's.
+//! thermostat) once per cycle instead. Then, once per cycle: during
+//! the equilibration cycles the step adjustment (`AdjustMoveSizes`)
+//! and a `samples` row (every `EquilibrationSamples.Frequency`-th);
+//! during the production cycles a `samples` row (every
+//! `ProductionSamples.Frequency`-th); in
+//! both the sampling (each sampler every `Frequency`-th of its `Sampling` block) and a
+//! trajectory frame (every `Trajectory.Frequency`-th), each stage
+//! counting its cycles from 0. Both stages print the block averages of
+//! density, energy and pressure (molecular dynamics: and temperature;
+//! Gibbs: and the particles per box) every `PrintFrequency` cycles.
+//! `mc.f` samples after every trial move; the cycle convention is
+//! RASPA's.
 
 pub mod init;
 pub mod report;
 pub mod status;
 
-use crate::input::{EnsembleKind, Settings, SimulationInput, SimulationType};
+use crate::input::{FractionalType, Settings, SimulationInput};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
+use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau, WangLandauState};
+use crate::moves::reaction::Reaction;
+use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
-use crate::system::{Ensemble, Particle};
+use crate::system::{Configuration, Ensemble, System};
 use crate::units;
 use status::{RunEnd, RunStatus, Stop, panic_message};
 
@@ -42,31 +46,103 @@ fn time_seed() -> u32 {
 }
 
 /// The ensemble of the settings: the boxes, the components, the moves.
+///
+/// # Panics
+///
+/// On settings that did not pass `SimulationInput::validate` (a CFC
+/// group of an unknown component or reaction).
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
     let temperature = input.external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
-        sys.max_walk_level = input.max_walk_level;
-        sys.pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
+        sys.max_walk_level = input.neighbor_list.max_walk_level;
+        sys.neighbor_skin = input.neighbor_list.skin;
+        sys.external_pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
+        let weight = |p: Option<f64>| p.unwrap_or(0.0);
         sys.translation = TrialMove::new(
-            s.translation_probability,
-            s.maximum_displacement.unwrap_or(0.0),
+            weight(s.translation.map(|t| t.probability)),
+            s.translation.map_or(0.0, |t| t.maximum_displacement),
         );
-        sys.regrow = TrialMove::new(s.regrow_probability, 0.0);
+        sys.regrow = TrialMove::new(weight(s.regrow.map(|r| r.probability)), 0.0);
         sys.hybrid_mc = TrialMove::new(
-            s.hybrid_mc_probability,
-            s.hybrid_mc_time_step.unwrap_or(0.0),
+            weight(s.hybrid_mc.map(|h| h.probability)),
+            s.hybrid_mc.map_or(0.0, |h| h.time_step),
         );
-        sys.hybrid_mc_steps = s.hybrid_mc_maximum_steps.unwrap_or(0);
-        sys.volume_change = TrialMove::new(s.volume_change_probability, s.maximum_volume_change);
+        sys.hybrid_mc_steps = s.hybrid_mc.map_or(0, |h| h.maximum_steps);
+        sys.volume_change = TrialMove::new(
+            weight(s.volume_change.map(|v| v.probability)),
+            s.volume_change.map_or(0.0, |v| v.maximum_change),
+        );
     }
     ens.gibbs_volume_change = TrialMove::new(
-        input.gibbs_volume_change_probability,
-        input.gibbs_maximum_volume_change,
+        input.gibbs_volume_change.map_or(0.0, |v| v.probability),
+        input.gibbs_volume_change.map_or(0.0, |v| v.maximum_change),
     );
-    ens.gibbs_swap = TrialMove::new(input.gibbs_swap_probability, 0.0);
+    ens.gibbs_swap = TrialMove::new(input.gibbs_swap.map_or(0.0, |g| g.probability), 0.0);
+    ens.ln_q = input
+        .components
+        .iter()
+        .map(|c| c.ln_q.unwrap_or(0.0))
+        .collect();
+    if let Some(reactions) = &input.reactions {
+        ens.reactions = reactions
+            .list
+            .iter()
+            .map(|r| Reaction {
+                stoichiometry: input.stoichiometry(r),
+                trial: TrialMove::new(reactions.probability / reactions.list.len() as f64, 0.0),
+            })
+            .collect();
+    }
+    if let Some(cfc) = &input.cfc {
+        // Without equilibration cycles the weights stay 0.
+        let wang_landau = match cfc.wang_landau {
+            Some(wl) if input.number_of_equilibration_cycles > 0 => {
+                WangLandauState::Learning(WangLandau {
+                    reduction: wl.reduction,
+                    flatness: wl.flatness,
+                })
+            }
+            _ => WangLandauState::Off,
+        };
+        let swap_change = cfc.swap_change;
+        ens.cfc = Cfc {
+            lambda_probability: cfc.lambda_weight(),
+            hybrid_probability: cfc.swap_change_weight(),
+            swap_switch: swap_change.map_or(0.0, |s| s.swap_switch),
+            change_switch: swap_change.map_or(1.0, |s| s.change_switch),
+            wang_landau,
+        };
+        let species = |name: &Option<String>| {
+            input
+                .components
+                .iter()
+                .position(|c| Some(&c.name) == name.as_ref())
+                .expect("a validated component")
+        };
+        ens.fractionals = cfc
+            .fractionals
+            .iter()
+            .map(|f| {
+                let kind = match f.kind {
+                    FractionalType::Nvt => FractionalKind::Nvt(species(&f.component)),
+                    FractionalType::Gibbs => FractionalKind::Gibbs(species(&f.component)),
+                    FractionalType::Reaction => {
+                        FractionalKind::Reaction(f.reaction.expect("a validated reaction") - 1)
+                    }
+                };
+                Fractional::new(
+                    kind,
+                    f.box_ - 1,
+                    f.lambda_bins,
+                    f.maximum_lambda_change,
+                    cfc.wang_landau.map_or(0.0, |wl| wl.modification),
+                )
+            })
+            .collect();
+    }
     // ran_uniform.f draws ten numbers when it starts; so does the port,
     // which keeps the FORTRAN random stream.
     for _ in 0..10 {
@@ -130,59 +206,42 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     with_velocities
 }
 
-/// The columns of the `samples` table of each stage: per box the
+/// The per-box quantities of the `samples` table of each stage: the
 /// density, the energy per particle, the virial, the pressure and (Kick
 /// potentials) the mean coordination number; a molecular dynamics run
 /// adds the kinetic energy and the instantaneous temperature.
-fn samples_table(ens: &Ensemble) -> Table {
-    let mut names = vec!["cycle".to_string()];
-    let mut quantities = vec![
-        "density_box{}_kg_per_m3",
-        "energy_per_particle_box{}_K",
-        "virial_box{}_K",
-        "pressure_box{}_Pa",
+fn samples_columns(ens: &Ensemble) -> Vec<report::BoxColumn> {
+    let mut columns: Vec<report::BoxColumn> = vec![
+        ("density_box{}_kg_per_m3", |_, s| s.density()),
+        // An empty box (energy 0) divides by 0.5, not 0, as `mc.f`
+        // does (`Max(0.5d0, Dble(Npbox))`).
+        ("energy_per_particle_box{}_K", |_, s| {
+            s.etotal / 0.5f64.max(s.npart() as f64)
+        }),
+        ("virial_box{}_K", |_, s| s.virial()),
+        ("pressure_box{}_Pa", report::pressure_pa),
     ];
     if ens.md {
-        quantities.extend(["kinetic_energy_box{}_K", "temperature_box{}_K"]);
+        columns.push(("kinetic_energy_box{}_K", |_, s| s.kinetic_energy()));
+        columns.push(("temperature_box{}_K", |_, s| s.temperature()));
     }
     if ens.systems[0].coordination.is_some() {
-        quantities.push("coordination_box{}");
+        columns.push(("coordination_box{}", |_, s| s.mean_coordination()));
     }
-    for q in quantities {
-        names.extend((1..=ens.nbox()).map(|b| q.replace("{}", &b.to_string())));
-    }
+    columns
+}
+
+/// The `samples` table of each stage: the cycle and [`samples_columns`].
+fn samples_table(ens: &Ensemble) -> Table {
+    let mut names = vec!["cycle".to_string()];
+    names.extend(report::box_names(ens, &samples_columns(ens)));
     Table::new(&names, &["cycle"])
 }
 
 /// The `samples` row of the current state.
 fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     let mut row = vec![cycle as f64];
-    row.extend(ens.systems.iter().map(crate::system::System::density));
-    row.extend(
-        ens.systems
-            .iter()
-            .map(|s| s.etotal / 0.5f64.max(s.npart() as f64)),
-    );
-    row.extend(ens.systems.iter().map(crate::system::System::virial));
-    row.extend(ens.systems.iter().map(|s| {
-        let pressure = if ens.md {
-            s.md_pressure()
-        } else {
-            s.pressure(ens.beta)
-        };
-        units::kelvin_per_a3_to_pressure_pa(pressure)
-    }));
-    if ens.md {
-        row.extend(ens.systems.iter().map(crate::system::System::ekin));
-        row.extend(ens.systems.iter().map(crate::system::System::temperature));
-    }
-    if ens.systems[0].coordination.is_some() {
-        row.extend(
-            ens.systems
-                .iter()
-                .map(crate::system::System::mean_coordination),
-        );
-    }
+    row.extend(report::box_values(ens, &samples_columns(ens)));
     row
 }
 
@@ -191,27 +250,32 @@ fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
 fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let mut ens = build_ensemble(settings, seed);
-    ens.md = input.simulation_type == SimulationType::MolecularDynamics;
-    if input.initialize_from_scratch {
-        let counts: Vec<usize> = input
-            .components
-            .iter()
-            .map(|c| c.create_number_of_molecules)
-            .collect();
-        ens.init(&counts, input.components[0].initial_dimer_fraction);
-        if input.simulation_type == SimulationType::MolecularDynamics {
-            ens.init_velocities();
-        }
-    } else {
-        let from_file = read_restart(&mut ens, &input.restart_file);
-        if input.simulation_type == SimulationType::MolecularDynamics {
+    ens.md = input.is_md();
+    if let Some(file) = &input.restart_file {
+        let from_file = read_restart(&mut ens, file);
+        if input.is_md() {
             for (b, &has_velocities) in from_file.iter().enumerate() {
                 if !has_velocities {
                     ens.init_velocity_box(b);
                 }
             }
         }
+    } else {
+        let counts: Vec<usize> = input
+            .components
+            .iter()
+            .map(|c| c.create_number_of_molecules)
+            .collect();
+        ens.init(
+            &counts,
+            input.components[0].initial_dimer_fraction,
+            input.initial_box1_fraction,
+        );
+        if input.is_md() {
+            ens.init_velocities();
+        }
     }
+    ens.init_fractionals();
     for sys in &mut ens.systems {
         sys.reset_energy();
     }
@@ -222,19 +286,27 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) -> Output {
     Output::create(
         &OutputSpec {
-            csv: input.output_format.csv(),
-            hdf5: input.output_format.hdf5(),
+            csv: input.output.format.csv(),
+            hdf5: input.output.format.hdf5(),
             tables: [
-                ("equilibration/samples", input.write_equilibration),
-                ("production/samples", input.write_results),
+                (
+                    "equilibration/samples",
+                    input.output.equilibration_samples.is_some(),
+                ),
+                (
+                    "production/samples",
+                    input.output.production_samples.is_some(),
+                ),
             ]
             .into_iter()
             .filter(|&(_, on)| on)
             .map(|(name, _)| (name, samples_table(ens)))
             .collect(),
             trajectory: input
-                .write_trajectory
-                .then_some((input.trajectory_file.as_str(), input.unwrapped_trajectory)),
+                .output
+                .trajectory
+                .as_ref()
+                .map(|t| (t.file.as_str(), t.unwrapped)),
             input_json,
         },
         ens,
@@ -267,9 +339,9 @@ fn md_step(
     for ((sys, &h0), removed) in systems.iter_mut().zip(conserved).zip(removed) {
         sys.nve_verlet_step(dt);
         if let Some(tau) = thermostat {
-            *removed += sys.svr_thermostat(kt, tau, dt, rng);
+            *removed += sys.svr_step(kt, tau, dt, rng);
         }
-        let h = sys.etotal + sys.ekin() + *removed;
+        let h = sys.total_energy() + *removed;
         let limit = sys.npart().max(1) as f64 * kt;
         assert!(
             (h - h0).abs() <= limit,
@@ -287,10 +359,10 @@ fn md_step(
 /// removed from each box, and the NEMD: the running one, and the
 /// equilibration's once it ended.
 struct Dynamics {
-    dt_equil: f64,
-    dt_prod: f64,
-    thermostat_equil: Option<f64>,
-    thermostat_prod: Option<f64>,
+    dt_equilibration: f64,
+    dt_production: f64,
+    thermostat_equilibration: Option<f64>,
+    thermostat_production: Option<f64>,
     conserved: Vec<f64>,
     removed: Vec<f64>,
     nemd: Option<Nemd>,
@@ -305,35 +377,31 @@ impl Dynamics {
     ///
     /// On NEMD in a box not elongated along z (see
     /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
-    /// restart file.
+    /// restart file; on an input without its `MolecularDynamics` block
+    /// (validation rejects it).
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
+        let md = input
+            .molecular_dynamics
+            .as_ref()
+            .expect("a molecular dynamics run has its block");
         // Molecular dynamics runs one box.
         let nemd = input.systems[0].nemd.as_ref();
         if nemd.is_some() {
             crate::sampling::nemd::check_box(ens.systems[0].box_.length());
         }
         for sys in &mut ens.systems {
+            sys.md_skin = Some(input.neighbor_list.skin.unwrap_or(MD_SKIN));
             sys.compute_forces();
         }
-        let dt_prod = input.time_step.unwrap_or_default();
         Dynamics {
             // The equilibration cycles may run their own time step.
-            dt_equil: input.equilibration_time_step.unwrap_or(dt_prod),
-            dt_prod,
-            thermostat_equil: (input.ensemble == EnsembleKind::Nvt
-                || input.equilibration_thermostat)
-                .then(|| input.thermostat_tau()),
-            thermostat_prod: (input.ensemble == EnsembleKind::Nvt).then(|| input.thermostat_tau()),
-            conserved: ens.systems.iter().map(|s| s.etotal + s.ekin()).collect(),
+            dt_equilibration: md.equilibration_dt(),
+            dt_production: md.time_step,
+            thermostat_equilibration: input.equilibration_thermostat(),
+            thermostat_production: input.production_thermostat(),
+            conserved: ens.systems.iter().map(System::total_energy).collect(),
             removed: vec![0.0; ens.nbox()],
-            nemd: nemd.map(|n| {
-                Nemd::new(
-                    n.method,
-                    n.number_of_slabs,
-                    n.exchange_frequency.unwrap_or(0),
-                    n.heat_rate.unwrap_or(0.0),
-                )
-            }),
+            nemd: nemd.map(|n| Nemd::new(n.drive(), n.number_of_slabs)),
             nemd_equilibration: None,
         }
     }
@@ -343,12 +411,10 @@ impl Dynamics {
     /// measured in the production; the last equilibration cycle sets
     /// the equilibration's sample aside).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
-        let ninit = input.number_of_equilibration_cycles;
-        let equilibration = cycle <= ninit;
-        let (dt, thermostat) = if equilibration {
-            (self.dt_equil, self.thermostat_equil)
+        let (dt, thermostat) = if stage(input, cycle).0 == Stage::Equilibration {
+            (self.dt_equilibration, self.thermostat_equilibration)
         } else {
-            (self.dt_prod, self.thermostat_prod)
+            (self.dt_production, self.thermostat_production)
         };
         md_step(
             ens,
@@ -360,7 +426,7 @@ impl Dynamics {
         );
         if let Some(nemd) = &mut self.nemd {
             nemd.step(&mut ens.systems[0], dt, cycle);
-            if cycle == ninit {
+            if cycle == input.number_of_equilibration_cycles {
                 self.nemd_equilibration = Some(std::mem::replace(nemd, nemd.restarted()));
             }
         }
@@ -372,14 +438,14 @@ impl Dynamics {
 /// from 0 - the cycle-0 row of the stage that starts there, the state it
 /// starts from.
 fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, cycle: usize) {
-    let ninit = input.number_of_equilibration_cycles;
-    if cycle == ninit && ninit > 0 {
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    if cycle == equilibration_cycles && equilibration_cycles > 0 {
         output.equilibration_end(ens);
     }
-    if cycle == 0 && ninit > 0 && input.write_equilibration {
+    if cycle == 0 && equilibration_cycles > 0 && input.output.equilibration_samples.is_some() {
         output.row("equilibration/samples", &samples_row(ens, 0));
     }
-    if cycle == ninit && input.number_of_cycles > 0 && input.write_results {
+    if cycle == equilibration_cycles && input.output.production_samples.is_some() {
         output.row("production/samples", &samples_row(ens, 0));
     }
 }
@@ -406,20 +472,24 @@ fn end_tables(
             None if production_cycles == 0 => (Some(nemd), None),
             None => (None, Some(nemd)),
         };
-        let stages = [("equilibration", equilibration), ("production", production)];
+        let stages = [
+            (Stage::Equilibration, equilibration),
+            (Stage::Production, production),
+        ];
         for (stage, nemd) in stages {
             let Some(nemd) = nemd.filter(|n| n.measured()) else {
                 continue;
             };
             let nemd_tables = nemd.tables(&ens.systems[0]);
-            if stage == "production" {
+            if stage == Stage::Production {
                 report::header("NEMD");
+                // The `nemd` table (the result row); 0 is the profile.
                 report::print_row_table(&nemd_tables[1].1);
             }
             tables.extend(
                 nemd_tables
                     .into_iter()
-                    .map(|(name, table)| (format!("{stage}/{name}"), table)),
+                    .map(|(name, table)| (format!("{}/{name}", stage.name()), table)),
             );
         }
     }
@@ -439,24 +509,20 @@ fn end_tables(
 
 /// The restart point of a failed run, kept in memory: the boxes (edges
 /// and particles) at the end of the last trajectory cycle (every
-/// `TrajectoryFrequency`-th cycle of each stage, also without a
-/// trajectory file), the start of the run before the first. A failed
+/// `Trajectory.Frequency`-th cycle of each stage; every cycle without a
+/// trajectory), the start of the run before the first. A failed
 /// cycle rolls the boxes back to it, losing the cycles since.
 struct Checkpoint {
     /// The cycle of the boxes (0: the start of the run).
     cycle: usize,
-    boxes: Vec<([f64; 3], Vec<Particle>)>,
+    configuration: Configuration,
 }
 
 impl Checkpoint {
     fn of(ens: &Ensemble) -> Checkpoint {
         Checkpoint {
             cycle: 0,
-            boxes: ens
-                .systems
-                .iter()
-                .map(|s| (s.box_.length(), s.particles.clone()))
-                .collect(),
+            configuration: ens.configuration(),
         }
     }
 
@@ -464,16 +530,13 @@ impl Checkpoint {
     /// buffers).
     fn update(&mut self, ens: &Ensemble, cycle: usize) {
         self.cycle = cycle;
-        for ((length, particles), sys) in self.boxes.iter_mut().zip(&ens.systems) {
-            *length = sys.box_.length();
-            particles.clone_from(&sys.particles);
-        }
+        self.configuration.update(ens);
     }
 
     /// Put the boxes back into `ens`, with fresh energies, coordination
     /// numbers and virials, and lists to rebuild.
     fn restore(&self, ens: &mut Ensemble) {
-        for ((length, particles), sys) in self.boxes.iter().zip(&mut ens.systems) {
+        for ((length, particles), sys) in self.configuration.boxes.iter().zip(&mut ens.systems) {
             sys.box_.set_length(*length);
             sys.particles.clone_from(particles);
             sys.invalidate_neighbor_list();
@@ -500,12 +563,43 @@ fn check_state(ens: &Ensemble, cycle: usize) {
     }
 }
 
+/// The two stages of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// The first `NumberOfEquilibrationCycles` cycles.
+    Equilibration,
+    /// The `NumberOfCycles` cycles after them.
+    Production,
+}
+
+impl Stage {
+    /// `equilibration` or `production`: the stage in file and group
+    /// names.
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Equilibration => "equilibration",
+            Stage::Production => "production",
+        }
+    }
+}
+
+/// The stage of run cycle `cycle` (counted over the whole run) and its
+/// number within that stage: the first `NumberOfEquilibrationCycles`
+/// cycles (and cycle 0) are the equilibration.
+fn stage(input: &SimulationInput, cycle: usize) -> (Stage, usize) {
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    if cycle <= equilibration_cycles {
+        (Stage::Equilibration, cycle)
+    } else {
+        (Stage::Production, cycle - equilibration_cycles)
+    }
+}
+
 /// The state of a run between its setup and its end: the boxes, the
 /// integrator, the files, the samplers of both stages, the block
 /// averages and the clock of the stage in progress.
 struct Cycles<'a> {
     input: &'a SimulationInput,
-    md: bool,
     ens: Ensemble,
     dynamics: Option<Dynamics>,
     output: Output,
@@ -519,17 +613,13 @@ impl Cycles<'_> {
     /// Run cycle `cycle`: the moves (MD: a time step), the illegal-state
     /// check, the sampling, the rows and the trajectory frame of its
     /// stage, and the end of the equilibration. Returns whether it is a
-    /// trajectory cycle (every `TrajectoryFrequency`-th of its stage).
+    /// trajectory cycle (every `Trajectory.Frequency`-th of its stage).
     fn cycle(&mut self, cycle: usize) -> bool {
         let input = self.input;
         let ens = &mut self.ens;
-        let ninit = input.number_of_equilibration_cycles;
-        let equilibration = cycle <= ninit;
-        let (stage, stage_cycle) = if equilibration {
-            ("equilibration", cycle)
-        } else {
-            ("production", cycle - ninit)
-        };
+        let equilibration_cycles = input.number_of_equilibration_cycles;
+        let (stage, stage_cycle) = stage(input, cycle);
+        let equilibration = stage == Stage::Equilibration;
         // A molecular dynamics cycle is one time step.
         if let Some(dynamics) = &mut self.dynamics {
             dynamics.cycle(ens, input, cycle);
@@ -539,8 +629,11 @@ impl Cycles<'_> {
                     ens.attempt(mv);
                 }
             }
-            if equilibration && input.adjust_move_sizes {
+            if equilibration && input.adjust_move_sizes() {
                 ens.adjust_steps();
+            }
+            if equilibration {
+                ens.wang_landau_check();
             }
         }
         check_state(ens, cycle);
@@ -549,13 +642,21 @@ impl Cycles<'_> {
         }
         if equilibration {
             self.equilibration_samplers.sample(ens, cycle);
-            if input.write_equilibration && cycle.is_multiple_of(input.equilibration_frequency) {
+            if input
+                .output
+                .equilibration_samples
+                .is_some_and(|e| cycle.is_multiple_of(e.frequency))
+            {
                 self.output
                     .row("equilibration/samples", &samples_row(ens, cycle));
             }
         } else {
             self.samplers.sample(ens, stage_cycle);
-            if input.write_results && stage_cycle.is_multiple_of(input.results_frequency) {
+            if input
+                .output
+                .production_samples
+                .is_some_and(|e| stage_cycle.is_multiple_of(e.frequency))
+            {
                 self.output
                     .row("production/samples", &samples_row(ens, stage_cycle));
             }
@@ -563,26 +664,29 @@ impl Cycles<'_> {
         if let Some(line) = self.block.add(ens, stage_cycle) {
             println!("{line}");
         }
-        let trajectory_cycle = stage_cycle.is_multiple_of(input.trajectory_frequency);
-        if input.write_trajectory && trajectory_cycle {
-            self.output.trajectory_frame(ens, stage, stage_cycle);
+        let trajectory = input.output.trajectory.as_ref();
+        let trajectory_cycle = stage_cycle.is_multiple_of(trajectory.map_or(1, |t| t.frequency));
+        if trajectory.is_some() && trajectory_cycle {
+            self.output.trajectory_frame(ens, stage.name(), stage_cycle);
         }
         stage_boundary(&mut self.output, input, ens, cycle);
-        if cycle == ninit {
-            if let Some(line) = self.block.finish(ninit) {
+        if cycle == equilibration_cycles {
+            if let Some(line) = self.block.finish(equilibration_cycles) {
                 println!("{line}");
             }
             report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
-            if self.md {
-                report::print_timesteps(seconds, ninit);
-            } else {
-                report::print_moves(ens, seconds, ninit, input.adjust_move_sizes);
+            report::print_stage_moves(
+                ens,
+                seconds,
+                equilibration_cycles,
+                input.adjust_move_sizes(),
+            );
+            if !ens.md {
                 ens.reset_move_counts();
+                ens.wang_landau_finish();
             }
-            if input.number_of_cycles > 0 {
-                self.start_stage("Production");
-            }
+            self.start_stage("Production");
             self.clock = std::time::Instant::now();
         }
         trajectory_cycle
@@ -602,13 +706,9 @@ impl Cycles<'_> {
     /// files and the closing reports.
     fn close(mut self, end: &RunEnd, completed: usize) {
         let input = self.input;
-        let ninit = input.number_of_equilibration_cycles;
+        let equilibration_cycles = input.number_of_equilibration_cycles;
         let seconds = self.clock.elapsed().as_secs_f64();
-        let stage_cycle = if completed <= ninit {
-            completed
-        } else {
-            completed - ninit
-        };
+        let (_, stage_cycle) = stage(input, completed);
         if let Some(line) = self.block.finish(stage_cycle) {
             println!("{line}");
         }
@@ -622,13 +722,9 @@ impl Cycles<'_> {
             );
         }
         // A run stopped inside the equilibration reports its moves here.
-        if completed < ninit {
+        if completed < equilibration_cycles {
             report::header("Equilibration Moves");
-            if self.md {
-                report::print_timesteps(seconds, completed);
-            } else {
-                report::print_moves(&self.ens, seconds, completed, input.adjust_move_sizes);
-            }
+            report::print_stage_moves(&self.ens, seconds, completed, input.adjust_move_sizes());
         }
 
         let tables = end_tables(
@@ -638,24 +734,19 @@ impl Cycles<'_> {
             end.production_cycles,
         );
         let ens = &self.ens;
-        self.output
-            .finish(ens, &tables, input.output_format.csv(), end);
-        write_final_coordinates(ens, &input.final_coordinate_file);
+        self.output.finish(ens, &tables, end);
+        write_final_coordinates(ens, &input.output.final_coordinate_file);
 
-        if end.production_cycles > 0 || completed == input.total_cycles() {
-            report::header(if self.md { "Timesteps" } else { "Moves" });
-            if self.md {
-                report::print_timesteps(seconds, end.production_cycles);
-            } else {
-                report::print_moves(ens, seconds, end.production_cycles, false);
-            }
+        if end.production_cycles > 0 {
+            report::header(if ens.md { "Timesteps" } else { "Moves" });
+            report::print_stage_moves(ens, seconds, end.production_cycles, false);
         }
         report::header("Final State");
         report::print_state(ens);
         report::header("Energy Check");
         report::print_energy_check(ens);
         report::header("Status");
-        report::print_status(end, ninit, input.number_of_cycles);
+        report::print_status(end, equilibration_cycles, input.number_of_cycles);
     }
 }
 
@@ -670,38 +761,41 @@ impl Cycles<'_> {
 /// that does not fit the input.
 pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let input = &settings.input;
-    let md = input.simulation_type == SimulationType::MolecularDynamics;
     let seed = input.random_seed.unwrap_or_else(time_seed);
     let json = input.record(seed);
     report::header("Input");
     println!("{json}");
 
     let mut ens = initial_ensemble(settings, seed);
-    let dynamics = md.then(|| Dynamics::new(input, &mut ens));
+    let dynamics = input.is_md().then(|| Dynamics::new(input, &mut ens));
     report::header("Initial State");
     report::print_state(&ens);
 
     let mut output = create_output(input, &ens, json);
-    let ninit = input.number_of_equilibration_cycles;
-    let nprod = input.number_of_cycles;
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    let production_cycles = input.number_of_cycles;
     for sys in &mut ens.systems {
         sys.vcoord = sys.coordination_virial();
     }
     stage_boundary(&mut output, input, &ens, 0);
     let mut run = Cycles {
         input,
-        md,
-        equilibration_samplers: Samplers::new(input, &ens, "equilibration", ninit),
-        samplers: Samplers::new(input, &ens, "production", nprod),
-        block: report::BlockAverages::new(&ens, input.print_frequency),
+        equilibration_samplers: Samplers::new(
+            input,
+            &ens,
+            Stage::Equilibration,
+            equilibration_cycles,
+        ),
+        samplers: Samplers::new(input, &ens, Stage::Production, production_cycles),
+        block: report::BlockAverages::new(&ens, input.output.print_frequency),
         dynamics,
         output,
         clock: std::time::Instant::now(),
         ens,
     };
-    if ninit > 0 {
+    if equilibration_cycles > 0 {
         run.start_stage("Equilibration");
-    } else if nprod > 0 {
+    } else {
         run.start_stage("Production");
     }
     let mut checkpoint = Checkpoint::of(&run.ens);
@@ -733,8 +827,8 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     };
     let end = RunEnd {
         status,
-        equilibration_cycles: completed.min(ninit),
-        production_cycles: completed.saturating_sub(ninit),
+        equilibration_cycles: completed.min(equilibration_cycles),
+        production_cycles: completed.saturating_sub(equilibration_cycles),
         final_state_cycle,
     };
     run.close(&end, completed);
@@ -768,7 +862,7 @@ mod tests {
         ens.systems[0].particles[0].position = [5.0; 3];
         later.update(&ens, 40);
         assert_eq!(later.cycle, 40);
-        assert_eq!(later.boxes[0].1[0].position, [5.0; 3]);
+        assert_eq!(later.configuration.boxes[0].1[0].position, [5.0; 3]);
     }
 
     #[test]

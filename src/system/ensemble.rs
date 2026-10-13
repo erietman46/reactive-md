@@ -3,11 +3,33 @@
 //! the boxes. The uniform draw `Ensemble::random` lives in
 //! `crate::random`.
 
-use super::{Component, System};
+use super::{Component, Particle, System};
 use crate::moves::TrialMove;
-use crate::random::selectint;
+use crate::moves::cfc::{Cfc, Fractional};
+use crate::moves::reaction::Reaction;
+use crate::random::select_int;
 use rand_mt::Mt;
 
+/// The edges and the particles of every box: a copy of the
+/// configuration, kept to be put back or written later.
+#[derive(Debug, Clone)]
+pub struct Configuration {
+    /// Per box its edges and its particles.
+    pub boxes: Vec<([f64; 3], Vec<Particle>)>,
+}
+
+impl Configuration {
+    /// Take the boxes of `ens`, reusing the particle buffers.
+    pub fn update(&mut self, ens: &Ensemble) {
+        for ((length, particles), sys) in self.boxes.iter_mut().zip(&ens.systems) {
+            *length = sys.box_.length();
+            particles.clone_from(&sys.particles);
+        }
+    }
+}
+
+/// The whole simulation: the boxes, the species, the temperature, the
+/// random number generator and the moves between the boxes.
 pub struct Ensemble {
     /// The boxes: two for Gibbs, one otherwise.
     pub systems: Vec<System>,
@@ -20,15 +42,26 @@ pub struct Ensemble {
     /// Whether this run is molecular dynamics (the velocity-Verlet
     /// integrator of `crate::md`) instead of MonteCarlo (trial moves).
     pub md: bool,
-    /// The moves between the boxes (Gibbs).
+    /// The volume exchange between the boxes (Gibbs).
     pub gibbs_volume_change: TrialMove,
+    /// The particle swap between the boxes (Gibbs).
     pub gibbs_swap: TrialMove,
+    /// The reactions of the reaction move (`crate::moves::reaction`).
+    pub reactions: Vec<Reaction>,
+    /// `ln(q / Lambda^3)` of every component in `ln(1 / Angstrom^3)`:
+    /// the isolated-molecule partition function without its
+    /// translational part over the de Broglie volume (0 without one).
+    pub ln_q: Vec<f64>,
+    /// The fractional groups of the CFC moves (`crate::moves::cfc`).
+    pub fractionals: Vec<Fractional>,
+    /// The settings of the CFC moves.
+    pub cfc: Cfc,
 }
 
 impl Ensemble {
     /// One empty box per entry of `box_lengths` (the edges along x, y
     /// and z) at temperature `temp`, RNG `seed`, species `components`;
-    /// no Gibbs moves.
+    /// no Gibbs moves and no reactions.
     pub fn new(
         box_lengths: &[[f64; 3]],
         temp: f64,
@@ -47,7 +80,41 @@ impl Ensemble {
             md: false,
             gibbs_volume_change: TrialMove::new(0.0, 0.0),
             gibbs_swap: TrialMove::new(0.0, 0.0),
+            reactions: Vec::new(),
+            ln_q: vec![0.0; components.len()],
+            fractionals: Vec::new(),
+            cfc: Cfc::default(),
         }
+    }
+
+    /// The pressure of box `sys` in Kelvin / Angstrom^3: of the
+    /// velocities in a molecular dynamics run ([`System::md_pressure`]),
+    /// of the temperature otherwise ([`System::pressure`]).
+    pub fn pressure(&self, sys: &System) -> f64 {
+        if self.md {
+            sys.md_pressure()
+        } else {
+            sys.pressure(self.beta)
+        }
+    }
+
+    /// A copy of the edges and particles of every box.
+    pub fn configuration(&self) -> Configuration {
+        Configuration {
+            boxes: self
+                .systems
+                .iter()
+                .map(|s| (s.box_.length(), s.particles.clone()))
+                .collect(),
+        }
+    }
+
+    /// The component name of every particle of box `sys`.
+    pub fn particle_names(&self, sys: &System) -> Vec<String> {
+        sys.particles
+            .iter()
+            .map(|p| self.components[p.species].name.clone())
+            .collect()
     }
 
     /// The number of boxes (`Nbox`).
@@ -84,7 +151,7 @@ impl Ensemble {
     /// ensemble (FORTRAN `Ipart = 1 + Int(Dble(Npart)*Randomnumber())`).
     pub fn select_particle(&mut self) -> (usize, usize) {
         let total = self.npart();
-        let global = selectint(&mut self.rng, total);
+        let global = select_int(&mut self.rng, total);
         self.locate(global)
     }
 }

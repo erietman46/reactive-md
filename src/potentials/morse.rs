@@ -1,20 +1,20 @@
 //! The Morse pair potential (P. M. Morse, Phys. Rev. 34, 57 (1929)),
 //! shifted to zero at the cut-off radius:
 //!
-//! `U(r) = epsilon (e^{-2 beta (r - r_min)} - 2 e^{-beta (r - r_min)}) - U_cut`
+//! `U(r) = epsilon (e^{-2 beta (r - bond_distance)} - 2 e^{-beta (r - bond_distance)}) - U_cut`
 //!
-//! with its minimum `-epsilon` (before the shift) at `r_min`; finite at
+//! with its minimum `-epsilon` (before the shift) at `bond_distance`; finite at
 //! `r = 0`. The bond well of the KickMorse potential is the unshifted
 //! Morse kernel (an infinite cut-off, [`Morse::unshifted`]).
 
-/// The Morse parameters of a species. `epsilon` in Kelvin, `r_min` and
+/// The Morse parameters of a species. `epsilon` in Kelvin, `bond_distance` and
 /// the cut-off in Angstrom, `beta` in 1/Angstrom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Morse {
     /// Well depth `epsilon` in Kelvin.
     pub epsilon: f64,
     /// The position of the minimum in Angstrom.
-    pub r_min: f64,
+    pub bond_distance: f64,
     /// The width `beta` in 1/Angstrom: the larger, the narrower the well.
     pub beta: f64,
     /// Cut-off radius in Angstrom.
@@ -22,19 +22,21 @@ pub struct Morse {
 }
 
 impl Morse {
-    pub fn new(epsilon: f64, r_min: f64, beta: f64, cutoff: f64) -> Morse {
+    /// Depth `epsilon` in Kelvin, minimum at `bond_distance` in Angstrom, width
+    /// `beta` in 1/Angstrom and cut-off `cutoff` in Angstrom.
+    pub fn new(epsilon: f64, bond_distance: f64, beta: f64, cutoff: f64) -> Morse {
         Morse {
             epsilon,
-            r_min,
+            bond_distance,
             beta,
             cutoff,
         }
     }
 
-    /// The Morse well without cut-off and shift: `U(r_min) = -epsilon`
+    /// The Morse well without cut-off and shift: `U(bond_distance) = -epsilon`
     /// exactly.
-    pub fn unshifted(epsilon: f64, r_min: f64, beta: f64) -> Morse {
-        Morse::new(epsilon, r_min, beta, f64::INFINITY)
+    pub fn unshifted(epsilon: f64, bond_distance: f64, beta: f64) -> Morse {
+        Morse::new(epsilon, bond_distance, beta, f64::INFINITY)
     }
 
     /// `d^2U/dr^2` at the minimum, `2 epsilon beta^2`.
@@ -44,12 +46,12 @@ impl Morse {
 
     /// The precomputed pair kernel of these parameters.
     pub fn kernel(&self) -> MorseKernel {
-        let e = (-self.beta * (self.cutoff - self.r_min)).exp();
+        let e = (-self.beta * (self.cutoff - self.bond_distance)).exp();
         MorseKernel {
             epsilon: self.epsilon,
             beta: self.beta,
-            r_min: self.r_min,
-            rcutsq: self.cutoff * self.cutoff,
+            bond_distance: self.bond_distance,
+            rcut2: self.cutoff * self.cutoff,
             ecut: self.epsilon * (e * e - 2.0 * e),
         }
     }
@@ -59,7 +61,7 @@ impl Morse {
 /// exponential per pair.
 ///
 /// ```text
-/// e    = exp(-beta (r - r_min))
+/// e    = exp(-beta (r - bond_distance))
 /// upot = epsilon (e^2 - 2 e) - ecut
 /// vir  = 2 epsilon beta r (e^2 - e)
 /// ```
@@ -68,11 +70,14 @@ impl Morse {
 /// infinite cut-off), so `upot(rcut) = 0` exactly.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MorseKernel {
+    /// The well depth in Kelvin.
     pub epsilon: f64,
+    /// The width `beta` in 1/Angstrom.
     pub beta: f64,
-    pub r_min: f64,
+    /// The position of the minimum in Angstrom.
+    pub bond_distance: f64,
     /// The squared cut-off radius in Angstrom^2.
-    pub rcutsq: f64,
+    pub rcut2: f64,
     /// The shift: the unshifted kernel at the cut-off.
     pub ecut: f64,
 }
@@ -80,12 +85,14 @@ pub struct MorseKernel {
 impl MorseKernel {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
-    /// the cut-off.
+    /// the cut-off. A kernel of its own: the virial of
+    /// [`MorseKernel::forces_virial_energy`] multiplies in another order
+    /// (the force coefficient shares its factors) and rounds differently.
     #[inline]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
-        if r2 < self.rcutsq {
+        if r2 < self.rcut2 {
             let r = r2.sqrt();
-            let e = (-self.beta * (r - self.r_min)).exp();
+            let e = (-self.beta * (r - self.bond_distance)).exp();
             (
                 2.0 * self.epsilon * self.beta * r * (e * e - e),
                 self.epsilon * (e * e - 2.0 * e) - self.ecut,
@@ -103,9 +110,9 @@ impl MorseKernel {
     /// same order. `(0, 0, 0)` at and beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
-        if r2 < self.rcutsq {
+        if r2 < self.rcut2 {
             let r = r2.sqrt();
-            let e = (-self.beta * (r - self.r_min)).exp();
+            let e = (-self.beta * (r - self.bond_distance)).exp();
             // c = vir / r^2 = 2 epsilon beta (e^2 - e) / r.
             let f = 2.0 * self.epsilon * self.beta * (e * e - e);
             (f / r, f * r, self.epsilon * (e * e - 2.0 * e) - self.ecut)
@@ -116,21 +123,22 @@ impl MorseKernel {
 
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
-        self.rcutsq.sqrt()
+        self.rcut2.sqrt()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Morse;
+    use crate::system::testing::du_dr;
 
     /// The textbook formula, shifted at the cut-off: `(vir, upot)`.
     fn textbook(m: &Morse, r: f64) -> (f64, f64) {
         let u = |r: f64| {
-            let e = (-m.beta * (r - m.r_min)).exp();
+            let e = (-m.beta * (r - m.bond_distance)).exp();
             m.epsilon * (e * e - 2.0 * e)
         };
-        let e = (-m.beta * (r - m.r_min)).exp();
+        let e = (-m.beta * (r - m.bond_distance)).exp();
         let du = 2.0 * m.epsilon * m.beta * (e - e * e);
         (-r * du, u(r) - u(m.cutoff))
     }
@@ -146,9 +154,9 @@ mod tests {
             assert!(close(u, u_ref) && close(vir, vir_ref), "r = {r}");
         }
         // Zero at and beyond the cut-off, ~0 just inside it.
-        assert_eq!(k.virial_energy(k.rcutsq), (0.0, 0.0));
+        assert_eq!(k.virial_energy(k.rcut2), (0.0, 0.0));
         assert_eq!(k.virial_energy(100.0), (0.0, 0.0));
-        assert!(k.virial_energy(k.rcutsq * (1.0 - 1e-12)).1.abs() < 1e-9);
+        assert!(k.virial_energy(k.rcut2 * (1.0 - 1e-12)).1.abs() < 1e-9);
         assert_eq!(k.cutoff(), 9.0);
     }
 
@@ -166,9 +174,7 @@ mod tests {
         let m = Morse::new(119.8, 3.8, 1.6, 9.0);
         let k = m.kernel();
         for r in [2.5, 3.5, 3.8, 4.4, 7.0] {
-            let h = 1e-6 * r;
-            let du = (k.virial_energy((r + h) * (r + h)).1 - k.virial_energy((r - h) * (r - h)).1)
-                / (2.0 * h);
+            let du = du_dr(|r2| k.virial_energy(r2).1, r);
             let (vir, u) = k.virial_energy(r * r);
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r = {r}");
             let (c, vir_f, u_f) = k.forces_virial_energy(r * r);

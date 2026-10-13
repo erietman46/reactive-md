@@ -8,33 +8,26 @@ use rand::RngExt;
 
 /// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
 #[inline]
-pub fn translation_factor(beta: f64, uold: f64, unew: f64) -> f64 {
-    (-beta * (unew - uold)).exp()
+pub fn translation_factor(beta: f64, u_old: f64, u_new: f64) -> f64 {
+    (-beta * (u_new - u_old)).exp()
 }
 
 impl Ensemble {
-    /// A random particle `(box, index)`, each weighted by the translation
-    /// probability of its box: uniform over all particles when the boxes
-    /// have equal probabilities (`mc.f`). `None` without a candidate.
-    fn select_translation(&mut self) -> Option<(usize, usize)> {
-        self.select_particle_by(|s| s.translation.probability)
-    }
-
-    /// A random particle `(box, index)`, each weighted by `probability`
-    /// of its box (see [`Ensemble::select_translation`]). `None` without
-    /// a candidate.
+    /// A random particle `(box, index)`, each weighted by `box_weight`
+    /// of its box: uniform over all particles when the boxes have equal
+    /// weights (`mc.f`). `None` without a candidate.
     pub(crate) fn select_particle_by(
         &mut self,
-        probability: impl Fn(&System) -> f64,
+        box_weight: impl Fn(&System) -> f64,
     ) -> Option<(usize, usize)> {
-        let pmax = self.systems.iter().map(&probability).fold(0.0, f64::max);
-        let weight = |s: &System| probability(s) / pmax;
+        let pmax = self.systems.iter().map(&box_weight).fold(0.0, f64::max);
+        let weight = |s: &System| box_weight(s) / pmax;
         let total: f64 = self
             .systems
             .iter()
             .map(|s| weight(s) * s.npart() as f64)
             .sum();
-        // NaN when every probability is 0.
+        // NaN when every weight is 0.
         if total.is_nan() || total <= 0.0 {
             return None;
         }
@@ -56,6 +49,23 @@ impl Ensemble {
         None
     }
 
+    /// A trial displacement of `old` in box `b` by up to `delta` per
+    /// axis (FORTRAN draws x, y and z in that order): the new position
+    /// wrapped into the box, the squared length of the displacement and
+    /// the box crossings.
+    pub(crate) fn random_displacement(
+        &mut self,
+        b: usize,
+        old: [f64; 3],
+        delta: f64,
+    ) -> ([f64; 3], f64, [i32; 3]) {
+        let d = [0; 3].map(|_| (2.0 * self.random() - 1.0) * delta);
+        let mut new = [old[0] + d[0], old[1] + d[1], old[2] + d[2]];
+        let mut crossings = [0; 3];
+        wrap_into_box(&mut new, &mut crossings, self.systems[b].box_.length());
+        (new, d[0] * d[0] + d[1] * d[1] + d[2] * d[2], crossings)
+    }
+
     /// Adjust the maximum displacement of every box towards 50%
     /// acceptance, capped at the largest cut-off.
     pub fn adjust_translation(&mut self) {
@@ -65,46 +75,48 @@ impl Ensemble {
         }
     }
 
-    /// Translate a random particle (FORTRAN `Subroutine Mcmove`).
+    /// Translate a random particle (FORTRAN `Subroutine Mcmove`); with
+    /// fractional molecules (CFC), one of them with their share of all
+    /// the molecules.
     pub fn translation(&mut self) {
-        let Some((isys, ipart)) = self.select_translation() else {
+        let nfrac: usize = self.systems.iter().map(|s| s.fractional.len()).sum();
+        if nfrac > 0 {
+            let all = (nfrac + self.npart()) as f64;
+            if self.random() * all < nfrac as f64 {
+                return self.cfc_translation();
+            }
+        }
+        let Some((isys, ipart)) = self.select_particle_by(|s| s.translation.weight) else {
             return;
         };
         let delta = self.systems[isys].translation.max_step;
         let species = self.systems[isys].particles[ipart].species;
 
-        // FORTRAN draws the x, y and z displacements in that order.
-        let d = [0; 3].map(|_| (2.0 * self.random() - 1.0) * delta);
-        let bl = self.systems[isys].box_.length();
         let old = self.systems[isys].particles[ipart].position;
-        let mut new = [old[0] + d[0], old[1] + d[1], old[2] + d[2]];
-        let mut crossings = [0; 3];
-        wrap_into_box(&mut new, &mut crossings, bl);
+        let (new, d2, crossings) = self.random_displacement(isys, old, delta);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
-        let (virold, uold) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
-        let (virnew, unew) = sys.epart(new, Some(ipart), species, WalkMode::Auto);
+        let (vir_old, u_old) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
+        let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Auto);
         let dcoord = sys.coordination_trial_move(ipart, old, new);
 
         let accepted = accept(
             &mut self.rng,
-            translation_factor(self.beta, uold, unew + dcoord),
+            translation_factor(self.beta, u_old, u_new + dcoord),
         );
         let sys = &mut self.systems[isys];
         sys.translation.record(accepted);
+        sys.coordination_finish(accepted);
         if accepted {
-            sys.etotal += unew - uold + dcoord;
-            sys.vtotal += virnew - virold;
-            sys.note_accepted_move(ipart, (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+            sys.etotal += u_new - u_old + dcoord;
+            sys.vtotal += vir_new - vir_old;
+            sys.note_accepted_move(ipart, d2.sqrt());
             let p = &mut sys.particles[ipart];
             p.position = new;
             for (image, k) in p.image.iter_mut().zip(crossings) {
                 *image += k;
             }
-            sys.coordination_commit();
-        } else {
-            sys.coordination_restore();
         }
     }
 }
@@ -186,7 +198,7 @@ mod tests {
         let share = s.systems[0].translation.attempted as f64 / 4000.0;
         assert!((share - 0.25).abs() < 0.03, "{share}");
         let in_box_2 = s.systems[1].translation.attempted;
-        s.systems[1].translation.probability = 0.0;
+        s.systems[1].translation.weight = 0.0;
         for _ in 0..100 {
             s.translation();
         }

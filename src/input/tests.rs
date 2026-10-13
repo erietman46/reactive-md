@@ -9,7 +9,7 @@ const NVT: &str = r#"{
     "NumberOfCycles": 1000,
     "NumberOfEquilibrationCycles": 100,
     "Systems": [
-        { "BoxLengths": [8.0, 8.0, 8.0], "MaximumDisplacement": 0.5 }
+        { "BoxLengths": [8.0, 8.0, 8.0], "Translation": { "MaximumDisplacement": 0.5 } }
     ],
     "Components": [
         { "Name": "LJ", "CreateNumberOfMolecules": 256 }
@@ -60,7 +60,7 @@ const MD: &str = r#"{
     "ExternalTemperature": 0.7,
     "NumberOfCycles": 1000,
     "NumberOfEquilibrationCycles": 100,
-    "TimeStep": 1.0,
+    "MolecularDynamics": { "TimeStep": 1.0 },
     "Systems": [
         { "BoxLengths": [8.0, 8.0, 8.0] }
     ],
@@ -84,42 +84,48 @@ fn a_minimal_input_takes_every_default() {
     let input = &s.input;
     assert_eq!(input.ensemble, EnsembleKind::Nvt);
     assert_eq!(input.random_seed, None);
-    assert!(input.adjust_move_sizes && input.initialize_from_scratch);
-    assert_eq!(input.max_walk_level, WalkLevel::List);
-    assert_eq!(input.output_format, OutputFormat::Both);
-    assert_eq!(
-        [
-            input.equilibration_frequency,
-            input.results_frequency,
-            input.trajectory_frequency,
-            input.averages_frequency,
-            input.widom_frequency,
-            input.radial_frequency,
-            input.radial_long_frequency,
-            input.density_histogram_frequency,
-        ],
-        [1; 8]
-    );
-    assert_eq!(input.print_frequency, 10_000);
-    assert!(input.write_results && input.write_trajectory && input.unwrapped_trajectory);
+    assert!(input.adjust_move_sizes() && input.restart_file.is_none());
+    assert_eq!(input.neighbor_list.max_walk_level, WalkLevel::List);
+    assert_eq!(input.neighbor_list.skin, None);
+    assert_eq!(input.output.format, OutputFormat::Both);
+    assert_eq!(input.sampling.averages.frequency, 1);
+    assert_eq!(input.output.print_frequency, 10_000);
     assert!(
-        !(input.write_widom
-            || input.write_radial
-            || input.write_radial_long
-            || input.write_density_histogram)
+        input.output.equilibration_samples.is_none()
+            && input.output.production_samples.is_none()
+            && input.output.trajectory.is_none()
     );
+    let sampling = &input.sampling;
+    assert!(
+        sampling.widom.is_none()
+            && sampling.radial.is_none()
+            && sampling.radial_long.is_none()
+            && sampling.density_histogram.is_none()
+            && sampling.diffusion.is_none()
+    );
+    assert_eq!(input.output.final_coordinate_file, "coordnew.xyz");
+    // An empty block switches an output on with its defaults.
+    let on = settings(&nvt_with(
+        r#"{ "Output": { "ProductionSamples": {}, "Trajectory": {} } }"#,
+    ));
+    let trajectory = on.input.output.trajectory.as_ref().unwrap();
     assert_eq!(
         (
-            input.restart_file.as_str(),
-            input.trajectory_file.as_str(),
-            input.final_coordinate_file.as_str()
+            trajectory.frequency,
+            trajectory.file.as_str(),
+            trajectory.unwrapped
         ),
-        ("coordold.xyz", "traject.xyz", "coordnew.xyz")
+        (1, "traject.xyz", true)
     );
+    assert_eq!(on.input.output.production_samples.unwrap().frequency, 1);
     let sys = &input.systems[0];
     assert_eq!(
-        (sys.translation_probability, sys.volume_change_probability),
-        (1.0, 0.0)
+        (
+            sys.translation.map(|t| t.probability),
+            sys.regrow,
+            sys.volume_change
+        ),
+        (Some(1.0), None, None)
     );
     let comp = &s.components[0];
     assert_eq!((comp.name.as_str(), comp.mass), ("LJ", 1.0));
@@ -135,14 +141,14 @@ fn a_minimal_input_takes_every_default() {
 #[test]
 fn enum_values_ignore_case() {
     let s = settings(&nvt_with(
-        r#"{ "Ensemble": "nvt", "OutputFormat": "csv", "MaxWalkLevel": "full-scan", "SimulationType": "montecarlo" }"#,
+        r#"{ "Ensemble": "nvt", "Output": { "Format": "csv" }, "NeighborList": { "MaxWalkLevel": "full-scan" }, "SimulationType": "montecarlo" }"#,
     ));
-    assert_eq!(s.input.output_format, OutputFormat::Csv);
-    assert_eq!(s.input.max_walk_level, WalkLevel::FullScan);
+    assert_eq!(s.input.output.format, OutputFormat::Csv);
+    assert_eq!(s.input.neighbor_list.max_walk_level, WalkLevel::FullScan);
     for bad in [
         r#"{ "Ensemble": "NVZ" }"#,
-        r#"{ "OutputFormat": "NetCDF" }"#,
-        r#"{ "MaxWalkLevel": "Cells" }"#,
+        r#"{ "Output": { "Format": "NetCDF" } }"#,
+        r#"{ "NeighborList": { "MaxWalkLevel": "Cells" } }"#,
     ] {
         assert!(
             serde_json::from_str::<SimulationInput>(&nvt_with(bad)).is_err(),
@@ -168,38 +174,52 @@ fn unknown_and_missing_keys_fail_when_the_file_is_read() {
 }
 
 #[test]
-fn the_moves_the_ensemble_does_not_run_are_switched_off() {
-    let all = r#"{ "Systems": [ { "VolumeChangeProbability": 0.1 } ], "GibbsVolumeChangeProbability": 0.3, "GibbsSwapProbability": 0.4 }"#;
-    let s = settings(&nvt_with(all));
-    let sys = &s.input.systems[0];
-    assert_eq!(sys.volume_change_probability, 0.0);
-    assert_eq!(
-        (
-            s.input.gibbs_volume_change_probability,
-            s.input.gibbs_swap_probability
-        ),
-        (0.0, 0.0)
-    );
+fn a_move_of_another_ensemble_is_an_error() {
+    let volume =
+        r#"{ "Systems": [ { "VolumeChange": { "Probability": 0.1, "MaximumChange": 10.0 } } ] }"#;
     let s = settings(&nvt_with(
-        &all.replace("{ \"Systems\"", "{ \"Ensemble\": \"NPT\", \"Systems\""),
+        &volume.replace("{ \"Systems\"", "{ \"Ensemble\": \"NPT\", \"Systems\""),
     ));
-    assert_eq!(s.input.systems[0].volume_change_probability, 0.1);
+    let v = s.input.systems[0].volume_change.unwrap();
+    assert_eq!((v.probability, v.maximum_change), (0.1, 10.0));
+    for (patch, needle) in [
+        (volume, "Error VolumeChange !!! Only the NPT ensemble"),
+        (
+            r#"{ "GibbsVolumeChange": { "MaximumChange": 10.0 } }"#,
+            "Error GibbsVolumeChange !!! Only the Gibbs ensemble",
+        ),
+        (
+            r#"{ "GibbsSwap": {} }"#,
+            "Error GibbsSwap !!! Only the Gibbs ensemble",
+        ),
+        (
+            r#"{ "Systems": [ { "ExternalPressure": 1.0e5 } ] }"#,
+            "Error ExternalPressure !!! Needs the VolumeChange of its box",
+        ),
+    ] {
+        expect_error(&nvt_with(patch), needle);
+    }
 }
 
 #[test]
 fn gibbs_has_two_boxes_and_its_moves_at_the_top_level() {
     let gibbs = nvt_with(
-        r#"{ "Ensemble": "Gibbs", "GibbsVolumeChangeProbability": 0.05, "GibbsMaximumVolumeChange": 20.0, "GibbsSwapProbability": 1.0,
-             "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "MaximumDisplacement": 0.5 } ] }"#,
+        r#"{ "Ensemble": "Gibbs", "GibbsVolumeChange": { "Probability": 0.05, "MaximumChange": 20.0 }, "GibbsSwap": {},
+             "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "Translation": { "MaximumDisplacement": 0.5 } } ] }"#,
     );
     let s = settings(&gibbs);
     assert_eq!(s.input.systems[1].box_lengths, [9.0; 3]);
-    assert_eq!(s.input.gibbs_maximum_volume_change, 20.0);
+    assert_eq!(s.input.gibbs_volume_change.unwrap().maximum_change, 20.0);
+    assert_eq!(s.input.gibbs_swap.unwrap().probability, 1.0);
     expect_error(
         &nvt_with(
-            r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "MaximumDisplacement": 0.5, "ExternalPressure": 1.0e5 } ] }"#,
+            r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "Translation": { "MaximumDisplacement": 0.5 }, "ExternalPressure": 1.0e5 } ] }"#,
         ),
-        "Error ExternalPressure !!! Not an input of the Gibbs ensemble",
+        "Error ExternalPressure !!! Needs the VolumeChange of its box",
+    );
+    expect_error(
+        &gibbs.replace("20.0", "204.9"),
+        "Error GibbsVolumeChange.MaximumChange !!! At most 40% of the smaller box volume 512 A^3",
     );
     expect_error(
         NVT.replace("NVT", "Gibbs").as_str(),
@@ -209,45 +229,27 @@ fn gibbs_has_two_boxes_and_its_moves_at_the_top_level() {
 
 #[test]
 fn the_record_holds_only_the_settings_the_run_uses() {
-    // A Gibbs run: the pressure and the volume change are not its
-    // settings (even when the input sets them), its own moves stay.
+    // A Gibbs run: its moves are in the record, the pressure is not.
     let gibbs = settings(include_str!("../../examples/gibbs.json"));
     let record: serde_json::Value = serde_json::from_str(&gibbs.input.record(1)).unwrap();
     assert_eq!(record["RandomSeed"], 1);
-    assert_eq!(record["GibbsSwapProbability"], 1.0);
-    for key in [
-        "ExternalPressure",
-        "VolumeChangeProbability",
-        "MaximumVolumeChange",
-    ] {
-        for system in record["Systems"].as_array().unwrap() {
-            assert!(system.get(key).is_none(), "{key} is unused in Gibbs");
-        }
+    assert_eq!(record["GibbsSwap"]["Probability"], 1.0);
+    for system in record["Systems"].as_array().unwrap() {
+        assert!(system.get("ExternalPressure").is_none());
+        assert!(system.get("VolumeChange").is_none());
     }
     // An NVT run with Widom on and the trajectory off: the settings of
     // the switched-off samplers are gone, the applied defaults stay and
     // the record is a valid input.
-    let s = settings(&nvt_with(
-        r#"{ "WriteWidom": true, "WriteTrajectory": false, "RestartFile": "old.pdb",
-             "Systems": [ { "ExternalPressure": 1.0e5 } ] }"#,
-    ));
+    let s = settings(&nvt_with(r#"{ "Sampling": { "Widom": {} } }"#));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(7)).unwrap();
-    for key in [
-        "TrajectoryFile",
-        "TrajectoryFrequency",
-        "UnwrappedTrajectory",
-        "WriteRadial",
-        "WriteDensityHistogram",
-        "RestartFile",
-        "GibbsSwapProbability",
-    ] {
+    for key in ["RestartFile", "GibbsSwap"] {
         assert!(record.get(key).is_none(), "{key} is unused");
     }
-    // The switches that default to on are settings of the run.
-    assert_eq!(record["WriteTrajectory"], false);
-    assert_eq!(record["WriteWidom"], true);
-    assert_eq!(record["WidomFrequency"], 1);
-    assert_eq!(record["PrintFrequency"], 10_000);
+    assert!(record["Output"].get("Trajectory").is_none());
+    assert_eq!(record["Sampling"]["Widom"]["Frequency"], 1);
+    assert!(record["Sampling"].get("Radial").is_none());
+    assert_eq!(record["Output"]["PrintFrequency"], 10_000);
     assert!(record["Systems"][0].get("ExternalPressure").is_none());
     assert_eq!(
         record["Components"][0]["ForceField"]["Parameters"]["Cutoff"],
@@ -259,8 +261,11 @@ fn the_record_holds_only_the_settings_the_run_uses() {
         .unwrap();
     assert_eq!(again.input.random_seed, Some(7));
     assert_eq!(
-        (again.input.write_widom, again.input.write_trajectory),
-        (true, false)
+        (
+            again.input.sampling.widom.is_some(),
+            again.input.output.trajectory.is_none()
+        ),
+        (true, true)
     );
 }
 
@@ -271,73 +276,88 @@ fn every_check_names_its_key() {
     for (extra, needle) in [
         (r#"{ "NumberOfCycles": 50 }"#, "Error NumberOfCycles !!!"),
         (
-            r#"{ "WriteDiffusion": true }"#,
-            "Error WriteDiffusion !!! Needs molecular dynamics",
+            r#"{ "Sampling": { "Diffusion": {} } }"#,
+            "Error Diffusion !!! Needs molecular dynamics",
         ),
         (
-            r#"{ "DiffusionFrequency": 0 }"#,
-            "Error DiffusionFrequency !!!",
-        ),
-        (r#"{ "OrderNBlocks": 0 }"#, "Error OrderNBlocks !!!"),
-        (
-            r#"{ "OrderNBlockElements": 1 }"#,
-            "Error OrderNBlockElements !!!",
+            r#"{ "Sampling": { "Diffusion": { "Frequency": 0 } } }"#,
+            "Error Diffusion.Frequency !!!",
         ),
         (
-            r#"{ "EquilibrationFrequency": 0 }"#,
-            "Error EquilibrationFrequency !!!",
-        ),
-        (r#"{ "PrintFrequency": 0 }"#, "Error PrintFrequency !!!"),
-        (r#"{ "ResultsFrequency": 0 }"#, "Error ResultsFrequency !!!"),
-        (
-            r#"{ "TrajectoryFrequency": 0 }"#,
-            "Error TrajectoryFrequency !!!",
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Diffusion": { "OrderNBlocks": 0 } } }"#,
+            "Error Diffusion.OrderNBlocks !!!",
         ),
         (
-            r#"{ "AveragesFrequency": 0 }"#,
-            "Error AveragesFrequency !!!",
-        ),
-        (r#"{ "WidomFrequency": 0 }"#, "Error WidomFrequency !!!"),
-        (r#"{ "RadialFrequency": 0 }"#, "Error RadialFrequency !!!"),
-        (
-            r#"{ "RadialLongFrequency": 0 }"#,
-            "Error RadialLongFrequency !!!",
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Diffusion": { "OrderNBlockElements": 1 } } }"#,
+            "Error Diffusion.OrderNBlockElements !!!",
         ),
         (
-            r#"{ "DensityHistogramFrequency": 0 }"#,
-            "Error DensityHistogramFrequency !!!",
+            r#"{ "Output": { "EquilibrationSamples": { "Frequency": 0 } } }"#,
+            "Error EquilibrationSamples.Frequency !!!",
         ),
         (
-            r#"{ "Ensemble": "NPT", "WriteRadialLong": true }"#,
-            "Error WriteRadialLong !!!",
+            r#"{ "Output": { "PrintFrequency": 0 } }"#,
+            "Error PrintFrequency !!!",
         ),
         (
-            r#"{ "WriteDensityHistogram": true }"#,
-            "Error WriteDensityHistogram !!!",
+            r#"{ "Output": { "ProductionSamples": { "Frequency": 0 } } }"#,
+            "Error ProductionSamples.Frequency !!!",
         ),
         (
-            r#"{ "AveragesFrequency": 1001 }"#,
-            "Error AveragesFrequency !!! 1001 is more than the 1000 production cycles",
+            r#"{ "Output": { "Trajectory": { "Frequency": 0 } } }"#,
+            "Error Trajectory.Frequency !!!",
         ),
         (
-            r#"{ "WriteWidom": true, "WidomFrequency": 1001 }"#,
-            "Error WidomFrequency !!! 1001 is more than the 1000",
+            r#"{ "Sampling": { "Averages": { "Frequency": 0 } } }"#,
+            "Error Averages.Frequency !!!",
         ),
         (
-            r#"{ "WriteRadial": true, "RadialFrequency": 5000 }"#,
-            "Error RadialFrequency !!!",
+            r#"{ "Sampling": { "Widom": { "Frequency": 0 } } }"#,
+            "Error Widom.Frequency !!!",
         ),
         (
-            r#"{ "WriteRadialLong": true, "RadialLongFrequency": 5000 }"#,
-            "Error RadialLongFrequency !!!",
+            r#"{ "Sampling": { "Radial": { "Frequency": 0 } } }"#,
+            "Error Radial.Frequency !!!",
         ),
         (
-            r#"{ "Ensemble": "NPT", "WriteDensityHistogram": true, "DensityHistogramFrequency": 5000 }"#,
-            "Error DensityHistogramFrequency !!!",
+            r#"{ "Sampling": { "RadialLong": { "Frequency": 0 } } }"#,
+            "Error RadialLong.Frequency !!!",
         ),
         (
-            r#"{ "TrajectoryFile": "movie.dcd" }"#,
-            "Error TrajectoryFile !!!",
+            r#"{ "Ensemble": "NPT", "Sampling": { "DensityHistogram": { "Frequency": 0 } } }"#,
+            "Error DensityHistogram.Frequency !!!",
+        ),
+        (
+            r#"{ "Ensemble": "NPT", "Sampling": { "RadialLong": {} } }"#,
+            "Error RadialLong !!!",
+        ),
+        (
+            r#"{ "Sampling": { "DensityHistogram": {} } }"#,
+            "Error DensityHistogram !!!",
+        ),
+        (
+            r#"{ "Sampling": { "Averages": { "Frequency": 1001 } } }"#,
+            "Error Averages.Frequency !!! 1001 is more than the 1000 production cycles",
+        ),
+        (
+            r#"{ "Sampling": { "Widom": { "Frequency": 1001 } } }"#,
+            "Error Widom.Frequency !!! 1001 is more than the 1000",
+        ),
+        (
+            r#"{ "Sampling": { "Radial": { "Frequency": 5000 } } }"#,
+            "Error Radial.Frequency !!!",
+        ),
+        (
+            r#"{ "Sampling": { "RadialLong": { "Frequency": 5000 } } }"#,
+            "Error RadialLong.Frequency !!!",
+        ),
+        (
+            r#"{ "Ensemble": "NPT", "Sampling": { "DensityHistogram": { "Frequency": 5000 } } }"#,
+            "Error DensityHistogram.Frequency !!!",
+        ),
+        (
+            r#"{ "Output": { "Trajectory": { "File": "movie.dcd" } } }"#,
+            "Error Trajectory.File !!!",
         ),
         (r#"{ "RestartFile": "coordold" }"#, "Error RestartFile !!!"),
         (
@@ -357,23 +377,23 @@ fn every_check_names_its_key() {
             "Error ExternalTemperature !!!",
         ),
         (
-            r#"{ "Systems": [ { "MaximumDisplacement": 2.6 } ] }"#,
-            "Error MaximumDisplacement !!! At most the cut-off 2.5 A",
+            r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": 2.6 } } ] }"#,
+            "Error Translation.MaximumDisplacement !!! At most the cut-off 2.5 A",
         ),
         (
-            r#"{ "Systems": [ { "MaximumVolumeChange": 204.9 } ] }"#,
-            "Error MaximumVolumeChange !!! At most 40% of the box volume 512 A^3",
+            r#"{ "Ensemble": "NPT", "Systems": [ { "VolumeChange": { "MaximumChange": 204.9 } } ] }"#,
+            "Error VolumeChange.MaximumChange !!! At most 40% of the box volume 512 A^3",
         ),
         (
-            r#"{ "GibbsMaximumVolumeChange": 204.9 }"#,
-            "Error GibbsMaximumVolumeChange !!! At most 40% of the smaller box volume 512 A^3",
+            r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": -0.5 } } ] }"#,
+            "Error Translation.MaximumDisplacement !!!",
         ),
         (
-            r#"{ "Systems": [ { "MaximumDisplacement": -0.5 } ] }"#,
-            "Error MaximumDisplacement !!!",
+            r#"{ "Systems": [ { "Translation": { "Probability": 0.0 } } ] }"#,
+            "Error Moves !!!",
         ),
         (
-            r#"{ "Systems": [ { "TranslationProbability": 0.0 } ] }"#,
+            r#"{ "Systems": [ { "Translation": null } ] }"#,
             "Error Moves !!!",
         ),
         (r#"{ "Components": [ { "Name": " " } ] }"#, "Error Name !!!"),
@@ -382,45 +402,45 @@ fn every_check_names_its_key() {
             "Error InitialDimerFraction !!!",
         ),
         (
-            r#"{ "FinalCoordinateFile": "coordnew.h5" }"#,
+            r#"{ "Output": { "FinalCoordinateFile": "coordnew.h5" } }"#,
             "is the HDF5 output of a run; only RestartFile reads one",
         ),
         (
-            r#"{ "TrajectoryFile": "movie.h5" }"#,
+            r#"{ "Output": { "Trajectory": { "File": "movie.h5" } } }"#,
             "is the HDF5 output of a run; only RestartFile reads one",
         ),
         (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5 } ] }"#,
-            "Error HybridMCTimeStep !!!",
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 0.0, "MaximumSteps": 5 } } ] }"#,
+            "Error HybridMC.TimeStep !!! Must be positive",
         ),
         (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 0.0 } ] }"#,
-            "Error HybridMCTimeStep !!! Must be positive",
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 0 } } ] }"#,
+            "Error HybridMC.MaximumSteps !!! Must be at least 1",
         ),
         (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0 } ] }"#,
-            "Error HybridMCMaximumSteps !!!",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 1.0, "HybridMCMaximumSteps": 0 } ] }"#,
-            "Error HybridMCMaximumSteps !!! Must be at least 1",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMCProbability": -0.5 } ] }"#,
-            "Error HybridMCProbability !!!",
+            r#"{ "Systems": [ { "HybridMC": { "Probability": -0.5, "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
+            "Error HybridMC.Probability !!!",
         ),
     ] {
         expect_error(&nvt_with(extra), needle);
     }
     // The restart file itself may be the output.h5 of a previous run.
-    settings(&nvt_with(
-        r#"{ "InitializeFromScratch": false, "RestartFile": "old.h5" }"#,
-    ));
-    // A displacement of exactly the cut-off and volume changes of
+    settings(&nvt_with(r#"{ "RestartFile": "old.h5" }"#));
+    // A displacement of exactly the cut-off and a volume change of
     // exactly 40% of the box are allowed.
     settings(&nvt_with(
-        r#"{ "Systems": [ { "MaximumDisplacement": 2.5, "MaximumVolumeChange": 204.8 } ], "GibbsMaximumVolumeChange": 204.8 }"#,
+        r#"{ "Ensemble": "NPT", "Systems": [ { "Translation": { "MaximumDisplacement": 2.5 }, "VolumeChange": { "MaximumChange": 204.8 } } ] }"#,
     ));
+    // A block without its required step does not parse.
+    for missing in [
+        NVT.replace(r#"{ "MaximumDisplacement": 0.5 }"#, "{}"),
+        nvt_with(r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0 } } ] }"#),
+    ] {
+        assert!(
+            serde_json::from_str::<SimulationInput>(&missing).is_err(),
+            "{missing}"
+        );
+    }
 }
 
 #[test]
@@ -451,33 +471,57 @@ fn mixtures_need_unique_names_and_one_potential() {
 fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
     let s = settings(MD);
     assert_eq!(s.input.ensemble, EnsembleKind::Nve);
-    assert_eq!(s.input.time_step, Some(1.0));
-    assert_eq!(s.input.equilibration_time_step, None);
+    let md = s.input.molecular_dynamics.as_ref().unwrap();
+    assert_eq!((md.time_step, md.equilibration_dt()), (1.0, 1.0));
+    let block = r#""MolecularDynamics": { "TimeStep": 1.0 },"#;
+    let with = |inner: &str| MD.replace(block, &format!(r#""MolecularDynamics": {inner},"#));
     for (text, needle) in [
-        (MD.replace(r#""TimeStep": 1.0,"#, ""), "Error TimeStep !!!"),
+        (MD.replace(block, ""), "Error MolecularDynamics !!!"),
         (
-            MD.replace("1.0", "-1.0"),
+            with(r#"{ "TimeStep": -1.0 }"#),
             "Error TimeStep !!! Must be positive",
         ),
         (
-            MD.replace(
-                r#""TimeStep": 1.0,"#,
-                r#""TimeStep": 1.0, "EquilibrationTimeStep": 0.0,"#,
-            ),
+            with(r#"{ "TimeStep": 1.0, "EquilibrationTimeStep": 0.0 }"#),
             "Error EquilibrationTimeStep !!!",
         ),
         (
             MD.replace(
-                r#""TimeStep": 1.0,"#,
-                r#""TimeStep": 1.0, "ThermostatTimeConstant": 0.0,"#,
+                block,
+                &format!(r#"{block} "NeighborList": {{ "Skin": 0.0 }},"#),
             ),
-            "Error ThermostatTimeConstant !!!",
+            "Error NeighborList.Skin !!! Must be positive",
         ),
-        (MD.replace("NVE", "npt"), "not yet implemented"),
+        (
+            with(r#"{ "TimeStep": 1.0, "EquilibrationThermostat": { "TimeConstant": 0.0 } }"#),
+            "Error EquilibrationThermostat.TimeConstant !!!",
+        ),
+        (
+            with(r#"{ "TimeStep": 1.0, "Thermostat": {} }"#),
+            "Error Thermostat !!! Only NVT runs the thermostat",
+        ),
+        (
+            MD.replace(
+                block,
+                r#""MonteCarlo": {}, "MolecularDynamics": { "TimeStep": 1.0 },"#,
+            ),
+            "Error MonteCarlo !!! Only a MonteCarlo run",
+        ),
+        (
+            MD.replace("NVE", "npt"),
+            "Molecular dynamics has no NPT ensemble",
+        ),
         (MD.replace("NVE", "Gibbs"), "Error Ensemble !!!"),
         (
-            MD.replace("MolecularDynamics", "MonteCarlo"),
+            MD.replace(
+                r#""SimulationType": "MolecularDynamics""#,
+                r#""SimulationType": "MonteCarlo""#,
+            ),
             "Error Ensemble !!! MonteCarlo has no NVE",
+        ),
+        (
+            nvt_with(r#"{ "MolecularDynamics": { "TimeStep": 2.0 } }"#),
+            "Error MolecularDynamics !!! Only a molecular dynamics run",
         ),
     ] {
         expect_error(&text, needle);
@@ -487,24 +531,37 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
 #[test]
 fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
     // NVT: the time constant defaults to 100 time steps and is recorded.
-    let s = settings(&MD.replace("NVE", "NVT"));
+    let nvt = MD.replace("NVE", "NVT");
+    let s = settings(&nvt);
     assert_eq!(s.input.ensemble, EnsembleKind::Nvt);
-    assert_eq!(s.input.thermostat_tau(), 100.0);
+    assert_eq!(s.input.production_thermostat(), Some(100.0));
+    assert_eq!(s.input.equilibration_thermostat(), Some(100.0));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert_eq!(record["ThermostatTimeConstant"], 100.0);
-    let s = settings(&MD.replace(
-        r#""TimeStep": 1.0,"#,
-        r#""TimeStep": 1.0, "ThermostatTimeConstant": 50.0,"#,
+    assert_eq!(
+        record["MolecularDynamics"]["Thermostat"]["TimeConstant"],
+        100.0
+    );
+    let s = settings(&nvt.replace(
+        r#"{ "TimeStep": 1.0 }"#,
+        r#"{ "TimeStep": 1.0, "Thermostat": { "TimeConstant": 50.0 } }"#,
     ));
-    assert_eq!(s.input.thermostat_tau(), 50.0);
-    // NVE runs no thermostat: the record drops the key.
+    assert_eq!(s.input.production_thermostat(), Some(50.0));
+    // NVE runs no thermostat.
+    let s = settings(MD);
+    assert_eq!(
+        (
+            s.input.production_thermostat(),
+            s.input.equilibration_thermostat()
+        ),
+        (None, None)
+    );
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert!(record.get("ThermostatTimeConstant").is_none());
+    assert!(record["MolecularDynamics"].get("Thermostat").is_none());
     // NEMD needs NVE.
-    let mut nemd: serde_json::Value = serde_json::from_str(&MD.replace("NVE", "NVT")).unwrap();
+    let mut nemd: serde_json::Value = serde_json::from_str(&nvt).unwrap();
     merge(
         &mut nemd,
-        &serde_json::json!({ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }),
+        &serde_json::json!({ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }),
     );
     expect_error(&nemd.to_string(), "Error Nemd !!! Needs the NVE ensemble");
 }
@@ -516,83 +573,87 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         merge(&mut input, &serde_json::from_str(extra).unwrap());
         input.to_string()
     };
-    let mp = r#"{ "EquilibrationThermostat": true, "Systems": [ { "Nemd": { "Method": "muller-plathe", "ExchangeFrequency": 20 } } ] }"#;
+    let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     let s = settings(&md_with(mp));
     let nemd = s.input.systems[0].nemd.as_ref().unwrap();
-    assert_eq!(nemd.method, NemdMethod::MullerPlathe);
+    assert_eq!(
+        nemd.drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlathe {
+            exchange_frequency: 20
+        }
+    );
     assert_eq!(nemd.number_of_slabs, 20);
-    assert!(s.input.equilibration_thermostat);
-    // The record keeps the switch and the time constant used: they are
-    // settings of the run.
+    assert_eq!(
+        (
+            s.input.production_thermostat(),
+            s.input.equilibration_thermostat()
+        ),
+        (None, Some(100.0))
+    );
+    // The record keeps the thermostat with the time constant used.
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert_eq!(record["Systems"][0]["Nemd"]["Method"], "MullerPlathe");
-    assert_eq!(record["EquilibrationThermostat"], true);
-    assert_eq!(record["ThermostatTimeConstant"], 100.0);
+    assert_eq!(
+        record["Systems"][0]["Nemd"]["MullerPlathe"]["ExchangeFrequency"],
+        20
+    );
+    assert_eq!(
+        record["MolecularDynamics"]["EquilibrationThermostat"]["TimeConstant"],
+        100.0
+    );
     let s = settings(&md_with(
-        r#"{ "Systems": [ { "Nemd": { "Method": "ehex", "HeatRate": 0.5 } } ] }"#,
+        r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 0.5 } } } ] }"#,
     ));
     assert_eq!(
-        s.input.systems[0].nemd.as_ref().unwrap().method,
-        NemdMethod::Ehex
+        s.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::Ehex { heat_rate: 0.5 }
     );
     let record: serde_json::Value = serde_json::from_str(&settings(MD).input.record(1)).unwrap();
     assert!(
-        record.get("EquilibrationThermostat").is_none()
-            && record.get("ThermostatTimeConstant").is_none()
+        record["MolecularDynamics"]
+            .get("EquilibrationThermostat")
+            .is_none()
             && record["Systems"][0].get("Nemd").is_none()
     );
     for (text, needle) in [
         (
-            nvt_with(r#"{ "EquilibrationThermostat": true }"#),
-            "Error EquilibrationThermostat !!! Needs NVE molecular dynamics",
-        ),
-        (
-            nvt_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0 } } ] }"#),
+            nvt_with(r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#),
             "Error Nemd !!! Needs molecular dynamics",
         ),
         (
-            md_with(r#"{ "Ensemble": "NVT", "EquilibrationThermostat": true }"#),
+            md_with(
+                r#"{ "Ensemble": "NVT", "MolecularDynamics": { "EquilibrationThermostat": {} } }"#,
+            ),
             "Error EquilibrationThermostat !!! Needs NVE molecular dynamics",
         ),
         (
-            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe" } } ] }"#),
-            "Error ExchangeFrequency !!! MullerPlathe needs",
+            md_with(r#"{ "Systems": [ { "Nemd": {} } ] }"#),
+            "Error Nemd !!! Needs exactly one method block",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 0 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 0 } } } ] }"#,
             ),
-            "Error ExchangeFrequency !!! Must be at least 1",
+            "Error MullerPlathe.ExchangeFrequency !!! Must be at least 1",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "MullerPlathe", "ExchangeFrequency": 5, "HeatRate": 1.0 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "eHEX": { "HeatRate": 1.0 } } } ] }"#,
             ),
-            "Error HeatRate !!! Only eHEX",
+            "Error Nemd !!! Needs exactly one method block",
         ),
         (
-            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX" } } ] }"#),
-            "Error HeatRate !!! eHEX needs",
-        ),
-        (
-            md_with(r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": -1.0 } } ] }"#),
-            "Error HeatRate !!! Must be positive",
+            md_with(r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": -1.0 } } } ] }"#),
+            "Error eHEX.HeatRate !!! Must be positive",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "ExchangeFrequency": 5 } } ] }"#,
-            ),
-            "Error ExchangeFrequency !!! Only MullerPlathe",
-        ),
-        (
-            md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 7 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 }, "NumberOfSlabs": 7 } } ] }"#,
             ),
             "Error NumberOfSlabs !!!",
         ),
         (
             md_with(
-                r#"{ "Systems": [ { "Nemd": { "Method": "eHEX", "HeatRate": 1.0, "NumberOfSlabs": 4 } } ] }"#,
+                r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 }, "NumberOfSlabs": 4 } } ] }"#,
             ),
             "Error NumberOfSlabs !!!",
         ),
@@ -603,106 +664,75 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
 
 #[test]
 fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
-    // Molecular dynamics: the time step is a setting of the run, the
-    // trial moves are not (even when the input sets them).
+    // Molecular dynamics: the time step is a setting of the run; a
+    // trial move is an error.
+    let s = settings(MD);
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(3)).unwrap();
+    assert_eq!(record["RandomSeed"], 3);
+    assert_eq!(record["MolecularDynamics"]["TimeStep"], 1.0);
+    assert!(
+        record["MolecularDynamics"]
+            .get("EquilibrationTimeStep")
+            .is_none(),
+        "it defaults to TimeStep"
+    );
+    assert!(record.get("MonteCarlo").is_none());
+    assert!(record["Systems"][0].get("Translation").is_none());
     let mut with_moves = serde_json::from_str::<serde_json::Value>(MD).unwrap();
     merge(
         &mut with_moves,
-        &serde_json::from_str::<serde_json::Value>(
-            r#"{ "AdjustMoveSizes": false, "Systems": [ { "TranslationProbability": 2.0, "MaximumDisplacement": 1.0, "ExternalPressure": 1.0e5 } ] }"#,
-        )
-        .unwrap(),
+        &serde_json::json!({ "Systems": [ { "Translation": { "MaximumDisplacement": 1.0 } } ] }),
     );
-    let s = settings(&with_moves.to_string());
-    let record: serde_json::Value = serde_json::from_str(&s.input.record(3)).unwrap();
-    assert_eq!(record["RandomSeed"], 3);
-    assert_eq!(record["TimeStep"], 1.0);
-    assert!(
-        record.get("EquilibrationTimeStep").is_none(),
-        "it defaults to TimeStep"
+    expect_error(
+        &with_moves.to_string(),
+        "Error Translation !!! Molecular dynamics runs no trial moves",
     );
-    for key in ["AdjustMoveSizes", "GibbsSwapProbability"] {
-        assert!(
-            record.get(key).is_none(),
-            "{key} is unused in molecular dynamics"
-        );
-    }
-    for key in [
-        "TranslationProbability",
-        "MaximumDisplacement",
-        "ExternalPressure",
-        "VolumeChangeProbability",
-        "MaximumVolumeChange",
-    ] {
-        assert!(
-            record["Systems"][0].get(key).is_none(),
-            "{key} is unused in molecular dynamics"
-        );
-    }
     // The record is a valid input that reproduces the run.
     let again = serde_json::from_value::<SimulationInput>(record)
         .unwrap()
         .into_settings()
         .unwrap();
     assert_eq!(
-        (again.input.time_step, again.input.ensemble),
-        (Some(1.0), EnsembleKind::Nve)
+        (
+            again.input.molecular_dynamics.unwrap().time_step,
+            again.input.ensemble
+        ),
+        (1.0, EnsembleKind::Nve)
     );
-
-    // MonteCarlo with time steps set: not its settings.
-    let s = settings(&nvt_with(
-        r#"{ "TimeStep": 2.0, "EquilibrationTimeStep": 3.0 }"#,
-    ));
-    let record: serde_json::Value = serde_json::from_str(&s.input.record(5)).unwrap();
-    assert!(
-        record.get("TimeStep").is_none() && record.get("EquilibrationTimeStep").is_none(),
-        "the time steps are unused in MonteCarlo"
+    // MonteCarlo: its record keeps the translation.
+    let record: serde_json::Value = serde_json::from_str(&settings(NVT).input.record(5)).unwrap();
+    assert_eq!(
+        record["Systems"][0]["Translation"]["MaximumDisplacement"],
+        0.5
     );
-    assert_eq!(record["Systems"][0]["MaximumDisplacement"], 0.5);
 }
 
 #[test]
-fn the_hybrid_move_is_off_by_default_and_its_record_follows_its_weight() {
-    // Off by default: the keys are not the run's settings, whatever the
-    // input sets them to.
-    let mut input: serde_json::Value = serde_json::from_str(NVT).unwrap();
-    merge(
-        &mut input,
-        &serde_json::from_str::<serde_json::Value>(
-            r#"{ "Systems": [ { "HybridMCTimeStep": 2.0, "HybridMCMaximumSteps": 5 } ] }"#,
-        )
-        .unwrap(),
-    );
-    let s = settings(&input.to_string());
-    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    for key in [
-        "HybridMCProbability",
-        "HybridMCTimeStep",
-        "HybridMCMaximumSteps",
-    ] {
-        assert!(record["Systems"][0].get(key).is_none(), "{key} is unused");
-    }
-    // A positive weight makes them settings of the run.
-    let hybrid = r#"{ "Systems": [ { "HybridMCProbability": 0.5, "HybridMCTimeStep": 2.0, "HybridMCMaximumSteps": 5 } ] }"#;
+fn the_hybrid_move_runs_when_its_block_is_present() {
+    let record: serde_json::Value = serde_json::from_str(&settings(NVT).input.record(1)).unwrap();
+    assert!(record["Systems"][0].get("HybridMC").is_none());
+    let hybrid = r#"{ "Systems": [ { "HybridMC": { "Probability": 0.5, "TimeStep": 2.0, "MaximumSteps": 5 } } ] }"#;
     let s = settings(&nvt_with(hybrid));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(2)).unwrap();
-    let system = &record["Systems"][0];
-    assert_eq!(system["HybridMCProbability"], serde_json::json!(0.5));
-    assert_eq!(system["HybridMCTimeStep"], serde_json::json!(2.0));
-    assert_eq!(system["HybridMCMaximumSteps"], serde_json::json!(5));
+    assert_eq!(
+        record["Systems"][0]["HybridMC"],
+        serde_json::json!({ "Probability": 0.5, "TimeStep": 2.0, "MaximumSteps": 5 })
+    );
     // The record is a valid input that reproduces the run.
     serde_json::from_value::<SimulationInput>(record)
         .unwrap()
         .into_settings()
         .unwrap();
-    // A molecular dynamics run ignores the hybrid move like every move.
+    // Molecular dynamics runs no hybrid move.
     let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
     merge(
         &mut md,
         &serde_json::from_str::<serde_json::Value>(hybrid).unwrap(),
     );
-    let s = settings(&md.to_string());
-    assert_eq!(s.input.systems[0].hybrid_mc_probability, 0.0);
+    expect_error(
+        &md.to_string(),
+        "Error HybridMC !!! Molecular dynamics runs no trial moves",
+    );
 }
 
 #[test]
@@ -716,6 +746,7 @@ fn example_inputs_validate() {
         ("kick-wf", include_str!("../../examples/kick-wf.json")),
         ("md-nve", include_str!("../../examples/md-nve.json")),
         ("md-nve-wf", include_str!("../../examples/md-nve-wf.json")),
+        ("md-nvt", include_str!("../../examples/md-nvt.json")),
         (
             "hybrid-mixture",
             include_str!("../../examples/hybrid-mixture.json"),
@@ -727,6 +758,23 @@ fn example_inputs_validate() {
         (
             "nemd-tconductivity",
             include_str!("../../examples/nemd-tconductivity.json"),
+        ),
+        (
+            "reaction-gibbs",
+            include_str!("../../examples/reaction-gibbs.json"),
+        ),
+        (
+            "cfc-gibbs-lj",
+            include_str!("../../examples/cfc-gibbs-lj.json"),
+        ),
+        ("cfc-npt-lj", include_str!("../../examples/cfc-npt-lj.json")),
+        (
+            "npt-methane",
+            include_str!("../../examples/npt-methane.json"),
+        ),
+        (
+            "cfc-npt-lj-dense",
+            include_str!("../../examples/cfc-npt-lj-dense.json"),
         ),
     ] {
         let input: SimulationInput =
@@ -771,16 +819,179 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
     settings(&kick.to_string());
     expect_error(
         &with(serde_json::json!({
-            "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "TimeStep": 1.0
+            "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+            "MolecularDynamics": { "TimeStep": 1.0 },
+            "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ]
         })),
         "Error ForceField !!! Molecular dynamics needs forces",
     );
     let mut system = kick["Systems"][0].clone();
-    system["HybridMCProbability"] = serde_json::json!(0.5);
-    system["HybridMCTimeStep"] = serde_json::json!(1.0);
-    system["HybridMCMaximumSteps"] = serde_json::json!(5);
+    system["HybridMC"] = serde_json::json!({ "TimeStep": 1.0, "MaximumSteps": 5 });
     expect_error(
         &with(serde_json::json!({ "Systems": [system] })),
-        "Error HybridMCProbability !!! The hybrid move needs forces",
+        "Error HybridMC !!! The hybrid move needs forces",
     );
+}
+
+/// `NVT` with two components and the reaction 2 A <-> B.
+const REACTIVE: &str = r#"{
+    "Reactions": { "Probability": 0.1, "List": [ { "Stoichiometry": { "A": -2, "B": 1 } } ] },
+    "Components": [
+        { "Name": "A", "CreateNumberOfMolecules": 20, "LnQ": 1.0 },
+        { "Name": "B", "CreateNumberOfMolecules": 10, "LnQ": 3.0 }
+    ]
+}"#;
+
+#[test]
+fn reactions_are_built_in_component_order_and_checked() {
+    let s = settings(&nvt_with(REACTIVE));
+    let ens = crate::simulation::build_ensemble(&s, 1);
+    assert_eq!(ens.ln_q, vec![1.0, 3.0]);
+    assert_eq!(ens.reactions.len(), 1);
+    assert_eq!(ens.reactions[0].stoichiometry, vec![-2, 1]);
+    assert_eq!(ens.reactions[0].trial.weight, 0.1);
+    let record = s.input.record(1);
+    assert!(record.contains("\"Reactions\"") && record.contains("Stoichiometry"));
+
+    for (patch, needle) in [
+        (
+            r#"{ "Reactions": { "List": [ { "Stoichiometry": { "A": -2, "C": 1 } } ] } }"#,
+            "Error Stoichiometry !!! 'C' is no component",
+        ),
+        (
+            r#"{ "Reactions": { "List": [ { "Stoichiometry": { "A": -2, "B": -1 } } ] } }"#,
+            "Error Stoichiometry !!! A reaction needs a reactant",
+        ),
+        (
+            r#"{ "Components": [ {}, { "LnQ": null } ] }"#,
+            "Error LnQ !!! 'B' takes part in a reaction",
+        ),
+        (
+            r#"{ "Reactions": { "Probability": -1.0 } }"#,
+            "Error Reactions.Probability !!!",
+        ),
+    ] {
+        let mut input: serde_json::Value = serde_json::from_str(&nvt_with(REACTIVE)).unwrap();
+        merge(&mut input, &serde_json::from_str(patch).unwrap());
+        // `null` drops the key (an absent LnQ).
+        if let Some(c) = input["Components"][1].as_object_mut()
+            && c.get("LnQ").is_some_and(serde_json::Value::is_null)
+        {
+            c.remove("LnQ");
+        }
+        // A replaced map keeps the keys of the original: rebuild it.
+        if let Some(nu) =
+            serde_json::from_str::<serde_json::Value>(patch).unwrap()["Reactions"]["List"][0]
+                .get("Stoichiometry")
+        {
+            input["Reactions"]["List"][0]["Stoichiometry"] = nu.clone();
+        }
+        expect_error(&input.to_string(), needle);
+    }
+    expect_error(
+        &nvt_with(r#"{ "InitialBox1Fraction": 0.9 }"#),
+        "Error InitialBox1Fraction !!! Only the Gibbs ensemble",
+    );
+    expect_error(
+        &nvt_with(r#"{ "Reactions": { "List": [] } }"#),
+        "Error Reactions.List !!! The reaction move needs at least one reaction",
+    );
+}
+
+/// `NVT` with a CFC block of one NVT fractional group of `LJ`.
+const CFC: &str = r#"{
+    "CFC": { "Lambda": { "Probability": 1.0 }, "SwapChange": { "Probability": 1.0 }, "WangLandau": {},
+             "Fractionals": [ { "Type": "NVT", "Component": "LJ" } ] }
+}"#;
+
+#[test]
+fn the_cfc_block_builds_its_groups_and_is_checked() {
+    let s = settings(&nvt_with(CFC));
+    let ens = crate::simulation::build_ensemble(&s, 1);
+    assert_eq!(ens.fractionals.len(), 1);
+    let f = &ens.fractionals[0];
+    assert_eq!(
+        (f.kind, f.box_, f.bins, f.lambda_move.max_step),
+        (crate::moves::cfc::FractionalKind::Nvt(0), 0, 50, 0.1)
+    );
+    assert_eq!((ens.cfc.swap_switch, ens.cfc.change_switch), (0.3, 0.7));
+    assert!(matches!(
+        ens.cfc.wang_landau,
+        crate::moves::cfc::WangLandauState::Learning(_)
+    ));
+
+    for (patch, needle) in [
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Type": "Gibbs" } ] } }"#,
+            "Error Type !!! A Gibbs fractional group in the NVT ensemble",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Component": "Xe" } ] } }"#,
+            "Error Component !!! 'Xe' is no component",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Box": 2 } ] } }"#,
+            "Error Box !!! Box 2 of a fractional group does not exist",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "LambdaBins": 2 } ] } }"#,
+            "Error LambdaBins !!! At least 3",
+        ),
+        (
+            r#"{ "CFC": { "SwapChange": { "SwapSwitch": 0.8 } } }"#,
+            "Error SwapChange.SwapSwitch !!!",
+        ),
+        (
+            r#"{ "CFC": { "WangLandau": { "Reduction": 0.5 } } }"#,
+            "Error WangLandau.Reduction !!! At least 1",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Type": "Reaction", "Component": null } ] } }"#,
+            "Error Reaction !!! A Reaction group needs the number of one of Reactions",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
+            "Error HybridMC !!! The hybrid move has no forces of fractional molecules",
+        ),
+        (
+            r#"{ "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,
+            "Error CFC !!! Fractional molecules need the LennardJones potential",
+        ),
+    ] {
+        let mut input: serde_json::Value = serde_json::from_str(&nvt_with(CFC)).unwrap();
+        merge(&mut input, &serde_json::from_str(patch).unwrap());
+        // `null` drops the key.
+        if let Some(f) = input["CFC"]["Fractionals"][0].as_object_mut() {
+            f.retain(|_, v| !v.is_null());
+        }
+        expect_error(&input.to_string(), needle);
+    }
+}
+
+#[test]
+fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
+    let s = settings(&nvt_with(r#"{ "TailCorrections": true }"#));
+    let ens = crate::simulation::build_ensemble(&s, 1);
+    let pair = ens.systems[0].pair_potentials.pair(0, 0);
+    assert!(pair.tail().is_some());
+    assert_eq!(pair.virial_energy(6.24).1, {
+        let x = (1.0f64 / 6.24).powi(3);
+        4.0 * (x * x - x)
+    });
+    assert!(
+        settings(NVT).components[0]
+            .force_field
+            .kernel()
+            .tail()
+            .is_none()
+    );
+    expect_error(
+        &nvt_with(
+            r#"{ "TailCorrections": true, "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,
+        ),
+        "Error TailCorrections !!! Only the LennardJones potential",
+    );
+    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
+    md["TailCorrections"] = serde_json::json!(true);
+    expect_error(&md.to_string(), "Error TailCorrections !!! MonteCarlo only");
 }

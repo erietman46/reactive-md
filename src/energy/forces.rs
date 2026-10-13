@@ -18,15 +18,21 @@ impl System {
     /// all-pairs walk (the faster valid level of `MaxWalkLevel`; fresh
     /// neighbor lists when it is the list), stored in
     /// [`System::force`] and the running [`System::etotal`] and
-    /// [`System::vtotal`]. Positions are not touched.
+    /// [`System::vtotal`]. Positions are not touched. The fractional
+    /// molecules of the CFC moves have no forces: the input allows them
+    /// neither in molecular dynamics nor with the hybrid move.
     ///
     /// # Panics
     ///
-    /// On a Kick potential (no force kernel yet).
+    /// On a Kick potential (no force kernel).
     pub fn compute_forces(&mut self) {
         if self.coordination.is_some() {
-            unimplemented!("the Kick potentials have no force kernel yet");
+            unimplemented!("the Kick potentials have no force kernel");
         }
+        debug_assert!(
+            self.fractional.is_empty(),
+            "the forces leave out the fractional molecules"
+        );
         let mut forces = std::mem::take(&mut self.force);
         forces.clear();
         forces.resize(self.npart(), [0.0; 3]);
@@ -34,12 +40,15 @@ impl System {
         let mut vir = 0.0;
         let bl = self.box_.length();
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            // The kernels work on r^2 and the displacement vector: no
-            // square root per pair.
+            // The kernels take r^2 (Lennard-Jones and Wang-Frenkel need
+            // no square root; Morse takes one) and the force is the
+            // coefficient times the displacement vector.
             let r_vec = displacement(pi.position, pj.position, bl);
             let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
-            let (c, dvir, dupot) =
-                self.pair_potentials[pi.species][pj.species].forces_virial_energy(r2);
+            let (c, dvir, dupot) = self
+                .pair_potentials
+                .pair(pi.species, pj.species)
+                .forces_virial_energy(r2);
             // c = -dU/dr / r: c r is the force on i, its mirror
             // the force on j.
             for (f, &rk) in forces[i].iter_mut().zip(&r_vec) {
@@ -52,17 +61,18 @@ impl System {
             upot += dupot;
         });
         self.force = forces;
-        self.etotal = upot;
-        self.vtotal = vir;
+        let (vt, ut) = self.tail_total();
+        self.etotal = upot + ut;
+        self.vtotal = vir + vt;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::neighbors::WalkLevel;
-    use crate::potentials::{ForceField, LennardJones, WangFrenkel};
-    use crate::system::testing::{argon, ensemble, jitter, kick_morse, lj};
-    use crate::system::{Component, System};
+    use crate::potentials::{LennardJones, WangFrenkel};
+    use crate::system::System;
+    use crate::system::testing::{argon, ensemble, jitter, kick_morse, lj, wf_argon};
     use rand_mt::Mt;
 
     /// The forces and the potential energy of a fresh box.
@@ -94,14 +104,7 @@ mod tests {
         // components, for Lennard-Jones and Wang-Frenkel. A probe
         // beyond a box face wraps (the minimum-image energy does not
         // care which image it evaluates).
-        for component in [
-            argon(),
-            Component {
-                name: "WF".to_string(),
-                mass: 39.948,
-                force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-            },
-        ] {
+        for component in [argon(), wf_argon()] {
             let mut s = ensemble(&[component], &[&[64]], 20.0, 87.3, 42);
             let mut rng = Mt::new(9);
             jitter(&mut s, &mut rng, 2.0);
@@ -198,11 +201,7 @@ mod tests {
         );
         // The Wang-Frenkel dispersion keeps its forces: the force on
         // each particle is (vir / r) along the pair axis.
-        let wf = Component {
-            name: "WF".to_string(),
-            mass: 39.948,
-            force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-        };
+        let wf = wf_argon();
         let mut s = ensemble(&[wf], &[&[2]], 10.0, 300.0, 1);
         s.systems[0].particles[0].position = [0.0; 3];
         s.systems[0].particles[1].position = [3.0, 0.0, 0.0];

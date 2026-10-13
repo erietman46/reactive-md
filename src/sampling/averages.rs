@@ -5,7 +5,7 @@
 //! ([`crate::sampling::blocks`]).
 
 use crate::io::table::Table;
-use crate::sampling::blocks::{Blocks, mean_and_error};
+use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 use crate::units;
 
@@ -32,6 +32,7 @@ pub struct Averages {
 }
 
 impl Averages {
+    /// The block averages of every box of `ens`.
     pub fn new(ens: &Ensemble) -> Averages {
         let mixture = ens.components.len() > 1;
         let coordination = ens.systems[0].coordination.is_some();
@@ -47,16 +48,15 @@ impl Averages {
         }
     }
 
+    /// Add the current state of every box, weighted by the CFC sample
+    /// weight.
     pub fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
         for (sys, blocks) in ens.systems.iter().zip(&mut self.blocks) {
             let mut values = vec![
                 sys.etotal,
                 sys.virial(),
-                if ens.md {
-                    sys.md_pressure()
-                } else {
-                    sys.pressure(ens.beta)
-                },
+                ens.pressure(sys),
                 sys.density(),
                 sys.box_.volume(),
                 sys.npart() as f64,
@@ -65,22 +65,22 @@ impl Averages {
                 values.push(sys.mean_coordination() * sys.npart() as f64);
             }
             if ens.md {
-                values.extend([sys.ekin(), sys.temperature()]);
+                values.extend([sys.kinetic_energy(), sys.temperature()]);
             }
             if self.mixture {
                 values.extend((0..ens.components.len()).map(|s| sys.npart_of_species(s) as f64));
             }
-            blocks.add(&values);
+            blocks.add_weighted(&values, weight);
         }
     }
 
     /// Two rows per box, `statistic` `mean` (the average over the stage)
     /// and `std` (its standard error over the blocks): `box`, `energy_K`,
     /// `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`,
-    /// `npart`, then (Kick) `coordination` (the summed coordination
+    /// `particles`, then (Kick) `coordination` (the summed coordination
     /// numbers over the summed particle counts: the mean per particle,
     /// 0 for a box that stayed empty), then (molecular dynamics) `kinetic_energy_K` and
-    /// `temperature_K`, and `npart_<name>` per component of a mixture.
+    /// `temperature_K`, and `particles_<name>` per component of a mixture.
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names: Vec<String> = [
             "box",
@@ -89,7 +89,7 @@ impl Averages {
             "pressure_Pa",
             "density_kg_per_m3",
             "volume_A3",
-            "npart",
+            "particles",
         ]
         .iter()
         .map(ToString::to_string)
@@ -105,27 +105,24 @@ impl Averages {
             );
         }
         if self.mixture {
-            names.extend(ens.components.iter().map(|c| format!("npart_{}", c.name)));
+            names.extend(
+                ens.components
+                    .iter()
+                    .map(|c| format!("particles_{}", c.name)),
+            );
         }
-        let mut table = Table::new(&names, &["box"]).labelled("statistic");
-        for (b, blocks) in self.blocks.iter().enumerate() {
-            let (mean, error) = mean_and_error(blocks, |n, sums| {
-                let mut values: Vec<f64> = sums.iter().map(|s| s / n).collect();
-                values[PRESSURE] = units::kelvin_per_a3_to_pressure_pa(values[PRESSURE]);
-                if self.coordination {
-                    values[COORDINATION] = if sums[NPART] > 0.0 {
-                        sums[COORDINATION] / sums[NPART]
-                    } else {
-                        0.0
-                    };
-                }
-                values
-            });
-            let id = (b + 1) as f64;
-            table.push_labelled_row("mean", &[&[id], mean.as_slice()].concat());
-            table.push_labelled_row("std", &[&[id], error.as_slice()].concat());
-        }
-        table
+        box_statistics_table(&names, &self.blocks, |n, sums| {
+            let mut values: Vec<f64> = sums.iter().map(|s| s / n).collect();
+            values[PRESSURE] = units::kelvin_per_a3_to_pressure_pa(values[PRESSURE]);
+            if self.coordination {
+                values[COORDINATION] = if sums[NPART] > 0.0 {
+                    sums[COORDINATION] / sums[NPART]
+                } else {
+                    0.0
+                };
+            }
+            values
+        })
     }
 }
 
@@ -151,7 +148,7 @@ mod tests {
                 "pressure_Pa",
                 "density_kg_per_m3",
                 "volume_A3",
-                "npart"
+                "particles"
             ]
         );
         // Per box a mean row and a std row.
@@ -185,7 +182,7 @@ mod tests {
         let mut a = Averages::new(&ens);
         a.sample(&mut ens);
         let t = a.table(&ens);
-        assert_eq!(&t.names[7..], ["npart_Ar", "npart_Xe"]);
+        assert_eq!(&t.names[7..], ["particles_Ar", "particles_Xe"]);
         assert_eq!((t.columns[7][0], t.columns[8][0]), (3.0, 1.0));
     }
 

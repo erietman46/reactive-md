@@ -1,28 +1,25 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The shear viscosity of a liquid argon-xenon mixture at 100 K by reverse NEMD (Müller-Plathe): x momentum exchanged between slab 1 and slab 11 of 20 along z every 100 time steps; the equilibration builds the steady state with the SVR thermostat at 100 K",
+  "Description": "The shear viscosity of a liquid argon-xenon mixture at 100 K by reverse NEMD (Müller-Plathe): x momentum exchanged between slab 0 and slab 10 (counted from 0) of 20 along z every 100 time steps; the equilibration builds the steady state with the SVR thermostat at 100 K",
   "Ensemble": "NVE",
   "ExternalTemperature": 100.0,
   "NumberOfCycles": 40000,
   "NumberOfEquilibrationCycles": 14000,
-  "TimeStep": 5.0,
-  "EquilibrationThermostat": true,
-  "ThermostatTimeConstant": 500.0,
-  "WriteTrajectory": false,
-  "EquilibrationFrequency": 100,
-  "ResultsFrequency": 100,
-  "PrintFrequency": 4000,
+  "MolecularDynamics": {
+    "TimeStep": 5.0,
+    "EquilibrationThermostat": { "TimeConstant": 500.0 }
+  },
+  "Output": {
+    "PrintFrequency": 4000,
+    "EquilibrationSamples": { "Frequency": 100 },
+    "ProductionSamples": { "Frequency": 100 }
+  },
   "Systems": [
     {
-      "BoxLengths": [
-        30.0,
-        30.0,
-        90.0
-      ],
+      "BoxLengths": [30.0, 30.0, 90.0],
       "Nemd": {
-        "Method": "MullerPlathe",
         "NumberOfSlabs": 20,
-        "ExchangeFrequency": 100
+        "MullerPlathe": { "ExchangeFrequency": 100 }
       }
     }
   ],

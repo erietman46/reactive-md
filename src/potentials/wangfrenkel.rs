@@ -21,6 +21,8 @@ pub struct WangFrenkel {
 }
 
 impl WangFrenkel {
+    /// Depth `epsilon` in Kelvin, size `sigma` and cut-off `cutoff` in
+    /// Angstrom.
     pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> WangFrenkel {
         WangFrenkel {
             epsilon,
@@ -31,7 +33,7 @@ impl WangFrenkel {
 
     /// The well with its minimum `-epsilon` at `r_min` and
     /// `cutoff / sigma = ratio`.
-    pub fn with_minimum_at(r_min: f64, epsilon: f64, ratio: f64) -> WangFrenkel {
+    pub fn with_minimum_at(epsilon: f64, r_min: f64, ratio: f64) -> WangFrenkel {
         let sigma = r_min / (ratio * (3.0 / (1.0 + 2.0 * ratio * ratio)).sqrt());
         WangFrenkel::new(epsilon, sigma, ratio * sigma)
     }
@@ -65,7 +67,7 @@ impl WangFrenkel {
         WfKernel {
             pref: self.epsilon * self.alpha(),
             sigma2: self.sigma * self.sigma,
-            rcutsq: self.cutoff * self.cutoff,
+            rcut2: self.cutoff * self.cutoff,
         }
     }
 }
@@ -86,42 +88,32 @@ pub struct WfKernel {
     /// `sigma^2` in Angstrom^2.
     pub sigma2: f64,
     /// The squared cut-off radius in Angstrom^2.
-    pub rcutsq: f64,
+    pub rcut2: f64,
 }
 
 impl WfKernel {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
-    /// the cut-off.
+    /// the cut-off. Inlined, the unused force coefficient of
+    /// [`WfKernel::forces_virial_energy`] is not computed.
     #[inline]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
-        if r2 < self.rcutsq {
-            let inv2 = 1.0 / r2;
-            let s2 = self.sigma2 * inv2;
-            let c2 = self.rcutsq * inv2;
-            let a = s2 - 1.0;
-            let b = c2 - 1.0;
-            (
-                self.pref * (2.0 * s2 * b * b + 4.0 * c2 * a * b),
-                self.pref * a * b * b,
-            )
-        } else {
-            (0.0, 0.0)
-        }
+        let (_, vir, upot) = self.forces_virial_energy(r2);
+        (vir, upot)
     }
 
     /// The pair force coefficient, virial and energy `(c, vir, upot)`
     /// in Kelvin at the squared distance `r2`: `c = -dU/dr / r` in
     /// K/Angstrom^2, so the force on one particle of the pair is
     /// `c (r_i - r_j)` and its partner's the mirror; the virial and
-    /// the energy are the ones of [`WfKernel::virial_energy`] in the
-    /// same order. `(0, 0, 0)` at and beyond the cut-off.
+    /// the energy are the ones of [`WfKernel::virial_energy`]. `(0, 0,
+    /// 0)` at and beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
-        if r2 < self.rcutsq {
+        if r2 < self.rcut2 {
             let inv2 = 1.0 / r2;
             let s2 = self.sigma2 * inv2;
-            let c2 = self.rcutsq * inv2;
+            let c2 = self.rcut2 * inv2;
             let a = s2 - 1.0;
             let b = c2 - 1.0;
             // c = vir / r^2 without the division.
@@ -134,13 +126,14 @@ impl WfKernel {
 
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
-        self.rcutsq.sqrt()
+        self.rcut2.sqrt()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::WangFrenkel;
+    use crate::system::testing::du_dr;
 
     #[test]
     fn the_kernel_matches_the_textbook_formula() {
@@ -170,7 +163,7 @@ mod tests {
             assert!(wf.curvature(wf.r_min()) > 0.0);
         }
         // with_minimum_at places that minimum.
-        let wf = WangFrenkel::with_minimum_at(3.5, 50.0, 2.0);
+        let wf = WangFrenkel::with_minimum_at(50.0, 3.5, 2.0);
         assert!((wf.r_min() - 3.5).abs() < 1e-12);
         assert!((wf.cutoff / wf.sigma - 2.0).abs() < 1e-12);
     }
@@ -188,9 +181,7 @@ mod tests {
     fn the_virial_is_minus_r_du_dr() {
         let k = WangFrenkel::new(119.8, 3.405, 6.0).kernel();
         for r in [2.0, 3.0, 4.0, 5.0, 5.9] {
-            let h = 1e-6 * r;
-            let du = (k.virial_energy((r + h) * (r + h)).1 - k.virial_energy((r - h) * (r - h)).1)
-                / (2.0 * h);
+            let du = du_dr(|r2| k.virial_energy(r2).1, r);
             let (vir, _) = k.virial_energy(r * r);
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r = {r}");
         }
@@ -219,9 +210,7 @@ mod tests {
         let k = wf.kernel();
         for r in [2.0, 3.0, 3.405, 4.0, 5.0, 5.9] {
             let (c, vir, u) = k.forces_virial_energy(r * r);
-            let h = 1e-6 * r;
-            let du = (k.virial_energy((r + h) * (r + h)).1 - k.virial_energy((r - h) * (r - h)).1)
-                / (2.0 * h);
+            let du = du_dr(|r2| k.virial_energy(r2).1, r);
             assert!((c + du / r).abs() < 1e-5 * (1.0 + c.abs()), "r = {r}");
             assert!((vir - k.virial_energy(r * r).0).abs() < 1e-9 * wf.epsilon);
             assert!((u - k.virial_energy(r * r).1).abs() < 1e-9 * wf.epsilon);

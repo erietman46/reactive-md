@@ -6,27 +6,38 @@
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfEquilibrationCycles": 250,
-  "AdjustMoveSizes": false,
-  "MaxWalkLevel": "List",
-  "InitializeFromScratch": true,
-  "TrajectoryFrequency": 10,
-  "WriteWidom": true,
-  "WriteDensityHistogram": true,
-  "GibbsVolumeChangeProbability": 0.002,
-  "GibbsMaximumVolumeChange": 27.0,
-  "GibbsSwapProbability": 1.0,
+  "NeighborList": { "MaxWalkLevel": "List" },
+  "MonteCarlo": { "AdjustMoveSizes": false },
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": { "Frequency": 10 }
+  },
+  "Sampling": {
+    "Widom": {},
+    "DensityHistogram": {}
+  },
   "Systems": [
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "TranslationProbability": 0.5,
-      "MaximumDisplacement": 0.15
+      "Translation": {
+        "Probability": 0.5,
+        "MaximumDisplacement": 0.15
+      }
     },
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "TranslationProbability": 0.5,
-      "MaximumDisplacement": 0.15
+      "Translation": {
+        "Probability": 0.5,
+        "MaximumDisplacement": 0.15
+      }
     }
   ],
+  "GibbsVolumeChange": {
+    "Probability": 0.002,
+    "MaximumChange": 27.0
+  },
+  "GibbsSwap": { "Probability": 1.0 },
   "Components": [
     {
       "Name": "Verlium",

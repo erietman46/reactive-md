@@ -5,8 +5,8 @@
 //!
 //! The velocities of the box are drawn from the Boltzmann distribution
 //! at the run temperature (the centre-of-mass drift removed), then `1..=
-//! HybridMCMaximumSteps` NVE velocity-Verlet time steps of
-//! `HybridMCTimeStep` fs propagate the box, and the move is accepted
+//! HybridMC.MaximumSteps` NVE velocity-Verlet time steps of
+//! `HybridMC.TimeStep` fs propagate the box, and the move is accepted
 //! on the Boltzmann factor of the total (potential plus kinetic)
 //! energy change. The velocities are drawn fresh every trial, so the
 //! proposal is symmetric and the rule is plain Metropolis. A
@@ -17,7 +17,7 @@
 //! one and the move runs in every ensemble.
 
 use crate::moves::accept::accept;
-use crate::random::selectint;
+use crate::random::select_int;
 use crate::system::Ensemble;
 
 /// The acceptance the hybrid time step adjusts towards: near the
@@ -36,8 +36,8 @@ pub const HYBRID_MIN_TRIALS: u64 = 100;
 /// with `H` the total energy (potential plus kinetic) - the quantity
 /// the NVE trajectory conserves.
 #[inline]
-pub fn hybrid_md_factor(beta: f64, hnew: f64, hold: f64) -> f64 {
-    (-beta * (hnew - hold)).exp()
+pub fn hybrid_mc_factor(beta: f64, h_new: f64, h_old: f64) -> f64 {
+    (-beta * (h_new - h_old)).exp()
 }
 
 impl Ensemble {
@@ -46,14 +46,21 @@ impl Ensemble {
     /// [`HYBRID_MIN_TRIALS`] trials; the acceptance bounds it, so no
     /// cap. Called in the equilibration cycles only
     /// (`AdjustMoveSizes`): a time step that changed during the
-    /// production would break detailed balance.
-    pub fn adjust_hybrid_md(&mut self) {
+    /// production would break detailed balance. A changed time step
+    /// resets the box's [`hybrid_drift`](crate::system::System::hybrid_drift),
+    /// so the list skin follows the new step instead of the largest one
+    /// tried.
+    pub fn adjust_hybrid_mc(&mut self) {
         for sys in &mut self.systems {
+            let adjustments = sys.hybrid_mc.adjustments;
             sys.hybrid_mc.adjust_towards(
                 HYBRID_TARGET_ACCEPTANCE,
                 HYBRID_MIN_TRIALS,
                 f64::INFINITY,
             );
+            if sys.hybrid_mc.adjustments != adjustments {
+                sys.hybrid_drift = 0.0;
+            }
         }
     }
 
@@ -65,8 +72,8 @@ impl Ensemble {
     ///
     /// # Panics
     ///
-    /// On a Kick potential (no force kernel yet).
-    pub fn hybrid_md(&mut self, isys: usize) {
+    /// On a Kick potential (no force kernel).
+    pub fn hybrid_mc(&mut self, isys: usize) {
         let nmax = self.systems[isys].hybrid_mc_steps;
         if nmax == 0 || self.systems[isys].npart() == 0 {
             return;
@@ -88,15 +95,15 @@ impl Ensemble {
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
         sys.compute_forces();
-        let hold = sys.etotal + sys.ekin();
+        let h_old = sys.total_energy();
 
-        let steps = 1 + selectint(&mut self.rng, nmax);
+        let steps = 1 + select_int(&mut self.rng, nmax);
         for _ in 0..steps {
             sys.nve_verlet_step(dt);
         }
-        let hnew = sys.etotal + sys.ekin();
+        let h_new = sys.total_energy();
 
-        let accepted = accept(&mut self.rng, hybrid_md_factor(self.beta, hnew, hold));
+        let accepted = accept(&mut self.rng, hybrid_mc_factor(self.beta, h_new, h_old));
         let sys = &mut self.systems[isys];
         sys.hybrid_mc.record(accepted);
         if !accepted {
@@ -115,27 +122,49 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_md_factor};
-    use crate::potentials::ForceField;
+    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_mc_factor};
     use crate::system::Component;
     use crate::system::distance;
     use crate::system::testing::{check_running_state, ensemble, lj, midpoint_integral};
 
     /// The Lennard-Jones and Wang-Frenkel fluids (the Kick potentials
-    /// have no force kernel yet).
+    /// have no force kernel).
     fn supported_potentials() -> Vec<(&'static str, Component, f64)> {
         vec![
             ("LennardJones", crate::system::testing::lj(), 1.0),
-            (
-                "WangFrenkel",
-                Component {
-                    name: "WF".to_string(),
-                    mass: 39.948,
-                    force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-                },
-                150.0,
-            ),
+            ("WangFrenkel", crate::system::testing::wf_argon(), 150.0),
         ]
+    }
+
+    #[test]
+    fn hybrid_trials_and_translations_share_one_list() {
+        // 256 particles in a box the Verlet list serves: once the
+        // hybrid steps set the drift, further hybrid trials and the
+        // translations between them ask for the same list radius and
+        // only rebuild when a particle drifted through the skin.
+        let mut s = ensemble(&[lj()], &[&[256]], 12.0, 1.0, 3);
+        s.systems[0].hybrid_mc = crate::moves::TrialMove::new(1.0, 1.0);
+        s.systems[0].hybrid_mc_steps = 1;
+        s.hybrid_mc(0);
+        let radius = s.systems[0].verlet.radius;
+        for _ in 0..20 {
+            s.translation();
+            assert_eq!(s.systems[0].verlet.radius, radius);
+        }
+        assert_eq!(
+            s.systems[0].list_delta(),
+            s.systems[0]
+                .translation
+                .max_step
+                .max(s.systems[0].hybrid_drift)
+        );
+        // A changed hybrid time step resets the drift.
+        let m = &mut s.systems[0].hybrid_mc;
+        for _ in 0..=HYBRID_MIN_TRIALS {
+            m.record(true);
+        }
+        s.adjust_hybrid_mc();
+        assert_eq!(s.systems[0].hybrid_drift, 0.0);
     }
 
     #[test]
@@ -150,22 +179,22 @@ mod tests {
         };
         // Exactly on target: the step stays, the window restarts.
         set(&mut s, 65, 100 + 1);
-        s.systems[0].hybrid_mc.window = [65 * 101, 100 * 101];
-        s.adjust_hybrid_md();
+        s.systems[0].hybrid_mc.set_window(65 * 101, 100 * 101);
+        s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].hybrid_mc.max_step, 2.0);
         assert_eq!(s.systems[0].hybrid_mc.adjustments, 1);
         // Every trial accepted: up by 1 / 0.65.
         set(&mut s, 101, 101);
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         let up = s.systems[0].hybrid_mc.max_step;
         assert!((up - 2.0 / HYBRID_TARGET_ACCEPTANCE).abs() < 1e-12, "{up}");
         // Every trial rejected: halved (the clamp).
         set(&mut s, 0, 101);
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].hybrid_mc.max_step, 1.0);
         // Not before the window is full.
         set(&mut s, 0, HYBRID_MIN_TRIALS);
-        s.adjust_hybrid_md();
+        s.adjust_hybrid_mc();
         assert_eq!(s.systems[0].hybrid_mc.max_step, 2.0);
         // Through adjust_steps, as the run calls it.
         set(&mut s, 101, 101);
@@ -177,7 +206,9 @@ mod tests {
     fn the_adjustment_reaches_the_target_acceptance() {
         // The Lennard-Jones fluid from a far too large and a far too
         // small time step: after the adjustment the acceptance of a
-        // fixed time step is near 65%.
+        // fixed time step is near 65%. The last window of 100 trials
+        // sets the step, so the acceptance spreads over about 0.5 to
+        // 0.85 between seeds; from either start it is far from 0 and 1.
         for start in [1000.0, 1.0] {
             let mut s = ensemble(&[lj()], &[&[60]], 14.0, 1.0, 3);
             s.systems[0].hybrid_mc.max_step = start;
@@ -185,19 +216,19 @@ mod tests {
             // Up by at most 1 / 0.65 per window, so 80 windows.
             for _ in 0..80 {
                 for _ in 0..=HYBRID_MIN_TRIALS {
-                    s.hybrid_md(0);
+                    s.hybrid_mc(0);
                 }
-                s.adjust_hybrid_md();
+                s.adjust_hybrid_mc();
             }
             let before = s.systems[0].hybrid_mc;
             for _ in 0..2000 {
-                s.hybrid_md(0);
+                s.hybrid_mc(0);
             }
             let after = s.systems[0].hybrid_mc;
             let acceptance = (after.accepted - before.accepted) as f64
                 / (after.attempted - before.attempted) as f64;
             assert!(
-                (0.55..0.75).contains(&acceptance),
+                (0.45..0.9).contains(&acceptance),
                 "start {start} fs: acceptance {acceptance} at {} fs",
                 after.max_step
             );
@@ -206,16 +237,16 @@ mod tests {
 
     #[test]
     fn the_rule_is_the_boltzmann_factor_of_the_total_energy_change() {
-        assert_eq!(hybrid_md_factor(0.5, 3.0, 1.0), (-1.0f64).exp());
-        assert_eq!(hybrid_md_factor(0.5, 1.0, 3.0), 1.0f64.exp());
-        assert_eq!(hybrid_md_factor(2.0, -4.0, -4.0), 1.0);
+        assert_eq!(hybrid_mc_factor(0.5, 3.0, 1.0), (-1.0f64).exp());
+        assert_eq!(hybrid_mc_factor(0.5, 1.0, 3.0), 1.0f64.exp());
+        assert_eq!(hybrid_mc_factor(2.0, -4.0, -4.0), 1.0);
     }
 
     #[test]
     fn a_rejection_restores_the_state_and_an_empty_box_is_skipped() {
         // No particle: nothing counted.
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 1);
-        s.hybrid_md(0);
+        s.hybrid_mc(0);
         assert_eq!(s.systems[0].hybrid_mc.attempted, 0);
         // Two particles close together at a huge time step: the total
         // energy shoots up, the move is rejected, and the state comes
@@ -228,7 +259,7 @@ mod tests {
         s.systems[0].hybrid_mc_steps = 1;
         let before = s.systems[0].particles.clone();
         let (etotal, vtotal) = (s.systems[0].etotal, s.systems[0].vtotal);
-        s.hybrid_md(0);
+        s.hybrid_mc(0);
         assert_eq!(
             (
                 s.systems[0].hybrid_mc.attempted,
@@ -248,7 +279,7 @@ mod tests {
             s.systems[0].hybrid_mc.max_step = 0.5;
             s.systems[0].hybrid_mc_steps = 3;
             for _ in 0..500 {
-                s.hybrid_md(0);
+                s.hybrid_mc(0);
             }
             assert!(
                 s.systems[0].hybrid_mc.acceptance() > 0.1,
@@ -284,7 +315,7 @@ mod tests {
         s.systems[0].hybrid_mc_steps = 2;
         let (mut inside, mut total) = (0.0, 0.0);
         for step in 0..400_000 {
-            s.hybrid_md(0);
+            s.hybrid_mc(0);
             if step >= 10_000 {
                 let p = &s.systems[0].particles;
                 let r = distance(p[0].position, p[1].position, [box_len; 3]);

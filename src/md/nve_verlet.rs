@@ -1,9 +1,11 @@
-//! The NVE velocity-Verlet integrator: one time step per cycle - the
-//! half kick with the forces of the last step, the drift, one force
-//! pass (which also refreshes the running potential energy and
-//! virial), the second half kick. The neighbor lists track the drift
-//! of every particle; the skin they are built for is the largest
-//! per-axis drift of a step seen so far (see [`System::md_drift`]).
+//! The NVE velocity-Verlet time step: the half kick with the forces of
+//! the last step, the drift, one force pass (which also refreshes the
+//! running potential energy and virial), the second half kick. The
+//! neighbor lists track the drift of every particle: in a molecular
+//! dynamics run ([`System::md_skin`]) the net displacement since the
+//! rebuild against the fixed skin; in the hybrid move the path length,
+//! with the skin following [`System::list_delta`], which holds the
+//! largest per-axis drift of a step seen so far.
 
 use crate::system::{System, wrap_into_box};
 use crate::units;
@@ -34,16 +36,20 @@ impl System {
             }
             wrap_into_box(&mut p.position, &mut p.image, bl);
         }
-        // The drift of this step (|v_half| dt) feeds the drift counters
-        // of the lists; the skin scale only grows, so the policy stays
-        // put between rebuilds.
-        for i in 0..self.npart() {
-            let v = self.particles[i].velocity;
-            let dist = dt * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-            self.note_accepted_move(i, dist);
+        if self.md_skin.is_some() {
+            self.note_net_drift();
+        } else {
+            // The hybrid move: the drift of this step (|v_half| dt) feeds
+            // the drift counters of the lists; the skin scale only grows,
+            // so the policy stays put between rebuilds.
+            for i in 0..self.npart() {
+                let v = self.particles[i].velocity;
+                let dist = dt * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                self.note_accepted_move(i, dist);
+            }
+            self.hybrid_drift = self.hybrid_drift.max(step);
         }
-        self.md_drift = self.md_drift.max(step);
-        self.ensure_neighbor_list(self.md_drift);
+        self.ensure_neighbor_list(self.list_delta());
         self.compute_forces();
         // The second half kick with the new forces.
         for (p, &f) in self.particles.iter_mut().zip(&self.force) {
@@ -57,13 +63,8 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::testing::{ensemble, lj};
-
-    /// The total energy of the first box: potential plus kinetic.
-    fn total(ens: &crate::system::Ensemble) -> f64 {
-        let sys = &ens.systems[0];
-        sys.etotal + sys.ekin()
-    }
+    use crate::neighbors::MD_SKIN;
+    use crate::system::testing::{argon, ensemble, lj};
 
     #[test]
     fn the_total_energy_is_conserved() {
@@ -71,16 +72,18 @@ mod tests {
         // lattice (a box the Verlet list serves), thermal velocities
         // at T = 0.7 K: the time step of 1 fs is far below the natural
         // time ~1.1 ps of these units, so the conserved energy stays
-        // put.
+        // put. No translations, as in a molecular dynamics run: the
+        // list skin follows the drift of the time steps alone.
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
+        s.systems[0].translation.weight = 0.0;
         s.init_velocities();
         s.systems[0].compute_forces();
-        let e0 = total(&s);
-        assert!(s.systems[0].ekin() > 0.0);
+        let e0 = s.systems[0].total_energy();
+        assert!(s.systems[0].kinetic_energy() > 0.0);
         for _ in 0..500 {
             s.systems[0].nve_verlet_step(1.0);
         }
-        let e1 = total(&s);
+        let e1 = s.systems[0].total_energy();
         assert!(
             (e1 - e0).abs() < 1e-5 * (1.0 + e0.abs()),
             "total energy drifted from {e0} to {e1}"
@@ -99,6 +102,41 @@ mod tests {
             s.systems[0].vtotal
         );
         assert!(s.systems[0].verlet.rebuilds > 0, "the skin was spent");
+    }
+
+    #[test]
+    fn the_md_skin_list_keeps_the_energies_exact() {
+        // Argon at 87.3 K in a box the list serves, with the skin of a
+        // molecular dynamics run: the lists rebuild on the net
+        // displacement and the running energy and virial still match a
+        // full recomputation; the total energy stays put.
+        let mut s = ensemble(&[argon()], &[&[256]], 26.0, 87.3, 42);
+        s.systems[0].md_skin = Some(MD_SKIN);
+        s.init_velocities();
+        s.systems[0].compute_forces();
+        let e0 = s.systems[0].total_energy();
+        for _ in 0..2000 {
+            s.systems[0].nve_verlet_step(5.0);
+        }
+        let sys = &s.systems[0];
+        let (vir, upot) = sys.energy_full_scan();
+        assert!(
+            (sys.etotal - upot).abs() < 1e-9 * (1.0 + upot.abs()),
+            "running {} vs full {upot}",
+            sys.etotal
+        );
+        assert!(
+            (sys.vtotal - vir).abs() < 1e-9 * (1.0 + vir.abs()),
+            "running {} vs full {vir}",
+            sys.vtotal
+        );
+        let e1 = s.systems[0].total_energy();
+        assert!(
+            (e1 - e0).abs() < 1e-3 * e0.abs(),
+            "total energy drifted from {e0} to {e1}"
+        );
+        assert!(sys.verlet.valid && sys.verlet.rebuilds > 1);
+        assert_eq!(sys.hybrid_drift, 0.0);
     }
 
     #[test]

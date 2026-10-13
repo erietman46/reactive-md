@@ -2,30 +2,62 @@
 //! rebuild of list and grid, and the bookkeeping of accepted moves,
 //! insertions and removals (see the module docs of `crate::neighbors`).
 
-use super::{MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_cell};
+use super::{
+    MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_particle,
+};
 use crate::system::distance2;
 use crate::system::{Particle, System};
 
 impl System {
-    /// The pair-list policy `(radius, threshold)` for trial displacements
-    /// of at most `delta` per axis (see [`VerletList::policy`]).
+    /// The pair-list policy `(radius, threshold)`: the skin policy of a
+    /// molecular dynamics run ([`System::md_skin`]), else the one for
+    /// trial displacements of at most `delta` per axis with the skin of
+    /// the input as a lower bound ([`System::neighbor_skin`]).
     pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
-        VerletList::policy(self.max_cutoff(), self.box_.length(), delta)
+        self.list_policy(self.max_cutoff(), delta)
+    }
+
+    /// The policy of a list with cut-off `rcut` (see
+    /// [`System::verlet_policy`]).
+    fn list_policy(&self, rcut: f64, delta: f64) -> (f64, f64) {
+        let bl = self.box_.length();
+        match self.md_skin {
+            Some(skin) => VerletList::md_policy(rcut, bl, skin),
+            None => VerletList::policy(rcut, bl, delta, self.neighbor_skin),
+        }
+    }
+
+    /// The per-axis displacement the lists of this box are built for:
+    /// the larger of the translation step (when translations run) and
+    /// the largest hybrid time step drift seen ([`System::hybrid_drift`]).
+    /// The translations and the hybrid moves of a box share this one
+    /// list radius, so switching between them does not force a rebuild;
+    /// a molecular dynamics run uses its skin instead.
+    pub fn list_delta(&self) -> f64 {
+        let translation = if self.translation.weight > 0.0 {
+            self.translation.max_step
+        } else {
+            0.0
+        };
+        translation.max(self.hybrid_drift)
     }
 
     /// Ensure fresh lists for trial displacements of at most `delta` per
-    /// axis: the pair list and, for a Kick potential, the coordination
-    /// list. A no-op under the `FullScan` cap.
+    /// axis (a molecular dynamics run: for its skin): the pair list and,
+    /// for a Kick potential, the coordination list. A no-op under the
+    /// `FullScan` cap.
     pub fn ensure_neighbor_list(&mut self, delta: f64) {
         if self.max_walk_level == WalkLevel::FullScan {
             return;
         }
         let bl = self.box_.length();
-        let rcut = self.max_cutoff();
-        self.verlet.ensure(&self.particles, bl, rcut, delta);
+        // Molecular dynamics walks only pairs: half lists.
+        let half = self.md_skin.is_some();
+        let policy = self.list_policy(self.max_cutoff(), delta);
+        self.verlet.ensure(&self.particles, bl, policy, half);
         if let Some(pen) = self.coordination {
-            self.verlet_coord
-                .ensure(&self.particles, bl, pen.cutoff, delta);
+            let policy = self.list_policy(pen.switch_cutoff, delta);
+            self.verlet_coord.ensure(&self.particles, bl, policy, half);
         }
     }
 
@@ -43,6 +75,12 @@ impl System {
         self.for_each_list(|v, _, _| v.invalidate());
     }
 
+    /// Set the drift counters to the net displacements since the
+    /// rebuild (a time step of a molecular dynamics run).
+    pub fn note_net_drift(&mut self) {
+        self.for_each_list(VerletList::note_net_drift);
+    }
+
     /// Record the |delta r| of an accepted displacement of particle
     /// `index`.
     pub fn note_accepted_move(&mut self, index: usize, distance: f64) {
@@ -57,9 +95,9 @@ impl System {
         });
     }
 
-    /// Record an accepted volume move of linear scale `df`.
-    pub fn note_volume_accepted(&mut self, df: f64) {
-        self.for_each_list(|v, _, _| v.note_volume_accepted(df));
+    /// Record an accepted volume move of linear scale `scale`.
+    pub fn note_volume_accepted(&mut self, scale: f64) {
+        self.for_each_list(|v, _, _| v.note_volume_accepted(scale));
     }
 
     /// Fold the just-appended last particle into the lists.
@@ -76,36 +114,55 @@ impl System {
 
 impl VerletList {
     /// The policy `(radius, threshold)` for a cut-off `rcut` in a box of
-    /// edges `bl` and trial displacements of at most `delta` per axis: the
-    /// threshold is [`SKIN_MOVES`] full-size moves, capped so the radius
-    /// `rcut + 2 * threshold + sqrt(3) * delta` stays within half the
-    /// shortest edge.
-    pub fn policy(rcut: f64, bl: [f64; 3], delta: f64) -> (f64, f64) {
+    /// edges `bl` and trial displacements of at most `delta` per axis:
+    /// the threshold is [`SKIN_MOVES`] full-size moves, or more when the
+    /// skin `skin` (the radius minus the cut-off) asks for a larger
+    /// radius, capped so the radius `rcut + 2 * threshold + sqrt(3) *
+    /// delta` stays within half the shortest edge.
+    pub fn policy(rcut: f64, bl: [f64; 3], delta: f64, skin: Option<f64>) -> (f64, f64) {
         let tmax = SQRT_3 * delta;
         let shortest = bl.into_iter().fold(f64::INFINITY, f64::min);
         let cap = ((0.5 * shortest - rcut - tmax) / 2.0).max(0.0);
-        let threshold = (SKIN_MOVES * tmax).min(cap);
+        let moves = SKIN_MOVES * tmax;
+        let wanted = skin.map_or(moves, |s| moves.max(0.5 * (s - tmax)));
+        let threshold = wanted.min(cap);
         (rcut + 2.0 * threshold + tmax, threshold)
     }
 
-    /// Rebuild when the grid is dirty, the skin budget spent or the
-    /// policy changed; leave list and grid off when the list sphere
-    /// covers more than [`MAX_LIST_FRACTION`] of the box. A dirty list
-    /// alone does not rebuild: the grid serves until the budget is spent.
-    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], rcut: f64, delta: f64) {
-        let (radius, threshold) = VerletList::policy(rcut, bl, delta);
+    /// The policy `(radius, threshold)` for a cut-off `rcut` in a box of
+    /// edges `bl` in a molecular dynamics run with the list skin `skin`:
+    /// the radius `rcut + skin`, a rebuild once a particle is `skin / 2`
+    /// away from its position at the rebuild (its net displacement, see
+    /// [`VerletList::note_net_drift`]). The skin is capped so the radius
+    /// stays within half the shortest edge.
+    pub fn md_policy(rcut: f64, bl: [f64; 3], skin: f64) -> (f64, f64) {
+        let shortest = bl.into_iter().fold(f64::INFINITY, f64::min);
+        let skin = skin.min(0.5 * shortest - rcut).max(0.0);
+        (rcut + skin, 0.5 * skin)
+    }
+
+    /// Rebuild for the policy `(radius, threshold)` and the layout
+    /// (`half`: every pair once) when the grid is dirty, the skin budget
+    /// spent or the policy or layout changed; leave list and grid off
+    /// when the list sphere covers more than [`MAX_LIST_FRACTION`] of
+    /// the box. A dirty list alone does not rebuild: the grid serves
+    /// until the budget is spent.
+    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], policy: (f64, f64), half: bool) {
+        let (radius, threshold) = policy;
         let volume: f64 = bl.iter().product();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
         if fraction > MAX_LIST_FRACTION {
             self.invalidate();
             return;
         }
-        let other_radius = (self.radius - radius).abs() > 1e-12;
-        if !self.grid_valid || !self.is_fresh() || other_radius {
+        let other_layout = (self.radius - radius).abs() > 1e-12 || self.half != half;
+        if !self.grid_valid || !self.is_fresh() || other_layout {
+            self.half = half;
             self.rebuild(particles, bl, radius, threshold);
         }
     }
 
+    /// Mark list and grid for a rebuild.
     pub fn invalidate(&mut self) {
         self.valid = false;
         self.grid_valid = false;
@@ -119,14 +176,37 @@ impl VerletList {
         }
     }
 
-    /// Scale the skin budget by `df`: the net scale and every drift
+    /// Set the drift counter of every particle to its minimum-image net
+    /// displacement from its position at the rebuild. Only a molecular
+    /// dynamics run calls it: nothing inserts, removes, relocates or
+    /// rescales particles there, so the rebuild positions stay the
+    /// reference.
+    pub fn note_net_drift(&mut self, particles: &[Particle], bl: [f64; 3]) {
+        if !self.grid_valid {
+            return;
+        }
+        debug_assert_eq!(self.rebuild_positions.len(), 3 * particles.len());
+        let mut max = 0.0_f64;
+        for ((d, p), r) in self
+            .displacement_since_rebuild
+            .iter_mut()
+            .zip(particles)
+            .zip(self.rebuild_positions.as_chunks::<3>().0)
+        {
+            *d = distance2(p.position, *r, bl).sqrt();
+            max = max.max(*d);
+        }
+        self.displacement_max = max;
+    }
+
+    /// Scale the skin budget by `scale`: the net scale and every drift
     /// counter (still an upper bound of the drift: the offsets scale
     /// with the positions). List and grid stay valid: pair distances
     /// scale with the box and the cell assignment is unchanged.
-    pub fn note_volume_accepted(&mut self, df: f64) {
-        self.volume_scale_since_rebuild *= df;
+    pub fn note_volume_accepted(&mut self, scale: f64) {
+        self.volume_scale_since_rebuild *= scale;
         for d in &mut self.displacement_since_rebuild {
-            *d *= df;
+            *d *= scale;
         }
         self.displacement_max = self
             .displacement_since_rebuild
@@ -171,31 +251,26 @@ impl VerletList {
         self.cell_next.clear();
         self.cell_prev.clear();
         self.particle_cell.clear();
-        self.scratch_positions.clear();
+        self.rebuild_positions.clear();
         for (i, p) in particles.iter().enumerate() {
-            let c = self.cell_index(p.position, bl);
-            let head = self.cell_head[c];
-            self.particle_cell.push(c as u32);
-            self.cell_next.push(head);
-            self.cell_prev.push(-1);
-            if head >= 0 {
-                self.cell_prev[head as usize] = i as i32;
-            }
-            self.cell_head[c] = i as i32;
-            self.scratch_positions.extend_from_slice(&p.position);
+            self.push_cell_slot();
+            self.link(i, self.cell_index(p.position, bl));
+            self.rebuild_positions.extend_from_slice(&p.position);
         }
 
-        // The list: every pair within the radius, from the stencil where
-        // it pays, else from one contiguous pass over all pairs.
+        // The list: every pair within the radius (a half list: `j > i`
+        // only), from the stencil where it pays, else from one
+        // contiguous pass over all pairs.
         let mut neighbors = std::mem::take(&mut self.neighbors);
         let mut offsets = std::mem::take(&mut self.offsets);
         neighbors.clear();
         offsets.clear();
-        let soa = &self.scratch_positions;
+        let soa = &self.rebuild_positions;
         let at = |k: usize| [soa[3 * k], soa[3 * k + 1], soa[3 * k + 2]];
-        let r2list = radius * radius;
+        let radius2 = radius * radius;
+        let half = self.half;
         let push = |neighbors: &mut Vec<u32>, i: usize, j: usize| {
-            if j != i && distance2(at(j), at(i), bl) < r2list {
+            if (if half { j > i } else { j != i }) && distance2(at(j), at(i), bl) < radius2 {
                 neighbors.push(j as u32);
             }
         };
@@ -203,12 +278,8 @@ impl VerletList {
         for i in 0..n {
             offsets.push(neighbors.len() as u32);
             if use_stencil {
-                for_each_stencil_cell!(self, at(i), bl, |c| {
-                    let mut k = self.cell_head[c];
-                    while k >= 0 {
-                        push(&mut neighbors, i, k as usize);
-                        k = self.cell_next[k as usize];
-                    }
+                for_each_stencil_particle!(self, at(i), bl, |j| {
+                    push(&mut neighbors, i, j);
                 });
             } else {
                 for j in 0..n {
@@ -232,15 +303,8 @@ impl VerletList {
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
-        let c = self.cell_index(particles[n - 1].position, bl);
-        let head = self.cell_head[c];
-        self.particle_cell.push(c as u32);
-        self.cell_next.push(head);
-        self.cell_prev.push(-1);
-        if head >= 0 {
-            self.cell_prev[head as usize] = (n - 1) as i32;
-        }
-        self.cell_head[c] = (n - 1) as i32;
+        self.push_cell_slot();
+        self.link(n - 1, self.cell_index(particles[n - 1].position, bl));
     }
 
     /// Move particle `index`, now at `position`, from its chain to the
@@ -251,24 +315,8 @@ impl VerletList {
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
-        let c = self.cell_index(position, bl);
-        let (prev, next) = (self.cell_prev[index], self.cell_next[index]);
-        if prev >= 0 {
-            self.cell_next[prev as usize] = next;
-        } else {
-            self.cell_head[self.particle_cell[index] as usize] = next;
-        }
-        if next >= 0 {
-            self.cell_prev[next as usize] = prev;
-        }
-        let head = self.cell_head[c];
-        self.particle_cell[index] = c as u32;
-        self.cell_next[index] = head;
-        self.cell_prev[index] = -1;
-        if head >= 0 {
-            self.cell_prev[head as usize] = index as i32;
-        }
-        self.cell_head[c] = index as i32;
+        self.unlink(index);
+        self.link(index, self.cell_index(position, bl));
     }
 
     /// Unlink particle `index` from its chain and relabel the moved last
@@ -284,15 +332,7 @@ impl VerletList {
             return;
         }
         let last = n - 1;
-        let (prev, next) = (self.cell_prev[index], self.cell_next[index]);
-        if prev >= 0 {
-            self.cell_next[prev as usize] = next;
-        } else {
-            self.cell_head[self.particle_cell[index] as usize] = next;
-        }
-        if next >= 0 {
-            self.cell_prev[next as usize] = prev;
-        }
+        self.unlink(index);
         if index != last {
             let (mprev, mnext) = (self.cell_prev[last], self.cell_next[last]);
             if mprev >= 0 {
@@ -310,5 +350,38 @@ impl VerletList {
         self.particle_cell.truncate(last);
         self.cell_next.truncate(last);
         self.cell_prev.truncate(last);
+    }
+
+    /// Append an unlinked chain slot for one more particle.
+    fn push_cell_slot(&mut self) {
+        self.particle_cell.push(0);
+        self.cell_next.push(-1);
+        self.cell_prev.push(-1);
+    }
+
+    /// Put particle `index` (unlinked) at the front of the chain of cell
+    /// `c`.
+    fn link(&mut self, index: usize, c: usize) {
+        let head = self.cell_head[c];
+        self.particle_cell[index] = c as u32;
+        self.cell_next[index] = head;
+        self.cell_prev[index] = -1;
+        if head >= 0 {
+            self.cell_prev[head as usize] = index as i32;
+        }
+        self.cell_head[c] = index as i32;
+    }
+
+    /// Take particle `index` out of its cell chain.
+    fn unlink(&mut self, index: usize) {
+        let (prev, next) = (self.cell_prev[index], self.cell_next[index]);
+        if prev >= 0 {
+            self.cell_next[prev as usize] = next;
+        } else {
+            self.cell_head[self.particle_cell[index] as usize] = next;
+        }
+        if next >= 0 {
+            self.cell_prev[next as usize] = prev;
+        }
     }
 }

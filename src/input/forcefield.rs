@@ -130,14 +130,14 @@ impl Parameters {
 fn check_morse(morse: &Morse) -> Result<(), String> {
     for (name, v) in [
         ("Epsilon", morse.epsilon),
-        ("BondDistance", morse.r_min),
+        ("BondDistance", morse.bond_distance),
         ("BondBeta", morse.beta),
     ] {
         if v <= 0.0 {
             return Err(format!("Error ForceField !!! {name} must be positive"));
         }
     }
-    if morse.cutoff <= morse.r_min {
+    if morse.cutoff <= morse.bond_distance {
         return Err(
             "Error ForceField !!! The Morse Cutoff must be larger than BondDistance".to_string(),
         );
@@ -283,10 +283,10 @@ impl ForceFieldInput {
                         required("Cutoff", p.cutoff)?,
                     ),
                     CoordinationPenalty {
-                        lambda: required("CoordinationStrength", p.coordination_strength)?,
-                        cutoff: required("SwitchCutoff", p.switch_cutoff)?,
-                        width: required("SwitchWidth", p.switch_width)?,
-                        delta: required("PenaltyWidth", p.penalty_width)?,
+                        strength: required("CoordinationStrength", p.coordination_strength)?,
+                        switch_cutoff: required("SwitchCutoff", p.switch_cutoff)?,
+                        switch_width: required("SwitchWidth", p.switch_width)?,
+                        penalty_width: required("PenaltyWidth", p.penalty_width)?,
                     },
                 )?;
                 Ok(ForceField::Kick(Box::new(kick)))
@@ -368,7 +368,7 @@ mod tests {
                 panic!("{potential}");
             };
             assert_eq!(kick.bond, expected);
-            assert_eq!(kick.coordination.lambda, 5000.0);
+            assert_eq!(kick.coordination.strength, 5000.0);
             assert!((kick.dispersion.r_min() - 3.5).abs() < 1e-12);
             // The completed input records the automatic curvature.
             let done = input.completed(&ForceField::Kick(kick.clone()));

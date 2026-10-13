@@ -8,19 +8,22 @@ use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
 /// Acceptance rule of a volume change of a box with `npart` particles
-/// (uniform in V): `exp(-beta (dU + P dV) + N ln(V_new / V_old))`.
+/// (uniform in V): `exp(-beta (dU + P dV) + N ln(V_new / V_old))`,
+/// written with `N ln(V_new / V_old) / beta` inside the bracket as in
+/// `volume_npt.f` (the NPT algorithm of Frenkel and Smit).
 #[inline]
 pub fn volume_change_factor(
     beta: f64,
-    uold: f64,
-    unew: f64,
+    u_old: f64,
+    u_new: f64,
     press: f64,
-    volold: f64,
-    volnew: f64,
+    vol_old: f64,
+    vol_new: f64,
     npart: usize,
 ) -> f64 {
     (-beta
-        * (unew - uold + press * (volnew - volold) - npart as f64 * (volnew / volold).ln() / beta))
+        * (u_new - u_old + press * (vol_new - vol_old)
+            - npart as f64 * (vol_new / vol_old).ln() / beta))
         .exp()
 }
 
@@ -42,32 +45,31 @@ impl Ensemble {
     /// `System::rescale`).
     pub fn volume_change(&mut self, isys: usize) {
         let delta = self.systems[isys].volume_change.max_step;
-        let volold = self.systems[isys].box_.volume();
-        let volnew = volold + (2.0 * self.random() - 1.0) * delta;
+        let vol_old = self.systems[isys].box_.volume();
+        let vol_new = vol_old + (2.0 * self.random() - 1.0) * delta;
         let sys = &mut self.systems[isys];
-        let (df, before) = sys.rescale(volnew);
-        let (virnew, unew) = sys.etot(df, WalkMode::Auto);
-        let unew = unew + sys.coordination_trial_volume(df);
+        let (scale, before) = sys.rescale(vol_new);
+        let (vir_new, u_new) = sys.etot(scale, WalkMode::Auto);
+        let u_new = u_new + sys.coordination_trial_volume(scale);
         let factor = volume_change_factor(
             self.beta,
             sys.etotal,
-            unew,
-            sys.pressure,
-            volold,
-            volnew,
-            sys.npart(),
+            u_new,
+            sys.external_pressure,
+            vol_old,
+            vol_new,
+            sys.nscaled(),
         );
 
         let accepted = accept(&mut self.rng, factor);
         let sys = &mut self.systems[isys];
         sys.volume_change.record(accepted);
+        sys.coordination_finish(accepted);
         if accepted {
-            sys.etotal = unew;
-            sys.vtotal = virnew;
-            sys.note_volume_accepted(df);
-            sys.coordination_commit();
+            sys.etotal = u_new;
+            sys.vtotal = vir_new;
+            sys.note_volume_accepted(scale);
         } else {
-            sys.coordination_restore();
             sys.restore(before);
         }
     }
@@ -131,7 +133,7 @@ mod tests {
             let mut s = ensemble(&[component], &[&[30]], 16.0, temp, 5);
             s.systems[0].translation.max_step = 0.8;
             s.systems[0].volume_change.max_step = 150.0;
-            s.systems[0].pressure = 1.5;
+            s.systems[0].external_pressure = 1.5;
             for _ in 0..300 {
                 for _ in 0..10 {
                     s.translation();
@@ -150,7 +152,7 @@ mod tests {
         // P(V) ~ V^N exp(-beta P V), so <V> = (N + 1) / (beta P).
         let (n, temp, mean_v) = (30, 1.0e6, 1.0e5_f64);
         let mut s = ensemble(&[lj()], &[&[n]], mean_v.cbrt(), temp, 3);
-        s.systems[0].pressure = (n + 1) as f64 * temp / mean_v;
+        s.systems[0].external_pressure = (n + 1) as f64 * temp / mean_v;
         s.systems[0].volume_change.max_step = 3.0e4;
         let (mut sum, mut count) = (0.0, 0.0);
         for step in 0..200_000 {

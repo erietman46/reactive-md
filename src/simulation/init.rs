@@ -34,6 +34,8 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
         .sum::<f64>()
         * h;
     let ln_a = rho.ln() + shift + sum.ln();
+    // Beyond ln a = 600 the fraction is 1 to machine precision (1 -
+    // O(a^-1/2)), and exp(ln a) overflows from ln a = 709 on.
     if ln_a > 600.0 {
         return 1.0;
     }
@@ -41,27 +43,35 @@ pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
     2.0 * a / (2.0 * a + 1.0 + (4.0 * a + 1.0).sqrt())
 }
 
-/// The maximum displacement per axis of the overlap-removal moves (0.5,
-/// as in init.f).
+/// The maximum displacement per axis of the overlap-removal moves: their
+/// draws `random() - 0.5` span +-0.5 Angstrom, as in init.f; also the
+/// delta their neighbor list is built for.
 const EQUIL_DELTA: f64 = 0.5;
 
 impl Ensemble {
     /// The particles of `count` that start in box 1: all of them with one
-    /// box, half (rounded up) in a Gibbs run, whatever the box volumes.
-    fn box_1_share(&self, count: usize) -> usize {
-        if self.nbox() == 1 {
-            count
-        } else {
-            count.div_ceil(2)
+    /// box, half (rounded up) in a Gibbs run, whatever the box volumes,
+    /// or the share `box1_fraction` (`InitialBox1Fraction`, rounded).
+    fn box_1_share(&self, count: usize, box1_fraction: Option<f64>) -> usize {
+        match box1_fraction {
+            _ if self.nbox() == 1 => count,
+            Some(f) => (count as f64 * f).round() as usize,
+            None => count.div_ceil(2),
         }
     }
 
     /// Build the initial configuration (FORTRAN `Subroutine Init`):
     /// `counts[s]` particles of species `s`, half of them in each box of
-    /// a Gibbs run (box 1 takes the odd one); random positions, then
-    /// translations that remove the overlaps. A Kick potential starts from monomers and
+    /// a Gibbs run (box 1 takes the odd one), or the share
+    /// `box1_fraction` in box 1; random positions, then translations that
+    /// remove the overlaps. A Kick potential starts from monomers and
     /// dimers (`Ensemble::init_kick`; `dimer_fraction` as in the input).
-    pub fn init(&mut self, counts: &[usize], dimer_fraction: Option<f64>) {
+    pub fn init(
+        &mut self,
+        counts: &[usize],
+        dimer_fraction: Option<f64>,
+        box1_fraction: Option<f64>,
+    ) {
         for sys in &mut self.systems {
             sys.particles.clear();
             sys.invalidate_neighbor_list();
@@ -69,22 +79,17 @@ impl Ensemble {
 
         if let ForceField::Kick(kick) = &self.components[0].force_field {
             let kick = **kick;
-            return self.init_kick(&kick, counts[0], dimer_fraction);
+            return self.init_kick(&kick, counts[0], dimer_fraction, box1_fraction);
         }
 
         // Generate random coordinates and place particles in a box.
         let npart: usize = counts.iter().sum();
         for (species, &count) in counts.iter().enumerate() {
-            let in_box_1 = self.box_1_share(count);
+            let in_box_1 = self.box_1_share(count, box1_fraction);
             for i in 0..count {
                 let ib = usize::from(i >= in_box_1);
 
-                let bl = self.systems[ib].box_.length();
-                let position = [
-                    self.random() * bl[0],
-                    self.random() * bl[1],
-                    self.random() * bl[2],
-                ];
+                let position = self.random_position(ib);
 
                 let particle = self.components[species].make_particle(position, species);
                 self.systems[ib].add_particle(particle);
@@ -111,10 +116,10 @@ impl Ensemble {
             let species = self.systems[isys].particles[ipart].species;
 
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
-            let (_, uold) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
-            let (_, unew) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
+            let (_, u_old) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
+            let (_, u_new) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
 
-            if accept(&mut self.rng, (-0.5 * (unew - uold)).exp()) {
+            if accept(&mut self.rng, (-0.5 * (u_new - u_old)).exp()) {
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
                 self.systems[isys].note_accepted_move(ipart, dist);
                 self.systems[isys].particles[ipart].position = new;
@@ -171,13 +176,19 @@ impl Ensemble {
     /// where no particle of another unit is closer than the switch
     /// cut-off (and the barrier): every dimer starts with `n = 1`, every
     /// monomer with `n = 0`, and no overlap moves change that ratio.
-    fn init_kick(&mut self, kick: &Kick, npart: usize, fraction: Option<f64>) {
-        let in_box_1 = self.box_1_share(npart);
+    fn init_kick(
+        &mut self,
+        kick: &Kick,
+        npart: usize,
+        fraction: Option<f64>,
+        box1_fraction: Option<f64>,
+    ) {
+        let in_box_1 = self.box_1_share(npart, box1_fraction);
         let mut per_box = vec![in_box_1];
         if self.nbox() > 1 {
             per_box.push(npart - in_box_1);
         }
-        let d_min = kick.coordination.cutoff.max(kick.barrier_distance);
+        let d_min = kick.coordination.switch_cutoff.max(kick.barrier_distance);
         for (b, &n) in per_box.iter().enumerate() {
             let bl = self.systems[b].box_.length();
             let x = fraction.unwrap_or_else(|| {
@@ -186,15 +197,11 @@ impl Ensemble {
             let ndimer = ((x * n as f64 / 2.0).round() as usize).min(n / 2);
             for unit in 0..n - ndimer {
                 let size = if unit < ndimer { 2 } else { 1 };
-                // ponytail: random placement with retries; the unit with
-                // the largest clearance wins if the box is too dense.
+                // Random placement with retries; the unit with the
+                // largest clearance wins if the box is too dense.
                 let mut best = (f64::NEG_INFINITY, Vec::new());
                 for _ in 0..10_000 {
-                    let centre = [
-                        self.random() * bl[0],
-                        self.random() * bl[1],
-                        self.random() * bl[2],
-                    ];
+                    let centre = self.random_position(b);
                     let z = 2.0 * self.random() - 1.0;
                     let phi = 2.0 * std::f64::consts::PI * self.random();
                     let s = (1.0 - z * z).sqrt();
@@ -253,7 +260,7 @@ mod tests {
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
         let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 42, &[crate::system::testing::lj()]);
-        s.init(&[27], None);
+        s.init(&[27], None, None);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
         for p in &s.systems[0].particles {
@@ -266,9 +273,12 @@ mod tests {
     #[test]
     fn two_boxes_split_the_particles() {
         let mut s = ensemble(&[lj()], &[&[0], &[0]], 8.0, 1.0, 7);
-        s.init(&[40], None);
-        assert_eq!(s.npart(), 40);
-        assert!(s.systems[0].npart() > 0 && s.systems[1].npart() > 0);
+        s.init(&[40], None, None);
+        // Half of the 40 particles start in each box.
+        assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (20, 20));
+        // InitialBox1Fraction overrides the half split.
+        s.init(&[40], None, Some(0.8));
+        assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (32, 8));
         for sys in &s.systems {
             for p in &sys.particles {
                 for c in p.position {
@@ -276,16 +286,14 @@ mod tests {
                 }
             }
         }
-        // Both boxes are roughly equally likely (equal sizes).
-        assert_eq!(s.systems[0].npart() + s.systems[1].npart(), 40);
     }
 
     #[test]
     fn deterministic_for_fixed_seed() {
         let mut a = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
         let mut b = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
-        a.init(&[8], None);
-        b.init(&[8], None);
+        a.init(&[8], None, None);
+        b.init(&[8], None, None);
         assert_eq!(positions(&a), positions(&b));
         assert_eq!(a.npart(), b.npart());
     }
@@ -293,7 +301,7 @@ mod tests {
     #[test]
     fn overlaps_are_reduced_by_the_equilibration_moves() {
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 42);
-        s.init(&[32], None);
+        s.init(&[32], None, None);
         // After 50*Npart equilibration moves at effective temperature 2,
         // no two particles may sit on top of each other.
         for sys in &s.systems {
@@ -341,7 +349,7 @@ mod tests {
         use crate::system::testing::*;
         for boxes in [&[[30.0; 3]][..], &[[30.0; 3], [30.0; 3]][..]] {
             let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_morse(300.0)]);
-            ens.init(&[200], None);
+            ens.init(&[200], None, None);
             assert_eq!(ens.npart(), 200);
             let ForceField::Kick(kick) = ens.components[0].force_field.clone() else {
                 unreachable!()
@@ -370,7 +378,7 @@ mod tests {
     fn a_given_dimer_fraction_overrides_the_equilibrium() {
         use crate::system::testing::*;
         let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
-        ens.init(&[201], Some(2.0 / 3.0));
+        ens.init(&[201], Some(2.0 / 3.0), None);
         let sys = &mut ens.systems[0];
         sys.coordination_reset();
         let bonded = sys.particles.iter().filter(|p| p.cn_old == 1.0).count();
@@ -380,7 +388,7 @@ mod tests {
     #[test]
     fn empty_system_initializes_cleanly() {
         let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[crate::system::testing::lj()]);
-        s.init(&[0], None);
+        s.init(&[0], None, None);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
     }
@@ -390,17 +398,17 @@ mod tests {
         let n = sys.npart() as f64;
         let mut momentum = [0.0; 3];
         let mut mass = 0.0;
-        let mut ekin = 0.0;
+        let mut kinetic_energy = 0.0;
         for p in &sys.particles {
             for (m, &v) in momentum.iter_mut().zip(&p.velocity) {
                 *m += p.mass * v;
             }
             mass += p.mass;
-            ekin += crate::units::kinetic_kelvin(p.mass, p.velocity);
+            kinetic_energy += crate::units::kinetic_kelvin(p.mass, p.velocity);
         }
         // The centre-of-mass velocity: the total momentum over the mass.
         let com = momentum.map(|m| m / f64::max(mass, 1.0));
-        (com, 2.0 * ekin / (3.0 * n))
+        (com, 2.0 * kinetic_energy / (3.0 * n))
     }
 
     #[test]
@@ -408,7 +416,7 @@ mod tests {
         use crate::system::testing::*;
         // 2000 particles of two masses: the width must follow each mass.
         let mut ens = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
-        ens.init(&[1000, 1000], None);
+        ens.init(&[1000, 1000], None, None);
         ens.init_velocities();
         let sys = &ens.systems[0];
         let (mean, temp) = drift_and_temperature(sys);
@@ -439,7 +447,7 @@ mod tests {
         }
         // The same seed repeats the velocities.
         let mut other = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
-        other.init(&[1000, 1000], None);
+        other.init(&[1000, 1000], None, None);
         other.init_velocities();
         let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
         let b: Vec<[f64; 3]> = other.systems[0]
@@ -456,7 +464,7 @@ mod tests {
         // Dimers draw their two atoms independently; the drift
         // correction runs over the whole box.
         let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
-        ens.init(&[200], None);
+        ens.init(&[200], None, None);
         ens.init_velocities();
         let (mean, temp) = drift_and_temperature(&ens.systems[0]);
         for m in &mean {

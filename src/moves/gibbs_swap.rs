@@ -19,11 +19,11 @@ pub fn gibbs_swap_factor(
     npart_add: usize,
     vol_del: f64,
     vol_add: f64,
-    udel: f64,
-    uadd: f64,
+    u_del: f64,
+    u_add: f64,
 ) -> f64 {
     (npart_del as f64 * vol_add / (vol_del * (npart_add + 1) as f64))
-        * (-beta * (uadd - udel)).exp()
+        * (-beta * (u_add - u_del)).exp()
 }
 
 impl Ensemble {
@@ -46,21 +46,24 @@ impl Ensemble {
         let species = self.systems[idel].particles[ipart].species;
         self.ensure_list(idel);
         self.ensure_list(iadd);
-        let (virdel, udel) =
+        let (vir_del, u_del) =
             self.systems[idel].epart(position, Some(ipart), species, WalkMode::Auto);
-        let bl = self.systems[iadd].box_.length();
-        let new_position = [
-            self.random() * bl[0],
-            self.random() * bl[1],
-            self.random() * bl[2],
-        ];
-        let (viradd, uadd) = self.systems[iadd].epart(new_position, None, species, WalkMode::Auto);
+        let new_position = self.random_position(iadd);
+        let (vir_add, u_add) =
+            self.systems[iadd].epart(new_position, None, species, WalkMode::Auto);
 
         // The coordination penalty: the donor loses the particle's
         // contacts, the receiver gains new ones.
-        let udel = udel - self.systems[idel].coordination_trial_remove(ipart);
+        let u_del = u_del - self.systems[idel].coordination_trial_remove(ipart);
         let (dc_add, cn) = self.systems[iadd].coordination_trial_insert(new_position);
-        let uadd = uadd + dc_add;
+        let u_add = u_add + dc_add;
+        // The tail corrections of one particle fewer and one more.
+        let tail = [-1.0, 1.0].map(|sign| {
+            let b = if sign < 0.0 { idel } else { iadd };
+            self.systems[b].tail_change_one(species, sign)
+        });
+        let (u_del, vir_del) = (u_del - tail[0].1, vir_del - tail[0].0);
+        let (u_add, vir_add) = (u_add + tail[1].1, vir_add + tail[1].0);
 
         let factor = gibbs_swap_factor(
             self.beta,
@@ -68,26 +71,23 @@ impl Ensemble {
             self.systems[iadd].npart(),
             self.systems[idel].box_.volume(),
             self.systems[iadd].box_.volume(),
-            udel,
-            uadd,
+            u_del,
+            u_add,
         );
         let accepted = accept(&mut self.rng, factor);
         self.gibbs_swap.record(accepted);
+        self.systems[idel].coordination_finish(accepted);
+        self.systems[iadd].coordination_finish(accepted);
         if accepted {
-            self.systems[idel].coordination_commit();
-            self.systems[iadd].coordination_commit();
             let mut particle = self.systems[idel].remove_particle(ipart);
             particle.position = new_position;
             particle.image = [0; 3];
             (particle.cn_old, particle.cn_new) = (cn, cn);
             self.systems[iadd].add_particle(particle);
-            self.systems[iadd].etotal += uadd;
-            self.systems[iadd].vtotal += viradd;
-            self.systems[idel].etotal -= udel;
-            self.systems[idel].vtotal -= virdel;
-        } else {
-            self.systems[idel].coordination_restore();
-            self.systems[iadd].coordination_restore();
+            self.systems[iadd].etotal += u_add;
+            self.systems[iadd].vtotal += vir_add;
+            self.systems[idel].etotal -= u_del;
+            self.systems[idel].vtotal -= vir_del;
         }
     }
 }

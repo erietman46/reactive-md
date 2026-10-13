@@ -59,7 +59,7 @@ harness = false
 codegen-units = 1
 debug = 1
 
-# The statistical tests and the binary runs of tests/e2e.rs need
+# The statistical tests and the binary runs of tests/e2e/ need
 # optimized code to finish quickly.
 [profile.test]
 opt-level = 1

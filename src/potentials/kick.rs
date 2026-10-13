@@ -28,16 +28,23 @@ use crate::coordination::CoordinationPenalty;
 pub enum KickBond {
     /// Morse, `D (e^{-2 beta (r - r_b)} - 2 e^{-beta (r - r_b)})`: finite at
     /// `r = 0` (KickMorse). `beta` in 1/Angstrom.
-    Morse { beta: f64 },
+    Morse {
+        /// The well width `beta` in 1/Angstrom.
+        beta: f64,
+    },
     /// Wang-Frenkel with its minimum at `r_b` and `r_c / sigma =
     /// cutoff_ratio` (KickWF); diverges at `r = 0`.
-    WangFrenkel { cutoff_ratio: f64 },
+    WangFrenkel {
+        /// The cut-off over the size, `r_c / sigma`.
+        cutoff_ratio: f64,
+    },
 }
 
 /// The parameters of a Kick potential with its coordination penalty,
 /// validated by [`Kick::new`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Kick {
+    /// The bond-well function.
     pub bond: KickBond,
     /// `r_b`: the bond length (position of the bond minimum).
     pub bond_distance: f64,
@@ -98,10 +105,10 @@ impl Kick {
             ("Epsilon", dispersion.epsilon),
             ("Sigma", dispersion.sigma),
             ("Cutoff", dispersion.cutoff),
-            ("CoordinationStrength", coordination.lambda),
-            ("SwitchCutoff", coordination.cutoff),
-            ("SwitchWidth", coordination.width),
-            ("PenaltyWidth", coordination.delta),
+            ("CoordinationStrength", coordination.strength),
+            ("SwitchCutoff", coordination.switch_cutoff),
+            ("SwitchWidth", coordination.switch_width),
+            ("PenaltyWidth", coordination.penalty_width),
         ] {
             if !value.is_finite() {
                 return err(format!("{name} must be a finite number, not {value}"));
@@ -112,8 +119,8 @@ impl Kick {
             ("BondDepth", bond_depth),
             ("Epsilon", dispersion.epsilon),
             ("Sigma", dispersion.sigma),
-            ("SwitchWidth", coordination.width),
-            ("PenaltyWidth", coordination.delta),
+            ("SwitchWidth", coordination.switch_width),
+            ("PenaltyWidth", coordination.penalty_width),
         ] {
             if value <= 0.0 {
                 return err(format!("{name} must be positive"));
@@ -128,7 +135,7 @@ impl Kick {
             }
             _ => {}
         }
-        if coordination.lambda < 0.0 {
+        if coordination.strength < 0.0 {
             return err("CoordinationStrength must not be negative".to_string());
         }
         if dispersion.cutoff <= dispersion.sigma {
@@ -181,10 +188,10 @@ impl Kick {
                 self.barrier_curvature
             ));
         }
-        if self.coordination.cutoff > self.cutoff() {
+        if self.coordination.switch_cutoff > self.cutoff() {
             return err(format!(
                 "SwitchCutoff {} A lies beyond the Cutoff {} A",
-                self.coordination.cutoff,
+                self.coordination.switch_cutoff,
                 self.cutoff()
             ));
         }
@@ -205,8 +212,8 @@ impl Kick {
     }
 
     /// The Wang-Frenkel bond well of KickWF.
-    fn bond_well(&self, cutoff_ratio: f64) -> WangFrenkel {
-        WangFrenkel::with_minimum_at(self.bond_distance, self.bond_depth, cutoff_ratio)
+    fn wf_bond_well(&self, cutoff_ratio: f64) -> WangFrenkel {
+        WangFrenkel::with_minimum_at(self.bond_depth, self.bond_distance, cutoff_ratio)
     }
 
     /// The unshifted Morse bond well of KickMorse.
@@ -218,9 +225,9 @@ impl Kick {
     fn bond_curvature(&self) -> f64 {
         match self.bond {
             KickBond::Morse { beta } => self.morse_well(beta).curvature_at_minimum(),
-            KickBond::WangFrenkel { cutoff_ratio } => {
-                self.bond_well(cutoff_ratio).curvature(self.bond_distance)
-            }
+            KickBond::WangFrenkel { cutoff_ratio } => self
+                .wf_bond_well(cutoff_ratio)
+                .curvature(self.bond_distance),
         }
     }
 
@@ -287,7 +294,7 @@ impl Kick {
         let bond = match self.bond {
             KickBond::Morse { beta } => BondKernel::Morse(self.morse_well(beta).kernel()),
             KickBond::WangFrenkel { cutoff_ratio } => {
-                BondKernel::WangFrenkel(self.bond_well(cutoff_ratio).kernel())
+                BondKernel::WangFrenkel(self.wf_bond_well(cutoff_ratio).kernel())
             }
         };
         let r_f = self.dispersion.r_min();
@@ -401,13 +408,13 @@ impl KickKernel {
 
     /// The pair force coefficient, virial and energy (the shape of
     /// [`crate::potentials::LjKernel::forces_virial_energy`]); the
-    /// Kick potentials have no force kernel yet.
+    /// Kick potentials have no force kernel.
     ///
     /// # Panics
     ///
     /// Always.
     pub fn forces_virial_energy(&self, _r2: f64) -> (f64, f64, f64) {
-        unimplemented!("the Kick potentials have no force kernel yet");
+        unimplemented!("the Kick potentials have no force kernel");
     }
 }
 
@@ -430,12 +437,12 @@ pub(crate) mod tests {
             2.6,
             10.0 * k,
             kh,
-            WangFrenkel::with_minimum_at(3.5, 1.0 * k, 2.0),
+            WangFrenkel::with_minimum_at(1.0 * k, 3.5, 2.0),
             CoordinationPenalty {
-                lambda: 50.0 * k,
-                cutoff: 2.8,
-                width: 1.0,
-                delta: 0.05,
+                strength: 50.0 * k,
+                switch_cutoff: 2.8,
+                switch_width: 1.0,
+                penalty_width: 0.05,
             },
         )
         .unwrap()
@@ -570,14 +577,14 @@ pub(crate) mod tests {
     #[test]
     fn inconsistent_geometries_are_rejected() {
         let pen = CoordinationPenalty {
-            lambda: 1.0,
-            cutoff: 2.8,
-            width: 1.0,
-            delta: 0.05,
+            strength: 1.0,
+            switch_cutoff: 2.8,
+            switch_width: 1.0,
+            penalty_width: 0.05,
         };
         let morse = KickBond::Morse { beta: 2.5 };
         // The page's dispersion well: minimum at 3.5 A, cut-off 6.06 A.
-        let wf = WangFrenkel::with_minimum_at(3.5, 1.0, 2.0);
+        let wf = WangFrenkel::with_minimum_at(1.0, 3.5, 2.0);
         let new = |rb: f64, eb: f64, rh: f64, eh: f64, kh: Option<f64>, wf, pen| {
             Kick::new(morse, rb, eb, rh, eh, kh, wf, pen)
         };
@@ -592,19 +599,25 @@ pub(crate) mod tests {
         let short = WangFrenkel::new(1.0, wf.sigma, 0.9 * wf.sigma);
         assert!(new(1.7, 100.0, 2.6, 10.0, None, short, pen).is_err());
         // A switch reaching beyond the cut-off.
-        let wide = CoordinationPenalty { cutoff: 7.0, ..pen };
+        let wide = CoordinationPenalty {
+            switch_cutoff: 7.0,
+            ..pen
+        };
         assert!(new(1.7, 100.0, 2.6, 10.0, None, wf, wide).is_err());
         // Not a number, anywhere.
         assert!(new(f64::NAN, 100.0, 2.6, 10.0, None, wf, pen).is_err());
         assert!(new(1.7, 100.0, 2.6, f64::NAN, None, wf, pen).is_err());
         assert!(new(1.7, 100.0, 2.6, 10.0, Some(f64::INFINITY), wf, pen).is_err());
         let nan = CoordinationPenalty {
-            delta: f64::NAN,
+            penalty_width: f64::NAN,
             ..pen
         };
         assert!(new(1.7, 100.0, 2.6, 10.0, None, wf, nan).is_err());
         // A switch starting inside the bond length: s(r_b) < 1.
-        let early = CoordinationPenalty { width: 1.2, ..pen };
+        let early = CoordinationPenalty {
+            switch_width: 1.2,
+            ..pen
+        };
         assert!(new(1.7, 100.0, 2.6, 10.0, None, wf, early).is_err());
     }
 }

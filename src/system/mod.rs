@@ -20,32 +20,40 @@ mod simulation_box;
 #[doc(hidden)]
 pub mod testing;
 
-pub use ensemble::Ensemble;
-pub use particle::{Component, Particle};
+pub use ensemble::{Configuration, Ensemble};
+pub use particle::{Component, FracParticle, Particle};
 pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
 
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
 use crate::neighbors::{VerletList, WalkLevel};
-use crate::potentials::{ForceField, PairPotential};
+use crate::potentials::{ForceField, PairPotential, PairTable};
 
 /// One box with its particles.
 #[derive(Debug, Clone)]
 pub struct System {
     /// The index of this box in the ensemble.
     pub id: usize,
+    /// The box edges.
     pub box_: SimulationBox,
+    /// The whole particles.
     pub particles: Vec<Particle>,
-    /// The pair kernel of species `i` with species `j`.
-    pub pair_potentials: Vec<Vec<PairPotential>>,
+    /// The fractional molecules of the CFC moves in this box
+    /// (`crate::moves::cfc`): kept out of `particles`, so the
+    /// whole molecules alone make the counts, densities and coordinate
+    /// files; the energies add their scaled interactions.
+    pub fractional: Vec<FracParticle>,
+    /// The pair kernel of every pair of species.
+    pub pair_potentials: PairTable,
     /// The neighbor list of the pair energies (see `crate::neighbors`).
     pub verlet: VerletList,
     /// The neighbor list of the coordination counts (Kick potentials).
     pub verlet_coord: VerletList,
     /// The fastest walk the neighbor walks may use (`MaxWalkLevel`).
     pub max_walk_level: WalkLevel,
-    /// The running energy and virial in Kelvin (`Etotal`, `Vtotal`).
+    /// The running energy in Kelvin (`Etotal`).
     pub etotal: f64,
+    /// The running pair virial in Kelvin (`Vtotal`).
     pub vtotal: f64,
     /// The coordination penalty of a Kick component (`None` otherwise).
     pub coordination: Option<CoordinationPenalty>,
@@ -59,13 +67,26 @@ pub struct System {
     /// [`System::compute_forces`](crate::energy::forces), empty in
     /// MonteCarlo).
     pub force: Vec<[f64; 3]>,
-    /// The largest per-axis drift of one time step seen so far
-    /// (molecular dynamics): the delta the neighbor-list skin is
-    /// built for. It only grows, so the skin policy stays put between
-    /// rebuilds.
-    pub md_drift: f64,
-    /// The pressure of the volume changes in Kelvin / Angstrom^3.
-    pub pressure: f64,
+    /// The largest per-axis drift of one time step of the hybrid move
+    /// seen so far: part of the delta the neighbor-list skin is built
+    /// for ([`System::list_delta`]). It only grows between hybrid
+    /// time-step adjustments, so the skin policy stays put between
+    /// rebuilds. A molecular dynamics run keeps its fixed skin instead
+    /// ([`System::md_skin`]).
+    pub hybrid_drift: f64,
+    /// The neighbor-list skin in Angstrom the input sets
+    /// (`NeighborList.Skin`): the lower bound of the skin of a
+    /// MonteCarlo run (see [`System::verlet_policy`]); `None`: the
+    /// policy's own.
+    pub neighbor_skin: Option<f64>,
+    /// The neighbor-list skin in Angstrom of a molecular dynamics run
+    /// (`None`: MonteCarlo, the hybrid move included). It sets the list
+    /// policy ([`System::verlet_policy`]) and the time steps track the
+    /// net displacements since the rebuild.
+    pub md_skin: Option<f64>,
+    /// The external pressure of the volume changes in Kelvin /
+    /// Angstrom^3 (`ExternalPressure`).
+    pub external_pressure: f64,
     /// The moves within this box.
     pub translation: TrialMove,
     /// The regrow of a particle anywhere in this box (no step).
@@ -78,6 +99,8 @@ pub struct System {
     /// The maximum number of time steps of the hybrid move: the move
     /// draws its length uniformly from `1..=this`.
     pub hybrid_mc_steps: usize,
+    /// The volume change of this box (NPT): the weight, the maximum
+    /// change in Angstrom^3 and the acceptance counts.
     pub volume_change: TrialMove,
 }
 
@@ -85,6 +108,7 @@ pub struct System {
 pub struct Snapshot {
     length: [f64; 3],
     positions: Vec<[f64; 3]>,
+    fractional: Vec<[f64; 3]>,
 }
 
 impl System {
@@ -96,7 +120,8 @@ impl System {
             id,
             box_: SimulationBox::new(length),
             particles: Vec::new(),
-            pair_potentials: PairPotential::table(components),
+            fractional: Vec::new(),
+            pair_potentials: PairTable::new(components),
             verlet: VerletList::default(),
             verlet_coord: VerletList::default(),
             max_walk_level: WalkLevel::List,
@@ -114,8 +139,10 @@ impl System {
             vcoord: 0.0,
             cn_touched: Vec::new(),
             force: Vec::new(),
-            md_drift: 0.0,
-            pressure: 0.0,
+            hybrid_drift: 0.0,
+            neighbor_skin: None,
+            md_skin: None,
+            external_pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
             regrow: TrialMove::new(0.0, 0.0),
             hybrid_mc: TrialMove::new(0.0, 0.0),
@@ -124,9 +151,15 @@ impl System {
         }
     }
 
-    /// The number of particles (`Npbox`).
+    /// The number of (whole) particles (`Npbox`).
     pub fn npart(&self) -> usize {
         self.particles.len()
+    }
+
+    /// The particles whose positions scale with the box: the whole and
+    /// the fractional ones (`N + N_frac` of the volume moves).
+    pub fn nscaled(&self) -> usize {
+        self.particles.len() + self.fractional.len()
     }
 
     /// The number of particles of `species`.
@@ -169,11 +202,10 @@ impl System {
     }
 
     /// The largest cut-off of the species pairs; no pair's cut-off
-    /// exceeds it (Lorentz-Berthelot takes the smaller one).
+    /// exceeds it (Lorentz-Berthelot takes the mean).
     pub fn max_cutoff(&self) -> f64 {
         self.pair_potentials
             .iter()
-            .flatten()
             .map(PairPotential::cutoff)
             .fold(0.0, f64::max)
     }
@@ -198,8 +230,8 @@ impl System {
     /// `volume_gibbs.f` stop.
     pub fn rescale(&mut self, volume: f64) -> (f64, Snapshot) {
         let rcut = self.max_cutoff();
-        let df = (volume / self.box_.volume()).cbrt();
-        let shortest = df * self.box_.min_length();
+        let scale = (volume / self.box_.volume()).cbrt();
+        let shortest = scale * self.box_.min_length();
         assert!(
             volume > 0.0 && shortest >= 2.0 * rcut * (1.0 - 1e-12),
             "Error Volume !!! Box {} would shrink to {volume} A^3 (shortest edge {shortest} A), below twice the cut-off {rcut} A: a box under 2 x cut-off is not allowed; lower the maximum volume change",
@@ -208,14 +240,20 @@ impl System {
         let before = Snapshot {
             length: self.box_.length(),
             positions: self.particles.iter().map(|p| p.position).collect(),
+            fractional: self
+                .fractional
+                .iter()
+                .map(|f| f.particle.position)
+                .collect(),
         };
-        self.box_.scale(df);
-        for p in &mut self.particles {
+        self.box_.scale(scale);
+        let fractional = self.fractional.iter_mut().map(|f| &mut f.particle);
+        for p in self.particles.iter_mut().chain(fractional) {
             for c in &mut p.position {
-                *c *= df;
+                *c *= scale;
             }
         }
-        (df, before)
+        (scale, before)
     }
 
     /// Undo a [`System::rescale`].
@@ -223,6 +261,9 @@ impl System {
         self.box_.set_length(before.length);
         for (p, position) in self.particles.iter_mut().zip(before.positions) {
             p.position = position;
+        }
+        for (f, position) in self.fractional.iter_mut().zip(before.fractional) {
+            f.particle.position = position;
         }
     }
 }
@@ -274,8 +315,8 @@ mod tests {
     fn rescale_allows_a_box_of_exactly_twice_the_cutoff() {
         // LJ cut-off 2.5 A: the smallest box is 5 A, 125 A^3.
         let mut s = System::new(0, [10.0; 3], &[lj()]);
-        let (df, _) = s.rescale(125.0);
-        assert!((df - 0.5).abs() < 1e-12);
+        let (scale, _) = s.rescale(125.0);
+        assert!((scale - 0.5).abs() < 1e-12);
         assert!((s.box_.length()[0] - 5.0).abs() < 1e-12);
     }
 
@@ -299,8 +340,8 @@ mod tests {
     fn rescale_and_restore() {
         let mut s = System::new(0, [10.0; 3], &[lj()]);
         s.add_particle(lj().make_particle([2.0, 4.0, 6.0], 0));
-        let (df, before) = s.rescale(8000.0);
-        assert!((df - 2.0).abs() < 1e-12);
+        let (scale, before) = s.rescale(8000.0);
+        assert!((scale - 2.0).abs() < 1e-12);
         assert!((s.particles[0].position[0] - 4.0).abs() < 1e-12);
         s.restore(before);
         assert_eq!(

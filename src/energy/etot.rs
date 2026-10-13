@@ -15,7 +15,7 @@ impl System {
         self.etotal = e + self.coordination_reset();
     }
 
-    /// The virial and energy `(vir, energy)` from full scans: the pair
+    /// The virial and energy `(vir, upot)` from full scans: the pair
     /// terms plus the coordination penalty of a full count. The
     /// reference of the running `etotal` and `vtotal`.
     pub fn energy_full_scan(&self) -> (f64, f64) {
@@ -26,7 +26,7 @@ impl System {
 
     /// The virial and energy `(vir, upot)` of all pairs. `scale` is the
     /// linear scale of the current positions relative to the list's
-    /// geometry (the volume moves rescale in place and pass their `df`;
+    /// geometry (the volume moves rescale in place and pass their scale;
     /// otherwise `1.0`). [`WalkMode::Auto`] needs fresh lists.
     pub fn etot(&self, scale: f64, mode: WalkMode) -> (f64, f64) {
         let mut upot = 0.0;
@@ -41,13 +41,88 @@ impl System {
             scale,
             |i, j, pi, pj| {
                 let r2 = distance2(pi.position, pj.position, bx);
-                let (dvir, dupot) = self.pair_potentials[pi.species][pj.species].virial_energy(r2);
+                let (dvir, dupot) = self
+                    .pair_potentials
+                    .pair(pi.species, pj.species)
+                    .virial_energy(r2);
                 upot += dupot;
                 vir += dvir;
             }
         );
+        let (v, u) = self.fractional_energy();
+        let (vt, ut) = self.tail_total();
 
-        (vir, upot)
+        (vir + v + vt, upot + u + ut)
+    }
+
+    /// Whether the pairs carry tail corrections (`TailCorrections`).
+    pub fn has_tail(&self) -> bool {
+        self.pair_potentials.iter().any(|p| p.tail().is_some())
+    }
+
+    /// The particle counts of the tail corrections per species: the
+    /// whole particles plus every fractional one at its scale (Brick
+    /// `N_FracmolLJ`).
+    pub fn tail_counts(&self) -> Vec<f64> {
+        let mut counts = vec![0.0; self.pair_potentials.nspecies()];
+        for p in &self.particles {
+            counts[p.species] += 1.0;
+        }
+        for f in &self.fractional {
+            counts[f.particle.species] += f.lambda;
+        }
+        counts
+    }
+
+    /// The tail virial and energy `(vir, upot)` of `counts` particles
+    /// per species at the box volume: `sum_ij N_i N_j tail_ij / V`
+    /// (Brick `energy_correction.f`); `(0, 0)` without tail corrections.
+    pub fn tail_terms(&self, counts: &[f64]) -> (f64, f64) {
+        let (mut vir, mut upot) = (0.0, 0.0);
+        for i in 0..self.pair_potentials.nspecies() {
+            for (j, pair) in self.pair_potentials.row(i).iter().enumerate() {
+                if let Some([u, w]) = pair.tail() {
+                    upot += counts[i] * counts[j] * u;
+                    vir += counts[i] * counts[j] * w;
+                }
+            }
+        }
+        let volume = self.box_.volume();
+        (vir / volume, upot / volume)
+    }
+
+    /// The tail virial and energy `(vir, upot)` of the box as it is;
+    /// `(0, 0)` without tail corrections (and no allocation).
+    pub fn tail_total(&self) -> (f64, f64) {
+        if self.has_tail() {
+            self.tail_terms(&self.tail_counts())
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// The change `(dvir, dupot)` of the tail terms when the counts per
+    /// species change by `dn`.
+    pub fn tail_change(&self, dn: &[f64]) -> (f64, f64) {
+        if !self.has_tail() {
+            return (0.0, 0.0);
+        }
+        let counts = self.tail_counts();
+        let new: Vec<f64> = counts.iter().zip(dn).map(|(n, d)| n + d).collect();
+        let (v0, u0) = self.tail_terms(&counts);
+        let (v1, u1) = self.tail_terms(&new);
+        (v1 - v0, u1 - u0)
+    }
+
+    /// The tail change of one particle of `species` added (`sign` 1) or
+    /// removed (`sign` -1).
+    pub fn tail_change_one(&self, species: usize, sign: f64) -> (f64, f64) {
+        if !self.has_tail() {
+            return (0.0, 0.0);
+        }
+        let mut dn = vec![0.0; self.pair_potentials.nspecies()];
+        dn[species] = sign;
+        self.tail_change(&dn)
     }
 }
 
@@ -101,11 +176,7 @@ mod tests {
 
     #[test]
     fn wang_frenkel_pairs_counted_by_etot() {
-        let component = Component {
-            name: "Ar".to_string(),
-            mass: 39.948,
-            force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-        };
+        let component = wf_argon();
         let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
         s.systems[0].add_particle(component.make_particle([4.0, 0.0, 0.0], 0));
@@ -250,24 +321,24 @@ mod tests {
         ens.systems[0].ensure_neighbor_list(0.5);
         assert!(ens.systems[0].verlet.valid);
         let rebuilds0 = ens.systems[0].verlet.rebuilds;
-        let df = 0.97;
+        let scale = 0.97;
         for _ in 0..40 {
             let sys = &mut ens.systems[0];
             for p in &mut sys.particles {
                 for c in &mut p.position {
-                    *c *= df;
+                    *c *= scale;
                 }
             }
-            sys.box_.scale(df);
+            sys.box_.scale(scale);
             // The total energy of the rescaled configuration, list vs
             // exact: the serviceability bound decides which tier
             // runs, the answer must not care.
-            let (v_l, u_l) = sys.etot(df, WalkMode::Auto);
-            let (v_e, u_e) = sys.etot(df, WalkMode::FullScan);
+            let (v_l, u_l) = sys.etot(scale, WalkMode::Auto);
+            let (v_e, u_e) = sys.etot(scale, WalkMode::FullScan);
             assert!((u_l - u_e).abs() < 1e-9 * (1.0 + u_e.abs()));
             assert!((v_l - v_e).abs() < 1e-9 * (1.0 + v_e.abs()));
             // Accept the rescale, then keep the plain probes honest.
-            sys.note_volume_accepted(df);
+            sys.note_volume_accepted(scale);
             sys.ensure_neighbor_list(0.5);
             let sys = &ens.systems[0];
             for i in 0..sys.npart() {

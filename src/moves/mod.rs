@@ -8,26 +8,30 @@
 //! |---------------------|---------------|--------------------------|------------------|
 //! | translation         | one box       | `translation.rs`         | `move.f`         |
 //! | regrow              | one box       | `regrow.rs`              | -                |
-//! | hybrid MD           | one box       | `hybridmd.rs`            | - (RASPA3 `hybridmc`) |
+//! | hybrid MC           | one box       | `hybrid_mc.rs`            | - (RASPA3 `hybridmc`) |
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
+//! | reaction            | a random box  | `reaction.rs`            | `reaction.f` (Polat et al. 2024) |
+//! | CFC lambda, hybrid  | a fractional group | `cfc/`     | Brick-CFCMC `lambdamove.f`, `*_hybrid.f` |
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
-//! in the `Ensemble`. The step adjustment towards 50% acceptance is
+//! and the reactions in the `Ensemble`. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
-//! hybrid MD move adjusts its time step (its `TrialMove` `max_step`)
+//! hybrid MC move adjusts its time step (its `TrialMove` `max_step`)
 //! towards 65% acceptance instead. The Metropolis test is `accept.rs`
 //! (`accept.f`).
 
 use crate::system::Ensemble;
 
 pub mod accept;
+pub mod cfc;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
-pub mod hybridmd;
+pub mod hybrid_mc;
+pub mod reaction;
 pub mod regrow;
 pub mod translation;
 pub mod volume_change;
@@ -37,49 +41,65 @@ pub mod volume_change;
 pub const MIN_TRIALS: u64 = 5000;
 
 /// One trial move: its weight in the move selection, its maximum step
-/// (displacement in Angstrom, volume change in Angstrom^3; unused by the
-/// swaps) and its acceptance counts.
+/// and its acceptance counts. The step depends on the move: the
+/// displacement per axis in Angstrom (translation, CFC translation),
+/// the volume change in Angstrom^3 (volume and Gibbs volume changes),
+/// the time step in fs (hybrid MC) and the lambda change (CFC lambda).
+/// The regrow, the swaps, the reactions and the CFC swap and change
+/// moves have no step (0).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrialMove {
     /// The relative weight in the move selection (0: off).
-    pub probability: f64,
+    pub weight: f64,
     /// The maximum step.
     pub max_step: f64,
-    /// Accepted and attempted trials of the run.
+    /// The accepted trials of the run.
     pub accepted: u64,
+    /// The attempted trials of the run.
     pub attempted: u64,
     /// The step adjustments of the run.
     pub adjustments: u64,
-    /// Accepted and attempted trials since the last step adjustment.
-    window: [u64; 2],
+    /// The accepted trials since the last step adjustment.
+    window_accepted: u64,
+    /// The attempted trials since the last step adjustment.
+    window_attempted: u64,
 }
 
 impl TrialMove {
-    pub fn new(probability: f64, max_step: f64) -> TrialMove {
+    /// A move of weight `weight` and maximum step `max_step`, no
+    /// trials yet.
+    pub fn new(weight: f64, max_step: f64) -> TrialMove {
         TrialMove {
-            probability,
+            weight,
             max_step,
             accepted: 0,
             attempted: 0,
             adjustments: 0,
-            window: [0; 2],
+            window_accepted: 0,
+            window_attempted: 0,
         }
+    }
+
+    /// Set the counts of the adjustment window (tests).
+    #[cfg(test)]
+    pub(crate) fn set_window(&mut self, accepted: u64, attempted: u64) {
+        (self.window_accepted, self.window_attempted) = (accepted, attempted);
     }
 
     /// Count one trial.
     pub fn record(&mut self, accepted: bool) {
         self.attempted += 1;
-        self.window[1] += 1;
+        self.window_attempted += 1;
         if accepted {
             self.accepted += 1;
-            self.window[0] += 1;
+            self.window_accepted += 1;
         }
     }
 
     /// Clear the counts, keeping the weight and the step (the start of
     /// the production).
     pub fn reset_counts(&mut self) {
-        *self = TrialMove::new(self.probability, self.max_step);
+        *self = TrialMove::new(self.weight, self.max_step);
     }
 
     /// The accepted fraction of the trials (0 without trials).
@@ -98,11 +118,11 @@ impl TrialMove {
     /// acceptance over `target`, clamped to `[0.5, 2]` and capped at
     /// `cap`, once the window holds more than `min_trials` trials.
     pub fn adjust_towards(&mut self, target: f64, min_trials: u64, cap: f64) {
-        if self.window[1] > min_trials {
-            let acceptance = self.window[0] as f64 / self.window[1] as f64;
+        if self.window_attempted > min_trials {
+            let acceptance = self.window_accepted as f64 / self.window_attempted as f64;
             let factor = (acceptance / target).clamp(0.5, 2.0);
             self.max_step = (factor * self.max_step).min(cap);
-            self.window = [0; 2];
+            (self.window_accepted, self.window_attempted) = (0, 0);
             self.adjustments += 1;
         }
     }
@@ -117,38 +137,55 @@ pub enum Move {
     /// the boxes' probabilities).
     Regrow,
     /// The hybrid Monte Carlo/molecular dynamics move of one box.
-    HybridMd(usize),
+    HybridMc(usize),
+    /// The volume change of one box (NPT).
     VolumeChange(usize),
+    /// The volume exchange between the two boxes (Gibbs).
     GibbsVolumeChange,
+    /// A particle moved to the other box (Gibbs).
     GibbsSwap,
+    /// Reaction `r` of `Ensemble::reactions`, forward or reverse, in a
+    /// random box.
+    Reaction(usize),
+    /// The lambda move of a random fractional group (CFC).
+    CfcLambda,
+    /// The hybrid move (swap or identity change) of a random fractional
+    /// group (CFC).
+    CfcHybrid,
 }
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
-    /// the volume changes, the hybrid MD moves, the Gibbs swap, the
-    /// translations, then the regrows.
+    /// the volume changes, the hybrid MC moves, the Gibbs swap, the
+    /// translations, the regrows, the reactions, then the CFC moves.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
-        let volume = (0..n).map(|b| {
-            (
-                Move::VolumeChange(b),
-                self.systems[b].volume_change.probability,
-            )
-        });
-        let hybrid = (0..n).map(|b| (Move::HybridMd(b), self.systems[b].hybrid_mc.probability));
-        let translation: f64 = self.systems.iter().map(|s| s.translation.probability).sum();
-        let regrow: f64 = self.systems.iter().map(|s| s.regrow.probability).sum();
+        let volume = (0..n).map(|b| (Move::VolumeChange(b), self.systems[b].volume_change.weight));
+        let hybrid = (0..n).map(|b| (Move::HybridMc(b), self.systems[b].hybrid_mc.weight));
+        let translation: f64 = self.systems.iter().map(|s| s.translation.weight).sum();
+        let regrow: f64 = self.systems.iter().map(|s| s.regrow.weight).sum();
         volume
             .chain(hybrid)
-            .chain([(
-                Move::GibbsVolumeChange,
-                self.gibbs_volume_change.probability,
-            )])
+            .chain([(Move::GibbsVolumeChange, self.gibbs_volume_change.weight)])
             .chain([
-                (Move::GibbsSwap, self.gibbs_swap.probability),
+                (Move::GibbsSwap, self.gibbs_swap.weight),
                 (Move::Translation, translation),
                 (Move::Regrow, regrow),
             ])
+            .chain(
+                self.reactions
+                    .iter()
+                    .enumerate()
+                    .map(|(r, reaction)| (Move::Reaction(r), reaction.trial.weight)),
+            )
+            .chain(
+                [
+                    (Move::CfcLambda, self.cfc.lambda_probability),
+                    (Move::CfcHybrid, self.cfc.hybrid_probability),
+                ]
+                .into_iter()
+                .filter(|_| !self.fractionals.is_empty()),
+            )
             .filter(|&(_, p)| p > 0.0)
     }
 
@@ -173,11 +210,22 @@ impl Ensemble {
     pub fn attempt(&mut self, mv: Move) {
         match mv {
             Move::Translation => self.translation(),
+            Move::CfcLambda => {
+                let g = self.select_fractional();
+                self.cfc_lambda(g);
+                self.wang_landau_update(g);
+            }
+            Move::CfcHybrid => {
+                let g = self.select_fractional();
+                self.cfc_hybrid(g);
+                self.wang_landau_update(g);
+            }
             Move::Regrow => self.regrow(),
-            Move::HybridMd(b) => self.hybrid_md(b),
+            Move::HybridMc(b) => self.hybrid_mc(b),
             Move::VolumeChange(b) => self.volume_change(b),
             Move::GibbsVolumeChange => self.gibbs_volume_change(),
             Move::GibbsSwap => self.gibbs_swap(),
+            Move::Reaction(r) => self.reaction(r),
         }
     }
 
@@ -185,7 +233,7 @@ impl Ensemble {
     /// equilibration cycle), each move with the rule of its own file.
     pub fn adjust_steps(&mut self) {
         self.adjust_translation();
-        self.adjust_hybrid_md();
+        self.adjust_hybrid_mc();
         self.adjust_volume_change();
         self.adjust_gibbs_volume_change();
     }
@@ -200,12 +248,20 @@ impl Ensemble {
         }
         self.gibbs_volume_change.reset_counts();
         self.gibbs_swap.reset_counts();
+        for reaction in &mut self.reactions {
+            reaction.trial.reset_counts();
+        }
+        for f in &mut self.fractionals {
+            f.lambda_move.reset_counts();
+            f.swap.reset_counts();
+            f.change.reset_counts();
+        }
     }
 
-    /// Ensure fresh neighbor lists of box `isys` for its translations
-    /// (also the walks of a regrow).
+    /// Ensure fresh neighbor lists of box `isys` for its moves (see
+    /// [`System::list_delta`](crate::system::System::list_delta)).
     fn ensure_list(&mut self, isys: usize) {
-        let delta = self.systems[isys].translation.max_step;
+        let delta = self.systems[isys].list_delta();
         self.systems[isys].ensure_neighbor_list(delta);
     }
 }
@@ -225,17 +281,20 @@ mod tests {
             (6000, 1.0),
         ] {
             let mut m = TrialMove::new(1.0, 0.5);
-            m.window = [accepted, 6000];
+            m.set_window(accepted, 6000);
             m.adjust(10.0);
             assert!((m.max_step - expected).abs() < 1e-12, "{accepted}");
-            assert_eq!((m.window, m.adjustments), ([0; 2], 1));
+            assert_eq!(
+                (m.window_accepted, m.window_attempted, m.adjustments),
+                (0, 0, 1)
+            );
         }
         // Not before the window is full; capped.
         let mut m = TrialMove::new(1.0, 0.5);
-        m.window = [0, MIN_TRIALS];
+        m.set_window(0, MIN_TRIALS);
         m.adjust(10.0);
         assert_eq!(m.max_step, 0.5);
-        m.window = [6000, 6000];
+        m.set_window(6000, 6000);
         m.adjust(0.7);
         assert_eq!(m.max_step, 0.7);
     }
@@ -254,21 +313,25 @@ mod tests {
     #[test]
     fn the_selection_follows_the_normalized_weights() {
         let mut ens = ensemble(&[lj()], &[&[4], &[4]], 10.0, 1.0, 5);
-        ens.systems[0].translation.probability = 1.0;
-        ens.systems[1].translation.probability = 1.0;
-        ens.systems[0].hybrid_mc.probability = 0.5;
-        ens.gibbs_volume_change.probability = 0.5;
-        ens.gibbs_swap.probability = 0.5;
-        ens.systems[1].regrow.probability = 0.5;
+        ens.systems[0].translation.weight = 1.0;
+        ens.systems[1].translation.weight = 1.0;
+        ens.systems[0].hybrid_mc.weight = 0.5;
+        ens.gibbs_volume_change.weight = 0.5;
+        ens.gibbs_swap.weight = 0.5;
+        ens.systems[1].regrow.weight = 0.5;
         let mut counts = [0usize; 5];
         for _ in 0..30_000 {
             match ens.select_move().unwrap() {
                 Move::GibbsVolumeChange => counts[0] += 1,
-                Move::HybridMd(0) => counts[3] += 1,
+                Move::HybridMc(0) => counts[3] += 1,
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
                 Move::Regrow => counts[4] += 1,
-                other @ (Move::VolumeChange(_) | Move::HybridMd(1..)) => {
+                other @ (Move::VolumeChange(_)
+                | Move::HybridMc(1..)
+                | Move::Reaction(_)
+                | Move::CfcLambda
+                | Move::CfcHybrid) => {
                     panic!("{other:?} has no weight")
                 }
             }
@@ -282,7 +345,7 @@ mod tests {
         }
         // No weight, no move.
         let mut none = ensemble(&[lj()], &[&[4]], 10.0, 1.0, 5);
-        none.systems[0].translation.probability = 0.0;
+        none.systems[0].translation.weight = 0.0;
         assert_eq!(none.select_move(), None);
     }
 

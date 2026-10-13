@@ -77,9 +77,97 @@ fn radius_covers_cutoff_and_skin() {
     // A small box caps the radius at half the box.
     let (radius, _) = ensemble(&[argon()], &[&[2]], 23.4, 87.3, 42).systems[0].verlet_policy(0.5);
     assert!((radius - 0.5 * 23.4).abs() < 1e-12, "radius {radius}");
-    // The mix takes the smaller cut-off, so no pair exceeds the max.
-    let mixed = ensemble(&[argon(), xenon()], &[&[1, 1]], 20.0, 200.0, 1);
-    assert_eq!(mixed.systems[0].max_cutoff(), 8.5);
+    // The mix takes the mean of the two cut-offs (8.75 A), which never
+    // exceeds the larger pure one: the max is xenon's 9 A.
+    let mut xe = xenon();
+    xe.force_field = crate::potentials::ForceField::lennard_jones(229.0, 4.1, 9.0);
+    let mixed = ensemble(&[argon(), xe], &[&[1, 1]], 20.0, 200.0, 1);
+    let sys = &mixed.systems[0];
+    assert_eq!(sys.pair_potentials.pair(0, 1).cutoff(), 8.75);
+    assert_eq!(sys.max_cutoff(), 9.0);
+}
+
+#[test]
+fn the_input_skin_is_a_lower_bound_of_the_monte_carlo_skin() {
+    // Argon (cut-off 8.5 A) in a 60 A box, displacements of 0.5 A: the
+    // policy's own skin is 7 sqrt(3) 0.5 = 6.06 A. A smaller input skin
+    // changes nothing, a larger one widens the list.
+    let mut ens = ensemble(&[argon()], &[&[2]], 60.0, 87.3, 42);
+    let sys = &mut ens.systems[0];
+    let own = sys.verlet_policy(0.5);
+    assert!((own.0 - 8.5 - 7.0 * SQRT_3 * 0.5).abs() < 1e-12);
+    sys.neighbor_skin = Some(1.0);
+    assert_eq!(sys.verlet_policy(0.5), own);
+    sys.neighbor_skin = Some(9.0);
+    let (radius, threshold) = sys.verlet_policy(0.5);
+    assert!((radius - (8.5 + 9.0)).abs() < 1e-12, "radius {radius}");
+    assert!(threshold > own.1);
+    // Molecular dynamics takes the skin as it is.
+    sys.md_skin = Some(1.0);
+    assert_eq!(sys.verlet_policy(0.5), (9.5, 0.5));
+}
+
+#[test]
+fn the_md_skin_rebuilds_on_the_net_displacement() {
+    // Argon (cut-off 8.5 A) in a 60 A box with the molecular dynamics
+    // skin: the radius is the cut-off plus the skin, the threshold half
+    // the skin; a small box caps the skin at half the box.
+    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
+    jitter(&mut ens, &mut Mt::new(17), 2.0);
+    let sys = &mut ens.systems[0];
+    sys.md_skin = Some(MD_SKIN);
+    assert_eq!(sys.verlet_policy(0.5), (8.5 + MD_SKIN, 0.5 * MD_SKIN));
+    assert_eq!(VerletList::md_policy(8.5, [20.0; 3], MD_SKIN), (10.0, 0.75));
+    sys.ensure_neighbor_list(0.0);
+    let rebuilds = sys.verlet.rebuilds;
+    // A particle rattling 0.9 A back and forth: its path grows far past
+    // the threshold of 1 A, its net displacement never does.
+    let bl = sys.box_.length();
+    for k in 0..50 {
+        let shift = if k % 2 == 0 { 0.9 } else { -0.9 };
+        let p = &mut sys.particles[0];
+        p.position[0] += shift;
+        crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+        sys.note_net_drift();
+        sys.ensure_neighbor_list(0.0);
+        assert_eq!(sys.verlet.rebuilds, rebuilds, "rattle {k}");
+    }
+    // Back at the start, 1.1 A net away: the list rebuilds.
+    let p = &mut sys.particles[0];
+    p.position[0] += 1.1;
+    crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+    sys.note_net_drift();
+    sys.ensure_neighbor_list(0.0);
+    assert_eq!(sys.verlet.rebuilds, rebuilds + 1);
+}
+
+#[test]
+fn a_molecular_dynamics_box_keeps_a_half_list() {
+    // With the MD skin the list holds every pair once (`j > i`); the
+    // pair walk still finds every pair, and a probe walks the grid.
+    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
+    jitter(&mut ens, &mut Mt::new(17), 2.0);
+    let sys = &mut ens.systems[0];
+    sys.md_skin = Some(MD_SKIN);
+    sys.ensure_neighbor_list(0.0);
+    let radius = sys.verlet_policy(0.0).0;
+    assert!(sys.verlet.valid && sys.verlet.half);
+    for i in 0..sys.npart() {
+        let mut listed = sys.verlet.neighbors_of(i).to_vec();
+        listed.sort_unstable();
+        let above: Vec<u32> = brute_neighbors(sys, i, radius)
+            .into_iter()
+            .filter(|&j| j as usize > i)
+            .collect();
+        assert_eq!(listed, above, "particle {i}");
+    }
+    assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
+    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
+    let (vir, upot) = sys.energy_full_scan();
+    let (v, u) = sys.etot(1.0, WalkMode::Auto);
+    assert!((u - upot).abs() < 1e-9 * upot.abs(), "{u} vs {upot}");
+    assert!((v - vir).abs() < 1e-9 * vir.abs(), "{v} vs {vir}");
+    assert_probe_exact(sys, sys.particles[3].position, Some(3), "probe");
 }
 
 #[test]
@@ -427,9 +515,9 @@ fn check_after_move(
     }
     if rescaled {
         assert_eq!(v.valid, valid, "{what}: a rescale never invalidates");
-        let df = sys.box_.length()[0] / bl[0];
+        let step_scale = sys.box_.length()[0] / bl[0];
         assert!(
-            (v.volume_scale_since_rebuild - scale * df).abs() < 1e-12,
+            (v.volume_scale_since_rebuild - scale * step_scale).abs() < 1e-12,
             "{what}"
         );
         cov.folds += 1;
@@ -486,7 +574,7 @@ fn trajectory(
         ens.systems[b].ensure_neighbor_list(0.5);
     }
     ens.systems[0].volume_change.max_step = 600.0;
-    ens.systems[0].pressure = crate::units::pressure_pa_to_kelvin_per_a3(1.0e5);
+    ens.systems[0].external_pressure = crate::units::pressure_pa_to_kelvin_per_a3(1.0e5);
     ens.gibbs_volume_change.max_step = 600.0;
     let mut cov = Coverage::default();
     let mut rng = Mt::new(seed.rotate_left(7) | 1);

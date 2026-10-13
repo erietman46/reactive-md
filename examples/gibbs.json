@@ -5,26 +5,40 @@
   "ExternalTemperature": 110.0,
   "NumberOfCycles": 10000,
   "NumberOfEquilibrationCycles": 5000,
-  "InitializeFromScratch": true,
-  "FinalCoordinateFile": "coordnew.pdb",
-  "TrajectoryFile": "traject.pdb",
-  "WriteWidom": true,
-  "WriteDensityHistogram": true,
-  "GibbsVolumeChangeProbability": 0.05,
-  "GibbsMaximumVolumeChange": 2000.0,
-  "GibbsSwapProbability": 1.0,
+  "Output": {
+    "FinalCoordinateFile": "coordnew.pdb",
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": {
+      "Frequency": 1,
+      "File": "traject.pdb"
+    }
+  },
+  "Sampling": {
+    "Widom": {},
+    "DensityHistogram": {}
+  },
   "Systems": [
     {
       "BoxLengths": [30.0, 30.0, 30.0],
-      "TranslationProbability": 0.5,
-      "MaximumDisplacement": 2.0
+      "Translation": {
+        "Probability": 0.5,
+        "MaximumDisplacement": 2.0
+      }
     },
     {
       "BoxLengths": [30.0, 30.0, 30.0],
-      "TranslationProbability": 0.5,
-      "MaximumDisplacement": 2.0
+      "Translation": {
+        "Probability": 0.5,
+        "MaximumDisplacement": 2.0
+      }
     }
   ],
+  "GibbsVolumeChange": {
+    "Probability": 0.05,
+    "MaximumChange": 2000.0
+  },
+  "GibbsSwap": { "Probability": 1.0 },
   "Components": [
     {
       "Name": "Ar",

@@ -6,16 +6,23 @@
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfEquilibrationCycles": 250,
-  "AdjustMoveSizes": false,
-  "MaxWalkLevel": "List",
-  "InitializeFromScratch": true,
-  "TrajectoryFrequency": 10,
-  "WriteWidom": true,
+  "NeighborList": { "MaxWalkLevel": "List" },
+  "MonteCarlo": { "AdjustMoveSizes": false },
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 1 },
+    "ProductionSamples": { "Frequency": 1 },
+    "Trajectory": { "Frequency": 10 }
+  },
+  "Sampling": {
+    "Widom": {}
+  },
   "Systems": [
     {
       "BoxLengths": [30.24, 30.24, 30.24],
-      "TranslationProbability": 1.0,
-      "MaximumDisplacement": 0.15
+      "Translation": {
+        "Probability": 1.0,
+        "MaximumDisplacement": 0.15
+      }
     }
   ],
   "Components": [

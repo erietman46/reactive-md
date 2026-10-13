@@ -60,9 +60,13 @@ impl RunStatus {
 /// the last completed cycle after a failure, see `Checkpoint`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunEnd {
+    /// How the run ended.
     pub status: RunStatus,
+    /// The equilibration cycles completed.
     pub equilibration_cycles: usize,
+    /// The production cycles completed.
     pub production_cycles: usize,
+    /// The cycle of the final state, counted over the whole run.
     pub final_state_cycle: usize,
 }
 

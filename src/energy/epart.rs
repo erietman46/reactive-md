@@ -3,14 +3,16 @@
 
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_probe;
+use crate::potentials::PairPotential;
 use crate::system::System;
 use crate::system::distance2;
 
 impl System {
     /// The virial and energy `(vir, upot)` of a particle of species
     /// `probe_species` at `position`, without the particle `exclude`
-    /// (itself; `None` for a test insertion). [`WalkMode::Auto`] needs
-    /// fresh lists ([`System::ensure_neighbor_list`]).
+    /// (itself; `None` for a test insertion), with the whole particles
+    /// and (scaled) the fractional ones. [`WalkMode::Auto`] needs fresh
+    /// lists ([`System::ensure_neighbor_list`]).
     pub fn epart(
         &self,
         position: [f64; 3],
@@ -18,11 +20,46 @@ impl System {
         probe_species: usize,
         mode: WalkMode,
     ) -> (f64, f64) {
+        let (vir, upot) = self.epart_wholes(position, exclude, probe_species, mode);
+        if self.fractional.is_empty() {
+            return (vir, upot);
+        }
+        let (v, u) = self.fractional_terms(position, probe_species, 1.0, &[]);
+        (vir + v, upot + u)
+    }
+
+    /// [`System::epart`] with the whole particles only.
+    pub(crate) fn epart_wholes(
+        &self,
+        position: [f64; 3],
+        exclude: Option<usize>,
+        probe_species: usize,
+        mode: WalkMode,
+    ) -> (f64, f64) {
+        self.probe_wholes(position, exclude, probe_species, mode, |k, r2| {
+            k.virial_energy(r2)
+        })
+    }
+
+    /// The virial and energy `(vir, upot)` of a probe of species
+    /// `probe_species` at `position` with the whole particles but
+    /// `exclude`, each pair from `kernel(pair kernel, r^2)`. Inlined
+    /// with its kernel: the walk of [`System::epart_wholes`] and of the
+    /// scaled probes of the CFC moves.
+    #[inline]
+    pub(crate) fn probe_wholes(
+        &self,
+        position: [f64; 3],
+        exclude: Option<usize>,
+        probe_species: usize,
+        mode: WalkMode,
+        kernel: impl Fn(&PairPotential, f64) -> (f64, f64),
+    ) -> (f64, f64) {
         let mut upot = 0.0;
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let table = &self.pair_potentials[probe_species];
+        let table = self.pair_potentials.row(probe_species);
 
         walk_probe!(
             self,
@@ -32,7 +69,7 @@ impl System {
             crate::neighbors::ListKind::Pair,
             |j, p| {
                 let r2 = distance2(p.position, position, bx);
-                let (dvir, dupot) = table[p.species].virial_energy(r2);
+                let (dvir, dupot) = kernel(&table[p.species], r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -45,9 +82,9 @@ impl System {
 #[cfg(test)]
 mod tests {
     use crate::neighbors::{ListKind, WalkLevel, WalkMode};
-    use crate::potentials::{ForceField, LennardJones, WangFrenkel};
+    use crate::potentials::{LennardJones, WangFrenkel};
+    use crate::system::Ensemble;
     use crate::system::testing::*;
-    use crate::system::{Component, Ensemble};
     use rand::RngExt;
     use rand_mt::Mt;
 
@@ -82,7 +119,7 @@ mod tests {
         // its entry is the kernel of the component's force field.
         let s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
         assert_eq!(
-            s.systems[0].pair_potentials[0][0],
+            *s.systems[0].pair_potentials.pair(0, 0),
             s.components[0].force_field.kernel()
         );
     }
@@ -90,11 +127,7 @@ mod tests {
     #[test]
     fn wang_frenkel_pairs_are_seen_by_epart() {
         // An ensemble whose single species is Wang-Frenkel argon.
-        let component = Component {
-            name: "Ar".to_string(),
-            mass: 39.948,
-            force_field: ForceField::wang_frenkel(119.8, 3.405, 6.0),
-        };
+        let component = wf_argon();
         let mut s = Ensemble::new(&[[20.0; 3]], 1.0, 1, std::slice::from_ref(&component));
         s.systems[0].add_particle(component.make_particle([0.0; 3], 0));
 
@@ -254,9 +287,9 @@ mod tests {
                     rng.random::<f64>() * bl[2],
                 ];
                 let sys = &ens.systems[0];
-                // The grid level is only forcible where a grid exists
-                // (the small boxes disable the list before building
-                // one); Auto there is the full-scan fallback.
+                // Auto walks the cell grid where one exists and falls
+                // back to the full scan in the small boxes (no list or
+                // grid there); either way it matches the full scan.
                 let (v_c, u_c) = sys.epart(position, None, 0, WalkMode::Auto);
                 let (v_f, u_f) = sys.epart(position, None, 0, WalkMode::FullScan);
                 assert!(

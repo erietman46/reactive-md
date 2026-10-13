@@ -1,7 +1,7 @@
 //! The files of a run, written as it goes: the row tables
 //! (`samples.equilibration.csv` during the equilibration cycles,
 //! `samples.production.csv` during the production) and the movie file
-//! (`OutputFormat` CSV or Both), and `output.h5` (HDF5 or Both).
+//! (`Output.Format` CSV or Both), and `output.h5` (HDF5 or Both).
 //!
 //! Every table belongs to a stage: its path is `<stage>/<name>`, written
 //! as `<name>.<stage>.csv` and the `<stage>/<name>` group of `output.h5`.
@@ -33,16 +33,16 @@
 //!   box<k>                  a state (below): the boxes the run starts from
 //! equilibration
 //!   samples                 one 1-D dataset per column, one value per row
-//!   averages widom radial radial_long density_histogram nemd_profile nemd
+//!   averages widom radial radial_long density_histogram diffusion lambda cfc nemd_profile nemd
 //!                           one 1-D dataset per column
 //!   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A
-//!                           box_z_A, npart; per particle of every frame: x_A
+//!                           box_z_A, particles; per particle of every frame: x_A
 //!                           y_A z_A image_x image_y image_z species
 //!   final_state/box<k>      a state: the boxes the equilibration ends in
 //! production                the same, without final_state
 //! final_state/box<k>        a state: the boxes the run ends in
 //!
-//! a state: attrs box_length_A [x, y, z], npart; per particle name, x_A
+//! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
 //! final_state of a Kick run, per particle also: coordination_running,
@@ -54,9 +54,8 @@
 
 use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
-use crate::neighbors::WalkMode;
 use crate::simulation::status::RunEnd;
-use crate::system::{Ensemble, Particle};
+use crate::system::{Configuration, Ensemble};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -163,7 +162,7 @@ const TRAJECTORY: [(&str, bool); 12] = [
     ("box_x_A", false),
     ("box_y_A", false),
     ("box_z_A", false),
-    ("npart", true),
+    ("particles", true),
     ("x_A", false),
     ("y_A", false),
     ("z_A", false),
@@ -172,6 +171,16 @@ const TRAJECTORY: [(&str, bool); 12] = [
     ("image_z", true),
     ("species", true),
 ];
+
+/// The offsets of the trajectory datasets of a box in [`TRAJECTORY`]:
+/// the cycle, the first of the three box edges, the particle count, the
+/// first of the three positions and of the three images, the species.
+const TRAJ_CYCLE: usize = 0;
+const TRAJ_BOX: usize = 1;
+const TRAJ_PARTICLES: usize = 4;
+const TRAJ_POSITION: usize = 5;
+const TRAJ_IMAGE: usize = 8;
+const TRAJ_SPECIES: usize = 11;
 
 impl Pending {
     fn new(integer: bool) -> Pending {
@@ -207,6 +216,8 @@ pub struct Output {
     /// The movie file of every box and the unwrapped flag.
     movie: Option<(Vec<TrajectoryFile>, bool)>,
     h5: Option<H5>,
+    /// Whether the run writes CSV files (the end-of-stage tables too).
+    csv: bool,
     /// The boxes the equilibration ended in, written by `finish`: the
     /// HDF5 appends all come before any group created in the open file.
     equilibration_end: Option<State>,
@@ -214,7 +225,9 @@ pub struct Output {
 
 /// What a run writes as it goes.
 pub struct OutputSpec<'a> {
+    /// Whether the run writes CSV files (and the movie file).
     pub csv: bool,
+    /// Whether the run writes `output.h5`.
     pub hdf5: bool,
     /// The row tables: path (`<stage>/<name>`) and columns.
     pub tables: Vec<(&'static str, Table)>,
@@ -282,6 +295,7 @@ impl Output {
             tables,
             movie,
             h5,
+            csv: spec.csv,
             equilibration_end: None,
         }
     }
@@ -339,7 +353,7 @@ impl Output {
             AttrValue::String(env!("CARGO_PKG_VERSION").to_string()),
         )?;
         drop(initial);
-        write_status(&root, "running", "", [0, 0, 0])?;
+        write_status(&root, None)?;
         drop(root);
         Ok(H5 {
             file,
@@ -394,11 +408,7 @@ impl Output {
                         }
                     })
                     .collect();
-                let names: Vec<String> = sys
-                    .particles
-                    .iter()
-                    .map(|p| ens.components[p.species].name.clone())
-                    .collect();
+                let names = ens.particle_names(sys);
                 movie
                     .write_frame(bl, &positions, &names)
                     .unwrap_or_else(|e| panic!("{e}"));
@@ -412,19 +422,25 @@ impl Output {
             let start = h5.trajectory[s].expect("the trajectory is on");
             for sys in &ens.systems {
                 let first = start + sys.id * TRAJECTORY.len();
-                h5.push(first, cycle as f64);
+                h5.push(first + TRAJ_CYCLE, cycle as f64);
                 for (k, &l) in sys.box_.length().iter().enumerate() {
-                    h5.push(first + 1 + k, l);
+                    h5.push(first + TRAJ_BOX + k, l);
                 }
-                h5.push(first + 4, sys.npart() as f64);
+                h5.push(first + TRAJ_PARTICLES, sys.npart() as f64);
                 for k in 0..3 {
-                    h5.extend(first + 5 + k, sys.particles.iter().map(|p| p.position[k]));
                     h5.extend(
-                        first + 8 + k,
+                        first + TRAJ_POSITION + k,
+                        sys.particles.iter().map(|p| p.position[k]),
+                    );
+                    h5.extend(
+                        first + TRAJ_IMAGE + k,
                         sys.particles.iter().map(|p| f64::from(p.image[k])),
                     );
                 }
-                h5.extend(first + 11, sys.particles.iter().map(|p| p.species as f64));
+                h5.extend(
+                    first + TRAJ_SPECIES,
+                    sys.particles.iter().map(|p| p.species as f64),
+                );
             }
             h5.flush_if_full();
         }
@@ -447,7 +463,7 @@ impl Output {
     /// # Panics
     ///
     /// If writing fails.
-    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], csv: bool, end: &RunEnd) {
+    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], end: &RunEnd) {
         for table in self.tables {
             if let Some(mut f) = table.csv {
                 f.flush()
@@ -455,7 +471,7 @@ impl Output {
             }
         }
         drop(self.movie);
-        if csv {
+        if self.csv {
             for (name, table) in tables {
                 let path = csv_path(name);
                 let mut f = BufWriter::new(
@@ -475,16 +491,7 @@ impl Output {
                 }
                 write_state(&root, &State::of(ens), "final_state")?;
                 write_final_coordination(&root, ens)?;
-                write_status(
-                    &root,
-                    end.status.name(),
-                    end.status.message(),
-                    [
-                        end.equilibration_cycles,
-                        end.production_cycles,
-                        end.final_state_cycle,
-                    ],
-                )?;
+                write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;
                     if let Some((column, labels)) = &table.labels {
@@ -524,11 +531,11 @@ fn write_state(
     group: &str,
 ) -> Result<(), hdf5_pure::Error> {
     root.create_group(group)?;
-    for (b, (length, particles)) in state.boxes.iter().enumerate() {
+    for (b, (length, particles)) in state.configuration.boxes.iter().enumerate() {
         let path = format!("{group}/box{}", b + 1);
         let group = root.create_group(&path)?;
         group.set_attr("box_length_A", AttrValue::F64Array(length.to_vec()))?;
-        group.set_attr("npart", AttrValue::U64(particles.len() as u64))?;
+        group.set_attr("particles", AttrValue::U64(particles.len() as u64))?;
         drop(group);
         let names: Vec<&str> = particles
             .iter()
@@ -569,27 +576,24 @@ fn write_state(
 }
 
 /// Set the status attributes of the root group: `status` (`running`
-/// while the run writes the file, then `completed`, `interrupted` or
-/// `failed`), `status_message` (the reason or the error) and the
-/// `cycles`: the equilibration and the production cycles completed, and
-/// the cycle of the final state.
-fn write_status(
-    root: &hdf5_pure::Group,
-    status: &str,
-    message: &str,
-    cycles: [usize; 3],
-) -> Result<(), hdf5_pure::Error> {
+/// while the run writes the file, `end` `None`; then `completed`,
+/// `interrupted` or `failed`), `status_message` (the reason or the
+/// error) and the cycles: the equilibration and the production cycles
+/// completed, and the cycle of the final state (0 while running).
+fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf5_pure::Error> {
+    let (status, message) = end.map_or(("running", ""), |e| (e.status.name(), e.status.message()));
+    let cycle = |f: fn(&RunEnd) -> usize| AttrValue::U64(end.map_or(0, f) as u64);
     root.set_attr("status", AttrValue::String(status.to_string()))?;
     root.set_attr("status_message", AttrValue::String(message.to_string()))?;
     root.set_attr(
         "equilibration_cycles_completed",
-        AttrValue::U64(cycles[0] as u64),
+        cycle(|e| e.equilibration_cycles),
     )?;
     root.set_attr(
         "production_cycles_completed",
-        AttrValue::U64(cycles[1] as u64),
+        cycle(|e| e.production_cycles),
     )?;
-    root.set_attr("final_state_cycle", AttrValue::U64(cycles[2] as u64))
+    root.set_attr("final_state_cycle", cycle(|e| e.final_state_cycle))
 }
 
 /// Add the coordination check of a Kick run to `final_state/box<k>`:
@@ -606,8 +610,7 @@ fn write_final_coordination(
     }
     for (b, sys) in ens.systems.iter().enumerate() {
         let path = format!("final_state/box{}", b + 1);
-        let running: Vec<f64> = sys.particles.iter().map(|p| p.cn_old).collect();
-        let full = sys.coordination_counts(WalkMode::FullScan, 1.0);
+        let (running, full) = sys.coordination_check();
         let diff: Vec<f64> = running.iter().zip(&full).map(|(r, f)| r - f).collect();
         for (name, values) in [
             ("coordination_running", &running),
@@ -628,7 +631,7 @@ fn write_final_coordination(
 struct State {
     names: Vec<String>,
     md: bool,
-    boxes: Vec<([f64; 3], Vec<Particle>)>,
+    configuration: Configuration,
 }
 
 impl State {
@@ -636,11 +639,7 @@ impl State {
         State {
             names: ens.components.iter().map(|c| c.name.clone()).collect(),
             md: ens.md,
-            boxes: ens
-                .systems
-                .iter()
-                .map(|s| (s.box_.length(), s.particles.clone()))
-                .collect(),
+            configuration: ens.configuration(),
         }
     }
 }
@@ -653,11 +652,7 @@ impl State {
 pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
     for sys in &ens.systems {
         let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
-        let names: Vec<String> = sys
-            .particles
-            .iter()
-            .map(|p| ens.components[p.species].name.clone())
-            .collect();
+        let names = ens.particle_names(sys);
         let path = coord_file(file, sys.id, ens.nbox());
         crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -668,6 +663,17 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    fn the_trajectory_offsets_name_their_datasets() {
+        let name = |k: usize| TRAJECTORY[k].0;
+        assert_eq!(name(TRAJ_CYCLE), "cycle");
+        assert_eq!(name(TRAJ_BOX), "box_x_A");
+        assert_eq!(name(TRAJ_PARTICLES), "particles");
+        assert_eq!(name(TRAJ_POSITION), "x_A");
+        assert_eq!(name(TRAJ_IMAGE), "image_x");
+        assert_eq!(name(TRAJ_SPECIES), "species");
+    }
 
     #[test]
     fn a_two_box_run_writes_one_movie_per_box() {

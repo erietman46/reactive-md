@@ -74,6 +74,11 @@ pub struct System {
     /// rebuilds. A molecular dynamics run keeps its fixed skin instead
     /// ([`System::md_skin`]).
     pub hybrid_drift: f64,
+    /// The neighbor-list skin in Angstrom the input sets
+    /// (`NeighborList.Skin`): the lower bound of the skin of a
+    /// MonteCarlo run (see [`System::verlet_policy`]); `None`: the
+    /// policy's own.
+    pub neighbor_skin: Option<f64>,
     /// The neighbor-list skin in Angstrom of a molecular dynamics run
     /// (`None`: MonteCarlo, the hybrid move included). It sets the list
     /// policy ([`System::verlet_policy`]) and the time steps track the
@@ -135,6 +140,7 @@ impl System {
             cn_touched: Vec::new(),
             force: Vec::new(),
             hybrid_drift: 0.0,
+            neighbor_skin: None,
             md_skin: None,
             external_pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),

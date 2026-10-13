@@ -6,8 +6,8 @@
   "RandomSeed": 42,
   "NumberOfCycles": 1250,
   "NumberOfEquilibrationCycles": 250,
-  "MaxWalkLevel": "List",
   "InitializeFromScratch": true,
+  "NeighborList": { "MaxWalkLevel": "List" },
   "MonteCarlo": { "AdjustMoveSizes": false },
   "Output": {
     "EquilibrationSamples": { "Frequency": 1 },

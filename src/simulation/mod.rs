@@ -30,6 +30,7 @@ use crate::io::table::Table;
 use crate::moves::TrialMove;
 use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau, WangLandauState};
 use crate::moves::reaction::Reaction;
+use crate::neighbors::MD_SKIN;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
 use crate::system::{Configuration, Ensemble, System};
@@ -56,7 +57,8 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let temperature = input.external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
-        sys.max_walk_level = input.max_walk_level;
+        sys.max_walk_level = input.neighbor_list.max_walk_level;
+        sys.neighbor_skin = input.neighbor_list.skin;
         sys.external_pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
         let weight = |p: Option<f64>| p.unwrap_or(0.0);
         sys.translation = TrialMove::new(
@@ -386,7 +388,7 @@ impl Dynamics {
             crate::sampling::nemd::check_box(ens.systems[0].box_.length());
         }
         for sys in &mut ens.systems {
-            sys.md_skin = Some(md.neighbor_skin);
+            sys.md_skin = Some(input.neighbor_list.skin.unwrap_or(MD_SKIN));
             sys.compute_forces();
         }
         Dynamics {

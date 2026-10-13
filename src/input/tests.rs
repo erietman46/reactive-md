@@ -85,7 +85,8 @@ fn a_minimal_input_takes_every_default() {
     assert_eq!(input.ensemble, EnsembleKind::Nvt);
     assert_eq!(input.random_seed, None);
     assert!(input.adjust_move_sizes() && input.initialize_from_scratch);
-    assert_eq!(input.max_walk_level, WalkLevel::List);
+    assert_eq!(input.neighbor_list.max_walk_level, WalkLevel::List);
+    assert_eq!(input.neighbor_list.skin, None);
     assert_eq!(input.output.format, OutputFormat::Both);
     assert_eq!(input.sampling.averages.frequency, 1);
     assert_eq!(input.output.print_frequency, 10_000);
@@ -146,14 +147,14 @@ fn a_minimal_input_takes_every_default() {
 #[test]
 fn enum_values_ignore_case() {
     let s = settings(&nvt_with(
-        r#"{ "Ensemble": "nvt", "Output": { "Format": "csv" }, "MaxWalkLevel": "full-scan", "SimulationType": "montecarlo" }"#,
+        r#"{ "Ensemble": "nvt", "Output": { "Format": "csv" }, "NeighborList": { "MaxWalkLevel": "full-scan" }, "SimulationType": "montecarlo" }"#,
     ));
     assert_eq!(s.input.output.format, OutputFormat::Csv);
-    assert_eq!(s.input.max_walk_level, WalkLevel::FullScan);
+    assert_eq!(s.input.neighbor_list.max_walk_level, WalkLevel::FullScan);
     for bad in [
         r#"{ "Ensemble": "NVZ" }"#,
         r#"{ "Output": { "Format": "NetCDF" } }"#,
-        r#"{ "MaxWalkLevel": "Cells" }"#,
+        r#"{ "NeighborList": { "MaxWalkLevel": "Cells" } }"#,
     ] {
         assert!(
             serde_json::from_str::<SimulationInput>(&nvt_with(bad)).is_err(),
@@ -481,10 +482,7 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
     let s = settings(MD);
     assert_eq!(s.input.ensemble, EnsembleKind::Nve);
     let md = s.input.molecular_dynamics.as_ref().unwrap();
-    assert_eq!(
-        (md.time_step, md.equilibration_dt(), md.neighbor_skin),
-        (1.0, 1.0, crate::neighbors::MD_SKIN)
-    );
+    assert_eq!((md.time_step, md.equilibration_dt()), (1.0, 1.0));
     let block = r#""MolecularDynamics": { "TimeStep": 1.0 },"#;
     let with = |inner: &str| MD.replace(block, &format!(r#""MolecularDynamics": {inner},"#));
     for (text, needle) in [
@@ -498,8 +496,11 @@ fn molecular_dynamics_runs_nve_and_needs_a_time_step() {
             "Error EquilibrationTimeStep !!!",
         ),
         (
-            with(r#"{ "TimeStep": 1.0, "NeighborSkin": 0.0 }"#),
-            "Error NeighborSkin !!!",
+            MD.replace(
+                block,
+                &format!(r#"{block} "NeighborList": {{ "Skin": 0.0 }},"#),
+            ),
+            "Error NeighborList.Skin !!! Must be positive",
         ),
         (
             with(r#"{ "TimeStep": 1.0, "EquilibrationThermostat": { "TimeConstant": 0.0 } }"#),

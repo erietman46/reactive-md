@@ -11,7 +11,8 @@ use crate::system::{Particle, System};
 impl System {
     /// The pair-list policy `(radius, threshold)`: the skin policy of a
     /// molecular dynamics run ([`System::md_skin`]), else the one for
-    /// trial displacements of at most `delta` per axis.
+    /// trial displacements of at most `delta` per axis with the skin of
+    /// the input as a lower bound ([`System::neighbor_skin`]).
     pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
         self.list_policy(self.max_cutoff(), delta)
     }
@@ -22,7 +23,7 @@ impl System {
         let bl = self.box_.length();
         match self.md_skin {
             Some(skin) => VerletList::md_policy(rcut, bl, skin),
-            None => VerletList::policy(rcut, bl, delta),
+            None => VerletList::policy(rcut, bl, delta, self.neighbor_skin),
         }
     }
 
@@ -113,15 +114,18 @@ impl System {
 
 impl VerletList {
     /// The policy `(radius, threshold)` for a cut-off `rcut` in a box of
-    /// edges `bl` and trial displacements of at most `delta` per axis: the
-    /// threshold is [`SKIN_MOVES`] full-size moves, capped so the radius
-    /// `rcut + 2 * threshold + sqrt(3) * delta` stays within half the
-    /// shortest edge.
-    pub fn policy(rcut: f64, bl: [f64; 3], delta: f64) -> (f64, f64) {
+    /// edges `bl` and trial displacements of at most `delta` per axis:
+    /// the threshold is [`SKIN_MOVES`] full-size moves, or more when the
+    /// skin `skin` (the radius minus the cut-off) asks for a larger
+    /// radius, capped so the radius `rcut + 2 * threshold + sqrt(3) *
+    /// delta` stays within half the shortest edge.
+    pub fn policy(rcut: f64, bl: [f64; 3], delta: f64, skin: Option<f64>) -> (f64, f64) {
         let tmax = SQRT_3 * delta;
         let shortest = bl.into_iter().fold(f64::INFINITY, f64::min);
         let cap = ((0.5 * shortest - rcut - tmax) / 2.0).max(0.0);
-        let threshold = (SKIN_MOVES * tmax).min(cap);
+        let moves = SKIN_MOVES * tmax;
+        let wanted = skin.map_or(moves, |s| moves.max(0.5 * (s - tmax)));
+        let threshold = wanted.min(cap);
         (rcut + 2.0 * threshold + tmax, threshold)
     }
 

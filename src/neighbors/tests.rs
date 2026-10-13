@@ -88,6 +88,26 @@ fn radius_covers_cutoff_and_skin() {
 }
 
 #[test]
+fn the_input_skin_is_a_lower_bound_of_the_monte_carlo_skin() {
+    // Argon (cut-off 8.5 A) in a 60 A box, displacements of 0.5 A: the
+    // policy's own skin is 7 sqrt(3) 0.5 = 6.06 A. A smaller input skin
+    // changes nothing, a larger one widens the list.
+    let mut ens = ensemble(&[argon()], &[&[2]], 60.0, 87.3, 42);
+    let sys = &mut ens.systems[0];
+    let own = sys.verlet_policy(0.5);
+    assert!((own.0 - 8.5 - 7.0 * SQRT_3 * 0.5).abs() < 1e-12);
+    sys.neighbor_skin = Some(1.0);
+    assert_eq!(sys.verlet_policy(0.5), own);
+    sys.neighbor_skin = Some(9.0);
+    let (radius, threshold) = sys.verlet_policy(0.5);
+    assert!((radius - (8.5 + 9.0)).abs() < 1e-12, "radius {radius}");
+    assert!(threshold > own.1);
+    // Molecular dynamics takes the skin as it is.
+    sys.md_skin = Some(1.0);
+    assert_eq!(sys.verlet_policy(0.5), (9.5, 0.5));
+}
+
+#[test]
 fn the_md_skin_rebuilds_on_the_net_displacement() {
     // Argon (cut-off 8.5 A) in a 60 A box with the molecular dynamics
     // skin: the radius is the cut-off plus the skin, the threshold half

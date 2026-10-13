@@ -78,10 +78,6 @@ fn wang_landau_flatness() -> f64 {
     0.2
 }
 
-fn neighbor_skin() -> f64 {
-    crate::neighbors::MD_SKIN
-}
-
 fn print_frequency() -> usize {
     10_000
 }
@@ -143,10 +139,9 @@ pub struct SimulationInput {
     /// wall clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub random_seed: Option<u32>,
-    /// The fastest neighbor walk the run may use: `List` (the default),
-    /// `Grid` or `FullScan` (no list or grid is built).
+    /// The neighbor walks and lists of the run. Absent: its defaults.
     #[serde(default)]
-    pub max_walk_level: WalkLevel,
+    pub neighbor_list: NeighborListInput,
     /// Build the initial configuration (default `true`); `false` reads it
     /// from `RestartFile`.
     #[serde(default = "yes")]
@@ -201,6 +196,24 @@ pub struct SimulationInput {
     pub components: Vec<ComponentInput>,
 }
 
+/// The neighbor walks and the Verlet lists of a run.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct NeighborListInput {
+    /// The fastest neighbor walk the run may use: `List` (the default),
+    /// `Grid` or `FullScan` (no list or grid is built).
+    #[serde(default)]
+    pub max_walk_level: WalkLevel,
+    /// The skin of the Verlet lists in Angstrom: a list holds the pairs
+    /// within the cut-off plus the skin. Molecular dynamics: absent 2,
+    /// a rebuild once a particle is half the skin away from its
+    /// position at the last rebuild. MonteCarlo: at least `7 sqrt(3)
+    /// MaximumDisplacement` (the rebuild after three full-size moves,
+    /// following the adjusted displacement), absent that minimum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<f64>,
+}
+
 /// The settings of a molecular dynamics run.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
@@ -211,12 +224,6 @@ pub struct MolecularDynamicsInput {
     /// `TimeStep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equilibration_time_step: Option<f64>,
-    /// The neighbor-list skin in Angstrom: the list holds the pairs
-    /// within the cut-off plus the skin and rebuilds once a particle is
-    /// half the skin away from its position at the last rebuild.
-    /// Default 2.
-    #[serde(default = "neighbor_skin")]
-    pub neighbor_skin: f64,
     /// The SVR thermostat of an NVT run after every time step (an error
     /// in NVE). Absent: its defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -793,6 +800,11 @@ impl SimulationInput {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
         self.validate_dynamics()?;
+        if let Some(skin) = self.neighbor_list.skin
+            && !(skin.is_finite() && skin > 0.0)
+        {
+            return Err("Error NeighborList.Skin !!! Must be positive".to_string());
+        }
         for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
             if !md {
                 return Err("Error Nemd !!! Needs molecular dynamics".to_string());
@@ -964,7 +976,6 @@ impl SimulationInput {
         if let Some(dt) = md.equilibration_time_step {
             positive("EquilibrationTimeStep", dt)?;
         }
-        positive("NeighborSkin", md.neighbor_skin)?;
         for (key, thermostat) in [
             ("Thermostat", md.thermostat),
             ("EquilibrationThermostat", md.equilibration_thermostat),

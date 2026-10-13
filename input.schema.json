@@ -73,11 +73,6 @@
       "type": "boolean",
       "default": true
     },
-    "MaxWalkLevel": {
-      "description": "The fastest neighbor walk the run may use: `List` (the default),\n`Grid` or `FullScan` (no list or grid is built).",
-      "$ref": "#/$defs/WalkLevel",
-      "default": "List"
-    },
     "MolecularDynamics": {
       "description": "The settings of a molecular dynamics run (required there, an\nerror in a MonteCarlo run).",
       "anyOf": [
@@ -99,6 +94,13 @@
           "type": "null"
         }
       ]
+    },
+    "NeighborList": {
+      "description": "The neighbor walks and lists of the run. Absent: its defaults.",
+      "$ref": "#/$defs/NeighborListInput",
+      "default": {
+        "MaxWalkLevel": "List"
+      }
     },
     "NumberOfCycles": {
       "description": "The production cycles (at least 100); the equilibration cycles\nrun before them, on top of this number. A MonteCarlo\ncycle is max(20, number of particles) trial moves; a\nMolecularDynamics cycle is one time step.",
@@ -519,12 +521,6 @@
           ],
           "format": "double"
         },
-        "NeighborSkin": {
-          "description": "The neighbor-list skin in Angstrom: the list holds the pairs\nwithin the cut-off plus the skin and rebuilds once a particle is\nhalf the skin away from its position at the last rebuild.\nDefault 2.",
-          "type": "number",
-          "format": "double",
-          "default": 2.0
-        },
         "Thermostat": {
           "description": "The SVR thermostat of an NVT run after every time step (an error\nin NVE). Absent: its defaults.",
           "anyOf": [
@@ -574,6 +570,26 @@
       "required": [
         "ExchangeFrequency"
       ]
+    },
+    "NeighborListInput": {
+      "description": "The neighbor walks and the Verlet lists of a run.",
+      "type": "object",
+      "properties": {
+        "MaxWalkLevel": {
+          "description": "The fastest neighbor walk the run may use: `List` (the default),\n`Grid` or `FullScan` (no list or grid is built).",
+          "$ref": "#/$defs/WalkLevel",
+          "default": "List"
+        },
+        "Skin": {
+          "description": "The skin of the Verlet lists in Angstrom: a list holds the pairs\nwithin the cut-off plus the skin. Molecular dynamics: absent 2,\na rebuild once a particle is half the skin away from its\nposition at the last rebuild. MonteCarlo: at least `7 sqrt(3)\nMaximumDisplacement` (the rebuild after three full-size moves,\nfollowing the adjusted displacement), absent that minimum.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
     },
     "NemdInput": {
       "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe` or\n`eHEX`.",

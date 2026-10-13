@@ -33,7 +33,7 @@
 //! `MAX_LIST_FRACTION` self-off threshold of 40%. The run length is
 //! 1250 cycles (250 equilibration + 1000 production) with the step
 //! sizes fixed (`AdjustMoveSizes: false`, like the FORTRAN code) and
-//! `MaxWalkLevel: List` - the input files ship the production
+//! `NeighborList.MaxWalkLevel: List` - the input files ship the production
 //! configuration; each level below is written into a copy of it.
 //!
 //! # The measured levels
@@ -44,15 +44,15 @@
 //! - `fortran` - the reference `mc.f` (compiled `gfortran -O3`):
 //!   the plain full scans, `epart` O(N) per probe and `etot` O(N^2)
 //!   per volume move, FORTRAN's own movie file at its own rate.
-//! - `FullScan` - the port with `MaxWalkLevel: FullScan`: the
+//! - `FullScan` - the port with `NeighborList.MaxWalkLevel: FullScan`: the
 //!   same plain scans everywhere (no list or grid is even built) -
 //!   the apples-to-apples comparison with the FORTRAN code, the
 //!   quality of the port's kernels.
-//! - `Grid` - the port with `MaxWalkLevel: Grid`: the cell-grid
+//! - `Grid` - the port with `NeighborList.MaxWalkLevel: Grid`: the cell-grid
 //!   stencil serves the probes and the whole-box energies; the
 //!   list is built but never walked. The chain hops of the stencil
 //!   cost more per candidate than the list gather.
-//! - `List` - the port with `MaxWalkLevel: List`: the Verlet-list
+//! - `List` - the port with `NeighborList.MaxWalkLevel: List`: the Verlet-list
 //!   gather - the full acceleration.
 //!
 //! The table prints the mean wall time of each cell, plus the
@@ -128,7 +128,7 @@ impl ReducedUnits {
 /// `examples/fortran-comparison/`.
 const CASES: &[&str] = &["nvt", "npt", "gibbs"];
 
-/// The accelerator levels the Rust binary runs at: the `MaxWalkLevel`
+/// The accelerator levels the Rust binary runs at: the `NeighborList.MaxWalkLevel`
 /// written into the run's copy of the input, and the label of the
 /// table column.
 const LEVELS: &[&str] = &["FullScan", "Grid", "List"];
@@ -178,7 +178,7 @@ fn fortran_input(json: &str, case: &str) -> String {
     let displacement = sys.translation.map_or(0.0, |t| t.maximum_displacement);
     let box1 = sys.box_lengths[0];
     let box2 = s.systems.get(1).map_or(box1, |b| b.box_lengths[0]);
-    let (radius, _) = VerletList::policy(lj.cutoff, [box1.min(box2); 3], displacement);
+    let (radius, _) = VerletList::policy(lj.cutoff, [box1.min(box2); 3], displacement, None);
     let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / box1.powi(3);
     assert!(
         fraction < MAX_LIST_FRACTION,
@@ -357,7 +357,7 @@ fn main() {
 
     // The Rust binary: built by `cargo bench` with this bench (bench
     // profile = release optimizations), no second cargo build needed.
-    // It runs at each accelerator level through the MaxWalkLevel of
+    // It runs at each accelerator level through the NeighborList.MaxWalkLevel of
     // its copy of the input.
     let rust = PathBuf::from(env!("CARGO_BIN_EXE_mc"));
 
@@ -404,11 +404,11 @@ fn main() {
             row.fortran.push(ms);
 
             // The Rust runs: the same case at every accelerator level,
-            // set as the MaxWalkLevel of the run's copy of the input.
+            // set as the NeighborList.MaxWalkLevel of the run's copy of the input.
             for (l, &label) in LEVELS.iter().enumerate() {
                 let dir = run_dir(&work, format!("r-{case}-{run}-{label}"));
                 let mut level_json: serde_json::Value = serde_json::from_str(&json).unwrap();
-                level_json["MaxWalkLevel"] = label.into();
+                level_json["NeighborList"]["MaxWalkLevel"] = label.into();
                 std::fs::write(dir.join("input.json"), level_json.to_string()).unwrap();
                 let mut cmd = Command::new(&rust);
                 cmd.current_dir(&dir).arg("input.json");

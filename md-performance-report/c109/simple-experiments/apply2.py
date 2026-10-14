@@ -1,12 +1,14 @@
 """Round 2 of the simple-improvement experiments.
 
-Usage: python apply2.py <src dir> <change>...   (changes: s4b m1)
+Usage: python apply2.py <src dir> <change>...   (changes: s4b m1 w1)
 
 s4b  branch-free minimum image with selects (no int -> float conversion):
      d = x - (lo - hi), lo/hi in {0, L}; bit-identical to the branches
 m1   MC list freshness from the net displacement since the rebuild
      (|r - s r0|, monotone max) instead of the summed path length; valid
      without insertions/removals (the benchmark), not a general patch
+w1   Widom: the particle count of the species taken once per species, not
+     once per insertion (an O(N) count inside the insertion loop)
 """
 
 import sys
@@ -65,6 +67,16 @@ def m1(src):
                 self.systems[isys].particles[ipart].position = new;""",
          """                self.systems[isys].particles[ipart].position = new;
                 self.systems[isys].note_accepted_move(ipart, dist);""")
+
+
+def w1(src):
+    w = src / "src/sampling/widom.rs"
+    edit(w, """                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
+                for _ in 0..inserts {""", """                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
+                let n_s = ens.systems[b].npart_of_species(s);
+                for _ in 0..inserts {""")
+    edit(w, """                    weights += sys.box_.volume() / (sys.npart_of_species(s) + 1) as f64""",
+         """                    weights += sys.box_.volume() / (n_s + 1) as f64""")
 
 
 def main():

@@ -344,3 +344,39 @@ Every case identical. Against `p0.7`: MC ×1.09–1.31, MC with Widom ×1.11–1
 | rate | 161.2 (±0%) | 105.2 (±1%) | 93.4 (±1%) | 77.8 (±1%) |
 | vs `baseline` | ×2.17 | ×2.09 | ×1.29 | ×1.31 |
 | output | identical | identical | identical | identical |
+
+### `p0.4`: P0.4, commit 3d9b6e3, 2026-10-14
+
+Against `p0.1b`: MC ×1.01 (N=250, no list), ×1.79–2.16 (N≥500); MC with Widom ×1.33–1.41 (N≥500); MD ×0.99–1.00. Every MC output identical; MD outputs differ only in the last digit (pressure, 15th significant digit) and in the noise-level Onsager column of one component (~1e-29 Å²): the initial MC relaxation of an MD run rebuilds its lists at other moments, which changes the summation order of a few energies, and MD amplifies that. Every average agrees with `baseline` to all printed digits (0.00σ): statistical gate met. Tests: `neighbors:: moves:: simulation::init` (82, with the new `counters_hold_the_net_displacement_and_rebuild_resets`, `references_follow_insertions_removals_relocations_and_rescales`, `hybrid_moves_and_regrows_keep_the_lists_exact`, `a_restore_without_notice_keeps_the_largest_counter_a_bound`), `md:: sampling::nemd`, `--test e2e mc::`. Files beyond the list: `src/neighbors/mod.rs` (the docs of the counters) and the call sites `src/md/nve_verlet.rs` and `src/sampling/nemd/ehex.rs` (`note_accepted_move` lost its distance argument). A volume move scales the largest counter instead of recomputing it from the counters: a rejected hybrid move restores positions without telling the lists. Nine shortened example inputs (Gibbs, reaction Gibbs, CFC, NPT, NVT, hybrid, Kick) ran at the speed of `p0.1b` within ±2%, `kick-morse` +39%.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `p0.4`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2414 (±0%) | 642 (±0%) | 233 (±0%) | 114 (±0%) |
+| vs `baseline` | ×2.18 | ×1.22 | ×1.14 | ×1.15 |
+| output | identical | **differs**: rep1/diffusion.production.csv, rep2/diffusion.production.csv, rep3/diffusion.production.csv | identical | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv |
+
+**MD, no sampling** (steps/s, label `p0.4`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2998 (±0%) | 738 (±2%) | 256 (±0%) | 124 (±0%) |
+| vs `baseline` | ×2.36 | ×1.27 | ×1.14 | ×1.15 |
+| output | identical | identical | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations** (k moves/s, label `p0.4`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 366.6 (±0%) | 317.5 (±0%) | 271.9 (±0%) | 294.1 (±0%) |
+| vs `baseline` | ×2.34 | ×2.97 | ×4.22 | ×2.40 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `p0.4`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.6 (±0%) | 139.5 (±1%) | 126.0 (±0%) | 110.0 (±1%) |
+| vs `baseline` | ×2.17 | ×2.77 | ×1.74 | ×1.85 |
+| output | identical | identical | identical | identical |

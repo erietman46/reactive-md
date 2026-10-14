@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.4 (MC list freshness from the net displacement).**
-> Last completed: P0.1b (48bfc31), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.8 (Part 0 summary).**
+> Last completed: P0.4 (3d9b6e3), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -187,7 +187,7 @@ from the experiments on the older `main`; the suite measures them again.
     loaded per pair.
   - Tests: `cargo test -- energy:: md:: moves::translation`.
   - Suite label `p0.1b`. Expected: MD +4–14%, MC +9–12%.
-- [ ] **P0.4 MC list freshness from the net displacement.** *statistical*
+- [x] **P0.4 MC list freshness from the net displacement.** *statistical* Done: commit 3d9b6e3, suite `p0.4`. Against `p0.1b`: MC ×1.01 (N=250, no list), ×1.79–2.16 (N≥500); MC with Widom ×1.33–1.41 (N≥500); MD ×0.99–1.00. Every MC output identical; MD outputs differ only in the last digit (pressure, 15th significant digit) and in the noise-level Onsager column of one component (~1e-29 Å²): the initial MC relaxation of an MD run rebuilds its lists at other moments, which changes the summation order of a few energies, and MD amplifies that. Every average agrees with `baseline` to all printed digits (0.00σ): statistical gate met. Tests: `neighbors:: moves:: simulation::init` (82, with the new `counters_hold_the_net_displacement_and_rebuild_resets`, `references_follow_insertions_removals_relocations_and_rescales`, `hybrid_moves_and_regrows_keep_the_lists_exact`, `a_restore_without_notice_keeps_the_largest_counter_a_bound`), `md:: sampling::nemd`, `--test e2e mc::`. Files beyond the list: `src/neighbors/mod.rs` (the docs of the counters) and the call sites `src/md/nve_verlet.rs` and `src/sampling/nemd/ehex.rs` (`note_accepted_move` lost its distance argument). A volume move scales the largest counter instead of recomputing it from the counters: a rejected hybrid move restores positions without telling the lists. Nine shortened example inputs (Gibbs, reaction Gibbs, CFC, NPT, NVT, hybrid, Kick) ran at the speed of `p0.1b` within ±2%, `kick-morse` +39%.
       (the experiment was byte-identical).
   - Files: `src/neighbors/maintenance.rs`, `src/moves/translation.rs`
     and `src/simulation/init.rs` (report after the position update),
@@ -333,6 +333,18 @@ first.
   with 5 repeats each (as done for `p0.6`). A longer production for the
   small cases would change the suite's inputs, so it needs a new
   baseline; not done.
+- 2026-10-14, **dirty lists stay dirty longer (P0.4).** An insertion,
+  removal or regrow dirties the list, and a dirty list rebuilds only
+  once the drift budget runs out; the grid serves until then. With net
+  displacements the budget runs out much later, so runs with many
+  swaps or regrows walk the grid for longer stretches. The shortened
+  example inputs (Gibbs, reaction Gibbs, CFC) showed no slowdown, but
+  they are small. If a large run with many swaps or regrows gets slower,
+  a dirty list could rebuild after a number of accepted moves instead;
+  not done.
+- 2026-10-14, **unused return value.** `Ensemble::random_displacement`
+  still returns the squared step length, which no caller uses since
+  P0.4 (`translation.rs` and `cfc/mod.rs` ignore it); not removed.
 
 ## Design notes
 

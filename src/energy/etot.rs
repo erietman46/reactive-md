@@ -79,9 +79,10 @@ impl System {
     /// (Brick `energy_correction.f`); `(0, 0)` without tail corrections.
     pub fn tail_terms(&self, counts: &[f64]) -> (f64, f64) {
         let (mut vir, mut upot) = (0.0, 0.0);
-        for i in 0..self.pair_potentials.nspecies() {
-            for (j, pair) in self.pair_potentials.row(i).iter().enumerate() {
-                if let Some([u, w]) = pair.tail() {
+        let n = self.pair_potentials.nspecies();
+        for i in 0..n {
+            for j in 0..n {
+                if let Some([u, w]) = self.pair_potentials.pair(i, j).tail() {
                     upot += counts[i] * counts[j] * u;
                     vir += counts[i] * counts[j] * w;
                 }

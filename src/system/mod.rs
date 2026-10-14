@@ -27,7 +27,7 @@ pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
 use crate::neighbors::{VerletList, WalkLevel};
-use crate::potentials::{ForceField, PairPotential, PairTable};
+use crate::potentials::{ForceField, PairRef, PairTable};
 
 /// One box with its particles.
 #[derive(Debug, Clone)]
@@ -206,7 +206,7 @@ impl System {
     pub fn max_cutoff(&self) -> f64 {
         self.pair_potentials
             .iter()
-            .map(PairPotential::cutoff)
+            .map(PairRef::cutoff)
             .fold(0.0, f64::max)
     }
 

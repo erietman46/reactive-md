@@ -3,7 +3,7 @@
 
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_probe;
-use crate::potentials::PairPotential;
+use crate::potentials::PairRef;
 use crate::system::System;
 use crate::system::distance2;
 
@@ -53,13 +53,12 @@ impl System {
         exclude: Option<usize>,
         probe_species: usize,
         mode: WalkMode,
-        kernel: impl Fn(&PairPotential, f64) -> (f64, f64),
+        kernel: impl Fn(PairRef<'_>, f64) -> (f64, f64),
     ) -> (f64, f64) {
         let mut upot = 0.0;
         let mut vir = 0.0;
 
         let bx = self.box_.length();
-        let table = self.pair_potentials.row(probe_species);
 
         walk_probe!(
             self,
@@ -69,7 +68,7 @@ impl System {
             crate::neighbors::ListKind::Pair,
             |j, p| {
                 let r2 = distance2(p.position, position, bx);
-                let (dvir, dupot) = kernel(&table[p.species], r2);
+                let (dvir, dupot) = kernel(self.pair_potentials.pair(probe_species, p.species), r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -119,8 +118,8 @@ mod tests {
         // its entry is the kernel of the component's force field.
         let s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
         assert_eq!(
-            *s.systems[0].pair_potentials.pair(0, 0),
-            s.components[0].force_field.kernel()
+            s.systems[0].pair_potentials.pair(0, 0),
+            s.components[0].force_field.kernel().as_pair_ref()
         );
     }
 

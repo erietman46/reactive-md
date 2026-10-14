@@ -39,20 +39,19 @@ impl Widom {
                 let mut weights = 0.0;
                 let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
                 let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
+                // The trial insertions are never kept, so the count of the
+                // species in the box holds for all of them.
+                let in_box = ens.systems[b].npart_of_species(s);
                 for _ in 0..inserts {
                     let position = ens.random_position(b);
                     let sys = &mut ens.systems[b];
                     let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
                     let (dcoord, _) = sys.coordination_trial_insert(position);
                     sys.coordination_restore();
-                    weights += sys.box_.volume() / (sys.npart_of_species(s) + 1) as f64
+                    weights += sys.box_.volume() / (in_box + 1) as f64
                         * (-ens.beta * (u + dcoord + tail)).exp();
                 }
-                values.extend([
-                    weights,
-                    inserts as f64,
-                    ens.systems[b].npart_of_species(s) as f64,
-                ]);
+                values.extend([weights, inserts as f64, in_box as f64]);
             }
             self.blocks[b].add_weighted(&values, weight);
         }

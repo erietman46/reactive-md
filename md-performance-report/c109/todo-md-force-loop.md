@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: waiting for the user's go to start Part 0 (task P0.0).**
-> Last completed: D4 (benchmark suite and baseline), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.3 (minimum image with selects).**
+> Last completed: P0.2 (1c7c32b), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -124,7 +124,7 @@ from the experiments on the older `main`; the suite measures them again.
 
 **STOP: start only after the user's go.**
 
-- [ ] **P0.0 Branch.**
+- [x] **P0.0 Branch.** Done: merge commit 3f6a778; `main` was still 716b39f, so `baseline` stays the reference.
   - `git switch -c perf-part0 main`, then
     `git merge --no-ff --no-verify perf-benchmark-suite`. The dry run on
     2026-10-14 (`git merge-tree --write-tree main perf-benchmark-suite`)
@@ -133,7 +133,7 @@ from the experiments on the older `main`; the suite measures them again.
     by the merge and stay uncommitted; check `git status` afterwards.
   - If `main` is no longer 716b39f: build and run a new baseline from it
     (label `baseline-<hash>`) and use that label below.
-- [ ] **P0.2 Cut-off test before the force update.** *identical.*
+- [x] **P0.2 Cut-off test before the force update.** *identical.* Done: commit 1c7c32b, suite `p0.2`. MD ×1.09–1.11, MC ×1.00; every case identical.
   - Files: `src/energy/forces.rs`.
   - Change: skip the kernel call and the force update for
     `r2 >= rc2_skip`, with `rc2_skip = max_cutoff()² · (1 + 1e-9)`.

@@ -88,3 +88,43 @@ different maximum displacement than `mc`. At N=1000 this flips the
 rebuild from O(N²) to the grid, which is why `mc_sample` is faster than
 `mc` there. Plan item 0.4 (rebuilds on the net displacement) makes
 rebuilds rare, so this edge matters much less after it.
+
+## Part 0 runs
+
+Each label below is the code after its task, compared with `baseline`.
+
+### `p0.2`: P0.2, commit 1c7c32b, 2026-10-14
+
+MD ×1.09–1.11, MC ×1.00; every case identical.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `p0.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 1219 (±0%) | 572 (±0%) | 224 (±0%) | 109 (±0%) |
+| vs `baseline` | ×1.10 | ×1.09 | ×1.10 | ×1.10 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `p0.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 1414 (±0%) | 638 (±0%) | 247 (±0%) | 120 (±0%) |
+| vs `baseline` | ×1.11 | ×1.10 | ×1.10 | ×1.11 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `p0.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 156.2 (±0%) | 107.2 (±0%) | 64.5 (±0%) | 122.7 (±1%) |
+| vs `baseline` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `p0.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 74.5 (±0%) | 50.5 (±0%) | 72.4 (±0%) | 59.3 (±1%) |
+| vs `baseline` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |

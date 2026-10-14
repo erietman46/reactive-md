@@ -3,6 +3,7 @@
 
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_pairs;
+use crate::potentials::dispatch_kernels;
 use crate::system::System;
 use crate::system::distance2;
 
@@ -34,21 +35,20 @@ impl System {
 
         let bx = self.box_.length();
 
-        walk_pairs!(
-            self,
-            mode,
-            crate::neighbors::ListKind::Pair,
-            scale,
-            |i, j, pi, pj| {
-                let r2 = distance2(pi.position, pj.position, bx);
-                let (dvir, dupot) = self
-                    .pair_potentials
-                    .pair(pi.species, pj.species)
-                    .virial_energy(r2);
-                upot += dupot;
-                vir += dvir;
-            }
-        );
+        dispatch_kernels!(&self.pair_potentials, |kernel_of| {
+            walk_pairs!(
+                self,
+                mode,
+                crate::neighbors::ListKind::Pair,
+                scale,
+                |i, j, pi, pj| {
+                    let r2 = distance2(pi.position, pj.position, bx);
+                    let (dvir, dupot) = kernel_of(pi.species, pj.species).virial_energy(r2);
+                    upot += dupot;
+                    vir += dvir;
+                }
+            );
+        });
         let (v, u) = self.fractional_energy();
         let (vt, ut) = self.tail_total();
 

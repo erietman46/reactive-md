@@ -223,7 +223,53 @@ impl PairTable {
     pub fn iter(&self) -> impl Iterator<Item = PairRef<'_>> {
         (0..self.nspecies * self.nspecies).map(|k| self.kernels.get(k))
     }
+
+    /// The kernels by type (the hot loops pick it once, see
+    /// `dispatch_kernels!`).
+    pub fn kernels(&self) -> &Kernels {
+        &self.kernels
+    }
 }
+
+/// `dispatch_kernels!(table, |kernel_of| { body })`: the body with
+/// `kernel_of(si, sj)` the kernel of species `si` with species `sj` as
+/// its concrete type (`&LjKernel`, ...). The kernel type is picked once,
+/// outside the loops of the body, so the kernel inlines into them. The
+/// body is expanded once per kernel type, and per type once for a single
+/// species (`kernel_of` ignores the species, which are then not read)
+/// and once for several.
+macro_rules! dispatch_kernels {
+    ($table:expr, |$kernel_of:ident| $body:block) => {{
+        let table: &$crate::potentials::PairTable = $table;
+        let n = table.nspecies();
+        match table.kernels() {
+            $crate::potentials::Kernels::LennardJones(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+            $crate::potentials::Kernels::WangFrenkel(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+            $crate::potentials::Kernels::Morse(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+            $crate::potentials::Kernels::Kick(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+        }
+    }};
+    (@typed $n:ident, $v:ident, $kernel_of:ident, $body:block) => {{
+        if $n == 1 {
+            let only = &$v[0];
+            let $kernel_of = |_: usize, _: usize| only;
+            $body
+        } else {
+            let $kernel_of = |si: usize, sj: usize| &$v[si * $n + sj];
+            $body
+        }
+    }};
+}
+
+pub(crate) use dispatch_kernels;
 
 impl Kernels {
     /// The kernels of `pairs` (row by row), typed by the first of them;

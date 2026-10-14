@@ -36,7 +36,11 @@ Files in this folder:
   case per array task;
 - [collect.py](collect.py) builds the tables;
 - [force-loop-experiment.patch](force-loop-experiment.patch) is the
-  throwaway `MCEXP` force loop (not for merging).
+  throwaway `MCEXP` force loop (not for merging);
+- [todo-md-force-loop.md](todo-md-force-loop.md) is the follow-up plan as
+  a checklist, and [suite/](suite/) the benchmark suite it uses (MD at
+  N = 1000–10000, MC at N = 250–2000, LAMMPS with CSVR), with its results
+  in [suite/results.md](suite/results.md).
 
 ## 1. Benchmark: RDF + MSD sampling on
 

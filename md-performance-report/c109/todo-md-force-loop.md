@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.8 (Part 0 summary).**
-> Last completed: P0.4 (3d9b6e3), 2026-10-14.
+> **STATUS: Part 0 done. STOP: waiting for the user's go to start Part A (task A1).**
+> Last completed: P0.8 (Part 0 summary, `part0`), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -203,7 +203,7 @@ from the experiments on the older `main`; the suite measures them again.
     - `cargo test --test e2e mc::`.
   - Suite label `p0.4`. Expected: `mc` ×2–2.5; the N=1000 edge (see
     `suite/results.md`) no longer matters.
-- [ ] **P0.8 Part 0 summary.**
+- [x] **P0.8 Part 0 summary.** Done: suite `part0` (commit 3d9b6e3). Against `baseline`: MD ×2.18/1.21/1.14/1.15 with sampling and ×2.34/1.27/1.14/1.15 without (N = 1000/2000/5000/10000); MC translations ×2.3–4.2, with Widom ×1.7–2.8. LAMMPS CSVR is now 1.03–1.39× faster with sampling (was 1.53–2.24×) and 1.51–1.86× without (was 1.72–4.35×).
   - Run the suite as label `part0`, with `--baseline baseline`.
   - Add the table to `suite/results.md`, with the ratio to `lammps`.
   - Update the STATUS lines.

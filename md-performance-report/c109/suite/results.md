@@ -380,3 +380,53 @@ Against `p0.1b`: MC ×1.01 (N=250, no list), ×1.79–2.16 (N≥500); MC with Wi
 | rate | 161.6 (±0%) | 139.5 (±1%) | 126.0 (±0%) | 110.0 (±1%) |
 | vs `baseline` | ×2.17 | ×2.77 | ×1.74 | ×1.85 |
 | output | identical | identical | identical | identical |
+
+## Part 0 result (`part0`), commit 3d9b6e3, 2026-10-14
+
+All of Part 0 (P0.1a–P0.7), built fresh from the committed branch
+`perf-part0`; the binary equals the one of `p0.4`. The MD outputs that
+differ do so in the last digits only (see `p0.4`).
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `part0`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2413 (±0%) | 637 (±1%) | 234 (±0%) | 114 (±0%) |
+| vs `baseline` | ×2.18 | ×1.21 | ×1.14 | ×1.15 |
+| output | identical | **differs**: rep1/diffusion.production.csv, rep2/diffusion.production.csv, rep3/diffusion.production.csv | identical | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv |
+
+**MD, no sampling** (steps/s, label `part0`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2972 (±9%) | 739 (±0%) | 256 (±0%) | 124 (±0%) |
+| vs `baseline` | ×2.34 | ×1.27 | ×1.14 | ×1.15 |
+| output | identical | identical | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations** (k moves/s, label `part0`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 366.7 (±0%) | 318.0 (±0%) | 271.8 (±0%) | 294.0 (±0%) |
+| vs `baseline` | ×2.34 | ×2.97 | ×4.21 | ×2.39 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `part0`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.7 (±0%) | 141.2 (±2%) | 126.5 (±1%) | 109.8 (±0%) |
+| vs `baseline` | ×2.17 | ×2.80 | ×1.75 | ×1.85 |
+| output | identical | identical | identical | identical |
+
+| LAMMPS CSVR / mc | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| with sampling: `baseline` | 2.24× | 1.61× | 1.53× | 1.60× |
+| with sampling: `part0` | **1.03×** | **1.33×** | **1.34×** | **1.39×** |
+| no sampling: `baseline` | 4.35× | 2.12× | 1.72× | 1.79× |
+| no sampling: `part0` | **1.86×** | **1.66×** | **1.51×** | **1.56×** |
+
+| MC, `part0` / `baseline` | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| translations | ×2.34 | ×2.97 | ×4.21 | ×2.39 |
+| Widom + RDF | ×2.17 | ×2.80 | ×1.75 | ×1.85 |

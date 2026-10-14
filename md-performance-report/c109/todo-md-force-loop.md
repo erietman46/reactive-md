@@ -1,7 +1,10 @@
 # TODO: particle store and specialized MD force loop
 
-This plan does three things:
+This plan does four things:
 
+- **Part 0:** six small, local changes that come first. They are
+  measured below, each gives bit-identical results, and together they
+  make MD 1.2–2.5× and MC 2.3–3.9× faster on the benchmark systems;
 - **Part A:** moves the per-particle data into one contiguous array per
   property, owned privately by a particle store inside `System`;
 - **Part B:** gives the MD force pass a loop specialized to one kernel
@@ -22,6 +25,189 @@ Measured on c109 ([README.md](README.md)):
 
 MC gains from Part A too, because every energy walk reads positions and
 species.
+
+## Part 0: quick wins before the refactor
+
+These changes need neither the particle store nor a new force loop. Each
+is a few lines in one or two files.
+
+How they were measured:
+
+- Each change was applied by
+  [simple-experiments/apply.py](simple-experiments/apply.py) and
+  [apply2.py](simple-experiments/apply2.py) to a copy of the tree, built
+  with `target-cpu=native` and run on c109, one pinned core per run, 2
+  repeats.
+- MD is the NVT argon benchmark of [README.md](README.md) without
+  sampling, except where marked.
+- MC is NVT argon at the same density with translations only; rates are
+  production moves per second.
+- Every variant was checked against the unchanged code: the averages,
+  RDF and MSD files are byte-identical.
+
+| # | Change | Where | MD N=1000 | MD N=5000 | MD N=10000 | MC N=1000 | MC N=5000 |
+|---|---|---|---|---|---|---|---|
+| 0.1 | Kernels stored per table, dispatched once per walk (LAMMPS style) | `potentials/mod.rs`, `forces.rs`, `etot.rs`, `epart.rs` | +14% | +8% | +9% | +2% alone, **+9%** with 0.4 | +12% with 0.4 |
+| 0.2 | Cut-off test before the force update | `forces.rs` | +12% | +12% | +13% | – | – |
+| 0.3 | Minimum image with selects instead of branches | `simulation_box.rs` | **+41–56%** (noisy repeats) | +4% | +4% | **+82%** | +2% |
+| 0.4 | MC list rebuilt on the net displacement, not the summed path length | `neighbors/maintenance.rs`, `translation.rs`, `init.rs` | – | – | – | **×2.5** | **×2.1** |
+| 0.5 | Box wrap skips coordinates already inside the box | `simulation_box.rs` | +1% | +1% | +1% | 0 | 0 |
+| 0.6 | RDF tests r² before the `sqrt` | `sampling/radial.rs` | – | +2% (with sampling) | – | – | – |
+| | **All of 0.1–0.6** | | **+153%** (1268 → 3212 steps/s) | **+19%** (226 → 268) | **+20%** (110 → 132) | **×3.9** (65k → 255k moves/s) | **×2.3** (111k → 256k) |
+
+After Part 0, the gap to LAMMPS without sampling (5462, 385 and 192
+steps/s) shrinks from 4.3×, 1.7× and 1.75× to 1.7×, 1.44× and 1.46×.
+The MC profile (N=1000) moves from 65% rebuild and 26% energy probes to
+18% rebuild and 67% energy probes.
+
+### 0.1 Kernels stored per table (the LAMMPS storage)
+
+- **Why it is safe.** `ForceField::combine` panics on mixed potential
+  types, so every `PairTable` already holds one kernel type. That is the
+  LAMMPS situation: one pair style per run, with per-type-pair parameter
+  arrays (`lj1[itype][jtype]`, `cutsq[itype][jtype]`) and a row taken
+  once per i.
+- **The cost today.** `PairTable` stores `Vec<PairPotential>`, an enum
+  in every entry. So every pair or candidate loads both species (8 B
+  each, inside the 96 B `Particle`), computes `i * n + j` with a bounds
+  check, and matches on the enum.
+- **The change.** The enum moves from the entry to the table:
+
+  ```rust
+  pub struct PairTable { nspecies: usize, kernels: Kernels }
+  pub enum Kernels {
+      LennardJones(Vec<LjKernel>), WangFrenkel(Vec<WfKernel>),
+      Morse(Vec<MorseKernel>), Kick(Vec<KickKernel>),
+  }
+  pub trait Kernel { fn virial_energy(&self, r2: f64) -> (f64, f64);
+                     fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64); }
+  ```
+
+- **The hot walks.** `compute_forces`, `etot` and `epart_wholes` take
+  `match` once, through a small macro, for example
+  `dispatch_kernels!(table, |kernel_of| { walk… kernel_of(si, sj)… })`.
+  It expands the walk once per kernel type. With one species,
+  `kernel_of` ignores the species, so the species loads disappear
+  entirely. With several species, the probe or particle i takes its row
+  once and indexes it by `sj` (as `epart` already does).
+- **The cold paths** (`pair(i, j)`, `iter()`, cut-offs, tails, the CFC
+  soft core, reactions) keep the same method names on a borrowed
+  `PairRef<'_>` enum, so their call sites hardly change.
+- **The experiment** covered only the single-species LJ path. With
+  several species the species loads remain, so the gain will be smaller.
+- **Complexity** 2–3 (the table type, a trait for 4 kernels, 3 hot
+  walks). **MC compatibility:** high, MC gains as much as MD.
+
+### 0.2 Cut-off test before the force update
+
+- The MD list reaches cut-off + skin = 10.5 Å, so 1 − (8.5/10.5)³ = 47%
+  of its pairs lie beyond the cut-off.
+- The kernel returns `(0, 0, 0)` for them, but `compute_forces` still
+  multiplies and adds them into `forces[i]` and `forces[j]` (6
+  read-modify-writes). The compiler cannot drop this, because adding
+  `0.0 * r` is not provably a no-op in floating point. LAMMPS skips them
+  with `if (rsq < cutsqi[jtype])`.
+- The change: `if r2 < max_rcut2 { kernel; update }`, with `max_rcut2`
+  the largest kernel `rcut2` taken from the table (no `sqrt`/square round
+  trip, so no pair the kernel counts is ever skipped).
+- **Complexity** 1. **MC compatibility:** high (MC never calls it; the
+  hybrid move gains too).
+
+### 0.3 Minimum image with selects
+
+- **The problem.** `displacement` branches twice per axis on
+  `|d| > L/2`. These branches are unpredictable whenever many pairs
+  cross a box face:
+  - small boxes, where the fraction of crossing pairs scales as
+    r_list/L;
+  - every full O(N²) scan, where half the pairs cross on each axis. MC
+    at N=1000 rebuilds its list this way.
+- **The change**, bit-identical to the branches in every case (also for
+  ±0):
+
+  ```rust
+  let x = a[k] - b[k];
+  let lo = if x > half { bl[k] } else { 0.0 };
+  let hi = if x < -half { bl[k] } else { 0.0 };
+  d[k] = x - (lo - hi);
+  ```
+
+- **Avoid the int→float form**
+  (`x - L * (f64::from(u8::from(x > half)) - …)`). It gains less and
+  loses 5–8% at large N. The select form does not lose anywhere.
+- Check once that the hot loops compile to compare/and (or blend)
+  instructions, not branches (`cargo asm` or `objdump`).
+- **Complexity** 1. **MC compatibility:** high (shared by all walks).
+
+### 0.4 MC list freshness from the net displacement
+
+- **The cause.** For MC, `note_accepted_move` adds every accepted step
+  length to the particle's counter, and the list rebuilds as soon as one
+  particle's path exceeds the threshold (3 full-size moves). A path grows
+  linearly with the number of moves; the maximum over N particles gets
+  there within a few cycles. At N=1000 the rebuild is also O(N²): the
+  14.6 Å list radius makes the cell stencil wrap the 36.8 Å box. Result:
+  65% of the MC time in rebuilds.
+- **The change.** Use the net displacement since the rebuild, as MD and
+  LAMMPS do: `d_i = |r_i − s·r0_i|` (minimum image), with `r0` the list's
+  `rebuild_positions` and `s` its `volume_scale_since_rebuild`. Keep the
+  running maximum (monotone, so always a valid bound). The net
+  displacement grows like √k, so rebuilds become rare.
+- **Bookkeeping a real implementation needs.** The experiment was NVT
+  with translations only.
+  - The callers report after the position update: `translation.rs` and
+    `init.rs` report before it today.
+  - `rebuild_positions` stays aligned with the particles:
+    - `note_inserted` pushes the new position;
+    - `note_removed` swap-removes its 3 entries;
+    - `note_relocated` (regrow) resets the reference to the new position
+      and the particle's counter to 0, because its grid cell changed
+      with it.
+  - A reference written after volume moves is stored as `r / s`, so
+    `s·r0` stays the reference after later volume moves.
+  - The hybrid MC step already reports after the drift; per particle it
+    becomes the same O(N) check as MD's `note_net_drift`.
+- **Tests.** The list audits in `neighbors/tests.rs` (every walk level
+  against the full scan) should run after random sequences of
+  translations, insertions, removals, regrows and volume moves.
+- **Results.** The benchmark gave byte-identical averages, because only
+  zero contributions change order. In general the rebuild timing can
+  change the summation order of the energies, so expect statistically
+  identical results, not always bitwise identical.
+- **The skin** (`SKIN_MOVES = 3`, i.e. a skin of 7√3 × the maximum
+  displacement) stays: with 0.4 the rates for 1.5, 2, 3, 4 and 6 were
+  143/95, 243/181, 255/257, 262/268 and 233/245 k moves/s (N =
+  1000/5000). The best value, 4, gains only 2–4%.
+- **Complexity** 2 (about 30 lines plus the tests above). **MC
+  compatibility:** this is an MC change; MD keeps `note_net_drift`.
+
+### 0.5 Box wrap early exit
+
+`wrap_into_box` runs `rem_euclid` (an `fmod` call), a division and a
+`round` on every coordinate every MD step. A coordinate already inside
+`[0, L)` needs none of them: `if *x >= 0.0 && *x < bl { continue; }`.
+This is bit-identical. Complexity 1.
+
+### 0.6 RDF r² prefilter
+
+The RDF sampler takes a `sqrt` for every list pair, also the 47% beyond
+its range. Test `r2 < rmax² · (1 + 1e-9)` first and keep the exact
+`r < rmax` test after the `sqrt`, which is bit-identical. Complexity 1.
+
+### Not worth it
+
+- **Grid-only MC** (`"NeighborList": {"MaxWalkLevel": "Grid"}`) is
+  slower than the list at both sizes, even before 0.4: 28k vs 65k and
+  59k vs 111k moves/s.
+- **Changing `SKIN_MOVES`**: see 0.4.
+
+### Order
+
+0.2, 0.3, 0.5 and 0.6 are one-line changes with bit-identical results:
+one commit each. Then 0.1, then 0.4 with its tests. Benchmark once after
+all of them with `bench.sbatch` and the MC inputs. Part B then needs only
+the parts 0.1 and 0.2 do not cover: the i-force in registers, the
+contiguous slices of Part A and the bounds checks.
 
 ## Principles
 
@@ -194,17 +380,12 @@ copy of the experiment disappears.
 2. **Slices once per pass.**
    `let (pos, spc, forces) = self.particles.force_view();`. Zero the
    forces, then read only through these slices.
-3. **Dispatch outside the loop.** A trait,
-   `trait ForceKernel: Copy { fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64); }`,
-   is implemented for `LjKernel`, `WfKernel` and `MorseKernel`; they
-   already have the method.
-   - One species: `match` on `pair(0, 0)` once and call
-     `list_forces::<LjKernel, HALF>(k, ...)`. The kernel is inlined and
-     its constants stay in registers.
-   - Several species with one kernel type: extract a dense `Vec<K>`
-     (nspecies² entries), take `row_i` once per i, then
-     `row_i[spc[j]]` per pair.
-   - Mixed types: the fallback.
+3. **Dispatch outside the loop.** This comes from 0.1: the typed
+   `Kernels` table and the `Kernel` trait. `list_forces::<K, HALF>` is
+   instantiated per kernel type from the same `dispatch_kernels!` match.
+   With one species the kernel is fetched once; with several, `row_i` is
+   taken once per i and indexed by `spc[j]`. Mixed types cannot occur
+   (`ForceField::combine` rejects them).
 4. **The i-force in registers.** Per i, accumulate `fi` locally and add
    it to `forces[i]` once after the neighbors. Only `forces[j]` is
    written per pair. Energy and virial are local sums, as now.

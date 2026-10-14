@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.6 (RDF r² prefilter).**
-> Last completed: P0.5 (663b4db), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.7 (Widom count outside the insertion loop).**
+> Last completed: P0.6 (45d4645), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -152,7 +152,7 @@ from the experiments on the older `main`; the suite measures them again.
   - Files: `src/system/simulation_box.rs` (`wrap_into_box`).
   - Tests: `cargo test -- system::simulation_box md::nve_verlet moves::translation`.
   - Suite label `p0.5`. Expected: about +1%.
-- [ ] **P0.6 RDF r² prefilter.** *identical.*
+- [x] **P0.6 RDF r² prefilter.** *identical.* Done: commit 45d4645, suite `p0.6`. Against `p0.5`: MD with sampling ×1.02–1.05; the rest unchanged. Every case identical. MD N=1000 without sampling shows ×0.86 here (two slow repeats of three); an A/B run of the p0.5 and p0.6 binaries (5 repeats each) gave the same speed, 2743–2793 steps/s, with sporadic slow repeats of both. The first p0.6 run used a stale binary (see Found during the work) and was repeated.
   - Files: `src/sampling/radial.rs`.
   - Tests: `cargo test -- sampling::radial`.
   - Suite label `p0.6`. Expected: about +2% on `md` (with sampling).

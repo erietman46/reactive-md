@@ -200,3 +200,39 @@ Against `p0.3`: MD ×1.02–1.05, MC ×0.99–1.02 (noise). Every case identical
 | rate | 137.0 (±0%) | 90.4 (±0%) | 77.1 (±0%) | 62.8 (±0%) |
 | vs `baseline` | ×1.84 | ×1.80 | ×1.07 | ×1.06 |
 | output | identical | identical | identical | identical |
+
+### `p0.6`: P0.6, commit 45d4645, 2026-10-14
+
+Against `p0.5`: MD with sampling ×1.02–1.05; the rest unchanged. Every case identical. MD N=1000 without sampling shows ×0.86 here (two slow repeats of three); an A/B run of the p0.5 and p0.6 binaries (5 repeats each) gave the same speed, 2743–2793 steps/s, with sporadic slow repeats of both. The first p0.6 run used a stale binary (see Found during the work) and was repeated.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `p0.6`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2286 (±0%) | 645 (±0%) | 237 (±0%) | 116 (±0%) |
+| vs `baseline` | ×2.06 | ×1.23 | ×1.16 | ×1.16 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `p0.6`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2391 (±15%) | 724 (±2%) | 260 (±0%) | 126 (±0%) |
+| vs `baseline` | ×1.88 | ×1.25 | ×1.16 | ×1.17 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `p0.6`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 279.7 (±0%) | 161.1 (±1%) | 116.7 (±0%) | 124.9 (±0%) |
+| vs `baseline` | ×1.79 | ×1.51 | ×1.81 | ×1.02 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `p0.6`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 140.5 (±0%) | 91.0 (±0%) | 77.0 (±1%) | 62.8 (±0%) |
+| vs `baseline` | ×1.89 | ×1.81 | ×1.07 | ×1.06 |
+| output | identical | identical | identical | identical |

@@ -15,12 +15,14 @@
 //!   the accepted volume moves since the rebuild) is at least
 //!   `radius - 2 * threshold`. [`System::ensure_neighbor_list`] rebuilds
 //!   when the budget is spent or the grid is dirty.
-//! - **Events.** An accepted displacement adds its length to the
-//!   particle's drift counter; a time step of a molecular dynamics run
-//!   sets every counter to the net displacement since the rebuild; an accepted volume move scales the budget
-//!   by its linear scale and keeps list and grid; an insertion, removal or
-//!   relocation (a regrow) dirties the index-based list and updates the
-//!   grid in O(1).
+//! - **Events.** An accepted displacement (a translation, a time step of
+//!   the hybrid move) sets the particle's drift counter to its net
+//!   displacement from its reference position: its position at the
+//!   rebuild, or at its insertion or relocation since. A time step of a
+//!   molecular dynamics run sets every counter that way at once. An
+//!   accepted volume move scales the budget by its linear scale and keeps
+//!   list and grid; an insertion, removal or relocation (a regrow)
+//!   dirties the index-based list and updates the grid in O(1).
 //! - **Self-off.** A list whose sphere covers more than
 //!   [`MAX_LIST_FRACTION`] of the box is not built (the walks fall back
 //!   to the full scan); a grid stencil covering more than
@@ -73,8 +75,9 @@ pub struct VerletList {
     /// `neighbors[offsets[i]..offsets[i + 1]]`, in cell-sorted order.
     pub(crate) neighbors: Vec<u32>,
     pub(crate) offsets: Vec<u32>,
-    /// The accumulated |delta r| of the accepted moves per particle
-    /// since the rebuild, and its maximum.
+    /// The drift counter per particle, its net displacement from its
+    /// reference position (see `rebuild_positions`), and the largest
+    /// counter since the rebuild, which never falls between rebuilds.
     pub(crate) displacement_since_rebuild: Vec<f64>,
     pub(crate) displacement_max: f64,
     /// The net linear scale of the accepted volume moves since the
@@ -105,8 +108,10 @@ pub struct VerletList {
     pub(crate) cell_next: Vec<i32>,
     pub(crate) cell_prev: Vec<i32>,
     pub(crate) particle_cell: Vec<u32>,
-    /// The positions at the rebuild in SoA layout: the reference of the
-    /// net displacements of a molecular dynamics run.
+    /// The reference position of every particle in SoA layout: its
+    /// position at the rebuild, or at its insertion or relocation since,
+    /// divided by the net linear scale of the accepted volume moves at
+    /// that time. The drift counters are measured from it (scaled back).
     rebuild_positions: Vec<f64>,
 }
 

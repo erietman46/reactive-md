@@ -93,7 +93,7 @@ impl Ensemble {
         let species = self.systems[isys].particles[ipart].species;
 
         let old = self.systems[isys].particles[ipart].position;
-        let (new, d2, crossings) = self.random_displacement(isys, old, delta);
+        let (new, _, crossings) = self.random_displacement(isys, old, delta);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
@@ -111,12 +111,12 @@ impl Ensemble {
         if accepted {
             sys.etotal += u_new - u_old + dcoord;
             sys.vtotal += vir_new - vir_old;
-            sys.note_accepted_move(ipart, d2.sqrt());
             let p = &mut sys.particles[ipart];
             p.position = new;
             for (image, k) in p.image.iter_mut().zip(crossings) {
                 *image += k;
             }
+            sys.note_accepted_move(ipart);
         }
     }
 }

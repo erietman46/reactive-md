@@ -125,7 +125,7 @@ The `NeighborList` block (absent: its defaults):
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
-| `Skin` | see right | the skin of the Verlet lists in Angstrom: a list holds the pairs within the cut-off plus the skin. Molecular dynamics: default 2, a rebuild once a particle is half the skin away from its position at the last rebuild. MonteCarlo: at least `7 sqrt(3) x MaximumDisplacement` (a rebuild after three full-size moves; it follows the adjusted displacement), default that minimum; a larger value widens the list and spaces the rebuilds |
+| `Skin` | see right | the skin of the Verlet lists in Angstrom: a list holds the pairs within the cut-off plus the skin. Molecular dynamics: default 2, a rebuild once a particle is half the skin away from its position at the last rebuild. MonteCarlo: at least `7 sqrt(3) x MaximumDisplacement` (a rebuild once a particle is three full-size moves away from its position at the last rebuild; it follows the adjusted displacement), default that minimum; a larger value widens the list and spaces the rebuilds |
 
 ### Molecular dynamics and MonteCarlo
 

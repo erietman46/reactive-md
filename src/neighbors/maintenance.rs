@@ -81,10 +81,13 @@ impl System {
         self.for_each_list(VerletList::note_net_drift);
     }
 
-    /// Record the |delta r| of an accepted displacement of particle
-    /// `index`.
-    pub fn note_accepted_move(&mut self, index: usize, distance: f64) {
-        self.for_each_list(|v, _, _| v.note_accepted_move(index, distance));
+    /// Record the accepted move of particle `index`, after its position
+    /// changed: its drift counter becomes its net displacement (see
+    /// [`VerletList::note_accepted_move`]).
+    pub fn note_accepted_move(&mut self, index: usize) {
+        self.for_each_list(|v, particles, bl| {
+            v.note_accepted_move(index, particles[index].position, bl);
+        });
     }
 
     /// Fold the accepted relocation of particle `index` (a regrow: its
@@ -168,10 +171,22 @@ impl VerletList {
         self.grid_valid = false;
     }
 
-    /// Add `distance` to the drift counter of particle `index`.
-    pub fn note_accepted_move(&mut self, index: usize, distance: f64) {
+    /// Set the drift counter of particle `index`, now at `position`, to
+    /// its minimum-image net displacement from its reference position
+    /// (rescaled by the accepted volume moves since the rebuild), and
+    /// raise the largest counter to it. The largest counter never falls
+    /// between rebuilds: a rejected hybrid move puts the positions back
+    /// without telling the lists, so a counter can be lower than its
+    /// particle's displacement until that particle moves again, while the
+    /// largest counter still bounds every displacement.
+    pub fn note_accepted_move(&mut self, index: usize, position: [f64; 3], bl: [f64; 3]) {
+        let Some(r) = self.rebuild_positions.get(3 * index..3 * index + 3) else {
+            return;
+        };
+        let s = self.volume_scale_since_rebuild;
+        let reference = [s * r[0], s * r[1], s * r[2]];
         if let Some(d) = self.displacement_since_rebuild.get_mut(index) {
-            *d += distance;
+            *d = distance2(position, reference, bl).sqrt();
             self.displacement_max = self.displacement_max.max(*d);
         }
     }
@@ -199,20 +214,16 @@ impl VerletList {
         self.displacement_max = max;
     }
 
-    /// Scale the skin budget by `scale`: the net scale and every drift
-    /// counter (still an upper bound of the drift: the offsets scale
-    /// with the positions). List and grid stay valid: pair distances
-    /// scale with the box and the cell assignment is unchanged.
+    /// Scale the skin budget by `scale`: the net scale, every drift
+    /// counter and the largest counter (the net displacements scale with
+    /// the positions). List and grid stay valid: pair distances scale
+    /// with the box and the cell assignment is unchanged.
     pub fn note_volume_accepted(&mut self, scale: f64) {
         self.volume_scale_since_rebuild *= scale;
         for d in &mut self.displacement_since_rebuild {
             *d *= scale;
         }
-        self.displacement_max = self
-            .displacement_since_rebuild
-            .iter()
-            .copied()
-            .fold(0.0, f64::max);
+        self.displacement_max *= scale;
     }
 
     /// Rebuild grid and list for `(radius, threshold)`. The buffers are
@@ -293,12 +304,17 @@ impl VerletList {
     }
 
     /// Push the just-appended last particle onto its cell chain (O(1))
-    /// and dirty the list.
+    /// and dirty the list; its position is its reference.
     pub fn note_inserted(&mut self, particles: &[Particle], bl: [f64; 3]) {
         let n = particles.len();
         self.valid = false;
         if n == self.displacement_since_rebuild.len() + 1 {
             self.displacement_since_rebuild.push(0.0);
+        }
+        if self.rebuild_positions.len() == 3 * (n - 1) {
+            let s = self.volume_scale_since_rebuild;
+            self.rebuild_positions
+                .extend(particles[n - 1].position.map(|x| x / s));
         }
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
@@ -309,7 +325,8 @@ impl VerletList {
 
     /// Move particle `index`, now at `position`, from its chain to the
     /// chain of its new cell (O(1)) and dirty the list: its list entries
-    /// hold the neighbors of the old position.
+    /// hold the neighbors of the old position. Its new position is its
+    /// reference, its drift counter 0.
     pub fn note_relocated(&mut self, index: usize, position: [f64; 3], bl: [f64; 3]) {
         self.valid = false;
         if !self.grid_valid || self.cell_nc[0] == 0 {
@@ -317,15 +334,31 @@ impl VerletList {
         }
         self.unlink(index);
         self.link(index, self.cell_index(position, bl));
+        let s = self.volume_scale_since_rebuild;
+        if let Some(r) = self.rebuild_positions.get_mut(3 * index..3 * index + 3) {
+            for (r, x) in r.iter_mut().zip(position) {
+                *r = x / s;
+            }
+        }
+        if let Some(d) = self.displacement_since_rebuild.get_mut(index) {
+            *d = 0.0;
+        }
     }
 
     /// Unlink particle `index` from its chain and relabel the moved last
-    /// particle (same position, same cell) from `n - 1` to `index` (O(1));
-    /// dirty the list.
+    /// particle (same position, cell and reference) from `n - 1` to
+    /// `index` (O(1)); dirty the list.
     pub fn note_removed(&mut self, index: usize) {
         self.valid = false;
         if index < self.displacement_since_rebuild.len() {
             self.displacement_since_rebuild.swap_remove(index);
+        }
+        let references = self.rebuild_positions.len() / 3;
+        if index < references {
+            let last = references - 1;
+            self.rebuild_positions
+                .copy_within(3 * last..3 * last + 3, 3 * index);
+            self.rebuild_positions.truncate(3 * last);
         }
         let n = self.cell_next.len();
         if !self.grid_valid || n == 0 || self.cell_nc[0] == 0 {

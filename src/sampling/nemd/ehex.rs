@@ -75,8 +75,7 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
             p.velocity[k] = vcm[k] + xi * (p.velocity[k] - vcm[k]);
         }
         wrap_into_box(&mut p.position, &mut p.image, bl);
-        let distance = shift.iter().map(|s| s * s).sum::<f64>().sqrt();
-        sys.note_accepted_move(i, distance);
+        sys.note_accepted_move(i);
     }
 }
 

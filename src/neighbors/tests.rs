@@ -368,8 +368,7 @@ fn trial_moves_stay_valid_within_the_skin() {
         assert_probe_exact(&ens.systems[0], trial, Some(i), &format!("step {step}"));
         if rng.random::<f64>() < 0.5 {
             ens.systems[0].particles[i].position = trial;
-            let dist = offsets.iter().map(|o| o * o).sum::<f64>().sqrt();
-            ens.systems[0].note_accepted_move(i, dist);
+            ens.systems[0].note_accepted_move(i);
         }
     }
     let rebuilds = ens.systems[0].verlet.rebuilds;
@@ -393,30 +392,71 @@ fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
     assert_probe_exact(sys, sys.particles[0].position, Some(0), "self-off");
 }
 
+/// Move particle `i` of `sys` by `dx` along x (wrapped) and tell the
+/// lists.
+fn shift_x(sys: &mut System, i: usize, dx: f64) {
+    let bl = sys.box_.length();
+    let x = &mut sys.particles[i].position[0];
+    *x = (*x + dx).rem_euclid(bl[0]);
+    sys.note_accepted_move(i);
+}
+
 #[test]
-fn counters_accumulate_and_rebuild_resets() {
+fn counters_hold_the_net_displacement_and_rebuild_resets() {
     let mut ens = ensemble(&[argon()], &[&[8]], 40.0, 87.3, 42);
     let sys = &mut ens.systems[0];
     sys.ensure_neighbor_list(0.5);
     assert_eq!(sys.verlet.rebuilds, 1);
     let threshold = sys.verlet_policy(0.5).1;
-    sys.note_accepted_move(3, 0.3);
-    assert_eq!(sys.verlet.displacement_since_rebuild[3], 0.3);
-    // Reaching the threshold exactly is still fresh ...
-    sys.note_accepted_move(5, threshold - 0.3);
+    // A counter is the net displacement: there and back is 0, while
+    // the largest counter keeps the way out.
+    shift_x(sys, 3, 0.3);
+    assert!((sys.verlet.displacement_since_rebuild[3] - 0.3).abs() < 1e-12);
+    shift_x(sys, 3, -0.3);
+    assert!(sys.verlet.displacement_since_rebuild[3] < 1e-12);
+    assert!((sys.verlet.displacement_max - 0.3).abs() < 1e-12);
+    // Short of the threshold the list stays ...
+    shift_x(sys, 5, threshold - 0.01);
     sys.ensure_neighbor_list(0.5);
     assert_eq!(sys.verlet.rebuilds, 1);
     // ... beyond it the next ensure rebuilds and resets.
-    sys.note_accepted_move(5, 0.4);
+    shift_x(sys, 5, 0.02);
     sys.ensure_neighbor_list(0.5);
     assert_eq!(sys.verlet.rebuilds, 2);
     assert_eq!(sys.verlet.displacement_max, 0.0);
-    // A rescale scales the budget and keeps list and grid.
-    sys.note_accepted_move(5, 0.4);
+    // A rescale scales the counters and keeps list and grid.
+    shift_x(sys, 5, 0.4);
     sys.note_volume_accepted(0.5);
     assert!(sys.verlet.valid && sys.verlet.grid_valid);
-    assert_eq!(sys.verlet.displacement_max, 0.2);
+    assert!((sys.verlet.displacement_max - 0.2).abs() < 1e-12);
     assert_eq!(sys.verlet.volume_scale_since_rebuild, 0.5);
+}
+
+#[test]
+fn references_follow_insertions_removals_relocations_and_rescales() {
+    let mut ens = ensemble(&[argon()], &[&[8]], 40.0, 87.3, 42);
+    let component = ens.components[0].clone();
+    let sys = &mut ens.systems[0];
+    sys.ensure_neighbor_list(0.5);
+    // After a rescale, an inserted particle's reference is its position
+    // at the current scale: unmoved, its net displacement is 0.
+    sys.note_volume_accepted(0.9);
+    sys.add_particle(component.make_particle([10.0, 11.0, 12.0], 0));
+    let n = sys.npart();
+    assert_eq!(sys.verlet.rebuild_positions.len(), 3 * n);
+    sys.note_accepted_move(n - 1);
+    assert!(sys.verlet.displacement_since_rebuild[n - 1] < 1e-12);
+    // A removal moves the last particle into the slot, with its
+    // reference.
+    sys.remove_particle(2);
+    assert_eq!(sys.verlet.rebuild_positions.len(), 3 * (n - 1));
+    sys.note_accepted_move(2);
+    assert!(sys.verlet.displacement_since_rebuild[2] < 1e-12);
+    // A relocation makes the new position the reference.
+    sys.particles[0].position = [30.0, 5.0, 7.0];
+    sys.note_relocated(0);
+    sys.note_accepted_move(0);
+    assert!(sys.verlet.displacement_since_rebuild[0] < 1e-12);
 }
 
 #[test]
@@ -448,9 +488,7 @@ fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
         assert_chains_hold_every_particle_once(&sys.verlet, sys.npart(), "churn");
         // A displacement, so the drift budget runs out now and then.
         let i = (rng.random::<f64>() * sys.npart() as f64) as usize;
-        let old = sys.particles[i].position;
-        sys.particles[i].position = [(old[0] + 0.1).rem_euclid(bl[0]), old[1], old[2]];
-        sys.note_accepted_move(i, 0.1);
+        shift_x(sys, i, 0.1);
     }
     let rebuilds = ens.systems[0].verlet.rebuilds;
     assert!(
@@ -509,7 +547,9 @@ fn check_after_move(
     if sys.npart() != npart {
         assert!(!v.valid, "{what}: an accepted swap dirties the list");
     } else if v.rebuilds != rebuilds {
-        assert!(v.valid && v.volume_scale_since_rebuild == 1.0, "{what}");
+        // A rebuild during the move (a regrow dirties the list again
+        // after it; the grid check below covers that).
+        assert!(v.volume_scale_since_rebuild == 1.0, "{what}");
         assert!(v.displacement_max <= SQRT_3 * 0.5 + 1e-12, "{what}");
         cov.rebuilds += 1;
     }
@@ -642,4 +682,64 @@ fn the_maintained_lists_match_a_fresh_rebuild_after_every_move() {
         assert!(gibbs.servable > 0 && gibbs.dirty > 0, "seed {seed}");
         assert!(gibbs.rebuilds >= 1 && gibbs.folds > 0, "seed {seed}");
     }
+}
+
+#[test]
+fn hybrid_moves_and_regrows_keep_the_lists_exact() {
+    for seed in [3u32, 17] {
+        // Translations and hybrid moves (every time step updates the
+        // counters of all particles): the list stays valid and rebuilds.
+        // The rejection of a hybrid move is
+        // `a_restore_without_notice_keeps_the_largest_counter_a_bound`.
+        let (hybrid, ens) = trajectory(&[32], seed, 3000, |ens, k| {
+            if k == 0 {
+                let sys = &mut ens.systems[0];
+                sys.hybrid_mc = crate::moves::TrialMove::new(1.0, 2.0);
+                sys.hybrid_mc_steps = 5;
+            }
+            if k % 2 == 0 {
+                ens.translation();
+            } else {
+                ens.hybrid_mc(0);
+            }
+        });
+        assert!(ens.systems[0].hybrid_mc.accepted > 0, "seed {seed}");
+        assert!(
+            hybrid.servable > 1000 && hybrid.rebuilds >= 1 && hybrid.dirty == 0,
+            "seed {seed}"
+        );
+        // Translations and regrows (relocations): the list is dirty after
+        // a regrow and the grid serves.
+        let (regrow, ens) = trajectory(&[32], seed, 1500, |ens, k| {
+            if k == 0 {
+                ens.systems[0].regrow = crate::moves::TrialMove::new(1.0, 0.0);
+            }
+            if k % 2 == 0 {
+                ens.translation();
+            } else {
+                ens.regrow();
+            }
+        });
+        assert!(ens.systems[0].regrow.accepted > 0, "seed {seed}");
+        assert!(regrow.dirty > 1000, "seed {seed}");
+    }
+}
+
+#[test]
+fn a_restore_without_notice_keeps_the_largest_counter_a_bound() {
+    // A rejected hybrid move: the particles moved (the lists noted it)
+    // and go back without the lists hearing of it. The counter of the
+    // moved-back particle no longer bounds its displacement, the largest
+    // counter does, also after a volume move.
+    let mut ens = ensemble(&[argon()], &[&[8]], 40.0, 87.3, 42);
+    let sys = &mut ens.systems[0];
+    sys.ensure_neighbor_list(0.5);
+    shift_x(sys, 4, 1.0);
+    let before = sys.particles[4].position;
+    shift_x(sys, 4, -1.0);
+    sys.particles[4].position = before;
+    assert!(sys.verlet.displacement_since_rebuild[4] < 1e-12);
+    assert!((sys.verlet.displacement_max - 1.0).abs() < 1e-12);
+    sys.note_volume_accepted(0.8);
+    assert!((sys.verlet.displacement_max - 0.8).abs() < 1e-12);
 }

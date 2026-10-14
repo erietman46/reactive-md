@@ -39,13 +39,11 @@ impl System {
         if self.md_skin.is_some() {
             self.note_net_drift();
         } else {
-            // The hybrid move: the drift of this step (|v_half| dt) feeds
-            // the drift counters of the lists; the skin scale only grows,
-            // so the policy stays put between rebuilds.
+            // The hybrid move: every particle moved, so the lists update
+            // its drift counter; the skin scale only grows, so the policy
+            // stays put between rebuilds.
             for i in 0..self.npart() {
-                let v = self.particles[i].velocity;
-                let dist = dt * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                self.note_accepted_move(i, dist);
+                self.note_accepted_move(i);
             }
             self.hybrid_drift = self.hybrid_drift.max(step);
         }

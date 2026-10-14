@@ -120,9 +120,8 @@ impl Ensemble {
             let (_, u_new) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
 
             if accept(&mut self.rng, (-0.5 * (u_new - u_old)).exp()) {
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                self.systems[isys].note_accepted_move(ipart, dist);
                 self.systems[isys].particles[ipart].position = new;
+                self.systems[isys].note_accepted_move(ipart);
             }
         }
     }

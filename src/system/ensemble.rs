@@ -4,11 +4,11 @@
 //! `crate::random`.
 
 use super::{Component, Particle, System};
+use crate::input::RandomGenerator;
 use crate::moves::TrialMove;
 use crate::moves::cfc::{Cfc, Fractional};
 use crate::moves::reaction::Reaction;
-use crate::random::select_int;
-use rand_mt::Mt;
+use crate::random::{Generator, select_int};
 
 /// The edges and the particles of every box: a copy of the
 /// configuration, kept to be put back or written later.
@@ -37,8 +37,8 @@ pub struct Ensemble {
     pub components: Vec<Component>,
     /// 1 / temperature in 1/Kelvin.
     pub beta: f64,
-    /// The MT19937 random number generator.
-    pub rng: Mt,
+    /// The random number generator.
+    pub rng: Generator,
     /// Whether this run is molecular dynamics (the velocity-Verlet
     /// integrator of `crate::md`) instead of MonteCarlo (trial moves).
     pub md: bool,
@@ -60,7 +60,7 @@ pub struct Ensemble {
 
 impl Ensemble {
     /// One empty box per entry of `box_lengths` (the edges along x, y
-    /// and z) at temperature `temp`, RNG `seed`, species `components`;
+    /// and z) at temperature `temp`, MT19937 `seed`, species `components`;
     /// no Gibbs moves and no reactions.
     pub fn new(
         box_lengths: &[[f64; 3]],
@@ -76,7 +76,7 @@ impl Ensemble {
                 .collect(),
             components: components.to_vec(),
             beta: 1.0 / temp,
-            rng: Mt::new(seed),
+            rng: Generator::new(RandomGenerator::Mt19937, seed),
             md: false,
             gibbs_volume_change: TrialMove::new(0.0, 0.0),
             gibbs_swap: TrialMove::new(0.0, 0.0),

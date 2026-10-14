@@ -1,10 +1,78 @@
-//! Random numbers from the ensemble's MT19937 generator: `select_int`
+//! Random numbers from the ensemble's generator: `select_int`
 //! (port of `FORTRAN_SMIT_VLUGT/selectint.f`), `Ensemble::random` (the
 //! role of `ran_uniform.f`), the Gaussian `standard_normal` and the
-//! chi-squared draws of the SVR thermostat.
+//! chi-squared draws of the SVR thermostat. `Generator` is the
+//! generator of the run, chosen by `RandomGenerator`.
 
+use crate::input::RandomGenerator;
 use crate::system::Ensemble;
-use rand::RngExt;
+use rand::{RngExt, SeedableRng, TryRng};
+use rand_mt::{Mt, Mt64};
+use rand_pcg::Pcg64;
+use rand_xoshiro::Xoshiro256PlusPlus;
+use std::convert::Infallible;
+
+/// The random number generator of the ensemble: one of the generators
+/// of [`RandomGenerator`].
+#[derive(Debug, Clone)]
+pub enum Generator {
+    /// MT19937.
+    Mt19937(Mt),
+    /// MT19937-64.
+    Mt19937_64(Mt64),
+    /// xoshiro256++.
+    Xoshiro256PlusPlus(Xoshiro256PlusPlus),
+    /// PCG64.
+    Pcg64(Pcg64),
+}
+
+impl Generator {
+    /// The generator `kind` seeded with `seed`: the Mersenne Twisters
+    /// with their own initialisation, xoshiro256++ and PCG64 through
+    /// `SeedableRng::seed_from_u64`.
+    pub fn new(kind: RandomGenerator, seed: u32) -> Generator {
+        let seed64 = u64::from(seed);
+        match kind {
+            RandomGenerator::Mt19937 => Generator::Mt19937(Mt::new(seed)),
+            RandomGenerator::Mt19937_64 => Generator::Mt19937_64(Mt64::new(seed64)),
+            RandomGenerator::Xoshiro256PlusPlus => {
+                Generator::Xoshiro256PlusPlus(Xoshiro256PlusPlus::seed_from_u64(seed64))
+            }
+            RandomGenerator::Pcg64 => Generator::Pcg64(Pcg64::seed_from_u64(seed64)),
+        }
+    }
+}
+
+impl TryRng for Generator {
+    type Error = Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+        match self {
+            Generator::Mt19937(r) => r.try_next_u32(),
+            Generator::Mt19937_64(r) => r.try_next_u32(),
+            Generator::Xoshiro256PlusPlus(r) => r.try_next_u32(),
+            Generator::Pcg64(r) => r.try_next_u32(),
+        }
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+        match self {
+            Generator::Mt19937(r) => r.try_next_u64(),
+            Generator::Mt19937_64(r) => r.try_next_u64(),
+            Generator::Xoshiro256PlusPlus(r) => r.try_next_u64(),
+            Generator::Pcg64(r) => r.try_next_u64(),
+        }
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
+        match self {
+            Generator::Mt19937(r) => r.try_fill_bytes(dst),
+            Generator::Mt19937_64(r) => r.try_fill_bytes(dst),
+            Generator::Xoshiro256PlusPlus(r) => r.try_fill_bytes(dst),
+            Generator::Pcg64(r) => r.try_fill_bytes(dst),
+        }
+    }
+}
 
 /// A random integer in `0..j` (FORTRAN: 1 to J); the retry guards the
 /// rounding of `j * u` to `j`. Returns 0 for `j == 0`.
@@ -171,6 +239,61 @@ mod tests {
         for _ in 0..10 {
             let direct: f64 = mt.random();
             assert_eq!(e.random(), direct);
+        }
+    }
+
+    const GENERATORS: [RandomGenerator; 4] = [
+        RandomGenerator::Mt19937,
+        RandomGenerator::Mt19937_64,
+        RandomGenerator::Xoshiro256PlusPlus,
+        RandomGenerator::Pcg64,
+    ];
+
+    #[test]
+    fn generators_are_reproducible_and_distinct() {
+        let draws = |kind, seed| {
+            let mut rng = Generator::new(kind, seed);
+            (0..8).map(|_| rng.random::<u64>()).collect::<Vec<_>>()
+        };
+        let streams: Vec<_> = GENERATORS.iter().map(|&k| draws(k, 3)).collect();
+        for (i, &kind) in GENERATORS.iter().enumerate() {
+            assert_eq!(streams[i], draws(kind, 3), "{kind}");
+            assert_ne!(streams[i], draws(kind, 4), "{kind}");
+            assert!(streams[i + 1..].iter().all(|s| *s != streams[i]), "{kind}");
+        }
+    }
+
+    #[test]
+    fn generators_match_their_reference_streams() {
+        let mut mt = Generator::new(RandomGenerator::Mt19937, 7);
+        let mut direct = Mt::new(7);
+        let mut mt64 = Generator::new(RandomGenerator::Mt19937_64, 7);
+        let mut direct64 = Mt64::new(7);
+        for _ in 0..100 {
+            assert_eq!(mt.random::<f64>(), direct.random::<f64>());
+            assert_eq!(mt64.random::<f64>(), direct64.random::<f64>());
+        }
+        // The first outputs of the reference implementation of MT19937-64
+        // (mt19937-64.c) seeded by init_genrand64(5489).
+        let mut mt64 = Generator::new(RandomGenerator::Mt19937_64, 5489);
+        assert_eq!(mt64.random::<u64>(), 14_514_284_786_278_117_030);
+    }
+
+    #[test]
+    fn every_generator_draws_uniform_numbers() {
+        for kind in GENERATORS {
+            let mut rng = Generator::new(kind, 1);
+            let n = 100_000;
+            let (mut mean, mut m2) = (0.0, 0.0);
+            for _ in 0..n {
+                let u: f64 = rng.random();
+                assert!((0.0..1.0).contains(&u));
+                mean += u;
+                m2 += u * u;
+            }
+            let (mean, m2) = (mean / f64::from(n), m2 / f64::from(n));
+            assert!((mean - 0.5).abs() < 0.005, "{kind}: mean {mean}");
+            assert!((m2 - 1.0 / 3.0).abs() < 0.005, "{kind}: second moment {m2}");
         }
     }
 

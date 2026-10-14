@@ -10,9 +10,12 @@ hdf5-pure = { version = "0.47.0", default-features = false, features = ["std", "
 molio = "0.4.2"
 # The sampling profiler of the `profiling` feature.
 pprof = { version = "0.15.0", optional = true, default-features = false, features = ["flamegraph"] }
-# MT19937 (rand_mt): the random stream of the ported FORTRAN code.
+# MT19937 (rand_mt): the random stream of the ported FORTRAN code;
+# MT19937-64, xoshiro256++ and PCG64 are the other `RandomGenerator`s.
 rand = "0.10.3"
 rand_mt = "6.1.0"
+rand_pcg = "0.10.2"
+rand_xoshiro = "0.8.1"
 # The JSON input and its schema (input.schema.json).
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

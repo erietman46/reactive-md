@@ -14,7 +14,9 @@ mod enums;
 mod forcefield;
 
 pub(crate) use enums::input_enum;
-pub use enums::{EnsembleKind, FractionalType, OutputFormat, PotentialKind, SimulationType};
+pub use enums::{
+    EnsembleKind, FractionalType, OutputFormat, PotentialKind, RandomGenerator, SimulationType,
+};
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;

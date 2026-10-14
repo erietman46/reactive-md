@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.1a (kernels stored per table).**
-> Last completed: P0.7 (7309e59), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.1b (dispatch once per walk).**
+> Last completed: P0.1a (47777f7), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -164,7 +164,7 @@ from the experiments on the older `main`; the suite measures them again.
   - Files: `src/sampling/widom.rs`.
   - Tests: `cargo test -- sampling::widom`.
   - Suite label `p0.7`. Expected: `mc_sample` +2–9% (measured as `w1`).
-- [ ] **P0.1a Kernels stored per table.** *identical.* No speed change
+- [x] **P0.1a Kernels stored per table.** *identical.* No speed change Done: commit 47777f7, suite `p0.1a`. Every case identical. Against `p0.7`: MC ×0.89–0.97 without and ×0.92–1.01 with sampling, MD ×0.97–1.08: the MC probe looks up `pair(probe, species)` per candidate instead of indexing a row; P0.1b replaces that path. Files: also `src/system/mod.rs` (`max_cutoff`); `fractional.rs`, `cfc/mod.rs`, `reaction.rs` and `input/tests.rs` compile unchanged. The `Kernel` trait is not added: the macro of P0.1b needs none (it moves to B1).
       expected.
   - Files:
     - `src/potentials/mod.rs`: the `Kernels` enum of typed `Vec`s, the

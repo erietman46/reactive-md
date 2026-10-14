@@ -272,3 +272,39 @@ Against `p0.6`: MC with Widom ×0.99, ×1.04, ×1.06 and ×1.10 (N = 250 to 2000
 | rate | 138.8 (±0%) | 94.8 (±0%) | 81.9 (±0%) | 69.2 (±0%) |
 | vs `baseline` | ×1.86 | ×1.88 | ×1.13 | ×1.16 |
 | output | identical | identical | identical | identical |
+
+### `p0.1a`: P0.1a, commit 47777f7, 2026-10-14
+
+Every case identical. Against `p0.7`: MC ×0.89–0.97 without and ×0.92–1.01 with sampling, MD ×0.97–1.08: the MC probe looks up `pair(probe, species)` per candidate instead of indexing a row; P0.1b replaces that path. Files: also `src/system/mod.rs` (`max_cutoff`); `fractional.rs`, `cfc/mod.rs`, `reaction.rs` and `input/tests.rs` compile unchanged. The `Kernel` trait is not added: the macro of P0.1b needs none (it moves to B1).
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `p0.1a`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2418 (±0%) | 641 (±1%) | 233 (±0%) | 114 (±0%) |
+| vs `baseline` | ×2.18 | ×1.22 | ×1.14 | ×1.15 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `p0.1a`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3011 (±15%) | 723 (±1%) | 256 (±0%) | 125 (±0%) |
+| vs `baseline` | ×2.37 | ×1.24 | ×1.14 | ×1.15 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `p0.1a`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 246.5 (±0%) | 151.3 (±0%) | 113.4 (±0%) | 122.6 (±0%) |
+| vs `baseline` | ×1.58 | ×1.41 | ×1.76 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `p0.1a`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 133.1 (±0%) | 87.5 (±1%) | 82.6 (±0%) | 69.3 (±0%) |
+| vs `baseline` | ×1.79 | ×1.74 | ×1.14 | ×1.17 |
+| output | identical | identical | identical | identical |

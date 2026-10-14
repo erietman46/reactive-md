@@ -133,10 +133,13 @@ pub struct SimulationInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub monte_carlo: Option<MonteCarloInput>,
-    /// The seed of the MT19937 random number generator; absent: from the
-    /// wall clock. The recorded input holds the seed the run used.
+    /// The seed of the random number generator; absent: from the wall
+    /// clock. The recorded input holds the seed the run used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub random_seed: Option<u32>,
+    /// The random number generator. Default: MT19937.
+    #[serde(default)]
+    pub random_generator: RandomGenerator,
     /// The neighbor walks and lists of the run. Absent: its defaults.
     #[serde(default)]
     pub neighbor_list: NeighborListInput,

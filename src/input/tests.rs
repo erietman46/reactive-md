@@ -79,11 +79,33 @@ fn expect_error(text: &str, needle: &str) {
 }
 
 #[test]
+fn random_generator_names_parse_and_record() {
+    for (text, kind) in [
+        ("mt19937", RandomGenerator::Mt19937),
+        ("MT19937-64", RandomGenerator::Mt19937_64),
+        ("xoshiro256++", RandomGenerator::Xoshiro256PlusPlus),
+        ("pcg64", RandomGenerator::Pcg64),
+    ] {
+        let s = settings(&nvt_with(&format!(r#"{{ "RandomGenerator": "{text}" }}"#)));
+        assert_eq!(s.input.random_generator, kind);
+        let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+        assert_eq!(record["RandomGenerator"], kind.name());
+    }
+    let err = serde_json::from_str::<SimulationInput>(&nvt_with(
+        r#"{ "RandomGenerator": "xoshiro256+" }"#,
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("unknown variant"), "unexpected error: {err}");
+}
+
+#[test]
 fn a_minimal_input_takes_every_default() {
     let s = settings(NVT);
     let input = &s.input;
     assert_eq!(input.ensemble, EnsembleKind::Nvt);
     assert_eq!(input.random_seed, None);
+    assert_eq!(input.random_generator, RandomGenerator::Mt19937);
     assert!(input.adjust_move_sizes() && input.restart_file.is_none());
     assert_eq!(input.neighbor_list.max_walk_level, WalkLevel::List);
     assert_eq!(input.neighbor_list.skin, None);

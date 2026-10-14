@@ -1,0 +1,42 @@
+{
+    "SimulationType": "MolecularDynamics",
+    "Description": "Liquid argon in NVT molecular dynamics, the SVR thermostat at 87.3 K",
+    "Ensemble": "NVT",
+    "ExternalTemperature": 87.3,
+    "NumberOfCycles": 2000,
+    "NumberOfEquilibrationCycles": 200,
+    "MolecularDynamics": {
+        "TimeStep": 1.0,
+        "EquilibrationTimeStep": 0.5,
+        "Thermostat": {
+            "TimeConstant": 100.0
+        }
+    },
+    "Output": {
+        "PrintFrequency": 1000
+    },
+    "Systems": [
+        {
+            "BoxLengths": [
+                58.5,
+                58.5,
+                58.5
+            ]
+        }
+    ],
+    "Components": [
+        {
+            "Name": "Ar",
+            "Mass": 39.948,
+            "CreateNumberOfMolecules": 4000,
+            "ForceField": {
+                "Potential": "LennardJones",
+                "Parameters": {
+                    "Epsilon": 119.8,
+                    "Sigma": 3.405,
+                    "Cutoff": 8.5
+                }
+            }
+        }
+    ]
+}

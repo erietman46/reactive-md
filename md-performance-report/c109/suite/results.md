@@ -1,0 +1,90 @@
+# Benchmark suite results (c109)
+
+## How the numbers are made
+
+- **Node and layout:** c109 (AMD EPYC 9754, Zen 4c with AVX-512), the
+  whole node reserved (`--exclusive`). All runs of one suite start at
+  once, each on its own core.
+- **Rates:** the production rate of each run, from its own report. The
+  median over 3 repeats; ± is half the spread between them.
+  - mc MD: `timesteps_per_second` (steps/s);
+  - mc MC: `moves_per_second` (shown in k moves/s);
+  - LAMMPS: `Performance … timesteps/s`.
+- **Cases:** the systems are in [make_inputs.py](make_inputs.py): LJ
+  argon at ρ = 0.02 Å⁻³ and 87.3 K, with fixed seeds.
+  - MD: 1000 equilibration and 5000 production steps of 1 fs, SVR (mc)
+    or `fix nve` + `fix temp/csvr` (LAMMPS), τ = 100 fs. The sampling
+    variant takes the RDF and the order-n MSD every 10 steps.
+  - MC: NVT, translations only. The sampling variant adds Widom and the
+    RDF every cycle.
+- **Running it:** [run_suite.sh](run_suite.sh) runs a suite,
+  [collect.py](collect.py) makes these tables. With `--baseline` it also
+  gives the speed-up and checks that every repeat's `*.production.csv`
+  is byte-identical to the baseline's.
+
+## Labels
+
+| Label | Date | Code | Notes |
+|---|---|---|---|
+| `baseline` | 2026-10-14 | `main` 716b39f with `target-cpu=native` (the merge of `main` and `perf-benchmark-suite`, tree c8a3f62) | the reference of every later label |
+| `lammps` | 2026-10-14 | `lmp_avx512 -sf omp -pk omp 1` (GCC 13, OPENMP), `fix nve` + `fix temp/csvr` | run once; the binary does not change |
+| `w1` | 2026-10-14 | `baseline` plus the Widom count outside the insertion loop (plan item 0.7), `mc_sample` only | experiment |
+
+## `baseline`
+
+| MD (steps/s) | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| RDF + MSD every 10 steps | 1108 | 524 | 204 | 99 |
+| no sampling | 1271 | 581 | 224 | 108 |
+
+| MC (k moves/s) | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| translations | 156.5 | 107.0 | 64.5 | 122.8 |
+| translations, Widom + RDF every cycle | 74.4 | 50.4 | 72.3 | 59.5 |
+
+All repeats agree within 1%.
+
+## `lammps` (CSVR)
+
+| MD (steps/s) | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| RDF + MSD every 10 steps | 2481 | 845 | 313 | 158 |
+| no sampling | 5526 | 1230 | 386 | 193 |
+
+LAMMPS with CSVR runs at the speed of its Nosé–Hoover runs in
+[../README.md](../README.md) (within 1%).
+
+| LAMMPS / mc `baseline` | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| with sampling | 2.24× | 1.61× | 1.53× | 1.60× |
+| no sampling | 4.35× | 2.12× | 1.72× | 1.79× |
+
+## `w1` (experiment)
+
+| MC, Widom + RDF (k moves/s) | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 76.0 | 51.4 | 76.0 | 65.1 |
+| vs `baseline` | ×1.02 | ×1.02 | ×1.05 | ×1.09 |
+| output | identical | identical | identical | identical |
+
+## MC list regime of the baseline
+
+The MC list radius is cut-off + 7√3 × the adapted maximum displacement.
+Its cell grid has cells of half that radius. When fewer than 6 cells fit
+per axis, the 5-cell stencil wraps the box and the rebuild scans all pairs
+(O(N²)). The adapted displacement ends near 0.30–0.32 Å, and N=1000 sits
+right on this edge:
+
+| Case | max step (Å) | list radius (Å) | cells/axis | rebuild |
+|---|---|---|---|---|
+| `mc` N=250 | 0.322 | 11.6 | 4 | no list (it would cover > 40% of the box) |
+| `mc` N=500 | 0.320 | 12.4 | 4 | O(N²) |
+| `mc` N=1000 | 0.317 | 12.3 | 5 | **O(N²)** |
+| `mc` N=2000 | 0.303 | 12.2 | 7 | grid |
+| `mc_sample` N=1000 | 0.304 | 12.2 | 6 | **grid** |
+
+The Widom insertions draw random numbers, so `mc_sample` ends at a
+different maximum displacement than `mc`. At N=1000 this flips the
+rebuild from O(N²) to the grid, which is why `mc_sample` is faster than
+`mc` there. Plan item 0.4 (rebuilds on the net displacement) makes
+rebuilds rare, so this edge matters much less after it.

@@ -2,3 +2,11 @@
 # with every feature - the check of the pre-commit hook.
 [alias]
 clippy-all = "clippy --all-targets --all-features"
+
+# Every build targets the CPU it is compiled on (AVX-512 on the cluster
+# nodes): +4-5% molecular dynamics on c109
+# (md-performance-report/c109). The binary runs only on CPUs with the
+# same instruction sets; build on (or for) the node that runs it. The
+# RUSTFLAGS environment variable replaces this setting.
+[build]
+rustflags = ["-C", "target-cpu=native"]

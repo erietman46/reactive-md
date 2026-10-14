@@ -1,0 +1,59 @@
+diff --git a/src/energy/forces.rs b/src/energy/forces.rs
+index a29f606..3a353f2 100644
+--- a/src/energy/forces.rs
++++ b/src/energy/forces.rs
+@@ -33,6 +33,54 @@ impl System {
+             self.fractional.is_empty(),
+             "the forces leave out the fractional molecules"
+         );
++        static EXP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
++        let exp = *EXP.get_or_init(|| std::env::var("MCEXP").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
++        if exp > 0 && self.verlet.valid && self.verlet.half
++            && self.pair_level(ListKind::Pair, 1.0) == crate::neighbors::WalkLevel::List
++        {
++            let crate::potentials::PairPotential::LennardJones(k) = self.pair_potentials.pair(0, 0) else { panic!() };
++            let (a, b, a12, b6, rcut2, ecut) = (k.a, k.b, k.a12, k.b6, k.rcut2, k.ecut);
++            let pos: Vec<[f64; 3]> = self.particles.iter().map(|p| p.position).collect();
++            let n = pos.len();
++            let mut f = std::mem::take(&mut self.force);
++            f.clear();
++            f.resize(n, [0.0; 3]);
++            let bl = self.box_.length();
++            let inv = bl.map(|l| 1.0 / l);
++            let (mut upot, mut vir) = (0.0, 0.0);
++            let list = &self.verlet;
++            for i in 0..n {
++                let pi = pos[i];
++                let mut fi = [0.0; 3];
++                for &kk in list.neighbors_of(i) {
++                    let j = kk as usize;
++                    let pj = pos[j];
++                    let mut d = [pi[0] - pj[0], pi[1] - pj[1], pi[2] - pj[2]];
++                    if exp >= 2 {
++                        for k in 0..3 { d[k] -= bl[k] * (d[k] * inv[k]).round(); }
++                    } else {
++                        d = displacement(pi, pj, bl);
++                    }
++                    let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
++                    if r2 < rcut2 {
++                        let inv2 = 1.0 / r2;
++                        let inv6 = inv2 * inv2 * inv2;
++                        let v = inv6 * (a12 * inv6 - b6);
++                        let c = inv2 * v;
++                        if exp < 3 {
++                            vir += v;
++                            upot += inv6 * (a * inv6 - b) - ecut;
++                        }
++                        for k in 0..3 { fi[k] += c * d[k]; f[j][k] -= c * d[k]; }
++                    }
++                }
++                for k in 0..3 { f[i][k] += fi[k]; }
++            }
++            self.force = f;
++            let (vt, ut) = self.tail_total();
++            if exp < 3 { self.etotal = upot + ut; self.vtotal = vir + vt; }
++            return;
++        }
+         let mut forces = std::mem::take(&mut self.force);
+         forces.clear();
+         forces.resize(self.npart(), [0.0; 3]);

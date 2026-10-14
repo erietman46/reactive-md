@@ -1,0 +1,626 @@
+# Plan: MD and MC performance (checklist)
+
+> **STATUS: waiting for the user's go to start Part 0 (task P0.0).**
+> Last completed: D4 (benchmark suite and baseline), 2026-10-14.
+> Update these two lines whenever a task is ticked.
+
+This file is the plan and the progress record. The rules come first;
+then the benchmark suite, the tasks (checklists, in execution order), the
+work left out on purpose, and last the design notes the tasks refer to.
+
+## Rules (read before every task, also after a context reset)
+
+1. **Do only the next unchecked task**, in the order listed. Each task
+   names the files it may change. Do not change any other file, except:
+   - a test added to the module of a listed file;
+   - `README.md` where the task says so;
+   - this plan and `suite/results.md` (ticks, numbers).
+2. **STOP markers are hard stops.** At a `STOP`, report to the user and
+   wait for an explicit go. Never start the next Part on your own.
+3. **Out of scope unless a task says otherwise:**
+   - changes to physics, input keys, output files or columns, defaults
+     and tuning constants (`MD_SKIN`, `SKIN_MOVES`, `MAX_LIST_FRACTION`,
+     `MAX_STENCIL_FRACTION`);
+   - new dependencies;
+   - refactors or fixes not listed;
+   - loosening a test or its tolerance to make it pass;
+   - anything from "Not in this plan" below.
+
+   Something found on the way goes under "Found during the work" at the
+   end of this file, and the user hears about it.
+4. **Git:**
+   - One branch per Part, named in the Part.
+   - One commit per task (or per listed sub-step), with a message that
+     describes the change and has no attribution trailer (AGENTS.md §2).
+   - No push, no merge into `main`, no rebase or rewrite of existing
+     branches.
+   - The user keeps unrelated uncommitted changes in the working tree (a
+     `.gitignore` edit, the deleted `OCTP/` files). Never stage, commit,
+     stash, restore or delete them.
+   - The pre-commit hook runs `cargo fmt && git add -u`, which would
+     stage those changes. So, for every commit:
+     1. run `cargo fmt`;
+     2. run `cargo clippy-all -- -D warnings`;
+     3. check `git status` and `git diff`;
+     4. `git commit --no-verify -m "…" -- <the task's files>`;
+     5. check `git show --stat HEAD`.
+5. **Tests (AGENTS.md §4).** Run only the tests the task names:
+   - `cargo test -- <filter> <filter>…` for unit tests;
+   - `cargo test --test e2e <filter>` for end-to-end tests;
+   - plus the suite (task step "suite").
+
+   No full test runs, benches or other benchmarks unless a task says so.
+6. **Benchmarks run on c109 only, through the suite** (next section), with
+   the label the task gives. Paste the output of `collect.py <label>
+   --baseline <baseline label>` into `suite/results.md`, below a line
+   naming the label, date and commit.
+7. **Correctness gates.**
+   - *identical*: `collect.py --baseline` must print `identical` for
+     every case. Otherwise STOP and report; do not commit the task.
+   - *statistical*: the named tests pass and the suite's averages agree
+     with the baseline within their `std`. Byte-identical output is
+     allowed.
+   - Any case slower than its baseline by more than 3%, or any failed
+     run: STOP and report.
+8. **Code comments** describe the current code (AGENTS.md §3).
+9. **Ticking.** Tick `[x]` only when every check of the task passed, and
+   add the commit hash and the suite label. Never delete a task. Mark a
+   dropped task `[-]`, with the reason and the user's decision.
+
+## Benchmark suite
+
+The suite lives in `suite/`. Work directory:
+`larger_tests/md_bench_c109/suite/`, which is git-ignored. Keep it: it
+holds `runs/baseline`, `runs/lammps` and `bin/<label>/mc`.
+
+```bash
+# Inputs (once per work directory)
+python md-performance-report/c109/suite/make_inputs.py larger_tests/md_bench_c109/suite/inputs
+# Build the checked-out code on c109 (target-cpu=native comes from .cargo/config.toml)
+srun -p highmem -w c109 -n1 -c 64 --time=20:00 bash -c \
+  'cd <repo> && CARGO_TARGET_DIR=larger_tests/md_bench_c109/suite/target-<label> cargo build --release -j 64'
+# Run all cases at once on the reserved node (~2 minutes)
+srun -p highmem -w c109 -n1 -c 256 --exclusive --time=01:00:00 \
+  md-performance-report/c109/suite/run_suite.sh larger_tests/md_bench_c109/suite <label> \
+  larger_tests/md_bench_c109/suite/target-<label>/release/mc
+# Tables, speed-up and the byte-identity check
+python md-performance-report/c109/suite/collect.py larger_tests/md_bench_c109/suite <label> --baseline baseline
+```
+
+- **Cases:**
+  - MD at N = 1000, 2000, 5000 and 10000, with RDF + MSD every 10 steps
+    and without sampling;
+  - MC at N = 250, 500, 1000 and 2000, translations only and with
+    Widom + RDF every cycle;
+  - LAMMPS (`fix nve` + `fix temp/csvr`, `-sf omp -pk omp 1`) for the MD
+    cases, under the label `lammps`. It runs only once: add `lammps` as
+    the fourth argument of `run_suite.sh`.
+- **Repeats:** 3 per case, one core per run.
+- **Baselines:** results and labels are in
+  [suite/results.md](suite/results.md). `baseline` is `main` 716b39f with
+  `target-cpu=native`. If `main` has moved when a Part starts, build a new
+  baseline from it (label `baseline-<hash>`) and compare against that.
+
+## Tasks
+
+### Done
+
+- [x] **D1** Analysis: MD timings against LAMMPS and RASPA3, the profile,
+      the force-loop experiments and the scored list ([README.md](README.md)).
+      Commits 5769859, 8d95f8d.
+- [x] **D2** `target-cpu=native` for every build (`.cargo/config.toml`,
+      with a README note), and the hook scripts made executable. Commits
+      9c80665, 56ba449.
+- [x] **D3** Part 0 experiments: each quick win measured on a copy of the
+      tree (`simple-experiments/`). Commits 17ce9de, a04533d, 3406d4a.
+- [x] **D4** Benchmark suite (`suite/`), its `baseline` and the LAMMPS
+      CSVR runs, the Widom experiment (0.7), and this checklist. Branch
+      `perf-benchmark-suite`.
+
+### Part 0: quick wins (branch `perf-part0`)
+
+Design and measurements: "Design notes, Part 0". The expected gains are
+from the experiments on the older `main`; the suite measures them again.
+
+**STOP: start only after the user's go.**
+
+- [ ] **P0.0 Branch.**
+  - `git switch -c perf-part0 main`, then
+    `git merge --no-ff --no-verify perf-benchmark-suite`. The dry run on
+    2026-10-14 (`git merge-tree --write-tree main perf-benchmark-suite`)
+    merged without conflicts. If it conflicts now: STOP.
+  - The user's uncommitted changes (`.gitignore`, `OCTP/`) are not touched
+    by the merge and stay uncommitted; check `git status` afterwards.
+  - If `main` is no longer 716b39f: build and run a new baseline from it
+    (label `baseline-<hash>`) and use that label below.
+- [ ] **P0.2 Cut-off test before the force update.** *identical.*
+  - Files: `src/energy/forces.rs`.
+  - Change: skip the kernel call and the force update for
+    `r2 >= rc2_skip`, with `rc2_skip = max_cutoff()² · (1 + 1e-9)`.
+    The margin keeps every pair a kernel counts.
+  - Tests: `cargo test -- energy::forces md::`.
+  - Suite label `p0.2`. Expected: MD +12–13%, MC unchanged.
+- [ ] **P0.3 Minimum image with selects.** *identical.*
+  - Files: `src/system/simulation_box.rs` (`displacement`).
+  - Change: the select form of design note 0.3, not the int→float form.
+  - Tests: `cargo test -- system::simulation_box neighbors::`.
+  - Suite label `p0.3`. Expected: MD N=1000 +40–55%, MD N≥5000 +4%, MC
+    in the O(N²) rebuild regime (N=500, 1000) +50–80%.
+  - If MD N≥5000 gets slower, inspect the generated code for branches
+    and STOP.
+- [ ] **P0.5 Box wrap early exit.** *identical.*
+  - Files: `src/system/simulation_box.rs` (`wrap_into_box`).
+  - Tests: `cargo test -- system::simulation_box md::nve_verlet moves::translation`.
+  - Suite label `p0.5`. Expected: about +1%.
+- [ ] **P0.6 RDF r² prefilter.** *identical.*
+  - Files: `src/sampling/radial.rs`.
+  - Tests: `cargo test -- sampling::radial`.
+  - Suite label `p0.6`. Expected: about +2% on `md` (with sampling).
+- [ ] **P0.7 Widom species count outside the insertion loop.** *identical.*
+  - Files: `src/sampling/widom.rs`.
+  - Tests: `cargo test -- sampling::widom`.
+  - Suite label `p0.7`. Expected: `mc_sample` +2–9% (measured as `w1`).
+- [ ] **P0.1a Kernels stored per table.** *identical.* No speed change
+      expected.
+  - Files:
+    - `src/potentials/mod.rs`: the `Kernels` enum of typed `Vec`s, the
+      `Kernel` trait for the 4 kernel types, and `pair()`/`iter()`
+      returning a borrowed `PairRef<'_>` with the methods of today's
+      `PairPotential`;
+    - the cold call sites: `src/energy/etot.rs`, `src/energy/epart.rs`,
+      `src/energy/fractional.rs`, `src/moves/cfc/mod.rs`,
+      `src/moves/reaction.rs`, `src/system/mod.rs`;
+    - the tests that read the table: those in `src/potentials/mod.rs` and
+      `src/input/tests.rs` (line ~975). `src/neighbors/tests.rs` only
+      calls `.cutoff()`, which `PairRef` keeps.
+  - Tests: `cargo test -- potentials energy:: moves::cfc moves::reaction`.
+  - Suite label `p0.1a`.
+- [ ] **P0.1b Dispatch once per walk.** *identical.*
+  - Files: `src/potentials/mod.rs` (the `dispatch_kernels!` macro),
+    `src/energy/forces.rs`, `src/energy/etot.rs`, `src/energy/epart.rs`
+    (`epart_wholes`).
+  - With one species, the closure ignores the species, so no species is
+    loaded per pair.
+  - Tests: `cargo test -- energy:: md:: moves::translation`.
+  - Suite label `p0.1b`. Expected: MD +4–14%, MC +9–12%.
+- [ ] **P0.4 MC list freshness from the net displacement.** *statistical*
+      (the experiment was byte-identical).
+  - Files: `src/neighbors/maintenance.rs`, `src/moves/translation.rs`
+    and `src/simulation/init.rs` (report after the position update),
+    `src/neighbors/tests.rs`, and `README.md` (the `Skin` row: the
+    rebuild follows the net displacement, not three summed moves).
+  - Bookkeeping: as listed in design note 0.4, covering `note_inserted`,
+    `note_removed`, `note_relocated` and volume moves.
+  - Tests:
+    - new list audits in `neighbors/tests.rs`: after random sequences of
+      translations, insertions, removals, regrows and volume moves,
+      every walk level matches the full scan;
+    - `cargo test -- neighbors:: moves:: simulation::init`;
+    - `cargo test --test e2e mc::`.
+  - Suite label `p0.4`. Expected: `mc` ×2–2.5; the N=1000 edge (see
+    `suite/results.md`) no longer matters.
+- [ ] **P0.8 Part 0 summary.**
+  - Run the suite as label `part0`, with `--baseline baseline`.
+  - Add the table to `suite/results.md`, with the ratio to `lammps`.
+  - Update the STATUS lines.
+
+**STOP: report Part 0 to the user. Part A starts only after the go.**
+
+### Part A: particle store (branch `perf-part-a`, from `perf-part0`)
+
+Design: "Design notes, Part A".
+
+- [ ] **A1 The `Particles` store, storage unchanged.** *identical.*
+  - New module `src/system/particles.rs`, with the API of design note A2
+    and the bulk methods of A3, over the existing `Vec<Particle>`. The
+    forces move in from `System`.
+  - Migrate every call site (design note A4; 30 files). This is one
+    mechanical commit, because the field's type change breaks all call
+    sites at once.
+  - Tests: the store tests of design note A5; `cargo test --lib`, because
+    the refactor touches nearly every module's code.
+  - Suite label `pA.1`.
+- [ ] **A2 One array per property.** *identical.*
+  - Files: `src/system/particles.rs` only.
+  - Tests: `cargo test -- system::`.
+  - Suite label `pA.2`. Expected: MD a part of the `MCEXP=1` gain
+    (up to +15%), and MC gains from the 24 B position reads.
+- [ ] **A3 Neighbor maintenance on slices.** *identical.*
+  - Files: `src/neighbors/maintenance.rs` (`rebuild`, `ensure`,
+    `note_net_drift` take `positions()`).
+  - Tests: `cargo test -- neighbors::`.
+  - Suite label `pA.3`.
+- [ ] **A4 Part A summary.** Suite label `partA`, `results.md`, STATUS.
+
+**STOP: report Part A. Part B starts only after the go.**
+
+### Part B: specialized MD force loop (branch `perf-part-b`, from `perf-part-a`)
+
+Design: "Design notes, Part B".
+
+- [ ] **B1 `list_forces::<K, HALF>`.** *statistical*: the i-force sum
+      order changes.
+  - Files: `src/energy/forces.rs`.
+  - The list level only, over the store's `force_view()` slices, with the
+    i-force in registers.
+  - Tests:
+    - new tests in `energy::forces`: the new path against
+      `WalkLevel::FullScan` for LJ, Wang-Frenkel and Morse, one species
+      and the argon-xenon mixture, half and full lists, within 1e-9
+      relative;
+    - `cargo test -- energy::forces md:: moves::hybrid_mc`;
+    - `cargo test --test e2e md::`.
+  - Suite label `pB.1`.
+- [ ] **B2 No bounds checks in the loop.**
+  - Files: `src/energy/forces.rs`.
+  - Measure both the `get_unchecked` form and the pre-sliced form. Keep
+    the `unsafe` form only if it gains ≥ 5% over the pre-sliced one on
+    `md_nosample`, and say so in the commit.
+  - Tests: as B1.
+  - Suite label `pB.2`.
+- [ ] **B3 Part B summary.**
+  - Suite label `partB`, `results.md`, STATUS.
+  - One profile of MD N=5000 (`--features profiling`), with its shares in
+    `results.md`.
+
+**STOP: report Part B. Part C starts only after the go.**
+
+### Part C: bulk integrator (branch `perf-part-c`, from `perf-part-b`)
+
+Design: "Design notes, Part C".
+
+- [ ] **C1 `kick_drift` / `kick` in the store, wrap by ±L.** *identical.*
+  - Files: `src/system/particles.rs`, `src/md/nve_verlet.rs`.
+  - Tests: `cargo test -- md:: moves::hybrid_mc sampling::nemd`.
+  - Suite label `pC.1`.
+- [ ] **C2 `note_net_drift` on squared distances, leaving at the first
+      atom past the threshold.** *identical*: the rebuild decisions are
+      unchanged.
+  - Files: `src/neighbors/maintenance.rs`.
+  - Tests: `cargo test -- neighbors:: md::`.
+  - Suite label `pC.2`.
+- [ ] **C3 Check the vectorization.** Inspect the generated code of
+      `kick_drift`/`kick` for AVX-512 (`zmm`) instructions. Record the
+      finding in `results.md`. No code change in this task.
+- [ ] **C4 One kinetic-energy pass per step.** *statistical.*
+  - Files: `src/md/kinetic.rs`, `src/md/nvt_svr.rs`, `src/md/nve_verlet.rs`,
+    `src/simulation/mod.rs` (`md_step`).
+  - Tests: `cargo test -- md::`; `cargo test --test e2e md::`.
+  - Suite label `pC.4`.
+- [ ] **C5 Part C summary.** Suite label `partC`, `results.md`, STATUS.
+
+**STOP: report Part C. The plan ends here.**
+
+## Not in this plan
+
+These are candidates for later. Each needs the user to add it as a task
+first.
+
+- **The periodic shift per list entry** (scored item #6). For MD it gave
+  ×2 at N=1000 and +18% at N=2000 (`MCEXP=4`). Of everything listed here
+  it has the largest MD gain for the expected run sizes.
+- **Energy and virial only on sample steps** (#5): the per-step blow-up
+  check in `md_step` needs `total_energy()`.
+- **The RDF inside the force pass** (#4).
+- **A half stencil for the MD rebuild** (#7).
+- **Spatial sorting of the particles** (#9).
+- **The setup, `Ensemble::init`**: 7–12% of short runs (#10).
+- **SIMD in the force loop** (#12), threads and ghost atoms.
+- **The MC O(N²) rebuild from a half scan** (each pair once). It matters
+  little after P0.4.
+- **The per-cycle checkpoint copy in MD** (about 1%).
+- **Profile-guided optimization:** needs `llvm-tools`, which is not
+  installed.
+- **Changing `SKIN_MOVES`:** measured, at most +2–4% (design note 0.4).
+
+## Found during the work
+
+(Empty. Add findings that are out of scope here, with the date.)
+
+## Design notes
+
+### Part 0
+
+How the experiments were measured:
+
+- Each change was applied by
+  [simple-experiments/apply.py](simple-experiments/apply.py) and
+  [apply2.py](simple-experiments/apply2.py) to a copy of the tree, built
+  with `target-cpu=native` and run on c109, one pinned core per run, 2
+  repeats.
+- The base was `main` before the `RandomGenerator` merge. The suite
+  baseline on the newer `main` runs at the same speed.
+- MD: the NVT argon benchmark without sampling, except where marked.
+- MC: NVT argon at the same density, translations only, with a 400-cycle
+  production of N=1000 and a 100-cycle production of N=5000; these
+  production lengths differ from the suite's MC cases.
+- Every variant's averages, RDF and MSD files were byte-identical to the
+  unchanged code.
+
+| # | Change | MD N=1000 | MD N=5000 | MD N=10000 | MC N=1000 | MC N=5000 |
+|---|---|---|---|---|---|---|
+| 0.1 | Kernels stored per table, dispatched once per walk | +14% | +8% | +9% | +2% alone, +9% with 0.4 | +12% with 0.4 |
+| 0.2 | Cut-off test before the force update | +12% | +12% | +13% | – | – |
+| 0.3 | Minimum image with selects | +41–56% (noisy repeats) | +4% | +4% | +82% | +2% |
+| 0.4 | MC rebuilds on the net displacement | – | – | – | ×2.5 | ×2.1 |
+| 0.5 | Box wrap early exit | +1% | +1% | +1% | 0 | 0 |
+| 0.6 | RDF r² prefilter | – | +2% (with sampling) | – | – | – |
+| 0.7 | Widom count outside the insertion loop | – | – | – | +2–9% (`mc_sample`, suite sizes) | – |
+| | **0.1–0.6 together** | **+153%** | **+19%** | **+20%** | **×3.9** | **×2.3** |
+
+After 0.1–0.6:
+
+- the gap to LAMMPS without sampling shrinks from 4.3×, 1.7× and 1.75×
+  to 1.7×, 1.44× and 1.46× (N = 1000, 5000, 10000);
+- the MC profile (N=1000) moves from 65% rebuild and 26% energy probes
+  to 18% rebuild and 67% energy probes.
+
+**0.1 Kernels stored per table (the LAMMPS storage).**
+
+- **Why it is safe.** `ForceField::combine` panics on mixed potential
+  types, so every `PairTable` holds one kernel type. That is LAMMPS' case:
+  one pair style per run, with per-type-pair arrays and one row per i.
+- **The cost today.** The table stores `Vec<PairPotential>`, an enum per
+  entry. Every pair or candidate:
+  - loads both species (inside the 96 B `Particle`);
+  - indexes `i * n + j` with a bounds check;
+  - matches on the enum.
+- **The new storage:**
+
+  ```rust
+  pub struct PairTable { nspecies: usize, kernels: Kernels }
+  pub enum Kernels {
+      LennardJones(Vec<LjKernel>), WangFrenkel(Vec<WfKernel>),
+      Morse(Vec<MorseKernel>), Kick(Vec<KickKernel>),
+  }
+  pub trait Kernel {
+      fn virial_energy(&self, r2: f64) -> (f64, f64);
+      fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64);
+  }
+  ```
+
+- **The cold paths** (cut-offs, tails, the CFC soft core, reactions,
+  tests) use `pair(i, j)` and `iter()`. These return a borrowed
+  `PairRef<'_>` (an enum of references) with today's method names
+  (P0.1a).
+- **The hot walks** (`compute_forces`, `etot`, `epart_wholes`) go through
+  one `match` in a macro (P0.1b):
+
+  ```rust
+  dispatch_kernels!(table, |kernel_of| { /* walk… kernel_of(si, sj).virial_energy(r2) … */ })
+  ```
+
+  The macro expands the body per kernel type, and per type once for one
+  species (`kernel_of` ignores its arguments, so no species load) and
+  once for several (`&v[si * n + sj]`).
+- `probe_wholes` with its `impl Fn(&PairPotential, f64)` (the CFC soft
+  core) stays on the cold path.
+- The experiment covered the single-species LJ path only. With several
+  species the species loads remain, so the gain will be smaller.
+
+**0.2 Cut-off test before the force update.**
+
+- The MD list reaches cut-off + skin = 10.5 Å, so 1 − (8.5/10.5)³ = 47%
+  of its pairs lie beyond the cut-off.
+- The kernel returns zeros for them, but `compute_forces` still
+  multiplies and adds them into `forces[i]` and `forces[j]`. The
+  compiler cannot drop that, because adding `0.0 * r` is not provably a
+  no-op in floating point. LAMMPS skips them with `if (rsq < cutsq)`.
+- The change is the one in task P0.2.
+
+**0.3 Minimum image with selects.**
+
+- **The problem.** `displacement` branches twice per axis on `|d| > L/2`.
+  These branches are unpredictable whenever many pairs cross a box face:
+  - small boxes, where the crossing fraction scales as r_list/L;
+  - full O(N²) scans, where half the pairs cross on each axis.
+- **The change**, bit-identical to the branches in every case
+  (including ±0):
+
+  ```rust
+  let x = a[k] - b[k];
+  let lo = if x > half { bl[k] } else { 0.0 };
+  let hi = if x < -half { bl[k] } else { 0.0 };
+  d[k] = x - (lo - hi);
+  ```
+
+- **Avoid the int→float form**
+  (`x - L * (f64::from(u8::from(x > half)) - …)`). It loses 5–8% at
+  large N; the select form loses nowhere.
+
+**0.4 MC list freshness from the net displacement.**
+
+- **The cause.**
+  - `note_accepted_move` adds every accepted step length to the moved
+    particle's counter. The list rebuilds as soon as one counter passes
+    the threshold (3 full-size moves), which the most-moved of N
+    particles reaches within a few cycles.
+  - When the cell stencil wraps the box (fewer than 6 cells per axis,
+    see `suite/results.md`), each rebuild scans all pairs.
+  - Together: 65% of the MC time at N=1000.
+- **The change.** Use the net displacement since the rebuild, as MD and
+  LAMMPS do:
+  - `d_i = |r_i − s·r0_i|` (minimum image), with `r0` the list's
+    `rebuild_positions` and `s` its `volume_scale_since_rebuild`;
+  - the running maximum is kept monotone, so it is always a valid bound;
+  - the net displacement grows like √k instead of k, so rebuilds become
+    rare.
+- **Bookkeeping.** The experiment had translations only.
+  - The callers report after the position update. `translation.rs` and
+    `init.rs` report before it today; `nve_verlet.rs` (the hybrid move)
+    and `ehex.rs` already report after.
+  - `rebuild_positions` stays aligned with the particles:
+    - `note_inserted` pushes the new position;
+    - `note_removed` swap-removes its 3 entries;
+    - `note_relocated` (regrow) sets the reference to the new position
+      and the particle's counter to 0, because its grid cell moved with
+      it.
+  - A reference written after volume moves is stored as `r / s`, so
+    `s · r0` stays right after later volume moves.
+- **The skin.** `SKIN_MOVES = 3` stays. With 0.4, the values 1.5, 2, 3, 4
+  and 6 gave 143/95, 243/181, 255/257, 262/268 and 233/245 k moves/s
+  (N = 1000/5000).
+- **Not worth it:** grid-only MC
+  (`"NeighborList": {"MaxWalkLevel": "Grid"}`) is slower than the list:
+  28k vs 65k and 59k vs 111k moves/s.
+
+**0.5 Box wrap early exit.**
+
+- `wrap_into_box` runs `rem_euclid` (an `fmod` call), a division and a
+  `round` per coordinate, every MD step.
+- A coordinate in `[0, L)` needs none of them:
+  `if *x >= 0.0 && *x < bl { continue; }`. This is bit-identical.
+
+**0.6 RDF r² prefilter.**
+
+- Test `r2 < rmax² · (1 + 1e-9)` before the `sqrt`.
+- Keep the exact `r < rmax` test after the `sqrt`, so the result is
+  bit-identical.
+
+**0.7 Widom count.**
+
+- `Widom::sample` calls `npart_of_species(s)`, an O(N) count, once per
+  insertion, which makes each sample O(N²).
+- Take it once per species before the insertion loop. Nothing is
+  inserted during the loop, so the result is bit-identical.
+
+### Part A
+
+**Principles.**
+
+1. **One store, private arrays.** `src/system/particles.rs` holds
+   `pub struct Particles`. Its fields (one `Vec` per property) are
+   private. Rust privacy is per module, so no other module can index an
+   array.
+2. **Objects at the surface.** Other code sees:
+   - `ParticleRef<'_>` (reads);
+   - `ParticleMut<'_>` (setters that keep the invariants);
+   - the owned value type `Particle` (moving particles in and out of a
+     box).
+3. **Bulk access only where it pays.** The hot loops borrow read-only
+   slices (`positions()`, `species_ids()`). Writes to whole arrays happen
+   only inside `particles.rs`, plus `force_view()` (A3).
+4. **The layout is the module's business.** It can change by editing
+   `particles.rs` alone.
+
+`System` keeps `pub particles: Particles`: the store is public, its
+arrays are not.
+
+**A1. The arrays** (all of length N, always aligned):
+
+| Array | From | Type | Notes |
+|---|---|---|---|
+| `positions` | `Particle.position` | `Vec<[f64; 3]>` | 24 B per atom. Read by every walk. |
+| `velocities` | `Particle.velocity` | `Vec<[f64; 3]>` | MD and hybrid MC. |
+| `images` | `Particle.image` | `Vec<[i32; 3]>` | Box crossings, for the MSD and the unwrapped output. |
+| `species` | `Particle.species` | `Vec<u32>` | `species()` returns `usize`. |
+| `masses` | `Particle.mass` | `Vec<f64>` | The store has no access to the components; a flat array for the integrator. |
+| `forces` | `System.force` | `Vec<[f64; 3]>` | Aligned through insertion, removal and sorting. |
+| `cn_old`, `cn_new` | `Particle.cn_*` | `Vec<f64>` | Kick only. |
+
+`[f64; 3]` per atom (the LAMMPS `dbl3_t` layout) gathers one neighbor
+from one cache line. Whole-array loops can treat it as a flat `&[f64]`
+(`as_flattened()`).
+
+Not in the store:
+
+- the neighbor-structure arrays (derived, kept aligned by `note_*`);
+- `fractional` (CFC, a few owned `Particle`s);
+- `cn_touched`, and `etotal`/`vtotal`/`vcoord`.
+
+**A2. API:**
+
+| Group | Methods |
+|---|---|
+| `ParticleRef` | `index()`, `position()`, `velocity()`, `image()`, `mass()`, `species()`, `force()`, `cn_old()`, `cn_new()`, `unwrapped(bl)`, `to_owned() -> Particle` |
+| `ParticleMut` | `set_position(p)`, `move_to(p, bl)` (wrap and image counts together), `set_velocity(v)`, `velocity_mut()`, `set_image(i)`, `set_cn_old(x)`, `set_cn_new(x)`, `as_ref()` |
+| Store, per particle | `len()`, `is_empty()`, `get(i)`, `get_mut(i)`, `iter()`, `iter_mut_each(f)` |
+| Store, whole particles | `push(Particle)`, `swap_remove(i) -> Particle`, `clear()`, `truncate(n)`, `From<Vec<Particle>>`, `to_vec()`, `Clone` / `clone_from` |
+| Store, read-only slices | `positions()`, `velocities()`, `images()`, `species_ids()`, `masses()`, `forces()` |
+
+The syntax is `get(i)`, because `Index` cannot return a view.
+
+**A3. Bulk operations inside the store:**
+
+- `scale_positions(s)`, `save_positions()`, `restore_positions(v)`: the
+  volume moves;
+- `save_state()`, `restore_state(..)`, `zero_velocities()`: the hybrid MC
+  rejection;
+- `scale_velocities(f)` and `kinetic_energy()`;
+- `set_cn_old_all(&[f64])`;
+- `force_view(&mut self) -> (&[[f64; 3]], &[u32], &mut [[f64; 3]])`;
+- later the integrator steps (C1).
+
+**A4. Call sites.** 238 uses of `.particles` in 30 files:
+
+| Today | After |
+|---|---|
+| `sys.particles[i].position` | `sys.particles.get(i).position()` |
+| `sys.particles[i].position = p` | `sys.particles.get_mut(i).set_position(p)` |
+| `wrap_into_box(&mut p.position, &mut p.image, bl)` | `….get_mut(i).move_to(p, bl)` |
+| `for p in &sys.particles` | `for p in sys.particles.iter()` |
+| `iter_mut()` loops | a bulk method or `iter_mut_each` |
+| `sys.force` | `forces()` / `force_view()` |
+| `Configuration.boxes: Vec<([f64; 3], Vec<Particle>)>` | `Vec<([f64; 3], Particles)>` |
+| `&[Particle]` in `neighbors/maintenance.rs` | `&[[f64; 3]]` |
+
+- **The walk macros** hand `pi`/`pj` as `ParticleRef`.
+- **Heavy files:** `coordination/mod.rs` (28 uses), `simulation/init.rs`
+  (21), `neighbors/tests.rs` (20), `nemd/muller_plathe.rs` (16),
+  `system/mod.rs` (15), `moves/translation.rs` (14), `energy/epart.rs`
+  (13), `energy/etot.rs` (11).
+- **Borrowing.** A view borrows only `sys.particles`. Copy values out
+  before a `&mut self` call on `System`.
+
+**A5. Store tests:**
+
+- `push` / `swap_remove` keep every array aligned, including with an
+  index other than the last;
+- the round trips are exact (`to_owned`/`push`, `From`/`to_vec`);
+- `move_to` gives the same position and image as `wrap_into_box`;
+- `clone_from` equals `clone`;
+- the `force_view` lengths match.
+
+### Part B
+
+1. **The list level only:** `pair_level(ListKind::Pair, 1.0) ==
+   WalkLevel::List`. The other levels keep `walk_pairs!`.
+2. **Slices once per pass:** `let (pos, spc, forces) =
+   self.particles.force_view();`.
+3. **Kernel dispatch** from P0.1b: `list_forces::<K, HALF>` per kernel
+   type. With one species the kernel is fetched once; with several, the
+   row of i is taken once per i and indexed by `spc[j]`.
+4. **The i-force in registers:** add it to `forces[i]` once per i. Only
+   `forces[j]` is written per pair.
+5. **`HALF`:**
+   - `true` (MD, `md_skin`): no `j > i` test;
+   - `false` (the full list of the hybrid MC move): keeps the test.
+6. **Bounds checks** (B2):
+   - `assert_eq!` the slice lengths, `debug_assert!` the CSR offsets;
+   - then `get_unchecked` with a `SAFETY:` comment (`rebuild` pushes only
+     `j < n`), or pre-sliced slices.
+7. **The minimum image stays** `displacement(pi, pj, bl)`, written so
+   the per-entry shift (not in this plan) could replace that one line.
+
+Measured before: the contiguous layout with this loop gave +15–19%
+(`MCEXP=1`), and no bounds checks +7–17% (`MCEXP=8` vs `7`). Part of
+that is already in P0.1b and P0.2.
+
+### Part C
+
+1. **`kick_drift(dt, bl)`**, one pass:
+   - `v += 0.5 dt a`, then `x += v dt`;
+   - the wrap by a conditional ±L with the image update, exact
+     (Sterbenz), so bit-identical to `rem_euclid` for |Δx| < L per step;
+   - `kick(dt)` is the second half kick.
+2. **Vectorization.** The kick is a flat loop over 3N values with the
+   per-atom factor `0.5 dt / (m · units)`; with one species it is an
+   `axpy`. LLVM should vectorize it with AVX-512. C3 checks this rather
+   than assuming it.
+3. **`note_net_drift`**: squared distances against the squared
+   threshold, leaving at the first atom past it.
+4. **One kinetic-energy pass per step**, shared by SVR, the blow-up check
+   and the samples.
+
+Expected: Part C is the O(N) part of a step, ~3–5% of an MD run at
+N ≥ 5000 and more at N = 1000.

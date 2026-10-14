@@ -40,6 +40,11 @@ cargo build --release
 ./target/release/mc [path/to/input.json]   # default: input.json in the working directory
 ```
 
+`.cargo/config.toml` builds for the CPU of the build machine
+(`-C target-cpu=native`), so build on the node type that runs the
+binary (or set `RUSTFLAGS`, e.g. `-C target-cpu=x86-64-v4`, for a
+portable AVX-512 build).
+
 The input file is the only argument; `examples/` holds one input per use
 case (argon in every ensemble, an argon-xenon mixture, the two Kick
 potentials, NVE molecular dynamics with the Lennard-Jones and the

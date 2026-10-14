@@ -26,12 +26,14 @@ pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
     let mut d = [0.0; 3];
     for dim in 0..3 {
         let half = 0.5 * bl[dim];
-        d[dim] = a[dim] - b[dim];
-        if d[dim] > half {
-            d[dim] -= bl[dim];
-        } else if d[dim] < -half {
-            d[dim] += bl[dim];
-        }
+        let x = a[dim] - b[dim];
+        // Selects instead of branches (they compile to compare-and-mask
+        // instructions): whether a pair crosses a box face is hard to
+        // predict in small boxes and full scans. `x - (lo - hi)` is
+        // exactly `x - L`, `x + L` or `x`.
+        let lo = if x > half { bl[dim] } else { 0.0 };
+        let hi = if x < -half { bl[dim] } else { 0.0 };
+        d[dim] = x - (lo - hi);
         debug_assert!(
             d[dim].abs() <= half * (1.0 + 1e-12),
             "a position outside the box"

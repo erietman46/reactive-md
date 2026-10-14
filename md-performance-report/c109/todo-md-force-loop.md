@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.3 (minimum image with selects).**
-> Last completed: P0.2 (1c7c32b), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.5 (box wrap early exit).**
+> Last completed: P0.3 (0314653), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -140,7 +140,7 @@ from the experiments on the older `main`; the suite measures them again.
     The margin keeps every pair a kernel counts.
   - Tests: `cargo test -- energy::forces md::`.
   - Suite label `p0.2`. Expected: MD +12–13%, MC unchanged.
-- [ ] **P0.3 Minimum image with selects.** *identical.*
+- [x] **P0.3 Minimum image with selects.** *identical.* Done: commit 0314653, suite `p0.3`. Against `baseline`: MD ×2.09 (N=1000), ×1.24 (2000), ×1.13 (≥5000) without sampling; MC ×1.5–1.8 where the rebuild or probes scan all pairs, ×1.02–1.06 on the grid. Against `p0.2`: MD ×1.88 at N=1000, ×1.02–1.03 at N≥5000. Every case identical.
   - Files: `src/system/simulation_box.rs` (`displacement`).
   - Change: the select form of design note 0.3, not the int→float form.
   - Tests: `cargo test -- system::simulation_box neighbors::`.

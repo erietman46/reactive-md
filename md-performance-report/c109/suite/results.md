@@ -128,3 +128,39 @@ MD ×1.09–1.11, MC ×1.00; every case identical.
 | rate | 74.5 (±0%) | 50.5 (±0%) | 72.4 (±0%) | 59.3 (±1%) |
 | vs `baseline` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
 | output | identical | identical | identical | identical |
+
+### `p0.3`: P0.3, commit 0314653, 2026-10-14
+
+Against `baseline`: MD ×2.09 (N=1000), ×1.24 (2000), ×1.13 (≥5000) without sampling; MC ×1.5–1.8 where the rebuild or probes scan all pairs, ×1.02–1.06 on the grid. Against `p0.2`: MD ×1.88 at N=1000, ×1.02–1.03 at N≥5000. Every case identical.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `p0.3`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2118 (±0%) | 620 (±1%) | 227 (±0%) | 111 (±0%) |
+| vs `baseline` | ×1.91 | ×1.18 | ×1.11 | ×1.11 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `p0.3`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2654 (±0%) | 722 (±1%) | 253 (±0%) | 123 (±0%) |
+| vs `baseline` | ×2.09 | ×1.24 | ×1.13 | ×1.13 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `p0.3`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 277.4 (±0%) | 159.2 (±1%) | 116.2 (±1%) | 125.3 (±1%) |
+| vs `baseline` | ×1.77 | ×1.49 | ×1.80 | ×1.02 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `p0.3`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 136.8 (±1%) | 90.3 (±0%) | 76.8 (±0%) | 62.4 (±0%) |
+| vs `baseline` | ×1.84 | ×1.79 | ×1.06 | ×1.05 |
+| output | identical | identical | identical | identical |

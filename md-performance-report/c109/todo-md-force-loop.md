@@ -76,9 +76,13 @@ holds `runs/baseline`, `runs/lammps` and `bin/<label>/mc`.
 ```bash
 # Inputs (once per work directory)
 python md-performance-report/c109/suite/make_inputs.py larger_tests/md_bench_c109/suite/inputs
-# Build the checked-out code on c109 (target-cpu=native comes from .cargo/config.toml)
+# Build the checked-out code on c109 (target-cpu=native comes from .cargo/config.toml).
+# `cargo clean -p mc` first: c109 can see a stale modification time of a file
+# edited on the login node (NFS attribute cache), and cargo then keeps the old
+# binary. Compare the printed checksum with the previous label's bin/<label>/mc.
 srun -p highmem -w c109 -n1 -c 64 --time=20:00 bash -c \
-  'cd <repo> && CARGO_TARGET_DIR=larger_tests/md_bench_c109/suite/target-<label> cargo build --release -j 64'
+  'cd <repo> && export CARGO_TARGET_DIR=larger_tests/md_bench_c109/suite/target-part0 &&
+   cargo clean -p mc --release && cargo build --release -j 64 && md5sum $CARGO_TARGET_DIR/release/mc'
 # Run all cases at once on the reserved node (~2 minutes)
 srun -p highmem -w c109 -n1 -c 256 --exclusive --time=01:00:00 \
   md-performance-report/c109/suite/run_suite.sh larger_tests/md_bench_c109/suite <label> \
@@ -315,7 +319,20 @@ first.
 
 ## Found during the work
 
-(Empty. Add findings that are out of scope here, with the date.)
+- 2026-10-14, **stale builds.** A build on c109 right after an edit on the
+  login node kept the previous binary: c109's NFS attribute cache still
+  had the old modification time. The first `p0.6` suite measured the
+  `p0.5` binary; this was caught because the checksums were equal, and
+  the suite was repeated. The build command above now runs
+  `cargo clean -p mc` first and prints the checksum.
+- 2026-10-14, **noise of the short runs.** After P0.3, MD at N=1000 runs
+  its 5000 production steps in about 2 s. Its repeats show sporadic
+  ~15% slow outliers, for any binary, even with only 10 runs on the
+  node; the larger cases do not. A median of 3 can then pick up one slow
+  repeat. For a doubtful MD N=1000 number, run an A/B of the two binaries
+  with 5 repeats each (as done for `p0.6`). A longer production for the
+  small cases would change the suite's inputs, so it needs a new
+  baseline; not done.
 
 ## Design notes
 

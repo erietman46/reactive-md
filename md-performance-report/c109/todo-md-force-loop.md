@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.5 (box wrap early exit).**
-> Last completed: P0.3 (0314653), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.6 (RDF r² prefilter).**
+> Last completed: P0.5 (663b4db), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -148,7 +148,7 @@ from the experiments on the older `main`; the suite measures them again.
     in the O(N²) rebuild regime (N=500, 1000) +50–80%.
   - If MD N≥5000 gets slower, inspect the generated code for branches
     and STOP.
-- [ ] **P0.5 Box wrap early exit.** *identical.*
+- [x] **P0.5 Box wrap early exit.** *identical.* Done: commit 663b4db, suite `p0.5`. Against `p0.3`: MD ×1.02–1.05, MC ×0.99–1.02 (noise). Every case identical; MD N=1000 with sampling had one outlying repeat (±10%).
   - Files: `src/system/simulation_box.rs` (`wrap_into_box`).
   - Tests: `cargo test -- system::simulation_box md::nve_verlet moves::translation`.
   - Suite label `p0.5`. Expected: about +1%.

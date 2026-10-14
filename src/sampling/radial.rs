@@ -6,7 +6,7 @@
 
 use crate::io::table::Table;
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
-use crate::system::{Ensemble, distance};
+use crate::system::{Ensemble, distance2};
 
 /// The number of bin edges: `RADIAL_EDGES - 1` bins cover the range (`Maxx`).
 pub const RADIAL_EDGES: usize = 500;
@@ -67,10 +67,16 @@ impl Radial {
         };
         let sys = &ens.systems[0];
         let bl = sys.box_.length();
+        // The candidates beyond the range (with a margin over the rounding
+        // of rmax^2) skip the square root; the exact test follows it.
+        let rmax2 = self.rmax * self.rmax * (1.0 + 1e-9);
         walk_pairs!(sys, mode, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            let r = distance(pi.position, pj.position, bl);
-            if r < self.rmax {
-                self.hist[(r * self.inv_bin) as usize] += 2.0 * weight;
+            let r2 = distance2(pi.position, pj.position, bl);
+            if r2 < rmax2 {
+                let r = r2.sqrt();
+                if r < self.rmax {
+                    self.hist[(r * self.inv_bin) as usize] += 2.0 * weight;
+                }
             }
         });
     }
@@ -99,6 +105,7 @@ impl Radial {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::distance;
     use crate::system::testing::{argon, ensemble, jitter, liquid_box, lj};
     use rand_mt::Mt;
 

@@ -46,6 +46,12 @@ pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
 /// to `image`: `position + bl * image` is unchanged.
 pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [i32; 3], bl: [f64; 3]) {
     for ((x, img), bl) in position.iter_mut().zip(image.iter_mut()).zip(bl) {
+        // A coordinate inside the box stays, with its image count: the
+        // common case of a time step, without the remainder and the
+        // division below.
+        if (0.0..bl).contains(x) {
+            continue;
+        }
         let mut w = x.rem_euclid(bl);
         // rem_euclid of a value just below zero can round up to bl.
         if w >= bl {

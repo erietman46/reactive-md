@@ -118,8 +118,13 @@
         "PrintFrequency": 10000
       }
     },
+    "RandomGenerator": {
+      "description": "The random number generator. Default: MT19937.",
+      "$ref": "#/$defs/RandomGenerator",
+      "default": "MT19937"
+    },
     "RandomSeed": {
-      "description": "The seed of the MT19937 random number generator; absent: from the\nwall clock. The recorded input holds the seed the run used.",
+      "description": "The seed of the random number generator; absent: from the wall\nclock. The recorded input holds the seed the run used.",
       "type": [
         "integer",
         "null"
@@ -833,6 +838,31 @@
           "description": "Kick with a Wang-Frenkel bond well.",
           "type": "string",
           "const": "KickWF"
+        }
+      ]
+    },
+    "RandomGenerator": {
+      "description": "The pseudo-random number generator of the run.",
+      "oneOf": [
+        {
+          "description": "The 32-bit Mersenne Twister: the stream of the FORTRAN code.",
+          "type": "string",
+          "const": "MT19937"
+        },
+        {
+          "description": "The 64-bit Mersenne Twister.",
+          "type": "string",
+          "const": "MT19937_64"
+        },
+        {
+          "description": "xoshiro256++ (Blackman and Vigna), seeded by SplitMix64.",
+          "type": "string",
+          "const": "Xoshiro256++"
+        },
+        {
+          "description": "PCG64 (O'Neill's XSL-RR 128/64 LCG).",
+          "type": "string",
+          "const": "PCG64"
         }
       ]
     },

@@ -120,6 +120,22 @@ impl OutputFormat {
 }
 
 input_enum! {
+    /// The pseudo-random number generator of the run.
+    #[derive(Default)]
+    pub enum RandomGenerator {
+        /// The 32-bit Mersenne Twister: the stream of the FORTRAN code.
+        #[default]
+        Mt19937 = "MT19937",
+        /// The 64-bit Mersenne Twister.
+        Mt19937_64 = "MT19937_64",
+        /// xoshiro256++ (Blackman and Vigna), seeded by SplitMix64.
+        Xoshiro256PlusPlus = "Xoshiro256++",
+        /// PCG64 (O'Neill's XSL-RR 128/64 LCG).
+        Pcg64 = "PCG64",
+    }
+}
+
+input_enum! {
     /// A pair potential.
     pub enum PotentialKind {
         /// Lennard-Jones.

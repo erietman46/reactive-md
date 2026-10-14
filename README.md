@@ -103,7 +103,8 @@ amu. The smallest input:
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
 | `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
-| `RandomSeed` | wall clock | the MT19937 seed; the recorded input holds the one used |
+| `RandomSeed` | wall clock | the seed of the random number generator; the recorded input holds the one used |
+| `RandomGenerator` | `MT19937` | `MT19937` (the stream of the FORTRAN code), `MT19937_64`, `Xoshiro256++` or `PCG64`; the 64-bit generators take `RandomSeed` through their `seed_from_u64` (MT19937-64: `init_genrand64`) |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
 | `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
@@ -779,9 +780,9 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - **Positions.** Positions stay in the primary box; every particle
   counts its box crossings (`image`), so the unwrapped trajectory is
   exact.
-- **Random numbers.** MT19937 replaces the FORTRAN generators with the
-  same draw order (and the ten initial draws of `ran_uniform.f`), so a
-  seed reproduces a run.
+- **Random numbers.** MT19937 (the default `RandomGenerator`) replaces
+  the FORTRAN generators with the same draw order (and the ten initial
+  draws of `ran_uniform.f`), so a seed reproduces a run.
 - **Sampling.** Once per cycle - max(20, N) trial moves (RASPA), not
   after every move (`mc.f`), or one MD time step. With CFC groups every
   sample is weighted by `exp(-sum W)` (Brick `update_averages.f`).

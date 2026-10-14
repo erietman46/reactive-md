@@ -31,6 +31,7 @@ use crate::moves::TrialMove;
 use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau, WangLandauState};
 use crate::moves::reaction::Reaction;
 use crate::neighbors::MD_SKIN;
+use crate::random::Generator;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
 use crate::system::{Configuration, Ensemble, System};
@@ -56,6 +57,7 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
     let temperature = input.external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
+    ens.rng = Generator::new(input.random_generator, seed);
     for (sys, s) in ens.systems.iter_mut().zip(&input.systems) {
         sys.max_walk_level = input.neighbor_list.max_walk_level;
         sys.neighbor_skin = input.neighbor_list.skin;

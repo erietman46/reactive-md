@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.1b (dispatch once per walk).**
-> Last completed: P0.1a (47777f7), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.4 (MC list freshness from the net displacement).**
+> Last completed: P0.1b (48bfc31), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -179,7 +179,7 @@ from the experiments on the older `main`; the suite measures them again.
       calls `.cutoff()`, which `PairRef` keeps.
   - Tests: `cargo test -- potentials energy:: moves::cfc moves::reaction`.
   - Suite label `p0.1a`.
-- [ ] **P0.1b Dispatch once per walk.** *identical.*
+- [x] **P0.1b Dispatch once per walk.** *identical.* Done: commit 48bfc31, suite `p0.1b`. Every case identical. Against `p0.7`: MC ×1.09–1.31, MC with Widom ×1.11–1.16, MD ×1.07–1.08 at N=1000 and ×0.99–1.01 elsewhere. **The force pass does not use the dispatch:** with it (A/B, 3–4 repeats), MD was +2.5% at N=1000 but −6% at N=2000; returning a kernel copy instead of a reference gave −19% to −24% at N=1000. `compute_forces` keeps the per-pair `pair()` lookup of P0.1a; the force-pass kernel handling moves to B1. Files: `potentials/mod.rs`, `etot.rs`, `epart.rs`.
   - Files: `src/potentials/mod.rs` (the `dispatch_kernels!` macro),
     `src/energy/forces.rs`, `src/energy/etot.rs`, `src/energy/epart.rs`
     (`epart_wholes`).
@@ -604,9 +604,14 @@ The syntax is `get(i)`, because `Index` cannot return a view.
    WalkLevel::List`. The other levels keep `walk_pairs!`.
 2. **Slices once per pass:** `let (pos, spc, forces) =
    self.particles.force_view();`.
-3. **Kernel dispatch** from P0.1b: `list_forces::<K, HALF>` per kernel
-   type. With one species the kernel is fetched once; with several, the
-   row of i is taken once per i and indexed by `spc[j]`.
+3. **Kernel dispatch** per kernel type: `list_forces::<K, HALF>`, with a
+   `Kernel` trait for the kernel types (P0.1b needed none). With one
+   species the kernel is fetched once; with several, the row of i is
+   taken once per i and indexed by `spc[j]`. Measured in P0.1b on the
+   generic walk: `dispatch_kernels!` in `compute_forces` gave +2.5% at
+   N=1000 but −6% at N=2000, and a by-value kernel copy −19% to −24% at
+   N=1000, so check the generated code of the hot loop (spills, if-
+   converted cut-off branch) and A/B every variant at N=1000 and 2000.
 4. **The i-force in registers:** add it to `forces[i]` once per i. Only
    `forces[j]` is written per pair.
 5. **`HALF`:**

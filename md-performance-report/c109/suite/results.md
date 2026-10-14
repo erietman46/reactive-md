@@ -308,3 +308,39 @@ Every case identical. Against `p0.7`: MC ×0.89–0.97 without and ×0.92–1.01
 | rate | 133.1 (±0%) | 87.5 (±1%) | 82.6 (±0%) | 69.3 (±0%) |
 | vs `baseline` | ×1.79 | ×1.74 | ×1.14 | ×1.17 |
 | output | identical | identical | identical | identical |
+
+### `p0.1b`: P0.1b, commit 48bfc31, 2026-10-14
+
+Every case identical. Against `p0.7`: MC ×1.09–1.31, MC with Widom ×1.11–1.16, MD ×1.07–1.08 at N=1000 and ×0.99–1.01 elsewhere. **The force pass does not use the dispatch:** with it (A/B, 3–4 repeats), MD was +2.5% at N=1000 but −6% at N=2000; returning a kernel copy instead of a reference gave −19% to −24% at N=1000. `compute_forces` keeps the per-pair `pair()` lookup of P0.1a; the force-pass kernel handling moves to B1. Files: `potentials/mod.rs`, `etot.rs`, `epart.rs`.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `p0.1b`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2443 (±0%) | 650 (±1%) | 236 (±0%) | 115 (±0%) |
+| vs `baseline` | ×2.21 | ×1.24 | ×1.16 | ×1.16 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `p0.1b`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3013 (±10%) | 743 (±1%) | 259 (±0%) | 125 (±0%) |
+| vs `baseline` | ×2.37 | ×1.28 | ×1.15 | ×1.15 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `p0.1b`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 364.5 (±0%) | 177.3 (±0%) | 126.8 (±0%) | 136.3 (±0%) |
+| vs `baseline` | ×2.33 | ×1.66 | ×1.97 | ×1.11 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `p0.1b`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.2 (±0%) | 105.2 (±1%) | 93.4 (±1%) | 77.8 (±1%) |
+| vs `baseline` | ×2.17 | ×2.09 | ×1.29 | ×1.31 |
+| output | identical | identical | identical | identical |

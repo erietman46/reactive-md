@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 in progress, next task P0.7 (Widom count outside the insertion loop).**
-> Last completed: P0.6 (45d4645), 2026-10-14.
+> **STATUS: Part 0 in progress, next task P0.1a (kernels stored per table).**
+> Last completed: P0.7 (7309e59), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -160,7 +160,7 @@ from the experiments on the older `main`; the suite measures them again.
   - Files: `src/sampling/radial.rs`.
   - Tests: `cargo test -- sampling::radial`.
   - Suite label `p0.6`. Expected: about +2% on `md` (with sampling).
-- [ ] **P0.7 Widom species count outside the insertion loop.** *identical.*
+- [x] **P0.7 Widom species count outside the insertion loop.** *identical.* Done: commit 7309e59, suite `p0.7`. Against `p0.6`: MC with Widom ×0.99, ×1.04, ×1.06 and ×1.10 (N = 250 to 2000); the rest unchanged. Every case identical.
   - Files: `src/sampling/widom.rs`.
   - Tests: `cargo test -- sampling::widom`.
   - Suite label `p0.7`. Expected: `mc_sample` +2–9% (measured as `w1`).

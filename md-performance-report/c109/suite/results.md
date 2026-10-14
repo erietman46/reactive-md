@@ -236,3 +236,39 @@ Against `p0.5`: MD with sampling ×1.02–1.05; the rest unchanged. Every case i
 | rate | 140.5 (±0%) | 91.0 (±0%) | 77.0 (±1%) | 62.8 (±0%) |
 | vs `baseline` | ×1.89 | ×1.81 | ×1.07 | ×1.06 |
 | output | identical | identical | identical | identical |
+
+### `p0.7`: P0.7, commit 7309e59, 2026-10-14
+
+Against `p0.6`: MC with Widom ×0.99, ×1.04, ×1.06 and ×1.10 (N = 250 to 2000); the rest unchanged. Every case identical.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `p0.7`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2280 (±0%) | 647 (±1%) | 236 (±0%) | 116 (±0%) |
+| vs `baseline` | ×2.06 | ×1.23 | ×1.15 | ×1.16 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `p0.7`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2782 (±0%) | 745 (±0%) | 260 (±0%) | 126 (±0%) |
+| vs `baseline` | ×2.19 | ×1.28 | ×1.16 | ×1.17 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `p0.7`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 277.4 (±0%) | 160.3 (±0%) | 116.6 (±1%) | 125.5 (±0%) |
+| vs `baseline` | ×1.77 | ×1.50 | ×1.81 | ×1.02 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `p0.7`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 138.8 (±0%) | 94.8 (±0%) | 81.9 (±0%) | 69.2 (±0%) |
+| vs `baseline` | ×1.86 | ×1.88 | ×1.13 | ×1.16 |
+| output | identical | identical | identical | identical |

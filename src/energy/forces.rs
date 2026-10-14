@@ -39,26 +39,34 @@ impl System {
         let mut upot = 0.0;
         let mut vir = 0.0;
         let bl = self.box_.length();
+        // The largest cut-off squared, with a margin over the rounding of
+        // `max_cutoff`: a candidate beyond it has no force, energy or
+        // virial and skips the kernel and the update (about half the
+        // candidates of the list, whose radius includes the skin). Each
+        // kernel still tests its own cut-off.
+        let rc2 = self.max_cutoff().powi(2) * (1.0 + 1e-9);
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
             // The kernels take r^2 (Lennard-Jones and Wang-Frenkel need
             // no square root; Morse takes one) and the force is the
             // coefficient times the displacement vector.
             let r_vec = displacement(pi.position, pj.position, bl);
             let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
-            let (c, dvir, dupot) = self
-                .pair_potentials
-                .pair(pi.species, pj.species)
-                .forces_virial_energy(r2);
-            // c = -dU/dr / r: c r is the force on i, its mirror
-            // the force on j.
-            for (f, &rk) in forces[i].iter_mut().zip(&r_vec) {
-                *f += c * rk;
+            if r2 < rc2 {
+                let (c, dvir, dupot) = self
+                    .pair_potentials
+                    .pair(pi.species, pj.species)
+                    .forces_virial_energy(r2);
+                // c = -dU/dr / r: c r is the force on i, its mirror
+                // the force on j.
+                for (f, &rk) in forces[i].iter_mut().zip(&r_vec) {
+                    *f += c * rk;
+                }
+                for (f, &rk) in forces[j].iter_mut().zip(&r_vec) {
+                    *f -= c * rk;
+                }
+                vir += dvir;
+                upot += dupot;
             }
-            for (f, &rk) in forces[j].iter_mut().zip(&r_vec) {
-                *f -= c * rk;
-            }
-            vir += dvir;
-            upot += dupot;
         });
         self.force = forces;
         let (vt, ut) = self.tail_total();

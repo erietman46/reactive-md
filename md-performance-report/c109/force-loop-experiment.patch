@@ -1,0 +1,188 @@
+--- a/src/energy/forces.rs
++++ b/src/energy/forces.rs
+@@ -33,6 +33,185 @@
+             self.fractional.is_empty(),
+             "the forces leave out the fractional molecules"
+         );
++        static EXP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
++        let exp = *EXP.get_or_init(|| std::env::var("MCEXP").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
++        if exp > 0 && self.verlet.valid && self.verlet.half
++            && self.pair_level(ListKind::Pair, 1.0) == crate::neighbors::WalkLevel::List
++        {
++            let crate::potentials::PairPotential::LennardJones(k) = self.pair_potentials.pair(0, 0) else { panic!() };
++            let (a, b, a12, b6, rcut2, ecut) = (k.a, k.b, k.a12, k.b6, k.rcut2, k.ecut);
++            let bl0 = self.box_.length();
++            // exp >= 4: unwrapped positions, the image shift of every list entry fixed at the rebuild
++            thread_local! { static IMG0: std::cell::RefCell<(usize, Vec<[i32; 3]>)> = std::cell::RefCell::new((usize::MAX, Vec::new())); }
++            let pos: Vec<[f64; 3]> = if exp >= 4 {
++                IMG0.with(|c| {
++                    let mut c = c.borrow_mut();
++                    if c.0 != self.verlet.rebuilds {
++                        c.1 = self.particles.iter().map(|p| p.image).collect();
++                        c.0 = self.verlet.rebuilds;
++                    }
++                    self.particles.iter().zip(&c.1).map(|(p, i0)| {
++                        [0, 1, 2].map(|k| p.position[k] + bl0[k] * f64::from(p.image[k] - i0[k]))
++                    }).collect()
++                })
++            } else {
++                self.particles.iter().map(|p| p.position).collect()
++            };
++            let n = pos.len();
++            thread_local! { static SHIFT: std::cell::RefCell<(usize, Vec<u8>)> = std::cell::RefCell::new((usize::MAX, Vec::new())); }
++            let mut codes = Vec::new();
++            if exp >= 4 {
++                SHIFT.with(|c| {
++                    let mut c = c.borrow_mut();
++                    if c.0 != self.verlet.rebuilds {
++                        c.1.clear();
++                        for i in 0..n {
++                            for &kk in self.verlet.neighbors_of(i) {
++                                let j = kk as usize;
++                                let mut code = 0u8;
++                                for k in 0..3 {
++                                    let s = ((pos[i][k] - pos[j][k]) / bl0[k]).round() as i64;
++                                    assert!(s.abs() <= 1); code = code * 3 + (s + 1) as u8;
++                                }
++                                c.1.push(code);
++                            }
++                        }
++                        c.0 = self.verlet.rebuilds;
++                    }
++                    codes = std::mem::take(&mut c.1);
++                });
++            }
++            let table: [[f64; 3]; 27] = std::array::from_fn(|c| {
++                let s = [(c / 9) as f64 - 1.0, ((c / 3) % 3) as f64 - 1.0, (c % 3) as f64 - 1.0];
++                [s[0] * bl0[0], s[1] * bl0[1], s[2] * bl0[2]]
++            });
++            let mut f = std::mem::take(&mut self.force);
++            f.clear();
++            f.resize(n, [0.0; 3]);
++            let bl = self.box_.length();
++            let inv = bl.map(|l| 1.0 / l);
++            let (mut upot, mut vir) = (0.0, 0.0);
++            let list = &self.verlet;
++            if exp >= 6 {
++                thread_local! { static SORTED: std::cell::RefCell<(usize, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u8>)> = std::cell::RefCell::new((usize::MAX, Vec::new(), Vec::new(), Vec::new(), Vec::new())); }
++                SORTED.with(|c| {
++                    let mut c = c.borrow_mut();
++                    let c = &mut *c;
++                    if c.0 != list.rebuilds {
++                        // perm[new] = old in cell order; inv[old] = new
++                        let mut perm = Vec::with_capacity(n);
++                        for &h in &list.cell_head {
++                            let mut k = h;
++                            while k >= 0 { perm.push(k as u32); k = list.cell_next[k as usize]; }
++                        }
++                        let mut inv = vec![0u32; n];
++                        for (a, &o) in perm.iter().enumerate() { inv[o as usize] = a as u32; }
++                        c.2.clear(); c.3.clear(); c.4.clear();
++                        for &o in &perm {
++                            let o = o as usize;
++                            c.3.push(c.2.len() as u32);
++                            let off = list.offsets[o] as usize;
++                            for (e, &kk) in list.neighbors_of(o).iter().enumerate() {
++                                c.2.push(inv[kk as usize]);
++                                c.4.push(codes[off + e]);
++                            }
++                        }
++                        c.3.push(c.2.len() as u32);
++                        c.1 = perm;
++                        c.0 = list.rebuilds;
++                    }
++                    let (perm, nb, offs, cd) = (&c.1, &c.2, &c.3, &c.4);
++                    let sp: Vec<[f64; 3]> = perm.iter().map(|&o| pos[o as usize]).collect();
++                    let mut sf = vec![[0.0f64; 3]; n];
++                    if exp >= 8 {
++                        unsafe {
++                            for i in 0..n {
++                                let pi = *sp.get_unchecked(i);
++                                let mut fi = [0.0; 3];
++                                for e in *offs.get_unchecked(i) as usize..*offs.get_unchecked(i + 1) as usize {
++                                    let j = *nb.get_unchecked(e) as usize;
++                                    let pj = *sp.get_unchecked(j);
++                                    let t = *table.get_unchecked(*cd.get_unchecked(e) as usize);
++                                    let d = [pi[0] - pj[0] - t[0], pi[1] - pj[1] - t[1], pi[2] - pj[2] - t[2]];
++                                    let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
++                                    if r2 < rcut2 {
++                                        let inv2 = 1.0 / r2;
++                                        let inv6 = inv2 * inv2 * inv2;
++                                        let cc = inv2 * inv6 * (a12 * inv6 - b6);
++                                        let fj = sf.get_unchecked_mut(j);
++                                        for k in 0..3 { fi[k] += cc * d[k]; fj[k] -= cc * d[k]; }
++                                    }
++                                }
++                                let fi_ = sf.get_unchecked_mut(i);
++                                for k in 0..3 { fi_[k] += fi[k]; }
++                            }
++                        }
++                    } else {
++                    for i in 0..n {
++                        let pi = sp[i];
++                        let mut fi = [0.0; 3];
++                        for e in offs[i] as usize..offs[i + 1] as usize {
++                            let j = nb[e] as usize;
++                            let pj = sp[j];
++                            let t = table[cd[e] as usize];
++                            let d = [pi[0] - pj[0] - t[0], pi[1] - pj[1] - t[1], pi[2] - pj[2] - t[2]];
++                            let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
++                            if r2 < rcut2 {
++                                let inv2 = 1.0 / r2;
++                                let inv6 = inv2 * inv2 * inv2;
++                                let v = inv6 * (a12 * inv6 - b6);
++                                let cc = inv2 * v;
++                                if exp == 6 {
++                                    vir += v;
++                                    upot += inv6 * (a * inv6 - b) - ecut;
++                                }
++                                for k in 0..3 { fi[k] += cc * d[k]; sf[j][k] -= cc * d[k]; }
++                            }
++                        }
++                        for k in 0..3 { sf[i][k] += fi[k]; }
++                    }
++                    }
++                    for (a, &o) in perm.iter().enumerate() { f[o as usize] = sf[a]; }
++                });
++            } else {
++            for i in 0..n {
++                let pi = pos[i];
++                let mut fi = [0.0; 3];
++                let off = list.offsets[i] as usize;
++                for (e, &kk) in list.neighbors_of(i).iter().enumerate() {
++                    let j = kk as usize;
++                    let pj = pos[j];
++                    let mut d = [pi[0] - pj[0], pi[1] - pj[1], pi[2] - pj[2]];
++                    if exp >= 4 {
++                        let t = table[codes[off + e] as usize];
++                        d = [d[0] - t[0], d[1] - t[1], d[2] - t[2]];
++                    } else if exp >= 2 {
++                        for k in 0..3 { d[k] -= bl[k] * (d[k] * inv[k]).round(); }
++                    } else {
++                        d = displacement(pi, pj, bl);
++                    }
++                    let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
++                    if r2 < rcut2 {
++                        let inv2 = 1.0 / r2;
++                        let inv6 = inv2 * inv2 * inv2;
++                        let v = inv6 * (a12 * inv6 - b6);
++                        let c = inv2 * v;
++                        if exp != 3 && exp != 5 {
++                            vir += v;
++                            upot += inv6 * (a * inv6 - b) - ecut;
++                        }
++                        for k in 0..3 { fi[k] += c * d[k]; f[j][k] -= c * d[k]; }
++                    }
++                }
++                for k in 0..3 { f[i][k] += fi[k]; }
++            }
++            }
++            self.force = f;
++            if exp >= 4 { SHIFT.with(|c| c.borrow_mut().1 = codes); }
++            let (vt, ut) = self.tail_total();
++            if exp != 3 && exp != 5 && exp < 7 { self.etotal = upot + ut; self.vtotal = vir + vt; }
++            return;
++        }
+         let mut forces = std::mem::take(&mut self.force);
+         forces.clear();
+         forces.resize(self.npart(), [0.0; 3]);

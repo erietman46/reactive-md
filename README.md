@@ -359,22 +359,31 @@ functions read from a file, `dU/dlambda`, charges.
 
 **Validation.**
 
-- *Brick's Gibbs LJ example* (`EXAMPLES/Gibbs_Ensemble/Example_1_VLE_LJ`,
-  T* = 0.8, 255 atoms, CFC transfers only), ported as
-  [examples/cfc-gibbs-lj.json](examples/cfc-gibbs-lj.json) in argon units
-  and run next to Brick (gfortran build) on 3 seeds each (`runs/BrickLJ`
-  on hal), in reduced units:
+- *Brick's own examples*, ported in argon units and run next to Brick
+  (gfortran build) on 3 seeds each (`runs/BrickLJ/v2` on hal), in
+  reduced units, mean (standard error):
+  [examples/cfc-gibbs-lj.json](examples/cfc-gibbs-lj.json) (Brick
+  `Gibbs_Ensemble/Example_1_VLE_LJ`, T* = 0.8, 255 atoms, CFC transfers
+  only), [examples/cfc-npt-lj.json](examples/cfc-npt-lj.json)
+  (`NPT_Ensemble/Example_10_LJ_dUdl`, T* = 2, P* = 1, tail corrections)
+  and [examples/cfc-npt-lj-dense.json](examples/cfc-npt-lj-dense.json)
+  (`NPT_Ensemble/Example_8_Partial_Molar_Properties`, T* = 2, P* = 6.5):
 
-  | | Brick | this code |
-  |---|---|---|
-  | liquid / vapour density | 0.7278(4) / 0.0193(5) | 0.7286(1) / 0.0194(1) |
-  | liquid / vapour molecules | 241.4(4) / 13.6(4) | 241.3(1) / 13.7(1) |
-  | liquid / vapour energy | -1081(1) / -2.59(16) | -1082.1(1) / -2.64(5) |
-  | liquid `mu_excess`, `-T ln(p(1) / p(0))` | -3.10(2) | -3.08(2) (Widom -3.09(2)) |
-  | vapour `mu_excess` | -0.221(5) | -0.198(8) (Widom -0.195(7)) |
+  | | Brick | this code | Widom (this code) |
+  |---|---|---|---|
+  | Gibbs: liquid / vapour density | 0.7278(4) / 0.0193(5) | 0.7288(3) / 0.0202(8) | |
+  | Gibbs: liquid / vapour energy | -1080.7(14) / -2.59(16) | -1079.8(29) / -2.85(23) | |
+  | Gibbs: liquid / vapour `mu_excess` | -3.12(2) / -0.215(6) | -3.05(5) / -0.20(2) | -3.09(1) / -0.203(10) |
+  | NPT P* = 1: density | 0.4819(1) | 0.4815(2) | |
+  | NPT P* = 1: `mu_excess` | -0.70(4) | -0.62(10) | -0.638(1) |
+  | NPT P* = 6.5: density | 0.8163(4) | 0.8155(2) | |
+  | NPT P* = 6.5: `mu_excess` | 7.01(4) | 7.14(4) | 6.96(6) |
 
-  The vapour `mu_excess` differs by 2.4 standard errors, and this code's
-  CFC value agrees with its Widom insertions.
+  The densities and energies agree. The CFC `mu_excess` of the two
+  codes differ by up to 2.4 standard errors; the Widom insertions sit
+  between them. [examples/npt-methane.json](examples/npt-methane.json)
+  (`NPT_Ensemble/Example_1_Methane`, no CFC) gives 297.7(11) kg/m^3
+  against Brick's 296.3(4).
 - *NVT argon (150 K, 200 atoms, 5 seeds).* The CFC `mu_excess`
   is -202.9 +/- 3 K, against Widom's -203.4 K.
 - *Gibbs CFC transfers.* In the ideal-gas limit they give the

@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part C in progress, next task C3 (check the vectorization).**
-> Last completed: C2 (7ee280c, `pC.2`), 2026-10-15.
+> **STATUS: Part C in progress, next task C4 (one kinetic-energy pass per step).**
+> Last completed: C3 (vectorization check), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -282,7 +282,7 @@ Design: "Design notes, Part C".
   - Files: `src/neighbors/maintenance.rs`.
   - Tests: `cargo test -- neighbors:: md::`.
   - Suite label `pC.2`.
-- [ ] **C3 Check the vectorization.** Inspect the generated code of
+- [x] **C3 Check the vectorization.** Done (no code, recorded in `results.md`): `kick` is vectorized with AVX-512 (`zmm`, 8 particles per iteration, `vdivpd`); `kick_drift` is scalar, because of the wrap's branches (and its `wrap_into_box` call) and the running maximum of the drift. Both keep the per-component division of the byte-identical arithmetic. Inspect the generated code of
       `kick_drift`/`kick` for AVX-512 (`zmm`) instructions. Record the
       finding in `results.md`. No code change in this task.
 - [ ] **C4 One kinetic-energy pass per step.** *statistical.*

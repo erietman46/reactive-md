@@ -890,3 +890,27 @@ measurable change (`note_net_drift` was 0.13% of the `partB` profile).
 | rate | 161.8 (±0%) | 143.3 (±1%) | 129.4 (±1%) | 113.1 (±2%) |
 | vs `pC.1` | ×1.01 | ×1.00 | ×1.00 | ×0.99 |
 | output | identical | identical | identical | identical |
+
+### C3: vectorization of `kick_drift` and `kick`, commit c1b350b, 2026-10-15
+
+No suite run (no code change). The release assembly of the library
+(`--emit asm`, `target-cpu=native` on c109):
+
+- **`Particles::kick`** is vectorized with AVX-512: 8 particles per
+  iteration in `zmm` registers. The `[x, y, z]` triples are split into
+  per-axis vectors with `vpermt2pd`, the accelerations are three
+  `vdivpd` per 8 particles, and the leftover particles run in an
+  unrolled scalar loop.
+- **`Particles::kick_drift`** is scalar (`xmm`, `vdivsd`), one particle
+  at a time. Two things keep it from vectorizing: the wrap's
+  per-coordinate branches, with the `wrap_into_box` call for a
+  coordinate one edge or more outside, and the running maximum of the
+  drift.
+
+Both keep the arithmetic of the per-particle loop: `f / (m * units)`
+per component, then `0.5 * dt` times that. A per-particle factor
+`0.5 dt / (m * units)` would replace three divisions by one, but it
+rounds differently, so it is not byte-identical. The integrator
+(`kick_drift`, `kick`, `note_net_drift`, wrap) was 1.7% of the `partB`
+profile at N=5000, so vectorizing `kick_drift` could gain at most
+about 1% there.

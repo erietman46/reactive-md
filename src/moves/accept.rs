@@ -2,6 +2,15 @@
 
 use rand::RngExt;
 
+/// The Boltzmann factor `exp(-beta (E_new - E_old))` of an energy change:
+/// the acceptance rule of the moves with a symmetric proposal
+/// (translation, regrow, hybrid MC with `E` the total energy, and the
+/// CFC moves within a fractional state).
+#[inline]
+pub fn boltzmann_factor(beta: f64, e_old: f64, e_new: f64) -> f64 {
+    (-beta * (e_new - e_old)).exp()
+}
+
 /// Test acceptance of a trial move; draw a random number for this.
 ///
 /// Returns true when the trial move with Boltzmann `factor` is accepted.
@@ -22,6 +31,13 @@ pub fn accept<R: RngExt + ?Sized>(rng: &mut R, factor: f64) -> bool {
 mod tests {
     use super::*;
     use rand_mt::Mt;
+
+    #[test]
+    fn the_boltzmann_factor_of_the_energy_change() {
+        assert_eq!(boltzmann_factor(0.5, 1.0, 3.0), (-1.0f64).exp());
+        assert_eq!(boltzmann_factor(0.5, 3.0, 1.0), 1.0f64.exp());
+        assert_eq!(boltzmann_factor(2.0, -4.0, -4.0), 1.0);
+    }
 
     #[test]
     fn factor_above_one_is_always_accepted() {

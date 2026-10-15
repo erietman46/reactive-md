@@ -167,13 +167,8 @@ impl Ensemble {
         let accepted = accept(&mut self.rng, factor);
         self.reactions[r].trial.record(accepted);
         if accepted {
-            // Highest index first: a removal moves the last particle
-            // into the freed slot.
-            removed.sort_unstable_by(|a, b| b.cmp(a));
             let sys = &mut self.systems[b];
-            for i in removed {
-                sys.remove_particle(i);
-            }
+            sys.remove_particles(removed);
             for (s, position) in added {
                 sys.add_particle(self.components[s].make_particle(position, s));
             }

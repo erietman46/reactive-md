@@ -16,7 +16,7 @@
 //! move, so the NPT and Gibbs acceptance factors reduce to the NVT
 //! one and the move runs in every ensemble.
 
-use crate::moves::accept::accept;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::random::select_int;
 use crate::system::Ensemble;
 
@@ -31,14 +31,6 @@ pub const HYBRID_TARGET_ACCEPTANCE: f64 = 0.65;
 ///
 /// [`MIN_TRIALS`]: crate::moves::MIN_TRIALS
 pub const HYBRID_MIN_TRIALS: u64 = 100;
-
-/// Acceptance rule of the hybrid move: `exp(-beta (H_new - H_old))`,
-/// with `H` the total energy (potential plus kinetic) - the quantity
-/// the NVE trajectory conserves.
-#[inline]
-pub fn hybrid_mc_factor(beta: f64, h_new: f64, h_old: f64) -> f64 {
-    (-beta * (h_new - h_old)).exp()
-}
 
 impl Ensemble {
     /// Adjust the hybrid time step of every box towards
@@ -99,7 +91,7 @@ impl Ensemble {
         }
         let h_new = sys.total_energy();
 
-        let accepted = accept(&mut self.rng, hybrid_mc_factor(self.beta, h_new, h_old));
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, h_old, h_new));
         let sys = &mut self.systems[isys];
         sys.hybrid_mc.record(accepted);
         if !accepted {
@@ -115,7 +107,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_mc_factor};
+    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE};
     use crate::system::Component;
     use crate::system::distance;
     use crate::system::testing::{check_running_state, ensemble, lj, midpoint_integral};
@@ -226,13 +218,6 @@ mod tests {
                 after.max_step
             );
         }
-    }
-
-    #[test]
-    fn the_rule_is_the_boltzmann_factor_of_the_total_energy_change() {
-        assert_eq!(hybrid_mc_factor(0.5, 3.0, 1.0), (-1.0f64).exp());
-        assert_eq!(hybrid_mc_factor(0.5, 1.0, 3.0), 1.0f64.exp());
-        assert_eq!(hybrid_mc_factor(2.0, -4.0, -4.0), 1.0);
     }
 
     #[test]

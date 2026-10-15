@@ -5,7 +5,52 @@
 
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
-use crate::system::Ensemble;
+use crate::system::{Ensemble, Snapshot, System};
+
+/// The volume trial of one box: the linear scale of the rescale, the
+/// state before it, and the virial and energy `(vir, upot)` at the
+/// trial volume (the pairs and the coordination penalty).
+pub(crate) struct VolumeTrial {
+    scale: f64,
+    before: Snapshot,
+    pub vir: f64,
+    pub upot: f64,
+}
+
+impl System {
+    /// Rescale the box to `volume` and take its energy there: the pairs
+    /// from the walks at the rescale, the coordination penalty from its
+    /// trial counts.
+    ///
+    /// # Panics
+    ///
+    /// When the trial box edge falls below twice the cut-off (see
+    /// [`System::rescale`]).
+    pub(crate) fn volume_trial(&mut self, volume: f64) -> VolumeTrial {
+        let (scale, before) = self.rescale(volume);
+        let (vir, upot) = self.etot(scale, WalkMode::Auto);
+        let upot = upot + self.coordination_trial_volume(scale);
+        VolumeTrial {
+            scale,
+            before,
+            vir,
+            upot,
+        }
+    }
+
+    /// Keep the volume trial (`accepted`: its energy, virial and the
+    /// lists' rescale) or put the box back.
+    pub(crate) fn finish_volume_trial(&mut self, trial: VolumeTrial, accepted: bool) {
+        self.coordination_finish(accepted);
+        if accepted {
+            self.etotal = trial.upot;
+            self.vtotal = trial.vir;
+            self.note_volume_accepted(trial.scale);
+        } else {
+            self.restore(trial.before);
+        }
+    }
+}
 
 /// Acceptance rule of a volume change of a box with `npart` particles
 /// (uniform in V): `exp(-beta (dU + P dV) + N ln(V_new / V_old))`,
@@ -46,15 +91,13 @@ impl Ensemble {
     pub fn volume_change(&mut self, isys: usize) {
         let delta = self.systems[isys].volume_change.max_step;
         let vol_old = self.systems[isys].box_.volume();
-        let vol_new = vol_old + (2.0 * self.random() - 1.0) * delta;
+        let vol_new = vol_old + self.random_step(delta);
         let sys = &mut self.systems[isys];
-        let (scale, before) = sys.rescale(vol_new);
-        let (vir_new, u_new) = sys.etot(scale, WalkMode::Auto);
-        let u_new = u_new + sys.coordination_trial_volume(scale);
+        let trial = sys.volume_trial(vol_new);
         let factor = volume_change_factor(
             self.beta,
             sys.etotal,
-            u_new,
+            trial.upot,
             sys.external_pressure,
             vol_old,
             vol_new,
@@ -64,14 +107,7 @@ impl Ensemble {
         let accepted = accept(&mut self.rng, factor);
         let sys = &mut self.systems[isys];
         sys.volume_change.record(accepted);
-        sys.coordination_finish(accepted);
-        if accepted {
-            sys.etotal = u_new;
-            sys.vtotal = vir_new;
-            sys.note_volume_accepted(scale);
-        } else {
-            sys.restore(before);
-        }
+        sys.finish_volume_trial(trial, accepted);
     }
 }
 

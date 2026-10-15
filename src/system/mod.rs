@@ -187,6 +187,17 @@ impl System {
         removed
     }
 
+    /// Remove the particles `indices`, highest index first (a removal
+    /// moves the last particle into the freed slot, so the lower indices
+    /// stay valid); returns them in that order.
+    pub fn remove_particles(&mut self, mut indices: Vec<usize>) -> Vec<Particle> {
+        indices.sort_unstable_by_key(|&i| std::cmp::Reverse(i));
+        indices
+            .into_iter()
+            .map(|i| self.remove_particle(i))
+            .collect()
+    }
+
     /// The mass density in kg/m^3.
     pub fn density(&self) -> f64 {
         let mass: f64 = self.particles.iter().map(ParticleRef::mass).sum();

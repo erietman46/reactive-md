@@ -1,15 +1,12 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/move.f`: the translation of a
 //! random particle by up to `MaximumDisplacement` per axis.
+//!
+//! The acceptance rule is the Boltzmann factor of the energy change
+//! ([`boltzmann_factor`]).
 
-use crate::moves::accept::accept;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::system::{Ensemble, Fixed, System};
 use rand::RngExt;
-
-/// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
-#[inline]
-pub fn translation_factor(beta: f64, u_old: f64, u_new: f64) -> f64 {
-    (-beta * (u_new - u_old)).exp()
-}
 
 impl Ensemble {
     /// A random particle `(box, index)`, each weighted by `box_weight`
@@ -58,7 +55,7 @@ impl Ensemble {
         old: [Fixed; 3],
         delta: f64,
     ) -> ([Fixed; 3], [isize; 3]) {
-        let d = [0; 3].map(|_| (2.0 * self.random() - 1.0) * delta);
+        let d = [0; 3].map(|_| self.random_step(delta));
         self.systems[b].particles.displaced(old, d)
     }
 
@@ -97,7 +94,7 @@ impl Ensemble {
 
         let accepted = accept(
             &mut self.rng,
-            translation_factor(self.beta, u_old, u_new + dcoord),
+            boltzmann_factor(self.beta, u_old, u_new + dcoord),
         );
         let sys = &mut self.systems[isys];
         sys.translation.record(accepted);
@@ -117,7 +114,6 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::translation_factor;
     use crate::moves::MIN_TRIALS;
     use crate::system::distance;
     use crate::system::testing::{
@@ -139,13 +135,6 @@ mod tests {
             s.adjust_translation();
         }
         assert_eq!(s.systems[0].translation.max_step, 2.5);
-    }
-
-    #[test]
-    fn the_rule_is_the_boltzmann_factor_of_the_energy_change() {
-        assert_eq!(translation_factor(0.5, 1.0, 3.0), (-1.0f64).exp());
-        assert_eq!(translation_factor(0.5, 3.0, 1.0), 1.0f64.exp());
-        assert_eq!(translation_factor(2.0, -4.0, -4.0), 1.0);
     }
 
     #[test]

@@ -138,6 +138,11 @@ impl Ensemble {
         self.rng.random()
     }
 
+    /// A uniform random step in `(-delta, delta)`: one draw.
+    pub fn random_step(&mut self, delta: f64) -> f64 {
+        (2.0 * self.random() - 1.0) * delta
+    }
+
     /// A uniformly random position in box `b`: three draws, x then y
     /// then z.
     pub fn random_position(&mut self, b: usize) -> [f64; 3] {

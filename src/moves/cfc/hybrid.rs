@@ -3,7 +3,7 @@
 //! `NVPT_hybrid.f`, `GE_hybrid.f`, `RXMC_hybrid.f`).
 
 use super::{FractionalKind, Site, sites_energy, sites_tail};
-use crate::moves::accept::accept;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::moves::reaction::ln_count_factor;
 use crate::system::{Ensemble, FracParticle, System};
 
@@ -37,7 +37,7 @@ impl Ensemble {
         let new = [Site { position, ..old[0] }];
         let (vo, uo) = sites_energy(&self.systems[b], &old);
         let (vn, un) = sites_energy(&self.systems[b], &new);
-        let accepted = accept(&mut self.rng, (-self.beta * (un - uo)).exp());
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, uo, un));
         self.fractionals[g].swap.record(accepted);
         if accepted {
             let sys = &mut self.systems[b];
@@ -66,16 +66,10 @@ impl Ensemble {
         self.ensure_list(b);
         let sys = &self.systems[b];
         let m = self.member_sites(g, lambda)[0];
-        let whole = Site {
-            species: s,
-            position: sys.particles.get(w).position(),
-            lambda: 1.0,
-            whole: Some(w),
-            frac: None,
-        };
+        let whole = Site::whole(sys, w);
         let (vo, uo) = sites_energy(sys, &[m, whole]);
         let (vn, un) = sites_energy(sys, &[Site { lambda: 1.0, ..m }, Site { lambda, ..whole }]);
-        let accepted = accept(&mut self.rng, (-self.beta * (un - uo)).exp());
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, uo, un));
         self.fractionals[g].change.record(accepted);
         if accepted {
             // Same species: the identities trade by trading places.
@@ -164,13 +158,7 @@ impl Ensemble {
         let new_a: Vec<Site> = old_a.iter().map(|s| Site { lambda: 1.0, ..*s }).collect();
         let old_b: Vec<Site> = picked
             .iter()
-            .map(|&w| Site {
-                species: self.systems[b].particles.get(w).species(),
-                position: self.systems[b].particles.get(w).position(),
-                lambda: 1.0,
-                whole: Some(w),
-                frac: None,
-            })
+            .map(|&w| Site::whole(&self.systems[b], w))
             .collect();
         let new_b: Vec<Site> = old_b.iter().map(|s| Site { lambda, ..*s }).collect();
         // The (virial, energy) changes of the group's box and the other.
@@ -282,16 +270,7 @@ impl Ensemble {
         self.ensure_list(b);
         let sys = &self.systems[b];
         let members = self.member_sites(g, lambda);
-        let wholes: Vec<Site> = picked
-            .iter()
-            .map(|&w| Site {
-                species: sys.particles.get(w).species(),
-                position: sys.particles.get(w).position(),
-                lambda: 1.0,
-                whole: Some(w),
-                frac: None,
-            })
-            .collect();
+        let wholes: Vec<Site> = picked.iter().map(|&w| Site::whole(sys, w)).collect();
         let old: Vec<Site> = members.iter().chain(&wholes).copied().collect();
         let new: Vec<Site> = members
             .iter()
@@ -335,13 +314,10 @@ impl Ensemble {
 
     /// The whole particles `picked` of box `b` become the molecules of
     /// group `g` at scale `lambda`.
-    fn make_fractional(&mut self, g: usize, b: usize, mut picked: Vec<usize>, lambda: f64) {
-        // Highest index first: a removal moves the last particle into
-        // the freed slot.
-        picked.sort_unstable_by(|x, y| y.cmp(x));
-        for w in picked {
-            let particle = self.systems[b].remove_particle(w);
-            self.systems[b].fractional.push(FracParticle {
+    fn make_fractional(&mut self, g: usize, b: usize, picked: Vec<usize>, lambda: f64) {
+        let sys = &mut self.systems[b];
+        for particle in sys.remove_particles(picked) {
+            sys.fractional.push(FracParticle {
                 particle,
                 group: g,
                 lambda,

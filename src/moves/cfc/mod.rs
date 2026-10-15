@@ -31,7 +31,7 @@
 //! `hybrid.rs` the hybrid moves, `wang_landau.rs` the weight scheme.
 
 use crate::moves::TrialMove;
-use crate::moves::accept::accept;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::neighbors::WalkMode;
 use crate::random::select_int;
 use crate::system::{Ensemble, FracParticle, System, fixed_distance2};
@@ -206,6 +206,32 @@ struct Site {
     frac: Option<usize>,
 }
 
+impl Site {
+    /// The whole particle `w` of box `sys` at full strength.
+    fn whole(sys: &System, w: usize) -> Site {
+        let p = sys.particles.get(w);
+        Site {
+            species: p.species(),
+            position: p.position(),
+            lambda: 1.0,
+            whole: Some(w),
+            frac: None,
+        }
+    }
+
+    /// The fractional molecule `k` of box `sys` at scale `lambda`.
+    fn fractional(sys: &System, k: usize, lambda: f64) -> Site {
+        let p = &sys.fractional[k].particle;
+        Site {
+            species: p.species,
+            position: p.position,
+            lambda,
+            whole: None,
+            frac: Some(k),
+        }
+    }
+}
+
 /// The virial and energy of `sites` with the rest of box `sys` and
 /// among themselves, at their scales: each site's probe without the
 /// fractional sites, minus its pairs with the whole sites the probe
@@ -299,13 +325,7 @@ impl Ensemble {
         let sys = &self.systems[self.fractionals[g].box_];
         self.members(g)
             .into_iter()
-            .map(|k| Site {
-                species: sys.fractional[k].particle.species,
-                position: sys.fractional[k].particle.position,
-                lambda,
-                whole: None,
-                frac: Some(k),
-            })
+            .map(|k| Site::fractional(sys, k, lambda))
             .collect()
     }
 
@@ -379,19 +399,12 @@ impl Ensemble {
         let current = particles.lattice_point(self.systems[b].fractional[k].particle.position);
         let (moved, crossings) = self.random_displacement(b, current, delta);
         let position = self.systems[b].particles.position_of(moved);
-        let fp = &self.systems[b].fractional[k];
-        let old = Site {
-            species: fp.particle.species,
-            position: fp.particle.position,
-            lambda: fp.lambda,
-            whole: None,
-            frac: Some(k),
-        };
+        let old = Site::fractional(&self.systems[b], k, self.systems[b].fractional[k].lambda);
         self.ensure_list(b);
         let sys = &self.systems[b];
         let (vo, uo) = sites_energy(sys, &[old]);
         let (vn, un) = sites_energy(sys, &[Site { position, ..old }]);
-        let accepted = accept(&mut self.rng, (-self.beta * (un - uo)).exp());
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, uo, un));
         let sys = &mut self.systems[b];
         sys.translation.record(accepted);
         if accepted {

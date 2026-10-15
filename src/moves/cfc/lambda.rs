@@ -10,7 +10,7 @@ impl Ensemble {
     pub fn cfc_lambda(&mut self, g: usize) {
         let f = &self.fractionals[g];
         let (b, step, old, delta) = (f.box_, f.step, f.lambda, f.lambda_move.max_step);
-        let new = old + (2.0 * self.random() - 1.0) * delta;
+        let new = old + self.random_step(delta);
         if new <= 0.0 || new >= 1.0 {
             self.fractionals[g].lambda_move.record(false);
             return;
@@ -19,14 +19,14 @@ impl Ensemble {
         let f = &self.fractionals[g];
         let (lo, ln) = (f.lambda_lj(old), f.lambda_lj(new));
         let dw = f.w(b, step, new) - f.w(b, step, old);
-        let sites = self.member_sites(g, lo);
-        let (vo, uo) = sites_energy(&self.systems[b], &sites);
-        let sites: Vec<Site> = sites
-            .into_iter()
-            .map(|s| Site { lambda: ln, ..s })
+        let old_sites = self.member_sites(g, lo);
+        let (vo, uo) = sites_energy(&self.systems[b], &old_sites);
+        let sites: Vec<Site> = old_sites
+            .iter()
+            .map(|s| Site { lambda: ln, ..*s })
             .collect();
         let (vn, un) = sites_energy(&self.systems[b], &sites);
-        let (vt, ut) = sites_tail(&self.systems[b], &self.member_sites(g, lo), &sites);
+        let (vt, ut) = sites_tail(&self.systems[b], &old_sites, &sites);
         let (vn, un) = (vn + vt, un + ut);
         let accepted = accept(&mut self.rng, (-self.beta * (un - uo) + dw).exp());
         self.fractionals[g].lambda_move.record(accepted);

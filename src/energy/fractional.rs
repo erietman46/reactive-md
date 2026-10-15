@@ -2,7 +2,7 @@
 //! (`crate::moves::cfc`): a fractional molecule interacts with
 //! the whole ones at its scale `lambda`, with another fractional one at
 //! the product of both scales (Brick-CFCMC `energy_intermolecular.f`),
-//! through the soft core of `PairPotential::virial_energy_lambda`.
+//! through the soft core of `PairRef::virial_energy_lambda`.
 
 use crate::neighbors::WalkMode;
 use crate::system::{Fixed, System, fixed_distance2};

@@ -398,37 +398,9 @@ impl PairPotential {
         }
     }
 
-    /// See [`PairRef::virial_energy`].
-    pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
-        self.as_pair_ref().virial_energy(r2)
-    }
-
-    /// See [`PairRef::virial_energy_lambda`].
-    ///
-    /// # Panics
-    ///
-    /// As [`PairRef::virial_energy_lambda`].
-    pub fn virial_energy_lambda(&self, r2: f64, lambda: f64) -> (f64, f64) {
-        self.as_pair_ref().virial_energy_lambda(r2, lambda)
-    }
-
     /// See [`PairRef::tail`].
     pub fn tail(&self) -> Option<[f64; 2]> {
         self.as_pair_ref().tail()
-    }
-
-    /// See [`PairRef::cutoff`].
-    pub fn cutoff(&self) -> f64 {
-        self.as_pair_ref().cutoff()
-    }
-
-    /// See [`PairRef::forces_virial_energy`].
-    ///
-    /// # Panics
-    ///
-    /// As [`PairRef::forces_virial_energy`].
-    pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
-        self.as_pair_ref().forces_virial_energy(r2)
     }
 }
 

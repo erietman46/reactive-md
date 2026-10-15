@@ -5,7 +5,7 @@
 //! (`list_forces`), compiled per kernel type; the grid and the full
 //! scan run the shared walk of `crate::neighbors`. Every pair kernel
 //! provides its own force
-//! ([`crate::potentials::PairPotential::forces_virial_energy`],
+//! ([`crate::potentials::PairRef::forces_virial_energy`],
 //! alongside the energy). The pass also accumulates the potential
 //! energy and the virial of the configuration, so the running
 //! `etotal` and `vtotal` of the integrator stay in step with the

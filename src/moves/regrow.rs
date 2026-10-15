@@ -11,8 +11,7 @@
 //! (`System::note_relocated`), as an insertion does. The images stay as
 //! they are: the unwrapped trajectory of a regrown particle jumps.
 
-use crate::moves::accept::accept;
-use crate::moves::translation::translation_factor;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
@@ -35,7 +34,7 @@ impl Ensemble {
 
         let accepted = accept(
             &mut self.rng,
-            translation_factor(self.beta, u_old, u_new + dcoord),
+            boltzmann_factor(self.beta, u_old, u_new + dcoord),
         );
         let sys = &mut self.systems[isys];
         sys.regrow.record(accepted);

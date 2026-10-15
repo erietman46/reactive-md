@@ -19,6 +19,7 @@
 
 use super::order_n::OrderN;
 use crate::io::table::Table;
+use crate::sampling::Sampler;
 use crate::system::{Ensemble, dot, norm2};
 
 /// The order-n displacement correlations of box 1.
@@ -57,49 +58,13 @@ impl Diffusion {
         Diffusion {
             order: OrderN::new(blocks, elements),
             npart,
-            names: ens.components.iter().map(|c| c.name.clone()).collect(),
+            names: ens.component_names(),
             interval,
             self_sums: vec![vec![vec![0.0; nspecies]; elements]; blocks],
             cross_sums: vec![vec![vec![0.0; nspecies * nspecies]; elements]; blocks],
             current: vec![[0.0; 3]; species.len()],
             species,
         }
-    }
-
-    /// Add the current positions (unwrapped) to the correlators.
-    pub fn sample(&mut self, ens: &Ensemble) {
-        let sys = &ens.systems[0];
-        let bl = sys.box_.length();
-        for (r, p) in self.current.iter_mut().zip(sys.particles.iter()) {
-            *r = p.unwrapped(bl);
-        }
-        let nspecies = self.npart.len();
-        let Diffusion {
-            order,
-            species,
-            self_sums,
-            cross_sums,
-            current,
-            ..
-        } = self;
-        let mut sums = vec![[0.0; 3]; nspecies];
-        order.sample(current, |i, j, stored| {
-            sums.fill([0.0; 3]);
-            let msd = &mut self_sums[i][j];
-            for ((r, r0), &s) in current.iter().zip(stored).zip(species.iter()) {
-                let d: [f64; 3] = std::array::from_fn(|k| r[k] - r0[k]);
-                msd[s] += norm2(d);
-                for (sum, dk) in sums[s].iter_mut().zip(d) {
-                    *sum += dk;
-                }
-            }
-            let cross = &mut cross_sums[i][j];
-            for a in 0..nspecies {
-                for b in 0..nspecies {
-                    cross[a * nspecies + b] += dot(sums[a], sums[b]);
-                }
-            }
-        });
     }
 
     /// One row per lag: `time_fs`, the `correlations` behind it, per
@@ -135,6 +100,48 @@ impl Diffusion {
     }
 }
 
+impl Sampler for Diffusion {
+    /// Add the current positions (unwrapped) to the correlators.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        let sys = &ens.systems[0];
+        let bl = sys.box_.length();
+        for (r, p) in self.current.iter_mut().zip(sys.particles.iter()) {
+            *r = p.unwrapped(bl);
+        }
+        let nspecies = self.npart.len();
+        let Diffusion {
+            order,
+            species,
+            self_sums,
+            cross_sums,
+            current,
+            ..
+        } = self;
+        let mut sums = vec![[0.0; 3]; nspecies];
+        order.sample(current, |i, j, stored| {
+            sums.fill([0.0; 3]);
+            let msd = &mut self_sums[i][j];
+            for ((r, r0), &s) in current.iter().zip(stored).zip(species.iter()) {
+                let d: [f64; 3] = std::array::from_fn(|k| r[k] - r0[k]);
+                msd[s] += norm2(d);
+                for (sum, dk) in sums[s].iter_mut().zip(d) {
+                    *sum += dk;
+                }
+            }
+            let cross = &mut cross_sums[i][j];
+            for a in 0..nspecies {
+                for b in 0..nspecies {
+                    cross[a * nspecies + b] += dot(sums[a], sums[b]);
+                }
+            }
+        });
+    }
+
+    fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        vec![("diffusion", self.table())]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,7 +160,7 @@ mod tests {
         let mut ens = ensemble(&[argon(), xe], &[&[2, 2]], 40.0, 87.3, 1);
         let mut d = Diffusion::new(&ens, 2, 4, 5.0);
         for _ in 0..samples {
-            d.sample(&ens);
+            d.sample(&mut ens);
             for i in 0..ens.systems[0].npart() {
                 let mut p = ens.systems[0].particles.get_mut(i);
                 let step = if p.species() == 0 {

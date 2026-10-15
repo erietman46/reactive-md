@@ -109,6 +109,11 @@ impl Ensemble {
         }
     }
 
+    /// The name of every component.
+    pub fn component_names(&self) -> Vec<String> {
+        self.components.iter().map(|c| c.name.clone()).collect()
+    }
+
     /// The component name of every particle of box `sys`.
     pub fn particle_names(&self, sys: &System) -> Vec<String> {
         sys.particles

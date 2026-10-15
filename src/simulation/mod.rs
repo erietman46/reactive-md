@@ -62,19 +62,18 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         sys.max_walk_level = input.neighbor_list.max_walk_level;
         sys.neighbor_skin = input.neighbor_list.skin;
         sys.external_pressure = units::pressure_pa_to_kelvin_per_a3(s.external_pressure);
-        let weight = |p: Option<f64>| p.unwrap_or(0.0);
         sys.translation = TrialMove::new(
-            weight(s.translation.map(|t| t.probability)),
+            s.translation.map_or(0.0, |t| t.probability),
             s.translation.map_or(0.0, |t| t.maximum_displacement),
         );
-        sys.regrow = TrialMove::new(weight(s.regrow.map(|r| r.probability)), 0.0);
+        sys.regrow = TrialMove::new(s.regrow.map_or(0.0, |r| r.probability), 0.0);
         sys.hybrid_mc = TrialMove::new(
-            weight(s.hybrid_mc.map(|h| h.probability)),
+            s.hybrid_mc.map_or(0.0, |h| h.probability),
             s.hybrid_mc.map_or(0.0, |h| h.time_step),
         );
         sys.hybrid_mc_steps = s.hybrid_mc.map_or(0, |h| h.maximum_steps);
         sys.volume_change = TrialMove::new(
-            weight(s.volume_change.map(|v| v.probability)),
+            s.volume_change.map_or(0.0, |v| v.probability),
             s.volume_change.map_or(0.0, |v| v.maximum_change),
         );
     }
@@ -387,10 +386,7 @@ impl Dynamics {
     /// restart file; on an input without its `MolecularDynamics` block
     /// (validation rejects it).
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
-        let md = input
-            .molecular_dynamics
-            .as_ref()
-            .expect("a molecular dynamics run has its block");
+        let md = input.md();
         // Molecular dynamics runs one box.
         let nemd = input.systems[0].nemd.as_ref();
         if nemd.is_some() {
@@ -496,7 +492,7 @@ fn end_tables(
             tables.extend(
                 nemd_tables
                     .into_iter()
-                    .map(|(name, table)| (format!("{}/{name}", stage.name()), table)),
+                    .map(|(name, table)| (stage.path(name), table)),
             );
         }
     }
@@ -588,6 +584,12 @@ impl Stage {
             Stage::Production => "production",
         }
     }
+
+    /// `<stage>/<name>`: the path of the table `name` of this stage (a
+    /// group of `output.h5`, the `<name>.<stage>.csv` file).
+    pub fn path(self, name: &str) -> String {
+        format!("{}/{name}", self.name())
+    }
 }
 
 /// The stage of run cycle `cycle` (counted over the whole run) and its
@@ -644,29 +646,24 @@ impl Cycles<'_> {
             }
         }
         check_state(ens, cycle);
-        for sys in &mut ens.systems {
-            sys.vcoord = sys.coordination_virial();
-        }
-        if equilibration {
-            self.equilibration_samplers.sample(ens, cycle);
-            if input
-                .output
-                .equilibration_samples
-                .is_some_and(|e| cycle.is_multiple_of(e.frequency))
-            {
-                self.output
-                    .row("equilibration/samples", &samples_row(ens, cycle));
-            }
+        ens.refresh_coordination_virials();
+        let (stage_samplers, samples_output, samples_path) = if equilibration {
+            (
+                &mut self.equilibration_samplers,
+                input.output.equilibration_samples.as_ref(),
+                "equilibration/samples",
+            )
         } else {
-            self.samplers.sample(ens, stage_cycle);
-            if input
-                .output
-                .production_samples
-                .is_some_and(|e| stage_cycle.is_multiple_of(e.frequency))
-            {
-                self.output
-                    .row("production/samples", &samples_row(ens, stage_cycle));
-            }
+            (
+                &mut self.samplers,
+                input.output.production_samples.as_ref(),
+                "production/samples",
+            )
+        };
+        stage_samplers.sample(ens, stage_cycle);
+        if samples_output.is_some_and(|e| stage_cycle.is_multiple_of(e.frequency)) {
+            self.output
+                .row(samples_path, &samples_row(ens, stage_cycle));
         }
         if let Some(line) = self.block.add(ens, stage_cycle) {
             println!("{line}");
@@ -674,7 +671,7 @@ impl Cycles<'_> {
         let trajectory = input.output.trajectory.as_ref();
         let trajectory_cycle = stage_cycle.is_multiple_of(trajectory.map_or(1, |t| t.frequency));
         if trajectory.is_some() && trajectory_cycle {
-            self.output.trajectory_frame(ens, stage.name(), stage_cycle);
+            self.output.trajectory_frame(ens, stage, stage_cycle);
         }
         stage_boundary(&mut self.output, input, ens, cycle);
         if cycle == equilibration_cycles {
@@ -781,9 +778,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let mut output = create_output(input, &ens, json);
     let equilibration_cycles = input.number_of_equilibration_cycles;
     let production_cycles = input.number_of_cycles;
-    for sys in &mut ens.systems {
-        sys.vcoord = sys.coordination_virial();
-    }
+    ens.refresh_coordination_virials();
     stage_boundary(&mut output, input, &ens, 0);
     let mut run = Cycles {
         input,

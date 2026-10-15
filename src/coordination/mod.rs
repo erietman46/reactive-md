@@ -28,7 +28,7 @@
 //! (`System::coordination` is `None`).
 
 use crate::neighbors::{ListKind, WalkMode};
-use crate::system::{Fixed, ParticleRef, System, fixed_distance2};
+use crate::system::{Ensemble, Fixed, ParticleRef, System, fixed_distance2};
 
 /// The coordination penalty: strength `lambda` (Kelvin), the switch
 /// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
@@ -83,6 +83,16 @@ impl CoordinationPenalty {
     /// The energy of one particle with coordination `n`: `lambda (P(n) - P(0))`.
     pub fn energy(&self, n: f64) -> f64 {
         self.strength * (self.penalty(n).0 - self.penalty(0.0).0)
+    }
+}
+
+impl Ensemble {
+    /// Refresh the coordination virial of every box from its committed
+    /// counts.
+    pub fn refresh_coordination_virials(&mut self) {
+        for sys in &mut self.systems {
+            sys.vcoord = sys.coordination_virial();
+        }
     }
 }
 

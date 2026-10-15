@@ -226,7 +226,7 @@ mod tests {
     }
 
     fn names(n: &[&str]) -> Vec<String> {
-        n.iter().map(ToString::to_string).collect()
+        n.iter().copied().map(String::from).collect()
     }
 
     #[test]

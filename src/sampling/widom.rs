@@ -5,6 +5,7 @@
 
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
+use crate::sampling::Sampler;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 
@@ -23,37 +24,6 @@ impl Widom {
             blocks: (0..ens.nbox())
                 .map(|_| Blocks::new(1 + 3 * ens.components.len()))
                 .collect(),
-        }
-    }
-
-    /// Test-insert into every box as many molecules of each component
-    /// as the run holds of it (over all boxes) and add the mean
-    /// insertion weights.
-    pub fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
-        for b in 0..ens.nbox() {
-            let delta = ens.systems[b].translation.max_step;
-            ens.systems[b].ensure_neighbor_list(delta);
-            let mut values = vec![ens.systems[b].box_.volume()];
-            for s in 0..ens.components.len() {
-                let mut weights = 0.0;
-                let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
-                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
-                // The trial insertions are never kept, so the count of the
-                // species in the box holds for all of them.
-                let in_box = ens.systems[b].npart_of_species(s);
-                for _ in 0..inserts {
-                    let position = ens.random_position(b);
-                    let sys = &mut ens.systems[b];
-                    let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
-                    let (dcoord, _) = sys.coordination_trial_insert(position);
-                    sys.coordination_restore();
-                    weights += sys.box_.volume() / (in_box + 1) as f64
-                        * (-ens.beta * (u + dcoord + tail)).exp();
-                }
-                values.extend([weights, inserts as f64, in_box as f64]);
-            }
-            self.blocks[b].add_weighted(&values, weight);
         }
     }
 
@@ -97,6 +67,43 @@ impl Widom {
             }
             values
         })
+    }
+}
+
+impl Sampler for Widom {
+    /// Test-insert into every box as many molecules of each component
+    /// as the run holds of it (over all boxes) and add the mean
+    /// insertion weights.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
+        for b in 0..ens.nbox() {
+            let delta = ens.systems[b].translation.max_step;
+            ens.systems[b].ensure_neighbor_list(delta);
+            let mut values = vec![ens.systems[b].box_.volume()];
+            for s in 0..ens.components.len() {
+                let mut weights = 0.0;
+                let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
+                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
+                // The trial insertions are never kept, so the count of the
+                // species in the box holds for all of them.
+                let in_box = ens.systems[b].npart_of_species(s);
+                for _ in 0..inserts {
+                    let position = ens.random_position(b);
+                    let sys = &mut ens.systems[b];
+                    let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
+                    let (dcoord, _) = sys.coordination_trial_insert(position);
+                    sys.coordination_restore();
+                    weights += sys.box_.volume() / (in_box + 1) as f64
+                        * (-ens.beta * (u + dcoord + tail)).exp();
+                }
+                values.extend([weights, inserts as f64, in_box as f64]);
+            }
+            self.blocks[b].add_weighted(&values, weight);
+        }
+    }
+
+    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        vec![("widom", self.table(ens))]
     }
 }
 

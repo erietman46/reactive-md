@@ -52,64 +52,6 @@ pub trait Sampler {
     fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)>;
 }
 
-impl Sampler for Averages {
-    fn sample(&mut self, ens: &mut Ensemble) {
-        Averages::sample(self, ens);
-    }
-    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        vec![("averages", self.table(ens))]
-    }
-}
-
-impl Sampler for Widom {
-    fn sample(&mut self, ens: &mut Ensemble) {
-        Widom::sample(self, ens);
-    }
-    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        vec![("widom", self.table(ens))]
-    }
-}
-
-impl Sampler for Radial {
-    fn sample(&mut self, ens: &mut Ensemble) {
-        Radial::sample(self, ens);
-    }
-    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        let name = match self.range() {
-            RadialRange::Cutoff => "radial",
-            RadialRange::HalfBox => "radial_long",
-        };
-        vec![(name, self.table(ens))]
-    }
-}
-
-impl Sampler for DensityHistogram {
-    fn sample(&mut self, ens: &mut Ensemble) {
-        DensityHistogram::sample(self, ens);
-    }
-    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        vec![("density_histogram", self.table(ens))]
-    }
-}
-
-impl Sampler for LambdaProperties {
-    fn sample(&mut self, ens: &mut Ensemble) {
-        LambdaProperties::sample(self, ens);
-    }
-    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        LambdaProperties::tables(self, ens).into()
-    }
-}
-
-impl Sampler for Diffusion {
-    fn sample(&mut self, ens: &mut Ensemble) {
-        Diffusion::sample(self, ens);
-    }
-    fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        vec![("diffusion", self.table())]
-    }
-}
-
 /// A sampler, its frequency in the cycles of its stage and the number
 /// of times it sampled.
 struct Every<T> {
@@ -190,10 +132,7 @@ impl Samplers {
         if let Some(diffusion) = sampling.diffusion {
             add(Some(diffusion.frequency), &|| {
                 // Validation keeps the diffusion to molecular dynamics.
-                let md = input
-                    .molecular_dynamics
-                    .as_ref()
-                    .expect("a molecular dynamics run has its block");
+                let md = input.md();
                 let dt = match stage {
                     Stage::Equilibration => md.equilibration_dt(),
                     Stage::Production => md.time_step,
@@ -225,7 +164,7 @@ impl Samplers {
             .iter()
             .filter_map(Every::sampled)
             .flat_map(|s| s.tables(ens))
-            .map(|(name, table)| (format!("{}/{name}", self.stage.name()), table))
+            .map(|(name, table)| (self.stage.path(name), table))
             .collect()
     }
 }

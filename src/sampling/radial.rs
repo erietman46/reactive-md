@@ -6,6 +6,7 @@
 
 use crate::io::table::Table;
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
+use crate::sampling::Sampler;
 use crate::system::{Ensemble, fixed_distance2};
 
 /// The number of bin edges: `RADIAL_EDGES - 1` bins cover the range (`Maxx`).
@@ -32,11 +33,6 @@ pub struct Radial {
 }
 
 impl Radial {
-    /// The range of the histogram.
-    pub fn range(&self) -> RadialRange {
-        self.range
-    }
-
     /// The histogram of box 1 of `ens` over `range`.
     pub fn new(ens: &Ensemble, range: RadialRange) -> Radial {
         let sys = &ens.systems[0];
@@ -53,8 +49,30 @@ impl Radial {
         }
     }
 
+    /// One row per bin: `r_A` (the bin centre) and `g`, normalized with
+    /// the final box and particle count.
+    pub fn table(&self, ens: &Ensemble) -> Table {
+        let sys = &ens.systems[0];
+        let npart = sys.npart() as f64;
+        let per_sample = 1.0 / (self.samples * npart);
+        let bin = 1.0 / self.inv_bin;
+        // 16 atan(1) / 3 = 4 pi / 3 as in sample_radial.f.
+        let shell = 16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / sys.box_.volume()) * bin.powi(3);
+        let mut table = Table::new(&["r_A", "g"], &[]);
+        for i in 1..RADIAL_EDGES {
+            let ideal = shell * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
+            table.push_row(&[
+                (i as f64 - 0.5) * bin,
+                self.hist[i - 1] * per_sample / ideal,
+            ]);
+        }
+        table
+    }
+}
+
+impl Sampler for Radial {
     /// Add every pair distance of box 1 within the range.
-    pub fn sample(&mut self, ens: &mut Ensemble) {
+    fn sample(&mut self, ens: &mut Ensemble) {
         let weight = ens.sample_weight();
         self.samples += weight;
         let mode = match self.range {
@@ -81,24 +99,12 @@ impl Radial {
         });
     }
 
-    /// One row per bin: `r_A` (the bin centre) and `g`, normalized with
-    /// the final box and particle count.
-    pub fn table(&self, ens: &Ensemble) -> Table {
-        let sys = &ens.systems[0];
-        let npart = sys.npart() as f64;
-        let per_sample = 1.0 / (self.samples * npart);
-        let bin = 1.0 / self.inv_bin;
-        // 16 atan(1) / 3 = 4 pi / 3 as in sample_radial.f.
-        let shell = 16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / sys.box_.volume()) * bin.powi(3);
-        let mut table = Table::new(&["r_A", "g"], &[]);
-        for i in 1..RADIAL_EDGES {
-            let ideal = shell * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
-            table.push_row(&[
-                (i as f64 - 0.5) * bin,
-                self.hist[i - 1] * per_sample / ideal,
-            ]);
-        }
-        table
+    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        let name = match self.range {
+            RadialRange::Cutoff => "radial",
+            RadialRange::HalfBox => "radial_long",
+        };
+        vec![(name, self.table(ens))]
     }
 }
 

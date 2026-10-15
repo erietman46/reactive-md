@@ -748,6 +748,18 @@ impl SimulationInput {
         self.simulation_type == SimulationType::MolecularDynamics
     }
 
+    /// The `MolecularDynamics` block of a molecular dynamics run.
+    ///
+    /// # Panics
+    ///
+    /// Without the block (validation requires it in a molecular
+    /// dynamics run).
+    pub fn md(&self) -> &MolecularDynamicsInput {
+        self.molecular_dynamics
+            .as_ref()
+            .expect("a molecular dynamics run has its block")
+    }
+
     /// Whether the step sizes adjust in the equilibration (MonteCarlo).
     pub fn adjust_move_sizes(&self) -> bool {
         self.monte_carlo.is_none_or(|m| m.adjust_move_sizes)

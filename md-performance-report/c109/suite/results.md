@@ -607,3 +607,68 @@ identical to `part0`.
 | with sampling: `partA` | **1.00×** | **1.32×** | **1.32×** | **1.35×** |
 | no sampling: `part0` | 1.86× | 1.66× | 1.51× | 1.56× |
 | no sampling: `partA` | **1.81×** | **1.64×** | **1.48×** | **1.52×** |
+
+## Part B runs
+
+Each label below is the code after its task, compared with `partA`.
+The MD outputs change in the last digits (the force sums run in another
+order), so the MD gate is statistical: `statcmp.py` compares every
+average of the log with `partA` in units of its standard deviation.
+
+### `pB.1`: B1, commit ac9a2ce, 2026-10-15
+
+Against `partA`: MD ×1.05/1.00/1.04/1.04 with sampling and
+×1.06/0.99/1.04/1.06 without (N = 1000/2000/5000/10000); MC ×0.99–1.01,
+identical. Every MD average agrees with `partA` within 0.00σ (the
+largest difference: the pressure in the 13th significant digit).
+Statistical gate met.
+
+The kernel by reference against a copy (Part B design note 3), A/B on c109,
+5 repeats per variant, the variants interleaved over the cores; median
+steps/s against the `partA` binary:
+
+| | MD N=1000 | MD N=2000 | no sampling N=1000 | no sampling N=2000 |
+|---|---|---|---|---|
+| `partA` | 2471 | 639 | 3053 | 746 |
+| kernel by reference | ×1.04 | ×0.99 | ×1.05 | ×0.98 |
+| kernel copy (kept) | ×1.05 | ×1.01 | ×1.06 | ×0.99 |
+
+With the copy, the kernel constants stay in registers across the loop
+(checked in the assembly of the Lennard-Jones loop); by reference, they
+are loaded per pair. The cut-off test `r2 < rc2` is a branch (taken for
+about half the list entries). The remaining stack reloads in the loop
+are the slice pointers and lengths of the bounds checks (B2) and the
+box edges.
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pB.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2606 (±8%) | 646 (±0%) | 246 (±0%) | 122 (±0%) |
+| vs `partA` | ×1.05 | ×1.00 | ×1.04 | ×1.04 |
+| output | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv |
+
+**MD, no sampling** (steps/s, label `pB.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3243 (±0%) | 742 (±0%) | 270 (±0%) | 134 (±1%) |
+| vs `partA` | ×1.06 | ×0.99 | ×1.04 | ×1.06 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations** (k moves/s, label `pB.1`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 364.2 (±0%) | 323.6 (±0%) | 275.7 (±0%) | 297.2 (±0%) |
+| vs `partA` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pB.1`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 159.9 (±1%) | 143.7 (±0%) | 131.3 (±0%) | 114.5 (±0%) |
+| vs `partA` | ×0.99 | ×1.00 | ×1.01 | ×1.01 |
+| output | identical | identical | identical | identical |

@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part A done. STOP: waiting for the user's go to start Part B (task B1).**
-> Last completed: A4 (Part A summary, `partA`), 2026-10-15.
+> **STATUS: Part B in progress, next task B2 (no bounds checks in the loop).**
+> Last completed: B1 (ac9a2ce, `pB.1`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -241,8 +241,8 @@ Design: "Design notes, Part A".
 
 Design: "Design notes, Part B".
 
-- [ ] **B1 `list_forces::<K, HALF>`.** *statistical*: the i-force sum
-      order changes.
+- [x] **B1 `list_forces::<K, HALF>`.** *statistical*: the i-force sum
+      order changes. Done: commit ac9a2ce, suite `pB.1`. Against `partA`: MD ×1.04–1.06 at N=1000, 5000 and 10000, ×0.99–1.00 at N=2000; MC ×0.99–1.01, identical; every MD average within 0.00σ. The kernel is handed out as a copy (×1.01–1.06 at N=1000/2000), not by reference (×0.98–1.05): the copy keeps its constants in registers. The trait is `ForceKernel` (in `forces.rs`, Lennard-Jones, Wang-Frenkel, Morse; Kick runs the shared walk, which panics). No `force_view()`: `take_forces()` already hands out the forces as a local `Vec`, beside `positions()` and `species_ids()`, so only `forces.rs` changed. New test `the_list_pass_matches_the_full_scan`.
   - Files: `src/energy/forces.rs`.
   - The list level only, over the store's `force_view()` slices, with the
     i-force in registers.

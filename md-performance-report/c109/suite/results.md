@@ -1498,3 +1498,118 @@ Against `pE.2`: MC ×1.00–1.19 (most at small N, where the remainder of
 | rate | 187.8 (±0%) | 152.2 (±0%) | 118.3 (±0%) | 120.6 (±1%) |
 | vs `pD.1` | ×1.16 | ×1.06 | ×1.08 | ×1.07 |
 | output | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | identical | identical |
+
+## Part E result (`partE`), commit e16cd24, 2026-10-15
+
+All of Part E (E1–E3), built fresh from the committed branch
+`perf-part-e`; the binary equals the one of `pE.3`, and every output is
+identical to `pE.3`. Against `pD.1`: every average within 0.00σ.
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `partE`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3006 (±0%) | 724 (±0%) | 262 (±0%) | 131 (±0%) |
+| vs `pD.1` | ×1.17 | ×1.11 | ×1.06 | ×1.06 |
+| output | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv |
+
+**MD, no sampling** (steps/s, label `partE`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3839 (±0%) | 816 (±2%) | 300 (±1%) | 142 (±0%) |
+| vs `pD.1` | ×1.17 | ×1.06 | ×1.10 | ×1.05 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, list (full scan at N=250: no list)** (k moves/s, label `partE`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 449.4 (±0%) | 348.3 (±1%) | 322.8 (±0%) | 322.5 (±0%) |
+| vs `pD.1` | ×1.23 | ×1.08 | ×1.09 | ×1.08 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, MaxWalkLevel Grid (grid from N=1500, full scan below)** (k moves/s, label `partE`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 449.4 (±0%) | 224.4 (±0%) | 124.7 (±0%) | 129.5 (±0%) |
+| vs `pD.1` | ×1.23 | ×1.18 | ×1.18 | ×1.14 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, MaxWalkLevel FullScan** (k moves/s, label `partE`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 450.8 (±0%) | 247.5 (±0%) | 114.2 (±0%) | 90.5 (±0%) |
+| vs `pD.1` | ×1.23 | ×1.17 | ×1.12 | ×1.12 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `partE`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 188.4 (±0%) | 152.2 (±0%) | 117.9 (±1%) | 120.9 (±0%) |
+| vs `pD.1` | ×1.17 | ×1.06 | ×1.07 | ×1.07 |
+| output | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | identical | identical |
+
+| `partE` against | N=1000 / 250 | N=2000 / 500 | N=5000 / 1500 | N=10000 / 2000 |
+|---|---|---|---|---|
+| `baseline`: MD with sampling | ×2.71 | ×1.38 | ×1.28 | ×1.32 |
+| `baseline`: MD no sampling | ×3.08 | ×1.41 | ×1.33 | ×1.31 |
+| `baseline`: MC on the list | ×2.87 | ×3.27 | ×2.68 | ×2.65 |
+| `baseline`: MC on the grid cap | ×2.86 | ×3.95 | ×2.13 | ×2.06 |
+| `baseline`: MC on the full scan | ×2.87 | ×3.08 | ×4.17 | ×4.42 |
+| `baseline`: MC Widom + RDF | ×2.53 | ×3.02 | ×2.00 | ×2.03 |
+| `partC`: MD with sampling | ×1.16 | ×1.11 | ×1.06 | ×1.06 |
+| `partC`: MD no sampling | ×1.17 | ×1.06 | ×1.10 | ×1.06 |
+| `partC`: MC, every level | ×1.17–1.23 | ×1.07–1.18 | ×1.07–1.18 | ×1.07–1.14 |
+
+| LAMMPS CSVR / mc | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| with sampling: `partC` | 0.97× | 1.29× | 1.27× | 1.28× |
+| with sampling: `partE` | **0.83×** | **1.17×** | **1.20×** | **1.21×** |
+| no sampling: `partC` | 1.69× | 1.60× | 1.42× | 1.44× |
+| no sampling: `partE` | **1.44×** | **1.51×** | **1.29×** | **1.35×** |
+
+### NVE energy conservation (`partE` against `pD.1`)
+
+The NVE runs of E0 (argon N=1000, 87.3 K, 100 000 steps), with the final
+code:
+
+| code | dt | drift per seed (K per atom per ns) | rms of H about the fit (K per atom) | mean T (K) |
+|---|---|---|---|---|
+| `pD.1` (f64) | 1 fs | -0.0060, -0.0098, -0.0042 | 0.00024 | 91.61, 86.34, 85.97 |
+| `pD.1` (f64) | 5 fs | -0.0004, -0.0051, -0.0038 | 0.00288 | 91.41, 86.37, 85.91 |
+| `partE` (usize) | 1 fs | -0.0116, -0.0085, -0.0111 | 0.00023 | 91.43, 86.35, 85.82 |
+| `partE` (usize) | 5 fs | -0.0408, -0.0088, -0.0310 | 0.00399 | 91.46, 86.36, 85.88 |
+
+At 5 fs, 13 seeds each (seeds 1–3 above and 4–13): the drift of `pD.1`
+is +0.005 ± 0.007 K per atom per ns (mean ± standard error; standard
+deviation over the seeds 0.025), of `partE` −0.014 ± 0.007 (0.026); the
+rms of `H` about its fit 0.0032 and 0.0036 K per atom. The spread over
+the seeds is the same, and the means differ by 1.9 standard errors:
+no measurable change of the energy conservation. Every drift is below
+1e-3 kT per ns.
+
+### Profile of MD N=5000 (`partE`)
+
+`--features profiling`, the suite's `md` case at N=5000, one run on
+c109; 23588 samples. The profiler puts the inlined force loop under the
+first call site of `compute_forces` (`Dynamics::new`) and names the
+`HALF = false` instance: the inline frames of one machine-code address
+resolve to one call site. The shares:
+
+| Part | Share |
+|---|---|
+| `compute_forces` (`list_forces`, Lennard-Jones inlined) | 77.8% |
+| `Radial::sample` | 8.3% |
+| `Ensemble::init` (setup) | 4.8% |
+| `VerletList::rebuild` (setup and steps) | 4.5% |
+| `kick_drift` (the lattice drift) | 1.7% |
+| `Averages::sample` | 1.3% |
+| `Checkpoint::update` | 1.0% |
+| `Diffusion::sample` | 0.7% |
+| `note_net_drift` | 0.5% |
+| block averages, close | 0.5% |

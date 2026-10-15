@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part E in progress, next task E4 (Part E summary).**
-> Last completed: E3 (e16cd24, `pE.3`), 2026-10-15.
+> **STATUS: Part E done. STOP: the plan ends here; report Part E.**
+> Last completed: E4 (Part E summary, `partE`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -447,7 +447,7 @@ request, for E0).
     `system/particle_store.rs`.
   - Tests: `cargo test --lib`; `cargo test --test e2e`.
   - Suite label `pE.3`.
-- [ ] **E4 Part E summary.**
+- [x] **E4 Part E summary.** Done: suite `partE` (commit e16cd24, identical to `pE.3`), NVE drift, profile. Against `pD.1`/`partC`: MD ×1.06–1.17, MC ×1.07–1.23 on every level; against `baseline`: MD ×2.71/1.38/1.28/1.32 with sampling and ×3.08/1.41/1.33/1.31 without, MC ×2.0–4.4. LAMMPS CSVR is 0.83–1.21× as fast with sampling and 1.29–1.51× without. NVE at 5 fs, 13 seeds: drift −0.014 ± 0.007 K per atom per ns against +0.005 ± 0.007 for `pD.1`, the same spread over the seeds: no measurable change. Profile: the force pass 77.8%, RDF 8.3%, setup 4.8%, rebuilds 4.5%, `kick_drift` 1.7%.
   - Suite label `partE`, `results.md`, STATUS.
   - The NVE energy drift of the final code (argon N=1000, dt 1 and
     5 fs, 100 000 steps, 3 seeds) against `pD.1`.

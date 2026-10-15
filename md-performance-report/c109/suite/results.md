@@ -808,3 +808,46 @@ the setup; 26185 samples. Shares of all samples, from the flamegraph:
 The force pass keeps its share of the D1 profile (77%): the passes
 around it became faster as well (Part 0). The per-cycle checkpoint copy
 (3.1%, "Not in this plan") is now about as large as the list rebuilds.
+
+## Part C runs
+
+Each label below is the code after its task, compared with `partB`.
+
+### `pC.1`: C1, commit 5de687e, 2026-10-15
+
+Against `partB`: MD ×1.00–1.01, MC ×0.99–1.00; every case identical.
+The integrator was 1.7% of the MD N=5000 profile (`partB`), so no
+visible gain was expected from the bulk methods alone.
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pC.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2619 (±0%) | 656 (±0%) | 248 (±1%) | 124 (±0%) |
+| vs `partB` | ×1.00 | ×1.00 | ×1.00 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pC.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3286 (±0%) | 774 (±2%) | 274 (±0%) | 135 (±1%) |
+| vs `partB` | ×1.00 | ×1.00 | ×1.01 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `pC.1`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 359.3 (±0%) | 325.4 (±0%) | 277.2 (±0%) | 299.0 (±0%) |
+| vs `partB` | ×0.99 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pC.1`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 159.5 (±1%) | 143.3 (±0%) | 129.8 (±0%) | 113.6 (±0%) |
+| vs `partB` | ×0.99 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |

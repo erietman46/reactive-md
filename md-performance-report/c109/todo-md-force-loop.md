@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part B done. STOP: waiting for the user's go to start Part C (task C1).**
-> Last completed: B3 (Part B summary, `partB`), 2026-10-15.
+> **STATUS: Part C in progress, next task C2 (`note_net_drift` on squared distances).**
+> Last completed: C1 (5de687e, `pC.1`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -272,7 +272,7 @@ Design: "Design notes, Part B".
 
 Design: "Design notes, Part C".
 
-- [ ] **C1 `kick_drift` / `kick` in the store, wrap by ±L.** *identical.*
+- [x] **C1 `kick_drift` / `kick` in the store, wrap by ±L.** *identical.* Done: commit 5de687e, suite `pC.1`. Against `partB`: MD ×1.00–1.01, MC ×0.99–1.00, every case identical. `kick_drift(dt, bl)` returns the largest per-axis drift (the hybrid move needs it); the ±L wrap is the private `wrap_drift`, which leaves coordinates one edge or more outside (and NaN) to `wrap_into_box`. New tests `the_drift_wrap_matches_wrap_into_box_bit_for_bit`, `kick_drift_and_kick_are_the_per_particle_verlet_steps`.
   - Files: `src/system/particles.rs`, `src/md/nve_verlet.rs`.
   - Tests: `cargo test -- md:: moves::hybrid_mc sampling::nemd`.
   - Suite label `pC.1`.

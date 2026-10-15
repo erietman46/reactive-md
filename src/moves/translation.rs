@@ -90,9 +90,9 @@ impl Ensemble {
             return;
         };
         let delta = self.systems[isys].translation.max_step;
-        let species = self.systems[isys].particles[ipart].species;
+        let species = self.systems[isys].particles.get(ipart).species();
 
-        let old = self.systems[isys].particles[ipart].position;
+        let old = self.systems[isys].particles.get(ipart).position();
         let (new, _, crossings) = self.random_displacement(isys, old, delta);
 
         self.ensure_list(isys);
@@ -111,9 +111,9 @@ impl Ensemble {
         if accepted {
             sys.etotal += u_new - u_old + dcoord;
             sys.vtotal += vir_new - vir_old;
-            let p = &mut sys.particles[ipart];
-            p.position = new;
-            for (image, k) in p.image.iter_mut().zip(crossings) {
+            let mut p = sys.particles.get_mut(ipart);
+            p.set_position(new);
+            for (image, k) in p.image_mut().iter_mut().zip(crossings) {
                 *image += k;
             }
             sys.note_accepted_move(ipart);
@@ -173,18 +173,18 @@ mod tests {
         // unwrapped position never jumps.
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 3);
         s.systems[0].translation.max_step = 1.5;
-        let mut last = s.systems[0].particles[0].unwrapped([8.0; 3]);
+        let mut last = s.systems[0].particles.get(0).unwrapped([8.0; 3]);
         for _ in 0..2000 {
             s.translation();
-            let p = &s.systems[0].particles[0];
+            let p = s.systems[0].particles.get(0);
             let now = p.unwrapped([8.0; 3]);
             for k in 0..3 {
                 assert!((now[k] - last[k]).abs() <= 1.5 + 1e-12);
-                assert!((0.0..8.0).contains(&p.position[k]));
+                assert!((0.0..8.0).contains(&p.position()[k]));
             }
             last = now;
         }
-        assert_ne!(s.systems[0].particles[0].image, [0; 3]);
+        assert_ne!(s.systems[0].particles.get(0).image(), [0; 3]);
     }
 
     #[test]
@@ -232,8 +232,8 @@ mod tests {
             let mut pair = ensemble(std::slice::from_ref(&component), &[&[2]], box_len, temp, 1);
             let mut weight = |r: f64| {
                 let sys = &mut pair.systems[0];
-                sys.particles[0].position = [0.5, 0.5, 0.5];
-                sys.particles[1].position = [0.5 + r, 0.5, 0.5];
+                sys.particles.get_mut(0).set_position([0.5, 0.5, 0.5]);
+                sys.particles.get_mut(1).set_position([0.5 + r, 0.5, 0.5]);
                 r * r * (-pair.beta * sys.energy_full_scan().1).exp()
             };
             let exact = midpoint_integral(&mut weight, 0.0, near)
@@ -246,7 +246,7 @@ mod tests {
                 s.translation();
                 if step >= 10_000 {
                     let p = &s.systems[0].particles;
-                    let r = distance(p[0].position, p[1].position, [box_len; 3]);
+                    let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
                     if r < far {
                         total += 1.0;
                         if r < near {
@@ -272,13 +272,15 @@ mod tests {
         let box_len = 8.5;
         let mut probe = ensemble(&[kick_morse(300.0)], &[&[3]], box_len, 300.0, 1);
         let mut rng = Mt::new(11);
-        let trimer = |sys: &crate::system::System| sys.particles.iter().any(|p| p.cn_old > 1.5);
+        let trimer = |sys: &crate::system::System| sys.particles.iter().any(|p| p.cn_old() > 1.5);
         let (mut w_sum, mut w_trimer) = (0.0, 0.0);
         for _ in 0..400_000 {
             let sys = &mut probe.systems[0];
-            sys.particles[0].position = [0.0; 3];
+            sys.particles.get_mut(0).set_position([0.0; 3]);
             for i in 1..3 {
-                sys.particles[i].position = [0; 3].map(|_| rng.random::<f64>() * box_len);
+                sys.particles
+                    .get_mut(i)
+                    .set_position([0; 3].map(|_| rng.random::<f64>() * box_len));
             }
             sys.reset_energy();
             let w = (-probe.beta * sys.etotal).exp();

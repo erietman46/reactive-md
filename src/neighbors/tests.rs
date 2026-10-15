@@ -10,10 +10,10 @@ use rand_mt::Mt;
 
 /// The brute-force neighbors of particle `i` within `radius`, sorted.
 fn brute_neighbors(sys: &System, i: usize, radius: f64) -> Vec<u32> {
-    let pi = sys.particles[i].position;
+    let pi = sys.particles.get(i).position();
     let bl = sys.box_.length();
     (0..sys.npart())
-        .filter(|&j| j != i && distance2(pi, sys.particles[j].position, bl) < radius * radius)
+        .filter(|&j| j != i && distance2(pi, sys.particles.get(j).position(), bl) < radius * radius)
         .map(|j| j as u32)
         .collect()
 }
@@ -22,7 +22,7 @@ fn brute_neighbors(sys: &System, i: usize, radius: f64) -> Vec<u32> {
 /// gives the full-scan energy and virial through the automatic walk.
 #[track_caller]
 fn assert_probe_exact(sys: &System, position: [f64; 3], exclude: Option<usize>, what: &str) {
-    let species = exclude.map_or(0, |i| sys.particles[i].species);
+    let species = exclude.map_or(0, |i| sys.particles.get(i).species());
     let (v, u) = sys.epart(position, exclude, species, WalkMode::Auto);
     let (vf, uf) = sys.epart(position, exclude, species, WalkMode::FullScan);
     if uf.is_finite() {
@@ -125,17 +125,19 @@ fn the_md_skin_rebuilds_on_the_net_displacement() {
     let bl = sys.box_.length();
     for k in 0..50 {
         let shift = if k % 2 == 0 { 0.9 } else { -0.9 };
-        let p = &mut sys.particles[0];
-        p.position[0] += shift;
-        crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+        let mut p = sys.particles.get_mut(0);
+        let mut x = p.position();
+        x[0] += shift;
+        p.move_to(x, bl);
         sys.note_net_drift();
         sys.ensure_neighbor_list(0.0);
         assert_eq!(sys.verlet.rebuilds, rebuilds, "rattle {k}");
     }
     // Back at the start, 1.1 A net away: the list rebuilds.
-    let p = &mut sys.particles[0];
-    p.position[0] += 1.1;
-    crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+    let mut p = sys.particles.get_mut(0);
+    let mut x = p.position();
+    x[0] += 1.1;
+    p.move_to(x, bl);
     sys.note_net_drift();
     sys.ensure_neighbor_list(0.0);
     assert_eq!(sys.verlet.rebuilds, rebuilds + 1);
@@ -167,7 +169,7 @@ fn a_molecular_dynamics_box_keeps_a_half_list() {
     let (v, u) = sys.etot(1.0, WalkMode::Auto);
     assert!((u - upot).abs() < 1e-9 * upot.abs(), "{u} vs {upot}");
     assert!((v - vir).abs() < 1e-9 * vir.abs(), "{v} vs {vir}");
-    assert_probe_exact(sys, sys.particles[3].position, Some(3), "probe");
+    assert_probe_exact(sys, sys.particles.get(3).position(), Some(3), "probe");
 }
 
 #[test]
@@ -194,8 +196,14 @@ fn rebuild_matches_the_bruteforce_neighbors() {
 #[test]
 fn periodic_pairs_across_the_boundary_are_found() {
     let mut ens = ensemble(&[lj()], &[&[2]], 12.0, 1.0, 1);
-    ens.systems[0].particles[0].position = [0.1, 0.0, 0.0];
-    ens.systems[0].particles[1].position = [11.9, 0.0, 0.0]; // image distance 0.2
+    ens.systems[0]
+        .particles
+        .get_mut(0)
+        .set_position([0.1, 0.0, 0.0]);
+    ens.systems[0]
+        .particles
+        .get_mut(1)
+        .set_position([11.9, 0.0, 0.0]); // image distance 0.2
     ens.systems[0].ensure_neighbor_list(0.0);
     let v = &ens.systems[0].verlet;
     assert!(v.valid);
@@ -260,7 +268,7 @@ fn every_level_walks_the_same_candidates() {
         assert_eq!(sys.pair_level(ListKind::Pair, 1.0), level);
         let sys = &ens.systems[0];
         let bl = sys.box_.length();
-        let at = |j: usize| sys.particles[j].position;
+        let at = |j: usize| sys.particles.get(j).position();
         let probe = |mode| {
             let mut found = Vec::new();
             sys.for_each_candidate(mode, Some(0), at(0), ListKind::Pair, |j| {
@@ -320,7 +328,7 @@ fn a_cuboid_box_walks_the_same_candidates_at_every_level() {
     assert_chains_hold_every_particle_once(v, 1024, "cuboid");
     let rcut2 = 8.5 * 8.5;
     let pairs = |sys: &System, mode| {
-        let at = |j: usize| sys.particles[j].position;
+        let at = |j: usize| sys.particles.get(j).position();
         let mut found = Vec::new();
         sys.for_each_candidate_pair(mode, ListKind::Pair, 1.0, |i, j| {
             if distance2(at(i), at(j), bl) < rcut2 {
@@ -338,7 +346,7 @@ fn a_cuboid_box_walks_the_same_candidates_at_every_level() {
         assert_eq!(sys.pair_level(ListKind::Pair, 1.0), cap);
         assert_eq!(pairs(&ens.systems[0], WalkMode::Auto), exact, "{cap:?}");
         for i in (0..1024).step_by(97) {
-            let position = ens.systems[0].particles[i].position;
+            let position = ens.systems[0].particles.get(i).position();
             assert_probe_exact(&ens.systems[0], position, Some(i), &format!("{cap:?} {i}"));
         }
         // An insertion probe runs on the grid.
@@ -361,13 +369,13 @@ fn trial_moves_stay_valid_within_the_skin() {
     for step in 0..4000 {
         let i = (rng.random::<f64>() * 256.0) as usize % 256;
         let offsets = [0; 3].map(|_| (2.0 * rng.random::<f64>() - 1.0) * DELTA);
-        let old = ens.systems[0].particles[i].position;
+        let old = ens.systems[0].particles.get(i).position();
         let trial = [0, 1, 2].map(|k| (old[k] + offsets[k]).rem_euclid(bl[k]));
         ens.systems[0].ensure_neighbor_list(DELTA);
         assert!(ens.systems[0].verlet.displacement_max <= threshold);
         assert_probe_exact(&ens.systems[0], trial, Some(i), &format!("step {step}"));
         if rng.random::<f64>() < 0.5 {
-            ens.systems[0].particles[i].position = trial;
+            ens.systems[0].particles.get_mut(i).set_position(trial);
             ens.systems[0].note_accepted_move(i);
         }
     }
@@ -389,14 +397,15 @@ fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
         sys.probe_level(Some(0), ListKind::Pair),
         WalkLevel::FullScan
     );
-    assert_probe_exact(sys, sys.particles[0].position, Some(0), "self-off");
+    assert_probe_exact(sys, sys.particles.get(0).position(), Some(0), "self-off");
 }
 
 /// Move particle `i` of `sys` by `dx` along x (wrapped) and tell the
 /// lists.
 fn shift_x(sys: &mut System, i: usize, dx: f64) {
     let bl = sys.box_.length();
-    let x = &mut sys.particles[i].position[0];
+    let mut p = sys.particles.get_mut(i);
+    let x = &mut p.position_mut()[0];
     *x = (*x + dx).rem_euclid(bl[0]);
     sys.note_accepted_move(i);
 }
@@ -453,7 +462,7 @@ fn references_follow_insertions_removals_relocations_and_rescales() {
     sys.note_accepted_move(2);
     assert!(sys.verlet.displacement_since_rebuild[2] < 1e-12);
     // A relocation makes the new position the reference.
-    sys.particles[0].position = [30.0, 5.0, 7.0];
+    sys.particles.get_mut(0).set_position([30.0, 5.0, 7.0]);
     sys.note_relocated(0);
     sys.note_accepted_move(0);
     assert!(sys.verlet.displacement_since_rebuild[0] < 1e-12);
@@ -479,7 +488,7 @@ fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
             let i = (rng.random::<f64>() * sys.npart() as f64) as usize;
             assert_probe_exact(
                 sys,
-                sys.particles[i].position,
+                sys.particles.get(i).position(),
                 Some(i),
                 &format!("remove {step}"),
             );
@@ -567,11 +576,13 @@ fn check_after_move(
         let reach = v.radius - 2.0 * v.threshold;
         let bl = sys.box_.length();
         for i in 0..sys.npart() {
-            let pi = sys.particles[i].position;
+            let pi = sys.particles.get(i).position();
             let mut served: Vec<u32> = v
                 .neighbors_of(i)
                 .iter()
-                .filter(|&&k| distance2(pi, sys.particles[k as usize].position, bl) < reach * reach)
+                .filter(|&&k| {
+                    distance2(pi, sys.particles.get(k as usize).position(), bl) < reach * reach
+                })
                 .copied()
                 .collect();
             served.sort_unstable();
@@ -586,7 +597,7 @@ fn check_after_move(
         assert_chains_hold_every_particle_once(v, sys.npart(), what);
         for _ in 0..8 {
             let i = (rng.random::<f64>() * sys.npart() as f64) as usize % sys.npart();
-            assert_probe_exact(sys, sys.particles[i].position, Some(i), what);
+            assert_probe_exact(sys, sys.particles.get(i).position(), Some(i), what);
         }
         cov.dirty += 1;
     }
@@ -735,9 +746,9 @@ fn a_restore_without_notice_keeps_the_largest_counter_a_bound() {
     let sys = &mut ens.systems[0];
     sys.ensure_neighbor_list(0.5);
     shift_x(sys, 4, 1.0);
-    let before = sys.particles[4].position;
+    let before = sys.particles.get(4).position();
     shift_x(sys, 4, -1.0);
-    sys.particles[4].position = before;
+    sys.particles.get_mut(4).set_position(before);
     assert!(sys.verlet.displacement_since_rebuild[4] < 1e-12);
     assert!((sys.verlet.displacement_max - 1.0).abs() < 1e-12);
     sys.note_volume_accepted(0.8);

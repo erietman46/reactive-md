@@ -404,7 +404,7 @@ impl Output {
                         if *unwrapped {
                             p.unwrapped(bl)
                         } else {
-                            p.position
+                            p.position()
                         }
                     })
                     .collect();
@@ -430,16 +430,16 @@ impl Output {
                 for k in 0..3 {
                     h5.extend(
                         first + TRAJ_POSITION + k,
-                        sys.particles.iter().map(|p| p.position[k]),
+                        sys.particles.iter().map(|p| p.position()[k]),
                     );
                     h5.extend(
                         first + TRAJ_IMAGE + k,
-                        sys.particles.iter().map(|p| f64::from(p.image[k])),
+                        sys.particles.iter().map(|p| f64::from(p.image()[k])),
                     );
                 }
                 h5.extend(
                     first + TRAJ_SPECIES,
-                    sys.particles.iter().map(|p| p.species as f64),
+                    sys.particles.iter().map(|p| p.species() as f64),
                 );
             }
             h5.flush_if_full();
@@ -539,24 +539,24 @@ fn write_state(
         drop(group);
         let names: Vec<&str> = particles
             .iter()
-            .map(|p| state.names[p.species].as_str())
+            .map(|p| state.names[p.species()].as_str())
             .collect();
         root.create_dataset(&format!("{path}/name"), |b| {
             b.with_vlen_strings(&names);
         })?;
         for (k, name) in ["x_A", "y_A", "z_A"].iter().enumerate() {
-            let x: Vec<f64> = particles.iter().map(|p| p.position[k]).collect();
+            let x: Vec<f64> = particles.iter().map(|p| p.position()[k]).collect();
             root.create_dataset(&format!("{path}/{name}"), |b| {
                 b.with_f64_data(&x);
             })?;
         }
         for (k, name) in ["image_x", "image_y", "image_z"].iter().enumerate() {
-            let image: Vec<i64> = particles.iter().map(|p| i64::from(p.image[k])).collect();
+            let image: Vec<i64> = particles.iter().map(|p| i64::from(p.image()[k])).collect();
             root.create_dataset(&format!("{path}/{name}"), |b| {
                 b.with_i64_data(&image);
             })?;
         }
-        let species: Vec<i64> = particles.iter().map(|p| p.species as i64).collect();
+        let species: Vec<i64> = particles.iter().map(|p| p.species() as i64).collect();
         root.create_dataset(&format!("{path}/species"), |b| {
             b.with_i64_data(&species);
         })?;
@@ -565,7 +565,7 @@ fn write_state(
                 .iter()
                 .enumerate()
             {
-                let v: Vec<f64> = particles.iter().map(|p| p.velocity[k]).collect();
+                let v: Vec<f64> = particles.iter().map(|p| p.velocity()[k]).collect();
                 root.create_dataset(&format!("{path}/{name}"), |b| {
                     b.with_f64_data(&v);
                 })?;
@@ -651,7 +651,11 @@ impl State {
 /// If a file cannot be written.
 pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
     for sys in &ens.systems {
-        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
+        let positions: Vec<[f64; 3]> = sys
+            .particles
+            .iter()
+            .map(crate::system::ParticleRef::position)
+            .collect();
         let names = ens.particle_names(sys);
         let path = coord_file(file, sys.id, ens.nbox());
         crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)

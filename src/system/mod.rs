@@ -8,20 +8,23 @@
 //! - [`SimulationBox`]: the cuboid box and the minimum-image distance
 //!   (`simulation_box.rs`);
 //! - [`Particle`] and [`Component`]: one particle and its species
-//!   (`particle.rs`).
+//!   (`particle.rs`);
+//! - [`Particles`]: the particles of a box and their forces, read and
+//!   changed through views (`particles.rs`).
 //!
-//! Indices are 0-based; the particles of a box are one contiguous
-//! `Vec<Particle>`. Units: lengths in Angstrom, masses in amu, energies
+//! Indices are 0-based. Units: lengths in Angstrom, masses in amu, energies
 //! in Kelvin, velocities in Angstrom/fs, forces in Kelvin/Angstrom. The test fixtures of the crate are in `testing.rs`.
 
 mod ensemble;
 mod particle;
+mod particles;
 mod simulation_box;
 #[doc(hidden)]
 pub mod testing;
 
 pub use ensemble::{Configuration, Ensemble};
 pub use particle::{Component, FracParticle, Particle};
+pub use particles::{ParticleMut, ParticleRef, Particles};
 pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
 
 use crate::coordination::CoordinationPenalty;
@@ -36,8 +39,11 @@ pub struct System {
     pub id: usize,
     /// The box edges.
     pub box_: SimulationBox,
-    /// The whole particles.
-    pub particles: Vec<Particle>,
+    /// The whole particles, with their forces (molecular dynamics;
+    /// refreshed once per time step by
+    /// [`System::compute_forces`](crate::energy::forces), none in
+    /// MonteCarlo).
+    pub particles: Particles,
     /// The fractional molecules of the CFC moves in this box
     /// (`crate::moves::cfc`): kept out of `particles`, so the
     /// whole molecules alone make the counts, densities and coordinate
@@ -62,11 +68,6 @@ pub struct System {
     pub vcoord: f64,
     /// The particles whose trial coordination the move in progress set.
     pub cn_touched: Vec<usize>,
-    /// The force on each particle in Kelvin/Angstrom (molecular
-    /// dynamics; refreshed once per time step by
-    /// [`System::compute_forces`](crate::energy::forces), empty in
-    /// MonteCarlo).
-    pub force: Vec<[f64; 3]>,
     /// The largest per-axis drift of one time step of the hybrid move
     /// seen so far: part of the delta the neighbor-list skin is built
     /// for ([`System::list_delta`]). It only grows between hybrid
@@ -119,7 +120,7 @@ impl System {
         System {
             id,
             box_: SimulationBox::new(length),
-            particles: Vec::new(),
+            particles: Particles::new(),
             fractional: Vec::new(),
             pair_potentials: PairTable::new(components),
             verlet: VerletList::default(),
@@ -138,7 +139,6 @@ impl System {
             },
             vcoord: 0.0,
             cn_touched: Vec::new(),
-            force: Vec::new(),
             hybrid_drift: 0.0,
             neighbor_skin: None,
             md_skin: None,
@@ -166,7 +166,7 @@ impl System {
     pub fn npart_of_species(&self, species: usize) -> usize {
         self.particles
             .iter()
-            .filter(|p| p.species == species)
+            .filter(|p| p.species() == species)
             .count()
     }
 
@@ -185,7 +185,7 @@ impl System {
 
     /// The mass density in kg/m^3.
     pub fn density(&self) -> f64 {
-        let mass: f64 = self.particles.iter().map(|p| p.mass).sum();
+        let mass: f64 = self.particles.iter().map(ParticleRef::mass).sum();
         crate::units::amu_per_a3_to_kg_per_m3(mass / self.box_.volume())
     }
 
@@ -214,9 +214,7 @@ impl System {
     /// images (a configuration read from disk).
     pub fn wrap_positions(&mut self) {
         let bl = self.box_.length();
-        for p in &mut self.particles {
-            wrap_into_box(&mut p.position, &mut p.image, bl);
-        }
+        self.particles.wrap_positions(bl);
     }
 
     /// Scale the box to `volume` and the positions with it, keeping the
@@ -239,7 +237,7 @@ impl System {
         );
         let before = Snapshot {
             length: self.box_.length(),
-            positions: self.particles.iter().map(|p| p.position).collect(),
+            positions: self.particles.save_positions(),
             fractional: self
                 .fractional
                 .iter()
@@ -247,9 +245,9 @@ impl System {
                 .collect(),
         };
         self.box_.scale(scale);
-        let fractional = self.fractional.iter_mut().map(|f| &mut f.particle);
-        for p in self.particles.iter_mut().chain(fractional) {
-            for c in &mut p.position {
+        self.particles.scale_positions(scale);
+        for f in &mut self.fractional {
+            for c in &mut f.particle.position {
                 *c *= scale;
             }
         }
@@ -259,9 +257,7 @@ impl System {
     /// Undo a [`System::rescale`].
     pub fn restore(&mut self, before: Snapshot) {
         self.box_.set_length(before.length);
-        for (p, position) in self.particles.iter_mut().zip(before.positions) {
-            p.position = position;
-        }
+        self.particles.restore_positions(&before.positions);
         for (f, position) in self.fractional.iter_mut().zip(before.fractional) {
             f.particle.position = position;
         }
@@ -297,8 +293,8 @@ mod tests {
             s.add_particle(lj().make_particle([f64::from(i); 3], 0));
         }
         assert_eq!(s.remove_particle(0).position, [0.0; 3]);
-        assert_eq!(s.particles[0].position, [2.0; 3]);
-        assert_eq!(s.particles[1].position, [1.0; 3]);
+        assert_eq!(s.particles.get(0).position(), [2.0; 3]);
+        assert_eq!(s.particles.get(1).position(), [1.0; 3]);
     }
 
     #[test]
@@ -306,8 +302,8 @@ mod tests {
         let mut s = System::new(0, [10.0; 3], &[lj()]);
         s.add_particle(lj().make_particle([-1.0, 12.0, 5.0], 0));
         s.wrap_positions();
-        let p = &s.particles[0];
-        assert_eq!((p.position, p.image), ([9.0, 2.0, 5.0], [-1, 1, 0]));
+        let p = s.particles.get(0);
+        assert_eq!((p.position(), p.image()), ([9.0, 2.0, 5.0], [-1, 1, 0]));
         assert_eq!(p.unwrapped([10.0; 3]), [-1.0, 12.0, 5.0]);
     }
 
@@ -342,10 +338,10 @@ mod tests {
         s.add_particle(lj().make_particle([2.0, 4.0, 6.0], 0));
         let (scale, before) = s.rescale(8000.0);
         assert!((scale - 2.0).abs() < 1e-12);
-        assert!((s.particles[0].position[0] - 4.0).abs() < 1e-12);
+        assert!((s.particles.get(0).position()[0] - 4.0).abs() < 1e-12);
         s.restore(before);
         assert_eq!(
-            (s.box_.length(), s.particles[0].position),
+            (s.box_.length(), s.particles.get(0).position()),
             ([10.0; 3], [2.0, 4.0, 6.0])
         );
     }

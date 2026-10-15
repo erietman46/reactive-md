@@ -45,7 +45,11 @@ impl Diffusion {
     pub fn new(ens: &Ensemble, blocks: usize, elements: usize, interval: f64) -> Diffusion {
         let sys = &ens.systems[0];
         let nspecies = ens.components.len();
-        let species: Vec<usize> = sys.particles.iter().map(|p| p.species).collect();
+        let species: Vec<usize> = sys
+            .particles
+            .iter()
+            .map(crate::system::ParticleRef::species)
+            .collect();
         let mut npart = vec![0; nspecies];
         for &s in &species {
             npart[s] += 1;
@@ -66,7 +70,7 @@ impl Diffusion {
     pub fn sample(&mut self, ens: &Ensemble) {
         let sys = &ens.systems[0];
         let bl = sys.box_.length();
-        for (r, p) in self.current.iter_mut().zip(&sys.particles) {
+        for (r, p) in self.current.iter_mut().zip(sys.particles.iter()) {
             *r = p.unwrapped(bl);
         }
         let nspecies = self.npart.len();
@@ -152,16 +156,18 @@ mod tests {
         for _ in 0..samples {
             d.sample(&ens);
             let bl = ens.systems[0].box_.length();
-            for p in &mut ens.systems[0].particles {
-                let step = if p.species == 0 {
+            for i in 0..ens.systems[0].npart() {
+                let mut p = ens.systems[0].particles.get_mut(i);
+                let step = if p.species() == 0 {
                     [v0, 0.0, 0.0]
                 } else {
                     [0.0, v1, 0.0]
                 };
-                for (x, dx) in p.position.iter_mut().zip(step) {
+                let mut position = p.position();
+                for (x, dx) in position.iter_mut().zip(step) {
                     *x += dx;
                 }
-                crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+                p.move_to(position, bl);
             }
         }
         (d, ens)

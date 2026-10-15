@@ -71,7 +71,7 @@ impl Radial {
         // of rmax^2) skip the square root; the exact test follows it.
         let rmax2 = self.rmax * self.rmax * (1.0 + 1e-9);
         walk_pairs!(sys, mode, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            let r2 = distance2(pi.position, pj.position, bl);
+            let r2 = distance2(pi.position(), pj.position(), bl);
             if r2 < rmax2 {
                 let r = r2.sqrt();
                 if r < self.rmax {
@@ -126,8 +126,11 @@ mod tests {
             (RadialRange::HalfBox, 3.0, true),
         ] {
             let mut ens = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
-            ens.systems[0].particles[0].position = [1.0; 3];
-            ens.systems[0].particles[1].position = [1.0 + r, 1.0, 1.0];
+            ens.systems[0].particles.get_mut(0).set_position([1.0; 3]);
+            ens.systems[0]
+                .particles
+                .get_mut(1)
+                .set_position([1.0 + r, 1.0, 1.0]);
             let mut radial = Radial::new(&ens, range);
             radial.sample(&mut ens);
             if counted {
@@ -170,8 +173,8 @@ mod tests {
             for i in 0..npart {
                 for j in i + 1..npart {
                     if distance(
-                        sys.particles[i].position,
-                        sys.particles[j].position,
+                        sys.particles.get(i).position(),
+                        sys.particles.get(j).position(),
                         [box_len; 3],
                     ) < 8.5
                     {

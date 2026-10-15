@@ -50,11 +50,7 @@ impl System {
         if r1 + (c / ((1.0 - c) * k)).sqrt() < 0.0 {
             alpha = -alpha;
         }
-        for p in &mut self.particles {
-            for v in &mut p.velocity {
-                *v *= alpha;
-            }
-        }
+        self.particles.scale_velocities(alpha);
         kinetic * (1.0 - alpha2)
     }
 }
@@ -110,13 +106,11 @@ mod tests {
             let p: f64 = systems[0]
                 .particles
                 .iter()
-                .map(|q| q.mass * q.velocity[k])
+                .map(|q| q.mass() * q.velocity()[k])
                 .sum();
             assert!(p.abs() < 1e-10, "drift {p} along {k}");
         }
-        for q in &mut systems[0].particles {
-            q.velocity = [0.0; 3];
-        }
+        systems[0].particles.zero_velocities();
         assert_eq!(systems[0].svr_step(2.0, 10.0, 1.0, rng), 0.0);
         assert_eq!(systems[0].kinetic_energy(), 0.0);
     }

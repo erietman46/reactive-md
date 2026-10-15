@@ -17,7 +17,7 @@ impl System {
     /// the potential energy of the configuration: one pass over the
     /// all-pairs walk (the faster valid level of `MaxWalkLevel`; fresh
     /// neighbor lists when it is the list), stored in
-    /// [`System::force`] and the running [`System::etotal`] and
+    /// [`System::particles`] and the running [`System::etotal`] and
     /// [`System::vtotal`]. Positions are not touched. The fractional
     /// molecules of the CFC moves have no forces: the input allows them
     /// neither in molecular dynamics nor with the hybrid move.
@@ -33,7 +33,7 @@ impl System {
             self.fractional.is_empty(),
             "the forces leave out the fractional molecules"
         );
-        let mut forces = std::mem::take(&mut self.force);
+        let mut forces = self.particles.take_forces();
         forces.clear();
         forces.resize(self.npart(), [0.0; 3]);
         let mut upot = 0.0;
@@ -49,12 +49,12 @@ impl System {
             // The kernels take r^2 (Lennard-Jones and Wang-Frenkel need
             // no square root; Morse takes one) and the force is the
             // coefficient times the displacement vector.
-            let r_vec = displacement(pi.position, pj.position, bl);
+            let r_vec = displacement(pi.position(), pj.position(), bl);
             let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
             if r2 < rc2 {
                 let (c, dvir, dupot) = self
                     .pair_potentials
-                    .pair(pi.species, pj.species)
+                    .pair(pi.species(), pj.species())
                     .forces_virial_energy(r2);
                 // c = -dU/dr / r: c r is the force on i, its mirror
                 // the force on j.
@@ -68,7 +68,7 @@ impl System {
                 upot += dupot;
             }
         });
-        self.force = forces;
+        self.particles.put_forces(forces);
         let (vt, ut) = self.tail_total();
         self.etotal = upot + ut;
         self.vtotal = vir + vt;
@@ -86,7 +86,7 @@ mod tests {
     /// The forces and the potential energy of a fresh box.
     fn forces(sys: &mut System) -> (Vec<[f64; 3]>, f64) {
         sys.compute_forces();
-        (sys.force.clone(), sys.etotal)
+        (sys.particles.forces().to_vec(), sys.etotal)
     }
 
     #[test]
@@ -96,8 +96,14 @@ mod tests {
         // 24 K/A, and it points away from the partner; the energy is
         // the shifted pair kernel.
         let mut s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
-        s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
-        s.systems[0].particles[1].position = [2.0, 1.0, 1.0];
+        s.systems[0]
+            .particles
+            .get_mut(0)
+            .set_position([1.0, 1.0, 1.0]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([2.0, 1.0, 1.0]);
         let (f, upot) = forces(&mut s.systems[0]);
         assert_eq!(f[0], [-24.0, 0.0, 0.0]);
         assert_eq!(f[1], [24.0, 0.0, 0.0]);
@@ -118,18 +124,17 @@ mod tests {
             jitter(&mut s, &mut rng, 2.0);
             let sys = &mut s.systems[0];
             sys.compute_forces();
-            let f = sys.force.clone();
+            let f = sys.particles.forces().to_vec();
             let bl = sys.box_.length();
             let h = 1.0e-5;
             for i in [0, 17, 40, 63] {
                 for k in 0..3 {
                     let mut probe = sys.clone();
-                    let at = probe.particles[i].position;
+                    let at = probe.particles.get(i).position();
                     let mut energy = |x: f64| {
-                        let mut p = probe.particles[i].position;
+                        let mut p = probe.particles.get(i).position();
                         p[k] = x;
-                        crate::system::wrap_into_box(&mut p, &mut probe.particles[i].image, bl);
-                        probe.particles[i].position = p;
+                        probe.particles.get_mut(i).move_to(p, bl);
                         probe.etot(1.0, crate::neighbors::WalkMode::FullScan).1
                     };
                     let gradient = (energy(at[k] + h) - energy(at[k] - h)) / (2.0 * h);
@@ -211,8 +216,11 @@ mod tests {
         // each particle is (vir / r) along the pair axis.
         let wf = wf_argon();
         let mut s = ensemble(&[wf], &[&[2]], 10.0, 300.0, 1);
-        s.systems[0].particles[0].position = [0.0; 3];
-        s.systems[0].particles[1].position = [3.0, 0.0, 0.0];
+        s.systems[0].particles.get_mut(0).set_position([0.0; 3]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([3.0, 0.0, 0.0]);
         let (f, _) = forces(&mut s.systems[0]);
         let vir = WangFrenkel::new(119.8, 3.405, 6.0)
             .kernel()

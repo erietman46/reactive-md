@@ -91,7 +91,11 @@ impl System {
     /// The end-of-run coordination check: per particle the running
     /// coordination number and a full recount.
     pub fn coordination_check(&self) -> (Vec<f64>, Vec<f64>) {
-        let running = self.particles.iter().map(|p| p.cn_old).collect();
+        let running = self
+            .particles
+            .iter()
+            .map(crate::system::ParticleRef::cn_old)
+            .collect();
         (running, self.coordination_counts(WalkMode::FullScan, 1.0))
     }
 
@@ -103,7 +107,11 @@ impl System {
         if let Some(pen) = self.coordination {
             let bl = self.box_.length();
             self.for_each_candidate_pair(mode, ListKind::Coordination, scale, |i, j| {
-                let r = distance(self.particles[i].position, self.particles[j].position, bl);
+                let r = distance(
+                    self.particles.get(i).position(),
+                    self.particles.get(j).position(),
+                    bl,
+                );
                 let s = pen.switch(r).0;
                 n[i] += s;
                 n[j] += s;
@@ -128,10 +136,7 @@ impl System {
             return 0.0;
         }
         let counts = self.coordination_counts(WalkMode::FullScan, 1.0);
-        for (p, &n) in self.particles.iter_mut().zip(&counts) {
-            p.cn_old = n;
-            p.cn_new = n;
-        }
+        self.particles.set_coordination(&counts);
         self.cn_touched.clear();
         self.vcoord = self.coordination_virial();
         self.coordination_energy(&counts)
@@ -141,10 +146,11 @@ impl System {
     /// of its energy (`n` relative to its committed count).
     fn coordination_set_trial(&mut self, j: usize, n: f64) -> f64 {
         let pen = self.coordination.unwrap();
-        let p = &mut self.particles[j];
-        p.cn_new = n;
+        let mut p = self.particles.get_mut(j);
+        p.set_cn_new(n);
+        let old = p.cn_old();
         self.cn_touched.push(j);
-        pen.energy(n) - pen.energy(p.cn_old)
+        pen.energy(n) - pen.energy(old)
     }
 
     /// Trial of a displacement of particle `i` from `old` to `new`: the
@@ -161,12 +167,12 @@ impl System {
         let mut n_i = 0.0;
         let mut changed = Vec::new();
         self.for_each_candidate(WalkMode::Auto, Some(i), new, ListKind::Coordination, |j| {
-            let pj = self.particles[j].position;
+            let pj = self.particles.get(j).position();
             let s_old = pen.switch(distance(pj, old, bl)).0;
             let s_new = pen.switch(distance(pj, new, bl)).0;
             n_i += s_new;
             if s_new != s_old {
-                changed.push((j, self.particles[j].cn_old - s_old + s_new));
+                changed.push((j, self.particles.get(j).cn_old() - s_old + s_new));
             }
         });
         let de: f64 = changed
@@ -205,7 +211,8 @@ impl System {
         let mut de = 0.0;
         for (j, s_old, s_new) in contacts {
             if s_new != s_old {
-                de += self.coordination_set_trial(j, self.particles[j].cn_old - s_old + s_new);
+                de +=
+                    self.coordination_set_trial(j, self.particles.get(j).cn_old() - s_old + s_new);
             }
         }
         de + self.coordination_set_trial(i, n_i)
@@ -225,7 +232,7 @@ impl System {
         let mut contacts = Vec::new();
         self.for_each_candidate(mode, index, position, ListKind::Coordination, |j| {
             let s = pen
-                .switch(distance(self.particles[j].position, position, bl))
+                .switch(distance(self.particles.get(j).position(), position, bl))
                 .0;
             if s > 0.0 {
                 contacts.push((j, s));
@@ -244,7 +251,7 @@ impl System {
         let mut de = 0.0;
         for (j, s) in self.coordination_contacts(&pen, WalkMode::Auto, None, position) {
             n_new += s;
-            de += self.coordination_set_trial(j, self.particles[j].cn_old + s);
+            de += self.coordination_set_trial(j, self.particles.get(j).cn_old() + s);
         }
         (de + pen.energy(n_new), n_new)
     }
@@ -255,11 +262,14 @@ impl System {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
-        let mut de = -pen.energy(self.particles[i].cn_old);
-        for (j, s) in
-            self.coordination_contacts(&pen, WalkMode::Auto, Some(i), self.particles[i].position)
-        {
-            de += self.coordination_set_trial(j, self.particles[j].cn_old - s);
+        let mut de = -pen.energy(self.particles.get(i).cn_old());
+        for (j, s) in self.coordination_contacts(
+            &pen,
+            WalkMode::Auto,
+            Some(i),
+            self.particles.get(i).position(),
+        ) {
+            de += self.coordination_set_trial(j, self.particles.get(j).cn_old() - s);
         }
         de
     }
@@ -274,7 +284,7 @@ impl System {
         let counts = self.coordination_counts(WalkMode::Auto, scale);
         self.cn_touched.clear();
         for (j, &n) in counts.iter().enumerate() {
-            self.particles[j].cn_new = n;
+            self.particles.get_mut(j).set_cn_new(n);
             self.cn_touched.push(j);
         }
         self.coordination_energy(&counts)
@@ -294,8 +304,9 @@ impl System {
     /// Accept the trial: `cn_old = cn_new` for the touched particles.
     pub fn coordination_commit(&mut self) {
         for &j in &self.cn_touched {
-            let p = &mut self.particles[j];
-            p.cn_old = p.cn_new;
+            let mut p = self.particles.get_mut(j);
+            let n = p.cn_new();
+            p.set_cn_old(n);
         }
         self.cn_touched.clear();
     }
@@ -303,8 +314,9 @@ impl System {
     /// Reject the trial: `cn_new = cn_old` for the touched particles.
     pub fn coordination_restore(&mut self) {
         for &j in &self.cn_touched {
-            let p = &mut self.particles[j];
-            p.cn_new = p.cn_old;
+            let mut p = self.particles.get_mut(j);
+            let n = p.cn_old();
+            p.set_cn_new(n);
         }
         self.cn_touched.clear();
     }
@@ -319,11 +331,15 @@ impl System {
         let bl = self.box_.length();
         let mut vir = 0.0;
         self.for_each_candidate_pair(WalkMode::Auto, ListKind::Coordination, 1.0, |i, j| {
-            let r = distance(self.particles[i].position, self.particles[j].position, bl);
+            let r = distance(
+                self.particles.get(i).position(),
+                self.particles.get(j).position(),
+                bl,
+            );
             let ds = pen.switch(r).1;
             if ds != 0.0 {
-                let dp = pen.penalty(self.particles[i].cn_old).1
-                    + pen.penalty(self.particles[j].cn_old).1;
+                let dp = pen.penalty(self.particles.get(i).cn_old()).1
+                    + pen.penalty(self.particles.get(j).cn_old()).1;
                 vir -= pen.strength * dp * ds * r;
             }
         });
@@ -336,7 +352,11 @@ impl System {
         if self.npart() == 0 {
             return 0.0;
         }
-        self.particles.iter().map(|p| p.cn_old).sum::<f64>() / self.npart() as f64
+        self.particles
+            .iter()
+            .map(crate::system::ParticleRef::cn_old)
+            .sum::<f64>()
+            / self.npart() as f64
     }
 }
 
@@ -427,12 +447,12 @@ mod tests {
         assert_eq!(s_b, 1.0);
         // A bonded pair: n = s(r_b) each, a vanishing penalty.
         let (ens, ec) = kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0]], 20.0);
-        assert!((ens.systems[0].particles[0].cn_old - s_b).abs() < 1e-12);
+        assert!((ens.systems[0].particles.get(0).cn_old() - s_b).abs() < 1e-12);
         assert_eq!(ec, 0.0, "dimer E_c");
         // A linear trimer at the bond length: the middle one has n = 2
         // with P close to 1, so E_c is about lambda (the page's claim).
         let (ens, ec) = kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0], [8.4, 5.0, 5.0]], 20.0);
-        assert!((ens.systems[0].particles[1].cn_old - 2.0 * s_b).abs() < 1e-12);
+        assert!((ens.systems[0].particles.get(1).cn_old() - 2.0 * s_b).abs() < 1e-12);
         assert!((ec / lambda - 1.0).abs() < 0.03, "trimer E_c = {ec}");
         // Far apart: nothing counted.
         let (_, ec) = kick_system(&[[2.0, 2.0, 2.0], [12.0, 12.0, 12.0]], 20.0);
@@ -468,28 +488,28 @@ mod tests {
             kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0], [9.5, 5.0, 5.0]], 20.0);
         let sys = &mut ens.systems[0];
         // Move particle 2 next to particle 1: a trimer forms.
-        let old = sys.particles[2].position;
+        let old = sys.particles.get(2).position();
         let new = [8.4, 5.0, 5.0];
         let de = sys.coordination_trial_move(2, old, new);
         assert!(de > 0.0);
         // Rejected: nothing changes.
         sys.coordination_restore();
-        assert!(sys.particles.iter().all(|p| p.cn_new == p.cn_old));
+        assert!(sys.particles.iter().all(|p| p.cn_new() == p.cn_old()));
         // Accepted: the counts equal a fresh full count, E_c moves by de.
         let de = sys.coordination_trial_move(2, old, new);
-        sys.particles[2].position = new;
+        sys.particles.get_mut(2).set_position(new);
         sys.coordination_commit();
         let fresh = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (p, n) in sys.particles.iter().zip(&fresh) {
-            assert!((p.cn_old - n).abs() < 1e-12);
-            assert_eq!(p.cn_new, p.cn_old);
+            assert!((p.cn_old() - n).abs() < 1e-12);
+            assert_eq!(p.cn_new(), p.cn_old());
         }
         assert!((ec0 + de - sys.coordination_energy(&fresh)).abs() < 1e-6);
         // Removal and re-insertion of the middle particle.
         let ec = sys.coordination_energy(&fresh);
         let de_rem = sys.coordination_trial_remove(1);
         sys.coordination_restore();
-        let pos = sys.particles[1].position;
+        let pos = sys.particles.get(1).position();
         let removed = sys.coordination_trial_remove(1);
         assert_eq!(removed, de_rem);
         sys.coordination_commit();
@@ -507,7 +527,7 @@ mod tests {
             .iter()
             .zip(sys.coordination_counts(WalkMode::FullScan, 1.0))
         {
-            assert!((p.cn_old - n).abs() < 1e-12);
+            assert!((p.cn_old() - n).abs() < 1e-12);
         }
     }
 
@@ -566,7 +586,7 @@ mod tests {
                     for probe in [&*sys, &grid, &all] {
                         let pen = probe.coordination.unwrap();
                         for (i, &n_full) in full.iter().enumerate() {
-                            let pos = probe.particles[i].position;
+                            let pos = probe.particles.get(i).position();
                             let n: f64 = probe
                                 .coordination_contacts(&pen, WalkMode::Auto, Some(i), pos)
                                 .iter()

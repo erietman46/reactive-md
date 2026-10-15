@@ -479,7 +479,13 @@ pub fn coordination_table(ens: &Ensemble) -> Option<Table> {
     for (b, sys) in ens.systems.iter().enumerate() {
         let counts = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (i, (p, &n)) in sys.particles.iter().zip(&counts).enumerate() {
-            table.push_row(&[(b + 1) as f64, (i + 1) as f64, p.cn_old, n, p.cn_old - n]);
+            table.push_row(&[
+                (b + 1) as f64,
+                (i + 1) as f64,
+                p.cn_old(),
+                n,
+                p.cn_old() - n,
+            ]);
         }
     }
     Some(table)
@@ -498,7 +504,9 @@ mod tests {
         for sys in &mut ens.systems {
             sys.coordination_reset();
         }
-        ens.systems[1].particles[4].cn_old += 0.5;
+        let mut p = ens.systems[1].particles.get_mut(4);
+        let cn = p.cn_old() + 0.5;
+        p.set_cn_old(cn);
         let table = coordination_table(&ens).unwrap();
         assert_eq!(table.columns[0].len(), 30);
         assert_eq!(table.columns[0][20], 2.0, "box of the first box-2 row");

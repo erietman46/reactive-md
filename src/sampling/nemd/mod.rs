@@ -122,7 +122,7 @@ impl Nemd {
         let lz = sys.box_.length()[2];
         sys.particles
             .iter()
-            .map(|p| slab_of(p.position[2], lz, self.nslab))
+            .map(|p| slab_of(p.position()[2], lz, self.nslab))
             .collect()
     }
 
@@ -153,9 +153,9 @@ impl Nemd {
         // profile takes the slabs of the step's end.
         for (p, s) in sys.particles.iter().zip(self.slabs(sys)) {
             self.count[s] += 1.0;
-            self.kinetic[s] += units::kinetic_kelvin(p.mass, p.velocity);
-            self.mass[s] += p.mass;
-            self.momentum_x[s] += p.mass * p.velocity[0];
+            self.kinetic[s] += units::kinetic_kelvin(p.mass(), p.velocity());
+            self.mass[s] += p.mass();
+            self.momentum_x[s] += p.mass() * p.velocity()[0];
         }
     }
 

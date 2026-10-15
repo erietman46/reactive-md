@@ -191,13 +191,13 @@ mod tests {
         use crate::system::testing::kick_morse;
         let mut ens = ensemble(&[kick_morse(300.0)], &[&[4], &[0]], 18.0, 300.0, 1);
         let mut a = Averages::new(&ens);
-        for p in &mut ens.systems[0].particles {
-            p.cn_old = 1.0;
+        for i in 0..ens.systems[0].npart() {
+            ens.systems[0].particles.get_mut(i).set_cn_old(1.0);
         }
         a.sample(&mut ens);
         ens.systems[0].particles.truncate(2);
-        for p in &mut ens.systems[0].particles {
-            p.cn_old = 0.5;
+        for i in 0..ens.systems[0].npart() {
+            ens.systems[0].particles.get_mut(i).set_cn_old(0.5);
         }
         a.sample(&mut ens);
         let t = a.table(&ens);

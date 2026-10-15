@@ -22,9 +22,9 @@ impl Ensemble {
         let Some((isys, ipart)) = self.select_particle_by(|s| s.regrow.weight) else {
             return;
         };
-        let species = self.systems[isys].particles[ipart].species;
+        let species = self.systems[isys].particles.get(ipart).species();
 
-        let old = self.systems[isys].particles[ipart].position;
+        let old = self.systems[isys].particles.get(ipart).position();
         let new = self.random_position(isys);
 
         self.ensure_list(isys);
@@ -43,7 +43,7 @@ impl Ensemble {
         if accepted {
             sys.etotal += u_new - u_old + dcoord;
             sys.vtotal += vir_new - vir_old;
-            sys.particles[ipart].position = new;
+            sys.particles.get_mut(ipart).set_position(new);
             sys.note_relocated(ipart);
         }
     }
@@ -70,17 +70,17 @@ mod tests {
         // images never change.
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 3);
         s.systems[0].regrow.weight = 1.0;
-        let image = s.systems[0].particles[0].image;
-        let (mut far, mut last) = (0, s.systems[0].particles[0].position);
+        let image = s.systems[0].particles.get(0).image();
+        let (mut far, mut last) = (0, s.systems[0].particles.get(0).position());
         for _ in 0..1000 {
             s.regrow();
-            let p = &s.systems[0].particles[0];
-            assert!(p.position.iter().all(|x| (0.0..8.0).contains(x)));
-            assert_eq!(p.image, image);
-            if distance(p.position, last, [8.0; 3]) > 2.5 {
+            let p = s.systems[0].particles.get(0);
+            assert!(p.position().iter().all(|x| (0.0..8.0).contains(x)));
+            assert_eq!(p.image(), image);
+            if distance(p.position(), last, [8.0; 3]) > 2.5 {
                 far += 1;
             }
-            last = p.position;
+            last = p.position();
         }
         assert_eq!(s.systems[0].regrow.accepted, 1000);
         assert!(far > 500, "the new position is independent of the old one");
@@ -161,8 +161,8 @@ mod tests {
             let mut pair = ensemble(std::slice::from_ref(&component), &[&[2]], box_len, temp, 1);
             let mut weight = |r: f64| {
                 let sys = &mut pair.systems[0];
-                sys.particles[0].position = [0.5, 0.5, 0.5];
-                sys.particles[1].position = [0.5 + r, 0.5, 0.5];
+                sys.particles.get_mut(0).set_position([0.5, 0.5, 0.5]);
+                sys.particles.get_mut(1).set_position([0.5 + r, 0.5, 0.5]);
                 r * r * (-pair.beta * sys.energy_full_scan().1).exp()
             };
             let exact = midpoint_integral(&mut weight, 0.0, near)
@@ -175,7 +175,7 @@ mod tests {
                 s.regrow();
                 if step >= 10_000 {
                     let p = &s.systems[0].particles;
-                    let r = distance(p[0].position, p[1].position, [box_len; 3]);
+                    let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
                     if r < far {
                         total += 1.0;
                         if r < near {

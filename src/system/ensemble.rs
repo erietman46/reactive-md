@@ -3,7 +3,7 @@
 //! the boxes. The uniform draw `Ensemble::random` lives in
 //! `crate::random`.
 
-use super::{Component, Particle, System};
+use super::{Component, Particles, System};
 use crate::input::RandomGenerator;
 use crate::moves::TrialMove;
 use crate::moves::cfc::{Cfc, Fractional};
@@ -15,7 +15,7 @@ use crate::random::{Generator, select_int};
 #[derive(Debug, Clone)]
 pub struct Configuration {
     /// Per box its edges and its particles.
-    pub boxes: Vec<([f64; 3], Vec<Particle>)>,
+    pub boxes: Vec<([f64; 3], Particles)>,
 }
 
 impl Configuration {
@@ -113,7 +113,7 @@ impl Ensemble {
     pub fn particle_names(&self, sys: &System) -> Vec<String> {
         sys.particles
             .iter()
-            .map(|p| self.components[p.species].name.clone())
+            .map(|p| self.components[p.species()].name.clone())
             .collect()
     }
 

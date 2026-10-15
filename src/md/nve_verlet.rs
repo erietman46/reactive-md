@@ -7,7 +7,7 @@
 //! with the skin following [`System::list_delta`], which holds the
 //! largest per-axis drift of a step seen so far.
 
-use crate::system::{System, wrap_into_box};
+use crate::system::System;
 use crate::units;
 
 impl System {
@@ -16,7 +16,7 @@ impl System {
     /// into the primary box, the crossings counted in the images, the
     /// displacement noted on the neighbor lists), one force pass on
     /// the moved configuration and the second half kick. Updates the
-    /// positions, the velocities, [`System::force`], the running
+    /// positions, the velocities, the forces (in [`System::particles`]), the running
     /// [`System::etotal`] and [`System::vtotal`].
     ///
     /// # Panics
@@ -27,14 +27,20 @@ impl System {
         // The half kick and the drift; `step` is the largest per-axis
         // drift of this time step.
         let mut step = 0.0_f64;
-        for (p, &f) in self.particles.iter_mut().zip(&self.force) {
-            let a = f.map(|x| units::acceleration(x, p.mass));
-            for ((v, x), &ak) in p.velocity.iter_mut().zip(p.position.iter_mut()).zip(&a) {
+        // The particles with a force (all of them after the first force
+        // pass).
+        let n = self.particles.forces().len().min(self.npart());
+        for i in 0..n {
+            let mut p = self.particles.get_mut(i);
+            let a = p.force().map(|x| units::acceleration(x, p.mass()));
+            let (mut v, mut x) = (p.velocity(), p.position());
+            for ((v, x), &ak) in v.iter_mut().zip(x.iter_mut()).zip(&a) {
                 *v += 0.5 * dt * ak;
                 *x += *v * dt;
                 step = step.max((*v * dt).abs());
             }
-            wrap_into_box(&mut p.position, &mut p.image, bl);
+            p.set_velocity(v);
+            p.move_to(x, bl);
         }
         if self.md_skin.is_some() {
             self.note_net_drift();
@@ -50,9 +56,10 @@ impl System {
         self.ensure_neighbor_list(self.list_delta());
         self.compute_forces();
         // The second half kick with the new forces.
-        for (p, &f) in self.particles.iter_mut().zip(&self.force) {
-            let a = f.map(|x| units::acceleration(x, p.mass));
-            for (v, &ak) in p.velocity.iter_mut().zip(&a) {
+        for i in 0..self.npart() {
+            let mut p = self.particles.get_mut(i);
+            let a = p.force().map(|x| units::acceleration(x, p.mass()));
+            for (v, &ak) in p.velocity_mut().iter_mut().zip(&a) {
                 *v += 0.5 * dt * ak;
             }
         }
@@ -147,9 +154,9 @@ mod tests {
         s.systems[0].compute_forces();
         let momentum = |s: &crate::system::Ensemble| {
             let mut p = [0.0; 3];
-            for q in &s.systems[0].particles {
-                for (pk, &v) in p.iter_mut().zip(&q.velocity) {
-                    *pk += q.mass * v;
+            for q in s.systems[0].particles.iter() {
+                for (pk, v) in p.iter_mut().zip(q.velocity()) {
+                    *pk += q.mass() * v;
                 }
             }
             p
@@ -172,8 +179,8 @@ mod tests {
             );
         }
         let sys = &s.systems[0];
-        for q in &sys.particles {
-            for &x in &q.position {
+        for q in sys.particles.iter() {
+            for x in q.position() {
                 assert!((0.0..bl[0]).contains(&x), "a position left the box");
             }
         }

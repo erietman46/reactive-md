@@ -14,22 +14,28 @@ pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize) -
     let mut fast: Option<usize> = None;
     let mut slow: Option<usize> = None;
     for (i, (p, &s)) in sys.particles.iter().zip(slabs).enumerate() {
-        let vx = p.velocity[0];
-        if s == source && vx > 0.0 && fast.is_none_or(|j| vx > sys.particles[j].velocity[0]) {
+        let vx = p.velocity()[0];
+        if s == source && vx > 0.0 && fast.is_none_or(|j| vx > sys.particles.get(j).velocity()[0]) {
             fast = Some(i);
         }
-        if s == sink && vx < 0.0 && slow.is_none_or(|j| vx < sys.particles[j].velocity[0]) {
+        if s == sink && vx < 0.0 && slow.is_none_or(|j| vx < sys.particles.get(j).velocity()[0]) {
             slow = Some(i);
         }
     }
     let (Some(i), Some(j)) = (fast, slow) else {
         return 0.0;
     };
-    let (mi, vi) = (sys.particles[i].mass, sys.particles[i].velocity[0]);
-    let (mj, vj) = (sys.particles[j].mass, sys.particles[j].velocity[0]);
+    let (mi, vi) = (
+        sys.particles.get(i).mass(),
+        sys.particles.get(i).velocity()[0],
+    );
+    let (mj, vj) = (
+        sys.particles.get(j).mass(),
+        sys.particles.get(j).velocity()[0],
+    );
     let vcm = (mi * vi + mj * vj) / (mi + mj);
-    sys.particles[i].velocity[0] = 2.0 * vcm - vi;
-    sys.particles[j].velocity[0] = 2.0 * vcm - vj;
+    sys.particles.get_mut(i).velocity_mut()[0] = 2.0 * vcm - vi;
+    sys.particles.get_mut(j).velocity_mut()[0] = 2.0 * vcm - vj;
     // What the source particle lost, the sink particle gained.
     2.0 * mi * (vi - vcm)
 }
@@ -52,15 +58,21 @@ mod tests {
             (131.29, [-0.003, 0.0, 0.002]),
             (131.29, [0.001, 0.0, 0.0]),
         ];
-        for (p, (m, v)) in sys.particles.iter_mut().zip(setup) {
+        let mut owned = sys.particles.to_vec();
+        for (p, (m, v)) in owned.iter_mut().zip(setup) {
             (p.mass, p.velocity) = (m, v);
         }
-        let momentum =
-            |sys: &System| -> f64 { sys.particles.iter().map(|p| p.mass * p.velocity[0]).sum() };
+        sys.particles = crate::system::Particles::from(owned);
+        let momentum = |sys: &System| -> f64 {
+            sys.particles
+                .iter()
+                .map(|p| p.mass() * p.velocity()[0])
+                .sum()
+        };
         let energy = |sys: &System| -> f64 {
             sys.particles
                 .iter()
-                .map(|p| kinetic_kelvin(p.mass, p.velocity))
+                .map(|p| kinetic_kelvin(p.mass(), p.velocity()))
                 .sum()
         };
         let (p0, e0) = (momentum(sys), energy(sys));
@@ -70,12 +82,12 @@ mod tests {
         // The fastest of slab 0 and the most negative of slab 1 swapped;
         // the other two and the y, z components are untouched.
         let vcm = (39.948 * 0.004 - 131.29 * 0.003) / (39.948 + 131.29);
-        assert!((sys.particles[0].velocity[0] - (2.0 * vcm - 0.004)).abs() < 1e-15);
-        assert!((sys.particles[2].velocity[0] - (2.0 * vcm + 0.003)).abs() < 1e-15);
-        assert_eq!(sys.particles[0].velocity[1..], [0.001, 0.0]);
-        assert_eq!(sys.particles[1].velocity, [0.002, 0.0, 0.0]);
-        assert_eq!(sys.particles[3].velocity, [0.001, 0.0, 0.0]);
-        let gained = 131.29 * (sys.particles[2].velocity[0] + 0.003);
+        assert!((sys.particles.get(0).velocity()[0] - (2.0 * vcm - 0.004)).abs() < 1e-15);
+        assert!((sys.particles.get(2).velocity()[0] - (2.0 * vcm + 0.003)).abs() < 1e-15);
+        assert_eq!(sys.particles.get(0).velocity()[1..], [0.001, 0.0]);
+        assert_eq!(sys.particles.get(1).velocity(), [0.002, 0.0, 0.0]);
+        assert_eq!(sys.particles.get(3).velocity(), [0.001, 0.0, 0.0]);
+        let gained = 131.29 * (sys.particles.get(2).velocity()[0] + 0.003);
         assert!(moved > 0.0 && (moved - gained).abs() < 1e-15);
         // No forward particle in the source: nothing to exchange.
         assert_eq!(exchange(sys, &[1, 1, 0, 0], 1, 0), 0.0);

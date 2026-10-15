@@ -81,11 +81,7 @@ impl Ensemble {
         let dt = self.systems[isys].hybrid_mc.max_step;
 
         // The state before the move: a rejection puts it back.
-        let before: Vec<([f64; 3], [i32; 3])> = self.systems[isys]
-            .particles
-            .iter()
-            .map(|p| (p.position, p.image))
-            .collect();
+        let before = self.systems[isys].particles.save_positions_images();
         let (etotal, vtotal) = (self.systems[isys].etotal, self.systems[isys].vtotal);
 
         // The velocities: Boltzmann at the run temperature, the drift
@@ -107,11 +103,8 @@ impl Ensemble {
         let sys = &mut self.systems[isys];
         sys.hybrid_mc.record(accepted);
         if !accepted {
-            for (p, &(position, image)) in sys.particles.iter_mut().zip(&before) {
-                p.position = position;
-                p.image = image;
-                p.velocity = [0.0; 3];
-            }
+            sys.particles.restore_positions_images(&before);
+            sys.particles.zero_velocities();
             sys.etotal = etotal;
             sys.vtotal = vtotal;
             // The lists followed the rejected trajectory; undo them.
@@ -252,12 +245,19 @@ mod tests {
         // energy shoots up, the move is rejected, and the state comes
         // back exactly - positions, images, velocities, running energy.
         let mut s = ensemble(&[lj()], &[&[2]], 8.0, 0.7, 1);
-        s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
-        s.systems[0].particles[1].position = [1.9, 1.0, 1.0];
+        s.systems[0]
+            .particles
+            .get_mut(0)
+            .set_position([1.0, 1.0, 1.0]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([1.9, 1.0, 1.0]);
         s.systems[0].reset_energy();
         s.systems[0].hybrid_mc.max_step = 100.0;
         s.systems[0].hybrid_mc_steps = 1;
-        let before = s.systems[0].particles.clone();
+        // The particles without their forces: the trial computed forces.
+        let before = s.systems[0].particles.to_vec();
         let (etotal, vtotal) = (s.systems[0].etotal, s.systems[0].vtotal);
         s.hybrid_mc(0);
         assert_eq!(
@@ -267,7 +267,7 @@ mod tests {
             ),
             (1, 0)
         );
-        assert_eq!(s.systems[0].particles, before);
+        assert_eq!(s.systems[0].particles.to_vec(), before);
         assert_eq!((s.systems[0].etotal, s.systems[0].vtotal), (etotal, vtotal));
         check_running_state(&s, 1e-9, "a rejected hybrid move");
     }
@@ -300,8 +300,8 @@ mod tests {
         let mut pair = ensemble(&[lj()], &[&[2]], box_len, 1.0, 1);
         let mut weight = |r: f64| {
             let sys = &mut pair.systems[0];
-            sys.particles[0].position = [0.5, 0.5, 0.5];
-            sys.particles[1].position = [0.5 + r, 0.5, 0.5];
+            sys.particles.get_mut(0).set_position([0.5, 0.5, 0.5]);
+            sys.particles.get_mut(1).set_position([0.5 + r, 0.5, 0.5]);
             sys.invalidate_neighbor_list();
             r * r * (-pair.beta * sys.energy_full_scan().1).exp()
         };
@@ -318,7 +318,7 @@ mod tests {
             s.hybrid_mc(0);
             if step >= 10_000 {
                 let p = &s.systems[0].particles;
-                let r = distance(p[0].position, p[1].position, [box_len; 3]);
+                let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
                 if r < far {
                     total += 1.0;
                     if r < near {

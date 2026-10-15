@@ -68,7 +68,7 @@ impl Ensemble {
         let m = self.member_sites(g, lambda)[0];
         let whole = Site {
             species: s,
-            position: sys.particles[w].position,
+            position: sys.particles.get(w).position(),
             lambda: 1.0,
             whole: Some(w),
             frac: None,
@@ -82,9 +82,12 @@ impl Ensemble {
             let sys = &mut self.systems[b];
             let k = m.frac.expect("a member");
             let fp = &mut sys.fractional[k].particle;
-            let wp = &mut sys.particles[w];
-            std::mem::swap(&mut fp.position, &mut wp.position);
-            std::mem::swap(&mut fp.image, &mut wp.image);
+            let mut wp = sys.particles.get_mut(w);
+            let (position, image) = (wp.position(), wp.image());
+            wp.set_position(fp.position);
+            wp.set_image(fp.image);
+            fp.position = position;
+            fp.image = image;
             sys.note_relocated(w);
             sys.etotal += un - uo;
             sys.vtotal += vn - vo;
@@ -162,8 +165,8 @@ impl Ensemble {
         let old_b: Vec<Site> = picked
             .iter()
             .map(|&w| Site {
-                species: self.systems[b].particles[w].species,
-                position: self.systems[b].particles[w].position,
+                species: self.systems[b].particles.get(w).species(),
+                position: self.systems[b].particles.get(w).position(),
                 lambda: 1.0,
                 whole: Some(w),
                 frac: None,
@@ -282,8 +285,8 @@ impl Ensemble {
         let wholes: Vec<Site> = picked
             .iter()
             .map(|&w| Site {
-                species: sys.particles[w].species,
-                position: sys.particles[w].position,
+                species: sys.particles.get(w).species(),
+                position: sys.particles.get(w).position(),
                 lambda: 1.0,
                 whole: Some(w),
                 frac: None,

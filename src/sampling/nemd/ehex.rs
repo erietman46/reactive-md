@@ -6,7 +6,7 @@
 //! with the velocities in Angstrom / fs); the heat rate and the forces
 //! arrive in Kelvin / fs and Kelvin / Angstrom and are converted.
 
-use crate::system::{System, wrap_into_box};
+use crate::system::System;
 use crate::units;
 
 /// Add `heat_rate * dt` (Kelvin; negative removes) to the kinetic energy
@@ -32,13 +32,14 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
     let mut force = [0.0; 3];
     let mut force_velocity = 0.0;
     for &i in &members {
-        let (p, f) = (&sys.particles[i], sys.force[i]);
-        mass += p.mass;
+        let p = sys.particles.get(i);
+        let f = p.force();
+        mass += p.mass();
         for k in 0..3 {
-            momentum[k] += p.mass * p.velocity[k];
+            momentum[k] += p.mass() * p.velocity()[k];
             force[k] += f[k];
-            force_velocity += f[k] * p.velocity[k];
-            kinetic += 0.5 * p.mass * p.velocity[k] * p.velocity[k];
+            force_velocity += f[k] * p.velocity()[k];
+            kinetic += 0.5 * p.mass() * p.velocity()[k] * p.velocity()[k];
         }
     }
     assert!(
@@ -61,20 +62,20 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
     let bl = sys.box_.length();
     let dt3 = dt * dt * dt;
     for &i in &members {
-        let f = sys.force[i];
-        let p = &mut sys.particles[i];
-        let mut shift = [0.0; 3];
+        let mut p = sys.particles.get_mut(i);
+        let f = p.force();
+        let (mut x, mut v) = (p.position(), p.velocity());
         for k in 0..3 {
-            let a = units::acceleration(f[k], p.mass);
+            let a = units::acceleration(f[k], p.mass());
             let eps = rate / (2.0 * kinetic_rel * kinetic_rel)
-                * (p.velocity[k] - vcm[k])
+                * (v[k] - vcm[k])
                 * (rate / 48.0 + sfv / 6.0)
                 - rate / (12.0 * kinetic_rel) * (a - a_cm[k]);
-            shift[k] = -dt3 * eps;
-            p.position[k] += shift[k];
-            p.velocity[k] = vcm[k] + xi * (p.velocity[k] - vcm[k]);
+            x[k] += -dt3 * eps;
+            v[k] = vcm[k] + xi * (v[k] - vcm[k]);
         }
-        wrap_into_box(&mut p.position, &mut p.image, bl);
+        p.set_velocity(v);
+        p.move_to(x, bl);
         sys.note_accepted_move(i);
     }
 }
@@ -96,16 +97,16 @@ mod tests {
         let slabs: Vec<usize> = sys
             .particles
             .iter()
-            .map(|p| usize::from(p.position[2] >= 10.0))
+            .map(|p| usize::from(p.position()[2] >= 10.0))
             .collect();
         let of_slab = |sys: &System, s: usize| {
             let mut momentum = [0.0; 3];
             let mut kinetic = 0.0;
             for (p, _) in sys.particles.iter().zip(&slabs).filter(|(_, x)| **x == s) {
-                for (m, v) in momentum.iter_mut().zip(p.velocity) {
-                    *m += p.mass * v;
+                for (m, v) in momentum.iter_mut().zip(p.velocity()) {
+                    *m += p.mass() * v;
                 }
-                kinetic += units::kinetic_kelvin(p.mass, p.velocity);
+                kinetic += units::kinetic_kelvin(p.mass(), p.velocity());
             }
             (momentum, kinetic)
         };
@@ -134,7 +135,7 @@ mod tests {
         let kinetic: f64 = sys
             .particles
             .iter()
-            .map(|p| units::kinetic_kelvin(p.mass, p.velocity))
+            .map(|p| units::kinetic_kelvin(p.mass(), p.velocity()))
             .sum();
         let slabs = vec![0; 8];
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -232,8 +232,8 @@ fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
         upot += u;
         for w in sites.iter().filter_map(|t| t.whole) {
             if Some(w) != s.whole {
-                let p = &sys.particles[w];
-                let (v, u) = pair(s, p.position, p.species, s.lambda);
+                let p = sys.particles.get(w);
+                let (v, u) = pair(s, p.position(), p.species(), s.lambda);
                 vir -= v;
                 upot -= u;
             }
@@ -310,7 +310,9 @@ impl Ensemble {
         let mut picked = Vec::with_capacity(species.len());
         for &s in species {
             let candidates: Vec<usize> = (0..self.systems[b].npart())
-                .filter(|&i| self.systems[b].particles[i].species == s && !picked.contains(&i))
+                .filter(|&i| {
+                    self.systems[b].particles.get(i).species() == s && !picked.contains(&i)
+                })
                 .collect();
             if candidates.is_empty() {
                 return None;

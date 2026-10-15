@@ -42,8 +42,8 @@ impl Ensemble {
                 break i;
             }
         };
-        let position = self.systems[idel].particles[ipart].position;
-        let species = self.systems[idel].particles[ipart].species;
+        let position = self.systems[idel].particles.get(ipart).position();
+        let species = self.systems[idel].particles.get(ipart).species();
         self.ensure_list(idel);
         self.ensure_list(iadd);
         let (vir_del, u_del) =

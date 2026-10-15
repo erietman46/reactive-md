@@ -158,8 +158,9 @@ pub fn liquid_box(npart: usize) -> f64 {
 /// Move every position of box 1 by up to `amp / 2` per axis.
 pub fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
     let bl = ens.systems[0].box_.length();
-    for p in &mut ens.systems[0].particles {
-        for (c, bl) in p.position.iter_mut().zip(bl) {
+    for i in 0..ens.systems[0].npart() {
+        let mut p = ens.systems[0].particles.get_mut(i);
+        for (c, bl) in p.position_mut().iter_mut().zip(bl) {
             *c = (*c + (rng.random::<f64>() - 0.5) * amp).rem_euclid(bl);
         }
     }
@@ -198,11 +199,15 @@ pub fn check_running_state(ens: &Ensemble, tol: f64, what: &str) {
         let counts = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (i, (p, n)) in sys.particles.iter().zip(&counts).enumerate() {
             assert!(
-                (p.cn_old - n).abs() < 1e-9,
+                (p.cn_old() - n).abs() < 1e-9,
                 "{what}, box {b}: particle {i} n {} vs {n}",
-                p.cn_old
+                p.cn_old()
             );
-            assert_eq!(p.cn_new, p.cn_old, "{what}: a trial count was left over");
+            assert_eq!(
+                p.cn_new(),
+                p.cn_old(),
+                "{what}: a trial count was left over"
+            );
         }
         assert!(sys.cn_touched.is_empty(), "{what}: trial counts left over");
     }

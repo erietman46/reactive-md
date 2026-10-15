@@ -92,7 +92,7 @@ impl Ensemble {
         let mut removed = Vec::new();
         for (s, &n) in nu.iter().enumerate().filter(|&(_, &n)| n < 0) {
             let mut candidates: Vec<usize> = (0..self.systems[b].npart())
-                .filter(|&i| self.systems[b].particles[i].species == s)
+                .filter(|&i| self.systems[b].particles.get(i).species() == s)
                 .collect();
             for _ in 0..n.unsigned_abs() {
                 let k = select_int(&mut self.rng, candidates.len());
@@ -120,13 +120,13 @@ impl Ensemble {
         // them counted once.
         let (mut vir_old, mut u_old) = (0.0, 0.0);
         for (k, &i) in removed.iter().enumerate() {
-            let p = &sys.particles[i];
-            let (v, u) = sys.epart(p.position, Some(i), p.species, WalkMode::Auto);
+            let p = sys.particles.get(i);
+            let (v, u) = sys.epart(p.position(), Some(i), p.species(), WalkMode::Auto);
             vir_old += v;
             u_old += u;
             for &j in &removed[..k] {
-                let q = &sys.particles[j];
-                let (v, u) = pair(p.species, p.position, q.species, q.position);
+                let q = sys.particles.get(j);
+                let (v, u) = pair(p.species(), p.position(), q.species(), q.position());
                 vir_old -= v;
                 u_old -= u;
             }
@@ -139,8 +139,8 @@ impl Ensemble {
             vir_new += v;
             u_new += u;
             for &j in &removed {
-                let q = &sys.particles[j];
-                let (v, u) = pair(s, position, q.species, q.position);
+                let q = sys.particles.get(j);
+                let (v, u) = pair(s, position, q.species(), q.position());
                 vir_new -= v;
                 u_new -= u;
             }

@@ -48,8 +48,8 @@ impl System {
                 position,
                 crate::neighbors::ListKind::Pair,
                 |j, p| {
-                    let r2 = distance2(p.position, position, bx);
-                    let (dvir, dupot) = kernel_of(probe_species, p.species).virial_energy(r2);
+                    let r2 = distance2(p.position(), position, bx);
+                    let (dvir, dupot) = kernel_of(probe_species, p.species()).virial_energy(r2);
                     upot += dupot;
                     vir += dvir;
                 }
@@ -83,8 +83,9 @@ impl System {
             position,
             crate::neighbors::ListKind::Pair,
             |j, p| {
-                let r2 = distance2(p.position, position, bx);
-                let (dvir, dupot) = kernel(self.pair_potentials.pair(probe_species, p.species), r2);
+                let r2 = distance2(p.position(), position, bx);
+                let (dvir, dupot) =
+                    kernel(self.pair_potentials.pair(probe_species, p.species()), r2);
                 upot += dupot;
                 vir += dvir;
             }
@@ -116,8 +117,14 @@ mod tests {
     #[test]
     fn single_pair_at_unit_distance() {
         let mut s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
-        s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
-        s.systems[0].particles[1].position = [2.0, 1.0, 1.0];
+        s.systems[0]
+            .particles
+            .get_mut(0)
+            .set_position([1.0, 1.0, 1.0]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([2.0, 1.0, 1.0]);
         let (vir, upot) = s.systems[0].epart([2.0, 1.0, 1.0], Some(1), 0, WalkMode::FullScan);
         let (exp_vir, exp_u) = lj_pair(1.0);
         assert!((upot - exp_u).abs() < 1e-12);
@@ -164,8 +171,11 @@ mod tests {
     #[test]
     fn pair_beyond_cutoff_contributes_nothing() {
         let mut s = ensemble(&[lj()], &[&[2]], 20.0, 1.0, 1);
-        s.systems[0].particles[0].position = [0.0; 3];
-        s.systems[0].particles[1].position = [2.6, 0.0, 0.0]; // > cut-off 2.5
+        s.systems[0].particles.get_mut(0).set_position([0.0; 3]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([2.6, 0.0, 0.0]); // > cut-off 2.5
         let (vir, upot) = s.systems[0].epart([0.0; 3], Some(0), 0, WalkMode::FullScan);
         assert_eq!(upot, 0.0);
         assert_eq!(vir, 0.0);
@@ -174,8 +184,11 @@ mod tests {
     #[test]
     fn minimum_image_wraps_through_boundary() {
         let mut s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
-        s.systems[0].particles[0].position = [0.0; 3];
-        s.systems[0].particles[1].position = [7.5, 0.0, 0.0]; // image distance 0.5
+        s.systems[0].particles.get_mut(0).set_position([0.0; 3]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([7.5, 0.0, 0.0]); // image distance 0.5
         let (vir, upot) = s.systems[0].epart([0.0; 3], Some(0), 0, WalkMode::FullScan);
         let (exp_vir, exp_u) = lj_pair(0.5);
         assert!((upot - exp_u).abs() < 1e-9);
@@ -194,7 +207,10 @@ mod tests {
     #[test]
     fn self_contribution_is_excluded_for_existing_particle() {
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 1);
-        s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
+        s.systems[0]
+            .particles
+            .get_mut(0)
+            .set_position([1.0, 1.0, 1.0]);
         let (vir, upot) = s.systems[0].epart([1.0, 1.0, 1.0], Some(0), 0, WalkMode::FullScan);
         assert_eq!(upot, 0.0);
         assert_eq!(vir, 0.0);
@@ -203,8 +219,14 @@ mod tests {
     #[test]
     fn particles_of_other_systems_are_not_seen() {
         let mut s = ensemble(&[lj()], &[&[1], &[1]], 8.0, 1.0, 1);
-        s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
-        s.systems[1].particles[0].position = [1.5, 1.0, 1.0]; // would interact strongly if in the same box
+        s.systems[0]
+            .particles
+            .get_mut(0)
+            .set_position([1.0, 1.0, 1.0]);
+        s.systems[1]
+            .particles
+            .get_mut(0)
+            .set_position([1.5, 1.0, 1.0]); // would interact strongly if in the same box
         let (_, upot) = s.systems[0].epart([1.0, 1.0, 1.0], Some(0), 0, WalkMode::FullScan);
         assert_eq!(upot, 0.0);
         let (_, upot2) = s.systems[1].epart([1.5, 1.0, 1.0], Some(0), 0, WalkMode::FullScan);
@@ -214,8 +236,11 @@ mod tests {
     #[test]
     fn energy_at_cutoff_radius_is_zero() {
         let mut s = ensemble(&[lj()], &[&[2]], 20.0, 1.0, 1);
-        s.systems[0].particles[0].position = [0.0; 3];
-        s.systems[0].particles[1].position = [2.5, 0.0, 0.0]; // exactly the cut-off: R2.Lt.Rcutsq is strict
+        s.systems[0].particles.get_mut(0).set_position([0.0; 3]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([2.5, 0.0, 0.0]); // exactly the cut-off: R2.Lt.Rcutsq is strict
         let (vir, upot) = s.systems[0].epart([0.0; 3], Some(0), 0, WalkMode::FullScan);
         assert_eq!(upot, 0.0);
         assert_eq!(vir, 0.0);
@@ -225,8 +250,8 @@ mod tests {
     /// the exact full scan, in energy and virial.
     #[track_caller]
     fn assert_probe_matches_the_full_scan(sys: &crate::system::System, i: usize, mode: WalkMode) {
-        let species = sys.particles[i].species;
-        let position = sys.particles[i].position;
+        let species = sys.particles.get(i).species();
+        let position = sys.particles.get(i).position();
         let (v_m, u_m) = sys.epart(position, Some(i), species, mode);
         let (v_f, u_f) = sys.epart(position, Some(i), species, WalkMode::FullScan);
         assert!(

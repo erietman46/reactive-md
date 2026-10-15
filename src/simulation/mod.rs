@@ -851,8 +851,8 @@ mod tests {
         // A half-done move: a particle shifted, the box changed, the
         // running energy and a trial count left inconsistent.
         let sys = &mut ens.systems[0];
-        sys.particles[4].position = [1.0, 2.0, 3.0];
-        sys.particles[7].cn_new = 5.0;
+        sys.particles.get_mut(4).set_position([1.0, 2.0, 3.0]);
+        sys.particles.get_mut(7).set_cn_new(5.0);
         sys.box_.set_length([15.0; 3]);
         sys.etotal = f64::NAN;
         checkpoint.restore(&mut ens);
@@ -861,10 +861,10 @@ mod tests {
         check_running_state(&ens, 1e-9, "restored");
         // The checkpoint follows the cycles it is updated after.
         let mut later = Checkpoint::of(&ens);
-        ens.systems[0].particles[0].position = [5.0; 3];
+        ens.systems[0].particles.get_mut(0).set_position([5.0; 3]);
         later.update(&ens, 40);
         assert_eq!(later.cycle, 40);
-        assert_eq!(later.configuration.boxes[0].1[0].position, [5.0; 3]);
+        assert_eq!(later.configuration.boxes[0].1.get(0).position(), [5.0; 3]);
     }
 
     #[test]
@@ -921,7 +921,11 @@ mod tests {
             assert_eq!(from_file, vec![with]);
             let sys = &ens.systems[0];
             assert_eq!(sys.npart(), 2);
-            let read: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
+            let read: Vec<[f64; 3]> = sys
+                .particles
+                .iter()
+                .map(crate::system::ParticleRef::velocity)
+                .collect();
             assert_eq!(read, velocities);
         }
         // A name that matches no component is an error.

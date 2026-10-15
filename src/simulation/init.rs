@@ -109,18 +109,21 @@ impl Ensemble {
 
             let bl = self.systems[isys].box_.length();
 
-            let old = self.systems[isys].particles[ipart].position;
+            let old = self.systems[isys].particles.get(ipart).position();
             let mut new = [old[0] + dx, old[1] + dy, old[2] + dz];
             wrap_into_box(&mut new, &mut [0; 3], bl);
 
-            let species = self.systems[isys].particles[ipart].species;
+            let species = self.systems[isys].particles.get(ipart).species();
 
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
             let (_, u_old) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
             let (_, u_new) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
 
             if accept(&mut self.rng, (-0.5 * (u_new - u_old)).exp()) {
-                self.systems[isys].particles[ipart].position = new;
+                self.systems[isys]
+                    .particles
+                    .get_mut(ipart)
+                    .set_position(new);
                 self.systems[isys].note_accepted_move(ipart);
             }
         }
@@ -147,18 +150,21 @@ impl Ensemble {
         let sys = &mut self.systems[b];
         let mut momentum = [0.0; 3];
         let mut mass = 0.0;
-        for p in &mut sys.particles {
-            let sigma = units::thermal_velocity(temp, p.mass);
-            for (v, m) in p.velocity.iter_mut().zip(momentum.iter_mut()) {
+        for i in 0..sys.npart() {
+            let mut p = sys.particles.get_mut(i);
+            let pmass = p.mass();
+            let sigma = units::thermal_velocity(temp, pmass);
+            for (v, m) in p.velocity_mut().iter_mut().zip(momentum.iter_mut()) {
                 *v = sigma * standard_normal(&mut self.rng);
-                *m += p.mass * *v;
+                *m += pmass * *v;
             }
-            mass += p.mass;
+            mass += pmass;
         }
         if mass > 0.0 {
             let com = momentum.map(|m| m / mass);
-            for p in &mut sys.particles {
-                for (v, c) in p.velocity.iter_mut().zip(com) {
+            for i in 0..sys.npart() {
+                let mut p = sys.particles.get_mut(i);
+                for (v, c) in p.velocity_mut().iter_mut().zip(com) {
                     *v -= c;
                 }
             }
@@ -224,7 +230,7 @@ impl Ensemble {
                             self.systems[b]
                                 .particles
                                 .iter()
-                                .map(move |p| distance(a, p.position, bl))
+                                .map(move |p| distance(a, p.position(), bl))
                         })
                         .fold(f64::INFINITY, f64::min);
                     if clearance > best.0 {
@@ -252,7 +258,12 @@ mod tests {
     fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
         ens.systems
             .iter()
-            .map(|sys| sys.particles.iter().map(|p| p.position).collect())
+            .map(|sys| {
+                sys.particles
+                    .iter()
+                    .map(crate::system::ParticleRef::position)
+                    .collect()
+            })
             .collect()
     }
 
@@ -262,8 +273,8 @@ mod tests {
         s.init(&[27], None, None);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
-        for p in &s.systems[0].particles {
-            for c in p.position {
+        for p in s.systems[0].particles.iter() {
+            for c in p.position() {
                 assert!((0.0..=8.0).contains(&c));
             }
         }
@@ -279,8 +290,8 @@ mod tests {
         s.init(&[40], None, Some(0.8));
         assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (32, 8));
         for sys in &s.systems {
-            for p in &sys.particles {
-                for c in p.position {
+            for p in sys.particles.iter() {
+                for c in p.position() {
                     assert!((0.0..=8.0).contains(&c));
                 }
             }
@@ -306,9 +317,13 @@ mod tests {
         for sys in &s.systems {
             for i in 0..sys.npart() {
                 for j in i + 1..sys.npart() {
-                    let d2 = (sys.particles[i].position[0] - sys.particles[j].position[0]).powi(2)
-                        + (sys.particles[i].position[1] - sys.particles[j].position[1]).powi(2)
-                        + (sys.particles[i].position[2] - sys.particles[j].position[2]).powi(2);
+                    let d2 = (sys.particles.get(i).position()[0]
+                        - sys.particles.get(j).position()[0])
+                        .powi(2)
+                        + (sys.particles.get(i).position()[1] - sys.particles.get(j).position()[1])
+                            .powi(2)
+                        + (sys.particles.get(i).position()[2] - sys.particles.get(j).position()[2])
+                            .powi(2);
                     assert!(d2 > 0.25, "particles {i} and {j} overlap");
                 }
             }
@@ -361,12 +376,16 @@ mod tests {
                 assert!(ndimer > 0 && 2 * ndimer < n);
                 // Dimers at the bond length count exactly 1, monomers 0:
                 // nothing else lies within the switch.
-                let bonded = sys.particles.iter().filter(|p| p.cn_old == 1.0).count();
-                let free = sys.particles.iter().filter(|p| p.cn_old == 0.0).count();
+                let bonded = sys.particles.iter().filter(|p| p.cn_old() == 1.0).count();
+                let free = sys.particles.iter().filter(|p| p.cn_old() == 0.0).count();
                 assert_eq!((bonded, free), (2 * ndimer, n - 2 * ndimer));
                 let bl = sys.box_.length();
                 for i in (0..2 * ndimer).step_by(2) {
-                    let r = distance(sys.particles[i].position, sys.particles[i + 1].position, bl);
+                    let r = distance(
+                        sys.particles.get(i).position(),
+                        sys.particles.get(i + 1).position(),
+                        bl,
+                    );
                     assert!((r - kick.bond_distance).abs() < 1e-9);
                 }
             }
@@ -380,7 +399,7 @@ mod tests {
         ens.init(&[201], Some(2.0 / 3.0), None);
         let sys = &mut ens.systems[0];
         sys.coordination_reset();
-        let bonded = sys.particles.iter().filter(|p| p.cn_old == 1.0).count();
+        let bonded = sys.particles.iter().filter(|p| p.cn_old() == 1.0).count();
         assert_eq!(bonded, 134); // 67 dimers, 67 monomers
     }
 
@@ -398,12 +417,12 @@ mod tests {
         let mut momentum = [0.0; 3];
         let mut mass = 0.0;
         let mut kinetic_energy = 0.0;
-        for p in &sys.particles {
-            for (m, &v) in momentum.iter_mut().zip(&p.velocity) {
-                *m += p.mass * v;
+        for p in sys.particles.iter() {
+            for (m, v) in momentum.iter_mut().zip(p.velocity()) {
+                *m += p.mass() * v;
             }
-            mass += p.mass;
-            kinetic_energy += crate::units::kinetic_kelvin(p.mass, p.velocity);
+            mass += p.mass();
+            kinetic_energy += crate::units::kinetic_kelvin(p.mass(), p.velocity());
         }
         // The centre-of-mass velocity: the total momentum over the mass.
         let com = momentum.map(|m| m / f64::max(mass, 1.0));
@@ -435,8 +454,8 @@ mod tests {
             let v2 = sys
                 .particles
                 .iter()
-                .filter(|p| p.species == species)
-                .map(|p| p.velocity[0] * p.velocity[0])
+                .filter(|p| p.species() == species)
+                .map(|p| p.velocity()[0] * p.velocity()[0])
                 .sum::<f64>()
                 / 1000.0;
             assert!(
@@ -448,11 +467,15 @@ mod tests {
         let mut other = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
         other.init(&[1000, 1000], None, None);
         other.init_velocities();
-        let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity).collect();
+        let a: Vec<[f64; 3]> = sys
+            .particles
+            .iter()
+            .map(crate::system::ParticleRef::velocity)
+            .collect();
         let b: Vec<[f64; 3]> = other.systems[0]
             .particles
             .iter()
-            .map(|p| p.velocity)
+            .map(crate::system::ParticleRef::velocity)
             .collect();
         assert_eq!(a, b);
     }

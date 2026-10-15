@@ -42,8 +42,8 @@ impl System {
                 crate::neighbors::ListKind::Pair,
                 scale,
                 |i, j, pi, pj| {
-                    let r2 = distance2(pi.position, pj.position, bx);
-                    let (dvir, dupot) = kernel_of(pi.species, pj.species).virial_energy(r2);
+                    let r2 = distance2(pi.position(), pj.position(), bx);
+                    let (dvir, dupot) = kernel_of(pi.species(), pj.species()).virial_energy(r2);
                     upot += dupot;
                     vir += dvir;
                 }
@@ -65,8 +65,8 @@ impl System {
     /// `N_FracmolLJ`).
     pub fn tail_counts(&self) -> Vec<f64> {
         let mut counts = vec![0.0; self.pair_potentials.nspecies()];
-        for p in &self.particles {
-            counts[p.species] += 1.0;
+        for p in self.particles.iter() {
+            counts[p.species()] += 1.0;
         }
         for f in &self.fractional {
             counts[f.particle.species] += f.lambda;
@@ -138,8 +138,14 @@ mod tests {
     #[test]
     fn single_pair() {
         let mut s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
-        s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
-        s.systems[0].particles[1].position = [2.0, 1.0, 1.0];
+        s.systems[0]
+            .particles
+            .get_mut(0)
+            .set_position([1.0, 1.0, 1.0]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([2.0, 1.0, 1.0]);
         let (vir, upot) = s.systems[0].etot(1.0, WalkMode::FullScan);
         let x = 1.0f64; // r = 1: (sigma/r)^6 = 1
         assert!(
@@ -204,17 +210,17 @@ mod tests {
     fn etot_is_half_the_sum_of_epart() {
         let mut s = ensemble(&[lj()], &[&[8]], 8.0, 1.0, 5);
         // Jitter the lattice so not all distances are the same.
-        for (i, p) in s.systems[0].particles.iter_mut().enumerate() {
-            p.position[0] += 0.13 * (i as f64 % 3.0) - 0.1;
+        for i in 0..s.systems[0].npart() {
+            s.systems[0].particles.get_mut(i).position_mut()[0] += 0.13 * (i as f64 % 3.0) - 0.1;
         }
         let (vir_tot, upot_tot) = s.systems[0].etot(1.0, WalkMode::FullScan);
         let mut sum_u = 0.0;
         let mut sum_v = 0.0;
         for i in 0..s.systems[0].npart() {
             let (v, u) = s.systems[0].epart(
-                s.systems[0].particles[i].position,
+                s.systems[0].particles.get(i).position(),
                 Some(i),
-                s.systems[0].particles[i].species,
+                s.systems[0].particles.get(i).species(),
                 WalkMode::FullScan,
             );
             sum_u += u;
@@ -232,8 +238,8 @@ mod tests {
         // only counts its own pair.
         let positions = [[1.0, 1.0, 1.0], [2.0, 1.0, 1.0]];
         for sys in &mut s.systems {
-            for (p, &pos) in sys.particles.iter_mut().zip(&positions) {
-                p.position = pos;
+            for (i, &pos) in positions.iter().enumerate() {
+                sys.particles.get_mut(i).set_position(pos);
             }
         }
         let (v0, u0) = s.systems[0].etot(1.0, WalkMode::FullScan);
@@ -325,11 +331,7 @@ mod tests {
         let scale = 0.97;
         for _ in 0..40 {
             let sys = &mut ens.systems[0];
-            for p in &mut sys.particles {
-                for c in &mut p.position {
-                    *c *= scale;
-                }
-            }
+            sys.particles.scale_positions(scale);
             sys.box_.scale(scale);
             // The total energy of the rescaled configuration, list vs
             // exact: the serviceability bound decides which tier
@@ -343,11 +345,15 @@ mod tests {
             sys.ensure_neighbor_list(0.5);
             let sys = &ens.systems[0];
             for i in 0..sys.npart() {
-                let species = sys.particles[i].species;
-                let (v_l, u_l) =
-                    sys.epart(sys.particles[i].position, Some(i), species, WalkMode::Auto);
+                let species = sys.particles.get(i).species();
+                let (v_l, u_l) = sys.epart(
+                    sys.particles.get(i).position(),
+                    Some(i),
+                    species,
+                    WalkMode::Auto,
+                );
                 let (v_f, u_f) = sys.epart(
-                    sys.particles[i].position,
+                    sys.particles.get(i).position(),
                     Some(i),
                     species,
                     WalkMode::FullScan,

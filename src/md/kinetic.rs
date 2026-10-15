@@ -10,7 +10,7 @@ impl System {
     pub fn kinetic_energy(&self) -> f64 {
         self.particles
             .iter()
-            .map(|p| units::kinetic_kelvin(p.mass, p.velocity))
+            .map(|p| units::kinetic_kelvin(p.mass(), p.velocity()))
             .sum()
     }
 

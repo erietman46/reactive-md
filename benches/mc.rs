@@ -61,11 +61,11 @@ fn bench(c: &mut Criterion, name: &str, boxes: usize, op: impl Fn(&mut Ensemble,
 }
 fn energies(c: &mut Criterion) {
     bench(c, "epart_full_scan", 1, |ens, _| {
-        let p = ens.systems[0].particles[0].position;
+        let p = ens.systems[0].particles.get(0).position();
         black_box(ens.systems[0].epart(p, Some(0), 0, WalkMode::FullScan));
     });
     bench(c, "epart", 1, |ens, _| {
-        let p = ens.systems[0].particles[0].position;
+        let p = ens.systems[0].particles.get(0).position();
         black_box(ens.systems[0].epart(p, Some(0), 0, WalkMode::Auto));
     });
     bench(c, "etot_full_scan", 1, |ens, _| {

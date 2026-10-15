@@ -6,7 +6,7 @@ use super::{
     MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_particle,
 };
 use crate::system::distance2;
-use crate::system::{Particle, System};
+use crate::system::{Particles, System};
 
 impl System {
     /// The pair-list policy `(radius, threshold)`: the skin policy of a
@@ -62,7 +62,7 @@ impl System {
     }
 
     /// Apply `f` to every list this system keeps.
-    fn for_each_list(&mut self, mut f: impl FnMut(&mut VerletList, &[Particle], [f64; 3])) {
+    fn for_each_list(&mut self, mut f: impl FnMut(&mut VerletList, &Particles, [f64; 3])) {
         let bl = self.box_.length();
         f(&mut self.verlet, &self.particles, bl);
         if self.coordination.is_some() {
@@ -86,7 +86,7 @@ impl System {
     /// [`VerletList::note_accepted_move`]).
     pub fn note_accepted_move(&mut self, index: usize) {
         self.for_each_list(|v, particles, bl| {
-            v.note_accepted_move(index, particles[index].position, bl);
+            v.note_accepted_move(index, particles.get(index).position(), bl);
         });
     }
 
@@ -94,7 +94,7 @@ impl System {
     /// new position already set) into the lists.
     pub fn note_relocated(&mut self, index: usize) {
         self.for_each_list(|v, particles, bl| {
-            v.note_relocated(index, particles[index].position, bl);
+            v.note_relocated(index, particles.get(index).position(), bl);
         });
     }
 
@@ -150,7 +150,7 @@ impl VerletList {
     /// when the list sphere covers more than [`MAX_LIST_FRACTION`] of
     /// the box. A dirty list alone does not rebuild: the grid serves
     /// until the budget is spent.
-    pub fn ensure(&mut self, particles: &[Particle], bl: [f64; 3], policy: (f64, f64), half: bool) {
+    pub fn ensure(&mut self, particles: &Particles, bl: [f64; 3], policy: (f64, f64), half: bool) {
         let (radius, threshold) = policy;
         let volume: f64 = bl.iter().product();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
@@ -196,7 +196,7 @@ impl VerletList {
     /// dynamics run calls it: nothing inserts, removes, relocates or
     /// rescales particles there, so the rebuild positions stay the
     /// reference.
-    pub fn note_net_drift(&mut self, particles: &[Particle], bl: [f64; 3]) {
+    pub fn note_net_drift(&mut self, particles: &Particles, bl: [f64; 3]) {
         if !self.grid_valid {
             return;
         }
@@ -205,10 +205,10 @@ impl VerletList {
         for ((d, p), r) in self
             .displacement_since_rebuild
             .iter_mut()
-            .zip(particles)
+            .zip(particles.iter())
             .zip(self.rebuild_positions.as_chunks::<3>().0)
         {
-            *d = distance2(p.position, *r, bl).sqrt();
+            *d = distance2(p.position(), *r, bl).sqrt();
             max = max.max(*d);
         }
         self.displacement_max = max;
@@ -228,7 +228,7 @@ impl VerletList {
 
     /// Rebuild grid and list for `(radius, threshold)`. The buffers are
     /// reused: after the first rebuilds this allocates nothing.
-    fn rebuild(&mut self, particles: &[Particle], bl: [f64; 3], radius: f64, threshold: f64) {
+    fn rebuild(&mut self, particles: &Particles, bl: [f64; 3], radius: f64, threshold: f64) {
         let n = particles.len();
         self.valid = true;
         self.grid_valid = true;
@@ -265,8 +265,8 @@ impl VerletList {
         self.rebuild_positions.clear();
         for (i, p) in particles.iter().enumerate() {
             self.push_cell_slot();
-            self.link(i, self.cell_index(p.position, bl));
-            self.rebuild_positions.extend_from_slice(&p.position);
+            self.link(i, self.cell_index(p.position(), bl));
+            self.rebuild_positions.extend_from_slice(&p.position());
         }
 
         // The list: every pair within the radius (a half list: `j > i`
@@ -305,7 +305,7 @@ impl VerletList {
 
     /// Push the just-appended last particle onto its cell chain (O(1))
     /// and dirty the list; its position is its reference.
-    pub fn note_inserted(&mut self, particles: &[Particle], bl: [f64; 3]) {
+    pub fn note_inserted(&mut self, particles: &Particles, bl: [f64; 3]) {
         let n = particles.len();
         self.valid = false;
         if n == self.displacement_since_rebuild.len() + 1 {
@@ -314,13 +314,13 @@ impl VerletList {
         if self.rebuild_positions.len() == 3 * (n - 1) {
             let s = self.volume_scale_since_rebuild;
             self.rebuild_positions
-                .extend(particles[n - 1].position.map(|x| x / s));
+                .extend(particles.get(n - 1).position().map(|x| x / s));
         }
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
         self.push_cell_slot();
-        self.link(n - 1, self.cell_index(particles[n - 1].position, bl));
+        self.link(n - 1, self.cell_index(particles.get(n - 1).position(), bl));
     }
 
     /// Move particle `index`, now at `position`, from its chain to the

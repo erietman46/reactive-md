@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part C done. STOP: waiting for the user's go to start Part D (task D1).**
-> Last completed: C5 (Part C summary, `partC`), 2026-10-15.
+> **STATUS: Part D done. STOP: the plan ends here; report Part D.**
+> Last completed: D1 (2a3529e, `pD.1`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -315,8 +315,8 @@ Added 2026-10-15 at the user's request: `Particle` (one particle, a
 value) and `Particles` (the store of a box) differ by one letter, and so
 do their files `particle.rs` and `particles.rs`.
 
-- [ ] **D1 `Particles` → `ParticleStore`.** *identical*: a rename, no
-      behaviour changes.
+- [x] **D1 `Particles` → `ParticleStore`.** *identical*: a rename, no
+      behaviour changes. Done: commit 2a3529e, suite `pD.1` (suite v2). Against `partC`: ×0.99–1.01, every case identical. 20 uses in the store's file, 7 in `system/mod.rs`, `system/ensemble.rs` and `nemd/muller_plathe.rs`; no other file named the type. `cargo test --lib`: 252 passed. The branch starts from `perf-suite-levels` (`perf-part-c` plus suite v2), so that `pD.1` runs on suite v2.
   - The type `Particles` becomes `ParticleStore`. Its file
     `src/system/particles.rs` becomes `src/system/particle_store.rs`
     (`git mv`; module `system::particle_store`).

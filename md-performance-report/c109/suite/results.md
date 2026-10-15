@@ -1154,3 +1154,60 @@ What suite v2 adds:
   suite's within 1% for every label and size, except `baseline` without
   sampling at N=1000 (−2.0%) and `partC` with sampling at N=1000
   (−1.5%), the noisy short case.
+
+## Part D runs (suite v2)
+
+### `pD.1`: D1, commit 2a3529e, 2026-10-15
+
+The rename of `Particles` to `ParticleStore`. Against `partC` (suite
+v2): ×0.99–1.01, every case identical. The binary differs from
+`partC`'s (`77ca182c…`): the symbol names changed.
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pD.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2560 (±1%) | 654 (±0%) | 247 (±0%) | 123 (±0%) |
+| vs `partC` | ×0.99 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pD.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3275 (±1%) | 768 (±0%) | 272 (±0%) | 135 (±0%) |
+| vs `partC` | ×1.00 | ×1.00 | ×1.00 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations, list (full scan at N=250: no list)** (k moves/s, label `pD.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 364.8 (±3%) | 322.8 (±0%) | 294.9 (±0%) | 297.9 (±0%) |
+| vs `partC` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, MaxWalkLevel Grid (grid from N=1500, full scan below)** (k moves/s, label `pD.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 364.2 (±0%) | 190.5 (±0%) | 105.6 (±0%) | 113.1 (±1%) |
+| vs `partC` | ×1.00 | ×1.00 | ×1.00 | ×0.99 |
+| output | identical | identical | identical | identical |
+
+**MC translations, MaxWalkLevel FullScan** (k moves/s, label `pD.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 365.3 (±0%) | 210.9 (±0%) | 102.2 (±0%) | 81.1 (±0%) |
+| vs `partC` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pD.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.7 (±0%) | 143.1 (±1%) | 109.8 (±0%) | 113.2 (±0%) |
+| vs `partC` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |

@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part C in progress, next task C4 (one kinetic-energy pass per step).**
-> Last completed: C3 (vectorization check), 2026-10-15.
+> **STATUS: Part C in progress, next task C5 (Part C summary).**
+> Last completed: C4 (ff4e9c9, `pC.4`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -285,7 +285,7 @@ Design: "Design notes, Part C".
 - [x] **C3 Check the vectorization.** Done (no code, recorded in `results.md`): `kick` is vectorized with AVX-512 (`zmm`, 8 particles per iteration, `vdivpd`); `kick_drift` is scalar, because of the wrap's branches (and its `wrap_into_box` call) and the running maximum of the drift. Both keep the per-component division of the byte-identical arithmetic. Inspect the generated code of
       `kick_drift`/`kick` for AVX-512 (`zmm`) instructions. Record the
       finding in `results.md`. No code change in this task.
-- [ ] **C4 One kinetic-energy pass per step.** *statistical.*
+- [x] **C4 One kinetic-energy pass per step.** *statistical.* Done: commit ff4e9c9, suite `pC.4`. Against `pC.2`: ×1.00, every case identical. `md_step` computes the kinetic energy once; the new `System::svr_rescale(kinetic, …)` scales the velocities and returns `alpha2`, which also scales the kinetic energy of the blow-up check (`svr_step` keeps its interface on top of it). Shared by the thermostat and the blow-up check only: the samples keep their own passes, see "Found during the work". `kinetic.rs` and `nve_verlet.rs` unchanged. New test `the_rescale_factor_is_the_ratio_of_the_kinetic_energies`.
   - Files: `src/md/kinetic.rs`, `src/md/nvt_svr.rs`, `src/md/nve_verlet.rs`,
     `src/simulation/mod.rs` (`md_step`).
   - Tests: `cargo test -- md::`; `cargo test --test e2e md::`.
@@ -372,6 +372,14 @@ first.
   they are small. If a large run with many swaps or regrows gets slower,
   a dirty list could rebuild after a number of accepted moves instead;
   not done.
+- 2026-10-15, **the samples' kinetic passes (C4).** A sample computes the
+  kinetic energy three times (`kinetic_energy`, `temperature`,
+  `md_pressure`, from `sampling/averages.rs` and `Ensemble::pressure`).
+  They cannot reuse the value of the step within C4's files: NEMD
+  changes the velocities between `md_step` and the samples (Müller-Plathe
+  exchanges, eHEX), so a kinetic energy cached on `System` would go stale
+  unless the store or NEMD clears it. With samples every 10 steps that is
+  0.3 passes per step, about as much as C4 saved; not done.
 - 2026-10-14, **unused return value.** `Ensemble::random_displacement`
   still returns the squared step length, which no caller uses since
   P0.4 (`translation.rs` and `cfc/mod.rs` ignore it); not removed.

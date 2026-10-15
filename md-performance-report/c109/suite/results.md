@@ -914,3 +914,46 @@ rounds differently, so it is not byte-identical. The integrator
 (`kick_drift`, `kick`, `note_net_drift`, wrap) was 1.7% of the `partB`
 profile at N=5000, so vectorizing `kick_drift` could gain at most
 about 1% there.
+
+### `pC.4`: C4, commit ff4e9c9, 2026-10-15
+
+Against `pC.2`: ×1.00 in every case; every case identical. The step
+computes the kinetic energy once, the thermostat rescales it by
+`alpha2`, and the blow-up check takes the rescaled value. The energy
+the thermostat removes and the velocities are those of before, so the
+outputs are byte-identical; only the conserved-energy sum of the check
+(not written out) can differ in the last bits. The samples keep their
+own passes (see the plan, "Found during the work").
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pC.4`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2617 (±1%) | 654 (±0%) | 247 (±0%) | 123 (±0%) |
+| vs `pC.2` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pC.4`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3279 (±0%) | 768 (±0%) | 272 (±0%) | 134 (±1%) |
+| vs `pC.2` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `pC.4`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 364.3 (±0%) | 323.0 (±0%) | 275.2 (±0%) | 297.5 (±6%) |
+| vs `pC.2` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pC.4`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.4 (±2%) | 143.6 (±0%) | 129.8 (±0%) | 113.4 (±0%) |
+| vs `pC.2` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |

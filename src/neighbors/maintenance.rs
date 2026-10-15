@@ -77,8 +77,9 @@ impl System {
         self.for_each_list(|v, _, _| v.invalidate());
     }
 
-    /// Set the drift counters to the net displacements since the
-    /// rebuild (a time step of a molecular dynamics run).
+    /// Set the largest drift counter to the largest net displacement
+    /// since the rebuild (a time step of a molecular dynamics run, see
+    /// [`VerletList::note_net_drift`]).
     pub fn note_net_drift(&mut self) {
         self.for_each_list(VerletList::note_net_drift);
     }
@@ -193,27 +194,41 @@ impl VerletList {
         }
     }
 
-    /// Set the drift counter of every particle to its minimum-image net
-    /// displacement from its position at the rebuild. Only a molecular
+    /// Set the largest drift counter to the largest minimum-image net
+    /// displacement of any particle from its position at the rebuild;
+    /// or, at the first particle whose displacement alone leaves the
+    /// list stale, to that displacement, where the pass stops (the
+    /// rebuild that follows resets every counter). Only a molecular
     /// dynamics run calls it: nothing inserts, removes, relocates or
     /// rescales particles there, so the rebuild positions stay the
-    /// reference.
+    /// reference, and only the largest counter is read, so the
+    /// per-particle counters keep their values. The pass compares
+    /// squared distances: square roots are taken of the maximum and of a
+    /// displacement past the threshold.
     pub fn note_net_drift(&mut self, positions: &[[f64; 3]], bl: [f64; 3]) {
         if !self.grid_valid {
             return;
         }
         debug_assert_eq!(self.rebuild_positions.len(), 3 * positions.len());
-        let mut max = 0.0_f64;
-        for ((d, &position), r) in self
-            .displacement_since_rebuild
-            .iter_mut()
-            .zip(positions)
+        // Only a displacement past `threshold^2` is tested for staleness
+        // (one square root each); the others only enter the maximum, whose
+        // square root is the largest displacement (the root is monotone).
+        let threshold2 = self.threshold * self.threshold;
+        let mut max2 = 0.0_f64;
+        for (&position, r) in positions
+            .iter()
             .zip(self.rebuild_positions.as_chunks::<3>().0)
         {
-            *d = distance2(position, *r, bl).sqrt();
-            max = max.max(*d);
+            let d2 = distance2(position, *r, bl);
+            max2 = max2.max(d2);
+            if d2 > threshold2 {
+                self.displacement_max = d2.sqrt();
+                if !self.is_fresh() {
+                    return;
+                }
+            }
         }
-        self.displacement_max = max;
+        self.displacement_max = max2.sqrt();
     }
 
     /// Scale the skin budget by `scale`: the net scale, every drift

@@ -19,7 +19,9 @@
 //!   the hybrid move) sets the particle's drift counter to its net
 //!   displacement from its reference position: its position at the
 //!   rebuild, or at its insertion or relocation since. A time step of a
-//!   molecular dynamics run sets every counter that way at once. An
+//!   molecular dynamics run sets the largest counter at once, to the
+//!   largest net displacement of all particles from their positions at
+//!   the rebuild. An
 //!   accepted volume move scales the budget by its linear scale and keeps
 //!   list and grid; an insertion, removal or relocation (a regrow)
 //!   dirties the index-based list and updates the grid in O(1).
@@ -76,8 +78,11 @@ pub struct VerletList {
     pub(crate) neighbors: Vec<u32>,
     pub(crate) offsets: Vec<u32>,
     /// The drift counter per particle, its net displacement from its
-    /// reference position (see `rebuild_positions`), and the largest
-    /// counter since the rebuild, which never falls between rebuilds.
+    /// reference position (see `rebuild_positions`) at its last accepted
+    /// move, and the largest counter since the rebuild, which accepted
+    /// moves never lower between rebuilds. A molecular dynamics run sets
+    /// only the largest counter, to the largest net displacement of the
+    /// current positions.
     pub(crate) displacement_since_rebuild: Vec<f64>,
     pub(crate) displacement_max: f64,
     /// The net linear scale of the accepted volume moves since the

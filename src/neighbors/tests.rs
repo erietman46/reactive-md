@@ -144,6 +144,47 @@ fn the_md_skin_rebuilds_on_the_net_displacement() {
 }
 
 #[test]
+fn the_net_drift_is_the_largest_displacement_until_one_spends_the_skin() {
+    // Every particle of a molecular dynamics box shifted by up to 0.5 A
+    // per axis (below the threshold of 1 A): the largest counter is the
+    // largest net displacement, exactly, and the list stays. One
+    // particle moved 2 A further (at least 1.13 A net) leaves the list
+    // stale: the next ensure rebuilds.
+    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
+    jitter(&mut ens, &mut Mt::new(17), 2.0);
+    let sys = &mut ens.systems[0];
+    sys.md_skin = Some(MD_SKIN);
+    sys.ensure_neighbor_list(0.0);
+    let rebuilds = sys.verlet.rebuilds;
+    let start = sys.particles.save_positions();
+    let bl = sys.box_.length();
+    let mut rng = Mt::new(5);
+    for i in 0..sys.npart() {
+        let mut p = sys.particles.get_mut(i);
+        let x = p.position().map(|c| c + rng.random::<f64>() - 0.5);
+        p.move_to(x, bl);
+    }
+    sys.note_net_drift();
+    let largest = start
+        .iter()
+        .zip(sys.particles.positions())
+        .map(|(&a, &b)| distance2(a, b, bl).sqrt())
+        .fold(0.0, f64::max);
+    assert!(largest > 0.5 && largest < 1.0, "{largest}");
+    assert_eq!(sys.verlet.displacement_max, largest);
+    sys.ensure_neighbor_list(0.0);
+    assert_eq!(sys.verlet.rebuilds, rebuilds);
+    let mut p = sys.particles.get_mut(100);
+    let mut x = p.position();
+    x[1] += 2.0;
+    p.move_to(x, bl);
+    sys.note_net_drift();
+    assert!(!sys.verlet.is_fresh());
+    sys.ensure_neighbor_list(0.0);
+    assert_eq!(sys.verlet.rebuilds, rebuilds + 1);
+}
+
+#[test]
 fn a_molecular_dynamics_box_keeps_a_half_list() {
     // With the MD skin the list holds every pair once (`j > i`); the
     // pair walk still finds every pair, and a probe walks the grid.

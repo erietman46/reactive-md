@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part B in progress, next task B3 (Part B summary).**
-> Last completed: B2 (24d4dac, `pB.2`), 2026-10-15.
+> **STATUS: Part B done. STOP: waiting for the user's go to start Part C (task C1).**
+> Last completed: B3 (Part B summary, `partB`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -261,7 +261,7 @@ Design: "Design notes, Part B".
     `md_nosample`, and say so in the commit.
   - Tests: as B1.
   - Suite label `pB.2`.
-- [ ] **B3 Part B summary.**
+- [x] **B3 Part B summary.** Done: suite `partB` (commit 24d4dac), profile of MD N=5000. Against `partA`: MD ×1.06/1.02/1.04/1.05 with sampling and ×1.08/1.03/1.05/1.06 without, every average within 0.00σ; MC ×1.00, identical. Against `baseline`: MD ×2.37/1.25/1.21/1.24 with sampling, ×2.59/1.33/1.21/1.24 without. LAMMPS CSVR is 0.94–1.28× as fast with sampling and 1.42–1.68× without. Profile: `compute_forces` 77.6%, RDF 7.4%, `Ensemble::init` 4.8%, rebuilds 3.2%, `Checkpoint::update` 3.1%.
   - Suite label `partB`, `results.md`, STATUS.
   - One profile of MD N=5000 (`--features profiling`), with its shares in
     `results.md`.

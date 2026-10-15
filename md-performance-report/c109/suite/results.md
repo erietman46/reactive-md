@@ -612,8 +612,10 @@ identical to `part0`.
 
 Each label below is the code after its task, compared with `partA`.
 The MD outputs change in the last digits (the force sums run in another
-order), so the MD gate is statistical: `statcmp.py` compares every
-average of the log with `partA` in units of its standard deviation.
+order), so the MD gate is statistical: a script in the work directory
+(`statcmp.py`, not versioned) compares every average of the log
+(`name value +/- std`) of every repeat with `partA` rep1, in units of
+the larger standard deviation.
 
 ### `pB.1`: B1, commit ac9a2ce, 2026-10-15
 
@@ -730,3 +732,79 @@ assembly).
 | rate | 161.6 (±0%) | 143.3 (±0%) | 129.4 (±0%) | 113.1 (±0%) |
 | vs `pB.1` | ×1.01 | ×1.00 | ×0.99 | ×0.99 |
 | output | identical | identical | identical | identical |
+
+## Part B result (`partB`), commit 24d4dac, 2026-10-15
+
+All of Part B (B1–B2), built fresh from the committed branch
+`perf-part-b`; the binary equals the one of `pB.2`, and every output is
+identical to `pB.2`. Against `partA`: MC identical; MD statistical, every
+average within 0.00σ.
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `partB`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2629 (±0%) | 658 (±0%) | 247 (±0%) | 124 (±0%) |
+| vs `partA` | ×1.06 | ×1.02 | ×1.04 | ×1.05 |
+| output | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv |
+
+**MD, no sampling** (steps/s, label `partB`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3288 (±0%) | 771 (±0%) | 272 (±0%) | 134 (±0%) |
+| vs `partA` | ×1.08 | ×1.03 | ×1.05 | ×1.06 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations** (k moves/s, label `partB`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 363.8 (±0%) | 323.9 (±0%) | 275.9 (±0%) | 298.1 (±0%) |
+| vs `partA` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `partB`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 160.9 (±1%) | 143.4 (±0%) | 129.6 (±0%) | 113.4 (±0%) |
+| vs `partA` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+| vs `baseline` | N=1000 / 250 | N=2000 / 500 | N=5000 / 1000 | N=10000 / 2000 |
+|---|---|---|---|---|
+| MD with sampling | ×2.37 | ×1.25 | ×1.21 | ×1.24 |
+| MD no sampling | ×2.59 | ×1.33 | ×1.21 | ×1.24 |
+| MC translations | ×2.32 | ×3.03 | ×4.28 | ×2.43 |
+| MC Widom + RDF | ×2.16 | ×2.85 | ×1.79 | ×1.91 |
+
+| LAMMPS CSVR / mc | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| with sampling: `partA` | 1.00× | 1.32× | 1.32× | 1.35× |
+| with sampling: `partB` | **0.94×** | **1.28×** | **1.27×** | **1.28×** |
+| no sampling: `partA` | 1.81× | 1.64× | 1.49× | 1.52× |
+| no sampling: `partB` | **1.68×** | **1.59×** | **1.42×** | **1.44×** |
+
+### Profile of MD N=5000 (`partB`)
+
+`--features profiling` (pprof, 997 Hz), the suite's `md` case at
+N=5000 (RDF + MSD every 10 steps), one run on c109, whole run including
+the setup; 26185 samples. Shares of all samples, from the flamegraph:
+
+| Part | Share |
+|---|---|
+| `compute_forces` (`list_forces`, Lennard-Jones inlined) | 77.6% |
+| `VerletList::rebuild` during the steps | 3.2% |
+| rest of the time step (kicks, drift, wrap, `note_net_drift`, SVR) | 1.7% |
+| `Radial::sample` | 7.4% |
+| `Averages::sample` | 1.1% |
+| `Diffusion::sample` (order-n MSD) | 0.7% |
+| `Ensemble::init` (setup: insertion and MC relaxation) | 4.8% |
+| `Checkpoint::update` (the per-cycle checkpoint copy) | 3.1% |
+| block averages, close | 0.5% |
+
+The force pass keeps its share of the D1 profile (77%): the passes
+around it became faster as well (Part 0). The per-cycle checkpoint copy
+(3.1%, "Not in this plan") is now about as large as the list rebuilds.

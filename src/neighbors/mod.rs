@@ -163,6 +163,13 @@ impl VerletList {
         self.skin_budget() >= self.radius - 2.0 * self.threshold
     }
 
+    /// Whether the last rebuild filled the list: a filled list has an
+    /// offset per particle plus one, a grid-only rebuild (the `Grid`
+    /// cap) none.
+    pub(crate) fn filled(&self) -> bool {
+        !self.offsets.is_empty()
+    }
+
     /// Whether every pair within `cutoff` of the configuration rescaled
     /// by `scale` is a candidate.
     pub(crate) fn covers(&self, scale: f64, cutoff: f64) -> bool {

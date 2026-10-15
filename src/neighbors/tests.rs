@@ -292,6 +292,33 @@ fn the_cap_limits_the_selection() {
 }
 
 #[test]
+fn the_grid_cap_builds_only_the_grid() {
+    let mut ens = listed();
+    let sys = &mut ens.systems[0];
+    sys.max_walk_level = WalkLevel::Grid;
+    sys.invalidate_neighbor_list();
+    sys.ensure_neighbor_list(0.5);
+    assert!(!sys.verlet.valid && sys.verlet.grid_usable());
+    assert!(sys.verlet.neighbors.is_empty() && sys.verlet.offsets.is_empty());
+    assert_chains_hold_every_particle_once(&sys.verlet, sys.npart(), "grid only");
+    for i in (0..sys.npart()).step_by(97) {
+        assert_probe_exact(sys, sys.particles.get(i).position(), Some(i), "grid only");
+    }
+    // Lifting the cap fills the list at the next ensure, with the skin
+    // budget still unspent.
+    let rebuilds = sys.verlet.rebuilds;
+    sys.max_walk_level = WalkLevel::List;
+    sys.ensure_neighbor_list(0.5);
+    assert!(sys.verlet.valid);
+    assert_eq!(sys.verlet.rebuilds, rebuilds + 1);
+    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::List);
+    let radius = sys.verlet_policy(0.5).0;
+    let mut listed = sys.verlet.neighbors_of(0).to_vec();
+    listed.sort_unstable();
+    assert_eq!(listed, brute_neighbors(sys, 0, radius));
+}
+
+#[test]
 fn every_level_walks_the_same_candidates() {
     // The accepted (within the cut-off) candidates of a probe and of the
     // whole box at every level equal the full scan's.

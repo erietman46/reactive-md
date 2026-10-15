@@ -64,19 +64,20 @@ impl System {
     /// Ensure fresh lists for trial displacements of at most `delta` per
     /// axis (a molecular dynamics run: for its skin): the pair list and,
     /// for a Kick potential, the coordination list. A no-op under the
-    /// `FullScan` cap.
+    /// `FullScan` cap; under the `Grid` cap only the grids are built.
     pub fn ensure_neighbor_list(&mut self, delta: f64) {
         if self.max_walk_level == WalkLevel::FullScan {
             return;
         }
         // Molecular dynamics walks only pairs: half lists.
         let half = self.md_skin.is_some();
+        let fill = self.max_walk_level == WalkLevel::List;
         let policy = self.list_policy(self.max_cutoff(), delta);
         let lattice = Lattice::of(&self.particles, self.box_.length());
-        self.verlet.ensure(lattice, policy, half);
+        self.verlet.ensure(lattice, policy, half, fill);
         if let Some(pen) = self.coordination {
             let policy = self.list_policy(pen.switch_cutoff, delta);
-            self.verlet_coord.ensure(lattice, policy, half);
+            self.verlet_coord.ensure(lattice, policy, half, fill);
         }
     }
 
@@ -161,12 +162,19 @@ impl VerletList {
     }
 
     /// Rebuild for the policy `(radius, threshold)` and the layout
-    /// (`half`: every pair once) when the grid is dirty, the skin budget
-    /// spent or the policy or layout changed; leave list and grid off
-    /// when the list sphere covers more than [`MAX_LIST_FRACTION`] of
-    /// the box. A dirty list alone does not rebuild: the grid serves
-    /// until the budget is spent.
-    pub(crate) fn ensure(&mut self, lattice: Lattice<'_>, policy: (f64, f64), half: bool) {
+    /// (`half`: every pair once; `fill`: the list too, else only the
+    /// grid) when the grid is dirty, the skin budget spent, the policy
+    /// or layout changed or the list is wanted but was not filled; leave
+    /// list and grid off when the list sphere covers more than
+    /// [`MAX_LIST_FRACTION`] of the box. A dirty list alone does not
+    /// rebuild: the grid serves until the budget is spent.
+    pub(crate) fn ensure(
+        &mut self,
+        lattice: Lattice<'_>,
+        policy: (f64, f64),
+        half: bool,
+        fill: bool,
+    ) {
         let (radius, threshold) = policy;
         let volume: f64 = lattice.bl.iter().product();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
@@ -174,10 +182,11 @@ impl VerletList {
             self.invalidate();
             return;
         }
-        let other_layout = (self.radius - radius).abs() > 1e-12 || self.half != half;
+        let other_layout =
+            (self.radius - radius).abs() > 1e-12 || self.half != half || (fill && !self.filled());
         if !self.grid_valid || !self.is_fresh() || other_layout {
             self.half = half;
-            self.rebuild(lattice, radius, threshold);
+            self.rebuild(lattice, radius, threshold, fill);
         }
     }
 
@@ -251,11 +260,12 @@ impl VerletList {
         self.displacement_max *= scale;
     }
 
-    /// Rebuild grid and list for `(radius, threshold)`. The buffers are
-    /// reused: after the first rebuilds this allocates nothing.
-    fn rebuild(&mut self, lattice: Lattice<'_>, radius: f64, threshold: f64) {
+    /// Rebuild the grid and, with `fill`, the list for `(radius,
+    /// threshold)`. The buffers are reused: after the first rebuilds this
+    /// allocates nothing.
+    fn rebuild(&mut self, lattice: Lattice<'_>, radius: f64, threshold: f64, fill: bool) {
         let (n, bl) = (lattice.points.len(), lattice.bl);
-        self.valid = true;
+        self.valid = fill;
         self.grid_valid = true;
         self.radius = radius;
         self.threshold = threshold;
@@ -293,6 +303,11 @@ impl VerletList {
             self.link(i, self.cell_index(lattice.points[i]));
         }
         self.rebuild_positions.extend_from_slice(lattice.points);
+        if !fill {
+            self.neighbors.clear();
+            self.offsets.clear();
+            return;
+        }
 
         // The list: every pair within the radius (a half list: `j > i`
         // only), from the stencil where it pays, else from one

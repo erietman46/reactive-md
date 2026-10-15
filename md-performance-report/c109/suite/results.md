@@ -851,3 +851,42 @@ visible gain was expected from the bulk methods alone.
 | rate | 159.5 (±1%) | 143.3 (±0%) | 129.8 (±0%) | 113.6 (±0%) |
 | vs `partB` | ×0.99 | ×1.00 | ×1.00 | ×1.00 |
 | output | identical | identical | identical | identical |
+
+### `pC.2`: C2, commit 7ee280c, 2026-10-15
+
+Against `pC.1`: MD ×0.99–1.00, MC ×0.99–1.01; every case identical. The
+MC cases, which do not call `note_net_drift`, move by the same ±1%: no
+measurable change (`note_net_drift` was 0.13% of the `partB` profile).
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pC.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2613 (±0%) | 652 (±0%) | 246 (±0%) | 123 (±0%) |
+| vs `pC.1` | ×1.00 | ×0.99 | ×0.99 | ×0.99 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pC.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3271 (±0%) | 767 (±0%) | 271 (±0%) | 134 (±1%) |
+| vs `pC.1` | ×1.00 | ×0.99 | ×0.99 | ×0.99 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `pC.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 364.2 (±0%) | 322.4 (±11%) | 275.1 (±0%) | 298.0 (±0%) |
+| vs `pC.1` | ×1.01 | ×0.99 | ×0.99 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pC.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.8 (±0%) | 143.3 (±1%) | 129.4 (±1%) | 113.1 (±2%) |
+| vs `pC.1` | ×1.01 | ×1.00 | ×1.00 | ×0.99 |
+| output | identical | identical | identical | identical |

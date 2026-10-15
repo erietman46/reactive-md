@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part C in progress, next task C2 (`note_net_drift` on squared distances).**
-> Last completed: C1 (5de687e, `pC.1`), 2026-10-15.
+> **STATUS: Part C in progress, next task C3 (check the vectorization).**
+> Last completed: C2 (7ee280c, `pC.2`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -276,9 +276,9 @@ Design: "Design notes, Part C".
   - Files: `src/system/particles.rs`, `src/md/nve_verlet.rs`.
   - Tests: `cargo test -- md:: moves::hybrid_mc sampling::nemd`.
   - Suite label `pC.1`.
-- [ ] **C2 `note_net_drift` on squared distances, leaving at the first
+- [x] **C2 `note_net_drift` on squared distances, leaving at the first
       atom past the threshold.** *identical*: the rebuild decisions are
-      unchanged.
+      unchanged. Done: commit 7ee280c, suite `pC.2`. Against `pC.1`: MD ×0.99–1.00, MC ×0.99–1.01 (noise: MC does not call it), every case identical. The pass sets only the largest counter (the square root of the largest squared displacement, the same value); a displacement past `threshold^2` is checked with `is_fresh`, and the pass stops when that alone leaves the list stale, so the decisions are those of the full pass. The per-particle counters are not read anywhere, so an MD run no longer sets them. Beyond the file list: the two docs of the counters in `src/neighbors/mod.rs`, which described every counter as set by the MD step. New test `the_net_drift_is_the_largest_displacement_until_one_spends_the_skin`.
   - Files: `src/neighbors/maintenance.rs`.
   - Tests: `cargo test -- neighbors:: md::`.
   - Suite label `pC.2`.

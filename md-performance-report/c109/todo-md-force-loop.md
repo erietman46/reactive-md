@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part B in progress, next task B2 (no bounds checks in the loop).**
-> Last completed: B1 (ac9a2ce, `pB.1`), 2026-10-15.
+> **STATUS: Part B in progress, next task B3 (Part B summary).**
+> Last completed: B2 (24d4dac, `pB.2`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -254,7 +254,7 @@ Design: "Design notes, Part B".
     - `cargo test -- energy::forces md:: moves::hybrid_mc`;
     - `cargo test --test e2e md::`.
   - Suite label `pB.1`.
-- [ ] **B2 No bounds checks in the loop.**
+- [x] **B2 No bounds checks in the loop.** Done: commit 24d4dac, suite `pB.2`. Against `pB.1`: MD ×1.01–1.04, MC ×0.99–1.01, every case identical. Kept: the safe form, `assert_eq!` of the slice lengths once per pass, one bounds check (`j < n`) per list entry. `get_unchecked` gained only 0–4% over the pre-sliced form (`&mut forces[..n]`), below the 5%, so no `unsafe`; the pre-sliced form was 1–2% slower than `pB.1`, the assert 2–5% faster (A/B in `results.md`).
   - Files: `src/energy/forces.rs`.
   - Measure both the `get_unchecked` form and the pre-sliced form. Keep
     the `unsafe` form only if it gains ≥ 5% over the pre-sliced one on

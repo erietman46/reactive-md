@@ -672,3 +672,61 @@ box edges.
 | rate | 159.9 (±1%) | 143.7 (±0%) | 131.3 (±0%) | 114.5 (±0%) |
 | vs `partA` | ×0.99 | ×1.00 | ×1.01 | ×1.01 |
 | output | identical | identical | identical | identical |
+
+### `pB.2`: B2, commit 24d4dac, 2026-10-15
+
+Against `pB.1`: MD ×1.01–1.04, MC ×0.99–1.01; every case identical.
+
+The forms of the bounds checks, A/B on c109 on `md_nosample`, the
+variants interleaved over the cores; median steps/s against `pB.1`
+(run 1: 5 repeats, run 2: 4 repeats):
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| `pB.1` (two checks per entry: `positions[j]`, `forces[j]`), run 2 | 3227 | 741 | 270 | 132 |
+| pre-sliced `&mut forces[..n]` (one check), run 1 | ×0.99 | ×0.98 | ×0.99 | ×0.99 |
+| pre-sliced, run 2 | ×0.99 | ×0.98 | ×0.98 | ×0.98 |
+| `get_unchecked` (no check), run 1 | ×0.99 | ×1.02 | ×1.00 | ×1.01 |
+| `get_unchecked`, run 2 | ×1.00 | ×1.02 | ×1.00 | ×1.00 |
+| `assert_eq!` of the lengths (one check, kept), run 2 | ×1.02 | ×1.05 | ×1.02 | ×1.02 |
+
+`get_unchecked` gains +0.1% to +4.2% over the pre-sliced form, below
+the 5% of the task: the `unsafe` form is not kept. The slice and the
+assert give the same single check per entry; with the assert, the
+particle count stays in a register in the Lennard-Jones loop, with the
+slice it is reloaded from the stack per entry. In the mixture loop the
+assert removes the check of `species[j]` as well (checked in the
+assembly).
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pB.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2626 (±0%) | 657 (±0%) | 247 (±0%) | 124 (±0%) |
+| vs `pB.1` | ×1.01 | ×1.02 | ×1.01 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pB.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3278 (±0%) | 770 (±0%) | 272 (±0%) | 136 (±1%) |
+| vs `pB.1` | ×1.01 | ×1.04 | ×1.01 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `pB.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 363.8 (±0%) | 323.5 (±0%) | 275.4 (±9%) | 298.1 (±0%) |
+| vs `pB.1` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pB.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.6 (±0%) | 143.3 (±0%) | 129.4 (±0%) | 113.1 (±0%) |
+| vs `pB.1` | ×1.01 | ×1.00 | ×0.99 | ×0.99 |
+| output | identical | identical | identical | identical |

@@ -1,6 +1,6 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part D done. STOP: the plan ends here; report Part D.**
+> **STATUS: Part E in progress, next task E0 (experiment: integer minimum image).**
 > Last completed: D1 (2a3529e, `pD.1`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
@@ -334,7 +334,111 @@ do their files `particle.rs` and `particles.rs`.
   - Suite label `pD.1`: every output identical to `partC`, the speed
     unchanged within noise.
 
-**STOP: report Part D. The plan ends here.**
+**STOP: report Part D. Part E starts only after the go.**
+
+### Part E: fixed-point positions (branch `perf-part-e`, from `perf-part-d`)
+
+Added 2026-10-15 at the user's request. Design: "Design notes, Part E".
+Every position becomes a fixed-point fractional coordinate per axis, an
+unsigned integer of `B` bits (`B = 32`: `u32`; `B = 64`: `u64`, which is
+`usize` here), and every image an `isize`. The periodic wrap is then the
+overflow of the integer addition, with the carry going to the image,
+and the minimum image is the wrapping difference read as signed: no
+compare, select or branch.
+
+**Every trajectory changes** (the positions sit on a lattice of
+`L / 2^B`), MC included: from E1 on, every gate is *statistical* (the
+averages of `statcmp.py` within their std against `pD.1`), also for MC.
+A test that places particles at exact coordinates and compares with
+`==` may be adapted to the lattice, only where the quantization explains
+the difference, with the reason in the commit; physics tolerances are
+never loosened.
+
+**STOP: start only after the user's go** (given 2026-10-15 with the
+request, for E0).
+
+- [ ] **E0 Experiment: integer minimum image, `B = 32` and `B = 64`.**
+      No change to `src/`: a copy of the tree in
+      `larger_tests/md_bench_c109/suite-v2/` (git-ignored), as in D3.
+  - Variants, each against `pD.1` on c109 (A/B, 5 repeats, variants
+    interleaved over the cores):
+    - MD: the list force loop on a fixed-point copy of the positions,
+      made once per force pass (that O(N) conversion is a cost the full
+      design does not have);
+    - MC: the list-level probe of the translations on a fixed-point
+      copy of the positions kept by the store;
+    - for both `B = 32` and `B = 64`.
+  - Cases: `md_nosample` and `md` at all sizes, `mc` at N = 500, 1500
+    and 2000, `mc_fullscan` at N = 2000 (the probe on the full scan).
+  - Precision: an NVE run of argon N=1000 at dt 1 fs and 5 fs, 100 000
+    steps, with the drift positions rounded to the lattice of `B = 32`
+    and `B = 64` (emulated in f64), against f64: the drift of the
+    conserved energy.
+  - Record the numbers and the generated code of the loop (instructions
+    of the minimum image) in `results.md`.
+- **STOP after E0: report the numbers. The user picks `B` (32 or 64) and
+  decides whether E1–E5 run.** Then fill in `B` below.
+- [ ] **E1 The store holds fixed-point positions and `isize` images.**
+      *statistical.*
+  - `ParticleStore`: positions `Vec<[uB; 3]>`, images `Vec<[isize; 3]>`,
+    the lattice spacing `s = L / 2^B` per axis. `position()` and the
+    slices keep returning Cartesian `f64` (`q * s`), so the callers do
+    not change; `set_position`/`move_to` quantize (round to nearest).
+  - The box: `System` changes its edges only through one method that
+    also sets the store's `s` (the box-changing sites: `rescale`,
+    `restore`, the restart read, the checkpoint restore); the setters of
+    `SimulationBox` become private to `system`.
+  - `Particle::image` and every image becomes `[isize; 3]`; `output.h5`
+    writes the images as 64-bit integers and still reads 32-bit ones
+    (README: the dataset type).
+  - Files: `system/particle_store.rs`, `system/particle.rs`,
+    `system/mod.rs`, `system/simulation_box.rs`, `io/coords.rs`,
+    `io/h5.rs`, `moves/translation.rs`, `simulation/mod.rs`, `README.md`,
+    and the further image users the compiler names.
+  - Tests: `cargo test --lib`; `cargo test --test e2e`.
+  - Suite label `pE.1`.
+- [ ] **E2 The minimum image on integers in the hot loops.**
+      *statistical.*
+  - `displacement_q(qa, qb, s)`: `(qa.wrapping_sub(qb) as iB) as f64 *
+    s` per axis. Used by the list force loop, the probe and pair walks
+    of the energies (`epart`, `etot`), the RDF and Widom, through the
+    store's fixed-point slice. A probe at a Cartesian position (a trial,
+    an insertion, a CFC fractional molecule) is quantized once per
+    probe.
+  - Files: `energy/forces.rs`, `energy/etot.rs`, `energy/epart.rs`,
+    `neighbors/walk.rs`, `sampling/radial.rs`, `sampling/widom.rs`,
+    `system/simulation_box.rs`, `system/particle_store.rs`.
+  - Tests: `cargo test -- energy:: neighbors:: sampling:: moves::`;
+    `cargo test --test e2e`.
+  - Suite label `pE.2`.
+- [ ] **E3 Neighbor maintenance on integers.** *statistical.*
+  - The cell of a position `(q * nc) >> B` (exact, no clamp); the
+    rebuild's distances and the net drift on the integer differences;
+    the reference positions as fixed point.
+  - Files: `neighbors/maintenance.rs`, `neighbors/mod.rs`.
+  - Tests: `cargo test -- neighbors:: md::`.
+  - Suite label `pE.3`.
+- [ ] **E4 Moves and the integrator on integers.** *statistical.*
+  - Translation: the trial `q + round(d / s)` per axis, the crossings
+    from the carry. Insertions: a uniform random lattice point.
+  - `kick_drift`: `q += round(v dt / s)` with the carry into the image
+    (`overflowing_add_signed`); a step of half a box or more takes the
+    general path.
+  - Volume moves: the fractional positions stay; only the box (and `s`)
+    changes, so `rescale`/`restore` no longer touch the positions.
+  - Files: `moves/translation.rs`, `moves/volume_change.rs` (and the
+    Gibbs volume move), `random.rs`, `system/mod.rs`,
+    `system/particle_store.rs`, `md/nve_verlet.rs`.
+  - Tests: `cargo test -- moves:: md:: system::`; `cargo test --test
+    e2e`.
+  - Suite label `pE.4`.
+- [ ] **E5 Part E summary.**
+  - Suite label `partE`, `results.md`, STATUS.
+  - The NVE energy drift of the final code (argon N=1000, dt 1 and
+    5 fs, 100 000 steps) against `pD.1`.
+  - One profile of MD N=5000.
+
+**STOP: report Part E. The plan ends here.**
 
 ## Not in this plan
 
@@ -718,3 +822,64 @@ that is already in P0.1b and P0.2.
 
 Expected: Part C is the O(N) part of a step, ~3–5% of an MD run at
 N ≥ 5000 and more at N = 1000.
+
+### Part E
+
+1. **Representation.** Per axis `k`: `q_k` an unsigned integer of `B`
+   bits, the fractional coordinate `q_k / 2^B`, the position
+   `x_k = q_k * s_k` with the lattice spacing `s_k = L_k / 2^B`. The
+   image `n_k` (`isize`) counts the crossings; the unwrapped position is
+   `(q_k + n_k 2^B) s_k`.
+2. **The wrap is the overflow.** A step `dq` (signed, `|dq| < 2^(B-1)`,
+   i.e. less than half a box): `(q, carry) = q.overflowing_add_signed(dq)`,
+   and the image moves by the sign of `dq` when it carries. A larger step
+   (a blown-up trajectory, a restart) takes a general path with a
+   division.
+3. **The minimum image is the wrapping difference read as signed.**
+   `d_k = (qa_k.wrapping_sub(qb_k) as iB) as f64 * s_k`: in
+   `[-L/2, L/2)`, exactly, with no compare, select or branch. Per axis a
+   subtraction, a conversion and a multiplication; the current select
+   form (P0.3) takes 6 to 7 instructions (a subtraction, two compares,
+   one or two masked moves, two more subtractions; see the `pB.1`
+   assembly). With `B = 32` the conversion is exact
+   (`vcvtdq2pd`); with `B = 64` it rounds the difference to 53 bits of
+   itself (`vcvtqq2pd`, AVX-512DQ), which is finer than the subtraction
+   of two absolute `f64` coordinates today.
+4. **Precision.**
+
+   | | spacing at L = 36.8 A (N=1000) | at L = 108 A |
+   |---|---|---|
+   | `B = 32` | 8.6e-9 A | 2.5e-8 A |
+   | `B = 64` | 2.0e-18 A | 5.9e-18 A |
+   | `f64` today (half an ulp at `L`) | 3.6e-15 A | 7.1e-15 A |
+   | `f32` (single-precision MD codes) | 1.9e-6 A | 3.8e-6 A |
+
+   An MD step moves an argon atom by about 2e-3 A at 87 K and 1 fs; with
+   `B = 32` the rounding of a step (at most half a spacing, 4.3e-9 A at
+   N=1000) is about 2e-6 of it. E0 measures what that does to the
+   energy conservation.
+5. **Bit-reversible dynamics.** With integer positions and the drift
+   `round(v dt / s)` (symmetric rounding), velocity Verlet is exactly
+   time-reversible (Levesque and Verlet, J. Stat. Phys. 72, 519 (1993)):
+   the floating-point kicks are sign-symmetric too.
+6. **Volume moves.** The positions are fractional coordinates, so a
+   volume move changes only the box and `s`: no scaling of the
+   positions, no copy to restore on a rejection.
+7. **Cells.** The cell of `q` is `(q * nc) >> B` (in a wider integer):
+   exact and always in `[0, nc)`.
+8. **MC proposals.** A translation adds `round(u * delta / s)` with `u`
+   uniform in `[-1, 1)`: a symmetric integer step, so detailed balance
+   holds on the lattice. An insertion draws a uniform lattice point.
+9. **Input and output.** Positions are read and written as Cartesian
+   `f64`. Reading rounds to the lattice: with `B = 32` a written position
+   reads back to the same `q`; with `B = 64` to 53 bits. The images go to
+   `output.h5` as 64-bit integers; files with 32-bit images still read.
+10. **The box with the store.** The store converts with `s`, so it must
+    see every change of the box: `System` changes the edges through one
+    method that sets both, and the setters of `SimulationBox` are not
+    reachable outside `system`.
+11. **Expected gain.** The minimum image shrinks from 6–7 to 3
+    instructions per axis, and with `B = 32` a position takes 12 bytes
+    instead of 24 (at N=2000 the positions, 24 KB, then fit the 32 KB
+    L1). The conversion and the multiplication cost back part of it;
+    E0 measures before E1–E4 rewrite the code.

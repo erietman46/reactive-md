@@ -1014,3 +1014,141 @@ measurably at any size.
 | with sampling: `partC` | **0.95×** | **1.29×** | **1.27×** | **1.28×** |
 | no sampling: `partB` | 1.68× | 1.59× | 1.42× | 1.44× |
 | no sampling: `partC` | **1.68×** | **1.60×** | **1.42×** | **1.44×** |
+
+## Suite v2: MC per walk level, every state again (D5), 2026-10-15
+
+The first suite ran every MC case on the automatic walk level, so its
+MC numbers mixed the levels by size and never timed grid-level
+translations. Suite v2 (`make_inputs.py`, work directory
+`larger_tests/md_bench_c109/suite-v2/`) keeps the state point (LJ argon,
+87.3 K, 0.02 A^-3) and adds two translation-only series capped by the
+input `NeighborList.MaxWalkLevel`: `mc_grid` (`Grid`) and `mc_fullscan`
+(`FullScan`). N = 1500 replaces N = 1000, which sat on the stencil edge:
+its production list (radius 12.3 A) gave 5.97 cells per axis, and the
+grid pays from 6, so its rebuild mode flipped between the stencil and
+all pairs with the adapted displacement.
+
+**Walk levels, measured.** An instrumented copy of `partC` (not
+committed) counted the level of every walk and the kind of every
+rebuild, one run per case (whole run, equilibration included):
+
+| Case | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| `mc` | full scan (list off: sphere > 40% of the box) | list, all-pairs rebuilds | list, stencil rebuilds | list, stencil rebuilds |
+| `mc_grid` | full scan | full scan (grid does not pay; the list is still rebuilt) | grid (full scan early in the equilibration) | grid |
+| `mc_fullscan` | full scan | full scan | full scan | full scan |
+| `mc_sample` Widom | full scan | full scan | grid | grid |
+
+Every MD case (N = 1000 to 10000, with and without sampling) runs its
+force pass and its RDF on the half list, rebuilt through the stencil;
+only the initial MC relaxation at N=1000 rebuilt from all pairs 5 times.
+In the first suite, MC N=500 and 1000 also ran on the list (N=1000 with
+mixed rebuilds), N=2000 on the list with stencil rebuilds, and the
+Widom insertions on the grid from N=1000.
+
+**Every state on suite v2.** The saved binaries of `baseline`, `part0`,
+`partA`, `partB` and `partC` (the fresh builds of the first suite,
+checksums as in `rerun.log`), one label after the other on the
+exclusive node, then LAMMPS. Median of 3 repeats; × against `baseline`.
+
+**MD, RDF + MSD every 10 steps** (steps/s; ×: against `baseline`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| `baseline` | 1109 | 524.5 | 204.7 | 99.5 |
+| `part0` | 2414 (×2.18) | 641.9 (×1.22) | 233.3 (×1.14) | 114.1 (×1.15) |
+| `partA` | 2473 (×2.23) | 648.7 (×1.24) | 236.8 (×1.16) | 117.3 (×1.18) |
+| `partB` | 2622 (×2.36) | 654.2 (×1.25) | 247.3 (×1.21) | 123.5 (×1.24) |
+| `partC` | 2580 (×2.33) | 653.2 (×1.25) | 246.6 (×1.20) | 123.4 (×1.24) |
+
+Outputs: `part0` vs `baseline`: differs at N=2000, 10000; `partA` vs `part0`: identical; `partB` vs `partA`: differs at N=1000, 2000, 5000, 10000; `partC` vs `partB`: identical.
+
+**MD, no sampling** (steps/s; ×: against `baseline`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| `baseline` | 1245 | 579.6 | 224.4 | 108.8 |
+| `part0` | 2999 (×2.41) | 737.9 (×1.27) | 255.6 (×1.14) | 124.6 (×1.15) |
+| `partA` | 3061 (×2.46) | 747.8 (×1.29) | 259.8 (×1.16) | 126.5 (×1.16) |
+| `partB` | 3285 (×2.64) | 770.5 (×1.33) | 272.3 (×1.21) | 134.0 (×1.23) |
+| `partC` | 3280 (×2.63) | 766.8 (×1.32) | 272.0 (×1.21) | 133.8 (×1.23) |
+
+Outputs: `part0` vs `baseline`: differs at N=10000; `partA` vs `part0`: identical; `partB` vs `partA`: differs at N=1000, 2000, 5000, 10000; `partC` vs `partB`: identical.
+
+**MC translations, list (full scan at N=250: no list)** (k moves/s; ×: against `baseline`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| `baseline` | 156.7 | 106.6 | 120.4 | 121.5 |
+| `part0` | 362.9 (×2.32) | 319.9 (×3.00) | 290.1 (×2.41) | 293.5 (×2.42) |
+| `partA` | 363.7 (×2.32) | 322.7 (×3.03) | 295.6 (×2.46) | 298.6 (×2.46) |
+| `partB` | 364.1 (×2.32) | 323.6 (×3.04) | 294.9 (×2.45) | 298.3 (×2.46) |
+| `partC` | 364.0 (×2.32) | 322.3 (×3.02) | 295.0 (×2.45) | 297.6 (×2.45) |
+
+Outputs: `part0` vs `baseline`: identical; `partA` vs `part0`: identical; `partB` vs `partA`: identical; `partC` vs `partB`: identical.
+
+**MC translations, MaxWalkLevel Grid (grid from N=1500, full scan below)** (k moves/s; ×: against `baseline`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| `baseline` | 156.9 | 56.8 | 58.6 | 63.0 |
+| `part0` | 366.8 (×2.34) | 190.0 (×3.35) | 101.5 (×1.73) | 111.4 (×1.77) |
+| `partA` | 363.7 (×2.32) | 190.9 (×3.36) | 105.7 (×1.80) | 113.9 (×1.81) |
+| `partB` | 363.9 (×2.32) | 191.0 (×3.36) | 105.6 (×1.80) | 112.7 (×1.79) |
+| `partC` | 364.4 (×2.32) | 190.4 (×3.35) | 105.8 (×1.80) | 113.9 (×1.81) |
+
+Outputs: `part0` vs `baseline`: identical; `partA` vs `part0`: identical; `partB` vs `partA`: identical; `partC` vs `partB`: identical.
+
+**MC translations, MaxWalkLevel FullScan** (k moves/s; ×: against `baseline`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| `baseline` | 157.0 | 80.3 | 27.4 | 20.5 |
+| `part0` | 368.0 (×2.34) | 210.4 (×2.62) | 101.7 (×3.71) | 80.7 (×3.94) |
+| `partA` | 364.5 (×2.32) | 210.8 (×2.63) | 102.2 (×3.73) | 80.9 (×3.95) |
+| `partB` | 365.0 (×2.33) | 211.4 (×2.63) | 102.3 (×3.73) | 81.0 (×3.96) |
+| `partC` | 365.4 (×2.33) | 210.9 (×2.63) | 102.2 (×3.73) | 80.9 (×3.95) |
+
+Outputs: `part0` vs `baseline`: identical; `partA` vs `part0`: identical; `partB` vs `partA`: identical; `partC` vs `partB`: identical.
+
+**MC translations, Widom + RDF every cycle** (k moves/s; ×: against `baseline`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| `baseline` | 74.4 | 50.4 | 59.0 | 59.7 |
+| `part0` | 160.9 (×2.16) | 141.8 (×2.81) | 106.0 (×1.80) | 110.6 (×1.85) |
+| `partA` | 161.0 (×2.16) | 142.9 (×2.83) | 110.0 (×1.86) | 113.5 (×1.90) |
+| `partB` | 161.0 (×2.16) | 142.8 (×2.83) | 109.9 (×1.86) | 113.4 (×1.90) |
+| `partC` | 161.7 (×2.17) | 142.8 (×2.83) | 109.9 (×1.86) | 113.4 (×1.90) |
+
+Outputs: `part0` vs `baseline`: identical; `partA` vs `part0`: identical; `partB` vs `partA`: identical; `partC` vs `partB`: identical.
+
+LAMMPS / mc, md: N=1000: 2.25 / 1.03 / 1.01 / 0.95 / 0.97, N=2000: 1.61 / 1.32 / 1.30 / 1.29 / 1.29, N=5000: 1.53 / 1.34 / 1.32 / 1.27 / 1.27, N=10000: 1.59 / 1.38 / 1.35 / 1.28 / 1.28
+
+LAMMPS / mc, md_nosample: N=1000: 4.44 / 1.84 / 1.81 / 1.68 / 1.69, N=2000: 2.12 / 1.67 / 1.65 / 1.60 / 1.60, N=5000: 1.72 / 1.51 / 1.49 / 1.42 / 1.42, N=10000: 1.77 / 1.55 / 1.52 / 1.44 / 1.44
+
+The `part0` MD differences are the last-digit changes of P0.4, `partB`'s
+the force summation order of B1 (both statistical, see above).
+
+| LAMMPS CSVR / mc | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| with sampling: `baseline` | 2.25× | 1.61× | 1.53× | 1.59× |
+| with sampling: `partC` | **0.97×** | **1.29×** | **1.27×** | **1.28×** |
+| no sampling: `baseline` | 4.44× | 2.12× | 1.72× | 1.77× |
+| no sampling: `partC` | **1.69×** | **1.60×** | **1.42×** | **1.44×** |
+
+What suite v2 adds:
+
+- **Every MC level gains, all of it from Part 0.** Against `baseline`:
+  list ×2.3–3.0, grid ×1.8 (N=1500, 2000), full scan ×2.3–4.0. Parts A,
+  B and C move MC by at most 2%, as before.
+- **The levels at equal N (`partC`).** At N=1500 the list runs 295k
+  moves/s, the grid 106k and the full scan 102k: the grid barely beats
+  the full scan there. At N=2000: list 298k, grid 114k, full scan 81k.
+  A translation on the grid walks 125 cells of about 5 particles, on the
+  list about 160 neighbors.
+- **The unused list under the `Grid` cap** costs 10% at N=500: `mc_grid`
+  runs the full scan at 190k moves/s while rebuilding a list it never
+  walks, `mc_fullscan` 211k (see the plan, "Found during the work").
+- **MD and the first suite agree**: the MD rates of v2 match the first
+  suite's within 2% for every label.

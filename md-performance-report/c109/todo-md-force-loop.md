@@ -130,6 +130,12 @@ python md-performance-report/c109/suite/collect.py larger_tests/md_bench_c109/su
 - [x] **D4** Benchmark suite (`suite/`), its `baseline` and the LAMMPS
       CSVR runs, the Widom experiment (0.7), and this checklist. Branch
       `perf-benchmark-suite`.
+- [x] **D5** Suite v2 (user request, 2026-10-15): the MC series per walk
+      level (`mc_grid`, `mc_fullscan` by `MaxWalkLevel`), N=1500 in place
+      of 1000 (the stencil edge), the levels measured per case, and every
+      state (`baseline`, `part0`, `partA`, `partB`, `partC`, `lammps`) run
+      again on it (`results.md`, "Suite v2"). Every MC output identical
+      across the states. Branch `perf-suite-levels`, commit 1477f14.
 
 ### Part 0: quick wins (branch `perf-part0`)
 

@@ -128,7 +128,7 @@ mod tests {
         // the regrows relocate particles in the cell grid the
         // translations then walk.
         for (name, component, temp) in all_potentials().into_iter().take(2) {
-            for (box_len, n, grid) in [(40.0, 300, true), (14.0, 25, false)] {
+            for (box_len, n, grid) in [(45.0, 300, true), (14.0, 25, false)] {
                 let what = format!("{name}, box {box_len}");
                 let mut s = ensemble(std::slice::from_ref(&component), &[&[n]], box_len, temp, 11);
                 let sys = &mut s.systems[0];

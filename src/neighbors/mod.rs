@@ -38,6 +38,7 @@
 //! radial histograms are kernels handed to these walks.
 //! `maintenance.rs` builds and updates the structures.
 
+use crate::system::Fixed;
 #[cfg(doc)]
 use crate::system::System;
 
@@ -113,11 +114,11 @@ pub struct VerletList {
     pub(crate) cell_next: Vec<i32>,
     pub(crate) cell_prev: Vec<i32>,
     pub(crate) particle_cell: Vec<u32>,
-    /// The reference position of every particle in SoA layout: its
-    /// position at the rebuild, or at its insertion or relocation since,
-    /// divided by the net linear scale of the accepted volume moves at
-    /// that time. The drift counters are measured from it (scaled back).
-    rebuild_positions: Vec<f64>,
+    /// The reference position of every particle as a lattice point: its
+    /// position at the rebuild, or at its insertion or relocation since.
+    /// A volume move keeps the lattice points, so the drift counters
+    /// measure from it at the current spacing.
+    rebuild_positions: Vec<[Fixed; 3]>,
 }
 
 impl Default for VerletList {

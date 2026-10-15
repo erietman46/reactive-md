@@ -160,9 +160,11 @@ pub fn jitter(ens: &mut Ensemble, rng: &mut Mt, amp: f64) {
     let bl = ens.systems[0].box_.length();
     for i in 0..ens.systems[0].npart() {
         let mut p = ens.systems[0].particles.get_mut(i);
-        for (c, bl) in p.position_mut().iter_mut().zip(bl) {
+        let mut x = p.position();
+        for (c, bl) in x.iter_mut().zip(bl) {
             *c = (*c + (rng.random::<f64>() - 0.5) * amp).rem_euclid(bl);
         }
+        p.set_position(x);
     }
     ens.systems[0].invalidate_neighbor_list();
     ens.systems[0].reset_energy();

@@ -5,8 +5,35 @@
 use super::{
     MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_particle,
 };
-use crate::system::System;
-use crate::system::distance2;
+use crate::system::{Fixed, ParticleStore, System, fixed_distance2};
+
+/// The positions of a box as the lists see them: the lattice points of
+/// the store, their spacing and the box edges.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Lattice<'a> {
+    pub(crate) points: &'a [[Fixed; 3]],
+    pub(crate) spacing: [f64; 3],
+    pub(crate) bl: [f64; 3],
+}
+
+impl<'a> Lattice<'a> {
+    /// The lattice of the particles `particles` in a box of edges `bl`.
+    fn of(particles: &'a ParticleStore, bl: [f64; 3]) -> Lattice<'a> {
+        Lattice {
+            points: particles.fixed_positions(),
+            spacing: particles.spacing(),
+            bl,
+        }
+    }
+
+    /// The Cartesian position of particle `i` (the cell grid takes the
+    /// Cartesian positions the walks probe at).
+    fn cartesian(&self, i: usize) -> [f64; 3] {
+        std::array::from_fn(|k| {
+            crate::system::from_lattice(self.points[i][k], self.spacing[k], self.bl[k].next_down())
+        })
+    }
+}
 
 impl System {
     /// The pair-list policy `(radius, threshold)`: the skin policy of a
@@ -50,31 +77,29 @@ impl System {
         if self.max_walk_level == WalkLevel::FullScan {
             return;
         }
-        let bl = self.box_.length();
         // Molecular dynamics walks only pairs: half lists.
         let half = self.md_skin.is_some();
         let policy = self.list_policy(self.max_cutoff(), delta);
-        self.verlet
-            .ensure(self.particles.positions(), bl, policy, half);
+        let lattice = Lattice::of(&self.particles, self.box_.length());
+        self.verlet.ensure(lattice, policy, half);
         if let Some(pen) = self.coordination {
             let policy = self.list_policy(pen.switch_cutoff, delta);
-            self.verlet_coord
-                .ensure(self.particles.positions(), bl, policy, half);
+            self.verlet_coord.ensure(lattice, policy, half);
         }
     }
 
     /// Apply `f` to every list this system keeps.
-    fn for_each_list(&mut self, mut f: impl FnMut(&mut VerletList, &[[f64; 3]], [f64; 3])) {
-        let bl = self.box_.length();
-        f(&mut self.verlet, self.particles.positions(), bl);
+    fn for_each_list(&mut self, mut f: impl FnMut(&mut VerletList, Lattice<'_>)) {
+        let lattice = Lattice::of(&self.particles, self.box_.length());
+        f(&mut self.verlet, lattice);
         if self.coordination.is_some() {
-            f(&mut self.verlet_coord, self.particles.positions(), bl);
+            f(&mut self.verlet_coord, lattice);
         }
     }
 
     /// Mark the lists and grids for a rebuild (a new configuration).
     pub fn invalidate_neighbor_list(&mut self) {
-        self.for_each_list(|v, _, _| v.invalidate());
+        self.for_each_list(|v, _| v.invalidate());
     }
 
     /// Set the largest drift counter to the largest net displacement
@@ -88,22 +113,18 @@ impl System {
     /// changed: its drift counter becomes its net displacement (see
     /// [`VerletList::note_accepted_move`]).
     pub fn note_accepted_move(&mut self, index: usize) {
-        self.for_each_list(|v, positions, bl| {
-            v.note_accepted_move(index, positions[index], bl);
-        });
+        self.for_each_list(|v, lattice| v.note_accepted_move(index, lattice));
     }
 
     /// Fold the accepted relocation of particle `index` (a regrow: its
     /// new position already set) into the lists.
     pub fn note_relocated(&mut self, index: usize) {
-        self.for_each_list(|v, positions, bl| {
-            v.note_relocated(index, positions[index], bl);
-        });
+        self.for_each_list(|v, lattice| v.note_relocated(index, lattice));
     }
 
     /// Record an accepted volume move of linear scale `scale`.
     pub fn note_volume_accepted(&mut self, scale: f64) {
-        self.for_each_list(|v, _, _| v.note_volume_accepted(scale));
+        self.for_each_list(|v, _| v.note_volume_accepted(scale));
     }
 
     /// Fold the just-appended last particle into the lists.
@@ -114,7 +135,7 @@ impl System {
     /// Fold the removal of particle `index` (the last particle moved
     /// into its slot) into the lists.
     pub(crate) fn note_removed(&mut self, index: usize) {
-        self.for_each_list(|v, _, _| v.note_removed(index));
+        self.for_each_list(|v, _| v.note_removed(index));
     }
 }
 
@@ -153,9 +174,9 @@ impl VerletList {
     /// when the list sphere covers more than [`MAX_LIST_FRACTION`] of
     /// the box. A dirty list alone does not rebuild: the grid serves
     /// until the budget is spent.
-    pub fn ensure(&mut self, positions: &[[f64; 3]], bl: [f64; 3], policy: (f64, f64), half: bool) {
+    pub(crate) fn ensure(&mut self, lattice: Lattice<'_>, policy: (f64, f64), half: bool) {
         let (radius, threshold) = policy;
-        let volume: f64 = bl.iter().product();
+        let volume: f64 = lattice.bl.iter().product();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
         if fraction > MAX_LIST_FRACTION {
             self.invalidate();
@@ -164,7 +185,7 @@ impl VerletList {
         let other_layout = (self.radius - radius).abs() > 1e-12 || self.half != half;
         if !self.grid_valid || !self.is_fresh() || other_layout {
             self.half = half;
-            self.rebuild(positions, bl, radius, threshold);
+            self.rebuild(lattice, radius, threshold);
         }
     }
 
@@ -174,22 +195,20 @@ impl VerletList {
         self.grid_valid = false;
     }
 
-    /// Set the drift counter of particle `index`, now at `position`, to
-    /// its minimum-image net displacement from its reference position
-    /// (rescaled by the accepted volume moves since the rebuild), and
-    /// raise the largest counter to it. The largest counter never falls
+    /// Set the drift counter of particle `index` to its minimum-image net
+    /// displacement from its reference position (at the current spacing:
+    /// a volume move keeps the lattice points), and raise the largest
+    /// counter to it. The largest counter never falls
     /// between rebuilds: a rejected hybrid move puts the positions back
     /// without telling the lists, so a counter can be lower than its
     /// particle's displacement until that particle moves again, while the
     /// largest counter still bounds every displacement.
-    pub fn note_accepted_move(&mut self, index: usize, position: [f64; 3], bl: [f64; 3]) {
-        let Some(r) = self.rebuild_positions.get(3 * index..3 * index + 3) else {
+    pub(crate) fn note_accepted_move(&mut self, index: usize, lattice: Lattice<'_>) {
+        let Some(&reference) = self.rebuild_positions.get(index) else {
             return;
         };
-        let s = self.volume_scale_since_rebuild;
-        let reference = [s * r[0], s * r[1], s * r[2]];
         if let Some(d) = self.displacement_since_rebuild.get_mut(index) {
-            *d = distance2(position, reference, bl).sqrt();
+            *d = fixed_distance2(lattice.points[index], reference, lattice.spacing).sqrt();
             self.displacement_max = self.displacement_max.max(*d);
         }
     }
@@ -205,21 +224,18 @@ impl VerletList {
     /// per-particle counters keep their values. The pass compares
     /// squared distances: square roots are taken of the maximum and of a
     /// displacement past the threshold.
-    pub fn note_net_drift(&mut self, positions: &[[f64; 3]], bl: [f64; 3]) {
+    pub(crate) fn note_net_drift(&mut self, lattice: Lattice<'_>) {
         if !self.grid_valid {
             return;
         }
-        debug_assert_eq!(self.rebuild_positions.len(), 3 * positions.len());
+        debug_assert_eq!(self.rebuild_positions.len(), lattice.points.len());
         // Only a displacement past `threshold^2` is tested for staleness
         // (one square root each); the others only enter the maximum, whose
         // square root is the largest displacement (the root is monotone).
         let threshold2 = self.threshold * self.threshold;
         let mut max2 = 0.0_f64;
-        for (&position, r) in positions
-            .iter()
-            .zip(self.rebuild_positions.as_chunks::<3>().0)
-        {
-            let d2 = distance2(position, *r, bl);
+        for (&q, &r) in lattice.points.iter().zip(&self.rebuild_positions) {
+            let d2 = fixed_distance2(q, r, lattice.spacing);
             max2 = max2.max(d2);
             if d2 > threshold2 {
                 self.displacement_max = d2.sqrt();
@@ -245,8 +261,8 @@ impl VerletList {
 
     /// Rebuild grid and list for `(radius, threshold)`. The buffers are
     /// reused: after the first rebuilds this allocates nothing.
-    fn rebuild(&mut self, positions: &[[f64; 3]], bl: [f64; 3], radius: f64, threshold: f64) {
-        let n = positions.len();
+    fn rebuild(&mut self, lattice: Lattice<'_>, radius: f64, threshold: f64) {
+        let (n, bl) = (lattice.points.len(), lattice.bl);
         self.valid = true;
         self.grid_valid = true;
         self.radius = radius;
@@ -280,12 +296,11 @@ impl VerletList {
         self.cell_prev.clear();
         self.particle_cell.clear();
         self.rebuild_positions.clear();
-        for (i, &position) in positions.iter().enumerate() {
+        for i in 0..n {
             self.push_cell_slot();
-            self.link(i, self.cell_index(position, bl));
+            self.link(i, self.cell_index(lattice.cartesian(i), bl));
         }
-        self.rebuild_positions
-            .extend_from_slice(positions.as_flattened());
+        self.rebuild_positions.extend_from_slice(lattice.points);
 
         // The list: every pair within the radius (a half list: `j > i`
         // only), from the stencil where it pays, else from one
@@ -294,12 +309,14 @@ impl VerletList {
         let mut offsets = std::mem::take(&mut self.offsets);
         neighbors.clear();
         offsets.clear();
-        let soa = &self.rebuild_positions;
-        let at = |k: usize| [soa[3 * k], soa[3 * k + 1], soa[3 * k + 2]];
+        let points = lattice.points;
+        let s = lattice.spacing;
         let radius2 = radius * radius;
         let half = self.half;
         let push = |neighbors: &mut Vec<u32>, i: usize, j: usize| {
-            if (if half { j > i } else { j != i }) && distance2(at(j), at(i), bl) < radius2 {
+            if (if half { j > i } else { j != i })
+                && fixed_distance2(points[j], points[i], s) < radius2
+            {
                 neighbors.push(j as u32);
             }
         };
@@ -307,7 +324,7 @@ impl VerletList {
         for i in 0..n {
             offsets.push(neighbors.len() as u32);
             if use_stencil {
-                for_each_stencil_particle!(self, at(i), bl, |j| {
+                for_each_stencil_particle!(self, lattice.cartesian(i), bl, |j| {
                     push(&mut neighbors, i, j);
                 });
             } else {
@@ -323,40 +340,35 @@ impl VerletList {
 
     /// Push the just-appended last particle onto its cell chain (O(1))
     /// and dirty the list; its position is its reference.
-    pub fn note_inserted(&mut self, positions: &[[f64; 3]], bl: [f64; 3]) {
-        let n = positions.len();
+    pub(crate) fn note_inserted(&mut self, lattice: Lattice<'_>) {
+        let n = lattice.points.len();
         self.valid = false;
         if n == self.displacement_since_rebuild.len() + 1 {
             self.displacement_since_rebuild.push(0.0);
         }
-        if self.rebuild_positions.len() == 3 * (n - 1) {
-            let s = self.volume_scale_since_rebuild;
-            self.rebuild_positions
-                .extend(positions[n - 1].map(|x| x / s));
+        if self.rebuild_positions.len() == n - 1 {
+            self.rebuild_positions.push(lattice.points[n - 1]);
         }
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
         self.push_cell_slot();
-        self.link(n - 1, self.cell_index(positions[n - 1], bl));
+        self.link(n - 1, self.cell_index(lattice.cartesian(n - 1), lattice.bl));
     }
 
-    /// Move particle `index`, now at `position`, from its chain to the
+    /// Move particle `index`, at its new position, from its chain to the
     /// chain of its new cell (O(1)) and dirty the list: its list entries
     /// hold the neighbors of the old position. Its new position is its
     /// reference, its drift counter 0.
-    pub fn note_relocated(&mut self, index: usize, position: [f64; 3], bl: [f64; 3]) {
+    pub(crate) fn note_relocated(&mut self, index: usize, lattice: Lattice<'_>) {
         self.valid = false;
         if !self.grid_valid || self.cell_nc[0] == 0 {
             return;
         }
         self.unlink(index);
-        self.link(index, self.cell_index(position, bl));
-        let s = self.volume_scale_since_rebuild;
-        if let Some(r) = self.rebuild_positions.get_mut(3 * index..3 * index + 3) {
-            for (r, x) in r.iter_mut().zip(position) {
-                *r = x / s;
-            }
+        self.link(index, self.cell_index(lattice.cartesian(index), lattice.bl));
+        if let Some(r) = self.rebuild_positions.get_mut(index) {
+            *r = lattice.points[index];
         }
         if let Some(d) = self.displacement_since_rebuild.get_mut(index) {
             *d = 0.0;
@@ -371,12 +383,8 @@ impl VerletList {
         if index < self.displacement_since_rebuild.len() {
             self.displacement_since_rebuild.swap_remove(index);
         }
-        let references = self.rebuild_positions.len() / 3;
-        if index < references {
-            let last = references - 1;
-            self.rebuild_positions
-                .copy_within(3 * last..3 * last + 3, 3 * index);
-            self.rebuild_positions.truncate(3 * last);
+        if index < self.rebuild_positions.len() {
+            self.rebuild_positions.swap_remove(index);
         }
         let n = self.cell_next.len();
         if !self.grid_valid || n == 0 || self.cell_nc[0] == 0 {

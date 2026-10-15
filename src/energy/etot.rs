@@ -211,7 +211,10 @@ mod tests {
         let mut s = ensemble(&[lj()], &[&[8]], 8.0, 1.0, 5);
         // Jitter the lattice so not all distances are the same.
         for i in 0..s.systems[0].npart() {
-            s.systems[0].particles.get_mut(i).position_mut()[0] += 0.13 * (i as f64 % 3.0) - 0.1;
+            let mut p = s.systems[0].particles.get_mut(i);
+            let mut x = p.position();
+            x[0] += 0.13 * (i as f64 % 3.0) - 0.1;
+            p.set_position(x);
         }
         let (vir_tot, upot_tot) = s.systems[0].etot(1.0, WalkMode::FullScan);
         let mut sum_u = 0.0;
@@ -331,8 +334,7 @@ mod tests {
         let scale = 0.97;
         for _ in 0..40 {
             let sys = &mut ens.systems[0];
-            sys.particles.scale_positions(scale);
-            sys.box_.scale(scale);
+            sys.set_box_length(sys.box_.length().map(|l| l * scale));
             // The total energy of the rescaled configuration, list vs
             // exact: the serviceability bound decides which tier
             // runs, the answer must not care.

@@ -13,7 +13,7 @@
 
 use crate::neighbors::{ListKind, VerletList, WalkLevel, WalkMode, walk_pairs};
 use crate::potentials::{Kernels, LjKernel, MorseKernel, WfKernel};
-use crate::system::{System, displacement};
+use crate::system::{Fixed, System, displacement, fixed_displacement};
 
 /// A pair kernel with forces, by its concrete type: [`list_forces`] is
 /// compiled once per type, with the kernel inlined into its pair loop.
@@ -88,12 +88,12 @@ impl System {
             return None;
         }
         let list = &self.verlet;
-        let positions = self.particles.positions();
+        let positions = self.particles.fixed_positions();
         let species = self.particles.species_ids();
         // Equal lengths, asserted once per pass: the bounds check of
         // `positions[j]` in `list_forces` covers `species[j]`.
         assert_eq!(species.len(), positions.len(), "one species per particle");
-        let bl = self.box_.length();
+        let spacing = self.particles.spacing();
         let n = self.pair_potentials.nspecies();
         macro_rules! typed {
             ($kernels:expr) => {{
@@ -102,9 +102,9 @@ impl System {
                     let only = kernels[0];
                     let row_of = |_: usize| move |_: usize| only;
                     if list.half {
-                        list_forces::<true, _, _>(list, positions, bl, rc2, forces, row_of)
+                        list_forces::<true, _, _>(list, positions, spacing, rc2, forces, row_of)
                     } else {
-                        list_forces::<false, _, _>(list, positions, bl, rc2, forces, row_of)
+                        list_forces::<false, _, _>(list, positions, spacing, rc2, forces, row_of)
                     }
                 } else {
                     let row_of = |i: usize| {
@@ -112,9 +112,9 @@ impl System {
                         move |j: usize| row[species[j] as usize]
                     };
                     if list.half {
-                        list_forces::<true, _, _>(list, positions, bl, rc2, forces, row_of)
+                        list_forces::<true, _, _>(list, positions, spacing, rc2, forces, row_of)
                     } else {
-                        list_forces::<false, _, _>(list, positions, bl, rc2, forces, row_of)
+                        list_forces::<false, _, _>(list, positions, spacing, rc2, forces, row_of)
                     }
                 }
             }};
@@ -163,7 +163,9 @@ impl System {
 }
 
 /// The forces of every pair of the Verlet list `list` within `rc2`,
-/// added to `forces`, and the sums `(vir, upot)` of those pairs.
+/// added to `forces`, and the sums `(vir, upot)` of those pairs; the
+/// positions are lattice points of the spacing `spacing`, and the
+/// minimum image takes no branch ([`fixed_displacement`]).
 /// `row_of(i)` is the kernel lookup of the neighbors of `i`: its result
 /// maps `j` to the kernel of the pair `(i, j)`, a copy (with one
 /// species, the same copy for the whole pass). `HALF`: the list holds
@@ -176,8 +178,8 @@ impl System {
 /// When `forces` and `positions` differ in length.
 fn list_forces<const HALF: bool, K: ForceKernel, R: Fn(usize) -> K>(
     list: &VerletList,
-    positions: &[[f64; 3]],
-    bl: [f64; 3],
+    positions: &[[Fixed; 3]],
+    spacing: [f64; 3],
     rc2: f64,
     forces: &mut [[f64; 3]],
     row_of: impl Fn(usize) -> R,
@@ -195,7 +197,7 @@ fn list_forces<const HALF: bool, K: ForceKernel, R: Fn(usize) -> K>(
             if HALF || j > i {
                 // As in `forces_on_walk`: the kernel takes r^2 and the
                 // force on i is the coefficient times r_vec.
-                let r_vec = displacement(pi, positions[j], bl);
+                let r_vec = fixed_displacement(pi, positions[j], spacing);
                 let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
                 if r2 < rc2 {
                     let (c, dvir, dupot) = kernel_of(j).forces_virial_energy(r2);
@@ -269,7 +271,6 @@ mod tests {
             let sys = &mut s.systems[0];
             sys.compute_forces();
             let f = sys.particles.forces().to_vec();
-            let bl = sys.box_.length();
             let h = 1.0e-5;
             for i in [0, 17, 40, 63] {
                 for k in 0..3 {
@@ -278,7 +279,7 @@ mod tests {
                     let mut energy = |x: f64| {
                         let mut p = probe.particles.get(i).position();
                         p[k] = x;
-                        probe.particles.get_mut(i).move_to(p, bl);
+                        probe.particles.get_mut(i).move_to(p);
                         probe.etot(1.0, crate::neighbors::WalkMode::FullScan).1
                     };
                     let gradient = (energy(at[k] + h) - energy(at[k] - h)) / (2.0 * h);

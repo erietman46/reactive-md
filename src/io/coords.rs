@@ -99,7 +99,7 @@ pub struct CoordinateBox {
     /// The box crossings of every particle (the `image` of a particle),
     /// carried by the `final_state` of `output.h5` (`None`: the file
     /// starts from the wrapped positions).
-    pub images: Option<Vec<[i32; 3]>>,
+    pub images: Option<Vec<[isize; 3]>>,
 }
 
 /// Read one box (the cell must be rectangular).

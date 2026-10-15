@@ -42,9 +42,82 @@ pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
     d
 }
 
+/// The integer of a fixed-point coordinate. A coordinate on a box edge
+/// `L` is a lattice point `q`, the position `q L / 2^BITS` (`BITS` the
+/// width of the type) in `[0, L)`: a wrap into the box is the overflow
+/// of the integer arithmetic ([`drift_lattice`]) and the minimum image
+/// the wrapping difference read as signed ([`fixed_displacement`]).
+pub type Fixed = usize;
+
+/// `2^BITS`, the number of lattice points along a box edge.
+const LATTICE_POINTS: f64 = Fixed::MAX as f64 + 1.0;
+
+/// The lattice spacing `L / 2^BITS` per axis of a box of edges `bl`
+/// (exact: a power-of-two scaling).
+pub fn lattice_spacing(bl: [f64; 3]) -> [f64; 3] {
+    bl.map(|l| l / LATTICE_POINTS)
+}
+
+/// The lattice point of the Cartesian coordinate `x` on an edge `l`, with
+/// the whole boxes `k` it lies from the primary one: `x = (q / 2^BITS +
+/// k) l`. No branch: the floor splits off the boxes, the remainder `x -
+/// k l` is exact for the first boxes (as the remainder of `rem_euclid`),
+/// and the conversion of its fraction saturates (a remainder rounded to
+/// just below 0 gives 0, one rounded up to `l` the last lattice point).
+#[inline]
+pub fn to_lattice(x: f64, l: f64) -> (Fixed, isize) {
+    let k = (x / l).floor();
+    let r = x - k * l;
+    (((r / l) * LATTICE_POINTS) as Fixed, k as isize)
+}
+
+/// The Cartesian coordinate of the lattice point `q` at the spacing `s`
+/// on an edge whose largest coordinate below it is `top`
+/// (`l.next_down()`): the last lattice points round to the edge itself
+/// in `f64`, and the minimum keeps them inside, without a branch.
+#[inline]
+pub fn from_lattice(q: Fixed, s: f64, top: f64) -> f64 {
+    (q as f64 * s).min(top)
+}
+
+/// Move the lattice point `q` with its image count `image` by `dx` along
+/// an edge `l` of spacing `s` (`inv_l = 1 / l`, `inv_s = 1 / s`), without
+/// a branch. The `k` whole boxes in `dx` go to the image; the rest, at
+/// most half a box, is rounded to the lattice (ties to even, so `-dx`
+/// undoes `dx` exactly) and added in `i128`, whose high bits are the
+/// carry into the image. For a step shorter than half a box `k = 0` and
+/// the rest is `dx` exactly.
+#[inline]
+pub fn drift_lattice(q: &mut Fixed, image: &mut isize, dx: f64, l: f64, inv_l: f64, inv_s: f64) {
+    let k = (dx * inv_l).round_ties_even();
+    let dq = ((dx - k * l) * inv_s).round_ties_even() as isize;
+    let sum = *q as i128 + dq as i128;
+    *q = sum as Fixed;
+    *image = image
+        .saturating_add(k as isize)
+        .saturating_add((sum >> Fixed::BITS) as isize);
+}
+
+/// The minimum-image displacement `a - b` of two lattice points at the
+/// spacing `s`, without a compare or branch: the wrapping difference read
+/// as signed is exact and lies in half a box either way; per axis one
+/// subtraction, one conversion and one product.
+#[inline]
+pub fn fixed_displacement(a: [Fixed; 3], b: [Fixed; 3], s: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|k| a[k].wrapping_sub(b[k]) as isize as f64 * s[k])
+}
+
+/// The minimum-image distance squared of two lattice points (the length
+/// squared of [`fixed_displacement`]).
+#[inline]
+pub fn fixed_distance2(a: [Fixed; 3], b: [Fixed; 3], s: [f64; 3]) -> f64 {
+    let d = fixed_displacement(a, b, s);
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+}
+
 /// Wrap `position` into the primary box `[0, bl)`, adding the crossings
 /// to `image`: `position + bl * image` is unchanged.
-pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [i32; 3], bl: [f64; 3]) {
+pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [isize; 3], bl: [f64; 3]) {
     for ((x, img), bl) in position.iter_mut().zip(image.iter_mut()).zip(bl) {
         // A coordinate inside the box stays, with its image count: the
         // common case of a time step, without the remainder and the
@@ -60,7 +133,7 @@ pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [i32; 3], bl: [f64; 3]
         // Saturating: a blown-up trajectory (a hybrid MC trial at far too
         // large a time step, rejected and restored afterwards) must not
         // overflow the count.
-        *img = img.saturating_add(((*x - w) / bl).round() as i32);
+        *img = img.saturating_add(((*x - w) / bl).round() as isize);
         *x = w;
     }
 }
@@ -94,13 +167,8 @@ impl SimulationBox {
     }
 
     /// Set the edges to `length` in Angstrom.
-    pub fn set_length(&mut self, length: [f64; 3]) {
+    pub(super) fn set_length(&mut self, length: [f64; 3]) {
         self.length = length;
-    }
-
-    /// Scale every edge by `factor` (an isotropic volume change).
-    pub fn scale(&mut self, factor: f64) {
-        self.length = self.length.map(|l| l * factor);
     }
 }
 
@@ -113,8 +181,6 @@ mod tests {
         let mut b = SimulationBox::new([8.0, 9.0, 10.0]);
         assert_eq!(b.length(), [8.0, 9.0, 10.0]);
         assert_eq!((b.volume(), b.min_length()), (720.0, 8.0));
-        b.scale(0.5);
-        assert_eq!(b.length(), [4.0, 4.5, 5.0]);
         b.set_length([9.0; 3]);
         assert_eq!(b.volume(), 729.0);
     }
@@ -162,7 +228,7 @@ mod tests {
                 position[0]
             );
             assert!(
-                (position[0] + bl * f64::from(image[0]) - before).abs() < 1e-12,
+                (position[0] + bl * image[0] as f64 - before).abs() < 1e-12,
                 "{x}"
             );
             assert_eq!((position[1], image[1]), (0.5, 0));
@@ -190,5 +256,99 @@ mod tests {
                 .sum::<f64>(),
             distance2(a, b, [bl; 3])
         );
+    }
+
+    #[test]
+    fn lattice_points_split_off_the_whole_boxes() {
+        // A coordinate inside the box is its lattice point to a spacing;
+        // one outside also gives the whole boxes it lies away.
+        let l = 7.3;
+        let (s, top) = (lattice_spacing([l; 3])[0], l.next_down());
+        for x in [
+            0.0,
+            1e-30,
+            1.2,
+            3.65,
+            l - 1e-12,
+            l,
+            l + 0.4,
+            3.7 * l,
+            -1e-17,
+            -0.3,
+            -l,
+            -2.5 * l,
+        ] {
+            let (q, k) = to_lattice(x, l);
+            let back = from_lattice(q, s, top) + k as f64 * l;
+            assert!((back - x).abs() < 1e-12 * l, "{x}: {back}");
+            assert!((0.0..l).contains(&from_lattice(q, s, top)), "{x}");
+        }
+        // The coordinates of the first boxes come back exactly, as with
+        // `rem_euclid`.
+        let (s10, top10) = (lattice_spacing([10.0; 3])[0], 10.0_f64.next_down());
+        for (x, wrapped, boxes) in [(12.0, 2.0, 1), (-1.0, 9.0, -1), (25.5, 5.5, 2)] {
+            let (q, k) = to_lattice(x, 10.0);
+            assert_eq!((from_lattice(q, s10, top10), k), (wrapped, boxes), "{x}");
+        }
+        // A quarter of an 8 A edge is the lattice point 2^(BITS - 2).
+        assert_eq!(to_lattice(2.0, 8.0), (1 << (Fixed::BITS - 2), 0));
+        assert_eq!(to_lattice(-6.0, 8.0), (1 << (Fixed::BITS - 2), -1));
+    }
+
+    #[test]
+    fn the_lattice_drift_wraps_by_overflow_and_reverses_exactly() {
+        // Steps within the box, across a face either way, of almost half
+        // a box and of several boxes: the unwrapped coordinate moves by
+        // the step, and the opposite step restores lattice point and
+        // image bit for bit.
+        let l = 7.3;
+        let s = lattice_spacing([l; 3])[0];
+        let (inv_l, inv_s) = (1.0 / l, 1.0 / s);
+        let unwrapped =
+            |q: Fixed, image: isize| from_lattice(q, s, l.next_down()) + image as f64 * l;
+        for x in [0.0, 1e-9, 3.0, l - 1e-9] {
+            for dx in [
+                0.01,
+                -0.01,
+                0.37,
+                -2.9,
+                0.49 * l,
+                -0.49 * l,
+                2.7 * l,
+                -3.2 * l,
+            ] {
+                let (q0, _) = to_lattice(x, l);
+                let (mut q, mut image) = (q0, 4);
+                drift_lattice(&mut q, &mut image, dx, l, inv_l, inv_s);
+                let moved = unwrapped(q, image) - unwrapped(q0, 4);
+                assert!((moved - dx).abs() < 1e-12 * l, "{x} {dx}: {moved}");
+                drift_lattice(&mut q, &mut image, -dx, l, inv_l, inv_s);
+                assert_eq!((q, image), (q0, 4), "{x} {dx}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_fixed_minimum_image_matches_the_nearest_image() {
+        // Lattice points across a cuboid box: the integer difference read
+        // as signed is the displacement of `displacement`.
+        let bl = [9.0, 12.5, 7.3];
+        let s = lattice_spacing(bl);
+        let xs = [0.0, 0.3, 4.4, 4.6, 6.9, 8.99];
+        for &a in &xs {
+            for &b in &xs {
+                let pa = [a, a * 1.3, a * 0.7];
+                let pb = [b, b * 1.2, b * 0.8];
+                let qa = std::array::from_fn(|k| to_lattice(pa[k], bl[k]).0);
+                let qb = std::array::from_fn(|k| to_lattice(pb[k], bl[k]).0);
+                let fixed = fixed_displacement(qa, qb, s);
+                let float = displacement(pa, pb, bl);
+                for k in 0..3 {
+                    assert!((fixed[k] - float[k]).abs() < 1e-12, "{pa:?} {pb:?}");
+                }
+                let d2 = fixed_distance2(qa, qb, s);
+                assert!((d2 - distance2(pa, pb, bl)).abs() < 1e-11);
+            }
+        }
     }
 }

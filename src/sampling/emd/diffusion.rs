@@ -155,7 +155,6 @@ mod tests {
         let mut d = Diffusion::new(&ens, 2, 4, 5.0);
         for _ in 0..samples {
             d.sample(&ens);
-            let bl = ens.systems[0].box_.length();
             for i in 0..ens.systems[0].npart() {
                 let mut p = ens.systems[0].particles.get_mut(i);
                 let step = if p.species() == 0 {
@@ -167,7 +166,7 @@ mod tests {
                 for (x, dx) in position.iter_mut().zip(step) {
                     *x += dx;
                 }
-                p.move_to(position, bl);
+                p.move_to(position);
             }
         }
         (d, ens)

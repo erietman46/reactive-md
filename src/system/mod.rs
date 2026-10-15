@@ -25,7 +25,10 @@ pub mod testing;
 pub use ensemble::{Configuration, Ensemble};
 pub use particle::{Component, FracParticle, Particle};
 pub use particle_store::{ParticleMut, ParticleRef, ParticleStore};
-pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
+pub use simulation_box::{
+    Fixed, SimulationBox, displacement, distance, distance2, fixed_displacement, fixed_distance2,
+    from_lattice, wrap_into_box,
+};
 
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
@@ -105,10 +108,11 @@ pub struct System {
     pub volume_change: TrialMove,
 }
 
-/// The box and positions of a system before a volume change.
+/// The box of a system and the positions of its fractional molecules
+/// before a volume change (the whole particles are fractions of the box
+/// and need no copy).
 pub struct Snapshot {
     length: [f64; 3],
-    positions: Vec<[f64; 3]>,
     fractional: Vec<[f64; 3]>,
 }
 
@@ -120,7 +124,7 @@ impl System {
         System {
             id,
             box_: SimulationBox::new(length),
-            particles: ParticleStore::new(),
+            particles: ParticleStore::new(length),
             fractional: Vec::new(),
             pair_potentials: PairTable::new(components),
             verlet: VerletList::default(),
@@ -210,16 +214,17 @@ impl System {
             .fold(0.0, f64::max)
     }
 
-    /// Wrap every position into the box, counting the crossings in the
-    /// images (a configuration read from disk).
-    pub fn wrap_positions(&mut self) {
-        let bl = self.box_.length();
-        self.particles.wrap_positions(bl);
+    /// Set the box edges to `length`: the box and the store, whose
+    /// lattice points stay, so the whole particles scale with the box.
+    pub fn set_box_length(&mut self, length: [f64; 3]) {
+        self.box_.set_length(length);
+        self.particles.set_box(length);
     }
 
     /// Scale the box to `volume` and the positions with it, keeping the
-    /// shape (every edge scales by the same factor); returns the linear
-    /// scale and the state before, for [`System::restore`].
+    /// shape (every edge scales by the same factor; the whole particles
+    /// keep their lattice points); returns the linear scale and the state
+    /// before, for [`System::restore`].
     ///
     /// # Panics
     ///
@@ -237,15 +242,13 @@ impl System {
         );
         let before = Snapshot {
             length: self.box_.length(),
-            positions: self.particles.save_positions(),
             fractional: self
                 .fractional
                 .iter()
                 .map(|f| f.particle.position)
                 .collect(),
         };
-        self.box_.scale(scale);
-        self.particles.scale_positions(scale);
+        self.set_box_length(self.box_.length().map(|l| l * scale));
         for f in &mut self.fractional {
             for c in &mut f.particle.position {
                 *c *= scale;
@@ -256,8 +259,7 @@ impl System {
 
     /// Undo a [`System::rescale`].
     pub fn restore(&mut self, before: Snapshot) {
-        self.box_.set_length(before.length);
-        self.particles.restore_positions(&before.positions);
+        self.set_box_length(before.length);
         for (f, position) in self.fractional.iter_mut().zip(before.fractional) {
             f.particle.position = position;
         }
@@ -298,10 +300,9 @@ mod tests {
     }
 
     #[test]
-    fn wrap_positions_keeps_the_unwrapped_positions() {
+    fn an_added_particle_is_wrapped_keeping_its_unwrapped_position() {
         let mut s = System::new(0, [10.0; 3], &[lj()]);
         s.add_particle(lj().make_particle([-1.0, 12.0, 5.0], 0));
-        s.wrap_positions();
         let p = s.particles.get(0);
         assert_eq!((p.position(), p.image()), ([9.0, 2.0, 5.0], [-1, 1, 0]));
         assert_eq!(p.unwrapped([10.0; 3]), [-1.0, 12.0, 5.0]);

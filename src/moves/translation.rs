@@ -58,7 +58,7 @@ impl Ensemble {
         b: usize,
         old: [f64; 3],
         delta: f64,
-    ) -> ([f64; 3], f64, [i32; 3]) {
+    ) -> ([f64; 3], f64, [isize; 3]) {
         let d = [0; 3].map(|_| (2.0 * self.random() - 1.0) * delta);
         let mut new = [old[0] + d[0], old[1] + d[1], old[2] + d[2]];
         let mut crossings = [0; 3];

@@ -24,7 +24,7 @@ impl System {
     pub fn nve_verlet_step(&mut self, dt: f64) {
         // The half kick and the drift; `step` is the largest per-axis
         // drift of this time step.
-        let step = self.particles.kick_drift(dt, self.box_.length());
+        let step = self.particles.kick_drift(dt);
         if self.md_skin.is_some() {
             self.note_net_drift();
         } else {

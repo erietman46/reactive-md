@@ -87,7 +87,7 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
             Dataset::read_i64,
         )?
         .into_iter()
-        .map(|i| i.map(|k| k as i32))
+        .map(|i| i.map(|k| k as isize))
         .collect();
         // The velocities of a molecular dynamics run: absent in the file
         // of a MonteCarlo run, an error when present but unreadable or

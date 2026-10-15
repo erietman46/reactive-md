@@ -59,7 +59,6 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
     let xi = escale.sqrt();
     // The acceleration of the slab's centre of mass.
     let a_cm = force.map(|f| units::acceleration(f, mass));
-    let bl = sys.box_.length();
     let dt3 = dt * dt * dt;
     for &i in &members {
         let mut p = sys.particles.get_mut(i);
@@ -75,7 +74,7 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
             v[k] = vcm[k] + xi * (v[k] - vcm[k]);
         }
         p.set_velocity(v);
-        p.move_to(x, bl);
+        p.move_to(x);
         sys.note_accepted_move(i);
     }
 }

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::system::testing::*;
-use crate::system::{Ensemble, System, distance2};
+use crate::system::{Ensemble, System, distance2, fixed_distance2};
 use rand::RngExt;
 use rand_mt::Mt;
 
@@ -122,13 +122,12 @@ fn the_md_skin_rebuilds_on_the_net_displacement() {
     let rebuilds = sys.verlet.rebuilds;
     // A particle rattling 0.9 A back and forth: its path grows far past
     // the threshold of 1 A, its net displacement never does.
-    let bl = sys.box_.length();
     for k in 0..50 {
         let shift = if k % 2 == 0 { 0.9 } else { -0.9 };
         let mut p = sys.particles.get_mut(0);
         let mut x = p.position();
         x[0] += shift;
-        p.move_to(x, bl);
+        p.move_to(x);
         sys.note_net_drift();
         sys.ensure_neighbor_list(0.0);
         assert_eq!(sys.verlet.rebuilds, rebuilds, "rattle {k}");
@@ -137,7 +136,7 @@ fn the_md_skin_rebuilds_on_the_net_displacement() {
     let mut p = sys.particles.get_mut(0);
     let mut x = p.position();
     x[0] += 1.1;
-    p.move_to(x, bl);
+    p.move_to(x);
     sys.note_net_drift();
     sys.ensure_neighbor_list(0.0);
     assert_eq!(sys.verlet.rebuilds, rebuilds + 1);
@@ -156,19 +155,19 @@ fn the_net_drift_is_the_largest_displacement_until_one_spends_the_skin() {
     sys.md_skin = Some(MD_SKIN);
     sys.ensure_neighbor_list(0.0);
     let rebuilds = sys.verlet.rebuilds;
-    let start = sys.particles.save_positions();
-    let bl = sys.box_.length();
+    let start = sys.particles.fixed_positions().to_vec();
     let mut rng = Mt::new(5);
     for i in 0..sys.npart() {
         let mut p = sys.particles.get_mut(i);
         let x = p.position().map(|c| c + rng.random::<f64>() - 0.5);
-        p.move_to(x, bl);
+        p.move_to(x);
     }
     sys.note_net_drift();
+    let spacing = sys.particles.spacing();
     let largest = start
         .iter()
-        .zip(sys.particles.positions())
-        .map(|(&a, &b)| distance2(a, b, bl).sqrt())
+        .zip(sys.particles.fixed_positions())
+        .map(|(&a, &b)| fixed_distance2(a, b, spacing).sqrt())
         .fold(0.0, f64::max);
     assert!(largest > 0.5 && largest < 1.0, "{largest}");
     assert_eq!(sys.verlet.displacement_max, largest);
@@ -177,7 +176,7 @@ fn the_net_drift_is_the_largest_displacement_until_one_spends_the_skin() {
     let mut p = sys.particles.get_mut(100);
     let mut x = p.position();
     x[1] += 2.0;
-    p.move_to(x, bl);
+    p.move_to(x);
     sys.note_net_drift();
     assert!(!sys.verlet.is_fresh());
     sys.ensure_neighbor_list(0.0);
@@ -446,8 +445,9 @@ fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
 fn shift_x(sys: &mut System, i: usize, dx: f64) {
     let bl = sys.box_.length();
     let mut p = sys.particles.get_mut(i);
-    let x = &mut p.position_mut()[0];
-    *x = (*x + dx).rem_euclid(bl[0]);
+    let mut x = p.position();
+    x[0] = (x[0] + dx).rem_euclid(bl[0]);
+    p.set_position(x);
     sys.note_accepted_move(i);
 }
 
@@ -493,13 +493,13 @@ fn references_follow_insertions_removals_relocations_and_rescales() {
     sys.note_volume_accepted(0.9);
     sys.add_particle(component.make_particle([10.0, 11.0, 12.0], 0));
     let n = sys.npart();
-    assert_eq!(sys.verlet.rebuild_positions.len(), 3 * n);
+    assert_eq!(sys.verlet.rebuild_positions.len(), n);
     sys.note_accepted_move(n - 1);
     assert!(sys.verlet.displacement_since_rebuild[n - 1] < 1e-12);
     // A removal moves the last particle into the slot, with its
     // reference.
     sys.remove_particle(2);
-    assert_eq!(sys.verlet.rebuild_positions.len(), 3 * (n - 1));
+    assert_eq!(sys.verlet.rebuild_positions.len(), n - 1);
     sys.note_accepted_move(2);
     assert!(sys.verlet.displacement_since_rebuild[2] < 1e-12);
     // A relocation makes the new position the reference.

@@ -15,7 +15,7 @@ pub struct Particle {
     pub velocity: [f64; 3],
     /// The box crossings per axis since the particle was created: the
     /// unwrapped position is [`Particle::unwrapped`].
-    pub image: [i32; 3],
+    pub image: [isize; 3],
     /// Mass in amu.
     pub mass: f64,
     /// The index of the component (species) of this particle, into
@@ -34,7 +34,7 @@ impl Particle {
     /// image` per axis. Positions and box scale together under the
     /// volume moves, so the current box lengths convert consistently.
     pub fn unwrapped(&self, bl: [f64; 3]) -> [f64; 3] {
-        [0, 1, 2].map(|k| self.position[k] + bl[k] * f64::from(self.image[k]))
+        [0, 1, 2].map(|k| self.position[k] + bl[k] * self.image[k] as f64)
     }
 }
 

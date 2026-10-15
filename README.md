@@ -742,9 +742,9 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 
 ## Design
 
-- **State.** One `System` per box holds its particles (one contiguous
-  `Vec<Particle>`: position, velocity, image, mass, species,
-  coordination), its running energy, its forces (MD), its neighbor
+- **State.** One `System` per box holds its particles (a store with one
+  array per property: position, velocity, image, mass, species,
+  coordination, force), its running energy, its forces (MD), its neighbor
   lists and the moves within it; the `Ensemble` holds the boxes, the
   components, the temperature, the RNG, whether the run is molecular
   dynamics, the moves between boxes, the reactions with the
@@ -791,9 +791,16 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   the box, so a rejected one keeps the list), and a list whose sphere covers too
   much of the box is not built. The start and end energy checks use the
   full scan.
-- **Positions.** Positions stay in the primary box; every particle
-  counts its box crossings (`image`), so the unwrapped trajectory is
-  exact.
+- **Positions.** A position is stored as a 64-bit fixed-point fraction
+  of each box edge (2^64 lattice points per edge, finer than `f64`), so
+  it always lies in the primary box: a time step wraps by the overflow
+  of the integer addition, and the force pass and the neighbor lists
+  take the minimum image of two particles as their wrapping difference
+  read as signed, both without a branch (as
+  MINT32, Lee, J. Chem. Inf. Model. 66, 4645 (2026), with 32 bits on
+  GPUs). A volume move keeps the fractions, so the positions scale with
+  the box exactly. Every particle counts its box crossings (`image`), so
+  the unwrapped trajectory is exact.
 - **Random numbers.** MT19937 (the default `RandomGenerator`) replaces
   the FORTRAN generators with the same draw order (and the ten initial
   draws of `ran_uniform.f`), so a seed reproduces a run.

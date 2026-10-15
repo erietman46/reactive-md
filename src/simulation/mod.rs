@@ -178,7 +178,7 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
         };
     let mut with_velocities = vec![false; nbox];
     for (b, read) in boxes.iter().enumerate() {
-        ens.systems[b].box_.set_length(read.length);
+        ens.systems[b].set_box_length(read.length);
         for (i, (name, &position)) in read.names.iter().zip(&read.positions).enumerate() {
             let species = ens
                 .components
@@ -196,7 +196,6 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
             }
             ens.systems[b].add_particle(particle);
         }
-        ens.systems[b].wrap_positions();
         let max_cutoff = ens.systems[b].max_cutoff();
         let shortest = ens.systems[b].box_.min_length();
         assert!(
@@ -545,7 +544,7 @@ impl Checkpoint {
     /// numbers and virials, and lists to rebuild.
     fn restore(&self, ens: &mut Ensemble) {
         for ((length, particles), sys) in self.configuration.boxes.iter().zip(&mut ens.systems) {
-            sys.box_.set_length(*length);
+            sys.set_box_length(*length);
             sys.particles.clone_from(particles);
             sys.invalidate_neighbor_list();
             sys.reset_energy();
@@ -859,7 +858,7 @@ mod tests {
         let sys = &mut ens.systems[0];
         sys.particles.get_mut(4).set_position([1.0, 2.0, 3.0]);
         sys.particles.get_mut(7).set_cn_new(5.0);
-        sys.box_.set_length([15.0; 3]);
+        sys.set_box_length([15.0; 3]);
         sys.etotal = f64::NAN;
         checkpoint.restore(&mut ens);
         assert_eq!(ens.systems[0].particles, before);

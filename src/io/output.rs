@@ -434,7 +434,7 @@ impl Output {
                     );
                     h5.extend(
                         first + TRAJ_IMAGE + k,
-                        sys.particles.iter().map(|p| f64::from(p.image()[k])),
+                        sys.particles.iter().map(|p| p.image()[k] as f64),
                     );
                 }
                 h5.extend(
@@ -551,7 +551,7 @@ fn write_state(
             })?;
         }
         for (k, name) in ["image_x", "image_y", "image_z"].iter().enumerate() {
-            let image: Vec<i64> = particles.iter().map(|p| i64::from(p.image()[k])).collect();
+            let image: Vec<i64> = particles.iter().map(|p| p.image()[k] as i64).collect();
             root.create_dataset(&format!("{path}/{name}"), |b| {
                 b.with_i64_data(&image);
             })?;

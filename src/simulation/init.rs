@@ -5,7 +5,6 @@
 //! the drift removed) live here too.
 
 use crate::moves::accept::accept;
-use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick};
 use crate::random::standard_normal;
 use crate::system::{Ensemble, fixed_distance2};
@@ -114,8 +113,8 @@ impl Ensemble {
             let (new, _) = self.systems[isys].particles.displaced(old, [dx, dy, dz]);
 
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
-            let (_, u_old) = self.systems[isys].epart_at(old, Some(ipart), species, WalkMode::Auto);
-            let (_, u_new) = self.systems[isys].epart_at(new, Some(ipart), species, WalkMode::Auto);
+            let ((_, u_old), (_, u_new)) =
+                self.systems[isys].epart_old_new(old, new, ipart, species);
 
             if accept(&mut self.rng, (-0.5 * (u_new - u_old)).exp()) {
                 self.systems[isys].particles.get_mut(ipart).set_fixed(new);

@@ -2,7 +2,6 @@
 //! random particle by up to `MaximumDisplacement` per axis.
 
 use crate::moves::accept::accept;
-use crate::neighbors::WalkMode;
 use crate::system::{Ensemble, Fixed, System};
 use rand::RngExt;
 
@@ -93,8 +92,7 @@ impl Ensemble {
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
-        let (vir_old, u_old) = sys.epart_at(old, Some(ipart), species, WalkMode::Auto);
-        let (vir_new, u_new) = sys.epart_at(new, Some(ipart), species, WalkMode::Auto);
+        let ((vir_old, u_old), (vir_new, u_new)) = sys.epart_old_new(old, new, ipart, species);
         let dcoord = sys.coordination_trial_move(ipart, old, new);
 
         let accepted = accept(

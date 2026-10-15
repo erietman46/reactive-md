@@ -1,8 +1,8 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/epart.f`: the energy of one
 //! particle, a pair kernel over the probe walk of `crate::neighbors`.
 
-use crate::neighbors::WalkMode;
 use crate::neighbors::walk_probe;
+use crate::neighbors::{ListKind, WalkLevel, WalkMode};
 use crate::potentials::{PairRef, dispatch_kernels};
 use crate::system::{Fixed, System, fixed_distance2};
 
@@ -39,6 +39,51 @@ impl System {
         }
         let (v, u) = self.fractional_terms(q, probe_species, 1.0, &[]);
         (vir + v, upot + u)
+    }
+
+    /// The virial and energy `(vir, upot)` of particle `i` of species
+    /// `species` at the lattice points `old` and `new`, each the
+    /// [`System::epart_at`] of that point ([`WalkMode::Auto`], without
+    /// `i`). The list and full-scan levels visit the same particles for
+    /// both points, so one walk sums both, each in the order of its own
+    /// walk; the grid level (a stencil per point) and a box with
+    /// fractional molecules take two walks.
+    pub fn epart_old_new(
+        &self,
+        old: [Fixed; 3],
+        new: [Fixed; 3],
+        i: usize,
+        species: usize,
+    ) -> ((f64, f64), (f64, f64)) {
+        if !self.fractional.is_empty()
+            || self.probe_level(Some(i), ListKind::Pair) == WalkLevel::Grid
+        {
+            return (
+                self.epart_at(old, Some(i), species, WalkMode::Auto),
+                self.epart_at(new, Some(i), species, WalkMode::Auto),
+            );
+        }
+        let (mut vir_old, mut u_old, mut vir_new, mut u_new) = (0.0, 0.0, 0.0, 0.0);
+        let s = self.particles.spacing();
+        dispatch_kernels!(&self.pair_potentials, |kernel_of| {
+            walk_probe!(
+                self,
+                WalkMode::Auto,
+                Some(i),
+                old,
+                ListKind::Pair,
+                |j, p| {
+                    let kernel = kernel_of(species, p.species());
+                    let (dvir, dupot) = kernel.virial_energy(fixed_distance2(p.fixed(), old, s));
+                    u_old += dupot;
+                    vir_old += dvir;
+                    let (dvir, dupot) = kernel.virial_energy(fixed_distance2(p.fixed(), new, s));
+                    u_new += dupot;
+                    vir_new += dvir;
+                }
+            );
+        });
+        ((vir_old, u_old), (vir_new, u_new))
     }
 
     /// [`System::epart`] with the whole particles only; the kernel type is
@@ -309,6 +354,43 @@ mod tests {
         small.systems[0].ensure_neighbor_list(0.5);
         assert!(!small.systems[0].verlet.valid);
         assert_probe_matches_the_full_scan(&small.systems[0], 0, WalkMode::Auto);
+    }
+
+    #[test]
+    fn the_old_new_walk_is_the_two_probes_bit_for_bit() {
+        // Every particle displaced by up to 0.5 A per axis (the delta of
+        // the lists), on the list, the grid and the full-scan level, one
+        // species and a mixture.
+        let cases = [
+            (vec![argon()], vec![1024], liquid_box(1024)),
+            (vec![argon()], vec![256], 23.4),
+            (vec![argon(), xenon()], vec![300, 300], 40.0),
+        ];
+        for (components, counts, box_len) in cases {
+            let mut ens = ensemble(&components, &[&counts], box_len, 87.3, 42);
+            jitter(&mut ens, &mut Mt::new(11), 2.0);
+            ens.systems[0].ensure_neighbor_list(0.5);
+            let mut rng = Mt::new(5);
+            for level in [WalkLevel::List, WalkLevel::Grid, WalkLevel::FullScan] {
+                ens.systems[0].max_walk_level = level;
+                let sys = &ens.systems[0];
+                for i in 0..sys.npart() {
+                    let p = sys.particles.get(i);
+                    let (species, old) = (p.species(), p.fixed());
+                    let d: [f64; 3] = std::array::from_fn(|_| rng.random::<f64>() - 0.5);
+                    let (new, _) = sys.particles.displaced(old, d);
+                    let expected = (
+                        sys.epart_at(old, Some(i), species, WalkMode::Auto),
+                        sys.epart_at(new, Some(i), species, WalkMode::Auto),
+                    );
+                    assert_eq!(
+                        sys.epart_old_new(old, new, i, species),
+                        expected,
+                        "particle {i}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

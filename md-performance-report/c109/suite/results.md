@@ -518,3 +518,40 @@ position and the species from the zipped arrays.
 | rate | 156.8 (±0%) | 144.6 (±1%) | 131.6 (±0%) | 115.0 (±0%) |
 | vs `pA.1` | ×0.92 | ×1.02 | ×1.05 | ×1.05 |
 | output | identical | identical | identical | identical |
+
+### `pA.3`: A3, commit bf7cd6f, 2026-10-15
+
+Against `pA.2`: ×0.98–1.03, MC with Widom at N=500 ×0.95 (that case
+ranged 131–145k moves/s over the earlier labels); every case identical.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pA.3`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2478 (±0%) | 647 (±1%) | 237 (±0%) | 117 (±0%) |
+| vs `pA.2` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pA.3`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3056 (±15%) | 747 (±0%) | 260 (±0%) | 127 (±1%) |
+| vs `pA.2` | ×1.00 | ×1.01 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `pA.3`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 363.6 (±0%) | 323.0 (±0%) | 275.3 (±0%) | 298.6 (±0%) |
+| vs `pA.2` | ×1.01 | ×1.00 | ×0.99 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pA.3`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.1 (±0%) | 137.4 (±2%) | 129.5 (±2%) | 112.4 (±1%) |
+| vs `pA.2` | ×1.03 | ×0.95 | ×0.98 | ×0.98 |
+| output | identical | identical | identical | identical |

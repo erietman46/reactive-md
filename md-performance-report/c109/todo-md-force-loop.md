@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part A in progress, next task A3 (neighbor maintenance on slices).**
-> Last completed: A2 (3adf247), 2026-10-15.
+> **STATUS: Part A in progress, next task A4 (Part A summary).**
+> Last completed: A3 (bf7cd6f), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -228,7 +228,7 @@ Design: "Design notes, Part A".
   - Tests: `cargo test -- system::`.
   - Suite label `pA.2`. Expected: MD a part of the `MCEXP=1` gain
     (up to +15%), and MC gains from the 24 B position reads.
-- [ ] **A3 Neighbor maintenance on slices.** *identical.*
+- [x] **A3 Neighbor maintenance on slices.** *identical.* Done: commit bf7cd6f, suite `pA.3`. Against `pA.2` ×0.98–1.03 (MC with Widom N=500 ×0.95, a noisy case); every case identical. `ensure`, `rebuild`, `note_net_drift` and `note_inserted` take `positions()`; the rebuild copies its reference positions from the flat slice.
   - Files: `src/neighbors/maintenance.rs` (`rebuild`, `ensure`,
     `note_net_drift` take `positions()`).
   - Tests: `cargo test -- neighbors::`.

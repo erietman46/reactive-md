@@ -20,7 +20,11 @@ Coordold*
 Coordnew*
 
 Agents.md
+AGENTS.md
 
 # large tests to avoid cluttering the repo
 larger_tests/*
+lammps*
+RASPA3*
+OCTP*
 

@@ -121,6 +121,15 @@ impl Parameters {
     }
 }
 
+/// `Error ForceField !!! <name> must be positive` for the first
+/// `(name, value)` not above zero.
+fn check_positive(values: &[(&str, f64)]) -> Result<(), String> {
+    match values.iter().find(|(_, v)| *v <= 0.0) {
+        Some((name, _)) => Err(format!("Error ForceField !!! {name} must be positive")),
+        None => Ok(()),
+    }
+}
+
 /// Check a Morse potential of the input: a positive depth, minimum and
 /// width, the cut-off beyond the minimum.
 ///
@@ -128,15 +137,11 @@ impl Parameters {
 ///
 /// `Error ForceField !!! ...` for the first failed check.
 fn check_morse(morse: &Morse) -> Result<(), String> {
-    for (name, v) in [
+    check_positive(&[
         ("Epsilon", morse.epsilon),
         ("BondDistance", morse.bond_distance),
         ("BondBeta", morse.beta),
-    ] {
-        if v <= 0.0 {
-            return Err(format!("Error ForceField !!! {name} must be positive"));
-        }
-    }
+    ])?;
     if morse.cutoff <= morse.bond_distance {
         return Err(
             "Error ForceField !!! The Morse Cutoff must be larger than BondDistance".to_string(),
@@ -234,11 +239,7 @@ impl ForceFieldInput {
                     p.sigma.unwrap_or(1.0),
                     p.cutoff.unwrap_or(2.5),
                 );
-                for (name, v) in [("Epsilon", e), ("Sigma", s), ("Cutoff", c)] {
-                    if v <= 0.0 {
-                        return Err(format!("Error ForceField !!! {name} must be positive"));
-                    }
-                }
+                check_positive(&[("Epsilon", e), ("Sigma", s), ("Cutoff", c)])?;
                 if self.potential == PotentialKind::LennardJones {
                     Ok(ForceField::lennard_jones(e, s, c))
                 } else if c <= s {

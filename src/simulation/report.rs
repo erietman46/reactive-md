@@ -133,7 +133,7 @@ pub fn diff_percent(sim: f64, exact: f64) -> f64 {
 /// The state of the boxes: geometry, particles, density, running energy.
 pub fn print_state(ens: &Ensemble) {
     let mut t = BoxTable::new(ens.nbox());
-    for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+    for (k, axis) in ["x", "y", "z"].into_iter().enumerate() {
         t.of(&format!("box_{axis}_A"), ens, |s| s.box_.length()[k]);
     }
     t.of("particles", ens, |s| s.npart() as f64);
@@ -147,14 +147,8 @@ pub fn print_state(ens: &Ensemble) {
     t.of("density_kg_per_m3", ens, System::density);
     t.of("energy_K", ens, |s| s.etotal);
     t.of("virial_K", ens, |s| s.vtotal);
-    t.of("pressure_Pa", ens, |s| {
-        units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))
-    });
-    if ens.md {
-        t.of("kinetic_energy_K", ens, System::kinetic_energy);
-        t.of("temperature_K", ens, System::temperature);
-        t.of("total_energy_K", ens, System::total_energy);
-    }
+    t.of("pressure_Pa", ens, |s| pressure_pa(ens, s));
+    md_rows(&mut t, ens);
     if ens.systems[0].coordination.is_some() {
         t.of("coordination", ens, System::mean_coordination);
     }
@@ -176,7 +170,7 @@ pub fn print_stage_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: 
 /// one row per move and box with trials. `adjusted` (the equilibration
 /// with `AdjustMoveSizes`) adds the column `adjustments`: how often the
 /// move's maximum step was updated (`-`: a move without a step).
-pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
+fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
     let mut head = vec![
         "move",
         "box",
@@ -245,18 +239,20 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
         "moves_per_second     : {}",
         cell(attempted as f64 / seconds)
     );
-    println!(
-        "cycles_per_hour      : {}",
-        cell(cycles as f64 * 3600.0 / seconds)
-    );
-    println!("wall_time_s          : {}", cell(seconds));
+    print_rates(seconds, cycles);
 }
 
 /// The timing summary of a molecular dynamics stage of `cycles` time
 /// steps that took `seconds`.
-pub fn print_timesteps(seconds: f64, cycles: usize) {
+fn print_timesteps(seconds: f64, cycles: usize) {
     println!();
     println!("timesteps_per_second : {}", cell(cycles as f64 / seconds));
+    print_rates(seconds, cycles);
+}
+
+/// The cycles per hour and the wall time of a stage of `cycles` cycles
+/// that took `seconds`.
+fn print_rates(seconds: f64, cycles: usize) {
     println!(
         "cycles_per_hour      : {}",
         cell(cycles as f64 * 3600.0 / seconds)
@@ -415,28 +411,32 @@ pub fn print_status(end: &RunEnd, equilibration: usize, production: usize) {
 /// The end-of-run check: the running energy, virial and coordination of
 /// every box against full recomputations.
 pub fn print_energy_check(ens: &Ensemble) {
-    let full: Vec<(f64, f64)> = ens.systems.iter().map(System::energy_full_scan).collect();
+    // Per box `[energy, virial]`: of full scans and the running ones.
+    let full: Vec<[f64; 2]> = ens
+        .systems
+        .iter()
+        .map(|s| {
+            let (v, e) = s.energy_full_scan();
+            [e, v]
+        })
+        .collect();
+    let running = |s: &System| [s.etotal, s.vtotal];
     let mut t = BoxTable::new(ens.nbox());
-    t.row("energy_K", &full.iter().map(|f| f.1).collect::<Vec<_>>());
-    t.of("energy_running_K", ens, |s| s.etotal);
-    t.row(
-        "energy_diff_percent",
-        &ens.systems
-            .iter()
-            .zip(&full)
-            .map(|(s, f)| diff_percent(s.etotal, f.1))
-            .collect::<Vec<_>>(),
-    );
-    t.row("virial_K", &full.iter().map(|f| f.0).collect::<Vec<_>>());
-    t.of("virial_running_K", ens, |s| s.vtotal);
-    t.row(
-        "virial_diff_percent",
-        &ens.systems
-            .iter()
-            .zip(&full)
-            .map(|(s, f)| diff_percent(s.vtotal, f.0))
-            .collect::<Vec<_>>(),
-    );
+    for (k, name) in ["energy", "virial"].into_iter().enumerate() {
+        t.row(
+            &format!("{name}_K"),
+            &full.iter().map(|f| f[k]).collect::<Vec<_>>(),
+        );
+        t.of(&format!("{name}_running_K"), ens, |s| running(s)[k]);
+        t.row(
+            &format!("{name}_diff_percent"),
+            &ens.systems
+                .iter()
+                .zip(&full)
+                .map(|(s, f)| diff_percent(running(s)[k], f[k]))
+                .collect::<Vec<_>>(),
+        );
+    }
     if ens.systems[0].coordination.is_some() {
         let max_diff: Vec<f64> = ens
             .systems
@@ -452,12 +452,18 @@ pub fn print_energy_check(ens: &Ensemble) {
             .collect();
         t.row("coordination_max_diff", &max_diff);
     }
+    md_rows(&mut t, ens);
+    t.print();
+}
+
+/// The kinetic energy, temperature and total energy rows of a molecular
+/// dynamics run (none in MonteCarlo).
+fn md_rows(t: &mut BoxTable, ens: &Ensemble) {
     if ens.md {
         t.of("kinetic_energy_K", ens, System::kinetic_energy);
         t.of("temperature_K", ens, System::temperature);
         t.of("total_energy_K", ens, System::total_energy);
     }
-    t.print();
 }
 
 /// The `coordination` table of a Kick run (`None` without a Kick

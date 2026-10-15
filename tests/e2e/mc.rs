@@ -137,6 +137,48 @@ fn the_same_seed_repeats_the_run() {
 }
 
 #[test]
+fn every_walk_level_generator_and_the_regrow_keep_the_running_energy() {
+    // Argon gas in a 30 A box: the Verlet list covers a small part of
+    // the box, so each `MaxWalkLevel` runs its own walk.
+    let gas = json!({ "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] } ] });
+    for level in ["List", "Grid", "FullScan"] {
+        let mut patch = gas.clone();
+        merge(
+            &mut patch,
+            &json!({ "NeighborList": { "MaxWalkLevel": level, "Skin": 1.5 } }),
+        );
+        run(&format!("walk_{level}"), &input(BASE, &patch));
+    }
+    // Every generator draws its own stream from the same seed.
+    let mut samples = Vec::new();
+    for generator in ["MT19937", "MT19937_64", "Xoshiro256++", "PCG64"] {
+        let mut patch = gas.clone();
+        merge(&mut patch, &json!({ "RandomGenerator": generator }));
+        let r = run(&format!("rng_{generator}"), &input(BASE, &patch));
+        samples.push(r.csv("samples.production.csv").1);
+    }
+    for (k, a) in samples.iter().enumerate() {
+        assert!(samples[k + 1..].iter().all(|b| b != a), "two equal streams");
+    }
+    // The regrow next to the translations, counted in the move table.
+    let mut patch = gas.clone();
+    merge(
+        &mut patch,
+        &json!({ "Systems": [ { "Regrow": { "Probability": 0.3 } } ] }),
+    );
+    let r = run("regrow", &input(BASE, &patch));
+    let row: Vec<&str> = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("regrow"))
+        .expect("a regrow row")
+        .split_whitespace()
+        .collect();
+    let (attempted, accepted): (f64, f64) = (row[2].parse().unwrap(), row[3].parse().unwrap());
+    assert!(attempted > 100.0 && accepted > 0.0, "{row:?}");
+}
+
+#[test]
 fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
     // 100 equilibration cycles of 108 translations: two windows of
     // 5000 trials adjust the step; the 100 production cycles keep it.

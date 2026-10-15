@@ -194,7 +194,42 @@ fn an_ideal_gas_nvt_fractional_has_a_flat_unbiased_lambda() {
     let f = &ens.fractionals[0];
     assert!(f.modification < 0.1, "a flat histogram was reached");
     let w = &f.weight[..f.bins];
-    let spread = w.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b))
-        - w.iter().fold(f64::INFINITY, |a, &b| a.min(b));
+    let spread = w.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        - w.iter().copied().fold(f64::INFINITY, f64::min);
     assert!(spread < 0.5, "{w:?}");
+}
+
+#[test]
+fn the_wang_landau_finish_keeps_the_last_flat_weights() {
+    // An interacting fractional argon: the scheme learns a weight
+    // function, and its end (the end of the equilibration) puts back the
+    // weights of the last flat histogram, stops the updates and turns
+    // on the reweighting of the samples by `exp(-W)`.
+    let mut ens = cfc_ensemble(&[&[60, 0]], 120.0, &[FractionalKind::Nvt(0)]);
+    assert_eq!(ens.sample_weight(), 1.0, "no reweighting while learning");
+    for cycle in 0..400 {
+        for _ in 0..100 {
+            ens.cfc_lambda(0);
+            ens.wang_landau_update(0);
+        }
+        if cycle % 10 == 0 {
+            ens.wang_landau_check();
+        }
+    }
+    let flat = ens.fractionals[0].weight_prev.clone();
+    assert!(
+        flat.iter().any(|&w| w != 0.0),
+        "a flat histogram was reached"
+    );
+    ens.wang_landau_finish();
+    assert!(matches!(ens.cfc.wang_landau, WangLandauState::Done));
+    assert_eq!(ens.fractionals[0].weight, flat);
+    for _ in 0..100 {
+        ens.cfc_lambda(0);
+        ens.wang_landau_update(0);
+    }
+    assert_eq!(ens.fractionals[0].weight, flat, "the weights stay put");
+    let f = &ens.fractionals[0];
+    let w = f.w(f.box_, f.step, f.lambda);
+    assert_eq!(ens.sample_weight(), (-w).exp());
 }

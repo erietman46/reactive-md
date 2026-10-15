@@ -97,10 +97,19 @@ fn mc(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// A finished run: its directory and its stdout.
+/// A finished run: its directory and its stdout. The directory goes
+/// with the run, unless a failing test drops it (kept to look at).
 struct Run {
     dir: PathBuf,
     stdout: String,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
 }
 
 /// Run `input` in a fresh directory `name`; it must succeed with an
@@ -145,6 +154,7 @@ fn run_failing(name: &str, text: &str, args: &[&str]) -> String {
     std::fs::write(dir.join("input.json"), text).unwrap();
     let out = mc(&dir, args);
     assert!(!out.status.success(), "{name} must fail");
+    let _ = std::fs::remove_dir_all(&dir);
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 

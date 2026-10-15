@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part E in progress, next task E2 (every particle-particle distance on integers).**
-> Last completed: E1 (6ff2fad, `pE.1`), 2026-10-15.
+> **STATUS: Part E in progress, next task E3 (the moves on the lattice).**
+> Last completed: E2 (8c2f119, `pE.2`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -418,8 +418,8 @@ request, for E0).
   - Suite label `pE.1`. The walks still read Cartesian positions,
     converted per candidate, until E2: E1 may be slower in MC, so the 3%
     speed rule (rule 7) holds E1 against `pD.1` at `pE.2`, not at `pE.1`.
-- [ ] **E2 Every particle-particle distance on integers.**
-      *statistical.*
+- [x] **E2 Every particle-particle distance on integers.**
+      *statistical.* Done: commit 8c2f119, suite `pE.2`. Against `pD.1`: MD ×1.04–1.17, MC ×1.03–1.18 on every level; against `pE.1` MC ×1.30–1.92; every average within 0.00σ. The view `ParticleRef` carries the lattice point (`fixed()`; `position()` converts); `epart` quantizes its probe once and `epart_at` takes a lattice point; the cells are `(q nc) >> BITS`; `for_each_candidate` and the walk macros take the probe as a lattice point. The probes of existing particles in the reaction move use their own lattice points; the translation still probes the Cartesian `old` until E3. `widom.rs` needed no change (its insertions go through `epart`). The `f64` `displacement`/`distance`/`distance2` remain for the tests only.
   - The walks, `epart`, `etot`, `probe_wholes`, the RDF, Widom, the
     coordination (Kick), the fractional terms (CFC), the reaction move
     and the overlap checks of the initialization take the fixed-point

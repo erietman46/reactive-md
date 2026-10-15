@@ -1374,3 +1374,65 @@ than `f64`, so most trajectories keep their acceptance decisions).
 | rate | 118.8 (±0%) | 105.2 (±0%) | 87.9 (±0%) | 92.5 (±0%) |
 | vs `pD.1` | ×0.73 | ×0.74 | ×0.80 | ×0.82 |
 | output | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | identical | identical |
+
+### `pE.2`: E2, commit 8c2f119, 2026-10-15
+
+Every particle-particle distance takes the integer minimum image: the
+probe and pair walks hand lattice points, the cell grid is
+`(q nc) >> 64`, and a probe at a Cartesian position is turned into a
+lattice point once. Against `pD.1`: MD ×1.17/1.11/1.05/1.05 with
+sampling and ×1.17/1.11/1.09/1.04 without; MC on the list
+×1.04/1.04/1.09/1.08, on the grid ×1.04/1.03/1.18/1.14 (full scan
+below N=1500), on the full scan ×1.03–1.05, with Widom ×1.03–1.08.
+Against `pE.1`: MC ×1.30–1.92, MD ×0.97–1.10. No case is slower than
+`pD.1`, so E1 meets the speed rule here. Every average agrees with
+`pD.1` within 0.00σ.
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pE.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2993 (±1%) | 722 (±0%) | 260 (±0%) | 129 (±0%) |
+| vs `pD.1` | ×1.17 | ×1.11 | ×1.05 | ×1.05 |
+| output | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv | **differs**: rep1/averages.production.csv, rep1/diffusion.production.csv, rep2/averages.production.csv, rep2/diffusion.production.csv, rep3/averages.production.csv, rep3/diffusion.production.csv |
+
+**MD, no sampling** (steps/s, label `pE.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3830 (±0%) | 855 (±0%) | 297 (±1%) | 141 (±0%) |
+| vs `pD.1` | ×1.17 | ×1.11 | ×1.09 | ×1.04 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, list (full scan at N=250: no list)** (k moves/s, label `pE.2`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 379.3 (±0%) | 334.2 (±0%) | 321.2 (±0%) | 320.5 (±0%) |
+| vs `pD.1` | ×1.04 | ×1.04 | ×1.09 | ×1.08 |
+| output | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, MaxWalkLevel Grid (grid from N=1500, full scan below)** (k moves/s, label `pE.2`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 379.6 (±0%) | 196.3 (±0%) | 124.3 (±0%) | 129.3 (±0%) |
+| vs `pD.1` | ×1.04 | ×1.03 | ×1.18 | ×1.14 |
+| output | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, MaxWalkLevel FullScan** (k moves/s, label `pE.2`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 381.0 (±0%) | 218.3 (±0%) | 107.0 (±0%) | 85.5 (±0%) |
+| vs `pD.1` | ×1.04 | ×1.03 | ×1.05 | ×1.05 |
+| output | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pE.2`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 165.7 (±0%) | 146.9 (±0%) | 118.4 (±0%) | 120.6 (±0%) |
+| vs `pD.1` | ×1.03 | ×1.03 | ×1.08 | ×1.06 |
+| output | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | identical | **differs**: rep1/averages.production.csv, rep2/averages.production.csv, rep3/averages.production.csv | identical |

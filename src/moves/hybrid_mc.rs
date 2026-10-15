@@ -109,8 +109,7 @@ impl Ensemble {
 mod tests {
     use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE};
     use crate::system::Component;
-    use crate::system::distance;
-    use crate::system::testing::{check_running_state, ensemble, lj, midpoint_integral};
+    use crate::system::testing::{assert_pair_distribution, check_running_state, ensemble, lj};
 
     /// The Lennard-Jones and Wang-Frenkel fluids (the Kick potentials
     /// have no force kernel).
@@ -277,45 +276,19 @@ mod tests {
 
     #[test]
     fn hybrid_moves_sample_the_boltzmann_pair_distribution() {
-        // Two particles in a periodic box: the minimum-image distance r
-        // has P(r) ~ r^2 exp(-beta (u(r) + E_c(r))). The hybrid move
-        // alone must reproduce it: the drawn velocities and the NVE
+        // The hybrid move alone: the drawn velocities and the NVE
         // trajectory are the proposal, the total energy the rule.
-        let box_len = 6.0;
-        let mut pair = ensemble(&[lj()], &[&[2]], box_len, 1.0, 1);
-        let mut weight = |r: f64| {
-            let sys = &mut pair.systems[0];
-            sys.particles.get_mut(0).set_position([0.5, 0.5, 0.5]);
-            sys.particles.get_mut(1).set_position([0.5 + r, 0.5, 0.5]);
-            sys.invalidate_neighbor_list();
-            r * r * (-pair.beta * sys.energy_full_scan().1).exp()
-        };
-        let (near, far) = (1.5, 3.0);
-        let exact =
-            midpoint_integral(&mut weight, 0.0, near) / midpoint_integral(&mut weight, 0.0, far);
-        assert!(exact > 0.05 && exact < 0.95, "{exact}");
-
-        let mut s = ensemble(&[lj()], &[&[2]], box_len, 1.0, 7);
-        s.systems[0].hybrid_mc.max_step = 100.0;
-        s.systems[0].hybrid_mc_steps = 2;
-        let (mut inside, mut total) = (0.0, 0.0);
-        for step in 0..400_000 {
-            s.hybrid_mc(0);
-            if step >= 10_000 {
-                let p = &s.systems[0].particles;
-                let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
-                if r < far {
-                    total += 1.0;
-                    if r < near {
-                        inside += 1.0;
-                    }
-                }
-            }
-        }
-        assert!(
-            (inside / total - exact).abs() < 0.02,
-            "sampled {} exact {exact}",
-            inside / total
+        assert_pair_distribution(
+            &lj(),
+            6.0,
+            1.0,
+            (1.5, 3.0),
+            390_000,
+            |s| {
+                s.systems[0].hybrid_mc.max_step = 100.0;
+                s.systems[0].hybrid_mc_steps = 2;
+            },
+            |s| s.hybrid_mc(0),
         );
     }
 }

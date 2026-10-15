@@ -146,4 +146,48 @@ mod tests {
             "excess {excess} vs {expected}"
         );
     }
+
+    #[test]
+    fn widom_insertions_give_the_excess_chemical_potential_of_a_dilute_gas() {
+        // To second order in the density, `beta mu_ex = 2 B2 rho + 3/2
+        // B3 rho^2` (from `beta A_ex / N = B2 rho + B3 rho^2 / 2`;
+        // McQuarrie, Ch. 12), over the code's own Lennard-Jones energy at
+        // T* = 2, rho* = 0.04. The table's excess also holds the
+        // finite-size term `kT ln((N + 1) / N)` of the insertion (see the
+        // ideal gas above).
+        use crate::system::testing::{jitter, virial_coefficients};
+        use rand_mt::Mt;
+        let (temp, rho, npart) = (2.0, 0.04, 200);
+        let pair = ensemble(&[lj()], &[&[0]], 10.0, temp, 1);
+        let u = |r: f64| {
+            pair.systems[0]
+                .pair_potentials
+                .pair(0, 0)
+                .virial_energy(r * r)
+                .1
+        };
+        let (b2, b3) = virial_coefficients(&u, 1.0 / temp, 2.5);
+        let n = npart as f64;
+        let expected = temp * (2.0 * b2 * rho + 1.5 * b3 * rho * rho + ((n + 1.0) / n).ln());
+
+        let box_len = (n / rho).cbrt();
+        let mut ens = ensemble(&[lj()], &[&[npart]], box_len, temp, 5);
+        jitter(&mut ens, &mut Mt::new(2), box_len);
+        ens.systems[0].translation.max_step = 2.0;
+        let mut w = Widom::new(&ens);
+        for cycle in 0..3_000 {
+            for _ in 0..npart {
+                ens.translation();
+            }
+            if cycle >= 200 && cycle % 5 == 0 {
+                w.sample(&mut ens);
+            }
+        }
+        let excess = w.table(&ens).columns[2][0];
+        // B2 alone is 9% off; the run is within 1%.
+        assert!(
+            (excess / expected - 1.0).abs() < 0.03,
+            "mu_ex {excess} K vs {expected} K"
+        );
+    }
 }

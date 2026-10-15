@@ -115,9 +115,9 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use crate::moves::MIN_TRIALS;
-    use crate::system::distance;
+    use crate::system::Ensemble;
     use crate::system::testing::{
-        all_potentials, check_running_state, ensemble, kick_morse, lj, midpoint_integral,
+        all_potentials, assert_pair_distribution, check_running_state, ensemble, kick_morse, lj,
     };
     use rand::RngExt;
     use rand_mt::Mt;
@@ -203,46 +203,19 @@ mod tests {
 
     #[test]
     fn translations_sample_the_boltzmann_pair_distribution() {
-        // Two particles in a periodic box: the minimum-image distance r
-        // has P(r) ~ r^2 exp(-beta (u(r) + E_c(r))). The near fraction of
-        // the code's own energies (midpoint integral) against the
-        // sampled one: LJ at T = epsilon, Kick with its coordination
-        // penalty at 300 K.
-        for (component, box_len, temp, near, far, steps) in [
-            (lj(), 6.0, 1.0, 1.5, 3.0, 400_000),
-            (kick_morse(300.0), 13.0, 300.0, 2.6, 6.5, 600_000),
+        // LJ at T = epsilon, Kick with its coordination penalty at 300 K.
+        for (component, box_len, temp, range, steps) in [
+            (lj(), 6.0, 1.0, (1.5, 3.0), 390_000),
+            (kick_morse(300.0), 13.0, 300.0, (2.6, 6.5), 590_000),
         ] {
-            let mut pair = ensemble(std::slice::from_ref(&component), &[&[2]], box_len, temp, 1);
-            let mut weight = |r: f64| {
-                let sys = &mut pair.systems[0];
-                sys.particles.get_mut(0).set_position([0.5, 0.5, 0.5]);
-                sys.particles.get_mut(1).set_position([0.5 + r, 0.5, 0.5]);
-                r * r * (-pair.beta * sys.energy_full_scan().1).exp()
-            };
-            let exact = midpoint_integral(&mut weight, 0.0, near)
-                / midpoint_integral(&mut weight, 0.0, far);
-
-            let mut s = ensemble(&[component], &[&[2]], box_len, temp, 7);
-            s.systems[0].translation.max_step = 1.0;
-            let (mut inside, mut total) = (0.0, 0.0);
-            for step in 0..steps {
-                s.translation();
-                if step >= 10_000 {
-                    let p = &s.systems[0].particles;
-                    let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
-                    if r < far {
-                        total += 1.0;
-                        if r < near {
-                            inside += 1.0;
-                        }
-                    }
-                }
-            }
-            assert!(exact > 0.05 && exact < 0.95, "{exact}");
-            assert!(
-                (inside / total - exact).abs() < 0.02,
-                "sampled {} exact {exact}",
-                inside / total
+            assert_pair_distribution(
+                &component,
+                box_len,
+                temp,
+                range,
+                steps,
+                |s| s.systems[0].translation.max_step = 1.0,
+                Ensemble::translation,
             );
         }
     }

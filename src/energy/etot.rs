@@ -365,4 +365,91 @@ mod tests {
             ens.systems[0].verlet.rebuilds - rebuilds0
         );
     }
+
+    #[test]
+    fn the_virial_is_the_volume_derivative_of_the_energy() {
+        // Scaling every position with the box, `U(V)` changes as `dU/dV
+        // = -W / (3V)`: the virial `W = -sum r dU/dr` of the pressure
+        // `P = N kT / V + W / (3V)` (Allen and Tildesley, Sec. 2.4). A
+        // central difference of the full energy over a relative volume
+        // change of 1e-6 against the running virial, the pairs and the
+        // coordination penalty, for every potential and a mixture.
+        let mut cases: Vec<(String, Ensemble)> = all_potentials()
+            .into_iter()
+            .map(|(name, c, t)| (name.to_string(), ensemble(&[c], &[&[64]], 13.0, t, 1)))
+            .collect();
+        cases.push((
+            "Ar-Xe".to_string(),
+            ensemble(&[argon(), xenon()], &[&[48, 16]], 18.0, 150.0, 1),
+        ));
+        for (name, mut ens) in cases {
+            jitter(&mut ens, &mut Mt::new(3), 1.5);
+            let sys = &mut ens.systems[0];
+            sys.vcoord = sys.coordination_virial();
+            let volume = sys.box_.volume();
+            let h = 1e-6;
+            let mut energy_at = |v: f64| {
+                let (_, before) = sys.rescale(v);
+                let (_, u) = sys.energy_full_scan();
+                sys.restore(before);
+                u
+            };
+            let du_dv = (energy_at(volume * (1.0 + h)) - energy_at(volume * (1.0 - h)))
+                / (2.0 * h * volume);
+            assert_close(-3.0 * volume * du_dv, sys.virial(), 1e-5, &name);
+        }
+    }
+
+    #[test]
+    fn the_tail_corrections_are_the_textbook_integrals() {
+        // Lennard-Jones truncated at rc with the homogeneous fluid beyond
+        // it (g = 1): per species pair `U_tail = (8/3) pi N_i N_j / V eps
+        // sigma^3 [(sigma/rc)^9 / 3 - (sigma/rc)^3]` and `P_tail V =
+        // (16/3) pi N_i N_j / V eps sigma^3 [2/3 (sigma/rc)^9 -
+        // (sigma/rc)^3]` (Allen and Tildesley, Eqs. 2.143-2.144), the
+        // virial `W = 3 P V`; Lorentz-Berthelot pairs in the mixture.
+        let rc = 8.5;
+        let tail = |n: f64, eps: f64, sigma: f64, volume: f64| {
+            let (x3, x9) = ((sigma / rc).powi(3), (sigma / rc).powi(9));
+            let pi = std::f64::consts::PI;
+            let energy = 8.0 / 3.0 * pi * n / volume * eps * sigma.powi(3) * (x9 / 3.0 - x3);
+            let pv = 16.0 / 3.0 * pi * n / volume * eps * sigma.powi(3) * (2.0 / 3.0 * x9 - x3);
+            (3.0 * pv, energy)
+        };
+        let (ar, xe): ((f64, f64), (f64, f64)) = ((119.8, 3.405), (229.0, 4.1));
+        let mixed = ((ar.0 * xe.0).sqrt(), f64::midpoint(ar.1, xe.1));
+        let ens = ensemble(
+            &[with_tail(argon()), with_tail(xenon())],
+            &[&[30, 10]],
+            25.0,
+            150.0,
+            1,
+        );
+        let sys = &ens.systems[0];
+        let volume = sys.box_.volume();
+        let terms = [
+            tail(30.0 * 30.0, ar.0, ar.1, volume),
+            tail(10.0 * 10.0, xe.0, xe.1, volume),
+            tail(2.0 * 30.0 * 10.0, mixed.0, mixed.1, volume),
+        ];
+        let (vir, upot) = sys.tail_total();
+        assert_close(vir, terms.iter().map(|t| t.0).sum(), 1e-12, "virial");
+        assert_close(upot, terms.iter().map(|t| t.1).sum(), 1e-12, "energy");
+        // One particle more changes the terms by the difference of the
+        // counts' squares.
+        let (dvir, dupot) = sys.tail_change_one(0, 1.0);
+        let more = [
+            tail(31.0 * 31.0, ar.0, ar.1, volume),
+            tail(10.0 * 10.0, xe.0, xe.1, volume),
+            tail(2.0 * 31.0 * 10.0, mixed.0, mixed.1, volume),
+        ];
+        let sum = |t: &[(f64, f64)], k: usize| t.iter().map(|x| [x.0, x.1][k]).sum::<f64>();
+        assert_close(dvir, sum(&more, 0) - sum(&terms, 0), 1e-10, "virial change");
+        assert_close(
+            dupot,
+            sum(&more, 1) - sum(&terms, 1),
+            1e-10,
+            "energy change",
+        );
+    }
 }

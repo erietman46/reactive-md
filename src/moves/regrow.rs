@@ -50,10 +50,10 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::distance;
     use crate::system::testing::{
-        all_potentials, check_running_state, ensemble, lj, midpoint_integral,
+        all_potentials, assert_pair_distribution, check_running_state, ensemble, lj,
     };
+    use crate::system::{Ensemble, distance};
 
     #[test]
     fn the_bookkeeping_counts_every_trial_and_keeps_the_particles_in_the_box() {
@@ -150,44 +150,19 @@ mod tests {
 
     #[test]
     fn regrows_sample_the_boltzmann_pair_distribution() {
-        // As the translation test: two particles, the near fraction of the
-        // minimum-image distance against the integral over the code's own
-        // energies: reduced Lennard-Jones and argon Wang-Frenkel.
-        for (component, box_len, temp, near, far, steps) in [
-            (lj(), 6.0, 1.0, 1.5, 3.0, 400_000),
-            (all_potentials().remove(1).1, 14.0, 150.0, 4.2, 7.0, 400_000),
+        // Reduced Lennard-Jones and argon Wang-Frenkel.
+        for (component, box_len, temp, range) in [
+            (lj(), 6.0, 1.0, (1.5, 3.0)),
+            (all_potentials().remove(1).1, 14.0, 150.0, (4.2, 7.0)),
         ] {
-            let mut pair = ensemble(std::slice::from_ref(&component), &[&[2]], box_len, temp, 1);
-            let mut weight = |r: f64| {
-                let sys = &mut pair.systems[0];
-                sys.particles.get_mut(0).set_position([0.5, 0.5, 0.5]);
-                sys.particles.get_mut(1).set_position([0.5 + r, 0.5, 0.5]);
-                r * r * (-pair.beta * sys.energy_full_scan().1).exp()
-            };
-            let exact = midpoint_integral(&mut weight, 0.0, near)
-                / midpoint_integral(&mut weight, 0.0, far);
-
-            let mut s = ensemble(&[component], &[&[2]], box_len, temp, 7);
-            s.systems[0].regrow.weight = 1.0;
-            let (mut inside, mut total) = (0.0, 0.0);
-            for step in 0..steps {
-                s.regrow();
-                if step >= 10_000 {
-                    let p = &s.systems[0].particles;
-                    let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
-                    if r < far {
-                        total += 1.0;
-                        if r < near {
-                            inside += 1.0;
-                        }
-                    }
-                }
-            }
-            assert!(exact > 0.05 && exact < 0.95, "{exact}");
-            assert!(
-                (inside / total - exact).abs() < 0.02,
-                "sampled {} exact {exact}",
-                inside / total
+            assert_pair_distribution(
+                &component,
+                box_len,
+                temp,
+                range,
+                390_000,
+                |s| s.systems[0].regrow.weight = 1.0,
+                Ensemble::regrow,
             );
         }
     }

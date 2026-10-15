@@ -208,4 +208,65 @@ mod tests {
         assert!((t.columns[7][0] - 5.0 / 6.0).abs() < 1e-12);
         assert_eq!(t.columns[7][2], 0.0, "an empty box");
     }
+
+    #[test]
+    fn a_dilute_gas_follows_the_virial_expansion() {
+        // To second order in the density `rho` the gas has `beta P / rho
+        // = 1 + B2 rho + B3 rho^2`, and from the free energy `beta A_ex /
+        // N = B2 rho + B3 rho^2 / 2` the excess energy `U / N = rho dB2 /
+        // dbeta + rho^2 / 2 dB3 / dbeta` (McQuarrie, Ch. 12), all over
+        // the code's own pair energy: Lennard-Jones truncated and shifted
+        // at 2.5 sigma, so the pressure route has no impulsive term at the
+        // cut-off. Reduced units: T* = 2, rho* = 0.04, 200 particles, NVT
+        // translations. Each particle of the canonical box has `N - 1`
+        // partners, so the pair density is `rho (N - 1) / N`. The
+        // tolerances are about three standard errors of the run (B2 rho
+        // alone misses the pressure by 10%).
+        use crate::system::testing::{jitter, virial_coefficients};
+        use rand_mt::Mt;
+        let (temp, rho, npart) = (2.0, 0.04, 200);
+        let pair = ensemble(&[lj()], &[&[0]], 10.0, temp, 1);
+        let u = |r: f64| {
+            pair.systems[0]
+                .pair_potentials
+                .pair(0, 0)
+                .virial_energy(r * r)
+                .1
+        };
+        let beta = 1.0 / temp;
+        let (b2, b3) = virial_coefficients(&u, beta, 2.5);
+        let db = 1e-4 * beta;
+        let (b2p, b3p) = virial_coefficients(&u, beta + db, 2.5);
+        let (b2m, b3m) = virial_coefficients(&u, beta - db, 2.5);
+        let pairs = rho * (npart - 1) as f64 / npart as f64;
+        let energy_exact =
+            pairs * (b2p - b2m) / (2.0 * db) + pairs * pairs / 2.0 * (b3p - b3m) / (2.0 * db);
+        let compress_exact = b2 * pairs + b3 * pairs * pairs;
+
+        let box_len = (npart as f64 / rho).cbrt();
+        let mut ens = ensemble(&[lj()], &[&[npart]], box_len, temp, 5);
+        jitter(&mut ens, &mut Mt::new(2), box_len);
+        ens.systems[0].translation.max_step = 2.0;
+        let (mut energy, mut compress, mut samples) = (0.0, 0.0, 0.0);
+        for cycle in 0..6_000 {
+            for _ in 0..npart {
+                ens.translation();
+            }
+            if cycle >= 500 {
+                let sys = &ens.systems[0];
+                energy += sys.etotal / npart as f64;
+                compress += ens.beta * sys.pressure(ens.beta) / rho - 1.0;
+                samples += 1.0;
+            }
+        }
+        let (energy, compress) = (energy / samples, compress / samples);
+        assert!(
+            (energy / energy_exact - 1.0).abs() < 0.015,
+            "U/N {energy} vs {energy_exact}"
+        );
+        assert!(
+            (compress / compress_exact - 1.0).abs() < 0.08,
+            "Z - 1 {compress} vs {compress_exact}"
+        );
+    }
 }

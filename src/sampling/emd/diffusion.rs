@@ -145,19 +145,13 @@ impl Sampler for Diffusion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::potentials::ForceField;
-    use crate::system::Component;
-    use crate::system::testing::{argon, ensemble};
+    use crate::neighbors::MD_SKIN;
+    use crate::system::testing::{argon, assert_close, ensemble, xenon};
 
     /// Two species, two particles each; species 0 moves along x at
     /// `v0`, species 1 along y at `v1` (A per sample), by hand.
     fn drifting(v0: f64, v1: f64, samples: usize) -> (Diffusion, Ensemble) {
-        let xe = Component {
-            name: "Xe".to_string(),
-            mass: 131.29,
-            force_field: ForceField::lennard_jones(221.0, 4.1, 10.0),
-        };
-        let mut ens = ensemble(&[argon(), xe], &[&[2, 2]], 40.0, 87.3, 1);
+        let mut ens = ensemble(&[argon(), xenon()], &[&[2, 2]], 40.0, 87.3, 1);
         let mut d = Diffusion::new(&ens, 2, 4, 5.0);
         for _ in 0..samples {
             d.sample(&mut ens);
@@ -212,5 +206,36 @@ mod tests {
             assert!(close(row[5], 0.0), "{row:?}");
         }
         assert_eq!(lags, [1.0, 2.0, 3.0, 4.0, 8.0, 12.0, 16.0]);
+    }
+
+    #[test]
+    fn momentum_conservation_ties_the_onsager_coefficients_of_a_binary_mixture() {
+        // Without a drift of the centre of mass, `m_Ar S_Ar = -m_Xe S_Xe`
+        // for the summed displacements `S` of the two species at every
+        // lag, so `m_Ar^2 onsager_Ar_Ar = m_Xe^2 onsager_Xe_Xe = -m_Ar
+        // m_Xe onsager_Ar_Xe` (the binary Onsager relation behind the
+        // single Maxwell-Stefan diffusivity; Krishna and Wesselingh,
+        // Chem. Eng. Sci. 52, 861 (1997)). NVE dynamics of a liquid
+        // argon-xenon mixture, which conserves the zero momentum the
+        // velocities start with.
+        let mut ens = ensemble(&[argon(), xenon()], &[&[96, 32]], 21.0, 120.0, 3);
+        ens.md = true;
+        ens.systems[0].md_skin = Some(MD_SKIN);
+        ens.init_velocities();
+        ens.systems[0].compute_forces();
+        let mut d = Diffusion::new(&ens, 2, 5, 4.0);
+        for _ in 0..200 {
+            ens.systems[0].nve_verlet_step(4.0);
+            d.sample(&mut ens);
+        }
+        let (m_ar, m_xe) = (ens.components[0].mass, ens.components[1].mass);
+        let table = d.table();
+        for r in 0..table.rows() {
+            let [ar_ar, ar_xe, xe_xe] = [4, 5, 6].map(|c| table.columns[c][r]);
+            assert!(ar_ar > 0.0, "lag {r}: no displacement");
+            let scale = m_ar * m_ar * ar_ar;
+            assert_close(m_xe * m_xe * xe_xe / scale, 1.0, 1e-8, "Xe-Xe");
+            assert_close(-m_ar * m_xe * ar_xe / scale, 1.0, 1e-8, "Ar-Xe");
+        }
     }
 }

@@ -13,7 +13,7 @@
 
 use crate::neighbors::{ListKind, VerletList, WalkLevel, WalkMode, walk_pairs};
 use crate::potentials::{Kernels, LjKernel, MorseKernel, WfKernel};
-use crate::system::{Fixed, System, displacement, fixed_displacement};
+use crate::system::{Fixed, System, fixed_displacement};
 
 /// A pair kernel with forces, by its concrete type: [`list_forces`] is
 /// compiled once per type, with the kernel inlined into its pair loop.
@@ -134,12 +134,12 @@ impl System {
     fn forces_on_walk(&self, rc2: f64, forces: &mut [[f64; 3]]) -> (f64, f64) {
         let mut upot = 0.0;
         let mut vir = 0.0;
-        let bl = self.box_.length();
+        let s = self.particles.spacing();
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
             // The kernels take r^2 (Lennard-Jones and Wang-Frenkel need
             // no square root; Morse takes one) and the force is the
             // coefficient times the displacement vector.
-            let r_vec = displacement(pi.position(), pj.position(), bl);
+            let r_vec = fixed_displacement(pi.fixed(), pj.fixed(), s);
             let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
             if r2 < rc2 {
                 let (c, dvir, dupot) = self

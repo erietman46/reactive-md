@@ -8,7 +8,7 @@ use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick};
 use crate::random::standard_normal;
-use crate::system::{Ensemble, distance, wrap_into_box};
+use crate::system::{Ensemble, fixed_distance2, wrap_into_box};
 use crate::units;
 
 /// The fraction of the particles bound in dimers at the ideal
@@ -224,13 +224,15 @@ impl Ensemble {
                             })
                             .collect()
                     };
+                    let particles = &self.systems[b].particles;
+                    let spacing = particles.spacing();
                     let clearance = sites
                         .iter()
                         .flat_map(|&a| {
-                            self.systems[b]
-                                .particles
+                            let qa = particles.lattice_point(a);
+                            particles
                                 .iter()
-                                .map(move |p| distance(a, p.position(), bl))
+                                .map(move |p| fixed_distance2(qa, p.fixed(), spacing).sqrt())
                         })
                         .fold(f64::INFINITY, f64::min);
                     if clearance > best.0 {
@@ -252,6 +254,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::distance;
     use crate::system::testing::*;
 
     /// All particle positions of the ensemble, box by box.

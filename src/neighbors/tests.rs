@@ -311,11 +311,17 @@ fn every_level_walks_the_same_candidates() {
         let at = |j: usize| sys.particles.get(j).position();
         let probe = |mode| {
             let mut found = Vec::new();
-            sys.for_each_candidate(mode, Some(0), at(0), ListKind::Pair, |j| {
-                if distance2(at(j), at(0), bl) < rcut2 {
-                    found.push(j);
-                }
-            });
+            sys.for_each_candidate(
+                mode,
+                Some(0),
+                sys.particles.get(0).fixed(),
+                ListKind::Pair,
+                |j| {
+                    if distance2(at(j), at(0), bl) < rcut2 {
+                        found.push(j);
+                    }
+                },
+            );
             found.sort_unstable();
             found
         };

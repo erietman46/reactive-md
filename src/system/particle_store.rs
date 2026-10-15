@@ -44,10 +44,10 @@ pub struct ParticleStore {
 pub struct ParticleRef<'a> {
     store: &'a ParticleStore,
     index: usize,
-    /// The position and the species, read once when the view is made:
-    /// the walks read them for every candidate without a further index
-    /// check.
-    position: [f64; 3],
+    /// The lattice point and the species, read once when the view is
+    /// made: the walks read them for every candidate without a further
+    /// index check.
+    fixed: [Fixed; 3],
     species: usize,
 }
 
@@ -67,7 +67,14 @@ impl ParticleRef<'_> {
     /// The position in Angstrom, inside the primary box `[0, L)`.
     #[inline]
     pub fn position(self) -> [f64; 3] {
-        self.position
+        self.store.cartesian(self.fixed)
+    }
+
+    /// The position as a lattice point (see [`Fixed`]): the minimum
+    /// image with another one is [`crate::system::fixed_displacement`].
+    #[inline]
+    pub fn fixed(self) -> [Fixed; 3] {
+        self.fixed
     }
 
     /// The velocity in Angstrom/fs.
@@ -119,8 +126,8 @@ impl ParticleRef<'_> {
     /// The unwrapped position in a box of edges `bl` (see
     /// [`Particle::unwrapped`]).
     pub fn unwrapped(self, bl: [f64; 3]) -> [f64; 3] {
-        let image = self.image();
-        [0, 1, 2].map(|k| self.position[k] + bl[k] * image[k] as f64)
+        let (position, image) = (self.position(), self.image());
+        [0, 1, 2].map(|k| position[k] + bl[k] * image[k] as f64)
     }
 
     /// The particle as an owned value.
@@ -278,6 +285,14 @@ impl ParticleStore {
         self.top = length.map(f64::next_down);
     }
 
+    /// The lattice point of the Cartesian `position`, wrapped into the
+    /// box (its whole boxes dropped), without a branch: a probe at a
+    /// position that is no particle's.
+    #[inline]
+    pub fn lattice_point(&self, position: [f64; 3]) -> [Fixed; 3] {
+        std::array::from_fn(|k| to_lattice(position[k], self.length[k]).0)
+    }
+
     /// The Cartesian position of the lattice point `q`, in `[0, L)`.
     #[inline]
     fn cartesian(&self, q: [Fixed; 3]) -> [f64; 3] {
@@ -301,7 +316,7 @@ impl ParticleStore {
         ParticleRef {
             store: self,
             index,
-            position: self.cartesian(self.positions[index]),
+            fixed: self.positions[index],
             species: self.species[index] as usize,
         }
     }
@@ -314,16 +329,14 @@ impl ParticleStore {
 
     /// Every particle in order, read only.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = ParticleRef<'_>> + ExactSizeIterator {
-        self.positions
-            .iter()
-            .zip(&self.species)
-            .enumerate()
-            .map(move |(index, (&q, &species))| ParticleRef {
+        self.positions.iter().zip(&self.species).enumerate().map(
+            move |(index, (&fixed, &species))| ParticleRef {
                 store: self,
                 index,
-                position: self.cartesian(q),
+                fixed,
                 species: species as usize,
-            })
+            },
+        )
     }
 
     /// Particle `index` as an owned value.

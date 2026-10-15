@@ -184,14 +184,11 @@ impl VerletList {
         self.grid_valid && self.stencil_pays()
     }
 
-    /// The cell coordinates of `position` in a box of edges `bl`.
+    /// The cell coordinates of the lattice point `q`: the high bits of
+    /// `q nc` (exact, always in `[0, nc)`, no branch).
     #[inline]
-    pub(crate) fn cell_coords(&self, position: [f64; 3], bl: [f64; 3]) -> [isize; 3] {
-        // The clamp guards the rounding at the upper box edge.
-        std::array::from_fn(|k| {
-            let nc = self.cell_nc[k];
-            ((position[k] * nc as f64 / bl[k]).floor() as isize).clamp(0, nc as isize - 1)
-        })
+    pub(crate) fn cell_coords(&self, q: [Fixed; 3]) -> [isize; 3] {
+        std::array::from_fn(|k| ((q[k] as u128 * self.cell_nc[k] as u128) >> Fixed::BITS) as isize)
     }
 
     /// The flat index of the cell `[x, y, z]`.
@@ -201,10 +198,10 @@ impl VerletList {
         ((x * ny + y) * nz + z) as usize
     }
 
-    /// The flat cell index of `position` in a box of edges `bl`.
+    /// The flat cell index of the lattice point `q`.
     #[inline]
-    pub(crate) fn cell_index(&self, position: [f64; 3], bl: [f64; 3]) -> usize {
-        self.flat_cell(self.cell_coords(position, bl))
+    pub(crate) fn cell_index(&self, q: [Fixed; 3]) -> usize {
+        self.flat_cell(self.cell_coords(q))
     }
 
     /// The neighbors of particle `index`.

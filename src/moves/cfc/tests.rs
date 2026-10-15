@@ -65,7 +65,12 @@ fn the_sites_energy_of_a_full_strength_fractional_is_a_whole_ones() {
     let sys = &ens.systems[0];
     let site = ens.member_sites(0, 1.0)[0];
     let (v, u) = sites_energy(sys, &[site]);
-    let (v_ref, u_ref) = sys.epart_wholes(site.position, None, 0, WalkMode::FullScan);
+    let (v_ref, u_ref) = sys.epart_wholes(
+        sys.particles.lattice_point(site.position),
+        None,
+        0,
+        WalkMode::FullScan,
+    );
     assert!((u - u_ref).abs() < 1e-9 * (1.0 + u_ref.abs()));
     assert!((v - v_ref).abs() < 1e-9 * (1.0 + v_ref.abs()));
 }

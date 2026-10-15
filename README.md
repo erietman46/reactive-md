@@ -794,9 +794,9 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - **Positions.** A position is stored as a 64-bit fixed-point fraction
   of each box edge (2^64 lattice points per edge, finer than `f64`), so
   it always lies in the primary box: a time step wraps by the overflow
-  of the integer addition, and the force pass and the neighbor lists
-  take the minimum image of two particles as their wrapping difference
-  read as signed, both without a branch (as
+  of the integer addition, and every distance between two particles (or
+  a particle and a probe) takes the minimum image as their wrapping
+  difference read as signed, both without a branch (as
   MINT32, Lee, J. Chem. Inf. Model. 66, 4645 (2026), with 32 bits on
   GPUs). A volume move keeps the fractions, so the positions scale with
   the box exactly. Every particle counts its box crossings (`image`), so

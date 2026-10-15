@@ -5,7 +5,7 @@
 //! through the soft core of `PairPotential::virial_energy_lambda`.
 
 use crate::neighbors::WalkMode;
-use crate::system::{System, distance2};
+use crate::system::{Fixed, System, fixed_distance2};
 
 impl System {
     /// The virial and energy `(vir, upot)` of a particle of `species` at
@@ -22,36 +22,39 @@ impl System {
         skip: &[usize],
         mode: WalkMode,
     ) -> (f64, f64) {
+        let q = self.particles.lattice_point(position);
         let (mut vir, mut upot) = if lambda >= 1.0 {
-            self.epart_wholes(position, exclude, species, mode)
+            self.epart_wholes(q, exclude, species, mode)
         } else {
-            self.probe_wholes(position, exclude, species, mode, |k, r2| {
+            self.probe_wholes(q, exclude, species, mode, |k, r2| {
                 k.virial_energy_lambda(r2, lambda)
             })
         };
-        let (v, u) = self.fractional_terms(position, species, lambda, skip);
+        let (v, u) = self.fractional_terms(q, species, lambda, skip);
         vir += v;
         upot += u;
         (vir, upot)
     }
 
-    /// The virial and energy of a particle of `species` at `position`,
-    /// interaction scale `lambda`, with the fractional particles whose
-    /// index is not in `skip` (each pair at the product of the scales).
+    /// The virial and energy of a particle of `species` at the lattice
+    /// point `q`, interaction scale `lambda`, with the fractional
+    /// particles whose index is not in `skip` (each pair at the product
+    /// of the scales; a fractional particle's position, kept apart from
+    /// the store, is taken to its lattice point).
     pub(crate) fn fractional_terms(
         &self,
-        position: [f64; 3],
+        q: [Fixed; 3],
         species: usize,
         lambda: f64,
         skip: &[usize],
     ) -> (f64, f64) {
-        let bx = self.box_.length();
+        let s = self.particles.spacing();
         let (mut vir, mut upot) = (0.0, 0.0);
         for (k, f) in self.fractional.iter().enumerate() {
             if skip.contains(&k) {
                 continue;
             }
-            let r2 = distance2(f.particle.position, position, bx);
+            let r2 = fixed_distance2(self.particles.lattice_point(f.particle.position), q, s);
             let (dvir, dupot) = self
                 .pair_potentials
                 .pair(species, f.particle.species)

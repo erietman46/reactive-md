@@ -4,8 +4,7 @@
 use crate::neighbors::WalkMode;
 use crate::neighbors::walk_pairs;
 use crate::potentials::dispatch_kernels;
-use crate::system::System;
-use crate::system::distance2;
+use crate::system::{System, fixed_distance2};
 
 impl System {
     /// Start the running energy and virial from full scans (for a Kick
@@ -33,7 +32,7 @@ impl System {
         let mut upot = 0.0;
         let mut vir = 0.0;
 
-        let bx = self.box_.length();
+        let s = self.particles.spacing();
 
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
             walk_pairs!(
@@ -42,7 +41,7 @@ impl System {
                 crate::neighbors::ListKind::Pair,
                 scale,
                 |i, j, pi, pj| {
-                    let r2 = distance2(pi.position(), pj.position(), bx);
+                    let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
                     let (dvir, dupot) = kernel_of(pi.species(), pj.species()).virial_energy(r2);
                     upot += dupot;
                     vir += dvir;

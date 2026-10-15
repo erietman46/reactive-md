@@ -25,14 +25,6 @@ impl<'a> Lattice<'a> {
             bl,
         }
     }
-
-    /// The Cartesian position of particle `i` (the cell grid takes the
-    /// Cartesian positions the walks probe at).
-    fn cartesian(&self, i: usize) -> [f64; 3] {
-        std::array::from_fn(|k| {
-            crate::system::from_lattice(self.points[i][k], self.spacing[k], self.bl[k].next_down())
-        })
-    }
 }
 
 impl System {
@@ -298,7 +290,7 @@ impl VerletList {
         self.rebuild_positions.clear();
         for i in 0..n {
             self.push_cell_slot();
-            self.link(i, self.cell_index(lattice.cartesian(i), bl));
+            self.link(i, self.cell_index(lattice.points[i]));
         }
         self.rebuild_positions.extend_from_slice(lattice.points);
 
@@ -321,10 +313,10 @@ impl VerletList {
             }
         };
         let use_stencil = self.stencil_pays();
-        for i in 0..n {
+        for (i, &qi) in points.iter().enumerate() {
             offsets.push(neighbors.len() as u32);
             if use_stencil {
-                for_each_stencil_particle!(self, lattice.cartesian(i), bl, |j| {
+                for_each_stencil_particle!(self, qi, |j| {
                     push(&mut neighbors, i, j);
                 });
             } else {
@@ -353,7 +345,7 @@ impl VerletList {
             return;
         }
         self.push_cell_slot();
-        self.link(n - 1, self.cell_index(lattice.cartesian(n - 1), lattice.bl));
+        self.link(n - 1, self.cell_index(lattice.points[n - 1]));
     }
 
     /// Move particle `index`, at its new position, from its chain to the
@@ -366,7 +358,7 @@ impl VerletList {
             return;
         }
         self.unlink(index);
-        self.link(index, self.cell_index(lattice.cartesian(index), lattice.bl));
+        self.link(index, self.cell_index(lattice.points[index]));
         if let Some(r) = self.rebuild_positions.get_mut(index) {
             *r = lattice.points[index];
         }

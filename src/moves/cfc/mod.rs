@@ -34,7 +34,7 @@ use crate::moves::TrialMove;
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
 use crate::random::select_int;
-use crate::system::{Ensemble, FracParticle, System, distance2};
+use crate::system::{Ensemble, FracParticle, System, fixed_distance2};
 
 mod hybrid;
 mod lambda;
@@ -212,11 +212,16 @@ struct Site {
 /// saw at full strength, plus every pair of sites once.
 fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
     let skip: Vec<usize> = sites.iter().filter_map(|s| s.frac).collect();
-    let bx = sys.box_.length();
+    let spacing = sys.particles.spacing();
     let pair = |s: &Site, position: [f64; 3], species: usize, lambda: f64| {
+        let r2 = fixed_distance2(
+            sys.particles.lattice_point(s.position),
+            sys.particles.lattice_point(position),
+            spacing,
+        );
         sys.pair_potentials
             .pair(s.species, species)
-            .virial_energy_lambda(distance2(s.position, position, bx), lambda)
+            .virial_energy_lambda(r2, lambda)
     };
     let (mut vir, mut upot) = (0.0, 0.0);
     for (k, s) in sites.iter().enumerate() {

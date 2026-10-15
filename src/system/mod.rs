@@ -27,7 +27,7 @@ pub use particle::{Component, FracParticle, Particle};
 pub use particle_store::{ParticleMut, ParticleRef, ParticleStore};
 pub use simulation_box::{
     Fixed, SimulationBox, displacement, distance, distance2, fixed_displacement, fixed_distance2,
-    from_lattice, wrap_into_box,
+    wrap_into_box,
 };
 
 use crate::coordination::CoordinationPenalty;

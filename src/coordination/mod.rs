@@ -28,8 +28,7 @@
 //! (`System::coordination` is `None`).
 
 use crate::neighbors::{ListKind, WalkMode};
-use crate::system::System;
-use crate::system::distance;
+use crate::system::{System, fixed_distance2};
 
 /// The coordination penalty: strength `lambda` (Kelvin), the switch
 /// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
@@ -105,13 +104,9 @@ impl System {
     pub fn coordination_counts(&self, mode: WalkMode, scale: f64) -> Vec<f64> {
         let mut n = vec![0.0; self.npart()];
         if let Some(pen) = self.coordination {
-            let bl = self.box_.length();
+            let (points, s) = (self.particles.fixed_positions(), self.particles.spacing());
             self.for_each_candidate_pair(mode, ListKind::Coordination, scale, |i, j| {
-                let r = distance(
-                    self.particles.get(i).position(),
-                    self.particles.get(j).position(),
-                    bl,
-                );
+                let r = fixed_distance2(points[i], points[j], s).sqrt();
                 let s = pen.switch(r).0;
                 n[i] += s;
                 n[j] += s;
@@ -163,18 +158,28 @@ impl System {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
-        let bl = self.box_.length();
+        let s = self.particles.spacing();
+        let (q_old, q_new) = (
+            self.particles.lattice_point(old),
+            self.particles.lattice_point(new),
+        );
         let mut n_i = 0.0;
         let mut changed = Vec::new();
-        self.for_each_candidate(WalkMode::Auto, Some(i), new, ListKind::Coordination, |j| {
-            let pj = self.particles.get(j).position();
-            let s_old = pen.switch(distance(pj, old, bl)).0;
-            let s_new = pen.switch(distance(pj, new, bl)).0;
-            n_i += s_new;
-            if s_new != s_old {
-                changed.push((j, self.particles.get(j).cn_old() - s_old + s_new));
-            }
-        });
+        self.for_each_candidate(
+            WalkMode::Auto,
+            Some(i),
+            q_new,
+            ListKind::Coordination,
+            |j| {
+                let qj = self.particles.get(j).fixed();
+                let s_old = pen.switch(fixed_distance2(qj, q_old, s).sqrt()).0;
+                let s_new = pen.switch(fixed_distance2(qj, q_new, s).sqrt()).0;
+                n_i += s_new;
+                if s_new != s_old {
+                    changed.push((j, self.particles.get(j).cn_old() - s_old + s_new));
+                }
+            },
+        );
         let de: f64 = changed
             .into_iter()
             .map(|(j, n_j)| self.coordination_set_trial(j, n_j))
@@ -228,12 +233,12 @@ impl System {
         index: Option<usize>,
         position: [f64; 3],
     ) -> Vec<(usize, f64)> {
-        let bl = self.box_.length();
+        let spacing = self.particles.spacing();
+        let q = self.particles.lattice_point(position);
         let mut contacts = Vec::new();
-        self.for_each_candidate(mode, index, position, ListKind::Coordination, |j| {
-            let s = pen
-                .switch(distance(self.particles.get(j).position(), position, bl))
-                .0;
+        self.for_each_candidate(mode, index, q, ListKind::Coordination, |j| {
+            let r = fixed_distance2(self.particles.get(j).fixed(), q, spacing).sqrt();
+            let s = pen.switch(r).0;
             if s > 0.0 {
                 contacts.push((j, s));
             }
@@ -328,14 +333,10 @@ impl System {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
-        let bl = self.box_.length();
+        let (points, s) = (self.particles.fixed_positions(), self.particles.spacing());
         let mut vir = 0.0;
         self.for_each_candidate_pair(WalkMode::Auto, ListKind::Coordination, 1.0, |i, j| {
-            let r = distance(
-                self.particles.get(i).position(),
-                self.particles.get(j).position(),
-                bl,
-            );
+            let r = fixed_distance2(points[i], points[j], s).sqrt();
             let ds = pen.switch(r).1;
             if ds != 0.0 {
                 let dp = pen.penalty(self.particles.get(i).cn_old()).1

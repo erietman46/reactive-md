@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part C in progress, next task C5 (Part C summary).**
-> Last completed: C4 (ff4e9c9, `pC.4`), 2026-10-15.
+> **STATUS: Part C done. STOP: waiting for the user's go to start Part D (task D1).**
+> Last completed: C5 (Part C summary, `partC`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -290,7 +290,7 @@ Design: "Design notes, Part C".
     `src/simulation/mod.rs` (`md_step`).
   - Tests: `cargo test -- md::`; `cargo test --test e2e md::`.
   - Suite label `pC.4`.
-- [ ] **C5 Part C summary.** Suite label `partC`, `results.md`, STATUS.
+- [x] **C5 Part C summary.** Suite label `partC`, `results.md`, STATUS. Done: suite `partC` (commit ff4e9c9). Against `partB`: every case identical, ×0.99–1.00: the O(N) part was 1.7% of the step at N=5000 and Part C did not move it measurably. Against `baseline`: MD ×2.36/1.25/1.21/1.24 with sampling, ×2.58/1.32/1.21/1.24 without; MC ×2.33–4.27, with Widom ×1.79–2.84. LAMMPS CSVR is 0.95–1.29× as fast with sampling and 1.42–1.68× without.
 
 **STOP: report Part C. Part D starts only after the go.**
 

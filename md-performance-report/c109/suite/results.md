@@ -957,3 +957,60 @@ own passes (see the plan, "Found during the work").
 | rate | 161.4 (±2%) | 143.6 (±0%) | 129.8 (±0%) | 113.4 (±0%) |
 | vs `pC.2` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
 | output | identical | identical | identical | identical |
+
+## Part C result (`partC`), commit ff4e9c9, 2026-10-15
+
+All of Part C (C1–C4), built fresh from the committed branch
+`perf-part-c`; the binary equals the one of `pC.4`. Every output is
+identical to `partB`, and the speed is unchanged (×0.99–1.00): the O(N)
+work of a step (integrator, drift check, kinetic energy) was 1.7% of the
+`partB` profile at N=5000, and the bulk methods, the squared-distance
+drift check and the shared kinetic-energy pass did not move it
+measurably at any size.
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `partC`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2619 (±0%) | 655 (±0%) | 247 (±0%) | 123 (±1%) |
+| vs `partB` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `partC`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3282 (±0%) | 769 (±0%) | 272 (±0%) | 134 (±1%) |
+| vs `partB` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `partC`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 364.3 (±0%) | 322.4 (±0%) | 275.2 (±0%) | 298.0 (±0%) |
+| vs `partB` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `partC`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.4 (±0%) | 143.0 (±1%) | 129.7 (±0%) | 112.5 (±0%) |
+| vs `partB` | ×1.00 | ×1.00 | ×1.00 | ×0.99 |
+| output | identical | identical | identical | identical |
+
+| vs `baseline` | N=1000 / 250 | N=2000 / 500 | N=5000 / 1000 | N=10000 / 2000 |
+|---|---|---|---|---|
+| MD with sampling | ×2.36 | ×1.25 | ×1.21 | ×1.24 |
+| MD no sampling | ×2.58 | ×1.32 | ×1.21 | ×1.24 |
+| MC translations | ×2.33 | ×3.01 | ×4.27 | ×2.43 |
+| MC Widom + RDF | ×2.17 | ×2.84 | ×1.79 | ×1.89 |
+
+| LAMMPS CSVR / mc | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| with sampling: `partB` | 0.94× | 1.28× | 1.27× | 1.28× |
+| with sampling: `partC` | **0.95×** | **1.29×** | **1.27×** | **1.28×** |
+| no sampling: `partB` | 1.68× | 1.59× | 1.42× | 1.44× |
+| no sampling: `partC` | **1.68×** | **1.60×** | **1.42×** | **1.44×** |

@@ -6,6 +6,7 @@
 //! once through the bulk methods, which keep the arrays aligned.
 
 use super::{Particle, wrap_into_box};
+use crate::units;
 
 /// The whole particles of a box and their forces, one array per property
 /// (all of one length, except `forces`).
@@ -468,6 +469,77 @@ impl Particles {
         assert_eq!(forces.len(), self.len(), "one force per particle");
         self.forces = forces;
     }
+
+    /// The first half of a velocity-Verlet step of `dt` fs for every
+    /// particle with a force (all of them after the first force pass):
+    /// the half kick `v += dt/2 a` with the stored forces, then the drift
+    /// `x += v dt`, wrapped into the primary box of edges `bl` with the
+    /// crossings added to the images. Returns the largest per-axis drift
+    /// `|v dt|`.
+    pub fn kick_drift(&mut self, dt: f64, bl: [f64; 3]) -> f64 {
+        let mut step = 0.0_f64;
+        for ((((position, velocity), image), &mass), force) in self
+            .positions
+            .iter_mut()
+            .zip(&mut self.velocities)
+            .zip(&mut self.images)
+            .zip(&self.masses)
+            .zip(&self.forces)
+        {
+            for ((x, v), &f) in position.iter_mut().zip(velocity.iter_mut()).zip(force) {
+                *v += 0.5 * dt * units::acceleration(f, mass);
+                *x += *v * dt;
+                step = step.max((*v * dt).abs());
+            }
+            wrap_drift(position, image, bl);
+        }
+        step
+    }
+
+    /// The second half kick of a velocity-Verlet step of `dt` fs: `v +=
+    /// dt/2 a` with the stored forces.
+    pub fn kick(&mut self, dt: f64) {
+        for ((velocity, &mass), force) in self
+            .velocities
+            .iter_mut()
+            .zip(&self.masses)
+            .zip(&self.forces)
+        {
+            for (v, &f) in velocity.iter_mut().zip(force) {
+                *v += 0.5 * dt * units::acceleration(f, mass);
+            }
+        }
+    }
+}
+
+/// [`wrap_into_box`] for a drifted position, with the same result: a
+/// coordinate less than one edge outside the box moves by one edge.
+/// Above the box, `x - bl` is exact (Sterbenz, `bl <= x < 2 bl`), as is
+/// the remainder of `wrap_into_box`; below it, `x + bl` rounds as the
+/// remainder does, and a sum rounded up to `bl` becomes 0 with the image
+/// unchanged. Coordinates farther out (and NaN) take `wrap_into_box`.
+#[inline]
+fn wrap_drift(position: &mut [f64; 3], image: &mut [i32; 3], bl: [f64; 3]) {
+    let mut far = false;
+    for ((x, img), bl) in position.iter_mut().zip(image.iter_mut()).zip(bl) {
+        if *x >= bl && *x < 2.0 * bl {
+            *x -= bl;
+            *img = img.saturating_add(1);
+        } else if *x < 0.0 && *x > -bl {
+            let w = *x + bl;
+            if w < bl {
+                *x = w;
+                *img = img.saturating_sub(1);
+            } else {
+                *x = 0.0;
+            }
+        } else if !(0.0..bl).contains(x) {
+            far = true;
+        }
+    }
+    if far {
+        wrap_into_box(position, image, bl);
+    }
 }
 
 impl From<Vec<Particle>> for Particles {
@@ -574,6 +646,88 @@ mod tests {
         let (mut position, mut image) = (target, [1, 0, -1]);
         wrap_into_box(&mut position, &mut image, bl);
         assert_eq!((s.get(0).position(), s.get(0).image()), (position, image));
+    }
+
+    #[test]
+    fn the_drift_wrap_matches_wrap_into_box_bit_for_bit() {
+        // Inside, just outside, one edge out, exactly on the edges, far
+        // out, and a negative coordinate whose `x + bl` rounds up to `bl`.
+        let bl = 7.3;
+        let tiny = -1e-17;
+        assert_eq!(tiny + bl, bl);
+        let xs = [
+            0.0,
+            -0.0,
+            1.2,
+            bl - 1e-12,
+            bl,
+            bl + 0.4,
+            2.0 * bl - 1e-12,
+            2.0 * bl,
+            3.7 * bl,
+            -0.3,
+            -bl + 1e-12,
+            -bl,
+            -2.5 * bl,
+            tiny,
+            f64::NAN,
+        ];
+        for &x in &xs {
+            let (mut a, mut ia) = ([x, 1.0, x], [3, 0, -2]);
+            let (mut b, mut ib) = (a, ia);
+            wrap_drift(&mut a, &mut ia, [bl; 3]);
+            wrap_into_box(&mut b, &mut ib, [bl; 3]);
+            assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits), "x = {x}");
+            assert_eq!(ia, ib, "x = {x}");
+        }
+    }
+
+    #[test]
+    fn kick_drift_and_kick_are_the_per_particle_verlet_steps() {
+        // Against the half kick, drift and `move_to` of every particle:
+        // bit-identical, with positions crossing the faces of the box.
+        let bl = [3.0, 4.0, 5.0];
+        let dt = 2.0;
+        let mut s = store(6);
+        s.wrap_positions(bl);
+        s.put_forces(
+            (0..6)
+                .map(f64::from)
+                .map(|x| [1e4 * x, -2e4, 3e3 * (x - 2.5)])
+                .collect(),
+        );
+        let images = s.images().to_vec();
+        let mut expected = s.clone();
+        let mut step = 0.0_f64;
+        for i in 0..6 {
+            let mut p = expected.get_mut(i);
+            let (mut v, mut x) = (p.velocity(), p.position());
+            for ((v, x), f) in v.iter_mut().zip(x.iter_mut()).zip(p.force()) {
+                *v += 0.5 * dt * units::acceleration(f, p.mass());
+                *x += *v * dt;
+                step = step.max((*v * dt).abs());
+            }
+            p.set_velocity(v);
+            p.move_to(x, bl);
+        }
+        assert_eq!(s.kick_drift(dt, bl), step);
+        assert_ne!(s.images(), images, "no particle crossed a face");
+        assert_eq!(s, expected);
+        for i in 0..6 {
+            let mut p = expected.get_mut(i);
+            let mut v = p.velocity();
+            for (v, f) in v.iter_mut().zip(p.force()) {
+                *v += 0.5 * dt * units::acceleration(f, p.mass());
+            }
+            p.set_velocity(v);
+        }
+        s.kick(dt);
+        assert_eq!(s, expected);
+        // Without forces (before the first force pass) nothing moves.
+        let mut fresh = store(2);
+        assert_eq!(fresh.kick_drift(dt, bl), 0.0);
+        fresh.kick(dt);
+        assert_eq!(fresh, store(2));
     }
 
     #[test]

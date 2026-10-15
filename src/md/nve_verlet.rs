@@ -8,7 +8,6 @@
 //! largest per-axis drift of a step seen so far.
 
 use crate::system::System;
-use crate::units;
 
 impl System {
     /// One velocity-Verlet time step of `dt` fs (NVE): the half kick
@@ -23,25 +22,9 @@ impl System {
     ///
     /// On a Kick potential (see [`System::compute_forces`]).
     pub fn nve_verlet_step(&mut self, dt: f64) {
-        let bl = self.box_.length();
         // The half kick and the drift; `step` is the largest per-axis
         // drift of this time step.
-        let mut step = 0.0_f64;
-        // The particles with a force (all of them after the first force
-        // pass).
-        let n = self.particles.forces().len().min(self.npart());
-        for i in 0..n {
-            let mut p = self.particles.get_mut(i);
-            let a = p.force().map(|x| units::acceleration(x, p.mass()));
-            let (mut v, mut x) = (p.velocity(), p.position());
-            for ((v, x), &ak) in v.iter_mut().zip(x.iter_mut()).zip(&a) {
-                *v += 0.5 * dt * ak;
-                *x += *v * dt;
-                step = step.max((*v * dt).abs());
-            }
-            p.set_velocity(v);
-            p.move_to(x, bl);
-        }
+        let step = self.particles.kick_drift(dt, self.box_.length());
         if self.md_skin.is_some() {
             self.note_net_drift();
         } else {
@@ -56,13 +39,7 @@ impl System {
         self.ensure_neighbor_list(self.list_delta());
         self.compute_forces();
         // The second half kick with the new forces.
-        for i in 0..self.npart() {
-            let mut p = self.particles.get_mut(i);
-            let a = p.force().map(|x| units::acceleration(x, p.mass()));
-            for (v, &ak) in p.velocity_mut().iter_mut().zip(&a) {
-                *v += 0.5 * dt * ak;
-            }
-        }
+        self.particles.kick(dt);
     }
 }
 

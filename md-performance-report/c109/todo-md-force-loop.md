@@ -1,6 +1,6 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part E in progress, next task E1 (`usize` positions, branchless wrap).**
+> **STATUS: Part E in progress, next task E2 (every particle-particle distance on integers).**
 > Last completed: E1 (6ff2fad, `pE.1`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 

@@ -340,10 +340,16 @@ fn md_step(
     let Ensemble { systems, rng, .. } = ens;
     for ((sys, &h0), removed) in systems.iter_mut().zip(conserved).zip(removed) {
         sys.nve_verlet_step(dt);
-        if let Some(tau) = thermostat {
-            *removed += sys.svr_step(kt, tau, dt, rng);
+        // One kinetic-energy pass per step: the thermostat scales it by
+        // `alpha2` with the velocities.
+        let mut kinetic = sys.kinetic_energy();
+        if let Some(tau) = thermostat
+            && let Some(alpha2) = sys.svr_rescale(kinetic, kt, tau, dt, rng)
+        {
+            *removed += kinetic * (1.0 - alpha2);
+            kinetic *= alpha2;
         }
-        let h = sys.total_energy() + *removed;
+        let h = sys.etotal + kinetic + *removed;
         let limit = sys.npart().max(1) as f64 * kt;
         assert!(
             (h - h0).abs() <= limit,

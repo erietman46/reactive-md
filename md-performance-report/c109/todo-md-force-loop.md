@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
 > **STATUS: Part E in progress, next task E1 (`usize` positions, branchless wrap).**
-> Last completed: E0 (experiment, integer minimum image), 2026-10-15.
+> Last completed: E1 (6ff2fad, `pE.1`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -380,8 +380,8 @@ request, for E0).
   `usize` ("for now": one type alias switches the width) and gave the go
   for E1–E4. The focus: **branchless particle-particle distances and
   branchless position wrapping**. Reference: MINT32 (design note 12).
-- [ ] **E1 The store holds `usize` positions and `isize` images; the
-      wrap is branchless.** *statistical.*
+- [x] **E1 The store holds `usize` positions and `isize` images; the
+      wrap is branchless.** *statistical.* Done: commit 6ff2fad, suite `pE.1`. Against `pD.1`: MD ×1.05–1.15, MC ×0.55–0.82 (the walks convert every candidate until E2); every average within 0.00σ. Deviations: `output.h5` already wrote and read the images as 64-bit integers, so no format change; the cells stay on Cartesian positions until E2 moves the walks (the grid and its probes must agree); `from_lattice` clamps with a `min` to the largest `f64` below the edge (the last 2^11 lattice points round to `L` in `f64`), and `to_lattice` takes the remainder `x - k L` (exact for the first boxes, as `rem_euclid`). `wrap_positions`, `scale_positions`, `save_positions`/`restore_positions`, `position_mut` and `SimulationBox::scale` went (a volume move keeps the lattice points); `move_to` and `kick_drift` lost their box argument. New tests: `lattice_points_split_off_the_whole_boxes`, `the_lattice_drift_wraps_by_overflow_and_reverses_exactly`, `the_fixed_minimum_image_matches_the_nearest_image`, `writes_outside_the_box_wrap_into_the_images`, `a_new_box_scales_every_position`.
   - In the store's file: `type Fixed = usize` (`BITS = usize::BITS`,
     64 here), its signed partner `isize`; positions `Vec<[Fixed; 3]>`,
     images `Vec<[isize; 3]>`, the spacing `s = L / 2^BITS` and its
@@ -415,7 +415,9 @@ request, for E0).
     `io/h5.rs`, `moves/translation.rs`, `simulation/mod.rs`,
     `README.md`, and the further image or box users the compiler names.
   - Tests: `cargo test --lib`; `cargo test --test e2e`.
-  - Suite label `pE.1`.
+  - Suite label `pE.1`. The walks still read Cartesian positions,
+    converted per candidate, until E2: E1 may be slower in MC, so the 3%
+    speed rule (rule 7) holds E1 against `pD.1` at `pE.2`, not at `pE.1`.
 - [ ] **E2 Every particle-particle distance on integers.**
       *statistical.*
   - The walks, `epart`, `etot`, `probe_wholes`, the RDF, Widom, the

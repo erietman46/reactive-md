@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part E in progress, next task E3 (the moves on the lattice).**
-> Last completed: E2 (8c2f119, `pE.2`), 2026-10-15.
+> **STATUS: Part E in progress, next task E4 (Part E summary).**
+> Last completed: E3 (e16cd24, `pE.3`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -436,7 +436,7 @@ request, for E0).
     `system/particle_store.rs`, and the tests the compiler names.
   - Tests: `cargo test --lib`; `cargo test --test e2e`.
   - Suite label `pE.2`.
-- [ ] **E3 The moves on the lattice.** *statistical.*
+- [x] **E3 The moves on the lattice.** *statistical.* Done: commit e16cd24, suite `pE.3`. Against `pD.1`: MD ×1.05–1.17, MC ×1.06–1.24 on every level; every average within 0.00σ. The translation, the CFC fractional translation and the initial relaxation step take `ParticleStore::displaced` (the branchless drift, crossings from the carry) and probe their lattice points (`epart_at`); `coordination_trial_move` takes lattice points (`coordination/mod.rs`, beyond the list); `random_displacement` lost its unused squared step. Insertions keep their uniform Cartesian draw: the probe (`lattice_point`) and the store (`push`) take the same position to the same lattice point, so an inserted particle sits exactly where it was probed; a draw of lattice points would differ only at the 2^-53 level and needs a second insertion path, so `random.rs`, `widom.rs`, `gibbs_swap.rs` and `reaction.rs` did not change. `wrap_into_box` remains for the tests only; the `rem_euclid` of the Kick dimer placement at the initialization and of the stencil's cell indices are no per-step position wraps.
   - Translation: the trial is `q + round(u delta / s)` per axis, the
     crossings from the carry (`random_displacement` returns the lattice
     trial). Insertions (Widom, Gibbs swap, reaction, the initialization):
@@ -524,6 +524,7 @@ first.
 - 2026-10-14, **unused return value.** `Ensemble::random_displacement`
   still returns the squared step length, which no caller uses since
   P0.4 (`translation.rs` and `cfc/mod.rs` ignore it); not removed.
+  Resolved by E3 (2026-10-15), which rewrote the function.
 
 ## Design notes
 

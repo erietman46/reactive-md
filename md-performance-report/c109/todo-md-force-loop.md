@@ -1,6 +1,6 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part E: E0 done. STOP: waiting for the user's choice of `B` (32 or 64) and the go for E1–E5.**
+> **STATUS: Part E in progress, next task E1 (`usize` positions, branchless wrap).**
 > Last completed: E0 (experiment, integer minimum image), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
@@ -376,66 +376,79 @@ request, for E0).
     conserved energy.
   - Record the numbers and the generated code of the loop (instructions
     of the minimum image) in `results.md`.
-- **STOP after E0: report the numbers. The user picks `B` (32 or 64) and
-  decides whether E1–E5 run.** Then fill in `B` below.
-- [ ] **E1 The store holds fixed-point positions and `isize` images.**
-      *statistical.*
-  - `ParticleStore`: positions `Vec<[uB; 3]>`, images `Vec<[isize; 3]>`,
-    the lattice spacing `s = L / 2^B` per axis. `position()` and the
-    slices keep returning Cartesian `f64` (`q * s`), so the callers do
-    not change; `set_position`/`move_to` quantize (round to nearest).
+- **STOP after E0** (passed 2026-10-15): the user chose `B = 64` as
+  `usize` ("for now": one type alias switches the width) and gave the go
+  for E1–E4. The focus: **branchless particle-particle distances and
+  branchless position wrapping**. Reference: MINT32 (design note 12).
+- [ ] **E1 The store holds `usize` positions and `isize` images; the
+      wrap is branchless.** *statistical.*
+  - In the store's file: `type Fixed = usize` (`BITS = usize::BITS`,
+    64 here), its signed partner `isize`; positions `Vec<[Fixed; 3]>`,
+    images `Vec<[isize; 3]>`, the spacing `s = L / 2^BITS` and its
+    inverse per axis.
+  - Every write without a branch (design note 13): a Cartesian position
+    becomes a lattice point with its whole boxes in the image; a drift
+    `dx` adds `round(dx / s)` in `i128`, the low bits are the position
+    and the high bits move the image. `kick_drift`, `move_to`,
+    `set_position` and `wrap_positions` use it; `wrap_drift` goes.
+  - Reads: `position()` and the other views give Cartesian `f64`
+    (`q * s`, in `[0, L)`); the slice `fixed_positions()` and
+    `spacing()` serve the loops.
+  - The minimum image without a branch (design note 3):
+    `fixed_displacement(qa, qb, s)`. The two readers of the position
+    slice switch to it: the list force loop and the neighbor
+    maintenance (the rebuild's distances, the cells `(q * nc) >> BITS`
+    without a clamp, the net drift, the reference positions as fixed
+    point).
   - The box: `System` changes its edges only through one method that
-    also sets the store's `s` (the box-changing sites: `rescale`,
-    `restore`, the restart read, the checkpoint restore); the setters of
-    `SimulationBox` become private to `system`.
-  - `Particle::image` and every image becomes `[isize; 3]`; `output.h5`
+    also sets the store's spacing (`rescale`, `restore`, the restart
+    read, the checkpoint restore); the setters of `SimulationBox` are
+    not reachable outside `system`. A volume move changes only the box:
+    the fractional positions stay, and `Snapshot` keeps no positions
+    of whole particles.
+  - `Particle::image` and every image become `[isize; 3]`; `output.h5`
     writes the images as 64-bit integers and still reads 32-bit ones
-    (README: the dataset type).
+    (`README.md`: the dataset type).
   - Files: `system/particle_store.rs`, `system/particle.rs`,
-    `system/mod.rs`, `system/simulation_box.rs`, `io/coords.rs`,
-    `io/h5.rs`, `moves/translation.rs`, `simulation/mod.rs`, `README.md`,
-    and the further image users the compiler names.
+    `system/mod.rs`, `system/simulation_box.rs`, `energy/forces.rs`,
+    `neighbors/maintenance.rs`, `neighbors/mod.rs`, `io/coords.rs`,
+    `io/h5.rs`, `moves/translation.rs`, `simulation/mod.rs`,
+    `README.md`, and the further image or box users the compiler names.
   - Tests: `cargo test --lib`; `cargo test --test e2e`.
   - Suite label `pE.1`.
-- [ ] **E2 The minimum image on integers in the hot loops.**
+- [ ] **E2 Every particle-particle distance on integers.**
       *statistical.*
-  - `displacement_q(qa, qb, s)`: `(qa.wrapping_sub(qb) as iB) as f64 *
-    s` per axis. Used by the list force loop, the probe and pair walks
-    of the energies (`epart`, `etot`), the RDF and Widom, through the
-    store's fixed-point slice. A probe at a Cartesian position (a trial,
-    an insertion, a CFC fractional molecule) is quantized once per
-    probe.
-  - Files: `energy/forces.rs`, `energy/etot.rs`, `energy/epart.rs`,
-    `neighbors/walk.rs`, `sampling/radial.rs`, `sampling/widom.rs`,
-    `system/simulation_box.rs`, `system/particle_store.rs`.
-  - Tests: `cargo test -- energy:: neighbors:: sampling:: moves::`;
-    `cargo test --test e2e`.
+  - The walks, `epart`, `etot`, `probe_wholes`, the RDF, Widom, the
+    coordination (Kick), the fractional terms (CFC), the reaction move
+    and the overlap checks of the initialization take the fixed-point
+    positions and `fixed_displacement`. A probe at a Cartesian position
+    (a trial, an insertion, a fractional molecule) is turned into a
+    lattice point once per probe, without a branch.
+  - `displacement`, `distance` and `distance2` on `f64` positions leave
+    the production code; the cell stencil's `rem_euclid` on cell indices
+    is not a position wrap and stays.
+  - Files: `neighbors/walk.rs`, `energy/epart.rs`, `energy/etot.rs`,
+    `energy/fractional.rs`, `sampling/radial.rs`, `sampling/widom.rs`,
+    `coordination/mod.rs`, `moves/cfc/mod.rs`, `moves/reaction.rs`,
+    `simulation/init.rs`, `system/simulation_box.rs`,
+    `system/particle_store.rs`, and the tests the compiler names.
+  - Tests: `cargo test --lib`; `cargo test --test e2e`.
   - Suite label `pE.2`.
-- [ ] **E3 Neighbor maintenance on integers.** *statistical.*
-  - The cell of a position `(q * nc) >> B` (exact, no clamp); the
-    rebuild's distances and the net drift on the integer differences;
-    the reference positions as fixed point.
-  - Files: `neighbors/maintenance.rs`, `neighbors/mod.rs`.
-  - Tests: `cargo test -- neighbors:: md::`.
+- [ ] **E3 The moves on the lattice.** *statistical.*
+  - Translation: the trial is `q + round(u delta / s)` per axis, the
+    crossings from the carry (`random_displacement` returns the lattice
+    trial). Insertions (Widom, Gibbs swap, reaction, the initialization):
+    a uniform random lattice point.
+  - Files: `moves/translation.rs`, `moves/cfc/mod.rs`,
+    `moves/gibbs_swap.rs`, `moves/reaction.rs`, `random.rs`,
+    `sampling/widom.rs`, `simulation/init.rs`,
+    `system/particle_store.rs`.
+  - Tests: `cargo test --lib`; `cargo test --test e2e`.
   - Suite label `pE.3`.
-- [ ] **E4 Moves and the integrator on integers.** *statistical.*
-  - Translation: the trial `q + round(d / s)` per axis, the crossings
-    from the carry. Insertions: a uniform random lattice point.
-  - `kick_drift`: `q += round(v dt / s)` with the carry into the image
-    (`overflowing_add_signed`); a step of half a box or more takes the
-    general path.
-  - Volume moves: the fractional positions stay; only the box (and `s`)
-    changes, so `rescale`/`restore` no longer touch the positions.
-  - Files: `moves/translation.rs`, `moves/volume_change.rs` (and the
-    Gibbs volume move), `random.rs`, `system/mod.rs`,
-    `system/particle_store.rs`, `md/nve_verlet.rs`.
-  - Tests: `cargo test -- moves:: md:: system::`; `cargo test --test
-    e2e`.
-  - Suite label `pE.4`.
-- [ ] **E5 Part E summary.**
+- [ ] **E4 Part E summary.**
   - Suite label `partE`, `results.md`, STATUS.
   - The NVE energy drift of the final code (argon N=1000, dt 1 and
-    5 fs, 100 000 steps) against `pD.1`.
+    5 fs, 100 000 steps, 3 seeds) against `pD.1`.
   - One profile of MD N=5000.
 
 **STOP: report Part E. The plan ends here.**
@@ -883,3 +896,27 @@ N ≥ 5000 and more at N = 1000.
     instead of 24 (at N=2000 the positions, 24 KB, then fit the 32 KB
     L1). The conversion and the multiplication cost back part of it;
     E0 measures before E1–E4 rewrite the code.
+12. **MINT32** (T.-S. Lee, J. Chem. Inf. Model. 66, 4645 (2026),
+    doi:10.1021/acs.jcim.5c03063, open access): the same scheme with
+    `int32` on GPUs in AMBER. The box maps onto the signed 32-bit range,
+    `X = round(x 2^32 / L)`; periodicity by two's-complement overflow
+    ("self-wrapping", no branch divergence); the integer difference is
+    exact (no cancellation) and the resolution uniform (translation
+    invariant); the update `X += round(v dt S)`, rounded to nearest.
+    NVE energy drift 5–10x lower than FP32, as low as FP64. An NPT move
+    should change only the scale (not done there); the images are left
+    to the analysis tools; the box is orthorhombic, with a triclinic
+    extension in fractional coordinates. Here: 64 bits (finer than
+    `f64`, E0), unsigned in `[0, L)` (the Cartesian range of the code
+    stays), and the images kept by the carry.
+13. **The branchless wrap.** A write of a Cartesian `x`: `t = x / L`,
+    `k = floor(t)`, `q = (t - k) 2^BITS` (saturating), image `+= k`. A
+    drift by `dx`: `k = round(dx / L)` whole boxes, `dq = round((dx -
+    k L) / s)` (ties to even, so `-dx` gives `-dq`), `sum = q as i128 +
+    dq as i128`, `q = sum as usize`, image `+= k + (sum >> BITS)`. For a
+    normal step `k = 0` and `dx - k L = dx` exactly. No compare or
+    branch at any step size; the float-to-integer conversions saturate
+    with selects.
+14. **The branchless minimum image** (design note 3) with `usize`:
+    `(qa.wrapping_sub(qb) as isize) as f64 * s`, 7 instructions for the
+    three axes in the E0 loop (`vpsubq`, `vcvtqq2pd`, `vmulpd` packed).

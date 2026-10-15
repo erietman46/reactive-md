@@ -90,6 +90,9 @@ impl System {
         let list = &self.verlet;
         let positions = self.particles.positions();
         let species = self.particles.species_ids();
+        // Equal lengths, asserted once per pass: the bounds check of
+        // `positions[j]` in `list_forces` covers `species[j]`.
+        assert_eq!(species.len(), positions.len(), "one species per particle");
         let bl = self.box_.length();
         let n = self.pair_potentials.nspecies();
         macro_rules! typed {
@@ -167,6 +170,10 @@ impl System {
 /// every pair once (`j > i`, molecular dynamics); else twice, and the
 /// entries `j < i` are skipped. The force on `i` sums in registers and
 /// is added to `forces[i]` once per `i`.
+///
+/// # Panics
+///
+/// When `forces` and `positions` differ in length.
 fn list_forces<const HALF: bool, K: ForceKernel, R: Fn(usize) -> K>(
     list: &VerletList,
     positions: &[[f64; 3]],
@@ -175,6 +182,9 @@ fn list_forces<const HALF: bool, K: ForceKernel, R: Fn(usize) -> K>(
     forces: &mut [[f64; 3]],
     row_of: impl Fn(usize) -> R,
 ) -> (f64, f64) {
+    // Equal lengths, asserted once per pass: the bounds check of
+    // `positions[j]` covers `forces[j]`, one check per list entry.
+    assert_eq!(forces.len(), positions.len(), "one force per particle");
     let mut upot = 0.0;
     let mut vir = 0.0;
     for (i, &pi) in positions.iter().enumerate() {

@@ -375,8 +375,10 @@ impl Ensemble {
         let global = select_int(&mut self.rng, total);
         let (b, k) = self.locate_fractional(global);
         let delta = self.systems[b].translation.max_step;
-        let current = self.systems[b].fractional[k].particle.position;
-        let (position, _, crossings) = self.random_displacement(b, current, delta);
+        let particles = &self.systems[b].particles;
+        let current = particles.lattice_point(self.systems[b].fractional[k].particle.position);
+        let (moved, crossings) = self.random_displacement(b, current, delta);
+        let position = self.systems[b].particles.position_of(moved);
         let fp = &self.systems[b].fractional[k];
         let old = Site {
             species: fp.particle.species,

@@ -8,7 +8,7 @@ use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick};
 use crate::random::standard_normal;
-use crate::system::{Ensemble, fixed_distance2, wrap_into_box};
+use crate::system::{Ensemble, fixed_distance2};
 use crate::units;
 
 /// The fraction of the particles bound in dimers at the ideal
@@ -107,23 +107,18 @@ impl Ensemble {
             let dy = self.random() - 0.5;
             let dz = self.random() - 0.5;
 
-            let bl = self.systems[isys].box_.length();
-
-            let old = self.systems[isys].particles.get(ipart).position();
-            let mut new = [old[0] + dx, old[1] + dy, old[2] + dz];
-            wrap_into_box(&mut new, &mut [0; 3], bl);
-
-            let species = self.systems[isys].particles.get(ipart).species();
+            // The trial on the lattice, wrapped without a branch; the
+            // relaxation counts no crossings.
+            let p = self.systems[isys].particles.get(ipart);
+            let (species, old) = (p.species(), p.fixed());
+            let (new, _) = self.systems[isys].particles.displaced(old, [dx, dy, dz]);
 
             self.systems[isys].ensure_neighbor_list(EQUIL_DELTA);
-            let (_, u_old) = self.systems[isys].epart(old, Some(ipart), species, WalkMode::Auto);
-            let (_, u_new) = self.systems[isys].epart(new, Some(ipart), species, WalkMode::Auto);
+            let (_, u_old) = self.systems[isys].epart_at(old, Some(ipart), species, WalkMode::Auto);
+            let (_, u_new) = self.systems[isys].epart_at(new, Some(ipart), species, WalkMode::Auto);
 
             if accept(&mut self.rng, (-0.5 * (u_new - u_old)).exp()) {
-                self.systems[isys]
-                    .particles
-                    .get_mut(ipart)
-                    .set_position(new);
+                self.systems[isys].particles.get_mut(ipart).set_fixed(new);
                 self.systems[isys].note_accepted_move(ipart);
             }
         }

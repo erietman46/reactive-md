@@ -199,6 +199,19 @@ impl ParticleMut<'_> {
         s.positions[self.index] = std::array::from_fn(|k| to_lattice(position[k], s.length[k]).0);
     }
 
+    /// The lattice point of the position (see [`Fixed`]).
+    #[inline]
+    pub fn fixed(&self) -> [Fixed; 3] {
+        self.store.positions[self.index]
+    }
+
+    /// Set the position to the lattice point `q`, keeping the image
+    /// counts.
+    #[inline]
+    pub fn set_fixed(&mut self, q: [Fixed; 3]) {
+        self.store.positions[self.index] = q;
+    }
+
     /// Set the position to the lattice point of `position`, wrapped into
     /// the primary box, adding the crossings to the image counts.
     pub fn move_to(&mut self, position: [f64; 3]) {
@@ -291,6 +304,29 @@ impl ParticleStore {
     #[inline]
     pub fn lattice_point(&self, position: [f64; 3]) -> [Fixed; 3] {
         std::array::from_fn(|k| to_lattice(position[k], self.length[k]).0)
+    }
+
+    /// The lattice point `q` moved by `d` (Angstrom per axis), wrapped by
+    /// the integer overflow, and the box crossings of the move, without a
+    /// branch ([`drift_lattice`]): a trial displacement.
+    pub fn displaced(&self, q: [Fixed; 3], d: [f64; 3]) -> ([Fixed; 3], [isize; 3]) {
+        let mut moved = q;
+        let mut crossings = [0; 3];
+        for (((q, c), dx), (l, s)) in moved
+            .iter_mut()
+            .zip(&mut crossings)
+            .zip(d)
+            .zip(self.length.into_iter().zip(self.spacing))
+        {
+            drift_lattice(q, c, dx, l, 1.0 / l, 1.0 / s);
+        }
+        (moved, crossings)
+    }
+
+    /// The Cartesian position of the lattice point `q`, in `[0, L)`.
+    #[inline]
+    pub fn position_of(&self, q: [Fixed; 3]) -> [f64; 3] {
+        self.cartesian(q)
     }
 
     /// The Cartesian position of the lattice point `q`, in `[0, L)`.

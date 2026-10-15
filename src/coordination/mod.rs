@@ -28,7 +28,7 @@
 //! (`System::coordination` is `None`).
 
 use crate::neighbors::{ListKind, WalkMode};
-use crate::system::{System, fixed_distance2};
+use crate::system::{Fixed, System, fixed_distance2};
 
 /// The coordination penalty: strength `lambda` (Kelvin), the switch
 /// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
@@ -148,21 +148,19 @@ impl System {
         pen.energy(n) - pen.energy(old)
     }
 
-    /// Trial of a displacement of particle `i` from `old` to `new`: the
-    /// trial counts of `i` and of every neighbor whose count changes, and
-    /// the change of `E_c`. The move has ensured the neighbor list.
+    /// Trial of a displacement of particle `i` from the lattice point
+    /// `old` to `new`: the trial counts of `i` and of every neighbor whose
+    /// count changes, and the change of `E_c`. The move has ensured the
+    /// neighbor list.
     // The switch is exactly 0 or 1 outside its range, so the changed-count
     // check is an exact comparison on purpose.
     #[allow(clippy::float_cmp)]
-    pub fn coordination_trial_move(&mut self, i: usize, old: [f64; 3], new: [f64; 3]) -> f64 {
+    pub fn coordination_trial_move(&mut self, i: usize, old: [Fixed; 3], new: [Fixed; 3]) -> f64 {
         let Some(pen) = self.coordination else {
             return 0.0;
         };
         let s = self.particles.spacing();
-        let (q_old, q_new) = (
-            self.particles.lattice_point(old),
-            self.particles.lattice_point(new),
-        );
+        let (q_old, q_new) = (old, new);
         let mut n_i = 0.0;
         let mut changed = Vec::new();
         self.for_each_candidate(
@@ -489,8 +487,8 @@ mod tests {
             kick_system(&[[5.0, 5.0, 5.0], [6.7, 5.0, 5.0], [9.5, 5.0, 5.0]], 20.0);
         let sys = &mut ens.systems[0];
         // Move particle 2 next to particle 1: a trimer forms.
-        let old = sys.particles.get(2).position();
-        let new = [8.4, 5.0, 5.0];
+        let old = sys.particles.get(2).fixed();
+        let new = sys.particles.lattice_point([8.4, 5.0, 5.0]);
         let de = sys.coordination_trial_move(2, old, new);
         assert!(de > 0.0);
         // Rejected: nothing changes.
@@ -498,7 +496,7 @@ mod tests {
         assert!(sys.particles.iter().all(|p| p.cn_new() == p.cn_old()));
         // Accepted: the counts equal a fresh full count, E_c moves by de.
         let de = sys.coordination_trial_move(2, old, new);
-        sys.particles.get_mut(2).set_position(new);
+        sys.particles.get_mut(2).set_fixed(new);
         sys.coordination_commit();
         let fresh = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (p, n) in sys.particles.iter().zip(&fresh) {
@@ -633,7 +631,11 @@ mod tests {
         let sys = &mut ens.systems[0];
         assert!(sys.coordination.is_none());
         assert_eq!(sys.coordination_reset(), 0.0);
-        assert_eq!(sys.coordination_trial_move(0, [0.0; 3], [1.0; 3]), 0.0);
+        let (a, b) = (
+            sys.particles.lattice_point([0.0; 3]),
+            sys.particles.lattice_point([1.0; 3]),
+        );
+        assert_eq!(sys.coordination_trial_move(0, a, b), 0.0);
         assert_eq!(sys.coordination_trial_insert([1.0; 3]), (0.0, 0.0));
         assert_eq!(sys.coordination_trial_volume(1.0), 0.0);
         assert_eq!(sys.coordination_virial(), 0.0);

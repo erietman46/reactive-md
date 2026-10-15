@@ -3,7 +3,7 @@
 
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
-use crate::system::{Ensemble, System, wrap_into_box};
+use crate::system::{Ensemble, Fixed, System};
 use rand::RngExt;
 
 /// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
@@ -49,21 +49,18 @@ impl Ensemble {
         None
     }
 
-    /// A trial displacement of `old` in box `b` by up to `delta` per
-    /// axis (FORTRAN draws x, y and z in that order): the new position
-    /// wrapped into the box, the squared length of the displacement and
-    /// the box crossings.
+    /// A trial displacement of the lattice point `old` in box `b` by up
+    /// to `delta` per axis (FORTRAN draws x, y and z in that order): the
+    /// new lattice point, wrapped by the integer overflow without a
+    /// branch, and the box crossings.
     pub(crate) fn random_displacement(
         &mut self,
         b: usize,
-        old: [f64; 3],
+        old: [Fixed; 3],
         delta: f64,
-    ) -> ([f64; 3], f64, [isize; 3]) {
+    ) -> ([Fixed; 3], [isize; 3]) {
         let d = [0; 3].map(|_| (2.0 * self.random() - 1.0) * delta);
-        let mut new = [old[0] + d[0], old[1] + d[1], old[2] + d[2]];
-        let mut crossings = [0; 3];
-        wrap_into_box(&mut new, &mut crossings, self.systems[b].box_.length());
-        (new, d[0] * d[0] + d[1] * d[1] + d[2] * d[2], crossings)
+        self.systems[b].particles.displaced(old, d)
     }
 
     /// Adjust the maximum displacement of every box towards 50%
@@ -90,15 +87,14 @@ impl Ensemble {
             return;
         };
         let delta = self.systems[isys].translation.max_step;
-        let species = self.systems[isys].particles.get(ipart).species();
-
-        let old = self.systems[isys].particles.get(ipart).position();
-        let (new, _, crossings) = self.random_displacement(isys, old, delta);
+        let p = self.systems[isys].particles.get(ipart);
+        let (species, old) = (p.species(), p.fixed());
+        let (new, crossings) = self.random_displacement(isys, old, delta);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
-        let (vir_old, u_old) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
-        let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Auto);
+        let (vir_old, u_old) = sys.epart_at(old, Some(ipart), species, WalkMode::Auto);
+        let (vir_new, u_new) = sys.epart_at(new, Some(ipart), species, WalkMode::Auto);
         let dcoord = sys.coordination_trial_move(ipart, old, new);
 
         let accepted = accept(
@@ -112,7 +108,7 @@ impl Ensemble {
             sys.etotal += u_new - u_old + dcoord;
             sys.vtotal += vir_new - vir_old;
             let mut p = sys.particles.get_mut(ipart);
-            p.set_position(new);
+            p.set_fixed(new);
             for (image, k) in p.image_mut().iter_mut().zip(crossings) {
                 *image += k;
             }

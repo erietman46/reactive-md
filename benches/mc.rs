@@ -1,17 +1,20 @@
-//! Criterion benchmarks of the translation, volume and Gibbs moves, the
-//! configuration samplers (averages, Widom, radial, density histogram;
-//! not the CFC and diffusion samplers), the energies and the molecular
-//! dynamics time step, named
-//! `<operation>/<potential>/<particles>` (`cargo bench --bench mc`, a
-//! filter selects: `cargo bench --bench mc -- translation`).
+//! Criterion benchmarks of the energies, the trial moves (translation,
+//! regrow, hybrid MC, volume and Gibbs moves), the configuration
+//! samplers (averages, Widom, radial, density histogram; not the CFC and
+//! diffusion samplers) and the molecular dynamics time steps (NVE and
+//! NVT), named `<operation>/<potential>/<particles>` (`cargo bench
+//! --bench mc`, a filter selects: `cargo bench --bench mc --
+//! translation`).
 //!
 //! The workloads: argon (Lennard-Jones, cut-off 8.5 A) at liquid density
 //! with 1024 and 2048 particles, and 256 particles in a 40 A box (where
 //! the Verlet list is on); the reactive KickMorse fluid with the same
 //! counts at the density of `examples/kick-morse.json`. A sweep is one
-//! trial per particle. The molecular dynamics benchmarks (the force
-//! pass and one time step) run the argon workloads of Lennard-Jones and
-//! Wang-Frenkel - the Kick potentials have no force kernel.
+//! trial per particle. The hybrid move and the molecular dynamics
+//! benchmarks (the force pass and the time steps) need forces: they run
+//! the argon geometry with Lennard-Jones, Wang-Frenkel and Morse, and an
+//! argon-xenon mixture (the kernel table of several species) - the Kick
+//! potentials have no force kernel.
 
 use std::hint::black_box;
 
@@ -19,8 +22,9 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use mc::neighbors::WalkMode;
 use mc::potentials::ForceField;
 use mc::sampling::{Averages, DensityHistogram, Radial, RadialRange, Sampler, Widom};
-use mc::system::testing::{argon, ensemble, kick_morse, liquid_box};
-use mc::system::{Component, Ensemble};
+use mc::system::testing::{argon, component, ensemble, kick_morse, liquid_box, xenon};
+use mc::system::{Component, Ensemble, System};
+use rand_mt::Mt;
 
 /// The particle counts.
 const SIZES: [usize; 3] = [256, 1024, 2048];
@@ -44,9 +48,20 @@ fn workloads() -> Vec<(&'static str, Build)> {
 
 /// Benchmark `op` on every workload and size, the ensemble built once.
 fn bench(c: &mut Criterion, name: &str, boxes: usize, op: impl Fn(&mut Ensemble, usize)) {
+    bench_on(c, name, workloads(), boxes, op);
+}
+
+/// [`bench`] on the workloads `workloads`.
+fn bench_on(
+    c: &mut Criterion,
+    name: &str,
+    workloads: Vec<(&'static str, Build)>,
+    boxes: usize,
+    op: impl Fn(&mut Ensemble, usize),
+) {
     let mut group = c.benchmark_group(name);
     group.sample_size(20);
-    for (potential, build) in workloads() {
+    for (potential, build) in workloads {
         for n in SIZES {
             let mut ens = build(n, boxes);
             for sys in &mut ens.systems {
@@ -68,8 +83,20 @@ fn energies(c: &mut Criterion) {
         let p = ens.systems[0].particles.get(0).position();
         black_box(ens.systems[0].epart(p, Some(0), 0, WalkMode::Auto));
     });
+    // The fused walk of a translation: the old and the trial position
+    // of particle 0 in one pass.
+    bench(c, "epart_old_new", 1, |ens, _| {
+        let sys = &ens.systems[0];
+        let p = sys.particles.get(0);
+        let (old, species) = (p.fixed(), p.species());
+        let (new, _) = sys.particles.displaced(old, [0.3, -0.2, 0.1]);
+        black_box(sys.epart_old_new(old, new, 0, species));
+    });
     bench(c, "etot_full_scan", 1, |ens, _| {
         black_box(ens.systems[0].etot(1.0, WalkMode::FullScan));
+    });
+    bench(c, "etot", 1, |ens, _| {
+        black_box(ens.systems[0].etot(1.0, WalkMode::Auto));
     });
     bench(c, "rebuild", 1, |ens, _| {
         ens.systems[0].invalidate_neighbor_list();
@@ -92,6 +119,20 @@ fn moves(c: &mut Criterion) {
         ens.gibbs_volume_change();
     });
     bench(c, "gibbs_swap", 2, |ens, _| ens.gibbs_swap());
+    bench(c, "regrow_sweep", 1, |ens, n| {
+        ens.systems[0].regrow.weight = 1.0;
+        for _ in 0..n {
+            ens.regrow();
+        }
+    });
+    // One hybrid trial of 5 time steps of 5 fs (Lennard-Jones argon:
+    // the move needs forces).
+    let lj = workloads().into_iter().filter(|w| w.0 == "lj").collect();
+    bench_on(c, "hybrid_mc", lj, 1, |ens, _| {
+        let sys = &mut ens.systems[0];
+        (sys.hybrid_mc.max_step, sys.hybrid_mc_steps) = (5.0, 5);
+        ens.hybrid_mc(0);
+    });
 }
 
 /// Benchmark one `sample` of the sampler `make` builds on every workload
@@ -131,30 +172,45 @@ fn sampling(c: &mut Criterion) {
 /// The molecular dynamics workloads: the argon geometry of the `lj`
 /// workload with the Lennard-Jones and the Wang-Frenkel potential (the
 /// Kick potentials have no force kernel).
-fn md_workloads() -> Vec<(&'static str, Component)> {
+fn md_workloads() -> Vec<(&'static str, Vec<Component>)> {
     vec![
-        ("lj", argon()),
+        ("lj", vec![argon()]),
         (
             "wf",
-            Component {
-                name: "WF".to_string(),
-                mass: 39.948,
-                force_field: ForceField::wang_frenkel(119.8, 3.405, 8.5),
-            },
+            vec![component(
+                "WF",
+                39.948,
+                ForceField::wang_frenkel(119.8, 3.405, 8.5),
+            )],
         ),
+        (
+            "morse",
+            vec![component(
+                "Ar",
+                39.948,
+                ForceField::morse(119.8, 3.822, 1.57, 8.5),
+            )],
+        ),
+        ("ar_xe", vec![argon(), xenon()]),
     ]
 }
 
 /// Benchmark `op` on one system of every molecular dynamics workload
 /// and size: the ensemble built once, thermal velocities, a fresh
-/// neighbor list and the forces of the initial state computed.
-fn md_bench(c: &mut Criterion, name: &str, op: impl Fn(&mut mc::system::System)) {
+/// neighbor list and the forces of the initial state computed. The
+/// mixture holds one xenon per four particles.
+fn md_bench(c: &mut Criterion, name: &str, mut op: impl FnMut(&mut System)) {
     let mut group = c.benchmark_group(name);
     group.sample_size(20);
-    for (potential, component) in md_workloads() {
+    for (potential, components) in md_workloads() {
         for n in SIZES {
             let length = if n == 256 { 40.0 } else { liquid_box(n) };
-            let mut ens = ensemble(std::slice::from_ref(&component), &[&[n]], length, 87.3, 42);
+            let counts = if components.len() == 2 {
+                vec![n - n / 4, n / 4]
+            } else {
+                vec![n]
+            };
+            let mut ens = ensemble(&components, &[&counts], length, 87.3, 42);
             ens.init_velocities();
             let sys = &mut ens.systems[0];
             sys.ensure_neighbor_list(0.5);
@@ -173,10 +229,17 @@ fn md_bench(c: &mut Criterion, name: &str, op: impl Fn(&mut mc::system::System))
 fn molecular_dynamics(c: &mut Criterion) {
     // One force pass of the whole box: the positions are not touched,
     // so the neighbor list stays fresh.
-    md_bench(c, "forces", mc::system::System::compute_forces);
+    md_bench(c, "forces", System::compute_forces);
     // One velocity-Verlet time step of 1 fs: half kick, drift, one
     // force pass, half kick - the lists kept by the step itself.
     md_bench(c, "nve_verlet_step", |sys| sys.nve_verlet_step(1.0));
+    // The NVT time step: the NVE step and the SVR thermostat at 87.3 K
+    // with a time constant of 100 fs.
+    let mut rng = Mt::new(1);
+    md_bench(c, "nvt_svr_step", |sys| {
+        sys.nve_verlet_step(1.0);
+        black_box(sys.svr_step(87.3, 100.0, 1.0, &mut rng));
+    });
 }
 
 criterion_group!(benches, energies, moves, sampling, molecular_dynamics);

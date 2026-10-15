@@ -1,0 +1,43 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Description": "Supercritical argon gas at 300 K (about 95 bar): translations and regrows (a particle redrawn anywhere in the box), the neighbor walks capped at the cell grid with a 2 A skin, the Xoshiro256++ random generator, Widom insertions and the radial distribution function",
+  "Ensemble": "NVT",
+  "ExternalTemperature": 300.0,
+  "NumberOfCycles": 2000,
+  "NumberOfEquilibrationCycles": 200,
+  "RandomGenerator": "Xoshiro256++",
+  "NeighborList": { "MaxWalkLevel": "Grid", "Skin": 2.0 },
+  "Output": {
+    "EquilibrationSamples": { "Frequency": 10 },
+    "ProductionSamples": { "Frequency": 10 }
+  },
+  "Sampling": {
+    "Widom": { "Frequency": 10 },
+    "Radial": { "Frequency": 10 }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [59.3, 59.3, 59.3],
+      "Translation": {
+        "Probability": 0.7,
+        "MaximumDisplacement": 2.0
+      },
+      "Regrow": { "Probability": 0.3 }
+    }
+  ],
+  "Components": [
+    {
+      "Name": "Ar",
+      "Mass": 39.948,
+      "CreateNumberOfMolecules": 500,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5
+        }
+      }
+    }
+  ]
+}

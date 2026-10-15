@@ -1,0 +1,55 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "Self-diffusion and Onsager coefficients of a liquid argon-xenon mixture at 100 K: NVT molecular dynamics with the SVR thermostat, the order-n MSDs sampled every 5 time steps (10 blocks of 10 elements: lags from 10 fs to 0.5 ns)",
+  "Ensemble": "NVT",
+  "ExternalTemperature": 100.0,
+  "NumberOfCycles": 50000,
+  "NumberOfEquilibrationCycles": 5000,
+  "MolecularDynamics": {
+    "TimeStep": 2.0,
+    "EquilibrationTimeStep": 1.0,
+    "Thermostat": { "TimeConstant": 500.0 }
+  },
+  "Output": {
+    "PrintFrequency": 5000,
+    "EquilibrationSamples": { "Frequency": 100 },
+    "ProductionSamples": { "Frequency": 100 }
+  },
+  "Sampling": {
+    "Radial": { "Frequency": 100 },
+    "Diffusion": { "Frequency": 5, "OrderNBlocks": 10, "OrderNBlockElements": 10 }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [24.0, 24.0, 24.0]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "Ar",
+      "Mass": 39.948,
+      "CreateNumberOfMolecules": 216,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5
+        }
+      }
+    },
+    {
+      "Name": "Xe",
+      "Mass": 131.29,
+      "CreateNumberOfMolecules": 32,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 229.0,
+          "Sigma": 4.1,
+          "Cutoff": 8.5
+        }
+      }
+    }
+  ]
+}

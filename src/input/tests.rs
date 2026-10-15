@@ -795,48 +795,28 @@ fn the_hybrid_move_runs_when_its_block_is_present() {
 
 #[test]
 fn example_inputs_validate() {
-    for (name, text) in [
-        ("nvt", include_str!("../../examples/nvt.json")),
-        ("npt", include_str!("../../examples/npt.json")),
-        ("gibbs", include_str!("../../examples/gibbs.json")),
-        ("mixture", include_str!("../../examples/mixture.json")),
-        ("kick-morse", include_str!("../../examples/kick-morse.json")),
-        ("kick-wf", include_str!("../../examples/kick-wf.json")),
-        ("md-nve", include_str!("../../examples/md-nve.json")),
-        ("md-nve-wf", include_str!("../../examples/md-nve-wf.json")),
-        ("md-nvt", include_str!("../../examples/md-nvt.json")),
-        (
-            "hybrid-mixture",
-            include_str!("../../examples/hybrid-mixture.json"),
-        ),
-        (
-            "nemd-viscosity",
-            include_str!("../../examples/nemd-viscosity.json"),
-        ),
-        (
-            "nemd-tconductivity",
-            include_str!("../../examples/nemd-tconductivity.json"),
-        ),
-        (
-            "reaction-gibbs",
-            include_str!("../../examples/reaction-gibbs.json"),
-        ),
-        (
-            "cfc-gibbs-lj",
-            include_str!("../../examples/cfc-gibbs-lj.json"),
-        ),
-        ("cfc-npt-lj", include_str!("../../examples/cfc-npt-lj.json")),
-        (
-            "npt-methane",
-            include_str!("../../examples/npt-methane.json"),
-        ),
-        (
-            "cfc-npt-lj-dense",
-            include_str!("../../examples/cfc-npt-lj-dense.json"),
-        ),
-    ] {
+    // Every input under examples/, the FORTRAN comparison inputs included.
+    fn inputs(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                inputs(&path, found);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    inputs(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples"),
+        &mut found,
+    );
+    assert!(found.len() > 20, "{} examples", found.len());
+    for path in found {
+        let name = path.display();
+        let text = std::fs::read_to_string(&path).unwrap();
         let input: SimulationInput =
-            serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
         input
             .into_settings()
             .unwrap_or_else(|e| panic!("{name}: {e}"));

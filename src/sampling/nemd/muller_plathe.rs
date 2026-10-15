@@ -62,7 +62,7 @@ mod tests {
         for (p, (m, v)) in owned.iter_mut().zip(setup) {
             (p.mass, p.velocity) = (m, v);
         }
-        sys.particles = crate::system::Particles::from(owned);
+        sys.particles = crate::system::ParticleStore::from(owned);
         let momentum = |sys: &System| -> f64 {
             sys.particles
                 .iter()

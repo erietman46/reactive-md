@@ -9,22 +9,22 @@
 //!   (`simulation_box.rs`);
 //! - [`Particle`] and [`Component`]: one particle and its species
 //!   (`particle.rs`);
-//! - [`Particles`]: the particles of a box and their forces, read and
-//!   changed through views (`particles.rs`).
+//! - [`ParticleStore`]: the particles of a box and their forces, read and
+//!   changed through views (`particle_store.rs`).
 //!
 //! Indices are 0-based. Units: lengths in Angstrom, masses in amu, energies
 //! in Kelvin, velocities in Angstrom/fs, forces in Kelvin/Angstrom. The test fixtures of the crate are in `testing.rs`.
 
 mod ensemble;
 mod particle;
-mod particles;
+mod particle_store;
 mod simulation_box;
 #[doc(hidden)]
 pub mod testing;
 
 pub use ensemble::{Configuration, Ensemble};
 pub use particle::{Component, FracParticle, Particle};
-pub use particles::{ParticleMut, ParticleRef, Particles};
+pub use particle_store::{ParticleMut, ParticleRef, ParticleStore};
 pub use simulation_box::{SimulationBox, displacement, distance, distance2, wrap_into_box};
 
 use crate::coordination::CoordinationPenalty;
@@ -43,7 +43,7 @@ pub struct System {
     /// refreshed once per time step by
     /// [`System::compute_forces`](crate::energy::forces), none in
     /// MonteCarlo).
-    pub particles: Particles,
+    pub particles: ParticleStore,
     /// The fractional molecules of the CFC moves in this box
     /// (`crate::moves::cfc`): kept out of `particles`, so the
     /// whole molecules alone make the counts, densities and coordinate
@@ -120,7 +120,7 @@ impl System {
         System {
             id,
             box_: SimulationBox::new(length),
-            particles: Particles::new(),
+            particles: ParticleStore::new(),
             fractional: Vec::new(),
             pair_potentials: PairTable::new(components),
             verlet: VerletList::default(),

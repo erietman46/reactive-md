@@ -1,4 +1,4 @@
-//! The particles of a box ([`Particles`]): one store with one array per
+//! The particles of a box ([`ParticleStore`]): one store with one array per
 //! property, all private to this module. The rest of the code reads and
 //! changes one particle at a time through the views [`ParticleRef`] and
 //! [`ParticleMut`], moves whole particles in and out as the owned
@@ -11,7 +11,7 @@ use crate::units;
 /// The whole particles of a box and their forces, one array per property
 /// (all of one length, except `forces`).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Particles {
+pub struct ParticleStore {
     positions: Vec<[f64; 3]>,
     velocities: Vec<[f64; 3]>,
     images: Vec<[i32; 3]>,
@@ -25,10 +25,10 @@ pub struct Particles {
     forces: Vec<[f64; 3]>,
 }
 
-/// One particle of a [`Particles`] store, read only.
+/// One particle of a [`ParticleStore`] store, read only.
 #[derive(Debug, Clone, Copy)]
 pub struct ParticleRef<'a> {
-    store: &'a Particles,
+    store: &'a ParticleStore,
     index: usize,
     /// The position and the species, read once when the view is made:
     /// the walks read them for every candidate without a further index
@@ -37,10 +37,10 @@ pub struct ParticleRef<'a> {
     species: usize,
 }
 
-/// One particle of a [`Particles`] store, writable.
+/// One particle of a [`ParticleStore`] store, writable.
 #[derive(Debug)]
 pub struct ParticleMut<'a> {
-    store: &'a mut Particles,
+    store: &'a mut ParticleStore,
     index: usize,
 }
 
@@ -226,10 +226,10 @@ impl ParticleMut<'_> {
     }
 }
 
-impl Particles {
+impl ParticleStore {
     /// An empty store.
-    pub fn new() -> Particles {
-        Particles::default()
+    pub fn new() -> ParticleStore {
+        ParticleStore::default()
     }
 
     /// The number of particles.
@@ -287,7 +287,7 @@ impl Particles {
 
     /// Append `particle` (with a zero force once forces exist). It moves
     /// in by value, as a particle leaves by value in
-    /// [`Particles::swap_remove`].
+    /// [`ParticleStore::swap_remove`].
     #[allow(clippy::needless_pass_by_value)]
     pub fn push(&mut self, particle: Particle) {
         if !self.forces.is_empty() && self.forces.len() == self.len() {
@@ -397,7 +397,7 @@ impl Particles {
         self.positions.clone()
     }
 
-    /// Set the positions to `positions` (from [`Particles::save_positions`]).
+    /// Set the positions to `positions` (from [`ParticleStore::save_positions`]).
     pub fn restore_positions(&mut self, positions: &[[f64; 3]]) {
         for (p, &position) in self.positions.iter_mut().zip(positions) {
             *p = position;
@@ -414,7 +414,7 @@ impl Particles {
     }
 
     /// Set the positions and image counts to `state` (from
-    /// [`Particles::save_positions_images`]).
+    /// [`ParticleStore::save_positions_images`]).
     pub fn restore_positions_images(&mut self, state: &[([f64; 3], [i32; 3])]) {
         for ((p, i), &(position, image)) in
             self.positions.iter_mut().zip(&mut self.images).zip(state)
@@ -455,7 +455,7 @@ impl Particles {
 
     /// Take the forces out, leaving none: a force pass fills them while
     /// it walks the particles, then hands them back with
-    /// [`Particles::put_forces`].
+    /// [`ParticleStore::put_forces`].
     pub fn take_forces(&mut self) -> Vec<[f64; 3]> {
         std::mem::take(&mut self.forces)
     }
@@ -542,9 +542,9 @@ fn wrap_drift(position: &mut [f64; 3], image: &mut [i32; 3], bl: [f64; 3]) {
     }
 }
 
-impl From<Vec<Particle>> for Particles {
-    fn from(particles: Vec<Particle>) -> Particles {
-        let mut store = Particles::new();
+impl From<Vec<Particle>> for ParticleStore {
+    fn from(particles: Vec<Particle>) -> ParticleStore {
+        let mut store = ParticleStore::new();
         for particle in particles {
             store.push(particle);
         }
@@ -568,8 +568,8 @@ mod tests {
         }
     }
 
-    fn store(n: usize) -> Particles {
-        Particles::from(
+    fn store(n: usize) -> ParticleStore {
+        ParticleStore::from(
             (0..n)
                 .map(|i| particle(i as f64, i % 2))
                 .collect::<Vec<_>>(),
@@ -626,8 +626,8 @@ mod tests {
     fn the_round_trips_are_exact() {
         let s = store(5);
         let owned = s.to_vec();
-        assert_eq!(Particles::from(owned.clone()), s);
-        let mut t = Particles::new();
+        assert_eq!(ParticleStore::from(owned.clone()), s);
+        let mut t = ParticleStore::new();
         for p in s.iter() {
             t.push(p.to_particle());
         }

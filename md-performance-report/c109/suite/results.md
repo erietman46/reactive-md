@@ -1151,4 +1151,6 @@ What suite v2 adds:
   runs the full scan at 190k moves/s while rebuilding a list it never
   walks, `mc_fullscan` 211k (see the plan, "Found during the work").
 - **MD and the first suite agree**: the MD rates of v2 match the first
-  suite's within 2% for every label.
+  suite's within 1% for every label and size, except `baseline` without
+  sampling at N=1000 (−2.0%) and `partC` with sampling at N=1000
+  (−1.5%), the noisy short case.

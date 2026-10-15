@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part A in progress, next task A4 (Part A summary).**
-> Last completed: A3 (bf7cd6f), 2026-10-15.
+> **STATUS: Part A done. STOP: waiting for the user's go to start Part B (task B1).**
+> Last completed: A4 (Part A summary, `partA`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -233,7 +233,7 @@ Design: "Design notes, Part A".
     `note_net_drift` take `positions()`).
   - Tests: `cargo test -- neighbors::`.
   - Suite label `pA.3`.
-- [ ] **A4 Part A summary.** Suite label `partA`, `results.md`, STATUS.
+- [x] **A4 Part A summary.** Suite label `partA`, `results.md`, STATUS. Done: suite `partA` (commit bf7cd6f). Against `part0`: ×0.99–1.03 (MD +1–3%), every output identical. Against `baseline`: MD ×2.24/1.23/1.16/1.18 with sampling, MC ×2.3–4.3 and ×1.8–2.8 with Widom. LAMMPS CSVR is 1.00–1.35× faster with sampling and 1.48–1.81× without.
 
 **STOP: report Part A. Part B starts only after the go.**
 

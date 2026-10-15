@@ -555,3 +555,55 @@ ranged 131–145k moves/s over the earlier labels); every case identical.
 | rate | 161.1 (±0%) | 137.4 (±2%) | 129.5 (±2%) | 112.4 (±1%) |
 | vs `pA.2` | ×1.03 | ×0.95 | ×0.98 | ×0.98 |
 | output | identical | identical | identical | identical |
+
+## Part A result (`partA`), commit bf7cd6f, 2026-10-15
+
+All of Part A (A1–A3), built fresh from the committed branch
+`perf-part-a`; the binary equals the one of `pA.3`. Every output is
+identical to `part0`.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `partA`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2480 (±0%) | 642 (±1%) | 237 (±0%) | 117 (±0%) |
+| vs `part0` | ×1.03 | ×1.01 | ×1.01 | ×1.03 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `partA`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3057 (±3%) | 749 (±0%) | 260 (±0%) | 127 (±1%) |
+| vs `part0` | ×1.03 | ×1.01 | ×1.02 | ×1.02 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `partA`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 363.7 (±0%) | 323.2 (±0%) | 275.2 (±0%) | 298.4 (±7%) |
+| vs `part0` | ×0.99 | ×1.02 | ×1.01 | ×1.02 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `partA`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 161.1 (±0%) | 143.0 (±0%) | 129.6 (±2%) | 113.3 (±0%) |
+| vs `part0` | ×1.00 | ×1.01 | ×1.02 | ×1.03 |
+| output | identical | identical | identical | identical |
+
+| vs `baseline` | N=1000 / 250 | N=2000 / 500 | N=5000 / 1000 | N=10000 / 2000 |
+|---|---|---|---|---|
+| MD with sampling | ×2.24 | ×1.23 | ×1.16 | ×1.18 |
+| MD no sampling | ×2.40 | ×1.29 | ×1.16 | ×1.17 |
+| MC translations | ×2.32 | ×3.02 | ×4.27 | ×2.43 |
+| MC Widom + RDF | ×2.17 | ×2.84 | ×1.79 | ×1.90 |
+
+| LAMMPS CSVR / mc | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| with sampling: `part0` | 1.03× | 1.33× | 1.34× | 1.39× |
+| with sampling: `partA` | **1.00×** | **1.32×** | **1.32×** | **1.35×** |
+| no sampling: `part0` | 1.86× | 1.66× | 1.51× | 1.56× |
+| no sampling: `partA` | **1.81×** | **1.64×** | **1.48×** | **1.52×** |

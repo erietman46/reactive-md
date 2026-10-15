@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part A in progress, next task A2 (one array per property).**
-> Last completed: A1 (dccc7e9), 2026-10-15.
+> **STATUS: Part A in progress, next task A3 (neighbor maintenance on slices).**
+> Last completed: A2 (3adf247), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -34,9 +34,10 @@ work left out on purpose, and last the design notes the tasks refer to.
      describes the change and has no attribution trailer (AGENTS.md §2).
    - No push, no merge into `main`, no rebase or rewrite of existing
      branches.
-   - The user keeps unrelated uncommitted changes in the working tree (a
-     `.gitignore` edit, the deleted `OCTP/` files). Never stage, commit,
-     stash, restore or delete them.
+   - Unrelated uncommitted changes of the user in the working tree are
+     never staged, committed, stashed, restored or deleted. (The
+     `.gitignore` edit and the `OCTP/` deletion of 2026-10-14 the user
+     committed on this branch as ef8a985.)
    - The pre-commit hook runs `cargo fmt && git add -u`, which would
      stage those changes. So, for every commit:
      1. run `cargo fmt`;
@@ -222,7 +223,7 @@ Design: "Design notes, Part A".
   - Tests: the store tests of design note A5; `cargo test --lib`, because
     the refactor touches nearly every module's code.
   - Suite label `pA.1`.
-- [ ] **A2 One array per property.** *identical.*
+- [x] **A2 One array per property.** *identical.* Done: commit 3adf247, suite `pA.2`. Against `pA.1`: MD ×0.99–1.02, MC ×1.01–1.05 at N≥500 and ×0.91–0.92 at N=250 (×0.98 against `part0`); every case identical. Two other view designs were slower (see `results.md`). Added the read-only slices (`positions()`, `velocities()`, `images()`, `masses()`, `species_ids()`); `force_view()` comes with B1, which uses it.
   - Files: `src/system/particles.rs` only.
   - Tests: `cargo test -- system::`.
   - Suite label `pA.2`. Expected: MD a part of the `MCEXP=1` gain

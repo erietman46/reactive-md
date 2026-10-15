@@ -475,3 +475,46 @@ now holds its particle, found once.
 | rate | 170.8 (±0%) | 141.4 (±1%) | 125.7 (±0%) | 109.9 (±1%) |
 | vs `part0` | ×1.06 | ×1.00 | ×0.99 | ×1.00 |
 | output | identical | identical | identical | identical |
+
+### `pA.2`: A2, commit 3adf247, 2026-10-15
+
+Against `pA.1`: MD ×0.99–1.02, MC ×1.01–1.05 at N≥500, ×0.91–0.92 at
+N=250; every case identical. Against `part0`: MC N=250 ×0.98. Two other
+views were measured (A/B, 3 repeats): one that copies only the position
+and reads the species by index, and one that holds a reference to the
+position. Both were slower everywhere (MC N=1000 −16% and −19%): an
+indexed species read keeps its bounds check in the hot loop even when a
+single-species kernel ignores the value. The view of A2 copies the
+position and the species from the zipped arrays.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pA.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2473 (±0%) | 645 (±1%) | 237 (±0%) | 117 (±0%) |
+| vs `pA.1` | ×1.02 | ×1.00 | ×1.01 | ×1.02 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pA.2`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3051 (±0%) | 743 (±1%) | 260 (±0%) | 126 (±1%) |
+| vs `pA.1` | ×1.01 | ×0.99 | ×1.01 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `pA.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 359.3 (±0%) | 324.5 (±11%) | 276.7 (±0%) | 298.9 (±0%) |
+| vs `pA.1` | ×0.91 | ×1.02 | ×1.02 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pA.2`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 156.8 (±0%) | 144.6 (±1%) | 131.6 (±0%) | 115.0 (±0%) |
+| vs `pA.1` | ×0.92 | ×1.02 | ×1.05 | ×1.05 |
+| output | identical | identical | identical | identical |

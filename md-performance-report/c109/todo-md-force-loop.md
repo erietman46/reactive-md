@@ -1,6 +1,6 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part 0 done. STOP: waiting for the user's go to start Part A (task A1).**
+> **STATUS: Part A in progress (go given 2026-10-15), next task A1 (the `Particles` store).**
 > Last completed: P0.8 (Part 0 summary, `part0`), 2026-10-14.
 > Update these two lines whenever a task is ticked.
 

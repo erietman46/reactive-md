@@ -137,7 +137,7 @@ fn mean_and_error(blocks: &Blocks, f: impl Fn(f64, &[f64]) -> Vec<f64>) -> (Vec<
 
 /// The table of columns `names` (`box` first) with two rows per box,
 /// `statistic` `mean` and `std`: the 1-based box and the
-/// [`mean_and_error`] of `f` over the box's `blocks`.
+/// `mean_and_error` of `f` over the box's `blocks`.
 pub fn box_statistics_table(
     names: &[String],
     blocks: &[Blocks],

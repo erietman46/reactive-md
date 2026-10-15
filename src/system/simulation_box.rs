@@ -70,7 +70,7 @@ pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
 /// The integer of a fixed-point coordinate. A coordinate on a box edge
 /// `L` is a lattice point `q`, the position `q L / 2^BITS` (`BITS` the
 /// width of the type) in `[0, L)`: a wrap into the box is the overflow
-/// of the integer arithmetic ([`drift_lattice`]) and the minimum image
+/// of the integer arithmetic (`drift_lattice`) and the minimum image
 /// the wrapping difference read as signed ([`fixed_displacement`]).
 pub type Fixed = usize;
 

@@ -45,12 +45,11 @@ cargo build --release
 binary (or set `RUSTFLAGS`, e.g. `-C target-cpu=x86-64-v4`, for a
 portable AVX-512 build).
 
-The input file is the only argument; `examples/` holds one input per use
-case (argon in every ensemble, an argon-xenon mixture, the two Kick
-potentials, NVE molecular dynamics with the Lennard-Jones and the
-Wang-Frenkel potential, NVT molecular dynamics (`md-nvt.json`), the argon-xenon mixture with the hybrid MC/MD
-move, and its shear viscosity (`nemd-viscosity.json`) and thermal
-conductivity (`nemd-tconductivity.json`) by reverse NEMD).
+The input file is the only argument. `examples/` holds one input per
+use case: every ensemble, potential and move, molecular dynamics with
+the diffusion sampler and reverse NEMD, the reactions and the CFC
+moves. [examples/README.md](examples/README.md) lists them with what
+each demonstrates and the results it gives.
 
 ### Stopping early and continuing (batch jobs)
 
@@ -633,10 +632,39 @@ Kelvin/Angstrom, the kinetic energy in Kelvin (`units::kinetic_kelvin`,
 ## Testing
 
 ```sh
-cargo test --all-features        # everything (the pre-push hook)
+cargo test --all-features        # everything (the pre-push hook), about 30 s
 cargo test --test e2e            # the binary on JSON inputs
 cargo test --test memory -- --nocapture   # allocations per move, leaks, peak memory
 ```
+
+The physics checks, each against an exact or textbook result rather
+than a stored number:
+
+- *Thermodynamics of the potentials.* The virial of a box is minus
+  `3V dU/dV`, a finite difference of the energy under a uniform
+  rescale, for every potential, the Kick coordination penalty and an
+  argon-xenon mixture (Allen and Tildesley, Sec. 2.4). The tail
+  corrections of a Lennard-Jones mixture are the textbook integrals
+  (Allen and Tildesley, Eqs. 2.143-2.144), also for one particle added.
+- *Statistical mechanics of the sampling.* Every move samples the
+  Boltzmann distribution of two particles, `P(r) ~ r^2 exp(-beta
+  U(r))`. A dilute Lennard-Jones gas (T* = 2, rho* = 0.04) gives the
+  energy and the compressibility of the virial expansion to second
+  order in the density, with `B2` and `B3` computed from the code's own
+  pair energy (`B3` from the bipolar-coordinate integral, checked on
+  hard spheres; McQuarrie, Ch. 12). The Widom insertions there give
+  `beta mu_ex = 2 B2 rho + 3/2 B3 rho^2`. The ideal-gas limits: the NPT
+  volume, the Gibbs splits, the reaction equilibrium, Widom and `g(r) =
+  1`.
+- *Dynamics.* Velocity Verlet conserves the energy for every potential
+  with forces and a mixture, with an error second order in the time
+  step (twice the step, four times the fluctuation), and reversing the
+  velocities retraces the trajectory to 1e-9 A. The SVR thermostat gives
+  the canonical kinetic-energy distribution. In a binary mixture the
+  conserved momentum ties the Onsager coefficients, `m_A^2 L_AA = m_B^2
+  L_BB = -m_A m_B L_AB` (Krishna and Wesselingh, 1997).
+
+The checks of the implementation, per module:
 
 - Every potential: the kernel against the textbook formula, zero at the
   cut-off, the virial against a finite difference; the force kernels
@@ -673,8 +701,11 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
   walk level against the full scan, also in an elongated cuboid box.
 - `tests/e2e/`: every ensemble and potential through the binary,
   molecular dynamics, NEMD, a cuboid box keeping its shape under NPT,
-  the output switches and formats, restarts (from coordinate files and
-  from `output.h5`), bad input.
+  every neighbor walk level and random generator, the regrow, the
+  output switches and formats, restarts (from coordinate files and
+  from `output.h5`), bad input, and every input of `examples/`
+  (shortened). A passing test removes its run folder from the
+  temporary directory; a failing one keeps it.
 - `tests/memory.rs`: the translations allocate nothing, the volume
   moves only their snapshot, no leaks.
 
@@ -690,10 +721,16 @@ cargo bench --bench fortran_comparison -- 5 nvt   # 5 runs of one case
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`:
 argon at liquid density (1024, 2048 particles; 256 in a 40 A box where
-the Verlet list is on) and KickMorse; the molecular dynamics
-benchmarks `forces` (one force pass) and `nve_verlet_step` (one 1 fs
-velocity-Verlet step) run the Lennard-Jones and Wang-Frenkel argon
-workloads. `benches/fortran_comparison.rs`
+the Verlet list is on) and KickMorse. The energies: `epart` (full scan
+and on the walks), `epart_old_new` (the fused old and trial probe of a
+translation), `etot` (full scan and on the walks), `rebuild`. The moves:
+`translation_sweep`, `regrow_sweep`, `hybrid_mc` (Lennard-Jones only),
+`volume_change`, `gibbs_volume_change`, `gibbs_swap`. The samplers:
+`averages`, `widom`, `radial`, `radial_long`, `density_histogram`. The
+molecular dynamics benchmarks `forces` (one force pass),
+`nve_verlet_step` (one 1 fs step) and `nvt_svr_step` (the step and the
+SVR thermostat) run Lennard-Jones, Wang-Frenkel and Morse argon and an
+argon-xenon mixture. `benches/fortran_comparison.rs`
 runs the cases of `examples/fortran-comparison/` with the FORTRAN code
 (`gfortran -O3`, its `Input` generated from the case's `input.json`) and
 with this code at every `NeighborList.MaxWalkLevel`, and tabulates the wall times.
@@ -731,12 +768,12 @@ src/
 └── units.rs           units and their conversions
 tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs, fortran_comparison.rs
-examples/              example inputs; fortran-comparison/ the comparison cases
+examples/              example inputs and their README; fortran-comparison/ the comparison cases
 FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports
 FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment and the CFC moves
-OCTP/                  the OCTP LAMMPS plugin (order-n transport, RDF), a reference to port later
+kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
-.cargo/config.toml     the `cargo clippy-all` alias
+.cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build
 .cargo-husky/hooks/    the pre-commit and pre-push hooks
 ```
 

@@ -320,7 +320,7 @@ impl ParticleStore {
 
     /// The lattice point `q` moved by `d` (Angstrom per axis), wrapped by
     /// the integer overflow, and the box crossings of the move, without a
-    /// branch ([`drift_lattice`]): a trial displacement.
+    /// branch (`drift_lattice`): a trial displacement.
     pub fn displaced(&self, q: [Fixed; 3], d: [f64; 3]) -> ([Fixed; 3], [isize; 3]) {
         let mut moved = q;
         let mut crossings = [0; 3];
@@ -564,7 +564,7 @@ impl ParticleStore {
     /// the half kick `v += dt/2 a` with the stored forces, then the drift
     /// `x += v dt` on the lattice, wrapped by the integer overflow with
     /// the crossings in the images, without a branch
-    /// ([`drift_lattice`]). Returns the largest per-axis drift `|v dt|`.
+    /// (`drift_lattice`). Returns the largest per-axis drift `|v dt|`.
     pub fn kick_drift(&mut self, dt: f64) -> f64 {
         let (l, s) = (self.length, self.spacing);
         let inv_l = l.map(|x| 1.0 / x);

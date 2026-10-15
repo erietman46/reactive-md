@@ -156,8 +156,8 @@ pub fn print_state(ens: &Ensemble) {
 }
 
 /// The report of a stage of `cycles` cycles that took `seconds`: the
-/// time steps of a molecular dynamics run ([`print_timesteps`]), the
-/// trial moves otherwise ([`print_moves`]).
+/// time steps of a molecular dynamics run (`print_timesteps`), the
+/// trial moves otherwise (`print_moves`).
 pub fn print_stage_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
     if ens.md {
         print_timesteps(seconds, cycles);

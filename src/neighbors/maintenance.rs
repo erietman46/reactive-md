@@ -96,14 +96,14 @@ impl System {
 
     /// Set the largest drift counter to the largest net displacement
     /// since the rebuild (a time step of a molecular dynamics run, see
-    /// [`VerletList::note_net_drift`]).
+    /// `VerletList::note_net_drift`).
     pub fn note_net_drift(&mut self) {
         self.for_each_list(VerletList::note_net_drift);
     }
 
     /// Record the accepted move of particle `index`, after its position
     /// changed: its drift counter becomes its net displacement (see
-    /// [`VerletList::note_accepted_move`]).
+    /// `VerletList::note_accepted_move`).
     pub fn note_accepted_move(&mut self, index: usize) {
         self.for_each_list(|v, lattice| v.note_accepted_move(index, lattice));
     }
@@ -152,7 +152,7 @@ impl VerletList {
     /// edges `bl` in a molecular dynamics run with the list skin `skin`:
     /// the radius `rcut + skin`, a rebuild once a particle is `skin / 2`
     /// away from its position at the rebuild (its net displacement, see
-    /// [`VerletList::note_net_drift`]). The skin is capped so the radius
+    /// `VerletList::note_net_drift`). The skin is capped so the radius
     /// stays within half the shortest edge.
     pub fn md_policy(rcut: f64, bl: [f64; 3], skin: f64) -> (f64, f64) {
         let shortest = min_edge(bl);

@@ -59,8 +59,8 @@ impl System {
                 .pair_potentials
                 .pair(species, f.particle.species)
                 .virial_energy_lambda(r2, lambda * f.lambda);
-            upot += dupot;
             vir += dvir;
+            upot += dupot;
         }
         (vir, upot)
     }

@@ -12,7 +12,9 @@
 //! counts.
 
 use super::Particle;
-use super::simulation_box::{Fixed, drift_lattice, from_lattice, lattice_spacing, to_lattice};
+use super::simulation_box::{
+    Fixed, drift_lattice, from_lattice, lattice_spacing, to_lattice, unwrap_position,
+};
 use crate::units;
 
 /// The whole particles of a box and their forces, one array per property
@@ -67,7 +69,7 @@ impl ParticleRef<'_> {
     /// The position in Angstrom, inside the primary box `[0, L)`.
     #[inline]
     pub fn position(self) -> [f64; 3] {
-        self.store.cartesian(self.fixed)
+        self.store.position_of(self.fixed)
     }
 
     /// The position as a lattice point (see [`Fixed`]): the minimum
@@ -124,10 +126,9 @@ impl ParticleRef<'_> {
     }
 
     /// The unwrapped position in a box of edges `bl` (see
-    /// [`Particle::unwrapped`]).
+    /// [`unwrap_position`]).
     pub fn unwrapped(self, bl: [f64; 3]) -> [f64; 3] {
-        let (position, image) = (self.position(), self.image());
-        [0, 1, 2].map(|k| position[k] + bl[k] * image[k] as f64)
+        unwrap_position(self.position(), self.image(), bl)
     }
 
     /// The particle as an owned value.
@@ -140,7 +141,7 @@ impl ParticleMut<'_> {
     /// The position in Angstrom, inside the primary box `[0, L)`.
     #[inline]
     pub fn position(&self) -> [f64; 3] {
-        self.store.cartesian(self.store.positions[self.index])
+        self.store.position_of(self.store.positions[self.index])
     }
 
     /// The velocity in Angstrom/fs.
@@ -195,8 +196,7 @@ impl ParticleMut<'_> {
     /// outside).
     #[inline]
     pub fn set_position(&mut self, position: [f64; 3]) {
-        let s = &mut *self.store;
-        s.positions[self.index] = std::array::from_fn(|k| to_lattice(position[k], s.length[k]).0);
+        self.store.positions[self.index] = self.store.lattice_point(position);
     }
 
     /// The lattice point of the position (see [`Fixed`]).
@@ -216,13 +216,9 @@ impl ParticleMut<'_> {
     /// the primary box, adding the crossings to the image counts.
     pub fn move_to(&mut self, position: [f64; 3]) {
         let s = &mut *self.store;
-        let length = s.length;
-        let (q, image) = (&mut s.positions[self.index], &mut s.images[self.index]);
-        for (((q, image), x), l) in q.iter_mut().zip(image).zip(position).zip(length) {
-            let (point, boxes) = to_lattice(x, l);
-            *q = point;
-            *image = image.saturating_add(boxes);
-        }
+        let (q, image) = s.lattice_image(position, s.images[self.index]);
+        s.positions[self.index] = q;
+        s.images[self.index] = image;
     }
 
     /// Set the velocity.
@@ -265,7 +261,7 @@ impl ParticleMut<'_> {
 impl ParticleStore {
     /// An empty store for a box of edges `length` in Angstrom.
     pub fn new(length: [f64; 3]) -> ParticleStore {
-        ParticleStore {
+        let mut store = ParticleStore {
             positions: Vec::new(),
             velocities: Vec::new(),
             images: Vec::new(),
@@ -274,10 +270,12 @@ impl ParticleStore {
             cn_old: Vec::new(),
             cn_new: Vec::new(),
             forces: Vec::new(),
-            length,
-            spacing: lattice_spacing(length),
-            top: length.map(f64::next_down),
-        }
+            length: [0.0; 3],
+            spacing: [0.0; 3],
+            top: [0.0; 3],
+        };
+        store.set_box(length);
+        store
     }
 
     /// The store of `particles` (in order) in a box of edges `length`.
@@ -306,6 +304,20 @@ impl ParticleStore {
         std::array::from_fn(|k| to_lattice(position[k], self.length[k]).0)
     }
 
+    /// The lattice point of the Cartesian `position`, wrapped into the
+    /// box, and the image counts `image` plus the whole boxes it lay
+    /// away.
+    fn lattice_image(&self, position: [f64; 3], image: [isize; 3]) -> ([Fixed; 3], [isize; 3]) {
+        let mut q = [0; 3];
+        let mut image = image;
+        for k in 0..3 {
+            let (point, boxes) = to_lattice(position[k], self.length[k]);
+            q[k] = point;
+            image[k] = image[k].saturating_add(boxes);
+        }
+        (q, image)
+    }
+
     /// The lattice point `q` moved by `d` (Angstrom per axis), wrapped by
     /// the integer overflow, and the box crossings of the move, without a
     /// branch ([`drift_lattice`]): a trial displacement.
@@ -326,12 +338,6 @@ impl ParticleStore {
     /// The Cartesian position of the lattice point `q`, in `[0, L)`.
     #[inline]
     pub fn position_of(&self, q: [Fixed; 3]) -> [f64; 3] {
-        self.cartesian(q)
-    }
-
-    /// The Cartesian position of the lattice point `q`, in `[0, L)`.
-    #[inline]
-    fn cartesian(&self, q: [Fixed; 3]) -> [f64; 3] {
         std::array::from_fn(|k| from_lattice(q[k], self.spacing[k], self.top[k]))
     }
 
@@ -378,7 +384,7 @@ impl ParticleStore {
     /// Particle `index` as an owned value.
     fn particle(&self, index: usize) -> Particle {
         Particle {
-            position: self.cartesian(self.positions[index]),
+            position: self.position_of(self.positions[index]),
             velocity: self.velocities[index],
             image: self.images[index],
             mass: self.masses[index],
@@ -406,13 +412,7 @@ impl ParticleStore {
             cn_old,
             cn_new,
         } = particle;
-        let mut q = [0; 3];
-        let mut image = image;
-        for k in 0..3 {
-            let (point, boxes) = to_lattice(position[k], self.length[k]);
-            q[k] = point;
-            image[k] = image[k].saturating_add(boxes);
-        }
+        let (q, image) = self.lattice_image(position, image);
         self.positions.push(q);
         self.velocities.push(velocity);
         self.images.push(image);
@@ -430,7 +430,7 @@ impl ParticleStore {
         }
         let q = self.positions.swap_remove(index);
         Particle {
-            position: self.cartesian(q),
+            position: self.position_of(q),
             velocity: self.velocities.swap_remove(index),
             image: self.images.swap_remove(index),
             mass: self.masses.swap_remove(index),

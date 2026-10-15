@@ -1,5 +1,31 @@
-//! The rectangular (cuboid) simulation box, the minimum-image distances
-//! and the wrap into the primary box. `bl` is the edge per axis.
+//! The rectangular (cuboid) simulation box, the minimum-image distances,
+//! the wrap into the primary box and the 3-vector helpers. `bl` is the
+//! edge per axis.
+
+/// The dot product of `a` and `b`.
+#[inline]
+pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The length squared of `v`.
+#[inline]
+pub fn norm2(v: [f64; 3]) -> f64 {
+    dot(v, v)
+}
+
+/// The shortest of the edges `bl`.
+pub fn min_edge(bl: [f64; 3]) -> f64 {
+    bl.into_iter().fold(f64::INFINITY, f64::min)
+}
+
+/// The unwrapped position `position + bl * image` per axis of a
+/// position in a box of edges `bl` with the box crossings `image`.
+/// Positions and box scale together under the volume moves, so the
+/// current box lengths convert consistently.
+pub fn unwrap_position(position: [f64; 3], image: [isize; 3], bl: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|k| position[k] + bl[k] * image[k] as f64)
+}
 
 /// The minimum-image distance squared between `a` and `b` in a box of
 /// edges `bl` (the length squared of [`displacement`]).
@@ -7,8 +33,7 @@
 pub fn distance2(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
     // Inlined, the displacement array stays in registers: the code is
     // the same as a loop summing the squared components.
-    let d = displacement(a, b, bl);
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    norm2(displacement(a, b, bl))
 }
 
 /// The minimum-image distance between `a` and `b` (see [`distance2`]).
@@ -24,18 +49,18 @@ pub fn distance(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
 #[inline]
 pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
     let mut d = [0.0; 3];
-    for dim in 0..3 {
-        let half = 0.5 * bl[dim];
-        let x = a[dim] - b[dim];
+    for k in 0..3 {
+        let half = 0.5 * bl[k];
+        let x = a[k] - b[k];
         // Selects instead of branches (they compile to compare-and-mask
         // instructions): whether a pair crosses a box face is hard to
         // predict in small boxes and full scans. `x - (lo - hi)` is
         // exactly `x - L`, `x + L` or `x`.
-        let lo = if x > half { bl[dim] } else { 0.0 };
-        let hi = if x < -half { bl[dim] } else { 0.0 };
-        d[dim] = x - (lo - hi);
+        let lo = if x > half { bl[k] } else { 0.0 };
+        let hi = if x < -half { bl[k] } else { 0.0 };
+        d[k] = x - (lo - hi);
         debug_assert!(
-            d[dim].abs() <= half * (1.0 + 1e-12),
+            d[k].abs() <= half * (1.0 + 1e-12),
             "a position outside the box"
         );
     }
@@ -111,8 +136,7 @@ pub fn fixed_displacement(a: [Fixed; 3], b: [Fixed; 3], s: [f64; 3]) -> [f64; 3]
 /// squared of [`fixed_displacement`]).
 #[inline]
 pub fn fixed_distance2(a: [Fixed; 3], b: [Fixed; 3], s: [f64; 3]) -> f64 {
-    let d = fixed_displacement(a, b, s);
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    norm2(fixed_displacement(a, b, s))
 }
 
 /// Wrap `position` into the primary box `[0, bl)`, adding the crossings
@@ -158,7 +182,7 @@ impl SimulationBox {
 
     /// The shortest edge in Angstrom: the one the cut-off has to fit.
     pub fn min_length(&self) -> f64 {
-        self.length.into_iter().fold(f64::INFINITY, f64::min)
+        min_edge(self.length)
     }
 
     /// The volume in cubic Angstrom.

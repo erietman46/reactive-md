@@ -1,8 +1,7 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/etot.f`: the energy of a whole
 //! box, a pair kernel over the all-pairs walk of `crate::neighbors`.
 
-use crate::neighbors::WalkMode;
-use crate::neighbors::walk_pairs;
+use crate::neighbors::{ListKind, WalkMode, walk_pairs};
 use crate::potentials::dispatch_kernels;
 use crate::system::{System, fixed_distance2};
 
@@ -29,24 +28,17 @@ impl System {
     /// geometry (the volume moves rescale in place and pass their scale;
     /// otherwise `1.0`). [`WalkMode::Auto`] needs fresh lists.
     pub fn etot(&self, scale: f64, mode: WalkMode) -> (f64, f64) {
-        let mut upot = 0.0;
-        let mut vir = 0.0;
+        let (mut vir, mut upot) = (0.0, 0.0);
 
         let s = self.particles.spacing();
 
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
-            walk_pairs!(
-                self,
-                mode,
-                crate::neighbors::ListKind::Pair,
-                scale,
-                |i, j, pi, pj| {
-                    let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
-                    let (dvir, dupot) = kernel_of(pi.species(), pj.species()).virial_energy(r2);
-                    upot += dupot;
-                    vir += dvir;
-                }
-            );
+            walk_pairs!(self, mode, ListKind::Pair, scale, |i, j, pi, pj| {
+                let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
+                let (dvir, dupot) = kernel_of(pi.species(), pj.species()).virial_energy(r2);
+                vir += dvir;
+                upot += dupot;
+            });
         });
         let (v, u) = self.fractional_energy();
         let (vt, ut) = self.tail_total();

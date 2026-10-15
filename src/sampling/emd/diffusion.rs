@@ -19,7 +19,7 @@
 
 use super::order_n::OrderN;
 use crate::io::table::Table;
-use crate::system::Ensemble;
+use crate::system::{Ensemble, dot, norm2};
 
 /// The order-n displacement correlations of box 1.
 pub struct Diffusion {
@@ -87,8 +87,8 @@ impl Diffusion {
             sums.fill([0.0; 3]);
             let msd = &mut self_sums[i][j];
             for ((r, r0), &s) in current.iter().zip(stored).zip(species.iter()) {
-                let d = [r[0] - r0[0], r[1] - r0[1], r[2] - r0[2]];
-                msd[s] += d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                let d: [f64; 3] = std::array::from_fn(|k| r[k] - r0[k]);
+                msd[s] += norm2(d);
                 for (sum, dk) in sums[s].iter_mut().zip(d) {
                     *sum += dk;
                 }
@@ -96,8 +96,7 @@ impl Diffusion {
             let cross = &mut cross_sums[i][j];
             for a in 0..nspecies {
                 for b in 0..nspecies {
-                    let (x, y) = (sums[a], sums[b]);
-                    cross[a * nspecies + b] += x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+                    cross[a * nspecies + b] += dot(sums[a], sums[b]);
                 }
             }
         });

@@ -1,8 +1,7 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/epart.f`: the energy of one
 //! particle, a pair kernel over the probe walk of `crate::neighbors`.
 
-use crate::neighbors::walk_probe;
-use crate::neighbors::{ListKind, WalkLevel, WalkMode};
+use crate::neighbors::{ListKind, WalkLevel, WalkMode, walk_probe};
 use crate::potentials::{PairRef, dispatch_kernels};
 use crate::system::{Fixed, System, fixed_distance2};
 
@@ -95,23 +94,15 @@ impl System {
         probe_species: usize,
         mode: WalkMode,
     ) -> (f64, f64) {
-        let mut upot = 0.0;
-        let mut vir = 0.0;
+        let (mut vir, mut upot) = (0.0, 0.0);
         let s = self.particles.spacing();
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
-            walk_probe!(
-                self,
-                mode,
-                exclude,
-                q,
-                crate::neighbors::ListKind::Pair,
-                |j, p| {
-                    let r2 = fixed_distance2(p.fixed(), q, s);
-                    let (dvir, dupot) = kernel_of(probe_species, p.species()).virial_energy(r2);
-                    upot += dupot;
-                    vir += dvir;
-                }
-            );
+            walk_probe!(self, mode, exclude, q, ListKind::Pair, |j, p| {
+                let r2 = fixed_distance2(p.fixed(), q, s);
+                let (dvir, dupot) = kernel_of(probe_species, p.species()).virial_energy(r2);
+                vir += dvir;
+                upot += dupot;
+            });
         });
         (vir, upot)
     }
@@ -129,25 +120,16 @@ impl System {
         mode: WalkMode,
         kernel: impl Fn(PairRef<'_>, f64) -> (f64, f64),
     ) -> (f64, f64) {
-        let mut upot = 0.0;
-        let mut vir = 0.0;
+        let (mut vir, mut upot) = (0.0, 0.0);
 
         let s = self.particles.spacing();
 
-        walk_probe!(
-            self,
-            mode,
-            exclude,
-            q,
-            crate::neighbors::ListKind::Pair,
-            |j, p| {
-                let r2 = fixed_distance2(p.fixed(), q, s);
-                let (dvir, dupot) =
-                    kernel(self.pair_potentials.pair(probe_species, p.species()), r2);
-                upot += dupot;
-                vir += dvir;
-            }
-        );
+        walk_probe!(self, mode, exclude, q, ListKind::Pair, |j, p| {
+            let r2 = fixed_distance2(p.fixed(), q, s);
+            let (dvir, dupot) = kernel(self.pair_potentials.pair(probe_species, p.species()), r2);
+            vir += dvir;
+            upot += dupot;
+        });
 
         (vir, upot)
     }

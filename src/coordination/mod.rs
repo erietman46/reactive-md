@@ -28,7 +28,7 @@
 //! (`System::coordination` is `None`).
 
 use crate::neighbors::{ListKind, WalkMode};
-use crate::system::{Fixed, System, fixed_distance2};
+use crate::system::{Fixed, ParticleRef, System, fixed_distance2};
 
 /// The coordination penalty: strength `lambda` (Kelvin), the switch
 /// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
@@ -90,11 +90,7 @@ impl System {
     /// The end-of-run coordination check: per particle the running
     /// coordination number and a full recount.
     pub fn coordination_check(&self) -> (Vec<f64>, Vec<f64>) {
-        let running = self
-            .particles
-            .iter()
-            .map(crate::system::ParticleRef::cn_old)
-            .collect();
+        let running = self.particles.iter().map(ParticleRef::cn_old).collect();
         (running, self.coordination_counts(WalkMode::FullScan, 1.0))
     }
 
@@ -107,9 +103,9 @@ impl System {
             let (points, s) = (self.particles.fixed_positions(), self.particles.spacing());
             self.for_each_candidate_pair(mode, ListKind::Coordination, scale, |i, j| {
                 let r = fixed_distance2(points[i], points[j], s).sqrt();
-                let s = pen.switch(r).0;
-                n[i] += s;
-                n[j] += s;
+                let w = pen.switch(r).0;
+                n[i] += w;
+                n[j] += w;
             });
         }
         n
@@ -160,24 +156,17 @@ impl System {
             return 0.0;
         };
         let s = self.particles.spacing();
-        let (q_old, q_new) = (old, new);
         let mut n_i = 0.0;
         let mut changed = Vec::new();
-        self.for_each_candidate(
-            WalkMode::Auto,
-            Some(i),
-            q_new,
-            ListKind::Coordination,
-            |j| {
-                let qj = self.particles.get(j).fixed();
-                let s_old = pen.switch(fixed_distance2(qj, q_old, s).sqrt()).0;
-                let s_new = pen.switch(fixed_distance2(qj, q_new, s).sqrt()).0;
-                n_i += s_new;
-                if s_new != s_old {
-                    changed.push((j, self.particles.get(j).cn_old() - s_old + s_new));
-                }
-            },
-        );
+        self.for_each_candidate(WalkMode::Auto, Some(i), new, ListKind::Coordination, |j| {
+            let qj = self.particles.get(j).fixed();
+            let s_old = pen.switch(fixed_distance2(qj, old, s).sqrt()).0;
+            let s_new = pen.switch(fixed_distance2(qj, new, s).sqrt()).0;
+            n_i += s_new;
+            if s_new != s_old {
+                changed.push((j, self.particles.get(j).cn_old() - s_old + s_new));
+            }
+        });
         let de: f64 = changed
             .into_iter()
             .map(|(j, n_j)| self.coordination_set_trial(j, n_j))
@@ -306,20 +295,26 @@ impl System {
 
     /// Accept the trial: `cn_old = cn_new` for the touched particles.
     pub fn coordination_commit(&mut self) {
-        for &j in &self.cn_touched {
-            let mut p = self.particles.get_mut(j);
-            let n = p.cn_new();
-            p.set_cn_old(n);
-        }
-        self.cn_touched.clear();
+        self.coordination_settle(true);
     }
 
     /// Reject the trial: `cn_new = cn_old` for the touched particles.
     pub fn coordination_restore(&mut self) {
+        self.coordination_settle(false);
+    }
+
+    /// End the trial of the touched particles: the trial counts become
+    /// the committed ones (`accepted`) or are reset to them.
+    fn coordination_settle(&mut self, accepted: bool) {
         for &j in &self.cn_touched {
             let mut p = self.particles.get_mut(j);
-            let n = p.cn_old();
-            p.set_cn_new(n);
+            if accepted {
+                let n = p.cn_new();
+                p.set_cn_old(n);
+            } else {
+                let n = p.cn_old();
+                p.set_cn_new(n);
+            }
         }
         self.cn_touched.clear();
     }
@@ -351,11 +346,7 @@ impl System {
         if self.npart() == 0 {
             return 0.0;
         }
-        self.particles
-            .iter()
-            .map(crate::system::ParticleRef::cn_old)
-            .sum::<f64>()
-            / self.npart() as f64
+        self.particles.iter().map(ParticleRef::cn_old).sum::<f64>() / self.npart() as f64
     }
 }
 

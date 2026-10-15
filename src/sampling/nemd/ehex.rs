@@ -6,7 +6,7 @@
 //! with the velocities in Angstrom / fs); the heat rate and the forces
 //! arrive in Kelvin / fs and Kelvin / Angstrom and are converted.
 
-use crate::system::System;
+use crate::system::{System, dot, norm2};
 use crate::units;
 
 /// Add `heat_rate * dt` (Kelvin; negative removes) to the kinetic energy
@@ -47,9 +47,9 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
         "Error eHEX !!! Slab {slab} holds no particle; use fewer slabs (NumberOfSlabs)"
     );
     let vcm = momentum.map(|p| p / mass);
-    let kinetic_rel = kinetic - 0.5 * mass * vcm.iter().map(|v| v * v).sum::<f64>();
+    let kinetic_rel = kinetic - 0.5 * mass * norm2(vcm);
     // sum_i f_i . (v_i - v_cm), in amu Angstrom^2 / fs^3.
-    let sfv = c * (force_velocity - (0..3).map(|k| vcm[k] * force[k]).sum::<f64>());
+    let sfv = c * (force_velocity - dot(vcm, force));
     let rate = c * heat_rate;
     let escale = 1.0 + rate * dt / kinetic_rel;
     assert!(

@@ -13,7 +13,7 @@
 
 use crate::neighbors::{ListKind, VerletList, WalkLevel, WalkMode, walk_pairs};
 use crate::potentials::{Kernels, LjKernel, MorseKernel, WfKernel};
-use crate::system::{Fixed, System, fixed_displacement};
+use crate::system::{Fixed, System, fixed_displacement, norm2};
 
 /// A pair kernel with forces, by its concrete type: [`list_forces`] is
 /// compiled once per type, with the kernel inlined into its pair loop.
@@ -95,27 +95,27 @@ impl System {
         assert_eq!(species.len(), positions.len(), "one species per particle");
         let spacing = self.particles.spacing();
         let n = self.pair_potentials.nspecies();
+        // The list layout picks the `HALF` instance of `list_forces`.
+        macro_rules! layout {
+            ($row_of:expr) => {
+                if list.half {
+                    list_forces::<true, _, _>(list, positions, spacing, rc2, forces, $row_of)
+                } else {
+                    list_forces::<false, _, _>(list, positions, spacing, rc2, forces, $row_of)
+                }
+            };
+        }
         macro_rules! typed {
             ($kernels:expr) => {{
                 let kernels = $kernels;
                 if n == 1 {
                     let only = kernels[0];
-                    let row_of = |_: usize| move |_: usize| only;
-                    if list.half {
-                        list_forces::<true, _, _>(list, positions, spacing, rc2, forces, row_of)
-                    } else {
-                        list_forces::<false, _, _>(list, positions, spacing, rc2, forces, row_of)
-                    }
+                    layout!(|_: usize| move |_: usize| only)
                 } else {
-                    let row_of = |i: usize| {
+                    layout!(|i: usize| {
                         let row = &kernels[species[i] as usize * n..][..n];
                         move |j: usize| row[species[j] as usize]
-                    };
-                    if list.half {
-                        list_forces::<true, _, _>(list, positions, spacing, rc2, forces, row_of)
-                    } else {
-                        list_forces::<false, _, _>(list, positions, spacing, rc2, forces, row_of)
-                    }
+                    })
                 }
             }};
         }
@@ -132,15 +132,14 @@ impl System {
     /// the sums `(vir, upot)` of the pairs within `rc2`, over the shared
     /// pair walk.
     fn forces_on_walk(&self, rc2: f64, forces: &mut [[f64; 3]]) -> (f64, f64) {
-        let mut upot = 0.0;
-        let mut vir = 0.0;
+        let (mut vir, mut upot) = (0.0, 0.0);
         let s = self.particles.spacing();
         walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
             // The kernels take r^2 (Lennard-Jones and Wang-Frenkel need
             // no square root; Morse takes one) and the force is the
             // coefficient times the displacement vector.
             let r_vec = fixed_displacement(pi.fixed(), pj.fixed(), s);
-            let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
+            let r2 = norm2(r_vec);
             if r2 < rc2 {
                 let (c, dvir, dupot) = self
                     .pair_potentials
@@ -187,8 +186,7 @@ fn list_forces<const HALF: bool, K: ForceKernel, R: Fn(usize) -> K>(
     // Equal lengths, asserted once per pass: the bounds check of
     // `positions[j]` covers `forces[j]`, one check per list entry.
     assert_eq!(forces.len(), positions.len(), "one force per particle");
-    let mut upot = 0.0;
-    let mut vir = 0.0;
+    let (mut vir, mut upot) = (0.0, 0.0);
     for (i, &pi) in positions.iter().enumerate() {
         let kernel_of = row_of(i);
         let mut fi = [0.0; 3];
@@ -198,7 +196,7 @@ fn list_forces<const HALF: bool, K: ForceKernel, R: Fn(usize) -> K>(
                 // As in `forces_on_walk`: the kernel takes r^2 and the
                 // force on i is the coefficient times r_vec.
                 let r_vec = fixed_displacement(pi, positions[j], spacing);
-                let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
+                let r2 = norm2(r_vec);
                 if r2 < rc2 {
                     let (c, dvir, dupot) = kernel_of(j).forces_virial_energy(r2);
                     for (f, &rk) in fi.iter_mut().zip(&r_vec) {

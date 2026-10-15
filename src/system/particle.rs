@@ -2,6 +2,7 @@
 //! per-particle state, [`Component`] the properties shared by the
 //! particles of one species.
 
+use super::unwrap_position;
 use crate::potentials::ForceField;
 
 /// One particle. Its name and force field are those of its component,
@@ -30,11 +31,10 @@ pub struct Particle {
 }
 
 impl Particle {
-    /// The unwrapped position in a box of edges `bl`: `position + bl *
-    /// image` per axis. Positions and box scale together under the
-    /// volume moves, so the current box lengths convert consistently.
+    /// The unwrapped position in a box of edges `bl` (see
+    /// [`unwrap_position`]).
     pub fn unwrapped(&self, bl: [f64; 3]) -> [f64; 3] {
-        [0, 1, 2].map(|k| self.position[k] + bl[k] * self.image[k] as f64)
+        unwrap_position(self.position, self.image, bl)
     }
 }
 

@@ -5,7 +5,7 @@
 use super::{
     MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_particle,
 };
-use crate::system::{Fixed, ParticleStore, System, fixed_distance2};
+use crate::system::{Fixed, ParticleStore, System, fixed_distance2, min_edge};
 
 /// The positions of a box as the lists see them: the lattice points of
 /// the store, their spacing and the box edges.
@@ -140,7 +140,7 @@ impl VerletList {
     /// delta` stays within half the shortest edge.
     pub fn policy(rcut: f64, bl: [f64; 3], delta: f64, skin: Option<f64>) -> (f64, f64) {
         let tmax = SQRT_3 * delta;
-        let shortest = bl.into_iter().fold(f64::INFINITY, f64::min);
+        let shortest = min_edge(bl);
         let cap = ((0.5 * shortest - rcut - tmax) / 2.0).max(0.0);
         let moves = SKIN_MOVES * tmax;
         let wanted = skin.map_or(moves, |s| moves.max(0.5 * (s - tmax)));
@@ -155,7 +155,7 @@ impl VerletList {
     /// [`VerletList::note_net_drift`]). The skin is capped so the radius
     /// stays within half the shortest edge.
     pub fn md_policy(rcut: f64, bl: [f64; 3], skin: f64) -> (f64, f64) {
-        let shortest = bl.into_iter().fold(f64::INFINITY, f64::min);
+        let shortest = min_edge(bl);
         let skin = skin.min(0.5 * shortest - rcut).max(0.0);
         (rcut + skin, 0.5 * skin)
     }
@@ -341,7 +341,7 @@ impl VerletList {
         if self.rebuild_positions.len() == n - 1 {
             self.rebuild_positions.push(lattice.points[n - 1]);
         }
-        if !self.grid_valid || self.cell_nc[0] == 0 {
+        if !self.grid_valid {
             return;
         }
         self.push_cell_slot();
@@ -354,7 +354,7 @@ impl VerletList {
     /// reference, its drift counter 0.
     pub(crate) fn note_relocated(&mut self, index: usize, lattice: Lattice<'_>) {
         self.valid = false;
-        if !self.grid_valid || self.cell_nc[0] == 0 {
+        if !self.grid_valid {
             return;
         }
         self.unlink(index);
@@ -379,7 +379,7 @@ impl VerletList {
             self.rebuild_positions.swap_remove(index);
         }
         let n = self.cell_next.len();
-        if !self.grid_valid || n == 0 || self.cell_nc[0] == 0 {
+        if !self.grid_valid || n == 0 {
             return;
         }
         let last = n - 1;

@@ -3,18 +3,18 @@
 
 use super::*;
 
-/// The total energy of every production samples row of the box of
-/// `npart` particles: the potential energy per particle times `npart`
-/// plus the kinetic energy.
-fn total_energies(r: &Run, npart: f64) -> Vec<f64> {
-    let file = "samples.production.csv";
-    let potential = r.column(file, "energy_per_particle_box1_K");
-    let kinetic = r.column(file, "kinetic_energy_box1_K");
-    potential
-        .iter()
-        .zip(&kinetic)
-        .map(|(u, k)| u * npart + k)
-        .collect()
+/// Assert that the column `name` of the production samples stays within
+/// `tol` (relative) of its first row.
+#[track_caller]
+fn assert_flat(r: &Run, name: &str, tol: f64) {
+    let values = r.column("samples.production.csv", name);
+    let first = values[0];
+    for &e in &values {
+        assert!(
+            (e - first).abs() < tol * first.abs(),
+            "{name}: {e} vs {first}"
+        );
+    }
 }
 
 #[test]
@@ -33,6 +33,18 @@ fn nvt_molecular_dynamics_holds_the_temperature() {
     let temperature = r.column("samples.production.csv", "temperature_box1_K");
     let mean = temperature.iter().sum::<f64>() / temperature.len() as f64;
     assert!((mean / 87.3 - 1.0).abs() < 0.03, "mean temperature {mean}");
+    // The thermostat exchanges energy with the box; the total energy
+    // plus what it removed is conserved, to the integration error.
+    assert_flat(&r, "conserved_energy_per_particle_box1_K", 1e-3);
+    let total = r.column("samples.production.csv", "total_energy_per_particle_box1_K");
+    let conserved = r.column(
+        "samples.production.csv",
+        "conserved_energy_per_particle_box1_K",
+    );
+    assert!(
+        total.iter().zip(&conserved).any(|(t, c)| t != c),
+        "the thermostat removed energy"
+    );
     assert!(r.stdout.contains("\"TimeConstant\": 100.0"));
 }
 
@@ -81,7 +93,7 @@ fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
         "Parameters": { "Epsilon": 119.8, "Sigma": null, "BondDistance": 3.822, "BondBeta": 1.57,
             "Cutoff": 8.5 } } } ] });
     let mc = run("morse_mc", &input(BASE, &morse));
-    assert!(mc.report_row("energy_K")[0] < 0.0);
+    assert!(mc.report_row("potential_energy_per_particle_K")[0] < 0.0);
     let mut md = morse.clone();
     merge(
         &mut md,
@@ -89,14 +101,7 @@ fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
             "Systems": [ { "Translation": null } ] }),
     );
     let r = run("morse_md", &input(BASE, &md));
-    let total = total_energies(&r, 108.0);
-    let first = total[0];
-    for &e in &total {
-        assert!(
-            (e - first).abs() < 5.0e-3 * first.abs(),
-            "total energy {e} vs {first}"
-        );
-    }
+    assert_flat(&r, "total_energy_per_particle_box1_K", 5.0e-3);
 }
 
 #[test]
@@ -116,26 +121,28 @@ fn nve_molecular_dynamics_conserves_the_energy() {
         [
             "cycle",
             "density_box1_kg_per_m3",
-            "energy_per_particle_box1_K",
-            "virial_box1_K",
+            "potential_energy_per_particle_box1_K",
+            "kinetic_energy_per_particle_box1_K",
+            "total_energy_per_particle_box1_K",
+            "conserved_energy_per_particle_box1_K",
+            "virial_per_particle_box1_K",
             "pressure_box1_Pa",
-            "kinetic_energy_box1_K",
             "temperature_box1_K"
         ]
     );
     // 100 production time steps from cycle 0.
     assert_eq!(rows.len(), 101);
-    // The total energy (potential per particle x N plus kinetic) of
-    // every production row stays within a fraction of a percent of
-    // its first value: the conserved quantity of NVE.
-    let total = total_energies(&r, 108.0);
-    let first = total[0];
-    for &e in &total {
-        assert!(
-            (e - first).abs() < 5.0e-3 * first.abs(),
-            "total energy {e} vs {first}"
-        );
-    }
+    // The total energy of every production row stays within a fraction
+    // of a percent of its first value: the conserved quantity of NVE,
+    // which the conserved energy is without a thermostat.
+    assert_flat(&r, "total_energy_per_particle_box1_K", 5.0e-3);
+    assert_eq!(
+        r.column("samples.production.csv", "total_energy_per_particle_box1_K"),
+        r.column(
+            "samples.production.csv",
+            "conserved_energy_per_particle_box1_K"
+        )
+    );
     let temperature = r.column("samples.production.csv", "temperature_box1_K");
     assert!(
         temperature.iter().all(|&t| t > 0.0),
@@ -150,13 +157,15 @@ fn nve_molecular_dynamics_conserves_the_energy() {
         [
             "statistic",
             "box",
-            "energy_K",
-            "virial_K",
+            "potential_energy_per_particle_K",
+            "virial_per_particle_K",
             "pressure_Pa",
             "density_kg_per_m3",
             "volume_A3",
             "particles",
-            "kinetic_energy_K",
+            "kinetic_energy_per_particle_K",
+            "total_energy_per_particle_K",
+            "conserved_energy_per_particle_K",
             "temperature_K"
         ]
     );
@@ -197,7 +206,7 @@ fn a_blown_up_md_run_stops_with_an_error() {
     let out = mc(&dir, &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("Error TimeStep !!! The total energy of box 1 drifted"),
+        stderr.contains("Error TimeStep !!! The conserved energy of box 1 drifted"),
         "{stderr}"
     );
     // The run still closes: exit code 1, the status in stdout and in
@@ -226,7 +235,7 @@ fn a_blown_up_md_run_stops_with_an_error() {
         .unwrap();
     assert_eq!(x.len(), 108);
     assert!(x.iter().all(|x| (0.0..17.6).contains(x)));
-    assert!(r.report_row("energy_diff_percent")[0] < 1e-6);
+    assert!(r.report_row("potential_energy_diff_percent")[0] < 1e-6);
 }
 
 #[test]

@@ -20,6 +20,15 @@ impl System {
         self.etotal + self.kinetic_energy()
     }
 
+    /// The conserved energy in Kelvin: the total energy plus the energy
+    /// the thermostat removed since the start of the run
+    /// ([`System::thermostat_removed`]); the total energy in NVE. As the
+    /// `econserve` of LAMMPS, it stays put in NVT as in NVE, so its drift
+    /// is the error of the integration.
+    pub fn conserved_energy(&self) -> f64 {
+        self.total_energy() + self.thermostat_removed
+    }
+
     /// The degrees of freedom of the kinetic energy, `3 N - 3`: the
     /// velocities start without drift and the dynamics conserves the
     /// total momentum, which takes three.

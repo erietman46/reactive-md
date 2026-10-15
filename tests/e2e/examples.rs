@@ -42,7 +42,9 @@ fn every_example_runs() {
                 cap_frequencies(&mut value, 50);
                 let r = run(&format!("example_{name}"), &value);
                 assert!(
-                    r.report_row("energy_K").iter().all(|e| e.is_finite()),
+                    r.report_row("potential_energy_per_particle_K")
+                        .iter()
+                        .all(|e| e.is_finite()),
                     "{name}"
                 );
             });

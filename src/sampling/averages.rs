@@ -1,9 +1,8 @@
 //! Port of the averages of `FORTRAN_SMIT_VLUGT/Source/sample.f`: the mean
-//! energy, virial, pressure, density, volume and particle counts of
-//! every box (and the mean coordination number of a Kick run), with
-//! their standard errors from the block averages
+//! energies and virial per particle, pressure, density, volume and
+//! particle counts of every box (and the mean coordination number of a
+//! Kick run), with their standard errors from the block averages
 //! ([`crate::sampling::blocks`]).
-
 use crate::io::table::Table;
 use crate::sampling::Sampler;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
@@ -15,17 +14,19 @@ use crate::units;
 const PRESSURE: usize = 2;
 /// The position of the particle count among the values of a sample.
 const NPART: usize = 5;
-/// The position of the summed coordination numbers of a Kick run.
-const COORDINATION: usize = 6;
 
 /// The block averages of every box.
 pub struct Averages {
-    /// Per box: energy, virial, pressure, density, volume, particles,
-    /// then (Kick) the summed coordination numbers, then (molecular dynamics) kinetic energy and temperature, then the
-    /// particles per species of a mixture.
+    /// Per box the values of a sample: the potential energy, the virial,
+    /// the pressure, the density, the volume, the particles, then (Kick)
+    /// the summed coordination numbers, then (molecular dynamics) the
+    /// kinetic, total and conserved energy and the temperature, then the
+    /// particles per species of a mixture. The energies, the virial and
+    /// the coordination are box totals: the table divides their sums by
+    /// the summed particle counts.
     blocks: Vec<Blocks>,
-    /// Whether the run is molecular dynamics (the kinetic energy and
-    /// the temperature are averages of it).
+    /// Whether the run is molecular dynamics (the kinetic, total and
+    /// conserved energy and the temperature are averages of it).
     md: bool,
     /// Whether the run has a coordination penalty (a Kick potential).
     coordination: bool,
@@ -39,7 +40,7 @@ impl Averages {
         let coordination = ens.systems[0].coordination.is_some();
         let len = 6
             + usize::from(coordination)
-            + if ens.md { 2 } else { 0 }
+            + if ens.md { 4 } else { 0 }
             + if mixture { ens.components.len() } else { 0 };
         Averages {
             blocks: (0..ens.nbox()).map(|_| Blocks::new(len)).collect(),
@@ -49,18 +50,37 @@ impl Averages {
         }
     }
 
+    /// The positions of the box totals among the values of a sample: the
+    /// potential energy, the virial, then the coordination and the
+    /// kinetic, total and conserved energy where the run has them.
+    fn per_particle(&self) -> Vec<usize> {
+        let mut extensive = vec![0, 1];
+        let mut next = NPART + 1;
+        if self.coordination {
+            extensive.push(next);
+            next += 1;
+        }
+        if self.md {
+            extensive.extend(next..next + 3);
+        }
+        extensive
+    }
+
     /// Two rows per box, `statistic` `mean` (the average over the stage)
-    /// and `std` (its standard error over the blocks): `box`, `energy_K`,
-    /// `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`,
-    /// `particles`, then (Kick) `coordination` (the summed coordination
-    /// numbers over the summed particle counts: the mean per particle,
-    /// 0 for a box that stayed empty), then (molecular dynamics) `kinetic_energy_K` and
-    /// `temperature_K`, and `particles_<name>` per component of a mixture.
+    /// and `std` (its standard error over the blocks): `box`,
+    /// `potential_energy_per_particle_K`, `virial_per_particle_K`,
+    /// `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then
+    /// (Kick) `coordination` (the mean per particle), then (molecular
+    /// dynamics) `kinetic_energy_per_particle_K`,
+    /// `total_energy_per_particle_K`, `conserved_energy_per_particle_K`
+    /// and `temperature_K`, and `particles_<name>` per component of a
+    /// mixture. A per-particle mean is the summed box total over the
+    /// summed particle count (0 for a box that stayed empty).
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names: Vec<String> = [
             "box",
-            "energy_K",
-            "virial_K",
+            "potential_energy_per_particle_K",
+            "virial_per_particle_K",
             "pressure_Pa",
             "density_kg_per_m3",
             "volume_A3",
@@ -72,7 +92,15 @@ impl Averages {
             names.push("coordination".to_string());
         }
         if self.md {
-            names.extend(["kinetic_energy_K", "temperature_K"].map(String::from));
+            names.extend(
+                [
+                    "kinetic_energy_per_particle_K",
+                    "total_energy_per_particle_K",
+                    "conserved_energy_per_particle_K",
+                    "temperature_K",
+                ]
+                .map(String::from),
+            );
         }
         if self.mixture {
             names.extend(
@@ -81,12 +109,13 @@ impl Averages {
                     .map(|c| format!("particles_{}", c.name)),
             );
         }
+        let per_particle = self.per_particle();
         box_statistics_table(&names, &self.blocks, |n, sums| {
             let mut values: Vec<f64> = sums.iter().map(|s| s / n).collect();
             values[PRESSURE] = units::kelvin_per_a3_to_pressure_pa(values[PRESSURE]);
-            if self.coordination {
-                values[COORDINATION] = if sums[NPART] > 0.0 {
-                    sums[COORDINATION] / sums[NPART]
+            for &k in &per_particle {
+                values[k] = if sums[NPART] > 0.0 {
+                    sums[k] / sums[NPART]
                 } else {
                     0.0
                 };
@@ -114,7 +143,13 @@ impl Sampler for Averages {
                 values.push(sys.mean_coordination() * sys.npart() as f64);
             }
             if ens.md {
-                values.extend([sys.kinetic_energy(), sys.temperature()]);
+                let kinetic = sys.kinetic_energy();
+                values.extend([
+                    kinetic,
+                    sys.etotal + kinetic,
+                    sys.etotal + kinetic + sys.thermostat_removed,
+                    sys.temperature(),
+                ]);
             }
             if self.mixture {
                 values.extend((0..ens.components.len()).map(|s| sys.npart_of_species(s) as f64));
@@ -145,8 +180,8 @@ mod tests {
             t.names,
             [
                 "box",
-                "energy_K",
-                "virial_K",
+                "potential_energy_per_particle_K",
+                "virial_per_particle_K",
                 "pressure_Pa",
                 "density_kg_per_m3",
                 "volume_A3",
@@ -163,8 +198,10 @@ mod tests {
             )
         );
         assert_eq!(t.columns[0], [1.0, 1.0, 2.0, 2.0]);
-        assert!((t.columns[1][0] - ens.systems[0].etotal).abs() < 1e-12);
-        assert!((t.columns[2][0] - ens.systems[0].virial()).abs() < 1e-12);
+        // Per particle: the box totals over the 4 and 2 particles.
+        assert!((t.columns[1][0] - ens.systems[0].etotal / 4.0).abs() < 1e-12);
+        assert!((t.columns[2][0] - ens.systems[0].virial() / 4.0).abs() < 1e-12);
+        assert!((t.columns[1][2] - ens.systems[1].etotal / 2.0).abs() < 1e-12);
         let p = units::kelvin_per_a3_to_pressure_pa(ens.systems[1].pressure(ens.beta));
         assert!((t.columns[3][2] - p).abs() < 1e-9 * p.abs());
         let density = [4.0 / 512.0, 2.0 / 512.0].map(units::amu_per_a3_to_kg_per_m3);
@@ -268,5 +305,33 @@ mod tests {
             (compress / compress_exact - 1.0).abs() < 0.08,
             "Z - 1 {compress} vs {compress_exact}"
         );
+    }
+
+    #[test]
+    fn molecular_dynamics_averages_the_total_and_the_conserved_energy() {
+        // Per particle: the kinetic energy, the total energy and the
+        // conserved energy, which adds what the thermostat removed.
+        let mut ens = ensemble(&[argon()], &[&[32]], 20.0, 87.3, 1);
+        ens.md = true;
+        ens.init_velocities();
+        ens.systems[0].thermostat_removed = 64.0;
+        let mut a = Averages::new(&ens);
+        a.sample(&mut ens);
+        let t = a.table(&ens);
+        assert_eq!(
+            &t.names[7..],
+            [
+                "kinetic_energy_per_particle_K",
+                "total_energy_per_particle_K",
+                "conserved_energy_per_particle_K",
+                "temperature_K"
+            ]
+        );
+        let sys = &ens.systems[0];
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9 * b.abs().max(1.0);
+        assert!(close(t.columns[7][0], sys.kinetic_energy() / 32.0));
+        assert!(close(t.columns[8][0], sys.total_energy() / 32.0));
+        assert!(close(t.columns[9][0], sys.total_energy() / 32.0 + 2.0));
+        assert!(close(t.columns[10][0], sys.temperature()));
     }
 }

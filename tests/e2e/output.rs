@@ -21,8 +21,8 @@ fn every_output_is_written_as_csv() {
         [
             "cycle",
             "density_box1_kg_per_m3",
-            "energy_per_particle_box1_K",
-            "virial_box1_K",
+            "potential_energy_per_particle_box1_K",
+            "virial_per_particle_box1_K",
             "pressure_box1_Pa"
         ]
     );
@@ -75,11 +75,14 @@ fn output_h5_holds_the_tables_and_the_states() {
         [0, 5, 10, 15, 20]
     );
     let energy = h5
-        .dataset("production/samples/energy_per_particle_box1_K")
+        .dataset("production/samples/potential_energy_per_particle_box1_K")
         .unwrap()
         .read_f64()
         .unwrap();
-    let csv = r.column("samples.production.csv", "energy_per_particle_box1_K");
+    let csv = r.column(
+        "samples.production.csv",
+        "potential_energy_per_particle_box1_K",
+    );
     for (csv, exact) in csv.iter().zip(&energy) {
         assert!((csv - exact).abs() < 1e-6, "{csv} vs {exact}");
     }
@@ -204,7 +207,7 @@ fn every_stage_prints_block_averages() {
         [
             "cycle",
             "density_box1_kg_per_m3",
-            "energy_box1_K",
+            "potential_energy_per_particle_box1_K",
             "pressure_box1_Pa"
         ]
     );

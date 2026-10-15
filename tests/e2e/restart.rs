@@ -91,8 +91,8 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
     let second = restart("h5_restart_mc2", &first, &input(BASE, &patch));
     assert_eq!(state_row(&second, "particles", true), [108.0]);
     assert_eq!(
-        state_row(&second, "energy_K", true),
-        state_row(&first, "energy_K", false),
+        state_row(&second, "potential_energy_per_particle_K", true),
+        state_row(&first, "potential_energy_per_particle_K", false),
         "the initial energy of the restart is the final one of the run"
     );
     assert_eq!(second.recorded_input()["RestartFile"], "old.h5");

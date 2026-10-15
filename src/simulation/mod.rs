@@ -207,22 +207,19 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
 }
 
 /// The per-box quantities of the `samples` table of each stage: the
-/// density, the energy per particle, the virial, the pressure and (Kick
-/// potentials) the mean coordination number; a molecular dynamics run
-/// adds the kinetic energy and the instantaneous temperature.
+/// density, the energies per particle ([`report::energy_columns`]: the
+/// potential energy; molecular dynamics also the kinetic, total and
+/// conserved energy), the virial per particle, the pressure, then
+/// (molecular dynamics) the instantaneous temperature and (Kick
+/// potentials) the mean coordination number.
 fn samples_columns(ens: &Ensemble) -> Vec<report::BoxColumn> {
-    let mut columns: Vec<report::BoxColumn> = vec![
-        ("density_box{}_kg_per_m3", |_, s| s.density()),
-        // An empty box (energy 0) divides by 0.5, not 0, as `mc.f`
-        // does (`Max(0.5d0, Dble(Npbox))`).
-        ("energy_per_particle_box{}_K", |_, s| {
-            s.etotal / 0.5f64.max(s.npart() as f64)
-        }),
-        ("virial_box{}_K", |_, s| s.virial()),
-        ("pressure_box{}_Pa", report::pressure_pa),
-    ];
+    let mut columns: Vec<report::BoxColumn> = vec![("density_box{}_kg_per_m3", |_, s| s.density())];
+    columns.extend(report::energy_columns(ens));
+    columns.push(("virial_per_particle_box{}_K", |_, s| {
+        s.per_particle(s.virial())
+    }));
+    columns.push(("pressure_box{}_Pa", report::pressure_pa));
     if ens.md {
-        columns.push(("kinetic_energy_box{}_K", |_, s| s.kinetic_energy()));
         columns.push(("temperature_box{}_K", |_, s| s.temperature()));
     }
     if ens.systems[0].coordination.is_some() {
@@ -315,69 +312,42 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 
 /// One molecular dynamics cycle: a time step of `dt` fs in every box,
 /// with `thermostat` (the SVR time constant in fs) the thermostat at
-/// `ExternalTemperature` after it, the energy it removed added to
-/// `removed`; then the blow-up check - a conserved energy (potential
-/// plus kinetic plus removed) that drifted from its start `conserved`
-/// by more than kT per particle means the integration blew up (far too
-/// large a time step, or overlapping particles). A stable run drifts by
-/// a tiny fraction of that; a blown-up one runs away by many orders of
-/// magnitude, or to a non-finite value.
-///
-/// # Panics
-///
-/// When the drift of a box exceeds `npart kT`.
-fn md_step(
-    ens: &mut Ensemble,
-    dt: f64,
-    thermostat: Option<f64>,
-    conserved: &[f64],
-    removed: &mut [f64],
-    cycle: usize,
-) {
+/// `ExternalTemperature` after it, the energy it removed added to the
+/// box's [`System::thermostat_removed`]. Without a thermostat the step
+/// computes no kinetic energy.
+fn md_step(ens: &mut Ensemble, dt: f64, thermostat: Option<f64>) {
     let kt = 1.0 / ens.beta;
     let Ensemble { systems, rng, .. } = ens;
-    for ((sys, &h0), removed) in systems.iter_mut().zip(conserved).zip(removed) {
+    for sys in systems.iter_mut() {
         sys.nve_verlet_step(dt);
-        // One kinetic-energy pass per step: the thermostat scales it by
-        // `alpha2` with the velocities.
-        let mut kinetic = sys.kinetic_energy();
-        if let Some(tau) = thermostat
-            && let Some(alpha2) = sys.svr_rescale(kinetic, kt, tau, dt, rng)
-        {
-            *removed += kinetic * (1.0 - alpha2);
-            kinetic *= alpha2;
+        if let Some(tau) = thermostat {
+            let kinetic = sys.kinetic_energy();
+            if let Some(alpha2) = sys.svr_rescale(kinetic, kt, tau, dt, rng) {
+                sys.thermostat_removed += kinetic * (1.0 - alpha2);
+            }
         }
-        let h = sys.etotal + kinetic + *removed;
-        let limit = sys.npart().max(1) as f64 * kt;
-        assert!(
-            (h - h0).abs() <= limit,
-            "Error TimeStep !!! The total energy of box {} drifted from {h0} K to {h} K by cycle {cycle} (more than kT per particle): the integration blew up; lower the time step ({dt} fs)",
-            sys.id + 1
-        );
     }
 }
 
 /// The state of a molecular dynamics run beyond the boxes: the time
 /// steps, the SVR time constant of the equilibration and of the
 /// production (NVT: both; `EquilibrationThermostat`: the
-/// equilibration only), the conserved energies
-/// the blow-up check holds the boxes to with the energy the thermostat
-/// removed from each box, and the NEMD: the running one, and the
-/// equilibration's once it ended.
+/// equilibration only), the conserved energies of the start the
+/// blow-up check holds the boxes to, and the NEMD: the running one, and
+/// the equilibration's once it ended.
 struct Dynamics {
     dt_equilibration: f64,
     dt_production: f64,
     thermostat_equilibration: Option<f64>,
     thermostat_production: Option<f64>,
     conserved: Vec<f64>,
-    removed: Vec<f64>,
     nemd: Option<Nemd>,
     nemd_equilibration: Option<Nemd>,
 }
 
 impl Dynamics {
     /// Compute the forces of the initial state (the integrator starts
-    /// from them) and take its total energies as the reference.
+    /// from them) and take its conserved energies as the reference.
     ///
     /// # Panics
     ///
@@ -402,10 +372,18 @@ impl Dynamics {
             dt_production: md.time_step,
             thermostat_equilibration: input.equilibration_thermostat(),
             thermostat_production: input.production_thermostat(),
-            conserved: ens.systems.iter().map(System::total_energy).collect(),
-            removed: vec![0.0; ens.nbox()],
+            conserved: ens.systems.iter().map(System::conserved_energy).collect(),
             nemd: nemd.map(|n| Nemd::new(n.drive(), n.number_of_slabs)),
             nemd_equilibration: None,
+        }
+    }
+
+    /// The time step and the thermostat of the stage of cycle `cycle`.
+    fn stage_settings(&self, input: &SimulationInput, cycle: usize) -> (f64, Option<f64>) {
+        if stage(input, cycle).0 == Stage::Equilibration {
+            (self.dt_equilibration, self.thermostat_equilibration)
+        } else {
+            (self.dt_production, self.thermostat_production)
         }
     }
 
@@ -414,24 +392,38 @@ impl Dynamics {
     /// measured in the production; the last equilibration cycle sets
     /// the equilibration's sample aside).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
-        let (dt, thermostat) = if stage(input, cycle).0 == Stage::Equilibration {
-            (self.dt_equilibration, self.thermostat_equilibration)
-        } else {
-            (self.dt_production, self.thermostat_production)
-        };
-        md_step(
-            ens,
-            dt,
-            thermostat,
-            &self.conserved,
-            &mut self.removed,
-            cycle,
-        );
+        let (dt, thermostat) = self.stage_settings(input, cycle);
+        md_step(ens, dt, thermostat);
         if let Some(nemd) = &mut self.nemd {
             nemd.step(&mut ens.systems[0], dt, cycle);
             if cycle == input.number_of_equilibration_cycles {
                 self.nemd_equilibration = Some(std::mem::replace(nemd, nemd.restarted()));
             }
+        }
+    }
+
+    /// The blow-up check after cycle `cycle`, at the cycles whose state
+    /// the run uses: a conserved energy ([`System::conserved_energy`])
+    /// that drifted from its start by more than kT per particle means the
+    /// integration blew up (far too large a time step, or overlapping
+    /// particles). A stable run drifts by a tiny fraction of that; a
+    /// blown-up one runs away by many orders of magnitude, or to a
+    /// non-finite value.
+    ///
+    /// # Panics
+    ///
+    /// When the drift of a box exceeds `npart kT`.
+    fn check(&self, ens: &Ensemble, input: &SimulationInput, cycle: usize) {
+        let kt = 1.0 / ens.beta;
+        let (dt, _) = self.stage_settings(input, cycle);
+        for (sys, &h0) in ens.systems.iter().zip(&self.conserved) {
+            let h = sys.conserved_energy();
+            let limit = sys.npart().max(1) as f64 * kt;
+            assert!(
+                (h - h0).abs() <= limit,
+                "Error TimeStep !!! The conserved energy of box {} drifted from {h0} K to {h} K by cycle {cycle} (more than kT per particle): the integration blew up; lower the time step ({dt} fs)",
+                sys.id + 1
+            );
         }
     }
 }
@@ -621,8 +613,13 @@ struct Cycles<'a> {
 impl Cycles<'_> {
     /// Run cycle `cycle`: the moves (MD: a time step), the illegal-state
     /// check, the sampling, the rows and the trajectory frame of its
-    /// stage, and the end of the equilibration. Returns whether it is a
-    /// trajectory cycle (every `Trajectory.Frequency`-th of its stage).
+    /// stage, and the end of the equilibration. The state is used - its
+    /// virial and energies computed, its MD blow-up check run, its block
+    /// average taken - only at an observed cycle: a samples row, a
+    /// sampler, a stdout line, a trajectory frame or the end of a stage.
+    /// Returns whether the cycle is a restart point: a trajectory cycle
+    /// (every `Trajectory.Frequency`-th of its stage), or without a
+    /// trajectory an observed cycle.
     fn cycle(&mut self, cycle: usize) -> bool {
         let input = self.input;
         let ens = &mut self.ens;
@@ -646,7 +643,6 @@ impl Cycles<'_> {
             }
         }
         check_state(ens, cycle);
-        ens.refresh_coordination_virials();
         let (stage_samplers, samples_output, samples_path) = if equilibration {
             (
                 &mut self.equilibration_samplers,
@@ -660,17 +656,31 @@ impl Cycles<'_> {
                 "production/samples",
             )
         };
+        let samples_due = samples_output.is_some_and(|e| stage_cycle.is_multiple_of(e.frequency));
+        let trajectory = input.output.trajectory.as_ref();
+        let trajectory_cycle = trajectory.is_some_and(|t| stage_cycle.is_multiple_of(t.frequency));
+        let stage_end = cycle == equilibration_cycles || cycle == input.total_cycles();
+        let observed = samples_due
+            || stage_samplers.due(stage_cycle)
+            || self.block.due(stage_cycle)
+            || trajectory_cycle
+            || stage_end;
+        if observed {
+            if let Some(dynamics) = &self.dynamics {
+                dynamics.check(ens, input, cycle);
+            }
+            ens.refresh_coordination_virials();
+            self.block.add(ens);
+        }
         stage_samplers.sample(ens, stage_cycle);
-        if samples_output.is_some_and(|e| stage_cycle.is_multiple_of(e.frequency)) {
+        if samples_due {
             self.output
                 .row(samples_path, &samples_row(ens, stage_cycle));
         }
-        if let Some(line) = self.block.add(ens, stage_cycle) {
-            println!("{line}");
+        if self.block.due(stage_cycle) {
+            println!("{}", self.block.close(stage_cycle));
         }
-        let trajectory = input.output.trajectory.as_ref();
-        let trajectory_cycle = stage_cycle.is_multiple_of(trajectory.map_or(1, |t| t.frequency));
-        if trajectory.is_some() && trajectory_cycle {
+        if trajectory_cycle {
             self.output.trajectory_frame(ens, stage, stage_cycle);
         }
         stage_boundary(&mut self.output, input, ens, cycle);
@@ -693,7 +703,11 @@ impl Cycles<'_> {
             self.start_stage("Production");
             self.clock = std::time::Instant::now();
         }
-        trajectory_cycle
+        if trajectory.is_some() {
+            trajectory_cycle
+        } else {
+            observed
+        }
     }
 
     /// Open the stdout section `title` of a stage: the header of its
@@ -809,8 +823,8 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
             break;
         }
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.cycle(cycle))) {
-            Ok(trajectory_cycle) => {
-                if trajectory_cycle {
+            Ok(restart_point) => {
+                if restart_point {
                     checkpoint.update(&run.ens, cycle);
                 }
                 completed = cycle;

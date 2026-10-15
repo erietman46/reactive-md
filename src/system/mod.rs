@@ -64,6 +64,12 @@ pub struct System {
     pub etotal: f64,
     /// The running pair virial in Kelvin (`Vtotal`).
     pub vtotal: f64,
+    /// The kinetic energy in Kelvin the SVR thermostat removed from the
+    /// box since the start of the run (negative when it heated it; 0 in
+    /// MonteCarlo and in NVE without `EquilibrationThermostat`): the
+    /// total energy plus this is what the dynamics conserves
+    /// ([`System::conserved_energy`]).
+    pub thermostat_removed: f64,
     /// The coordination penalty of a Kick component (`None` otherwise).
     pub coordination: Option<CoordinationPenalty>,
     /// The coordination virial of the committed counts, refreshed once
@@ -132,6 +138,7 @@ impl System {
             max_walk_level: WalkLevel::List,
             etotal: 0.0,
             vtotal: 0.0,
+            thermostat_removed: 0.0,
             coordination: match components {
                 [
                     Component {
@@ -164,6 +171,13 @@ impl System {
     /// the fractional ones (`N + N_frac` of the volume moves).
     pub fn nscaled(&self) -> usize {
         self.particles.len() + self.fractional.len()
+    }
+
+    /// `x` per particle of the box: over the particle count, an empty
+    /// box counting as half a particle (as `mc.f`, `Max(0.5d0,
+    /// Dble(Npbox))`).
+    pub fn per_particle(&self, x: f64) -> f64 {
+        x / 0.5f64.max(self.npart() as f64)
     }
 
     /// The number of particles of `species`.

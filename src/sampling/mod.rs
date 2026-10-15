@@ -148,6 +148,13 @@ impl Samplers {
         Samplers { stage, samplers }
     }
 
+    /// Whether a sampler samples at cycle `cycle` (1-based) of the stage.
+    pub fn due(&self, cycle: usize) -> bool {
+        self.samplers
+            .iter()
+            .any(|every| cycle.is_multiple_of(every.frequency))
+    }
+
     /// Sample with every sampler due at cycle `cycle` (1-based) of the
     /// stage.
     pub fn sample(&mut self, ens: &mut Ensemble, cycle: usize) {

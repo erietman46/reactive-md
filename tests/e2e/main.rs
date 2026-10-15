@@ -136,7 +136,7 @@ fn run_in(dir: PathBuf, input: &Value) -> Run {
     );
     let run = Run { dir, stdout };
     for diff in run
-        .report_row("energy_diff_percent")
+        .report_row("potential_energy_diff_percent")
         .into_iter()
         .chain(run.report_row("virial_diff_percent"))
     {

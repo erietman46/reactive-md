@@ -9,7 +9,7 @@ fn nvt_runs_every_potential() {
     let lj = run("nvt_lj", &input(BASE, &json!({})));
     let wf = run("nvt_wf", &input(BASE, &wf));
     for r in [&lj, &wf] {
-        assert!(r.report_row("energy_K")[0] < 0.0);
+        assert!(r.report_row("potential_energy_per_particle_K")[0] < 0.0);
         // 20 equilibration and 100 production cycles, each stage from
         // its cycle 0.
         assert_eq!(r.csv("samples.equilibration.csv").1.len(), 21);

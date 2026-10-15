@@ -66,9 +66,16 @@ its `final_state`, the final coordinates and the stdout report.
   volume move below twice the cut-off, a non-finite energy, any other
   error). The boxes go back to the restart point kept in memory - the
   last trajectory cycle (every `Trajectory.Frequency`-th cycle of each
-  stage; every cycle without a trajectory) - and the run closes with that
-  state; the cycles since are lost to the final state, not to the
-  tables.
+  stage), or without a trajectory the last observed cycle (see below) -
+  and the run closes with that state; the cycles since are lost to the
+  final state, not to the tables.
+
+The run looks at its state only at the *observed* cycles: a samples row,
+a sampler due, a stdout line (every `PrintFrequency` cycles), a
+trajectory frame and the end of a stage. Only there it computes the
+output energies and the coordination virial and runs the blow-up check
+of molecular dynamics, so their cost follows the output frequencies
+rather than the cycles.
 
 The status is the `Status` section that ends the stdout report and the
 root attributes of `output.h5` (`running` while the run writes it); the
@@ -510,8 +517,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
-| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle: summed coordination over summed particles), then (MD) `kinetic_energy_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K` (with `-kT LnQ`), `mu_excess_<name>_K`, `mu_ideal_<name>_K`, then `sum_nu_mu_reaction<r>_K` per reaction) |
+| `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `potential_energy_per_particle_box<k>_K`, then (MD) `kinetic_energy_per_particle_box<k>_K`, `total_energy_per_particle_box<k>_K` and `conserved_energy_per_particle_box<k>_K`, then `virial_per_particle_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
+| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `potential_energy_per_particle_K`, `virial_per_particle_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle), then (MD) `kinetic_energy_per_particle_K`, `total_energy_per_particle_K`, `conserved_energy_per_particle_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K` (with `-kT LnQ`), `mu_excess_<name>_K`, `mu_ideal_<name>_K`, then `sum_nu_mu_reaction<r>_K` per reaction) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
@@ -577,6 +584,16 @@ The row tables and the movie stay open during the run behind buffers;
 `output.h5` is created at the start and grows in batches, so a long run
 uses bounded memory and a crash keeps everything appended before it.
 
+Every energy of the outputs and the stdout report is per particle: the
+potential energy (MonteCarlo and molecular dynamics), and in molecular
+dynamics the kinetic, the total (potential plus kinetic) and the
+conserved energy. The conserved energy is the total energy plus the
+kinetic energy the SVR thermostat removed since the start of the run
+(LAMMPS `econserve`): it is the total energy in NVE and stays put in NVT
+as well, so its drift is the error of the integration in either
+ensemble. An averages column per particle is the summed box total over
+the summed particle count, `<E> / <N>`.
+
 The stdout report has the sections:
 
 - `Input`: the input record, as JSON;
@@ -584,9 +601,10 @@ The stdout report has the sections:
 - `Equilibration` and `Production`, each as the stage runs: the line of
   its cycle 0 (the state the stage starts from), then one line per
   `PrintFrequency` cycles and one for a last partial block - the cycle,
-  counted from 0 per stage, then per box the mean density, energy and
-  pressure of those cycles (MD: and the mean temperature; Gibbs: and the
-  mean number of particles);
+  counted from 0 per stage, then per box the mean density, energy per
+  particle (MonteCarlo: the potential energy; MD: the total and the
+  conserved energy) and pressure of the observed cycles of the block (MD:
+  and the mean temperature; Gibbs: and the mean number of particles);
 - `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
   adjusted (MD: the time step throughput);
@@ -621,9 +639,8 @@ The reported temperature of molecular dynamics is `2 Ekin / (3N - 3)`:
 the total momentum is zero and conserved, which takes three degrees of
 freedom. The SVR thermostat draws its kinetic energy from the
 canonical distribution of the same `3N - 3` degrees of freedom; the
-energy it removes is added to the potential plus kinetic energy, so
-the blow-up check of NVT holds that sum as NVE holds the total
-energy.
+energy it removes is added to the potential plus kinetic energy, the
+conserved energy the blow-up check holds in NVT as in NVE.
 
 Molecular dynamics: time in fs, velocities in Angstrom/fs, forces in
 Kelvin/Angstrom, the kinetic energy in Kelvin (`units::kinetic_kelvin`,
@@ -800,9 +817,10 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   energy and virial), the second half kick. The neighbor lists hold
   the pairs within the cut-off plus a skin (`NeighborList.Skin`, 2 Å) and rebuild once a
   particle is half the skin away from its position at the last rebuild
-  (its net displacement). A run whose total
+  (its net displacement). A run whose conserved
   energy drifts from its start by more than kT per particle has blown
-  up (far too large a time step) and stops with `Error TimeStep !!!`.
+  up (far too large a time step) and stops with `Error TimeStep !!!`;
+  the check runs at the observed cycles.
 - **NEMD.** The method acts once per production time step, after the
   integrator (as LAMMPS applies `fix viscosity` and `fix ehex` at the
   end of a step); the profile is sampled after it. The eHEX position

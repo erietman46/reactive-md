@@ -77,10 +77,13 @@ fn a_terminated_run_closes_cleanly_and_restarts_from_its_final_state() {
     // The completed production cycles in blocks: a mean and a finite
     // standard error.
     let (header, rows) = r.csv("averages.production.csv");
-    assert_eq!(header[..3], ["statistic", "box", "energy_K"]);
+    assert_eq!(
+        header[..3],
+        ["statistic", "box", "potential_energy_per_particle_K"]
+    );
     assert_eq!(rows.len(), 2);
     assert!(rows[1][2].is_finite() && rows[1][2] > 0.0, "{rows:?}");
-    assert!(r.report_row("energy_diff_percent")[0] < 1e-6);
+    assert!(r.report_row("potential_energy_diff_percent")[0] < 1e-6);
 
     // The final state is a restart point: the next run starts from it
     // and completes.

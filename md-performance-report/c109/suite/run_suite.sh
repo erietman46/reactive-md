@@ -37,15 +37,19 @@ if [ "$with_lammps" = lammps ]; then
 fi
 
 njobs=${#jobs[@]}
-stride=$((256 / njobs))
+# The runs are spread evenly over the cores in $CORES (whitespace
+# separated core numbers, default all 256). Two suites that share the node
+# take disjoint lists, e.g. CORES="$(seq 0 2 255)" and CORES="$(seq 1 2 255)".
+read -ra cores <<< "$(echo ${CORES:-$(seq 0 255)})"
+stride=$((${#cores[@]} / njobs))
 if [ "$stride" -lt 1 ]; then
-    echo "more runs ($njobs) than cores" >&2
+    echo "more runs ($njobs) than cores (${#cores[@]})" >&2
     exit 1
 fi
 i=0
 for job in "${jobs[@]}"; do
     read -r code lab case n r <<< "$job"
-    core=$((i * stride))
+    core=${cores[$((i * stride))]}
     i=$((i + 1))
     d=$W/runs/$lab/$case/$n/rep$r
     rm -rf "$d"

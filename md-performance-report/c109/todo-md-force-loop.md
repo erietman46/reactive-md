@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part A in progress (go given 2026-10-15), next task A1 (the `Particles` store).**
-> Last completed: P0.8 (Part 0 summary, `part0`), 2026-10-14.
+> **STATUS: Part A in progress, next task A2 (one array per property).**
+> Last completed: A1 (dccc7e9), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -212,7 +212,7 @@ from the experiments on the older `main`; the suite measures them again.
 
 Design: "Design notes, Part A".
 
-- [ ] **A1 The `Particles` store, storage unchanged.** *identical.*
+- [x] **A1 The `Particles` store, storage unchanged.** *identical.* Done: commit dccc7e9, suite `pA.1` (identity against `part0`). MD ×1.00–1.01, MC ×0.99–1.07, every case identical. 32 files (`particles.rs`, 30 migrated source files, `benches/mc.rs`). Notes: the forces stay empty until the first force pass, as `System.force` did; slices (`positions()` …) and `force_view()` need the per-property storage and come with A2; a force pass takes and returns the forces (`take_forces`/`put_forces`); the hybrid test compares the particles without forces (`to_vec()`), as the trial computes forces; `ParticleRef` holds its particle (a lookup per read cost 26% at MC N=250).
   - New module `src/system/particles.rs`, with the API of design note A2
     and the bulk methods of A3, over the existing `Vec<Particle>`. The
     forces move in from `System`.

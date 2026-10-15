@@ -430,3 +430,48 @@ differ do so in the last digits only (see `p0.4`).
 |---|---|---|---|---|
 | translations | ×2.34 | ×2.97 | ×4.21 | ×2.39 |
 | Widom + RDF | ×2.17 | ×2.80 | ×1.75 | ×1.85 |
+
+## Part A runs
+
+Each label below is the code after its task. The identity check is
+against `part0` (the state before Part A: some MD files differ from
+`baseline` since P0.4).
+
+### `pA.1`: A1, commit dccc7e9, 2026-10-15
+
+Against `part0`: MD ×1.00–1.01, MC ×0.99–1.07; every case identical. A
+first run with views that looked their particle up by index on every
+read was 26% slower for MC at N=250 (full-scan probes); `ParticleRef`
+now holds its particle, found once.
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pA.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2422 (±0%) | 645 (±1%) | 235 (±0%) | 115 (±0%) |
+| vs `part0` | ×1.00 | ×1.01 | ×1.01 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pA.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 3007 (±0%) | 748 (±0%) | 258 (±0%) | 125 (±0%) |
+| vs `part0` | ×1.01 | ×1.01 | ×1.01 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations** (k moves/s, label `pA.1`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 392.9 (±0%) | 317.0 (±0%) | 271.5 (±0%) | 295.6 (±0%) |
+| vs `part0` | ×1.07 | ×1.00 | ×1.00 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pA.1`)
+
+| | N=250 | N=500 | N=1000 | N=2000 |
+|---|---|---|---|---|
+| rate | 170.8 (±0%) | 141.4 (±1%) | 125.7 (±0%) | 109.9 (±1%) |
+| vs `part0` | ×1.06 | ×1.00 | ×0.99 | ×1.00 |
+| output | identical | identical | identical | identical |

@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part E done. STOP: the plan ends here; report Part E.**
-> Last completed: E4 (Part E summary, `partE`), 2026-10-15.
+> **STATUS: Part G done. STOP: the plan ends here; report Part G.**
+> Last completed: G2 (fused old/new probe walk, `pG.1`), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -453,7 +453,45 @@ request, for E0).
     5 fs, 100 000 steps, 3 seeds) against `pD.1`.
   - One profile of MD N=5000.
 
-**STOP: report Part E. The plan ends here.**
+**STOP: report Part E. Part G starts only after the go.**
+
+### Part G: scored items #5, #10 and #11 on the Part E code (branch `perf-part-g`, from `perf-part-e`)
+
+Added 2026-10-15 at the user's request (go given with it): the scored
+items #5, #10 and #11 of `README.md`, on the code of Part E (Part F, on
+`perf-part-f` and `perf-part-f2-axes`, is not part of it). The suite ran
+on the shared c109 without `--exclusive`, each label next to a rerun of
+the `partE` binary on the other cores (`CORES`).
+
+- [-] **G1 Energy and virial only on sample steps (#5).** Dropped: the
+  upper bound is too small. An uncommitted build without the energy and
+  virial sums of the list force pass (`x5-noenergy`, against `partE-r4`)
+  ran MD ×1.01–1.02 at N=5000 and 10000 and ×0.96–1.08 at N=1000–2000
+  (noise); the virial is the force coefficient's intermediate, so only
+  the energy term and two sums go. Doing it for real would also change
+  the console block averages, which read the energy and the virial after
+  every cycle (`BlockAverages::add`), as does `check_state`.
+- [x] **G2 One walk for the old and the new probe (#10).** *identical.*
+  Done: commit 3cbf3a1, suite `pG.1` (against `partE-r7`). The setup's
+  initial relaxation is 50 N trial moves with two probe walks each; at
+  MD N=5000 it was 72% of a 100-step run (`--features profiling`: the
+  probes 51%, the list rebuilds 19%). `System::epart_old_new` sums both
+  probes in one walk at the list and the full-scan level (the grid level
+  and fractional molecules keep two walks); `Ensemble::init` and the
+  translation use it. The setup is ×1.24–1.35 faster (N=1000–10000, 3
+  repeats, final configuration identical); the suite times the cycles
+  only, so MD is unchanged. MC translations: list ×1.04–1.38, full scan
+  ×1.15–1.37, grid ×1.21 at N=500 (full scan there) and ×0.97–1.01 at
+  N≥1500, Widom ×1.05–1.07. Changing only the setup (`pG.10-b`, against
+  `partE-r6`, cores swapped) slowed the translation's full scan
+  ×0.87–0.95 (the probe walk is inlined differently with a second
+  caller), so the translation uses the walk too. New test
+  `the_old_new_walk_is_the_two_probes_bit_for_bit`.
+- [-] **G3 Positions in a permanent contiguous or per-axis array
+  (#11).** Nothing left to do: A2 made the positions one contiguous
+  array, and F2 (per axis) was slower (`pF.2`, `pF.2-32`).
+
+**STOP: report Part G. The plan ends here.**
 
 ## Not in this plan
 
@@ -463,12 +501,12 @@ first.
 - **The periodic shift per list entry** (scored item #6). For MD it gave
   ×2 at N=1000 and +18% at N=2000 (`MCEXP=4`). Of everything listed here
   it has the largest MD gain for the expected run sizes.
-- **Energy and virial only on sample steps** (#5): the per-step blow-up
+- **Energy and virial only on sample steps** (#5, dropped in G1): the per-step blow-up
   check in `md_step` needs `total_energy()`.
 - **The RDF inside the force pass** (#4).
 - **A half stencil for the MD rebuild** (#7).
 - **Spatial sorting of the particles** (#9).
-- **The setup, `Ensemble::init`**: 7–12% of short runs (#10).
+- **The setup, `Ensemble::init`**: 7–12% of short runs (#10; its probe walk in G2).
 - **SIMD in the force loop** (#12), threads and ghost atoms.
 - **The MC O(N²) rebuild from a half scan** (each pair once). It matters
   little after P0.4.

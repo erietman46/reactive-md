@@ -1613,3 +1613,71 @@ resolve to one call site. The shares:
 | `Diffusion::sample` | 0.7% |
 | `note_net_drift` | 0.5% |
 | block averages, close | 0.5% |
+
+### `pG.1`: G2, commit 3cbf3a1, 2026-10-15
+
+Against `partE-r7`, the `partE` binary run next to it on the shared node
+(even and odd cores). Every case identical. MC translations: list
+×1.04–1.38, full scan ×1.15–1.37, grid ×1.21 at N=500 (a full scan
+there) and ×0.97–1.01 at N≥1500 (two walks), Widom + RDF ×1.05–1.07.
+MD is unchanged: the suite times the cycles, not the setup. Two cells
+are noise of this run: MD N=1000 without sampling ×0.69 (repeats 3286,
+2167, 1967 steps/s against 3309, 3160, 1975 for `partE-r7`) and MC grid
+N=250 ×0.91 (`partE-r7` itself spread 186k–283k moves/s). The same code
+before `cargo fmt` (`xG.10t`, against `partE-r5`, three suites on every
+third core) ran MD ×0.97–0.99 and MC grid N=250 ×1.09.
+
+The setup alone (the MD inputs with 100 production cycles and no
+equilibration, minus the cycles' wall time, median of 3): N=1000 0.24 s
+to 0.18 s (×1.35), N=2000 0.43 to 0.34 (×1.27), N=5000 1.22 to 0.97
+(×1.25), N=10000 2.63 to 2.12 (×1.24). In the suite's MD runs the setup
+was 5–6% of the time (11.6% at N=1000).
+
+
+**MD, RDF + MSD every 10 steps** (steps/s, label `pG.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2248 (±8%) | 614 (±1%) | 252 (±1%) | 129 (±0%) |
+| vs `partE-r7` | ×0.96 | ×0.99 | ×1.00 | ×0.99 |
+| output | identical | identical | identical | identical |
+
+**MD, no sampling** (steps/s, label `pG.1`)
+
+| | N=1000 | N=2000 | N=5000 | N=10000 |
+|---|---|---|---|---|
+| rate | 2167 (±30%) | 708 (±1%) | 283 (±1%) | 140 (±0%) |
+| vs `partE-r7` | ×0.69 | ×0.98 | ×0.98 | ×0.99 |
+| output | identical | identical | identical | identical |
+
+**MC translations, list (full scan at N=250: no list)** (k moves/s, label `pG.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 358.5 (±18%) | 306.4 (±24%) | 316.7 (±15%) | 266.1 (±17%) |
+| vs `partE-r7` | ×1.04 | ×1.24 | ×1.38 | ×1.14 |
+| output | identical | identical | identical | identical |
+
+**MC translations, MaxWalkLevel Grid (grid from N=1500, full scan below)** (k moves/s, label `pG.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 348.7 (±13%) | 207.3 (±8%) | 107.7 (±2%) | 116.4 (±1%) |
+| vs `partE-r7` | ×0.91 | ×1.21 | ×0.97 | ×1.01 |
+| output | identical | identical | identical | identical |
+
+**MC translations, MaxWalkLevel FullScan** (k moves/s, label `pG.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 426.9 (±25%) | 271.6 (±21%) | 136.4 (±11%) | 111.1 (±6%) |
+| vs `partE-r7` | ×1.15 | ×1.32 | ×1.37 | ×1.32 |
+| output | identical | identical | identical | identical |
+
+**MC translations, Widom + RDF every cycle** (k moves/s, label `pG.1`)
+
+| | N=250 | N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|
+| rate | 171.2 (±11%) | 137.4 (±13%) | 111.1 (±10%) | 114.9 (±7%) |
+| vs `partE-r7` | ×1.06 | ×1.05 | ×1.06 | ×1.07 |
+| output | identical | identical | identical | identical |

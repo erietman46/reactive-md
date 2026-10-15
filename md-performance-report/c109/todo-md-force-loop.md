@@ -292,7 +292,34 @@ Design: "Design notes, Part C".
   - Suite label `pC.4`.
 - [ ] **C5 Part C summary.** Suite label `partC`, `results.md`, STATUS.
 
-**STOP: report Part C. The plan ends here.**
+**STOP: report Part C. Part D starts only after the go.**
+
+### Part D: rename the store (branch `perf-part-d`, from `perf-part-c`)
+
+Added 2026-10-15 at the user's request: `Particle` (one particle, a
+value) and `Particles` (the store of a box) differ by one letter, and so
+do their files `particle.rs` and `particles.rs`.
+
+- [ ] **D1 `Particles` → `ParticleStore`.** *identical*: a rename, no
+      behaviour changes.
+  - The type `Particles` becomes `ParticleStore`. Its file
+    `src/system/particles.rs` becomes `src/system/particle_store.rs`
+    (`git mv`; module `system::particle_store`).
+  - Unchanged: the field `System::particles`, the views
+    `ParticleRef`/`ParticleMut`, the value type `Particle`, and every
+    method name.
+  - Files: `src/system/particles.rs` (moved), `src/system/mod.rs`,
+    `src/system/ensemble.rs`, `src/sampling/nemd/muller_plathe.rs`, and
+    any further file the compiler names (27 uses of the type in 4 files on
+    2026-10-15; Parts B and C may add some). Docs and comments that name
+    the type change with it. In this plan, only the design notes of
+    unfinished work change; the records of finished tasks and
+    `results.md` keep the old name.
+  - Tests: `cargo test --lib`.
+  - Suite label `pD.1`: every output identical to `partC`, the speed
+    unchanged within noise.
+
+**STOP: report Part D. The plan ends here.**
 
 ## Not in this plan
 
@@ -315,6 +342,10 @@ first.
 - **Profile-guided optimization:** needs `llvm-tools`, which is not
   installed.
 - **Changing `SKIN_MOVES`:** measured, at most +2–4% (design note 0.4).
+- **`ParticleStore::push`/`swap_remove` limited to the `system` module**
+  (`pub(super)`), so that insertions and removals go through
+  `System::add_particle`/`remove_particle`, which also update the
+  neighbor lists.
 
 ## Found during the work
 

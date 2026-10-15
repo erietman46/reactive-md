@@ -9,14 +9,31 @@ tail) at rho = 0.02 A^-3 and 87.3 K, with a fixed random seed:
                            steps, RDF (500 bins to the cut-off) and order-n
                            MSD (10 x 10) every 10 steps
   md_nosample/<N>          the same without the samplers
-  mc/<N>                   mc, NVT MC, translations only, no samplers
-  mc_sample/<N>            the same with Widom and the RDF every cycle
+  mc/<N>                   mc, NVT MC, translations only, no samplers, the
+                           automatic walk level (`MaxWalkLevel` List)
+  mc_grid/<N>              the same capped at `MaxWalkLevel` Grid
+  mc_fullscan/<N>          the same capped at `MaxWalkLevel` FullScan
+  mc_sample/<N>            `mc` with Widom and the RDF every cycle
   lammps_csvr/<N>          LAMMPS: fix nve + fix temp/csvr (tau 100 fs), the
                            same steps, compute rdf + OCTP fix ordern every
                            10 steps
   lammps_csvr_nosample/<N> the same without the samplers
 
-MD sizes: 1000, 2000, 5000, 10000. MC sizes: 250, 500, 1000, 2000.
+MD sizes: 1000, 2000, 5000, 10000. MC sizes: 250, 500, 1500, 2000.
+
+The walk level of the MC translations in production (the maximum
+displacement adapts only during the equilibration, to about 0.31 A; the
+grid pays from 6 cells per axis, about N = 1050 here):
+
+  N      mc                         mc_grid      mc_fullscan
+  250    full scan (no list: its    full scan    full scan
+         sphere > 40% of the box)
+  500    list, all-pairs rebuilds   full scan    full scan
+  1500   list, stencil rebuilds     grid         full scan
+  2000   list, stencil rebuilds     grid         full scan
+
+Widom insertions (mc_sample) walk the full scan at N = 250 and 500 and
+the grid from N = 1500. Every MD case walks its half list.
 """
 
 import json
@@ -26,12 +43,14 @@ from pathlib import Path
 RHO = 0.02
 T = 87.3
 MD_SIZES = [1000, 2000, 5000, 10000]
-MC_SIZES = [250, 500, 1000, 2000]
+MC_SIZES = [250, 500, 1500, 2000]
+# The `MaxWalkLevel` of each translation-only MC case.
+MC_LEVELS = {"mc": "List", "mc_grid": "Grid", "mc_fullscan": "FullScan"}
 MD_EQ, MD_PROD, MD_EVERY = 1000, 5000, 10
 # MC cycles (each max(20, N) moves): about 5-15 s of production per run
 # with the code of the baseline; the equilibration adjusts the maximum
 # displacement.
-MC_CYCLES = {250: 5000, 500: 2000, 1000: 1000, 2000: 500}
+MC_CYCLES = {250: 5000, 500: 2000, 1500: 700, 2000: 500}
 
 ARGON = {
     "Name": "Ar",
@@ -73,7 +92,7 @@ def md(n, sampling):
     return inp
 
 
-def mc(n, sampling):
+def mc(n, sampling, level="List"):
     cycles = MC_CYCLES[n]
     inp = {
         "SimulationType": "MonteCarlo",
@@ -84,6 +103,7 @@ def mc(n, sampling):
         "NumberOfCycles": cycles,
         "NumberOfEquilibrationCycles": cycles // 5,
         "Output": {"PrintFrequency": 100000},
+        "NeighborList": {"MaxWalkLevel": level},
         "Systems": [
             {
                 "BoxLengths": [box(n)] * 3,
@@ -141,7 +161,8 @@ def main():
         write(out / "lammps_csvr" / str(n) / "simulation.in", lammps(n, True))
         write(out / "lammps_csvr_nosample" / str(n) / "simulation.in", lammps(n, False))
     for n in MC_SIZES:
-        write(out / "mc" / str(n) / "input.json", json.dumps(mc(n, False), indent=2) + "\n")
+        for case, level in MC_LEVELS.items():
+            write(out / case / str(n) / "input.json", json.dumps(mc(n, False, level), indent=2) + "\n")
         write(out / "mc_sample" / str(n) / "input.json", json.dumps(mc(n, True), indent=2) + "\n")
 
 

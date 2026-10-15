@@ -17,11 +17,13 @@ import statistics
 from pathlib import Path
 
 MD_SIZES = [1000, 2000, 5000, 10000]
-MC_SIZES = [250, 500, 1000, 2000]
+MC_SIZES = [250, 500, 1500, 2000]
 CASES = {
     "md": ("MD, RDF + MSD every 10 steps", "steps/s", MD_SIZES),
     "md_nosample": ("MD, no sampling", "steps/s", MD_SIZES),
-    "mc": ("MC translations", "k moves/s", MC_SIZES),
+    "mc": ("MC translations, list (full scan at N=250: no list)", "k moves/s", MC_SIZES),
+    "mc_grid": ("MC translations, MaxWalkLevel Grid (grid from N=1500, full scan below)", "k moves/s", MC_SIZES),
+    "mc_fullscan": ("MC translations, MaxWalkLevel FullScan", "k moves/s", MC_SIZES),
     "mc_sample": ("MC translations, Widom + RDF every cycle", "k moves/s", MC_SIZES),
     "lammps_csvr": ("LAMMPS CSVR, RDF + MSD every 10 steps", "steps/s", MD_SIZES),
     "lammps_csvr_nosample": ("LAMMPS CSVR, no sampling", "steps/s", MD_SIZES),

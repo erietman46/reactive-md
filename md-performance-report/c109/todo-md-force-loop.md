@@ -70,13 +70,18 @@ work left out on purpose, and last the design notes the tasks refer to.
 
 ## Benchmark suite
 
-The suite lives in `suite/`. Work directory:
-`larger_tests/md_bench_c109/suite/`, which is git-ignored. Keep it: it
-holds `runs/baseline`, `runs/lammps` and `bin/<label>/mc`.
+The suite lives in `suite/`. Work directory (git-ignored):
+`larger_tests/md_bench_c109/suite-v2/`, the suite with the MC series per
+walk level (since 2026-10-15, task D5). It holds `runs/<label>` of
+`baseline`, `part0`, `partA`, `partB`, `partC` and `lammps`. The runs of
+the first suite (MC at N = 250, 500, 1000, 2000, all on the automatic
+level; every label up to `partC`) stay in
+`larger_tests/md_bench_c109/suite/`, with the saved binaries
+`bin/<label>/mc`. Keep both.
 
 ```bash
 # Inputs (once per work directory)
-python md-performance-report/c109/suite/make_inputs.py larger_tests/md_bench_c109/suite/inputs
+python md-performance-report/c109/suite/make_inputs.py larger_tests/md_bench_c109/suite-v2/inputs
 # Build the checked-out code on c109 (target-cpu=native comes from .cargo/config.toml).
 # `cargo clean -p mc` first: c109 can see a stale modification time of a file
 # edited on the login node (NFS attribute cache), and cargo then keeps the old
@@ -86,17 +91,21 @@ srun -p highmem -w c109 -n1 -c 64 --time=20:00 bash -c \
    cargo clean -p mc --release && cargo build --release -j 64 && md5sum $CARGO_TARGET_DIR/release/mc'
 # Run all cases at once on the reserved node (~2 minutes)
 srun -p highmem -w c109 -n1 -c 256 --exclusive --time=01:00:00 \
-  md-performance-report/c109/suite/run_suite.sh larger_tests/md_bench_c109/suite <label> \
-  larger_tests/md_bench_c109/suite/target-<label>/release/mc
+  md-performance-report/c109/suite/run_suite.sh larger_tests/md_bench_c109/suite-v2 <label> \
+  larger_tests/md_bench_c109/suite/target-part0/release/mc
 # Tables, speed-up and the byte-identity check
-python md-performance-report/c109/suite/collect.py larger_tests/md_bench_c109/suite <label> --baseline baseline
+python md-performance-report/c109/suite/collect.py larger_tests/md_bench_c109/suite-v2 <label> --baseline baseline
 ```
 
 - **Cases:**
   - MD at N = 1000, 2000, 5000 and 10000, with RDF + MSD every 10 steps
     and without sampling;
-  - MC at N = 250, 500, 1000 and 2000, translations only and with
-    Widom + RDF every cycle;
+  - MC at N = 250, 500, 1500 and 2000, translations only on the
+    automatic walk level (`mc`: the list, the full scan at N=250), capped
+    at the grid (`mc_grid`: the grid from N=1500, the full scan below)
+    and capped at the full scan (`mc_fullscan`), and with Widom + RDF
+    every cycle on the automatic level (`mc_sample`); the levels per case
+    are in the docstring of `suite/make_inputs.py`;
   - LAMMPS (`fix nve` + `fix temp/csvr`, `-sf omp -pk omp 1`) for the MD
     cases, under the label `lammps`. It runs only once: add `lammps` as
     the fourth argument of `run_suite.sh`.
@@ -380,6 +389,13 @@ first.
   exchanges, eHEX), so a kinetic energy cached on `System` would go stale
   unless the store or NEMD clears it. With samples every 10 steps that is
   0.3 passes per step, about as much as C4 saved; not done.
+- 2026-10-15, **the `Grid` cap still builds the list (D5).** Under
+  `MaxWalkLevel` `Grid`, `ensure_neighbor_list` builds the list with the
+  grid although no walk may use it. At N=500 of the suite (`mc_grid`)
+  the grid does not pay, so every walk runs the full scan while the
+  list is rebuilt from all pairs about 200 times; from N=1500 each grid
+  rebuild also fills the unused list. Only runs capped at `Grid` pay
+  for it; not changed.
 - 2026-10-14, **unused return value.** `Ensemble::random_displacement`
   still returns the squared step length, which no caller uses since
   P0.4 (`translation.rs` and `cfc/mod.rs` ignore it); not removed.

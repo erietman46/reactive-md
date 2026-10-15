@@ -17,7 +17,7 @@ bin=$3
 with_lammps=${4:-}
 REPS=3
 MD_SIZES="1000 2000 5000 10000"
-MC_SIZES="250 500 1000 2000"
+MC_SIZES="250 500 1500 2000"
 
 jobs=()
 if [ "$bin" != - ]; then
@@ -25,7 +25,7 @@ if [ "$bin" != - ]; then
     cp "$bin" "$W/bin/$label/mc"
     for r in $(seq $REPS); do
         for case in md md_nosample; do for n in $MD_SIZES; do jobs+=("mc $label $case $n $r"); done; done
-        for case in mc mc_sample; do for n in $MC_SIZES; do jobs+=("mc $label $case $n $r"); done; done
+        for case in mc mc_grid mc_fullscan mc_sample; do for n in $MC_SIZES; do jobs+=("mc $label $case $n $r"); done; done
     done
 fi
 if [ "$with_lammps" = lammps ]; then

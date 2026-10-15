@@ -1,7 +1,7 @@
 # Plan: MD and MC performance (checklist)
 
-> **STATUS: Part E in progress, next task E0 (experiment: integer minimum image).**
-> Last completed: D1 (2a3529e, `pD.1`), 2026-10-15.
+> **STATUS: Part E: E0 done. STOP: waiting for the user's choice of `B` (32 or 64) and the go for E1–E5.**
+> Last completed: E0 (experiment, integer minimum image), 2026-10-15.
 > Update these two lines whenever a task is ticked.
 
 This file is the plan and the progress record. The rules come first;
@@ -357,7 +357,7 @@ never loosened.
 **STOP: start only after the user's go** (given 2026-10-15 with the
 request, for E0).
 
-- [ ] **E0 Experiment: integer minimum image, `B = 32` and `B = 64`.**
+- [x] **E0 Experiment: integer minimum image, `B = 32` and `B = 64`.** Done (no code; `results.md`, "Part E runs"): the integer minimum image gains ×1.05–1.15 in MD (without sampling) and ×1.04–1.07 in MC on the list, with either width and an O(N) conversion per force pass still paid; `B = 64` as fast as `B = 32` within the noise. The minimum image: 13 instructions in `f64`, 8 (`B = 32`), 7 (`B = 64`). NVE argon N=1000, 100 000 steps at 1 and 5 fs: every variant drifts below 0.04 K per atom per ns, no measurable cost of the `B = 32` lattice. `B = 32` breaks three tests that place particles off its lattice; `B = 64` none.
       No change to `src/`: a copy of the tree in
       `larger_tests/md_bench_c109/suite-v2/` (git-ignored), as in D3.
   - Variants, each against `pD.1` on c109 (A/B, 5 repeats, variants

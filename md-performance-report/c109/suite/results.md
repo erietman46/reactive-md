@@ -1211,3 +1211,104 @@ v2): ×0.99–1.01, every case identical. The binary differs from
 | rate | 161.7 (±0%) | 143.1 (±1%) | 109.8 (±0%) | 113.2 (±0%) |
 | vs `partC` | ×1.00 | ×1.00 | ×1.00 | ×1.00 |
 | output | identical | identical | identical | identical |
+
+## Part E runs (suite v2)
+
+### E0: integer minimum image, `B = 32` and `B = 64` (experiment), 2026-10-15
+
+A copy of `perf-part-d` (`larger_tests/md_bench_c109/suite-v2/e0/src-e0`,
+not committed), compiled three ways: unchanged (`f64`, the `pD.1`
+binary), `--cfg e0_b32` and `--cfg e0_b64`. In the two fixed-point
+builds the store keeps a fixed-point copy of the positions:
+
+- MD: the copy is made at the start of every force pass (an O(N) cost
+  the full design does not have), and the list force loop takes the
+  minimum image from it, `(qi.wrapping_sub(qj) as iB) as f64 * s`;
+- MC: the copy is kept up to date on every accepted move, and the
+  list-level probe of the translations reads it (the probe position
+  quantized once);
+- `B = 32` also snaps the stored positions to the lattice (in the
+  drift and on every write), so its trajectories are those of positions
+  stored as `u32`. `B = 64` is finer than `f64` and changes nothing
+  there.
+
+**Speed**, A/B on c109, 5 repeats per variant, variants interleaved over
+the cores; median against `f64`. Run 2 (105 runs, every other core):
+
+| | MD no sampling N=1000 | N=2000 | N=5000 | N=10000 | MC list N=500 | N=1500 | N=2000 |
+|---|---|---|---|---|---|---|---|
+| `f64` | 3274 | 767 | 272 | 133.4 | 322.5 | 294.5 | 298.0 |
+| `B = 32` | ×1.15 | ×1.10 | ×1.10 | ×1.11 | ×1.04 | ×1.07 | ×1.07 |
+| `B = 64` | ×1.05 | ×1.12 | ×1.11 | ×1.11 | ×1.04 | ×1.07 | ×1.07 |
+
+Run 1 (180 runs, every core busy, slower and noisier) gave the same
+picture: MD with sampling ×1.10–1.11 (`B = 32`) and ×1.02–1.14
+(`B = 64`), MD without ×1.08–1.15 and ×1.06–1.11, MC on the list
+×1.04–1.07 for both; the MC full scan, which the prototype does not
+change, ×1.01 (the cost of keeping the copy).
+
+**The generated code** of the Lennard-Jones loop (`--emit asm`): the
+minimum image of the three axes takes 13 instructions in `f64` (the
+select form, x and y packed: a subtraction, two compares, a masked move,
+a masked and a plain subtraction; z the same in scalar with one more
+masked move), with the box edges and `rc2` reloaded from the stack per
+entry. `B = 32`: 8 instructions (`vmovq`, `vpsubd`, `vcvtdq2pd`,
+`vmulpd` for x and y; `movl`, `subl`, `vcvtsi2sd`, `vmulsd` for z), the
+constants in registers. `B = 64`: 7 (`vpsubq` with a memory operand,
+`vcvtqq2pd`, `vmulpd`; `movq`, `subq`, `vcvtsi2sd`, `vmulsd`).
+
+**Precision**: NVE argon N=1000 (87.3 K, 2000 thermostatted equilibration
+steps), 100 000 production steps at dt 1 fs and 5 fs, 3 seeds; the
+conserved energy `H = U + K` every 100 steps, its linear drift and its
+rms about the fit:
+
+| variant | dt | seed | drift (K per atom per ns) | rms of H about the fit (K per atom) | mean T (K) |
+|---|---|---|---|---|---|
+| f64 | 1 fs | 1 | -0.0060 | 0.00025 | 91.61 |
+| f64 | 1 fs | 2 | -0.0098 | 0.00024 | 86.34 |
+| f64 | 1 fs | 3 | -0.0042 | 0.00022 | 85.97 |
+| f64 | 5 fs | 1 | -0.0004 | 0.00319 | 91.41 |
+| f64 | 5 fs | 2 | -0.0051 | 0.00292 | 86.37 |
+| f64 | 5 fs | 3 | -0.0038 | 0.00252 | 85.91 |
+| b32 | 1 fs | 1 | +0.0362 | 0.00021 | 91.26 |
+| b32 | 1 fs | 2 | +0.0065 | 0.00020 | 86.31 |
+| b32 | 1 fs | 3 | -0.0112 | 0.00036 | 85.96 |
+| b32 | 5 fs | 1 | -0.0076 | 0.00401 | 91.29 |
+| b32 | 5 fs | 2 | -0.0174 | 0.00360 | 86.35 |
+| b32 | 5 fs | 3 | -0.0065 | 0.00406 | 85.93 |
+| b64 | 1 fs | 1 | -0.0188 | 0.00023 | 91.33 |
+| b64 | 1 fs | 2 | +0.0022 | 0.00028 | 86.33 |
+| b64 | 1 fs | 3 | +0.0065 | 0.00020 | 85.96 |
+| b64 | 5 fs | 1 | +0.0112 | 0.00466 | 91.38 |
+| b64 | 5 fs | 2 | -0.0193 | 0.00300 | 86.41 |
+| b64 | 5 fs | 3 | -0.0190 | 0.00431 | 85.87 |
+
+Every variant drifts by at most 0.04 K per atom per ns (under 5e-4 kT
+per ns) with the same rms. `B = 64` adds no rounding at the precision of
+`f64`, yet scatters as much as `B = 32`: the differences between the
+variants are those of different (chaotic) trajectories, not a cost of
+the lattice. The lattice of `B = 32` has no measurable effect on the
+energy conservation here.
+
+**Tests on the prototypes** (`energy::forces moves::translation md::`):
+`B = 64` passes all but one, which compares two stores with `==` and
+sees the prototype's copy. `B = 32` fails three more, all through the
+lattice spacing of 5e-9 A: a finite-difference step of 1e-5 A, a pair
+placed at r = 3.0 A (not a lattice point) checked to 1e-9, and the
+running energy of the Kick test, where the prototype evaluates the
+coordination of the unsnapped trial position. The full design would
+generate trials on the lattice (E4); the other two need tests written
+for the lattice.
+
+**What E0 says for the decision:**
+
+- The integer minimum image gains about 10% in MD at every size and
+  4–7% in MC on the list, with either width; the prototype still pays an
+  O(N) conversion per force pass.
+- `B = 64` (`u64`, `usize` here) is as fast as `B = 32` within the
+  noise (B = 32 ahead at MD N=1000, B = 64 at N=2000), keeps every
+  position at least as precise as `f64` today, keeps the tests with
+  exact coordinates, and reads restart files to `f64` precision.
+- `B = 32` halves the position array (12 bytes per particle), which
+  shows nowhere in these sizes, and needs the tests written for its
+  lattice.

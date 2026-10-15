@@ -1,16 +1,23 @@
-//! The particles of a box ([`Particles`]): one store whose data is
-//! private to this module. The rest of the code reads and changes one
-//! particle at a time through the views [`ParticleRef`] and
+//! The particles of a box ([`Particles`]): one store with one array per
+//! property, all private to this module. The rest of the code reads and
+//! changes one particle at a time through the views [`ParticleRef`] and
 //! [`ParticleMut`], moves whole particles in and out as the owned
-//! [`Particle`], and changes all of them at once through the bulk
-//! methods, which keep the particles and their forces aligned.
+//! [`Particle`], reads whole arrays as slices, and changes all of them at
+//! once through the bulk methods, which keep the arrays aligned.
 
 use super::{Particle, wrap_into_box};
 
-/// The whole particles of a box and their forces.
+/// The whole particles of a box and their forces, one array per property
+/// (all of one length, except `forces`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Particles {
-    particles: Vec<Particle>,
+    positions: Vec<[f64; 3]>,
+    velocities: Vec<[f64; 3]>,
+    images: Vec<[i32; 3]>,
+    masses: Vec<f64>,
+    species: Vec<u32>,
+    cn_old: Vec<f64>,
+    cn_new: Vec<f64>,
     /// The forces of the last force pass in Kelvin/Angstrom, one per
     /// particle; empty before the first pass. Insertions and removals
     /// keep them aligned once there.
@@ -22,9 +29,11 @@ pub struct Particles {
 pub struct ParticleRef<'a> {
     store: &'a Particles,
     index: usize,
-    /// The particle itself, found once when the view is made: the reads
-    /// of the walks need no further index check.
-    particle: &'a Particle,
+    /// The position and the species, read once when the view is made:
+    /// the walks read them for every candidate without a further index
+    /// check.
+    position: [f64; 3],
+    species: usize,
 }
 
 /// One particle of a [`Particles`] store, writable.
@@ -34,12 +43,7 @@ pub struct ParticleMut<'a> {
     index: usize,
 }
 
-impl<'a> ParticleRef<'a> {
-    #[inline]
-    fn particle(self) -> &'a Particle {
-        self.particle
-    }
-
+impl ParticleRef<'_> {
     /// The index of the particle in its box.
     pub fn index(self) -> usize {
         self.index
@@ -48,43 +52,43 @@ impl<'a> ParticleRef<'a> {
     /// The position in Angstrom, inside the primary box `[0, L)`.
     #[inline]
     pub fn position(self) -> [f64; 3] {
-        self.particle().position
+        self.position
     }
 
     /// The velocity in Angstrom/fs.
     #[inline]
     pub fn velocity(self) -> [f64; 3] {
-        self.particle().velocity
+        self.store.velocities[self.index]
     }
 
     /// The box crossings per axis since the particle was created.
     #[inline]
     pub fn image(self) -> [i32; 3] {
-        self.particle().image
+        self.store.images[self.index]
     }
 
     /// The mass in amu.
     #[inline]
     pub fn mass(self) -> f64 {
-        self.particle().mass
+        self.store.masses[self.index]
     }
 
     /// The index of the species (component).
     #[inline]
     pub fn species(self) -> usize {
-        self.particle().species
+        self.species
     }
 
     /// The committed coordination number (Kick potentials).
     #[inline]
     pub fn cn_old(self) -> f64 {
-        self.particle().cn_old
+        self.store.cn_old[self.index]
     }
 
     /// The trial coordination number of the move in progress.
     #[inline]
     pub fn cn_new(self) -> f64 {
-        self.particle().cn_new
+        self.store.cn_new[self.index]
     }
 
     /// The force of the last force pass in Kelvin/Angstrom.
@@ -100,66 +104,57 @@ impl<'a> ParticleRef<'a> {
     /// The unwrapped position in a box of edges `bl` (see
     /// [`Particle::unwrapped`]).
     pub fn unwrapped(self, bl: [f64; 3]) -> [f64; 3] {
-        self.particle().unwrapped(bl)
+        let image = self.image();
+        [0, 1, 2].map(|k| self.position[k] + bl[k] * f64::from(image[k]))
     }
 
     /// The particle as an owned value.
     pub fn to_particle(self) -> Particle {
-        self.particle().clone()
+        self.store.particle(self.index)
     }
 }
 
 impl ParticleMut<'_> {
-    #[inline]
-    fn particle(&self) -> &Particle {
-        &self.store.particles[self.index]
-    }
-
-    #[inline]
-    fn particle_mut(&mut self) -> &mut Particle {
-        &mut self.store.particles[self.index]
-    }
-
     /// The position in Angstrom.
     #[inline]
     pub fn position(&self) -> [f64; 3] {
-        self.particle().position
+        self.store.positions[self.index]
     }
 
     /// The velocity in Angstrom/fs.
     #[inline]
     pub fn velocity(&self) -> [f64; 3] {
-        self.particle().velocity
+        self.store.velocities[self.index]
     }
 
     /// The box crossings per axis.
     #[inline]
     pub fn image(&self) -> [i32; 3] {
-        self.particle().image
+        self.store.images[self.index]
     }
 
     /// The mass in amu.
     #[inline]
     pub fn mass(&self) -> f64 {
-        self.particle().mass
+        self.store.masses[self.index]
     }
 
     /// The index of the species (component).
     #[inline]
     pub fn species(&self) -> usize {
-        self.particle().species
+        self.store.species[self.index] as usize
     }
 
     /// The committed coordination number.
     #[inline]
     pub fn cn_old(&self) -> f64 {
-        self.particle().cn_old
+        self.store.cn_old[self.index]
     }
 
     /// The trial coordination number.
     #[inline]
     pub fn cn_new(&self) -> f64 {
-        self.particle().cn_new
+        self.store.cn_new[self.index]
     }
 
     /// The force of the last force pass in Kelvin/Angstrom.
@@ -176,57 +171,57 @@ impl ParticleMut<'_> {
     /// [`ParticleMut::move_to`] for one that may lie outside).
     #[inline]
     pub fn set_position(&mut self, position: [f64; 3]) {
-        self.particle_mut().position = position;
+        self.store.positions[self.index] = position;
     }
 
     /// Set the position to `position` wrapped into the primary box of
     /// edges `bl`, adding the crossings to the image counts.
     pub fn move_to(&mut self, position: [f64; 3], bl: [f64; 3]) {
-        let p = self.particle_mut();
-        p.position = position;
-        wrap_into_box(&mut p.position, &mut p.image, bl);
+        let s = &mut *self.store;
+        s.positions[self.index] = position;
+        wrap_into_box(&mut s.positions[self.index], &mut s.images[self.index], bl);
     }
 
     /// The position, writable (inside the primary box).
     #[inline]
     pub fn position_mut(&mut self) -> &mut [f64; 3] {
-        &mut self.particle_mut().position
+        &mut self.store.positions[self.index]
     }
 
     /// Set the velocity.
     #[inline]
     pub fn set_velocity(&mut self, velocity: [f64; 3]) {
-        self.particle_mut().velocity = velocity;
+        self.store.velocities[self.index] = velocity;
     }
 
     /// The velocity, writable.
     #[inline]
     pub fn velocity_mut(&mut self) -> &mut [f64; 3] {
-        &mut self.particle_mut().velocity
+        &mut self.store.velocities[self.index]
     }
 
     /// Set the image counts.
     #[inline]
     pub fn set_image(&mut self, image: [i32; 3]) {
-        self.particle_mut().image = image;
+        self.store.images[self.index] = image;
     }
 
     /// The image counts, writable.
     #[inline]
     pub fn image_mut(&mut self) -> &mut [i32; 3] {
-        &mut self.particle_mut().image
+        &mut self.store.images[self.index]
     }
 
     /// Set the committed coordination number.
     #[inline]
     pub fn set_cn_old(&mut self, cn: f64) {
-        self.particle_mut().cn_old = cn;
+        self.store.cn_old[self.index] = cn;
     }
 
     /// Set the trial coordination number.
     #[inline]
     pub fn set_cn_new(&mut self, cn: f64) {
-        self.particle_mut().cn_new = cn;
+        self.store.cn_new[self.index] = cn;
     }
 }
 
@@ -239,12 +234,12 @@ impl Particles {
     /// The number of particles.
     #[inline]
     pub fn len(&self) -> usize {
-        self.particles.len()
+        self.positions.len()
     }
 
     /// Whether the store holds no particle.
     pub fn is_empty(&self) -> bool {
-        self.particles.is_empty()
+        self.positions.is_empty()
     }
 
     /// Particle `index`, read only.
@@ -253,7 +248,8 @@ impl Particles {
         ParticleRef {
             store: self,
             index,
-            particle: &self.particles[index],
+            position: self.positions[index],
+            species: self.species[index] as usize,
         }
     }
 
@@ -265,62 +261,131 @@ impl Particles {
 
     /// Every particle in order, read only.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = ParticleRef<'_>> + ExactSizeIterator {
-        self.particles
-            .iter()
-            .enumerate()
-            .map(move |(index, particle)| ParticleRef {
+        self.positions.iter().zip(&self.species).enumerate().map(
+            move |(index, (&position, &species))| ParticleRef {
                 store: self,
                 index,
-                particle,
-            })
+                position,
+                species: species as usize,
+            },
+        )
     }
 
-    /// Append `particle` (with a zero force once forces exist).
+    /// Particle `index` as an owned value.
+    fn particle(&self, index: usize) -> Particle {
+        Particle {
+            position: self.positions[index],
+            velocity: self.velocities[index],
+            image: self.images[index],
+            mass: self.masses[index],
+            species: self.species[index] as usize,
+            cn_old: self.cn_old[index],
+            cn_new: self.cn_new[index],
+        }
+    }
+
+    /// Append `particle` (with a zero force once forces exist). It moves
+    /// in by value, as a particle leaves by value in
+    /// [`Particles::swap_remove`].
+    #[allow(clippy::needless_pass_by_value)]
     pub fn push(&mut self, particle: Particle) {
-        if !self.forces.is_empty() && self.forces.len() == self.particles.len() {
+        if !self.forces.is_empty() && self.forces.len() == self.len() {
             self.forces.push([0.0; 3]);
         }
-        self.particles.push(particle);
+        let Particle {
+            position,
+            velocity,
+            image,
+            mass,
+            species,
+            cn_old,
+            cn_new,
+        } = particle;
+        self.positions.push(position);
+        self.velocities.push(velocity);
+        self.images.push(image);
+        self.masses.push(mass);
+        self.species.push(species as u32);
+        self.cn_old.push(cn_old);
+        self.cn_new.push(cn_new);
     }
 
     /// Remove particle `index`, moving the last particle (with its
     /// force) into its slot.
     pub fn swap_remove(&mut self, index: usize) -> Particle {
-        if self.forces.len() == self.particles.len() && index < self.forces.len() {
+        if self.forces.len() == self.len() && index < self.forces.len() {
             self.forces.swap_remove(index);
         }
-        self.particles.swap_remove(index)
+        Particle {
+            position: self.positions.swap_remove(index),
+            velocity: self.velocities.swap_remove(index),
+            image: self.images.swap_remove(index),
+            mass: self.masses.swap_remove(index),
+            species: self.species.swap_remove(index) as usize,
+            cn_old: self.cn_old.swap_remove(index),
+            cn_new: self.cn_new.swap_remove(index),
+        }
     }
 
     /// Remove every particle and the forces.
     pub fn clear(&mut self) {
-        self.particles.clear();
-        self.forces.clear();
+        self.truncate(0);
     }
 
     /// Keep the first `len` particles (and their forces).
     pub fn truncate(&mut self, len: usize) {
-        self.particles.truncate(len);
+        self.positions.truncate(len);
+        self.velocities.truncate(len);
+        self.images.truncate(len);
+        self.masses.truncate(len);
+        self.species.truncate(len);
+        self.cn_old.truncate(len);
+        self.cn_new.truncate(len);
         self.forces.truncate(len);
     }
 
     /// The particles as owned values, in order.
     pub fn to_vec(&self) -> Vec<Particle> {
-        self.particles.clone()
+        (0..self.len()).map(|index| self.particle(index)).collect()
+    }
+
+    /// The positions, one per particle.
+    pub fn positions(&self) -> &[[f64; 3]] {
+        &self.positions
+    }
+
+    /// The velocities, one per particle.
+    pub fn velocities(&self) -> &[[f64; 3]] {
+        &self.velocities
+    }
+
+    /// The image counts, one per particle.
+    pub fn images(&self) -> &[[i32; 3]] {
+        &self.images
+    }
+
+    /// The masses, one per particle.
+    pub fn masses(&self) -> &[f64] {
+        &self.masses
+    }
+
+    /// The species indices, one per particle.
+    pub fn species_ids(&self) -> &[u32] {
+        &self.species
     }
 
     /// Wrap every position into the primary box of edges `bl`, counting
     /// the crossings in the images.
     pub fn wrap_positions(&mut self, bl: [f64; 3]) {
-        for p in &mut self.particles {
-            wrap_into_box(&mut p.position, &mut p.image, bl);
+        for (position, image) in self.positions.iter_mut().zip(&mut self.images) {
+            wrap_into_box(position, image, bl);
         }
     }
 
     /// Multiply every position by `scale` (a volume move).
     pub fn scale_positions(&mut self, scale: f64) {
-        for p in &mut self.particles {
-            for c in &mut p.position {
+        for position in &mut self.positions {
+            for c in position {
                 *c *= scale;
             }
         }
@@ -328,44 +393,45 @@ impl Particles {
 
     /// Every position, in order.
     pub fn save_positions(&self) -> Vec<[f64; 3]> {
-        self.particles.iter().map(|p| p.position).collect()
+        self.positions.clone()
     }
 
     /// Set the positions to `positions` (from [`Particles::save_positions`]).
     pub fn restore_positions(&mut self, positions: &[[f64; 3]]) {
-        for (p, &position) in self.particles.iter_mut().zip(positions) {
-            p.position = position;
+        for (p, &position) in self.positions.iter_mut().zip(positions) {
+            *p = position;
         }
     }
 
     /// Every position with its image counts, in order.
     pub fn save_positions_images(&self) -> Vec<([f64; 3], [i32; 3])> {
-        self.particles
+        self.positions
             .iter()
-            .map(|p| (p.position, p.image))
+            .copied()
+            .zip(self.images.iter().copied())
             .collect()
     }
 
     /// Set the positions and image counts to `state` (from
     /// [`Particles::save_positions_images`]).
     pub fn restore_positions_images(&mut self, state: &[([f64; 3], [i32; 3])]) {
-        for (p, &(position, image)) in self.particles.iter_mut().zip(state) {
-            p.position = position;
-            p.image = image;
+        for ((p, i), &(position, image)) in
+            self.positions.iter_mut().zip(&mut self.images).zip(state)
+        {
+            *p = position;
+            *i = image;
         }
     }
 
     /// Set every velocity to zero.
     pub fn zero_velocities(&mut self) {
-        for p in &mut self.particles {
-            p.velocity = [0.0; 3];
-        }
+        self.velocities.fill([0.0; 3]);
     }
 
     /// Multiply every velocity by `alpha`.
     pub fn scale_velocities(&mut self, alpha: f64) {
-        for p in &mut self.particles {
-            for v in &mut p.velocity {
+        for velocity in &mut self.velocities {
+            for v in velocity {
                 *v *= alpha;
             }
         }
@@ -374,9 +440,9 @@ impl Particles {
     /// Set the committed and the trial coordination number of every
     /// particle to `counts`.
     pub fn set_coordination(&mut self, counts: &[f64]) {
-        for (p, &n) in self.particles.iter_mut().zip(counts) {
-            p.cn_old = n;
-            p.cn_new = n;
+        for ((old, new), &n) in self.cn_old.iter_mut().zip(&mut self.cn_new).zip(counts) {
+            *old = n;
+            *new = n;
         }
     }
 
@@ -406,10 +472,11 @@ impl Particles {
 
 impl From<Vec<Particle>> for Particles {
     fn from(particles: Vec<Particle>) -> Particles {
-        Particles {
-            particles,
-            forces: Vec::new(),
+        let mut store = Particles::new();
+        for particle in particles {
+            store.push(particle);
         }
+        store
     }
 }
 

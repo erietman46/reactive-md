@@ -55,12 +55,16 @@ pub(crate) use walk::{for_each_stencil_cell, for_each_stencil_particle, walk_pai
 const SQRT_3: f64 = 1.732_050_807_568_877_2;
 
 /// The largest fraction of the box volume the list sphere may cover;
-/// beyond it the list is not built.
-pub const MAX_LIST_FRACTION: f64 = 0.4;
+/// beyond it the list is not built. The sphere covers at most `pi / 6`
+/// (radius half the shortest edge); a cubic box near that cap squeezes
+/// the rebuild threshold of the translations, and the full scan wins.
+pub const MAX_LIST_FRACTION: f64 = 0.51;
 
 /// The largest fraction of the box volume the grid stencil may cover;
 /// beyond it the contiguous full scan is faster than the chain walk.
-pub const MAX_STENCIL_FRACTION: f64 = 0.6;
+/// The stencil spans 5 cells per axis, so a cubic box covers `(5 /
+/// nc)^3`: 36.4% at 7 cells per axis, 57.9% at 6.
+pub const MAX_STENCIL_FRACTION: f64 = 0.5;
 
 /// The list skin in Angstrom of a molecular dynamics run: the list
 /// radius is the cut-off plus the skin (see [`VerletList::md_policy`]).

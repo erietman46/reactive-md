@@ -1,6 +1,9 @@
 //! The stdout report: section headers and tables. The per-box tables
-//! name their rows like the columns of the output files (`energy_K`,
-//! `density_kg_per_m3`) and hold one column per box.
+//! name their rows like the columns of the output files
+//! (`potential_energy_per_particle_K`, `density_kg_per_m3`) and hold one
+//! column per box. Every energy is per particle: the potential energy in
+//! MonteCarlo; in molecular dynamics also the kinetic, the total and the
+//! conserved energy ([`energy_columns`]).
 
 use crate::io::table::{Table, rounded};
 use crate::moves::TrialMove;
@@ -133,7 +136,7 @@ pub fn diff_percent(sim: f64, exact: f64) -> f64 {
 /// The state of the boxes: geometry, particles, density, running energy.
 pub fn print_state(ens: &Ensemble) {
     let mut t = BoxTable::new(ens.nbox());
-    for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+    for (k, axis) in ["x", "y", "z"].into_iter().enumerate() {
         t.of(&format!("box_{axis}_A"), ens, |s| s.box_.length()[k]);
     }
     t.of("particles", ens, |s| s.npart() as f64);
@@ -145,15 +148,11 @@ pub fn print_state(ens: &Ensemble) {
         }
     }
     t.of("density_kg_per_m3", ens, System::density);
-    t.of("energy_K", ens, |s| s.etotal);
-    t.of("virial_K", ens, |s| s.vtotal);
-    t.of("pressure_Pa", ens, |s| {
-        units::kelvin_per_a3_to_pressure_pa(ens.pressure(s))
-    });
+    rows_of(&mut t, ens, &energy_columns(ens));
+    t.of("virial_per_particle_K", ens, |s| s.per_particle(s.virial()));
+    t.of("pressure_Pa", ens, |s| pressure_pa(ens, s));
     if ens.md {
-        t.of("kinetic_energy_K", ens, System::kinetic_energy);
         t.of("temperature_K", ens, System::temperature);
-        t.of("total_energy_K", ens, System::total_energy);
     }
     if ens.systems[0].coordination.is_some() {
         t.of("coordination", ens, System::mean_coordination);
@@ -162,8 +161,8 @@ pub fn print_state(ens: &Ensemble) {
 }
 
 /// The report of a stage of `cycles` cycles that took `seconds`: the
-/// time steps of a molecular dynamics run ([`print_timesteps`]), the
-/// trial moves otherwise ([`print_moves`]).
+/// time steps of a molecular dynamics run (`print_timesteps`), the
+/// trial moves otherwise (`print_moves`).
 pub fn print_stage_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
     if ens.md {
         print_timesteps(seconds, cycles);
@@ -176,7 +175,7 @@ pub fn print_stage_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: 
 /// one row per move and box with trials. `adjusted` (the equilibration
 /// with `AdjustMoveSizes`) adds the column `adjustments`: how often the
 /// move's maximum step was updated (`-`: a move without a step).
-pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
+fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
     let mut head = vec![
         "move",
         "box",
@@ -245,18 +244,20 @@ pub fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) 
         "moves_per_second     : {}",
         cell(attempted as f64 / seconds)
     );
-    println!(
-        "cycles_per_hour      : {}",
-        cell(cycles as f64 * 3600.0 / seconds)
-    );
-    println!("wall_time_s          : {}", cell(seconds));
+    print_rates(seconds, cycles);
 }
 
 /// The timing summary of a molecular dynamics stage of `cycles` time
 /// steps that took `seconds`.
-pub fn print_timesteps(seconds: f64, cycles: usize) {
+fn print_timesteps(seconds: f64, cycles: usize) {
     println!();
     println!("timesteps_per_second : {}", cell(cycles as f64 / seconds));
+    print_rates(seconds, cycles);
+}
+
+/// The cycles per hour and the wall time of a stage of `cycles` cycles
+/// that took `seconds`.
+fn print_rates(seconds: f64, cycles: usize) {
     println!(
         "cycles_per_hour      : {}",
         cell(cycles as f64 * 3600.0 / seconds)
@@ -278,10 +279,13 @@ pub fn print_row_table(table: &Table) {
 
 /// The running block averages of a stage, printed as a table with one
 /// line per block of `every` cycles of the stage: the cycle (counted from
-/// 0 per stage), then per box the
-/// mean density, energy and pressure of the block's cycles (Gibbs: and
-/// the mean number of particles). Fixed column widths (the cycle up to 12 digits, the
-/// values in scientific notation) keep the lines aligned as they stream.
+/// 0 per stage), then per box the mean density, energy per particle
+/// (MonteCarlo: the potential energy; molecular dynamics: the total and
+/// the conserved energy, and the temperature) and pressure (Gibbs: and
+/// the number of particles) of the block's observed cycles - those whose
+/// state the run uses (see `Cycles::cycle`; the last cycle of a block is
+/// one). Fixed column widths (the cycle up to 12 digits, the values in
+/// scientific notation) keep the lines aligned as they stream.
 pub struct BlockAverages {
     every: usize,
     columns: Vec<BoxColumn>,
@@ -324,11 +328,14 @@ const VALUE_WIDTH: usize = 16;
 impl BlockAverages {
     /// The running averages of `ens` over blocks of `every` cycles.
     pub fn new(ens: &Ensemble, every: usize) -> BlockAverages {
-        let mut columns: Vec<BoxColumn> = vec![
-            ("density_box{}_kg_per_m3", |_, s| s.density()),
-            ("energy_box{}_K", |_, s| s.etotal),
-            ("pressure_box{}_Pa", pressure_pa),
-        ];
+        let mut columns: Vec<BoxColumn> = vec![("density_box{}_kg_per_m3", |_, s| s.density())];
+        let energies = energy_columns(ens);
+        if ens.md {
+            columns.extend_from_slice(&energies[2..]);
+        } else {
+            columns.extend_from_slice(&energies);
+        }
+        columns.push(("pressure_box{}_Pa", pressure_pa));
         if ens.md {
             columns.push(("temperature_box{}_K", |_, s| s.temperature()));
         }
@@ -370,14 +377,17 @@ impl BlockAverages {
         line
     }
 
-    /// Add the state after `cycle`; the line of a full block, if this
-    /// cycle completes one.
-    pub fn add(&mut self, ens: &Ensemble, cycle: usize) -> Option<String> {
+    /// Add the current state to the block.
+    pub fn add(&mut self, ens: &Ensemble) {
         for (sum, x) in self.sums.iter_mut().zip(box_values(ens, &self.columns)) {
             *sum += x;
         }
         self.count += 1;
-        (self.count == self.every).then(|| self.close(cycle))
+    }
+
+    /// Whether cycle `cycle` of the stage ends a block.
+    pub fn due(&self, cycle: usize) -> bool {
+        cycle.is_multiple_of(self.every)
     }
 
     /// The line of the partial block at the end of the run, if any.
@@ -385,7 +395,9 @@ impl BlockAverages {
         (self.count > 0).then(|| self.close(cycle))
     }
 
-    fn close(&mut self, cycle: usize) -> String {
+    /// The line of the block ending at cycle `cycle`, which starts the
+    /// next one.
+    pub fn close(&mut self, cycle: usize) -> String {
         let means: Vec<f64> = self.sums.iter().map(|s| s / self.count as f64).collect();
         self.sums.fill(0.0);
         self.count = 0;
@@ -412,31 +424,39 @@ pub fn print_status(end: &RunEnd, equilibration: usize, production: usize) {
     println!("final_state_cycle    : {}", end.final_state_cycle);
 }
 
-/// The end-of-run check: the running energy, virial and coordination of
-/// every box against full recomputations.
+/// The end-of-run check: the running potential energy, pair virial and
+/// coordination of every box against full recomputations, per particle;
+/// in molecular dynamics then the kinetic, total and conserved energy.
 pub fn print_energy_check(ens: &Ensemble) {
-    let full: Vec<(f64, f64)> = ens.systems.iter().map(System::energy_full_scan).collect();
+    // Per box `[energy, virial]` per particle: of full scans and the
+    // running ones.
+    let full: Vec<[f64; 2]> = ens
+        .systems
+        .iter()
+        .map(|s| {
+            let (v, e) = s.energy_full_scan();
+            [s.per_particle(e), s.per_particle(v)]
+        })
+        .collect();
+    let running = |s: &System| [s.per_particle(s.etotal), s.per_particle(s.vtotal)];
     let mut t = BoxTable::new(ens.nbox());
-    t.row("energy_K", &full.iter().map(|f| f.1).collect::<Vec<_>>());
-    t.of("energy_running_K", ens, |s| s.etotal);
-    t.row(
-        "energy_diff_percent",
-        &ens.systems
-            .iter()
-            .zip(&full)
-            .map(|(s, f)| diff_percent(s.etotal, f.1))
-            .collect::<Vec<_>>(),
-    );
-    t.row("virial_K", &full.iter().map(|f| f.0).collect::<Vec<_>>());
-    t.of("virial_running_K", ens, |s| s.vtotal);
-    t.row(
-        "virial_diff_percent",
-        &ens.systems
-            .iter()
-            .zip(&full)
-            .map(|(s, f)| diff_percent(s.vtotal, f.0))
-            .collect::<Vec<_>>(),
-    );
+    for (k, name) in ["potential_energy", "virial"].into_iter().enumerate() {
+        t.row(
+            &format!("{name}_per_particle_K"),
+            &full.iter().map(|f| f[k]).collect::<Vec<_>>(),
+        );
+        t.of(&format!("{name}_per_particle_running_K"), ens, |s| {
+            running(s)[k]
+        });
+        t.row(
+            &format!("{name}_diff_percent"),
+            &ens.systems
+                .iter()
+                .zip(&full)
+                .map(|(s, f)| diff_percent(running(s)[k], f[k]))
+                .collect::<Vec<_>>(),
+        );
+    }
     if ens.systems[0].coordination.is_some() {
         let max_diff: Vec<f64> = ens
             .systems
@@ -453,11 +473,42 @@ pub fn print_energy_check(ens: &Ensemble) {
         t.row("coordination_max_diff", &max_diff);
     }
     if ens.md {
-        t.of("kinetic_energy_K", ens, System::kinetic_energy);
+        rows_of(&mut t, ens, &energy_columns(ens)[1..]);
         t.of("temperature_K", ens, System::temperature);
-        t.of("total_energy_K", ens, System::total_energy);
     }
     t.print();
+}
+
+/// The energies per particle of the outputs, as per-box columns: the
+/// potential energy; in molecular dynamics also the kinetic energy, the
+/// total energy and the conserved energy (the total plus what the
+/// thermostat removed, [`System::conserved_energy`]; the total in NVE).
+pub fn energy_columns(ens: &Ensemble) -> Vec<BoxColumn> {
+    let mut columns: Vec<BoxColumn> = vec![("potential_energy_per_particle_box{}_K", |_, s| {
+        s.per_particle(s.etotal)
+    })];
+    if ens.md {
+        columns.extend::<[BoxColumn; 3]>([
+            ("kinetic_energy_per_particle_box{}_K", |_, s| {
+                s.per_particle(s.kinetic_energy())
+            }),
+            ("total_energy_per_particle_box{}_K", |_, s| {
+                s.per_particle(s.total_energy())
+            }),
+            ("conserved_energy_per_particle_box{}_K", |_, s| {
+                s.per_particle(s.conserved_energy())
+            }),
+        ]);
+    }
+    columns
+}
+
+/// Add every column of `columns` to `t` as a row, named without the box
+/// (`potential_energy_per_particle_K`).
+fn rows_of(t: &mut BoxTable, ens: &Ensemble, columns: &[BoxColumn]) {
+    for &(name, value) in columns {
+        t.of(&name.replace("_box{}", ""), ens, |s| value(ens, s));
+    }
 }
 
 /// The `coordination` table of a Kick run (`None` without a Kick
@@ -479,7 +530,13 @@ pub fn coordination_table(ens: &Ensemble) -> Option<Table> {
     for (b, sys) in ens.systems.iter().enumerate() {
         let counts = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (i, (p, &n)) in sys.particles.iter().zip(&counts).enumerate() {
-            table.push_row(&[(b + 1) as f64, (i + 1) as f64, p.cn_old, n, p.cn_old - n]);
+            table.push_row(&[
+                (b + 1) as f64,
+                (i + 1) as f64,
+                p.cn_old(),
+                n,
+                p.cn_old() - n,
+            ]);
         }
     }
     Some(table)
@@ -498,7 +555,9 @@ mod tests {
         for sys in &mut ens.systems {
             sys.coordination_reset();
         }
-        ens.systems[1].particles[4].cn_old += 0.5;
+        let mut p = ens.systems[1].particles.get_mut(4);
+        let cn = p.cn_old() + 0.5;
+        p.set_cn_old(cn);
         let table = coordination_table(&ens).unwrap();
         assert_eq!(table.columns[0].len(), 30);
         assert_eq!(table.columns[0][20], 2.0, "box of the first box-2 row");
@@ -523,11 +582,14 @@ mod tests {
         let mut block = BlockAverages::new(&ens, 2);
         let header = block.header();
         let width = header.lines().next().unwrap().len();
-        assert!(header.starts_with("       cycle  density_box1_kg_per_m3  density_box2_kg_per_m3"));
-        ens.systems[0].etotal = 1.0;
-        assert_eq!(block.add(&ens, 99_999_999), None);
-        ens.systems[0].etotal = 3.0;
-        let line = block.add(&ens, 100_000_000).unwrap();
+        assert!(header.starts_with("       cycle  density_box1_kg_per_m3  density_box2_kg_per_m3  potential_energy_per_particle_box1_K"));
+        ens.systems[0].etotal = 4.0;
+        block.add(&ens);
+        assert!(!block.due(99_999_999));
+        ens.systems[0].etotal = 12.0;
+        block.add(&ens);
+        assert!(block.due(100_000_000));
+        let line = block.close(100_000_000);
         assert_eq!(line.len(), width);
         let fields: Vec<f64> = line
             .split_whitespace()
@@ -537,10 +599,10 @@ mod tests {
         // Seven significant digits of the mass density.
         let density = crate::units::amu_per_a3_to_kg_per_m3(4.0 / 512.0);
         assert!((fields[1] / density - 1.0).abs() < 1e-6);
-        assert_eq!(fields[3], 2.0, "the mean energy of box 1");
+        assert_eq!(fields[3], 2.0, "the mean energy per particle of box 1");
         // A partial block at the end; none after it.
-        let line = block.add(&ens, 100_000_001);
-        assert!(line.is_none());
+        block.add(&ens);
+        assert!(!block.due(100_000_001));
         assert_eq!(block.finish(100_000_001).unwrap().len(), width);
         assert_eq!(block.finish(100_000_001), None);
     }
@@ -549,13 +611,13 @@ mod tests {
     fn tables_are_aligned_with_a_rule_under_the_header() {
         let text = aligned(&[
             vec!["quantity".into(), "box1".into()],
-            vec!["energy_K".into(), cell(-1234.5)],
+            vec!["energy".into(), cell(-1234.5)],
             vec!["npart".into(), cell(256.0)],
         ]);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "quantity            box1");
         assert_eq!(lines[1], "-".repeat(lines[0].len()));
-        assert_eq!(lines[2], "energy_K    -1234.500000");
+        assert_eq!(lines[2], "energy      -1234.500000");
         assert_eq!(lines[3], "npart                256");
     }
 }

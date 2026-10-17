@@ -9,7 +9,7 @@ fn nvt_runs_every_potential() {
     let lj = run("nvt_lj", &input(BASE, &json!({})));
     let wf = run("nvt_wf", &input(BASE, &wf));
     for r in [&lj, &wf] {
-        assert!(r.report_row("energy_K")[0] < 0.0);
+        assert!(r.report_row("potential_energy_per_particle_K")[0] < 0.0);
         // 20 equilibration and 100 production cycles, each stage from
         // its cycle 0.
         assert_eq!(r.csv("samples.equilibration.csv").1.len(), 21);
@@ -134,6 +134,48 @@ fn the_same_seed_repeats_the_run() {
         a.csv("samples.production.csv"),
         b.csv("samples.production.csv")
     );
+}
+
+#[test]
+fn every_walk_level_generator_and_the_regrow_keep_the_running_energy() {
+    // Argon gas in a 30 A box: the Verlet list covers a small part of
+    // the box, so each `MaxWalkLevel` runs its own walk.
+    let gas = json!({ "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] } ] });
+    for level in ["List", "Grid", "FullScan"] {
+        let mut patch = gas.clone();
+        merge(
+            &mut patch,
+            &json!({ "NeighborList": { "MaxWalkLevel": level, "Skin": 1.5 } }),
+        );
+        run(&format!("walk_{level}"), &input(BASE, &patch));
+    }
+    // Every generator draws its own stream from the same seed.
+    let mut samples = Vec::new();
+    for generator in ["MT19937", "MT19937_64", "Xoshiro256++", "PCG64"] {
+        let mut patch = gas.clone();
+        merge(&mut patch, &json!({ "RandomGenerator": generator }));
+        let r = run(&format!("rng_{generator}"), &input(BASE, &patch));
+        samples.push(r.csv("samples.production.csv").1);
+    }
+    for (k, a) in samples.iter().enumerate() {
+        assert!(samples[k + 1..].iter().all(|b| b != a), "two equal streams");
+    }
+    // The regrow next to the translations, counted in the move table.
+    let mut patch = gas.clone();
+    merge(
+        &mut patch,
+        &json!({ "Systems": [ { "Regrow": { "Probability": 0.3 } } ] }),
+    );
+    let r = run("regrow", &input(BASE, &patch));
+    let row: Vec<&str> = r
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("regrow"))
+        .expect("a regrow row")
+        .split_whitespace()
+        .collect();
+    let (attempted, accepted): (f64, f64) = (row[2].parse().unwrap(), row[3].parse().unwrap());
+    assert!(attempted > 100.0 && accepted > 0.0, "{row:?}");
 }
 
 #[test]

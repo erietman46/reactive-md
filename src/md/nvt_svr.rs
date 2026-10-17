@@ -37,9 +37,26 @@ impl System {
         rng: &mut R,
     ) -> f64 {
         let kinetic = self.kinetic_energy();
+        self.svr_rescale(kinetic, temperature, tau, dt, rng)
+            .map_or(0.0, |alpha2| kinetic * (1.0 - alpha2))
+    }
+
+    /// [`System::svr_step`] for a box of the kinetic energy `kinetic`
+    /// (Kelvin, its current one, computed by the caller): scales every
+    /// velocity by `alpha` and returns `alpha2`, the factor of the
+    /// kinetic energy; `None` for a box at rest or without particles,
+    /// left alone.
+    pub fn svr_rescale<R: RngExt + ?Sized>(
+        &mut self,
+        kinetic: f64,
+        temperature: f64,
+        tau: f64,
+        dt: f64,
+        rng: &mut R,
+    ) -> Option<f64> {
         let ndof = self.kinetic_dof();
         if kinetic <= 0.0 || ndof == 0 {
-            return 0.0;
+            return None;
         }
         let c = (-dt / tau).exp();
         let k = 0.5 * temperature / kinetic;
@@ -50,12 +67,8 @@ impl System {
         if r1 + (c / ((1.0 - c) * k)).sqrt() < 0.0 {
             alpha = -alpha;
         }
-        for p in &mut self.particles {
-            for v in &mut p.velocity {
-                *v *= alpha;
-            }
-        }
-        kinetic * (1.0 - alpha2)
+        self.particles.scale_velocities(alpha);
+        Some(alpha2)
     }
 }
 
@@ -99,6 +112,28 @@ mod tests {
     }
 
     #[test]
+    fn the_rescale_factor_is_the_ratio_of_the_kinetic_energies() {
+        // `alpha2` times the kinetic energy before is the kinetic energy
+        // after, to rounding; a box at rest is left alone.
+        let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
+        s.init_velocities();
+        let crate::system::Ensemble { systems, rng, .. } = &mut s;
+        for _ in 0..100 {
+            let before = systems[0].kinetic_energy();
+            let alpha2 = systems[0]
+                .svr_rescale(before, 1.0, 20.0, 1.0, rng)
+                .expect("a moving box");
+            let after = systems[0].kinetic_energy();
+            assert!(
+                (before * alpha2 - after).abs() < 1e-12 * after,
+                "{before} {after}"
+            );
+        }
+        systems[0].particles.zero_velocities();
+        assert_eq!(systems[0].svr_rescale(0.0, 1.0, 20.0, 1.0, rng), None);
+    }
+
+    #[test]
     fn the_momentum_stays_zero_and_a_box_at_rest_stays_at_rest() {
         let mut s = ensemble(&[lj()], &[&[16]], 8.0, 0.7, 3);
         s.init_velocities();
@@ -110,13 +145,11 @@ mod tests {
             let p: f64 = systems[0]
                 .particles
                 .iter()
-                .map(|q| q.mass * q.velocity[k])
+                .map(|q| q.mass() * q.velocity()[k])
                 .sum();
             assert!(p.abs() < 1e-10, "drift {p} along {k}");
         }
-        for q in &mut systems[0].particles {
-            q.velocity = [0.0; 3];
-        }
+        systems[0].particles.zero_velocities();
         assert_eq!(systems[0].svr_step(2.0, 10.0, 1.0, rng), 0.0);
         assert_eq!(systems[0].kinetic_energy(), 0.0);
     }

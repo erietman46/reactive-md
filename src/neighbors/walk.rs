@@ -21,7 +21,7 @@
 //! particle order, the list in CSR order, the grid along its chains.
 
 use super::VerletList;
-use crate::system::System;
+use crate::system::{Fixed, System};
 
 /// Which list a walk runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,18 +113,19 @@ impl System {
         }
     }
 
-    /// Call `f(j)` for every candidate neighbor of a probe at `position`
-    /// (`exclude`: the probed particle, never its own candidate).
+    /// Call `f(j)` for every candidate neighbor of a probe at the
+    /// lattice point `q` (`exclude`: the probed particle, never its own
+    /// candidate).
     #[inline]
     pub fn for_each_candidate(
         &self,
         mode: WalkMode,
         exclude: Option<usize>,
-        position: [f64; 3],
+        q: [Fixed; 3],
         kind: ListKind,
         mut f: impl FnMut(usize),
     ) {
-        walk_probe!(self, mode, exclude, position, kind, |j, _p| { f(j) });
+        walk_probe!(self, mode, exclude, q, kind, |j, _p| { f(j) });
     }
 
     /// Call `f(i, j)` once for every candidate pair `i < j` of the
@@ -141,15 +142,15 @@ impl System {
     }
 }
 
-/// `for_each_stencil_cell!(list, position, bl, |c| { body })`: the body
-/// once for every flat cell index `c` of the stencil around `position`
+/// `for_each_stencil_cell!(list, q, |c| { body })`: the body once for
+/// every flat cell index `c` of the stencil around the lattice point `q`
 /// (periodic).
 macro_rules! for_each_stencil_cell {
-    ($list:expr, $position:expr, $bl:expr, |$c:ident| $body:block) => {{
+    ($list:expr, $q:expr, |$c:ident| $body:block) => {{
         let list: &$crate::neighbors::VerletList = $list;
         let [nx, ny, nz] = list.cell_nc.map(|n| n as isize);
         let [rx, ry, rz] = list.cell_reach.map(|r| r as isize);
-        let [cx, cy, cz] = list.cell_coords($position, $bl);
+        let [cx, cy, cz] = list.cell_coords($q);
         for dz in -rz..=rz {
             let z = (cz + dz).rem_euclid(nz);
             for dy in -ry..=ry {
@@ -164,13 +165,13 @@ macro_rules! for_each_stencil_cell {
     }};
 }
 
-/// `for_each_stencil_particle!(list, position, bl, |j| { body })`: the
-/// body once for every particle `j` on the cell chains of the stencil
-/// around `position` (see [`for_each_stencil_cell`]).
+/// `for_each_stencil_particle!(list, q, |j| { body })`: the body once
+/// for every particle `j` on the cell chains of the stencil around the
+/// lattice point `q` (see [`for_each_stencil_cell`]).
 macro_rules! for_each_stencil_particle {
-    ($list:expr, $position:expr, $bl:expr, |$j:ident| $body:block) => {{
+    ($list:expr, $q:expr, |$j:ident| $body:block) => {{
         let list: &$crate::neighbors::VerletList = $list;
-        $crate::neighbors::for_each_stencil_cell!(list, $position, $bl, |c| {
+        $crate::neighbors::for_each_stencil_cell!(list, $q, |c| {
             let mut k = list.cell_head[c];
             while k >= 0 {
                 let $j = k as usize;
@@ -181,12 +182,12 @@ macro_rules! for_each_stencil_particle {
     }};
 }
 
-/// `walk_probe!(sys, mode, exclude, position, kind, |j, p| { kernel })`:
-/// the kernel once for every candidate neighbor `j` (`p` its
-/// `&Particle`) of a probe at `position`, never the probed particle
+/// `walk_probe!(sys, mode, exclude, q, kind, |j, p| { kernel })`: the
+/// kernel once for every candidate neighbor `j` (`p` its `ParticleRef`)
+/// of a probe at the lattice point `q`, never the probed particle
 /// `exclude`.
 macro_rules! walk_probe {
-    ($sys:expr, $mode:expr, $exclude:expr, $position:expr, $kind:expr,
+    ($sys:expr, $mode:expr, $exclude:expr, $q:expr, $kind:expr,
      |$j:ident, $p:ident| $kernel:block) => {{
         let sys: &$crate::system::System = $sys;
         let exclude: Option<usize> = $exclude;
@@ -202,24 +203,19 @@ macro_rules! walk_probe {
                 let i = exclude.expect("the list level probes an existing particle");
                 for &k in list.neighbors_of(i) {
                     let $j = k as usize;
-                    let $p = &sys.particles[$j];
+                    let $p = sys.particles.get($j);
                     $kernel
                 }
             }
             $crate::neighbors::WalkLevel::Grid => {
                 debug_assert!(list.is_fresh(), "walk on a stale cell grid");
-                let position: [f64; 3] = $position;
-                $crate::neighbors::for_each_stencil_particle!(
-                    list,
-                    position,
-                    sys.box_.length(),
-                    |$j| {
-                        if Some($j) != exclude {
-                            let $p = &sys.particles[$j];
-                            $kernel
-                        }
+                let q: [$crate::system::Fixed; 3] = $q;
+                $crate::neighbors::for_each_stencil_particle!(list, q, |$j| {
+                    if Some($j) != exclude {
+                        let $p = sys.particles.get($j);
+                        $kernel
                     }
-                );
+                });
             }
             $crate::neighbors::WalkLevel::FullScan => {
                 for ($j, $p) in sys.particles.iter().enumerate() {
@@ -234,7 +230,7 @@ macro_rules! walk_probe {
 
 /// `walk_pairs!(sys, mode, kind, scale, |i, j, pi, pj| { kernel })`: the
 /// kernel once for every candidate pair `i < j` (`pi`, `pj` their
-/// `&Particle`s) of the configuration rescaled by `scale` (see
+/// `ParticleRef`s) of the configuration rescaled by `scale` (see
 /// `System::pair_level`).
 macro_rules! walk_pairs {
     ($sys:expr, $mode:expr, $kind:expr, $scale:expr,
@@ -251,23 +247,22 @@ macro_rules! walk_pairs {
         match level {
             $crate::neighbors::WalkLevel::List => {
                 for $i in 0..n {
-                    let $pi = &sys.particles[$i];
+                    let $pi = sys.particles.get($i);
                     for &k in list.neighbors_of($i) {
                         let $j = k as usize;
                         if $j > $i {
-                            let $pj = &sys.particles[$j];
+                            let $pj = sys.particles.get($j);
                             $kernel
                         }
                     }
                 }
             }
             $crate::neighbors::WalkLevel::Grid => {
-                let bl = sys.box_.length();
                 for $i in 0..n {
-                    let $pi = &sys.particles[$i];
-                    $crate::neighbors::for_each_stencil_particle!(list, $pi.position, bl, |$j| {
+                    let $pi = sys.particles.get($i);
+                    $crate::neighbors::for_each_stencil_particle!(list, $pi.fixed(), |$j| {
                         if $j > $i {
-                            let $pj = &sys.particles[$j];
+                            let $pj = sys.particles.get($j);
                             $kernel
                         }
                     });
@@ -275,9 +270,9 @@ macro_rules! walk_pairs {
             }
             $crate::neighbors::WalkLevel::FullScan => {
                 for $i in 0..n {
-                    let $pi = &sys.particles[$i];
+                    let $pi = sys.particles.get($i);
                     for $j in $i + 1..n {
-                        let $pj = &sys.particles[$j];
+                        let $pj = sys.particles.get($j);
                         $kernel
                     }
                 }

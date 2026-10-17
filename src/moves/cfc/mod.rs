@@ -31,10 +31,10 @@
 //! `hybrid.rs` the hybrid moves, `wang_landau.rs` the weight scheme.
 
 use crate::moves::TrialMove;
-use crate::moves::accept::accept;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::neighbors::WalkMode;
 use crate::random::select_int;
-use crate::system::{Ensemble, FracParticle, System, distance2};
+use crate::system::{Ensemble, FracParticle, System, fixed_distance2};
 
 mod hybrid;
 mod lambda;
@@ -206,17 +206,48 @@ struct Site {
     frac: Option<usize>,
 }
 
+impl Site {
+    /// The whole particle `w` of box `sys` at full strength.
+    fn whole(sys: &System, w: usize) -> Site {
+        let p = sys.particles.get(w);
+        Site {
+            species: p.species(),
+            position: p.position(),
+            lambda: 1.0,
+            whole: Some(w),
+            frac: None,
+        }
+    }
+
+    /// The fractional molecule `k` of box `sys` at scale `lambda`.
+    fn fractional(sys: &System, k: usize, lambda: f64) -> Site {
+        let p = &sys.fractional[k].particle;
+        Site {
+            species: p.species,
+            position: p.position,
+            lambda,
+            whole: None,
+            frac: Some(k),
+        }
+    }
+}
+
 /// The virial and energy of `sites` with the rest of box `sys` and
 /// among themselves, at their scales: each site's probe without the
 /// fractional sites, minus its pairs with the whole sites the probe
 /// saw at full strength, plus every pair of sites once.
 fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
     let skip: Vec<usize> = sites.iter().filter_map(|s| s.frac).collect();
-    let bx = sys.box_.length();
+    let spacing = sys.particles.spacing();
     let pair = |s: &Site, position: [f64; 3], species: usize, lambda: f64| {
+        let r2 = fixed_distance2(
+            sys.particles.lattice_point(s.position),
+            sys.particles.lattice_point(position),
+            spacing,
+        );
         sys.pair_potentials
             .pair(s.species, species)
-            .virial_energy_lambda(distance2(s.position, position, bx), lambda)
+            .virial_energy_lambda(r2, lambda)
     };
     let (mut vir, mut upot) = (0.0, 0.0);
     for (k, s) in sites.iter().enumerate() {
@@ -232,8 +263,8 @@ fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
         upot += u;
         for w in sites.iter().filter_map(|t| t.whole) {
             if Some(w) != s.whole {
-                let p = &sys.particles[w];
-                let (v, u) = pair(s, p.position, p.species, s.lambda);
+                let p = sys.particles.get(w);
+                let (v, u) = pair(s, p.position(), p.species(), s.lambda);
                 vir -= v;
                 upot -= u;
             }
@@ -294,13 +325,7 @@ impl Ensemble {
         let sys = &self.systems[self.fractionals[g].box_];
         self.members(g)
             .into_iter()
-            .map(|k| Site {
-                species: sys.fractional[k].particle.species,
-                position: sys.fractional[k].particle.position,
-                lambda,
-                whole: None,
-                frac: Some(k),
-            })
+            .map(|k| Site::fractional(sys, k, lambda))
             .collect()
     }
 
@@ -310,7 +335,9 @@ impl Ensemble {
         let mut picked = Vec::with_capacity(species.len());
         for &s in species {
             let candidates: Vec<usize> = (0..self.systems[b].npart())
-                .filter(|&i| self.systems[b].particles[i].species == s && !picked.contains(&i))
+                .filter(|&i| {
+                    self.systems[b].particles.get(i).species() == s && !picked.contains(&i)
+                })
                 .collect();
             if candidates.is_empty() {
                 return None;
@@ -368,21 +395,16 @@ impl Ensemble {
         let global = select_int(&mut self.rng, total);
         let (b, k) = self.locate_fractional(global);
         let delta = self.systems[b].translation.max_step;
-        let current = self.systems[b].fractional[k].particle.position;
-        let (position, _, crossings) = self.random_displacement(b, current, delta);
-        let fp = &self.systems[b].fractional[k];
-        let old = Site {
-            species: fp.particle.species,
-            position: fp.particle.position,
-            lambda: fp.lambda,
-            whole: None,
-            frac: Some(k),
-        };
+        let particles = &self.systems[b].particles;
+        let current = particles.lattice_point(self.systems[b].fractional[k].particle.position);
+        let (moved, crossings) = self.random_displacement(b, current, delta);
+        let position = self.systems[b].particles.position_of(moved);
+        let old = Site::fractional(&self.systems[b], k, self.systems[b].fractional[k].lambda);
         self.ensure_list(b);
         let sys = &self.systems[b];
         let (vo, uo) = sites_energy(sys, &[old]);
         let (vn, un) = sites_energy(sys, &[Site { position, ..old }]);
-        let accepted = accept(&mut self.rng, (-self.beta * (un - uo)).exp());
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, uo, un));
         let sys = &mut self.systems[b];
         sys.translation.record(accepted);
         if accepted {

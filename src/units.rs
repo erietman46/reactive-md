@@ -3,6 +3,8 @@
 //! Boltzmann factor is `exp(-U / T)`. Pressures are Pascal in the input
 //! and output and `Kelvin / Angstrom^3` inside, where `P V` is an energy.
 
+use crate::system::norm2;
+
 /// Boltzmann constant `kB` in J/K.
 pub const KB: f64 = 1.380_649e-23;
 
@@ -41,8 +43,7 @@ pub fn kelvin_per_a3_to_pressure_pa(pressure: f64) -> f64 {
 /// The kinetic energy in Kelvin of a mass `mass` in amu at the velocity
 /// `velocity` in Angstrom/fs: `0.5 m v^2 / kB`.
 pub fn kinetic_kelvin(mass: f64, velocity: [f64; 3]) -> f64 {
-    let v2 = velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2];
-    0.5 * mass * v2 * AMU_A2_PER_FS2_IN_K
+    0.5 * mass * norm2(velocity) * AMU_A2_PER_FS2_IN_K
 }
 
 /// The thermal velocity `sqrt(kB T / m)` in Angstrom/fs: the standard

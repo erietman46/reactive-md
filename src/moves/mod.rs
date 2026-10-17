@@ -1,5 +1,6 @@
 //! The trial moves. One file per move, each with the same layout: the
-//! acceptance factor (`<move>_factor`), the move as a method of
+//! acceptance factor (`<move>_factor`; the Boltzmann factor of
+//! `accept.rs` for the moves with a symmetric proposal), the move as a method of
 //! [`Ensemble`], and the tests - the acceptance rule, the bookkeeping,
 //! the running state against a full recomputation for every potential,
 //! and detailed balance.
@@ -166,8 +167,8 @@ impl Ensemble {
         let regrow: f64 = self.systems.iter().map(|s| s.regrow.weight).sum();
         volume
             .chain(hybrid)
-            .chain([(Move::GibbsVolumeChange, self.gibbs_volume_change.weight)])
             .chain([
+                (Move::GibbsVolumeChange, self.gibbs_volume_change.weight),
                 (Move::GibbsSwap, self.gibbs_swap.weight),
                 (Move::Translation, translation),
                 (Move::Regrow, regrow),

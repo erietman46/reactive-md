@@ -10,7 +10,7 @@ impl System {
     pub fn kinetic_energy(&self) -> f64 {
         self.particles
             .iter()
-            .map(|p| units::kinetic_kelvin(p.mass, p.velocity))
+            .map(|p| units::kinetic_kelvin(p.mass(), p.velocity()))
             .sum()
     }
 
@@ -18,6 +18,15 @@ impl System {
     /// the kinetic energy (what the NVE dynamics conserves).
     pub fn total_energy(&self) -> f64 {
         self.etotal + self.kinetic_energy()
+    }
+
+    /// The conserved energy in Kelvin: the total energy plus the energy
+    /// the thermostat removed since the start of the run
+    /// ([`System::thermostat_removed`]); the total energy in NVE. As the
+    /// `econserve` of LAMMPS, it stays put in NVT as in NVE, so its drift
+    /// is the error of the integration.
+    pub fn conserved_energy(&self) -> f64 {
+        self.total_energy() + self.thermostat_removed
     }
 
     /// The degrees of freedom of the kinetic energy, `3 N - 3`: the

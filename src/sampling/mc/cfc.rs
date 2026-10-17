@@ -24,7 +24,15 @@
 
 use crate::io::table::Table;
 use crate::moves::cfc::FractionalKind;
+use crate::sampling::Sampler;
 use crate::system::Ensemble;
+
+/// Whether a species of stoichiometric coefficient `nu` is a molecule of
+/// reaction step `step`: the reactants (`nu < 0`) at step 0, the
+/// products (`nu > 0`) at step 1.
+fn on_side(step: usize, nu: i32) -> bool {
+    if step == 0 { nu < 0 } else { nu > 0 }
+}
 
 /// The visits of every group's states and the box averages the
 /// chemical potentials need.
@@ -55,40 +63,6 @@ impl LambdaProperties {
         }
     }
 
-    /// Count the current lambda bins and add the insertion terms of the
-    /// chemical potentials.
-    pub fn sample(&mut self, ens: &mut Ensemble) {
-        for (visits, f) in self.visits.iter_mut().zip(&ens.fractionals) {
-            visits[f.index(f.box_, f.step, f.bin(f.lambda))] += 1.0;
-        }
-        let weight = ens.sample_weight();
-        for (b, sys) in ens.systems.iter().enumerate() {
-            let volume = sys.box_.volume();
-            for s in 0..ens.components.len() {
-                let n = sys.npart_of_species(s) as f64;
-                self.volume_per_molecule[b][s] += weight * volume / (n + 1.0);
-            }
-        }
-        for (insertion, f) in self.insertion.iter_mut().zip(&ens.fractionals) {
-            if let FractionalKind::Reaction(r) = f.kind {
-                let sys = &ens.systems[f.box_];
-                for (step, sum) in insertion.iter_mut().enumerate() {
-                    let mut product = 1.0;
-                    for (s, &nu) in ens.reactions[r].stoichiometry.iter().enumerate() {
-                        if (step == 0 && nu < 0) || (step == 1 && nu > 0) {
-                            let n = sys.npart_of_species(s) as f64;
-                            for k in 1..=nu.unsigned_abs() {
-                                product *= sys.box_.volume() / (n + f64::from(k));
-                            }
-                        }
-                    }
-                    *sum += weight * product;
-                }
-            }
-        }
-        self.samples += weight;
-    }
-
     /// The unbiased probabilities of block (box `b`, step `step`) of
     /// group `g`, normalized over the block.
     fn unbiased(&self, ens: &Ensemble, g: usize, b: usize, step: usize) -> Vec<f64> {
@@ -104,7 +78,7 @@ impl LambdaProperties {
     }
 
     /// The `lambda` and `cfc` tables.
-    pub fn tables(&self, ens: &Ensemble) -> [(&'static str, Table); 2] {
+    fn lambda_and_cfc(&self, ens: &Ensemble) -> [(&'static str, Table); 2] {
         let mut lambda = Table::new(
             &[
                 "fractional",
@@ -178,7 +152,7 @@ impl LambdaProperties {
                             .stoichiometry
                             .iter()
                             .enumerate()
-                            .filter(|&(_, &nu)| if step == 0 { nu < 0 } else { nu > 0 })
+                            .filter(|&(_, &nu)| on_side(step, nu))
                             .map(|(s, &nu)| f64::from(nu.unsigned_abs()) * ens.ln_q[s])
                             .sum();
                         -kt * (self.insertion[g][step] / n).ln() - kt * ln_q + excess[b][step]
@@ -197,6 +171,47 @@ impl LambdaProperties {
             }
         }
         [("lambda", lambda), ("cfc", cfc)]
+    }
+}
+
+impl Sampler for LambdaProperties {
+    /// Count the current lambda bins and add the insertion terms of the
+    /// chemical potentials.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        for (visits, f) in self.visits.iter_mut().zip(&ens.fractionals) {
+            visits[f.index(f.box_, f.step, f.bin(f.lambda))] += 1.0;
+        }
+        let weight = ens.sample_weight();
+        for (b, sys) in ens.systems.iter().enumerate() {
+            let volume = sys.box_.volume();
+            for s in 0..ens.components.len() {
+                let n = sys.npart_of_species(s) as f64;
+                self.volume_per_molecule[b][s] += weight * volume / (n + 1.0);
+            }
+        }
+        for (insertion, f) in self.insertion.iter_mut().zip(&ens.fractionals) {
+            if let FractionalKind::Reaction(r) = f.kind {
+                let sys = &ens.systems[f.box_];
+                let volume = sys.box_.volume();
+                for (step, sum) in insertion.iter_mut().enumerate() {
+                    let mut product = 1.0;
+                    for (s, &nu) in ens.reactions[r].stoichiometry.iter().enumerate() {
+                        if on_side(step, nu) {
+                            let n = sys.npart_of_species(s) as f64;
+                            for k in 1..=nu.unsigned_abs() {
+                                product *= volume / (n + f64::from(k));
+                            }
+                        }
+                    }
+                    *sum += weight * product;
+                }
+            }
+        }
+        self.samples += weight;
+    }
+
+    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        self.lambda_and_cfc(ens).into()
     }
 }
 
@@ -226,7 +241,7 @@ mod tests {
             ens.fractionals[0].lambda = (f64::from(bin) + 0.5) / 10.0;
             sampler.sample(&mut ens);
         }
-        let [(_, lambda), (_, cfc)] = sampler.tables(&ens);
+        let [(_, lambda), (_, cfc)] = sampler.lambda_and_cfc(&ens);
         assert!(
             column(&lambda, "p")
                 .iter()

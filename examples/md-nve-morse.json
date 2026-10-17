@@ -1,0 +1,41 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "Liquid argon as a Morse fluid in NVE molecular dynamics: the well of the Lennard-Jones argon (depth 119.8 K at 3.822 A, the same curvature: BondBeta 1.57 per A), shifted to zero at 8.5 A; the SVR thermostat sets 87.3 K in the equilibration",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 87.3,
+  "NumberOfCycles": 10000,
+  "NumberOfEquilibrationCycles": 2000,
+  "MolecularDynamics": {
+    "TimeStep": 2.0,
+    "EquilibrationThermostat": { "TimeConstant": 100.0 }
+  },
+  "Output": {
+    "PrintFrequency": 1000,
+    "EquilibrationSamples": { "Frequency": 10 },
+    "ProductionSamples": { "Frequency": 10 }
+  },
+  "Sampling": {
+    "Radial": { "Frequency": 100 }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [23.4, 23.4, 23.4]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "Ar",
+      "Mass": 39.948,
+      "CreateNumberOfMolecules": 256,
+      "ForceField": {
+        "Potential": "Morse",
+        "Parameters": {
+          "Epsilon": 119.8,
+          "BondDistance": 3.822,
+          "BondBeta": 1.57,
+          "Cutoff": 8.5
+        }
+      }
+    }
+  ]
+}

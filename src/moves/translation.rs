@@ -1,16 +1,12 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/move.f`: the translation of a
 //! random particle by up to `MaximumDisplacement` per axis.
+//!
+//! The acceptance rule is the Boltzmann factor of the energy change
+//! ([`boltzmann_factor`]).
 
-use crate::moves::accept::accept;
-use crate::neighbors::WalkMode;
-use crate::system::{Ensemble, System, wrap_into_box};
+use crate::moves::accept::{accept, boltzmann_factor};
+use crate::system::{Ensemble, Fixed, System};
 use rand::RngExt;
-
-/// Acceptance rule of a translation: `exp(-beta (U_new - U_old))`.
-#[inline]
-pub fn translation_factor(beta: f64, u_old: f64, u_new: f64) -> f64 {
-    (-beta * (u_new - u_old)).exp()
-}
 
 impl Ensemble {
     /// A random particle `(box, index)`, each weighted by `box_weight`
@@ -49,21 +45,18 @@ impl Ensemble {
         None
     }
 
-    /// A trial displacement of `old` in box `b` by up to `delta` per
-    /// axis (FORTRAN draws x, y and z in that order): the new position
-    /// wrapped into the box, the squared length of the displacement and
-    /// the box crossings.
+    /// A trial displacement of the lattice point `old` in box `b` by up
+    /// to `delta` per axis (FORTRAN draws x, y and z in that order): the
+    /// new lattice point, wrapped by the integer overflow without a
+    /// branch, and the box crossings.
     pub(crate) fn random_displacement(
         &mut self,
         b: usize,
-        old: [f64; 3],
+        old: [Fixed; 3],
         delta: f64,
-    ) -> ([f64; 3], f64, [i32; 3]) {
-        let d = [0; 3].map(|_| (2.0 * self.random() - 1.0) * delta);
-        let mut new = [old[0] + d[0], old[1] + d[1], old[2] + d[2]];
-        let mut crossings = [0; 3];
-        wrap_into_box(&mut new, &mut crossings, self.systems[b].box_.length());
-        (new, d[0] * d[0] + d[1] * d[1] + d[2] * d[2], crossings)
+    ) -> ([Fixed; 3], [isize; 3]) {
+        let d = [0; 3].map(|_| self.random_step(delta));
+        self.systems[b].particles.displaced(old, d)
     }
 
     /// Adjust the maximum displacement of every box towards 50%
@@ -90,20 +83,18 @@ impl Ensemble {
             return;
         };
         let delta = self.systems[isys].translation.max_step;
-        let species = self.systems[isys].particles[ipart].species;
-
-        let old = self.systems[isys].particles[ipart].position;
-        let (new, d2, crossings) = self.random_displacement(isys, old, delta);
+        let p = self.systems[isys].particles.get(ipart);
+        let (species, old) = (p.species(), p.fixed());
+        let (new, crossings) = self.random_displacement(isys, old, delta);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
-        let (vir_old, u_old) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
-        let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Auto);
+        let ((vir_old, u_old), (vir_new, u_new)) = sys.epart_old_new(old, new, ipart, species);
         let dcoord = sys.coordination_trial_move(ipart, old, new);
 
         let accepted = accept(
             &mut self.rng,
-            translation_factor(self.beta, u_old, u_new + dcoord),
+            boltzmann_factor(self.beta, u_old, u_new + dcoord),
         );
         let sys = &mut self.systems[isys];
         sys.translation.record(accepted);
@@ -111,23 +102,22 @@ impl Ensemble {
         if accepted {
             sys.etotal += u_new - u_old + dcoord;
             sys.vtotal += vir_new - vir_old;
-            sys.note_accepted_move(ipart, d2.sqrt());
-            let p = &mut sys.particles[ipart];
-            p.position = new;
-            for (image, k) in p.image.iter_mut().zip(crossings) {
+            let mut p = sys.particles.get_mut(ipart);
+            p.set_fixed(new);
+            for (image, k) in p.image_mut().iter_mut().zip(crossings) {
                 *image += k;
             }
+            sys.note_accepted_move(ipart);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::translation_factor;
     use crate::moves::MIN_TRIALS;
-    use crate::system::distance;
+    use crate::system::Ensemble;
     use crate::system::testing::{
-        all_potentials, check_running_state, ensemble, kick_morse, lj, midpoint_integral,
+        all_potentials, assert_pair_distribution, check_running_state, ensemble, kick_morse, lj,
     };
     use rand::RngExt;
     use rand_mt::Mt;
@@ -145,13 +135,6 @@ mod tests {
             s.adjust_translation();
         }
         assert_eq!(s.systems[0].translation.max_step, 2.5);
-    }
-
-    #[test]
-    fn the_rule_is_the_boltzmann_factor_of_the_energy_change() {
-        assert_eq!(translation_factor(0.5, 1.0, 3.0), (-1.0f64).exp());
-        assert_eq!(translation_factor(0.5, 3.0, 1.0), 1.0f64.exp());
-        assert_eq!(translation_factor(2.0, -4.0, -4.0), 1.0);
     }
 
     #[test]
@@ -173,18 +156,18 @@ mod tests {
         // unwrapped position never jumps.
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 3);
         s.systems[0].translation.max_step = 1.5;
-        let mut last = s.systems[0].particles[0].unwrapped([8.0; 3]);
+        let mut last = s.systems[0].particles.get(0).unwrapped([8.0; 3]);
         for _ in 0..2000 {
             s.translation();
-            let p = &s.systems[0].particles[0];
+            let p = s.systems[0].particles.get(0);
             let now = p.unwrapped([8.0; 3]);
             for k in 0..3 {
                 assert!((now[k] - last[k]).abs() <= 1.5 + 1e-12);
-                assert!((0.0..8.0).contains(&p.position[k]));
+                assert!((0.0..8.0).contains(&p.position()[k]));
             }
             last = now;
         }
-        assert_ne!(s.systems[0].particles[0].image, [0; 3]);
+        assert_ne!(s.systems[0].particles.get(0).image(), [0; 3]);
     }
 
     #[test]
@@ -220,46 +203,19 @@ mod tests {
 
     #[test]
     fn translations_sample_the_boltzmann_pair_distribution() {
-        // Two particles in a periodic box: the minimum-image distance r
-        // has P(r) ~ r^2 exp(-beta (u(r) + E_c(r))). The near fraction of
-        // the code's own energies (midpoint integral) against the
-        // sampled one: LJ at T = epsilon, Kick with its coordination
-        // penalty at 300 K.
-        for (component, box_len, temp, near, far, steps) in [
-            (lj(), 6.0, 1.0, 1.5, 3.0, 400_000),
-            (kick_morse(300.0), 13.0, 300.0, 2.6, 6.5, 600_000),
+        // LJ at T = epsilon, Kick with its coordination penalty at 300 K.
+        for (component, box_len, temp, range, steps) in [
+            (lj(), 6.0, 1.0, (1.5, 3.0), 390_000),
+            (kick_morse(300.0), 13.0, 300.0, (2.6, 6.5), 590_000),
         ] {
-            let mut pair = ensemble(std::slice::from_ref(&component), &[&[2]], box_len, temp, 1);
-            let mut weight = |r: f64| {
-                let sys = &mut pair.systems[0];
-                sys.particles[0].position = [0.5, 0.5, 0.5];
-                sys.particles[1].position = [0.5 + r, 0.5, 0.5];
-                r * r * (-pair.beta * sys.energy_full_scan().1).exp()
-            };
-            let exact = midpoint_integral(&mut weight, 0.0, near)
-                / midpoint_integral(&mut weight, 0.0, far);
-
-            let mut s = ensemble(&[component], &[&[2]], box_len, temp, 7);
-            s.systems[0].translation.max_step = 1.0;
-            let (mut inside, mut total) = (0.0, 0.0);
-            for step in 0..steps {
-                s.translation();
-                if step >= 10_000 {
-                    let p = &s.systems[0].particles;
-                    let r = distance(p[0].position, p[1].position, [box_len; 3]);
-                    if r < far {
-                        total += 1.0;
-                        if r < near {
-                            inside += 1.0;
-                        }
-                    }
-                }
-            }
-            assert!(exact > 0.05 && exact < 0.95, "{exact}");
-            assert!(
-                (inside / total - exact).abs() < 0.02,
-                "sampled {} exact {exact}",
-                inside / total
+            assert_pair_distribution(
+                &component,
+                box_len,
+                temp,
+                range,
+                steps,
+                |s| s.systems[0].translation.max_step = 1.0,
+                Ensemble::translation,
             );
         }
     }
@@ -272,13 +228,15 @@ mod tests {
         let box_len = 8.5;
         let mut probe = ensemble(&[kick_morse(300.0)], &[&[3]], box_len, 300.0, 1);
         let mut rng = Mt::new(11);
-        let trimer = |sys: &crate::system::System| sys.particles.iter().any(|p| p.cn_old > 1.5);
+        let trimer = |sys: &crate::system::System| sys.particles.iter().any(|p| p.cn_old() > 1.5);
         let (mut w_sum, mut w_trimer) = (0.0, 0.0);
         for _ in 0..400_000 {
             let sys = &mut probe.systems[0];
-            sys.particles[0].position = [0.0; 3];
+            sys.particles.get_mut(0).set_position([0.0; 3]);
             for i in 1..3 {
-                sys.particles[i].position = [0; 3].map(|_| rng.random::<f64>() * box_len);
+                sys.particles
+                    .get_mut(i)
+                    .set_position([0; 3].map(|_| rng.random::<f64>() * box_len));
             }
             sys.reset_energy();
             let w = (-probe.beta * sys.etotal).exp();

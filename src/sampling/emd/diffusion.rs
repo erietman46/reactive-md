@@ -19,7 +19,8 @@
 
 use super::order_n::OrderN;
 use crate::io::table::Table;
-use crate::system::Ensemble;
+use crate::sampling::Sampler;
+use crate::system::{Ensemble, dot, norm2};
 
 /// The order-n displacement correlations of box 1.
 pub struct Diffusion {
@@ -45,7 +46,11 @@ impl Diffusion {
     pub fn new(ens: &Ensemble, blocks: usize, elements: usize, interval: f64) -> Diffusion {
         let sys = &ens.systems[0];
         let nspecies = ens.components.len();
-        let species: Vec<usize> = sys.particles.iter().map(|p| p.species).collect();
+        let species: Vec<usize> = sys
+            .particles
+            .iter()
+            .map(crate::system::ParticleRef::species)
+            .collect();
         let mut npart = vec![0; nspecies];
         for &s in &species {
             npart[s] += 1;
@@ -53,50 +58,13 @@ impl Diffusion {
         Diffusion {
             order: OrderN::new(blocks, elements),
             npart,
-            names: ens.components.iter().map(|c| c.name.clone()).collect(),
+            names: ens.component_names(),
             interval,
             self_sums: vec![vec![vec![0.0; nspecies]; elements]; blocks],
             cross_sums: vec![vec![vec![0.0; nspecies * nspecies]; elements]; blocks],
             current: vec![[0.0; 3]; species.len()],
             species,
         }
-    }
-
-    /// Add the current positions (unwrapped) to the correlators.
-    pub fn sample(&mut self, ens: &Ensemble) {
-        let sys = &ens.systems[0];
-        let bl = sys.box_.length();
-        for (r, p) in self.current.iter_mut().zip(&sys.particles) {
-            *r = p.unwrapped(bl);
-        }
-        let nspecies = self.npart.len();
-        let Diffusion {
-            order,
-            species,
-            self_sums,
-            cross_sums,
-            current,
-            ..
-        } = self;
-        let mut sums = vec![[0.0; 3]; nspecies];
-        order.sample(current, |i, j, stored| {
-            sums.fill([0.0; 3]);
-            let msd = &mut self_sums[i][j];
-            for ((r, r0), &s) in current.iter().zip(stored).zip(species.iter()) {
-                let d = [r[0] - r0[0], r[1] - r0[1], r[2] - r0[2]];
-                msd[s] += d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                for (sum, dk) in sums[s].iter_mut().zip(d) {
-                    *sum += dk;
-                }
-            }
-            let cross = &mut cross_sums[i][j];
-            for a in 0..nspecies {
-                for b in 0..nspecies {
-                    let (x, y) = (sums[a], sums[b]);
-                    cross[a * nspecies + b] += x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
-                }
-            }
-        });
     }
 
     /// One row per lag: `time_fs`, the `correlations` behind it, per
@@ -132,36 +100,73 @@ impl Diffusion {
     }
 }
 
+impl Sampler for Diffusion {
+    /// Add the current positions (unwrapped) to the correlators.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        let sys = &ens.systems[0];
+        let bl = sys.box_.length();
+        for (r, p) in self.current.iter_mut().zip(sys.particles.iter()) {
+            *r = p.unwrapped(bl);
+        }
+        let nspecies = self.npart.len();
+        let Diffusion {
+            order,
+            species,
+            self_sums,
+            cross_sums,
+            current,
+            ..
+        } = self;
+        let mut sums = vec![[0.0; 3]; nspecies];
+        order.sample(current, |i, j, stored| {
+            sums.fill([0.0; 3]);
+            let msd = &mut self_sums[i][j];
+            for ((r, r0), &s) in current.iter().zip(stored).zip(species.iter()) {
+                let d: [f64; 3] = std::array::from_fn(|k| r[k] - r0[k]);
+                msd[s] += norm2(d);
+                for (sum, dk) in sums[s].iter_mut().zip(d) {
+                    *sum += dk;
+                }
+            }
+            let cross = &mut cross_sums[i][j];
+            for a in 0..nspecies {
+                for b in 0..nspecies {
+                    cross[a * nspecies + b] += dot(sums[a], sums[b]);
+                }
+            }
+        });
+    }
+
+    fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        vec![("diffusion", self.table())]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::potentials::ForceField;
-    use crate::system::Component;
-    use crate::system::testing::{argon, ensemble};
+    use crate::neighbors::MD_SKIN;
+    use crate::system::testing::{argon, assert_close, ensemble, xenon};
 
     /// Two species, two particles each; species 0 moves along x at
     /// `v0`, species 1 along y at `v1` (A per sample), by hand.
     fn drifting(v0: f64, v1: f64, samples: usize) -> (Diffusion, Ensemble) {
-        let xe = Component {
-            name: "Xe".to_string(),
-            mass: 131.29,
-            force_field: ForceField::lennard_jones(221.0, 4.1, 10.0),
-        };
-        let mut ens = ensemble(&[argon(), xe], &[&[2, 2]], 40.0, 87.3, 1);
+        let mut ens = ensemble(&[argon(), xenon()], &[&[2, 2]], 40.0, 87.3, 1);
         let mut d = Diffusion::new(&ens, 2, 4, 5.0);
         for _ in 0..samples {
-            d.sample(&ens);
-            let bl = ens.systems[0].box_.length();
-            for p in &mut ens.systems[0].particles {
-                let step = if p.species == 0 {
+            d.sample(&mut ens);
+            for i in 0..ens.systems[0].npart() {
+                let mut p = ens.systems[0].particles.get_mut(i);
+                let step = if p.species() == 0 {
                     [v0, 0.0, 0.0]
                 } else {
                     [0.0, v1, 0.0]
                 };
-                for (x, dx) in p.position.iter_mut().zip(step) {
+                let mut position = p.position();
+                for (x, dx) in position.iter_mut().zip(step) {
                     *x += dx;
                 }
-                crate::system::wrap_into_box(&mut p.position, &mut p.image, bl);
+                p.move_to(position);
             }
         }
         (d, ens)
@@ -201,5 +206,36 @@ mod tests {
             assert!(close(row[5], 0.0), "{row:?}");
         }
         assert_eq!(lags, [1.0, 2.0, 3.0, 4.0, 8.0, 12.0, 16.0]);
+    }
+
+    #[test]
+    fn momentum_conservation_ties_the_onsager_coefficients_of_a_binary_mixture() {
+        // Without a drift of the centre of mass, `m_Ar S_Ar = -m_Xe S_Xe`
+        // for the summed displacements `S` of the two species at every
+        // lag, so `m_Ar^2 onsager_Ar_Ar = m_Xe^2 onsager_Xe_Xe = -m_Ar
+        // m_Xe onsager_Ar_Xe` (the binary Onsager relation behind the
+        // single Maxwell-Stefan diffusivity; Krishna and Wesselingh,
+        // Chem. Eng. Sci. 52, 861 (1997)). NVE dynamics of a liquid
+        // argon-xenon mixture, which conserves the zero momentum the
+        // velocities start with.
+        let mut ens = ensemble(&[argon(), xenon()], &[&[96, 32]], 21.0, 120.0, 3);
+        ens.md = true;
+        ens.systems[0].md_skin = Some(MD_SKIN);
+        ens.init_velocities();
+        ens.systems[0].compute_forces();
+        let mut d = Diffusion::new(&ens, 2, 5, 4.0);
+        for _ in 0..200 {
+            ens.systems[0].nve_verlet_step(4.0);
+            d.sample(&mut ens);
+        }
+        let (m_ar, m_xe) = (ens.components[0].mass, ens.components[1].mass);
+        let table = d.table();
+        for r in 0..table.rows() {
+            let [ar_ar, ar_xe, xe_xe] = [4, 5, 6].map(|c| table.columns[c][r]);
+            assert!(ar_ar > 0.0, "lag {r}: no displacement");
+            let scale = m_ar * m_ar * ar_ar;
+            assert_close(m_xe * m_xe * xe_xe / scale, 1.0, 1e-8, "Xe-Xe");
+            assert_close(-m_ar * m_xe * ar_xe / scale, 1.0, 1e-8, "Ar-Xe");
+        }
     }
 }

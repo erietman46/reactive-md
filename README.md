@@ -40,12 +40,16 @@ cargo build --release
 ./target/release/mc [path/to/input.json]   # default: input.json in the working directory
 ```
 
-The input file is the only argument; `examples/` holds one input per use
-case (argon in every ensemble, an argon-xenon mixture, the two Kick
-potentials, NVE molecular dynamics with the Lennard-Jones and the
-Wang-Frenkel potential, NVT molecular dynamics (`md-nvt.json`), the argon-xenon mixture with the hybrid MC/MD
-move, and its shear viscosity (`nemd-viscosity.json`) and thermal
-conductivity (`nemd-tconductivity.json`) by reverse NEMD).
+`.cargo/config.toml` builds for the CPU of the build machine
+(`-C target-cpu=native`), so build on the node type that runs the
+binary (or set `RUSTFLAGS`, e.g. `-C target-cpu=x86-64-v4`, for a
+portable AVX-512 build).
+
+The input file is the only argument. `examples/` holds one input per
+use case: every ensemble, potential and move, molecular dynamics with
+the diffusion sampler and reverse NEMD, the reactions and the CFC
+moves. [examples/README.md](examples/README.md) lists them with what
+each demonstrates and the results it gives.
 
 ### Stopping early and continuing (batch jobs)
 
@@ -62,9 +66,16 @@ its `final_state`, the final coordinates and the stdout report.
   volume move below twice the cut-off, a non-finite energy, any other
   error). The boxes go back to the restart point kept in memory - the
   last trajectory cycle (every `Trajectory.Frequency`-th cycle of each
-  stage; every cycle without a trajectory) - and the run closes with that
-  state; the cycles since are lost to the final state, not to the
-  tables.
+  stage), or without a trajectory the last observed cycle (see below) -
+  and the run closes with that state; the cycles since are lost to the
+  final state, not to the tables.
+
+The run looks at its state only at the *observed* cycles: a samples row,
+a sampler due, a stdout line (every `PrintFrequency` cycles), a
+trajectory frame and the end of a stage. Only there it computes the
+output energies and the coordination virial and runs the blow-up check
+of molecular dynamics, so their cost follows the output frequencies
+rather than the cycles.
 
 The status is the `Status` section that ends the stdout report and the
 root attributes of `output.h5` (`running` while the run writes it); the
@@ -119,8 +130,8 @@ The `NeighborList` block (absent: its defaults):
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` or `FullScan` (no list or grid at all) |
-| `Skin` | see right | the skin of the Verlet lists in Angstrom: a list holds the pairs within the cut-off plus the skin. Molecular dynamics: default 2, a rebuild once a particle is half the skin away from its position at the last rebuild. MonteCarlo: at least `7 sqrt(3) x MaximumDisplacement` (a rebuild after three full-size moves; it follows the adjusted displacement), default that minimum; a larger value widens the list and spaces the rebuilds |
+| `MaxWalkLevel` | `List` | the fastest neighbor walk: `List`, `Grid` (only the cell grid is built) or `FullScan` (no list or grid at all) |
+| `Skin` | see right | the skin of the Verlet lists in Angstrom: a list holds the pairs within the cut-off plus the skin. Molecular dynamics: default 2, a rebuild once a particle is half the skin away from its position at the last rebuild. MonteCarlo: at least `7 sqrt(3) x MaximumDisplacement` (a rebuild once a particle is three full-size moves away from its position at the last rebuild; it follows the adjusted displacement), default that minimum; a larger value widens the list and spaces the rebuilds |
 
 ### Molecular dynamics and MonteCarlo
 
@@ -506,8 +517,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 | File | Content |
 |------|---------|
-| `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `energy_per_particle_box<k>_K` (the potential energy in MD), `virial_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `kinetic_energy_box<k>_K` and `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
-| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `energy_K`, `virial_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle: summed coordination over summed particles), then (MD) `kinetic_energy_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K` (with `-kT LnQ`), `mu_excess_<name>_K`, `mu_ideal_<name>_K`, then `sum_nu_mu_reaction<r>_K` per reaction) |
+| `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `potential_energy_per_particle_box<k>_K`, then (MD) `kinetic_energy_per_particle_box<k>_K`, `total_energy_per_particle_box<k>_K` and `conserved_energy_per_particle_box<k>_K`, then `virial_per_particle_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
+| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `potential_energy_per_particle_K`, `virial_per_particle_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle), then (MD) `kinetic_energy_per_particle_K`, `total_energy_per_particle_K`, `conserved_energy_per_particle_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K` (with `-kT LnQ`), `mu_excess_<name>_K`, `mu_ideal_<name>_K`, then `sum_nu_mu_reaction<r>_K` per reaction) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
@@ -573,6 +584,16 @@ The row tables and the movie stay open during the run behind buffers;
 `output.h5` is created at the start and grows in batches, so a long run
 uses bounded memory and a crash keeps everything appended before it.
 
+Every energy of the outputs and the stdout report is per particle: the
+potential energy (MonteCarlo and molecular dynamics), and in molecular
+dynamics the kinetic, the total (potential plus kinetic) and the
+conserved energy. The conserved energy is the total energy plus the
+kinetic energy the SVR thermostat removed since the start of the run
+(LAMMPS `econserve`): it is the total energy in NVE and stays put in NVT
+as well, so its drift is the error of the integration in either
+ensemble. An averages column per particle is the summed box total over
+the summed particle count, `<E> / <N>`.
+
 The stdout report has the sections:
 
 - `Input`: the input record, as JSON;
@@ -580,9 +601,10 @@ The stdout report has the sections:
 - `Equilibration` and `Production`, each as the stage runs: the line of
   its cycle 0 (the state the stage starts from), then one line per
   `PrintFrequency` cycles and one for a last partial block - the cycle,
-  counted from 0 per stage, then per box the mean density, energy and
-  pressure of those cycles (MD: and the mean temperature; Gibbs: and the
-  mean number of particles);
+  counted from 0 per stage, then per box the mean density, energy per
+  particle (MonteCarlo: the potential energy; MD: the total and the
+  conserved energy) and pressure of the observed cycles of the block (MD:
+  and the mean temperature; Gibbs: and the mean number of particles);
 - `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
   adjusted (MD: the time step throughput);
@@ -617,9 +639,8 @@ The reported temperature of molecular dynamics is `2 Ekin / (3N - 3)`:
 the total momentum is zero and conserved, which takes three degrees of
 freedom. The SVR thermostat draws its kinetic energy from the
 canonical distribution of the same `3N - 3` degrees of freedom; the
-energy it removes is added to the potential plus kinetic energy, so
-the blow-up check of NVT holds that sum as NVE holds the total
-energy.
+energy it removes is added to the potential plus kinetic energy, the
+conserved energy the blow-up check holds in NVT as in NVE.
 
 Molecular dynamics: time in fs, velocities in Angstrom/fs, forces in
 Kelvin/Angstrom, the kinetic energy in Kelvin (`units::kinetic_kelvin`,
@@ -628,10 +649,39 @@ Kelvin/Angstrom, the kinetic energy in Kelvin (`units::kinetic_kelvin`,
 ## Testing
 
 ```sh
-cargo test --all-features        # everything (the pre-push hook)
+cargo test --all-features        # everything (the pre-push hook), about 30 s
 cargo test --test e2e            # the binary on JSON inputs
 cargo test --test memory -- --nocapture   # allocations per move, leaks, peak memory
 ```
+
+The physics checks, each against an exact or textbook result rather
+than a stored number:
+
+- *Thermodynamics of the potentials.* The virial of a box is minus
+  `3V dU/dV`, a finite difference of the energy under a uniform
+  rescale, for every potential, the Kick coordination penalty and an
+  argon-xenon mixture (Allen and Tildesley, Sec. 2.4). The tail
+  corrections of a Lennard-Jones mixture are the textbook integrals
+  (Allen and Tildesley, Eqs. 2.143-2.144), also for one particle added.
+- *Statistical mechanics of the sampling.* Every move samples the
+  Boltzmann distribution of two particles, `P(r) ~ r^2 exp(-beta
+  U(r))`. A dilute Lennard-Jones gas (T* = 2, rho* = 0.04) gives the
+  energy and the compressibility of the virial expansion to second
+  order in the density, with `B2` and `B3` computed from the code's own
+  pair energy (`B3` from the bipolar-coordinate integral, checked on
+  hard spheres; McQuarrie, Ch. 12). The Widom insertions there give
+  `beta mu_ex = 2 B2 rho + 3/2 B3 rho^2`. The ideal-gas limits: the NPT
+  volume, the Gibbs splits, the reaction equilibrium, Widom and `g(r) =
+  1`.
+- *Dynamics.* Velocity Verlet conserves the energy for every potential
+  with forces and a mixture, with an error second order in the time
+  step (twice the step, four times the fluctuation), and reversing the
+  velocities retraces the trajectory to 1e-9 A. The SVR thermostat gives
+  the canonical kinetic-energy distribution. In a binary mixture the
+  conserved momentum ties the Onsager coefficients, `m_A^2 L_AA = m_B^2
+  L_BB = -m_A m_B L_AB` (Krishna and Wesselingh, 1997).
+
+The checks of the implementation, per module:
 
 - Every potential: the kernel against the textbook formula, zero at the
   cut-off, the virial against a finite difference; the force kernels
@@ -668,8 +718,11 @@ cargo test --test memory -- --nocapture   # allocations per move, leaks, peak me
   walk level against the full scan, also in an elongated cuboid box.
 - `tests/e2e/`: every ensemble and potential through the binary,
   molecular dynamics, NEMD, a cuboid box keeping its shape under NPT,
-  the output switches and formats, restarts (from coordinate files and
-  from `output.h5`), bad input.
+  every neighbor walk level and random generator, the regrow, the
+  output switches and formats, restarts (from coordinate files and
+  from `output.h5`), bad input, and every input of `examples/`
+  (shortened). A passing test removes its run folder from the
+  temporary directory; a failing one keeps it.
 - `tests/memory.rs`: the translations allocate nothing, the volume
   moves only their snapshot, no leaks.
 
@@ -685,10 +738,16 @@ cargo bench --bench fortran_comparison -- 5 nvt   # 5 runs of one case
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`:
 argon at liquid density (1024, 2048 particles; 256 in a 40 A box where
-the Verlet list is on) and KickMorse; the molecular dynamics
-benchmarks `forces` (one force pass) and `nve_verlet_step` (one 1 fs
-velocity-Verlet step) run the Lennard-Jones and Wang-Frenkel argon
-workloads. `benches/fortran_comparison.rs`
+the Verlet list is on) and KickMorse. The energies: `epart` (full scan
+and on the walks), `epart_old_new` (the fused old and trial probe of a
+translation), `etot` (full scan and on the walks), `rebuild`. The moves:
+`translation_sweep`, `regrow_sweep`, `hybrid_mc` (Lennard-Jones only),
+`volume_change`, `gibbs_volume_change`, `gibbs_swap`. The samplers:
+`averages`, `widom`, `radial`, `radial_long`, `density_histogram`. The
+molecular dynamics benchmarks `forces` (one force pass),
+`nve_verlet_step` (one 1 fs step) and `nvt_svr_step` (the step and the
+SVR thermostat) run Lennard-Jones, Wang-Frenkel and Morse argon and an
+argon-xenon mixture. `benches/fortran_comparison.rs`
 runs the cases of `examples/fortran-comparison/` with the FORTRAN code
 (`gfortran -O3`, its `Input` generated from the case's `input.json`) and
 with this code at every `NeighborList.MaxWalkLevel`, and tabulates the wall times.
@@ -726,20 +785,20 @@ src/
 └── units.rs           units and their conversions
 tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs, fortran_comparison.rs
-examples/              example inputs; fortran-comparison/ the comparison cases
+examples/              example inputs and their README; fortran-comparison/ the comparison cases
 FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports
 FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment and the CFC moves
-OCTP/                  the OCTP LAMMPS plugin (order-n transport, RDF), a reference to port later
+kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
-.cargo/config.toml     the `cargo clippy-all` alias
+.cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build
 .cargo-husky/hooks/    the pre-commit and pre-push hooks
 ```
 
 ## Design
 
-- **State.** One `System` per box holds its particles (one contiguous
-  `Vec<Particle>`: position, velocity, image, mass, species,
-  coordination), its running energy, its forces (MD), its neighbor
+- **State.** One `System` per box holds its particles (a store with one
+  array per property: position, velocity, image, mass, species,
+  coordination, force), its running energy, its forces (MD), its neighbor
   lists and the moves within it; the `Ensemble` holds the boxes, the
   components, the temperature, the RNG, whether the run is molecular
   dynamics, the moves between boxes, the reactions with the
@@ -758,9 +817,10 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   energy and virial), the second half kick. The neighbor lists hold
   the pairs within the cut-off plus a skin (`NeighborList.Skin`, 2 Å) and rebuild once a
   particle is half the skin away from its position at the last rebuild
-  (its net displacement). A run whose total
+  (its net displacement). A run whose conserved
   energy drifts from its start by more than kT per particle has blown
-  up (far too large a time step) and stops with `Error TimeStep !!!`.
+  up (far too large a time step) and stops with `Error TimeStep !!!`;
+  the check runs at the observed cycles.
 - **NEMD.** The method acts once per production time step, after the
   integrator (as LAMMPS applies `fix viscosity` and `fix ehex` at the
   end of a step); the profile is sampled after it. The eHEX position
@@ -786,9 +846,16 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   the box, so a rejected one keeps the list), and a list whose sphere covers too
   much of the box is not built. The start and end energy checks use the
   full scan.
-- **Positions.** Positions stay in the primary box; every particle
-  counts its box crossings (`image`), so the unwrapped trajectory is
-  exact.
+- **Positions.** A position is stored as a 64-bit fixed-point fraction
+  of each box edge (2^64 lattice points per edge, finer than `f64`), so
+  it always lies in the primary box: a time step wraps by the overflow
+  of the integer addition, and every distance between two particles (or
+  a particle and a probe) takes the minimum image as their wrapping
+  difference read as signed, both without a branch (as
+  MINT32, Lee, J. Chem. Inf. Model. 66, 4645 (2026), with 32 bits on
+  GPUs). A volume move keeps the fractions, so the positions scale with
+  the box exactly. Every particle counts its box crossings (`image`), so
+  the unwrapped trajectory is exact.
 - **Random numbers.** MT19937 (the default `RandomGenerator`) replaces
   the FORTRAN generators with the same draw order (and the ten initial
   draws of `ran_uniform.f`), so a seed reproduces a run.

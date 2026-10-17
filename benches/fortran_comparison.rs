@@ -30,7 +30,7 @@
 //! a small step against the cut-off, so the Verlet list is *on* for
 //! the whole run: its radius `Rlist = Rcut + 2 x skin + sqrt(3) x
 //! 0.05 sigma = 3.1 sigma` covers ~12% of the box, far below the
-//! `MAX_LIST_FRACTION` self-off threshold of 40%. The run length is
+//! `MAX_LIST_FRACTION` self-off threshold of 51%. The run length is
 //! 1250 cycles (250 equilibration + 1000 production) with the step
 //! sizes fixed (`AdjustMoveSizes: false`, like the FORTRAN code) and
 //! `NeighborList.MaxWalkLevel: List` - the input files ship the production
@@ -49,8 +49,8 @@
 //!   the apples-to-apples comparison with the FORTRAN code, the
 //!   quality of the port's kernels.
 //! - `Grid` - the port with `NeighborList.MaxWalkLevel: Grid`: the cell-grid
-//!   stencil serves the probes and the whole-box energies; the
-//!   list is built but never walked. The chain hops of the stencil
+//!   stencil serves the probes and the whole-box energies; no list
+//!   is filled. The chain hops of the stencil
 //!   cost more per candidate than the list gather.
 //! - `List` - the port with `NeighborList.MaxWalkLevel: List`: the Verlet-list
 //!   gather - the full acceleration.

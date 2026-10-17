@@ -54,6 +54,7 @@
 
 use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
+use crate::simulation::Stage;
 use crate::simulation::status::RunEnd;
 use crate::system::{Configuration, Ensemble};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
@@ -67,8 +68,25 @@ pub const BATCH: usize = 1 << 16;
 /// The name of the HDF5 output.
 pub const H5_FILE: &str = "output.h5";
 
-/// The stages of a run, each a group of `output.h5`.
-const STAGES: [&str; 2] = ["equilibration", "production"];
+/// The stages of a run, each a group of `output.h5`, in the order of
+/// their `trajectory` offsets.
+const STAGES: [Stage; 2] = [Stage::Equilibration, Stage::Production];
+
+/// The per-particle datasets of a state, one per axis: the positions,
+/// the images and (molecular dynamics) the velocities. The restart
+/// reads the same names back (`crate::io::h5`).
+pub(crate) const POSITIONS: [&str; 3] = ["x_A", "y_A", "z_A"];
+pub(crate) const IMAGES: [&str; 3] = ["image_x", "image_y", "image_z"];
+pub(crate) const VELOCITIES: [&str; 3] = ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"];
+
+/// A new buffered file at `path`.
+///
+/// # Panics
+///
+/// If the file cannot be created.
+fn create_file(path: &str) -> BufWriter<File> {
+    BufWriter::new(File::create(path).unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}")))
+}
 
 /// The CSV file of the table `path` (`<stage>/<name>`): `<name>.<stage>.csv`.
 fn csv_path(path: &str) -> String {
@@ -254,10 +272,7 @@ impl Output {
             .map(|(name, header)| {
                 let csv = spec.csv.then(|| {
                     let path = csv_path(name);
-                    let mut f = BufWriter::new(
-                        File::create(&path)
-                            .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}")),
-                    );
+                    let mut f = create_file(&path);
                     writeln!(f, "{}", header.csv_header())
                         .unwrap_or_else(|e| panic!("Error Writing {path} !!! {e}"));
                     f
@@ -307,6 +322,7 @@ impl Output {
 
         // Every stage group exists, so the end-of-stage tables find it.
         for (s, stage) in STAGES.into_iter().enumerate() {
+            let stage = stage.name();
             let mut st = builder.create_group(stage);
             for (table, header) in &spec.tables {
                 let Some(name) = table.strip_prefix(stage).and_then(|t| t.strip_prefix('/')) else {
@@ -393,7 +409,7 @@ impl Output {
     /// # Panics
     ///
     /// If writing fails.
-    pub fn trajectory_frame(&mut self, ens: &Ensemble, stage: &str, cycle: usize) {
+    pub fn trajectory_frame(&mut self, ens: &Ensemble, stage: Stage, cycle: usize) {
         if let Some((movies, unwrapped)) = &mut self.movie {
             for (sys, movie) in ens.systems.iter().zip(movies) {
                 let bl = sys.box_.length();
@@ -404,7 +420,7 @@ impl Output {
                         if *unwrapped {
                             p.unwrapped(bl)
                         } else {
-                            p.position
+                            p.position()
                         }
                     })
                     .collect();
@@ -415,31 +431,28 @@ impl Output {
             }
         }
         if let Some(h5) = &mut self.h5 {
-            let s = STAGES
-                .iter()
-                .position(|&s| s == stage)
-                .unwrap_or_else(|| panic!("{stage} is not a stage"));
+            let s = STAGES.iter().position(|&s| s == stage).expect("a stage");
             let start = h5.trajectory[s].expect("the trajectory is on");
             for sys in &ens.systems {
                 let first = start + sys.id * TRAJECTORY.len();
                 h5.push(first + TRAJ_CYCLE, cycle as f64);
-                for (k, &l) in sys.box_.length().iter().enumerate() {
+                for (k, l) in sys.box_.length().into_iter().enumerate() {
                     h5.push(first + TRAJ_BOX + k, l);
                 }
                 h5.push(first + TRAJ_PARTICLES, sys.npart() as f64);
                 for k in 0..3 {
                     h5.extend(
                         first + TRAJ_POSITION + k,
-                        sys.particles.iter().map(|p| p.position[k]),
+                        sys.particles.iter().map(|p| p.position()[k]),
                     );
                     h5.extend(
                         first + TRAJ_IMAGE + k,
-                        sys.particles.iter().map(|p| f64::from(p.image[k])),
+                        sys.particles.iter().map(|p| p.image()[k] as f64),
                     );
                 }
                 h5.extend(
                     first + TRAJ_SPECIES,
-                    sys.particles.iter().map(|p| p.species as f64),
+                    sys.particles.iter().map(|p| p.species() as f64),
                 );
             }
             h5.flush_if_full();
@@ -474,9 +487,7 @@ impl Output {
         if self.csv {
             for (name, table) in tables {
                 let path = csv_path(name);
-                let mut f = BufWriter::new(
-                    File::create(&path).unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}")),
-                );
+                let mut f = create_file(&path);
                 table
                     .write_csv(&mut f)
                     .unwrap_or_else(|e| panic!("Error Writing {path} !!! {e}"));
@@ -503,14 +514,13 @@ impl Output {
                     for ((column, values), &integer) in
                         table.names.iter().zip(&table.columns).zip(&table.integers)
                     {
-                        root.create_dataset(&format!("{name}/{column}"), |b| {
-                            if integer {
-                                let v: Vec<i64> = values.iter().map(|&x| x as i64).collect();
-                                b.with_i64_data(&v);
-                            } else {
-                                b.with_f64_data(values);
-                            }
-                        })?;
+                        let path = format!("{name}/{column}");
+                        if integer {
+                            let v: Vec<i64> = values.iter().map(|&x| x as i64).collect();
+                            write_i64(&root, &path, &v)?;
+                        } else {
+                            write_f64(&root, &path, values)?;
+                        }
                     }
                 }
                 h5.file.close()
@@ -539,39 +549,44 @@ fn write_state(
         drop(group);
         let names: Vec<&str> = particles
             .iter()
-            .map(|p| state.names[p.species].as_str())
+            .map(|p| state.names[p.species()].as_str())
             .collect();
         root.create_dataset(&format!("{path}/name"), |b| {
             b.with_vlen_strings(&names);
         })?;
-        for (k, name) in ["x_A", "y_A", "z_A"].iter().enumerate() {
-            let x: Vec<f64> = particles.iter().map(|p| p.position[k]).collect();
-            root.create_dataset(&format!("{path}/{name}"), |b| {
-                b.with_f64_data(&x);
-            })?;
+        for (k, name) in POSITIONS.into_iter().enumerate() {
+            let x: Vec<f64> = particles.iter().map(|p| p.position()[k]).collect();
+            write_f64(root, &format!("{path}/{name}"), &x)?;
         }
-        for (k, name) in ["image_x", "image_y", "image_z"].iter().enumerate() {
-            let image: Vec<i64> = particles.iter().map(|p| i64::from(p.image[k])).collect();
-            root.create_dataset(&format!("{path}/{name}"), |b| {
-                b.with_i64_data(&image);
-            })?;
+        for (k, name) in IMAGES.into_iter().enumerate() {
+            let image: Vec<i64> = particles.iter().map(|p| p.image()[k] as i64).collect();
+            write_i64(root, &format!("{path}/{name}"), &image)?;
         }
-        let species: Vec<i64> = particles.iter().map(|p| p.species as i64).collect();
-        root.create_dataset(&format!("{path}/species"), |b| {
-            b.with_i64_data(&species);
-        })?;
+        let species: Vec<i64> = particles.iter().map(|p| p.species() as i64).collect();
+        write_i64(root, &format!("{path}/species"), &species)?;
         if state.md {
-            for (k, name) in ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"]
-                .iter()
-                .enumerate()
-            {
-                let v: Vec<f64> = particles.iter().map(|p| p.velocity[k]).collect();
-                root.create_dataset(&format!("{path}/{name}"), |b| {
-                    b.with_f64_data(&v);
-                })?;
+            for (k, name) in VELOCITIES.into_iter().enumerate() {
+                let v: Vec<f64> = particles.iter().map(|p| p.velocity()[k]).collect();
+                write_f64(root, &format!("{path}/{name}"), &v)?;
             }
         }
     }
+    Ok(())
+}
+
+/// Write `values` as the dataset `path`.
+fn write_f64(root: &hdf5_pure::Group, path: &str, values: &[f64]) -> Result<(), hdf5_pure::Error> {
+    root.create_dataset(path, |b| {
+        b.with_f64_data(values);
+    })?;
+    Ok(())
+}
+
+/// Write the integers `values` as the dataset `path`.
+fn write_i64(root: &hdf5_pure::Group, path: &str, values: &[i64]) -> Result<(), hdf5_pure::Error> {
+    root.create_dataset(path, |b| {
+        b.with_i64_data(values);
+    })?;
     Ok(())
 }
 
@@ -617,9 +632,7 @@ fn write_final_coordination(
             ("coordination_full", &full),
             ("coordination_diff", &diff),
         ] {
-            root.create_dataset(&format!("{path}/{name}"), |b| {
-                b.with_f64_data(values);
-            })?;
+            write_f64(root, &format!("{path}/{name}"), values)?;
         }
     }
     Ok(())
@@ -637,7 +650,7 @@ struct State {
 impl State {
     fn of(ens: &Ensemble) -> State {
         State {
-            names: ens.components.iter().map(|c| c.name.clone()).collect(),
+            names: ens.component_names(),
             md: ens.md,
             configuration: ens.configuration(),
         }
@@ -651,7 +664,11 @@ impl State {
 /// If a file cannot be written.
 pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
     for sys in &ens.systems {
-        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position).collect();
+        let positions: Vec<[f64; 3]> = sys
+            .particles
+            .iter()
+            .map(crate::system::ParticleRef::position)
+            .collect();
         let names = ens.particle_names(sys);
         let path = coord_file(file, sys.id, ens.nbox());
         crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)
@@ -689,7 +706,7 @@ mod tests {
             input_json: String::new(),
         };
         let mut output = Output::create(&spec, &ens);
-        output.trajectory_frame(&ens, "production", 0);
+        output.trajectory_frame(&ens, Stage::Production, 0);
         drop(output);
         for (b, npart) in [(0, 4), (1, 2)] {
             let file = coord_file(&path, b, 2);

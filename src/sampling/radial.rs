@@ -6,7 +6,8 @@
 
 use crate::io::table::Table;
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
-use crate::system::{Ensemble, distance};
+use crate::sampling::Sampler;
+use crate::system::{Ensemble, fixed_distance2};
 
 /// The number of bin edges: `RADIAL_EDGES - 1` bins cover the range (`Maxx`).
 pub const RADIAL_EDGES: usize = 500;
@@ -32,11 +33,6 @@ pub struct Radial {
 }
 
 impl Radial {
-    /// The range of the histogram.
-    pub fn range(&self) -> RadialRange {
-        self.range
-    }
-
     /// The histogram of box 1 of `ens` over `range`.
     pub fn new(ens: &Ensemble, range: RadialRange) -> Radial {
         let sys = &ens.systems[0];
@@ -51,28 +47,6 @@ impl Radial {
             hist: vec![0.0; RADIAL_EDGES],
             samples: 0.0,
         }
-    }
-
-    /// Add every pair distance of box 1 within the range.
-    pub fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
-        self.samples += weight;
-        let mode = match self.range {
-            RadialRange::Cutoff => {
-                let delta = ens.systems[0].translation.max_step;
-                ens.systems[0].ensure_neighbor_list(delta);
-                WalkMode::Auto
-            }
-            RadialRange::HalfBox => WalkMode::FullScan,
-        };
-        let sys = &ens.systems[0];
-        let bl = sys.box_.length();
-        walk_pairs!(sys, mode, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            let r = distance(pi.position, pj.position, bl);
-            if r < self.rmax {
-                self.hist[(r * self.inv_bin) as usize] += 2.0 * weight;
-            }
-        });
     }
 
     /// One row per bin: `r_A` (the bin centre) and `g`, normalized with
@@ -96,9 +70,48 @@ impl Radial {
     }
 }
 
+impl Sampler for Radial {
+    /// Add every pair distance of box 1 within the range.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
+        self.samples += weight;
+        let mode = match self.range {
+            RadialRange::Cutoff => {
+                let delta = ens.systems[0].translation.max_step;
+                ens.systems[0].ensure_neighbor_list(delta);
+                WalkMode::Auto
+            }
+            RadialRange::HalfBox => WalkMode::FullScan,
+        };
+        let sys = &ens.systems[0];
+        let s = sys.particles.spacing();
+        // The candidates beyond the range (with a margin over the rounding
+        // of rmax^2) skip the square root; the exact test follows it.
+        let rmax2 = self.rmax * self.rmax * (1.0 + 1e-9);
+        walk_pairs!(sys, mode, ListKind::Pair, 1.0, |i, j, pi, pj| {
+            let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
+            if r2 < rmax2 {
+                let r = r2.sqrt();
+                if r < self.rmax {
+                    self.hist[(r * self.inv_bin) as usize] += 2.0 * weight;
+                }
+            }
+        });
+    }
+
+    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        let name = match self.range {
+            RadialRange::Cutoff => "radial",
+            RadialRange::HalfBox => "radial_long",
+        };
+        vec![(name, self.table(ens))]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::distance;
     use crate::system::testing::{argon, ensemble, jitter, liquid_box, lj};
     use rand_mt::Mt;
 
@@ -119,8 +132,11 @@ mod tests {
             (RadialRange::HalfBox, 3.0, true),
         ] {
             let mut ens = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
-            ens.systems[0].particles[0].position = [1.0; 3];
-            ens.systems[0].particles[1].position = [1.0 + r, 1.0, 1.0];
+            ens.systems[0].particles.get_mut(0).set_position([1.0; 3]);
+            ens.systems[0]
+                .particles
+                .get_mut(1)
+                .set_position([1.0 + r, 1.0, 1.0]);
             let mut radial = Radial::new(&ens, range);
             radial.sample(&mut ens);
             if counted {
@@ -163,8 +179,8 @@ mod tests {
             for i in 0..npart {
                 for j in i + 1..npart {
                     if distance(
-                        sys.particles[i].position,
-                        sys.particles[j].position,
+                        sys.particles.get(i).position(),
+                        sys.particles.get(j).position(),
                         [box_len; 3],
                     ) < 8.5
                     {

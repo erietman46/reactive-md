@@ -5,6 +5,7 @@
 
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
+use crate::sampling::Sampler;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 
@@ -23,38 +24,6 @@ impl Widom {
             blocks: (0..ens.nbox())
                 .map(|_| Blocks::new(1 + 3 * ens.components.len()))
                 .collect(),
-        }
-    }
-
-    /// Test-insert into every box as many molecules of each component
-    /// as the run holds of it (over all boxes) and add the mean
-    /// insertion weights.
-    pub fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
-        for b in 0..ens.nbox() {
-            let delta = ens.systems[b].translation.max_step;
-            ens.systems[b].ensure_neighbor_list(delta);
-            let mut values = vec![ens.systems[b].box_.volume()];
-            for s in 0..ens.components.len() {
-                let mut weights = 0.0;
-                let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
-                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
-                for _ in 0..inserts {
-                    let position = ens.random_position(b);
-                    let sys = &mut ens.systems[b];
-                    let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
-                    let (dcoord, _) = sys.coordination_trial_insert(position);
-                    sys.coordination_restore();
-                    weights += sys.box_.volume() / (sys.npart_of_species(s) + 1) as f64
-                        * (-ens.beta * (u + dcoord + tail)).exp();
-                }
-                values.extend([
-                    weights,
-                    inserts as f64,
-                    ens.systems[b].npart_of_species(s) as f64,
-                ]);
-            }
-            self.blocks[b].add_weighted(&values, weight);
         }
     }
 
@@ -101,6 +70,43 @@ impl Widom {
     }
 }
 
+impl Sampler for Widom {
+    /// Test-insert into every box as many molecules of each component
+    /// as the run holds of it (over all boxes) and add the mean
+    /// insertion weights.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
+        for b in 0..ens.nbox() {
+            let delta = ens.systems[b].translation.max_step;
+            ens.systems[b].ensure_neighbor_list(delta);
+            let mut values = vec![ens.systems[b].box_.volume()];
+            for s in 0..ens.components.len() {
+                let mut weights = 0.0;
+                let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
+                let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
+                // The trial insertions are never kept, so the count of the
+                // species in the box holds for all of them.
+                let in_box = ens.systems[b].npart_of_species(s);
+                for _ in 0..inserts {
+                    let position = ens.random_position(b);
+                    let sys = &mut ens.systems[b];
+                    let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
+                    let (dcoord, _) = sys.coordination_trial_insert(position);
+                    sys.coordination_restore();
+                    weights += sys.box_.volume() / (in_box + 1) as f64
+                        * (-ens.beta * (u + dcoord + tail)).exp();
+                }
+                values.extend([weights, inserts as f64, in_box as f64]);
+            }
+            self.blocks[b].add_weighted(&values, weight);
+        }
+    }
+
+    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        vec![("widom", self.table(ens))]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +144,50 @@ mod tests {
         assert!(
             (excess - expected).abs() < 1e-3 * expected,
             "excess {excess} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn widom_insertions_give_the_excess_chemical_potential_of_a_dilute_gas() {
+        // To second order in the density, `beta mu_ex = 2 B2 rho + 3/2
+        // B3 rho^2` (from `beta A_ex / N = B2 rho + B3 rho^2 / 2`;
+        // McQuarrie, Ch. 12), over the code's own Lennard-Jones energy at
+        // T* = 2, rho* = 0.04. The table's excess also holds the
+        // finite-size term `kT ln((N + 1) / N)` of the insertion (see the
+        // ideal gas above).
+        use crate::system::testing::{jitter, virial_coefficients};
+        use rand_mt::Mt;
+        let (temp, rho, npart) = (2.0, 0.04, 200);
+        let pair = ensemble(&[lj()], &[&[0]], 10.0, temp, 1);
+        let u = |r: f64| {
+            pair.systems[0]
+                .pair_potentials
+                .pair(0, 0)
+                .virial_energy(r * r)
+                .1
+        };
+        let (b2, b3) = virial_coefficients(&u, 1.0 / temp, 2.5);
+        let n = npart as f64;
+        let expected = temp * (2.0 * b2 * rho + 1.5 * b3 * rho * rho + ((n + 1.0) / n).ln());
+
+        let box_len = (n / rho).cbrt();
+        let mut ens = ensemble(&[lj()], &[&[npart]], box_len, temp, 5);
+        jitter(&mut ens, &mut Mt::new(2), box_len);
+        ens.systems[0].translation.max_step = 2.0;
+        let mut w = Widom::new(&ens);
+        for cycle in 0..3_000 {
+            for _ in 0..npart {
+                ens.translation();
+            }
+            if cycle >= 200 && cycle % 5 == 0 {
+                w.sample(&mut ens);
+            }
+        }
+        let excess = w.table(&ens).columns[2][0];
+        // B2 alone is 9% off; the run is within 1%.
+        assert!(
+            (excess / expected - 1.0).abs() < 0.03,
+            "mu_ex {excess} K vs {expected} K"
         );
     }
 }

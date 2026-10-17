@@ -15,12 +15,16 @@
 //!   the accepted volume moves since the rebuild) is at least
 //!   `radius - 2 * threshold`. [`System::ensure_neighbor_list`] rebuilds
 //!   when the budget is spent or the grid is dirty.
-//! - **Events.** An accepted displacement adds its length to the
-//!   particle's drift counter; a time step of a molecular dynamics run
-//!   sets every counter to the net displacement since the rebuild; an accepted volume move scales the budget
-//!   by its linear scale and keeps list and grid; an insertion, removal or
-//!   relocation (a regrow) dirties the index-based list and updates the
-//!   grid in O(1).
+//! - **Events.** An accepted displacement (a translation, a time step of
+//!   the hybrid move) sets the particle's drift counter to its net
+//!   displacement from its reference position: its position at the
+//!   rebuild, or at its insertion or relocation since. A time step of a
+//!   molecular dynamics run sets the largest counter at once, to the
+//!   largest net displacement of all particles from their positions at
+//!   the rebuild. An
+//!   accepted volume move scales the budget by its linear scale and keeps
+//!   list and grid; an insertion, removal or relocation (a regrow)
+//!   dirties the index-based list and updates the grid in O(1).
 //! - **Self-off.** A list whose sphere covers more than
 //!   [`MAX_LIST_FRACTION`] of the box is not built (the walks fall back
 //!   to the full scan); a grid stencil covering more than
@@ -34,6 +38,7 @@
 //! radial histograms are kernels handed to these walks.
 //! `maintenance.rs` builds and updates the structures.
 
+use crate::system::Fixed;
 #[cfg(doc)]
 use crate::system::System;
 
@@ -50,12 +55,16 @@ pub(crate) use walk::{for_each_stencil_cell, for_each_stencil_particle, walk_pai
 const SQRT_3: f64 = 1.732_050_807_568_877_2;
 
 /// The largest fraction of the box volume the list sphere may cover;
-/// beyond it the list is not built.
-pub const MAX_LIST_FRACTION: f64 = 0.4;
+/// beyond it the list is not built. The sphere covers at most `pi / 6`
+/// (radius half the shortest edge); a cubic box near that cap squeezes
+/// the rebuild threshold of the translations, and the full scan wins.
+pub const MAX_LIST_FRACTION: f64 = 0.51;
 
 /// The largest fraction of the box volume the grid stencil may cover;
 /// beyond it the contiguous full scan is faster than the chain walk.
-pub const MAX_STENCIL_FRACTION: f64 = 0.6;
+/// The stencil spans 5 cells per axis, so a cubic box covers `(5 /
+/// nc)^3`: 36.4% at 7 cells per axis, 57.9% at 6.
+pub const MAX_STENCIL_FRACTION: f64 = 0.5;
 
 /// The list skin in Angstrom of a molecular dynamics run: the list
 /// radius is the cut-off plus the skin (see [`VerletList::md_policy`]).
@@ -73,8 +82,12 @@ pub struct VerletList {
     /// `neighbors[offsets[i]..offsets[i + 1]]`, in cell-sorted order.
     pub(crate) neighbors: Vec<u32>,
     pub(crate) offsets: Vec<u32>,
-    /// The accumulated |delta r| of the accepted moves per particle
-    /// since the rebuild, and its maximum.
+    /// The drift counter per particle, its net displacement from its
+    /// reference position (see `rebuild_positions`) at its last accepted
+    /// move, and the largest counter since the rebuild, which accepted
+    /// moves never lower between rebuilds. A molecular dynamics run sets
+    /// only the largest counter, to the largest net displacement of the
+    /// current positions.
     pub(crate) displacement_since_rebuild: Vec<f64>,
     pub(crate) displacement_max: f64,
     /// The net linear scale of the accepted volume moves since the
@@ -105,9 +118,11 @@ pub struct VerletList {
     pub(crate) cell_next: Vec<i32>,
     pub(crate) cell_prev: Vec<i32>,
     pub(crate) particle_cell: Vec<u32>,
-    /// The positions at the rebuild in SoA layout: the reference of the
-    /// net displacements of a molecular dynamics run.
-    rebuild_positions: Vec<f64>,
+    /// The reference position of every particle as a lattice point: its
+    /// position at the rebuild, or at its insertion or relocation since.
+    /// A volume move keeps the lattice points, so the drift counters
+    /// measure from it at the current spacing.
+    rebuild_positions: Vec<[Fixed; 3]>,
 }
 
 impl Default for VerletList {
@@ -148,6 +163,13 @@ impl VerletList {
         self.skin_budget() >= self.radius - 2.0 * self.threshold
     }
 
+    /// Whether the last rebuild filled the list: a filled list has an
+    /// offset per particle plus one, a grid-only rebuild (the `Grid`
+    /// cap) none.
+    pub(crate) fn filled(&self) -> bool {
+        !self.offsets.is_empty()
+    }
+
     /// Whether every pair within `cutoff` of the configuration rescaled
     /// by `scale` is a candidate.
     pub(crate) fn covers(&self, scale: f64, cutoff: f64) -> bool {
@@ -173,14 +195,11 @@ impl VerletList {
         self.grid_valid && self.stencil_pays()
     }
 
-    /// The cell coordinates of `position` in a box of edges `bl`.
+    /// The cell coordinates of the lattice point `q`: the high bits of
+    /// `q nc` (exact, always in `[0, nc)`, no branch).
     #[inline]
-    pub(crate) fn cell_coords(&self, position: [f64; 3], bl: [f64; 3]) -> [isize; 3] {
-        // The clamp guards the rounding at the upper box edge.
-        std::array::from_fn(|k| {
-            let nc = self.cell_nc[k];
-            ((position[k] * nc as f64 / bl[k]).floor() as isize).clamp(0, nc as isize - 1)
-        })
+    pub(crate) fn cell_coords(&self, q: [Fixed; 3]) -> [isize; 3] {
+        std::array::from_fn(|k| ((q[k] as u128 * self.cell_nc[k] as u128) >> Fixed::BITS) as isize)
     }
 
     /// The flat index of the cell `[x, y, z]`.
@@ -190,10 +209,10 @@ impl VerletList {
         ((x * ny + y) * nz + z) as usize
     }
 
-    /// The flat cell index of `position` in a box of edges `bl`.
+    /// The flat cell index of the lattice point `q`.
     #[inline]
-    pub(crate) fn cell_index(&self, position: [f64; 3], bl: [f64; 3]) -> usize {
-        self.flat_cell(self.cell_coords(position, bl))
+    pub(crate) fn cell_index(&self, q: [Fixed; 3]) -> usize {
+        self.flat_cell(self.cell_coords(q))
     }
 
     /// The neighbors of particle `index`.

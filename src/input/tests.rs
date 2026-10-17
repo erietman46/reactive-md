@@ -730,6 +730,42 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
 }
 
 #[test]
+fn the_regrow_runs_when_its_block_is_present() {
+    let ens = crate::simulation::build_ensemble(&settings(NVT), 1);
+    assert_eq!(ens.systems[0].regrow.weight, 0.0);
+    let regrow = r#"{ "Systems": [ { "Regrow": { "Probability": 0.25 } } ] }"#;
+    let s = settings(&nvt_with(regrow));
+    let ens = crate::simulation::build_ensemble(&s, 1);
+    assert_eq!(ens.systems[0].regrow.weight, 0.25);
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert_eq!(
+        record["Systems"][0]["Regrow"],
+        serde_json::json!({ "Probability": 0.25 })
+    );
+    // The default weight is 1.
+    let s = settings(&nvt_with(r#"{ "Systems": [ { "Regrow": {} } ] }"#));
+    assert_eq!(
+        crate::simulation::build_ensemble(&s, 1).systems[0]
+            .regrow
+            .weight,
+        1.0
+    );
+    expect_error(
+        &nvt_with(r#"{ "Systems": [ { "Regrow": { "Probability": -1.0 } } ] }"#),
+        "Error Regrow.Probability !!! Must not be negative",
+    );
+    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
+    merge(
+        &mut md,
+        &serde_json::from_str::<serde_json::Value>(regrow).unwrap(),
+    );
+    expect_error(
+        &md.to_string(),
+        "Error Regrow !!! Molecular dynamics runs no trial moves",
+    );
+}
+
+#[test]
 fn the_hybrid_move_runs_when_its_block_is_present() {
     let record: serde_json::Value = serde_json::from_str(&settings(NVT).input.record(1)).unwrap();
     assert!(record["Systems"][0].get("HybridMC").is_none());
@@ -759,48 +795,28 @@ fn the_hybrid_move_runs_when_its_block_is_present() {
 
 #[test]
 fn example_inputs_validate() {
-    for (name, text) in [
-        ("nvt", include_str!("../../examples/nvt.json")),
-        ("npt", include_str!("../../examples/npt.json")),
-        ("gibbs", include_str!("../../examples/gibbs.json")),
-        ("mixture", include_str!("../../examples/mixture.json")),
-        ("kick-morse", include_str!("../../examples/kick-morse.json")),
-        ("kick-wf", include_str!("../../examples/kick-wf.json")),
-        ("md-nve", include_str!("../../examples/md-nve.json")),
-        ("md-nve-wf", include_str!("../../examples/md-nve-wf.json")),
-        ("md-nvt", include_str!("../../examples/md-nvt.json")),
-        (
-            "hybrid-mixture",
-            include_str!("../../examples/hybrid-mixture.json"),
-        ),
-        (
-            "nemd-viscosity",
-            include_str!("../../examples/nemd-viscosity.json"),
-        ),
-        (
-            "nemd-tconductivity",
-            include_str!("../../examples/nemd-tconductivity.json"),
-        ),
-        (
-            "reaction-gibbs",
-            include_str!("../../examples/reaction-gibbs.json"),
-        ),
-        (
-            "cfc-gibbs-lj",
-            include_str!("../../examples/cfc-gibbs-lj.json"),
-        ),
-        ("cfc-npt-lj", include_str!("../../examples/cfc-npt-lj.json")),
-        (
-            "npt-methane",
-            include_str!("../../examples/npt-methane.json"),
-        ),
-        (
-            "cfc-npt-lj-dense",
-            include_str!("../../examples/cfc-npt-lj-dense.json"),
-        ),
-    ] {
+    // Every input under examples/, the FORTRAN comparison inputs included.
+    fn inputs(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                inputs(&path, found);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    inputs(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples"),
+        &mut found,
+    );
+    assert!(found.len() > 20, "{} examples", found.len());
+    for path in found {
+        let name = path.display();
+        let text = std::fs::read_to_string(&path).unwrap();
         let input: SimulationInput =
-            serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
         input
             .into_settings()
             .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -958,6 +974,14 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
         (
             r#"{ "CFC": { "Fractionals": [ { "LambdaBins": 2 } ] } }"#,
             "Error LambdaBins !!! At least 3",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "MaximumLambdaChange": 0.0 } ] } }"#,
+            "Error MaximumLambdaChange !!! Must lie in (0, 1]",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "MaximumLambdaChange": 1.5 } ] } }"#,
+            "Error MaximumLambdaChange !!! Must lie in (0, 1]",
         ),
         (
             r#"{ "CFC": { "SwapChange": { "SwapSwitch": 0.8 } } }"#,

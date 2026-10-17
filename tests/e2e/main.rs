@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod examples;
 mod mc;
 mod md;
 mod nemd;
@@ -97,10 +98,19 @@ fn mc(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// A finished run: its directory and its stdout.
+/// A finished run: its directory and its stdout. The directory goes
+/// with the run, unless a failing test drops it (kept to look at).
 struct Run {
     dir: PathBuf,
     stdout: String,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
 }
 
 /// Run `input` in a fresh directory `name`; it must succeed with an
@@ -126,7 +136,7 @@ fn run_in(dir: PathBuf, input: &Value) -> Run {
     );
     let run = Run { dir, stdout };
     for diff in run
-        .report_row("energy_diff_percent")
+        .report_row("potential_energy_diff_percent")
         .into_iter()
         .chain(run.report_row("virial_diff_percent"))
     {
@@ -145,6 +155,7 @@ fn run_failing(name: &str, text: &str, args: &[&str]) -> String {
     std::fs::write(dir.join("input.json"), text).unwrap();
     let out = mc(&dir, args);
     assert!(!out.status.success(), "{name} must fail");
+    let _ = std::fs::remove_dir_all(&dir);
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 

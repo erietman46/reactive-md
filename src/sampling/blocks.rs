@@ -47,7 +47,8 @@ impl Blocks {
     }
 
     /// Add one sample: its `len` values.
-    pub fn add(&mut self, values: &[f64]) {
+    #[cfg(test)]
+    fn add(&mut self, values: &[f64]) {
         self.add_weighted(values, 1.0);
     }
 
@@ -77,9 +78,7 @@ impl Blocks {
         while let (Some(mut a), Some(b)) = (pairs.next(), pairs.next()) {
             a.0 += b.0;
             a.1 += b.1;
-            for (x, y) in a.2.iter_mut().zip(&b.2) {
-                *x += y;
-            }
+            add_into(&mut a.2, &b.2);
             self.bins.push(a);
         }
         self.width *= 2;
@@ -92,9 +91,7 @@ impl Blocks {
         let mut count = 0.0;
         for (_, w, s) in &self.bins {
             count += w;
-            for (x, y) in sums.iter_mut().zip(s) {
-                *x += y;
-            }
+            add_into(&mut sums, s);
         }
         (count, sums)
     }
@@ -110,9 +107,7 @@ impl Blocks {
         for (n, w, s) in &self.bins {
             let (count, sums) = &mut blocks[start * NUMBER_OF_BLOCKS / total];
             *count += *w;
-            for (x, y) in sums.iter_mut().zip(s) {
-                *x += y;
-            }
+            add_into(sums, s);
             start += n;
         }
         blocks.retain(|b| b.0 > 0.0);
@@ -120,13 +115,17 @@ impl Blocks {
     }
 }
 
+/// Add `values` to `sums` element by element.
+fn add_into(sums: &mut [f64], values: &[f64]) {
+    for (sum, x) in sums.iter_mut().zip(values) {
+        *sum += x;
+    }
+}
+
 /// The values `f(count, sums)` of a stage and their uncertainty: `f`
 /// of the whole stage, and per value the [`standard_error`] of `f` over
 /// the blocks.
-pub fn mean_and_error(
-    blocks: &Blocks,
-    f: impl Fn(f64, &[f64]) -> Vec<f64>,
-) -> (Vec<f64>, Vec<f64>) {
+fn mean_and_error(blocks: &Blocks, f: impl Fn(f64, &[f64]) -> Vec<f64>) -> (Vec<f64>, Vec<f64>) {
     let (count, sums) = blocks.total();
     let mean = f(count, &sums);
     let per_block: Vec<Vec<f64>> = blocks.blocks().iter().map(|(n, s)| f(*n, s)).collect();
@@ -138,7 +137,7 @@ pub fn mean_and_error(
 
 /// The table of columns `names` (`box` first) with two rows per box,
 /// `statistic` `mean` and `std`: the 1-based box and the
-/// [`mean_and_error`] of `f` over the box's `blocks`.
+/// `mean_and_error` of `f` over the box's `blocks`.
 pub fn box_statistics_table(
     names: &[String],
     blocks: &[Blocks],
@@ -157,7 +156,7 @@ pub fn box_statistics_table(
 /// The standard error of the mean of the block values `values`:
 /// `s / sqrt(n)`, `s` their sample standard deviation; NaN for fewer
 /// than two blocks.
-pub fn standard_error(values: &[f64]) -> f64 {
+fn standard_error(values: &[f64]) -> f64 {
     let n = values.len() as f64;
     if values.len() < 2 {
         return f64::NAN;

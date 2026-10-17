@@ -16,7 +16,7 @@
 //! move, so the NPT and Gibbs acceptance factors reduce to the NVT
 //! one and the move runs in every ensemble.
 
-use crate::moves::accept::accept;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::random::select_int;
 use crate::system::Ensemble;
 
@@ -31,14 +31,6 @@ pub const HYBRID_TARGET_ACCEPTANCE: f64 = 0.65;
 ///
 /// [`MIN_TRIALS`]: crate::moves::MIN_TRIALS
 pub const HYBRID_MIN_TRIALS: u64 = 100;
-
-/// Acceptance rule of the hybrid move: `exp(-beta (H_new - H_old))`,
-/// with `H` the total energy (potential plus kinetic) - the quantity
-/// the NVE trajectory conserves.
-#[inline]
-pub fn hybrid_mc_factor(beta: f64, h_new: f64, h_old: f64) -> f64 {
-    (-beta * (h_new - h_old)).exp()
-}
 
 impl Ensemble {
     /// Adjust the hybrid time step of every box towards
@@ -81,11 +73,7 @@ impl Ensemble {
         let dt = self.systems[isys].hybrid_mc.max_step;
 
         // The state before the move: a rejection puts it back.
-        let before: Vec<([f64; 3], [i32; 3])> = self.systems[isys]
-            .particles
-            .iter()
-            .map(|p| (p.position, p.image))
-            .collect();
+        let before = self.systems[isys].particles.save_positions_images();
         let (etotal, vtotal) = (self.systems[isys].etotal, self.systems[isys].vtotal);
 
         // The velocities: Boltzmann at the run temperature, the drift
@@ -103,15 +91,12 @@ impl Ensemble {
         }
         let h_new = sys.total_energy();
 
-        let accepted = accept(&mut self.rng, hybrid_mc_factor(self.beta, h_new, h_old));
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, h_old, h_new));
         let sys = &mut self.systems[isys];
         sys.hybrid_mc.record(accepted);
         if !accepted {
-            for (p, &(position, image)) in sys.particles.iter_mut().zip(&before) {
-                p.position = position;
-                p.image = image;
-                p.velocity = [0.0; 3];
-            }
+            sys.particles.restore_positions_images(&before);
+            sys.particles.zero_velocities();
             sys.etotal = etotal;
             sys.vtotal = vtotal;
             // The lists followed the rejected trajectory; undo them.
@@ -122,10 +107,9 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, hybrid_mc_factor};
+    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE};
     use crate::system::Component;
-    use crate::system::distance;
-    use crate::system::testing::{check_running_state, ensemble, lj, midpoint_integral};
+    use crate::system::testing::{assert_pair_distribution, check_running_state, ensemble, lj};
 
     /// The Lennard-Jones and Wang-Frenkel fluids (the Kick potentials
     /// have no force kernel).
@@ -236,13 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn the_rule_is_the_boltzmann_factor_of_the_total_energy_change() {
-        assert_eq!(hybrid_mc_factor(0.5, 3.0, 1.0), (-1.0f64).exp());
-        assert_eq!(hybrid_mc_factor(0.5, 1.0, 3.0), 1.0f64.exp());
-        assert_eq!(hybrid_mc_factor(2.0, -4.0, -4.0), 1.0);
-    }
-
-    #[test]
     fn a_rejection_restores_the_state_and_an_empty_box_is_skipped() {
         // No particle: nothing counted.
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 1);
@@ -252,12 +229,19 @@ mod tests {
         // energy shoots up, the move is rejected, and the state comes
         // back exactly - positions, images, velocities, running energy.
         let mut s = ensemble(&[lj()], &[&[2]], 8.0, 0.7, 1);
-        s.systems[0].particles[0].position = [1.0, 1.0, 1.0];
-        s.systems[0].particles[1].position = [1.9, 1.0, 1.0];
+        s.systems[0]
+            .particles
+            .get_mut(0)
+            .set_position([1.0, 1.0, 1.0]);
+        s.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([1.9, 1.0, 1.0]);
         s.systems[0].reset_energy();
         s.systems[0].hybrid_mc.max_step = 100.0;
         s.systems[0].hybrid_mc_steps = 1;
-        let before = s.systems[0].particles.clone();
+        // The particles without their forces: the trial computed forces.
+        let before = s.systems[0].particles.to_vec();
         let (etotal, vtotal) = (s.systems[0].etotal, s.systems[0].vtotal);
         s.hybrid_mc(0);
         assert_eq!(
@@ -267,7 +251,7 @@ mod tests {
             ),
             (1, 0)
         );
-        assert_eq!(s.systems[0].particles, before);
+        assert_eq!(s.systems[0].particles.to_vec(), before);
         assert_eq!((s.systems[0].etotal, s.systems[0].vtotal), (etotal, vtotal));
         check_running_state(&s, 1e-9, "a rejected hybrid move");
     }
@@ -292,45 +276,19 @@ mod tests {
 
     #[test]
     fn hybrid_moves_sample_the_boltzmann_pair_distribution() {
-        // Two particles in a periodic box: the minimum-image distance r
-        // has P(r) ~ r^2 exp(-beta (u(r) + E_c(r))). The hybrid move
-        // alone must reproduce it: the drawn velocities and the NVE
+        // The hybrid move alone: the drawn velocities and the NVE
         // trajectory are the proposal, the total energy the rule.
-        let box_len = 6.0;
-        let mut pair = ensemble(&[lj()], &[&[2]], box_len, 1.0, 1);
-        let mut weight = |r: f64| {
-            let sys = &mut pair.systems[0];
-            sys.particles[0].position = [0.5, 0.5, 0.5];
-            sys.particles[1].position = [0.5 + r, 0.5, 0.5];
-            sys.invalidate_neighbor_list();
-            r * r * (-pair.beta * sys.energy_full_scan().1).exp()
-        };
-        let (near, far) = (1.5, 3.0);
-        let exact =
-            midpoint_integral(&mut weight, 0.0, near) / midpoint_integral(&mut weight, 0.0, far);
-        assert!(exact > 0.05 && exact < 0.95, "{exact}");
-
-        let mut s = ensemble(&[lj()], &[&[2]], box_len, 1.0, 7);
-        s.systems[0].hybrid_mc.max_step = 100.0;
-        s.systems[0].hybrid_mc_steps = 2;
-        let (mut inside, mut total) = (0.0, 0.0);
-        for step in 0..400_000 {
-            s.hybrid_mc(0);
-            if step >= 10_000 {
-                let p = &s.systems[0].particles;
-                let r = distance(p[0].position, p[1].position, [box_len; 3]);
-                if r < far {
-                    total += 1.0;
-                    if r < near {
-                        inside += 1.0;
-                    }
-                }
-            }
-        }
-        assert!(
-            (inside / total - exact).abs() < 0.02,
-            "sampled {} exact {exact}",
-            inside / total
+        assert_pair_distribution(
+            &lj(),
+            6.0,
+            1.0,
+            (1.5, 3.0),
+            390_000,
+            |s| {
+                s.systems[0].hybrid_mc.max_step = 100.0;
+                s.systems[0].hybrid_mc_steps = 2;
+            },
+            |s| s.hybrid_mc(0),
         );
     }
 }

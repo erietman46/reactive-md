@@ -11,8 +11,7 @@
 //! (`System::note_relocated`), as an insertion does. The images stay as
 //! they are: the unwrapped trajectory of a regrown particle jumps.
 
-use crate::moves::accept::accept;
-use crate::moves::translation::translation_factor;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::neighbors::WalkMode;
 use crate::system::Ensemble;
 
@@ -22,9 +21,9 @@ impl Ensemble {
         let Some((isys, ipart)) = self.select_particle_by(|s| s.regrow.weight) else {
             return;
         };
-        let species = self.systems[isys].particles[ipart].species;
+        let species = self.systems[isys].particles.get(ipart).species();
 
-        let old = self.systems[isys].particles[ipart].position;
+        let old = self.systems[isys].particles.get(ipart).position();
         let new = self.random_position(isys);
 
         self.ensure_list(isys);
@@ -35,7 +34,7 @@ impl Ensemble {
 
         let accepted = accept(
             &mut self.rng,
-            translation_factor(self.beta, u_old, u_new + dcoord),
+            boltzmann_factor(self.beta, u_old, u_new + dcoord),
         );
         let sys = &mut self.systems[isys];
         sys.regrow.record(accepted);
@@ -43,7 +42,7 @@ impl Ensemble {
         if accepted {
             sys.etotal += u_new - u_old + dcoord;
             sys.vtotal += vir_new - vir_old;
-            sys.particles[ipart].position = new;
+            sys.particles.get_mut(ipart).set_position(new);
             sys.note_relocated(ipart);
         }
     }
@@ -51,10 +50,10 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use crate::system::distance;
     use crate::system::testing::{
-        all_potentials, check_running_state, ensemble, lj, midpoint_integral,
+        all_potentials, assert_pair_distribution, check_running_state, ensemble, lj,
     };
+    use crate::system::{Ensemble, distance};
 
     #[test]
     fn the_bookkeeping_counts_every_trial_and_keeps_the_particles_in_the_box() {
@@ -70,17 +69,17 @@ mod tests {
         // images never change.
         let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 3);
         s.systems[0].regrow.weight = 1.0;
-        let image = s.systems[0].particles[0].image;
-        let (mut far, mut last) = (0, s.systems[0].particles[0].position);
+        let image = s.systems[0].particles.get(0).image();
+        let (mut far, mut last) = (0, s.systems[0].particles.get(0).position());
         for _ in 0..1000 {
             s.regrow();
-            let p = &s.systems[0].particles[0];
-            assert!(p.position.iter().all(|x| (0.0..8.0).contains(x)));
-            assert_eq!(p.image, image);
-            if distance(p.position, last, [8.0; 3]) > 2.5 {
+            let p = s.systems[0].particles.get(0);
+            assert!(p.position().iter().all(|x| (0.0..8.0).contains(x)));
+            assert_eq!(p.image(), image);
+            if distance(p.position(), last, [8.0; 3]) > 2.5 {
                 far += 1;
             }
-            last = p.position;
+            last = p.position();
         }
         assert_eq!(s.systems[0].regrow.accepted, 1000);
         assert!(far > 500, "the new position is independent of the old one");
@@ -129,7 +128,7 @@ mod tests {
         // the regrows relocate particles in the cell grid the
         // translations then walk.
         for (name, component, temp) in all_potentials().into_iter().take(2) {
-            for (box_len, n, grid) in [(40.0, 300, true), (14.0, 25, false)] {
+            for (box_len, n, grid) in [(45.0, 300, true), (14.0, 25, false)] {
                 let what = format!("{name}, box {box_len}");
                 let mut s = ensemble(std::slice::from_ref(&component), &[&[n]], box_len, temp, 11);
                 let sys = &mut s.systems[0];
@@ -151,44 +150,19 @@ mod tests {
 
     #[test]
     fn regrows_sample_the_boltzmann_pair_distribution() {
-        // As the translation test: two particles, the near fraction of the
-        // minimum-image distance against the integral over the code's own
-        // energies: reduced Lennard-Jones and argon Wang-Frenkel.
-        for (component, box_len, temp, near, far, steps) in [
-            (lj(), 6.0, 1.0, 1.5, 3.0, 400_000),
-            (all_potentials().remove(1).1, 14.0, 150.0, 4.2, 7.0, 400_000),
+        // Reduced Lennard-Jones and argon Wang-Frenkel.
+        for (component, box_len, temp, range) in [
+            (lj(), 6.0, 1.0, (1.5, 3.0)),
+            (all_potentials().remove(1).1, 14.0, 150.0, (4.2, 7.0)),
         ] {
-            let mut pair = ensemble(std::slice::from_ref(&component), &[&[2]], box_len, temp, 1);
-            let mut weight = |r: f64| {
-                let sys = &mut pair.systems[0];
-                sys.particles[0].position = [0.5, 0.5, 0.5];
-                sys.particles[1].position = [0.5 + r, 0.5, 0.5];
-                r * r * (-pair.beta * sys.energy_full_scan().1).exp()
-            };
-            let exact = midpoint_integral(&mut weight, 0.0, near)
-                / midpoint_integral(&mut weight, 0.0, far);
-
-            let mut s = ensemble(&[component], &[&[2]], box_len, temp, 7);
-            s.systems[0].regrow.weight = 1.0;
-            let (mut inside, mut total) = (0.0, 0.0);
-            for step in 0..steps {
-                s.regrow();
-                if step >= 10_000 {
-                    let p = &s.systems[0].particles;
-                    let r = distance(p[0].position, p[1].position, [box_len; 3]);
-                    if r < far {
-                        total += 1.0;
-                        if r < near {
-                            inside += 1.0;
-                        }
-                    }
-                }
-            }
-            assert!(exact > 0.05 && exact < 0.95, "{exact}");
-            assert!(
-                (inside / total - exact).abs() < 0.02,
-                "sampled {} exact {exact}",
-                inside / total
+            assert_pair_distribution(
+                &component,
+                box_len,
+                temp,
+                range,
+                390_000,
+                |s| s.systems[0].regrow.weight = 1.0,
+                Ensemble::regrow,
             );
         }
     }

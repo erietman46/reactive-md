@@ -7,8 +7,10 @@
 //! - [`ForceField`]: the parameters of a species - an enum over the
 //!   potentials;
 //! - [`PairPotential`]: the kernel of a pair of species - an enum over
-//!   the kernels, built once per species pair into a [`PairTable`] and
-//!   evaluated by the hot loops.
+//!   the kernels, what [`ForceField::kernel`] builds;
+//! - [`PairTable`]: the kernels of every species pair of a system, one
+//!   potential type per table ([`Kernels`]), handed out as a borrowed
+//!   [`PairRef`] and evaluated by the hot loops.
 //!
 //! Pair parameters of two species follow the Lorentz-Berthelot combining
 //! rules ([`ForceField::combine`]; Morse: the geometric mean of the
@@ -84,7 +86,7 @@ impl ForceField {
             ForceField::LennardJones(lj) => PairPotential::LennardJones(lj.kernel()),
             ForceField::WangFrenkel(wf) => PairPotential::WangFrenkel(wf.kernel()),
             ForceField::Morse(m) => PairPotential::Morse(m.kernel()),
-            ForceField::Kick(k) => PairPotential::Kick(Box::new(k.kernel())),
+            ForceField::Kick(k) => PairPotential::Kick(k.kernel()),
         }
     }
 
@@ -137,8 +139,8 @@ impl ForceField {
     }
 }
 
-/// The precomputed pair kernel of two species, evaluated by the hot
-/// loops.
+/// The precomputed pair kernel of two species, owned (see
+/// [`PairRef`] for the evaluations).
 #[derive(Debug, Clone, PartialEq)]
 pub enum PairPotential {
     /// Lennard-Jones, truncated and shifted or with tail corrections.
@@ -147,32 +149,62 @@ pub enum PairPotential {
     WangFrenkel(WfKernel),
     /// Morse, truncated and shifted.
     Morse(MorseKernel),
-    /// Boxed: keeps the table entries of the other kernels small.
-    Kick(Box<KickKernel>),
+    /// Kick (the pair part).
+    Kick(KickKernel),
 }
 
-/// The kernel of every pair of species in one flat table: the kernel of
-/// species `i` with species `j` (Lorentz-Berthelot mixed) at
-/// `i * nspecies + j`, one lookup per pair.
+/// The kernels of every pair of species, all of one potential type
+/// ([`ForceField::combine`] does not mix types): the kernel of species
+/// `i` with species `j` (Lorentz-Berthelot mixed) at `i * nspecies + j`.
+/// With one type per table, a loop over pairs can pick the kernel type
+/// once instead of per pair.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kernels {
+    /// Lennard-Jones.
+    LennardJones(Vec<LjKernel>),
+    /// Wang-Frenkel.
+    WangFrenkel(Vec<WfKernel>),
+    /// Morse.
+    Morse(Vec<MorseKernel>),
+    /// Kick.
+    Kick(Vec<KickKernel>),
+}
+
+/// One kernel of a [`PairTable`], borrowed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PairRef<'a> {
+    /// Lennard-Jones.
+    LennardJones(&'a LjKernel),
+    /// Wang-Frenkel.
+    WangFrenkel(&'a WfKernel),
+    /// Morse.
+    Morse(&'a MorseKernel),
+    /// Kick.
+    Kick(&'a KickKernel),
+}
+
+/// The kernel of every pair of species (see [`Kernels`]), one lookup per
+/// pair.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairTable {
     nspecies: usize,
-    kernels: Vec<PairPotential>,
+    kernels: Kernels,
 }
 
 impl PairTable {
     /// The table of the species `components`.
     pub fn new(components: &[Component]) -> PairTable {
+        let pairs: Vec<PairPotential> = components
+            .iter()
+            .flat_map(|a| {
+                components
+                    .iter()
+                    .map(|b| ForceField::combine(&a.force_field, &b.force_field).kernel())
+            })
+            .collect();
         PairTable {
             nspecies: components.len(),
-            kernels: components
-                .iter()
-                .flat_map(|a| {
-                    components
-                        .iter()
-                        .map(|b| ForceField::combine(&a.force_field, &b.force_field).kernel())
-                })
-                .collect(),
+            kernels: Kernels::of(&pairs),
         }
     }
 
@@ -183,34 +215,114 @@ impl PairTable {
 
     /// The kernel of species `i` with species `j`.
     #[inline]
-    pub fn pair(&self, i: usize, j: usize) -> &PairPotential {
-        &self.kernels[i * self.nspecies + j]
-    }
-
-    /// The kernels of species `i` with every species, indexed by the
-    /// other species.
-    #[inline]
-    pub fn row(&self, i: usize) -> &[PairPotential] {
-        &self.kernels[i * self.nspecies..(i + 1) * self.nspecies]
+    pub fn pair(&self, i: usize, j: usize) -> PairRef<'_> {
+        self.kernels.get(i * self.nspecies + j)
     }
 
     /// Every kernel, row by row.
-    pub fn iter(&self) -> impl Iterator<Item = &PairPotential> {
-        self.kernels.iter()
+    pub fn iter(&self) -> impl Iterator<Item = PairRef<'_>> {
+        (0..self.nspecies * self.nspecies).map(|k| self.kernels.get(k))
+    }
+
+    /// The kernels by type (the hot loops pick it once, see
+    /// `dispatch_kernels!`).
+    pub fn kernels(&self) -> &Kernels {
+        &self.kernels
     }
 }
 
-impl PairPotential {
+/// `dispatch_kernels!(table, |kernel_of| { body })`: the body with
+/// `kernel_of(si, sj)` the kernel of species `si` with species `sj` as
+/// its concrete type (`&LjKernel`, ...). The kernel type is picked once,
+/// outside the loops of the body, so the kernel inlines into them. The
+/// body is expanded once per kernel type, and per type once for a single
+/// species (`kernel_of` ignores the species, which are then not read)
+/// and once for several.
+macro_rules! dispatch_kernels {
+    ($table:expr, |$kernel_of:ident| $body:block) => {{
+        let table: &$crate::potentials::PairTable = $table;
+        let n = table.nspecies();
+        match table.kernels() {
+            $crate::potentials::Kernels::LennardJones(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+            $crate::potentials::Kernels::WangFrenkel(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+            $crate::potentials::Kernels::Morse(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+            $crate::potentials::Kernels::Kick(v) => {
+                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
+            }
+        }
+    }};
+    (@typed $n:ident, $v:ident, $kernel_of:ident, $body:block) => {{
+        if $n == 1 {
+            let only = &$v[0];
+            let $kernel_of = |_: usize, _: usize| only;
+            $body
+        } else {
+            let $kernel_of = |si: usize, sj: usize| &$v[si * $n + sj];
+            $body
+        }
+    }};
+}
+
+pub(crate) use dispatch_kernels;
+
+impl Kernels {
+    /// The kernels of `pairs` (row by row), typed by the first of them;
+    /// an empty table is Lennard-Jones.
+    fn of(pairs: &[PairPotential]) -> Kernels {
+        macro_rules! typed {
+            ($variant:ident) => {
+                Kernels::$variant(
+                    pairs
+                        .iter()
+                        .map(|p| {
+                            let PairPotential::$variant(k) = p else {
+                                unreachable!(
+                                    "ForceField::combine keeps one potential type per table"
+                                )
+                            };
+                            *k
+                        })
+                        .collect(),
+                )
+            };
+        }
+        match pairs.first() {
+            None | Some(PairPotential::LennardJones(_)) => typed!(LennardJones),
+            Some(PairPotential::WangFrenkel(_)) => typed!(WangFrenkel),
+            Some(PairPotential::Morse(_)) => typed!(Morse),
+            Some(PairPotential::Kick(_)) => typed!(Kick),
+        }
+    }
+
+    /// Kernel number `k` (row by row).
+    #[inline]
+    fn get(&self, k: usize) -> PairRef<'_> {
+        match self {
+            Kernels::LennardJones(v) => PairRef::LennardJones(&v[k]),
+            Kernels::WangFrenkel(v) => PairRef::WangFrenkel(&v[k]),
+            Kernels::Morse(v) => PairRef::Morse(&v[k]),
+            Kernels::Kick(v) => PairRef::Kick(&v[k]),
+        }
+    }
+}
+
+impl PairRef<'_> {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2` (Angstrom^2); the virial is `-r dU/dr`. `(0, 0)` at
     /// and beyond the cut-off.
     #[inline]
-    pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
+    pub fn virial_energy(self, r2: f64) -> (f64, f64) {
         match self {
-            PairPotential::LennardJones(k) => k.virial_energy(r2),
-            PairPotential::WangFrenkel(k) => k.virial_energy(r2),
-            PairPotential::Morse(k) => k.virial_energy(r2),
-            PairPotential::Kick(k) => k.virial_energy(r2),
+            PairRef::LennardJones(k) => k.virial_energy(r2),
+            PairRef::WangFrenkel(k) => k.virial_energy(r2),
+            PairRef::Morse(k) => k.virial_energy(r2),
+            PairRef::Kick(k) => k.virial_energy(r2),
         }
     }
 
@@ -224,32 +336,32 @@ impl PairPotential {
     /// Below full strength on a potential other than Lennard-Jones (the
     /// input allows fractional molecules only on Lennard-Jones).
     #[inline]
-    pub fn virial_energy_lambda(&self, r2: f64, lambda: f64) -> (f64, f64) {
+    pub fn virial_energy_lambda(self, r2: f64, lambda: f64) -> (f64, f64) {
         if lambda >= 1.0 {
             return self.virial_energy(r2);
         }
         match self {
-            PairPotential::LennardJones(k) => k.virial_energy_lambda(r2, lambda),
+            PairRef::LennardJones(k) => k.virial_energy_lambda(r2, lambda),
             _ => panic!("Error CFC !!! Fractional molecules need the Lennard-Jones potential"),
         }
     }
 
     /// The tail corrections `[energy, virial]` of the pair (see
     /// [`LjKernel::tail`]); `None` without them.
-    pub fn tail(&self) -> Option<[f64; 2]> {
+    pub fn tail(self) -> Option<[f64; 2]> {
         match self {
-            PairPotential::LennardJones(k) => k.tail,
+            PairRef::LennardJones(k) => k.tail,
             _ => None,
         }
     }
 
     /// The cut-off radius in Angstrom.
-    pub fn cutoff(&self) -> f64 {
+    pub fn cutoff(self) -> f64 {
         match self {
-            PairPotential::LennardJones(k) => k.cutoff(),
-            PairPotential::WangFrenkel(k) => k.cutoff(),
-            PairPotential::Morse(k) => k.cutoff(),
-            PairPotential::Kick(k) => k.cutoff(),
+            PairRef::LennardJones(k) => k.cutoff(),
+            PairRef::WangFrenkel(k) => k.cutoff(),
+            PairRef::Morse(k) => k.cutoff(),
+            PairRef::Kick(k) => k.cutoff(),
         }
     }
 
@@ -258,20 +370,37 @@ impl PairPotential {
     /// `forces_virial_energy`): `c = -dU/dr / r` in K/Angstrom^2, so
     /// the force on one particle of the pair is `c (r_i - r_j)` and
     /// its partner's the mirror; the virial and the energy are the
-    /// ones of [`PairPotential::virial_energy`] in the same order.
+    /// ones of [`PairRef::virial_energy`] in the same order.
     /// `(0, 0, 0)` at and beyond the cut-off.
     ///
     /// # Panics
     ///
     /// On a Kick potential (no force kernel).
     #[inline]
-    pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
+    pub fn forces_virial_energy(self, r2: f64) -> (f64, f64, f64) {
         match self {
-            PairPotential::LennardJones(k) => k.forces_virial_energy(r2),
-            PairPotential::WangFrenkel(k) => k.forces_virial_energy(r2),
-            PairPotential::Morse(k) => k.forces_virial_energy(r2),
-            PairPotential::Kick(k) => k.forces_virial_energy(r2),
+            PairRef::LennardJones(k) => k.forces_virial_energy(r2),
+            PairRef::WangFrenkel(k) => k.forces_virial_energy(r2),
+            PairRef::Morse(k) => k.forces_virial_energy(r2),
+            PairRef::Kick(k) => k.forces_virial_energy(r2),
         }
+    }
+}
+
+impl PairPotential {
+    /// The kernel borrowed, as [`PairTable::pair`] hands it out.
+    pub fn as_pair_ref(&self) -> PairRef<'_> {
+        match self {
+            PairPotential::LennardJones(k) => PairRef::LennardJones(k),
+            PairPotential::WangFrenkel(k) => PairRef::WangFrenkel(k),
+            PairPotential::Morse(k) => PairRef::Morse(k),
+            PairPotential::Kick(k) => PairRef::Kick(k),
+        }
+    }
+
+    /// See [`PairRef::tail`].
+    pub fn tail(&self) -> Option<[f64; 2]> {
+        self.as_pair_ref().tail()
     }
 }
 
@@ -323,15 +452,33 @@ mod tests {
         ];
         let table = PairTable::new(&components);
         assert_eq!(table.nspecies(), 2);
-        assert_eq!(*table.pair(0, 0), components[0].force_field.kernel());
-        assert_eq!(*table.pair(1, 1), components[1].force_field.kernel());
-        assert_eq!(table.pair(0, 1), table.pair(1, 0));
         assert_eq!(
-            table.row(1),
-            [table.pair(1, 0).clone(), table.pair(1, 1).clone()]
+            table.pair(0, 0),
+            components[0].force_field.kernel().as_pair_ref()
         );
+        assert_eq!(
+            table.pair(1, 1),
+            components[1].force_field.kernel().as_pair_ref()
+        );
+        assert_eq!(table.pair(0, 1), table.pair(1, 0));
         let mixed = ForceField::combine(&components[0].force_field, &components[1].force_field);
-        assert_eq!(*table.pair(0, 1), mixed.kernel());
+        assert_eq!(table.pair(0, 1), mixed.kernel().as_pair_ref());
         assert_eq!(table.pair(0, 1).cutoff(), 8.75);
+        assert_eq!(table.iter().count(), 4);
+        assert!(matches!(table.kernels, Kernels::LennardJones(_)));
+    }
+
+    #[test]
+    fn the_table_is_typed_by_its_potential() {
+        let component = |ff| Component {
+            name: "A".to_string(),
+            mass: 1.0,
+            force_field: ff,
+        };
+        let wf = PairTable::new(&[component(ForceField::wang_frenkel(1.0, 1.0, 2.5))]);
+        assert!(matches!(wf.kernels, Kernels::WangFrenkel(_)));
+        let morse = PairTable::new(&[component(ForceField::morse(1.0, 1.0, 1.0, 2.5))]);
+        assert!(matches!(morse.kernels, Kernels::Morse(_)));
+        assert_eq!(morse.pair(0, 0).cutoff(), 2.5);
     }
 }

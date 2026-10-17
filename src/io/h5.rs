@@ -4,6 +4,7 @@
 //! velocities of its particles, and the box edge in the attributes.
 
 use crate::io::coords::CoordinateBox;
+use crate::io::output::{IMAGES, POSITIONS, VELOCITIES};
 use hdf5_pure::{AttrValue, Dataset, File};
 
 /// The per-particle datasets `<group>/<names>[0..3]`, each read by
@@ -71,32 +72,25 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
         let positions = triple(
             &file,
             &group,
-            ["x_A", "y_A", "z_A"],
+            POSITIONS,
             npart,
             "positions",
             Dataset::read_f64,
         )?;
         // The images count the box crossings of the run that wrote the
         // file; they keep the unwrapped trajectory continuous.
-        let images = triple(
-            &file,
-            &group,
-            ["image_x", "image_y", "image_z"],
-            npart,
-            "images",
-            Dataset::read_i64,
-        )?
-        .into_iter()
-        .map(|i| i.map(|k| k as i32))
-        .collect();
+        let images = triple(&file, &group, IMAGES, npart, "images", Dataset::read_i64)?
+            .into_iter()
+            .map(|i| i.map(|k| k as isize))
+            .collect();
         // The velocities of a molecular dynamics run: absent in the file
         // of a MonteCarlo run, an error when present but unreadable or
         // not one per particle.
-        let velocities = if file.dataset(&format!("{group}/vx_A_per_fs")).is_ok() {
+        let velocities = if file.dataset(&format!("{group}/{}", VELOCITIES[0])).is_ok() {
             Some(triple(
                 &file,
                 &group,
-                ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"],
+                VELOCITIES,
                 npart,
                 "velocities",
                 Dataset::read_f64,

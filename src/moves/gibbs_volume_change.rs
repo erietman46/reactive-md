@@ -1,10 +1,10 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/volume_gibbs.f`: the volume exchange
 //! between the two boxes of the Gibbs ensemble at fixed total volume.
-//! The energies come from the neighbor walks at the rescale, as in
-//! `volume_change.rs`.
+//! The energies come from the volume trial of `volume_change.rs` in each
+//! box.
 
 use crate::moves::accept::accept;
-use crate::neighbors::WalkMode;
+use crate::moves::volume_change::VolumeTrial;
 use crate::system::Ensemble;
 
 /// Acceptance rule of a Gibbs volume change, `V_1 + V_2` fixed,
@@ -48,25 +48,19 @@ impl Ensemble {
     pub fn gibbs_volume_change(&mut self) {
         let delta = self.gibbs_volume_change.max_step;
         let vol_old = [self.systems[0].box_.volume(), self.systems[1].box_.volume()];
-        let volnew1 = vol_old[0] + (2.0 * self.random() - 1.0) * delta;
+        let volnew1 = vol_old[0] + self.random_step(delta);
         let vol_new = [volnew1, vol_old[0] + vol_old[1] - volnew1];
 
-        let mut scales = [0.0; 2];
-        let mut before = Vec::new();
-        let mut u_new = [0.0; 2];
-        let mut vir_new = [0.0; 2];
-        for (i, sys) in self.systems.iter_mut().enumerate() {
-            let (scale, snapshot) = sys.rescale(vol_new[i]);
-            scales[i] = scale;
-            before.push(snapshot);
-            let (v, u) = sys.etot(scale, WalkMode::Auto);
-            u_new[i] = u + sys.coordination_trial_volume(scale);
-            vir_new[i] = v;
-        }
+        let trials: Vec<VolumeTrial> = self
+            .systems
+            .iter_mut()
+            .zip(vol_new)
+            .map(|(sys, volume)| sys.volume_trial(volume))
+            .collect();
         let factor = gibbs_volume_change_factor(
             self.beta,
             [self.systems[0].etotal, self.systems[1].etotal],
-            u_new,
+            [trials[0].upot, trials[1].upot],
             vol_old,
             vol_new,
             [self.systems[0].nscaled(), self.systems[1].nscaled()],
@@ -74,15 +68,8 @@ impl Ensemble {
 
         let accepted = accept(&mut self.rng, factor);
         self.gibbs_volume_change.record(accepted);
-        for ((i, sys), snapshot) in self.systems.iter_mut().enumerate().zip(before) {
-            sys.coordination_finish(accepted);
-            if accepted {
-                sys.etotal = u_new[i];
-                sys.vtotal = vir_new[i];
-                sys.note_volume_accepted(scales[i]);
-            } else {
-                sys.restore(snapshot);
-            }
+        for (sys, trial) in self.systems.iter_mut().zip(trials) {
+            sys.finish_volume_trial(trial, accepted);
         }
     }
 }

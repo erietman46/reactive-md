@@ -3,6 +3,7 @@
 //! make the density fluctuate.
 
 use crate::io::table::Table;
+use crate::sampling::Sampler;
 use crate::system::Ensemble;
 
 /// The number of bins: 0 to 5000 kg/m^3.
@@ -25,20 +26,6 @@ impl DensityHistogram {
         }
     }
 
-    /// Bin the density of every box. A density beyond the last bin
-    /// (5000 kg/m^3, denser than any liquid of the supported fluids)
-    /// counts as a sample but in no bin.
-    pub fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
-        self.samples += weight;
-        for (counts, sys) in self.counts.iter_mut().zip(&ens.systems) {
-            let bin = (sys.density() / BIN_WIDTH) as usize;
-            if bin < DENSITY_BINS {
-                counts[bin] += weight;
-            }
-        }
-    }
-
     /// One row per bin: `density_kg_per_m3` (the bin centre) and
     /// `probability_box<k>` per box.
     pub fn table(&self, ens: &Ensemble) -> Table {
@@ -52,6 +39,26 @@ impl DensityHistogram {
             table.push_row(&row);
         }
         table
+    }
+}
+
+impl Sampler for DensityHistogram {
+    /// Bin the density of every box. A density beyond the last bin
+    /// (5000 kg/m^3, denser than any liquid of the supported fluids)
+    /// counts as a sample but in no bin.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        let weight = ens.sample_weight();
+        self.samples += weight;
+        for (counts, sys) in self.counts.iter_mut().zip(&ens.systems) {
+            let bin = (sys.density() / BIN_WIDTH) as usize;
+            if bin < DENSITY_BINS {
+                counts[bin] += weight;
+            }
+        }
+    }
+
+    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        vec![("density_histogram", self.table(ens))]
     }
 }
 

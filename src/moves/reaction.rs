@@ -11,7 +11,7 @@ use crate::moves::TrialMove;
 use crate::moves::accept::accept;
 use crate::neighbors::WalkMode;
 use crate::random::select_int;
-use crate::system::{Ensemble, distance2};
+use crate::system::{Ensemble, Fixed, fixed_distance2};
 
 /// One chemical reaction of the reaction move: its stoichiometric
 /// coefficient per component (reactants negative, products positive,
@@ -92,7 +92,7 @@ impl Ensemble {
         let mut removed = Vec::new();
         for (s, &n) in nu.iter().enumerate().filter(|&(_, &n)| n < 0) {
             let mut candidates: Vec<usize> = (0..self.systems[b].npart())
-                .filter(|&i| self.systems[b].particles[i].species == s)
+                .filter(|&i| self.systems[b].particles.get(i).species() == s)
                 .collect();
             for _ in 0..n.unsigned_abs() {
                 let k = select_int(&mut self.rng, candidates.len());
@@ -100,7 +100,6 @@ impl Ensemble {
             }
         }
         // The products at random positions.
-        let bl = self.systems[b].box_.length();
         let mut added = Vec::new();
         for (s, &n) in nu.iter().enumerate().filter(|&(_, &n)| n > 0) {
             for _ in 0..n {
@@ -111,22 +110,23 @@ impl Ensemble {
 
         self.ensure_list(b);
         let sys = &self.systems[b];
-        let pair = |si: usize, ri: [f64; 3], sj: usize, rj: [f64; 3]| {
+        let spacing = sys.particles.spacing();
+        let pair = |si: usize, qi: [Fixed; 3], sj: usize, qj: [Fixed; 3]| {
             sys.pair_potentials
                 .pair(si, sj)
-                .virial_energy(distance2(ri, rj, bl))
+                .virial_energy(fixed_distance2(qi, qj, spacing))
         };
         // The energy of the reactants: their probes, each pair among
         // them counted once.
         let (mut vir_old, mut u_old) = (0.0, 0.0);
         for (k, &i) in removed.iter().enumerate() {
-            let p = &sys.particles[i];
-            let (v, u) = sys.epart(p.position, Some(i), p.species, WalkMode::Auto);
+            let p = sys.particles.get(i);
+            let (v, u) = sys.epart_at(p.fixed(), Some(i), p.species(), WalkMode::Auto);
             vir_old += v;
             u_old += u;
             for &j in &removed[..k] {
-                let q = &sys.particles[j];
-                let (v, u) = pair(p.species, p.position, q.species, q.position);
+                let q = sys.particles.get(j);
+                let (v, u) = pair(p.species(), p.fixed(), q.species(), q.fixed());
                 vir_old -= v;
                 u_old -= u;
             }
@@ -135,17 +135,18 @@ impl Ensemble {
         // reactants, plus the pairs among them.
         let (mut vir_new, mut u_new) = (0.0, 0.0);
         for (k, &(s, position)) in added.iter().enumerate() {
-            let (v, u) = sys.epart(position, None, s, WalkMode::Auto);
+            let at = sys.particles.lattice_point(position);
+            let (v, u) = sys.epart_at(at, None, s, WalkMode::Auto);
             vir_new += v;
             u_new += u;
             for &j in &removed {
-                let q = &sys.particles[j];
-                let (v, u) = pair(s, position, q.species, q.position);
+                let q = sys.particles.get(j);
+                let (v, u) = pair(s, at, q.species(), q.fixed());
                 vir_new -= v;
                 u_new -= u;
             }
             for &(t, other) in &added[..k] {
-                let (v, u) = pair(s, position, t, other);
+                let (v, u) = pair(s, at, t, sys.particles.lattice_point(other));
                 vir_new += v;
                 u_new += u;
             }
@@ -166,13 +167,8 @@ impl Ensemble {
         let accepted = accept(&mut self.rng, factor);
         self.reactions[r].trial.record(accepted);
         if accepted {
-            // Highest index first: a removal moves the last particle
-            // into the freed slot.
-            removed.sort_unstable_by(|a, b| b.cmp(a));
             let sys = &mut self.systems[b];
-            for i in removed {
-                sys.remove_particle(i);
-            }
+            sys.remove_particles(removed);
             for (s, position) in added {
                 sys.add_particle(self.components[s].make_particle(position, s));
             }

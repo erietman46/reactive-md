@@ -463,18 +463,8 @@ impl NemdInput {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
         match (self.muller_plathe, self.ehex) {
-            (Some(m), None) => {
-                if m.exchange_frequency < 1 {
-                    return Err(
-                        "Error MullerPlathe.ExchangeFrequency !!! Must be at least 1".to_string(),
-                    );
-                }
-            }
-            (None, Some(e)) => {
-                if !e.heat_rate.is_finite() || e.heat_rate <= 0.0 {
-                    return Err("Error eHEX.HeatRate !!! Must be positive".to_string());
-                }
-            }
+            (Some(m), None) => at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?,
+            (None, Some(e)) => positive("eHEX.HeatRate", e.heat_rate)?,
             _ => {
                 return Err(
                     "Error Nemd !!! Needs exactly one method block: MullerPlathe or eHEX"
@@ -733,6 +723,25 @@ fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
     FileFormat::checked(path, key == "RestartFile").map_err(|e| format!("Error {key} !!! {e}"))
 }
 
+/// `Error <key> !!! Must be positive` unless `value` is a positive
+/// number.
+fn positive(key: &str, value: f64) -> Result<(), String> {
+    if value.is_finite() && value > 0.0 {
+        Ok(())
+    } else {
+        Err(format!("Error {key} !!! Must be positive"))
+    }
+}
+
+/// `Error <key> !!! Must be at least <min>` for a `value` below `min`.
+fn at_least(key: &str, value: usize, min: usize) -> Result<(), String> {
+    if value < min {
+        Err(format!("Error {key} !!! Must be at least {min}"))
+    } else {
+        Ok(())
+    }
+}
+
 /// `Error <key> !!! Must not be negative` for the first `(key, value)`
 /// that is negative or NaN.
 fn non_negative(values: &[(&str, f64)]) -> Result<(), String> {
@@ -746,6 +755,18 @@ impl SimulationInput {
     /// Whether this is a molecular dynamics run (else MonteCarlo).
     pub fn is_md(&self) -> bool {
         self.simulation_type == SimulationType::MolecularDynamics
+    }
+
+    /// The `MolecularDynamics` block of a molecular dynamics run.
+    ///
+    /// # Panics
+    ///
+    /// Without the block (validation requires it in a molecular
+    /// dynamics run).
+    pub fn md(&self) -> &MolecularDynamicsInput {
+        self.molecular_dynamics
+            .as_ref()
+            .expect("a molecular dynamics run has its block")
     }
 
     /// Whether the step sizes adjust in the equilibration (MonteCarlo).
@@ -826,10 +847,8 @@ impl SimulationInput {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
         self.validate_dynamics()?;
-        if let Some(skin) = self.neighbor_list.skin
-            && !(skin.is_finite() && skin > 0.0)
-        {
-            return Err("Error NeighborList.Skin !!! Must be positive".to_string());
+        if let Some(skin) = self.neighbor_list.skin {
+            positive("NeighborList.Skin", skin)?;
         }
         for nemd in self.systems.iter().filter_map(|s| s.nemd.as_ref()) {
             if !md {
@@ -852,9 +871,7 @@ impl SimulationInput {
             .collect::<Result<Vec<f64>, String>>()?
             .into_iter()
             .fold(0.0, f64::max);
-        if self.external_temperature.is_nan() || self.external_temperature <= 0.0 {
-            return Err("Error ExternalTemperature !!! Must be positive".to_string());
-        }
+        positive("ExternalTemperature", self.external_temperature)?;
         for sys in &self.systems {
             let shortest = sys.box_lengths.into_iter().fold(f64::INFINITY, f64::min);
             if self.restart_file.is_none() && (shortest.is_nan() || shortest < 2.0 * max_cutoff) {
@@ -901,9 +918,7 @@ impl SimulationInput {
                 self.output.trajectory.as_ref().map_or(1, |t| t.frequency),
             ),
         ] {
-            if frequency < 1 {
-                return Err(format!("Error {key} !!! Must be at least 1"));
-            }
+            at_least(key, frequency, 1)?;
         }
         if let Some(file) = &self.restart_file {
             file_format("RestartFile", file)?;
@@ -968,9 +983,7 @@ impl SimulationInput {
                     );
                 }
             }
-            if comp.mass.is_nan() || comp.mass <= 0.0 {
-                return Err("Error Mass !!! Must be positive".to_string());
-            }
+            positive("Mass", comp.mass)?;
             if let Some(x) = comp.initial_dimer_fraction {
                 if !comp.force_field.is_kick() {
                     return Err(
@@ -990,13 +1003,6 @@ impl SimulationInput {
 
     /// Check the `MolecularDynamics` and `MonteCarlo` blocks.
     fn validate_dynamics(&self) -> Result<(), String> {
-        let positive = |key: &str, x: f64| {
-            if x.is_finite() && x > 0.0 {
-                Ok(())
-            } else {
-                Err(format!("Error {key} !!! Must be positive"))
-            }
-        };
         if !self.is_md() {
             if self.molecular_dynamics.is_some() {
                 return Err("Error MolecularDynamics !!! Only a molecular dynamics run".to_string());
@@ -1059,9 +1065,7 @@ impl SimulationInput {
             let Some(frequency) = frequency else {
                 continue;
             };
-            if frequency < 1 {
-                return Err(format!("Error {key}.Frequency !!! Must be at least 1"));
-            }
+            at_least(&format!("{key}.Frequency"), frequency, 1)?;
             if frequency > production {
                 return Err(format!(
                     "Error {key}.Frequency !!! {frequency} is more than the {production} production cycles: the sampler would never sample"
@@ -1072,14 +1076,12 @@ impl SimulationInput {
             if !self.is_md() {
                 return Err("Error Diffusion !!! Needs molecular dynamics".to_string());
             }
-            if diffusion.order_n_blocks < 1 {
-                return Err("Error Diffusion.OrderNBlocks !!! Must be at least 1".to_string());
-            }
-            if diffusion.order_n_block_elements < 2 {
-                return Err(
-                    "Error Diffusion.OrderNBlockElements !!! Must be at least 2".to_string()
-                );
-            }
+            at_least("Diffusion.OrderNBlocks", diffusion.order_n_blocks, 1)?;
+            at_least(
+                "Diffusion.OrderNBlockElements",
+                diffusion.order_n_block_elements,
+                2,
+            )?;
         }
         if sampling.radial_long.is_some() && kind.has_volume_moves() {
             return Err(format!(
@@ -1181,12 +1183,8 @@ impl SimulationInput {
         }
         if let Some(h) = sys.hybrid_mc {
             non_negative(&[("HybridMC.Probability", h.probability)])?;
-            if !h.time_step.is_finite() || h.time_step <= 0.0 {
-                return Err("Error HybridMC.TimeStep !!! Must be positive".to_string());
-            }
-            if h.maximum_steps == 0 {
-                return Err("Error HybridMC.MaximumSteps !!! Must be at least 1".to_string());
-            }
+            positive("HybridMC.TimeStep", h.time_step)?;
+            at_least("HybridMC.MaximumSteps", h.maximum_steps, 1)?;
         }
         if let Some(v) = sys.volume_change {
             if kind != EnsembleKind::Npt {

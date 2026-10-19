@@ -180,6 +180,18 @@ mod tests {
     }
 
     #[test]
+    fn weights_count_as_weights() {
+        // Two samples of weights 1 and 3: the total weight is 4 and the
+        // weighted sum 1 * 1 + 3 * 3.
+        let mut b = Blocks::new(1);
+        b.add_weighted(&[1.0], 1.0);
+        b.add_weighted(&[3.0], 3.0);
+        assert_eq!(b.total(), (4.0, vec![10.0]));
+        let weight: f64 = b.blocks().iter().map(|(w, _)| w).sum();
+        assert_eq!(weight, 4.0);
+    }
+
+    #[test]
     fn the_samples_split_into_equal_consecutive_blocks() {
         let b = counted(100);
         let blocks = b.blocks();

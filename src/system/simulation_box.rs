@@ -68,6 +68,8 @@ pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
 /// width of the type) in `[0, L)`: a wrap into the box is the overflow
 /// of the integer arithmetic (`drift_lattice`) and the minimum image
 /// the wrapping difference read as signed ([`fixed_displacement`]).
+/// This is MINT32 (T.-S. Lee, J. Chem. Inf. Model. 66, 4645 (2026),
+/// <https://doi.org/10.1021/acs.jcim.5c03063>) with 64 bits in place of 32.
 pub type Fixed = usize;
 
 /// `2^BITS`, the number of lattice points along a box edge.

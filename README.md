@@ -33,6 +33,16 @@ of Brick-CFCMC (`CFC`) add fractional molecules for the NVT, Gibbs
 and reaction ensembles, with Wang-Landau weights
 ([CFC](#continuous-fractional-component-cfc-moves)).
 
+Unlike the FORTRAN reference, LAMMPS and RASPA, which store
+floating-point positions, this code stores every position as integers:
+a 64-bit fixed-point fraction of each box edge. The periodic wrap and
+the minimum image are then exact, branchless integer arithmetic, and
+the positions are finer than `f64`, which keeps the energy drift
+down. The scheme is MINT32
+(T.-S. Lee, J. Chem. Inf. Model. 66, 4645 (2026),
+[doi:10.1021/acs.jcim.5c03063](https://doi.org/10.1021/acs.jcim.5c03063)),
+with 64 bits in place of its 32 ([positions](#design)).
+
 ## Usage
 
 ```sh
@@ -817,9 +827,11 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   of the integer addition, and every distance between two particles (or
   a particle and a probe) takes the minimum image as their wrapping
   difference read as signed, both without a branch (as
-  MINT32, Lee, J. Chem. Inf. Model. 66, 4645 (2026), with 32 bits on
-  GPUs). A volume move keeps the fractions, so the positions scale with
-  the box exactly. Every particle counts its box crossings (`image`), so
+  MINT32, T.-S. Lee, J. Chem. Inf. Model. 66, 4645 (2026),
+  [doi:10.1021/acs.jcim.5c03063](https://doi.org/10.1021/acs.jcim.5c03063),
+  with 32 bits on GPUs); 32 bits were not measurably faster here. A
+  volume move keeps the fractions, so the positions scale with the box
+  exactly. Every particle counts its box crossings (`image`), so
   the unwrapped trajectory is exact.
 - **Random numbers.** MT19937 (the default `RandomGenerator`) replaces
   the FORTRAN generators with the same draw order (and the ten initial

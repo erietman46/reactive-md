@@ -85,8 +85,8 @@ impl<T> Every<T> {
     }
 }
 
-/// The samplers of a stage: the averages and every `Write...` switched
-/// on, each only when the stage reaches its frequency (a sampler that
+/// The samplers of a stage: the averages and every `Sampling` block
+/// present, each only when the stage reaches its frequency (a sampler that
 /// would never sample writes no table), in a fixed order (the Widom
 /// insertions draw random numbers).
 pub struct Samplers {

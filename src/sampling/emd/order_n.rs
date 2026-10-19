@@ -101,7 +101,9 @@ impl<T: Clone> OrderN<T> {
         let elements = self.elements;
         let mut lags = Vec::new();
         for (i, row) in self.correlations.iter().enumerate() {
-            let stride = elements.pow(i as u32);
+            let Some(stride) = elements.checked_pow(i as u32) else {
+                break;
+            };
             for back in 1..=elements {
                 if i > 0 && back == 1 {
                     continue;

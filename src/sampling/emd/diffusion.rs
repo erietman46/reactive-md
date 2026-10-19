@@ -129,8 +129,9 @@ impl Sampler for Diffusion {
                 }
             }
             let cross = &mut cross_sums[i][j];
+            // The table reads the pairs a <= b.
             for a in 0..nspecies {
-                for b in 0..nspecies {
+                for b in a..nspecies {
                     cross[a * nspecies + b] += dot(sums[a], sums[b]);
                 }
             }

@@ -150,8 +150,13 @@ impl Nemd {
         self.time += dt;
         self.samples += 1;
         // The correction of eHEX moves particles by O(dt^3): the
-        // profile takes the slabs of the step's end.
-        for (p, s) in sys.particles.iter().zip(self.slabs(sys)) {
+        // profile takes the slabs of the step's end. Muller-Plathe swaps
+        // velocities only.
+        let slabs = match self.drive {
+            NemdDrive::MullerPlathe { .. } => slabs,
+            NemdDrive::Ehex { .. } => self.slabs(sys),
+        };
+        for (p, s) in sys.particles.iter().zip(slabs) {
             self.count[s] += 1.0;
             self.kinetic[s] += units::kinetic_kelvin(p.mass(), p.velocity());
             self.mass[s] += p.mass();

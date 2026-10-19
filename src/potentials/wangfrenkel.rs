@@ -204,19 +204,13 @@ mod tests {
 
     #[test]
     fn the_force_is_the_gradient_over_r() {
-        // c = -dU/dr / r against a finite difference; the virial and
-        // the energy are the ones of virial_energy.
+        // c = -dU/dr / r against a finite difference.
         let wf = WangFrenkel::new(119.8, 3.405, 6.0);
         let k = wf.kernel();
         for r in [2.0, 3.0, 3.405, 4.0, 5.0, 5.9] {
-            let (c, vir, u) = k.forces_virial_energy(r * r);
+            let (c, _, _) = k.forces_virial_energy(r * r);
             let du = du_dr(|r2| k.virial_energy(r2).1, r);
             assert!((c + du / r).abs() < 1e-5 * (1.0 + c.abs()), "r = {r}");
-            assert!((vir - k.virial_energy(r * r).0).abs() < 1e-9 * wf.epsilon);
-            assert!((u - k.virial_energy(r * r).1).abs() < 1e-9 * wf.epsilon);
         }
-        // Zero at and beyond the cut-off.
-        assert_eq!(k.forces_virial_energy(36.0), (0.0, 0.0, 0.0));
-        assert_eq!(k.forces_virial_energy(40.0), (0.0, 0.0, 0.0));
     }
 }

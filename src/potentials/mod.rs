@@ -364,27 +364,6 @@ impl PairRef<'_> {
             PairRef::Kick(k) => k.cutoff(),
         }
     }
-
-    /// The pair force coefficient, virial and energy `(c, vir, upot)`
-    /// in Kelvin at the squared distance `r2` (each kernel's own
-    /// `forces_virial_energy`): `c = -dU/dr / r` in K/Angstrom^2, so
-    /// the force on one particle of the pair is `c (r_i - r_j)` and
-    /// its partner's the mirror; the virial and the energy are the
-    /// ones of [`PairRef::virial_energy`] in the same order.
-    /// `(0, 0, 0)` at and beyond the cut-off.
-    ///
-    /// # Panics
-    ///
-    /// On a Kick potential (no force kernel).
-    #[inline]
-    pub fn forces_virial_energy(self, r2: f64) -> (f64, f64, f64) {
-        match self {
-            PairRef::LennardJones(k) => k.forces_virial_energy(r2),
-            PairRef::WangFrenkel(k) => k.forces_virial_energy(r2),
-            PairRef::Morse(k) => k.forces_virial_energy(r2),
-            PairRef::Kick(k) => k.forces_virial_energy(r2),
-        }
-    }
 }
 
 impl PairPotential {

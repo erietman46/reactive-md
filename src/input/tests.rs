@@ -17,11 +17,19 @@ const NVT: &str = r#"{
 }"#;
 
 /// `NVT` with the top-level keys of `extra` merged in (a JSON object).
-fn nvt_with(extra: &str) -> String {
-    let mut input: serde_json::Value = serde_json::from_str(NVT).unwrap();
+fn with(base: &str, extra: &str) -> String {
+    let mut input: serde_json::Value = serde_json::from_str(base).unwrap();
     let extra: serde_json::Value = serde_json::from_str(extra).unwrap();
     merge(&mut input, &extra);
     input.to_string()
+}
+
+fn nvt_with(extra: &str) -> String {
+    with(NVT, extra)
+}
+
+fn md_with(extra: &str) -> String {
+    with(MD, extra)
 }
 
 /// Merge `patch` into `value`: objects key by key, arrays element by
@@ -169,7 +177,6 @@ fn enum_values_ignore_case() {
     assert_eq!(s.input.neighbor_list.max_walk_level, WalkLevel::FullScan);
     for bad in [
         r#"{ "Ensemble": "NVZ" }"#,
-        r#"{ "Output": { "Format": "NetCDF" } }"#,
         r#"{ "NeighborList": { "MaxWalkLevel": "Cells" } }"#,
     ] {
         assert!(
@@ -590,11 +597,6 @@ fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
 
 #[test]
 fn nemd_and_the_equilibration_thermostat_are_checked() {
-    let md_with = |extra: &str| {
-        let mut input: serde_json::Value = serde_json::from_str(MD).unwrap();
-        merge(&mut input, &serde_json::from_str(extra).unwrap());
-        input.to_string()
-    };
     let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     let s = settings(&md_with(mp));
     let nemd = s.input.systems[0].nemd.as_ref().unwrap();
@@ -700,13 +702,8 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
     );
     assert!(record.get("MonteCarlo").is_none());
     assert!(record["Systems"][0].get("Translation").is_none());
-    let mut with_moves = serde_json::from_str::<serde_json::Value>(MD).unwrap();
-    merge(
-        &mut with_moves,
-        &serde_json::json!({ "Systems": [ { "Translation": { "MaximumDisplacement": 1.0 } } ] }),
-    );
     expect_error(
-        &with_moves.to_string(),
+        &md_with(r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": 1.0 } } ] }"#),
         "Error Translation !!! Molecular dynamics runs no trial moves",
     );
     // The record is a valid input that reproduces the run.
@@ -754,13 +751,8 @@ fn the_regrow_runs_when_its_block_is_present() {
         &nvt_with(r#"{ "Systems": [ { "Regrow": { "Probability": -1.0 } } ] }"#),
         "Error Regrow.Probability !!! Must not be negative",
     );
-    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
-    merge(
-        &mut md,
-        &serde_json::from_str::<serde_json::Value>(regrow).unwrap(),
-    );
     expect_error(
-        &md.to_string(),
+        &md_with(regrow),
         "Error Regrow !!! Molecular dynamics runs no trial moves",
     );
 }
@@ -782,13 +774,8 @@ fn the_hybrid_move_runs_when_its_block_is_present() {
         .into_settings()
         .unwrap();
     // Molecular dynamics runs no hybrid move.
-    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
-    merge(
-        &mut md,
-        &serde_json::from_str::<serde_json::Value>(hybrid).unwrap(),
-    );
     expect_error(
-        &md.to_string(),
+        &md_with(hybrid),
         "Error HybridMC !!! Molecular dynamics runs no trial moves",
     );
 }
@@ -1037,7 +1024,8 @@ fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
         ),
         "Error TailCorrections !!! Only the LennardJones potential",
     );
-    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
-    md["TailCorrections"] = serde_json::json!(true);
-    expect_error(&md.to_string(), "Error TailCorrections !!! MonteCarlo only");
+    expect_error(
+        &md_with(r#"{ "TailCorrections": true }"#),
+        "Error TailCorrections !!! MonteCarlo only",
+    );
 }

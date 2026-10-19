@@ -34,7 +34,7 @@ use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
-use crate::system::{Configuration, Ensemble, System};
+use crate::system::{Configuration, Ensemble, FracParticle, System};
 use crate::units;
 use status::{RunEnd, RunStatus, Stop, panic_message};
 
@@ -502,6 +502,11 @@ struct Checkpoint {
     /// The cycle of the boxes (0: the start of the run).
     cycle: usize,
     configuration: Configuration,
+    /// Per box the energy the thermostat removed and the fractional
+    /// molecules.
+    boxes: Vec<(f64, Vec<FracParticle>)>,
+    /// Per fractional group its box, reaction step and scale.
+    groups: Vec<(usize, usize, f64)>,
 }
 
 impl Checkpoint {
@@ -509,22 +514,45 @@ impl Checkpoint {
         Checkpoint {
             cycle: 0,
             configuration: ens.configuration(),
+            boxes: ens
+                .systems
+                .iter()
+                .map(|s| (s.thermostat_removed, s.fractional.clone()))
+                .collect(),
+            groups: ens
+                .fractionals
+                .iter()
+                .map(|f| (f.box_, f.step, f.lambda))
+                .collect(),
         }
     }
 
-    /// Take the boxes of `ens` after cycle `cycle` (reusing the particle
+    /// Take the state of `ens` after cycle `cycle` (reusing the particle
     /// buffers).
     fn update(&mut self, ens: &Ensemble, cycle: usize) {
         self.cycle = cycle;
         self.configuration.update(ens);
+        for ((removed, fractional), sys) in self.boxes.iter_mut().zip(&ens.systems) {
+            *removed = sys.thermostat_removed;
+            fractional.clone_from(&sys.fractional);
+        }
+        for (group, f) in self.groups.iter_mut().zip(&ens.fractionals) {
+            *group = (f.box_, f.step, f.lambda);
+        }
     }
 
-    /// Put the boxes back into `ens`, with fresh energies, coordination
+    /// Put the state back into `ens`, with fresh energies, coordination
     /// numbers and virials, and lists to rebuild.
     fn restore(&self, ens: &mut Ensemble) {
-        for ((length, particles), sys) in self.configuration.boxes.iter().zip(&mut ens.systems) {
+        for (f, &(box_, step, lambda)) in ens.fractionals.iter_mut().zip(&self.groups) {
+            (f.box_, f.step, f.lambda) = (box_, step, lambda);
+        }
+        let boxes = self.configuration.boxes.iter().zip(&self.boxes);
+        for (((length, particles), (removed, fractional)), sys) in boxes.zip(&mut ens.systems) {
             sys.set_box_length(*length);
             sys.particles.clone_from(particles);
+            sys.thermostat_removed = *removed;
+            sys.fractional.clone_from(fractional);
             sys.invalidate_neighbor_list();
             sys.reset_energy();
         }
@@ -858,9 +886,11 @@ mod tests {
         sys.particles.get_mut(7).set_cn_new(5.0);
         sys.set_box_length([15.0; 3]);
         sys.etotal = f64::NAN;
+        sys.thermostat_removed = 1.0e6;
         checkpoint.restore(&mut ens);
         assert_eq!(ens.systems[0].particles, before);
         assert_eq!(ens.systems[0].box_.length(), [14.0; 3]);
+        assert_eq!(ens.systems[0].thermostat_removed, 0.0);
         check_running_state(&ens, 1e-9, "restored");
         // The checkpoint follows the cycles it is updated after.
         let mut later = Checkpoint::of(&ens);
@@ -868,6 +898,24 @@ mod tests {
         later.update(&ens, 40);
         assert_eq!(later.cycle, 40);
         assert_eq!(later.configuration.boxes[0].1.get(0).position(), [5.0; 3]);
+    }
+
+    #[test]
+    fn a_rollback_restores_the_fractional_molecules() {
+        // A change move after the checkpoint turned a scale and moved the
+        // fractional molecule: the rollback puts both back.
+        use crate::system::testing::ensemble;
+        let mut ens = ensemble(&[lj()], &[&[4]], 8.0, 1.0, 1);
+        ens.fractionals = vec![Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.3, 0.0)];
+        ens.init_fractionals();
+        let checkpoint = Checkpoint::of(&ens);
+        let (group, fractional) = (ens.fractionals[0].lambda, ens.systems[0].fractional.clone());
+        ens.fractionals[0].lambda = 0.95;
+        ens.systems[0].fractional[0].lambda = 0.95;
+        ens.systems[0].fractional[0].particle.position = [7.0; 3];
+        checkpoint.restore(&mut ens);
+        assert_eq!(ens.fractionals[0].lambda, group);
+        assert_eq!(ens.systems[0].fractional, fractional);
     }
 
     #[test]

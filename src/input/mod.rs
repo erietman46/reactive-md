@@ -1104,31 +1104,12 @@ impl SimulationInput {
     /// ensemble that runs it, with valid weights and steps.
     fn validate_moves(&self, max_cutoff: f64) -> Result<(), String> {
         let kind = self.ensemble;
-        if self.is_md() {
-            for (key, present) in [
-                (
-                    "Translation",
-                    self.systems.iter().any(|s| s.translation.is_some()),
-                ),
-                ("Regrow", self.systems.iter().any(|s| s.regrow.is_some())),
-                (
-                    "HybridMC",
-                    self.systems.iter().any(|s| s.hybrid_mc.is_some()),
-                ),
-                (
-                    "VolumeChange",
-                    self.systems.iter().any(|s| s.volume_change.is_some()),
-                ),
-                ("GibbsVolumeChange", self.gibbs_volume_change.is_some()),
-                ("GibbsSwap", self.gibbs_swap.is_some()),
-                ("Reactions", self.reactions.is_some()),
-            ] {
-                if present {
-                    return Err(format!(
-                        "Error {key} !!! Molecular dynamics runs no trial moves"
-                    ));
-                }
-            }
+        if self.is_md()
+            && let Some((key, _)) = self.move_blocks().find(|(_, weight)| weight.is_some())
+        {
+            return Err(format!(
+                "Error {key} !!! Molecular dynamics runs no trial moves"
+            ));
         }
         for sys in &self.systems {
             self.validate_box_moves(sys, max_cutoff)?;
@@ -1384,26 +1365,39 @@ impl SimulationInput {
         input
     }
 
+    /// The trial-move blocks but the CFC ones, with their keys and
+    /// weights (`None`: the block is absent): per box, then the run-wide
+    /// ones.
+    fn move_blocks(&self) -> impl Iterator<Item = (&'static str, Option<f64>)> + '_ {
+        self.systems
+            .iter()
+            .flat_map(|s| {
+                [
+                    ("Translation", s.translation.map(|m| m.probability)),
+                    ("Regrow", s.regrow.map(|m| m.probability)),
+                    ("HybridMC", s.hybrid_mc.map(|m| m.probability)),
+                    ("VolumeChange", s.volume_change.map(|m| m.probability)),
+                ]
+            })
+            .chain([
+                (
+                    "GibbsVolumeChange",
+                    self.gibbs_volume_change.map(|m| m.probability),
+                ),
+                ("GibbsSwap", self.gibbs_swap.map(|m| m.probability)),
+                ("Reactions", self.reactions.as_ref().map(|r| r.probability)),
+            ])
+    }
+
     /// The sum of all move weights.
     fn move_weight(&self) -> f64 {
-        let weights = self.systems.iter().flat_map(|s| {
-            [
-                s.translation.map(|m| m.probability),
-                s.regrow.map(|m| m.probability),
-                s.hybrid_mc.map(|m| m.probability),
-                s.volume_change.map(|m| m.probability),
-            ]
-        });
-        weights
-            .chain([
-                self.gibbs_volume_change.map(|m| m.probability),
-                self.gibbs_swap.map(|m| m.probability),
-                self.reactions.as_ref().map(|r| r.probability),
+        self.move_blocks()
+            .filter_map(|(_, weight)| weight)
+            .chain(
                 self.cfc
                     .as_ref()
                     .map(|c| c.lambda_weight() + c.swap_change_weight()),
-            ])
-            .flatten()
+            )
             .sum()
     }
 

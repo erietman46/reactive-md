@@ -33,8 +33,8 @@ pub struct ParticleStore {
     cn_old: Vec<f64>,
     cn_new: Vec<f64>,
     /// The forces of the last force pass in Kelvin/Angstrom, one per
-    /// particle; empty before the first pass. Insertions and removals
-    /// keep them aligned once there.
+    /// particle; empty before the first pass and after an insertion or
+    /// removal (they belong to the configuration of that pass).
     forces: Vec<[f64; 3]>,
     /// The box edges in Angstrom, the lattice spacing and the largest
     /// coordinate below each edge.
@@ -391,15 +391,13 @@ impl ParticleStore {
         }
     }
 
-    /// Append `particle` (with a zero force once forces exist), its
-    /// position on the lattice and wrapped into the box, the crossings
+    /// Append `particle` (dropping the forces), its position on the
+    /// lattice and wrapped into the box, the crossings
     /// added to its image counts. It moves in by value, as a particle
     /// leaves by value in [`ParticleStore::swap_remove`].
     #[allow(clippy::needless_pass_by_value)]
     pub fn push(&mut self, particle: Particle) {
-        if !self.forces.is_empty() && self.forces.len() == self.len() {
-            self.forces.push([0.0; 3]);
-        }
+        self.forces.clear();
         let Particle {
             position,
             velocity,
@@ -423,12 +421,10 @@ impl ParticleStore {
         self.cn_new.push(cn_new);
     }
 
-    /// Remove particle `index`, moving the last particle (with its
-    /// force) into its slot.
+    /// Remove particle `index`, moving the last particle into its slot
+    /// (dropping the forces).
     pub fn swap_remove(&mut self, index: usize) -> Particle {
-        if self.forces.len() == self.len() && index < self.forces.len() {
-            self.forces.swap_remove(index);
-        }
+        self.forces.clear();
         let q = self.positions.swap_remove(index);
         let species = self.species.swap_remove(index) as usize;
         self.counts[species] -= 1;
@@ -448,7 +444,7 @@ impl ParticleStore {
         self.truncate(0);
     }
 
-    /// Keep the first `len` particles (and their forces).
+    /// Keep the first `len` particles (dropping the forces).
     pub fn truncate(&mut self, len: usize) {
         for &s in self.species.get(len..).unwrap_or_default() {
             self.counts[s as usize] -= 1;
@@ -460,7 +456,7 @@ impl ParticleStore {
         self.species.truncate(len);
         self.cn_old.truncate(len);
         self.cn_new.truncate(len);
-        self.forces.truncate(len);
+        self.forces.clear();
     }
 
     /// The particles as owned values, in order.
@@ -689,25 +685,23 @@ mod tests {
     }
 
     #[test]
-    fn push_and_swap_remove_keep_the_particles_and_forces_aligned() {
+    fn insertions_and_removals_move_the_particles_and_drop_the_forces() {
+        // The forces belong to the configuration of their pass: every
+        // insertion or removal drops them.
         let mut s = store(4);
-        // No forces before the first force pass: none are added.
-        s.push(particle(4.0, 0));
-        assert_eq!(s.forces(), &[] as &[[f64; 3]]);
-        let n = s.len();
-        s.put_forces((0..n).map(|i| [i as f64; 3]).collect());
-        s.push(particle(5.0, 1));
-        assert_eq!(s.forces().len(), s.len());
-        assert_eq!(s.get(5).force(), [0.0; 3]);
-        // Removing particle 1 moves the last one, with its force, there.
+        let forces = |s: &ParticleStore| (0..s.len()).map(|i| [i as f64; 3]).collect();
+        s.put_forces(forces(&s));
+        s.push(particle(4.0, 1));
+        assert_eq!(s.forces().len(), 0);
+        // Removing particle 1 moves the last one there.
+        s.put_forces(forces(&s));
         let removed = s.swap_remove(1);
         assert_eq!(removed, particle(1.0, 1));
-        assert_eq!(s.get(1).to_particle(), particle(5.0, 1));
-        assert_eq!(s.get(1).force(), [0.0; 3]);
-        assert_eq!(s.get(2).force(), [2.0; 3]);
-        assert_eq!(s.forces().len(), s.len());
+        assert_eq!(s.get(1).to_particle(), particle(4.0, 1));
+        assert_eq!(s.forces().len(), 0);
+        s.put_forces(forces(&s));
         s.truncate(2);
-        assert_eq!((s.len(), s.forces().len()), (2, 2));
+        assert_eq!((s.len(), s.forces().len()), (2, 0));
     }
 
     #[test]

@@ -494,6 +494,7 @@ impl Output {
                 let mut f = create_file(&path);
                 table
                     .write_csv(&mut f)
+                    .and_then(|()| f.flush())
                     .unwrap_or_else(|e| panic!("Error Writing {path} !!! {e}"));
             }
         }

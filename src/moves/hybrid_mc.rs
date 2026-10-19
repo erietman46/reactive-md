@@ -99,8 +99,10 @@ impl Ensemble {
             sys.particles.zero_velocities();
             sys.etotal = etotal;
             sys.vtotal = vtotal;
-            // The lists followed the rejected trajectory; undo them.
-            sys.invalidate_neighbor_list();
+            // The lists followed the rejected trajectory: the drift of the
+            // restored positions is measured anew (a rebuild only when
+            // they leave the skin budget spent).
+            sys.note_net_drift();
         }
     }
 }

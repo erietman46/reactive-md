@@ -95,9 +95,9 @@ impl System {
         self.for_each_list(|v, _| v.invalidate());
     }
 
-    /// Set the largest drift to the largest net displacement
-    /// since the rebuild (a time step of a molecular dynamics run, see
-    /// `VerletList::note_net_drift`).
+    /// Set the largest drift to the largest net displacement since the
+    /// rebuild (a time step, or the positions a rejected hybrid move put
+    /// back; see `VerletList::note_net_drift`).
     pub fn note_net_drift(&mut self) {
         self.for_each_list(VerletList::note_net_drift);
     }
@@ -211,13 +211,12 @@ impl VerletList {
     }
 
     /// Set the largest drift to the largest minimum-image net
-    /// displacement of any particle from its position at the rebuild;
-    /// or, at the first particle whose displacement alone leaves the
-    /// list stale, to that displacement, where the pass stops (the
-    /// rebuild that follows resets it). Only a molecular dynamics run
-    /// calls it: nothing inserts, removes, relocates or rescales
-    /// particles there, so the rebuild positions stay the reference.
-    /// The pass compares
+    /// displacement of any particle from its reference position (its
+    /// position at the rebuild, or at its insertion or relocation since;
+    /// at the current spacing, as a volume move keeps the lattice
+    /// points); or, at the first particle whose displacement alone
+    /// leaves the list stale, to that displacement, where the pass stops
+    /// (the rebuild that follows resets it). The pass compares
     /// squared distances: square roots are taken of the maximum and of a
     /// displacement past the threshold.
     pub(crate) fn note_net_drift(&mut self, lattice: Lattice<'_>) {

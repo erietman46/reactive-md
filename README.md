@@ -849,5 +849,4 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   mass-weighted heat exchange of molecules, and block error bars of
   the transport coefficients.
 - The neighbor-list skin of the hybrid move: it follows the largest
-  drift of one time step seen so far and never shrinks, and every
-  rejected hybrid move rebuilds the list.
+  drift of one time step seen so far and never shrinks.

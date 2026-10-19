@@ -823,6 +823,29 @@ fn hybrid_moves_and_regrows_keep_the_lists_exact() {
 }
 
 #[test]
+fn positions_put_back_and_measured_anew_keep_the_list() {
+    // A rejected hybrid move: a particle moved past the threshold and
+    // was put back. Measured anew, the net drift is 0 again: no rebuild,
+    // and the probes stay exact.
+    let mut ens = ensemble(&[argon()], &[&[256]], 40.0, 87.3, 42);
+    jitter(&mut ens, &mut Mt::new(9), 2.0);
+    let sys = &mut ens.systems[0];
+    sys.ensure_neighbor_list(0.5);
+    assert!(sys.verlet.valid);
+    let threshold = sys.verlet.threshold;
+    let before = sys.particles.save_positions_images();
+    shift_x(sys, 4, 2.0 * threshold);
+    assert!(!sys.verlet.is_fresh());
+    sys.particles.restore_positions_images(&before);
+    sys.note_net_drift();
+    assert_eq!(sys.verlet.displacement_max, 0.0);
+    sys.ensure_neighbor_list(0.5);
+    assert_eq!(sys.verlet.rebuilds, 1);
+    let position = sys.particles.get(4).position();
+    assert_probe_exact(sys, position, Some(4), "restored");
+}
+
+#[test]
 fn a_restore_without_notice_keeps_the_largest_drift() {
     // A particle moved (the lists noted it) and put back without the
     // lists hearing of it: the largest drift keeps the way out, also

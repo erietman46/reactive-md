@@ -25,15 +25,12 @@ impl System {
         // The half kick and the drift; `step` is the largest per-axis
         // drift of this time step.
         let step = self.particles.kick_drift(dt);
-        if self.md_skin.is_some() {
-            self.note_net_drift();
-        } else {
-            // The hybrid move: every particle moved, so the lists raise
-            // the largest drift; the skin scale only grows, so the policy
+        // Every particle moved: the lists take the largest net
+        // displacement.
+        self.note_net_drift();
+        if self.md_skin.is_none() {
+            // The hybrid move: the skin scale only grows, so the policy
             // stays put between rebuilds.
-            for i in 0..self.npart() {
-                self.note_accepted_move(i);
-            }
             self.hybrid_drift = self.hybrid_drift.max(step);
         }
         self.ensure_neighbor_list(self.list_delta());

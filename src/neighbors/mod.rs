@@ -15,13 +15,12 @@
 //!   the accepted volume moves since the rebuild) is at least
 //!   `radius - 2 * threshold`. [`System::ensure_neighbor_list`] rebuilds
 //!   when the budget is spent or the grid is dirty.
-//! - **Events.** An accepted displacement (a translation, a time step of
-//!   the hybrid move) raises the largest drift to the particle's net
-//!   displacement from its reference position: its position at the
-//!   rebuild, or at its insertion or relocation since. A time step of a
-//!   molecular dynamics run sets the largest drift at once, to the
-//!   largest net displacement of all particles from their positions at
-//!   the rebuild. An
+//! - **Events.** An accepted translation raises the largest drift to the
+//!   particle's net displacement from its reference position: its
+//!   position at the rebuild, or at its insertion or relocation since.
+//!   A time step (molecular dynamics or the hybrid move) and a rejected
+//!   hybrid move set the largest drift at once, to the largest net
+//!   displacement of all particles from their references. An
 //!   accepted volume move scales the budget by its linear scale and keeps
 //!   list and grid; an insertion, removal or relocation (a regrow)
 //!   dirties the index-based list and updates the grid in O(1).

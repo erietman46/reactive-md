@@ -247,6 +247,10 @@ mod tests {
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r {r}");
         }
         assert_eq!(k.virial_energy_lambda(k.rcut2, 0.4), (0.0, 0.0));
+        // The shift of the soft core makes the energy continuous at the
+        // cut-off below full strength too.
+        let u_at_cutoff = k.virial_energy_lambda(k.rcut2 * (1.0 - 1e-12), 0.4).1;
+        assert!(u_at_cutoff.abs() < 1e-9 * 119.8, "{u_at_cutoff}");
     }
 
     #[test]

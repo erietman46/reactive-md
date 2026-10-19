@@ -211,6 +211,17 @@ impl Run {
         (header, rows)
     }
 
+    /// Assert that the mean of `name` in the `averages.<stage>.csv` table
+    /// lies within four standard errors of `target`.
+    fn assert_mean_near(&self, stage: &str, name: &str, target: f64) {
+        let column = self.column(&format!("averages.{stage}.csv"), name);
+        let (mean, std) = (column[0], column[1]);
+        assert!(
+            std.is_finite() && (mean - target).abs() < 4.0 * std,
+            "{stage} {name}: {mean} +/- {std} vs {target}"
+        );
+    }
+
     /// The column `name` of the CSV table `file`.
     fn column(&self, file: &str, name: &str) -> Vec<f64> {
         let (header, rows) = self.csv(file);

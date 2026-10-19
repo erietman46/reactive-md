@@ -30,9 +30,7 @@ fn nvt_molecular_dynamics_holds_the_temperature() {
             "Systems": [ { "Translation": null } ] }),
     );
     let r = run("md_nvt", &md);
-    let temperature = r.column("samples.production.csv", "temperature_box1_K");
-    let mean = temperature.iter().sum::<f64>() / temperature.len() as f64;
-    assert!((mean / 87.3 - 1.0).abs() < 0.03, "mean temperature {mean}");
+    r.assert_mean_near("production", "temperature_K", 87.3);
     // The thermostat exchanges energy with the box; the total energy
     // plus what it removed is conserved, to the integration error.
     assert_flat(&r, "conserved_energy_per_particle_box1_K", 1e-3);

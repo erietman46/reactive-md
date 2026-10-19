@@ -127,8 +127,14 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
     // dynamics restart draws them from the Boltzmann distribution.
     let mc = run("h5_restart_mc_novelocity", &input(BASE, &json!({})));
     let drawn = restart("h5_restart_mc_to_md", &mc, &input(BASE, &md_restart));
+    // A draw of 3 N - 3 = 321 degrees of freedom spreads the
+    // temperature by sqrt(2 / 321) of itself; four of those.
     let temp = state_row(&drawn, "temperature_K", true)[0];
-    assert!((temp - 87.3).abs() < 15.0, "drawn at 87.3 K, got {temp}");
+    let spread = 87.3 * (2.0f64 / 321.0).sqrt();
+    assert!(
+        (temp - 87.3).abs() < 4.0 * spread,
+        "drawn at 87.3 K, got {temp}"
+    );
 }
 
 #[test]

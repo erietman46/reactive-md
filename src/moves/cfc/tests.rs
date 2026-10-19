@@ -192,6 +192,55 @@ fn gibbs_identity_changes_sample_the_ideal_gas_split() {
 }
 
 #[test]
+fn the_reaction_hybrid_moves_sample_the_ideal_gas_equilibrium() {
+    // 2 Ar <-> Xe, hot and dilute, flat weights, moved only by the lambda
+    // move and the reaction swap and change: 10 whole argon and the two
+    // fractional ones, so N_Ar = 10 - 2 N_Xe at both steps. A state
+    // weighs (V q_Ar)^N_Ar / N_Ar! (V q_Xe)^N_Xe / N_Xe! times the
+    // fractional molecules', (V q_Ar)^2 at step 0 and V q_Xe at step 1;
+    // q_Ar = 1 and V q_Xe = V^2 / 20 spread N_Xe over 0..5.
+    let mut ens = cfc_ensemble(&[&[10, 0]], 1.0e9, &[FractionalKind::Reaction(0)]);
+    let volume: f64 = 8000.0;
+    ens.ln_q = vec![0.0, (volume / 20.0).ln()];
+    ens.cfc.wang_landau = WangLandauState::Off;
+    let ln_fact = |n: usize| (1..=n).map(|k| (k as f64).ln()).sum::<f64>();
+    let (ln_ar, ln_xe) = (volume.ln(), 2.0 * volume.ln() - 20.0_f64.ln());
+    let (mut num, mut den) = (0.0, 0.0);
+    for n_xe in 0..=5 {
+        let n_ar = 10 - 2 * n_xe;
+        let whole = n_ar as f64 * ln_ar - ln_fact(n_ar) + n_xe as f64 * ln_xe - ln_fact(n_xe);
+        for fractional in [2.0 * ln_ar, ln_xe] {
+            let w = (whole + fractional).exp();
+            num += n_xe as f64 * w;
+            den += w;
+        }
+    }
+    let expected = num / den;
+    let (mut sum, mut n) = (0.0, 0.0);
+    for step in 0..4_000_000 {
+        if step % 2 == 0 {
+            ens.cfc_lambda(0);
+        } else {
+            ens.cfc_hybrid(0);
+        }
+        if step >= 20_000 {
+            sum += ens.systems[0].npart_of_species(1) as f64;
+            n += 1.0;
+        }
+        assert_eq!(
+            ens.systems[0].npart_of_species(0) + 2 * ens.systems[0].npart_of_species(1),
+            10,
+            "atoms conserved"
+        );
+    }
+    assert!(
+        (sum / n - expected).abs() < 0.05,
+        "<N_Xe> = {} vs {expected}",
+        sum / n
+    );
+}
+
+#[test]
 fn an_ideal_gas_nvt_fractional_has_a_flat_unbiased_lambda() {
     // Without interactions every lambda is as likely, and so is
     // every bin of the Wang-Landau histogram: the weights stay flat.

@@ -1066,13 +1066,8 @@ fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
         let x = (1.0f64 / 6.24).powi(3);
         4.0 * (x * x - x)
     });
-    assert!(
-        settings(NVT).components[0]
-            .force_field
-            .kernel()
-            .tail()
-            .is_none()
-    );
+    let plain = crate::simulation::build_ensemble(&settings(NVT), 1);
+    assert!(plain.systems[0].pair_potentials.pair(0, 0).tail().is_none());
     expect_error(
         &nvt_with(
             r#"{ "TailCorrections": true, "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,

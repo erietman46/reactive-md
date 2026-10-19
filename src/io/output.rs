@@ -45,8 +45,6 @@
 //! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
-//! final_state of a Kick run, per particle also: coordination_running,
-//! coordination_full, coordination_diff (running - full)
 //! ```
 //!
 //! The final state is the state a restart reads back (`RestartFile`:
@@ -56,7 +54,7 @@ use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
 use crate::simulation::Stage;
 use crate::simulation::status::RunEnd;
-use crate::system::{Configuration, Ensemble};
+use crate::system::Ensemble;
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -102,9 +100,9 @@ enum Pending {
     I64(Vec<i64>),
 }
 
-/// The open `output.h5`: the appendable datasets (the columns of every
-/// row table, then per box the trajectory datasets in [`TRAJECTORY`]
-/// order) with their buffered values.
+/// The open `output.h5`: the appendable datasets (per stage, the
+/// columns of its row tables, then per box its trajectory datasets in
+/// [`TRAJECTORY`] order) with their buffered values.
 struct H5 {
     file: hdf5_pure::File,
     pending: Vec<(String, Pending)>,
@@ -236,9 +234,6 @@ pub struct Output {
     h5: Option<H5>,
     /// Whether the run writes CSV files (the end-of-stage tables too).
     csv: bool,
-    /// The boxes the equilibration ended in, written by `finish`: the
-    /// HDF5 appends all come before any group created in the open file.
-    equilibration_end: Option<State>,
 }
 
 /// What a run writes as it goes.
@@ -311,7 +306,6 @@ impl Output {
             movie,
             h5,
             csv: spec.csv,
-            equilibration_end: None,
         }
     }
 
@@ -361,7 +355,7 @@ impl Output {
             FileAccessProperties::new().with_sync_policy(SyncPolicy::OnClose),
         )?;
         let root = file.root();
-        write_state(&root, &State::of(ens), "initial_state")?;
+        write_state(&root, ens, "initial_state")?;
         let initial = root.group("initial_state")?;
         initial.set_attr("json", AttrValue::String(spec.input_json.clone()))?;
         initial.set_attr(
@@ -371,6 +365,10 @@ impl Output {
         drop(initial);
         write_status(&root, None)?;
         drop(root);
+        // Groups and attributes are staged until a commit: the initial
+        // state, the input record and the status reach the disk now, so a
+        // run killed before its close still names its input and seed.
+        file.commit()?;
         Ok(H5 {
             file,
             pending,
@@ -418,7 +416,7 @@ impl Output {
                     .iter()
                     .map(|p| {
                         if *unwrapped {
-                            p.unwrapped(bl)
+                            p.unwrapped()
                         } else {
                             p.position()
                         }
@@ -459,11 +457,21 @@ impl Output {
         }
     }
 
-    /// Keep the boxes the equilibration ends in: `finish` writes them as
-    /// the `equilibration/final_state` group of `output.h5`.
+    /// Write the boxes the equilibration ends in as the
+    /// `equilibration/final_state` group of `output.h5`, committed at
+    /// once.
+    ///
+    /// # Panics
+    ///
+    /// If writing fails.
     pub fn equilibration_end(&mut self, ens: &Ensemble) {
-        if self.h5.is_some() {
-            self.equilibration_end = Some(State::of(ens));
+        if let Some(h5) = &mut self.h5 {
+            let result = (|| {
+                h5.flush()?;
+                write_state(&h5.file.root(), ens, "equilibration/final_state")?;
+                h5.file.commit()
+            })();
+            result.unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"));
         }
     }
 
@@ -490,6 +498,7 @@ impl Output {
                 let mut f = create_file(&path);
                 table
                     .write_csv(&mut f)
+                    .and_then(|()| f.flush())
                     .unwrap_or_else(|e| panic!("Error Writing {path} !!! {e}"));
             }
         }
@@ -497,11 +506,7 @@ impl Output {
             let result = (|| {
                 h5.flush()?;
                 let root = h5.file.root();
-                if let Some(state) = &self.equilibration_end {
-                    write_state(&root, state, "equilibration/final_state")?;
-                }
-                write_state(&root, &State::of(ens), "final_state")?;
-                write_final_coordination(&root, ens)?;
+                write_state(&root, ens, "final_state")?;
                 write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;
@@ -537,19 +542,24 @@ impl Output {
 /// restart reads back.
 fn write_state(
     root: &hdf5_pure::Group,
-    state: &State,
+    ens: &Ensemble,
     group: &str,
 ) -> Result<(), hdf5_pure::Error> {
     root.create_group(group)?;
-    for (b, (length, particles)) in state.configuration.boxes.iter().enumerate() {
+    let names = ens.component_names();
+    for (b, sys) in ens.systems.iter().enumerate() {
+        let particles = &sys.particles;
         let path = format!("{group}/box{}", b + 1);
         let group = root.create_group(&path)?;
-        group.set_attr("box_length_A", AttrValue::F64Array(length.to_vec()))?;
+        group.set_attr(
+            "box_length_A",
+            AttrValue::F64Array(sys.box_.length().to_vec()),
+        )?;
         group.set_attr("particles", AttrValue::U64(particles.len() as u64))?;
         drop(group);
         let names: Vec<&str> = particles
             .iter()
-            .map(|p| state.names[p.species()].as_str())
+            .map(|p| names[p.species()].as_str())
             .collect();
         root.create_dataset(&format!("{path}/name"), |b| {
             b.with_vlen_strings(&names);
@@ -564,7 +574,7 @@ fn write_state(
         }
         let species: Vec<i64> = particles.iter().map(|p| p.species() as i64).collect();
         write_i64(root, &format!("{path}/species"), &species)?;
-        if state.md {
+        if ens.md {
             for (k, name) in VELOCITIES.into_iter().enumerate() {
                 let v: Vec<f64> = particles.iter().map(|p| p.velocity()[k]).collect();
                 write_f64(root, &format!("{path}/{name}"), &v)?;
@@ -611,52 +621,6 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
     root.set_attr("final_state_cycle", cycle(|e| e.final_state_cycle))
 }
 
-/// Add the coordination check of a Kick run to `final_state/box<k>`:
-/// per particle the running coordination number
-/// (`coordination_running`), a full recount (`coordination_full`) and
-/// `running - full` (`coordination_diff`). Nothing without a Kick
-/// potential.
-fn write_final_coordination(
-    root: &hdf5_pure::Group,
-    ens: &Ensemble,
-) -> Result<(), hdf5_pure::Error> {
-    if ens.systems[0].coordination.is_none() {
-        return Ok(());
-    }
-    for (b, sys) in ens.systems.iter().enumerate() {
-        let path = format!("final_state/box{}", b + 1);
-        let (running, full) = sys.coordination_check();
-        let diff: Vec<f64> = running.iter().zip(&full).map(|(r, f)| r - f).collect();
-        for (name, values) in [
-            ("coordination_running", &running),
-            ("coordination_full", &full),
-            ("coordination_diff", &diff),
-        ] {
-            write_f64(root, &format!("{path}/{name}"), values)?;
-        }
-    }
-    Ok(())
-}
-
-/// A copy of the boxes of an ensemble, kept to be written later: the
-/// component names, whether the run is molecular dynamics, and per box
-/// its edges and particles.
-struct State {
-    names: Vec<String>,
-    md: bool,
-    configuration: Configuration,
-}
-
-impl State {
-    fn of(ens: &Ensemble) -> State {
-        State {
-            names: ens.component_names(),
-            md: ens.md,
-            configuration: ens.configuration(),
-        }
-    }
-}
-
 /// Write the final coordinates: one file per box, named after `file`.
 ///
 /// # Panics
@@ -664,11 +628,7 @@ impl State {
 /// If a file cannot be written.
 pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
     for sys in &ens.systems {
-        let positions: Vec<[f64; 3]> = sys
-            .particles
-            .iter()
-            .map(crate::system::ParticleRef::position)
-            .collect();
+        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position()).collect();
         let names = ens.particle_names(sys);
         let path = coord_file(file, sys.id, ens.nbox());
         crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)
@@ -694,7 +654,7 @@ mod tests {
 
     #[test]
     fn a_two_box_run_writes_one_movie_per_box() {
-        let dir = std::env::temp_dir().join(format!("mc_output_{}", std::process::id()));
+        let dir = crate::system::testing::TempPath::new("output");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("traject.xyz").to_string_lossy().into_owned();
         let ens = ensemble(&[lj()], &[&[4], &[2]], 8.0, 2.0, 1);
@@ -722,6 +682,5 @@ mod tests {
             );
         }
         assert!(!std::path::Path::new(&path).exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

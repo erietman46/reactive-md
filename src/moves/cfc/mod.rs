@@ -282,9 +282,6 @@ fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
 /// the sites `old` become `new`: the counts change by the scales of the
 /// new sites minus those of the old ones.
 fn sites_tail(sys: &System, old: &[Site], new: &[Site]) -> (f64, f64) {
-    if !sys.has_tail() {
-        return (0.0, 0.0);
-    }
     let mut dn = vec![0.0; sys.pair_potentials.nspecies()];
     for s in new {
         dn[s.species] += s.lambda;
@@ -301,13 +298,7 @@ impl Ensemble {
     fn group_species(&self, g: usize, step: usize) -> Vec<usize> {
         match self.fractionals[g].kind {
             FractionalKind::Nvt(s) | FractionalKind::Gibbs(s) => vec![s],
-            FractionalKind::Reaction(r) => self.reactions[r]
-                .stoichiometry
-                .iter()
-                .enumerate()
-                .filter(|&(_, &n)| if step == 0 { n < 0 } else { n > 0 })
-                .flat_map(|(s, &n)| std::iter::repeat_n(s, n.unsigned_abs() as usize))
-                .collect(),
+            FractionalKind::Reaction(r) => self.reactions[r].side_species(step),
         }
     }
 
@@ -329,9 +320,9 @@ impl Ensemble {
             .collect()
     }
 
-    /// `n` distinct random whole particles of `species` in box `b` per
-    /// entry of `species`, or `None` when the box has too few.
-    fn pick_wholes(&mut self, b: usize, species: &[usize]) -> Option<Vec<usize>> {
+    /// One distinct random whole particle of every entry of `species` in
+    /// box `b`, or `None` when the box has too few.
+    pub(crate) fn pick_wholes(&mut self, b: usize, species: &[usize]) -> Option<Vec<usize>> {
         let mut picked = Vec::with_capacity(species.len());
         for &s in species {
             let candidates: Vec<usize> = (0..self.systems[b].npart())
@@ -386,14 +377,14 @@ impl Ensemble {
         }
     }
 
-    /// Translate a uniformly random fractional molecule by up to its
-    /// box's `MaximumDisplacement` per axis (Brick translates every
-    /// molecule, the fractional ones too): `exp(-beta dU)`, counted with
-    /// the box's translations.
+    /// Translate a random fractional molecule, every box's weighted by
+    /// its translation weight, by up to its box's `MaximumDisplacement`
+    /// per axis (Brick translates every molecule, the fractional ones
+    /// too): `exp(-beta dU)`, counted with the box's translations.
     pub(crate) fn cfc_translation(&mut self) {
-        let total: usize = self.systems.iter().map(|s| s.fractional.len()).sum();
-        let global = select_int(&mut self.rng, total);
-        let (b, k) = self.locate_fractional(global);
+        let Some((b, k)) = self.select_by(|s| s.translation.weight, |s| s.fractional.len()) else {
+            return;
+        };
         let delta = self.systems[b].translation.max_step;
         let particles = &self.systems[b].particles;
         let current = particles.lattice_point(self.systems[b].fractional[k].particle.position);
@@ -416,19 +407,6 @@ impl Ensemble {
             sys.etotal += un - uo;
             sys.vtotal += vn - vo;
         }
-    }
-
-    /// `(box, index)` of the fractional molecule `global` counted over
-    /// all boxes.
-    fn locate_fractional(&self, global: usize) -> (usize, usize) {
-        let mut k = global;
-        for (b, sys) in self.systems.iter().enumerate() {
-            if k < sys.fractional.len() {
-                return (b, k);
-            }
-            k -= sys.fractional.len();
-        }
-        unreachable!("fractional molecule {global} exists")
     }
 
     /// A uniformly random fractional group.

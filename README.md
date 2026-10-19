@@ -113,7 +113,7 @@ amu. The smallest input:
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
 | `NumberOfCycles` | required | the production cycles, at least 100; the equilibration cycles run before them, on top of this number; a MonteCarlo cycle is max(20, N) trial moves, a MolecularDynamics cycle one time step |
-| `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run: no sampling; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
+| `NumberOfEquilibrationCycles` | required | the equilibration cycles at the start of the run, sampled on their own; the step adjustment (MonteCarlo) or `EquilibrationTimeStep` (MolecularDynamics) |
 | `RandomSeed` | wall clock | the seed of the random number generator; the recorded input holds the one used |
 | `RandomGenerator` | `MT19937` | `MT19937` (the stream of the FORTRAN code), `MT19937_64`, `Xoshiro256++` or `PCG64`; the 64-bit generators take `RandomSeed` through their `seed_from_u64` (MT19937-64: `init_genrand64`) |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
@@ -184,7 +184,7 @@ blocks of the run:
 | `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; at most the cut-off, also when adjusted) |
 | `Regrow` | system | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
 | `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel) |
-| `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT; 0 to 40% of the box volume, also when adjusted) |
+| `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
 | `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
 | `Reactions` | run | one of `List` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
@@ -505,8 +505,7 @@ and `<name>.production.csv` (the `equilibration/<name>` and
 sample each stage on its own, every `Frequency`-th cycle of it. A frequency above the number of
 production cycles is an error (the sampler would never sample); an
 equilibration shorter than a frequency writes no equilibration table of
-that sampler. The trajectory counts the cycles of the whole
-run.
+that sampler.
 
 `input.schema.json` (JSON Schema, generated from the input structs)
 gives editors completion and checks; `.vscode/settings.json` links it to
@@ -522,7 +521,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
-| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per (box, step) |
+| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`: lambda_LJ at the bin's upper edge, the grid of Brick-CFCMC), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per (box, step) |
 | `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess - kT LnQ` (`NVT`, `Gibbs`); `mu_reactants_K`, `mu_products_K` (`-kT ln<prod V^n N! / (N + n)!> - kT sum n LnQ - kT ln(p(1) / p(0))` per side) and `sum_nu_mu_K` (`Reaction`) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
@@ -567,9 +566,6 @@ final_state/box<k>        a state: the boxes the run ends in (what a restart rea
 a state:                  attrs: box_length_A [x, y, z], particles; per particle: name,
                           x_A y_A z_A, image_x image_y image_z, species
                           (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
-                          final_state of a Kick run, per particle also:
-                          coordination_running, coordination_full,
-                          coordination_diff (running - full)
 ```
 
 The input record holds the settings the run uses and nothing else: the
@@ -578,7 +574,7 @@ settings it does not use dropped - the moves and the pressure of
 another ensemble, the switched-off samplers with their frequencies and
 files, the restart file of a run built from scratch. A setting absent
 from the record played no part in the run; the record reproduces it:
-write `input/json` to a file and run it.
+write the `json` attribute of `initial_state` to a file and run it.
 
 The row tables and the movie stay open during the run behind buffers;
 `output.h5` is created at the start and grows in batches, so a long run
@@ -607,7 +603,7 @@ The stdout report has the sections:
   and the mean temperature; Gibbs: and the mean number of particles);
 - `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
-  adjusted (MD: the time step throughput);
+  adjusted (MD: `Equilibration Timesteps`, the time step throughput);
 - `NEMD`: the flux, the gradients and the transport coefficient;
 - `Averages`: per box `mean +/- std` of the production averages and chemical potentials;
 - `Moves`: the same as `Equilibration Moves` for the production cycles, whose
@@ -620,7 +616,8 @@ The stdout report has the sections:
   error, the cycles completed per stage and the cycle of the final state.
 
 A run that stops early reports `Stopped` when it stops, its
-`Equilibration Moves` section there when it stops inside the equilibration,
+`Equilibration Moves` (MD: `Equilibration Timesteps`) section there when it
+stops inside the equilibration,
 and the sections of the stages it reached.
 
 ## Units
@@ -681,50 +678,17 @@ than a stored number:
   conserved momentum ties the Onsager coefficients, `m_A^2 L_AA = m_B^2
   L_BB = -m_A m_B L_AB` (Krishna and Wesselingh, 1997).
 
-The checks of the implementation, per module:
-
-- Every potential: the kernel against the textbook formula, zero at the
-  cut-off, the virial against a finite difference; the force kernels
-  (Lennard-Jones, Wang-Frenkel, Morse) against the gradient. Morse
-  argon runs Monte Carlo with an exact running energy and NVE
-  molecular dynamics with a conserved total energy.
-- The forces of a box: minus the gradient of the energy, summing to
-  zero, the same at every walk level.
-- The integrator: the total energy and the momentum conserved, the
-  running energy against a full recomputation after the drift, the
-  Boltzmann velocities with zero total momentum (a mixture of 40-fold
-  different masses included).
-- Every move (`src/moves/*.rs`, the same four tests each): the
-  acceptance rule, the bookkeeping, the running energy against a full
-  recomputation for every potential (the hybrid move: every potential
-  with forces), and detailed balance on a system with a known
-  distribution. The hybrid move also: its time step adjusting to 65%
-  acceptance from far too large and far too small a start.
-- NEMD: the Müller-Plathe exchange keeps momentum and kinetic energy
-  for unequal masses; eHEX adds exactly `HeatRate dt` to a slab and
-  keeps its momentum, and stops on a slab it would drain; both keep
-  the total energy of a run and build their profile the right way
-  round.
-- The SVR thermostat: the chi-squared draws have their mean and
-  variance, the kinetic energy relaxes to its canonical distribution,
-  the momentum stays zero, and NVT dynamics holds its temperature and
-  its conserved energy.
-- The order-n correlator: every lag against the sample that many
-  steps back; the diffusion MSD of ballistic motion across the
-  periodic boundaries, and of liquid argon (ballistic at short lags,
-  diffusive within a picosecond, a centre of mass at rest).
-- Every sampler: its table against values computed by hand.
-- The neighbor lists: against brute force after every move type, every
-  walk level against the full scan, also in an elongated cuboid box.
-- `tests/e2e/`: every ensemble and potential through the binary,
-  molecular dynamics, NEMD, a cuboid box keeping its shape under NPT,
-  every neighbor walk level and random generator, the regrow, the
-  output switches and formats, restarts (from coordinate files and
-  from `output.h5`), bad input, and every input of `examples/`
-  (shortened). A passing test removes its run folder from the
-  temporary directory; a failing one keeps it.
-- `tests/memory.rs`: the translations allocate nothing, the volume
-  moves only their snapshot, no leaks.
+The unit tests sit next to the code of every module: each potential
+against its textbook formula and the gradient of its energy, every
+move's acceptance rule and its running energy against a full
+recomputation, every sampler's table against values computed by hand,
+and the neighbor lists against brute force at every walk level.
+`tests/e2e/` runs the binary on JSON inputs - every ensemble and
+potential, molecular dynamics and NEMD, restarts, signals, the output
+switches and formats, bad input and every input of `examples/`
+(shortened); a passing test removes its run folder from `target/tmp`, a
+failing one keeps it. The unit tests remove every file they write. `tests/memory.rs` checks the
+allocations per move and the leaks.
 
 ## Benchmarking
 
@@ -757,9 +721,10 @@ run (`cargo run --release --features profiling`).
 ## Lints and hooks
 
 `cargo clippy-all` runs clippy's pedantic group on every target with
-every feature. The hooks in `.cargo-husky/hooks/` are installed on every
-`cargo build`: pre-commit formats, re-stages and requires
-`cargo clippy-all -- -D warnings`; pre-push runs
+every feature. The hooks in `.cargo-husky/hooks/` are installed when the
+`cargo-husky` dev-dependency builds (the first `cargo test`): pre-commit
+requires `cargo fmt --check` and `cargo clippy-all -- -D warnings` and
+stages nothing; pre-push runs
 `cargo test --all-features`.
 
 `cargo doc --no-deps` builds the API reference with this
@@ -870,10 +835,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   at the component fugacities, `src/moves/swap.rs`) and returns to
   `main` once the core is settled. The GCMC fractional groups of the
   CFC moves (`GCMC_lambdamove.f`) come with it.
-- CFC: interpolated weight functions, weight functions read from a
-  file, `dU/dlambda`, charges.
-- Per-system position arrays and SIMD for the pair loops (the full
-  scans and the list gather).
+- SIMD for the pair loops (the full scans and the list gather).
 - Parallel sampling (radial, Widom) with rayon: random numbers drawn
   serially first, fixed-order reductions, so runs stay reproducible.
 - Bonded molecules: bond partners and a rotation move for them.
@@ -887,5 +849,4 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   mass-weighted heat exchange of molecules, and block error bars of
   the transport coefficients.
 - The neighbor-list skin of the hybrid move: it follows the largest
-  drift of one time step seen so far and never shrinks, and every
-  rejected hybrid move rebuilds the list.
+  drift of one time step seen so far and never shrinks.

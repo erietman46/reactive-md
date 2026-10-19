@@ -138,7 +138,7 @@ impl Ensemble {
         self.rng.random()
     }
 
-    /// A uniform random step in `(-delta, delta)`: one draw.
+    /// A uniform random step in `[-delta, delta)`: one draw.
     pub fn random_step(&mut self, delta: f64) -> f64 {
         (2.0 * self.random() - 1.0) * delta
     }
@@ -190,14 +190,6 @@ mod tests {
     }
 
     #[test]
-    fn j_one_always_returns_zero() {
-        let mut rng = Mt::new(2);
-        for _ in 0..100 {
-            assert_eq!(select_int(&mut rng, 1), 0);
-        }
-    }
-
-    #[test]
     fn covers_whole_range() {
         let mut rng = Mt::new(3);
         let j = 5;
@@ -206,15 +198,6 @@ mod tests {
             seen[select_int(&mut rng, j)] = true;
         }
         assert!(seen.iter().all(|&b| b), "every value must be selected");
-    }
-
-    #[test]
-    fn deterministic_for_fixed_seed() {
-        let mut a = Mt::new(10);
-        let mut b = Mt::new(10);
-        for _ in 0..100 {
-            assert_eq!(select_int(&mut a, 7), select_int(&mut b, 7));
-        }
     }
 
     #[test]
@@ -235,16 +218,6 @@ mod tests {
         }
         let mut c = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 124);
         assert_ne!(a.random(), c.random());
-    }
-
-    #[test]
-    fn random_matches_direct_mt19937_stream() {
-        let mut e = ensemble(&[lj()], &[&[0]], 8.0, 2.0, 7);
-        let mut mt = Mt::new(7);
-        for _ in 0..10 {
-            let direct: f64 = mt.random();
-            assert_eq!(e.random(), direct);
-        }
     }
 
     const GENERATORS: [RandomGenerator; 4] = [

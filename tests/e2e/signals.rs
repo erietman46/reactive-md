@@ -3,11 +3,16 @@
 
 use super::*;
 
-/// Start `input` in a fresh directory `name`, send `signal` (`kill
-/// -<signal>`) once a stdout line contains `until`, and wait for the end:
-/// the run and its exit code.
+/// Start `input` in a fresh directory `name`, send `signals` (`kill
+/// -<signal>` each, back to back) once `until` holds for a stdout line,
+/// and wait for the end: the run and its exit code.
 #[cfg(unix)]
-fn run_signalled(name: &str, input: &Value, until: &str, signal: &str) -> (Run, Option<i32>) {
+fn run_signalled(
+    name: &str,
+    input: &Value,
+    mut until: impl FnMut(&str) -> bool,
+    signals: &[&str],
+) -> (Run, Option<i32>) {
     use std::io::{BufRead, BufReader, Read};
     let dir = workdir(name);
     std::fs::write(
@@ -26,15 +31,17 @@ fn run_signalled(name: &str, input: &Value, until: &str, signal: &str) -> (Run, 
     let mut line = String::new();
     while reader.read_line(&mut line).unwrap() > 0 {
         stdout.push_str(&line);
-        let found = line.contains(until);
+        let found = until(&line);
         line.clear();
         if found {
             break;
         }
     }
-    Command::new("kill")
-        .arg(format!("-{signal}"))
-        .arg(child.id().to_string())
+    let pid = child.id();
+    let kills: Vec<String> = signals.iter().map(|s| format!("kill -{s} {pid}")).collect();
+    Command::new("sh")
+        .arg("-c")
+        .arg(kills.join("; "))
         .status()
         .unwrap();
     reader.read_to_string(&mut stdout).unwrap();
@@ -42,13 +49,32 @@ fn run_signalled(name: &str, input: &Value, until: &str, signal: &str) -> (Run, 
     (Run { dir, stdout }, code)
 }
 
+/// A stop condition of [`run_signalled`]: the block line of production
+/// cycle `cycle` is printed.
+#[cfg(unix)]
+fn production_cycle(cycle: u64) -> impl FnMut(&str) -> bool {
+    let mut production = false;
+    let cycle = cycle.to_string();
+    move |line| {
+        production |= line.contains(" Production ");
+        production && line.split_whitespace().next() == Some(cycle.as_str())
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_terminated_run_closes_cleanly_and_restarts_from_its_final_state() {
     // A run far longer than the test, ended by SIGTERM (a batch
-    // scheduler at its time limit) in its production.
-    let long = json!({ "NumberOfCycles": 100_000_000, "NumberOfEquilibrationCycles": 50 });
-    let (r, code) = run_signalled("sigterm", &input(BASE, &long), " Production ", "TERM");
+    // scheduler at its time limit) in its production, once 20
+    // production cycles (two blocks) ran.
+    let long = json!({ "NumberOfCycles": 100_000_000, "NumberOfEquilibrationCycles": 50,
+        "Output": { "PrintFrequency": 10 } });
+    let (r, code) = run_signalled(
+        "sigterm",
+        &input(BASE, &long),
+        production_cycle(20),
+        &["TERM"],
+    );
     assert_eq!(code, Some(2), "{}", r.stdout);
     assert_eq!(status_line(&r, "status"), "interrupted");
     assert_eq!(status_line(&r, "message"), "signal SIGTERM");
@@ -59,7 +85,7 @@ fn a_terminated_run_closes_cleanly_and_restarts_from_its_final_state() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!((1..100_000_000).contains(&production));
+    assert!((20..100_000_000).contains(&production));
     // output.h5 carries the same status; the tables of the completed
     // cycles are complete and the energy is exact.
     let attrs = r.h5().root().attrs().unwrap();
@@ -111,7 +137,12 @@ fn an_interrupt_in_the_equilibration_writes_no_production_tables() {
     // SIGUSR1 (a scheduler's early warning) as soon as the run started
     // (the handlers are in place before the Input section).
     let long = json!({ "NumberOfCycles": 100_000_000, "NumberOfEquilibrationCycles": 50_000_000 });
-    let (r, code) = run_signalled("sigusr1", &input(BASE, &long), " Input ", "USR1");
+    let (r, code) = run_signalled(
+        "sigusr1",
+        &input(BASE, &long),
+        |l| l.contains(" Input "),
+        &["USR1"],
+    );
     assert_eq!(code, Some(2), "{}", r.stdout);
     assert_eq!(status_line(&r, "message"), "signal SIGUSR1");
     assert!(status_line(&r, "production_cycles").starts_with("0 of"));
@@ -127,6 +158,28 @@ fn an_interrupt_in_the_equilibration_writes_no_production_tables() {
             .len(),
         108
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_signal_exits_at_once_and_output_h5_names_its_input() {
+    // Two signals back to back: the second exits at once with 128 plus
+    // its number, without closing output.h5. The file already holds the
+    // input record and the status written at its creation.
+    let long = json!({ "NumberOfCycles": 100_000_000, "NumberOfEquilibrationCycles": 50 });
+    let (r, code) = run_signalled(
+        "second_signal",
+        &input(BASE, &long),
+        |l| l.contains(" Production "),
+        &["TERM", "INT"],
+    );
+    assert!(matches!(code, Some(130 | 143)), "exit code {code:?}");
+    let h5 = r.h5();
+    assert_eq!(
+        attr_string(&h5.root().attrs().unwrap(), "status"),
+        "running"
+    );
+    assert_eq!(r.recorded_input()["RandomSeed"], 42);
 }
 
 #[test]

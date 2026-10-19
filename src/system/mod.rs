@@ -24,11 +24,13 @@ pub mod testing;
 
 pub use ensemble::{Configuration, Ensemble};
 pub use particle::{Component, FracParticle, Particle};
-pub use particle_store::{ParticleMut, ParticleRef, ParticleStore};
+pub use particle_store::{ParticleMut, ParticleRef, ParticleStore, ParticleView};
 pub use simulation_box::{
-    Fixed, SimulationBox, displacement, distance, distance2, dot, fixed_displacement,
-    fixed_distance2, min_edge, norm2, unwrap_position, wrap_into_box,
+    Fixed, SimulationBox, dot, fixed_displacement, fixed_distance2, min_edge, norm2,
+    unwrap_position,
 };
+#[cfg(test)]
+pub use simulation_box::{displacement, distance, distance2};
 
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
@@ -42,10 +44,10 @@ pub struct System {
     pub id: usize,
     /// The box edges.
     pub box_: SimulationBox,
-    /// The whole particles, with their forces (molecular dynamics;
-    /// refreshed once per time step by
-    /// [`System::compute_forces`](crate::energy::forces), none in
-    /// MonteCarlo).
+    /// The whole particles, with their forces (refreshed by
+    /// [`System::compute_forces`](crate::energy::forces) once per time
+    /// step of molecular dynamics and of the hybrid move; none in a
+    /// Monte Carlo run without hybrid moves).
     pub particles: ParticleStore,
     /// The fractional molecules of the CFC moves in this box
     /// (`crate::moves::cfc`): kept out of `particles`, so the
@@ -182,10 +184,7 @@ impl System {
 
     /// The number of particles of `species`.
     pub fn npart_of_species(&self, species: usize) -> usize {
-        self.particles
-            .iter()
-            .filter(|p| p.species() == species)
-            .count()
+        self.particles.count_of(species)
     }
 
     /// Append a particle (the neighbor lists update themselves).
@@ -214,7 +213,7 @@ impl System {
 
     /// The mass density in kg/m^3.
     pub fn density(&self) -> f64 {
-        let mass: f64 = self.particles.iter().map(ParticleRef::mass).sum();
+        let mass: f64 = self.particles.iter().map(|p| p.mass()).sum();
         crate::units::amu_per_a3_to_kg_per_m3(mass / self.box_.volume())
     }
 
@@ -330,7 +329,7 @@ mod tests {
         s.add_particle(lj().make_particle([-1.0, 12.0, 5.0], 0));
         let p = s.particles.get(0);
         assert_eq!((p.position(), p.image()), ([9.0, 2.0, 5.0], [-1, 1, 0]));
-        assert_eq!(p.unwrapped([10.0; 3]), [-1.0, 12.0, 5.0]);
+        assert_eq!(p.unwrapped(), [-1.0, 12.0, 5.0]);
     }
 
     #[test]

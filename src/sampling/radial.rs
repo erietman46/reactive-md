@@ -29,7 +29,10 @@ pub struct Radial {
     inv_bin: f64,
     /// Every pair counts 2 in its bin (`Gg`).
     hist: Vec<f64>,
-    samples: f64,
+    /// The sum over the samples of the weight times `N (N - 1) / V`, the
+    /// ideal-gas pair density of the sampled box: the normalization that
+    /// holds as N and V change (NPT, Gibbs, reactions).
+    norm: f64,
 }
 
 impl Radial {
@@ -45,26 +48,20 @@ impl Radial {
             rmax,
             inv_bin: (RADIAL_EDGES - 1) as f64 / rmax,
             hist: vec![0.0; RADIAL_EDGES],
-            samples: 0.0,
+            norm: 0.0,
         }
     }
 
-    /// One row per bin: `r_A` (the bin centre) and `g`, normalized with
-    /// the final box and particle count.
-    pub fn table(&self, ens: &Ensemble) -> Table {
-        let sys = &ens.systems[0];
-        let npart = sys.npart() as f64;
-        let per_sample = 1.0 / (self.samples * npart);
+    /// One row per bin: `r_A` (the bin centre) and `g`, each sample
+    /// normalized with its own particle count and volume.
+    pub fn table(&self) -> Table {
         let bin = 1.0 / self.inv_bin;
         // 16 atan(1) / 3 = 4 pi / 3 as in sample_radial.f.
-        let shell = 16.0 * f64::atan(1.0) / 3.0 * ((npart - 1.0) / sys.box_.volume()) * bin.powi(3);
+        let shell = 16.0 * f64::atan(1.0) / 3.0 * self.norm * bin.powi(3);
         let mut table = Table::new(&["r_A", "g"], &[]);
         for i in 1..RADIAL_EDGES {
             let ideal = shell * ((i as f64).powi(3) - ((i - 1) as f64).powi(3));
-            table.push_row(&[
-                (i as f64 - 0.5) * bin,
-                self.hist[i - 1] * per_sample / ideal,
-            ]);
+            table.push_row(&[(i as f64 - 0.5) * bin, self.hist[i - 1] / ideal]);
         }
         table
     }
@@ -74,7 +71,8 @@ impl Sampler for Radial {
     /// Add every pair distance of box 1 within the range.
     fn sample(&mut self, ens: &mut Ensemble) {
         let weight = ens.sample_weight();
-        self.samples += weight;
+        let n = ens.systems[0].npart() as f64;
+        self.norm += weight * n * (n - 1.0) / ens.systems[0].box_.volume();
         let mode = match self.range {
             RadialRange::Cutoff => {
                 let delta = ens.systems[0].translation.max_step;
@@ -99,12 +97,12 @@ impl Sampler for Radial {
         });
     }
 
-    fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)> {
+    fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
         let name = match self.range {
             RadialRange::Cutoff => "radial",
             RadialRange::HalfBox => "radial_long",
         };
-        vec![(name, self.table(ens))]
+        vec![(name, self.table())]
     }
 }
 
@@ -151,6 +149,30 @@ mod tests {
                 if counted { 2.0 } else { 0.0 }
             );
         }
+    }
+
+    #[test]
+    fn every_sample_is_normalized_with_its_own_count() {
+        // One pair sampled with 2 particles, then with a third out of its
+        // range: g of the pair's bin is its 4 counts over the ideal pairs
+        // of both samples, 2 + 6 over V.
+        let mut ens = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
+        ens.systems[0].particles.get_mut(0).set_position([1.0; 3]);
+        ens.systems[0]
+            .particles
+            .get_mut(1)
+            .set_position([2.0, 1.0, 1.0]);
+        let mut radial = Radial::new(&ens, RadialRange::Cutoff);
+        radial.sample(&mut ens);
+        let far = ens.components[0].make_particle([5.0, 5.0, 5.0], 0);
+        ens.systems[0].add_particle(far);
+        radial.sample(&mut ens);
+        let i = (1.0 * radial.inv_bin) as usize;
+        let bin = 1.0 / radial.inv_bin;
+        let shell = 4.0 / 3.0 * std::f64::consts::PI * bin.powi(3);
+        let ideal = (2.0 + 6.0) / 512.0 * shell * (((i + 1) as f64).powi(3) - (i as f64).powi(3));
+        let g = radial.table().columns[1][i];
+        assert!((g - 4.0 / ideal).abs() < 1e-9 * g, "{g} vs {}", 4.0 / ideal);
     }
 
     #[test]
@@ -209,7 +231,7 @@ mod tests {
             jitter(&mut ens, &mut rng, 40.0);
             radial.sample(&mut ens);
         }
-        let t = radial.table(&ens);
+        let t = radial.table();
         let outer = &t.columns[1][250..];
         let mean = outer.iter().sum::<f64>() / outer.len() as f64;
         assert!((mean - 1.0).abs() < 0.02, "g = {mean}");

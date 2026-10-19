@@ -79,9 +79,10 @@
 //! the sampling overhead, so for honest timings run the bench
 //! without it.
 //!
-//! Every run happens in a fresh temporary directory, so the two
-//! programs write their output files without interfering with each
-//! other or with the repository.
+//! Every run happens in a fresh directory under `target/tmp/fortran_comparison`,
+//! so the two programs write their output files without interfering
+//! with each other or with the repository; the next bench run replaces
+//! them.
 
 use std::fmt::Write as _;
 
@@ -222,7 +223,8 @@ fn fortran_input(json: &str, case: &str) -> String {
          {}   {}   {}\n\
          Box(1)   Box(2)\n\
          {}   {}\n",
-        s.number_of_cycles,
+        // FORTRAN counts the equilibration in Ncycle, the port on top.
+        s.number_of_equilibration_cycles + s.number_of_cycles,
         s.number_of_equilibration_cycles,
         comp.create_number_of_molecules,
         u.kelvin_to_reduced_temperature(s.external_temperature),
@@ -345,7 +347,9 @@ fn main() {
     let selected = |case: &str| filter.is_none_or(|f| case == f);
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let work = std::env::temp_dir().join(format!("mc_fortran_bench_{}", std::process::id()));
+    // Cargo's scratch directory of the benches (`target/tmp`): the raw
+    // output stays for inspection until the next run replaces it.
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fortran_comparison");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
 
@@ -439,7 +443,7 @@ fn main() {
         }
         println!("{header}");
         println!("  {}", "-".repeat(header.len() - 2));
-        let time = |ms: u128| format!("{ms:>9.2} s", ms = ms as f64 / 1000.0);
+        let time = |ms: u128| format!("{ms:>8.2} s", ms = ms as f64 / 1000.0);
         for run in 0..runs {
             let mut line = String::from("  ");
             let _ = write!(line, "{:>4}", run + 1);
@@ -474,9 +478,9 @@ fn main() {
     let width = 9;
     let mut header = String::new();
     let _ = write!(header, "{:<width$}", "case");
-    let _ = write!(header, "{:>width$}", "fortran");
+    let _ = write!(header, "{:>10}", "fortran");
     for &label in LEVELS {
-        let _ = write!(header, "{label:>width$}");
+        let _ = write!(header, "{label:>10}");
     }
     let _ = write!(header, "{:>10}", "Grid/Scan");
     let _ = write!(header, "{:>11}", "List/Scan");
@@ -484,12 +488,6 @@ fn main() {
     println!("Mean wall time per run (s), and the ratios:");
     println!("{header}");
     println!("{}", "-".repeat(header.len()));
-    if rows.is_empty() {
-        println!(
-            "no case ran: the filter {} matches no case",
-            filter.map_or("<none>", String::as_str)
-        );
-    }
     for row in &rows {
         let mut line = String::new();
         let _ = write!(line, "{:<width$}", row.case);
@@ -498,8 +496,8 @@ fn main() {
             let _ = write!(line, "{:>8.2} s", Row::mean_s(times));
         }
         let _ = write!(line, "{:>10}", Row::ratio(&row.levels[1], &row.levels[0]));
-        let _ = write!(line, "{:>10}", Row::ratio(&row.levels[2], &row.levels[0]));
-        let _ = write!(line, "{:>12}", Row::ratio(&row.levels[2], &row.fortran));
+        let _ = write!(line, "{:>11}", Row::ratio(&row.levels[2], &row.levels[0]));
+        let _ = write!(line, "{:>13}", Row::ratio(&row.levels[2], &row.fortran));
         println!("{line}");
     }
     println!();

@@ -26,6 +26,19 @@ pub struct Reaction {
     pub trial: TrialMove,
 }
 
+impl Reaction {
+    /// The species of the molecules of side `step` (0: the reactants,
+    /// `nu < 0`; 1: the products, `nu > 0`), one entry per molecule.
+    pub fn side_species(&self, step: usize) -> Vec<usize> {
+        self.stoichiometry
+            .iter()
+            .enumerate()
+            .filter(|&(_, &n)| if step == 0 { n < 0 } else { n > 0 })
+            .flat_map(|(s, &n)| std::iter::repeat_n(s, n.unsigned_abs() as usize))
+            .collect()
+    }
+}
+
 /// `ln(N! / (N + nu)!)`: the count factor of `nu` particles of a species
 /// with `n` particles removed (`nu < 0`) or added (`nu > 0`).
 pub(crate) fn ln_count_factor(n: usize, nu: i32) -> f64 {
@@ -79,26 +92,12 @@ impl Ensemble {
         let counts: Vec<usize> = (0..nu.len())
             .map(|s| self.systems[b].npart_of_species(s))
             .collect();
-        if nu
-            .iter()
-            .zip(&counts)
-            .any(|(&nu, &n)| nu < 0 && n < nu.unsigned_abs() as usize)
-        {
+        // The reactants: side 0 forward, the products (side 1) reversed.
+        let reactants = self.reactions[r].side_species(usize::from(sign != 1));
+        let Some(removed) = self.pick_wholes(b, &reactants) else {
             self.reactions[r].trial.record(false);
             return;
-        }
-
-        // The reactants: distinct random particles of each species.
-        let mut removed = Vec::new();
-        for (s, &n) in nu.iter().enumerate().filter(|&(_, &n)| n < 0) {
-            let mut candidates: Vec<usize> = (0..self.systems[b].npart())
-                .filter(|&i| self.systems[b].particles.get(i).species() == s)
-                .collect();
-            for _ in 0..n.unsigned_abs() {
-                let k = select_int(&mut self.rng, candidates.len());
-                removed.push(candidates.swap_remove(k));
-            }
-        }
+        };
         // The products at random positions.
         let mut added = Vec::new();
         for (s, &n) in nu.iter().enumerate().filter(|&(_, &n)| n > 0) {

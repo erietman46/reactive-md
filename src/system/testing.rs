@@ -2,12 +2,55 @@
 //! benchmarks: components, ensembles on a lattice, and the checks of the
 //! running state.
 
-use super::{Component, Ensemble, distance};
+use super::{Component, Ensemble, fixed_distance2};
 use crate::coordination::CoordinationPenalty;
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick, KickBond, WangFrenkel};
 use rand::RngExt;
 use rand_mt::Mt;
+
+/// A path `mc_<pid>_<name>` in the temporary directory, removed (a file
+/// or a directory) when dropped, also when the test fails.
+pub struct TempPath(String);
+
+impl TempPath {
+    /// The path of `name`, without the leftover of an earlier run.
+    pub fn new(name: &str) -> TempPath {
+        let path = std::env::temp_dir().join(format!("mc_{}_{name}", std::process::id()));
+        let path = TempPath(path.to_string_lossy().into_owned());
+        path.remove();
+        path
+    }
+
+    /// The path `name` inside this one (a directory).
+    pub fn join(&self, name: &str) -> std::path::PathBuf {
+        std::path::Path::new(&self.0).join(name)
+    }
+
+    fn remove(&self) {
+        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for TempPath {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for TempPath {
+    fn as_ref(&self) -> &std::path::Path {
+        std::path::Path::new(&self.0)
+    }
+}
+
+impl Drop for TempPath {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
 
 /// The first `npart` points of a simple cubic lattice in a box of edge
 /// `box_len`.
@@ -233,7 +276,7 @@ pub fn assert_pair_distribution(
         step(&mut s);
         if trial >= 10_000 {
             let p = &s.systems[0].particles;
-            let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
+            let r = fixed_distance2(p.get(0).fixed(), p.get(1).fixed(), p.spacing()).sqrt();
             if r < far {
                 total += 1.0;
                 if r < near {

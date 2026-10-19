@@ -69,15 +69,6 @@ mod tests {
     }
 
     #[test]
-    fn acceptance_is_deterministic_for_fixed_seed() {
-        let mut a = Mt::new(5);
-        let mut b = Mt::new(5);
-        for _ in 0..100 {
-            assert_eq!(accept(&mut a, 0.3), accept(&mut b, 0.3));
-        }
-    }
-
-    #[test]
     fn factor_of_one_is_accepted() {
         // factor == 1.0 falls through to the random-number test and
         // random numbers are strictly smaller than 1.

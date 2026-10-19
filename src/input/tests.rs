@@ -17,11 +17,19 @@ const NVT: &str = r#"{
 }"#;
 
 /// `NVT` with the top-level keys of `extra` merged in (a JSON object).
-fn nvt_with(extra: &str) -> String {
-    let mut input: serde_json::Value = serde_json::from_str(NVT).unwrap();
+fn with(base: &str, extra: &str) -> String {
+    let mut input: serde_json::Value = serde_json::from_str(base).unwrap();
     let extra: serde_json::Value = serde_json::from_str(extra).unwrap();
     merge(&mut input, &extra);
     input.to_string()
+}
+
+fn nvt_with(extra: &str) -> String {
+    with(NVT, extra)
+}
+
+fn md_with(extra: &str) -> String {
+    with(MD, extra)
 }
 
 /// Merge `patch` into `value`: objects key by key, arrays element by
@@ -169,7 +177,6 @@ fn enum_values_ignore_case() {
     assert_eq!(s.input.neighbor_list.max_walk_level, WalkLevel::FullScan);
     for bad in [
         r#"{ "Ensemble": "NVZ" }"#,
-        r#"{ "Output": { "Format": "NetCDF" } }"#,
         r#"{ "NeighborList": { "MaxWalkLevel": "Cells" } }"#,
     ] {
         assert!(
@@ -448,6 +455,16 @@ fn every_check_names_its_key() {
     }
     // The restart file itself may be the output.h5 of a previous run.
     settings(&nvt_with(r#"{ "RestartFile": "old.h5" }"#));
+    // A restart takes its boxes from the file: the volume caps are the
+    // run's to check against them, not against BoxLengths.
+    settings(&nvt_with(
+        r#"{ "Ensemble": "NPT", "RestartFile": "old.h5", "Systems": [ { "VolumeChange": { "MaximumChange": 300.0 } } ] }"#,
+    ));
+    // NPT changes the volume: its VolumeChange is required.
+    expect_error(
+        &nvt_with(r#"{ "Ensemble": "NPT" }"#),
+        "Error VolumeChange !!! The NPT ensemble needs the VolumeChange of every box",
+    );
     // A displacement of exactly the cut-off and a volume change of
     // exactly 40% of the box are allowed.
     settings(&nvt_with(
@@ -590,11 +607,6 @@ fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
 
 #[test]
 fn nemd_and_the_equilibration_thermostat_are_checked() {
-    let md_with = |extra: &str| {
-        let mut input: serde_json::Value = serde_json::from_str(MD).unwrap();
-        merge(&mut input, &serde_json::from_str(extra).unwrap());
-        input.to_string()
-    };
     let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     let s = settings(&md_with(mp));
     let nemd = s.input.systems[0].nemd.as_ref().unwrap();
@@ -700,13 +712,8 @@ fn the_record_holds_the_time_steps_of_md_and_the_moves_of_mc() {
     );
     assert!(record.get("MonteCarlo").is_none());
     assert!(record["Systems"][0].get("Translation").is_none());
-    let mut with_moves = serde_json::from_str::<serde_json::Value>(MD).unwrap();
-    merge(
-        &mut with_moves,
-        &serde_json::json!({ "Systems": [ { "Translation": { "MaximumDisplacement": 1.0 } } ] }),
-    );
     expect_error(
-        &with_moves.to_string(),
+        &md_with(r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": 1.0 } } ] }"#),
         "Error Translation !!! Molecular dynamics runs no trial moves",
     );
     // The record is a valid input that reproduces the run.
@@ -754,13 +761,8 @@ fn the_regrow_runs_when_its_block_is_present() {
         &nvt_with(r#"{ "Systems": [ { "Regrow": { "Probability": -1.0 } } ] }"#),
         "Error Regrow.Probability !!! Must not be negative",
     );
-    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
-    merge(
-        &mut md,
-        &serde_json::from_str::<serde_json::Value>(regrow).unwrap(),
-    );
     expect_error(
-        &md.to_string(),
+        &md_with(regrow),
         "Error Regrow !!! Molecular dynamics runs no trial moves",
     );
 }
@@ -782,13 +784,8 @@ fn the_hybrid_move_runs_when_its_block_is_present() {
         .into_settings()
         .unwrap();
     // Molecular dynamics runs no hybrid move.
-    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
-    merge(
-        &mut md,
-        &serde_json::from_str::<serde_json::Value>(hybrid).unwrap(),
-    );
     expect_error(
-        &md.to_string(),
+        &md_with(hybrid),
         "Error HybridMC !!! Molecular dynamics runs no trial moves",
     );
 }
@@ -868,6 +865,39 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
     expect_error(
         &with(serde_json::json!({ "Systems": [system] })),
         "Error HybridMC !!! The hybrid move needs forces",
+    );
+    // One Kick component, its dimer fraction a fraction.
+    let mut dimers = kick["Components"][0].clone();
+    dimers["InitialDimerFraction"] = serde_json::json!(1.5);
+    expect_error(
+        &with(serde_json::json!({ "Components": [dimers] })),
+        "Error InitialDimerFraction !!! Must lie between 0 and 1",
+    );
+    let mut second = kick["Components"][0].clone();
+    second["Name"] = serde_json::json!("Other");
+    expect_error(
+        &with(serde_json::json!({ "Components": [kick["Components"][0], second] })),
+        "Error ForceField !!! KickMorse and KickWF need a single component",
+    );
+}
+
+#[test]
+fn the_example_groups_and_box_shares_are_checked() {
+    // A Reaction group takes its molecules from its reaction; the Gibbs
+    // share of box 1 is a fraction.
+    let mut reaction: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/cfc-reaction.json")).unwrap();
+    reaction["CFC"]["Fractionals"][0]["Component"] = serde_json::json!("NO2");
+    expect_error(
+        &reaction.to_string(),
+        "Error Component !!! A Reaction group takes its molecules from its reaction",
+    );
+    let mut gibbs: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/gibbs.json")).unwrap();
+    gibbs["InitialBox1Fraction"] = serde_json::json!(1.5);
+    expect_error(
+        &gibbs.to_string(),
+        "Error InitialBox1Fraction !!! Must lie between 0 and 1",
     );
 }
 
@@ -972,6 +1002,18 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
             "Error Box !!! Box 2 of a fractional group does not exist",
         ),
         (
+            r#"{ "CFC": { "Fractionals": [ { "Box": 0 } ] } }"#,
+            "Error Box !!! Box 0 of a fractional group does not exist",
+        ),
+        (
+            r#"{ "CFC": { "WangLandau": { "Flatness": 1.5 } } }"#,
+            "Error WangLandau.Flatness !!! Must lie in (0, 1]",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Reaction": 1 } ] } }"#,
+            "Error Reaction !!! Only a Reaction group has a reaction",
+        ),
+        (
             r#"{ "CFC": { "Fractionals": [ { "LambdaBins": 2 } ] } }"#,
             "Error LambdaBins !!! At least 3",
         ),
@@ -1024,20 +1066,16 @@ fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
         let x = (1.0f64 / 6.24).powi(3);
         4.0 * (x * x - x)
     });
-    assert!(
-        settings(NVT).components[0]
-            .force_field
-            .kernel()
-            .tail()
-            .is_none()
-    );
+    let plain = crate::simulation::build_ensemble(&settings(NVT), 1);
+    assert!(plain.systems[0].pair_potentials.pair(0, 0).tail().is_none());
     expect_error(
         &nvt_with(
             r#"{ "TailCorrections": true, "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,
         ),
         "Error TailCorrections !!! Only the LennardJones potential",
     );
-    let mut md: serde_json::Value = serde_json::from_str(MD).unwrap();
-    md["TailCorrections"] = serde_json::json!(true);
-    expect_error(&md.to_string(), "Error TailCorrections !!! MonteCarlo only");
+    expect_error(
+        &md_with(r#"{ "TailCorrections": true }"#),
+        "Error TailCorrections !!! MonteCarlo only",
+    );
 }

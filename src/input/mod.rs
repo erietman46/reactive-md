@@ -114,8 +114,8 @@ pub struct SimulationInput {
     /// cycle is max(20, number of particles) trial moves; a
     /// MolecularDynamics cycle is one time step.
     pub number_of_cycles: usize,
-    /// The equilibration cycles at the start of the run: no sampling,
-    /// and the step sizes adjust when `AdjustMoveSizes` is set.
+    /// The equilibration cycles at the start of the run, sampled on
+    /// their own; the step sizes adjust when `AdjustMoveSizes` is set.
     pub number_of_equilibration_cycles: usize,
     /// The settings of a molecular dynamics run (required there, an
     /// error in a MonteCarlo run).
@@ -713,14 +713,14 @@ pub struct ReactionInput {
 
 /// The format of a coordinate file from its extension: `.xyz`,
 /// `.extxyz` or `.pdb`; `.h5` (the `output.h5` of a previous run) only
-/// for the restart file.
+/// with `hdf5` (the restart file).
 ///
 /// # Errors
 ///
 /// `Error <key> !!! ...` for an unknown extension, or an HDF5 file
 /// where no restart is read.
-fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
-    FileFormat::checked(path, key == "RestartFile").map_err(|e| format!("Error {key} !!! {e}"))
+fn file_format(key: &str, path: &str, hdf5: bool) -> Result<FileFormat, String> {
+    FileFormat::checked(path, hdf5).map_err(|e| format!("Error {key} !!! {e}"))
 }
 
 /// `Error <key> !!! Must be positive` unless `value` is a positive
@@ -921,11 +921,15 @@ impl SimulationInput {
             at_least(key, frequency, 1)?;
         }
         if let Some(file) = &self.restart_file {
-            file_format("RestartFile", file)?;
+            file_format("RestartFile", file, true)?;
         }
-        file_format("FinalCoordinateFile", &self.output.final_coordinate_file)?;
+        file_format(
+            "FinalCoordinateFile",
+            &self.output.final_coordinate_file,
+            false,
+        )?;
         if let Some(trajectory) = &self.output.trajectory {
-            file_format("Trajectory.File", &trajectory.file)?;
+            file_format("Trajectory.File", &trajectory.file, false)?;
         }
         Ok(())
     }
@@ -1100,31 +1104,12 @@ impl SimulationInput {
     /// ensemble that runs it, with valid weights and steps.
     fn validate_moves(&self, max_cutoff: f64) -> Result<(), String> {
         let kind = self.ensemble;
-        if self.is_md() {
-            for (key, present) in [
-                (
-                    "Translation",
-                    self.systems.iter().any(|s| s.translation.is_some()),
-                ),
-                ("Regrow", self.systems.iter().any(|s| s.regrow.is_some())),
-                (
-                    "HybridMC",
-                    self.systems.iter().any(|s| s.hybrid_mc.is_some()),
-                ),
-                (
-                    "VolumeChange",
-                    self.systems.iter().any(|s| s.volume_change.is_some()),
-                ),
-                ("GibbsVolumeChange", self.gibbs_volume_change.is_some()),
-                ("GibbsSwap", self.gibbs_swap.is_some()),
-                ("Reactions", self.reactions.is_some()),
-            ] {
-                if present {
-                    return Err(format!(
-                        "Error {key} !!! Molecular dynamics runs no trial moves"
-                    ));
-                }
-            }
+        if self.is_md()
+            && let Some((key, _)) = self.move_blocks().find(|(_, weight)| weight.is_some())
+        {
+            return Err(format!(
+                "Error {key} !!! Molecular dynamics runs no trial moves"
+            ));
         }
         for sys in &self.systems {
             self.validate_box_moves(sys, max_cutoff)?;
@@ -1151,7 +1136,9 @@ impl SimulationInput {
                 .iter()
                 .map(|s| s.box_lengths.iter().product::<f64>())
                 .fold(f64::INFINITY, f64::min);
-            if v.maximum_change > 0.4 * smallest {
+            // A restart takes its boxes from the file: the run checks
+            // the cap against them.
+            if self.restart_file.is_none() && v.maximum_change > 0.4 * smallest {
                 return Err(format!(
                     "Error GibbsVolumeChange.MaximumChange !!! At most 40% of the smaller box volume {smallest} A^3"
                 ));
@@ -1196,11 +1183,16 @@ impl SimulationInput {
                 ("VolumeChange.Probability", v.probability),
                 ("VolumeChange.MaximumChange", v.maximum_change),
             ])?;
-            if v.maximum_change > 0.4 * volume {
+            if self.restart_file.is_none() && v.maximum_change > 0.4 * volume {
                 return Err(format!(
                     "Error VolumeChange.MaximumChange !!! At most 40% of the box volume {volume} A^3"
                 ));
             }
+        } else if kind == EnsembleKind::Npt {
+            return Err(
+                "Error VolumeChange !!! The NPT ensemble needs the VolumeChange of every box"
+                    .to_string(),
+            );
         }
         non_negative(&[("ExternalPressure", sys.external_pressure)])?;
         if sys.external_pressure != 0.0 && sys.volume_change.is_none() {
@@ -1373,34 +1365,45 @@ impl SimulationInput {
         input
     }
 
+    /// The trial-move blocks but the CFC ones, with their keys and
+    /// weights (`None`: the block is absent): per box, then the run-wide
+    /// ones.
+    fn move_blocks(&self) -> impl Iterator<Item = (&'static str, Option<f64>)> + '_ {
+        self.systems
+            .iter()
+            .flat_map(|s| {
+                [
+                    ("Translation", s.translation.map(|m| m.probability)),
+                    ("Regrow", s.regrow.map(|m| m.probability)),
+                    ("HybridMC", s.hybrid_mc.map(|m| m.probability)),
+                    ("VolumeChange", s.volume_change.map(|m| m.probability)),
+                ]
+            })
+            .chain([
+                (
+                    "GibbsVolumeChange",
+                    self.gibbs_volume_change.map(|m| m.probability),
+                ),
+                ("GibbsSwap", self.gibbs_swap.map(|m| m.probability)),
+                ("Reactions", self.reactions.as_ref().map(|r| r.probability)),
+            ])
+    }
+
     /// The sum of all move weights.
     fn move_weight(&self) -> f64 {
-        let weights = self.systems.iter().flat_map(|s| {
-            [
-                s.translation.map(|m| m.probability),
-                s.regrow.map(|m| m.probability),
-                s.hybrid_mc.map(|m| m.probability),
-                s.volume_change.map(|m| m.probability),
-            ]
-        });
-        weights
-            .chain([
-                self.gibbs_volume_change.map(|m| m.probability),
-                self.gibbs_swap.map(|m| m.probability),
-                self.reactions.as_ref().map(|r| r.probability),
+        self.move_blocks()
+            .filter_map(|(_, weight)| weight)
+            .chain(
                 self.cfc
                     .as_ref()
                     .map(|c| c.lambda_weight() + c.swap_change_weight()),
-            ])
-            .flatten()
+            )
             .sum()
     }
 
     /// The input record of a run with the random seed `seed`: this input
-    /// with the applied defaults filled in. Validation leaves no
-    /// setting the run does not use (a block is on when present), so
-    /// the record is a valid input that reproduces the run; only the
-    /// restart file of a run built from scratch is dropped.
+    /// with the applied defaults filled in, a valid input that
+    /// reproduces the run.
     ///
     /// # Panics
     ///
@@ -1440,8 +1443,8 @@ impl SimulationInput {
 /// The settings of a run.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// The validated input: the moves its ensemble does not run switched
-    /// off, every force-field parameter filled in.
+    /// The validated input, every force-field parameter and thermostat
+    /// filled in.
     pub input: SimulationInput,
     /// The components, force fields built.
     pub components: Vec<Component>,

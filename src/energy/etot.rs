@@ -55,10 +55,9 @@ impl System {
     /// whole particles plus every fractional one at its scale (Brick
     /// `N_FracmolLJ`).
     pub fn tail_counts(&self) -> Vec<f64> {
-        let mut counts = vec![0.0; self.pair_potentials.nspecies()];
-        for p in self.particles.iter() {
-            counts[p.species()] += 1.0;
-        }
+        let mut counts: Vec<f64> = (0..self.pair_potentials.nspecies())
+            .map(|s| self.particles.count_of(s) as f64)
+            .collect();
         for f in &self.fractional {
             counts[f.particle.species] += f.lambda;
         }

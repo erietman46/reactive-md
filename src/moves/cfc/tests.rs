@@ -149,12 +149,26 @@ fn every_move_keeps_the_running_state(tail: bool) {
 }
 
 #[test]
+fn fractional_translations_follow_the_box_weights() {
+    // Box 1 holds the fractional molecule and translates with weight 0:
+    // neither its whole nor its fractional molecules move.
+    let mut ens = cfc_ensemble(&[&[10, 0], &[10, 0]], 300.0, &[FractionalKind::Gibbs(0)]);
+    ens.systems[0].translation.weight = 0.0;
+    ens.systems[1].translation.weight = 1.0;
+    for _ in 0..2000 {
+        ens.translation();
+    }
+    assert_eq!(ens.systems[0].translation.attempted, 0);
+    assert_eq!(ens.systems[1].translation.attempted, 2000);
+}
+
+#[test]
 fn gibbs_identity_changes_sample_the_ideal_gas_split() {
     // Hot and dilute, the whole molecules moved only by the CFC
     // identity changes: each in box 1 with probability V1 / (V1 +
     // V2) = 8/35 (edges 20 and 30 A).
     let mut ens = cfc_ensemble(&[&[20, 0], &[0, 0]], 1.0e7, &[FractionalKind::Gibbs(0)]);
-    ens.systems[1].box_ = crate::system::SimulationBox::new([30.0; 3]);
+    ens.systems[1].set_box_length([30.0; 3]);
     ens.cfc.wang_landau = WangLandauState::Off;
     let (mut sum, mut n) = (0.0, 0.0);
     for step in 0..400_000 {
@@ -173,6 +187,55 @@ fn gibbs_identity_changes_sample_the_ideal_gas_split() {
     assert!(
         (sum / n - expected).abs() < 0.3,
         "<N_1> = {} vs {expected}",
+        sum / n
+    );
+}
+
+#[test]
+fn the_reaction_hybrid_moves_sample_the_ideal_gas_equilibrium() {
+    // 2 Ar <-> Xe, hot and dilute, flat weights, moved only by the lambda
+    // move and the reaction swap and change: 10 whole argon and the two
+    // fractional ones, so N_Ar = 10 - 2 N_Xe at both steps. A state
+    // weighs (V q_Ar)^N_Ar / N_Ar! (V q_Xe)^N_Xe / N_Xe! times the
+    // fractional molecules', (V q_Ar)^2 at step 0 and V q_Xe at step 1;
+    // q_Ar = 1 and V q_Xe = V^2 / 20 spread N_Xe over 0..5.
+    let mut ens = cfc_ensemble(&[&[10, 0]], 1.0e9, &[FractionalKind::Reaction(0)]);
+    let volume: f64 = 8000.0;
+    ens.ln_q = vec![0.0, (volume / 20.0).ln()];
+    ens.cfc.wang_landau = WangLandauState::Off;
+    let ln_fact = |n: usize| (1..=n).map(|k| (k as f64).ln()).sum::<f64>();
+    let (ln_ar, ln_xe) = (volume.ln(), 2.0 * volume.ln() - 20.0_f64.ln());
+    let (mut num, mut den) = (0.0, 0.0);
+    for n_xe in 0..=5 {
+        let n_ar = 10 - 2 * n_xe;
+        let whole = n_ar as f64 * ln_ar - ln_fact(n_ar) + n_xe as f64 * ln_xe - ln_fact(n_xe);
+        for fractional in [2.0 * ln_ar, ln_xe] {
+            let w = (whole + fractional).exp();
+            num += n_xe as f64 * w;
+            den += w;
+        }
+    }
+    let expected = num / den;
+    let (mut sum, mut n) = (0.0, 0.0);
+    for step in 0..4_000_000 {
+        if step % 2 == 0 {
+            ens.cfc_lambda(0);
+        } else {
+            ens.cfc_hybrid(0);
+        }
+        if step >= 20_000 {
+            sum += ens.systems[0].npart_of_species(1) as f64;
+            n += 1.0;
+        }
+        assert_eq!(
+            ens.systems[0].npart_of_species(0) + 2 * ens.systems[0].npart_of_species(1),
+            10,
+            "atoms conserved"
+        );
+    }
+    assert!(
+        (sum / n - expected).abs() < 0.05,
+        "<N_Xe> = {} vs {expected}",
         sum / n
     );
 }

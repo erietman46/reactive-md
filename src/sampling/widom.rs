@@ -92,7 +92,7 @@ impl Sampler for Widom {
                     let sys = &mut ens.systems[b];
                     let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
                     let (dcoord, _) = sys.coordination_trial_insert(position);
-                    sys.coordination_restore();
+                    sys.coordination_finish(false);
                     weights += sys.box_.volume() / (in_box + 1) as f64
                         * (-ens.beta * (u + dcoord + tail)).exp();
                 }

@@ -34,7 +34,7 @@ use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::Samplers;
 use crate::sampling::nemd::Nemd;
-use crate::system::{Configuration, Ensemble, System};
+use crate::system::{Configuration, Ensemble, FracParticle, System};
 use crate::units;
 use status::{RunEnd, RunStatus, Stop, panic_message};
 
@@ -158,8 +158,9 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 ///
 /// # Panics
 ///
-/// On an unreadable file, an atom name that matches no component, or a
-/// box smaller than twice the cut-off.
+/// On an unreadable file, an atom name that matches no component, a
+/// box smaller than twice the cut-off, or a volume move whose maximum
+/// change exceeds 40% of the volume it changes.
 fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     let nbox = ens.nbox();
     // One `output.h5` holds every box of the run that wrote it; the
@@ -202,43 +203,36 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
             "Error RestartFile !!! The shortest box edge {shortest} A of {file} is smaller than twice the cut-off {max_cutoff} A"
         );
         with_velocities[b] = read.velocities.is_some();
+        let volume = ens.systems[b].box_.volume();
+        assert!(
+            ens.systems[b].volume_change.max_step <= 0.4 * volume,
+            "Error VolumeChange.MaximumChange !!! At most 40% of the box volume {volume} A^3 of {file}"
+        );
     }
+    let smallest = ens
+        .systems
+        .iter()
+        .map(|s| s.box_.volume())
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        ens.gibbs_volume_change.max_step <= 0.4 * smallest,
+        "Error GibbsVolumeChange.MaximumChange !!! At most 40% of the smaller box volume {smallest} A^3 of {file}"
+    );
     with_velocities
 }
 
-/// The per-box quantities of the `samples` table of each stage: the
-/// density, the energies per particle ([`report::energy_columns`]: the
-/// potential energy; molecular dynamics also the kinetic, total and
-/// conserved energy), the virial per particle, the pressure, then
-/// (molecular dynamics) the instantaneous temperature and (Kick
-/// potentials) the mean coordination number.
-fn samples_columns(ens: &Ensemble) -> Vec<report::BoxColumn> {
-    let mut columns: Vec<report::BoxColumn> = vec![("density_box{}_kg_per_m3", |_, s| s.density())];
-    columns.extend(report::energy_columns(ens));
-    columns.push(("virial_per_particle_box{}_K", |_, s| {
-        s.per_particle(s.virial())
-    }));
-    columns.push(("pressure_box{}_Pa", report::pressure_pa));
-    if ens.md {
-        columns.push(("temperature_box{}_K", |_, s| s.temperature()));
-    }
-    if ens.systems[0].coordination.is_some() {
-        columns.push(("coordination_box{}", |_, s| s.mean_coordination()));
-    }
-    columns
-}
-
-/// The `samples` table of each stage: the cycle and [`samples_columns`].
+/// The `samples` table of each stage: the cycle and
+/// [`report::samples_columns`].
 fn samples_table(ens: &Ensemble) -> Table {
     let mut names = vec!["cycle".to_string()];
-    names.extend(report::box_names(ens, &samples_columns(ens)));
+    names.extend(report::box_names(ens, &report::samples_columns(ens)));
     Table::new(&names, &["cycle"])
 }
 
 /// The `samples` row of the current state.
 fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     let mut row = vec![cycle as f64];
-    row.extend(report::box_values(ens, &samples_columns(ens)));
+    row.extend(report::box_values(ens, &report::samples_columns(ens)));
     row
 }
 
@@ -321,10 +315,7 @@ fn md_step(ens: &mut Ensemble, dt: f64, thermostat: Option<f64>) {
     for sys in systems.iter_mut() {
         sys.nve_verlet_step(dt);
         if let Some(tau) = thermostat {
-            let kinetic = sys.kinetic_energy();
-            if let Some(alpha2) = sys.svr_rescale(kinetic, kt, tau, dt, rng) {
-                sys.thermostat_removed += kinetic * (1.0 - alpha2);
-            }
+            sys.thermostat_removed += sys.svr_step(kt, tau, dt, rng);
         }
     }
 }
@@ -450,7 +441,7 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
 /// result and the averages of the production. `production_cycles` are
 /// the production cycles the run completed.
 fn end_tables(
-    ens: &mut Ensemble,
+    ens: &Ensemble,
     samplers: [&Samplers; 2],
     dynamics: Option<&Dynamics>,
     production_cycles: usize,
@@ -459,7 +450,6 @@ fn end_tables(
     if let Some(dynamics) = dynamics
         && let Some(nemd) = &dynamics.nemd
     {
-        nemd.finish(&mut ens.systems[0]);
         // A run stopped inside the equilibration ends with the running
         // NEMD still the equilibration's.
         let (equilibration, production) = match &dynamics.nemd_equilibration {
@@ -476,10 +466,11 @@ fn end_tables(
                 continue;
             };
             let nemd_tables = nemd.tables(&ens.systems[0]);
-            if stage == Stage::Production {
+            if stage == Stage::Production
+                && let Some((_, result)) = nemd_tables.iter().find(|(name, _)| *name == "nemd")
+            {
                 report::header("NEMD");
-                // The `nemd` table (the result row); 0 is the profile.
-                report::print_row_table(&nemd_tables[1].1);
+                report::print_row_table(result);
             }
             tables.extend(
                 nemd_tables
@@ -504,13 +495,18 @@ fn end_tables(
 
 /// The restart point of a failed run, kept in memory: the boxes (edges
 /// and particles) at the end of the last trajectory cycle (every
-/// `Trajectory.Frequency`-th cycle of each stage; every cycle without a
-/// trajectory), the start of the run before the first. A failed
+/// `Trajectory.Frequency`-th cycle of each stage; every observed cycle
+/// without a trajectory), the start of the run before the first. A failed
 /// cycle rolls the boxes back to it, losing the cycles since.
 struct Checkpoint {
     /// The cycle of the boxes (0: the start of the run).
     cycle: usize,
     configuration: Configuration,
+    /// Per box the energy the thermostat removed and the fractional
+    /// molecules.
+    boxes: Vec<(f64, Vec<FracParticle>)>,
+    /// Per fractional group its box, reaction step and scale.
+    groups: Vec<(usize, usize, f64)>,
 }
 
 impl Checkpoint {
@@ -518,25 +514,47 @@ impl Checkpoint {
         Checkpoint {
             cycle: 0,
             configuration: ens.configuration(),
+            boxes: ens
+                .systems
+                .iter()
+                .map(|s| (s.thermostat_removed, s.fractional.clone()))
+                .collect(),
+            groups: ens
+                .fractionals
+                .iter()
+                .map(|f| (f.box_, f.step, f.lambda))
+                .collect(),
         }
     }
 
-    /// Take the boxes of `ens` after cycle `cycle` (reusing the particle
+    /// Take the state of `ens` after cycle `cycle` (reusing the particle
     /// buffers).
     fn update(&mut self, ens: &Ensemble, cycle: usize) {
         self.cycle = cycle;
         self.configuration.update(ens);
+        for ((removed, fractional), sys) in self.boxes.iter_mut().zip(&ens.systems) {
+            *removed = sys.thermostat_removed;
+            fractional.clone_from(&sys.fractional);
+        }
+        for (group, f) in self.groups.iter_mut().zip(&ens.fractionals) {
+            *group = (f.box_, f.step, f.lambda);
+        }
     }
 
-    /// Put the boxes back into `ens`, with fresh energies, coordination
+    /// Put the state back into `ens`, with fresh energies, coordination
     /// numbers and virials, and lists to rebuild.
     fn restore(&self, ens: &mut Ensemble) {
-        for ((length, particles), sys) in self.configuration.boxes.iter().zip(&mut ens.systems) {
+        for (f, &(box_, step, lambda)) in ens.fractionals.iter_mut().zip(&self.groups) {
+            (f.box_, f.step, f.lambda) = (box_, step, lambda);
+        }
+        let boxes = self.configuration.boxes.iter().zip(&self.boxes);
+        for (((length, particles), (removed, fractional)), sys) in boxes.zip(&mut ens.systems) {
             sys.set_box_length(*length);
             sys.particles.clone_from(particles);
+            sys.thermostat_removed = *removed;
+            sys.fractional.clone_from(fractional);
             sys.invalidate_neighbor_list();
             sys.reset_energy();
-            sys.vcoord = sys.coordination_virial();
         }
     }
 }
@@ -688,10 +706,10 @@ impl Cycles<'_> {
             if let Some(line) = self.block.finish(equilibration_cycles) {
                 println!("{line}");
             }
-            report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
             report::print_stage_moves(
                 ens,
+                "Equilibration",
                 seconds,
                 equilibration_cycles,
                 input.adjust_move_sizes(),
@@ -741,12 +759,21 @@ impl Cycles<'_> {
         }
         // A run stopped inside the equilibration reports its moves here.
         if completed < equilibration_cycles {
-            report::header("Equilibration Moves");
-            report::print_stage_moves(&self.ens, seconds, completed, input.adjust_move_sizes());
+            report::print_stage_moves(
+                &self.ens,
+                "Equilibration",
+                seconds,
+                completed,
+                input.adjust_move_sizes(),
+            );
         }
 
+        // The eHEX correction of the last step needs one more force pass.
+        if let Some(nemd) = self.dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
+            nemd.finish(&mut self.ens.systems[0]);
+        }
         let tables = end_tables(
-            &mut self.ens,
+            &self.ens,
             [&self.equilibration_samplers, &self.samplers],
             self.dynamics.as_ref(),
             end.production_cycles,
@@ -756,8 +783,7 @@ impl Cycles<'_> {
         write_final_coordinates(ens, &input.output.final_coordinate_file);
 
         if end.production_cycles > 0 {
-            report::header(if ens.md { "Timesteps" } else { "Moves" });
-            report::print_stage_moves(ens, seconds, end.production_cycles, false);
+            report::print_stage_moves(ens, "", seconds, end.production_cycles, false);
         }
         report::header("Final State");
         report::print_state(ens);
@@ -792,7 +818,6 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let mut output = create_output(input, &ens, json);
     let equilibration_cycles = input.number_of_equilibration_cycles;
     let production_cycles = input.number_of_cycles;
-    ens.refresh_coordination_virials();
     stage_boundary(&mut output, input, &ens, 0);
     let mut run = Cycles {
         input,
@@ -869,9 +894,11 @@ mod tests {
         sys.particles.get_mut(7).set_cn_new(5.0);
         sys.set_box_length([15.0; 3]);
         sys.etotal = f64::NAN;
+        sys.thermostat_removed = 1.0e6;
         checkpoint.restore(&mut ens);
         assert_eq!(ens.systems[0].particles, before);
         assert_eq!(ens.systems[0].box_.length(), [14.0; 3]);
+        assert_eq!(ens.systems[0].thermostat_removed, 0.0);
         check_running_state(&ens, 1e-9, "restored");
         // The checkpoint follows the cycles it is updated after.
         let mut later = Checkpoint::of(&ens);
@@ -879,6 +906,24 @@ mod tests {
         later.update(&ens, 40);
         assert_eq!(later.cycle, 40);
         assert_eq!(later.configuration.boxes[0].1.get(0).position(), [5.0; 3]);
+    }
+
+    #[test]
+    fn a_rollback_restores_the_fractional_molecules() {
+        // A change move after the checkpoint turned a scale and moved the
+        // fractional molecule: the rollback puts both back.
+        use crate::system::testing::ensemble;
+        let mut ens = ensemble(&[lj()], &[&[4]], 8.0, 1.0, 1);
+        ens.fractionals = vec![Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.3, 0.0)];
+        ens.init_fractionals();
+        let checkpoint = Checkpoint::of(&ens);
+        let (group, fractional) = (ens.fractionals[0].lambda, ens.systems[0].fractional.clone());
+        ens.fractionals[0].lambda = 0.95;
+        ens.systems[0].fractional[0].lambda = 0.95;
+        ens.systems[0].fractional[0].particle.position = [7.0; 3];
+        checkpoint.restore(&mut ens);
+        assert_eq!(ens.fractionals[0].lambda, group);
+        assert_eq!(ens.systems[0].fractional, fractional);
     }
 
     #[test]
@@ -899,10 +944,8 @@ mod tests {
 
     /// A restart file written by hand: `with_velocities` adds a
     /// `velocities:R:3` column.
-    fn restart_file(name: &str, with_velocities: bool) -> String {
-        let path =
-            std::env::temp_dir().join(format!("mc_restart_{}_{name}.extxyz", std::process::id()));
-        let path = path.to_string_lossy().into_owned();
+    fn restart_file(name: &str, with_velocities: bool) -> crate::system::testing::TempPath {
+        let path = crate::system::testing::TempPath::new(&format!("restart_{name}.extxyz"));
         let properties = if with_velocities {
             "Properties=species:S:1:pos:R:3:velocities:R:3"
         } else {
@@ -935,11 +978,7 @@ mod tests {
             assert_eq!(from_file, vec![with]);
             let sys = &ens.systems[0];
             assert_eq!(sys.npart(), 2);
-            let read: Vec<[f64; 3]> = sys
-                .particles
-                .iter()
-                .map(crate::system::ParticleRef::velocity)
-                .collect();
+            let read: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity()).collect();
             assert_eq!(read, velocities);
         }
         // A name that matches no component is an error.
@@ -953,5 +992,20 @@ mod tests {
             read_restart(&mut ens, &path);
         }));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn the_volume_caps_hold_for_the_boxes_read() {
+        // The 8 A box of the file holds 512 A^3: a maximum change of 40%
+        // of it reads, a larger one is an error.
+        let path = restart_file("volume_cap", false);
+        for (change, ok) in [(204.8, true), (204.9, false)] {
+            let mut ens = Ensemble::new(&[[30.0; 3]], 1.0, 1, &[lj()]);
+            ens.systems[0].volume_change.max_step = change;
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                read_restart(&mut ens, &path);
+            }));
+            assert_eq!(result.is_ok(), ok, "{change}");
+        }
     }
 }

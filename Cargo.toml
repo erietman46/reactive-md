@@ -24,7 +24,7 @@ schemars = "1.2.2"
 signal-hook = "0.4.5"
 
 [dev-dependencies]
-# Installs `.cargo-husky/hooks/` into .git/hooks on every `cargo build`.
+# Installs `.cargo-husky/hooks/` into .git/hooks when it builds (the first `cargo test`).
 cargo-husky = { version = "1.5.0", default-features = false, features = ["user-hooks"] }
 criterion = "0.8.2"
 

@@ -58,9 +58,7 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
             .map_err(|_| format!("Error RestartFile !!! {path} has no {group} group"))?
             .attrs()
             .map_err(|e| format!("Error Reading {group} !!! {e}"))?;
-        // A scalar edge: a cubic box written before the cuboid boxes.
         let length = match attrs.get("box_length_A") {
-            Some(AttrValue::F64(x)) => [*x; 3],
             Some(AttrValue::F64Array(x)) if x.len() == 3 => [x[0], x[1], x[2]],
             _ => return Err(format!("Error RestartFile !!! {group} has no box_length_A")),
         };
@@ -127,7 +125,7 @@ mod tests {
         root.create_group("final_state").unwrap();
         let group = root.create_group("final_state/box1").unwrap();
         group
-            .set_attr("box_length_A", AttrValue::F64Array(vec![10.0; 3]))
+            .set_attr("box_length_A", AttrValue::F64Array(vec![10.0, 11.0, 12.0]))
             .unwrap();
         drop(group);
         let box1 = "final_state/box1";
@@ -135,15 +133,18 @@ mod tests {
             b.with_vlen_strings(&["Ar", "Ar"]);
         })
         .unwrap();
-        for name in ["x_A", "y_A", "z_A"] {
+        // Every axis its own values, so a swap of axes shows.
+        for (k, name) in ["x_A", "y_A", "z_A"].into_iter().enumerate() {
+            let x = 2.0 * k as f64;
             root.create_dataset(&format!("{box1}/{name}"), |b| {
-                b.with_f64_data(&[1.0, 2.0]);
+                b.with_f64_data(&[x + 1.0, x + 2.0]);
             })
             .unwrap();
         }
-        for name in ["image_x", "image_y", "image_z"] {
+        for (k, name) in ["image_x", "image_y", "image_z"].into_iter().enumerate() {
+            let n = 2 * k as i64;
             root.create_dataset(&format!("{box1}/{name}"), |b| {
-                b.with_i64_data(&[0, 1]);
+                b.with_i64_data(&[n, n + 1]);
             })
             .unwrap();
         }
@@ -160,18 +161,21 @@ mod tests {
     }
 
     #[test]
-    fn velocities_are_absent_present_or_an_error() {
-        let dir = std::env::temp_dir().join(format!("mc_h5_{}", std::process::id()));
+    fn the_state_reads_back_per_axis_with_or_without_velocities() {
+        let dir = crate::system::testing::TempPath::new("h5");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.h5");
         let read = || read_final_state(path.to_str().unwrap(), 1);
         write(&path, None);
-        assert_eq!(read().unwrap()[0].velocities, None);
+        let state = read().unwrap().remove(0);
+        assert_eq!(state.velocities, None);
+        assert_eq!(state.length, [10.0, 11.0, 12.0]);
+        assert_eq!(state.positions, [[1.0, 3.0, 5.0], [2.0, 4.0, 6.0]]);
+        assert_eq!(state.images, Some(vec![[0, 2, 4], [1, 3, 5]]));
         write(&path, Some(2));
         assert_eq!(read().unwrap()[0].velocities, Some(vec![[0.1; 3]; 2]));
         write(&path, Some(3));
         let err = read().unwrap_err();
         assert!(err.contains("2 names and 3 velocities"), "{err}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

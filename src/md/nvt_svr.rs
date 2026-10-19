@@ -37,26 +37,9 @@ impl System {
         rng: &mut R,
     ) -> f64 {
         let kinetic = self.kinetic_energy();
-        self.svr_rescale(kinetic, temperature, tau, dt, rng)
-            .map_or(0.0, |alpha2| kinetic * (1.0 - alpha2))
-    }
-
-    /// [`System::svr_step`] for a box of the kinetic energy `kinetic`
-    /// (Kelvin, its current one, computed by the caller): scales every
-    /// velocity by `alpha` and returns `alpha2`, the factor of the
-    /// kinetic energy; `None` for a box at rest or without particles,
-    /// left alone.
-    pub fn svr_rescale<R: RngExt + ?Sized>(
-        &mut self,
-        kinetic: f64,
-        temperature: f64,
-        tau: f64,
-        dt: f64,
-        rng: &mut R,
-    ) -> Option<f64> {
         let ndof = self.kinetic_dof();
         if kinetic <= 0.0 || ndof == 0 {
-            return None;
+            return 0.0;
         }
         let c = (-dt / tau).exp();
         let k = 0.5 * temperature / kinetic;
@@ -68,7 +51,7 @@ impl System {
             alpha = -alpha;
         }
         self.particles.scale_velocities(alpha);
-        Some(alpha2)
+        kinetic * (1.0 - alpha2)
     }
 }
 
@@ -112,25 +95,23 @@ mod tests {
     }
 
     #[test]
-    fn the_rescale_factor_is_the_ratio_of_the_kinetic_energies() {
-        // `alpha2` times the kinetic energy before is the kinetic energy
-        // after, to rounding; a box at rest is left alone.
+    fn the_removed_energy_is_the_change_of_the_kinetic_energy() {
+        // The kinetic energy before minus the removed one is the kinetic
+        // energy after, to rounding; a box at rest is left alone.
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
         s.init_velocities();
         let crate::system::Ensemble { systems, rng, .. } = &mut s;
         for _ in 0..100 {
             let before = systems[0].kinetic_energy();
-            let alpha2 = systems[0]
-                .svr_rescale(before, 1.0, 20.0, 1.0, rng)
-                .expect("a moving box");
+            let removed = systems[0].svr_step(1.0, 20.0, 1.0, rng);
             let after = systems[0].kinetic_energy();
             assert!(
-                (before * alpha2 - after).abs() < 1e-12 * after,
+                (before - removed - after).abs() < 1e-12 * after,
                 "{before} {after}"
             );
         }
         systems[0].particles.zero_velocities();
-        assert_eq!(systems[0].svr_rescale(0.0, 1.0, 20.0, 1.0, rng), None);
+        assert_eq!(systems[0].svr_step(1.0, 20.0, 1.0, rng), 0.0);
     }
 
     #[test]

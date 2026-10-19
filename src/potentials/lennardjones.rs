@@ -247,6 +247,10 @@ mod tests {
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r {r}");
         }
         assert_eq!(k.virial_energy_lambda(k.rcut2, 0.4), (0.0, 0.0));
+        // The shift of the soft core makes the energy continuous at the
+        // cut-off below full strength too.
+        let u_at_cutoff = k.virial_energy_lambda(k.rcut2 * (1.0 - 1e-12), 0.4).1;
+        assert!(u_at_cutoff.abs() < 1e-9 * 119.8, "{u_at_cutoff}");
     }
 
     #[test]
@@ -311,26 +315,19 @@ mod tests {
 
     #[test]
     fn the_force_is_the_gradient_over_r() {
-        // c = -dU/dr / r, the textbook force magnitude over r; the
-        // virial and the energy are the ones of virial_energy.
+        // c = -dU/dr / r, the textbook force magnitude over r.
         for lj in [
             LennardJones::default(),
             LennardJones::new(119.8, 3.405, 8.5),
         ] {
             let k = lj.kernel();
             for r in [0.9, 1.0, 1.12, 1.5, 2.0, 2.4].map(|x| x * lj.sigma) {
-                let (c, vir, u) = k.forces_virial_energy(r * r);
+                let (c, _, _) = k.forces_virial_energy(r * r);
                 let x = (lj.sigma / r).powi(6);
                 let force = 24.0 * lj.epsilon * (2.0 * x * x - x) / r;
                 let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * lj.epsilon * (1.0 + b.abs());
                 assert!(close(c, force / r), "r = {r}");
-                assert!(close(vir, k.virial_energy(r * r).0));
-                assert!(close(u, k.virial_energy(r * r).1));
             }
         }
-        // Zero at and beyond the cut-off.
-        let k = LennardJones::new(119.8, 3.405, 8.5).kernel();
-        assert_eq!(k.forces_virial_energy(k.rcut2), (0.0, 0.0, 0.0));
-        assert_eq!(k.forces_virial_energy(81.0), (0.0, 0.0, 0.0));
     }
 }

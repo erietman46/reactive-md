@@ -142,43 +142,41 @@ impl System {
     }
 }
 
-/// `for_each_stencil_cell!(list, q, |c| { body })`: the body once for
-/// every flat cell index `c` of the stencil around the lattice point `q`
-/// (periodic).
-macro_rules! for_each_stencil_cell {
-    ($list:expr, $q:expr, |$c:ident| $body:block) => {{
+/// `for_each_stencil_particle!(list, q, |j| { body })`: the body once
+/// for every particle `j` on the cell chains of the stencil around the
+/// lattice point `q` (periodic). Only walked when the stencil pays
+/// (`VerletList::stencil_pays`): the reach is below the cell count, so
+/// a neighbor cell lies at most one box away and wraps by one add.
+macro_rules! for_each_stencil_particle {
+    ($list:expr, $q:expr, |$j:ident| $body:block) => {{
         let list: &$crate::neighbors::VerletList = $list;
+        let wrap = |c: isize, n: isize| {
+            if c < 0 {
+                c + n
+            } else if c >= n {
+                c - n
+            } else {
+                c
+            }
+        };
         let [nx, ny, nz] = list.cell_nc.map(|n| n as isize);
         let [rx, ry, rz] = list.cell_reach.map(|r| r as isize);
         let [cx, cy, cz] = list.cell_coords($q);
         for dz in -rz..=rz {
-            let z = (cz + dz).rem_euclid(nz);
+            let z = wrap(cz + dz, nz);
             for dy in -ry..=ry {
-                let y = (cy + dy).rem_euclid(ny);
+                let y = wrap(cy + dy, ny);
                 for dx in -rx..=rx {
-                    let x = (cx + dx).rem_euclid(nx);
-                    let $c = list.flat_cell([x, y, z]);
-                    $body
+                    let c = list.flat_cell([wrap(cx + dx, nx), y, z]);
+                    let mut k = list.cell_head[c];
+                    while k >= 0 {
+                        let $j = k as usize;
+                        k = list.cell_next[$j];
+                        $body
+                    }
                 }
             }
         }
-    }};
-}
-
-/// `for_each_stencil_particle!(list, q, |j| { body })`: the body once
-/// for every particle `j` on the cell chains of the stencil around the
-/// lattice point `q` (see [`for_each_stencil_cell`]).
-macro_rules! for_each_stencil_particle {
-    ($list:expr, $q:expr, |$j:ident| $body:block) => {{
-        let list: &$crate::neighbors::VerletList = $list;
-        $crate::neighbors::for_each_stencil_cell!(list, $q, |c| {
-            let mut k = list.cell_head[c];
-            while k >= 0 {
-                let $j = k as usize;
-                k = list.cell_next[$j];
-                $body
-            }
-        });
     }};
 }
 
@@ -281,7 +279,6 @@ macro_rules! walk_pairs {
     }};
 }
 
-pub(crate) use for_each_stencil_cell;
 pub(crate) use for_each_stencil_particle;
 pub(crate) use walk_pairs;
 pub(crate) use walk_probe;

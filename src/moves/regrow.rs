@@ -21,14 +21,13 @@ impl Ensemble {
         let Some((isys, ipart)) = self.select_particle_by(|s| s.regrow.weight) else {
             return;
         };
-        let species = self.systems[isys].particles.get(ipart).species();
-
-        let old = self.systems[isys].particles.get(ipart).position();
+        let p = self.systems[isys].particles.get(ipart);
+        let (species, at, old) = (p.species(), p.fixed(), p.position());
         let new = self.random_position(isys);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
-        let (vir_old, u_old) = sys.epart(old, Some(ipart), species, WalkMode::Auto);
+        let (vir_old, u_old) = sys.epart_at(at, Some(ipart), species, WalkMode::Auto);
         let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Relocated);
         let dcoord = sys.coordination_trial_regrow(ipart, old, new);
 

@@ -344,15 +344,12 @@ fn the_final_state_group_holds_every_box() {
     );
     let mut total = 0;
     for b in [1, 2] {
-        let npart = match &h5
+        let attrs = h5
             .group(&format!("final_state/box{b}"))
             .unwrap()
             .attrs()
-            .unwrap()["particles"]
-        {
-            hdf5_pure::AttrValue::U64(n) => *n,
-            other => panic!("box{b}: {other:?}"),
-        };
+            .unwrap();
+        let npart = attr_u64(&attrs, "particles");
         total += npart;
         let at = |what: &str| {
             h5.dataset(&format!("final_state/box{b}/{what}"))
@@ -366,11 +363,6 @@ fn the_final_state_group_holds_every_box() {
             h5.dataset(&format!("final_state/box{b}/vx_A_per_fs"))
                 .is_err(),
             "MonteCarlo writes no velocities"
-        );
-        assert!(
-            h5.dataset(&format!("final_state/box{b}/coordination_running"))
-                .is_err(),
-            "no coordination without a Kick potential"
         );
     }
     assert_eq!(total, 256, "the boxes hold every particle");

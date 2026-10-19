@@ -86,7 +86,7 @@ like a free bond, and trimers would form without any penalty.
 
 ## Bookkeeping: committed and trial counts
 
-Every particle stores two numbers (`src/system/particle.rs`):
+Every particle stores two numbers (`src/system/particle_store.rs`):
 
 - `cn_old`: the committed coordination number of the current
   configuration;
@@ -103,11 +103,12 @@ Each move follows the same three steps:
                                      pushes them to cn_touched,
                                      returns dE_c
 2. accept   acceptance rule on dU_pair + dE_c
-3. accepted: coordination_commit   (cn_old = cn_new for cn_touched)
-   rejected: coordination_restore  (cn_new = cn_old for cn_touched)
+3. coordination_finish(accepted):
+   accepted: cn_old = cn_new for cn_touched
+   rejected: cn_new = cn_old for cn_touched
 ```
 
-Both commit and restore clear `cn_touched`. Only the touched particles
+Either way `cn_touched` is cleared. Only the touched particles
 are visited, so finishing a move costs O(number of affected particles),
 not O(N).
 
@@ -189,6 +190,14 @@ removed particle's own term `lambda (P(cn_old[i]) - P(0))` drops out:
 dE_c = -lambda [P(n_i) - P(0)] + sum_j lambda [P(n_j - s_ij) - P(n_j)]
 ```
 
+### Regrow (`coordination_trial_regrow`)
+
+Particle `i` jumps from `old` to `new` anywhere in the box. One walk
+around `old` (the lists) and one around `new` (`WalkMode::Relocated`)
+collect the contacts `(j, s_old, s_new)` of either position; every
+neighbor whose switch changes gets `cn_old - s_old + s_new`, and `i` is
+counted afresh at `new`.
+
 ### Gibbs swap (`src/moves/gibbs_swap.rs`)
 
 A removal trial in the donor box plus an insertion trial in the
@@ -218,8 +227,8 @@ depends on the coordination numbers of both partners. A move that
 changes `n_j` changes the virial of **every** pair of `j`, including
 pairs that do not involve the moved particle. Updating `W_c` per move
 would require that second shell of neighbors. Instead, `System::vcoord`
-is recomputed from the committed counts once per cycle
-(`coordination_virial`, called at the end of each cycle in
+is recomputed from the committed counts at every observed cycle
+(`coordination_virial`, through `refresh_coordination_virials` in
 `src/simulation/mod.rs`). Volume moves need no virial: they use the
 energy difference directly.
 
@@ -230,19 +239,16 @@ The counts are handled like the running energy:
 - **Start (or restart):** `coordination_reset` counts all pairs from
   scratch. It sets `cn_old = cn_new` and refreshes `vcoord`. It returns
   `E_c`, which goes into `etotal`.
-- **During the run:** only the incremental trial/commit/restore updates
+- **During the run:** only the incremental trial and finish updates
   described above.
 - **End:** a fresh full count is compared with the running `cn_old`. The
   largest deviation per box is written as `coordination_max_diff` in the
   report. `coordination.production.csv` (and the `production/coordination`
   group of `output.h5`, at full precision) lists the running count, the full
-  count and their difference for every particle. The same three
-  values are in `final_state/box<k>` of `output.h5`
-  (`coordination_running`, `coordination_full`, `coordination_diff`),
-  next to the positions and species. The full recount of the energy (`etot` plus
+  count and their difference for every particle. The full recount of the energy (`etot` plus
   `coordination_energy`) checks `etotal` the same way.
 
 The tests in `src/coordination/mod.rs` exercise exactly this: thousands
-of translations, swaps and volume changes, each followed by a check that
+of translations, swaps and volume changes, each cycle followed by a check that
 the incremental counts equal a full recount through the neighbor list,
 the cell grid and all pairs, and that no trial count was left behind.

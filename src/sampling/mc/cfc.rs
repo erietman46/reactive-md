@@ -2,7 +2,9 @@
 //! distribution of the fractional parameter of every fractional group
 //! of the CFC moves, and the chemical potentials it gives.
 //!
-//! - `lambda`: per group, box, reaction step and bin the visit
+//! - `lambda`: per group, box, reaction step and bin the bin's
+//!   `lambda`, `bin / (bins - 1)`: lambda_LJ at the bin's upper edge, the
+//!   grid of Brick-CFCMC; the visit
 //!   probability (`p_biased`), the weight `W` and the unbiased
 //!   probability `p` (the visits times `exp(-W)`), each normalized over
 //!   its (box, step) block.
@@ -105,7 +107,7 @@ impl LambdaProperties {
             &["fractional", "box"],
         );
         let kt = 1.0 / ens.beta;
-        let n = self.samples.max(1.0);
+        let n = self.samples;
         for (g, f) in ens.fractionals.iter().enumerate() {
             let blocks = f.blocks(ens.nbox());
             let mut excess = vec![[f64::NAN; 2]; ens.nbox()];
@@ -219,8 +221,10 @@ impl Sampler for LambdaProperties {
 mod tests {
     use super::*;
     use crate::io::table::Table;
+    use crate::moves::TrialMove;
     use crate::moves::cfc::Fractional;
-    use crate::system::testing::{argon, ensemble};
+    use crate::moves::reaction::Reaction;
+    use crate::system::testing::{argon, ensemble, xenon};
 
     /// The column `name` of `table`.
     fn column<'a>(table: &'a Table, name: &str) -> &'a [f64] {
@@ -255,5 +259,42 @@ mod tests {
         assert_eq!(column(&cfc, "mu_excess_K"), [0.0]);
         let ideal = -150.0 * (8000.0_f64 / 11.0).ln();
         assert!((column(&cfc, "mu_K")[0] - ideal).abs() < 1e-9, "{ideal}");
+    }
+
+    #[test]
+    fn a_flat_reaction_group_has_the_insertion_terms_of_its_sides() {
+        // 2 Ar <-> Xe with 4 argon and 2 xenon molecules in 8000 A^3 at
+        // 150 K, LnQ 0.5 and -1: a flat distribution at both steps, so
+        // each side is its insertion term -kT ln(prod V^n N! / (N + n)!)
+        // minus kT sum n LnQ.
+        let mut ens = ensemble(&[argon(), xenon()], &[&[4, 2]], 20.0, 150.0, 7);
+        ens.reactions = vec![Reaction {
+            stoichiometry: vec![-2, 1],
+            trial: TrialMove::new(0.0, 0.0),
+        }];
+        ens.ln_q = vec![0.5, -1.0];
+        ens.fractionals = vec![Fractional::new(
+            FractionalKind::Reaction(0),
+            0,
+            10,
+            0.3,
+            0.0,
+        )];
+        let mut sampler = LambdaProperties::new(&ens);
+        for step in 0..2 {
+            ens.fractionals[0].step = step;
+            for bin in 0..10 {
+                ens.fractionals[0].lambda = (f64::from(bin) + 0.5) / 10.0;
+                sampler.sample(&mut ens);
+            }
+        }
+        let [_, (_, cfc)] = sampler.lambda_and_cfc(&ens);
+        let kt = 150.0;
+        let reactants = -kt * (8000.0_f64 / 5.0 * 8000.0 / 6.0).ln() - kt * 2.0 * 0.5;
+        let products = -kt * (8000.0_f64 / 3.0).ln() + kt;
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9 * b.abs();
+        assert!(close(column(&cfc, "mu_reactants_K")[0], reactants));
+        assert!(close(column(&cfc, "mu_products_K")[0], products));
+        assert!(close(column(&cfc, "sum_nu_mu_K")[0], products - reactants));
     }
 }

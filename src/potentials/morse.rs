@@ -85,29 +85,19 @@ pub struct MorseKernel {
 impl MorseKernel {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r dU/dr`. `(0, 0)` at and beyond
-    /// the cut-off. A kernel of its own: the virial of
-    /// [`MorseKernel::forces_virial_energy`] multiplies in another order
-    /// (the force coefficient shares its factors) and rounds differently.
+    /// the cut-off. Inlined, the unused force coefficient of
+    /// [`MorseKernel::forces_virial_energy`] is not computed.
     #[inline]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
-        if r2 < self.rcut2 {
-            let r = r2.sqrt();
-            let e = (-self.beta * (r - self.bond_distance)).exp();
-            (
-                2.0 * self.epsilon * self.beta * r * (e * e - e),
-                self.epsilon * (e * e - 2.0 * e) - self.ecut,
-            )
-        } else {
-            (0.0, 0.0)
-        }
+        let (_, vir, upot) = self.forces_virial_energy(r2);
+        (vir, upot)
     }
 
     /// The pair force coefficient, virial and energy `(c, vir, upot)`
     /// in Kelvin at the squared distance `r2`: `c = -dU/dr / r` in
     /// K/Angstrom^2, so the force on one particle of the pair is
-    /// `c (r_i - r_j)` and its partner's the mirror; the virial and
-    /// the energy are the ones of [`MorseKernel::virial_energy`] in the
-    /// same order. `(0, 0, 0)` at and beyond the cut-off.
+    /// `c (r_i - r_j)` and its partner's the mirror. `(0, 0, 0)` at and
+    /// beyond the cut-off.
     #[inline]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
         if r2 < self.rcut2 {
@@ -175,13 +165,10 @@ mod tests {
         let k = m.kernel();
         for r in [2.5, 3.5, 3.8, 4.4, 7.0] {
             let du = du_dr(|r2| k.virial_energy(r2).1, r);
-            let (vir, u) = k.virial_energy(r * r);
+            let (vir, _) = k.virial_energy(r * r);
             assert!((vir + r * du).abs() < 1e-5 * (1.0 + vir.abs()), "r = {r}");
-            let (c, vir_f, u_f) = k.forces_virial_energy(r * r);
+            let (c, _, _) = k.forces_virial_energy(r * r);
             assert!((c - (-du / r)).abs() < 1e-5 * (1.0 + c.abs()), "r = {r}");
-            assert!((vir_f - vir).abs() < 1e-12 * (1.0 + vir.abs()));
-            assert_eq!(u_f, u);
         }
-        assert_eq!(k.forces_virial_energy(81.0), (0.0, 0.0, 0.0));
     }
 }

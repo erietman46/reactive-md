@@ -81,9 +81,10 @@ fn example(name: &str, patch: &Value) -> Value {
     input(&std::fs::read_to_string(file).unwrap(), patch)
 }
 
-/// A fresh working directory for the run `name`.
+/// A fresh working directory for the run `name`, in Cargo's scratch
+/// directory of the integration tests (`target/tmp`).
 fn workdir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mc_e2e_{}_{name}", std::process::id()));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("e2e_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -164,20 +165,36 @@ impl Run {
         self.dir.join(file).exists()
     }
 
-    /// The values of the report row `name` (one per box; the last one
-    /// printed).
-    fn report_row(&self, name: &str) -> Vec<f64> {
+    /// Every stdout report line whose first cell is `name`, in order,
+    /// split into its cells (the name first).
+    fn report_lines(&self, name: &str) -> Vec<Vec<&str>> {
         self.stdout
             .lines()
-            .rev()
-            .find(|l| l.split_whitespace().next() == Some(name))
-            .map(|l| {
-                l.split_whitespace()
-                    .skip(1)
+            .map(|l| l.split_whitespace().collect::<Vec<_>>())
+            .filter(|cells| cells.first() == Some(&name))
+            .collect()
+    }
+
+    /// Every report row `name`, in order: its values (one per box; a
+    /// text cell as NaN).
+    fn report_rows(&self, name: &str) -> Vec<Vec<f64>> {
+        self.report_lines(name)
+            .iter()
+            .map(|cells| {
+                cells[1..]
+                    .iter()
                     .map(|x| x.parse().unwrap_or(f64::NAN))
                     .collect()
             })
-            .unwrap_or_default()
+            .collect()
+    }
+
+    /// The values of the report row `name` (one per box; the last one
+    /// printed).
+    fn report_row(&self, name: &str) -> Vec<f64> {
+        self.report_rows(name)
+            .pop()
+            .unwrap_or_else(|| panic!("no report row {name}"))
     }
 
     /// A CSV table: its header and its rows (a text cell as NaN).
@@ -193,6 +210,17 @@ impl Run {
             })
             .collect();
         (header, rows)
+    }
+
+    /// Assert that the mean of `name` in the `averages.<stage>.csv` table
+    /// lies within four standard errors of `target`.
+    fn assert_mean_near(&self, stage: &str, name: &str, target: f64) {
+        let column = self.column(&format!("averages.{stage}.csv"), name);
+        let (mean, std) = (column[0], column[1]);
+        assert!(
+            std.is_finite() && (mean - target).abs() < 4.0 * std,
+            "{stage} {name}: {mean} +/- {std} vs {target}"
+        );
     }
 
     /// The column `name` of the CSV table `file`.

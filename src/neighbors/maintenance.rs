@@ -72,7 +72,7 @@ impl System {
         // Molecular dynamics walks only pairs: half lists.
         let half = self.md_skin.is_some();
         let fill = self.max_walk_level == WalkLevel::List;
-        let policy = self.list_policy(self.max_cutoff(), delta);
+        let policy = self.verlet_policy(delta);
         let lattice = Lattice::of(&self.particles, self.box_.length());
         self.verlet.ensure(lattice, policy, half, fill);
         if let Some(pen) = self.coordination {
@@ -95,15 +95,15 @@ impl System {
         self.for_each_list(|v, _| v.invalidate());
     }
 
-    /// Set the largest drift counter to the largest net displacement
-    /// since the rebuild (a time step of a molecular dynamics run, see
-    /// `VerletList::note_net_drift`).
+    /// Set the largest drift to the largest net displacement since the
+    /// rebuild (a time step, or the positions a rejected hybrid move put
+    /// back; see `VerletList::note_net_drift`).
     pub fn note_net_drift(&mut self) {
         self.for_each_list(VerletList::note_net_drift);
     }
 
     /// Record the accepted move of particle `index`, after its position
-    /// changed: its drift counter becomes its net displacement (see
+    /// changed: its net displacement raises the largest drift (see
     /// `VerletList::note_accepted_move`).
     pub fn note_accepted_move(&mut self, index: usize) {
         self.for_each_list(|v, lattice| v.note_accepted_move(index, lattice));
@@ -163,7 +163,7 @@ impl VerletList {
 
     /// Rebuild for the policy `(radius, threshold)` and the layout
     /// (`half`: every pair once; `fill`: the list too, else only the
-    /// grid) when the grid is dirty, the skin budget spent, the policy
+    /// grid) when the grid is dirty, the skin budget spent, the radius
     /// or layout changed or the list is wanted but was not filled; leave
     /// list and grid off when the list sphere covers more than
     /// [`MAX_LIST_FRACTION`] of the box. A dirty list alone does not
@@ -184,6 +184,10 @@ impl VerletList {
         }
         let other_layout =
             (self.radius - radius).abs() > 1e-12 || self.half != half || (fill && !self.filled());
+        // The radius can stay while the threshold moves (an input skin
+        // or the half-box cap absorbs the trial step): the freshness
+        // test takes the threshold of the current step.
+        self.threshold = threshold;
         if !self.grid_valid || !self.is_fresh() || other_layout {
             self.half = half;
             self.rebuild(lattice, radius, threshold, fill);
@@ -196,33 +200,23 @@ impl VerletList {
         self.grid_valid = false;
     }
 
-    /// Set the drift counter of particle `index` to its minimum-image net
-    /// displacement from its reference position (at the current spacing:
-    /// a volume move keeps the lattice points), and raise the largest
-    /// counter to it. The largest counter never falls
-    /// between rebuilds: a rejected hybrid move puts the positions back
-    /// without telling the lists, so a counter can be lower than its
-    /// particle's displacement until that particle moves again, while the
-    /// largest counter still bounds every displacement.
+    /// Raise the largest drift to the minimum-image net displacement of
+    /// particle `index` from its reference position (at the current
+    /// spacing: a volume move keeps the lattice points).
     pub(crate) fn note_accepted_move(&mut self, index: usize, lattice: Lattice<'_>) {
-        let Some(&reference) = self.rebuild_positions.get(index) else {
-            return;
-        };
-        if let Some(d) = self.displacement_since_rebuild.get_mut(index) {
-            *d = fixed_distance2(lattice.points[index], reference, lattice.spacing).sqrt();
-            self.displacement_max = self.displacement_max.max(*d);
+        if let Some(&reference) = self.rebuild_positions.get(index) {
+            let d = fixed_distance2(lattice.points[index], reference, lattice.spacing).sqrt();
+            self.displacement_max = self.displacement_max.max(d);
         }
     }
 
-    /// Set the largest drift counter to the largest minimum-image net
-    /// displacement of any particle from its position at the rebuild;
-    /// or, at the first particle whose displacement alone leaves the
-    /// list stale, to that displacement, where the pass stops (the
-    /// rebuild that follows resets every counter). Only a molecular
-    /// dynamics run calls it: nothing inserts, removes, relocates or
-    /// rescales particles there, so the rebuild positions stay the
-    /// reference, and only the largest counter is read, so the
-    /// per-particle counters keep their values. The pass compares
+    /// Set the largest drift to the largest minimum-image net
+    /// displacement of any particle from its reference position (its
+    /// position at the rebuild, or at its insertion or relocation since;
+    /// at the current spacing, as a volume move keeps the lattice
+    /// points); or, at the first particle whose displacement alone
+    /// leaves the list stale, to that displacement, where the pass stops
+    /// (the rebuild that follows resets it). The pass compares
     /// squared distances: square roots are taken of the maximum and of a
     /// displacement past the threshold.
     pub(crate) fn note_net_drift(&mut self, lattice: Lattice<'_>) {
@@ -248,15 +242,11 @@ impl VerletList {
         self.displacement_max = max2.sqrt();
     }
 
-    /// Scale the skin budget by `scale`: the net scale, every drift
-    /// counter and the largest counter (the net displacements scale with
-    /// the positions). List and grid stay valid: pair distances scale
+    /// Scale the skin budget by `scale`: the net scale and the largest
+    /// drift (the net displacements scale with the positions). List and grid stay valid: pair distances scale
     /// with the box and the cell assignment is unchanged.
     pub fn note_volume_accepted(&mut self, scale: f64) {
         self.volume_scale_since_rebuild *= scale;
-        for d in &mut self.displacement_since_rebuild {
-            *d *= scale;
-        }
         self.displacement_max *= scale;
     }
 
@@ -271,8 +261,6 @@ impl VerletList {
         self.threshold = threshold;
         self.displacement_max = 0.0;
         self.volume_scale_since_rebuild = 1.0;
-        self.displacement_since_rebuild.clear();
-        self.displacement_since_rebuild.resize(n, 0.0);
         self.rebuilds += 1;
 
         // Cells of half the radius (at most one per particle per axis);
@@ -350,9 +338,6 @@ impl VerletList {
     pub(crate) fn note_inserted(&mut self, lattice: Lattice<'_>) {
         let n = lattice.points.len();
         self.valid = false;
-        if n == self.displacement_since_rebuild.len() + 1 {
-            self.displacement_since_rebuild.push(0.0);
-        }
         if self.rebuild_positions.len() == n - 1 {
             self.rebuild_positions.push(lattice.points[n - 1]);
         }
@@ -366,7 +351,7 @@ impl VerletList {
     /// Move particle `index`, at its new position, from its chain to the
     /// chain of its new cell (O(1)) and dirty the list: its list entries
     /// hold the neighbors of the old position. Its new position is its
-    /// reference, its drift counter 0.
+    /// reference.
     pub(crate) fn note_relocated(&mut self, index: usize, lattice: Lattice<'_>) {
         self.valid = false;
         if !self.grid_valid {
@@ -377,9 +362,6 @@ impl VerletList {
         if let Some(r) = self.rebuild_positions.get_mut(index) {
             *r = lattice.points[index];
         }
-        if let Some(d) = self.displacement_since_rebuild.get_mut(index) {
-            *d = 0.0;
-        }
     }
 
     /// Unlink particle `index` from its chain and relabel the moved last
@@ -387,9 +369,6 @@ impl VerletList {
     /// `index` (O(1)); dirty the list.
     pub fn note_removed(&mut self, index: usize) {
         self.valid = false;
-        if index < self.displacement_since_rebuild.len() {
-            self.displacement_since_rebuild.swap_remove(index);
-        }
         if index < self.rebuild_positions.len() {
             self.rebuild_positions.swap_remove(index);
         }

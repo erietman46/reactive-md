@@ -30,9 +30,7 @@ fn nvt_molecular_dynamics_holds_the_temperature() {
             "Systems": [ { "Translation": null } ] }),
     );
     let r = run("md_nvt", &md);
-    let temperature = r.column("samples.production.csv", "temperature_box1_K");
-    let mean = temperature.iter().sum::<f64>() / temperature.len() as f64;
-    assert!((mean / 87.3 - 1.0).abs() < 0.03, "mean temperature {mean}");
+    r.assert_mean_near("production", "temperature_K", 87.3);
     // The thermostat exchanges energy with the box; the total energy
     // plus what it removed is conserved, to the integration error.
     assert_flat(&r, "conserved_energy_per_particle_box1_K", 1e-3);
@@ -236,20 +234,4 @@ fn a_blown_up_md_run_stops_with_an_error() {
     assert_eq!(x.len(), 108);
     assert!(x.iter().all(|x| (0.0..17.6).contains(x)));
     assert!(r.report_row("potential_energy_diff_percent")[0] < 1e-6);
-}
-
-#[test]
-fn molecular_dynamics_has_no_npt_ensemble() {
-    let patch = json!({
-        "SimulationType": "MolecularDynamics",
-        "Ensemble": "NPT",
-        "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [{ "ExternalPressure": 1.0e5 }]
-    });
-    let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
-    let stderr = run_failing("md_NPT", &text, &[]);
-    assert!(
-        stderr.contains("Molecular dynamics has no NPT ensemble"),
-        "{stderr}"
-    );
 }

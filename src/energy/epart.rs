@@ -176,17 +176,6 @@ mod tests {
     }
 
     #[test]
-    fn pair_kernel_matches_the_reference_force_field() {
-        // epart uses the precomputed species table; for a single species
-        // its entry is the kernel of the component's force field.
-        let s = ensemble(&[lj()], &[&[2]], 8.0, 1.0, 1);
-        assert_eq!(
-            s.systems[0].pair_potentials.pair(0, 0),
-            s.components[0].force_field.kernel().as_pair_ref()
-        );
-    }
-
-    #[test]
     fn wang_frenkel_pairs_are_seen_by_epart() {
         // An ensemble whose single species is Wang-Frenkel argon.
         let component = wf_argon();

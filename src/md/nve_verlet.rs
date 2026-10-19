@@ -3,8 +3,8 @@
 //! running potential energy and virial), the second half kick. The
 //! neighbor lists track the drift of every particle: in a molecular
 //! dynamics run ([`System::md_skin`]) the net displacement since the
-//! rebuild against the fixed skin; in the hybrid move the path length,
-//! with the skin following [`System::list_delta`], which holds the
+//! rebuild against the fixed skin; in the hybrid move the net
+//! displacement of every accepted step, with the skin following [`System::list_delta`], which holds the
 //! largest per-axis drift of a step seen so far.
 
 use crate::system::System;
@@ -25,15 +25,12 @@ impl System {
         // The half kick and the drift; `step` is the largest per-axis
         // drift of this time step.
         let step = self.particles.kick_drift(dt);
-        if self.md_skin.is_some() {
-            self.note_net_drift();
-        } else {
-            // The hybrid move: every particle moved, so the lists update
-            // its drift counter; the skin scale only grows, so the policy
+        // Every particle moved: the lists take the largest net
+        // displacement.
+        self.note_net_drift();
+        if self.md_skin.is_none() {
+            // The hybrid move: the skin scale only grows, so the policy
             // stays put between rebuilds.
-            for i in 0..self.npart() {
-                self.note_accepted_move(i);
-            }
             self.hybrid_drift = self.hybrid_drift.max(step);
         }
         self.ensure_neighbor_list(self.list_delta());
@@ -85,8 +82,9 @@ mod tests {
         // lattice (a box the Verlet list serves), thermal velocities
         // at T = 0.7 K: the time step of 1 fs is far below the natural
         // time ~1.1 ps of these units, so the conserved energy stays
-        // put. No translations, as in a molecular dynamics run: the
-        // list skin follows the drift of the time steps alone.
+        // put. No translations and no molecular dynamics skin (the
+        // path of the hybrid move): the list skin follows the drift of
+        // the time steps alone.
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
         s.systems[0].translation.weight = 0.0;
         s.init_velocities();
@@ -174,7 +172,7 @@ mod tests {
         let start: Vec<f64> = s.systems[0]
             .particles
             .iter()
-            .map(|q| q.unwrapped(bl)[0])
+            .map(|q| q.unwrapped()[0])
             .collect();
         for _ in 0..200 {
             s.systems[0].nve_verlet_step(5.0);
@@ -195,7 +193,7 @@ mod tests {
         // The unwrapped positions moved smoothly: at most a couple of
         // Angstrom in 1000 fs at the thermal speed of T = 0.7 K.
         for (q, &s0) in sys.particles.iter().zip(&start) {
-            let x = q.unwrapped(bl)[0];
+            let x = q.unwrapped()[0];
             assert!((x - s0).abs() < 2.0, "moved {x} from {s0}");
         }
     }
@@ -247,11 +245,10 @@ mod tests {
         // to its start, to the rounding of the forces amplified by the
         // chaos of the liquid.
         let mut s = liquid(&[argon()], &[256], 23.4, 100.0);
-        let bl = s.systems[0].box_.length();
         let start: Vec<[f64; 3]> = s.systems[0]
             .particles
             .iter()
-            .map(|p| p.unwrapped(bl))
+            .map(|p| p.unwrapped())
             .collect();
         for _ in 0..300 {
             s.systems[0].nve_verlet_step(5.0);
@@ -265,7 +262,7 @@ mod tests {
             .iter()
             .zip(&start)
             .flat_map(|(p, r0)| {
-                let r = p.unwrapped(bl);
+                let r = p.unwrapped();
                 (0..3).map(move |k| (r[k] - r0[k]).abs())
             })
             .fold(0.0, f64::max);

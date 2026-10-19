@@ -46,11 +46,7 @@ impl Diffusion {
     pub fn new(ens: &Ensemble, blocks: usize, elements: usize, interval: f64) -> Diffusion {
         let sys = &ens.systems[0];
         let nspecies = ens.components.len();
-        let species: Vec<usize> = sys
-            .particles
-            .iter()
-            .map(crate::system::ParticleRef::species)
-            .collect();
+        let species: Vec<usize> = sys.particles.iter().map(|p| p.species()).collect();
         let mut npart = vec![0; nspecies];
         for &s in &species {
             npart[s] += 1;
@@ -104,9 +100,8 @@ impl Sampler for Diffusion {
     /// Add the current positions (unwrapped) to the correlators.
     fn sample(&mut self, ens: &mut Ensemble) {
         let sys = &ens.systems[0];
-        let bl = sys.box_.length();
         for (r, p) in self.current.iter_mut().zip(sys.particles.iter()) {
-            *r = p.unwrapped(bl);
+            *r = p.unwrapped();
         }
         let nspecies = self.npart.len();
         let Diffusion {
@@ -129,8 +124,9 @@ impl Sampler for Diffusion {
                 }
             }
             let cross = &mut cross_sums[i][j];
+            // The table reads the pairs a <= b.
             for a in 0..nspecies {
-                for b in 0..nspecies {
+                for b in a..nspecies {
                     cross[a * nspecies + b] += dot(sums[a], sums[b]);
                 }
             }

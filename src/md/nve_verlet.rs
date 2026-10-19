@@ -3,8 +3,8 @@
 //! running potential energy and virial), the second half kick. The
 //! neighbor lists track the drift of every particle: in a molecular
 //! dynamics run ([`System::md_skin`]) the net displacement since the
-//! rebuild against the fixed skin; in the hybrid move the path length,
-//! with the skin following [`System::list_delta`], which holds the
+//! rebuild against the fixed skin; in the hybrid move the net
+//! displacement of every accepted step, with the skin following [`System::list_delta`], which holds the
 //! largest per-axis drift of a step seen so far.
 
 use crate::system::System;
@@ -28,8 +28,8 @@ impl System {
         if self.md_skin.is_some() {
             self.note_net_drift();
         } else {
-            // The hybrid move: every particle moved, so the lists update
-            // its drift counter; the skin scale only grows, so the policy
+            // The hybrid move: every particle moved, so the lists raise
+            // the largest drift; the skin scale only grows, so the policy
             // stays put between rebuilds.
             for i in 0..self.npart() {
                 self.note_accepted_move(i);

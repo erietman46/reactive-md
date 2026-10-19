@@ -16,10 +16,10 @@
 //!   `radius - 2 * threshold`. [`System::ensure_neighbor_list`] rebuilds
 //!   when the budget is spent or the grid is dirty.
 //! - **Events.** An accepted displacement (a translation, a time step of
-//!   the hybrid move) sets the particle's drift counter to its net
+//!   the hybrid move) raises the largest drift to the particle's net
 //!   displacement from its reference position: its position at the
 //!   rebuild, or at its insertion or relocation since. A time step of a
-//!   molecular dynamics run sets the largest counter at once, to the
+//!   molecular dynamics run sets the largest drift at once, to the
 //!   largest net displacement of all particles from their positions at
 //!   the rebuild. An
 //!   accepted volume move scales the budget by its linear scale and keeps
@@ -82,19 +82,18 @@ pub struct VerletList {
     /// `neighbors[offsets[i]..offsets[i + 1]]`, in cell-sorted order.
     pub(crate) neighbors: Vec<u32>,
     pub(crate) offsets: Vec<u32>,
-    /// The drift counter per particle, its net displacement from its
-    /// reference position (see `rebuild_positions`) at its last accepted
-    /// move, and the largest counter since the rebuild, which accepted
-    /// moves never lower between rebuilds. A molecular dynamics run sets
-    /// only the largest counter, to the largest net displacement of the
-    /// current positions.
-    pub(crate) displacement_since_rebuild: Vec<f64>,
+    /// The largest drift since the rebuild: the largest net displacement
+    /// of a particle from its reference position (see
+    /// `rebuild_positions`) at an accepted move, never lowered between
+    /// rebuilds; a molecular dynamics run sets it to the largest net
+    /// displacement of the current positions.
     pub(crate) displacement_max: f64,
     /// The net linear scale of the accepted volume moves since the
     /// rebuild.
     pub(crate) volume_scale_since_rebuild: f64,
-    /// Whether the list matches the particle array (an insertion or
-    /// removal clears it).
+    /// Whether the list is filled and matches the particle array (an
+    /// insertion, removal or relocation clears it, as does a grid-only
+    /// rebuild under the `Grid` cap).
     pub valid: bool,
     /// Whether the cell grid matches the particle array.
     pub grid_valid: bool,
@@ -120,8 +119,8 @@ pub struct VerletList {
     pub(crate) particle_cell: Vec<u32>,
     /// The reference position of every particle as a lattice point: its
     /// position at the rebuild, or at its insertion or relocation since.
-    /// A volume move keeps the lattice points, so the drift counters
-    /// measure from it at the current spacing.
+    /// A volume move keeps the lattice points, so the drifts measure
+    /// from it at the current spacing.
     rebuild_positions: Vec<[Fixed; 3]>,
 }
 
@@ -130,7 +129,6 @@ impl Default for VerletList {
         VerletList {
             neighbors: Vec::new(),
             offsets: Vec::new(),
-            displacement_since_rebuild: Vec::new(),
             displacement_max: 0.0,
             volume_scale_since_rebuild: 1.0,
             valid: false,

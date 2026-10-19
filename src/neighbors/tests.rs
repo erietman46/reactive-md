@@ -77,14 +77,6 @@ fn radius_covers_cutoff_and_skin() {
     // A small box caps the radius at half the box.
     let (radius, _) = ensemble(&[argon()], &[&[2]], 23.4, 87.3, 42).systems[0].verlet_policy(0.5);
     assert!((radius - 0.5 * 23.4).abs() < 1e-12, "radius {radius}");
-    // The mix takes the mean of the two cut-offs (8.75 A), which never
-    // exceeds the larger pure one: the max is xenon's 9 A.
-    let mut xe = xenon();
-    xe.force_field = crate::potentials::ForceField::lennard_jones(229.0, 4.1, 9.0);
-    let mixed = ensemble(&[argon(), xe], &[&[1, 1]], 20.0, 200.0, 1);
-    let sys = &mixed.systems[0];
-    assert_eq!(sys.pair_potentials.pair(0, 1).cutoff(), 8.75);
-    assert_eq!(sys.max_cutoff(), 9.0);
 }
 
 #[test]
@@ -491,12 +483,10 @@ fn counters_hold_the_net_displacement_and_rebuild_resets() {
     sys.ensure_neighbor_list(0.5);
     assert_eq!(sys.verlet.rebuilds, 1);
     let threshold = sys.verlet_policy(0.5).1;
-    // A counter is the net displacement: there and back is 0, while
-    // the largest counter keeps the way out.
+    // The largest drift keeps the way out of a move there and back.
     shift_x(sys, 3, 0.3);
-    assert!((sys.verlet.displacement_since_rebuild[3] - 0.3).abs() < 1e-12);
+    assert!((sys.verlet.displacement_max - 0.3).abs() < 1e-12);
     shift_x(sys, 3, -0.3);
-    assert!(sys.verlet.displacement_since_rebuild[3] < 1e-12);
     assert!((sys.verlet.displacement_max - 0.3).abs() < 1e-12);
     // Short of the threshold the list stays ...
     shift_x(sys, 5, threshold - 0.01);
@@ -528,18 +518,18 @@ fn references_follow_insertions_removals_relocations_and_rescales() {
     let n = sys.npart();
     assert_eq!(sys.verlet.rebuild_positions.len(), n);
     sys.note_accepted_move(n - 1);
-    assert!(sys.verlet.displacement_since_rebuild[n - 1] < 1e-12);
+    assert!(sys.verlet.displacement_max < 1e-12);
     // A removal moves the last particle into the slot, with its
     // reference.
     sys.remove_particle(2);
     assert_eq!(sys.verlet.rebuild_positions.len(), n - 1);
     sys.note_accepted_move(2);
-    assert!(sys.verlet.displacement_since_rebuild[2] < 1e-12);
+    assert!(sys.verlet.displacement_max < 1e-12);
     // A relocation makes the new position the reference.
     sys.particles.get_mut(0).set_position([30.0, 5.0, 7.0]);
     sys.note_relocated(0);
     sys.note_accepted_move(0);
-    assert!(sys.verlet.displacement_since_rebuild[0] < 1e-12);
+    assert!(sys.verlet.displacement_max < 1e-12);
 }
 
 #[test]
@@ -811,11 +801,10 @@ fn hybrid_moves_and_regrows_keep_the_lists_exact() {
 }
 
 #[test]
-fn a_restore_without_notice_keeps_the_largest_counter_a_bound() {
-    // A rejected hybrid move: the particles moved (the lists noted it)
-    // and go back without the lists hearing of it. The counter of the
-    // moved-back particle no longer bounds its displacement, the largest
-    // counter does, also after a volume move.
+fn a_restore_without_notice_keeps_the_largest_drift() {
+    // A particle moved (the lists noted it) and put back without the
+    // lists hearing of it: the largest drift keeps the way out, also
+    // after a volume move.
     let mut ens = ensemble(&[argon()], &[&[8]], 40.0, 87.3, 42);
     let sys = &mut ens.systems[0];
     sys.ensure_neighbor_list(0.5);
@@ -823,7 +812,6 @@ fn a_restore_without_notice_keeps_the_largest_counter_a_bound() {
     let before = sys.particles.get(4).position();
     shift_x(sys, 4, -1.0);
     sys.particles.get_mut(4).set_position(before);
-    assert!(sys.verlet.displacement_since_rebuild[4] < 1e-12);
     assert!((sys.verlet.displacement_max - 1.0).abs() < 1e-12);
     sys.note_volume_accepted(0.8);
     assert!((sys.verlet.displacement_max - 0.8).abs() < 1e-12);

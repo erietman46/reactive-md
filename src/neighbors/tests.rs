@@ -556,14 +556,16 @@ fn references_follow_insertions_removals_relocations_and_rescales() {
 fn an_insertion_removal_cycle_stays_exact_on_the_grid() {
     // Alternating insertions and removals (Gibbs swaps) keep the list
     // dirty; the live grid serves every probe until the drift budget
-    // triggers a rebuild.
-    let mut ens = ensemble(&[argon()], &[&[32]], 40.0, 87.3, 42);
+    // triggers a rebuild. The 60 A box has 8 cells per axis against a
+    // stencil of 5, so the grid is walked.
+    let mut ens = ensemble(&[argon()], &[&[32]], 60.0, 87.3, 42);
     let component = ens.components[0].clone();
     let mut rng = Mt::new(5);
     let bl = ens.systems[0].box_.length();
     for step in 0..600 {
         ens.systems[0].ensure_neighbor_list(0.5);
         let sys = &mut ens.systems[0];
+        assert!(sys.verlet.grid_usable(), "step {step}");
         if step % 2 == 0 {
             let position = bl.map(|l| rng.random::<f64>() * l);
             sys.add_particle(component.make_particle(position, 0));

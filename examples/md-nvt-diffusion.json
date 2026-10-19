@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "Self-diffusion and Onsager coefficients of a liquid argon-xenon mixture at 100 K: NVT molecular dynamics with the SVR thermostat, the order-n MSDs sampled every 5 time steps (10 blocks of 10 elements: lags from 10 fs to 0.5 ns)",
+  "Description": "Self-diffusion and Onsager coefficients of a liquid argon-xenon mixture at 100 K: NVT molecular dynamics with the SVR thermostat, the order-n MSDs sampled every 5 time steps (10 blocks of 10 elements: lags from 10 fs to the 0.1 ns of the production)",
   "Ensemble": "NVT",
   "ExternalTemperature": 100.0,
   "NumberOfCycles": 50000,

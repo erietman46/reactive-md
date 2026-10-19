@@ -439,7 +439,7 @@ fn main() {
         }
         println!("{header}");
         println!("  {}", "-".repeat(header.len() - 2));
-        let time = |ms: u128| format!("{ms:>9.2} s", ms = ms as f64 / 1000.0);
+        let time = |ms: u128| format!("{ms:>8.2} s", ms = ms as f64 / 1000.0);
         for run in 0..runs {
             let mut line = String::from("  ");
             let _ = write!(line, "{:>4}", run + 1);
@@ -474,9 +474,9 @@ fn main() {
     let width = 9;
     let mut header = String::new();
     let _ = write!(header, "{:<width$}", "case");
-    let _ = write!(header, "{:>width$}", "fortran");
+    let _ = write!(header, "{:>10}", "fortran");
     for &label in LEVELS {
-        let _ = write!(header, "{label:>width$}");
+        let _ = write!(header, "{label:>10}");
     }
     let _ = write!(header, "{:>10}", "Grid/Scan");
     let _ = write!(header, "{:>11}", "List/Scan");
@@ -484,12 +484,6 @@ fn main() {
     println!("Mean wall time per run (s), and the ratios:");
     println!("{header}");
     println!("{}", "-".repeat(header.len()));
-    if rows.is_empty() {
-        println!(
-            "no case ran: the filter {} matches no case",
-            filter.map_or("<none>", String::as_str)
-        );
-    }
     for row in &rows {
         let mut line = String::new();
         let _ = write!(line, "{:<width$}", row.case);
@@ -498,8 +492,8 @@ fn main() {
             let _ = write!(line, "{:>8.2} s", Row::mean_s(times));
         }
         let _ = write!(line, "{:>10}", Row::ratio(&row.levels[1], &row.levels[0]));
-        let _ = write!(line, "{:>10}", Row::ratio(&row.levels[2], &row.levels[0]));
-        let _ = write!(line, "{:>12}", Row::ratio(&row.levels[2], &row.fortran));
+        let _ = write!(line, "{:>11}", Row::ratio(&row.levels[2], &row.levels[0]));
+        let _ = write!(line, "{:>13}", Row::ratio(&row.levels[2], &row.fortran));
         println!("{line}");
     }
     println!();

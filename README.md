@@ -505,8 +505,7 @@ and `<name>.production.csv` (the `equilibration/<name>` and
 sample each stage on its own, every `Frequency`-th cycle of it. A frequency above the number of
 production cycles is an error (the sampler would never sample); an
 equilibration shorter than a frequency writes no equilibration table of
-that sampler. The trajectory counts the cycles of the whole
-run.
+that sampler.
 
 `input.schema.json` (JSON Schema, generated from the input structs)
 gives editors completion and checks; `.vscode/settings.json` links it to

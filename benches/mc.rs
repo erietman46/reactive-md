@@ -125,8 +125,8 @@ fn moves(c: &mut Criterion) {
             ens.regrow();
         }
     });
-    // One hybrid trial of 5 time steps of 5 fs (Lennard-Jones argon:
-    // the move needs forces).
+    // One hybrid trial of 1 to 5 time steps of 5 fs (Lennard-Jones
+    // argon: the move needs forces).
     let lj = workloads().into_iter().filter(|w| w.0 == "lj").collect();
     bench_on(c, "hybrid_mc", lj, 1, |ens, _| {
         let sys = &mut ens.systems[0];
@@ -170,8 +170,9 @@ fn sampling(c: &mut Criterion) {
 }
 
 /// The molecular dynamics workloads: the argon geometry of the `lj`
-/// workload with the Lennard-Jones and the Wang-Frenkel potential (the
-/// Kick potentials have no force kernel).
+/// workload with the Lennard-Jones, Wang-Frenkel and Morse potentials,
+/// and the argon-xenon mixture (the Kick potentials have no force
+/// kernel).
 fn md_workloads() -> Vec<(&'static str, Vec<Component>)> {
     vec![
         ("lj", vec![argon()]),

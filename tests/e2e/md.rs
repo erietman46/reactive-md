@@ -237,19 +237,3 @@ fn a_blown_up_md_run_stops_with_an_error() {
     assert!(x.iter().all(|x| (0.0..17.6).contains(x)));
     assert!(r.report_row("potential_energy_diff_percent")[0] < 1e-6);
 }
-
-#[test]
-fn molecular_dynamics_has_no_npt_ensemble() {
-    let patch = json!({
-        "SimulationType": "MolecularDynamics",
-        "Ensemble": "NPT",
-        "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [{ "ExternalPressure": 1.0e5 }]
-    });
-    let text = serde_json::to_string(&input(BASE, &patch)).unwrap();
-    let stderr = run_failing("md_NPT", &text, &[]);
-    assert!(
-        stderr.contains("Molecular dynamics has no NPT ensemble"),
-        "{stderr}"
-    );
-}

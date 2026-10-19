@@ -1,5 +1,6 @@
 #!/bin/sh
 #
-# The pre-push hook (installed into .git/hooks by cargo-husky on every
-# `cargo build`): every test, with every feature.
+# The pre-push hook (installed into .git/hooks by cargo-husky when its
+# dev-dependency builds, the first `cargo test`): every test, with every
+# feature.
 cargo test --all-features

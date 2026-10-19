@@ -1,11 +1,18 @@
 #!/bin/sh
 #
 # The pre-commit hook of this repository, installed into .git/hooks by
-# cargo-husky (the `user-hooks` feature) on every `cargo build`: auto-format
-# and re-stage, then the pedantic clippy must pass.
+# cargo-husky (the `user-hooks` feature) when its dev-dependency builds
+# (the first `cargo test`): the code must be formatted and the pedantic
+# clippy must pass. Nothing is staged by the hook.
 
-# Auto-format and re-stage the fixed files.
-cargo fmt && git add -u
+# Formatting must be clean: the commit holds exactly what was staged.
+if ! cargo fmt --check > /dev/null; then
+  echo ""
+  echo "cargo fmt found unformatted code - the commit was rejected."
+  echo ""
+  echo "   Run cargo fmt, stage the result and commit again."
+  exit 1
+fi
 
 # Clippy must pass. The `cargo clippy-all` alias (`.cargo/config.toml`)
 # lints all targets with all features; -D warnings turns the pedantic

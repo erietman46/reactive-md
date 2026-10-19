@@ -756,9 +756,10 @@ run (`cargo run --release --features profiling`).
 ## Lints and hooks
 
 `cargo clippy-all` runs clippy's pedantic group on every target with
-every feature. The hooks in `.cargo-husky/hooks/` are installed on every
-`cargo build`: pre-commit formats, re-stages and requires
-`cargo clippy-all -- -D warnings`; pre-push runs
+every feature. The hooks in `.cargo-husky/hooks/` are installed when the
+`cargo-husky` dev-dependency builds (the first `cargo test`): pre-commit
+requires `cargo fmt --check` and `cargo clippy-all -- -D warnings` and
+stages nothing; pre-push runs
 `cargo test --all-features`.
 
 `cargo doc --no-deps` builds the API reference with this

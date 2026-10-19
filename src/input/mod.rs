@@ -114,8 +114,8 @@ pub struct SimulationInput {
     /// cycle is max(20, number of particles) trial moves; a
     /// MolecularDynamics cycle is one time step.
     pub number_of_cycles: usize,
-    /// The equilibration cycles at the start of the run: no sampling,
-    /// and the step sizes adjust when `AdjustMoveSizes` is set.
+    /// The equilibration cycles at the start of the run, sampled on
+    /// their own; the step sizes adjust when `AdjustMoveSizes` is set.
     pub number_of_equilibration_cycles: usize,
     /// The settings of a molecular dynamics run (required there, an
     /// error in a MonteCarlo run).
@@ -713,14 +713,14 @@ pub struct ReactionInput {
 
 /// The format of a coordinate file from its extension: `.xyz`,
 /// `.extxyz` or `.pdb`; `.h5` (the `output.h5` of a previous run) only
-/// for the restart file.
+/// with `hdf5` (the restart file).
 ///
 /// # Errors
 ///
 /// `Error <key> !!! ...` for an unknown extension, or an HDF5 file
 /// where no restart is read.
-fn file_format(key: &str, path: &str) -> Result<FileFormat, String> {
-    FileFormat::checked(path, key == "RestartFile").map_err(|e| format!("Error {key} !!! {e}"))
+fn file_format(key: &str, path: &str, hdf5: bool) -> Result<FileFormat, String> {
+    FileFormat::checked(path, hdf5).map_err(|e| format!("Error {key} !!! {e}"))
 }
 
 /// `Error <key> !!! Must be positive` unless `value` is a positive
@@ -921,11 +921,15 @@ impl SimulationInput {
             at_least(key, frequency, 1)?;
         }
         if let Some(file) = &self.restart_file {
-            file_format("RestartFile", file)?;
+            file_format("RestartFile", file, true)?;
         }
-        file_format("FinalCoordinateFile", &self.output.final_coordinate_file)?;
+        file_format(
+            "FinalCoordinateFile",
+            &self.output.final_coordinate_file,
+            false,
+        )?;
         if let Some(trajectory) = &self.output.trajectory {
-            file_format("Trajectory.File", &trajectory.file)?;
+            file_format("Trajectory.File", &trajectory.file, false)?;
         }
         Ok(())
     }
@@ -1397,10 +1401,8 @@ impl SimulationInput {
     }
 
     /// The input record of a run with the random seed `seed`: this input
-    /// with the applied defaults filled in. Validation leaves no
-    /// setting the run does not use (a block is on when present), so
-    /// the record is a valid input that reproduces the run; only the
-    /// restart file of a run built from scratch is dropped.
+    /// with the applied defaults filled in, a valid input that
+    /// reproduces the run.
     ///
     /// # Panics
     ///
@@ -1440,8 +1442,8 @@ impl SimulationInput {
 /// The settings of a run.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// The validated input: the moves its ensemble does not run switched
-    /// off, every force-field parameter filled in.
+    /// The validated input, every force-field parameter and thermostat
+    /// filled in.
     pub input: SimulationInput,
     /// The components, force fields built.
     pub components: Vec<Component>,

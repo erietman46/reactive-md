@@ -104,7 +104,7 @@
       "minimum": 0
     },
     "NumberOfEquilibrationCycles": {
-      "description": "The equilibration cycles at the start of the run: no sampling,\nand the step sizes adjust when `AdjustMoveSizes` is set.",
+      "description": "The equilibration cycles at the start of the run, sampled on\ntheir own; the step sizes adjust when `AdjustMoveSizes` is set.",
       "type": "integer",
       "format": "uint",
       "minimum": 0

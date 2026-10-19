@@ -603,7 +603,7 @@ The stdout report has the sections:
   and the mean temperature; Gibbs: and the mean number of particles);
 - `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
-  adjusted (MD: the time step throughput);
+  adjusted (MD: `Equilibration Timesteps`, the time step throughput);
 - `NEMD`: the flux, the gradients and the transport coefficient;
 - `Averages`: per box `mean +/- std` of the production averages and chemical potentials;
 - `Moves`: the same as `Equilibration Moves` for the production cycles, whose
@@ -616,7 +616,8 @@ The stdout report has the sections:
   error, the cycles completed per stage and the cycle of the final state.
 
 A run that stops early reports `Stopped` when it stops, its
-`Equilibration Moves` section there when it stops inside the equilibration,
+`Equilibration Moves` (MD: `Equilibration Timesteps`) section there when it
+stops inside the equilibration,
 and the sections of the stages it reached.
 
 ## Units

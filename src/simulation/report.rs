@@ -151,10 +151,13 @@ pub fn print_state(ens: &Ensemble) {
     t.print();
 }
 
-/// The report of a stage of `cycles` cycles that took `seconds`: the
-/// time steps of a molecular dynamics run (`print_timesteps`), the
-/// trial moves otherwise (`print_moves`).
-pub fn print_stage_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
+/// The report of a stage of `cycles` cycles that took `seconds`, under
+/// the header `<stage> Timesteps` (`print_timesteps`, molecular
+/// dynamics) or `<stage> Moves` (`print_moves`); `stage` is empty for the
+/// production.
+pub fn print_stage_moves(ens: &Ensemble, stage: &str, seconds: f64, cycles: usize, adjusted: bool) {
+    let kind = if ens.md { "Timesteps" } else { "Moves" };
+    header(format!("{stage} {kind}").trim_start());
     if ens.md {
         print_timesteps(seconds, cycles);
     } else {

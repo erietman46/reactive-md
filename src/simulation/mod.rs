@@ -441,7 +441,7 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
 /// result and the averages of the production. `production_cycles` are
 /// the production cycles the run completed.
 fn end_tables(
-    ens: &mut Ensemble,
+    ens: &Ensemble,
     samplers: [&Samplers; 2],
     dynamics: Option<&Dynamics>,
     production_cycles: usize,
@@ -450,7 +450,6 @@ fn end_tables(
     if let Some(dynamics) = dynamics
         && let Some(nemd) = &dynamics.nemd
     {
-        nemd.finish(&mut ens.systems[0]);
         // A run stopped inside the equilibration ends with the running
         // NEMD still the equilibration's.
         let (equilibration, production) = match &dynamics.nemd_equilibration {
@@ -467,10 +466,11 @@ fn end_tables(
                 continue;
             };
             let nemd_tables = nemd.tables(&ens.systems[0]);
-            if stage == Stage::Production {
+            if stage == Stage::Production
+                && let Some((_, result)) = nemd_tables.iter().find(|(name, _)| *name == "nemd")
+            {
                 report::header("NEMD");
-                // The `nemd` table (the result row); 0 is the profile.
-                report::print_row_table(&nemd_tables[1].1);
+                report::print_row_table(result);
             }
             tables.extend(
                 nemd_tables
@@ -706,10 +706,10 @@ impl Cycles<'_> {
             if let Some(line) = self.block.finish(equilibration_cycles) {
                 println!("{line}");
             }
-            report::header("Equilibration Moves");
             let seconds = self.clock.elapsed().as_secs_f64();
             report::print_stage_moves(
                 ens,
+                "Equilibration",
                 seconds,
                 equilibration_cycles,
                 input.adjust_move_sizes(),
@@ -759,12 +759,21 @@ impl Cycles<'_> {
         }
         // A run stopped inside the equilibration reports its moves here.
         if completed < equilibration_cycles {
-            report::header("Equilibration Moves");
-            report::print_stage_moves(&self.ens, seconds, completed, input.adjust_move_sizes());
+            report::print_stage_moves(
+                &self.ens,
+                "Equilibration",
+                seconds,
+                completed,
+                input.adjust_move_sizes(),
+            );
         }
 
+        // The eHEX correction of the last step needs one more force pass.
+        if let Some(nemd) = self.dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
+            nemd.finish(&mut self.ens.systems[0]);
+        }
         let tables = end_tables(
-            &mut self.ens,
+            &self.ens,
             [&self.equilibration_samplers, &self.samplers],
             self.dynamics.as_ref(),
             end.production_cycles,
@@ -774,8 +783,7 @@ impl Cycles<'_> {
         write_final_coordinates(ens, &input.output.final_coordinate_file);
 
         if end.production_cycles > 0 {
-            report::header(if ens.md { "Timesteps" } else { "Moves" });
-            report::print_stage_moves(ens, seconds, end.production_cycles, false);
+            report::print_stage_moves(ens, "", seconds, end.production_cycles, false);
         }
         report::header("Final State");
         report::print_state(ens);

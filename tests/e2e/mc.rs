@@ -167,13 +167,8 @@ fn every_walk_level_generator_and_the_regrow_keep_the_running_energy() {
         &json!({ "Systems": [ { "Regrow": { "Probability": 0.3 } } ] }),
     );
     let r = run("regrow", &input(BASE, &patch));
-    let row: Vec<&str> = r
-        .stdout
-        .lines()
-        .find(|l| l.starts_with("regrow"))
-        .expect("a regrow row")
-        .split_whitespace()
-        .collect();
+    let rows = r.report_lines("regrow");
+    let row = rows.first().expect("a regrow row");
     let (attempted, accepted): (f64, f64) = (row[2].parse().unwrap(), row[3].parse().unwrap());
     assert!(attempted > 100.0 && accepted > 0.0, "{row:?}");
 }
@@ -189,12 +184,7 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
             &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 100 }),
         ),
     );
-    let rows: Vec<Vec<&str>> = r
-        .stdout
-        .lines()
-        .filter(|l| l.starts_with("translation"))
-        .map(|l| l.split_whitespace().collect())
-        .collect();
+    let rows = r.report_lines("translation");
     let [equilibration, production] = rows.as_slice() else {
         panic!("one translation row per stage\n{}", r.stdout);
     };
@@ -216,15 +206,8 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
     // the moves report, attempted and accepted, the time step as its
     // maximum step: adjusted in the equilibration (about 700 hybrid
     // trials, windows of 100), kept in the production.
-    let hybrid_rows = |r: &Run| -> Vec<Vec<String>> {
-        r.stdout
-            .lines()
-            .filter(|l| l.starts_with("hybrid_mc"))
-            .map(|l| l.split_whitespace().map(String::from).collect())
-            .collect()
-    };
     let r = run("hybrid_nvt", &input(BASE, &hybrid));
-    let rows = hybrid_rows(&r);
+    let rows = r.report_lines("hybrid_mc");
     assert_eq!(rows.len(), 2, "one row per stage\n{}", r.stdout);
     for row in &rows {
         assert!(row[2].parse::<u64>().unwrap() > 0, "attempted: {row:?}");
@@ -241,7 +224,8 @@ fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
         &mut fixed,
         &json!({ "MonteCarlo": { "AdjustMoveSizes": false } }),
     );
-    let rows = hybrid_rows(&run("hybrid_nvt_fixed", &input(BASE, &fixed)));
+    let fixed = run("hybrid_nvt_fixed", &input(BASE, &fixed));
+    let rows = fixed.report_lines("hybrid_mc");
     assert!(rows.iter().all(|row| row[5] == "1"), "{rows:?}");
     assert_eq!(
         r.recorded_input()["Systems"][0]["HybridMC"]["Probability"],

@@ -344,15 +344,12 @@ fn the_final_state_group_holds_every_box() {
     );
     let mut total = 0;
     for b in [1, 2] {
-        let npart = match &h5
+        let attrs = h5
             .group(&format!("final_state/box{b}"))
             .unwrap()
             .attrs()
-            .unwrap()["particles"]
-        {
-            hdf5_pure::AttrValue::U64(n) => *n,
-            other => panic!("box{b}: {other:?}"),
-        };
+            .unwrap();
+        let npart = attr_u64(&attrs, "particles");
         total += npart;
         let at = |what: &str| {
             h5.dataset(&format!("final_state/box{b}/{what}"))

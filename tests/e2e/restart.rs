@@ -11,13 +11,8 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
         ["box_x_A", "box_y_A", "box_z_A"]
             .iter()
             .map(|axis| {
-                let rows: Vec<&str> = r
-                    .stdout
-                    .lines()
-                    .filter(|l| l.split_whitespace().next() == Some(*axis))
-                    .collect();
-                let line = if last { rows.last() } else { rows.first() }.expect(axis);
-                line.split_whitespace().nth(1).unwrap().parse().unwrap()
+                let rows = r.report_rows(axis);
+                (if last { rows.last() } else { rows.first() }).expect(axis)[0]
             })
             .collect()
     };
@@ -66,16 +61,13 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
     // A state row of the stdout report: the first (the Initial State
     // section) or the last (the Final State one).
     fn state_row(r: &Run, name: &str, first: bool) -> Vec<f64> {
-        let rows: Vec<&str> = r
-            .stdout
-            .lines()
-            .filter(|l| l.split_whitespace().next() == Some(name))
-            .collect();
-        let line = if first { rows.first() } else { rows.last() }.expect(name);
-        line.split_whitespace()
-            .skip(1)
-            .map(|x| x.parse().unwrap_or(f64::NAN))
-            .collect()
+        let mut rows = r.report_rows(name);
+        if first {
+            rows.first().cloned()
+        } else {
+            rows.pop()
+        }
+        .expect(name)
     }
     let restart = |name: &str, from: &Run, run_input: &Value| {
         let dir = workdir(name);
@@ -175,13 +167,8 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         }),
     );
     let r = run_in(dir, &md);
-    let initial_temp: f64 = r
-        .stdout
-        .lines()
-        .find(|l| l.starts_with("temperature_K"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|x| x.parse().ok())
-        .expect("the Initial State holds the temperature");
+    // The first temperature row: the Initial State.
+    let initial_temp = r.report_rows("temperature_K")[0][0];
     // 0.5 m v^2 per particle per axis: T = 2 Ekin / ((3 N - 3) kB).
     let expect =
         39.948 * 1.0e-6 * 1.660_539_066_60e-27 * 1.0e10 / 1.380_649e-23 / 3.0 * 108.0 / 107.0;

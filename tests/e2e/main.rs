@@ -164,20 +164,36 @@ impl Run {
         self.dir.join(file).exists()
     }
 
-    /// The values of the report row `name` (one per box; the last one
-    /// printed).
-    fn report_row(&self, name: &str) -> Vec<f64> {
+    /// Every stdout report line whose first cell is `name`, in order,
+    /// split into its cells (the name first).
+    fn report_lines(&self, name: &str) -> Vec<Vec<&str>> {
         self.stdout
             .lines()
-            .rev()
-            .find(|l| l.split_whitespace().next() == Some(name))
-            .map(|l| {
-                l.split_whitespace()
-                    .skip(1)
+            .map(|l| l.split_whitespace().collect::<Vec<_>>())
+            .filter(|cells| cells.first() == Some(&name))
+            .collect()
+    }
+
+    /// Every report row `name`, in order: its values (one per box; a
+    /// text cell as NaN).
+    fn report_rows(&self, name: &str) -> Vec<Vec<f64>> {
+        self.report_lines(name)
+            .iter()
+            .map(|cells| {
+                cells[1..]
+                    .iter()
                     .map(|x| x.parse().unwrap_or(f64::NAN))
                     .collect()
             })
-            .unwrap_or_default()
+            .collect()
+    }
+
+    /// The values of the report row `name` (one per box; the last one
+    /// printed).
+    fn report_row(&self, name: &str) -> Vec<f64> {
+        self.report_rows(name)
+            .pop()
+            .unwrap_or_else(|| panic!("no report row {name}"))
     }
 
     /// A CSV table: its header and its rows (a text cell as NaN).

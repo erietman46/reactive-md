@@ -163,7 +163,7 @@ impl VerletList {
 
     /// Rebuild for the policy `(radius, threshold)` and the layout
     /// (`half`: every pair once; `fill`: the list too, else only the
-    /// grid) when the grid is dirty, the skin budget spent, the policy
+    /// grid) when the grid is dirty, the skin budget spent, the radius
     /// or layout changed or the list is wanted but was not filled; leave
     /// list and grid off when the list sphere covers more than
     /// [`MAX_LIST_FRACTION`] of the box. A dirty list alone does not
@@ -184,6 +184,10 @@ impl VerletList {
         }
         let other_layout =
             (self.radius - radius).abs() > 1e-12 || self.half != half || (fill && !self.filled());
+        // The radius can stay while the threshold moves (an input skin
+        // or the half-box cap absorbs the trial step): the freshness
+        // test takes the threshold of the current step.
+        self.threshold = threshold;
         if !self.grid_valid || !self.is_fresh() || other_layout {
             self.half = half;
             self.rebuild(lattice, radius, threshold, fill);

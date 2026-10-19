@@ -477,6 +477,26 @@ fn shift_x(sys: &mut System, i: usize, dx: f64) {
 }
 
 #[test]
+fn the_threshold_follows_the_trial_step_at_a_fixed_radius() {
+    // An input skin of 20 A sets the radius for both steps; the larger
+    // step leaves less of it to the drift. A drift fresh for the small
+    // step but beyond the large step's threshold rebuilds.
+    let mut ens = ensemble(&[argon()], &[&[256]], 80.0, 87.3, 42);
+    let sys = &mut ens.systems[0];
+    sys.neighbor_skin = Some(20.0);
+    let (small, large) = (sys.verlet_policy(0.5), sys.verlet_policy(1.0));
+    assert!((small.0 - large.0).abs() < 1e-12 && large.1 < small.1);
+    sys.ensure_neighbor_list(0.5);
+    assert!(sys.verlet.valid);
+    shift_x(sys, 5, f64::midpoint(small.1, large.1));
+    sys.ensure_neighbor_list(0.5);
+    assert_eq!(sys.verlet.rebuilds, 1);
+    sys.ensure_neighbor_list(1.0);
+    assert_eq!(sys.verlet.rebuilds, 2);
+    assert_eq!(sys.verlet.threshold, large.1);
+}
+
+#[test]
 fn counters_hold_the_net_displacement_and_rebuild_resets() {
     let mut ens = ensemble(&[argon()], &[&[8]], 40.0, 87.3, 42);
     let sys = &mut ens.systems[0];

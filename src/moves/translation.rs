@@ -16,12 +16,23 @@ impl Ensemble {
         &mut self,
         box_weight: impl Fn(&System) -> f64,
     ) -> Option<(usize, usize)> {
+        self.select_by(box_weight, System::npart)
+    }
+
+    /// A random one `(box, index)` of the `count` items of every box,
+    /// each weighted by `box_weight` of its box. `None` without a
+    /// candidate.
+    pub(crate) fn select_by(
+        &mut self,
+        box_weight: impl Fn(&System) -> f64,
+        count: impl Fn(&System) -> usize,
+    ) -> Option<(usize, usize)> {
         let pmax = self.systems.iter().map(&box_weight).fold(0.0, f64::max);
         let weight = |s: &System| box_weight(s) / pmax;
         let total: f64 = self
             .systems
             .iter()
-            .map(|s| weight(s) * s.npart() as f64)
+            .map(|s| weight(s) * count(s) as f64)
             .sum();
         // NaN when every weight is 0.
         if total.is_nan() || total <= 0.0 {
@@ -36,9 +47,9 @@ impl Ensemble {
         };
         for (b, sys) in self.systems.iter().enumerate() {
             let w = weight(sys);
-            let share = w * sys.npart() as f64;
+            let share = w * count(sys) as f64;
             if x < share {
-                return Some((b, ((x / w) as usize).min(sys.npart() - 1)));
+                return Some((b, ((x / w) as usize).min(count(sys) - 1)));
             }
             x -= share;
         }
@@ -70,12 +81,19 @@ impl Ensemble {
 
     /// Translate a random particle (FORTRAN `Subroutine Mcmove`); with
     /// fractional molecules (CFC), one of them with their share of all
-    /// the molecules.
+    /// the molecules, every box's molecules weighted by its translation
+    /// weight.
     pub fn translation(&mut self) {
-        let nfrac: usize = self.systems.iter().map(|s| s.fractional.len()).sum();
-        if nfrac > 0 {
-            let all = (nfrac + self.npart()) as f64;
-            if self.random() * all < nfrac as f64 {
+        let weighted = |count: &dyn Fn(&System) -> usize| -> f64 {
+            self.systems
+                .iter()
+                .map(|s| s.translation.weight * count(s) as f64)
+                .sum()
+        };
+        let fractional = weighted(&|s| s.fractional.len());
+        if fractional > 0.0 {
+            let all = weighted(&|s| s.fractional.len() + s.npart());
+            if self.random() * all < fractional {
                 return self.cfc_translation();
             }
         }

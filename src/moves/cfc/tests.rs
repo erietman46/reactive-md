@@ -149,6 +149,20 @@ fn every_move_keeps_the_running_state(tail: bool) {
 }
 
 #[test]
+fn fractional_translations_follow_the_box_weights() {
+    // Box 1 holds the fractional molecule and translates with weight 0:
+    // neither its whole nor its fractional molecules move.
+    let mut ens = cfc_ensemble(&[&[10, 0], &[10, 0]], 300.0, &[FractionalKind::Gibbs(0)]);
+    ens.systems[0].translation.weight = 0.0;
+    ens.systems[1].translation.weight = 1.0;
+    for _ in 0..2000 {
+        ens.translation();
+    }
+    assert_eq!(ens.systems[0].translation.attempted, 0);
+    assert_eq!(ens.systems[1].translation.attempted, 2000);
+}
+
+#[test]
 fn gibbs_identity_changes_sample_the_ideal_gas_split() {
     // Hot and dilute, the whole molecules moved only by the CFC
     // identity changes: each in box 1 with probability V1 / (V1 +

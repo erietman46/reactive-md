@@ -377,14 +377,14 @@ impl Ensemble {
         }
     }
 
-    /// Translate a uniformly random fractional molecule by up to its
-    /// box's `MaximumDisplacement` per axis (Brick translates every
-    /// molecule, the fractional ones too): `exp(-beta dU)`, counted with
-    /// the box's translations.
+    /// Translate a random fractional molecule, every box's weighted by
+    /// its translation weight, by up to its box's `MaximumDisplacement`
+    /// per axis (Brick translates every molecule, the fractional ones
+    /// too): `exp(-beta dU)`, counted with the box's translations.
     pub(crate) fn cfc_translation(&mut self) {
-        let total: usize = self.systems.iter().map(|s| s.fractional.len()).sum();
-        let global = select_int(&mut self.rng, total);
-        let (b, k) = self.locate_fractional(global);
+        let Some((b, k)) = self.select_by(|s| s.translation.weight, |s| s.fractional.len()) else {
+            return;
+        };
         let delta = self.systems[b].translation.max_step;
         let particles = &self.systems[b].particles;
         let current = particles.lattice_point(self.systems[b].fractional[k].particle.position);
@@ -407,19 +407,6 @@ impl Ensemble {
             sys.etotal += un - uo;
             sys.vtotal += vn - vo;
         }
-    }
-
-    /// `(box, index)` of the fractional molecule `global` counted over
-    /// all boxes.
-    fn locate_fractional(&self, global: usize) -> (usize, usize) {
-        let mut k = global;
-        for (b, sys) in self.systems.iter().enumerate() {
-            if k < sys.fractional.len() {
-                return (b, k);
-            }
-            k -= sys.fractional.len();
-        }
-        unreachable!("fractional molecule {global} exists")
     }
 
     /// A uniformly random fractional group.

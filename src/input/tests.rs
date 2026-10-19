@@ -866,6 +866,39 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
         &with(serde_json::json!({ "Systems": [system] })),
         "Error HybridMC !!! The hybrid move needs forces",
     );
+    // One Kick component, its dimer fraction a fraction.
+    let mut dimers = kick["Components"][0].clone();
+    dimers["InitialDimerFraction"] = serde_json::json!(1.5);
+    expect_error(
+        &with(serde_json::json!({ "Components": [dimers] })),
+        "Error InitialDimerFraction !!! Must lie between 0 and 1",
+    );
+    let mut second = kick["Components"][0].clone();
+    second["Name"] = serde_json::json!("Other");
+    expect_error(
+        &with(serde_json::json!({ "Components": [kick["Components"][0], second] })),
+        "Error ForceField !!! KickMorse and KickWF need a single component",
+    );
+}
+
+#[test]
+fn the_example_groups_and_box_shares_are_checked() {
+    // A Reaction group takes its molecules from its reaction; the Gibbs
+    // share of box 1 is a fraction.
+    let mut reaction: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/cfc-reaction.json")).unwrap();
+    reaction["CFC"]["Fractionals"][0]["Component"] = serde_json::json!("NO2");
+    expect_error(
+        &reaction.to_string(),
+        "Error Component !!! A Reaction group takes its molecules from its reaction",
+    );
+    let mut gibbs: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/gibbs.json")).unwrap();
+    gibbs["InitialBox1Fraction"] = serde_json::json!(1.5);
+    expect_error(
+        &gibbs.to_string(),
+        "Error InitialBox1Fraction !!! Must lie between 0 and 1",
+    );
 }
 
 /// `NVT` with two components and the reaction 2 A <-> B.
@@ -967,6 +1000,18 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
         (
             r#"{ "CFC": { "Fractionals": [ { "Box": 2 } ] } }"#,
             "Error Box !!! Box 2 of a fractional group does not exist",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Box": 0 } ] } }"#,
+            "Error Box !!! Box 0 of a fractional group does not exist",
+        ),
+        (
+            r#"{ "CFC": { "WangLandau": { "Flatness": 1.5 } } }"#,
+            "Error WangLandau.Flatness !!! Must lie in (0, 1]",
+        ),
+        (
+            r#"{ "CFC": { "Fractionals": [ { "Reaction": 1 } ] } }"#,
+            "Error Reaction !!! Only a Reaction group has a reaction",
         ),
         (
             r#"{ "CFC": { "Fractionals": [ { "LambdaBins": 2 } ] } }"#,

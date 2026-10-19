@@ -38,8 +38,8 @@ impl Ensemble {
     /// [`HYBRID_MIN_TRIALS`] trials; the acceptance bounds it, so no
     /// cap. Called in the equilibration cycles only
     /// (`AdjustMoveSizes`): a time step that changed during the
-    /// production would break detailed balance. A changed time step
-    /// resets the box's [`hybrid_drift`](crate::system::System::hybrid_drift),
+    /// production would break detailed balance. An adjustment resets the
+    /// box's [`hybrid_drift`](crate::system::System::hybrid_drift),
     /// so the list skin follows the new step instead of the largest one
     /// tried.
     pub fn adjust_hybrid_mc(&mut self) {

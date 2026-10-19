@@ -18,7 +18,8 @@
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
-//! and the reactions in the `Ensemble`. The step adjustment towards 50% acceptance is
+//! and the reactions in the `Ensemble`, the CFC moves in their
+//! `Fractional` group. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
 //! hybrid MC move adjusts its time step (its `TrialMove` `max_step`)
@@ -157,8 +158,9 @@ pub enum Move {
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
-    /// the volume changes, the hybrid MC moves, the Gibbs swap, the
-    /// translations, the regrows, the reactions, then the CFC moves.
+    /// the volume changes, the hybrid MC moves, the Gibbs volume change,
+    /// the Gibbs swap, the translations, the regrows, the reactions,
+    /// then the CFC moves.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
         let volume = (0..n).map(|b| (Move::VolumeChange(b), self.systems[b].volume_change.weight));

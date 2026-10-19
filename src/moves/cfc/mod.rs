@@ -282,9 +282,6 @@ fn sites_energy(sys: &System, sites: &[Site]) -> (f64, f64) {
 /// the sites `old` become `new`: the counts change by the scales of the
 /// new sites minus those of the old ones.
 fn sites_tail(sys: &System, old: &[Site], new: &[Site]) -> (f64, f64) {
-    if !sys.has_tail() {
-        return (0.0, 0.0);
-    }
     let mut dn = vec![0.0; sys.pair_potentials.nspecies()];
     for s in new {
         dn[s.species] += s.lambda;

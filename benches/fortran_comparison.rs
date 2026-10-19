@@ -222,7 +222,8 @@ fn fortran_input(json: &str, case: &str) -> String {
          {}   {}   {}\n\
          Box(1)   Box(2)\n\
          {}   {}\n",
-        s.number_of_cycles,
+        // FORTRAN counts the equilibration in Ncycle, the port on top.
+        s.number_of_equilibration_cycles + s.number_of_cycles,
         s.number_of_equilibration_cycles,
         comp.create_number_of_molecules,
         u.kelvin_to_reduced_temperature(s.external_temperature),

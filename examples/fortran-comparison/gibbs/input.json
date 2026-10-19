@@ -4,7 +4,7 @@
   "Ensemble": "Gibbs",
   "ExternalTemperature": 150.0,
   "RandomSeed": 42,
-  "NumberOfCycles": 1250,
+  "NumberOfCycles": 1000,
   "NumberOfEquilibrationCycles": 250,
   "NeighborList": { "MaxWalkLevel": "List" },
   "MonteCarlo": { "AdjustMoveSizes": false },

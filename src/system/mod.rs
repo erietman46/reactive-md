@@ -184,11 +184,7 @@ impl System {
 
     /// The number of particles of `species`.
     pub fn npart_of_species(&self, species: usize) -> usize {
-        self.particles
-            .species_ids()
-            .iter()
-            .filter(|&&s| s as usize == species)
-            .count()
+        self.particles.count_of(species)
     }
 
     /// Append a particle (the neighbor lists update themselves).

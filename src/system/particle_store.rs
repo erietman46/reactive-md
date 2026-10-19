@@ -28,6 +28,8 @@ pub struct ParticleStore {
     images: Vec<[isize; 3]>,
     masses: Vec<f64>,
     species: Vec<u32>,
+    /// The number of particles of every species (index: the species).
+    counts: Vec<usize>,
     cn_old: Vec<f64>,
     cn_new: Vec<f64>,
     /// The forces of the last force pass in Kelvin/Angstrom, one per
@@ -261,6 +263,7 @@ impl ParticleStore {
             images: Vec::new(),
             masses: Vec::new(),
             species: Vec::new(),
+            counts: Vec::new(),
             cn_old: Vec::new(),
             cn_new: Vec::new(),
             forces: Vec::new(),
@@ -412,6 +415,10 @@ impl ParticleStore {
         self.images.push(image);
         self.masses.push(mass);
         self.species.push(species as u32);
+        if species >= self.counts.len() {
+            self.counts.resize(species + 1, 0);
+        }
+        self.counts[species] += 1;
         self.cn_old.push(cn_old);
         self.cn_new.push(cn_new);
     }
@@ -423,12 +430,14 @@ impl ParticleStore {
             self.forces.swap_remove(index);
         }
         let q = self.positions.swap_remove(index);
+        let species = self.species.swap_remove(index) as usize;
+        self.counts[species] -= 1;
         Particle {
             position: self.position_of(q),
             velocity: self.velocities.swap_remove(index),
             image: self.images.swap_remove(index),
             mass: self.masses.swap_remove(index),
-            species: self.species.swap_remove(index) as usize,
+            species,
             cn_old: self.cn_old.swap_remove(index),
             cn_new: self.cn_new.swap_remove(index),
         }
@@ -441,6 +450,9 @@ impl ParticleStore {
 
     /// Keep the first `len` particles (and their forces).
     pub fn truncate(&mut self, len: usize) {
+        for &s in self.species.get(len..).unwrap_or_default() {
+            self.counts[s as usize] -= 1;
+        }
         self.positions.truncate(len);
         self.velocities.truncate(len);
         self.images.truncate(len);
@@ -465,6 +477,11 @@ impl ParticleStore {
     /// The lattice spacing per axis in Angstrom.
     pub fn spacing(&self) -> [f64; 3] {
         self.spacing
+    }
+
+    /// The number of particles of `species`.
+    pub fn count_of(&self, species: usize) -> usize {
+        self.counts.get(species).copied().unwrap_or(0)
     }
 
     /// The species indices, one per particle.
@@ -617,6 +634,34 @@ mod tests {
                 .collect::<Vec<_>>(),
             [L; 3],
         )
+    }
+
+    #[test]
+    fn the_species_counts_follow_every_insertion_and_removal() {
+        // Five particles of species 0, 1, 0, 1, 0; a removal, a push of
+        // a new species and a truncation: the counts match a recount.
+        let mut s = store(5);
+        let recount = |s: &ParticleStore, species: usize| {
+            s.species_ids()
+                .iter()
+                .filter(|&&t| t as usize == species)
+                .count()
+        };
+        let check = |s: &ParticleStore| {
+            for species in 0..4 {
+                assert_eq!(s.count_of(species), recount(s, species), "{species}");
+            }
+        };
+        check(&s);
+        assert_eq!((s.count_of(0), s.count_of(1)), (3, 2));
+        s.swap_remove(1);
+        check(&s);
+        s.push(particle(1.0, 3));
+        check(&s);
+        s.truncate(2);
+        check(&s);
+        s.clear();
+        assert_eq!((s.count_of(0), s.count_of(3)), (0, 0));
     }
 
     #[test]

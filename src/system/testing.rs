@@ -2,7 +2,7 @@
 //! benchmarks: components, ensembles on a lattice, and the checks of the
 //! running state.
 
-use super::{Component, Ensemble, distance};
+use super::{Component, Ensemble, fixed_distance2};
 use crate::coordination::CoordinationPenalty;
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick, KickBond, WangFrenkel};
@@ -233,7 +233,7 @@ pub fn assert_pair_distribution(
         step(&mut s);
         if trial >= 10_000 {
             let p = &s.systems[0].particles;
-            let r = distance(p.get(0).position(), p.get(1).position(), [box_len; 3]);
+            let r = fixed_distance2(p.get(0).fixed(), p.get(1).fixed(), p.spacing()).sqrt();
             if r < far {
                 total += 1.0;
                 if r < near {

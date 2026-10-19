@@ -26,9 +26,11 @@ pub use ensemble::{Configuration, Ensemble};
 pub use particle::{Component, FracParticle, Particle};
 pub use particle_store::{ParticleMut, ParticleRef, ParticleStore};
 pub use simulation_box::{
-    Fixed, SimulationBox, displacement, distance, distance2, dot, fixed_displacement,
-    fixed_distance2, min_edge, norm2, unwrap_position, wrap_into_box,
+    Fixed, SimulationBox, dot, fixed_displacement, fixed_distance2, min_edge, norm2,
+    unwrap_position,
 };
+#[cfg(test)]
+pub use simulation_box::{displacement, distance, distance2};
 
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
@@ -42,10 +44,10 @@ pub struct System {
     pub id: usize,
     /// The box edges.
     pub box_: SimulationBox,
-    /// The whole particles, with their forces (molecular dynamics;
-    /// refreshed once per time step by
-    /// [`System::compute_forces`](crate::energy::forces), none in
-    /// MonteCarlo).
+    /// The whole particles, with their forces (refreshed by
+    /// [`System::compute_forces`](crate::energy::forces) once per time
+    /// step of molecular dynamics and of the hybrid move; none in a
+    /// Monte Carlo run without hybrid moves).
     pub particles: ParticleStore,
     /// The fractional molecules of the CFC moves in this box
     /// (`crate::moves::cfc`): kept out of `particles`, so the
@@ -183,8 +185,9 @@ impl System {
     /// The number of particles of `species`.
     pub fn npart_of_species(&self, species: usize) -> usize {
         self.particles
+            .species_ids()
             .iter()
-            .filter(|p| p.species() == species)
+            .filter(|&&s| s as usize == species)
             .count()
     }
 

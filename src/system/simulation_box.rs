@@ -1,5 +1,5 @@
-//! The rectangular (cuboid) simulation box, the minimum-image distances,
-//! the wrap into the primary box and the 3-vector helpers. `bl` is the
+//! The rectangular (cuboid) simulation box, the fixed-point lattice
+//! with its minimum image, and the 3-vector helpers. `bl` is the
 //! edge per axis.
 
 /// The dot product of `a` and `b`.
@@ -28,16 +28,15 @@ pub fn unwrap_position(position: [f64; 3], image: [isize; 3], bl: [f64; 3]) -> [
 }
 
 /// The minimum-image distance squared between `a` and `b` in a box of
-/// edges `bl` (the length squared of [`displacement`]).
-#[inline]
+/// edges `bl` (the length squared of [`displacement`]): the reference
+/// of the tests for the lattice minimum image.
+#[cfg(test)]
 pub fn distance2(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
-    // Inlined, the displacement array stays in registers: the code is
-    // the same as a loop summing the squared components.
     norm2(displacement(a, b, bl))
 }
 
 /// The minimum-image distance between `a` and `b` (see [`distance2`]).
-#[inline]
+#[cfg(test)]
 pub fn distance(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
     distance2(a, b, bl).sqrt()
 }
@@ -46,16 +45,13 @@ pub fn distance(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> f64 {
 /// shortest image of the line from `b` to `a`. Both positions lie in
 /// the primary box `[0, bl)`, so a component beyond half the box is
 /// moved by exactly one box length.
-#[inline]
+#[cfg(test)]
 pub fn displacement(a: [f64; 3], b: [f64; 3], bl: [f64; 3]) -> [f64; 3] {
     let mut d = [0.0; 3];
     for k in 0..3 {
         let half = 0.5 * bl[k];
         let x = a[k] - b[k];
-        // Selects instead of branches (they compile to compare-and-mask
-        // instructions): whether a pair crosses a box face is hard to
-        // predict in small boxes and full scans. `x - (lo - hi)` is
-        // exactly `x - L`, `x + L` or `x`.
+        // `x - (lo - hi)` is exactly `x - L`, `x + L` or `x`.
         let lo = if x > half { bl[k] } else { 0.0 };
         let hi = if x < -half { bl[k] } else { 0.0 };
         d[k] = x - (lo - hi);
@@ -139,29 +135,6 @@ pub fn fixed_distance2(a: [Fixed; 3], b: [Fixed; 3], s: [f64; 3]) -> f64 {
     norm2(fixed_displacement(a, b, s))
 }
 
-/// Wrap `position` into the primary box `[0, bl)`, adding the crossings
-/// to `image`: `position + bl * image` is unchanged.
-pub fn wrap_into_box(position: &mut [f64; 3], image: &mut [isize; 3], bl: [f64; 3]) {
-    for ((x, img), bl) in position.iter_mut().zip(image.iter_mut()).zip(bl) {
-        // A coordinate inside the box stays, with its image count: the
-        // common case of a time step, without the remainder and the
-        // division below.
-        if (0.0..bl).contains(x) {
-            continue;
-        }
-        let mut w = x.rem_euclid(bl);
-        // rem_euclid of a value just below zero can round up to bl.
-        if w >= bl {
-            w = 0.0;
-        }
-        // Saturating: a blown-up trajectory (a hybrid MC trial at far too
-        // large a time step, rejected and restored afterwards) must not
-        // overflow the count.
-        *img = img.saturating_add(((*x - w) / bl).round() as isize);
-        *x = w;
-    }
-}
-
 /// A rectangular (cuboid) simulation box.
 #[derive(Debug, Clone)]
 pub struct SimulationBox {
@@ -217,9 +190,6 @@ mod tests {
         let (a, b) = ([0.5, 0.5, 0.5], [7.5, 7.5, 7.5]);
         assert_eq!(displacement(a, b, bl), [1.0, 3.0, -7.0]);
         assert_eq!(distance2(a, b, bl), 1.0 + 9.0 + 49.0);
-        let (mut p, mut image) = ([-1.0, 11.0, 17.0], [0; 3]);
-        wrap_into_box(&mut p, &mut image, bl);
-        assert_eq!((p, image), ([7.0, 1.0, 1.0], [-1, 1, 1]));
     }
 
     #[test]
@@ -235,50 +205,6 @@ mod tests {
         assert_eq!(
             distance2([8.0, 1.0, 2.0], [0.5, 7.0, 3.0], [9.0; 3]),
             distance2([0.5, 7.0, 3.0], [8.0, 1.0, 2.0], [9.0; 3])
-        );
-    }
-
-    #[test]
-    fn the_wrap_keeps_the_unwrapped_position() {
-        let bl = 10.0;
-        for x in [-25.0, -10.0, -1e-17, -0.5, 0.0, 3.0, 9.999, 10.0, 31.5] {
-            let mut position = [x, 0.5, 9.0];
-            let mut image = [2, 0, -1];
-            let before = x + bl * 2.0;
-            wrap_into_box(&mut position, &mut image, [bl; 3]);
-            assert!(
-                (0.0..bl).contains(&position[0]),
-                "{x} wrapped to {}",
-                position[0]
-            );
-            assert!(
-                (position[0] + bl * image[0] as f64 - before).abs() < 1e-12,
-                "{x}"
-            );
-            assert_eq!((position[1], image[1]), (0.5, 0));
-            assert_eq!((position[2], image[2]), (9.0, -1));
-        }
-    }
-
-    #[test]
-    fn displacements_take_the_nearest_image() {
-        // 1 along x directly, 9 - 1 = 8 across the boundary in y.
-        assert_eq!(
-            displacement([1.0, 0.5, 4.0], [2.0, 8.5, 4.0], [9.0; 3]),
-            [-1.0, 1.0, 0.0]
-        );
-        assert_eq!(
-            displacement([2.0, 8.5, 4.0], [1.0, 0.5, 4.0], [9.0; 3]),
-            [1.0, -1.0, 0.0]
-        );
-        // The norm of the displacement is the minimum-image distance.
-        let (a, b, bl) = ([0.0, 1.0, 2.0], [8.5, 1.0, 2.0], 9.0);
-        assert_eq!(
-            displacement(a, b, [bl; 3])
-                .iter()
-                .map(|x| x * x)
-                .sum::<f64>(),
-            distance2(a, b, [bl; 3])
         );
     }
 

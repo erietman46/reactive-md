@@ -199,12 +199,6 @@ impl ParticleMut<'_> {
         self.store.positions[self.index] = self.store.lattice_point(position);
     }
 
-    /// The lattice point of the position (see [`Fixed`]).
-    #[inline]
-    pub fn fixed(&self) -> [Fixed; 3] {
-        self.store.positions[self.index]
-    }
-
     /// Set the position to the lattice point `q`, keeping the image
     /// counts.
     #[inline]
@@ -471,21 +465,6 @@ impl ParticleStore {
     /// The lattice spacing per axis in Angstrom.
     pub fn spacing(&self) -> [f64; 3] {
         self.spacing
-    }
-
-    /// The velocities, one per particle.
-    pub fn velocities(&self) -> &[[f64; 3]] {
-        &self.velocities
-    }
-
-    /// The image counts, one per particle.
-    pub fn images(&self) -> &[[isize; 3]] {
-        &self.images
-    }
-
-    /// The masses, one per particle.
-    pub fn masses(&self) -> &[f64] {
-        &self.masses
     }
 
     /// The species indices, one per particle.
@@ -761,8 +740,13 @@ mod tests {
             }
         }
         assert_eq!(step, largest);
-        assert_ne!(s.images(), before.images(), "no particle crossed a face");
-        let v = s.velocities().to_vec();
+        assert!(
+            s.iter()
+                .map(ParticleRef::image)
+                .ne(before.iter().map(ParticleRef::image)),
+            "no particle crossed a face"
+        );
+        let v: Vec<[f64; 3]> = s.iter().map(ParticleRef::velocity).collect();
         s.kick(dt);
         for (p, v) in s.iter().zip(&v) {
             for ((now, before), f) in p.velocity().iter().zip(v).zip(p.force()) {

@@ -2,14 +2,14 @@
 //! per-particle state, [`Component`] the properties shared by the
 //! particles of one species.
 
-use super::unwrap_position;
 use crate::potentials::ForceField;
 
 /// One particle. Its name and force field are those of its component,
 /// `Ensemble::components[species]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Particle {
-    /// Position `(x, y, z)` in Angstrom, inside the primary box `[0, L)`.
+    /// Position `(x, y, z)` in Angstrom (the store wraps it into the
+    /// primary box `[0, L)`).
     pub position: [f64; 3],
     /// The velocity `(vx, vy, vz)` in Angstrom/fs (molecular dynamics;
     /// zero in MonteCarlo).
@@ -28,14 +28,6 @@ pub struct Particle {
     /// The trial coordination number of the move in progress; equal to
     /// `cn_old` outside a move.
     pub cn_new: f64,
-}
-
-impl Particle {
-    /// The unwrapped position in a box of edges `bl` (see
-    /// [`unwrap_position`]).
-    pub fn unwrapped(&self, bl: [f64; 3]) -> [f64; 3] {
-        unwrap_position(self.position, self.image, bl)
-    }
 }
 
 /// A fractional molecule of the CFC moves: a particle of fractional
@@ -96,17 +88,5 @@ mod tests {
         assert_eq!(p.image, [0; 3]);
         assert_eq!(p.mass, 131.29);
         assert_eq!(p.species, 2);
-    }
-
-    #[test]
-    fn unwrapped_adds_the_box_crossings() {
-        let mut p = Component {
-            name: "Ar".to_string(),
-            mass: 1.0,
-            force_field: ForceField::default(),
-        }
-        .make_particle([1.0, 2.0, 3.0], 0);
-        p.image = [1, -2, 0];
-        assert_eq!(p.unwrapped([10.0; 3]), [11.0, -18.0, 3.0]);
     }
 }

@@ -147,16 +147,7 @@ pub fn print_state(ens: &Ensemble) {
             });
         }
     }
-    t.of("density_kg_per_m3", ens, System::density);
-    rows_of(&mut t, ens, &energy_columns(ens));
-    t.of("virial_per_particle_K", ens, |s| s.per_particle(s.virial()));
-    t.of("pressure_Pa", ens, |s| pressure_pa(ens, s));
-    if ens.md {
-        t.of("temperature_K", ens, System::temperature);
-    }
-    if ens.systems[0].coordination.is_some() {
-        t.of("coordination", ens, System::mean_coordination);
-    }
+    rows_of(&mut t, ens, &samples_columns(ens));
     t.print();
 }
 
@@ -477,6 +468,28 @@ pub fn print_energy_check(ens: &Ensemble) {
         t.of("temperature_K", ens, System::temperature);
     }
     t.print();
+}
+
+/// The per-box quantities of the `samples` table of each stage: the
+/// density, the energies per particle ([`energy_columns`]: the
+/// potential energy; molecular dynamics also the kinetic, total and
+/// conserved energy), the virial per particle, the pressure, then
+/// (molecular dynamics) the instantaneous temperature and (Kick
+/// potentials) the mean coordination number.
+pub fn samples_columns(ens: &Ensemble) -> Vec<BoxColumn> {
+    let mut columns: Vec<BoxColumn> = vec![("density_box{}_kg_per_m3", |_, s| s.density())];
+    columns.extend(energy_columns(ens));
+    columns.push(("virial_per_particle_box{}_K", |_, s| {
+        s.per_particle(s.virial())
+    }));
+    columns.push(("pressure_box{}_Pa", pressure_pa));
+    if ens.md {
+        columns.push(("temperature_box{}_K", |_, s| s.temperature()));
+    }
+    if ens.systems[0].coordination.is_some() {
+        columns.push(("coordination_box{}", |_, s| s.mean_coordination()));
+    }
+    columns
 }
 
 /// The energies per particle of the outputs, as per-box columns: the

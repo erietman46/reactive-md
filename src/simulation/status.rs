@@ -5,7 +5,8 @@
 //! or Ctrl-C) or `failed` (an illegal state stopped a cycle: a panic in
 //! the moves, the time steps or the samplers). The run checks the stop
 //! request after every cycle; a failed cycle rolls the boxes back to
-//! the restart point kept in memory (the last trajectory cycle). Either
+//! the restart point kept in memory (the last trajectory cycle; without
+//! a trajectory the last observed one). Either
 //! way the run closes like a completed one, with the cycles it
 //! completed: the averages, the end-of-stage tables, the final state (a
 //! restart point) and the reports. The status ends the stdout report

@@ -85,8 +85,9 @@ mod tests {
         // lattice (a box the Verlet list serves), thermal velocities
         // at T = 0.7 K: the time step of 1 fs is far below the natural
         // time ~1.1 ps of these units, so the conserved energy stays
-        // put. No translations, as in a molecular dynamics run: the
-        // list skin follows the drift of the time steps alone.
+        // put. No translations and no molecular dynamics skin (the
+        // path of the hybrid move): the list skin follows the drift of
+        // the time steps alone.
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
         s.systems[0].translation.weight = 0.0;
         s.init_velocities();

@@ -206,39 +206,18 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     with_velocities
 }
 
-/// The per-box quantities of the `samples` table of each stage: the
-/// density, the energies per particle ([`report::energy_columns`]: the
-/// potential energy; molecular dynamics also the kinetic, total and
-/// conserved energy), the virial per particle, the pressure, then
-/// (molecular dynamics) the instantaneous temperature and (Kick
-/// potentials) the mean coordination number.
-fn samples_columns(ens: &Ensemble) -> Vec<report::BoxColumn> {
-    let mut columns: Vec<report::BoxColumn> = vec![("density_box{}_kg_per_m3", |_, s| s.density())];
-    columns.extend(report::energy_columns(ens));
-    columns.push(("virial_per_particle_box{}_K", |_, s| {
-        s.per_particle(s.virial())
-    }));
-    columns.push(("pressure_box{}_Pa", report::pressure_pa));
-    if ens.md {
-        columns.push(("temperature_box{}_K", |_, s| s.temperature()));
-    }
-    if ens.systems[0].coordination.is_some() {
-        columns.push(("coordination_box{}", |_, s| s.mean_coordination()));
-    }
-    columns
-}
-
-/// The `samples` table of each stage: the cycle and [`samples_columns`].
+/// The `samples` table of each stage: the cycle and
+/// [`report::samples_columns`].
 fn samples_table(ens: &Ensemble) -> Table {
     let mut names = vec!["cycle".to_string()];
-    names.extend(report::box_names(ens, &samples_columns(ens)));
+    names.extend(report::box_names(ens, &report::samples_columns(ens)));
     Table::new(&names, &["cycle"])
 }
 
 /// The `samples` row of the current state.
 fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     let mut row = vec![cycle as f64];
-    row.extend(report::box_values(ens, &samples_columns(ens)));
+    row.extend(report::box_values(ens, &report::samples_columns(ens)));
     row
 }
 
@@ -321,10 +300,7 @@ fn md_step(ens: &mut Ensemble, dt: f64, thermostat: Option<f64>) {
     for sys in systems.iter_mut() {
         sys.nve_verlet_step(dt);
         if let Some(tau) = thermostat {
-            let kinetic = sys.kinetic_energy();
-            if let Some(alpha2) = sys.svr_rescale(kinetic, kt, tau, dt, rng) {
-                sys.thermostat_removed += kinetic * (1.0 - alpha2);
-            }
+            sys.thermostat_removed += sys.svr_step(kt, tau, dt, rng);
         }
     }
 }
@@ -504,8 +480,8 @@ fn end_tables(
 
 /// The restart point of a failed run, kept in memory: the boxes (edges
 /// and particles) at the end of the last trajectory cycle (every
-/// `Trajectory.Frequency`-th cycle of each stage; every cycle without a
-/// trajectory), the start of the run before the first. A failed
+/// `Trajectory.Frequency`-th cycle of each stage; every observed cycle
+/// without a trajectory), the start of the run before the first. A failed
 /// cycle rolls the boxes back to it, losing the cycles since.
 struct Checkpoint {
     /// The cycle of the boxes (0: the start of the run).
@@ -536,7 +512,6 @@ impl Checkpoint {
             sys.particles.clone_from(particles);
             sys.invalidate_neighbor_list();
             sys.reset_energy();
-            sys.vcoord = sys.coordination_virial();
         }
     }
 }
@@ -792,7 +767,6 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let mut output = create_output(input, &ens, json);
     let equilibration_cycles = input.number_of_equilibration_cycles;
     let production_cycles = input.number_of_cycles;
-    ens.refresh_coordination_virials();
     stage_boundary(&mut output, input, &ens, 0);
     let mut run = Cycles {
         input,

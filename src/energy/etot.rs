@@ -56,8 +56,8 @@ impl System {
     /// `N_FracmolLJ`).
     pub fn tail_counts(&self) -> Vec<f64> {
         let mut counts = vec![0.0; self.pair_potentials.nspecies()];
-        for p in self.particles.iter() {
-            counts[p.species()] += 1.0;
+        for &s in self.particles.species_ids() {
+            counts[s as usize] += 1.0;
         }
         for f in &self.fractional {
             counts[f.particle.species] += f.lambda;

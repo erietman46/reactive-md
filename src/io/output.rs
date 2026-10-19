@@ -371,6 +371,10 @@ impl Output {
         drop(initial);
         write_status(&root, None)?;
         drop(root);
+        // Groups and attributes are staged until a commit: the initial
+        // state, the input record and the status reach the disk now, so a
+        // run killed before its close still names its input and seed.
+        file.commit()?;
         Ok(H5 {
             file,
             pending,

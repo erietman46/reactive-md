@@ -158,8 +158,9 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 ///
 /// # Panics
 ///
-/// On an unreadable file, an atom name that matches no component, or a
-/// box smaller than twice the cut-off.
+/// On an unreadable file, an atom name that matches no component, a
+/// box smaller than twice the cut-off, or a volume move whose maximum
+/// change exceeds 40% of the volume it changes.
 fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     let nbox = ens.nbox();
     // One `output.h5` holds every box of the run that wrote it; the
@@ -202,7 +203,21 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
             "Error RestartFile !!! The shortest box edge {shortest} A of {file} is smaller than twice the cut-off {max_cutoff} A"
         );
         with_velocities[b] = read.velocities.is_some();
+        let volume = ens.systems[b].box_.volume();
+        assert!(
+            ens.systems[b].volume_change.max_step <= 0.4 * volume,
+            "Error VolumeChange.MaximumChange !!! At most 40% of the box volume {volume} A^3 of {file}"
+        );
     }
+    let smallest = ens
+        .systems
+        .iter()
+        .map(|s| s.box_.volume())
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        ens.gibbs_volume_change.max_step <= 0.4 * smallest,
+        "Error GibbsVolumeChange.MaximumChange !!! At most 40% of the smaller box volume {smallest} A^3 of {file}"
+    );
     with_velocities
 }
 
@@ -927,5 +942,20 @@ mod tests {
             read_restart(&mut ens, &path);
         }));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn the_volume_caps_hold_for_the_boxes_read() {
+        // The 8 A box of the file holds 512 A^3: a maximum change of 40%
+        // of it reads, a larger one is an error.
+        let path = restart_file("volume_cap", false);
+        for (change, ok) in [(204.8, true), (204.9, false)] {
+            let mut ens = Ensemble::new(&[[30.0; 3]], 1.0, 1, &[lj()]);
+            ens.systems[0].volume_change.max_step = change;
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                read_restart(&mut ens, &path);
+            }));
+            assert_eq!(result.is_ok(), ok, "{change}");
+        }
     }
 }

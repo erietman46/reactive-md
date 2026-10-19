@@ -1155,7 +1155,9 @@ impl SimulationInput {
                 .iter()
                 .map(|s| s.box_lengths.iter().product::<f64>())
                 .fold(f64::INFINITY, f64::min);
-            if v.maximum_change > 0.4 * smallest {
+            // A restart takes its boxes from the file: the run checks
+            // the cap against them.
+            if self.restart_file.is_none() && v.maximum_change > 0.4 * smallest {
                 return Err(format!(
                     "Error GibbsVolumeChange.MaximumChange !!! At most 40% of the smaller box volume {smallest} A^3"
                 ));
@@ -1200,11 +1202,16 @@ impl SimulationInput {
                 ("VolumeChange.Probability", v.probability),
                 ("VolumeChange.MaximumChange", v.maximum_change),
             ])?;
-            if v.maximum_change > 0.4 * volume {
+            if self.restart_file.is_none() && v.maximum_change > 0.4 * volume {
                 return Err(format!(
                     "Error VolumeChange.MaximumChange !!! At most 40% of the box volume {volume} A^3"
                 ));
             }
+        } else if kind == EnsembleKind::Npt {
+            return Err(
+                "Error VolumeChange !!! The NPT ensemble needs the VolumeChange of every box"
+                    .to_string(),
+            );
         }
         non_negative(&[("ExternalPressure", sys.external_pressure)])?;
         if sys.external_pressure != 0.0 && sys.volume_change.is_none() {

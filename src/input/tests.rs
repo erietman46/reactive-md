@@ -455,6 +455,16 @@ fn every_check_names_its_key() {
     }
     // The restart file itself may be the output.h5 of a previous run.
     settings(&nvt_with(r#"{ "RestartFile": "old.h5" }"#));
+    // A restart takes its boxes from the file: the volume caps are the
+    // run's to check against them, not against BoxLengths.
+    settings(&nvt_with(
+        r#"{ "Ensemble": "NPT", "RestartFile": "old.h5", "Systems": [ { "VolumeChange": { "MaximumChange": 300.0 } } ] }"#,
+    ));
+    // NPT changes the volume: its VolumeChange is required.
+    expect_error(
+        &nvt_with(r#"{ "Ensemble": "NPT" }"#),
+        "Error VolumeChange !!! The NPT ensemble needs the VolumeChange of every box",
+    );
     // A displacement of exactly the cut-off and a volume change of
     // exactly 40% of the box are allowed.
     settings(&nvt_with(

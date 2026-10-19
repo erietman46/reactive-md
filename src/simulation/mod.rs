@@ -978,11 +978,7 @@ mod tests {
             assert_eq!(from_file, vec![with]);
             let sys = &ens.systems[0];
             assert_eq!(sys.npart(), 2);
-            let read: Vec<[f64; 3]> = sys
-                .particles
-                .iter()
-                .map(crate::system::ParticleRef::velocity)
-                .collect();
+            let read: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity()).collect();
             assert_eq!(read, velocities);
         }
         // A name that matches no component is an error.

@@ -628,11 +628,7 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
 /// If a file cannot be written.
 pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
     for sys in &ens.systems {
-        let positions: Vec<[f64; 3]> = sys
-            .particles
-            .iter()
-            .map(crate::system::ParticleRef::position)
-            .collect();
+        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position()).collect();
         let names = ens.particle_names(sys);
         let path = coord_file(file, sys.id, ens.nbox());
         crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)

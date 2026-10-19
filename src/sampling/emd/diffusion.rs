@@ -46,11 +46,7 @@ impl Diffusion {
     pub fn new(ens: &Ensemble, blocks: usize, elements: usize, interval: f64) -> Diffusion {
         let sys = &ens.systems[0];
         let nspecies = ens.components.len();
-        let species: Vec<usize> = sys
-            .particles
-            .iter()
-            .map(crate::system::ParticleRef::species)
-            .collect();
+        let species: Vec<usize> = sys.particles.iter().map(|p| p.species()).collect();
         let mut npart = vec![0; nspecies];
         for &s in &species {
             npart[s] += 1;

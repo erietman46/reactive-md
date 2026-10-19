@@ -255,12 +255,7 @@ mod tests {
     fn positions(ens: &Ensemble) -> Vec<Vec<[f64; 3]>> {
         ens.systems
             .iter()
-            .map(|sys| {
-                sys.particles
-                    .iter()
-                    .map(crate::system::ParticleRef::position)
-                    .collect()
-            })
+            .map(|sys| sys.particles.iter().map(|p| p.position()).collect())
             .collect()
     }
 
@@ -464,15 +459,11 @@ mod tests {
         let mut other = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
         other.init(&[1000, 1000], None, None);
         other.init_velocities();
-        let a: Vec<[f64; 3]> = sys
-            .particles
-            .iter()
-            .map(crate::system::ParticleRef::velocity)
-            .collect();
+        let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity()).collect();
         let b: Vec<[f64; 3]> = other.systems[0]
             .particles
             .iter()
-            .map(crate::system::ParticleRef::velocity)
+            .map(|p| p.velocity())
             .collect();
         assert_eq!(a, b);
     }

@@ -248,7 +248,7 @@ mod tests {
         let start: Vec<[f64; 3]> = s.systems[0]
             .particles
             .iter()
-            .map(crate::system::ParticleRef::unwrapped)
+            .map(|p| p.unwrapped())
             .collect();
         for _ in 0..300 {
             s.systems[0].nve_verlet_step(5.0);

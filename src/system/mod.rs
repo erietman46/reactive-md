@@ -24,7 +24,7 @@ pub mod testing;
 
 pub use ensemble::{Configuration, Ensemble};
 pub use particle::{Component, FracParticle, Particle};
-pub use particle_store::{ParticleMut, ParticleRef, ParticleStore};
+pub use particle_store::{ParticleMut, ParticleRef, ParticleStore, ParticleView};
 pub use simulation_box::{
     Fixed, SimulationBox, dot, fixed_displacement, fixed_distance2, min_edge, norm2,
     unwrap_position,
@@ -213,7 +213,7 @@ impl System {
 
     /// The mass density in kg/m^3.
     pub fn density(&self) -> f64 {
-        let mass: f64 = self.particles.iter().map(ParticleRef::mass).sum();
+        let mass: f64 = self.particles.iter().map(|p| p.mass()).sum();
         crate::units::amu_per_a3_to_kg_per_m3(mass / self.box_.volume())
     }
 

@@ -28,7 +28,7 @@
 //! (`System::coordination` is `None`).
 
 use crate::neighbors::{ListKind, WalkMode};
-use crate::system::{Ensemble, Fixed, ParticleRef, System, fixed_distance2};
+use crate::system::{Ensemble, Fixed, System, fixed_distance2};
 
 /// The coordination penalty: strength `lambda` (Kelvin), the switch
 /// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
@@ -100,7 +100,7 @@ impl System {
     /// The end-of-run coordination check: per particle the running
     /// coordination number and a full recount.
     pub fn coordination_check(&self) -> (Vec<f64>, Vec<f64>) {
-        let running = self.particles.iter().map(ParticleRef::cn_old).collect();
+        let running = self.particles.iter().map(|p| p.cn_old()).collect();
         (running, self.coordination_counts(WalkMode::FullScan, 1.0))
     }
 
@@ -338,7 +338,7 @@ impl System {
         if self.npart() == 0 {
             return 0.0;
         }
-        self.particles.iter().map(ParticleRef::cn_old).sum::<f64>() / self.npart() as f64
+        self.particles.iter().map(|p| p.cn_old()).sum::<f64>() / self.npart() as f64
     }
 }
 

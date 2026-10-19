@@ -1,7 +1,8 @@
 //! The particles of a box ([`ParticleStore`]): one store with one array per
 //! property, all private to this module. The rest of the code reads and
-//! changes one particle at a time through the views [`ParticleRef`] and
-//! [`ParticleMut`], moves whole particles in and out as the owned
+//! changes one particle at a time through the view [`ParticleView`]
+//! (getters through [`ParticleRef`], getters and setters through
+//! [`ParticleMut`]), moves whole particles in and out as the owned
 //! [`Particle`], reads whole arrays as slices, and changes all of them at
 //! once through the bulk methods, which keep the arrays aligned.
 //!
@@ -16,6 +17,7 @@ use super::simulation_box::{
     Fixed, drift_lattice, from_lattice, lattice_spacing, to_lattice, unwrap_position,
 };
 use crate::units;
+use std::ops::{Deref, DerefMut};
 
 /// The whole particles of a box and their forces, one array per property
 /// (all of one length, except `forces`), and the box edges the positions
@@ -43,107 +45,56 @@ pub struct ParticleStore {
     top: [f64; 3],
 }
 
-/// One particle of a [`ParticleStore`] store, read only.
+/// One particle of a [`ParticleStore`] store, through the store
+/// reference `S`: its getters read through either reference, its
+/// setters only through a mutable one ([`ParticleRef`] and
+/// [`ParticleMut`]).
 #[derive(Debug, Clone, Copy)]
-pub struct ParticleRef<'a> {
-    store: &'a ParticleStore,
+pub struct ParticleView<S> {
+    store: S,
     index: usize,
     /// The lattice point and the species, read once when the view is
-    /// made: the walks read them for every candidate without a further
-    /// index check.
+    /// made (the setters keep the point): the walks read them for every
+    /// candidate without a further index check.
     fixed: [Fixed; 3],
     species: usize,
 }
 
-/// One particle of a [`ParticleStore`] store, writable.
-#[derive(Debug)]
-pub struct ParticleMut<'a> {
-    store: &'a mut ParticleStore,
-    index: usize,
-}
+/// One particle of a [`ParticleStore`] store, read only.
+pub type ParticleRef<'a> = ParticleView<&'a ParticleStore>;
 
-impl ParticleRef<'_> {
+/// One particle of a [`ParticleStore`] store, writable.
+pub type ParticleMut<'a> = ParticleView<&'a mut ParticleStore>;
+
+impl<S: Deref<Target = ParticleStore>> ParticleView<S> {
+    /// The view of particle `index` of `store`.
+    #[inline]
+    fn new(store: S, index: usize) -> ParticleView<S> {
+        let (fixed, species) = (store.positions[index], store.species[index] as usize);
+        ParticleView {
+            store,
+            index,
+            fixed,
+            species,
+        }
+    }
+
     /// The index of the particle in its box.
-    pub fn index(self) -> usize {
+    pub fn index(&self) -> usize {
         self.index
     }
 
     /// The position in Angstrom, inside the primary box `[0, L)`.
     #[inline]
-    pub fn position(self) -> [f64; 3] {
+    pub fn position(&self) -> [f64; 3] {
         self.store.position_of(self.fixed)
     }
 
     /// The position as a lattice point (see [`Fixed`]): the minimum
     /// image with another one is [`crate::system::fixed_displacement`].
     #[inline]
-    pub fn fixed(self) -> [Fixed; 3] {
+    pub fn fixed(&self) -> [Fixed; 3] {
         self.fixed
-    }
-
-    /// The velocity in Angstrom/fs.
-    #[inline]
-    pub fn velocity(self) -> [f64; 3] {
-        self.store.velocities[self.index]
-    }
-
-    /// The box crossings per axis since the particle was created.
-    #[inline]
-    pub fn image(self) -> [isize; 3] {
-        self.store.images[self.index]
-    }
-
-    /// The mass in amu.
-    #[inline]
-    pub fn mass(self) -> f64 {
-        self.store.masses[self.index]
-    }
-
-    /// The index of the species (component).
-    #[inline]
-    pub fn species(self) -> usize {
-        self.species
-    }
-
-    /// The committed coordination number (Kick potentials).
-    #[inline]
-    pub fn cn_old(self) -> f64 {
-        self.store.cn_old[self.index]
-    }
-
-    /// The trial coordination number of the move in progress.
-    #[inline]
-    pub fn cn_new(self) -> f64 {
-        self.store.cn_new[self.index]
-    }
-
-    /// The force of the last force pass in Kelvin/Angstrom.
-    ///
-    /// # Panics
-    ///
-    /// Before the first force pass.
-    #[inline]
-    pub fn force(self) -> [f64; 3] {
-        self.store.forces[self.index]
-    }
-
-    /// The unwrapped position: the position plus the image counts times
-    /// the store's box edges (see [`unwrap_position`]).
-    pub fn unwrapped(self) -> [f64; 3] {
-        unwrap_position(self.position(), self.image(), self.store.length)
-    }
-
-    /// The particle as an owned value.
-    pub fn to_particle(self) -> Particle {
-        self.store.particle(self.index)
-    }
-}
-
-impl ParticleMut<'_> {
-    /// The position in Angstrom, inside the primary box `[0, L)`.
-    #[inline]
-    pub fn position(&self) -> [f64; 3] {
-        self.store.position_of(self.store.positions[self.index])
     }
 
     /// The velocity in Angstrom/fs.
@@ -152,7 +103,7 @@ impl ParticleMut<'_> {
         self.store.velocities[self.index]
     }
 
-    /// The box crossings per axis.
+    /// The box crossings per axis since the particle was created.
     #[inline]
     pub fn image(&self) -> [isize; 3] {
         self.store.images[self.index]
@@ -167,16 +118,16 @@ impl ParticleMut<'_> {
     /// The index of the species (component).
     #[inline]
     pub fn species(&self) -> usize {
-        self.store.species[self.index] as usize
+        self.species
     }
 
-    /// The committed coordination number.
+    /// The committed coordination number (Kick potentials).
     #[inline]
     pub fn cn_old(&self) -> f64 {
         self.store.cn_old[self.index]
     }
 
-    /// The trial coordination number.
+    /// The trial coordination number of the move in progress.
     #[inline]
     pub fn cn_new(&self) -> f64 {
         self.store.cn_new[self.index]
@@ -192,13 +143,27 @@ impl ParticleMut<'_> {
         self.store.forces[self.index]
     }
 
+    /// The unwrapped position: the position plus the image counts times
+    /// the store's box edges (see [`unwrap_position`]).
+    pub fn unwrapped(&self) -> [f64; 3] {
+        unwrap_position(self.position(), self.image(), self.store.length)
+    }
+
+    /// The particle as an owned value.
+    pub fn to_particle(&self) -> Particle {
+        self.store.particle(self.index)
+    }
+}
+
+impl<S: DerefMut<Target = ParticleStore>> ParticleView<S> {
     /// Set the position to the lattice point of `position`, wrapped into
     /// the primary box without changing the image counts (a position
-    /// inside the box; see [`ParticleMut::move_to`] for one that may lie
-    /// outside).
+    /// inside the box; see [`ParticleView::move_to`] for one that may
+    /// lie outside).
     #[inline]
     pub fn set_position(&mut self, position: [f64; 3]) {
-        self.store.positions[self.index] = self.store.lattice_point(position);
+        let q = self.store.lattice_point(position);
+        self.set_fixed(q);
     }
 
     /// Set the position to the lattice point `q`, keeping the image
@@ -206,15 +171,17 @@ impl ParticleMut<'_> {
     #[inline]
     pub fn set_fixed(&mut self, q: [Fixed; 3]) {
         self.store.positions[self.index] = q;
+        self.fixed = q;
     }
 
     /// Set the position to the lattice point of `position`, wrapped into
     /// the primary box, adding the crossings to the image counts.
     pub fn move_to(&mut self, position: [f64; 3]) {
-        let s = &mut *self.store;
-        let (q, image) = s.lattice_image(position, s.images[self.index]);
-        s.positions[self.index] = q;
-        s.images[self.index] = image;
+        let (q, image) = self
+            .store
+            .lattice_image(position, self.store.images[self.index]);
+        self.set_fixed(q);
+        self.store.images[self.index] = image;
     }
 
     /// Set the velocity.
@@ -352,24 +319,19 @@ impl ParticleStore {
     /// Particle `index`, read only.
     #[inline]
     pub fn get(&self, index: usize) -> ParticleRef<'_> {
-        ParticleRef {
-            store: self,
-            index,
-            fixed: self.positions[index],
-            species: self.species[index] as usize,
-        }
+        ParticleView::new(self, index)
     }
 
     /// Particle `index`, writable.
     #[inline]
     pub fn get_mut(&mut self, index: usize) -> ParticleMut<'_> {
-        ParticleMut { store: self, index }
+        ParticleView::new(self, index)
     }
 
     /// Every particle in order, read only.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = ParticleRef<'_>> + ExactSizeIterator {
         self.positions.iter().zip(&self.species).enumerate().map(
-            move |(index, (&fixed, &species))| ParticleRef {
+            move |(index, (&fixed, &species))| ParticleView {
                 store: self,
                 index,
                 fixed,
@@ -678,10 +640,7 @@ mod tests {
         assert_eq!(s.get(2).position(), [0.5; 3]);
         assert_eq!(s.get(2).velocity()[0], 9.0);
         assert_eq!((s.get(2).image(), s.get(2).cn_new()), ([0; 3], 4.0));
-        assert_eq!(
-            s.iter().map(ParticleRef::index).collect::<Vec<_>>(),
-            [0, 1, 2]
-        );
+        assert_eq!(s.iter().map(|p| p.index()).collect::<Vec<_>>(), [0, 1, 2]);
     }
 
     #[test]
@@ -781,11 +740,11 @@ mod tests {
         assert_eq!(step, largest);
         assert!(
             s.iter()
-                .map(ParticleRef::image)
-                .ne(before.iter().map(ParticleRef::image)),
+                .map(|p| p.image())
+                .ne(before.iter().map(|p| p.image())),
             "no particle crossed a face"
         );
-        let v: Vec<[f64; 3]> = s.iter().map(ParticleRef::velocity).collect();
+        let v: Vec<[f64; 3]> = s.iter().map(|p| p.velocity()).collect();
         s.kick(dt);
         for (p, v) in s.iter().zip(&v) {
             for ((now, before), f) in p.velocity().iter().zip(v).zip(p.force()) {

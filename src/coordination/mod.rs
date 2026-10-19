@@ -295,27 +295,9 @@ impl System {
     /// Close the trial: commit it when `accepted`, else restore. Runs
     /// before any particle of the trial is removed or added: the touched
     /// particles are indices of the configuration of the trial.
+    /// The trial counts of the touched particles become the committed
+    /// ones (`accepted`) or are reset to them.
     pub fn coordination_finish(&mut self, accepted: bool) {
-        if accepted {
-            self.coordination_commit();
-        } else {
-            self.coordination_restore();
-        }
-    }
-
-    /// Accept the trial: `cn_old = cn_new` for the touched particles.
-    pub fn coordination_commit(&mut self) {
-        self.coordination_settle(true);
-    }
-
-    /// Reject the trial: `cn_new = cn_old` for the touched particles.
-    pub fn coordination_restore(&mut self) {
-        self.coordination_settle(false);
-    }
-
-    /// End the trial of the touched particles: the trial counts become
-    /// the committed ones (`accepted`) or are reset to them.
-    fn coordination_settle(&mut self, accepted: bool) {
         for &j in &self.cn_touched {
             let mut p = self.particles.get_mut(j);
             if accepted {
@@ -493,12 +475,12 @@ mod tests {
         let de = sys.coordination_trial_move(2, old, new);
         assert!(de > 0.0);
         // Rejected: nothing changes.
-        sys.coordination_restore();
+        sys.coordination_finish(false);
         assert!(sys.particles.iter().all(|p| p.cn_new() == p.cn_old()));
         // Accepted: the counts equal a fresh full count, E_c moves by de.
         let de = sys.coordination_trial_move(2, old, new);
         sys.particles.get_mut(2).set_fixed(new);
-        sys.coordination_commit();
+        sys.coordination_finish(true);
         let fresh = sys.coordination_counts(WalkMode::FullScan, 1.0);
         for (p, n) in sys.particles.iter().zip(&fresh) {
             assert!((p.cn_old() - n).abs() < 1e-12);
@@ -508,16 +490,16 @@ mod tests {
         // Removal and re-insertion of the middle particle.
         let ec = sys.coordination_energy(&fresh);
         let de_rem = sys.coordination_trial_remove(1);
-        sys.coordination_restore();
+        sys.coordination_finish(false);
         let pos = sys.particles.get(1).position();
         let removed = sys.coordination_trial_remove(1);
         assert_eq!(removed, de_rem);
-        sys.coordination_commit();
+        sys.coordination_finish(true);
         let mut particle = sys.remove_particle(1);
         let without = sys.coordination_energy(&sys.coordination_counts(WalkMode::FullScan, 1.0));
         assert!((ec + de_rem - without).abs() < 1e-6);
         let (de_ins, n) = sys.coordination_trial_insert(pos);
-        sys.coordination_commit();
+        sys.coordination_finish(true);
         particle.cn_old = n;
         particle.cn_new = n;
         sys.add_particle(particle);

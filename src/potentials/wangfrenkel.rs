@@ -21,6 +21,20 @@ pub struct WangFrenkel {
 }
 
 impl WangFrenkel {
+    /// The rule of the parameters: the cut-off beyond `sigma`, where
+    /// the potential crosses zero.
+    ///
+    /// # Errors
+    ///
+    /// `Cutoff must be larger than Sigma` otherwise.
+    pub fn check_cutoff(sigma: f64, cutoff: f64) -> Result<(), String> {
+        if cutoff > sigma {
+            Ok(())
+        } else {
+            Err("Cutoff must be larger than Sigma".to_string())
+        }
+    }
+
     /// Depth `epsilon` in Kelvin, size `sigma` and cut-off `cutoff` in
     /// Angstrom.
     pub fn new(epsilon: f64, sigma: f64, cutoff: f64) -> WangFrenkel {

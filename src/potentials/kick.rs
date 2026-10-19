@@ -138,8 +138,8 @@ impl Kick {
         if coordination.strength < 0.0 {
             return err("CoordinationStrength must not be negative".to_string());
         }
-        if dispersion.cutoff <= dispersion.sigma {
-            return err("Cutoff must be larger than Sigma".to_string());
+        if let Err(e) = WangFrenkel::check_cutoff(dispersion.sigma, dispersion.cutoff) {
+            return err(e);
         }
         let r_f = dispersion.r_min();
         if bond_distance >= barrier_distance || barrier_distance >= r_f {

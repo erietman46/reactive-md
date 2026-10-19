@@ -121,13 +121,12 @@ impl Parameters {
     }
 }
 
-/// `Error ForceField !!! <name> must be positive` for the first
-/// `(name, value)` not above zero.
+/// `Error ForceField.<name> !!! Must be positive` for the first
+/// `(name, value)` not a positive number.
 fn check_positive(values: &[(&str, f64)]) -> Result<(), String> {
-    match values.iter().find(|(_, v)| *v <= 0.0) {
-        Some((name, _)) => Err(format!("Error ForceField !!! {name} must be positive")),
-        None => Ok(()),
-    }
+    values
+        .iter()
+        .try_for_each(|&(name, value)| super::positive(&format!("ForceField.{name}"), value))
 }
 
 /// Check a Morse potential of the input: a positive depth, minimum and
@@ -242,12 +241,9 @@ impl ForceFieldInput {
                 check_positive(&[("Epsilon", e), ("Sigma", s), ("Cutoff", c)])?;
                 if self.potential == PotentialKind::LennardJones {
                     Ok(ForceField::lennard_jones(e, s, c))
-                } else if c <= s {
-                    Err(
-                        "Error ForceField !!! The Wang-Frenkel Cutoff must be larger than Sigma"
-                            .to_string(),
-                    )
                 } else {
+                    WangFrenkel::check_cutoff(s, c)
+                        .map_err(|e| format!("Error ForceField !!! Wang-Frenkel {e}"))?;
                     Ok(ForceField::wang_frenkel(e, s, c))
                 }
             }
@@ -396,7 +392,7 @@ mod tests {
         assert!(error(r#"{ "Potential": "KickMorse", "Parameters": { "BondDistance": 1.7, "BondBeta": 2.5 } }"#).contains("needs the parameter BondDepth"));
         assert!(
             error(r#"{ "Potential": "LennardJones", "Parameters": { "Sigma": -1.0 } }"#)
-                .contains("Sigma must be positive")
+                .contains("Error ForceField.Sigma !!! Must be positive")
         );
         assert!(
             error(
@@ -407,7 +403,7 @@ mod tests {
         assert!(error(&format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierCurvature": 1.0e9 }} }}"#)).contains("Error Kick !!!"));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6 } }"#).contains("Morse needs the parameter Cutoff"));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 9.0, "Sigma": 3.0 } }"#).contains("Morse does not take the parameter Sigma"));
-        assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 0.0, "Cutoff": 9.0 } }"#).contains("BondBeta must be positive"));
+        assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 0.0, "Cutoff": 9.0 } }"#).contains("Error ForceField.BondBeta !!! Must be positive"));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 3.0 } }"#).contains("Cutoff must be larger than BondDistance"));
         // Unknown names and potentials fail when the file is read.
         assert!(

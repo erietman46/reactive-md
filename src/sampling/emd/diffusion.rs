@@ -104,9 +104,8 @@ impl Sampler for Diffusion {
     /// Add the current positions (unwrapped) to the correlators.
     fn sample(&mut self, ens: &mut Ensemble) {
         let sys = &ens.systems[0];
-        let bl = sys.box_.length();
         for (r, p) in self.current.iter_mut().zip(sys.particles.iter()) {
-            *r = p.unwrapped(bl);
+            *r = p.unwrapped();
         }
         let nspecies = self.npart.len();
         let Diffusion {

@@ -420,7 +420,7 @@ impl Output {
                     .iter()
                     .map(|p| {
                         if *unwrapped {
-                            p.unwrapped(bl)
+                            p.unwrapped()
                         } else {
                             p.position()
                         }

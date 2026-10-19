@@ -127,10 +127,10 @@ impl ParticleRef<'_> {
         self.store.forces[self.index]
     }
 
-    /// The unwrapped position in a box of edges `bl` (see
-    /// [`unwrap_position`]).
-    pub fn unwrapped(self, bl: [f64; 3]) -> [f64; 3] {
-        unwrap_position(self.position(), self.image(), bl)
+    /// The unwrapped position: the position plus the image counts times
+    /// the store's box edges (see [`unwrap_position`]).
+    pub fn unwrapped(self) -> [f64; 3] {
+        unwrap_position(self.position(), self.image(), self.store.length)
     }
 
     /// The particle as an owned value.
@@ -739,7 +739,7 @@ mod tests {
         s.get_mut(0).move_to(target);
         let p = s.get(0);
         assert_eq!(p.image(), [1, -1, 3]);
-        for ((x, u), t) in p.position().iter().zip(p.unwrapped([10.0; 3])).zip(target) {
+        for ((x, u), t) in p.position().iter().zip(p.unwrapped()).zip(target) {
             assert!((0.0..10.0).contains(x));
             assert!((u - t).abs() < 1e-12);
         }
@@ -779,7 +779,7 @@ mod tests {
                 let v = p.velocity()[k] + 0.5 * dt * units::acceleration(p.force()[k], p.mass());
                 assert_eq!(q.velocity()[k], v);
                 largest = largest.max((v * dt).abs());
-                let moved = q.unwrapped([L; 3])[k] - p.unwrapped([L; 3])[k];
+                let moved = q.unwrapped()[k] - p.unwrapped()[k];
                 assert!((moved - v * dt).abs() < 1e-12, "{moved} vs {}", v * dt);
                 assert!((0.0..L).contains(&q.position()[k]));
             }

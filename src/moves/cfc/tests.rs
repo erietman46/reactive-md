@@ -168,7 +168,7 @@ fn gibbs_identity_changes_sample_the_ideal_gas_split() {
     // identity changes: each in box 1 with probability V1 / (V1 +
     // V2) = 8/35 (edges 20 and 30 A).
     let mut ens = cfc_ensemble(&[&[20, 0], &[0, 0]], 1.0e7, &[FractionalKind::Gibbs(0)]);
-    ens.systems[1].box_ = crate::system::SimulationBox::new([30.0; 3]);
+    ens.systems[1].set_box_length([30.0; 3]);
     ens.cfc.wang_landau = WangLandauState::Off;
     let (mut sum, mut n) = (0.0, 0.0);
     for step in 0..400_000 {

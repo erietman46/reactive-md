@@ -93,7 +93,6 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::gibbs_swap_factor;
-    use crate::system::SimulationBox;
     use crate::system::testing::{all_potentials, argon, check_running_state, ensemble, lj, xenon};
 
     #[test]
@@ -154,7 +153,7 @@ mod tests {
         // Dilute and hot: every particle is in box 1 with probability
         // V1 / (V1 + V2) = 8/9, whatever its species.
         let mut s = ensemble(&[argon(), xenon()], &[&[40, 8], &[0, 0]], 200.0, 1.0e6, 5);
-        s.systems[1].box_ = SimulationBox::new([100.0; 3]);
+        s.systems[1].set_box_length([100.0; 3]);
         let (mut sum, mut n) = (0.0, 0.0);
         for step in 0..200_000 {
             s.gibbs_swap();

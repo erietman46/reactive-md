@@ -329,7 +329,7 @@ mod tests {
         s.add_particle(lj().make_particle([-1.0, 12.0, 5.0], 0));
         let p = s.particles.get(0);
         assert_eq!((p.position(), p.image()), ([9.0, 2.0, 5.0], [-1, 1, 0]));
-        assert_eq!(p.unwrapped([10.0; 3]), [-1.0, 12.0, 5.0]);
+        assert_eq!(p.unwrapped(), [-1.0, 12.0, 5.0]);
     }
 
     #[test]

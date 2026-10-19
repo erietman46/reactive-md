@@ -175,7 +175,7 @@ mod tests {
         let start: Vec<f64> = s.systems[0]
             .particles
             .iter()
-            .map(|q| q.unwrapped(bl)[0])
+            .map(|q| q.unwrapped()[0])
             .collect();
         for _ in 0..200 {
             s.systems[0].nve_verlet_step(5.0);
@@ -196,7 +196,7 @@ mod tests {
         // The unwrapped positions moved smoothly: at most a couple of
         // Angstrom in 1000 fs at the thermal speed of T = 0.7 K.
         for (q, &s0) in sys.particles.iter().zip(&start) {
-            let x = q.unwrapped(bl)[0];
+            let x = q.unwrapped()[0];
             assert!((x - s0).abs() < 2.0, "moved {x} from {s0}");
         }
     }
@@ -248,11 +248,10 @@ mod tests {
         // to its start, to the rounding of the forces amplified by the
         // chaos of the liquid.
         let mut s = liquid(&[argon()], &[256], 23.4, 100.0);
-        let bl = s.systems[0].box_.length();
         let start: Vec<[f64; 3]> = s.systems[0]
             .particles
             .iter()
-            .map(|p| p.unwrapped(bl))
+            .map(crate::system::ParticleRef::unwrapped)
             .collect();
         for _ in 0..300 {
             s.systems[0].nve_verlet_step(5.0);
@@ -266,7 +265,7 @@ mod tests {
             .iter()
             .zip(&start)
             .flat_map(|(p, r0)| {
-                let r = p.unwrapped(bl);
+                let r = p.unwrapped();
                 (0..3).map(move |k| (r[k] - r0[k]).abs())
             })
             .fold(0.0, f64::max);

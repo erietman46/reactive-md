@@ -143,8 +143,10 @@ pub struct SimulationBox {
 }
 
 impl SimulationBox {
-    /// A box with the edges `length` in Angstrom.
-    pub fn new(length: [f64; 3]) -> SimulationBox {
+    /// A box with the edges `length` in Angstrom; the particle store of
+    /// its system holds the same edges ([`System::set_box_length`](super::System::set_box_length)
+    /// changes both).
+    pub(super) fn new(length: [f64; 3]) -> SimulationBox {
         SimulationBox { length }
     }
 

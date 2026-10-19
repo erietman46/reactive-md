@@ -36,16 +36,17 @@ fn stop_on_signals() -> Stop {
         .unwrap_or_else(|e| panic!("Error Signals !!! Cannot install the signal handlers: {e}"))
 }
 
-/// With the `profiling` feature the run is sampled by pprof and the
-/// flamegraph written to `flamegraph.svg`. The exit code is that of the
-/// run's status.
-#[cfg(feature = "profiling")]
+/// The exit code is that of the run's status: 0 completed, 1 failed, 2
+/// interrupted. With the `profiling` feature the run is sampled by pprof
+/// and the flamegraph written to `flamegraph.svg`.
 fn main() {
+    #[cfg(feature = "profiling")]
     let guard =
         pprof::ProfilerGuard::new(997).expect("Error Profiler !!! Cannot start the profiler");
 
     let end = run(&load_input(), &stop_on_signals());
 
+    #[cfg(feature = "profiling")]
     if let Ok(report) = guard.report().build() {
         let mut file = File::create("flamegraph.svg")
             .expect("Error Profiler !!! Cannot create flamegraph.svg");
@@ -56,16 +57,6 @@ fn main() {
     } else {
         panic!("Error Profiler !!! No report");
     }
-    // `exit` runs no destructors: the report goes out first.
-    std::io::stdout().flush().ok();
-    std::process::exit(end.status.exit_code());
-}
-
-/// The exit code is that of the run's status: 0 completed, 1 failed, 2
-/// interrupted.
-#[cfg(not(feature = "profiling"))]
-fn main() {
-    let end = run(&load_input(), &stop_on_signals());
     // `exit` runs no destructors: the report goes out first.
     std::io::stdout().flush().ok();
     std::process::exit(end.status.exit_code());

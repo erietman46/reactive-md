@@ -102,9 +102,9 @@ enum Pending {
     I64(Vec<i64>),
 }
 
-/// The open `output.h5`: the appendable datasets (the columns of every
-/// row table, then per box the trajectory datasets in [`TRAJECTORY`]
-/// order) with their buffered values.
+/// The open `output.h5`: the appendable datasets (per stage, the
+/// columns of its row tables, then per box its trajectory datasets in
+/// [`TRAJECTORY`] order) with their buffered values.
 struct H5 {
     file: hdf5_pure::File,
     pending: Vec<(String, Pending)>,

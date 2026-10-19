@@ -578,7 +578,7 @@ settings it does not use dropped - the moves and the pressure of
 another ensemble, the switched-off samplers with their frequencies and
 files, the restart file of a run built from scratch. A setting absent
 from the record played no part in the run; the record reproduces it:
-write `input/json` to a file and run it.
+write the `json` attribute of `initial_state` to a file and run it.
 
 The row tables and the movie stay open during the run behind buffers;
 `output.h5` is created at the start and grows in batches, so a long run

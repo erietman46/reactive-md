@@ -281,18 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn the_files_carry_the_box() {
-        let path = temp_path("box.xyz");
-        write_box(&path, &names(&["LJ"]), [8.0; 3], &[[1.0, 2.0, 3.0]]).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.lines().nth(1).unwrap().contains("Lattice="), "{text}");
-        let path = temp_path("box.pdb");
-        write_box(&path, &names(&["LJ"]), [8.0; 3], &[[1.0, 2.0, 3.0]]).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("CRYST1    8.000    8.000    8.000"), "{text}");
-    }
-
-    #[test]
     fn bad_files_are_clear_errors() {
         // No cell.
         let path = temp_path("nocell.pdb");

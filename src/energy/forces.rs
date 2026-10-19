@@ -12,7 +12,7 @@
 //! forces at no extra cost.
 
 use crate::neighbors::{ListKind, VerletList, WalkLevel, WalkMode, walk_pairs};
-use crate::potentials::Kernels;
+use crate::potentials::{Kernels, dispatch_kernels};
 use crate::system::{Fixed, System, fixed_displacement, norm2};
 
 impl System {
@@ -108,32 +108,33 @@ impl System {
     /// The grid and full-scan levels of [`System::compute_forces`] (and
     /// the Kick kernels, which panic): the forces added to `forces` and
     /// the sums `(vir, upot)` of the pairs within `rc2`, over the shared
-    /// pair walk.
+    /// pair walk; the kernel type is picked once per walk
+    /// (`dispatch_kernels!`).
     fn forces_on_walk(&self, rc2: f64, forces: &mut [[f64; 3]]) -> (f64, f64) {
         let (mut vir, mut upot) = (0.0, 0.0);
         let s = self.particles.spacing();
-        walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            // The kernels take r^2 (Lennard-Jones and Wang-Frenkel need
-            // no square root; Morse takes one) and the force is the
-            // coefficient times the displacement vector.
-            let r_vec = fixed_displacement(pi.fixed(), pj.fixed(), s);
-            let r2 = norm2(r_vec);
-            if r2 < rc2 {
-                let (c, dvir, dupot) = self
-                    .pair_potentials
-                    .pair(pi.species(), pj.species())
-                    .forces_virial_energy(r2);
-                // c = -dU/dr / r: c r is the force on i, its mirror
-                // the force on j.
-                for (f, &rk) in forces[i].iter_mut().zip(&r_vec) {
-                    *f += c * rk;
+        dispatch_kernels!(&self.pair_potentials, |kernel_of| {
+            walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
+                // The kernels take r^2 (Lennard-Jones and Wang-Frenkel
+                // need no square root; Morse takes one) and the force is
+                // the coefficient times the displacement vector.
+                let r_vec = fixed_displacement(pi.fixed(), pj.fixed(), s);
+                let r2 = norm2(r_vec);
+                if r2 < rc2 {
+                    let (c, dvir, dupot) =
+                        kernel_of(pi.species(), pj.species()).forces_virial_energy(r2);
+                    // c = -dU/dr / r: c r is the force on i, its mirror
+                    // the force on j.
+                    for (f, &rk) in forces[i].iter_mut().zip(&r_vec) {
+                        *f += c * rk;
+                    }
+                    for (f, &rk) in forces[j].iter_mut().zip(&r_vec) {
+                        *f -= c * rk;
+                    }
+                    vir += dvir;
+                    upot += dupot;
                 }
-                for (f, &rk) in forces[j].iter_mut().zip(&r_vec) {
-                    *f -= c * rk;
-                }
-                vir += dvir;
-                upot += dupot;
-            }
+            });
         });
         (vir, upot)
     }

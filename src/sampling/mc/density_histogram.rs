@@ -32,7 +32,7 @@ impl DensityHistogram {
         let mut names = vec!["density_kg_per_m3".to_string()];
         names.extend((1..=ens.nbox()).map(|b| format!("probability_box{b}")));
         let mut table = Table::new(&names, &[]);
-        let n = self.samples.max(1.0);
+        let n = self.samples;
         for i in 0..DENSITY_BINS {
             let mut row = vec![(i as f64 + 0.5) * BIN_WIDTH];
             row.extend(self.counts.iter().map(|c| c[i] / n));
@@ -66,6 +66,18 @@ impl Sampler for DensityHistogram {
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    fn weights_below_one_still_give_probabilities() {
+        // One sample of weight exp(-2) (a CFC weight): its bin holds
+        // probability 1.
+        let ens = ensemble(&[lj()], &[&[4]], 8.0, 2.0, 1);
+        let mut h = DensityHistogram::new(&ens);
+        let weight = (-2.0f64).exp();
+        h.counts[0][10] = weight;
+        h.samples = weight;
+        assert_eq!(h.table(&ens).columns[1][10], 1.0);
+    }
 
     #[test]
     fn every_box_bins_its_density() {

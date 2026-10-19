@@ -105,7 +105,7 @@ impl LambdaProperties {
             &["fractional", "box"],
         );
         let kt = 1.0 / ens.beta;
-        let n = self.samples.max(1.0);
+        let n = self.samples;
         for (g, f) in ens.fractionals.iter().enumerate() {
             let blocks = f.blocks(ens.nbox());
             let mut excess = vec![[f64::NAN; 2]; ens.nbox()];

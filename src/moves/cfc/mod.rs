@@ -298,13 +298,7 @@ impl Ensemble {
     fn group_species(&self, g: usize, step: usize) -> Vec<usize> {
         match self.fractionals[g].kind {
             FractionalKind::Nvt(s) | FractionalKind::Gibbs(s) => vec![s],
-            FractionalKind::Reaction(r) => self.reactions[r]
-                .stoichiometry
-                .iter()
-                .enumerate()
-                .filter(|&(_, &n)| if step == 0 { n < 0 } else { n > 0 })
-                .flat_map(|(s, &n)| std::iter::repeat_n(s, n.unsigned_abs() as usize))
-                .collect(),
+            FractionalKind::Reaction(r) => self.reactions[r].side_species(step),
         }
     }
 
@@ -326,9 +320,9 @@ impl Ensemble {
             .collect()
     }
 
-    /// `n` distinct random whole particles of `species` in box `b` per
-    /// entry of `species`, or `None` when the box has too few.
-    fn pick_wholes(&mut self, b: usize, species: &[usize]) -> Option<Vec<usize>> {
+    /// One distinct random whole particle of every entry of `species` in
+    /// box `b`, or `None` when the box has too few.
+    pub(crate) fn pick_wholes(&mut self, b: usize, species: &[usize]) -> Option<Vec<usize>> {
         let mut picked = Vec::with_capacity(species.len());
         for &s in species {
             let candidates: Vec<usize> = (0..self.systems[b].npart())

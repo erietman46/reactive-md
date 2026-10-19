@@ -678,50 +678,17 @@ than a stored number:
   conserved momentum ties the Onsager coefficients, `m_A^2 L_AA = m_B^2
   L_BB = -m_A m_B L_AB` (Krishna and Wesselingh, 1997).
 
-The checks of the implementation, per module:
-
-- Every potential: the kernel against the textbook formula, zero at the
-  cut-off, the virial against a finite difference; the force kernels
-  (Lennard-Jones, Wang-Frenkel, Morse) against the gradient. Morse
-  argon runs Monte Carlo with an exact running energy and NVE
-  molecular dynamics with a conserved total energy.
-- The forces of a box: minus the gradient of the energy, summing to
-  zero, the same at every walk level.
-- The integrator: the total energy and the momentum conserved, the
-  running energy against a full recomputation after the drift, the
-  Boltzmann velocities with zero total momentum (a mixture of 40-fold
-  different masses included).
-- Every move (`src/moves/*.rs`, the same four tests each): the
-  acceptance rule, the bookkeeping, the running energy against a full
-  recomputation for every potential (the hybrid move: every potential
-  with forces), and detailed balance on a system with a known
-  distribution. The hybrid move also: its time step adjusting to 65%
-  acceptance from far too large and far too small a start.
-- NEMD: the Müller-Plathe exchange keeps momentum and kinetic energy
-  for unequal masses; eHEX adds exactly `HeatRate dt` to a slab and
-  keeps its momentum, and stops on a slab it would drain; both keep
-  the total energy of a run and build their profile the right way
-  round.
-- The SVR thermostat: the chi-squared draws have their mean and
-  variance, the kinetic energy relaxes to its canonical distribution,
-  the momentum stays zero, and NVT dynamics holds its temperature and
-  its conserved energy.
-- The order-n correlator: every lag against the sample that many
-  steps back; the diffusion MSD of ballistic motion across the
-  periodic boundaries, and of liquid argon (ballistic at short lags,
-  diffusive within a picosecond, a centre of mass at rest).
-- Every sampler: its table against values computed by hand.
-- The neighbor lists: against brute force after every move type, every
-  walk level against the full scan, also in an elongated cuboid box.
-- `tests/e2e/`: every ensemble and potential through the binary,
-  molecular dynamics, NEMD, a cuboid box keeping its shape under NPT,
-  every neighbor walk level and random generator, the regrow, the
-  output switches and formats, restarts (from coordinate files and
-  from `output.h5`), bad input, and every input of `examples/`
-  (shortened). A passing test removes its run folder from the
-  temporary directory; a failing one keeps it.
-- `tests/memory.rs`: the translations allocate nothing, the volume
-  moves only their snapshot, no leaks.
+The unit tests sit next to the code of every module: each potential
+against its textbook formula and the gradient of its energy, every
+move's acceptance rule and its running energy against a full
+recomputation, every sampler's table against values computed by hand,
+and the neighbor lists against brute force at every walk level.
+`tests/e2e/` runs the binary on JSON inputs - every ensemble and
+potential, molecular dynamics and NEMD, restarts, signals, the output
+switches and formats, bad input and every input of `examples/`
+(shortened); a passing test removes its run folder from the temporary
+directory, a failing one keeps it. `tests/memory.rs` checks the
+allocations per move and the leaks.
 
 ## Benchmarking
 
@@ -868,10 +835,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   at the component fugacities, `src/moves/swap.rs`) and returns to
   `main` once the core is settled. The GCMC fractional groups of the
   CFC moves (`GCMC_lambdamove.f`) come with it.
-- CFC: interpolated weight functions, weight functions read from a
-  file, `dU/dlambda`, charges.
-- Per-system position arrays and SIMD for the pair loops (the full
-  scans and the list gather).
+- SIMD for the pair loops (the full scans and the list gather).
 - Parallel sampling (radial, Widom) with rayon: random numbers drawn
   serially first, fixed-order reductions, so runs stay reproducible.
 - Bonded molecules: bond partners and a rotation move for them.

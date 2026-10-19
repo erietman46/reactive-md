@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn a_two_box_run_writes_one_movie_per_box() {
-        let dir = std::env::temp_dir().join(format!("mc_output_{}", std::process::id()));
+        let dir = crate::system::testing::TempPath::new("output");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("traject.xyz").to_string_lossy().into_owned();
         let ens = ensemble(&[lj()], &[&[4], &[2]], 8.0, 2.0, 1);
@@ -697,6 +697,5 @@ mod tests {
             );
         }
         assert!(!std::path::Path::new(&path).exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

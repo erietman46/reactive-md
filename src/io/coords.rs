@@ -218,11 +218,10 @@ impl TrajectoryFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::testing::TempPath;
 
-    fn temp_path(name: &str) -> String {
-        let path = std::env::temp_dir().join(format!("mc_coords_{}_{name}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        path.to_string_lossy().into_owned()
+    fn temp_path(name: &str) -> TempPath {
+        TempPath::new(&format!("coords_{name}"))
     }
 
     fn names(n: &[&str]) -> Vec<String> {
@@ -270,14 +269,12 @@ mod tests {
                     assert!((g - w).abs() < tol, "{ext}");
                 }
             }
-            let _ = std::fs::remove_file(&path);
         }
         // An empty box.
         let path = temp_path("empty.xyz");
         write_box(&path, &[], [6.5; 3], &[]).unwrap();
         let empty = read_box(&path).unwrap();
         assert_eq!((empty.length, empty.positions.len()), ([6.5; 3], 0));
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -331,12 +328,10 @@ mod tests {
                 [-4.0e-4, 0.0, 1.0e-3],
             ])
         );
-        let _ = std::fs::remove_file(&path);
         // A plain XYZ (and a PDB) carries no velocities.
         let path = temp_path("plain.xyz");
         write_box(&path, &names(&["Ar"]), [8.0; 3], &[[1.0; 3]]).unwrap();
         assert_eq!(read_box(&path).unwrap().velocities, None);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

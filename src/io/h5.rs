@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn the_state_reads_back_per_axis_with_or_without_velocities() {
-        let dir = std::env::temp_dir().join(format!("mc_h5_{}", std::process::id()));
+        let dir = crate::system::testing::TempPath::new("h5");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.h5");
         let read = || read_final_state(path.to_str().unwrap(), 1);
@@ -177,6 +177,5 @@ mod tests {
         write(&path, Some(3));
         let err = read().unwrap_err();
         assert!(err.contains("2 names and 3 velocities"), "{err}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

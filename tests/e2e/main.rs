@@ -81,9 +81,10 @@ fn example(name: &str, patch: &Value) -> Value {
     input(&std::fs::read_to_string(file).unwrap(), patch)
 }
 
-/// A fresh working directory for the run `name`.
+/// A fresh working directory for the run `name`, in Cargo's scratch
+/// directory of the integration tests (`target/tmp`).
 fn workdir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mc_e2e_{}_{name}", std::process::id()));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("e2e_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

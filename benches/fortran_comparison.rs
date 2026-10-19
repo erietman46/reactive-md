@@ -79,9 +79,10 @@
 //! the sampling overhead, so for honest timings run the bench
 //! without it.
 //!
-//! Every run happens in a fresh temporary directory, so the two
-//! programs write their output files without interfering with each
-//! other or with the repository.
+//! Every run happens in a fresh directory under `target/tmp/fortran_comparison`,
+//! so the two programs write their output files without interfering
+//! with each other or with the repository; the next bench run replaces
+//! them.
 
 use std::fmt::Write as _;
 
@@ -346,7 +347,9 @@ fn main() {
     let selected = |case: &str| filter.is_none_or(|f| case == f);
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let work = std::env::temp_dir().join(format!("mc_fortran_bench_{}", std::process::id()));
+    // Cargo's scratch directory of the benches (`target/tmp`): the raw
+    // output stays for inspection until the next run replaces it.
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fortran_comparison");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
 

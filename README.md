@@ -686,8 +686,8 @@ and the neighbor lists against brute force at every walk level.
 `tests/e2e/` runs the binary on JSON inputs - every ensemble and
 potential, molecular dynamics and NEMD, restarts, signals, the output
 switches and formats, bad input and every input of `examples/`
-(shortened); a passing test removes its run folder from the temporary
-directory, a failing one keeps it. `tests/memory.rs` checks the
+(shortened); a passing test removes its run folder from `target/tmp`, a
+failing one keeps it. The unit tests remove every file they write. `tests/memory.rs` checks the
 allocations per move and the leaks.
 
 ## Benchmarking

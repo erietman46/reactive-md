@@ -944,10 +944,8 @@ mod tests {
 
     /// A restart file written by hand: `with_velocities` adds a
     /// `velocities:R:3` column.
-    fn restart_file(name: &str, with_velocities: bool) -> String {
-        let path =
-            std::env::temp_dir().join(format!("mc_restart_{}_{name}.extxyz", std::process::id()));
-        let path = path.to_string_lossy().into_owned();
+    fn restart_file(name: &str, with_velocities: bool) -> crate::system::testing::TempPath {
+        let path = crate::system::testing::TempPath::new(&format!("restart_{name}.extxyz"));
         let properties = if with_velocities {
             "Properties=species:S:1:pos:R:3:velocities:R:3"
         } else {

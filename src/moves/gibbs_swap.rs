@@ -42,12 +42,12 @@ impl Ensemble {
                 break i;
             }
         };
-        let position = self.systems[idel].particles.get(ipart).position();
-        let species = self.systems[idel].particles.get(ipart).species();
+        let p = self.systems[idel].particles.get(ipart);
+        let (at, species) = (p.fixed(), p.species());
         self.ensure_list(idel);
         self.ensure_list(iadd);
         let (vir_del, u_del) =
-            self.systems[idel].epart(position, Some(ipart), species, WalkMode::Auto);
+            self.systems[idel].epart_at(at, Some(ipart), species, WalkMode::Auto);
         let new_position = self.random_position(iadd);
         let (vir_add, u_add) =
             self.systems[iadd].epart(new_position, None, species, WalkMode::Auto);

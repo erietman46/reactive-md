@@ -45,8 +45,6 @@
 //! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
-//! final_state of a Kick run, per particle also: coordination_running,
-//! coordination_full, coordination_diff (running - full)
 //! ```
 //!
 //! The final state is the state a restart reads back (`RestartFile`:
@@ -506,7 +504,6 @@ impl Output {
                     write_state(&root, state, "equilibration/final_state")?;
                 }
                 write_state(&root, &State::of(ens), "final_state")?;
-                write_final_coordination(&root, ens)?;
                 write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;
@@ -614,33 +611,6 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
         cycle(|e| e.production_cycles),
     )?;
     root.set_attr("final_state_cycle", cycle(|e| e.final_state_cycle))
-}
-
-/// Add the coordination check of a Kick run to `final_state/box<k>`:
-/// per particle the running coordination number
-/// (`coordination_running`), a full recount (`coordination_full`) and
-/// `running - full` (`coordination_diff`). Nothing without a Kick
-/// potential.
-fn write_final_coordination(
-    root: &hdf5_pure::Group,
-    ens: &Ensemble,
-) -> Result<(), hdf5_pure::Error> {
-    if ens.systems[0].coordination.is_none() {
-        return Ok(());
-    }
-    for (b, sys) in ens.systems.iter().enumerate() {
-        let path = format!("final_state/box{}", b + 1);
-        let (running, full) = sys.coordination_check();
-        let diff: Vec<f64> = running.iter().zip(&full).map(|(r, f)| r - f).collect();
-        for (name, values) in [
-            ("coordination_running", &running),
-            ("coordination_full", &full),
-            ("coordination_diff", &diff),
-        ] {
-            write_f64(root, &format!("{path}/{name}"), values)?;
-        }
-    }
-    Ok(())
 }
 
 /// A copy of the boxes of an ensemble, kept to be written later: the

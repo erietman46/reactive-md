@@ -367,11 +367,6 @@ fn the_final_state_group_holds_every_box() {
                 .is_err(),
             "MonteCarlo writes no velocities"
         );
-        assert!(
-            h5.dataset(&format!("final_state/box{b}/coordination_running"))
-                .is_err(),
-            "no coordination without a Kick potential"
-        );
     }
     assert_eq!(total, 256, "the boxes hold every particle");
     // A molecular dynamics run writes the velocities of both states.

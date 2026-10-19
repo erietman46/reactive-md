@@ -26,19 +26,19 @@ fn nvt_runs_every_potential() {
         // The running counts accumulate rounding over the accepted moves.
         let max_diff = r.report_row("coordination_max_diff")[0];
         assert!(max_diff < 1e-9, "{name}: coordination_max_diff {max_diff}");
-        // The final state holds the coordination check per particle.
+        // The coordination table holds the check per particle.
         let h5 = r.h5();
         let at = |what: &str| {
-            h5.dataset(&format!("final_state/box1/{what}"))
+            h5.dataset(what)
                 .and_then(|d| d.read_f64())
                 .unwrap_or_else(|e| panic!("{name}: {what}: {e}"))
         };
         let (running, full, diff) = (
-            at("coordination_running"),
-            at("coordination_full"),
-            at("coordination_diff"),
+            at("production/coordination/coordination_running"),
+            at("production/coordination/coordination_full"),
+            at("production/coordination/coordination_diff"),
         );
-        assert_eq!(running.len(), at("x_A").len());
+        assert_eq!(running.len(), at("final_state/box1/x_A").len());
         assert!(running.iter().any(|&n| n > 0.0), "{name}: bonds");
         for k in 0..running.len() {
             assert_eq!(diff[k], running[k] - full[k]);

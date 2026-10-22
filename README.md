@@ -321,8 +321,9 @@ U  = lambda_LJ 4 eps [R0 (R0 - 1) - R0(rcut) (R0(rcut) - 1)]
 ```
 
 (`TailCorrections`: no `R0(rcut)` shift.) `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins of
-`lambda`, then `(lambda - 1/N) / (1 - 1/N)` up to 1 at `lambda = 1`
-(Brick `interactionlambda.f` with `LambdaSwitch = 1`; Brick's `dU/dlambda`
+`lambda`, 1 in the last, and `(lambda - 1/N) / (1 - 2/N)` in between
+(Brick `interactionlambda.f` with `LambdaSwitch = (N - 1) / N`, the cap
+`read_topology.f` sets on `LambdaSwitch = 1`; Brick's `dU/dlambda`
 path, `(20/9) lambda` up to 1 at 0.5, is not ported). Two fractional molecules interact at the
 product of their scales. Fractional molecules are kept out of the whole
 ones: the counts, densities, coordinate files and restarts hold the whole
@@ -382,30 +383,42 @@ functions read from a file, `dU/dlambda`, charges.
 **Validation.**
 
 - *Brick's own examples*, ported in argon units and run next to Brick
-  (gfortran build) on 3 seeds each (`runs/BrickLJ/v2` on hal), in
-  reduced units, mean (standard error):
+  (gfortran build, `brick-runs/v1` on hal; this code at `4e77296`,
+  `brick-runs/v2`) at
+  the lengths of the example files, in reduced units (energies: box
+  totals), mean (standard error over the seeds):
   [examples/cfc-gibbs-lj.json](examples/cfc-gibbs-lj.json) (Brick
   `Gibbs_Ensemble/Example_1_VLE_LJ`, T* = 0.8, 255 atoms, CFC transfers
-  only), [examples/cfc-npt-lj.json](examples/cfc-npt-lj.json)
-  (`NPT_Ensemble/Example_10_LJ_dUdl`, T* = 2, P* = 1, tail corrections)
-  and [examples/cfc-npt-lj-dense.json](examples/cfc-npt-lj-dense.json)
-  (`NPT_Ensemble/Example_8_Partial_Molar_Properties`, T* = 2, P* = 6.5):
+  only; 19 Brick / 30 seeds),
+  [examples/cfc-npt-lj.json](examples/cfc-npt-lj.json)
+  (`NPT_Ensemble/Example_10_LJ_dUdl`, T* = 2, P* = 1, tail corrections;
+  Brick with `dU/dL` off and its smart translations as plain ones, as
+  ported; 14 / 30 seeds) and
+  [examples/cfc-npt-lj-dense.json](examples/cfc-npt-lj-dense.json)
+  (`NPT_Ensemble/Example_8_Partial_Molar_Properties`, T* = 2, P* = 6.5;
+  54 / 60 seeds):
 
   | | Brick | this code | Widom (this code) |
   |---|---|---|---|
-  | Gibbs: liquid / vapour density | 0.7278(4) / 0.0193(5) | 0.7288(3) / 0.0202(8) | |
-  | Gibbs: liquid / vapour energy | -1080.7(14) / -2.59(16) | -1079.8(29) / -2.85(23) | |
-  | Gibbs: liquid / vapour `mu_excess` | -3.12(2) / -0.215(6) | -3.05(5) / -0.20(2) | -3.09(1) / -0.203(10) |
-  | NPT P* = 1: density | 0.4819(1) | 0.4815(2) | |
-  | NPT P* = 1: `mu_excess` | -0.70(4) | -0.62(10) | -0.638(1) |
-  | NPT P* = 6.5: density | 0.8163(4) | 0.8155(2) | |
-  | NPT P* = 6.5: `mu_excess` | 7.01(4) | 7.14(4) | 6.96(6) |
+  | Gibbs: liquid / vapour density | 0.7288(2) / 0.0199(2) | 0.7293(2) / 0.0202(2) | |
+  | Gibbs: liquid / vapour energy | -1080.0(7) / -2.78(6) | -1079.8(6) / -2.89(6) | |
+  | Gibbs: liquid / vapour `mu_excess` | -3.085(7) / -0.201(4) | -3.076(10) / -0.199(9) | -3.076(5) / -0.209(3) |
+  | NPT P* = 1: density | 0.4823(2) | 0.4824(1) | |
+  | NPT P* = 1: energy | -610.4(2) | -610.5(1) | |
+  | NPT P* = 1: `mu_excess` | -0.636(13) | -0.660(15) | -0.6390(8) |
+  | NPT P* = 6.5: density | 0.8159(1) | 0.8158(1) | |
+  | NPT P* = 6.5: energy | -788.9(2) | -788.8(2) | |
+  | NPT P* = 6.5: `mu_excess` | 6.988(15) | 6.962(17) | 6.975(11) |
 
-  The densities and energies agree. The CFC `mu_excess` of the two
-  codes differ by up to 2.4 standard errors; the Widom insertions sit
-  between them. [examples/npt-methane.json](examples/npt-methane.json)
-  (`NPT_Ensemble/Example_1_Methane`, no CFC) gives 297.7(11) kg/m^3
-  against Brick's 296.3(4).
+  The densities and energies agree within 1.7 standard errors, the CFC
+  `mu_excess` within 1.2, and the P* = 6.5 profile `-kT ln p(lambda)`
+  of the 30 bins within 1.1 standard errors in 28 bins (2.2 and 2.5 in
+  bins 1 and 4).
+  [examples/npt-methane.json](examples/npt-methane.json)
+  (`NPT_Ensemble/Example_1_Methane`, no CFC, 15 seeds each, this code
+  at `c117107`) gives
+  298.3(4) kg/m^3 and `U/N` -590.3(8) K against Brick's 297.8(5) and
+  -589.7(9) K.
 - *NVT argon (150 K, 200 atoms, 5 seeds).* The CFC `mu_excess`
   is -202.9 +/- 3 K, against Widom's -203.4 K.
 - *Gibbs CFC transfers.* In the ideal-gas limit they give the
@@ -531,7 +544,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
-| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`: lambda_LJ at the bin's upper edge, the grid of Brick-CFCMC), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per (box, step) |
+| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`, the grid Brick-CFCMC writes), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per (box, step) |
 | `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess - kT LnQ` (`NVT`, `Gibbs`); `mu_reactants_K`, `mu_products_K` (`-kT ln<prod V^n N! / (N + n)!> - kT sum n LnQ - kT ln(p(1) / p(0))` per side) and `sum_nu_mu_K` (`Reaction`) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |

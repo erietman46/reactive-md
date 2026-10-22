@@ -47,11 +47,15 @@ fn cfc_ensemble_of(
 }
 
 #[test]
-fn lambda_lj_is_zero_in_the_first_bin_and_one_at_lambda_one() {
+fn lambda_lj_is_zero_in_the_first_bin_and_one_in_the_last() {
     let f = Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.1, 0.0);
-    assert_eq!((f.lambda_lj(0.05), f.lambda_lj(1.0)), (0.0, 1.0));
-    assert!((f.lambda_lj(0.55) - 0.5).abs() < 1e-12);
-    assert!((f.lambda_lj(0.95) - 17.0 / 18.0).abs() < 1e-12);
+    assert_eq!((f.lambda_lj(0.05), f.lambda_lj(0.1)), (0.0, 0.0));
+    assert_eq!(
+        (f.lambda_lj(0.9), f.lambda_lj(0.95), f.lambda_lj(1.0)),
+        (1.0, 1.0, 1.0)
+    );
+    assert!((f.lambda_lj(0.5) - 0.5).abs() < 1e-12);
+    assert!((f.lambda_lj(0.3) - 0.25).abs() < 1e-12);
     assert_eq!((f.bin(0.0), f.bin(0.999), f.bin(1.0)), (0, 9, 9));
     assert_eq!(f.lambda_lj(f.lambda), 0.0, "starts without interaction");
 }
@@ -270,7 +274,7 @@ fn the_wang_landau_finish_keeps_the_last_flat_weights() {
     // on the reweighting of the samples by `exp(-W)`.
     let mut ens = cfc_ensemble(&[&[60, 0]], 120.0, &[FractionalKind::Nvt(0)]);
     assert_eq!(ens.sample_weight(), 1.0, "no reweighting while learning");
-    for cycle in 0..400 {
+    for cycle in 0..1000 {
         for _ in 0..100 {
             ens.cfc_lambda(0);
             ens.wang_landau_update(0);

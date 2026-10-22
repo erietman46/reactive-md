@@ -39,7 +39,7 @@
         "Probability": 0.8,
         "MaximumDisplacement": 0.375
       },
-      "ExternalPressure": 41898240,
+      "ExternalPressure": 41897562,
       "VolumeChange": {
         "Probability": 0.01,
         "MaximumChange": 65.5

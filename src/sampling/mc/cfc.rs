@@ -3,8 +3,7 @@
 //! of the CFC moves, and the chemical potentials it gives.
 //!
 //! - `lambda`: per group, box, reaction step and bin the bin's
-//!   `lambda`, `bin / (bins - 1)`: lambda_LJ at the bin's upper edge, the
-//!   grid of Brick-CFCMC; the visit
+//!   `lambda`, `bin / (bins - 1)`, the grid Brick-CFCMC writes; the visit
 //!   probability (`p_biased`), the weight `W` and the unbiased
 //!   probability `p` (the visits times `exp(-W)`), each normalized over
 //!   its (box, step) block.

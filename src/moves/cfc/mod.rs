@@ -17,9 +17,10 @@
 //! | hybrid, `Reaction` | `< SwapSwitch` | reactants replaced by products (or back) at random positions | `RXMC_hybrid.f` |
 //! | hybrid, `Reaction` | `> ChangeSwitch` | identity change: the group becomes whole, whole molecules of the other side fractional | `RXMC_hybrid.f` |
 //!
-//! `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins, then
-//! `(lambda - 1/N) / (1 - 1/N)` up to 1 at `lambda = 1`
-//! (`interactionlambda.f` with `LambdaSwitch = 1`: Lennard-Jones only). A weight function `W(bin, box, step)`
+//! `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins, 1 in the
+//! last, and `(lambda - 1/N) / (1 - 2/N)` in between
+//! (`interactionlambda.f` with `LambdaSwitch = (N - 1) / N`, the cap
+//! `read_topology.f` sets on `LambdaSwitch = 1`: Lennard-Jones only). A weight function `W(bin, box, step)`
 //! biases the moves towards a flat `p(lambda)`; the Wang-Landau scheme
 //! builds it in the equilibration (`W -= Fmod` at the state after every
 //! CFC move; once the histogram is flat, `Fmod /= Fred`), and the
@@ -176,11 +177,12 @@ impl Fractional {
     }
 
     /// The interaction scale `lambda_LJ` of `lambda`: 0 in the first
-    /// bin, then linear up to 1 at `lambda = 1` (`interactionlambda.f`,
+    /// bin, 1 in the last, linear in between (`interactionlambda.f` with
+    /// `LambdaSwitch = (N - 1) / N`, the cap `read_topology.f` sets on
     /// `LambdaSwitch = 1`).
     pub fn lambda_lj(&self, lambda: f64) -> f64 {
         let n = self.bins as f64;
-        ((lambda - 1.0 / n) / (1.0 - 1.0 / n)).clamp(0.0, 1.0)
+        ((lambda * n - 1.0) / (n - 2.0)).clamp(0.0, 1.0)
     }
 
     /// The (box, step) blocks of the weight function it visits among

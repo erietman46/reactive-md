@@ -383,7 +383,8 @@ functions read from a file, `dU/dlambda`, charges.
 **Validation.**
 
 - *Brick's own examples*, ported in argon units and run next to Brick
-  (gfortran build, `brick-runs/v1` on hal, this code at `c117107`) at
+  (gfortran build, `brick-runs/v1` on hal; this code at `4e77296`,
+  `brick-runs/v2`) at
   the lengths of the example files, in reduced units (energies: box
   totals), mean (standard error over the seeds):
   [examples/cfc-gibbs-lj.json](examples/cfc-gibbs-lj.json) (Brick
@@ -399,29 +400,23 @@ functions read from a file, `dU/dlambda`, charges.
 
   | | Brick | this code | Widom (this code) |
   |---|---|---|---|
-  | Gibbs: liquid / vapour density | 0.7288(2) / 0.0199(2) | 0.7290(2) / 0.0196(2) | |
-  | Gibbs: liquid / vapour energy | -1080.0(7) / -2.78(6) | -1081.4(6) / -2.70(5) | |
-  | Gibbs: liquid / vapour `mu_excess` | -3.085(7) / -0.201(4) | -3.072(10) / -0.196(8) | -3.091(4) / -0.201(3) |
-  | NPT P* = 1: density | 0.4823(2) | 0.4821(1) | |
-  | NPT P* = 1: energy | -610.4(2) | -610.1(1) | |
-  | NPT P* = 1: `mu_excess` | -0.636(13) | -0.615(17) | -0.6415(7) |
-  | NPT P* = 6.5: density | 0.8159(1) | 0.8159(1) | |
-  | NPT P* = 6.5: energy | -788.9(2) | -788.8(1) | |
-  | NPT P* = 6.5: `mu_excess` | 6.988(15) | 7.045(15) | 7.007(11) |
+  | Gibbs: liquid / vapour density | 0.7288(2) / 0.0199(2) | 0.7293(2) / 0.0202(2) | |
+  | Gibbs: liquid / vapour energy | -1080.0(7) / -2.78(6) | -1079.8(6) / -2.89(6) | |
+  | Gibbs: liquid / vapour `mu_excess` | -3.085(7) / -0.201(4) | -3.076(10) / -0.199(9) | -3.076(5) / -0.209(3) |
+  | NPT P* = 1: density | 0.4823(2) | 0.4824(1) | |
+  | NPT P* = 1: energy | -610.4(2) | -610.5(1) | |
+  | NPT P* = 1: `mu_excess` | -0.636(13) | -0.660(15) | -0.6390(8) |
+  | NPT P* = 6.5: density | 0.8159(1) | 0.8158(1) | |
+  | NPT P* = 6.5: energy | -788.9(2) | -788.8(2) | |
+  | NPT P* = 6.5: `mu_excess` | 6.988(15) | 6.962(17) | 6.975(11) |
 
-  The densities and energies agree within 1.6 standard errors, the CFC
-  `mu_excess` of the Gibbs and P* = 1 runs within 1.1. At P* = 6.5 this
-  code's CFC `mu_excess` is 2.7 standard errors above Brick's (Brick's
-  is 1.0 standard error below this code's Widom value). The cause is
-  the `lambda_LJ` ramp: Brick's `read_topology.f` lowers `LambdaSwitch`
-  1 to `(N - 1) / N`, so Brick's `lambda_LJ` reaches 1 at the start of
-  the last bin, this code's only at `lambda = 1`. With the 30 bins of
-  P* = 6.5 the profile `-kT ln p(lambda)` of this code lies up to 0.22
-  epsilon (15 standard errors) below Brick's at `lambda` 0.27 to 0.4; a
-  build of this code with Brick's ramp gives a profile within 1.7
-  standard errors of Brick's and `mu_excess` 6.997(27) (15 seeds).
+  The densities and energies agree within 1.7 standard errors, the CFC
+  `mu_excess` within 1.2, and the P* = 6.5 profile `-kT ln p(lambda)`
+  of the 30 bins within 1.1 standard errors in 28 bins (2.2 and 2.5 in
+  bins 1 and 4).
   [examples/npt-methane.json](examples/npt-methane.json)
-  (`NPT_Ensemble/Example_1_Methane`, no CFC, 15 seeds each) gives
+  (`NPT_Ensemble/Example_1_Methane`, no CFC, 15 seeds each, this code
+  at `c117107`) gives
   298.3(4) kg/m^3 and `U/N` -590.3(8) K against Brick's 297.8(5) and
   -589.7(9) K.
 - *NVT argon (150 K, 200 atoms, 5 seeds).* The CFC `mu_excess`

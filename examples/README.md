@@ -67,9 +67,9 @@ which holds their standard errors and Brick's values.
 | kick-wf | mean coordination 0.720(5), U/N = -4393 K |
 | reaction-gibbs | vapour 174(6) NO2 and 172(12) N2O4, liquid 54(3) and 214(14); P = 58.5(10) and 58.6(17) bar (Polat et al.: 54.95 bar); `sum_nu_mu` = -1.6(31) and -7(8) K, 0 at chemical equilibrium |
 | cfc-reaction | 84(2) NO2 and 208(1) N2O4 from a start of 250 and 125; the plain reaction move on the same box gives 88(1) and 206(1) |
-| cfc-gibbs-lj | liquid rho* = 0.7290, vapour 0.0196; CFC mu_ex* = -3.07 in the liquid, Widom -3.09; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
-| cfc-npt-lj | rho* = 0.4821; CFC mu_ex* = -0.61, Widom -0.642; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
-| cfc-npt-lj-dense | rho* = 0.8159; CFC mu_ex* = 7.05, Widom 7.01; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
+| cfc-gibbs-lj | liquid rho* = 0.7293, vapour 0.0202; CFC mu_ex* = -3.08 in the liquid, Widom -3.08; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
+| cfc-npt-lj | rho* = 0.4824; CFC mu_ex* = -0.66, Widom -0.639; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
+| cfc-npt-lj-dense | rho* = 0.8158; CFC mu_ex* = 6.96, Widom 6.98; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
 | npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
 | md-nve | T = 94.1(2) K, P = 190(14) bar, U/N = -578.2 K |
 | md-nve-wf | T = 79.7(4) K, P = -155(5) bar, U/N = -701.2 K |

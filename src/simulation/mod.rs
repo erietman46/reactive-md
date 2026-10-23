@@ -129,7 +129,6 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             .map(|f| {
                 let kind = match f.kind {
                     FractionalType::Nvt => FractionalKind::Nvt(species(&f.component)),
-                    FractionalType::Gibbs => FractionalKind::Gibbs(species(&f.component)),
                     FractionalType::Reaction => {
                         FractionalKind::Reaction(f.reaction.expect("a validated reaction") - 1)
                     }

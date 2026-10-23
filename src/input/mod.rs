@@ -679,10 +679,10 @@ pub struct WangLandauInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct FractionalInput {
-    /// `NVT` (NVT, NPT), `Gibbs` or `Reaction`.
+    /// `NVT` (NVT, NPT) or `Reaction` (every MonteCarlo ensemble).
     #[serde(rename = "Type")]
     pub kind: FractionalType,
-    /// The component of an `NVT` or `Gibbs` group (one molecule).
+    /// The component of an `NVT` group (one molecule).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<String>,
     /// The reaction (1-based, of `Reactions`) of a `Reaction` group.
@@ -1295,28 +1295,25 @@ impl SimulationInput {
                 return Err("Error MaximumLambdaChange !!! Must lie in (0, 1]".to_string());
             }
             match f.kind {
-                FractionalType::Nvt | FractionalType::Gibbs => {
+                FractionalType::Nvt => {
                     let name = f.component.as_ref().ok_or_else(|| {
-                        format!(
-                            "Error Component !!! A {} fractional group needs its component",
-                            f.kind
-                        )
+                        "Error Component !!! An NVT fractional group needs its component"
+                            .to_string()
                     })?;
                     if !self.components.iter().any(|c| &c.name == name) {
                         return Err(format!("Error Component !!! '{name}' is no component"));
                     }
                     if f.reaction.is_some() {
-                        return Err(format!(
-                            "Error Reaction !!! Only a Reaction group has a reaction, not {}",
-                            f.kind
-                        ));
+                        return Err(
+                            "Error Reaction !!! Only a Reaction group has a reaction, not NVT"
+                                .to_string(),
+                        );
                     }
-                    let gibbs = self.ensemble == EnsembleKind::Gibbs;
-                    if gibbs != (f.kind == FractionalType::Gibbs) {
-                        return Err(format!(
-                            "Error Type !!! A {} fractional group in the {} ensemble: NVT groups for NVT and NPT, Gibbs groups for Gibbs",
-                            f.kind, self.ensemble
-                        ));
+                    if self.ensemble == EnsembleKind::Gibbs {
+                        return Err(
+                            "Error Type !!! NVT fractional groups run in NVT and NPT, not in the Gibbs ensemble"
+                                .to_string(),
+                        );
                     }
                 }
                 FractionalType::Reaction => {

@@ -90,11 +90,7 @@ fn every_cfc_move_keeps_the_running_state_and_the_atoms() {
 /// volume moves, with and without the tail corrections: the running
 /// state (tails included) stays the full scan's.
 fn every_move_keeps_the_running_state(tail: bool) {
-    let kinds = [
-        FractionalKind::Nvt(0),
-        FractionalKind::Gibbs(0),
-        FractionalKind::Reaction(0),
-    ];
+    let kinds = [FractionalKind::Nvt(0), FractionalKind::Reaction(0)];
     let components = if tail {
         [with_tail(argon()), with_tail(xenon())]
     } else {
@@ -156,7 +152,7 @@ fn every_move_keeps_the_running_state(tail: bool) {
 fn fractional_translations_follow_the_box_weights() {
     // Box 1 holds the fractional molecule and translates with weight 0:
     // neither its whole nor its fractional molecules move.
-    let mut ens = cfc_ensemble(&[&[10, 0], &[10, 0]], 300.0, &[FractionalKind::Gibbs(0)]);
+    let mut ens = cfc_ensemble(&[&[10, 0], &[10, 0]], 300.0, &[FractionalKind::Nvt(0)]);
     ens.systems[0].translation.weight = 0.0;
     ens.systems[1].translation.weight = 1.0;
     for _ in 0..2000 {
@@ -164,35 +160,6 @@ fn fractional_translations_follow_the_box_weights() {
     }
     assert_eq!(ens.systems[0].translation.attempted, 0);
     assert_eq!(ens.systems[1].translation.attempted, 2000);
-}
-
-#[test]
-fn gibbs_identity_changes_sample_the_ideal_gas_split() {
-    // Hot and dilute, the whole molecules moved only by the CFC
-    // identity changes: each in box 1 with probability V1 / (V1 +
-    // V2) = 8/35 (edges 20 and 30 A).
-    let mut ens = cfc_ensemble(&[&[20, 0], &[0, 0]], 1.0e7, &[FractionalKind::Gibbs(0)]);
-    ens.systems[1].set_box_length([30.0; 3]);
-    ens.cfc.wang_landau = WangLandauState::Off;
-    let (mut sum, mut n) = (0.0, 0.0);
-    for step in 0..400_000 {
-        let g = 0;
-        if step % 2 == 0 {
-            ens.cfc_lambda(g);
-        } else {
-            ens.cfc_hybrid(g);
-        }
-        if step >= 20_000 {
-            sum += ens.systems[0].npart() as f64;
-            n += 1.0;
-        }
-    }
-    let expected = 20.0 * 8.0 / 35.0;
-    assert!(
-        (sum / n - expected).abs() < 0.3,
-        "<N_1> = {} vs {expected}",
-        sum / n
-    );
 }
 
 #[test]
@@ -297,6 +264,6 @@ fn the_wang_landau_finish_keeps_the_last_flat_weights() {
     }
     assert_eq!(ens.fractionals[0].weight, flat, "the weights stay put");
     let f = &ens.fractionals[0];
-    let w = f.w(f.box_, f.step, f.lambda);
+    let w = f.w(f.step, f.lambda);
     assert_eq!(ens.sample_weight(), (-w).exp());
 }

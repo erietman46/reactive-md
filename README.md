@@ -25,13 +25,11 @@ NVE and NVT runs sample the mean squared displacements of
 self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
 ordern` (`Sampling.Diffusion`).
-Chemical reactions run as trial moves (`Reactions`): the
-reaction ensemble, alone or combined with the Gibbs ensemble, as in
-the code of Polat et al. for the NO2/N2O4 dimerization
-([reactions](#reactions)). The continuous fractional component moves
-of Brick-CFCMC (`CFC`) add fractional molecules for the NVT, NPT and
-reaction ensembles, with Wang-Landau weights
-([CFC](#continuous-fractional-component-cfc-moves)).
+The continuous fractional component moves of Brick-CFCMC (`CFC`) add
+fractional molecules to NVT and NPT runs, with Wang-Landau weights
+([CFC](#continuous-fractional-component-cfc-moves)). The MuVT
+ensemble, the reaction ensemble (with the CFC reaction groups) and the
+CFC Gibbs groups are kept on the `stale_muvt_cfcmc_reaction` branch.
 
 Unlike the FORTRAN reference, LAMMPS and RASPA, which store
 floating-point positions, this code stores every position as integers:
@@ -57,8 +55,7 @@ portable AVX-512 build).
 
 The input file is the only argument. `examples/` holds one input per
 use case: every ensemble, potential and move, molecular dynamics with
-the diffusion sampler and reverse NEMD, the reactions and the CFC
-moves. [examples/README.md](examples/README.md) lists them with what
+the diffusion sampler and reverse NEMD, and the CFC moves. [examples/README.md](examples/README.md) lists them with what
 each demonstrates and the results it gives.
 
 ### Stopping early and continuing (batch jobs)
@@ -172,8 +169,7 @@ A move runs when its block is present; a block of a move the ensemble
 does not run is an error, and molecular dynamics runs no trial move at
 all. `Probability` is a relative weight (default 1), normalized over
 every move of every box. A box's moves are blocks of its `Systems`
-entry; the moves between the two Gibbs boxes and the reactions are
-blocks of the run:
+entry; the moves between the two Gibbs boxes are blocks of the run:
 
 ```json
 "Systems": [ {
@@ -185,8 +181,7 @@ blocks of the run:
   "VolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 }
 } ],
 "GibbsVolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 },
-"GibbsSwap": { "Probability": 0.5 },
-"Reactions": { "Probability": 0.1, "List": [ ... ] }
+"GibbsSwap": { "Probability": 0.5 }
 ```
 
 | Block | Where | Move |
@@ -197,7 +192,6 @@ blocks of the run:
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
 | `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
-| `Reactions` | run | one of `List` runs forward or reverse in a random box (every MonteCarlo ensemble; see [reactions](#reactions)) |
 | `CFC.Lambda`, `CFC.SwapChange` | run | the CFC moves of the fractional groups (see [CFC](#continuous-fractional-component-cfc-moves)) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
@@ -216,7 +210,6 @@ see [NEMD](#nemd)).
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
-| `LnQ` | 0 | `ln(q / Lambda^3)` with `Lambda` in A at `ExternalTemperature` (required by the components of `Reactions`; see [reactions](#reactions)) |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
 
 | `Potential` | `Parameters` (* optional) |
@@ -244,7 +237,7 @@ counts in `N` at its scale `lambda_LJ` (Brick `N_FracmolLJ`), and its
 soft core loses the shift too. The tails are part of the running energy
 and virial (and the full-scan check): every move that changes a volume,
 a count or a scale adds the change of the tails to its energy change -
-the volume changes, the Gibbs swaps, the reactions, the CFC lambda and
+the volume changes, the Gibbs swaps, the CFC lambda and
 hybrid moves and the Widom insertions.
 
 Mixtures combine with the Lorentz-Berthelot rules (the cut-off of an
@@ -268,50 +261,11 @@ monomer-dimer equilibrium, or `InitialDimerFraction`).
 [kick-coordination.md](kick-coordination.md) explains how the Monte
 Carlo moves update the coordination numbers and the penalty energy.
 
-### Reactions
-
-The `Reactions` block holds the weight of the reaction move and the
-list of chemical reactions, each by the stoichiometric coefficients of
-the components taking part (reactants negative, products positive):
-
-```json
-"Reactions": {
-  "Probability": 0.10,
-  "List": [ { "Stoichiometry": { "NO2": -2, "N2O4": 1 } } ]
-}
-```
-
-A reaction trial picks one reaction uniformly, the direction (50%
-each) and a box at random, removes random reactant particles and
-inserts the products at random positions; too few reactants in the box
-is a rejected trial. It is accepted with (Johnson, Panagiotopoulos and
-Gubbins, Mol. Phys. 81, 717, 1994; Polat et al., Fluid Phase Equilib.
-582, 114084, 2024, Eq. 9)
-
-```text
-acc = min(1, prod_i N_i! / (N_i + nu_i)! * (V q_i / Lambda_i^3)^nu_i * exp(-beta dU))
-```
-
-with `nu_i` the coefficients of the direction run and `N_i` the counts
-of the box. `LnQ` is `ln(q_i / Lambda_i^3)` of a component (`q_i` the
-isolated-molecule partition function without its translational part,
-`Lambda_i` the de Broglie wavelength in A) at `ExternalTemperature`: it
-sets the ideal-gas equilibrium constant `K_IG = prod_i (q_i /
-Lambda_i^3)^nu_i`. Polat et al. fit NO2 and N2O4 as `LnQ = 110983.613 /
-T + 16.403` and `228591.177 / T + 23.218`. With `Sampling.Widom` the
-chemical potential `mu_<name>_K` includes `-kT LnQ`, and the `widom`
-table adds `sum_nu_mu_reaction<r>_K`, `sum_i nu_i mu_i` per box (0 at
-chemical equilibrium). The move counts are the `reaction_<r>` rows of
-the move report. A Kick run (single component) has no reactions.
-[examples/reaction-gibbs.json](examples/reaction-gibbs.json) is system
-1 of Polat et al. at 400 K (single LJ sites for NO2 and N2O4, their
-moves: 79% translations, 10% swaps, 1% volume changes, 10% reactions).
-
 ### Continuous fractional component (CFC) moves
 
 The `CFC` block ports the CFC moves of Brick-CFCMC
-(`FORTRAN_VLUGT_HENS/SOURCE`) to `src/moves/cfc/`. A fractional
-group interacts at the scale `lambda_LJ` of its fractional parameter
+(`FORTRAN_VLUGT_HENS/SOURCE`) to `src/moves/cfc/` for NVT and NPT runs.
+A fractional group, one molecule of a component in the box, interacts at the scale `lambda_LJ` of its fractional parameter
 `lambda` through the soft-core Lennard-Jones potential of Brick
 (`energy_intermolecular.f`, `alpha = 0.5`, `C = 6`):
 
@@ -339,29 +293,23 @@ The move report counts the moves of group `g` in the rows
   "Lambda": { "Probability": 0.1 },
   "SwapChange": { "Probability": 0.1, "SwapSwitch": 0.3, "ChangeSwitch": 0.7 },
   "WangLandau": { "Modification": 0.1, "Reduction": 4.0, "Flatness": 0.2 },
-  "Fractionals": [ { "Type": "NVT", "Component": "NO2" },
-                   { "Type": "Reaction", "Reaction": 1, "Box": 1 } ]
+  "Fractionals": [ { "Component": "Ar", "LambdaBins": 50, "MaximumLambdaChange": 0.1 } ]
 }
 ```
 
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `Lambda.Probability` | off, 1 | the lambda move (`lambdamove.f`): `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) |
-| `SwapChange.Probability` | off, 1 | the hybrid move of the group's type: below `SwapSwitch` a swap, above `ChangeSwitch` an identity change (`*_hybrid.f`) |
+| `SwapChange.Probability` | off, 1 | the hybrid move (`NVPT_hybrid.f`): below `SwapSwitch` the reinsertion at a random position, above `ChangeSwitch` the identity change with a random whole molecule of the component, both accepted with `exp(-beta dU)` |
 | `SwapChange.SwapSwitch`, `ChangeSwitch` | 0.3, 0.7 | the switches of the hybrid move |
-| `WangLandau` | off | build the weight function `W(step, lambda bin)` in the equilibration (absent: no bias) |
+| `WangLandau` | off | build the weight function `W(lambda bin)` in the equilibration (absent: no bias) |
 | `WangLandau.Modification`, `Reduction`, `Flatness` | 0.1, 4, 0.2 | Brick `Fmod`, `Fred`, `Flatc` |
-| `Fractionals` | required | the groups: `Type`, `Component` (`NVT`) or `Reaction` (1-based, `Reaction`), `Box` (1; a group stays in its box), `LambdaBins` (50), `MaximumLambdaChange` (0.1) |
-
-| `Type` | Ensembles | Swap (`lambda < SwapSwitch`) | Identity change (`lambda > ChangeSwitch`) |
-|--------|-----------|------------------------------|-------------------------------------------|
-| `NVT` | NVT, NPT | reinsertion at a random position, `exp(-beta dU)` | with a random whole molecule of the box, `exp(-beta dU)` |
-| `Reaction` | every MonteCarlo | reactants replaced by products at random positions (or back), `exp(-beta dU + dW + sum_new (ln V + LnQ) - sum_old (ln V + LnQ))` | the group becomes whole, random whole molecules of the other side fractional, `prod_s N_s! / (N_s + n_old,s - n_new,s)! exp(-beta dU + dW)` |
+| `Fractionals` | required | the groups: `Component` (required), `LambdaBins` (50), `MaximumLambdaChange` (0.1) |
 
 The lambda move is accepted with `exp(-beta dU + W(new) - W(old))`. The
 Wang-Landau scheme lowers `W` by the modification at the group's state
 after every CFC move of the equilibration. Once per cycle it checks the
-histogram over the steps the group visits. When the spread is below
+histogram of the group. When the spread is below
 `WangLandau.Flatness` times the mean, it shifts `W` to a zero minimum,
 keeps these weights and divides the modification by
 `WangLandau.Reduction`. The production keeps the weights of the last flat
@@ -372,12 +320,12 @@ histogram (zero when none was flat).
 weighted by `exp(-sum W)` over the groups' states, which undoes the bias
 of the weights (Brick `update_averages.f`). The `samples` rows and the
 stdout block averages are not weighted. The tables `lambda` and `cfc`
-(see [outputs](#outputs)) give `p(lambda)` and the chemical potentials
+(see [outputs](#outputs)) give `p(lambda)` and the chemical potential
 from `p(1) / p(0)`.
 
-Not ported: the GCMC fractional groups (`GCMC_lambdamove.f`, no MuVT
-ensemble on this branch), interpolated weight functions, weight
-functions read from a file, `dU/dlambda`, charges.
+Not ported: the GCMC, Gibbs and reaction fractional groups,
+interpolated weight functions, weight functions read from a file,
+`dU/dlambda`, charges.
 
 **Validation.**
 
@@ -414,11 +362,6 @@ functions read from a file, `dU/dlambda`, charges.
   -589.7(9) K.
 - *NVT argon (150 K, 200 atoms, 5 seeds).* The CFC `mu_excess`
   is -202.9 +/- 3 K, against Widom's -203.4 K.
-- *Reaction groups.* They reproduce the NO2/N2O4 composition of the
-  plain reaction move.
-
-The reaction `sum_nu_mu_K` of the `cfc` table is noisy (tens
-of K per run) and carries a finite-size offset.
 
 ### NEMD
 
@@ -527,12 +470,12 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | File | Content |
 |------|---------|
 | `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `potential_energy_per_particle_box<k>_K`, then (MD) `kinetic_energy_per_particle_box<k>_K`, `total_energy_per_particle_box<k>_K` and `conserved_energy_per_particle_box<k>_K`, then `virial_per_particle_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
-| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `potential_energy_per_particle_K`, `virial_per_particle_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle), then (MD) `kinetic_energy_per_particle_K`, `total_energy_per_particle_K`, `conserved_energy_per_particle_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K` (with `-kT LnQ`), `mu_excess_<name>_K`, `mu_ideal_<name>_K`, then `sum_nu_mu_reaction<r>_K` per reaction) |
+| `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `potential_energy_per_particle_K`, `virial_per_particle_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle), then (MD) `kinetic_energy_per_particle_K`, `total_energy_per_particle_K`, `conserved_energy_per_particle_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
-| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`, the grid Brick-CFCMC writes), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per step |
-| `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess - kT LnQ` (`NVT`); `mu_reactants_K`, `mu_products_K` (`-kT ln<prod V^n N! / (N + n)!> - kT sum n LnQ - kT ln(p(1) / p(0))` per side) and `sum_nu_mu_K` (`Reaction`) |
+| `lambda.<stage>.csv` | CFC: per `fractional`, `box` and `bin`: `lambda` (`bin / (bins - 1)`, the grid Brick-CFCMC writes), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized over the bins |
+| `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess` |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
@@ -552,8 +495,8 @@ completed cycles in 5 blocks with their uncertainty.
 Every column is named the same way in the CSV header, the HDF5 dataset
 and the stdout report: lowercase words, the unit last (`pressure_Pa`,
 `density_kg_per_m3`; lengths before times, `K_per_A2_fs`). Boxes and
-fractional groups count from 1 (`box1`, `fractional` 1); bins, slabs and
-reaction steps from 0. The CSV values are rounded to six digits; `output.h5`
+fractional groups count from 1 (`box1`, `fractional` 1); bins and slabs
+from 0. The CSV values are rounded to six digits; `output.h5`
 holds the exact numbers:
 
 ```text
@@ -678,7 +621,7 @@ than a stored number:
   pair energy (`B3` from the bipolar-coordinate integral, checked on
   hard spheres; McQuarrie, Ch. 12). The Widom insertions there give
   `beta mu_ex = 2 B2 rho + 3/2 B3 rho^2`. The ideal-gas limits: the NPT
-  volume, the Gibbs splits, the reaction equilibrium, Widom and `g(r) =
+  volume, the Gibbs splits, Widom and `g(r) =
   1`.
 - *Dynamics.* Velocity Verlet conserves the energy for every potential
   with forces and a mixture, with an error second order in the time
@@ -753,7 +696,7 @@ src/
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD), fractional.rs the CFC fractional molecules
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
-├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow, reaction.rs the reaction move, cfc/ the CFC moves); accept.rs the Metropolis test (accept.f)
+├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow, cfc/ the CFC moves); accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram, cfc (p(lambda)); emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
@@ -776,8 +719,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   coordination, force), its running energy, its forces (MD), its neighbor
   lists and the moves within it; the `Ensemble` holds the boxes, the
   components, the temperature, the RNG, whether the run is molecular
-  dynamics, the moves between boxes, the reactions with the
-  `LnQ` of every component, and the CFC fractional groups (their
+  dynamics, the moves between boxes and the CFC fractional groups (their
   `lambda` and Wang-Landau weights; the fractional molecules of a box
   sit in `System::fractional`, apart from the whole ones).
 - **Potentials.** Every potential is a parameter struct and a
@@ -816,9 +758,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   full scan, whichever is valid and pays (capped by `NeighborList.MaxWalkLevel`). The
   lists are derived state: a skin keeps them valid across trial moves,
   accepted moves and volume changes spend its budget, Gibbs swaps
-  and accepted reactions update the grid in O(1) (a reaction computes
-  its energy change from probes and pair corrections without touching
-  the box, so a rejected one keeps the list), and a list whose sphere covers too
+  update the grid in O(1), and a list whose sphere covers too
   much of the box is not built. The start and end energy checks use the
   full scan.
 - **Positions.** A position is stored as a 64-bit fixed-point fraction
@@ -842,11 +782,6 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 
 ## TODO
 
-- The MuVT (grand-canonical) ensemble is temporarily parked as part of
-  the project: it lives on the `muvt` branch (insertions and removals
-  at the component fugacities, `src/moves/swap.rs`) and returns to
-  `main` once the core is settled. The GCMC fractional groups of the
-  CFC moves (`GCMC_lambdamove.f`) come with it.
 - SIMD for the pair loops (the full scans and the list gather).
 - Parallel sampling (radial, Widom) with rayon: random numbers drawn
   serially first, fixed-order reductions, so runs stay reproducible.

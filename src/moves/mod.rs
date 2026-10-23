@@ -13,12 +13,11 @@
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
-//! | reaction            | a random box  | `reaction.rs`            | `reaction.f` (Polat et al. 2024) |
 //! | CFC lambda, hybrid  | a fractional group | `cfc/`     | Brick-CFCMC `lambdamove.f`, `*_hybrid.f` |
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
-//! and the reactions in the `Ensemble`, the CFC moves in their
+//! in the `Ensemble`, the CFC moves in their
 //! `Fractional` group. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
@@ -33,7 +32,6 @@ pub mod cfc;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
 pub mod hybrid_mc;
-pub mod reaction;
 pub mod regrow;
 pub mod translation;
 pub mod volume_change;
@@ -47,7 +45,7 @@ pub const MIN_TRIALS: u64 = 5000;
 /// displacement per axis in Angstrom (translation, CFC translation),
 /// the volume change in Angstrom^3 (volume and Gibbs volume changes),
 /// the time step in fs (hybrid MC) and the lambda change (CFC lambda).
-/// The regrow, the swaps, the reactions and the CFC swap and change
+/// The regrow, the swaps and the CFC swap and change
 /// moves have no step (0).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrialMove {
@@ -146,9 +144,6 @@ pub enum Move {
     GibbsVolumeChange,
     /// A particle moved to the other box (Gibbs).
     GibbsSwap,
-    /// Reaction `r` of `Ensemble::reactions`, forward or reverse, in a
-    /// random box.
-    Reaction(usize),
     /// The lambda move of a random fractional group (CFC).
     CfcLambda,
     /// The hybrid move (swap or identity change) of a random fractional
@@ -159,7 +154,7 @@ pub enum Move {
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
     /// the volume changes, the hybrid MC moves, the Gibbs volume change,
-    /// the Gibbs swap, the translations, the regrows, the reactions,
+    /// the Gibbs swap, the translations, the regrows,
     /// then the CFC moves.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
@@ -175,12 +170,6 @@ impl Ensemble {
                 (Move::Translation, translation),
                 (Move::Regrow, regrow),
             ])
-            .chain(
-                self.reactions
-                    .iter()
-                    .enumerate()
-                    .map(|(r, reaction)| (Move::Reaction(r), reaction.trial.weight)),
-            )
             .chain(
                 [
                     (Move::CfcLambda, self.cfc.lambda_probability),
@@ -228,7 +217,6 @@ impl Ensemble {
             Move::VolumeChange(b) => self.volume_change(b),
             Move::GibbsVolumeChange => self.gibbs_volume_change(),
             Move::GibbsSwap => self.gibbs_swap(),
-            Move::Reaction(r) => self.reaction(r),
         }
     }
 
@@ -251,9 +239,6 @@ impl Ensemble {
         }
         self.gibbs_volume_change.reset_counts();
         self.gibbs_swap.reset_counts();
-        for reaction in &mut self.reactions {
-            reaction.trial.reset_counts();
-        }
         for f in &mut self.fractionals {
             f.lambda_move.reset_counts();
             f.swap.reset_counts();
@@ -332,7 +317,6 @@ mod tests {
                 Move::Regrow => counts[4] += 1,
                 other @ (Move::VolumeChange(_)
                 | Move::HybridMc(1..)
-                | Move::Reaction(_)
                 | Move::CfcLambda
                 | Move::CfcHybrid) => {
                     panic!("{other:?} has no weight")

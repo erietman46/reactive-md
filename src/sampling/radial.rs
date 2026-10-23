@@ -31,7 +31,7 @@ pub struct Radial {
     hist: Vec<f64>,
     /// The sum over the samples of the weight times `N (N - 1) / V`, the
     /// ideal-gas pair density of the sampled box: the normalization that
-    /// holds as N and V change (NPT, Gibbs, reactions).
+    /// holds as N and V change (NPT, Gibbs).
     norm: f64,
 }
 

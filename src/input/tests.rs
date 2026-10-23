@@ -882,15 +882,11 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
 }
 
 #[test]
-fn the_example_groups_and_box_shares_are_checked() {
-    // A Reaction group takes its molecules from its reaction; the Gibbs
-    // share of box 1 is a fraction.
-    let mut reaction: serde_json::Value =
-        serde_json::from_str(include_str!("../../examples/cfc-reaction.json")).unwrap();
-    reaction["CFC"]["Fractionals"][0]["Component"] = serde_json::json!("NO2");
+fn the_gibbs_box_share_is_checked() {
+    // The Gibbs share of box 1 is a fraction, and only Gibbs has it.
     expect_error(
-        &reaction.to_string(),
-        "Error Component !!! A Reaction group takes its molecules from its reaction",
+        &nvt_with(r#"{ "InitialBox1Fraction": 0.9 }"#),
+        "Error InitialBox1Fraction !!! Only the Gibbs ensemble",
     );
     let mut gibbs: serde_json::Value =
         serde_json::from_str(include_str!("../../examples/gibbs.json")).unwrap();
@@ -901,75 +897,10 @@ fn the_example_groups_and_box_shares_are_checked() {
     );
 }
 
-/// `NVT` with two components and the reaction 2 A <-> B.
-const REACTIVE: &str = r#"{
-    "Reactions": { "Probability": 0.1, "List": [ { "Stoichiometry": { "A": -2, "B": 1 } } ] },
-    "Components": [
-        { "Name": "A", "CreateNumberOfMolecules": 20, "LnQ": 1.0 },
-        { "Name": "B", "CreateNumberOfMolecules": 10, "LnQ": 3.0 }
-    ]
-}"#;
-
-#[test]
-fn reactions_are_built_in_component_order_and_checked() {
-    let s = settings(&nvt_with(REACTIVE));
-    let ens = crate::simulation::build_ensemble(&s, 1);
-    assert_eq!(ens.ln_q, vec![1.0, 3.0]);
-    assert_eq!(ens.reactions.len(), 1);
-    assert_eq!(ens.reactions[0].stoichiometry, vec![-2, 1]);
-    assert_eq!(ens.reactions[0].trial.weight, 0.1);
-    let record = s.input.record(1);
-    assert!(record.contains("\"Reactions\"") && record.contains("Stoichiometry"));
-
-    for (patch, needle) in [
-        (
-            r#"{ "Reactions": { "List": [ { "Stoichiometry": { "A": -2, "C": 1 } } ] } }"#,
-            "Error Stoichiometry !!! 'C' is no component",
-        ),
-        (
-            r#"{ "Reactions": { "List": [ { "Stoichiometry": { "A": -2, "B": -1 } } ] } }"#,
-            "Error Stoichiometry !!! A reaction needs a reactant",
-        ),
-        (
-            r#"{ "Components": [ {}, { "LnQ": null } ] }"#,
-            "Error LnQ !!! 'B' takes part in a reaction",
-        ),
-        (
-            r#"{ "Reactions": { "Probability": -1.0 } }"#,
-            "Error Reactions.Probability !!!",
-        ),
-    ] {
-        let mut input: serde_json::Value = serde_json::from_str(&nvt_with(REACTIVE)).unwrap();
-        merge(&mut input, &serde_json::from_str(patch).unwrap());
-        // `null` drops the key (an absent LnQ).
-        if let Some(c) = input["Components"][1].as_object_mut()
-            && c.get("LnQ").is_some_and(serde_json::Value::is_null)
-        {
-            c.remove("LnQ");
-        }
-        // A replaced map keeps the keys of the original: rebuild it.
-        if let Some(nu) =
-            serde_json::from_str::<serde_json::Value>(patch).unwrap()["Reactions"]["List"][0]
-                .get("Stoichiometry")
-        {
-            input["Reactions"]["List"][0]["Stoichiometry"] = nu.clone();
-        }
-        expect_error(&input.to_string(), needle);
-    }
-    expect_error(
-        &nvt_with(r#"{ "InitialBox1Fraction": 0.9 }"#),
-        "Error InitialBox1Fraction !!! Only the Gibbs ensemble",
-    );
-    expect_error(
-        &nvt_with(r#"{ "Reactions": { "List": [] } }"#),
-        "Error Reactions.List !!! The reaction move needs at least one reaction",
-    );
-}
-
-/// `NVT` with a CFC block of one NVT fractional group of `LJ`.
+/// `NVT` with a CFC block of one fractional group of `LJ`.
 const CFC: &str = r#"{
     "CFC": { "Lambda": { "Probability": 1.0 }, "SwapChange": { "Probability": 1.0 }, "WangLandau": {},
-             "Fractionals": [ { "Type": "NVT", "Component": "LJ" } ] }
+             "Fractionals": [ { "Component": "LJ" } ] }
 }"#;
 
 #[test]
@@ -979,8 +910,8 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
     assert_eq!(ens.fractionals.len(), 1);
     let f = &ens.fractionals[0];
     assert_eq!(
-        (f.kind, f.box_, f.bins, f.lambda_move.max_step),
-        (crate::moves::cfc::FractionalKind::Nvt(0), 0, 50, 0.1)
+        (f.species, f.box_, f.bins, f.lambda_move.max_step),
+        (0, 0, 50, 0.1)
     );
     assert_eq!((ens.cfc.swap_switch, ens.cfc.change_switch), (0.3, 0.7));
     assert!(matches!(
@@ -991,27 +922,15 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
     for (patch, needle) in [
         (
             r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "Translation": { "MaximumDisplacement": 0.5 } } ] }"#,
-            "Error Type !!! NVT fractional groups run in NVT and NPT, not in the Gibbs ensemble",
+            "Error CFC !!! The fractional groups run in NVT and NPT, not in the Gibbs ensemble",
         ),
         (
             r#"{ "CFC": { "Fractionals": [ { "Component": "Xe" } ] } }"#,
             "Error Component !!! 'Xe' is no component",
         ),
         (
-            r#"{ "CFC": { "Fractionals": [ { "Box": 2 } ] } }"#,
-            "Error Box !!! Box 2 of a fractional group does not exist",
-        ),
-        (
-            r#"{ "CFC": { "Fractionals": [ { "Box": 0 } ] } }"#,
-            "Error Box !!! Box 0 of a fractional group does not exist",
-        ),
-        (
             r#"{ "CFC": { "WangLandau": { "Flatness": 1.5 } } }"#,
             "Error WangLandau.Flatness !!! Must lie in (0, 1]",
-        ),
-        (
-            r#"{ "CFC": { "Fractionals": [ { "Reaction": 1 } ] } }"#,
-            "Error Reaction !!! Only a Reaction group has a reaction",
         ),
         (
             r#"{ "CFC": { "Fractionals": [ { "LambdaBins": 2 } ] } }"#,
@@ -1034,10 +953,6 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
             "Error WangLandau.Reduction !!! At least 1",
         ),
         (
-            r#"{ "CFC": { "Fractionals": [ { "Type": "Reaction", "Component": null } ] } }"#,
-            "Error Reaction !!! A Reaction group needs the number of one of Reactions",
-        ),
-        (
             r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
             "Error HybridMC !!! The hybrid move has no forces of fractional molecules",
         ),
@@ -1048,10 +963,6 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
     ] {
         let mut input: serde_json::Value = serde_json::from_str(&nvt_with(CFC)).unwrap();
         merge(&mut input, &serde_json::from_str(patch).unwrap());
-        // `null` drops the key.
-        if let Some(f) = input["CFC"]["Fractionals"][0].as_object_mut() {
-            f.retain(|_, v| !v.is_null());
-        }
         expect_error(&input.to_string(), needle);
     }
 }

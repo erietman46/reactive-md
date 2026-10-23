@@ -23,13 +23,12 @@ pub mod init;
 pub mod report;
 pub mod status;
 
-use crate::input::{FractionalType, Settings, SimulationInput};
+use crate::input::{Settings, SimulationInput};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
-use crate::moves::cfc::{Cfc, Fractional, FractionalKind, WangLandau, WangLandauState};
-use crate::moves::reaction::Reaction;
+use crate::moves::cfc::{Cfc, Fractional, WangLandau, WangLandauState};
 use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::Samplers;
@@ -51,7 +50,7 @@ fn time_seed() -> u32 {
 /// # Panics
 ///
 /// On settings that did not pass `SimulationInput::validate` (a CFC
-/// group of an unknown component or reaction).
+/// group of an unknown component).
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
@@ -82,21 +81,6 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         input.gibbs_volume_change.map_or(0.0, |v| v.maximum_change),
     );
     ens.gibbs_swap = TrialMove::new(input.gibbs_swap.map_or(0.0, |g| g.probability), 0.0);
-    ens.ln_q = input
-        .components
-        .iter()
-        .map(|c| c.ln_q.unwrap_or(0.0))
-        .collect();
-    if let Some(reactions) = &input.reactions {
-        ens.reactions = reactions
-            .list
-            .iter()
-            .map(|r| Reaction {
-                stoichiometry: input.stoichiometry(r),
-                trial: TrialMove::new(reactions.probability / reactions.list.len() as f64, 0.0),
-            })
-            .collect();
-    }
     if let Some(cfc) = &input.cfc {
         // Without equilibration cycles the weights stay 0.
         let wang_landau = match cfc.wang_landau {
@@ -116,26 +100,18 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             change_switch: swap_change.map_or(1.0, |s| s.change_switch),
             wang_landau,
         };
-        let species = |name: &Option<String>| {
-            input
-                .components
-                .iter()
-                .position(|c| Some(&c.name) == name.as_ref())
-                .expect("a validated component")
-        };
         ens.fractionals = cfc
             .fractionals
             .iter()
             .map(|f| {
-                let kind = match f.kind {
-                    FractionalType::Nvt => FractionalKind::Nvt(species(&f.component)),
-                    FractionalType::Reaction => {
-                        FractionalKind::Reaction(f.reaction.expect("a validated reaction") - 1)
-                    }
-                };
+                let species = input
+                    .components
+                    .iter()
+                    .position(|c| c.name == f.component)
+                    .expect("a validated component");
                 Fractional::new(
-                    kind,
-                    f.box_ - 1,
+                    species,
+                    0,
                     f.lambda_bins,
                     f.maximum_lambda_change,
                     cfc.wang_landau.map_or(0.0, |wl| wl.modification),
@@ -504,8 +480,8 @@ struct Checkpoint {
     /// Per box the energy the thermostat removed and the fractional
     /// molecules.
     boxes: Vec<(f64, Vec<FracParticle>)>,
-    /// Per fractional group its box, reaction step and scale.
-    groups: Vec<(usize, usize, f64)>,
+    /// Per fractional group its fractional parameter.
+    groups: Vec<f64>,
 }
 
 impl Checkpoint {
@@ -518,11 +494,7 @@ impl Checkpoint {
                 .iter()
                 .map(|s| (s.thermostat_removed, s.fractional.clone()))
                 .collect(),
-            groups: ens
-                .fractionals
-                .iter()
-                .map(|f| (f.box_, f.step, f.lambda))
-                .collect(),
+            groups: ens.fractionals.iter().map(|f| f.lambda).collect(),
         }
     }
 
@@ -536,15 +508,15 @@ impl Checkpoint {
             fractional.clone_from(&sys.fractional);
         }
         for (group, f) in self.groups.iter_mut().zip(&ens.fractionals) {
-            *group = (f.box_, f.step, f.lambda);
+            *group = f.lambda;
         }
     }
 
     /// Put the state back into `ens`, with fresh energies, coordination
     /// numbers and virials, and lists to rebuild.
     fn restore(&self, ens: &mut Ensemble) {
-        for (f, &(box_, step, lambda)) in ens.fractionals.iter_mut().zip(&self.groups) {
-            (f.box_, f.step, f.lambda) = (box_, step, lambda);
+        for (f, &lambda) in ens.fractionals.iter_mut().zip(&self.groups) {
+            f.lambda = lambda;
         }
         let boxes = self.configuration.boxes.iter().zip(&self.boxes);
         for (((length, particles), (removed, fractional)), sys) in boxes.zip(&mut ens.systems) {
@@ -913,7 +885,7 @@ mod tests {
         // fractional molecule: the rollback puts both back.
         use crate::system::testing::ensemble;
         let mut ens = ensemble(&[lj()], &[&[4]], 8.0, 1.0, 1);
-        ens.fractionals = vec![Fractional::new(FractionalKind::Nvt(0), 0, 10, 0.3, 0.0)];
+        ens.fractionals = vec![Fractional::new(0, 0, 10, 0.3, 0.0)];
         ens.init_fractionals();
         let checkpoint = Checkpoint::of(&ens);
         let (group, fractional) = (ens.fractionals[0].lambda, ens.systems[0].fractional.clone());

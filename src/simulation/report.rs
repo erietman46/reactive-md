@@ -198,9 +198,6 @@ fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
         &ens.gibbs_volume_change,
     ));
     moves.push(("gibbs_swap".into(), "all".into(), &ens.gibbs_swap));
-    for (r, reaction) in ens.reactions.iter().enumerate() {
-        moves.push((format!("reaction_{}", r + 1), "all".into(), &reaction.trial));
-    }
     for (g, f) in ens.fractionals.iter().enumerate() {
         let place = format!("frac{}", g + 1);
         moves.push(("cfc_lambda".into(), place.clone(), &f.lambda_move));

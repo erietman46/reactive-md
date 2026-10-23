@@ -1,6 +1,6 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "Brick-CFCMC EXAMPLES/NPT_Ensemble/Example_8_Partial_Molar_Properties in argon units: LJ fluid in NPT at T* = 2 (239.6 K), P* = 6.5 (272.3 MPa), 200 atoms, one NVT/NPT fractional group (Brick weights: 30 translations, 1 volume change, 30 lambda moves, 30 hybrid moves; switches 0.2/0.7, 30 lambda bins)",
+  "Description": "Brick-CFCMC EXAMPLES/NPT_Ensemble/Example_8_Partial_Molar_Properties in argon units: LJ fluid in NPT at T* = 2 (239.6 K), P* = 6.5 (272.3 MPa), 200 atoms, one fractional group (Brick weights: 30 translations, 1 volume change, 30 lambda moves, 30 hybrid moves; switches 0.2/0.7, 30 lambda bins)",
   "Ensemble": "NPT",
   "ExternalTemperature": 239.6,
   "NumberOfCycles": 50000,
@@ -23,9 +23,7 @@
     "WangLandau": { "Reduction": 4.0 },
     "Fractionals": [
       {
-        "Type": "NVT",
         "Component": "Ar",
-        "Box": 1,
         "LambdaBins": 30,
         "MaximumLambdaChange": 0.2
       }

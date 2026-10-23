@@ -34,7 +34,7 @@ fn every_example_runs() {
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert!(names.len() >= 20, "{names:?}");
+    assert!(names.len() >= 15, "{names:?}");
     std::thread::scope(|scope| {
         for name in &names {
             scope.spawn(move || {

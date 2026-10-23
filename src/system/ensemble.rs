@@ -7,7 +7,6 @@ use super::{Component, ParticleStore, System};
 use crate::input::RandomGenerator;
 use crate::moves::TrialMove;
 use crate::moves::cfc::{Cfc, Fractional};
-use crate::moves::reaction::Reaction;
 use crate::random::{Generator, select_int};
 
 /// The edges and the particles of every box: a copy of the
@@ -46,12 +45,6 @@ pub struct Ensemble {
     pub gibbs_volume_change: TrialMove,
     /// The particle swap between the boxes (Gibbs).
     pub gibbs_swap: TrialMove,
-    /// The reactions of the reaction move (`crate::moves::reaction`).
-    pub reactions: Vec<Reaction>,
-    /// `ln(q / Lambda^3)` of every component in `ln(1 / Angstrom^3)`:
-    /// the isolated-molecule partition function without its
-    /// translational part over the de Broglie volume (0 without one).
-    pub ln_q: Vec<f64>,
     /// The fractional groups of the CFC moves (`crate::moves::cfc`).
     pub fractionals: Vec<Fractional>,
     /// The settings of the CFC moves.
@@ -61,7 +54,7 @@ pub struct Ensemble {
 impl Ensemble {
     /// One empty box per entry of `box_lengths` (the edges along x, y
     /// and z) at temperature `temp`, MT19937 `seed`, species `components`;
-    /// no Gibbs moves and no reactions.
+    /// no Gibbs moves.
     pub fn new(
         box_lengths: &[[f64; 3]],
         temp: f64,
@@ -80,8 +73,6 @@ impl Ensemble {
             md: false,
             gibbs_volume_change: TrialMove::new(0.0, 0.0),
             gibbs_swap: TrialMove::new(0.0, 0.0),
-            reactions: Vec::new(),
-            ln_q: vec![0.0; components.len()],
             fractionals: Vec::new(),
             cfc: Cfc::default(),
         }

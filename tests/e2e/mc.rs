@@ -1,4 +1,4 @@
-//! Monte Carlo runs: every potential and ensemble, the reactions, the CFC
+//! Monte Carlo runs: every potential and ensemble, the CFC
 //! moves, the hybrid move, the step adjustment and the input errors.
 
 use super::*;
@@ -73,34 +73,11 @@ fn npt_and_gibbs_change_their_volumes() {
 }
 
 #[test]
-fn reactions_conserve_the_atoms_and_report_the_reaction_balance() {
-    let short = json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 20, "RandomSeed": 1,
-        "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] }, { "BoxLengths": [30.0, 30.0, 30.0] } ],
-        "Components": [ { "CreateNumberOfMolecules": 100 }, { "CreateNumberOfMolecules": 50 } ] });
-    let run = run("reaction", &example("reaction-gibbs.json", &short));
-    let (no2, n2o4) = (
-        run.report_row("particles_NO2"),
-        run.report_row("particles_N2O4"),
-    );
-    let dimers: f64 = n2o4.iter().sum();
-    assert_eq!(no2.iter().sum::<f64>() + 2.0 * dimers, 200.0);
-    assert!(dimers != 50.0, "the reactions changed the composition");
-    assert!(run.stdout.contains("reaction_1"), "{}", run.stdout);
-    let header = run.csv("widom.production.csv").0;
-    assert_eq!(header.last().unwrap(), "sum_nu_mu_reaction1_K");
-}
-
-#[test]
 fn cfc_runs_write_their_lambda_and_chemical_potential_tables() {
-    // The NO2/N2O4 example in the Gibbs ensemble, short, with a
-    // Reaction group per box.
+    // The P* = 1 Brick example, short, with 10 lambda bins.
     let patch = json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 3,
-        "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] }, { "BoxLengths": [30.0, 30.0, 30.0] } ],
-        "Components": [ { "CreateNumberOfMolecules": 60 }, { "CreateNumberOfMolecules": 30 } ],
-        "CFC": { "Lambda": { "Probability": 0.2 }, "SwapChange": { "Probability": 0.2 }, "WangLandau": {}, "Fractionals": [
-            { "Type": "Reaction", "Reaction": 1, "Box": 1, "LambdaBins": 10 },
-            { "Type": "Reaction", "Reaction": 1, "Box": 2, "LambdaBins": 10 } ] } });
-    let run = run("cfc", &example("reaction-gibbs.json", &patch));
+        "CFC": { "Fractionals": [ { "LambdaBins": 10 } ] } });
+    let run = run("cfc", &example("cfc-npt-lj.json", &patch));
     for row in ["cfc_lambda", "cfc_swap", "cfc_change"] {
         assert!(run.stdout.contains(row), "{row}\n{}", run.stdout);
     }
@@ -110,7 +87,6 @@ fn cfc_runs_write_their_lambda_and_chemical_potential_tables() {
         [
             "fractional",
             "box",
-            "step",
             "bin",
             "lambda",
             "weight",
@@ -118,11 +94,10 @@ fn cfc_runs_write_their_lambda_and_chemical_potential_tables() {
             "p"
         ]
     );
-    // Each Reaction group: 2 steps x 10 bins.
-    assert_eq!(rows.len(), 20 + 20);
+    assert_eq!(rows.len(), 10);
     let (header, rows) = run.csv("cfc.production.csv");
-    assert_eq!(header.last().unwrap(), "sum_nu_mu_K");
-    assert_eq!(rows.len(), 1 + 1);
+    assert_eq!(header, ["fractional", "box", "mu_excess_K", "mu_K"]);
+    assert_eq!(rows.len(), 1);
 }
 
 #[test]

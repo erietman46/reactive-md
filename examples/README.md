@@ -25,9 +25,7 @@ final coordinates and the stdout report (see the
 | [nvt-gas-regrow.json](nvt-gas-regrow.json) | MC NVT | supercritical argon gas: regrows, `NeighborList` (grid cap, skin), `RandomGenerator`, the radial distribution |
 | [kick-morse.json](kick-morse.json) | MC NVT | reactive NO2 with the KickMorse potential: bonds, the coordination penalty |
 | [kick-wf.json](kick-wf.json) | MC NVT | the same with the KickWF bond |
-| [reaction-gibbs.json](reaction-gibbs.json) | MC Gibbs | the reaction 2 NO2 <-> N2O4 combined with the Gibbs ensemble (Polat et al. 2024, system 1) |
-| [cfc-reaction.json](cfc-reaction.json) | MC NVT | the same reaction through a CFC reaction group with Wang-Landau weights |
-| [cfc-npt-lj.json](cfc-npt-lj.json) | MC NPT | Brick's LJ example at P* = 1 with tail corrections: an NVT/NPT fractional group |
+| [cfc-npt-lj.json](cfc-npt-lj.json) | MC NPT | Brick's LJ example at P* = 1 with tail corrections: a fractional group |
 | [cfc-npt-lj-dense.json](cfc-npt-lj-dense.json) | MC NPT | Brick's LJ example at P* = 6.5 |
 | [npt-methane.json](npt-methane.json) | MC NPT | Brick's liquid methane (TraPPE united atom) with tail corrections |
 | [md-nve.json](md-nve.json) | MD NVE | liquid argon, velocity Verlet |
@@ -64,8 +62,6 @@ which holds their standard errors and Brick's values.
 | nvt-gas-regrow | 159 kg/m^3, P = 98.74(16) bar, U/N = -58.5 K, mu_ex = -3.9(6) K; about 60% of the regrows accepted |
 | kick-morse | mean coordination 0.78(2), U/N = -5155 K |
 | kick-wf | mean coordination 0.720(5), U/N = -4393 K |
-| reaction-gibbs | vapour 174(6) NO2 and 172(12) N2O4, liquid 54(3) and 214(14); P = 58.5(10) and 58.6(17) bar (Polat et al.: 54.95 bar); `sum_nu_mu` = -1.6(31) and -7(8) K, 0 at chemical equilibrium |
-| cfc-reaction | 84(2) NO2 and 208(1) N2O4 from a start of 250 and 125; the plain reaction move on the same box gives 88(1) and 206(1) |
 | cfc-npt-lj | rho* = 0.4824; CFC mu_ex* = -0.66, Widom -0.639; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
 | cfc-npt-lj-dense | rho* = 0.8158; CFC mu_ex* = 6.96, Widom 6.98; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
 | npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
@@ -79,5 +75,4 @@ which holds their standard errors and Brick's values.
 
 The CFC examples of Brick are validated against Brick itself in the
 [CFC section](../README.md#continuous-fractional-component-cfc-moves) of
-the main README, and reaction-gibbs against Polat et al. in its
-[reactions section](../README.md#reactions).
+the main README.

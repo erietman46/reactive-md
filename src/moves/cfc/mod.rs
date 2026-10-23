@@ -1,24 +1,21 @@
 //! Port of the CFC moves of Brick-CFCMC (`FORTRAN_VLUGT_HENS/SOURCE`:
-//! `lambdamove.f`, `NVPT_hybrid.f`, `RXMC_hybrid.f`, `wang_landau.f`,
+//! `lambdamove.f`, `NVPT_hybrid.f`, `wang_landau.f`,
 //! `interactionlambda.f`): the continuous fractional component method.
-//! A fractional group - one molecule (`Nvt`) or the reactants or
-//! products of a reaction (`Reaction`) - stays in its box and interacts
-//! at the scale `lambda_LJ` of its fractional parameter `lambda`
-//! (`crate::energy::fractional`); its molecules live in
+//! A fractional group is one molecule of a species in a fixed box (NVT,
+//! NPT); it interacts at the scale `lambda_LJ` of its fractional
+//! parameter `lambda` (`crate::energy::fractional`) and lives in
 //! `System::fractional`, out of the whole molecules.
 //!
 //! | Move | `lambda` | Trial | Brick |
 //! |------|----------|-------|-------|
 //! | lambda | any | `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) | `lambdamove.f` |
-//! | hybrid, `Nvt` | `< SwapSwitch` | reinsertion at a random position | `NVPT_hybrid.f` |
-//! | hybrid, `Nvt` | `> ChangeSwitch` | identity change with a whole molecule of the box | `NVPT_hybrid.f` |
-//! | hybrid, `Reaction` | `< SwapSwitch` | reactants replaced by products (or back) at random positions | `RXMC_hybrid.f` |
-//! | hybrid, `Reaction` | `> ChangeSwitch` | identity change: the group becomes whole, whole molecules of the other side fractional | `RXMC_hybrid.f` |
+//! | hybrid | `< SwapSwitch` | reinsertion at a random position | `NVPT_hybrid.f` |
+//! | hybrid | `> ChangeSwitch` | identity change with a whole molecule of the box | `NVPT_hybrid.f` |
 //!
 //! `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins, 1 in the
 //! last, and `(lambda - 1/N) / (1 - 2/N)` in between
 //! (`interactionlambda.f` with `LambdaSwitch = (N - 1) / N`, the cap
-//! `read_topology.f` sets on `LambdaSwitch = 1`: Lennard-Jones only). A weight function `W(step, bin)`
+//! `read_topology.f` sets on `LambdaSwitch = 1`: Lennard-Jones only). A weight function `W(bin)`
 //! biases the moves towards a flat `p(lambda)`; the Wang-Landau scheme
 //! builds it in the equilibration (`W -= Fmod` at the state after every
 //! CFC move; once the histogram is flat, `Fmod /= Fred`), and the
@@ -38,16 +35,6 @@ use crate::system::{Ensemble, FracParticle, System, fixed_distance2};
 mod hybrid;
 mod lambda;
 mod wang_landau;
-
-/// The type of a fractional group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FractionalKind {
-    /// One molecule of a species in a fixed box (NVT/NPT).
-    Nvt(usize),
-    /// Reaction `r` of `Ensemble::reactions` in a fixed box: its
-    /// reactants (step 0) or its products (step 1).
-    Reaction(usize),
-}
 
 /// The settings of the Wang-Landau scheme (Brick `Fred`, `Flatc`); the
 /// modification itself (Brick `Fmod`) is the `modification` of every fractional
@@ -91,24 +78,18 @@ pub struct Cfc {
     pub wang_landau: WangLandauState,
 }
 
-/// The steps of a weight function: 0 or 1 (reactants, products), see
-/// [`Fractional::index`].
-const STEPS: usize = 2;
-
 /// One fractional group, its weight function and its move counts.
 #[derive(Debug, Clone)]
 pub struct Fractional {
-    /// The type of the group.
-    pub kind: FractionalKind,
+    /// The species of its molecule.
+    pub species: usize,
     /// The box it is in.
     pub box_: usize,
     /// The fractional parameter, in (0, 1).
     pub lambda: f64,
-    /// The reaction step (0 reactants, 1 products; 0 otherwise).
-    pub step: usize,
     /// The number of lambda bins of the weight function.
     pub bins: usize,
-    /// `W` per (step, bin), see [`Fractional::index`].
+    /// `W` per lambda bin.
     pub weight: Vec<f64>,
     /// The weights of the last flat histogram.
     weight_prev: Vec<f64>,
@@ -118,33 +99,32 @@ pub struct Fractional {
     modification: f64,
     /// The trials and the step of the lambda move.
     pub lambda_move: TrialMove,
-    /// The trials of the hybrid swaps (reinsertion, box swap, reaction
-    /// swap).
+    /// The trials of the hybrid reinsertions.
     pub swap: TrialMove,
     /// The trials of the hybrid identity changes.
     pub change: TrialMove,
 }
 
 impl Fractional {
-    /// A group of `kind` in box `box_` with `bins` lambda bins, lambda
-    /// steps up to `max_lambda_change` and the Wang-Landau modification
-    /// `modification`; lambda in its first bin (`lambda_LJ = 0`).
+    /// A group of a molecule of `species` in box `box_` with `bins`
+    /// lambda bins, lambda steps up to `max_lambda_change` and the
+    /// Wang-Landau modification `modification`; lambda in its first bin
+    /// (`lambda_LJ = 0`).
     pub fn new(
-        kind: FractionalKind,
+        species: usize,
         box_: usize,
         bins: usize,
         max_lambda_change: f64,
         modification: f64,
     ) -> Fractional {
         Fractional {
-            kind,
+            species,
             box_,
             lambda: 0.5 / bins as f64,
-            step: 0,
             bins,
-            weight: vec![0.0; STEPS * bins],
-            weight_prev: vec![0.0; STEPS * bins],
-            histogram: vec![0.0; STEPS * bins],
+            weight: vec![0.0; bins],
+            weight_prev: vec![0.0; bins],
+            histogram: vec![0.0; bins],
             modification,
             // These count the trials and hold the lambda step; their
             // `weight` is not read: the CFC settings
@@ -161,14 +141,9 @@ impl Fractional {
         ((lambda * self.bins as f64) as usize).min(self.bins - 1)
     }
 
-    /// The position of (step, bin) in the weights and histograms.
-    pub fn index(&self, step: usize, bin: usize) -> usize {
-        step * self.bins + bin
-    }
-
-    /// The weight at `lambda` and step `step`.
-    pub fn w(&self, step: usize, lambda: f64) -> f64 {
-        self.weight[self.index(step, self.bin(lambda))]
+    /// The weight at `lambda`.
+    pub fn w(&self, lambda: f64) -> f64 {
+        self.weight[self.bin(lambda)]
     }
 
     /// The interaction scale `lambda_LJ` of `lambda`: 0 in the first
@@ -178,14 +153,6 @@ impl Fractional {
     pub fn lambda_lj(&self, lambda: f64) -> f64 {
         let n = self.bins as f64;
         ((lambda * n - 1.0) / (n - 2.0)).clamp(0.0, 1.0)
-    }
-
-    /// The steps of the weight function it visits.
-    pub fn steps(&self) -> &'static [usize] {
-        match self.kind {
-            FractionalKind::Nvt(_) => &[0],
-            FractionalKind::Reaction(_) => &[0, 1],
-        }
     }
 }
 
@@ -288,86 +255,49 @@ fn sites_tail(sys: &System, old: &[Site], new: &[Site]) -> (f64, f64) {
 }
 
 impl Ensemble {
-    /// The species of the molecules of fractional group `g` at reaction
-    /// step `step`, one entry per molecule.
-    fn group_species(&self, g: usize, step: usize) -> Vec<usize> {
-        match self.fractionals[g].kind {
-            FractionalKind::Nvt(s) => vec![s],
-            FractionalKind::Reaction(r) => self.reactions[r].side_species(step),
-        }
-    }
-
-    /// The indices of the molecules of group `g` in its box's
+    /// The index of the molecule of group `g` in its box's
     /// `fractional`.
-    fn members(&self, g: usize) -> Vec<usize> {
+    fn member(&self, g: usize) -> usize {
         let b = self.fractionals[g].box_;
-        (0..self.systems[b].fractional.len())
-            .filter(|&k| self.systems[b].fractional[k].group == g)
-            .collect()
+        self.systems[b]
+            .fractional
+            .iter()
+            .position(|f| f.group == g)
+            .expect("every group has its molecule")
     }
 
-    /// The sites of the molecules of group `g` at scale `lambda`.
-    fn member_sites(&self, g: usize, lambda: f64) -> Vec<Site> {
+    /// The site of the molecule of group `g` at scale `lambda`.
+    fn member_site(&self, g: usize, lambda: f64) -> Site {
         let sys = &self.systems[self.fractionals[g].box_];
-        self.members(g)
-            .into_iter()
-            .map(|k| Site::fractional(sys, k, lambda))
-            .collect()
-    }
-
-    /// One distinct random whole particle of every entry of `species` in
-    /// box `b`, or `None` when the box has too few.
-    pub(crate) fn pick_wholes(&mut self, b: usize, species: &[usize]) -> Option<Vec<usize>> {
-        let mut picked = Vec::with_capacity(species.len());
-        for &s in species {
-            let candidates: Vec<usize> = (0..self.systems[b].npart())
-                .filter(|&i| {
-                    self.systems[b].particles.get(i).species() == s && !picked.contains(&i)
-                })
-                .collect();
-            if candidates.is_empty() {
-                return None;
-            }
-            picked.push(candidates[select_int(&mut self.rng, candidates.len())]);
-        }
-        Some(picked)
+        Site::fractional(sys, self.member(g), lambda)
     }
 
     /// Set the fractional parameter of group `g` (and the scale of its
-    /// molecules).
+    /// molecule).
     fn set_lambda(&mut self, g: usize, lambda: f64) {
         self.fractionals[g].lambda = lambda;
         let scale = self.fractionals[g].lambda_lj(lambda);
-        let b = self.fractionals[g].box_;
-        for f in &mut self.systems[b].fractional {
-            if f.group == g {
-                f.lambda = scale;
-            }
-        }
+        let (b, k) = (self.fractionals[g].box_, self.member(g));
+        self.systems[b].fractional[k].lambda = scale;
     }
 
-    /// Place the fractional groups: a reaction group draws its step,
-    /// every molecule a random position in the group's box, lambda in
-    /// its first bin (no interaction). Brick `initialize.f`.
+    /// Place the fractional groups: every molecule at a random position
+    /// in its group's box, lambda in its first bin (no interaction).
+    /// Brick `initialize.f`.
     pub fn init_fractionals(&mut self) {
         for sys in &mut self.systems {
             sys.fractional.clear();
         }
         for g in 0..self.fractionals.len() {
-            if matches!(self.fractionals[g].kind, FractionalKind::Reaction(_)) {
-                self.fractionals[g].step = select_int(&mut self.rng, 2);
-            }
             let f = &self.fractionals[g];
-            let (b, step, lambda) = (f.box_, f.step, f.lambda);
-            for s in self.group_species(g, step) {
-                let position = self.random_position(b);
-                let particle = self.components[s].make_particle(position, s);
-                self.systems[b].fractional.push(FracParticle {
-                    particle,
-                    group: g,
-                    lambda: 0.0,
-                });
-            }
+            let (b, s, lambda) = (f.box_, f.species, f.lambda);
+            let position = self.random_position(b);
+            let particle = self.components[s].make_particle(position, s);
+            self.systems[b].fractional.push(FracParticle {
+                particle,
+                group: g,
+                lambda: 0.0,
+            });
             self.set_lambda(g, lambda);
         }
     }

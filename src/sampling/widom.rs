@@ -29,10 +29,8 @@ impl Widom {
 
     /// Two rows per box, `statistic` `mean` (the stage) and `std` (its
     /// standard error over the blocks): `box`, then per component
-    /// `mu_<name>_K` (the chemical potential: ideal plus excess minus
-    /// `kT LnQ`), `mu_excess_<name>_K` and `mu_ideal_<name>_K`, then per
-    /// reaction `sum_nu_mu_reaction<r>_K`, `sum_i nu_i mu_i` (0 at
-    /// chemical equilibrium).
+    /// `mu_<name>_K` (the chemical potential: ideal plus excess),
+    /// `mu_excess_<name>_K` and `mu_ideal_<name>_K`.
     pub fn table(&self, ens: &Ensemble) -> Table {
         let mut names = vec!["box".to_string()];
         for c in &ens.components {
@@ -40,32 +38,18 @@ impl Widom {
                 names.push(format!("{part}_{}_K", c.name));
             }
         }
-        for r in 1..=ens.reactions.len() {
-            names.push(format!("sum_nu_mu_reaction{r}_K"));
-        }
         let kt = 1.0 / ens.beta;
         box_statistics_table(&names, &self.blocks, |_, sums| {
             let volume = sums[0];
-            let mut values: Vec<f64> = sums[1..]
+            sums[1..]
                 .chunks(3)
-                .zip(&ens.ln_q)
-                .flat_map(|(species, ln_q)| {
+                .flat_map(|species| {
                     let [weights, insertions, npart] = [species[0], species[1], species[2]];
                     let mu = -kt * (weights / insertions).ln();
                     let ideal = kt * (npart / volume).ln();
-                    [mu - kt * ln_q, mu - ideal, ideal]
+                    [mu, mu - ideal, ideal]
                 })
-                .collect();
-            for reaction in &ens.reactions {
-                let sum = reaction
-                    .stoichiometry
-                    .iter()
-                    .enumerate()
-                    .map(|(s, &nu)| f64::from(nu) * values[3 * s])
-                    .sum();
-                values.push(sum);
-            }
-            values
+                .collect()
         })
     }
 }

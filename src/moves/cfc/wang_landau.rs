@@ -15,7 +15,7 @@ impl Ensemble {
         {
             return 1.0;
         }
-        let w: f64 = self.fractionals.iter().map(|f| f.w(f.step, f.lambda)).sum();
+        let w: f64 = self.fractionals.iter().map(|f| f.w(f.lambda)).sum();
         (-w).exp()
     }
 
@@ -30,14 +30,14 @@ impl Ensemble {
         if f.modification < 1e-6 {
             return;
         }
-        let i = f.index(f.step, f.bin(f.lambda));
+        let i = f.bin(f.lambda);
         f.weight[i] -= f.modification;
         f.histogram[i] += 1.0;
     }
 
     /// The Wang-Landau flatness check, once per equilibration cycle
     /// (`Wang_Landau_Check_For_Flatness`): a histogram whose spread is
-    /// below `Flatness` times its mean over the visited steps shifts
+    /// below `Flatness` times its mean shifts
     /// its weights to a zero minimum, keeps them as the last flat
     /// weights, divides `Fmod` by `Fred` and starts again.
     pub fn wang_landau_check(&mut self) {
@@ -45,13 +45,7 @@ impl Ensemble {
             return;
         };
         for f in &mut self.fractionals {
-            let indices: Vec<usize> = f
-                .steps()
-                .iter()
-                .flat_map(|&step| (0..f.bins).map(move |bin| (step, bin)))
-                .map(|(step, bin)| f.index(step, bin))
-                .collect();
-            let h: Vec<f64> = indices.iter().map(|&i| f.histogram[i]).collect();
+            let h = &f.histogram;
             let (min, max) = h
                 .iter()
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
@@ -59,15 +53,12 @@ impl Ensemble {
                 });
             let mean = h.iter().sum::<f64>() / h.len() as f64;
             if mean > 0.0 && max - min < wl.flatness * mean {
-                let wmin = indices
-                    .iter()
-                    .map(|&i| f.weight[i])
-                    .fold(f64::INFINITY, f64::min);
-                for &i in &indices {
-                    f.weight[i] -= wmin;
-                    f.weight_prev[i] = f.weight[i];
-                    f.histogram[i] = 0.0;
+                let wmin = f.weight.iter().copied().fold(f64::INFINITY, f64::min);
+                for w in &mut f.weight {
+                    *w -= wmin;
                 }
+                f.weight_prev.clone_from(&f.weight);
+                f.histogram.fill(0.0);
                 f.modification /= wl.reduction;
             }
         }

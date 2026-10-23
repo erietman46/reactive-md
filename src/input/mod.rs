@@ -14,9 +14,7 @@ mod enums;
 mod forcefield;
 
 pub(crate) use enums::input_enum;
-pub use enums::{
-    EnsembleKind, FractionalType, OutputFormat, PotentialKind, RandomGenerator, SimulationType,
-};
+pub use enums::{EnsembleKind, OutputFormat, PotentialKind, RandomGenerator, SimulationType};
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
@@ -175,14 +173,6 @@ pub struct SimulationInput {
     /// The swap of a particle from one box to the other (Gibbs only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gibbs_swap: Option<WeightInput>,
-    /// The reaction move (MonteCarlo, every ensemble): one of the
-    /// reactions, picked uniformly, runs forward or reverse in a random
-    /// box - its reactants removed, its products inserted at random
-    /// positions (the reaction ensemble; Polat et al., Fluid Phase
-    /// Equilib. 582, 114084, 2024). Every component taking part needs
-    /// its `LnQ`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reactions: Option<ReactionsInput>,
     /// The continuous fractional component (CFC) moves of Brick-CFCMC
     /// (MonteCarlo, Lennard-Jones). Absent: none.
     #[serde(default, rename = "CFC", skip_serializing_if = "Option::is_none")]
@@ -478,7 +468,7 @@ impl NemdInput {
 
 /// One box and the trial moves within it. A move runs when its block
 /// is present; the `Probability` of every move (all boxes, the Gibbs
-/// moves, the reactions and the CFC moves) is a relative weight,
+/// moves and the CFC moves) is a relative weight,
 /// normalized by their sum.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
@@ -561,17 +551,6 @@ pub struct VolumeChangeInput {
     pub maximum_change: f64,
 }
 
-/// The reaction move and its reactions.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct ReactionsInput {
-    /// The relative weight of the reaction move. Default 1.
-    #[serde(default = "unit_weight")]
-    pub probability: f64,
-    /// The reactions (at least one).
-    pub list: Vec<ReactionInput>,
-}
-
 /// One particle species.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
@@ -591,15 +570,6 @@ pub struct ComponentInput {
     /// dimers (0 to 1); absent: the ideal monomer-dimer equilibrium.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_dimer_fraction: Option<f64>,
-    /// `ln(q / Lambda^3)` with `Lambda` in Angstrom: the logarithm of the
-    /// isolated-molecule partition function without its translational
-    /// part over the cubed de Broglie wavelength, at
-    /// `ExternalTemperature` (the `ln[Q]` of Polat et al.; e.g. NO2
-    /// `110983.613 / T + 16.403`, N2O4 `228591.177 / T + 23.218`).
-    /// Needed by the components of `Reactions`; the Widom chemical
-    /// potential includes `-kT LnQ`. Absent: 0.
-    #[serde(default, rename = "LnQ", skip_serializing_if = "Option::is_none")]
-    pub ln_q: Option<f64>,
     /// The pair potential; absent: Lennard-Jones with epsilon 1 K,
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
@@ -675,22 +645,13 @@ pub struct WangLandauInput {
     pub flatness: f64,
 }
 
-/// One fractional group of the CFC moves.
+/// One fractional group of the CFC moves: one molecule of a component
+/// in the box.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct FractionalInput {
-    /// `NVT` (NVT, NPT) or `Reaction` (every MonteCarlo ensemble).
-    #[serde(rename = "Type")]
-    pub kind: FractionalType,
-    /// The component of an `NVT` group (one molecule).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub component: Option<String>,
-    /// The reaction (1-based, of `Reactions`) of a `Reaction` group.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reaction: Option<usize>,
-    /// The box it starts in (1-based). Default 1.
-    #[serde(default = "one", rename = "Box")]
-    pub box_: usize,
+    /// The component of the fractional molecule.
+    pub component: String,
     /// The bins of lambda (at least 3): lambda_LJ is 0 in the first, 1
     /// in the last. Default 50.
     #[serde(default = "fifty")]
@@ -699,16 +660,6 @@ pub struct FractionalInput {
     /// 0.1.
     #[serde(default = "lambda_change")]
     pub maximum_lambda_change: f64,
-}
-
-/// One chemical reaction of the reaction move.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct ReactionInput {
-    /// The stoichiometric coefficient of every component taking part,
-    /// by name: reactants negative, products positive, e.g. `{ "NO2":
-    /// -2, "N2O4": 1 }` for 2 NO2 <-> N2O4.
-    pub stoichiometry: std::collections::BTreeMap<String, i32>,
 }
 
 /// The format of a coordinate file from its extension: `.xyz`,
@@ -1147,7 +1098,7 @@ impl SimulationInput {
         if let Some(swap) = self.gibbs_swap {
             non_negative(&[("GibbsSwap.Probability", swap.probability)])?;
         }
-        self.validate_reactions()
+        Ok(())
     }
 
     /// Check the moves within the box `sys`.
@@ -1201,44 +1152,6 @@ impl SimulationInput {
         Ok(())
     }
 
-    /// Check `Reactions` and `LnQ`.
-    fn validate_reactions(&self) -> Result<(), String> {
-        for comp in &self.components {
-            if comp.ln_q.is_some_and(|q| !q.is_finite()) {
-                return Err(format!("Error LnQ !!! '{}': must be finite", comp.name));
-            }
-        }
-        let Some(reactions) = &self.reactions else {
-            return Ok(());
-        };
-        non_negative(&[("Reactions.Probability", reactions.probability)])?;
-        if reactions.list.is_empty() {
-            return Err(
-                "Error Reactions.List !!! The reaction move needs at least one reaction"
-                    .to_string(),
-            );
-        }
-        for reaction in &reactions.list {
-            let nu = &reaction.stoichiometry;
-            if !(nu.values().any(|&n| n < 0) && nu.values().any(|&n| n > 0)) {
-                return Err("Error Stoichiometry !!! A reaction needs a reactant (negative) and a product (positive)".to_string());
-            }
-            for name in nu.keys() {
-                let comp = self
-                    .components
-                    .iter()
-                    .find(|c| &c.name == name)
-                    .ok_or_else(|| format!("Error Stoichiometry !!! '{name}' is no component"))?;
-                if comp.ln_q.is_none() {
-                    return Err(format!(
-                        "Error LnQ !!! '{name}' takes part in a reaction and needs its LnQ"
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Check the CFC block.
     fn validate_cfc(&self, cfc: &CfcInput) -> Result<(), String> {
         if self.is_md() {
@@ -1281,69 +1194,27 @@ impl SimulationInput {
                     .to_string(),
             );
         }
+        if self.ensemble == EnsembleKind::Gibbs {
+            return Err(
+                "Error CFC !!! The fractional groups run in NVT and NPT, not in the Gibbs ensemble"
+                    .to_string(),
+            );
+        }
         for f in &cfc.fractionals {
-            if f.box_ < 1 || f.box_ > self.systems.len() {
-                return Err(format!(
-                    "Error Box !!! Box {} of a fractional group does not exist",
-                    f.box_
-                ));
-            }
             if f.lambda_bins < 3 {
                 return Err("Error LambdaBins !!! At least 3".to_string());
             }
             if !(f.maximum_lambda_change > 0.0 && f.maximum_lambda_change <= 1.0) {
                 return Err("Error MaximumLambdaChange !!! Must lie in (0, 1]".to_string());
             }
-            match f.kind {
-                FractionalType::Nvt => {
-                    let name = f.component.as_ref().ok_or_else(|| {
-                        "Error Component !!! An NVT fractional group needs its component"
-                            .to_string()
-                    })?;
-                    if !self.components.iter().any(|c| &c.name == name) {
-                        return Err(format!("Error Component !!! '{name}' is no component"));
-                    }
-                    if f.reaction.is_some() {
-                        return Err(
-                            "Error Reaction !!! Only a Reaction group has a reaction, not NVT"
-                                .to_string(),
-                        );
-                    }
-                    if self.ensemble == EnsembleKind::Gibbs {
-                        return Err(
-                            "Error Type !!! NVT fractional groups run in NVT and NPT, not in the Gibbs ensemble"
-                                .to_string(),
-                        );
-                    }
-                }
-                FractionalType::Reaction => {
-                    if !f
-                        .reaction
-                        .is_some_and(|r| (1..=self.reactions().len()).contains(&r))
-                    {
-                        return Err("Error Reaction !!! A Reaction group needs the number of one of Reactions".to_string());
-                    }
-                    if f.component.is_some() {
-                        return Err("Error Component !!! A Reaction group takes its molecules from its reaction".to_string());
-                    }
-                }
+            if !self.components.iter().any(|c| c.name == f.component) {
+                return Err(format!(
+                    "Error Component !!! '{}' is no component",
+                    f.component
+                ));
             }
         }
         Ok(())
-    }
-
-    /// The stoichiometric coefficients of reaction `reaction` per
-    /// component (0 for the components not taking part).
-    pub fn stoichiometry(&self, reaction: &ReactionInput) -> Vec<i32> {
-        self.components
-            .iter()
-            .map(|c| reaction.stoichiometry.get(&c.name).copied().unwrap_or(0))
-            .collect()
-    }
-
-    /// The reactions of the reaction move (none without it).
-    pub fn reactions(&self) -> &[ReactionInput] {
-        self.reactions.as_ref().map_or(&[], |r| &r.list)
     }
 
     /// This input with the applied thermostat time constants filled in.
@@ -1382,7 +1253,6 @@ impl SimulationInput {
                     self.gibbs_volume_change.map(|m| m.probability),
                 ),
                 ("GibbsSwap", self.gibbs_swap.map(|m| m.probability)),
-                ("Reactions", self.reactions.as_ref().map(|r| r.probability)),
             ])
     }
 

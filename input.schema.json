@@ -132,17 +132,6 @@
       "format": "uint32",
       "minimum": 0
     },
-    "Reactions": {
-      "description": "The reaction move (MonteCarlo, every ensemble): one of the\nreactions, picked uniformly, runs forward or reverse in a random\nbox - its reactants removed, its products inserted at random\npositions (the reaction ensemble; Polat et al., Fluid Phase\nEquilib. 582, 114084, 2024). Every component taking part needs\nits `LnQ`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/ReactionsInput"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "RestartFile": {
       "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Absent: the run builds its initial configuration.",
       "type": [
@@ -262,14 +251,6 @@
           ],
           "format": "double"
         },
-        "LnQ": {
-          "description": "`ln(q / Lambda^3)` with `Lambda` in Angstrom: the logarithm of the\nisolated-molecule partition function without its translational\npart over the cubed de Broglie wavelength, at\n`ExternalTemperature` (the `ln[Q]` of Polat et al.; e.g. NO2\n`110983.613 / T + 16.403`, N2O4 `228591.177 / T + 23.218`).\nNeeded by the components of `Reactions`; the Widom chemical\npotential includes `-kT LnQ`. Absent: 0.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
         "Mass": {
           "description": "The mass in amu. Default 1.",
           "type": "number",
@@ -375,22 +356,12 @@
       ]
     },
     "FractionalInput": {
-      "description": "One fractional group of the CFC moves.",
+      "description": "One fractional group of the CFC moves: one molecule of a component\nin the box.",
       "type": "object",
       "properties": {
-        "Box": {
-          "description": "The box it starts in (1-based). Default 1.",
-          "type": "integer",
-          "format": "uint",
-          "default": 1,
-          "minimum": 0
-        },
         "Component": {
-          "description": "The component of an `NVT` group (one molecule).",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The component of the fractional molecule.",
+          "type": "string"
         },
         "LambdaBins": {
           "description": "The bins of lambda (at least 3): lambda_LJ is 0 in the first, 1\nin the last. Default 50.",
@@ -404,39 +375,11 @@
           "type": "number",
           "format": "double",
           "default": 0.1
-        },
-        "Reaction": {
-          "description": "The reaction (1-based, of `Reactions`) of a `Reaction` group.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "Type": {
-          "description": "`NVT` (NVT, NPT) or `Reaction` (every MonteCarlo ensemble).",
-          "$ref": "#/$defs/FractionalType"
         }
       },
       "additionalProperties": false,
       "required": [
-        "Type"
-      ]
-    },
-    "FractionalType": {
-      "description": "The type of a fractional group of the CFC moves.",
-      "oneOf": [
-        {
-          "description": "One molecule of a component in a fixed box (NVT, NPT): the\nchemical potential from p(lambda).",
-          "type": "string",
-          "const": "NVT"
-        },
-        {
-          "description": "The reactants or the products of a reaction in a fixed box.",
-          "type": "string",
-          "const": "Reaction"
-        }
+        "Component"
       ]
     },
     "FrequencyInput": {
@@ -861,47 +804,6 @@
         }
       ]
     },
-    "ReactionInput": {
-      "description": "One chemical reaction of the reaction move.",
-      "type": "object",
-      "properties": {
-        "Stoichiometry": {
-          "description": "The stoichiometric coefficient of every component taking part,\nby name: reactants negative, products positive, e.g. `{ \"NO2\":\n-2, \"N2O4\": 1 }` for 2 NO2 <-> N2O4.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "Stoichiometry"
-      ]
-    },
-    "ReactionsInput": {
-      "description": "The reaction move and its reactions.",
-      "type": "object",
-      "properties": {
-        "List": {
-          "description": "The reactions (at least one).",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ReactionInput"
-          }
-        },
-        "Probability": {
-          "description": "The relative weight of the reaction move. Default 1.",
-          "type": "number",
-          "format": "double",
-          "default": 1.0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "List"
-      ]
-    },
     "SamplingInput": {
       "description": "The samplers of each stage (`crate::sampling`). A sampler runs when\nits block is present; `{}` takes its defaults.",
       "type": "object",
@@ -1012,7 +914,7 @@
       "additionalProperties": false
     },
     "SystemInput": {
-      "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes, the Gibbs\nmoves, the reactions and the CFC moves) is a relative weight,\nnormalized by their sum.",
+      "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes, the Gibbs\nmoves and the CFC moves) is a relative weight,\nnormalized by their sum.",
       "type": "object",
       "properties": {
         "BoxLengths": {

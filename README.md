@@ -29,8 +29,8 @@ Chemical reactions run as trial moves (`Reactions`): the
 reaction ensemble, alone or combined with the Gibbs ensemble, as in
 the code of Polat et al. for the NO2/N2O4 dimerization
 ([reactions](#reactions)). The continuous fractional component moves
-of Brick-CFCMC (`CFC`) add fractional molecules for the NVT, Gibbs
-and reaction ensembles, with Wang-Landau weights
+of Brick-CFCMC (`CFC`) add fractional molecules for the NVT, NPT and
+reaction ensembles, with Wang-Landau weights
 ([CFC](#continuous-fractional-component-cfc-moves)).
 
 Unlike the FORTRAN reference, LAMMPS and RASPA, which store
@@ -339,7 +339,7 @@ The move report counts the moves of group `g` in the rows
   "Lambda": { "Probability": 0.1 },
   "SwapChange": { "Probability": 0.1, "SwapSwitch": 0.3, "ChangeSwitch": 0.7 },
   "WangLandau": { "Modification": 0.1, "Reduction": 4.0, "Flatness": 0.2 },
-  "Fractionals": [ { "Type": "Gibbs", "Component": "NO2" },
+  "Fractionals": [ { "Type": "NVT", "Component": "NO2" },
                    { "Type": "Reaction", "Reaction": 1, "Box": 1 } ]
 }
 ```
@@ -349,20 +349,19 @@ The move report counts the moves of group `g` in the rows
 | `Lambda.Probability` | off, 1 | the lambda move (`lambdamove.f`): `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) |
 | `SwapChange.Probability` | off, 1 | the hybrid move of the group's type: below `SwapSwitch` a swap, above `ChangeSwitch` an identity change (`*_hybrid.f`) |
 | `SwapChange.SwapSwitch`, `ChangeSwitch` | 0.3, 0.7 | the switches of the hybrid move |
-| `WangLandau` | off | build the weight function `W(lambda bin, box, step)` in the equilibration (absent: no bias) |
+| `WangLandau` | off | build the weight function `W(step, lambda bin)` in the equilibration (absent: no bias) |
 | `WangLandau.Modification`, `Reduction`, `Flatness` | 0.1, 4, 0.2 | Brick `Fmod`, `Fred`, `Flatc` |
-| `Fractionals` | required | the groups: `Type`, `Component` (`NVT`, `Gibbs`) or `Reaction` (1-based, `Reaction`), `Box` (1), `LambdaBins` (50), `MaximumLambdaChange` (0.1) |
+| `Fractionals` | required | the groups: `Type`, `Component` (`NVT`) or `Reaction` (1-based, `Reaction`), `Box` (1; a group stays in its box), `LambdaBins` (50), `MaximumLambdaChange` (0.1) |
 
 | `Type` | Ensembles | Swap (`lambda < SwapSwitch`) | Identity change (`lambda > ChangeSwitch`) |
 |--------|-----------|------------------------------|-------------------------------------------|
 | `NVT` | NVT, NPT | reinsertion at a random position, `exp(-beta dU)` | with a random whole molecule of the box, `exp(-beta dU)` |
-| `Gibbs` | Gibbs | to a random position in the other box, `exp(-beta dU + dW + n ln(V_new / V_old))` | the group becomes whole, a random whole molecule of the other box fractional, `N_new / (N_old + 1) exp(-beta dU + dW)` |
 | `Reaction` | every MonteCarlo | reactants replaced by products at random positions (or back), `exp(-beta dU + dW + sum_new (ln V + LnQ) - sum_old (ln V + LnQ))` | the group becomes whole, random whole molecules of the other side fractional, `prod_s N_s! / (N_s + n_old,s - n_new,s)! exp(-beta dU + dW)` |
 
 The lambda move is accepted with `exp(-beta dU + W(new) - W(old))`. The
 Wang-Landau scheme lowers `W` by the modification at the group's state
 after every CFC move of the equilibration. Once per cycle it checks the
-histogram over the blocks the group visits. When the spread is below
+histogram over the steps the group visits. When the spread is below
 `WangLandau.Flatness` times the mean, it shifts `W` to a zero minimum,
 keeps these weights and divides the modification by
 `WangLandau.Reduction`. The production keeps the weights of the last flat
@@ -387,9 +386,6 @@ functions read from a file, `dU/dlambda`, charges.
   `brick-runs/v2`) at
   the lengths of the example files, in reduced units (energies: box
   totals), mean (standard error over the seeds):
-  [examples/cfc-gibbs-lj.json](examples/cfc-gibbs-lj.json) (Brick
-  `Gibbs_Ensemble/Example_1_VLE_LJ`, T* = 0.8, 255 atoms, CFC transfers
-  only; 19 Brick / 30 seeds),
   [examples/cfc-npt-lj.json](examples/cfc-npt-lj.json)
   (`NPT_Ensemble/Example_10_LJ_dUdl`, T* = 2, P* = 1, tail corrections;
   Brick with `dU/dL` off and its smart translations as plain ones, as
@@ -400,9 +396,6 @@ functions read from a file, `dU/dlambda`, charges.
 
   | | Brick | this code | Widom (this code) |
   |---|---|---|---|
-  | Gibbs: liquid / vapour density | 0.7288(2) / 0.0199(2) | 0.7293(2) / 0.0202(2) | |
-  | Gibbs: liquid / vapour energy | -1080.0(7) / -2.78(6) | -1079.8(6) / -2.89(6) | |
-  | Gibbs: liquid / vapour `mu_excess` | -3.085(7) / -0.201(4) | -3.076(10) / -0.199(9) | -3.076(5) / -0.209(3) |
   | NPT P* = 1: density | 0.4823(2) | 0.4824(1) | |
   | NPT P* = 1: energy | -610.4(2) | -610.5(1) | |
   | NPT P* = 1: `mu_excess` | -0.636(13) | -0.660(15) | -0.6390(8) |
@@ -410,7 +403,7 @@ functions read from a file, `dU/dlambda`, charges.
   | NPT P* = 6.5: energy | -788.9(2) | -788.8(2) | |
   | NPT P* = 6.5: `mu_excess` | 6.988(15) | 6.962(17) | 6.975(11) |
 
-  The densities and energies agree within 1.7 standard errors, the CFC
+  The densities and energies agree within 0.8 standard errors, the CFC
   `mu_excess` within 1.2, and the P* = 6.5 profile `-kT ln p(lambda)`
   of the 30 bins within 1.1 standard errors in 28 bins (2.2 and 2.5 in
   bins 1 and 4).
@@ -421,16 +414,10 @@ functions read from a file, `dU/dlambda`, charges.
   -589.7(9) K.
 - *NVT argon (150 K, 200 atoms, 5 seeds).* The CFC `mu_excess`
   is -202.9 +/- 3 K, against Widom's -203.4 K.
-- *Gibbs CFC transfers.* In the ideal-gas limit they give the
-  volume-fraction split (unit test).
-- *Plain swaps with the CFC moves together.* Two-phase argon keeps
-  the plain-swap coexistence.
 - *Reaction groups.* They reproduce the NO2/N2O4 composition of the
   plain reaction move.
 
-The Gibbs transfers by identity changes alone mix slowly: one
-transfer needs a full `lambda` round trip and a swap, so give them
-long runs. The reaction `sum_nu_mu_K` of the `cfc` table is noisy (tens
+The reaction `sum_nu_mu_K` of the `cfc` table is noisy (tens
 of K per run) and carries a finite-size offset.
 
 ### NEMD
@@ -544,8 +531,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
-| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`, the grid Brick-CFCMC writes), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per (box, step) |
-| `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess - kT LnQ` (`NVT`, `Gibbs`); `mu_reactants_K`, `mu_products_K` (`-kT ln<prod V^n N! / (N + n)!> - kT sum n LnQ - kT ln(p(1) / p(0))` per side) and `sum_nu_mu_K` (`Reaction`) |
+| `lambda.<stage>.csv` | CFC: per `fractional`, `box`, `step` (reaction groups: 0 reactants, 1 products) and `bin`: `lambda` (`bin / (bins - 1)`, the grid Brick-CFCMC writes), `weight`, `p_biased` (the visits) and `p` (visits times `exp(-W)`), both normalized per step |
+| `cfc.<stage>.csv` | CFC: per `fractional` and `box`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K = -kT ln<V / (N + 1)> + mu_excess - kT LnQ` (`NVT`); `mu_reactants_K`, `mu_products_K` (`-kT ln<prod V^n N! / (N + n)!> - kT sum n LnQ - kT ln(p(1) / p(0))` per side) and `sum_nu_mu_K` (`Reaction`) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |

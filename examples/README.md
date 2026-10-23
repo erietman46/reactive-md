@@ -27,7 +27,6 @@ final coordinates and the stdout report (see the
 | [kick-wf.json](kick-wf.json) | MC NVT | the same with the KickWF bond |
 | [reaction-gibbs.json](reaction-gibbs.json) | MC Gibbs | the reaction 2 NO2 <-> N2O4 combined with the Gibbs ensemble (Polat et al. 2024, system 1) |
 | [cfc-reaction.json](cfc-reaction.json) | MC NVT | the same reaction through a CFC reaction group with Wang-Landau weights |
-| [cfc-gibbs-lj.json](cfc-gibbs-lj.json) | MC Gibbs | Brick-CFCMC's LJ coexistence example: transfers by CFC Gibbs moves only |
 | [cfc-npt-lj.json](cfc-npt-lj.json) | MC NPT | Brick's LJ example at P* = 1 with tail corrections: an NVT/NPT fractional group |
 | [cfc-npt-lj-dense.json](cfc-npt-lj-dense.json) | MC NPT | Brick's LJ example at P* = 6.5 |
 | [npt-methane.json](npt-methane.json) | MC NPT | Brick's liquid methane (TraPPE united atom) with tail corrections |
@@ -50,8 +49,8 @@ in parentheses, its standard error over the block averages (the
 `averages` table). `U/N` is the potential energy per particle, `mu_ex`
 the excess chemical potential (of the Widom insertions unless marked
 CFC). The Brick examples are in reduced Lennard-Jones units: `rho* =
-rho sigma^3`, `mu* = mu / epsilon`; their rows (cfc-gibbs-lj,
-cfc-npt-lj, cfc-npt-lj-dense, npt-methane) give the means over the
+rho sigma^3`, `mu* = mu / epsilon`; their rows (cfc-npt-lj,
+cfc-npt-lj-dense, npt-methane) give the means over the
 seeds of the [CFC validation](../README.md#continuous-fractional-component-cfc-moves),
 which holds their standard errors and Brick's values.
 
@@ -67,7 +66,6 @@ which holds their standard errors and Brick's values.
 | kick-wf | mean coordination 0.720(5), U/N = -4393 K |
 | reaction-gibbs | vapour 174(6) NO2 and 172(12) N2O4, liquid 54(3) and 214(14); P = 58.5(10) and 58.6(17) bar (Polat et al.: 54.95 bar); `sum_nu_mu` = -1.6(31) and -7(8) K, 0 at chemical equilibrium |
 | cfc-reaction | 84(2) NO2 and 208(1) N2O4 from a start of 250 and 125; the plain reaction move on the same box gives 88(1) and 206(1) |
-| cfc-gibbs-lj | liquid rho* = 0.7293, vapour 0.0202; CFC mu_ex* = -3.08 in the liquid, Widom -3.08; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
 | cfc-npt-lj | rho* = 0.4824; CFC mu_ex* = -0.66, Widom -0.639; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
 | cfc-npt-lj-dense | rho* = 0.8158; CFC mu_ex* = 6.96, Widom 6.98; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
 | npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |

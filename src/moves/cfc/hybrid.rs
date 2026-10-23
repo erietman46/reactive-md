@@ -1,11 +1,11 @@
 //! The hybrid moves of a fractional group: below `SwapSwitch` the swap
 //! of its type, above `ChangeSwitch` the identity change (Brick
-//! `NVPT_hybrid.f`, `GE_hybrid.f`, `RXMC_hybrid.f`).
+//! `NVPT_hybrid.f`, `RXMC_hybrid.f`).
 
 use super::{FractionalKind, Site, sites_energy, sites_tail};
 use crate::moves::accept::{accept, boltzmann_factor};
 use crate::moves::reaction::ln_count_factor;
-use crate::system::{Ensemble, FracParticle, System};
+use crate::system::{Ensemble, FracParticle};
 
 impl Ensemble {
     /// The hybrid move of group `g`: below `SwapSwitch` the swap of its
@@ -19,8 +19,6 @@ impl Ensemble {
         match (self.fractionals[g].kind, swap) {
             (FractionalKind::Nvt(_), true) => self.cfc_reinsertion(g),
             (FractionalKind::Nvt(_), false) => self.cfc_nvt_change(g),
-            (FractionalKind::Gibbs(_), true) => self.cfc_gibbs_swap(g),
-            (FractionalKind::Gibbs(_), false) => self.cfc_gibbs_change(g),
             (FractionalKind::Reaction(_), true) => self.cfc_reaction_swap(g),
             (FractionalKind::Reaction(_), false) => self.cfc_reaction_change(g),
         }
@@ -88,107 +86,6 @@ impl Ensemble {
         }
     }
 
-    /// The fractional molecule of a Gibbs group (one per group) to a
-    /// random position in the other box (`GE_hybrid.f`): `exp(-beta dU +
-    /// W(new box) - W(old box) + ln(V_new / V_old))`.
-    fn cfc_gibbs_swap(&mut self, g: usize) {
-        let f = &self.fractionals[g];
-        let (a, lambda_f, lambda) = (f.box_, f.lambda, f.lambda_lj(f.lambda));
-        let b = 1 - a;
-        let old = self.member_sites(g, lambda)[0];
-        let new = Site {
-            position: self.random_position(b),
-            frac: None,
-            ..old
-        };
-        self.ensure_list(a);
-        self.ensure_list(b);
-        // The energies of the molecule in its box (including the tail it
-        // takes away) and in the other (including the tail it brings).
-        let (vo, uo) = sites_energy(&self.systems[a], &[old]);
-        let (vta, uta) = sites_tail(&self.systems[a], &[old], &[]);
-        let (vo, uo) = (vo - vta, uo - uta);
-        let (vn, un) = sites_energy(&self.systems[b], &[new]);
-        let (vtb, utb) = sites_tail(&self.systems[b], &[], &[new]);
-        let (vn, un) = (vn + vtb, un + utb);
-        let f = &self.fractionals[g];
-        let dw = f.w(b, 0, lambda_f) - f.w(a, 0, lambda_f);
-        let ln_v = (self.systems[b].box_.volume() / self.systems[a].box_.volume()).ln();
-        let factor = (-self.beta * (un - uo) + dw + ln_v).exp();
-        let accepted = accept(&mut self.rng, factor);
-        self.fractionals[g].swap.record(accepted);
-        if accepted {
-            let mut fp = self.systems[a]
-                .fractional
-                .remove(old.frac.expect("a member"));
-            fp.particle.position = new.position;
-            fp.particle.image = [0; 3];
-            self.systems[b].fractional.push(fp);
-            self.fractionals[g].box_ = b;
-            self.systems[a].etotal -= uo;
-            self.systems[a].vtotal -= vo;
-            self.systems[b].etotal += un;
-            self.systems[b].vtotal += vn;
-        }
-    }
-
-    /// The fractional molecule of a Gibbs group (one per group, of
-    /// species `s`) in box `a` becomes whole and a random whole one of
-    /// `s` in the other box `b` becomes fractional (`GE_hybrid.f`):
-    /// `N_b(s) / (N_a(s) + 1) exp(-beta dU + W(new box) - W(old box))`,
-    /// `N` the whole counts.
-    fn cfc_gibbs_change(&mut self, g: usize) {
-        let FractionalKind::Gibbs(s) = self.fractionals[g].kind else {
-            unreachable!("a Gibbs group")
-        };
-        let f = &self.fractionals[g];
-        let (a, lambda_f, lambda) = (f.box_, f.lambda, f.lambda_lj(f.lambda));
-        let b = 1 - a;
-        // No whole molecule to change with: no trial, as Brick's
-        // `GE_hybrid.f` returns before it counts one.
-        let Some(picked) = self.pick_wholes(b, &[s]) else {
-            return;
-        };
-        self.ensure_list(a);
-        self.ensure_list(b);
-        let old_a = self.member_sites(g, lambda);
-        let new_a: Vec<Site> = old_a.iter().map(|s| Site { lambda: 1.0, ..*s }).collect();
-        let old_b: Vec<Site> = picked
-            .iter()
-            .map(|&w| Site::whole(&self.systems[b], w))
-            .collect();
-        let new_b: Vec<Site> = old_b.iter().map(|s| Site { lambda, ..*s }).collect();
-        // The (virial, energy) changes of the group's box and the other.
-        let change = |sys: &System, old: &[Site], new: &[Site]| {
-            let (v_old, u_old) = sites_energy(sys, old);
-            let (v_new, u_new) = sites_energy(sys, new);
-            let (vt, ut) = sites_tail(sys, old, new);
-            (v_new - v_old + vt, u_new - u_old + ut)
-        };
-        let delta = [
-            change(&self.systems[a], &old_a, &new_a),
-            change(&self.systems[b], &old_b, &new_b),
-        ];
-        let du = delta[0].1 + delta[1].1;
-        let f = &self.fractionals[g];
-        let dw = f.w(b, 0, lambda_f) - f.w(a, 0, lambda_f);
-        let ln_factor = -self.beta * du
-            + dw
-            + ln_count_factor(self.systems[a].npart_of_species(s), 1)
-            + ln_count_factor(self.systems[b].npart_of_species(s), -1);
-        let accepted = accept(&mut self.rng, ln_factor.exp());
-        self.fractionals[g].change.record(accepted);
-        if accepted {
-            self.make_whole(g);
-            self.make_fractional(g, b, picked, lambda);
-            self.fractionals[g].box_ = b;
-            for (sys, (dv, du)) in [a, b].into_iter().zip(delta) {
-                self.systems[sys].vtotal += dv;
-                self.systems[sys].etotal += du;
-            }
-        }
-    }
-
     /// The fractional reactants replaced by fractional products at
     /// random positions, or back (`RXMC_hybrid.f`): `exp(-beta dU +
     /// W(new step) - W(old step) + sum_new (ln V + LnQ) - sum_old (ln V +
@@ -220,7 +117,7 @@ impl Ensemble {
         let (vt, ut) = sites_tail(sys, &old, &sites);
         let (vn, un) = (vn + vt, un + ut);
         let f = &self.fractionals[g];
-        let dw = f.w(b, new_step, lambda_f) - f.w(b, step, lambda_f);
+        let dw = f.w(new_step, lambda_f) - f.w(step, lambda_f);
         let ln_v = sys.box_.volume().ln();
         let ideal: f64 = new.iter().map(|s| ln_v + self.ln_q[s.species]).sum::<f64>()
             - old.iter().map(|s| ln_v + self.ln_q[s.species]).sum::<f64>();
@@ -275,7 +172,7 @@ impl Ensemble {
         let (vt, ut) = sites_tail(sys, &old, &new);
         let (vn, un) = (vn + vt, un + ut);
         let f = &self.fractionals[g];
-        let dw = f.w(b, new_step, lambda_f) - f.w(b, step, lambda_f);
+        let dw = f.w(new_step, lambda_f) - f.w(step, lambda_f);
         let mut ln_factor = -self.beta * (un - uo) + dw;
         let species_old = self.group_species(g, step);
         for s in 0..self.components.len() {

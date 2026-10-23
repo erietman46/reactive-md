@@ -15,11 +15,7 @@ impl Ensemble {
         {
             return 1.0;
         }
-        let w: f64 = self
-            .fractionals
-            .iter()
-            .map(|f| f.w(f.box_, f.step, f.lambda))
-            .sum();
+        let w: f64 = self.fractionals.iter().map(|f| f.w(f.step, f.lambda)).sum();
         (-w).exp()
     }
 
@@ -34,27 +30,26 @@ impl Ensemble {
         if f.modification < 1e-6 {
             return;
         }
-        let i = f.index(f.box_, f.step, f.bin(f.lambda));
+        let i = f.index(f.step, f.bin(f.lambda));
         f.weight[i] -= f.modification;
         f.histogram[i] += 1.0;
     }
 
     /// The Wang-Landau flatness check, once per equilibration cycle
     /// (`Wang_Landau_Check_For_Flatness`): a histogram whose spread is
-    /// below `Flatness` times its mean over the visited blocks shifts
+    /// below `Flatness` times its mean over the visited steps shifts
     /// its weights to a zero minimum, keeps them as the last flat
     /// weights, divides `Fmod` by `Fred` and starts again.
     pub fn wang_landau_check(&mut self) {
         let WangLandauState::Learning(wl) = self.cfc.wang_landau else {
             return;
         };
-        let nbox = self.nbox();
         for f in &mut self.fractionals {
             let indices: Vec<usize> = f
-                .blocks(nbox)
-                .into_iter()
-                .flat_map(|(b, step)| (0..f.bins).map(move |bin| (b, step, bin)))
-                .map(|(b, step, bin)| f.index(b, step, bin))
+                .steps()
+                .iter()
+                .flat_map(|&step| (0..f.bins).map(move |bin| (step, bin)))
+                .map(|(step, bin)| f.index(step, bin))
                 .collect();
             let h: Vec<f64> = indices.iter().map(|&i| f.histogram[i]).collect();
             let (min, max) = h

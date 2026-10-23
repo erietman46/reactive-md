@@ -386,7 +386,7 @@
           "minimum": 0
         },
         "Component": {
-          "description": "The component of an `NVT` or `Gibbs` group (one molecule).",
+          "description": "The component of an `NVT` group (one molecule).",
           "type": [
             "string",
             "null"
@@ -415,7 +415,7 @@
           "minimum": 0
         },
         "Type": {
-          "description": "`NVT` (NVT, NPT), `Gibbs` or `Reaction`.",
+          "description": "`NVT` (NVT, NPT) or `Reaction` (every MonteCarlo ensemble).",
           "$ref": "#/$defs/FractionalType"
         }
       },
@@ -431,11 +431,6 @@
           "description": "One molecule of a component in a fixed box (NVT, NPT): the\nchemical potential from p(lambda).",
           "type": "string",
           "const": "NVT"
-        },
-        {
-          "description": "One molecule of a component moving between the Gibbs boxes.",
-          "type": "string",
-          "const": "Gibbs"
         },
         {
           "description": "The reactants or the products of a reaction in a fixed box.",

@@ -92,13 +92,12 @@ fn reactions_conserve_the_atoms_and_report_the_reaction_balance() {
 
 #[test]
 fn cfc_runs_write_their_lambda_and_chemical_potential_tables() {
-    // Every group type in one run: the NO2/N2O4 example in the Gibbs
-    // ensemble, short, with a Gibbs and a Reaction group per box.
+    // The NO2/N2O4 example in the Gibbs ensemble, short, with a
+    // Reaction group per box.
     let patch = json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 3,
         "Systems": [ { "BoxLengths": [30.0, 30.0, 30.0] }, { "BoxLengths": [30.0, 30.0, 30.0] } ],
         "Components": [ { "CreateNumberOfMolecules": 60 }, { "CreateNumberOfMolecules": 30 } ],
         "CFC": { "Lambda": { "Probability": 0.2 }, "SwapChange": { "Probability": 0.2 }, "WangLandau": {}, "Fractionals": [
-            { "Type": "Gibbs", "Component": "NO2", "LambdaBins": 10 },
             { "Type": "Reaction", "Reaction": 1, "Box": 1, "LambdaBins": 10 },
             { "Type": "Reaction", "Reaction": 1, "Box": 2, "LambdaBins": 10 } ] } });
     let run = run("cfc", &example("reaction-gibbs.json", &patch));
@@ -119,11 +118,11 @@ fn cfc_runs_write_their_lambda_and_chemical_potential_tables() {
             "p"
         ]
     );
-    // Gibbs: 2 boxes x 10 bins; each Reaction group: 2 steps x 10 bins.
-    assert_eq!(rows.len(), 20 + 20 + 20);
+    // Each Reaction group: 2 steps x 10 bins.
+    assert_eq!(rows.len(), 20 + 20);
     let (header, rows) = run.csv("cfc.production.csv");
     assert_eq!(header.last().unwrap(), "sum_nu_mu_K");
-    assert_eq!(rows.len(), 2 + 1 + 1);
+    assert_eq!(rows.len(), 1 + 1);
 }
 
 #[test]

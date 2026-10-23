@@ -990,8 +990,8 @@ fn the_cfc_block_builds_its_groups_and_is_checked() {
 
     for (patch, needle) in [
         (
-            r#"{ "CFC": { "Fractionals": [ { "Type": "Gibbs" } ] } }"#,
-            "Error Type !!! A Gibbs fractional group in the NVT ensemble",
+            r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "Translation": { "MaximumDisplacement": 0.5 } } ] }"#,
+            "Error Type !!! NVT fractional groups run in NVT and NPT, not in the Gibbs ensemble",
         ),
         (
             r#"{ "CFC": { "Fractionals": [ { "Component": "Xe" } ] } }"#,

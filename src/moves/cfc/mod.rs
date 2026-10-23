@@ -1,8 +1,8 @@
 //! Port of the CFC moves of Brick-CFCMC (`FORTRAN_VLUGT_HENS/SOURCE`:
-//! `lambdamove.f`, `NVPT_hybrid.f`, `GE_hybrid.f`, `RXMC_hybrid.f`,
-//! `wang_landau.f`, `interactionlambda.f`): the continuous fractional
-//! component method. A fractional group - one molecule (`Nvt`, `Gibbs`)
-//! or the reactants or products of a reaction (`Reaction`) - interacts
+//! `lambdamove.f`, `NVPT_hybrid.f`, `RXMC_hybrid.f`, `wang_landau.f`,
+//! `interactionlambda.f`): the continuous fractional component method.
+//! A fractional group - one molecule (`Nvt`) or the reactants or
+//! products of a reaction (`Reaction`) - stays in its box and interacts
 //! at the scale `lambda_LJ` of its fractional parameter `lambda`
 //! (`crate::energy::fractional`); its molecules live in
 //! `System::fractional`, out of the whole molecules.
@@ -12,15 +12,13 @@
 //! | lambda | any | `lambda += U(-1, 1) MaximumLambdaChange`, rejected outside (0, 1) | `lambdamove.f` |
 //! | hybrid, `Nvt` | `< SwapSwitch` | reinsertion at a random position | `NVPT_hybrid.f` |
 //! | hybrid, `Nvt` | `> ChangeSwitch` | identity change with a whole molecule of the box | `NVPT_hybrid.f` |
-//! | hybrid, `Gibbs` | `< SwapSwitch` | to a random position in the other box | `GE_hybrid.f` |
-//! | hybrid, `Gibbs` | `> ChangeSwitch` | identity change with a whole molecule of the other box | `GE_hybrid.f` |
 //! | hybrid, `Reaction` | `< SwapSwitch` | reactants replaced by products (or back) at random positions | `RXMC_hybrid.f` |
 //! | hybrid, `Reaction` | `> ChangeSwitch` | identity change: the group becomes whole, whole molecules of the other side fractional | `RXMC_hybrid.f` |
 //!
 //! `lambda_LJ` is 0 in the first of the `N` `LambdaBins` bins, 1 in the
 //! last, and `(lambda - 1/N) / (1 - 2/N)` in between
 //! (`interactionlambda.f` with `LambdaSwitch = (N - 1) / N`, the cap
-//! `read_topology.f` sets on `LambdaSwitch = 1`: Lennard-Jones only). A weight function `W(bin, box, step)`
+//! `read_topology.f` sets on `LambdaSwitch = 1`: Lennard-Jones only). A weight function `W(step, bin)`
 //! biases the moves towards a flat `p(lambda)`; the Wang-Landau scheme
 //! builds it in the equilibration (`W -= Fmod` at the state after every
 //! CFC move; once the histogram is flat, `Fmod /= Fred`), and the
@@ -46,8 +44,6 @@ mod wang_landau;
 pub enum FractionalKind {
     /// One molecule of a species in a fixed box (NVT/NPT).
     Nvt(usize),
-    /// One molecule of a species moving between the Gibbs boxes.
-    Gibbs(usize),
     /// Reaction `r` of `Ensemble::reactions` in a fixed box: its
     /// reactants (step 0) or its products (step 1).
     Reaction(usize),
@@ -95,10 +91,9 @@ pub struct Cfc {
     pub wang_landau: WangLandauState,
 }
 
-/// The (box, step) blocks of a weight function: box 0 or 1 (at most two
-/// boxes) times step 0 or 1 (reactants, products), see
+/// The steps of a weight function: 0 or 1 (reactants, products), see
 /// [`Fractional::index`].
-const WEIGHT_BLOCKS: usize = 4;
+const STEPS: usize = 2;
 
 /// One fractional group, its weight function and its move counts.
 #[derive(Debug, Clone)]
@@ -113,7 +108,7 @@ pub struct Fractional {
     pub step: usize,
     /// The number of lambda bins of the weight function.
     pub bins: usize,
-    /// `W` per (box, step, bin), see [`Fractional::index`].
+    /// `W` per (step, bin), see [`Fractional::index`].
     pub weight: Vec<f64>,
     /// The weights of the last flat histogram.
     weight_prev: Vec<f64>,
@@ -147,9 +142,9 @@ impl Fractional {
             lambda: 0.5 / bins as f64,
             step: 0,
             bins,
-            weight: vec![0.0; WEIGHT_BLOCKS * bins],
-            weight_prev: vec![0.0; WEIGHT_BLOCKS * bins],
-            histogram: vec![0.0; WEIGHT_BLOCKS * bins],
+            weight: vec![0.0; STEPS * bins],
+            weight_prev: vec![0.0; STEPS * bins],
+            histogram: vec![0.0; STEPS * bins],
             modification,
             // These count the trials and hold the lambda step; their
             // `weight` is not read: the CFC settings
@@ -166,14 +161,14 @@ impl Fractional {
         ((lambda * self.bins as f64) as usize).min(self.bins - 1)
     }
 
-    /// The position of (box, step, bin) in the weights and histograms.
-    pub fn index(&self, b: usize, step: usize, bin: usize) -> usize {
-        (2 * b + step) * self.bins + bin
+    /// The position of (step, bin) in the weights and histograms.
+    pub fn index(&self, step: usize, bin: usize) -> usize {
+        step * self.bins + bin
     }
 
-    /// The weight at `lambda` in box `b`, step `step`.
-    pub fn w(&self, b: usize, step: usize, lambda: f64) -> f64 {
-        self.weight[self.index(b, step, self.bin(lambda))]
+    /// The weight at `lambda` and step `step`.
+    pub fn w(&self, step: usize, lambda: f64) -> f64 {
+        self.weight[self.index(step, self.bin(lambda))]
     }
 
     /// The interaction scale `lambda_LJ` of `lambda`: 0 in the first
@@ -185,13 +180,11 @@ impl Fractional {
         ((lambda * n - 1.0) / (n - 2.0)).clamp(0.0, 1.0)
     }
 
-    /// The (box, step) blocks of the weight function it visits among
-    /// `nbox` boxes.
-    pub fn blocks(&self, nbox: usize) -> Vec<(usize, usize)> {
+    /// The steps of the weight function it visits.
+    pub fn steps(&self) -> &'static [usize] {
         match self.kind {
-            FractionalKind::Nvt(_) => vec![(self.box_, 0)],
-            FractionalKind::Gibbs(_) => (0..nbox).map(|b| (b, 0)).collect(),
-            FractionalKind::Reaction(_) => vec![(self.box_, 0), (self.box_, 1)],
+            FractionalKind::Nvt(_) => &[0],
+            FractionalKind::Reaction(_) => &[0, 1],
         }
     }
 }
@@ -299,7 +292,7 @@ impl Ensemble {
     /// step `step`, one entry per molecule.
     fn group_species(&self, g: usize, step: usize) -> Vec<usize> {
         match self.fractionals[g].kind {
-            FractionalKind::Nvt(s) | FractionalKind::Gibbs(s) => vec![s],
+            FractionalKind::Nvt(s) => vec![s],
             FractionalKind::Reaction(r) => self.reactions[r].side_species(step),
         }
     }

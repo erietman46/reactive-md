@@ -18,7 +18,7 @@ impl Ensemble {
         self.ensure_list(b);
         let f = &self.fractionals[g];
         let (lo, ln) = (f.lambda_lj(old), f.lambda_lj(new));
-        let dw = f.w(b, step, new) - f.w(b, step, old);
+        let dw = f.w(step, new) - f.w(step, old);
         let old_sites = self.member_sites(g, lo);
         let (vo, uo) = sites_energy(&self.systems[b], &old_sites);
         let sites: Vec<Site> = old_sites

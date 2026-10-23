@@ -2,18 +2,18 @@
 //! distribution of the fractional parameter of every fractional group
 //! of the CFC moves, and the chemical potentials it gives.
 //!
-//! - `lambda`: per group, box, reaction step and bin the bin's
+//! - `lambda`: per group (in its box), reaction step and bin the bin's
 //!   `lambda`, `bin / (bins - 1)`, the grid Brick-CFCMC writes; the visit
 //!   probability (`p_biased`), the weight `W` and the unbiased
 //!   probability `p` (the visits times `exp(-W)`), each normalized over
-//!   its (box, step) block.
-//! - `cfc`: per group and box the chemical potentials of the Brick
+//!   its step.
+//! - `cfc`: per group (in its box) the chemical potentials of the Brick
 //!   manual (Eqs. 6.17, 6.84, 6.105-6.106), `p(1)` and `p(0)` the
 //!   unbiased probabilities of the last and the first bin (lambda_LJ
 //!   near 1 and 0, as in Brick), `<>` the averages over the samples, the de Broglie volume
 //!   taken into `LnQ` as in the `widom` table (the averages reweighted
 //!   by `exp(-W)`, see `Ensemble::sample_weight`):
-//!   - `NVT`, `Gibbs`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K =
+//!   - `NVT`: `mu_excess_K = -kT ln(p(1) / p(0))` and `mu_K =
 //!     -kT ln <V / (N + 1)> + mu_excess - kT LnQ`;
 //!   - `Reaction`: per side `sum_i n_i mu_i = -kT ln <prod_i V^n_i
 //!     N_i! / (N_i + n_i)!> - kT sum_i n_i LnQ_i - kT ln(p_side(1) /
@@ -38,7 +38,7 @@ fn on_side(step: usize, nu: i32) -> bool {
 /// The visits of every group's states and the box averages the
 /// chemical potentials need.
 pub struct LambdaProperties {
-    /// Per group, per (box, step, bin) index of `Fractional::index`.
+    /// Per group, per (step, bin) index of `Fractional::index`.
     visits: Vec<Vec<f64>>,
     /// Per box and species: the weighted sums of `V / (N + 1)`.
     volume_per_molecule: Vec<Vec<f64>>,
@@ -64,13 +64,13 @@ impl LambdaProperties {
         }
     }
 
-    /// The unbiased probabilities of block (box `b`, step `step`) of
-    /// group `g`, normalized over the block.
-    fn unbiased(&self, ens: &Ensemble, g: usize, b: usize, step: usize) -> Vec<f64> {
+    /// The unbiased probabilities of step `step` of group `g`,
+    /// normalized over the step.
+    fn unbiased(&self, ens: &Ensemble, g: usize, step: usize) -> Vec<f64> {
         let f = &ens.fractionals[g];
         let p: Vec<f64> = (0..f.bins)
             .map(|bin| {
-                let i = f.index(b, step, bin);
+                let i = f.index(step, bin);
                 self.visits[g][i] * (-f.weight[i]).exp()
             })
             .collect();
@@ -108,15 +108,15 @@ impl LambdaProperties {
         let kt = 1.0 / ens.beta;
         let n = self.samples;
         for (g, f) in ens.fractionals.iter().enumerate() {
-            let blocks = f.blocks(ens.nbox());
-            let mut excess = vec![[f64::NAN; 2]; ens.nbox()];
-            for &(b, step) in &blocks {
-                let p = self.unbiased(ens, g, b, step);
+            let b = f.box_;
+            let mut excess = [f64::NAN; 2];
+            for &step in f.steps() {
+                let p = self.unbiased(ens, g, step);
                 let visits: f64 = (0..f.bins)
-                    .map(|bin| self.visits[g][f.index(b, step, bin)])
+                    .map(|bin| self.visits[g][f.index(step, bin)])
                     .sum();
                 for (bin, &p_bin) in p.iter().enumerate() {
-                    let i = f.index(b, step, bin);
+                    let i = f.index(step, bin);
                     lambda.push_row(&[
                         (g + 1) as f64,
                         (b + 1) as f64,
@@ -128,26 +128,23 @@ impl LambdaProperties {
                         p_bin,
                     ]);
                 }
-                excess[b][step] = -kt * (p[f.bins - 1] / p[0]).ln();
+                excess[step] = -kt * (p[f.bins - 1] / p[0]).ln();
             }
             match f.kind {
-                FractionalKind::Nvt(s) | FractionalKind::Gibbs(s) => {
-                    for &(b, _) in &blocks {
-                        let ideal = -kt * (self.volume_per_molecule[b][s] / n).ln();
-                        let mu_excess = excess[b][0];
-                        cfc.push_row(&[
-                            (g + 1) as f64,
-                            (b + 1) as f64,
-                            mu_excess,
-                            ideal + mu_excess - kt * ens.ln_q[s],
-                            f64::NAN,
-                            f64::NAN,
-                            f64::NAN,
-                        ]);
-                    }
+                FractionalKind::Nvt(s) => {
+                    let ideal = -kt * (self.volume_per_molecule[b][s] / n).ln();
+                    let mu_excess = excess[0];
+                    cfc.push_row(&[
+                        (g + 1) as f64,
+                        (b + 1) as f64,
+                        mu_excess,
+                        ideal + mu_excess - kt * ens.ln_q[s],
+                        f64::NAN,
+                        f64::NAN,
+                        f64::NAN,
+                    ]);
                 }
                 FractionalKind::Reaction(r) => {
-                    let b = f.box_;
                     let side = |step: usize| -> f64 {
                         let ln_q: f64 = ens.reactions[r]
                             .stoichiometry
@@ -156,7 +153,7 @@ impl LambdaProperties {
                             .filter(|&(_, &nu)| on_side(step, nu))
                             .map(|(s, &nu)| f64::from(nu.unsigned_abs()) * ens.ln_q[s])
                             .sum();
-                        -kt * (self.insertion[g][step] / n).ln() - kt * ln_q + excess[b][step]
+                        -kt * (self.insertion[g][step] / n).ln() - kt * ln_q + excess[step]
                     };
                     let (reactants, products) = (side(0), side(1));
                     cfc.push_row(&[
@@ -180,7 +177,7 @@ impl Sampler for LambdaProperties {
     /// chemical potentials.
     fn sample(&mut self, ens: &mut Ensemble) {
         for (visits, f) in self.visits.iter_mut().zip(&ens.fractionals) {
-            visits[f.index(f.box_, f.step, f.bin(f.lambda))] += 1.0;
+            visits[f.index(f.step, f.bin(f.lambda))] += 1.0;
         }
         let weight = ens.sample_weight();
         for (b, sys) in ens.systems.iter().enumerate() {

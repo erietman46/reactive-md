@@ -3,7 +3,7 @@
 //! running state.
 
 use super::{Component, Ensemble, fixed_distance2};
-use crate::coordination::CoordinationPenalty;
+use crate::coordination::{CoordinationPenalty, PenaltyGate, SwitchVariable};
 use crate::neighbors::WalkMode;
 use crate::potentials::{ForceField, Kick, KickBond, WangFrenkel};
 use rand::RngExt;
@@ -136,6 +136,8 @@ pub fn kick(bond: KickBond, kt: f64, cutoff_ratio: f64) -> Component {
             switch_cutoff: 2.8,
             switch_width: 1.0,
             penalty_width: 0.05,
+            gate: PenaltyGate::Tanh,
+            switch_variable: SwitchVariable::R,
         },
     )
     .expect("a valid Kick potential");

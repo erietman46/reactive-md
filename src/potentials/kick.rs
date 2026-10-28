@@ -424,6 +424,7 @@ impl KickKernel {
 #[allow(clippy::unreadable_literal)]
 pub(crate) mod tests {
     use super::*;
+    use crate::coordination::{PenaltyGate, SwitchVariable};
 
     /// The explorer page's defaults (kJ/mol there) in Kelvin: the
     /// dispersion minimum at 3.5 A with r_c / sigma = 2. The switch runs
@@ -443,6 +444,8 @@ pub(crate) mod tests {
                 switch_cutoff: 2.8,
                 switch_width: 1.0,
                 penalty_width: 0.05,
+                gate: PenaltyGate::Tanh,
+                switch_variable: SwitchVariable::R,
             },
         )
         .unwrap()
@@ -581,6 +584,8 @@ pub(crate) mod tests {
             switch_cutoff: 2.8,
             switch_width: 1.0,
             penalty_width: 0.05,
+            gate: PenaltyGate::Tanh,
+            switch_variable: SwitchVariable::R,
         };
         let morse = KickBond::Morse { beta: 2.5 };
         // The page's dispersion well: minimum at 3.5 A, cut-off 6.06 A.

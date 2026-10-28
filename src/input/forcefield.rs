@@ -23,7 +23,7 @@
 //! `BondBeta` in 1/Angstrom, `BarrierCurvature` in K/Angstrom^2.
 
 use super::enums::PotentialKind;
-use crate::coordination::CoordinationPenalty;
+use crate::coordination::{CoordinationPenalty, PenaltyGate, SwitchVariable};
 use crate::potentials::{ForceField, Kick, KickBond, Morse, WangFrenkel};
 use serde::{Deserialize, Serialize};
 
@@ -284,6 +284,8 @@ impl ForceFieldInput {
                         switch_cutoff: required("SwitchCutoff", p.switch_cutoff)?,
                         switch_width: required("SwitchWidth", p.switch_width)?,
                         penalty_width: required("PenaltyWidth", p.penalty_width)?,
+                        gate: PenaltyGate::Tanh,
+                        switch_variable: SwitchVariable::R,
                     },
                 )?;
                 Ok(ForceField::Kick(Box::new(kick)))

@@ -2,14 +2,22 @@
 //! that lets every particle form one bond but not more.
 //!
 //! ```text
-//! t     = (r - r_s)/W + 1
-//! s(r)  = 1 - t^3 (10 - 15 t + 6 t^2)  1 below r_s - W (t <= 0), 0 beyond r_s (t >= 1); C²
-//! n_i   = sum_j s(r_ij)                 the coordination number of particle i
-//! P(n)  = (n - 1)^2 (1 + tanh((n - 1)/delta))/2
+//! t     = (r - r_s)/w + 1                          SwitchVariable R (needs r)
+//! t     = (r^2 - r_in^2)/(r_s^2 - r_in^2)          SwitchVariable R2 (r^2 only), r_in = r_s - w
+//! s     = 1 - t^3 (10 - 15 t + 6 t^2), t clamped to [0, 1]: 1 up to r_in, 0 from r_s; C²
+//! n_i   = sum_{j != i} s(r_ij)                     the coordination number of particle i
 //! E_c   = lambda sum_i [P(n_i) - P(0)]
+//! x     = n - 1
+//! P(n)  = x^2 (1 + tanh(x/delta))/2                PenaltyGate Tanh
+//! P(n)  = x^2 S(y), y = x/delta clamped to [0, 1]  PenaltyGate Smoothstep, S(y) = y^3 (10 - 15 y + 6 y^2)
+//! P(n)  = max(x, 0)^3 / (max(x, 0) + delta)        PenaltyGate CubicHinge
 //! ```
 //!
-//! `P` is (nearly) zero for `n <= 1` and grows as `(n - 1)^2` above it.
+//! `P` grows as `(n - 1)^2` above one neighbor. The tanh gate is slightly
+//! positive just below `n = 1` and zero at `n = 1`; the smoothstep gate
+//! and the cubic hinge are exactly zero for `n <= 1`, and C² there.
+//! [`CoordinationPenalty::switch`] takes `r^2` and returns `ds/d(r^2)`,
+//! so with `R2` no square root is taken.
 //!
 //! The coordination numbers are kept like the energy: a full count at
 //! the start ([`System::coordination_reset`]), running updates by every
@@ -21,8 +29,10 @@
 //! move then commits or restores them. A regrow (`coordination_trial_regrow`)
 //! walks both its old and its new position. `E_c` is part of the running
 //! energy `System::etotal`; its virial `System::vcoord` is refreshed once
-//! per cycle. The pairs within the switch come from the walks of
-//! `crate::neighbors` on the coordination list.
+//! per cycle (and by every force pass of molecular dynamics, which also
+//! sets the counts, see `System::compute_forces`). The pairs within the
+//! switch come from the walks of `crate::neighbors` on the coordination
+//! list.
 //!
 //! Every method returns 0 for a system without a Kick potential
 //! (`System::coordination` is `None`).
@@ -30,9 +40,33 @@
 use crate::neighbors::{ListKind, WalkMode};
 use crate::system::{Ensemble, Fixed, System, fixed_distance2};
 
+/// The gate of the penalty `P(n)`: how it switches on above one neighbor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PenaltyGate {
+    /// `(n - 1)^2 (1 + tanh((n - 1)/delta))/2`.
+    #[default]
+    Tanh,
+    /// `(n - 1)^2` times the quintic smoothstep of `(n - 1)/delta`:
+    /// exactly 0 up to `n = 1`, exactly `(n - 1)^2` from `1 + delta`.
+    Smoothstep,
+    /// `(n - 1)^3 / (n - 1 + delta)` above `n = 1`, 0 below.
+    CubicHinge,
+}
+
+/// The variable the switch is linear in across its window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SwitchVariable {
+    /// `t = (r - r_s)/w + 1`: one square root per pair.
+    #[default]
+    R,
+    /// `t = (r^2 - r_in^2)/(r_s^2 - r_in^2)`: no square root.
+    R2,
+}
+
 /// The coordination penalty: strength `lambda` (Kelvin), the switch
 /// cut-off `r_s` (where `s` reaches 0) and its width `w` (Angstrom; `s = 1`
-/// up to `r_s - w`), and the penalty width `delta`.
+/// up to `r_s - w`), the penalty width `delta`, the gate of `P` and the
+/// variable of the switch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoordinationPenalty {
     /// The strength `lambda` in Kelvin (`CoordinationStrength`).
@@ -46,6 +80,10 @@ pub struct CoordinationPenalty {
     /// The penalty width `delta` in coordination numbers
     /// (`PenaltyWidth`).
     pub penalty_width: f64,
+    /// The gate of `P(n)` (`PenaltyGate`).
+    pub gate: PenaltyGate,
+    /// The variable of the switch (`SwitchVariable`).
+    pub switch_variable: SwitchVariable,
 }
 
 impl CoordinationPenalty {
@@ -54,35 +92,75 @@ impl CoordinationPenalty {
         self.switch_cutoff - self.switch_width
     }
 
-    /// The switch `s(r)` and `ds/dr`.
-    pub fn switch(&self, r: f64) -> (f64, f64) {
-        let t = (r - self.switch_cutoff) / self.switch_width + 1.0;
-        if t <= 0.0 {
-            (1.0, 0.0)
-        } else if t >= 1.0 {
-            (0.0, 0.0)
-        } else {
-            let t2 = t * t;
-            (
-                1.0 - t2 * t * (10.0 - 15.0 * t + 6.0 * t2),
-                -30.0 * t2 * (1.0 - t) * (1.0 - t) / self.switch_width,
-            )
+    /// The switch `s` and `ds/d(r^2)` at the squared distance `r2`; the
+    /// force of a pair is along `r_vec` with `2 ds/d(r^2)`, so `R2` needs
+    /// no square root. No branch: `t` is clamped, which makes `s` exactly
+    /// 1 or 0 and its slope 0 outside the window.
+    #[inline]
+    pub fn switch(&self, r2: f64) -> (f64, f64) {
+        let (t, dt_dr2) = match self.switch_variable {
+            SwitchVariable::R => {
+                let r = r2.sqrt();
+                // The floor keeps dt/d(r^2) finite at r = 0, where t is clamped.
+                (
+                    (r - self.switch_cutoff) / self.switch_width + 1.0,
+                    0.5 / (r * self.switch_width).max(f64::MIN_POSITIVE),
+                )
+            }
+            SwitchVariable::R2 => {
+                let r_in = self.start();
+                let inv = 1.0 / (self.switch_cutoff * self.switch_cutoff - r_in * r_in);
+                ((r2 - r_in * r_in) * inv, inv)
+            }
+        };
+        let t = t.clamp(0.0, 1.0);
+        let t2 = t * t;
+        (
+            1.0 - t2 * t * (10.0 - 15.0 * t + 6.0 * t2),
+            -30.0 * t2 * (1.0 - t) * (1.0 - t) * dt_dr2,
+        )
+    }
+
+    /// `P(n)` and `dP/dn` of the gate. Smoothstep and the cubic hinge
+    /// take no branch (a clamp, a `max`).
+    #[inline]
+    pub fn penalty(&self, n: f64) -> (f64, f64) {
+        let x = n - 1.0;
+        let d = self.penalty_width;
+        match self.gate {
+            PenaltyGate::Tanh => {
+                let th = (x / d).tanh();
+                (
+                    x * x * 0.5 * (1.0 + th),
+                    x * (1.0 + th) + x * x * 0.5 * (1.0 - th * th) / d,
+                )
+            }
+            PenaltyGate::Smoothstep => {
+                let y = (x / d).clamp(0.0, 1.0);
+                let y2 = y * y;
+                let s = y2 * y * (10.0 - 15.0 * y + 6.0 * y2);
+                let ds = 30.0 * y2 * (1.0 - y) * (1.0 - y);
+                (x * x * s, 2.0 * x * s + x * x * ds / d)
+            }
+            PenaltyGate::CubicHinge => {
+                let xp = x.max(0.0);
+                let q = 1.0 / (xp + d);
+                (xp * xp * xp * q, xp * xp * (2.0 * xp + 3.0 * d) * q * q)
+            }
         }
     }
 
-    /// `P(n)` and `dP/dn`.
-    pub fn penalty(&self, n: f64) -> (f64, f64) {
-        let x = n - 1.0;
-        let th = (x / self.penalty_width).tanh();
-        (
-            x * x * 0.5 * (1.0 + th),
-            x * (1.0 + th) + x * x * 0.5 * (1.0 - th * th) / self.penalty_width,
-        )
+    /// `P(0)`: the tanh gate's offset, 0 for the other gates.
+    fn p0(&self) -> f64 {
+        match self.gate {
+            PenaltyGate::Tanh => self.penalty(0.0).0,
+            PenaltyGate::Smoothstep | PenaltyGate::CubicHinge => 0.0,
+        }
     }
 
     /// The energy of one particle with coordination `n`: `lambda (P(n) - P(0))`.
     pub fn energy(&self, n: f64) -> f64 {
-        self.strength * (self.penalty(n).0 - self.penalty(0.0).0)
+        self.strength * (self.penalty(n).0 - self.p0())
     }
 }
 
@@ -112,8 +190,7 @@ impl System {
         if let Some(pen) = self.coordination {
             let (points, s) = (self.particles.fixed_positions(), self.particles.spacing());
             self.for_each_candidate_pair(mode, ListKind::Coordination, scale, |i, j| {
-                let r = fixed_distance2(points[i], points[j], s).sqrt();
-                let w = pen.switch(r).0;
+                let w = pen.switch(fixed_distance2(points[i], points[j], s)).0;
                 n[i] += w;
                 n[j] += w;
             });
@@ -170,8 +247,8 @@ impl System {
         let mut changed = Vec::new();
         self.for_each_candidate(WalkMode::Auto, Some(i), new, ListKind::Coordination, |j| {
             let qj = self.particles.get(j).fixed();
-            let s_old = pen.switch(fixed_distance2(qj, old, s).sqrt()).0;
-            let s_new = pen.switch(fixed_distance2(qj, new, s).sqrt()).0;
+            let s_old = pen.switch(fixed_distance2(qj, old, s)).0;
+            let s_new = pen.switch(fixed_distance2(qj, new, s)).0;
             n_i += s_new;
             if s_new != s_old {
                 changed.push((j, self.particles.get(j).cn_old() - s_old + s_new));
@@ -234,8 +311,9 @@ impl System {
         let q = self.particles.lattice_point(position);
         let mut contacts = Vec::new();
         self.for_each_candidate(mode, index, q, ListKind::Coordination, |j| {
-            let r = fixed_distance2(self.particles.get(j).fixed(), q, spacing).sqrt();
-            let s = pen.switch(r).0;
+            let s = pen
+                .switch(fixed_distance2(self.particles.get(j).fixed(), q, spacing))
+                .0;
             if s > 0.0 {
                 contacts.push((j, s));
             }
@@ -313,7 +391,8 @@ impl System {
 
     /// The coordination virial `-sum_{i<j} r dE_c/dr` of the committed
     /// counts over the candidate pairs (all pairs before the list is
-    /// built): `dE_c/dr_ij = lambda (P'(n_i) + P'(n_j)) s'(r_ij)`.
+    /// built): `dE_c/dr_ij = lambda (P'(n_i) + P'(n_j)) s'(r_ij)`, and
+    /// `-r s'(r) = -2 r^2 ds/d(r^2)`.
     pub fn coordination_virial(&self) -> f64 {
         let Some(pen) = self.coordination else {
             return 0.0;
@@ -321,12 +400,12 @@ impl System {
         let (points, s) = (self.particles.fixed_positions(), self.particles.spacing());
         let mut vir = 0.0;
         self.for_each_candidate_pair(WalkMode::Auto, ListKind::Coordination, 1.0, |i, j| {
-            let r = fixed_distance2(points[i], points[j], s).sqrt();
-            let ds = pen.switch(r).1;
+            let r2 = fixed_distance2(points[i], points[j], s);
+            let ds = pen.switch(r2).1;
             if ds != 0.0 {
                 let dp = pen.penalty(self.particles.get(i).cn_old()).1
                     + pen.penalty(self.particles.get(j).cn_old()).1;
-                vir -= pen.strength * dp * ds * r;
+                vir -= 2.0 * pen.strength * dp * ds * r2;
             }
         });
         vir
@@ -352,15 +431,22 @@ mod tests {
     use crate::potentials::kick::{KickBond, tests::page_kick};
     use crate::system::{Component, Ensemble};
 
-    #[test]
-    fn switch_and_penalty_match_the_explorer_page() {
-        // Cut-off 2.8, width 1.2: the page's switch with r1 = 2.2, W = 1.2.
-        let pen = CoordinationPenalty {
+    /// Cut-off 2.8, width 1.2 (the page's switch with r1 = 2.2, W =
+    /// 1.2), delta = 0.05, with the given gate and switch variable.
+    fn page_penalty(gate: PenaltyGate, switch_variable: SwitchVariable) -> CoordinationPenalty {
+        CoordinationPenalty {
             strength: 1.0,
             switch_cutoff: 2.8,
             switch_width: 1.2,
             penalty_width: 0.05,
-        };
+            gate,
+            switch_variable,
+        }
+    }
+
+    #[test]
+    fn switch_and_penalty_match_the_explorer_page() {
+        let pen = page_penalty(PenaltyGate::Tanh, SwitchVariable::R);
         // smooth5((r - r1)/W + 1/2) from the page's JavaScript.
         for (r, s) in [
             (1.5, 1.0),
@@ -370,7 +456,7 @@ mod tests {
             (2.5, 0.10351562500000022),
             (3.0, 0.0),
         ] {
-            assert!((pen.switch(r).0 - s).abs() < 1e-15, "s({r})");
+            assert!((pen.switch(r * r).0 - s).abs() < 1e-15, "s({r})");
         }
         // cPen(n) from the page's JavaScript.
         for (n, p) in [
@@ -385,16 +471,75 @@ mod tests {
             assert!((pen.penalty(n).0 - p).abs() < 1e-15, "P({n})");
         }
         assert!((pen.start() - 1.6).abs() < 1e-12);
-        // The derivatives against central differences.
+        // The derivatives against central differences: ds/dr = 2 r ds/d(r^2).
         let h = 1e-6;
+        let s = |r: f64| pen.switch(r * r).0;
         for x in [1.7, 2.0, 2.4, 2.7] {
-            let fd = (pen.switch(x + h).0 - pen.switch(x - h).0) / (2.0 * h);
-            assert!((pen.switch(x).1 - fd).abs() < 1e-6, "s'({x})");
+            let fd = (s(x + h) - s(x - h)) / (2.0 * h);
+            assert!((2.0 * x * pen.switch(x * x).1 - fd).abs() < 1e-6, "s'({x})");
         }
         for n in [0.3, 0.98, 1.02, 1.6, 2.5] {
             let fd = (pen.penalty(n + h).0 - pen.penalty(n - h).0) / (2.0 * h);
             assert!((pen.penalty(n).1 - fd).abs() < 1e-5, "P'({n})");
         }
+    }
+
+    #[test]
+    fn the_other_gates_and_the_r2_switch_match_the_explorer_page() {
+        // The quintic smoothstep gate (delta 0.2): exactly 0 up to n = 1,
+        // exactly (n - 1)^2 from n = 1.2, in between below (n - 1)^2.
+        let smooth = CoordinationPenalty {
+            penalty_width: 0.2,
+            ..page_penalty(PenaltyGate::Smoothstep, SwitchVariable::R)
+        };
+        for n in [0.0, 0.5, 1.0] {
+            assert_eq!(smooth.penalty(n), (0.0, 0.0), "smoothstep P({n})");
+        }
+        assert!((smooth.penalty(1.2).0 - 0.04).abs() < 1e-15);
+        assert_eq!(smooth.penalty(2.0), (1.0, 2.0));
+        assert!(smooth.penalty(1.1).0 > 0.0 && smooth.penalty(1.1).0 < 0.01);
+        // The cubic hinge (delta 0.05): 0 up to n = 1, 1/(1 + delta) at n = 2.
+        let cubic = page_penalty(PenaltyGate::CubicHinge, SwitchVariable::R);
+        for n in [0.0, 0.5, 1.0] {
+            assert_eq!(cubic.penalty(n), (0.0, 0.0), "cubic P({n})");
+        }
+        assert!((cubic.penalty(2.0).0 - 1.0 / 1.05).abs() < 1e-15);
+        // Neither has the tanh gate's offset P(0).
+        assert_eq!(smooth.energy(0.0), 0.0);
+        assert_eq!(cubic.energy(1.0), 0.0);
+        // dP/dn against central differences, on both sides of each join.
+        let h = 1e-7;
+        for pen in [smooth, cubic] {
+            for n in [0.5, 0.99, 1.01, 1.1, 1.19, 1.21, 1.6, 2.5] {
+                let fd = (pen.penalty(n + h).0 - pen.penalty(n - h).0) / (2.0 * h);
+                assert!(
+                    (pen.penalty(n).1 - fd).abs() < 1e-6,
+                    "{:?} P'({n})",
+                    pen.gate
+                );
+            }
+        }
+        // The switch in r^2: the same end points, 1/2 halfway in r^2, and
+        // ds/d(r^2) against central differences in r^2.
+        let r2_switch = page_penalty(PenaltyGate::Tanh, SwitchVariable::R2);
+        let r_in = r2_switch.start();
+        assert_eq!(r2_switch.switch(r_in * r_in), (1.0, 0.0));
+        assert_eq!(r2_switch.switch(2.8 * 2.8), (0.0, 0.0));
+        assert_eq!(r2_switch.switch(0.0), (1.0, 0.0));
+        assert_eq!(r2_switch.switch(9.0), (0.0, 0.0));
+        assert!((r2_switch.switch(f64::midpoint(r_in * r_in, 2.8 * 2.8)).0 - 0.5).abs() < 1e-15);
+        for r2 in [3.0, 4.0, 5.5, 7.5] {
+            let fd = (r2_switch.switch(r2 + h).0 - r2_switch.switch(r2 - h).0) / (2.0 * h);
+            assert!(
+                (r2_switch.switch(r2).1 - fd).abs() < 1e-6,
+                "R2 ds/d(r^2) at {r2}"
+            );
+        }
+        // The switch in r is finite at r = 0, where it counts fully.
+        assert_eq!(
+            page_penalty(PenaltyGate::Tanh, SwitchVariable::R).switch(0.0),
+            (1.0, 0.0)
+        );
     }
 
     /// A single-box Kick system with particles at `positions` in a box of
@@ -424,7 +569,7 @@ mod tests {
         // counts fully.
         let s_b = page_kick(KickBond::Morse { beta: 2.5 }, None)
             .coordination
-            .switch(1.7)
+            .switch(1.7 * 1.7)
             .0;
         assert_eq!(s_b, 1.0);
         // A bonded pair: n = s(r_b) each, a vanishing penalty.

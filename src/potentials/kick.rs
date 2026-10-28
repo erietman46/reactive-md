@@ -111,8 +111,9 @@ impl Kick {
     /// `Error Kick !!! ...`: what cannot be built - a non-finite or
     /// non-positive parameter, a cut-off not beyond sigma, the extrema
     /// out of order (`BondDistance < BarrierSigma <` the dispersion
-    /// minimum), or a `BarrierCurvature` for KickQuintic. Everything else
-    /// is legal; see [`Kick::warnings`].
+    /// minimum), a coordination switch reaching beyond the cut-off, or a
+    /// `BarrierCurvature` for KickQuintic. Everything else is legal; see
+    /// [`Kick::warnings`].
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         bond: KickBond,
@@ -190,6 +191,12 @@ impl Kick {
         if bond_distance >= barrier_distance || barrier_distance >= r_f {
             return err(format!(
                 "Need BondDistance < BarrierSigma < {r_f} A (the dispersion minimum, from Sigma and Cutoff)"
+            ));
+        }
+        if coordination.switch_cutoff > dispersion.cutoff {
+            return err(format!(
+                "SwitchCutoff {} A lies beyond the Cutoff {} A",
+                coordination.switch_cutoff, dispersion.cutoff
             ));
         }
         let mut kick = Kick {
@@ -876,8 +883,9 @@ pub(crate) mod tests {
             warnings(new(morse, 1.7, 100.0, 2.6, 10.0, None, wf, pen)),
             ""
         );
-        // Refused: the extrema out of order, a cut-off below sigma, not a
-        // number anywhere, a curvature for KickQuintic.
+        // Refused: the extrema out of order, a cut-off below sigma, a
+        // switch beyond the cut-off, not a number anywhere, a curvature
+        // for KickQuintic.
         assert!(new(morse, 1.7, 100.0, 3.6, 10.0, None, wf, pen).is_err());
         let short = WangFrenkel::new(1.0, wf.sigma, 0.9 * wf.sigma);
         assert!(new(morse, 1.7, 100.0, 2.6, 10.0, None, short, pen).is_err());
@@ -912,15 +920,11 @@ pub(crate) mod tests {
         };
         let early = warnings(new(morse, 1.7, 100.0, 2.6, 10.0, None, wf, early));
         assert!(early.contains("a bonded pair counts s(r_b)"), "{early}");
-        // A switch reaching beyond the cut-off is legal and quiet.
         let wide = CoordinationPenalty {
             switch_cutoff: 7.0,
             ..pen
         };
-        assert_eq!(
-            warnings(new(morse, 1.7, 100.0, 2.6, 10.0, None, wf, wide)),
-            ""
-        );
+        assert!(new(morse, 1.7, 100.0, 2.6, 10.0, None, wf, wide).is_err());
         // KickQuintic with a barrier just above its dispersion well.
         let low = warnings(new(
             KickBond::Quintic,

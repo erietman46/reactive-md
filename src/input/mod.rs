@@ -818,7 +818,7 @@ impl SimulationInput {
         let max_cutoff = self
             .components
             .iter()
-            .map(|c| c.force_field.to_force_field().map(|ff| ff.range()))
+            .map(|c| c.force_field.to_force_field().map(|ff| ff.cutoff()))
             .collect::<Result<Vec<f64>, String>>()?
             .into_iter()
             .fold(0.0, f64::max);

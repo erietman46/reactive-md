@@ -267,13 +267,13 @@ P   = max(x, 0)^3 / (max(x, 0) + delta)                 PenaltyGate CubicHinge: 
 ```
 
 Only what cannot be built is refused (the extrema out of order, a
-cut-off not beyond `Sigma`, non-positive sizes). A potential with extra
+cut-off not beyond `Sigma`, a `SwitchCutoff` beyond `Cutoff`,
+non-positive sizes). A potential with extra
 extrema, a barrier below a well, a curvature that bends a segment back
 or a bond the switch does not count fully is legal: the run starts and
 prints a `Warning Kick !!!` per issue (the positions of the extra
 extrema included), and it is up to the user to stop it. A Kick run is
-single component; its box holds twice the larger of `Cutoff` and
-`SwitchCutoff`; its initial configuration places separated monomers and
+single component; its initial configuration places separated monomers and
 dimers (the ideal monomer-dimer equilibrium, or `InitialDimerFraction`).
 [kick-coordination.md](kick-coordination.md) explains how the Monte
 Carlo moves update the coordination numbers and the penalty energy.

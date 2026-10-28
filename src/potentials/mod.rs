@@ -78,16 +78,6 @@ impl ForceField {
         }
     }
 
-    /// The largest distance at which particles interact: the cut-off, or
-    /// the coordination switch of a Kick potential when it reaches
-    /// further (the box must hold twice this).
-    pub fn range(&self) -> f64 {
-        match self {
-            ForceField::Kick(k) => k.cutoff().max(k.coordination.switch_cutoff),
-            _ => self.cutoff(),
-        }
-    }
-
     /// The pair force field of two species: Lorentz-Berthelot,
     /// `epsilon_ij = sqrt(epsilon_i epsilon_j)`, `sigma_ij = (sigma_i +
     /// sigma_j)/2` (Morse: `bond_distance` and `beta` the same way) and the

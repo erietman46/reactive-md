@@ -842,7 +842,7 @@ fn write_input_schema() {
 fn questionable_kick_potentials_are_legal_and_warn() {
     // A barrier curvature that bends a Hermite segment back: the run is
     // set up, with the warnings for the user. A switch reaching beyond the
-    // cut-off is legal too, but the box must hold twice the switch.
+    // cut-off is refused.
     let mut kick: serde_json::Value =
         serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
     assert_eq!(settings(&kick.to_string()).warnings, Vec::<String>::new());
@@ -858,12 +858,7 @@ fn questionable_kick_potentials_are_legal_and_warn() {
         .unwrap();
     kick["Components"][0]["ForceField"]["Parameters"]["SwitchCutoff"] =
         serde_json::json!(cutoff + 1.0);
-    kick["Systems"][0]["BoxLengths"] =
-        serde_json::json!([2.0 * cutoff + 1.0, 2.0 * cutoff + 1.0, 2.0 * cutoff + 1.0]);
-    expect_error(&kick.to_string(), "Error BoxLengths !!! The shortest edge");
-    kick["Systems"][0]["BoxLengths"] =
-        serde_json::json!([2.0 * cutoff + 3.0, 2.0 * cutoff + 3.0, 2.0 * cutoff + 3.0]);
-    settings(&kick.to_string());
+    expect_error(&kick.to_string(), "Error Kick !!! SwitchCutoff");
 }
 
 #[test]

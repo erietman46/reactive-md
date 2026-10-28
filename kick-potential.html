@@ -457,6 +457,7 @@ function buildKick(S){
   const disp = wfNew(S.Epsilon, S.Sigma, S.Cutoff), rf = disp.rmin;
   const rb = S.BondDistance, eb = S.BondDepth, rh = S.BarrierSigma, Eh = S.BarrierHeight;
   if(rb >= rh || rh >= rf) return err(`Need BondDistance < BarrierSigma < ${rf} A (the dispersion minimum, from Sigma and Cutoff)`);
+  if(S.SwitchCutoff > S.Cutoff) return err(`SwitchCutoff ${S.SwitchCutoff} A lies beyond the Cutoff ${S.Cutoff} A`);
 
   const K = {morse, rb, eb, rh, Eh, disp, rf, beta: S.BondBeta,
     bondWF: wfBond ? wfWithMinimumAt(rb, eb, S.BondCutoffRatio) : null,

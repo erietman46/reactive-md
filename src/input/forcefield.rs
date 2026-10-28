@@ -402,7 +402,11 @@ mod tests {
             )
             .contains("Cutoff must be larger than Sigma")
         );
-        assert!(error(&format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierCurvature": 1.0e9 }} }}"#)).contains("Error Kick !!!"));
+        // A curvature that bends a segment back is legal and warns.
+        let Ok(ForceField::Kick(bent)) = parse(&format!(r#"{{ "Potential": "KickMorse", "Parameters": {{ {KICK}, "BondBeta": 2.5, "BarrierCurvature": 1.0e9 }} }}"#)).to_force_field() else {
+            panic!("a bent Kick potential is legal");
+        };
+        assert!(bent.warnings().iter().any(|w| w.contains("non-monotonic")));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6 } }"#).contains("Morse needs the parameter Cutoff"));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 9.0, "Sigma": 3.0 } }"#).contains("Morse does not take the parameter Sigma"));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 0.0, "Cutoff": 9.0 } }"#).contains("Error ForceField.BondBeta !!! Must be positive"));

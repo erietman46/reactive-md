@@ -742,7 +742,7 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - **Potentials.** Every potential is a parameter struct and a
   precomputed kernel with `virial_energy(r2)` and
   `forces_virial_energy(r2)`; the Kick kernel reuses the unshifted Morse
-  or a Wang-Frenkel kernel as its bond well (KickQuintic: its own core)
+  or a Wang-Frenkel kernel as its bond well (KickQuintic: the `QuinticWell` kernel)
   and a Wang-Frenkel kernel as its dispersion well; a table of kernels per
   species pair (Lorentz-Berthelot) feeds the pair loops. The Kick
   coordination penalty adds its forces in a second pass over the shorter

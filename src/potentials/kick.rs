@@ -38,11 +38,11 @@
 //! a potential with more extrema than the three, a barrier below a well
 //! or a bond the switch does not count fully is legal and reported by
 //! [`Kick::warnings`]. The two wells are the kernels of the pair
-//! potentials of their own (the unshifted [`Morse`] or a [`WangFrenkel`]
-//! bond, the [`WangFrenkel`] dispersion); the Kick kernel adds the core
-//! and the two segments.
+//! potentials of their own (the unshifted [`Morse`], a [`WangFrenkel`] or
+//! the [`QuinticWell`] bond, the [`WangFrenkel`] dispersion); the Kick
+//! kernel adds the two segments.
 
-use super::{Morse, MorseKernel, WangFrenkel, WfKernel};
+use super::{Morse, MorseKernel, QuinticWell, QuinticWellKernel, WangFrenkel, WfKernel};
 use crate::coordination::CoordinationPenalty;
 
 /// The bond-well function of a Kick potential, which also picks the
@@ -61,9 +61,9 @@ pub enum KickBond {
         /// The cut-off over the size, `r_c / sigma`.
         cutoff_ratio: f64,
     },
-    /// The core `-eps_b + A ((r_b/r)^6 - 1)^2` (diverges as `r^-12`) and
-    /// both segments quintics in `r^2` (KickQuintic): no square root, the
-    /// curvatures follow from the energies.
+    /// The [`QuinticWell`] `-eps_b + A ((r_b/r)^6 - 1)^2` (diverges as
+    /// `r^-12`) and both segments quintics in `r^2` (KickQuintic): no
+    /// square root, the curvatures follow from the energies.
     Quintic,
 }
 
@@ -327,6 +327,17 @@ impl Kick {
         Morse::unshifted(self.bond_depth, self.bond_distance, beta)
     }
 
+    /// The bond well of KickQuintic: the curvature in `r^2` at `r_b` is
+    /// `kappa_b`, so `A = kappa_b r_b^4 / 18`.
+    fn quintic_well(&self) -> QuinticWell {
+        let kappa_b = self.quintic_curvatures()[0];
+        QuinticWell::new(
+            self.bond_depth,
+            self.bond_distance,
+            kappa_b * self.bond_distance.powi(4) / 18.0,
+        )
+    }
+
     /// `k_b = u''(r_b)`.
     fn bond_curvature(&self) -> f64 {
         match self.bond {
@@ -334,9 +345,7 @@ impl Kick {
             KickBond::WangFrenkel { cutoff_ratio } => self
                 .wf_bond_well(cutoff_ratio)
                 .curvature(self.bond_distance),
-            KickBond::Quintic => {
-                4.0 * self.bond_distance * self.bond_distance * self.quintic_curvatures()[0]
-            }
+            KickBond::Quintic => self.quintic_well().curvature_at_minimum(),
         }
     }
 
@@ -435,11 +444,7 @@ impl Kick {
             KickBond::WangFrenkel { cutoff_ratio } => {
                 BondKernel::WangFrenkel(self.wf_bond_well(cutoff_ratio).kernel())
             }
-            KickBond::Quintic => BondKernel::Core(CoreKernel {
-                eb: self.bond_depth,
-                a: self.quintic_curvatures()[0] * self.bond_distance.powi(4) / 18.0,
-                rb2: self.bond_distance * self.bond_distance,
-            }),
+            KickBond::Quintic => BondKernel::Quintic(self.quintic_well().kernel()),
         };
         let r_f = self.dispersion.r_min();
         KickKernel {
@@ -501,38 +506,12 @@ impl Quintic {
     }
 }
 
-/// KickQuintic's core below `r_b`: `-eps_b + a (y - 1)^2` with `y =
-/// (r_b^2 / r^2)^3`; one divide, no square root.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct CoreKernel {
-    /// `eps_b` in Kelvin.
-    eb: f64,
-    /// `A = kappa_b r_b^4 / 18` in Kelvin.
-    a: f64,
-    /// `r_b^2` in Angstrom^2.
-    rb2: f64,
-}
-
-impl CoreKernel {
-    /// `(c, vir, upot)` as [`KickKernel::forces_virial_energy`]: `vir =
-    /// -2 r^2 du/d(r^2) = 12 a (y - 1) y`.
-    #[inline]
-    fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
-        let inv2 = 1.0 / r2;
-        let z = self.rb2 * inv2;
-        let y = z * z * z;
-        let d = y - 1.0;
-        let vir = 12.0 * self.a * d * y;
-        (vir * inv2, vir, -self.eb + self.a * d * d)
-    }
-}
-
 /// The bond well of a [`KickKernel`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum BondKernel {
     Morse(MorseKernel),
     WangFrenkel(WfKernel),
-    Core(CoreKernel),
+    Quintic(QuinticWellKernel),
 }
 
 /// The precomputed Kick pair kernel (the pair part; the coordination
@@ -579,7 +558,7 @@ impl KickKernel {
             return match self.bond {
                 BondKernel::Morse(morse) => morse.forces_virial_energy(r2),
                 BondKernel::WangFrenkel(wf) => wf.forces_virial_energy(r2),
-                BondKernel::Core(core) => core.forces_virial_energy(r2),
+                BondKernel::Quintic(well) => well.forces_virial_energy(r2),
             };
         }
         // Rising below r_h, falling from it: an index, not a branch.

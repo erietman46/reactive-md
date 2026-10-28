@@ -20,11 +20,13 @@
 pub mod kick;
 pub mod lennardjones;
 pub mod morse;
+pub mod quintic;
 pub mod wangfrenkel;
 
 pub use kick::{Kick, KickBond, KickKernel};
 pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};
+pub use quintic::{QuinticWell, QuinticWellKernel};
 pub use wangfrenkel::{WangFrenkel, WfKernel};
 
 use crate::system::Component;

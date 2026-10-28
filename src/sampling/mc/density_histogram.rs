@@ -47,12 +47,11 @@ impl Sampler for DensityHistogram {
     /// (5000 kg/m^3, denser than any liquid of the supported fluids)
     /// counts as a sample but in no bin.
     fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
-        self.samples += weight;
+        self.samples += 1.0;
         for (counts, sys) in self.counts.iter_mut().zip(&ens.systems) {
             let bin = (sys.density() / BIN_WIDTH) as usize;
             if bin < DENSITY_BINS {
-                counts[bin] += weight;
+                counts[bin] += 1.0;
             }
         }
     }
@@ -66,18 +65,6 @@ impl Sampler for DensityHistogram {
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
-
-    #[test]
-    fn weights_below_one_still_give_probabilities() {
-        // One sample of weight exp(-2) (a CFC weight): its bin holds
-        // probability 1.
-        let ens = ensemble(&[lj()], &[&[4]], 8.0, 2.0, 1);
-        let mut h = DensityHistogram::new(&ens);
-        let weight = (-2.0f64).exp();
-        h.counts[0][10] = weight;
-        h.samples = weight;
-        assert_eq!(h.table(&ens).columns[1][10], 1.0);
-    }
 
     #[test]
     fn every_box_bins_its_density() {

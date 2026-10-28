@@ -25,8 +25,6 @@ final coordinates and the stdout report (see the
 | [nvt-gas-regrow.json](nvt-gas-regrow.json) | MC NVT | supercritical argon gas: regrows, `NeighborList` (grid cap, skin), `RandomGenerator`, the radial distribution |
 | [kick-morse.json](kick-morse.json) | MC NVT | reactive NO2 with the KickMorse potential: bonds, the coordination penalty |
 | [kick-wf.json](kick-wf.json) | MC NVT | the same with the KickWF bond |
-| [cfc-npt-lj.json](cfc-npt-lj.json) | MC NPT | Brick's LJ example at P* = 1 with tail corrections: a fractional group |
-| [cfc-npt-lj-dense.json](cfc-npt-lj-dense.json) | MC NPT | Brick's LJ example at P* = 6.5 |
 | [npt-methane.json](npt-methane.json) | MC NPT | Brick's liquid methane (TraPPE united atom) with tail corrections |
 | [md-nve.json](md-nve.json) | MD NVE | liquid argon, velocity Verlet |
 | [md-nve-wf.json](md-nve-wf.json) | MD NVE | the Wang-Frenkel potential, a separate equilibration time step |
@@ -45,12 +43,9 @@ final coordinates and the stdout report (see the
 One run of each, at the length in the file: the production mean and,
 in parentheses, its standard error over the block averages (the
 `averages` table). `U/N` is the potential energy per particle, `mu_ex`
-the excess chemical potential (of the Widom insertions unless marked
-CFC). The Brick examples are in reduced Lennard-Jones units: `rho* =
-rho sigma^3`, `mu* = mu / epsilon`; their rows (cfc-npt-lj,
-cfc-npt-lj-dense, npt-methane) give the means over the
-seeds of the [CFC validation](../README.md#continuous-fractional-component-cfc-moves),
-which holds their standard errors and Brick's values.
+the excess chemical potential of the Widom insertions. The npt-methane
+row gives the mean over the seeds of its comparison with Brick in the
+[tail corrections](../README.md#tail-corrections) of the main README.
 
 | Example | Result |
 |---|---|
@@ -62,9 +57,7 @@ which holds their standard errors and Brick's values.
 | nvt-gas-regrow | 159 kg/m^3, P = 98.74(16) bar, U/N = -58.5 K, mu_ex = -3.9(6) K; about 60% of the regrows accepted |
 | kick-morse | mean coordination 0.78(2), U/N = -5155 K |
 | kick-wf | mean coordination 0.720(5), U/N = -4393 K |
-| cfc-npt-lj | rho* = 0.4824; CFC mu_ex* = -0.66, Widom -0.639; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
-| cfc-npt-lj-dense | rho* = 0.8158; CFC mu_ex* = 6.96, Widom 6.98; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
-| npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [CFC validation](../README.md#continuous-fractional-component-cfc-moves) |
+| npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [tail corrections](../README.md#tail-corrections) |
 | md-nve | T = 94.1(2) K, P = 190(14) bar, U/N = -578.2 K |
 | md-nve-wf | T = 79.7(4) K, P = -155(5) bar, U/N = -701.2 K |
 | md-nve-morse | T = 83.4(2) K, P = 58(9) bar, U/N = -529.0 K |
@@ -72,7 +65,3 @@ which holds their standard errors and Brick's values.
 | md-nvt-diffusion | T = 99.8(3) K; D(Ar) = 3.0e-9 and D(Xe) = 2.4e-9 m^2/s from the slope of the MSDs |
 | nemd-viscosity | shear viscosity 0.246 mPa s (T = 99.3 K) |
 | nemd-tconductivity | thermal conductivity 0.103 W/(m K) (T = 100.9 K) |
-
-The CFC examples of Brick are validated against Brick itself in the
-[CFC section](../README.md#continuous-fractional-component-cfc-moves) of
-the main README.

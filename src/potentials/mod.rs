@@ -348,26 +348,6 @@ impl PairRef<'_> {
         }
     }
 
-    /// The pair virial and energy at the interaction scale `lambda` of
-    /// a fractional molecule (the CFC moves): the plain kernel at
-    /// `lambda >= 1`, else the Lennard-Jones soft core
-    /// ([`LjKernel::virial_energy_lambda`]).
-    ///
-    /// # Panics
-    ///
-    /// Below full strength on a potential other than Lennard-Jones (the
-    /// input allows fractional molecules only on Lennard-Jones).
-    #[inline]
-    pub fn virial_energy_lambda(self, r2: f64, lambda: f64) -> (f64, f64) {
-        if lambda >= 1.0 {
-            return self.virial_energy(r2);
-        }
-        match self {
-            PairRef::LennardJones(k) => k.virial_energy_lambda(r2, lambda),
-            _ => panic!("Error CFC !!! Fractional molecules need the Lennard-Jones potential"),
-        }
-    }
-
     /// The tail corrections `[energy, virial]` of the pair (see
     /// [`LjKernel::tail`]); `None` without them.
     pub fn tail(self) -> Option<[f64; 2]> {

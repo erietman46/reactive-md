@@ -1,4 +1,4 @@
-//! Monte Carlo in the NVT, NPT and Gibbs ensembles (with the CFC moves)
+//! Monte Carlo in the NVT, NPT and Gibbs ensembles
 //! and NVE and NVT molecular dynamics: a Rust port of the FORTRAN code in `FORTRAN_SMIT_VLUGT/`
 //! (each file header names the FORTRAN source it ports), with the
 //! MT19937 random numbers of `rand_mt`.
@@ -13,8 +13,8 @@
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
 //! | `energy`       | the energies of one particle and of a box, the forces (MD) |
 //! | `md`           | molecular dynamics: the NVE velocity-Verlet step, the SVR thermostat (NVT), the kinetic quantities |
-//! | `moves`        | the trial moves (with the hybrid MC/MD and CFC moves), the Metropolis test |
-//! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms and the CFC lambda tables; `emd`: the order-n diffusion MSDs; `nemd`: reverse NEMD (Müller-Plathe viscosity, eHEX thermal conductivity) |
+//! | `moves`        | the trial moves (with the hybrid MC/MD move), the Metropolis test |
+//! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms; `emd`: the order-n diffusion MSDs; `nemd`: reverse NEMD (Müller-Plathe viscosity, eHEX thermal conductivity) |
 //! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |
 //! | `random`       | random integers, uniform and Gaussian draws                |
 //! | `units`        | the unit system and its conversions                        |

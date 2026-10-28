@@ -70,9 +70,8 @@ impl Radial {
 impl Sampler for Radial {
     /// Add every pair distance of box 1 within the range.
     fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
         let n = ens.systems[0].npart() as f64;
-        self.norm += weight * n * (n - 1.0) / ens.systems[0].box_.volume();
+        self.norm += n * (n - 1.0) / ens.systems[0].box_.volume();
         let mode = match self.range {
             RadialRange::Cutoff => {
                 let delta = ens.systems[0].translation.max_step;
@@ -91,7 +90,7 @@ impl Sampler for Radial {
             if r2 < rmax2 {
                 let r = r2.sqrt();
                 if r < self.rmax {
-                    self.hist[(r * self.inv_bin) as usize] += 2.0 * weight;
+                    self.hist[(r * self.inv_bin) as usize] += 2.0;
                 }
             }
         });

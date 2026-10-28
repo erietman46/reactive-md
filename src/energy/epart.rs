@@ -2,14 +2,13 @@
 //! particle, a pair kernel over the probe walk of `crate::neighbors`.
 
 use crate::neighbors::{ListKind, WalkLevel, WalkMode, walk_probe};
-use crate::potentials::{PairRef, dispatch_kernels};
+use crate::potentials::dispatch_kernels;
 use crate::system::{Fixed, System, fixed_distance2};
 
 impl System {
     /// The virial and energy `(vir, upot)` of a particle of species
     /// `probe_species` at `position`, without the particle `exclude`
-    /// (itself; `None` for a test insertion), with the whole particles
-    /// and (scaled) the fractional ones. [`WalkMode::Auto`] needs fresh
+    /// (itself; `None` for a test insertion). [`WalkMode::Auto`] needs fresh
     /// lists ([`System::ensure_neighbor_list`]). The probe is the
     /// lattice point of `position` (see [`System::epart_at`]).
     pub fn epart(
@@ -24,7 +23,8 @@ impl System {
     }
 
     /// [`System::epart`] of a probe at the lattice point `q`: every pair
-    /// distance is the branchless integer minimum image.
+    /// distance is the branchless integer minimum image; the kernel type
+    /// is picked once per walk (`dispatch_kernels!`).
     pub fn epart_at(
         &self,
         q: [Fixed; 3],
@@ -32,12 +32,17 @@ impl System {
         probe_species: usize,
         mode: WalkMode,
     ) -> (f64, f64) {
-        let (vir, upot) = self.epart_wholes(q, exclude, probe_species, mode);
-        if self.fractional.is_empty() {
-            return (vir, upot);
-        }
-        let (v, u) = self.fractional_terms(q, probe_species, 1.0, &[]);
-        (vir + v, upot + u)
+        let (mut vir, mut upot) = (0.0, 0.0);
+        let s = self.particles.spacing();
+        dispatch_kernels!(&self.pair_potentials, |kernel_of| {
+            walk_probe!(self, mode, exclude, q, ListKind::Pair, |j, p| {
+                let r2 = fixed_distance2(p.fixed(), q, s);
+                let (dvir, dupot) = kernel_of(probe_species, p.species()).virial_energy(r2);
+                vir += dvir;
+                upot += dupot;
+            });
+        });
+        (vir, upot)
     }
 
     /// The virial and energy `(vir, upot)` of particle `i` of species
@@ -45,8 +50,7 @@ impl System {
     /// [`System::epart_at`] of that point ([`WalkMode::Auto`], without
     /// `i`). The list and full-scan levels visit the same particles for
     /// both points, so one walk sums both, each in the order of its own
-    /// walk; the grid level (a stencil per point) and a box with
-    /// fractional molecules take two walks.
+    /// walk; the grid level (a stencil per point) takes two walks.
     pub fn epart_old_new(
         &self,
         old: [Fixed; 3],
@@ -54,9 +58,7 @@ impl System {
         i: usize,
         species: usize,
     ) -> ((f64, f64), (f64, f64)) {
-        if !self.fractional.is_empty()
-            || self.probe_level(Some(i), ListKind::Pair) == WalkLevel::Grid
-        {
+        if self.probe_level(Some(i), ListKind::Pair) == WalkLevel::Grid {
             return (
                 self.epart_at(old, Some(i), species, WalkMode::Auto),
                 self.epart_at(new, Some(i), species, WalkMode::Auto),
@@ -83,55 +85,6 @@ impl System {
             );
         });
         ((vir_old, u_old), (vir_new, u_new))
-    }
-
-    /// [`System::epart`] with the whole particles only; the kernel type is
-    /// picked once per walk (`dispatch_kernels!`).
-    pub(crate) fn epart_wholes(
-        &self,
-        q: [Fixed; 3],
-        exclude: Option<usize>,
-        probe_species: usize,
-        mode: WalkMode,
-    ) -> (f64, f64) {
-        let (mut vir, mut upot) = (0.0, 0.0);
-        let s = self.particles.spacing();
-        dispatch_kernels!(&self.pair_potentials, |kernel_of| {
-            walk_probe!(self, mode, exclude, q, ListKind::Pair, |j, p| {
-                let r2 = fixed_distance2(p.fixed(), q, s);
-                let (dvir, dupot) = kernel_of(probe_species, p.species()).virial_energy(r2);
-                vir += dvir;
-                upot += dupot;
-            });
-        });
-        (vir, upot)
-    }
-
-    /// The virial and energy `(vir, upot)` of a probe of species
-    /// `probe_species` at the lattice point `q` with the whole particles but
-    /// `exclude`, each pair from `kernel(pair kernel, r^2)`. Inlined
-    /// with its kernel: the walk of the scaled probes of the CFC moves.
-    #[inline]
-    pub(crate) fn probe_wholes(
-        &self,
-        q: [Fixed; 3],
-        exclude: Option<usize>,
-        probe_species: usize,
-        mode: WalkMode,
-        kernel: impl Fn(PairRef<'_>, f64) -> (f64, f64),
-    ) -> (f64, f64) {
-        let (mut vir, mut upot) = (0.0, 0.0);
-
-        let s = self.particles.spacing();
-
-        walk_probe!(self, mode, exclude, q, ListKind::Pair, |j, p| {
-            let r2 = fixed_distance2(p.fixed(), q, s);
-            let (dvir, dupot) = kernel(self.pair_potentials.pair(probe_species, p.species()), r2);
-            vir += dvir;
-            upot += dupot;
-        });
-
-        (vir, upot)
     }
 }
 

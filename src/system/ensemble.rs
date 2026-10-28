@@ -6,7 +6,6 @@
 use super::{Component, ParticleStore, System};
 use crate::input::RandomGenerator;
 use crate::moves::TrialMove;
-use crate::moves::cfc::{Cfc, Fractional};
 use crate::random::{Generator, select_int};
 
 /// The edges and the particles of every box: a copy of the
@@ -45,10 +44,6 @@ pub struct Ensemble {
     pub gibbs_volume_change: TrialMove,
     /// The particle swap between the boxes (Gibbs).
     pub gibbs_swap: TrialMove,
-    /// The fractional groups of the CFC moves (`crate::moves::cfc`).
-    pub fractionals: Vec<Fractional>,
-    /// The settings of the CFC moves.
-    pub cfc: Cfc,
 }
 
 impl Ensemble {
@@ -73,8 +68,6 @@ impl Ensemble {
             md: false,
             gibbs_volume_change: TrialMove::new(0.0, 0.0),
             gibbs_swap: TrialMove::new(0.0, 0.0),
-            fractionals: Vec::new(),
-            cfc: Cfc::default(),
         }
     }
 

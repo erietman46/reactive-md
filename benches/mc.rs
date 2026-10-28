@@ -1,7 +1,7 @@
 //! Criterion benchmarks of the energies, the trial moves (translation,
 //! regrow, hybrid MC, volume and Gibbs moves), the configuration
-//! samplers (averages, Widom, radial, density histogram; not the CFC and
-//! diffusion samplers) and the molecular dynamics time steps (NVE and
+//! samplers (averages, Widom, radial, density histogram; not the
+//! diffusion sampler) and the molecular dynamics time steps (NVE and
 //! NVT), named `<operation>/<potential>/<particles>` (`cargo bench
 //! --bench mc`, a filter selects: `cargo bench --bench mc --
 //! translation`).

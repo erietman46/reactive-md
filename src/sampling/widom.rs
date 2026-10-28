@@ -59,7 +59,6 @@ impl Sampler for Widom {
     /// as the run holds of it (over all boxes) and add the mean
     /// insertion weights.
     fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
         for b in 0..ens.nbox() {
             let delta = ens.systems[b].translation.max_step;
             ens.systems[b].ensure_neighbor_list(delta);
@@ -82,7 +81,7 @@ impl Sampler for Widom {
                 }
                 values.extend([weights, inserts as f64, in_box as f64]);
             }
-            self.blocks[b].add_weighted(&values, weight);
+            self.blocks[b].add(&values);
         }
     }
 

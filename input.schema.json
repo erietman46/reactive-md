@@ -4,17 +4,6 @@
   "description": "The `input.json` file.",
   "type": "object",
   "properties": {
-    "CFC": {
-      "description": "The continuous fractional component (CFC) moves of Brick-CFCMC\n(MonteCarlo, Lennard-Jones). Absent: none.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/CfcInput"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "Components": {
       "description": "The particle species.",
       "type": "array",
@@ -175,56 +164,6 @@
     "Components"
   ],
   "$defs": {
-    "CfcInput": {
-      "description": "The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional\ngroups whose interactions scale with a parameter lambda, biased by a\nWang-Landau weight function built in the equilibration. A move runs\nwhen its block is present; its weight joins the other move weights\nof the run.",
-      "type": "object",
-      "properties": {
-        "Fractionals": {
-          "description": "The fractional groups.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FractionalInput"
-          }
-        },
-        "Lambda": {
-          "description": "The lambda move of a random group.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WeightInput"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "SwapChange": {
-          "description": "The swap and identity change of a random group: the swap of its\ntype below `SwapSwitch`, its identity change above\n`ChangeSwitch`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SwapChangeInput"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "WangLandau": {
-          "description": "The Wang-Landau scheme that builds the weight function in the\nequilibration. Absent: no bias (the weights stay 0).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WangLandauInput"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "Fractionals"
-      ]
-    },
     "ComponentInput": {
       "description": "One particle species.",
       "type": "object",
@@ -375,33 +314,6 @@
       "additionalProperties": false,
       "required": [
         "Potential"
-      ]
-    },
-    "FractionalInput": {
-      "description": "One fractional group of the CFC moves: one molecule of a component\nin the box.",
-      "type": "object",
-      "properties": {
-        "Component": {
-          "description": "The component of the fractional molecule.",
-          "type": "string"
-        },
-        "LambdaBins": {
-          "description": "The bins of lambda (at least 3): lambda_LJ is 0 in the first, 1\nin the last. Default 50.",
-          "type": "integer",
-          "format": "uint",
-          "default": 50,
-          "minimum": 0
-        },
-        "MaximumLambdaChange": {
-          "description": "The maximum change of lambda in a lambda move (0 to 1). Default\n0.1.",
-          "type": "number",
-          "format": "double",
-          "default": 0.1
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "Component"
       ]
     },
     "FrequencyInput": {
@@ -935,31 +847,6 @@
         }
       ]
     },
-    "SwapChangeInput": {
-      "description": "The swap and identity change of the CFC moves.",
-      "type": "object",
-      "properties": {
-        "ChangeSwitch": {
-          "description": "The identity change runs above this lambda. Default 0.7.",
-          "type": "number",
-          "format": "double",
-          "default": 0.7
-        },
-        "Probability": {
-          "description": "The relative weight. Default 1.",
-          "type": "number",
-          "format": "double",
-          "default": 1.0
-        },
-        "SwapSwitch": {
-          "description": "The swap runs below this lambda. Default 0.3.",
-          "type": "number",
-          "format": "double",
-          "default": 0.3
-        }
-      },
-      "additionalProperties": false
-    },
     "SwitchVariableKind": {
       "description": "The variable the Kick coordination switch is linear in.",
       "oneOf": [
@@ -976,7 +863,7 @@
       ]
     },
     "SystemInput": {
-      "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes, the Gibbs\nmoves and the CFC moves) is a relative weight,\nnormalized by their sum.",
+      "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes and the Gibbs\nmoves) is a relative weight, normalized by their sum.",
       "type": "object",
       "properties": {
         "BoxLengths": {
@@ -1155,31 +1042,6 @@
           "const": "List"
         }
       ]
-    },
-    "WangLandauInput": {
-      "description": "The Wang-Landau scheme of the CFC weight functions.",
-      "type": "object",
-      "properties": {
-        "Flatness": {
-          "description": "A histogram is flat when its spread is below this times its mean\n(Brick `Flatc`, 0 to 1). Default 0.2.",
-          "type": "number",
-          "format": "double",
-          "default": 0.2
-        },
-        "Modification": {
-          "description": "The initial modification of the weights per visit (Brick\n`Fmod`). Default 0.1.",
-          "type": "number",
-          "format": "double",
-          "default": 0.1
-        },
-        "Reduction": {
-          "description": "The division of the modification at every flat histogram (Brick\n`Fred`, at least 1). Default 4.",
-          "type": "number",
-          "format": "double",
-          "default": 4.0
-        }
-      },
-      "additionalProperties": false
     },
     "WeightInput": {
       "description": "A move without a step: its weight.",

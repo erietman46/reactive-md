@@ -30,20 +30,6 @@ pub struct Particle {
     pub cn_new: f64,
 }
 
-/// A fractional molecule of the CFC moves: a particle of fractional
-/// group `group` (`Ensemble::fractionals`) interacting at the scale
-/// `lambda` (`lambda_LJ` of its group's fractional parameter; 1 is full
-/// strength).
-#[derive(Debug, Clone, PartialEq)]
-pub struct FracParticle {
-    /// The molecule.
-    pub particle: Particle,
-    /// Its fractional group.
-    pub group: usize,
-    /// Its interaction scale, 0 to 1.
-    pub lambda: f64,
-}
-
 /// One species: the properties shared by its particles.
 #[derive(Debug, Clone)]
 pub struct Component {

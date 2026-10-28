@@ -808,7 +808,7 @@ fn example_inputs_validate() {
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples"),
         &mut found,
     );
-    assert!(found.len() > 20, "{} examples", found.len());
+    assert!(found.len() > 15, "{} examples", found.len());
     for path in found {
         let name = path.display();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -912,76 +912,6 @@ fn the_gibbs_box_share_is_checked() {
         &gibbs.to_string(),
         "Error InitialBox1Fraction !!! Must lie between 0 and 1",
     );
-}
-
-/// `NVT` with a CFC block of one fractional group of `LJ`.
-const CFC: &str = r#"{
-    "CFC": { "Lambda": { "Probability": 1.0 }, "SwapChange": { "Probability": 1.0 }, "WangLandau": {},
-             "Fractionals": [ { "Component": "LJ" } ] }
-}"#;
-
-#[test]
-fn the_cfc_block_builds_its_groups_and_is_checked() {
-    let s = settings(&nvt_with(CFC));
-    let ens = crate::simulation::build_ensemble(&s, 1);
-    assert_eq!(ens.fractionals.len(), 1);
-    let f = &ens.fractionals[0];
-    assert_eq!(
-        (f.species, f.box_, f.bins, f.lambda_move.max_step),
-        (0, 0, 50, 0.1)
-    );
-    assert_eq!((ens.cfc.swap_switch, ens.cfc.change_switch), (0.3, 0.7));
-    assert!(matches!(
-        ens.cfc.wang_landau,
-        crate::moves::cfc::WangLandauState::Learning(_)
-    ));
-
-    for (patch, needle) in [
-        (
-            r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [9.0, 9.0, 9.0], "Translation": { "MaximumDisplacement": 0.5 } } ] }"#,
-            "Error CFC !!! The fractional groups run in NVT and NPT, not in the Gibbs ensemble",
-        ),
-        (
-            r#"{ "CFC": { "Fractionals": [ { "Component": "Xe" } ] } }"#,
-            "Error Component !!! 'Xe' is no component",
-        ),
-        (
-            r#"{ "CFC": { "WangLandau": { "Flatness": 1.5 } } }"#,
-            "Error WangLandau.Flatness !!! Must lie in (0, 1]",
-        ),
-        (
-            r#"{ "CFC": { "Fractionals": [ { "LambdaBins": 2 } ] } }"#,
-            "Error LambdaBins !!! At least 3",
-        ),
-        (
-            r#"{ "CFC": { "Fractionals": [ { "MaximumLambdaChange": 0.0 } ] } }"#,
-            "Error MaximumLambdaChange !!! Must lie in (0, 1]",
-        ),
-        (
-            r#"{ "CFC": { "Fractionals": [ { "MaximumLambdaChange": 1.5 } ] } }"#,
-            "Error MaximumLambdaChange !!! Must lie in (0, 1]",
-        ),
-        (
-            r#"{ "CFC": { "SwapChange": { "SwapSwitch": 0.8 } } }"#,
-            "Error SwapChange.SwapSwitch !!!",
-        ),
-        (
-            r#"{ "CFC": { "WangLandau": { "Reduction": 0.5 } } }"#,
-            "Error WangLandau.Reduction !!! At least 1",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
-            "Error HybridMC !!! The hybrid move has no forces of fractional molecules",
-        ),
-        (
-            r#"{ "Components": [ { "ForceField": { "Potential": "WangFrenkel" } } ] }"#,
-            "Error CFC !!! Fractional molecules need the LennardJones potential",
-        ),
-    ] {
-        let mut input: serde_json::Value = serde_json::from_str(&nvt_with(CFC)).unwrap();
-        merge(&mut input, &serde_json::from_str(patch).unwrap());
-        expect_error(&input.to_string(), needle);
-    }
 }
 
 #[test]

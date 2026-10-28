@@ -1,5 +1,5 @@
-//! Monte Carlo runs: every potential and ensemble, the CFC
-//! moves, the hybrid move, the step adjustment and the input errors.
+//! Monte Carlo runs: every potential and ensemble, the hybrid move,
+//! the step adjustment and the input errors.
 
 use super::*;
 
@@ -70,34 +70,6 @@ fn npt_and_gibbs_change_their_volumes() {
     assert!(gibbs.stdout.contains("gibbs_swap"), "{}", gibbs.stdout);
     assert_eq!(gibbs.csv("density_histogram.production.csv").0.len(), 3);
     assert!(gibbs.exists("coordnew_1.pdb") && gibbs.exists("coordnew_2.pdb"));
-}
-
-#[test]
-fn cfc_runs_write_their_lambda_and_chemical_potential_tables() {
-    // The P* = 1 Brick example, short, with 10 lambda bins.
-    let patch = json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 3,
-        "CFC": { "Fractionals": [ { "LambdaBins": 10 } ] } });
-    let run = run("cfc", &example("cfc-npt-lj.json", &patch));
-    for row in ["cfc_lambda", "cfc_swap", "cfc_change"] {
-        assert!(run.stdout.contains(row), "{row}\n{}", run.stdout);
-    }
-    let (header, rows) = run.csv("lambda.production.csv");
-    assert_eq!(
-        header,
-        [
-            "fractional",
-            "box",
-            "bin",
-            "lambda",
-            "weight",
-            "p_biased",
-            "p"
-        ]
-    );
-    assert_eq!(rows.len(), 10);
-    let (header, rows) = run.csv("cfc.production.csv");
-    assert_eq!(header, ["fractional", "box", "mu_excess_K", "mu_K"]);
-    assert_eq!(rows.len(), 1);
 }
 
 #[test]

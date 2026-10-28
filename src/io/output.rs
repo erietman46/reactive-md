@@ -33,7 +33,7 @@
 //!   box<k>                  a state (below): the boxes the run starts from
 //! equilibration
 //!   samples                 one 1-D dataset per column, one value per row
-//!   averages widom radial radial_long density_histogram diffusion lambda cfc nemd_profile nemd
+//!   averages widom radial radial_long density_histogram diffusion nemd_profile nemd
 //!                           one 1-D dataset per column
 //!   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A
 //!                           box_z_A, particles; per particle of every frame: x_A

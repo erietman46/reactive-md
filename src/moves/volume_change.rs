@@ -10,6 +10,7 @@ use crate::system::{Ensemble, Snapshot, System};
 /// The volume trial of one box: the linear scale of the rescale, the
 /// state before it, and the virial and energy `(vir, upot)` at the
 /// trial volume (the pairs and the coordination penalty).
+#[derive(Clone, Copy)]
 pub(crate) struct VolumeTrial {
     scale: f64,
     before: Snapshot,
@@ -101,7 +102,7 @@ impl Ensemble {
             sys.external_pressure,
             vol_old,
             vol_new,
-            sys.nscaled(),
+            sys.npart(),
         );
 
         let accepted = accept(&mut self.rng, factor);

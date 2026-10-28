@@ -111,7 +111,7 @@ code{font-size:.88em}
 <div class="panel top">
   <h2>Dimerisation: tune by hand</h2>
   <p class="sub"><code>BondDepth</code> sets the equilibrium (ln K<sub>p</sub>, the dimer fraction f<sub>d</sub>, ΔH), <code>BarrierHeight</code> hardly changes it. The numbers below update as you move them. The coordination penalty (against trimers) is set here too; the Trimer check below tests it.</p>
-  <div class="inl"><label for="eunit">Energy units of the inputs and the numbers below</label><select id="eunit"><option value="K">K (as in the code)</option><option value="kJ">kJ/mol</option><option value="kcal">kcal/mol</option><option value="eV">eV</option></select><span>The input file block stays in K, as do the plots and the trimer check.</span></div>
+  <div class="inl"><label for="eunit">Units of the inputs and the numbers below</label><select id="eunit"><option value="K">K (as in the code)</option><option value="kJ">kJ/mol</option><option value="kcal">kcal/mol</option><option value="eV">eV</option><option value="red">reduced: ε = Epsilon, σ = Sigma</option></select><span>The input file block stays in K and Å, as do the plots and the trimer check. In reduced units <code>Epsilon</code> and <code>Sigma</code> themselves stay in K and Å.</span></div>
   <div class="topgrid">
     <fieldset class="bond"><legend><span class="sw" style="background:var(--bond)"></span>Bond depth and barrier</legend><div id="g-tune"></div></fieldset>
     <fieldset class="fluid"><legend><span class="sw" style="background:var(--fluid)"></span>Dispersion (Polat et al.)</legend><div id="g-polat"></div>
@@ -643,22 +643,33 @@ const SPEC = [
   ["coord", "SwitchWidth", "<i>W</i>, switch width (Å)", 0.05, 3, 0.005],
   ["coord", "PenaltyWidth", "δ, penalty width", 0.005, 0.5, 0.005]];
 
-// Energy units of the inputs and the readout: K per unit. S, the plots, the trimer check
-// and the input file stay in K (the code's unit).
+// Units of the inputs and the readout: K per energy unit. S, the plots, the trimer check and
+// the input file stay in K and A (the code's units). Reduced units are Epsilon and Sigma, which
+// themselves stay in K and A.
 const EUNITS = {K: [1, "K"], kJ: [KELVIN_PER_KJ_PER_MOL, "kJ/mol"], kcal: [4.184*KELVIN_PER_KJ_PER_MOL, "kcal/mol"], eV: [11604.518, "eV"]};
 const ENERGY = new Set(["BondDepth", "BarrierHeight", "BarrierCurvature", "Epsilon", "CoordinationStrength"]);  // energy (per A^2) keys
-const eu = () => EUNITS[ST.eunit] || EUNITS.K;
-const unitOf = key => ENERGY.has(key) ? eu()[0] : 1;
+const LENGTH = new Set(["BondDistance", "BarrierSigma", "Cutoff", "SwitchCutoff", "SwitchWidth"]);
+const red = () => ST.eunit === "red";
+const eu = () => red() ? [S.Epsilon, "ε"] : EUNITS[ST.eunit] || EUNITS.K;
+const unitOf = key => {
+  if(!red()) return ENERGY.has(key) ? eu()[0] : 1;
+  if(key === "Epsilon" || key === "Sigma") return 1;
+  if(key === "BarrierCurvature") return S.Epsilon/S.Sigma**2;
+  return ENERGY.has(key) ? S.Epsilon : LENGTH.has(key) ? S.Sigma : key === "BondBeta" ? 1/S.Sigma : 1;
+};
 const shown = key => unitOf(key) === 1 ? S[key] : +(S[key]/unitOf(key)).toPrecision(7);
 
 let S = {...DEF};
 try { const s = JSON.parse(localStorage.getItem("kickRustKeys2") || "null"); if(s) S = {...DEF, ...s}; } catch(e) {}
 const save = () => { try { localStorage.setItem("kickRustKeys2", JSON.stringify(S)); } catch(e) {} };
 
+// In reduced units Epsilon and Sigma are the units, so the other shown values change with them.
+const rescales = key => red() && (key === "Epsilon" || key === "Sigma");
 for(const [g, key, lab, min, max, step, only] of SPEC){
   const row = document.createElement("div");
   row.className = "row" + (only ? " only-" + only : "");
-  row.innerHTML = `<label for="n-${key}"><code>${key}</code> · ${ENERGY.has(key) ? lab.replace(/\(K(\/Å²)?\)/, '(<span class="eu">K</span>$1)') : lab}</label>` +
+  const ul = key === "Sigma" ? lab : lab.replace("(K", `(<span class="${key === "Epsilon" ? "eu-eps" : "eu"}">K</span>`).replace("Å", '<span class="lu">Å</span>');
+  row.innerHTML = `<label for="n-${key}"><code>${key}</code> · ${ul}</label>` +
     (min === null ? `<span class="small" id="khNote"></span>` : `<input type="range" id="r-${key}" min="${min}" max="${max}" step="${step}">`) +
     `<input type="number" id="n-${key}" step="any">`;
   $("g-" + g).appendChild(row);
@@ -666,9 +677,9 @@ for(const [g, key, lab, min, max, step, only] of SPEC){
   num.addEventListener("input", () => {
     const v = num.value.trim() === "" ? NaN : Number(num.value)*unitOf(key);
     S[key] = v; if(rng && Number.isFinite(v)) rng.value = v;
-    update(false);
+    update(rescales(key));
   });
-  if(rng) rng.addEventListener("input", () => { S[key] = Number(rng.value); num.value = shown(key); update(false); });
+  if(rng) rng.addEventListener("input", () => { S[key] = Number(rng.value); num.value = shown(key); update(rescales(key)); });
 }
 $("pot").addEventListener("change", () => { S.Potential = $("pot").value; update(true); });
 $("gate").addEventListener("change", () => { S.PenaltyGate = $("gate").value; update(true); });
@@ -688,7 +699,8 @@ function syncInputs(){
   for(const [, key] of SPEC){
     const num = $("n-" + key), rng = $("r-" + key);
     if(key === "BarrierCurvature"){ num.disabled = S.BarrierCurvature === null; if(S.BarrierCurvature !== null) num.value = shown(key); continue; }
-    num.value = shown(key); if(rng) rng.value = S[key];
+    if(num !== document.activeElement) num.value = shown(key);
+    if(rng) rng.value = S[key];
   }
 }
 
@@ -713,7 +725,7 @@ function update(sync){
   lastK = K;
   st.className = K.warn ? "status bad" : "status ok";
 st.textContent = (K.warn ? K.warn + " Plotted anyway; the readouts below use this u." : K.sum ? "Valid KickSum fit (page only: mc has no KickSum)." : K.quintic ? "Valid KickQuintic (page only: mc has no KickQuintic)." : "Valid: Kick::new accepts these parameters.") + (K.pen.gate === "tanh" ? "" : " The penalty gate is page only: the code uses tanh.");
-  $("khNote").textContent = S.BarrierCurvature === null ? `automatic: ${fmt(K.kh/unitOf("BarrierCurvature"))} ${eu()[1]}/Å²` : "";
+  $("khNote").textContent = S.BarrierCurvature === null ? `automatic: ${fmt(K.kh/unitOf("BarrierCurvature"))} ${eu()[1]}/${red() ? "σ" : "Å"}²` : "";
   draw(K);
   drawTB(K);
   stats(K);
@@ -853,7 +865,12 @@ const polatCutoff = () => { if(ST.lock) S.Cutoff = 2*POLAT.Sigma; };
 $("lockDisp").addEventListener("change", () => { ST.lock = $("lockDisp").checked; saveST(); polatCutoff(); update(true); });
 
 // Energy units of the inputs and the readout.
-const unitLabels = () => { $("eunit").value = ST.eunit; for(const e of document.querySelectorAll(".eu")) e.textContent = eu()[1]; };
+const unitLabels = () => {
+  $("eunit").value = ST.eunit;
+  for(const e of document.querySelectorAll(".eu")) e.textContent = eu()[1];
+  for(const e of document.querySelectorAll(".eu-eps")) e.textContent = red() ? "K" : eu()[1];
+  for(const e of document.querySelectorAll(".lu")) e.textContent = red() ? "σ" : "Å";
+};
 $("eunit").addEventListener("change", () => { ST.eunit = $("eunit").value; saveST(); unitLabels(); update(true); });
 unitLabels();
 
@@ -869,7 +886,7 @@ const statHTML = items => items.map(([a, v]) => `<div class="stat"><div class="k
 function thermo(K){
   const T = ST.T, b = boundState(K, T), ref = refNO2(T), d = b.lnKp - ref.lnKp, [f, un] = eu();
   const [g, gn] = ST.eunit === "K" ? EUNITS.kJ : EUNITS.K;  // the other unit for the depths
-  $("stateNote").innerHTML = `ρ<sub>0</sub> = ${fmt(ST.rho)} Å⁻³ is an ideal gas at ${fmt(ST.rho*1e30*KB*T/1e5, 4)} bar at ${fmt(T)} K; ρ<sub>0</sub>σ³ = ${fmt(ST.rho*S.Sigma**3, 3)} (σ = <code>Sigma</code>).`;
+  $("stateNote").innerHTML = `ρ<sub>0</sub> = ${fmt(ST.rho)} Å⁻³ is an ideal gas at ${fmt(ST.rho*1e30*KB*T/1e5, 4)} bar at ${fmt(T)} K; ρ<sub>0</sub>σ³ = ${fmt(ST.rho*S.Sigma**3, 3)} and T* = T/ε = ${fmt(T/S.Epsilon, 3)} (σ = <code>Sigma</code>, ε = <code>Epsilon</code>).`;
   $("topStats").innerHTML = statHTML([
     [`ln K<sub>p</sub> at ${fmt(T)} K (NO<sub>2</sub> ⇌ N<sub>2</sub>O<sub>4</sub>)`, `${fmt(b.lnKp, 5)} (${fmt(ref.lnKp, 4)}; ${d >= 0 ? "+" : "−"}${fmt(Math.abs(d), 3)})`],
     [`Dimer fraction f<sub>d</sub> at ρ<sub>0</sub>`, fmt(dimerFraction(b.lnKV, ST.rho), 4)],

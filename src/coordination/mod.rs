@@ -37,8 +37,8 @@
 //! Every method returns 0 for a system without a Kick potential
 //! (`System::coordination` is `None`).
 
-use crate::neighbors::{ListKind, WalkMode};
-use crate::system::{Ensemble, Fixed, System, fixed_distance2};
+use crate::neighbors::{ListKind, WalkMode, walk_pairs};
+use crate::system::{Ensemble, Fixed, System, fixed_displacement, fixed_distance2, norm2};
 
 /// The gate of the penalty `P(n)`: how it switches on above one neighbor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -409,6 +409,72 @@ impl System {
             }
         });
         vir
+    }
+
+    /// The coordination penalty of a force pass (molecular dynamics, the
+    /// hybrid move): the counts `n_i` of the current configuration become
+    /// the committed ones, the forces of `E_c` are added to `forces`, and
+    /// `(E_c, W_c)` is returned (`(0, 0)` without a Kick potential). By
+    /// the chain rule through `n_i` and `n_j`, the force on `i` from the
+    /// pair `(i, j)` is
+    ///
+    /// ```text
+    /// f_ij = c r_ij,   c = -2 lambda (P'(n_i) + P'(n_j)) ds/d(r^2)
+    /// ```
+    ///
+    /// and its virial `c r^2`. Two passes over the coordination pairs
+    /// (the switch cut-off): the counts, then, with every `P'(n)` known,
+    /// the forces; `c` is zero outside the switch window, so neither pass
+    /// branches on the distance, and with `SwitchVariable::R2` neither
+    /// takes a square root.
+    pub fn coordination_forces(&mut self, forces: &mut [[f64; 3]]) -> (f64, f64) {
+        let Some(pen) = self.coordination else {
+            return (0.0, 0.0);
+        };
+        let s = self.particles.spacing();
+        let mut counts = vec![0.0; self.npart()];
+        walk_pairs!(
+            self,
+            WalkMode::Auto,
+            ListKind::Coordination,
+            1.0,
+            |i, j, pi, pj| {
+                let w = pen.switch(fixed_distance2(pi.fixed(), pj.fixed(), s)).0;
+                counts[i] += w;
+                counts[j] += w;
+            }
+        );
+        // One gate evaluation per particle: P for E_c, P' for the forces.
+        let mut p_sum = 0.0;
+        let dp: Vec<f64> = counts
+            .iter()
+            .map(|&n| {
+                let (p, dp) = pen.penalty(n);
+                p_sum += p;
+                dp
+            })
+            .collect();
+        let ec = pen.strength * (p_sum - counts.len() as f64 * pen.p0());
+        let mut vir = 0.0;
+        walk_pairs!(
+            self,
+            WalkMode::Auto,
+            ListKind::Coordination,
+            1.0,
+            |i, j, pi, pj| {
+                let r_vec = fixed_displacement(pi.fixed(), pj.fixed(), s);
+                let r2 = norm2(r_vec);
+                let c = -2.0 * pen.strength * (dp[i] + dp[j]) * pen.switch(r2).1;
+                for (k, &rk) in r_vec.iter().enumerate() {
+                    forces[i][k] += c * rk;
+                    forces[j][k] -= c * rk;
+                }
+                vir += c * r2;
+            }
+        );
+        self.particles.set_coordination(&counts);
+        self.cn_touched.clear();
+        (ec, vir)
     }
 
     /// The mean coordination number of the committed counts (0 for an

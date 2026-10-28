@@ -867,9 +867,9 @@ fn questionable_kick_potentials_are_legal_and_warn() {
 }
 
 #[test]
-fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
-    // The KickMorse example: valid as MonteCarlo without the hybrid move,
-    // rejected as molecular dynamics and with the hybrid move.
+fn kick_potentials_run_molecular_dynamics_and_the_hybrid_move() {
+    // The KickMorse example as Monte Carlo, as molecular dynamics and
+    // with the hybrid move.
     let kick: serde_json::Value =
         serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
     let with = |patch: serde_json::Value| {
@@ -880,21 +880,15 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
         input.to_string()
     };
     settings(&kick.to_string());
-    expect_error(
-        &with(serde_json::json!({
-            "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-            "MolecularDynamics": { "TimeStep": 1.0 },
-            "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ]
-        })),
-        "Error ForceField !!! Molecular dynamics needs forces",
-    );
+    settings(&with(serde_json::json!({
+        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+        "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ]
+    })));
     let mut system = kick["Systems"][0].clone();
-    system["HybridMC"] = serde_json::json!({ "TimeStep": 1.0, "MaximumSteps": 5 });
-    expect_error(
-        &with(serde_json::json!({ "Systems": [system] })),
-        "Error HybridMC !!! The hybrid move needs forces",
-    );
-    // One Kick component, its dimer fraction a fraction.
+    system["HybridMC"] =
+        serde_json::json!({ "Probability": 0.1, "TimeStep": 1.0, "MaximumSteps": 5 });
+    settings(&with(serde_json::json!({ "Systems": [system] })));
     let mut dimers = kick["Components"][0].clone();
     dimers["InitialDimerFraction"] = serde_json::json!(1.5);
     expect_error(

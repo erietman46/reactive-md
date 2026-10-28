@@ -11,8 +11,8 @@ NVE` or `NVT`): the velocity-Verlet integrator, one time step per
 cycle (NVT: with the stochastic velocity rescaling thermostat of
 Bussi, Donadio and Parrinello after every step, as LAMMPS `fix
 temp/csvr`), on the
-Lennard-Jones, Wang-Frenkel and Morse potentials (the Kick potentials
-have no force kernel), the initial velocities drawn from the Boltzmann distribution at
+Lennard-Jones, Wang-Frenkel, Morse and Kick potentials (the Kick forces
+include the coordination penalty), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
 momentum, mixtures included), and the same neighbor lists as the Monte
 Carlo moves. The same integrator drives the hybrid
@@ -115,7 +115,7 @@ amu. The smallest input:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel) |
+| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (every potential) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
@@ -188,7 +188,7 @@ entry; the moves between the two Gibbs boxes are blocks of the run:
 |-------|-------|------|
 | `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; at most the cut-off, also when adjusted) |
 | `Regrow` | system | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
-| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel) |
+| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble and potential |
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
 | `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
@@ -740,11 +740,14 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   `lambda` and Wang-Landau weights; the fractional molecules of a box
   sit in `System::fractional`, apart from the whole ones).
 - **Potentials.** Every potential is a parameter struct and a
-  precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
-  Wang-Frenkel, Morse) `forces_virial_energy(r2)`; the Kick kernel
-  reuses the unshifted Morse or a Wang-Frenkel kernel as its bond well
+  precomputed kernel with `virial_energy(r2)` and
+  `forces_virial_energy(r2)`; the Kick kernel reuses the unshifted Morse
+  or a Wang-Frenkel kernel as its bond well (KickQuintic: its own core)
   and a Wang-Frenkel kernel as its dispersion well; a table of kernels per
-  species pair (Lorentz-Berthelot) feeds the pair loops.
+  species pair (Lorentz-Berthelot) feeds the pair loops. The Kick
+  coordination penalty adds its forces in a second pass over the shorter
+  coordination list (`System::coordination_forces`: the counts, then the
+  forces with every `P'(n)` known).
 - **Molecular dynamics.** One velocity-Verlet step per cycle: the half
   kick, the drift (wrapped, the images counting the crossings), one
   force pass over the pair walk (which also refreshes the running
@@ -805,9 +808,6 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - Bonded molecules: bond partners and a rotation move for them.
 - Three-body force fields, analytic and tabulated.
 - Partial radial distribution functions per species pair of a mixture.
-- Forces of the Kick potentials (the bond, barrier and dispersion
-  kernel and the coordination penalty), for molecular dynamics and the
-  hybrid move on them; the input rejects both for now.
 - The NPT barostat of molecular dynamics.
 - NEMD: more flux directions (now x momentum and heat along z), the
   mass-weighted heat exchange of molecules, and block error bars of

@@ -117,12 +117,28 @@ pub fn xenon() -> Component {
 /// A Kick component with energies of the order of `kt` (bonds form and
 /// break at temperature `kt`): bond well 2 kt at 1.7 A, barrier 0.7 kt at
 /// 2.6 A, dispersion well 0.2 kt at 3.5 A with cut-off `cutoff_ratio`
-/// sigma, coordination strength 3 kt, switch from 1.8 A to 2.8 A.
+/// sigma, coordination strength 3 kt, switch from 1.8 A to 2.8 A; the
+/// tanh gate and the switch in r.
 ///
 /// # Panics
 ///
 /// If the parameters make no valid Kick potential.
 pub fn kick(bond: KickBond, kt: f64, cutoff_ratio: f64) -> Component {
+    kick_with(bond, kt, cutoff_ratio, PenaltyGate::Tanh, SwitchVariable::R)
+}
+
+/// [`kick`] with the coordination penalty's `gate` and `switch_variable`.
+///
+/// # Panics
+///
+/// If the parameters make no valid Kick potential.
+pub fn kick_with(
+    bond: KickBond,
+    kt: f64,
+    cutoff_ratio: f64,
+    gate: PenaltyGate,
+    switch_variable: SwitchVariable,
+) -> Component {
     let kick = Kick::new(
         bond,
         1.7,
@@ -136,8 +152,8 @@ pub fn kick(bond: KickBond, kt: f64, cutoff_ratio: f64) -> Component {
             switch_cutoff: 2.8,
             switch_width: 1.0,
             penalty_width: 0.05,
-            gate: PenaltyGate::Tanh,
-            switch_variable: SwitchVariable::R,
+            gate,
+            switch_variable,
         },
     )
     .expect("a valid Kick potential");
@@ -154,6 +170,18 @@ pub fn kick_wf(kt: f64) -> Component {
     kick(KickBond::WangFrenkel { cutoff_ratio: 2.0 }, kt, 1.2)
 }
 
+/// KickQuintic with the smoothstep gate and the switch in r^2 (no square
+/// root anywhere), otherwise [`kick`] with a short dispersion tail.
+pub fn kick_quintic(kt: f64) -> Component {
+    kick_with(
+        KickBond::Quintic,
+        kt,
+        1.2,
+        PenaltyGate::Smoothstep,
+        SwitchVariable::R2,
+    )
+}
+
 /// Every potential with a short cut-off (at most 6 A) and a temperature
 /// where its moves are accepted and rejected: `(name, component,
 /// temperature)`.
@@ -167,6 +195,7 @@ pub fn all_potentials() -> Vec<(&'static str, Component, f64)> {
         ("WangFrenkel", wf_argon(), 150.0),
         ("KickMorse", kick_morse(300.0), 300.0),
         ("KickWF", kick_wf(300.0), 300.0),
+        ("KickQuintic", kick_quintic(300.0), 300.0),
     ]
 }
 

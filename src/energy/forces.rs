@@ -9,7 +9,10 @@
 //! alongside the energy). The pass also accumulates the potential
 //! energy and the virial of the configuration, so the running
 //! `etotal` and `vtotal` of the integrator stay in step with the
-//! forces at no extra cost.
+//! forces at no extra cost. A Kick potential adds the forces of its
+//! coordination penalty (`System::coordination_forces`, on the shorter
+//! coordination list), its energy to `etotal` and its virial as
+//! `vcoord`.
 
 use crate::neighbors::{ListKind, VerletList, WalkLevel, WalkMode, walk_pairs};
 use crate::potentials::{Kernels, dispatch_kernels};
@@ -20,18 +23,14 @@ impl System {
     /// the potential energy of the configuration: one pass over all
     /// pairs (the faster valid level of `MaxWalkLevel`; fresh neighbor
     /// lists when it is the list), stored in [`System::particles`] and
-    /// the running [`System::etotal`] and [`System::vtotal`]. Positions
-    /// are not touched. The fractional molecules of the CFC moves have
-    /// no forces: the input allows them neither in molecular dynamics
-    /// nor with the hybrid move.
-    ///
-    /// # Panics
-    ///
-    /// On a Kick potential (no force kernel).
+    /// the running [`System::etotal`] and [`System::vtotal`]; a Kick
+    /// potential also commits the coordination counts of the
+    /// configuration and adds the penalty's forces, its energy to
+    /// `etotal` and its virial as [`System::vcoord`]. Positions are not
+    /// touched. The fractional molecules of the CFC moves have no forces:
+    /// the input allows them neither in molecular dynamics nor with the
+    /// hybrid move.
     pub fn compute_forces(&mut self) {
-        if self.coordination.is_some() {
-            unimplemented!("the Kick potentials have no force kernel");
-        }
         debug_assert!(
             self.fractional.is_empty(),
             "the forces leave out the fractional molecules"
@@ -49,16 +48,18 @@ impl System {
             Some(sums) => sums,
             None => self.forces_on_walk(rc2, &mut forces),
         };
+        let (ec, vcoord) = self.coordination_forces(&mut forces);
         self.particles.put_forces(forces);
         let (vt, ut) = self.tail_total();
-        self.etotal = upot + ut;
+        self.etotal = upot + ut + ec;
         self.vtotal = vir + vt;
+        self.vcoord = vcoord;
     }
 
     /// The list level of [`System::compute_forces`]: the forces added
     /// to `forces` and the sums `(vir, upot)` of the pairs within
-    /// `rc2`; `None` when the pass does not run at the list level or the
-    /// kernels have no forces (Kick). One [`list_forces`] per kernel
+    /// `rc2`; `None` when the pass does not run at the list level. One
+    /// [`list_forces`] per kernel
     /// type, species count and list kind: one species reads no species;
     /// with several, the kernel row of `i` is taken once per `i`.
     fn forces_on_list(&self, rc2: f64, forces: &mut [[f64; 3]]) -> Option<(f64, f64)> {
@@ -101,12 +102,12 @@ impl System {
             Kernels::LennardJones(kernels) => typed!(kernels),
             Kernels::WangFrenkel(kernels) => typed!(kernels),
             Kernels::Morse(kernels) => typed!(kernels),
-            Kernels::Kick(_) => return None,
+            Kernels::Kick(kernels) => typed!(kernels),
         })
     }
 
-    /// The grid and full-scan levels of [`System::compute_forces`] (and
-    /// the Kick kernels, which panic): the forces added to `forces` and
+    /// The grid and full-scan levels of [`System::compute_forces`]: the
+    /// forces added to `forces` and
     /// the sums `(vir, upot)` of the pairs within `rc2`, over the shared
     /// pair walk; the kernel type is picked once per walk
     /// (`dispatch_kernels!`).
@@ -115,9 +116,10 @@ impl System {
         let s = self.particles.spacing();
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
             walk_pairs!(self, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
-                // The kernels take r^2 (Lennard-Jones and Wang-Frenkel
-                // need no square root; Morse takes one) and the force is
-                // the coefficient times the displacement vector.
+                // The kernels take r^2 (Lennard-Jones, Wang-Frenkel and
+                // KickQuintic need no square root; Morse and the Hermite
+                // segments of KickMorse and KickWF take one) and the force
+                // is the coefficient times the displacement vector.
                 let r_vec = fixed_displacement(pi.fixed(), pj.fixed(), s);
                 let r2 = norm2(r_vec);
                 if r2 < rc2 {
@@ -198,11 +200,13 @@ fn list_forces<const HALF: bool, R: Fn(usize, f64) -> (f64, f64, f64)>(
 
 #[cfg(test)]
 mod tests {
+    use crate::coordination::{CoordinationPenalty, PenaltyGate, SwitchVariable};
     use crate::neighbors::{ListKind, MD_SKIN, WalkLevel};
-    use crate::potentials::{ForceField, LennardJones, WangFrenkel};
+    use crate::potentials::{ForceField, KickBond, KickKernel, LennardJones, WangFrenkel};
     use crate::system::System;
     use crate::system::testing::{
-        argon, component, ensemble, jitter, kick_morse, lj, wf_argon, xenon,
+        argon, component, ensemble, jitter, kick_morse, kick_quintic, kick_with, lj, wf_argon,
+        xenon,
     };
     use rand_mt::Mt;
 
@@ -237,14 +241,31 @@ mod tests {
 
     #[test]
     fn the_forces_are_minus_the_gradient_of_the_energy() {
-        // Finite differences of the pair energy against the force
-        // components, for Lennard-Jones and Wang-Frenkel. A probe
-        // beyond a box face wraps (the minimum-image energy does not
-        // care which image it evaluates).
-        for component in [argon(), wf_argon()] {
-            let mut s = ensemble(&[component], &[&[64]], 20.0, 87.3, 42);
+        // Finite differences of the energy against the force components,
+        // for Lennard-Jones, Wang-Frenkel and the Kick potentials (the
+        // coordination penalty included, dense enough for partial
+        // counts). A probe beyond a box face wraps (the minimum-image
+        // energy does not care which image it evaluates).
+        for (component, box_len, temp) in [
+            (argon(), 20.0, 87.3),
+            (wf_argon(), 20.0, 87.3),
+            (kick_morse(300.0), 11.0, 300.0),
+            (kick_quintic(300.0), 11.0, 300.0),
+            (
+                kick_with(
+                    KickBond::WangFrenkel { cutoff_ratio: 2.0 },
+                    300.0,
+                    1.2,
+                    PenaltyGate::CubicHinge,
+                    SwitchVariable::R,
+                ),
+                11.0,
+                300.0,
+            ),
+        ] {
+            let mut s = ensemble(&[component], &[&[64]], box_len, temp, 42);
             let mut rng = Mt::new(9);
-            jitter(&mut s, &mut rng, 2.0);
+            jitter(&mut s, &mut rng, 1.0);
             let sys = &mut s.systems[0];
             sys.compute_forces();
             let f = sys.particles.forces().to_vec();
@@ -257,7 +278,7 @@ mod tests {
                         let mut p = probe.particles.get(i).position();
                         p[k] = x;
                         probe.particles.get_mut(i).move_to(p);
-                        probe.etot(1.0, crate::neighbors::WalkMode::FullScan).1
+                        probe.energy_full_scan().1
                     };
                     let gradient = (energy(at[k] + h) - energy(at[k] - h)) / (2.0 * h);
                     assert!(
@@ -332,14 +353,16 @@ mod tests {
         // hybrid move: the list pass gives the forces, the energy and the
         // virial of the full scan.
         let morse = component("Mo", 39.948, ForceField::morse(119.8, 3.8, 1.5, 8.5));
-        for (name, components, counts) in [
-            ("LennardJones", vec![argon()], vec![256]),
-            ("WangFrenkel", vec![wf_argon()], vec![256]),
-            ("Morse", vec![morse], vec![256]),
-            ("argon-xenon", vec![argon(), xenon()], vec![128, 128]),
+        for (name, components, counts, box_len) in [
+            ("LennardJones", vec![argon()], vec![256], 40.0),
+            ("WangFrenkel", vec![wf_argon()], vec![256], 40.0),
+            ("Morse", vec![morse], vec![256], 40.0),
+            ("argon-xenon", vec![argon(), xenon()], vec![128, 128], 40.0),
+            ("KickMorse", vec![kick_morse(300.0)], vec![256], 26.0),
+            ("KickQuintic", vec![kick_quintic(300.0)], vec![256], 26.0),
         ] {
             for half in [true, false] {
-                let mut s = ensemble(&components, &[counts.as_slice()], 40.0, 87.3, 42);
+                let mut s = ensemble(&components, &[counts.as_slice()], box_len, 87.3, 42);
                 jitter(&mut s, &mut Mt::new(9), 2.0);
                 let sys = &mut s.systems[0];
                 sys.md_skin = half.then_some(MD_SKIN);
@@ -368,16 +391,8 @@ mod tests {
     }
 
     #[test]
-    fn kick_forces_are_not_implemented() {
-        let mut s = ensemble(&[kick_morse(300.0)], &[&[20]], 10.0, 300.0, 1);
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                s.systems[0].compute_forces();
-            }))
-            .is_err()
-        );
-        // The Wang-Frenkel dispersion keeps its forces: the force on
-        // each particle is (vir / r) along the pair axis.
+    fn the_wang_frenkel_pair_force_points_along_the_pair_axis() {
+        // The force on each particle is (vir / r) along the pair axis.
         let wf = wf_argon();
         let mut s = ensemble(&[wf], &[&[2]], 10.0, 300.0, 1);
         s.systems[0].particles.get_mut(0).set_position([0.0; 3]);
@@ -398,5 +413,268 @@ mod tests {
         }
         assert_eq!(f[1], [-f[0][0], 0.0, 0.0]);
         assert!(vir > 0.0);
+    }
+
+    // The Kick forces by the chain rule, every part of the equations in
+    // its own function (no periodic images: the test cluster sits in the
+    // middle of a large box):
+    //
+    //   U    = sum_{i<j} u(r_ij) + E_c,   E_c = lambda sum_i [P(n_i) - P(0)]
+    //   n_i  = sum_{j != i} s(r_ij)
+    //   F_k  = -dU/dr_k = -sum_{j != k} u'(r_kj) r_kj / r_kj - lambda sum_i P'(n_i) dn_i/dr_k
+    //   dn_k/dr_k = sum_{j != k} s'(r_kj) r_kj / r_kj,   dn_i/dr_k = s'(r_ki) r_ki / r_ki (i != k)
+    //   W    = sum_{i<j} r_ij . f_ij = -sum_{i<j} r_ij [u'(r_ij) + lambda (P'(n_i) + P'(n_j)) s'(r_ij)]
+
+    /// `r_ab = a - b` and its length.
+    fn separation(a: [f64; 3], b: [f64; 3]) -> ([f64; 3], f64) {
+        let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        (d, (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt())
+    }
+
+    /// `u(r)`: the pair kernel's energy.
+    fn pair_u(kernel: &KickKernel, r: f64) -> f64 {
+        kernel.virial_energy(r * r).1
+    }
+
+    /// `u'(r)` by central differences of [`pair_u`] (not the force kernel).
+    fn pair_du_dr(kernel: &KickKernel, r: f64) -> f64 {
+        let h = 1e-6;
+        (pair_u(kernel, r + h) - pair_u(kernel, r - h)) / (2.0 * h)
+    }
+
+    /// The switch parameter `t` and `dt/dr`: linear in `r`, or in `r^2`.
+    fn switch_t(pen: &CoordinationPenalty, r: f64) -> (f64, f64) {
+        let (rs, w) = (pen.switch_cutoff, pen.switch_width);
+        match pen.switch_variable {
+            SwitchVariable::R => ((r - rs) / w + 1.0, 1.0 / w),
+            SwitchVariable::R2 => {
+                let span = rs * rs - (rs - w) * (rs - w);
+                ((r * r - (rs - w) * (rs - w)) / span, 2.0 * r / span)
+            }
+        }
+    }
+
+    /// `s(r) = 1 - t^3 (10 - 15 t + 6 t^2)` in the window, 1 before it, 0 beyond.
+    fn switch_s(pen: &CoordinationPenalty, r: f64) -> f64 {
+        let (t, _) = switch_t(pen, r);
+        if t <= 0.0 {
+            1.0
+        } else if t >= 1.0 {
+            0.0
+        } else {
+            1.0 - t.powi(3) * (10.0 - 15.0 * t + 6.0 * t * t)
+        }
+    }
+
+    /// `s'(r) = dS/dt dt/dr`, `dS/dt = -30 t^2 (1 - t)^2` in the window, 0 outside.
+    fn switch_ds_dr(pen: &CoordinationPenalty, r: f64) -> f64 {
+        let (t, dt_dr) = switch_t(pen, r);
+        if t <= 0.0 || t >= 1.0 {
+            0.0
+        } else {
+            -30.0 * t * t * (1.0 - t).powi(2) * dt_dr
+        }
+    }
+
+    /// The quintic smoothstep `S(y) = y^3 (10 - 15 y + 6 y^2)` and `S'(y)`.
+    fn smoothstep(y: f64) -> (f64, f64) {
+        (
+            y.powi(3) * (10.0 - 15.0 * y + 6.0 * y * y),
+            30.0 * y * y * (1.0 - y).powi(2),
+        )
+    }
+
+    /// `P(n)` of the gate, `x = n - 1`, `delta` the penalty width.
+    fn penalty_p(pen: &CoordinationPenalty, n: f64) -> f64 {
+        let (x, d) = (n - 1.0, pen.penalty_width);
+        match pen.gate {
+            PenaltyGate::Tanh => x * x * (1.0 + (x / d).tanh()) / 2.0,
+            PenaltyGate::Smoothstep | PenaltyGate::CubicHinge if x <= 0.0 => 0.0,
+            PenaltyGate::Smoothstep if x < d => x * x * smoothstep(x / d).0,
+            PenaltyGate::Smoothstep => x * x,
+            PenaltyGate::CubicHinge => x.powi(3) / (x + d),
+        }
+    }
+
+    /// `dP/dn` of the gate.
+    fn penalty_dp_dn(pen: &CoordinationPenalty, n: f64) -> f64 {
+        let (x, d) = (n - 1.0, pen.penalty_width);
+        match pen.gate {
+            PenaltyGate::Tanh => {
+                let th = (x / d).tanh();
+                x * (1.0 + th) + x * x * (1.0 - th * th) / (2.0 * d)
+            }
+            PenaltyGate::Smoothstep | PenaltyGate::CubicHinge if x <= 0.0 => 0.0,
+            PenaltyGate::Smoothstep if x < d => {
+                let (s, ds) = smoothstep(x / d);
+                2.0 * x * s + x * x * ds / d
+            }
+            PenaltyGate::Smoothstep => 2.0 * x,
+            PenaltyGate::CubicHinge => x * x * (2.0 * x + 3.0 * d) / (x + d).powi(2),
+        }
+    }
+
+    /// `n_i = sum_{j != i} s(r_ij)`.
+    fn coordination_numbers(pen: &CoordinationPenalty, x: &[[f64; 3]]) -> Vec<f64> {
+        (0..x.len())
+            .map(|i| {
+                (0..x.len())
+                    .filter(|&j| j != i)
+                    .map(|j| switch_s(pen, separation(x[i], x[j]).1))
+                    .sum()
+            })
+            .collect()
+    }
+
+    /// `E_c = lambda sum_i [P(n_i) - P(0)]`.
+    fn coordination_energy(pen: &CoordinationPenalty, x: &[[f64; 3]]) -> f64 {
+        coordination_numbers(pen, x)
+            .iter()
+            .map(|&n| pen.strength * (penalty_p(pen, n) - penalty_p(pen, 0.0)))
+            .sum()
+    }
+
+    /// `sum_{i<j} u(r_ij)`.
+    fn pair_energy(kernel: &KickKernel, x: &[[f64; 3]]) -> f64 {
+        (0..x.len())
+            .flat_map(|i| (i + 1..x.len()).map(move |j| (i, j)))
+            .map(|(i, j)| pair_u(kernel, separation(x[i], x[j]).1))
+            .sum()
+    }
+
+    /// `dn_i/dr_k`: particle `k`'s own count (`i = k`) or a neighbor's.
+    fn dn_dr(pen: &CoordinationPenalty, x: &[[f64; 3]], i: usize, k: usize) -> [f64; 3] {
+        let along = |a: usize, b: usize| {
+            let (d, r) = separation(x[a], x[b]);
+            d.map(|c| switch_ds_dr(pen, r) * c / r)
+        };
+        if i == k {
+            (0..x.len()).filter(|&j| j != k).fold([0.0; 3], |acc, j| {
+                let g = along(k, j);
+                [acc[0] + g[0], acc[1] + g[1], acc[2] + g[2]]
+            })
+        } else {
+            along(k, i)
+        }
+    }
+
+    /// `-lambda sum_i P'(n_i) dn_i/dr_k`.
+    fn coordination_force(pen: &CoordinationPenalty, x: &[[f64; 3]], k: usize) -> [f64; 3] {
+        let n = coordination_numbers(pen, x);
+        (0..x.len()).fold([0.0; 3], |acc, i| {
+            let g = dn_dr(pen, x, i, k);
+            let dp = penalty_dp_dn(pen, n[i]);
+            [0, 1, 2].map(|c| acc[c] - pen.strength * dp * g[c])
+        })
+    }
+
+    /// `-sum_{j != k} u'(r_kj) r_kj / r_kj`.
+    fn pair_force(kernel: &KickKernel, x: &[[f64; 3]], k: usize) -> [f64; 3] {
+        (0..x.len()).filter(|&j| j != k).fold([0.0; 3], |acc, j| {
+            let (d, r) = separation(x[k], x[j]);
+            let du = pair_du_dr(kernel, r);
+            [0, 1, 2].map(|c| acc[c] - du * d[c] / r)
+        })
+    }
+
+    /// `W = -sum_{i<j} r_ij [u'(r_ij) + lambda (P'(n_i) + P'(n_j)) s'(r_ij)]`.
+    fn virial(kernel: &KickKernel, pen: &CoordinationPenalty, x: &[[f64; 3]]) -> f64 {
+        let n = coordination_numbers(pen, x);
+        let mut w = 0.0;
+        for i in 0..x.len() {
+            for j in i + 1..x.len() {
+                let r = separation(x[i], x[j]).1;
+                let dp = penalty_dp_dn(pen, n[i]) + penalty_dp_dn(pen, n[j]);
+                w -= r * (pair_du_dr(kernel, r) + pen.strength * dp * switch_ds_dr(pen, r));
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn kick_forces_follow_the_chain_rule() {
+        // A bonded pair (0, 1) and three neighbors at partial counts
+        // (distances inside the switch window 1.8 .. 2.8 A), for every pair
+        // part with every gate and switch variable: the energy, the counts,
+        // the forces and the virial of the force pass against the parts
+        // above.
+        let x = [
+            [5.0, 5.0, 5.0],
+            [6.7, 5.0, 5.0],
+            [5.0, 7.2, 5.0],
+            [8.6, 5.0, 5.0],
+            [6.0, 6.2, 6.6],
+        ];
+        for bond in [
+            KickBond::Morse { beta: 2.5 },
+            KickBond::WangFrenkel { cutoff_ratio: 2.0 },
+            KickBond::Quintic,
+        ] {
+            for gate in [
+                PenaltyGate::Tanh,
+                PenaltyGate::Smoothstep,
+                PenaltyGate::CubicHinge,
+            ] {
+                for variable in [SwitchVariable::R, SwitchVariable::R2] {
+                    let what = format!("{bond:?} {gate:?} {variable:?}");
+                    let component = kick_with(bond, 300.0, 1.2, gate, variable);
+                    let ForceField::Kick(kick) = &component.force_field else {
+                        unreachable!("a Kick component")
+                    };
+                    let (kernel, pen) = (kick.kernel(), kick.coordination);
+                    let mut s = ensemble(
+                        std::slice::from_ref(&component),
+                        &[&[x.len()]],
+                        20.0,
+                        300.0,
+                        1,
+                    );
+                    for (i, &p) in x.iter().enumerate() {
+                        s.systems[0].particles.get_mut(i).set_position(p);
+                    }
+                    let sys = &mut s.systems[0];
+                    let (f, upot) = forces(sys);
+                    let energy = pair_energy(&kernel, &x) + coordination_energy(&pen, &x);
+                    assert!(
+                        (upot - energy).abs() < 1e-9 * (1.0 + energy.abs()),
+                        "{what}: energy"
+                    );
+                    let n = coordination_numbers(&pen, &x);
+                    assert!(
+                        n.iter().any(|&c| c > 1.0 && c.fract() != 0.0),
+                        "{what}: partial counts"
+                    );
+                    for (p, &c) in sys.particles.iter().zip(&n) {
+                        assert!((p.cn_old() - c).abs() < 1e-12, "{what}: counts");
+                    }
+                    let scale = f.iter().flatten().fold(1.0_f64, |m, c| m.max(c.abs()));
+                    for (k, fk) in f.iter().enumerate() {
+                        let (fp, fc) =
+                            (pair_force(&kernel, &x, k), coordination_force(&pen, &x, k));
+                        for c in 0..3 {
+                            assert!(
+                                (fk[c] - fp[c] - fc[c]).abs() < 1e-6 * scale,
+                                "{what}: particle {k} axis {c}: {} vs {} + {}",
+                                fk[c],
+                                fp[c],
+                                fc[c]
+                            );
+                        }
+                    }
+                    assert!(
+                        (0..x.len()).any(|k| coordination_force(&pen, &x, k)
+                            .iter()
+                            .any(|c| c.abs() > 1e-3)),
+                        "{what}: the penalty must push"
+                    );
+                    let w = virial(&kernel, &pen, &x);
+                    assert!(
+                        (sys.virial() - w).abs() < 1e-6 * (1.0 + w.abs()),
+                        "{what}: virial {} vs {w}",
+                        sys.virial()
+                    );
+                }
+            }
+        }
     }
 }

@@ -60,11 +60,10 @@ impl Ensemble {
     /// `isys`: Boltzmann velocities for the whole box, `1..=nmax` NVE
     /// time steps of `hybrid_mc.max_step` fs (the length drawn
     /// uniformly), accepted on the total energy. An empty box has
-    /// nothing to propagate and is skipped without a trial.
-    ///
-    /// # Panics
-    ///
-    /// On a Kick potential (no force kernel).
+    /// nothing to propagate and is skipped without a trial. A rejection
+    /// puts back the positions, the running energy and virial and, for a
+    /// Kick potential, the coordination counts and their virial (the
+    /// force passes of the trajectory committed its own).
     pub fn hybrid_mc(&mut self, isys: usize) {
         let nmax = self.systems[isys].hybrid_mc_steps;
         if nmax == 0 || self.systems[isys].npart() == 0 {
@@ -75,6 +74,14 @@ impl Ensemble {
         // The state before the move: a rejection puts it back.
         let before = self.systems[isys].particles.save_positions_images();
         let (etotal, vtotal) = (self.systems[isys].etotal, self.systems[isys].vtotal);
+        let counts: Option<Vec<f64>> = self.systems[isys].coordination.map(|_| {
+            self.systems[isys]
+                .particles
+                .iter()
+                .map(|p| p.cn_old())
+                .collect()
+        });
+        let vcoord = self.systems[isys].vcoord;
 
         // The velocities: Boltzmann at the run temperature, the drift
         // removed; then the forces of the starting configuration and
@@ -99,6 +106,10 @@ impl Ensemble {
             sys.particles.zero_velocities();
             sys.etotal = etotal;
             sys.vtotal = vtotal;
+            if let Some(counts) = &counts {
+                sys.particles.set_coordination(counts);
+            }
+            sys.vcoord = vcoord;
             // The lists followed the rejected trajectory: the drift of the
             // restored positions is measured anew (a rebuild only when
             // they leave the skin budget spent).
@@ -113,12 +124,16 @@ mod tests {
     use crate::system::Component;
     use crate::system::testing::{assert_pair_distribution, check_running_state, ensemble, lj};
 
-    /// The Lennard-Jones and Wang-Frenkel fluids (the Kick potentials
-    /// have no force kernel).
+    /// The Lennard-Jones and Wang-Frenkel fluids and every Kick pair part
+    /// (each with a different coordination penalty).
     fn supported_potentials() -> Vec<(&'static str, Component, f64)> {
+        use crate::system::testing::{kick_morse, kick_quintic, kick_wf};
         vec![
             ("LennardJones", crate::system::testing::lj(), 1.0),
             ("WangFrenkel", crate::system::testing::wf_argon(), 150.0),
+            ("KickMorse", kick_morse(300.0), 300.0),
+            ("KickWF", kick_wf(300.0), 300.0),
+            ("KickQuintic", kick_quintic(300.0), 300.0),
         ]
     }
 

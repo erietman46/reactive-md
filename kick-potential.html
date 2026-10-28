@@ -219,7 +219,7 @@ code{font-size:.88em}
     <h2>Input file block</h2>
     <p class="sub">Paste this into a component of the input file. Load accepts a whole input file, a component, a <code>ForceField</code> block or a bare <code>Parameters</code> object (with <code>Potential</code>).</p>
     <textarea id="json" spellcheck="false"></textarea>
-    <div class="btns"><button id="copy">Copy</button><button class="ghost" id="load">Load from box</button><button class="ghost" id="reset">Reset to examples/kick-wf.json</button><span id="msg" class="small"></span></div>
+    <div class="btns"><button id="copy">Copy</button><button class="ghost" id="load">Load from box</button><button class="ghost" id="reset">Reset to the defaults</button><span id="msg" class="small"></span></div>
   </div>
 </div>
 </div>
@@ -615,10 +615,13 @@ function selfTest(){
 
 <script>
 const $ = id => document.getElementById(id);
-// examples/kick-wf.json (BondBeta only for switching to KickMorse).
-const DEF = {Potential: "KickWF", BondDistance: 1.7, BondDepth: 12027.22, BondBeta: 2.5, BondCutoffRatio: 2.0, BarrierSigma: 2.6,
-  BarrierHeight: 1202.722, BarrierCurvature: null, Epsilon: 120.2722, Sigma: 3.031088913245535, Cutoff: 6.06217782649107,
-  CoordinationStrength: 14359.6, SwitchCutoff: 2.8, SwitchWidth: 1.0, PenaltyWidth: 0.05, PenaltyGate: "tanh", SumVariant: "c6"};
+// A shallow bond well and a low barrier in reduced units of Polat et al.'s epsilon and sigma:
+// BondDepth = 3 eps, BarrierHeight = eps, BondDistance = 0.45 sigma, BarrierSigma = (0.45 + 2^(1/6))/2 sigma,
+// Cutoff = 2 sigma; the switch counts fully up to just past r_b and nothing at r_f, and CoordinationStrength
+// keeps every bound trimer 2 kT above a dimer at 300 K (BondBeta only for switching to KickMorse).
+const DEF = {Potential: "KickWF", BondDistance: 1.6771, BondDepth: 786.51, BondBeta: 2.5, BondCutoffRatio: 2.0, BarrierSigma: 2.9303,
+  BarrierHeight: 262.17, BarrierCurvature: null, Epsilon: 262.17, Sigma: 3.727, Cutoff: 7.454,
+  CoordinationStrength: 2900, SwitchCutoff: 4.0, SwitchWidth: 2.25, PenaltyWidth: 0.05, PenaltyGate: "tanh", SumVariant: "c6"};
 const KEYS = {
   KickMorse: ["BondDistance", "BondDepth", "BondBeta", "BarrierSigma", "BarrierHeight", "BarrierCurvature", "Epsilon", "Sigma", "Cutoff",
     "CoordinationStrength", "SwitchCutoff", "SwitchWidth", "PenaltyWidth"]};
@@ -833,7 +836,7 @@ $("setLam").onclick = () => { if(!lastCheck || !(lastCheck.needMargin > 0)) retu
   S.CoordinationStrength = +(Math.ceil(x/f)*f).toPrecision(6); update(true); };  // 6 significant figures, rounded up so the margin holds
 // The state point (T, rho0), the trimer margin, the Polat lock and the energy units: page
 // settings, not in the input file.
-let ST = {T: 300, rho: 0.002, nkt: 10, lock: true, eunit: "K"};
+let ST = {T: 300, rho: 0.002, nkt: 2, lock: true, eunit: "K"};
 let savedST = null;
 try { savedST = JSON.parse(localStorage.getItem("kickRustKeysState1") || "null"); if(savedST) ST = {...ST, ...savedST}; } catch(e) {}
 const saveST = () => { try { localStorage.setItem("kickRustKeysState1", JSON.stringify(ST)); } catch(e) {} };

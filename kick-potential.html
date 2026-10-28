@@ -98,13 +98,13 @@ code{font-size:.88em}
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.3/plotly.min.js"></script>
 <script>window.Plotly || document.write('<script src="plotly-2.35.3.min.js"><\/script>');</script>
 </head>
-<body data-pot="KickWF" data-gate="tanh">
+<body data-pot="KickWF" data-gate="smooth">
 <div class="wrap">
 <header>
   <h1>Kick potential, Rust input keys</h1>
-  <p>Potential 1 (Morse or Wang–Frenkel bond well, two quintic Hermite segments over the barrier, Wang–Frenkel dispersion well, Hermite-switch coordination penalty), parametrised exactly like the <code>KickMorse</code> / <code>KickWF</code> force field of reactive_wf (<code>src/potentials/kick.rs</code>, <code>src/coordination/mod.rs</code>). Every input is named by its JSON key.</p>
-  <p>The band below sets the dimerisation by hand: <code>BondDepth</code> and <code>BarrierHeight</code>, the dispersion fixed to Polat et al.'s NO<sub>2</sub>, and the state point (T, ρ<sub>0</sub>: page settings, not in the input file). The equilibrium (ln K<sub>p</sub>, ΔH, f<sub>d</sub>) follows E. Rietman's <code>force-field-calibration</code> branch (dilute gas); <code>Potential_1_calibration(Rust keys).html</code> also solves for <code>BondDepth</code> and estimates the kinetics.</p>
-  <p>Units as in the code: energies in K, distances in Å, <code>BondBeta</code> in Å⁻¹, <code>BarrierCurvature</code> in K/Å². The box at the bottom is the <code>ForceField</code> block of an input file; paste one in to load it.</p>
+  <p>The Kick pair potentials of mc, <code>KickWF</code> and <code>KickMorse</code> (Wang–Frenkel or Morse bond well, two quintic Hermite segments over the barrier, Wang–Frenkel dispersion well; <code>src/potentials/kick.rs</code>), with the coordination penalty against trimers (<code>src/coordination/mod.rs</code>), and two page-only alternatives: <code>KickSum</code> (one Σ C<sub>i</sub>/r<sup>i</sup> fit) and <code>KickQuintic</code> (quintic segments in r² that are monotone by construction). Every input is named by its JSON key.</p>
+  <p>The band below sets the dimerisation by hand: <code>BondDepth</code> and <code>BarrierHeight</code>, the dispersion fixed to Polat et al.'s NO<sub>2</sub>, and the state point (T, ρ<sub>0</sub>: page settings, not in the input file). The equilibrium (ln K<sub>p</sub>, ΔH, f<sub>d</sub>) follows E. Rietman's <code>force-field-calibration</code> branch (dilute gas).</p>
+  <p>Units as in the code: energies in K, distances in Å, <code>BondBeta</code> in Å⁻¹, <code>BarrierCurvature</code> in K/Å². The unit selector shows the inputs and numbers in kJ/mol, kcal/mol, eV or reduced units (ε = <code>Epsilon</code>, σ = <code>Sigma</code>, which also scale the plots). The box at the bottom is the <code>ForceField</code> block of an input file; paste one in to load it.</p>
 </header>
 
 <div class="panel top">
@@ -152,14 +152,14 @@ code{font-size:.88em}
 <div class="plots">
   <div class="panel">
     <h2>Pair energy u(r)</h2>
-    <p class="sub">Solid: the potential. Dashed: the two well functions over the full range. Shaded: the coordination switch. Dotted: the cut-off. Drag the rings to move r<sub>b</sub>, r<sub>h</sub>, r<sub>f</sub> (with their energies) and the diamond to move <code>Cutoff</code>. Zoom stays when you change parameters; double-click the plot to reset it.</p>
+    <p class="sub">Solid: the potential. Dashed: the bond well (<code>KickWF</code>, <code>KickMorse</code>) and the Wang–Frenkel dispersion well over the full range. Shaded: the coordination switch. Dotted: the cut-off. Drag the rings to move r<sub>b</sub> and r<sub>h</sub> with their energies, r<sub>f</sub> too unless the dispersion is fixed to Polat et al. or the units are reduced, and the diamond to move <code>Cutoff</code>. Zoom stays when you change parameters; double-click the plot to reset it.</p>
     <div class="btns" style="margin:0 0 6px"><button class="ghost" id="zFull">Full view</button><button class="ghost" id="zDisp">Zoom on the dispersion well</button></div>
     <div id="pU" class="plot"></div>
     <div id="status" class="status"></div>
   </div>
   <div class="two">
     <div class="panel"><h2>Switch s(r)</h2><p class="sub">The neighbour count of one pair; n<sub>i</sub> = Σ<sub>j</sub> s(r<sub>ij</sub>).</p><div id="pS" class="plot"></div></div>
-    <div class="panel"><h2>Coordination penalty per particle</h2><p class="sub">P(n) − P(0), without the strength λ (<code>CoordinationStrength</code>): zero for monomers and dimers (n ≤ 1).</p><div id="pP" class="plot"></div></div>
+    <div class="panel"><h2>Coordination penalty per particle</h2><p class="sub">P(n) − P(0), without the strength λ (<code>CoordinationStrength</code>): zero for monomers and dimers (n ≤ 1; with the tanh gate only nearly).</p><div id="pP" class="plot"></div></div>
   </div>
   <div class="panel">
     <h2>Energy of particle 3 along r<sub>13</sub> and θ</h2>
@@ -204,7 +204,7 @@ code{font-size:.88em}
     </div>
     <h2 style="margin-top:14px">Explorer page ↔ Rust keys</h2>
     <div class="tablewrap"><table class="map">
-      <tr><th>Explorer page</th><th>Rust key</th><th>Conversion</th></tr>
+      <tr><th>Explorer page (Potential 1, kJ/mol)</th><th>Rust key</th><th>Conversion</th></tr>
       <tr><td>r<sub>b</sub>, ε<sub>b</sub>, β<sub>b</sub>, r<sub>c</sub>/σ<sub>b</sub></td><td><code>BondDistance</code>, <code>BondDepth</code>, <code>BondBeta</code>, <code>BondCutoffRatio</code></td><td>same (energies kJ/mol × 120.2722 → K)</td></tr>
       <tr><td>r<sub>h</sub>, E<sub>h</sub>, k<sub>h</sub></td><td><code>BarrierSigma</code>, <code>BarrierHeight</code>, <code>BarrierCurvature</code></td><td>same</td></tr>
       <tr><td>r<sub>f</sub>, ε<sub>f</sub>, r<sub>c</sub>/σ<sub>f</sub></td><td><code>Sigma</code>, <code>Epsilon</code>, <code>Cutoff</code></td><td>σ = r<sub>f</sub> / (x√(3/(1+2x²))), Cutoff = xσ, x = r<sub>c</sub>/σ<sub>f</sub></td></tr>
@@ -222,8 +222,9 @@ code{font-size:.88em}
 </div>
 
 <script id="math">
-// The Kick potential, ported line for line from src/potentials/kick.rs,
-// src/potentials/wangfrenkel.rs and src/coordination/mod.rs.
+// KickWF and KickMorse ported line for line from src/potentials/kick.rs and
+// src/potentials/wangfrenkel.rs, the switch and the tanh gate from src/coordination/mod.rs;
+// KickSum, KickQuintic and the other gates are page only.
 const KELVIN_PER_KJ_PER_MOL = 120.2722;
 
 function wfNew(epsilon, sigma, cutoff){
@@ -402,7 +403,8 @@ function dimerFraction(lnKV, rho){
   return a > 1e15 ? 1 - 1/Math.sqrt(a) : 2*a/(2*a + 1 + Math.sqrt(4*a + 1));
 }
 const KVforFraction = (f, rho) => f/((1 - f)**2*2*rho);
-// 2 NO2 <-> N2O4 from the NASA-7 polynomials of Rietman's data/nasa7_NO2_N2O4.json (Cantera
+// 2 NO2 <-> N2O4 from the NASA-7 polynomials of forcefield_calibration/data/nasa7_NO2_N2O4.json
+// on Rietman's force-field-calibration branch (Cantera
 // nasa_gas.yaml: NO2 'L 7/88', N2O4 'TPIS89'), p0 = 1 bar, 200-6000 K: H/RT and S/R.
 const NASA7 = {
   NO2: {lo: [3.94403907, -1.58547444e-03, 1.66578984e-05, -2.04754478e-08, 7.83503265e-12, 2896.59865, 6.31196225],
@@ -420,8 +422,9 @@ function refNO2(T){
   return {lnKp: dS - dH, dH: dH*R_KJ*T, dS: dS*R_J};
 }
 
-// The Kick potential of the input parameters S (Rust keys), validated in
-// the order of Kick::new. Returns {err} or the potential.
+// The Kick potential of the input parameters S (Rust keys), validated in the order of
+// Kick::new; KickSum and KickQuintic take the same checks, then their own. Returns {err} or
+// the potential.
 function buildKick(S){
   const err = m => ({err: "Error Kick !!! " + m});
   const morse = S.Potential === "KickMorse";
@@ -448,7 +451,8 @@ function buildKick(S){
   // The switch checks of Kick::new.
   const switchErr = () => {
     if(S.SwitchCutoff > S.Cutoff) return err(`SwitchCutoff ${S.SwitchCutoff} A lies beyond the Cutoff ${S.Cutoff} A`);
-    // 1e-9 A tolerance: SwitchCutoff - SwitchWidth = BondDistance must pass despite rounding (2.8 - 1.1 = 1.6999999999999997).
+    // 1e-9 A tolerance for rounding (2.8 - 1.1 = 1.6999999999999997 against 1.7); Kick::new compares
+    // without one and refuses that input.
     if(S.SwitchCutoff - S.SwitchWidth < rb - 1e-9) return err(`SwitchCutoff - SwitchWidth = ${S.SwitchCutoff - S.SwitchWidth} A lies inside the BondDistance ${rb} A: a bond must count fully (s(r_b) = 1)`);
     return null;
   };
@@ -581,7 +585,7 @@ function selfTest(){
   }
   if(!buildKick({...base, Potential: "KickQuintic", BondDistance: 0.45, BondDepth: 3, BarrierSigma: 0.8, BarrierHeight: -0.99,
     Epsilon: 1, Sigma: 1, Cutoff: 2.5, SwitchCutoff: 1.0, SwitchWidth: 0.3}).err) bad.push("KickQuintic barrier bound");
-  // NO2/N2O4 against Rietman's data/reference_Kp.csv; f_d and its inverse.
+  // NO2/N2O4 against forcefield_calibration/data/reference_Kp.csv (Rietman's branch); f_d and its inverse.
   const r298 = refNO2(298.15), r450 = refNO2(450);
   if(Math.abs(r298.lnKp - 1.949647) > 2e-5 || Math.abs(r298.dH + 57.2748) > 2e-4 || Math.abs(r450.lnKp + 5.782165) > 2e-5) bad.push("NASA-7 reference");
   if(Math.abs(dimerFraction(Math.log(KVforFraction(0.37, 0.002)), 0.002) - 0.37) > 1e-12) bad.push("dimer fraction");
@@ -702,7 +706,7 @@ function update(sync){
   for(const [, key] of SPEC) $("n-" + key).classList.toggle("bad", !(key in OPTIONAL && S[key] === OPTIONAL[key]) && !Number.isFinite(S[key]));
   if(document.activeElement !== $("json")) $("json").value = JSON.stringify(exportBlock(), null, 2);
   const K = buildKick(S), st = $("status");
-  if(K.err){ st.className = "status bad"; st.textContent = K.err + " (the code would refuse this input). The plots show the last valid parameters."; return; }
+  if(K.err){ st.className = "status bad"; st.textContent = K.err + (S.Potential === "KickWF" || S.Potential === "KickMorse" ? " (Kick::new would refuse this input)." : ".") + " The plots show the last valid parameters."; return; }
   lastK = K;
   st.className = K.warn ? "status bad" : "status ok";
 st.textContent = (K.warn ? K.warn + " Plotted anyway; the readouts below use this u." : K.sum ? "Valid KickSum fit (page only: mc has no KickSum)." : K.quintic ? "Valid KickQuintic (page only: mc has no KickQuintic)." : "Valid: Kick::new accepts these parameters.") + (K.pen.gate === "tanh" ? "" : " The penalty gate is page only: the code uses tanh.");
@@ -815,7 +819,7 @@ function trimer(K){
 }
 $("setLam").onclick = () => { if(!lastCheck || !(lastCheck.needMargin > 0)) return; const x = lastCheck.needMargin, f = 10**(Math.floor(Math.log10(x)) - 5);
   S.CoordinationStrength = +(Math.ceil(x/f)*f).toPrecision(6); update(true); };  // 6 significant figures, rounded up so the margin holds
-// The state point (T, rho0), the trimer margin, the Polat lock and the energy units: page
+// The state point (T, rho0), the trimer margin, the Polat lock and the units: page
 // settings, not in the input file.
 let ST = {T: 300, rho: 0.002, nkt: 2, lock: true, eunit: "K"};
 let savedST = null;
@@ -837,7 +841,8 @@ for(const [k, ok, log] of [["T", v => v > 0], ["rho", v => v > 0, true], ["nkt",
 }
 
 // The dispersion well fixed to NO2 of Polat et al. (2024), Fluid Phase Equilib., Table 1 (effective
-// single-site Lennard-Jones; Rietman's data/polat_lj_parameters.csv): same sigma and epsilon in
+// single-site Lennard-Jones; forcefield_calibration/data/polat_lj_parameters.csv on Rietman's
+// branch): same sigma and epsilon in
 // the Wang-Frenkel form, Cutoff = 2 sigma (Lennard-Jones-like) when the lock is switched on.
 const POLAT = {Sigma: 3.727, Epsilon: 262.17};
 function applyLock(){
@@ -848,7 +853,7 @@ function applyLock(){
 const polatCutoff = () => { if(ST.lock) S.Cutoff = 2*POLAT.Sigma; };
 $("lockDisp").addEventListener("change", () => { ST.lock = $("lockDisp").checked; saveST(); polatCutoff(); update(true); });
 
-// Energy units of the inputs and the readout.
+// The units of the inputs, the readout and the plots.
 const unitLabels = () => {
   $("eunit").value = ST.eunit;
   for(const e of document.querySelectorAll(".eu")) e.textContent = eu()[1];
@@ -965,8 +970,10 @@ function draw(K){
 
 // Dragging on u(r): the rings move (BondDistance, BondDepth), (BarrierSigma,
 // BarrierHeight) and the dispersion minimum (r_f, Epsilon; Sigma and Cutoff
-// scale with r_f, so Cutoff/Sigma stays), the diamond moves Cutoff. The
-// listener runs in the capture phase so Plotly's zoom never sees the drag.
+// scale with r_f, so Cutoff/Sigma stays; not with the Polat lock or in reduced
+// units), the diamond moves Cutoff. Positions come in plot units and are
+// converted back to A and K. The listener runs in the capture phase so Plotly's
+// zoom never sees the drag.
 let frozen = null;
 const HANDLES = {
   bond: K => [K.rb, -K.eb], barrier: K => [K.rh, K.Eh], disp: K => [K.rf, -K.disp.epsilon], cutoff: K => [K.disp.cutoff, 0]};

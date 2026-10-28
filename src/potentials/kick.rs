@@ -437,23 +437,31 @@ impl Kick {
         Some(f64::midpoint(lo?, hi?))
     }
 
-    /// The precomputed pair kernel of this potential.
-    pub fn kernel(&self) -> KickKernel {
-        let bond = match self.bond {
-            KickBond::Morse { beta } => BondKernel::Morse(self.morse_well(beta).kernel()),
-            KickBond::WangFrenkel { cutoff_ratio } => {
-                BondKernel::WangFrenkel(self.wf_bond_well(cutoff_ratio).kernel())
+    /// The precomputed pair kernel of this potential, typed by its bond
+    /// well.
+    pub fn kernel(&self) -> AnyKickKernel {
+        match self.bond {
+            KickBond::Morse { beta } => {
+                AnyKickKernel::Morse(self.kernel_with(self.morse_well(beta).kernel()))
             }
-            KickBond::Quintic => BondKernel::Quintic(self.quintic_well().kernel()),
-        };
+            KickBond::WangFrenkel { cutoff_ratio } => AnyKickKernel::WangFrenkel(
+                self.kernel_with(self.wf_bond_well(cutoff_ratio).kernel()),
+            ),
+            KickBond::Quintic => {
+                AnyKickKernel::Quintic(self.kernel_with(self.quintic_well().kernel()))
+            }
+        }
+    }
+
+    /// The kernel with the bond well `well`.
+    fn kernel_with<W: KickWell>(&self, well: W) -> KickKernel<W> {
         let r_f = self.dispersion.r_min();
         KickKernel {
-            bond,
+            well,
             rb2: self.bond_distance * self.bond_distance,
             rh2: self.barrier_distance * self.barrier_distance,
             rf2: r_f * r_f,
             segments: self.segments(self.barrier_curvature),
-            in_r2: self.bond == KickBond::Quintic,
             dispersion: self.dispersion.kernel(),
         }
     }
@@ -506,31 +514,61 @@ impl Quintic {
     }
 }
 
-/// The bond well of a [`KickKernel`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum BondKernel {
-    Morse(MorseKernel),
-    WangFrenkel(WfKernel),
-    Quintic(QuinticWellKernel),
+/// The bond well of a [`KickKernel`]: its own pair kernel, and the
+/// variable of the segments next to it.
+pub trait KickWell: Copy {
+    /// Whether the segments are quintics in `r^2` (KickQuintic) rather
+    /// than Hermite segments in `r`.
+    const SEGMENTS_IN_R2: bool;
+
+    /// The well's `(c, vir, upot)` at the squared distance `r2`.
+    fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64);
 }
 
-/// The precomputed Kick pair kernel (the pair part; the coordination
-/// penalty is `crate::coordination`).
+impl KickWell for MorseKernel {
+    const SEGMENTS_IN_R2: bool = false;
+
+    #[inline]
+    fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
+        MorseKernel::forces_virial_energy(self, r2)
+    }
+}
+
+impl KickWell for WfKernel {
+    const SEGMENTS_IN_R2: bool = false;
+
+    #[inline]
+    fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
+        WfKernel::forces_virial_energy(self, r2)
+    }
+}
+
+impl KickWell for QuinticWellKernel {
+    const SEGMENTS_IN_R2: bool = true;
+
+    #[inline]
+    fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
+        QuinticWellKernel::forces_virial_energy(self, r2)
+    }
+}
+
+/// The precomputed Kick pair kernel with the bond well `W` (the pair
+/// part; the coordination penalty is `crate::coordination`). Typed by its
+/// well, so a pair loop picks the well once ([`super::Kernels`],
+/// `dispatch_kernels!`) and tests no kernel constant per pair.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct KickKernel {
-    bond: BondKernel,
+pub struct KickKernel<W> {
+    well: W,
     /// The squared region bounds `r_b^2`, `r_h^2`, `r_f^2`.
     rb2: f64,
     rh2: f64,
     rf2: f64,
     /// The rising and the falling segment.
     segments: [Quintic; 2],
-    /// Whether the segments are in `r^2` (KickQuintic) or in `r`.
-    in_r2: bool,
     dispersion: WfKernel,
 }
 
-impl KickKernel {
+impl<W: KickWell> KickKernel<W> {
     /// The pair virial and energy `(vir, upot)` in Kelvin at the squared
     /// distance `r2`; the virial is `-r du/dr`. `(0, 0)` at and beyond
     /// the cut-off. Inlined, the unused force coefficient of
@@ -555,15 +593,12 @@ impl KickKernel {
             return self.dispersion.forces_virial_energy(r2);
         }
         if r2 <= self.rb2 {
-            return match self.bond {
-                BondKernel::Morse(morse) => morse.forces_virial_energy(r2),
-                BondKernel::WangFrenkel(wf) => wf.forces_virial_energy(r2),
-                BondKernel::Quintic(well) => well.forces_virial_energy(r2),
-            };
+            return self.well.forces_virial_energy(r2);
         }
         // Rising below r_h, falling from it: an index, not a branch.
         let segment = &self.segments[usize::from(r2 >= self.rh2)];
-        if self.in_r2 {
+        // A constant of the well type: compiled away.
+        if W::SEGMENTS_IN_R2 {
             let (u, du) = segment.eval(r2);
             let c = -2.0 * du;
             (c, c * r2, u)
@@ -577,6 +612,47 @@ impl KickKernel {
     /// The cut-off radius in Angstrom.
     pub fn cutoff(&self) -> f64 {
         self.dispersion.cutoff()
+    }
+}
+
+/// A Kick pair kernel of any bond well, as [`Kick::kernel`] builds it.
+/// The pair loops take the typed kernels; this serves the rest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AnyKickKernel {
+    /// KickMorse.
+    Morse(KickKernel<MorseKernel>),
+    /// KickWF.
+    WangFrenkel(KickKernel<WfKernel>),
+    /// KickQuintic.
+    Quintic(KickKernel<QuinticWellKernel>),
+}
+
+impl AnyKickKernel {
+    /// See [`KickKernel::virial_energy`].
+    pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
+        match self {
+            AnyKickKernel::Morse(k) => k.virial_energy(r2),
+            AnyKickKernel::WangFrenkel(k) => k.virial_energy(r2),
+            AnyKickKernel::Quintic(k) => k.virial_energy(r2),
+        }
+    }
+
+    /// See [`KickKernel::forces_virial_energy`].
+    pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
+        match self {
+            AnyKickKernel::Morse(k) => k.forces_virial_energy(r2),
+            AnyKickKernel::WangFrenkel(k) => k.forces_virial_energy(r2),
+            AnyKickKernel::Quintic(k) => k.forces_virial_energy(r2),
+        }
+    }
+
+    /// The cut-off radius in Angstrom.
+    pub fn cutoff(&self) -> f64 {
+        match self {
+            AnyKickKernel::Morse(k) => k.cutoff(),
+            AnyKickKernel::WangFrenkel(k) => k.cutoff(),
+            AnyKickKernel::Quintic(k) => k.cutoff(),
+        }
     }
 }
 

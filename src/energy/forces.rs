@@ -102,7 +102,9 @@ impl System {
             Kernels::LennardJones(kernels) => typed!(kernels),
             Kernels::WangFrenkel(kernels) => typed!(kernels),
             Kernels::Morse(kernels) => typed!(kernels),
-            Kernels::Kick(kernels) => typed!(kernels),
+            Kernels::KickMorse(kernels) => typed!(kernels),
+            Kernels::KickWf(kernels) => typed!(kernels),
+            Kernels::KickQuintic(kernels) => typed!(kernels),
         })
     }
 
@@ -202,7 +204,7 @@ fn list_forces<const HALF: bool, R: Fn(usize, f64) -> (f64, f64, f64)>(
 mod tests {
     use crate::coordination::{CoordinationPenalty, PenaltyGate, SwitchVariable};
     use crate::neighbors::{ListKind, MD_SKIN, WalkLevel};
-    use crate::potentials::{ForceField, KickBond, KickKernel, LennardJones, WangFrenkel};
+    use crate::potentials::{AnyKickKernel, ForceField, KickBond, LennardJones, WangFrenkel};
     use crate::system::System;
     use crate::system::testing::{
         argon, component, ensemble, jitter, kick_morse, kick_quintic, kick_with, lj, wf_argon,
@@ -432,12 +434,12 @@ mod tests {
     }
 
     /// `u(r)`: the pair kernel's energy.
-    fn pair_u(kernel: &KickKernel, r: f64) -> f64 {
+    fn pair_u(kernel: &AnyKickKernel, r: f64) -> f64 {
         kernel.virial_energy(r * r).1
     }
 
     /// `u'(r)` by central differences of [`pair_u`] (not the force kernel).
-    fn pair_du_dr(kernel: &KickKernel, r: f64) -> f64 {
+    fn pair_du_dr(kernel: &AnyKickKernel, r: f64) -> f64 {
         let h = 1e-6;
         (pair_u(kernel, r + h) - pair_u(kernel, r - h)) / (2.0 * h)
     }
@@ -535,7 +537,7 @@ mod tests {
     }
 
     /// `sum_{i<j} u(r_ij)`.
-    fn pair_energy(kernel: &KickKernel, x: &[[f64; 3]]) -> f64 {
+    fn pair_energy(kernel: &AnyKickKernel, x: &[[f64; 3]]) -> f64 {
         (0..x.len())
             .flat_map(|i| (i + 1..x.len()).map(move |j| (i, j)))
             .map(|(i, j)| pair_u(kernel, separation(x[i], x[j]).1))
@@ -569,7 +571,7 @@ mod tests {
     }
 
     /// `-sum_{j != k} u'(r_kj) r_kj / r_kj`.
-    fn pair_force(kernel: &KickKernel, x: &[[f64; 3]], k: usize) -> [f64; 3] {
+    fn pair_force(kernel: &AnyKickKernel, x: &[[f64; 3]], k: usize) -> [f64; 3] {
         (0..x.len()).filter(|&j| j != k).fold([0.0; 3], |acc, j| {
             let (d, r) = separation(x[k], x[j]);
             let du = pair_du_dr(kernel, r);
@@ -578,7 +580,7 @@ mod tests {
     }
 
     /// `W = -sum_{i<j} r_ij [u'(r_ij) + lambda (P'(n_i) + P'(n_j)) s'(r_ij)]`.
-    fn virial(kernel: &KickKernel, pen: &CoordinationPenalty, x: &[[f64; 3]]) -> f64 {
+    fn virial(kernel: &AnyKickKernel, pen: &CoordinationPenalty, x: &[[f64; 3]]) -> f64 {
         let n = coordination_numbers(pen, x);
         let mut w = 0.0;
         for i in 0..x.len() {

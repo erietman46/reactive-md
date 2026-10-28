@@ -49,7 +49,7 @@ input[type=number],select{width:100%;font:inherit;font-size:.88rem;font-variant-
 input.bad{border-color:var(--warn)}
 .check{display:flex;gap:8px;align-items:center;font-size:.88rem;margin:6px 0}
 .hint{font-size:.8rem;color:var(--muted);margin:2px 0 0}
-body:not([data-pot="KickMorse"]) .only-KickMorse, body:not([data-pot="KickWF"]) .only-KickWF{display:none}
+body:not([data-pot="KickMorse"]) .only-KickMorse, body:not([data-pot="KickWF"]) .only-KickWF, body:not([data-pot="KickSum"]) .only-KickSum, body[data-pot="KickSum"] .only-Hermite{display:none}
 body:not([data-gate="tanh"]) .only-gate-tanh, body:not([data-gate="smooth"]) .only-gate-smooth, body:not([data-gate="max2"]) .only-gate-max2, body:not([data-gate="cubic"]) .only-gate-cubic{display:none}
 body[data-gate="max2"] .row:has(#n-PenaltyWidth){display:none} /* max(0, n-1)^2 has no width */
 .plots{display:flex;flex-direction:column;gap:18px;min-width:0}
@@ -135,16 +135,20 @@ code{font-size:.88em}
 <div class="controls">
   <div class="panel">
     <div class="row"><label for="pot"><code>Potential</code></label>
-      <select id="pot" style="grid-column:1/-1"><option value="KickWF">KickWF (Wang–Frenkel bond well)</option><option value="KickMorse">KickMorse (Morse bond well)</option></select></div>
+      <select id="pot" style="grid-column:1/-1"><option value="KickWF">KickWF (Wang–Frenkel bond well)</option><option value="KickMorse">KickMorse (Morse bond well)</option><option value="KickSum">KickSum (Σ Cᵢ/rⁱ fit, page only)</option></select></div>
+    <div class="row only-KickSum"><label for="sumv">KickSum fit (page only)</label>
+      <select id="sumv" style="grid-column:1/-1"><option value="c6">r⁻⁶…r⁻¹², C₆ = −4εσ⁶, cut at Cutoff</option><option value="sf">r⁻⁶…r⁻¹², C₆ = −4εσ⁶, shifted force at Cutoff</option><option value="c8">r⁻⁶…r⁻¹³, u = u′ = 0 at Cutoff</option></select></div>
+    <p class="hint only-KickSum">One inverse-power sum over the whole range, fitted to the extrema −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub> (value and zero slope). The fit is refused when C<sub>6</sub> ≥ 0, the highest power is not repulsive, or u has any other extremum below <code>Cutoff</code>. mc has no KickSum: the input file block is for this page only.</p>
   </div>
   <div class="panel bond"><fieldset><legend><span class="sw" style="background:var(--bond)"></span>Bond well</legend><div id="g-bond"></div>
     <p class="hint only-KickMorse">Morse: <i>u</i> = <i>D</i>(e<sup>−2β(r−r<sub>b</sub>)</sup> − 2e<sup>−β(r−r<sub>b</sub>)</sup>), finite at r = 0, <i>k</i><sub>b</sub> = 2ε<sub>b</sub>β².</p>
     <p class="hint only-KickWF">Wang–Frenkel with its minimum −ε<sub>b</sub> at r<sub>b</sub> and r<sub>c</sub>/σ = <code>BondCutoffRatio</code>; diverges at r = 0.</p></fieldset></div>
   <div class="panel barrier"><fieldset><legend><span class="sw" style="background:var(--barrier)"></span>Barrier</legend><div id="g-barrier"></div>
-    <label class="check"><input type="checkbox" id="autoKh" checked> Omit <code>BarrierCurvature</code> (automatic)</label>
-    <p class="hint">Automatic: the middle of the first range on a 300-step log grid (10⁻³…10⁷ kJ/mol/Å²) that keeps both Hermite segments monotonic, as <code>Kick::auto_barrier_curvature</code>.</p></fieldset></div>
+    <label class="check only-Hermite"><input type="checkbox" id="autoKh" checked> Omit <code>BarrierCurvature</code> (automatic)</label>
+    <p class="hint only-Hermite">Automatic: the middle of the first range on a 300-step log grid (10⁻³…10⁷ kJ/mol/Å²) that keeps both Hermite segments monotonic, as <code>Kick::auto_barrier_curvature</code>.</p></fieldset></div>
   <div class="panel fluid"><fieldset><legend><span class="sw" style="background:var(--fluid)"></span>Dispersion well (Wang–Frenkel)</legend><div id="g-disp"></div>
-    <p class="hint">Zero, with zero force, at <code>Cutoff</code>, which is also the cut-off of u. Its minimum r<sub>f</sub> follows from <code>Sigma</code> and <code>Cutoff</code>.</p></fieldset></div>
+    <p class="hint">Zero, with zero force, at <code>Cutoff</code>, which is also the cut-off of u. Its minimum r<sub>f</sub> follows from <code>Sigma</code> and <code>Cutoff</code>.</p>
+    <p class="hint only-KickSum">KickSum takes r<sub>f</sub> and ε from this well and C<sub>6</sub> = −4εσ⁶ with σ = <code>Sigma</code>.</p></fieldset></div>
 </div>
 
 <div class="plots">
@@ -193,6 +197,7 @@ code{font-size:.88em}
 <div class="eqrow only-gate-max2"><div class="eqlab">Coordination penalty E<sub>c</sub> from the coordination numbers (max(0, n − 1)² gate, page only)</div><math display="block"><mrow><msub><mi>E</mi><mi>c</mi></msub><mo>=</mo><mrow><mi>λ</mi><mo>⁢</mo><mrow><mo>(</mo><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><mrow><mo>(</mo><mrow><mrow><mi>P</mi><mrow><mo>(</mo><msub><mi>n</mi><mi>i</mi></msub><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow><mo>)</mo></mrow></mrow></mrow></math><math display="block"><mrow><mrow><mi>P</mi><mrow><mo>(</mo><mi>n</mi><mo>)</mo></mrow></mrow><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mn>0</mn></mtd><mtd><mrow><mi>n</mi><mo>∈</mo><mrow><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></mrow></mrow></mrow></mtd></mtr><mtr><mtd><msup><mrow><mo>(</mo><mrow><mi>n</mi><mo>-</mo><mn>1</mn></mrow><mo>)</mo></mrow><mn>2</mn></msup></mtd><mtd><mrow><mi>n</mi><mo>∈</mo><mrow><mrow><mo>(</mo><mn>1</mn><mo>,</mo><mi>∞</mi><mo>)</mo></mrow></mrow></mrow></mtd></mtr></mtable></mrow></mrow></math><div class="n">λ = <code>CoordinationStrength</code>; <code>PenaltyWidth</code> is not used. Exactly zero for n ≤ 1, (n − 1)² above; the curvature jumps at n = 1 (C¹); P(0) = 0.</div></div>
 <div class="eqrow only-gate-cubic"><div class="eqlab">Coordination penalty E<sub>c</sub> from the coordination numbers (cubic hinge, Rietman's selected form, page only)</div><math display="block"><mrow><msub><mi>E</mi><mi>c</mi></msub><mo>=</mo><mrow><mi>λ</mi><mo>⁢</mo><mrow><mo>(</mo><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><mrow><mo>(</mo><mrow><mrow><mi>P</mi><mrow><mo>(</mo><msub><mi>n</mi><mi>i</mi></msub><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow><mo>)</mo></mrow></mrow></mrow></math><math display="block"><mrow><mrow><mi>P</mi><mrow><mo>(</mo><mi>n</mi><mo>)</mo></mrow></mrow><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mn>0</mn></mtd><mtd><mrow><mi>n</mi><mo>∈</mo><mrow><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></mrow></mrow></mrow></mtd></mtr><mtr><mtd><mrow><mfrac><msup><mrow><mo>(</mo><mrow><mi>n</mi><mo>-</mo><mn>1</mn></mrow><mo>)</mo></mrow><mn>3</mn></msup><mrow><mrow><mi>n</mi><mo>-</mo><mn>1</mn></mrow><mo>+</mo><mi>δ</mi></mrow></mfrac></mrow></mtd><mtd><mrow><mi>n</mi><mo>∈</mo><mrow><mrow><mo>(</mo><mn>1</mn><mo>,</mo><mi>∞</mi><mo>)</mo></mrow></mrow></mrow></mtd></mtr></mtable></mrow></mrow></math><div class="n">λ = <code>CoordinationStrength</code>, δ = <code>PenaltyWidth</code>. Exactly zero for n ≤ 1 (monomers and dimers), C² at n = 1, about (n − 1)² − δ(n − 1) for n − 1 ≫ δ; P(0) = 0.</div></div>
 <!-- sympy:end -->
+<div class="eqrow only-KickSum"><div class="eqlab">Pair potential u(r), <code>KickSum</code> (page only)</div><math display="block"><mrow><mrow><mi>u</mi><mo>(</mo><mi>r</mi><mo>)</mo></mrow><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>6</mn></mrow><mi>n</mi></munderover><mfrac><msub><mi>C</mi><mi>i</mi></msub><msup><mi>r</mi><mi>i</mi></msup></mfrac></mrow></mtd><mtd><mrow><mi>r</mi><mo>&lt;</mo><msub><mi>r</mi><mi>c</mi></msub></mrow></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mrow><mi>r</mi><mo>≥</mo><msub><mi>r</mi><mi>c</mi></msub></mrow></mtd></mtr></mtable></mrow></mrow></math><math display="block"><mrow><msub><mi>u</mi><mi>sf</mi></msub><mo>(</mo><mi>r</mi><mo>)</mo><mo>=</mo><mi>u</mi><mo>(</mo><mi>r</mi><mo>)</mo><mo>−</mo><mi>u</mi><mo>(</mo><msub><mi>r</mi><mi>c</mi></msub><mo>)</mo><mo>−</mo><mo>(</mo><mi>r</mi><mo>−</mo><msub><mi>r</mi><mi>c</mi></msub><mo>)</mo><mi>u′</mi><mo>(</mo><msub><mi>r</mi><mi>c</mi></msub><mo>)</mo></mrow></math><div class="n">Linear in the C<sub>i</sub>: u(r<sub>b</sub>) = −ε<sub>b</sub>, u(r<sub>h</sub>) = E<sub>h</sub>, u(r<sub>f</sub>) = −ε and u′ = 0 at all three, plus C<sub>6</sub> = −4εσ⁶ (n = 12, cut at r<sub>c</sub>, or with the shifted force u<sub>sf</sub>, which fits u<sub>sf</sub>) or u(r<sub>c</sub>) = u′(r<sub>c</sub>) = 0 (n = 13). r<sub>f</sub> and ε are the Wang–Frenkel dispersion well's, σ = <code>Sigma</code>, r<sub>c</sub> = <code>Cutoff</code>. Solved in units of r<sub>b</sub>.</div></div>
 <!-- sympy-thermo:begin -->
 <div class="eqrow"><div class="eqlab">Equilibrium constant of 2A ⇌ A<sub>2</sub></div><div class="eqgrid"><math display="block"><mrow><mi>β</mi><mo>=</mo><mfrac><mn>1</mn><mrow><msub><mi>k</mi><mi>B</mi></msub><mo>⁢</mo><mi>T</mi></mrow></mfrac></mrow></math><math display="block"><mrow><mi>K</mi><mo>=</mo><mrow><mfrac><mrow><mfrac><msub><mi>P</mi><mi>dimer</mi></msub><msub><mi>P</mi><mi>0</mi></msub></mfrac></mrow><msup><mrow><mo>(</mo><mrow><mfrac><msub><mi>P</mi><mi>monomer</mi></msub><msub><mi>P</mi><mi>0</mi></msub></mfrac></mrow><mo>)</mo></mrow><mn>2</mn></msup></mfrac></mrow></mrow></math><math display="block"><mrow><msub><mi>P</mi><mi>i</mi></msub><mo>=</mo><mrow><mfrac><mrow><msub><mi>N</mi><mi>i</mi></msub><mo>⁢</mo><msub><mi>k</mi><mi>B</mi></msub><mo>⁢</mo><mi>T</mi></mrow><mi>V</mi></mfrac></mrow></mrow></math><math display="block"><mrow><mi>K</mi><mo>=</mo><mrow><mn>2</mn><mo>⁢</mo><mi>π</mi><mo>⁢</mo><mi>β</mi><mo>⁢</mo><msub><mi>P</mi><mi>0</mi></msub><mo>⁢</mo><mrow><msubsup><mo>∫</mo><mn>0</mn><msub><mi>r</mi><mi>h</mi></msub></msubsup><mrow><mrow><msup><mi>r</mi><mn>2</mn></msup><mo>⁢</mo><msup><mi>e</mi><mrow><mo>-</mo><mi>β</mi><mo>⁢</mo><mrow><mi>u</mi><mrow><mo>(</mo><mi>r</mi><mo>)</mo></mrow></mrow></mrow></msup></mrow></mrow><mo>d</mo><mi>r</mi></mrow></mrow></mrow></math></div><div class="n">Partial pressures P<sub>i</sub> of an ideal mixture of monomers and dimers (N<sub>i</sub> of each in V), P<sub>0</sub> = 1 bar, so K is dimensionless (the readout's K<sub>p</sub>). The last form is the dilute gas: the bound pair, r below the barrier top r<sub>h</sub> = <code>BarrierSigma</code>, which divides dimers from monomers; 2π = 4π × ½ for two identical particles. With u in K, as in the code, k<sub>B</sub> = 1 and N<sub>A</sub>k<sub>B</sub> = R.</div></div>
 <div class="eqrow"><div class="eqlab">Dimer fraction at the number density ρ<sub>0</sub> (dilute mass action)</div><math display="block"><mrow><mrow><mfrac><msub><mi>f</mi><mi>d</mi></msub><msup><mrow><mo>(</mo><mrow><mn>1</mn><mo>-</mo><msub><mi>f</mi><mi>d</mi></msub></mrow><mo>)</mo></mrow><mn>2</mn></msup></mfrac></mrow><mo>=</mo><mrow><mfrac><mrow><mn>2</mn><mo>⁢</mo><msub><mi>ρ</mi><mi>0</mi></msub><mo>⁢</mo><mi>K</mi></mrow><mrow><mi>β</mi><mo>⁢</mo><msub><mi>P</mi><mi>0</mi></msub></mrow></mfrac></mrow></mrow></math><div class="n">f<sub>d</sub> = 2N<sub>dimer</sub>/N is the fraction of the particles in dimers, ρ<sub>0</sub> = N/V. Exact in the dilute limit; the MC runs give it at finite density.</div></div>
@@ -252,6 +257,58 @@ function qEval(s, r){
   const u = c[0]+t*(c[1]+t*(c[2]+t*(c[3]+t*(c[4]+t*c[5]))));
   const du = c[1]+t*(2*c[2]+t*(3*c[3]+t*(4*c[4]+t*5*c[5])));
   return [u, du*s.il];
+}
+
+// Gaussian elimination with partial pivoting; A (square) and b are overwritten.
+function solveLinear(A, b){
+  const n = b.length;
+  for(let i = 0; i < n; i++){
+    let p = i;
+    for(let k = i+1; k < n; k++) if(Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+    [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
+    for(let k = i+1; k < n; k++){ const f = A[k][i]/A[i][i]; for(let j = i; j < n; j++) A[k][j] -= f*A[i][j]; b[k] -= f*b[i]; }
+  }
+  const x = new Array(n);
+  for(let i = n-1; i >= 0; i--){ let s = b[i]; for(let j = i+1; j < n; j++) s -= A[i][j]*x[j]; x[i] = s/A[i][i]; }
+  return x;
+}
+// KickSum (page only): u = sum_i C_i r^-i with value and zero slope fixed at r_b (-eb),
+// r_h (Eh) and r_f (-eps). "c6": i = 6..12, C6 = -4 eps sigma^6, cut at rc; "sf": the same
+// fitted with the shifted force u - u(rc) - (r - rc) u'(rc); "c8": i = 6..13 with
+// u(rc) = u'(rc) = 0. Solved in units of r_b, as the C_i span many decades.
+function sumFit(variant, rb, eb, rh, Eh, eps, sigma, rf, rc){
+  const P = variant === "c8" ? [6, 7, 8, 9, 10, 11, 12, 13] : [6, 7, 8, 9, 10, 11, 12], sf = variant === "sf";
+  const at = (r, d) => P.map(p => d ? -p*(r/rb)**(-p-1) : (r/rb)**-p);
+  const row = (r, d) => {
+    if(!sf) return at(r, d);
+    const c = at(rc, 0), dc = at(rc, 1), dx = (r - rc)/rb;
+    return at(r, d).map((v, i) => d ? v - dc[i] : v - c[i] - dx*dc[i]);
+  };
+  const A = [row(rb, 0), row(rb, 1), row(rh, 0), row(rh, 1), row(rf, 0), row(rf, 1)], b = [-eb, 0, Eh, 0, -eps, 0];
+  if(variant === "c8"){ A.push(at(rc, 0), at(rc, 1)); b.push(0, 0); }
+  else { A.push(P.map((p, i) => i === 0 ? 1 : 0)); b.push(-4*eps*(sigma/rb)**6); }
+  const C = solveLinear(A, b).map((c, i) => c*rb**P[i]);
+  // [u, u', u''] of the bare sum.
+  const raw = r => {
+    let u = 0, du = 0, d2 = 0;
+    for(let i = 0; i < P.length; i++){ const t = C[i]*r**-P[i]; u += t; du -= P[i]*t/r; d2 += P[i]*(P[i]+1)*t/(r*r); }
+    return [u, du, d2];
+  };
+  const [uc, duc] = raw(rc);
+  const u = r => {
+    if(r >= rc) return [0, 0, 0];
+    const [v, dv, d2] = raw(r);
+    return sf ? [v - uc - (r - rc)*duc, dv - duc, d2] : [v, dv, d2];
+  };
+  return {P, C, u, jump: sf ? 0 : uc};
+}
+// The first r (log grid from 0.05 r_b to rc) where u' has the wrong sign for a potential
+// whose only extrema are r_b, r_h and r_f; null when there is none.
+function sumExtraExtremum(u, rb, rh, rf, rc, scale){
+  const want = r => r < rb ? -1 : r < rh ? 1 : r < rf ? -1 : 1, lo = 0.05*rb, N = 20000;
+  // 1e-7 scale: round-off of the large cancelling terms near the fitted extrema.
+  for(let i = 0; i < N; i++){ const r = lo*(rc/lo)**(i/N); if(u(r)[1]*want(r) < -1e-7*scale) return r; }
+  return null;
 }
 
 // The coordination switch (the Rust code's): exactly 1 up to SwitchCutoff -
@@ -405,6 +462,24 @@ function buildKick(S){
   const K = {morse, rb, eb, rh, Eh, disp, rf, beta: S.BondBeta,
     bondWF: morse ? null : wfWithMinimumAt(rb, eb, S.BondCutoffRatio),
     pen: {lambda: S.CoordinationStrength, cutoff: S.SwitchCutoff, width: S.SwitchWidth, delta: S.PenaltyWidth, gate: S.PenaltyGate ?? "tanh"}};
+  // The switch checks of Kick::new.
+  const switchErr = () => {
+    if(S.SwitchCutoff > S.Cutoff) return err(`SwitchCutoff ${S.SwitchCutoff} A lies beyond the Cutoff ${S.Cutoff} A`);
+    // 1e-9 A tolerance: SwitchCutoff - SwitchWidth = BondDistance must pass despite rounding (2.8 - 1.1 = 1.6999999999999997).
+    if(S.SwitchCutoff - S.SwitchWidth < rb - 1e-9) return err(`SwitchCutoff - SwitchWidth = ${S.SwitchCutoff - S.SwitchWidth} A lies inside the BondDistance ${rb} A: a bond must count fully (s(r_b) = 1)`);
+    return null;
+  };
+  if(S.Potential === "KickSum"){
+    const rc = S.Cutoff, fit = sumFit(S.SumVariant, rb, eb, rh, Eh, S.Epsilon, S.Sigma, rf, rc);
+    if(!fit.C.every(Number.isFinite)) return err("KickSum: the fit is singular");
+    if(fit.C[0] >= 0) return err(`KickSum: C6 = ${fit.C[0].toPrecision(4)} K A^6 is not attractive`);
+    if(fit.C.at(-1) <= 0) return err(`KickSum: C${fit.P.at(-1)} = ${fit.C.at(-1).toPrecision(4)} K A^${fit.P.at(-1)} is not repulsive, so u falls to -infinity at r = 0`);
+    const x = sumExtraExtremum(fit.u, rb, rh, rf, rc, eb/rb);
+    if(x !== null) return err(`KickSum: u has an extra extremum near r = ${x.toFixed(3)} A (allowed only at r_b, r_h and r_f): move the wells, the barrier or Cutoff, or pick another fit`);
+    const sw = switchErr(); if(sw) return sw;
+    Object.assign(K, {sum: fit, u: fit.u, bond: null, kb: fit.u(rb)[2], kh: -fit.u(rh)[2], kf: fit.u(rf)[2], khRange: null});
+    return K;
+  }
   K.kb = morse ? 2*eb*K.beta*K.beta : wfCurvature(K.bondWF, rb);
   K.kf = wfCurvature(disp, rf);
   K.segments = kh => [quintic([rb, -eb, K.kb], [rh, Eh, -kh]), quintic([rh, Eh, -kh], [rf, -disp.epsilon, K.kf])];
@@ -428,9 +503,7 @@ function buildKick(S){
   if(kh === null) return err("No BarrierCurvature keeps both Hermite segments monotonic: move the barrier or the wells");
   if(kh <= 0) return err("BarrierCurvature must be positive");
   if(!K.monotonic(kh)) return err(`BarrierCurvature ${kh} K/A^2 makes a Hermite segment non-monotonic (an extra extremum between the wells): omit it to pick one automatically`);
-  if(S.SwitchCutoff > S.Cutoff) return err(`SwitchCutoff ${S.SwitchCutoff} A lies beyond the Cutoff ${S.Cutoff} A`);
-  // 1e-9 A tolerance: SwitchCutoff - SwitchWidth = BondDistance must pass despite rounding (2.8 - 1.1 = 1.6999999999999997).
-  if(S.SwitchCutoff - S.SwitchWidth < rb - 1e-9) return err(`SwitchCutoff - SwitchWidth = ${S.SwitchCutoff - S.SwitchWidth} A lies inside the BondDistance ${rb} A: a bond must count fully (s(r_b) = 1)`);
+  const sw = switchErr(); if(sw) return sw;
   K.kh = kh;
   const [rising, falling] = K.segments(kh);
   K.bond = r => {
@@ -473,6 +546,19 @@ function selfTest(){
     || penaltyP(sm, 2) !== 1 || penaltyP(mx, 2) !== 1 || !(penaltyP(sm, 1.1) > 0 && penaltyP(sm, 1.1) < 0.01)) bad.push("penalty gates");
   const cu = {gate: "cubic", delta: 0.05};
   if(penaltyP(cu, 1) !== 0 || penaltyP(cu, 0.5) !== 0 || Math.abs(penaltyP(cu, 2) - 1/1.05) > 1e-15) bad.push("cubic hinge");
+  // KickSum: every fit meets its conditions (Polat's dispersion, Cutoff = 2 sigma); the
+  // extremum check flags the extra well of the fit with examples/kick-wf.json's dispersion.
+  const pd = wfNew(262.17, 3.727, 7.454), rc = pd.cutoff, near = (a, b) => Math.abs(a - b) <= 1e-6*(1 + Math.abs(b));
+  for(const v of ["c6", "sf", "c8"]){
+    const f = sumFit(v, 1.7, 12027.22, 2.6, 1202.722, 262.17, 3.727, pd.rmin, rc), u = f.u, e = rc*(1 - 1e-9);
+    const ok = near(u(1.7)[0], -12027.22) && near(u(2.6)[0], 1202.722) && near(u(pd.rmin)[0], -262.17)
+      && [1.7, 2.6, pd.rmin].every(r => Math.abs(u(r)[1]) < 1e-4)
+      && (v === "c6" ? near(f.C[0], -4*262.17*3.727**6) : Math.abs(u(e)[0]) < 1e-5 && Math.abs(u(e)[1]) < 1e-5)
+      && (v !== "sf" || near(f.C[0], -4*262.17*3.727**6));
+    if(!ok) bad.push("KickSum fit " + v);
+  }
+  const wd = wfNew(120.2722, 3.031088913245535, 6.06217782649107), wf = sumFit("c6", 1.7, 12027.22, 2.6, 1202.722, 120.2722, wd.sigma, wd.rmin, wd.cutoff);
+  if(sumExtraExtremum(wf.u, 1.7, 2.6, wd.rmin, wd.cutoff, 12027.22/1.7) === null) bad.push("KickSum extremum check");
   // NO2/N2O4 against Rietman's data/reference_Kp.csv; f_d and its inverse.
   const r298 = refNO2(298.15), r450 = refNO2(450);
   if(Math.abs(r298.lnKp - 1.949647) > 2e-5 || Math.abs(r298.dH + 57.2748) > 2e-4 || Math.abs(r450.lnKp + 5.782165) > 2e-5) bad.push("NASA-7 reference");
@@ -486,13 +572,14 @@ const $ = id => document.getElementById(id);
 // examples/kick-wf.json (BondBeta only for switching to KickMorse).
 const DEF = {Potential: "KickWF", BondDistance: 1.7, BondDepth: 12027.22, BondBeta: 2.5, BondCutoffRatio: 2.0, BarrierSigma: 2.6,
   BarrierHeight: 1202.722, BarrierCurvature: null, Epsilon: 120.2722, Sigma: 3.031088913245535, Cutoff: 6.06217782649107,
-  CoordinationStrength: 14359.6, SwitchCutoff: 2.8, SwitchWidth: 1.0, PenaltyWidth: 0.05, PenaltyGate: "tanh"};
+  CoordinationStrength: 14359.6, SwitchCutoff: 2.8, SwitchWidth: 1.0, PenaltyWidth: 0.05, PenaltyGate: "tanh", SumVariant: "c6"};
 const KEYS = {
   KickMorse: ["BondDistance", "BondDepth", "BondBeta", "BarrierSigma", "BarrierHeight", "BarrierCurvature", "Epsilon", "Sigma", "Cutoff",
     "CoordinationStrength", "SwitchCutoff", "SwitchWidth", "PenaltyWidth"]};
 // Keys the page may leave out of the export: BarrierCurvature (automatic).
 const OPTIONAL = {BarrierCurvature: null};
 KEYS.KickWF = KEYS.KickMorse.map(k => k === "BondBeta" ? "BondCutoffRatio" : k);
+KEYS.KickSum = [...KEYS.KickMorse.filter(k => k !== "BondBeta" && k !== "BarrierCurvature"), "SumVariant"];
 const SPEC = [
   ["bond", "BondDistance", "<i>r</i><sub>b</sub>, bond length (Å)", 0.5, 3, 0.01],
   ["tune", "BondDepth", "ε<sub>b</sub>, bond depth (K)", 100, 20000, 1],
@@ -500,7 +587,7 @@ const SPEC = [
   ["bond", "BondCutoffRatio", "<i>r</i><sub>c</sub>/σ of the bond well", 1.05, 4, 0.01, "KickWF"],
   ["barrier", "BarrierSigma", "<i>r</i><sub>h</sub>, position of the barrier top (Å)", 1, 6, 0.01],
   ["tune", "BarrierHeight", "<i>E</i><sub>h</sub>, barrier height (K)", -500, 6000, 1],
-  ["barrier", "BarrierCurvature", "<i>k</i><sub>h</sub>, curvature at the top (K/Å²)", null],
+  ["barrier", "BarrierCurvature", "<i>k</i><sub>h</sub>, curvature at the top (K/Å²)", null, null, null, "Hermite"],
   ["polat", "Epsilon", "ε, dispersion depth (K)", 1, 2000, 0.01],
   ["polat", "Sigma", "σ, where the well crosses zero (Å)", 1, 8, 0.001],
   ["disp", "Cutoff", "<i>r</i><sub>c</sub>, cut-off of u (Å)", 2, 16, 0.01],
@@ -538,6 +625,7 @@ for(const [g, key, lab, min, max, step, only] of SPEC){
 }
 $("pot").addEventListener("change", () => { S.Potential = $("pot").value; update(true); });
 $("gate").addEventListener("change", () => { S.PenaltyGate = $("gate").value; update(true); });
+$("sumv").addEventListener("change", () => { S.SumVariant = $("sumv").value; update(true); });
 $("autoKh").addEventListener("change", () => {
   if($("autoKh").checked) S.BarrierCurvature = null;
   else { const K = buildKick({...S, BarrierCurvature: null}); S.BarrierCurvature = K.err ? 1000 : +K.khAuto.toPrecision(6); }
@@ -548,6 +636,7 @@ function syncInputs(){
   $("pot").value = S.Potential;
   document.body.dataset.pot = S.Potential;
   $("gate").value = S.PenaltyGate; document.body.dataset.gate = S.PenaltyGate;
+  $("sumv").value = S.SumVariant;
   $("autoKh").checked = S.BarrierCurvature === null;
   for(const [, key] of SPEC){
     const num = $("n-" + key), rng = $("r-" + key);
@@ -576,7 +665,7 @@ function update(sync){
   if(K.err){ st.className = "status bad"; st.textContent = K.err + " (the code would refuse this input). The plots show the last valid parameters."; return; }
   lastK = K;
   st.className = "status ok";
-st.textContent = "Valid: Kick::new accepts these parameters." + (K.pen.gate === "tanh" ? "" : " The penalty gate is page only: the code uses tanh.");
+st.textContent = (K.sum ? "Valid KickSum fit (page only: mc has no KickSum)." : "Valid: Kick::new accepts these parameters.") + (K.pen.gate === "tanh" ? "" : " The penalty gate is page only: the code uses tanh.");
   $("khNote").textContent = S.BarrierCurvature === null ? `automatic: ${fmt(K.kh/unitOf("BarrierCurvature"))} ${eu()[1]}/Å²` : "";
   draw(K);
   drawTB(K);
@@ -747,8 +836,10 @@ function stats(K){
     ["Dispersion minimum r<sub>f</sub>", `${fmt(K.rf)} Å`],
     ["Cut-off / Sigma (r<sub>c</sub>/σ<sub>f</sub>)", fmt(K.disp.cutoff/K.disp.sigma)],
     ["Bond curvature k<sub>b</sub>", `${fmt(K.kb)} K/Å²`],
-    ["Barrier curvature k<sub>h</sub>", `${fmt(K.kh)} K/Å²${S.BarrierCurvature === null ? " (auto)" : ""}`],
-    ["Monotonic k<sub>h</sub> range", K.khRange ? `${fmt(K.khRange[0])} – ${fmt(K.khRange[1])} K/Å²` : "none"],
+    ["Barrier curvature k<sub>h</sub>", `${fmt(K.kh)} K/Å²${S.BarrierCurvature === null && !K.sum ? " (auto)" : ""}`],
+    ...(K.sum ? [...K.sum.P.map((p, i) => [`C<sub>${p}</sub>`, `${fmt(K.sum.C[i])} K Å<sup>${p}</sup>`]),
+        ["u just below <code>Cutoff</code> (the jump there)", `${fmt(K.sum.jump)} K`]]
+      : [["Monotonic k<sub>h</sub> range", K.khRange ? `${fmt(K.khRange[0])} – ${fmt(K.khRange[1])} K/Å²` : "none"]]),
     ["Dispersion curvature k<sub>f</sub>", `${fmt(K.kf)} K/Å²`],
     ["Switch: s = 1 up to", `${fmt(p.cutoff-p.width)} Å`],
     ["Switch midpoint r<sub>1</sub> (explorer page)", `${fmt(p.cutoff-p.width/2)} Å`],
@@ -788,7 +879,7 @@ function draw(K){
   const rc = K.disp.cutoff, x0 = Math.max(0.05, 0.4*K.rb), N = 1500, xs = [], u = [], ub = [], ud = [];
   for(let i=0; i<=N; i++){
     const r = x0 + (1.08*rc - x0)*i/N; xs.push(r);
-    u.push(K.u(r)[0]); ub.push(K.bond(r)[0]); ud.push(wfU(K.disp, r)[0]);
+    u.push(K.u(r)[0]); ub.push(K.bond ? K.bond(r)[0] : null); ud.push(wfU(K.disp, r)[0]);
   }
   const top = Math.max(K.Eh, 0)*1.6 + 0.15*K.eb;
   const yr = view === "full" ? [-1.15*K.eb, top] : [-1.6*K.disp.epsilon, 1.6*K.disp.epsilon];
@@ -798,7 +889,7 @@ function draw(K){
   const LU = base("r (Å)", "u (K)");
   LU.xaxis.range = frozen ? frozen.x : [x0, 1.08*rc]; LU.yaxis.range = frozen ? frozen.y : yr; LU.shapes = band();
   plot("pU", [
-    {x: xs, y: ub, name: S.Potential === "KickMorse" ? "Morse bond well" : "WF bond well", line: {color: css("--bond"), dash: "dash", width: 1.3}, hoverinfo: "skip"},
+    {x: xs, y: ub, visible: !!K.bond, name: S.Potential === "KickMorse" ? "Morse bond well" : "WF bond well", line: {color: css("--bond"), dash: "dash", width: 1.3}, hoverinfo: "skip"},
     {x: xs, y: ud, name: "WF dispersion well", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"},
     {x: xs, y: u, name: "u(r)", line: {color: ink, width: 2.5}, hovertemplate: "r = %{x:.4f} Å<br>u = %{y:.6g} K<extra></extra>"},
     {x: [K.rb, K.rh, K.rf], y: [-K.eb, K.Eh, -K.disp.epsilon], mode: "markers", name: "r_b, r_h, r_f (drag)",
@@ -870,7 +961,7 @@ $("load").onclick = () => {
     const o = JSON.parse($("json").value);
     const ff = o.Components?.[0]?.ForceField ?? o.ForceField ?? o;
     const pot = ff.Potential, P = ff.Parameters ?? ff;
-    if(!KEYS[pot]) throw new Error(`Potential must be KickMorse or KickWF, not ${pot}`);
+    if(!KEYS[pot]) throw new Error(`Potential must be KickMorse, KickWF or KickSum, not ${pot}`);
     const extra = Object.keys(P).filter(k => k !== "Potential" && !KEYS[pot].includes(k));
     if(extra.length) throw new Error(`${pot} does not take ${extra.join(", ")}`);
     const missing = KEYS[pot].filter(k => !(k in OPTIONAL) && !(k in P));

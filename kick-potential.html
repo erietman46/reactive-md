@@ -138,7 +138,7 @@ code{font-size:.88em}
     <div class="row"><label for="pot"><code>Potential</code></label>
       <select id="pot" style="grid-column:1/-1"><option value="KickWF">KickWF (Wang–Frenkel bond well)</option><option value="KickMorse">KickMorse (Morse bond well)</option><option value="KickSum">KickSum (Σ Cᵢ/rⁱ fit, page only)</option><option value="KickQuintic">KickQuintic (monotone quintics in r²)</option></select></div>
     <p class="hint only-KickQuintic">Quintic segments in r² (no square root) through −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub>, all with zero slope, the Wang–Frenkel well itself from r<sub>f</sub> and a core −ε<sub>b</sub> + A((r<sub>b</sub>/r)⁶ − 1)² below r<sub>b</sub>. The curvatures at r<sub>b</sub> and r<sub>h</sub> follow from the energies so that both segments are monotone: no other extrema. A barrier too close above the dispersion well breaks the second segment's monotonicity: legal, with a warning that gives the bound. C² up to <code>Cutoff</code>, where u and u′ are zero (Wang–Frenkel). No <code>BarrierCurvature</code>: the curvatures follow from the energies.</p>
-    <p class="hint only-KickSum">One inverse-power sum over the whole range, r⁻⁶…r⁻¹², fitted to the extrema −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub> (value and zero slope) with C<sub>6</sub> = −4εσ⁶, cut at <code>Cutoff</code>. The fit is flagged as illegal (in red, but still plotted) when C<sub>6</sub> ≥ 0, the highest power is not repulsive, or u has any other extremum below <code>Cutoff</code>. mc has no KickSum: the input file block is for this page only.</p>
+    <p class="hint only-KickSum">One inverse-power sum over the whole range, r⁻⁶…r<sup>−n<sub>max</sub></sup> (<code>MaxPower</code>, at least 12), with the extrema −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub> (value and zero slope) and C<sub>6</sub> = −4εσ⁶, cut at <code>Cutoff</code>. Built from its slope u′ ∝ (r − r<sub>b</sub>)(r − r<sub>h</sub>)(r − r<sub>f</sub>) Q(r): when Q &gt; 0 for all r ≥ 0, which the page certifies, those are the only extrema. At <code>MaxPower</code> 12 the conditions fix the sum; every higher power adds one coefficient, chosen to keep Q as far above zero as possible. The fit is flagged as illegal (in red, but still plotted) when Q is not certified positive or u has another extremum below <code>Cutoff</code>. mc has no KickSum: the input file block is for this page only.</p>
   </div>
   <div class="panel bond"><fieldset><legend><span class="sw" style="background:var(--bond)"></span>Bond well</legend><div id="g-bond"></div>
     <p class="hint only-KickMorse">Morse: <i>u</i> = <i>D</i>(e<sup>−2β(r−r<sub>b</sub>)</sup> − 2e<sup>−β(r−r<sub>b</sub>)</sup>), finite at r = 0, <i>k</i><sub>b</sub> = 2ε<sub>b</sub>β².</p>
@@ -191,7 +191,7 @@ code{font-size:.88em}
 <div class="eqrow only-KickMorse"><div class="eqlab">Pair potential u(r), r = r<sub>ij</sub>, <code>KickMorse</code></div><math display="block"><mrow><mrow><mi>u</mi><mrow><mo>(</mo><mi>r</mi><mo>)</mo></mrow></mrow><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mrow><msub><mi>ε</mi><mi>b</mi></msub><mo>⁢</mo><mrow><mo>(</mo><mrow><msup><mi>e</mi><mrow><mo>-</mo><mn>2</mn><mo>⁢</mo><msub><mi>β</mi><mi>b</mi></msub><mo>⁢</mo><mrow><mo>(</mo><mrow><mi>r</mi><mo>-</mo><msub><mi>r</mi><mi>b</mi></msub></mrow><mo>)</mo></mrow></mrow></msup><mo>-</mo><mrow><mfrac><mn>2</mn><msup><mi>e</mi><mrow><msub><mi>β</mi><mi>b</mi></msub><mo>⁢</mo><mrow><mo>(</mo><mrow><mi>r</mi><mo>-</mo><msub><mi>r</mi><mi>b</mi></msub></mrow><mo>)</mo></mrow></mrow></msup></mfrac></mrow></mrow><mo>)</mo></mrow></mrow></mtd><mtd><mrow><mi>r</mi><mo>∈</mo><mrow><mrow><mo>(</mo><mn>0</mn><mo>,</mo><msub><mi>r</mi><mi>b</mi></msub><mo>]</mo></mrow></mrow></mrow></mtd></mtr><mtr><mtd><mtable><mtr><mtd><mrow><mrow><mrow><mo>-</mo><msub><mi>ε</mi><mi>b</mi></msub></mrow><mo>+</mo><mrow><mfrac><mrow><msup><msub><mi>L</mi><mi>1</mi></msub><mn>2</mn></msup><mo>⁢</mo><msub><mi>k</mi><mi>b</mi></msub><mo>⁢</mo><msup><msub><mi>t</mi><mi>1</mi></msub><mn>2</mn></msup></mrow><mn>2</mn></mfrac></mrow><mo>+</mo><mrow><msup><msub><mi>t</mi><mi>1</mi></msub><mn>3</mn></msup><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mn>10</mn><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>E</mi><mi>h</mi></msub><mo>+</mo><msub><mi>ε</mi><mi>b</mi></msub></mrow><mo>)</mo></mrow></mrow><mo>-</mo><mrow><mrow><mo>(</mo><mrow><mfrac><msup><msub><mi>L</mi><mi>1</mi></msub><mn>2</mn></msup><mn>2</mn></mfrac></mrow><mo>)</mo></mrow><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>k</mi><mi>h</mi></msub><mo>+</mo><mrow><mn>3</mn><mo>⁢</mo><msub><mi>k</mi><mi>b</mi></msub></mrow></mrow><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow></mrow></mrow></mtd></mtr><mtr><mtd><mrow><mo>+</mo><mrow><mrow><msup><msub><mi>t</mi><mi>1</mi></msub><mn>4</mn></msup><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mo>-</mo><mn>15</mn><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>E</mi><mi>h</mi></msub><mo>+</mo><msub><mi>ε</mi><mi>b</mi></msub></mrow><mo>)</mo></mrow></mrow><mo>+</mo><mrow><mrow><mo>(</mo><mrow><mfrac><msup><msub><mi>L</mi><mi>1</mi></msub><mn>2</mn></msup><mn>2</mn></mfrac></mrow><mo>)</mo></mrow><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mn>2</mn><mo>⁢</mo><msub><mi>k</mi><mi>h</mi></msub></mrow><mo>+</mo><mrow><mn>3</mn><mo>⁢</mo><msub><mi>k</mi><mi>b</mi></msub></mrow></mrow><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow><mo>+</mo><mrow><msup><msub><mi>t</mi><mi>1</mi></msub><mn>5</mn></msup><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mn>6</mn><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>E</mi><mi>h</mi></msub><mo>+</mo><msub><mi>ε</mi><mi>b</mi></msub></mrow><mo>)</mo></mrow></mrow><mo>-</mo><mrow><mrow><mo>(</mo><mrow><mfrac><msup><msub><mi>L</mi><mi>1</mi></msub><mn>2</mn></msup><mn>2</mn></mfrac></mrow><mo>)</mo></mrow><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>k</mi><mi>b</mi></msub><mo>+</mo><msub><mi>k</mi><mi>h</mi></msub></mrow><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow></mrow></mrow></mtd></mtr></mtable></mtd><mtd><mrow><mi>r</mi><mo>∈</mo><mrow><mrow><mo>(</mo><msub><mi>r</mi><mi>b</mi></msub><mo>,</mo><msub><mi>r</mi><mi>h</mi></msub><mo>)</mo></mrow></mrow></mrow></mtd></mtr><mtr><mtd><mtable><mtr><mtd><mrow><mrow><msub><mi>E</mi><mi>h</mi></msub><mo>-</mo><mrow><mfrac><mrow><msup><msub><mi>L</mi><mi>2</mi></msub><mn>2</mn></msup><mo>⁢</mo><msub><mi>k</mi><mi>h</mi></msub><mo>⁢</mo><msup><msub><mi>t</mi><mi>2</mi></msub><mn>2</mn></msup></mrow><mn>2</mn></mfrac></mrow><mo>+</mo><mrow><msup><msub><mi>t</mi><mi>2</mi></msub><mn>3</mn></msup><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mo>-</mo><mn>10</mn><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>E</mi><mi>h</mi></msub><mo>+</mo><mi>ε</mi></mrow><mo>)</mo></mrow></mrow><mo>+</mo><mrow><mrow><mo>(</mo><mrow><mfrac><msup><msub><mi>L</mi><mi>2</mi></msub><mn>2</mn></msup><mn>2</mn></mfrac></mrow><mo>)</mo></mrow><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>k</mi><mi>f</mi></msub><mo>+</mo><mrow><mn>3</mn><mo>⁢</mo><msub><mi>k</mi><mi>h</mi></msub></mrow></mrow><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow></mrow></mrow></mtd></mtr><mtr><mtd><mrow><mo>+</mo><mrow><mrow><msup><msub><mi>t</mi><mi>2</mi></msub><mn>4</mn></msup><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mn>15</mn><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>E</mi><mi>h</mi></msub><mo>+</mo><mi>ε</mi></mrow><mo>)</mo></mrow></mrow><mo>-</mo><mrow><mrow><mo>(</mo><mrow><mfrac><msup><msub><mi>L</mi><mi>2</mi></msub><mn>2</mn></msup><mn>2</mn></mfrac></mrow><mo>)</mo></mrow><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mn>2</mn><mo>⁢</mo><msub><mi>k</mi><mi>f</mi></msub></mrow><mo>+</mo><mrow><mn>3</mn><mo>⁢</mo><msub><mi>k</mi><mi>h</mi></msub></mrow></mrow><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow><mo>+</mo><mrow><msup><msub><mi>t</mi><mi>2</mi></msub><mn>5</mn></msup><mo>⁢</mo><mrow><mo>(</mo><mrow><mrow><mo>-</mo><mn>6</mn><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>E</mi><mi>h</mi></msub><mo>+</mo><mi>ε</mi></mrow><mo>)</mo></mrow></mrow><mo>+</mo><mrow><mrow><mo>(</mo><mrow><mfrac><msup><msub><mi>L</mi><mi>2</mi></msub><mn>2</mn></msup><mn>2</mn></mfrac></mrow><mo>)</mo></mrow><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>k</mi><mi>f</mi></msub><mo>+</mo><msub><mi>k</mi><mi>h</mi></msub></mrow><mo>)</mo></mrow></mrow></mrow><mo>)</mo></mrow></mrow></mrow></mrow></mtd></mtr></mtable></mtd><mtd><mrow><mi>r</mi><mo>∈</mo><mrow><mrow><mo>[</mo><msub><mi>r</mi><mi>h</mi></msub><mo>,</mo><msub><mi>r</mi><mi>f</mi></msub><mo>)</mo></mrow></mrow></mrow></mtd></mtr><mtr><mtd><mrow><mi>α</mi><mo>⁢</mo><mi>ε</mi><mo>⁢</mo><msup><mrow><mo>(</mo><mrow><msup><mrow><mo>(</mo><mrow><mfrac><msub><mi>r</mi><mi>c</mi></msub><mi>r</mi></mfrac></mrow><mo>)</mo></mrow><mn>2</mn></msup><mo>-</mo><mn>1</mn></mrow><mo>)</mo></mrow><mn>2</mn></msup><mo>⁢</mo><mrow><mo>(</mo><mrow><msup><mrow><mo>(</mo><mrow><mfrac><mi>σ</mi><mi>r</mi></mfrac></mrow><mo>)</mo></mrow><mn>2</mn></msup><mo>-</mo><mn>1</mn></mrow><mo>)</mo></mrow></mrow></mtd><mtd><mrow><mi>r</mi><mo>∈</mo><mrow><mrow><mo>[</mo><msub><mi>r</mi><mi>f</mi></msub><mo>,</mo><msub><mi>r</mi><mi>c</mi></msub><mo>)</mo></mrow></mrow></mrow></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mrow><mi>r</mi><mo>∈</mo><mrow><mrow><mo>[</mo><msub><mi>r</mi><mi>c</mi></msub><mo>,</mo><mi>∞</mi><mo>)</mo></mrow></mrow></mrow></mtd></mtr></mtable></mrow></mrow></math></div>
 <div class="eqrow only-KickWF"><div class="eqlab">where</div><div class="eqgrid"><math display="block"><mrow><msub><mi>t</mi><mi>1</mi></msub><mo>=</mo><mrow><mfrac><mrow><mi>r</mi><mo>-</mo><msub><mi>r</mi><mi>b</mi></msub></mrow><msub><mi>L</mi><mi>1</mi></msub></mfrac></mrow></mrow></math><math display="block"><mrow><msub><mi>L</mi><mi>1</mi></msub><mo>=</mo><mrow><msub><mi>r</mi><mi>h</mi></msub><mo>-</mo><msub><mi>r</mi><mi>b</mi></msub></mrow></mrow></math><math display="block"><mrow><msub><mi>t</mi><mi>2</mi></msub><mo>=</mo><mrow><mfrac><mrow><mi>r</mi><mo>-</mo><msub><mi>r</mi><mi>h</mi></msub></mrow><msub><mi>L</mi><mi>2</mi></msub></mfrac></mrow></mrow></math><math display="block"><mrow><msub><mi>L</mi><mi>2</mi></msub><mo>=</mo><mrow><msub><mi>r</mi><mi>f</mi></msub><mo>-</mo><msub><mi>r</mi><mi>h</mi></msub></mrow></mrow></math><math display="block"><mrow><msub><mi>k</mi><mi>b</mi></msub><mo>=</mo><mrow><mi>u″</mi><mrow><mo>(</mo><msub><mi>r</mi><mi>b</mi></msub><mo>)</mo></mrow></mrow></mrow></math><math display="block"><mrow><msub><mi>k</mi><mi>f</mi></msub><mo>=</mo><mrow><mi>u″</mi><mrow><mo>(</mo><msub><mi>r</mi><mi>f</mi></msub><mo>)</mo></mrow></mrow></mrow></math><math display="block"><mrow><msub><mi>σ</mi><mi>b</mi></msub><mo>=</mo><mrow><mfrac><msub><mi>r</mi><mi>b</mi></msub><mrow><msub><mi>x</mi><mi>b</mi></msub><mo>⁢</mo><msqrt><mrow><mfrac><mn>3</mn><mrow><mn>1</mn><mo>+</mo><mrow><mn>2</mn><mo>⁢</mo><msup><msub><mi>x</mi><mi>b</mi></msub><mn>2</mn></msup></mrow></mrow></mfrac></mrow></msqrt></mrow></mfrac></mrow></mrow></math><math display="block"><mrow><msub><mi>r</mi><mi>cb</mi></msub><mo>=</mo><mrow><msub><mi>σ</mi><mi>b</mi></msub><mo>⁢</mo><msub><mi>x</mi><mi>b</mi></msub></mrow></mrow></math><math display="block"><mrow><msub><mi>α</mi><mi>b</mi></msub><mo>=</mo><mrow><mfrac><mrow><mn>27</mn><mo>⁢</mo><msup><msub><mi>x</mi><mi>b</mi></msub><mn>2</mn></msup></mrow><mrow><mn>4</mn><mo>⁢</mo><msup><mrow><mo>(</mo><mrow><msup><msub><mi>x</mi><mi>b</mi></msub><mn>2</mn></msup><mo>-</mo><mn>1</mn></mrow><mo>)</mo></mrow><mn>3</mn></msup></mrow></mfrac></mrow></mrow></math><math display="block"><mrow><mi>α</mi><mo>=</mo><mrow><mfrac><mrow><mn>27</mn><mo>⁢</mo><mi>m</mi></mrow><mrow><mn>4</mn><mo>⁢</mo><msup><mrow><mo>(</mo><mrow><mi>m</mi><mo>-</mo><mn>1</mn></mrow><mo>)</mo></mrow><mn>3</mn></msup></mrow></mfrac></mrow></mrow></math><math display="block"><mrow><mi>m</mi><mo>=</mo><msup><mrow><mo>(</mo><mrow><mfrac><msub><mi>r</mi><mi>c</mi></msub><mi>σ</mi></mfrac></mrow><mo>)</mo></mrow><mn>2</mn></msup></mrow></math><math display="block"><mrow><msub><mi>r</mi><mi>f</mi></msub><mo>=</mo><mrow><msub><mi>r</mi><mi>c</mi></msub><mo>⁢</mo><msqrt><mrow><mfrac><mn>3</mn><mrow><mn>1</mn><mo>+</mo><mrow><mn>2</mn><mo>⁢</mo><mi>m</mi></mrow></mrow></mfrac></mrow></msqrt></mrow></mrow></math></div><div class="n">r<sub>b</sub> = <code>BondDistance</code>, ε<sub>b</sub> = <code>BondDepth</code>, x<sub>b</sub> = <code>BondCutoffRatio</code>, r<sub>h</sub> = <code>BarrierSigma</code>, E<sub>h</sub> = <code>BarrierHeight</code>, k<sub>h</sub> = <code>BarrierCurvature</code>, ε = <code>Epsilon</code>, σ = <code>Sigma</code>, r<sub>c</sub> = <code>Cutoff</code>. The bond well (minimum −ε<sub>b</sub> at r<sub>b</sub>) diverges at r = 0; the barrier cases match value, zero slope and curvature at r<sub>b</sub>, r<sub>h</sub> and r<sub>f</sub>, so u is C².</div></div>
 <div class="eqrow only-KickMorse"><div class="eqlab">where</div><div class="eqgrid"><math display="block"><mrow><msub><mi>t</mi><mi>1</mi></msub><mo>=</mo><mrow><mfrac><mrow><mi>r</mi><mo>-</mo><msub><mi>r</mi><mi>b</mi></msub></mrow><msub><mi>L</mi><mi>1</mi></msub></mfrac></mrow></mrow></math><math display="block"><mrow><msub><mi>L</mi><mi>1</mi></msub><mo>=</mo><mrow><msub><mi>r</mi><mi>h</mi></msub><mo>-</mo><msub><mi>r</mi><mi>b</mi></msub></mrow></mrow></math><math display="block"><mrow><msub><mi>t</mi><mi>2</mi></msub><mo>=</mo><mrow><mfrac><mrow><mi>r</mi><mo>-</mo><msub><mi>r</mi><mi>h</mi></msub></mrow><msub><mi>L</mi><mi>2</mi></msub></mfrac></mrow></mrow></math><math display="block"><mrow><msub><mi>L</mi><mi>2</mi></msub><mo>=</mo><mrow><msub><mi>r</mi><mi>f</mi></msub><mo>-</mo><msub><mi>r</mi><mi>h</mi></msub></mrow></mrow></math><math display="block"><mrow><msub><mi>k</mi><mi>b</mi></msub><mo>=</mo><mrow><mn>2</mn><mo>⁢</mo><msup><msub><mi>β</mi><mi>b</mi></msub><mn>2</mn></msup><mo>⁢</mo><msub><mi>ε</mi><mi>b</mi></msub></mrow></mrow></math><math display="block"><mrow><msub><mi>k</mi><mi>f</mi></msub><mo>=</mo><mrow><mi>u″</mi><mrow><mo>(</mo><msub><mi>r</mi><mi>f</mi></msub><mo>)</mo></mrow></mrow></mrow></math><math display="block"><mrow><mi>α</mi><mo>=</mo><mrow><mfrac><mrow><mn>27</mn><mo>⁢</mo><mi>m</mi></mrow><mrow><mn>4</mn><mo>⁢</mo><msup><mrow><mo>(</mo><mrow><mi>m</mi><mo>-</mo><mn>1</mn></mrow><mo>)</mo></mrow><mn>3</mn></msup></mrow></mfrac></mrow></mrow></math><math display="block"><mrow><mi>m</mi><mo>=</mo><msup><mrow><mo>(</mo><mrow><mfrac><msub><mi>r</mi><mi>c</mi></msub><mi>σ</mi></mfrac></mrow><mo>)</mo></mrow><mn>2</mn></msup></mrow></math><math display="block"><mrow><msub><mi>r</mi><mi>f</mi></msub><mo>=</mo><mrow><msub><mi>r</mi><mi>c</mi></msub><mo>⁢</mo><msqrt><mrow><mfrac><mn>3</mn><mrow><mn>1</mn><mo>+</mo><mrow><mn>2</mn><mo>⁢</mo><mi>m</mi></mrow></mrow></mfrac></mrow></msqrt></mrow></mrow></math></div><div class="n">r<sub>b</sub> = <code>BondDistance</code>, ε<sub>b</sub> = <code>BondDepth</code>, β<sub>b</sub> = <code>BondBeta</code>, r<sub>h</sub> = <code>BarrierSigma</code>, E<sub>h</sub> = <code>BarrierHeight</code>, k<sub>h</sub> = <code>BarrierCurvature</code>, ε = <code>Epsilon</code>, σ = <code>Sigma</code>, r<sub>c</sub> = <code>Cutoff</code>. The Morse bond well is finite at r = 0; the barrier cases match value, zero slope and curvature at r<sub>b</sub>, r<sub>h</sub> and r<sub>f</sub>, so u is C².</div></div>
-<div class="eqrow only-KickSum"><div class="eqlab">Pair potential u(r), <code>KickSum</code> (page only)</div><math display="block"><mrow><mi>u</mi><mo>(</mo><mi>r</mi><mo>)</mo><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mrow><munderover><mo>∑</mo><mrow><mi>ν</mi><mo>=</mo><mn>6</mn></mrow><mrow><mn>12</mn></mrow></munderover><msub><mi>C</mi><mrow><mi>ν</mi></mrow></msub><msup><mrow><mi>r</mi></mrow><mrow><mo>−</mo><mi>ν</mi></mrow></msup></mrow></mtd><mtd><mrow><mi>r</mi><mo>&lt;</mo><msub><mi>r</mi><mrow><mi>c</mi></mrow></msub></mrow></mtd></mtr><mtr><mtd><mrow><mn>0</mn></mrow></mtd><mtd><mrow><mi>r</mi><mo>≥</mo><msub><mi>r</mi><mrow><mi>c</mi></mrow></msub></mrow></mtd></mtr></mtable></mrow></mrow></math><div class="n">Linear in the C<sub>ν</sub>: u(r<sub>b</sub>) = −ε<sub>b</sub>, u(r<sub>h</sub>) = E<sub>h</sub>, u(r<sub>f</sub>) = −ε and u′ = 0 at all three, plus C<sub>6</sub> = −4εσ⁶; cut at r<sub>c</sub>, where u jumps. r<sub>f</sub> and ε are the Wang–Frenkel dispersion well's, σ = <code>Sigma</code>, r<sub>c</sub> = <code>Cutoff</code>. Solved in units of r<sub>b</sub>. The odd powers need r = √(r²).</div></div>
+<div class="eqrow only-KickSum"><div class="eqlab">Pair potential u(r), <code>KickSum</code> (page only)</div><math display="block"><mrow><mi>u</mi><mo>(</mo><mi>r</mi><mo>)</mo><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mrow><munderover><mo>∑</mo><mrow><mi>ν</mi><mo>=</mo><mn>6</mn></mrow><mrow><msub><mi>n</mi><mrow><mi>max</mi></mrow></msub></mrow></munderover><msub><mi>C</mi><mrow><mi>ν</mi></mrow></msub><msup><mrow><mi>r</mi></mrow><mrow><mo>−</mo><mi>ν</mi></mrow></msup></mrow></mtd><mtd><mrow><mi>r</mi><mo>&lt;</mo><msub><mi>r</mi><mrow><mi>c</mi></mrow></msub></mrow></mtd></mtr><mtr><mtd><mrow><mn>0</mn></mrow></mtd><mtd><mrow><mi>r</mi><mo>≥</mo><msub><mi>r</mi><mrow><mi>c</mi></mrow></msub></mrow></mtd></mtr></mtable></mrow></mrow></math><math display="block"><mrow><msup><mi>u</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><msup><mi>x</mi><mrow><mo>−</mo><mo>(</mo><msub><mi>n</mi><mrow><mi>max</mi></mrow></msub><mo>+</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>(</mo><mi>x</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>(</mo><mi>x</mi><mo>−</mo><msub><mi>x</mi><mrow><mi>h</mi></mrow></msub><mo>)</mo><mo>(</mo><mi>x</mi><mo>−</mo><msub><mi>x</mi><mrow><mi>f</mi></mrow></msub><mo>)</mo><mi>Q</mi><mo>(</mo><mi>x</mi><mo>)</mo><mspace width="1em"/><mi>x</mi><mo>=</mo><mfrac><mi>r</mi><msub><mi>r</mi><mrow><mi>b</mi></mrow></msub></mfrac><mspace width="1em"/><mi>deg</mi><mi>Q</mi><mo>=</mo><msub><mi>n</mi><mrow><mi>max</mi></mrow></msub><mo>−</mo><mn>9</mn></mrow></math><div class="n">ν runs from 6 to n<sub>max</sub> = <code>MaxPower</code> (≥ 12). The slope is built with zero at r<sub>b</sub>, r<sub>h</sub> and r<sub>f</sub> (x<sub>h</sub> = r<sub>h</sub>/r<sub>b</sub>, x<sub>f</sub> = r<sub>f</sub>/r<sub>b</sub>), so Q &gt; 0 for all x ≥ 0 leaves no other extremum, a repulsive core (C<sub>n<sub>max</sub></sub> &gt; 0) and an attractive tail. u(r<sub>b</sub>) = −ε<sub>b</sub>, u(r<sub>h</sub>) = E<sub>h</sub>, u(r<sub>f</sub>) = −ε and C<sub>6</sub> = −4εσ⁶ are linear in the coefficients q<sub>j</sub> of Q and fix four of them; the n<sub>max</sub> − 12 left maximize the margin min Q(x)/(1 + x)<sup>deg Q</sup> on a grid (a linear program; Thijs's script certifies it with sums of squares). With s = x/(1 + x), Q(x)/(1 + x)<sup>deg Q</sup> = Σ<sub>j</sub> q<sub>j</sub> s<sup>j</sup>(1 − s)<sup>deg Q − j</sup>, a polynomial in Bernstein form on s ∈ [0, 1], so subdividing it until all its coefficients are positive certifies Q &gt; 0 for every r. Above about n<sub>max</sub> = 20 the C<sub>ν</sub> cancel so strongly that round-off spoils the fitted values (the page warns). Cut at r<sub>c</sub>, where u jumps. r<sub>f</sub> and ε are the Wang–Frenkel dispersion well's, σ = <code>Sigma</code>, r<sub>c</sub> = <code>Cutoff</code>. The odd powers need r = √(r²).</div></div>
 <div class="eqrow only-KickQuintic"><div class="eqlab">Pair potential u(r), <code>KickQuintic</code>: quintics in r²</div><div class="eqgrid"><math display="block"><mrow><mi>u</mi><mo>(</mo><mi>r</mi><mo>)</mo><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mrow><mo>−</mo><msub><mi>ε</mi><mrow><mi>b</mi></mrow></msub><mo>+</mo><mi>A</mi><msup><mrow><mo>(</mo><msup><mrow><mo>(</mo><mfrac><mrow><msub><mi>r</mi><mrow><mi>b</mi></mrow></msub></mrow><mrow><mi>r</mi></mrow></mfrac><mo>)</mo></mrow><mrow><mn>6</mn></mrow></msup><mo>−</mo><mn>1</mn><mo>)</mo></mrow><mrow><mn>2</mn></mrow></msup></mrow></mtd><mtd><mrow><mi>r</mi><mo>≤</mo><msub><mi>r</mi><mrow><mi>b</mi></mrow></msub></mrow></mtd></mtr><mtr><mtd><mrow><msub><mi>H</mi><mrow><mn>1</mn></mrow></msub><mo>(</mo><msup><mrow><mi>r</mi></mrow><mrow><mn>2</mn></mrow></msup><mo>)</mo></mrow></mtd><mtd><mrow><msub><mi>r</mi><mrow><mi>b</mi></mrow></msub><mo>&lt;</mo><mi>r</mi><mo>&lt;</mo><msub><mi>r</mi><mrow><mi>h</mi></mrow></msub></mrow></mtd></mtr><mtr><mtd><mrow><msub><mi>H</mi><mrow><mn>2</mn></mrow></msub><mo>(</mo><msup><mrow><mi>r</mi></mrow><mrow><mn>2</mn></mrow></msup><mo>)</mo></mrow></mtd><mtd><mrow><msub><mi>r</mi><mrow><mi>h</mi></mrow></msub><mo>≤</mo><mi>r</mi><mo>&lt;</mo><msub><mi>r</mi><mrow><mi>f</mi></mrow></msub></mrow></mtd></mtr><mtr><mtd><mrow><msub><mi>u</mi><mrow><mi>WF</mi></mrow></msub><mo>(</mo><mi>r</mi><mo>)</mo></mrow></mtd><mtd><mrow><mi>r</mi><mo>≥</mo><msub><mi>r</mi><mrow><mi>f</mi></mrow></msub></mrow></mtd></mtr></mtable></mrow></mrow></math><math display="block"><mrow><msub><mi>κ</mi><mrow><mi>x</mi></mrow></msub><mo>=</mo><mfrac><mrow><msup><mi>u</mi><mo>″</mo></msup><mo>(</mo><msub><mi>r</mi><mrow><mi>x</mi></mrow></msub><mo>)</mo></mrow><mrow><mn>4</mn><msubsup><mi>r</mi><mrow><mi>x</mi></mrow><mrow><mn>2</mn></mrow></msubsup></mrow></mfrac><mspace width="1em"/><msub><mi>κ</mi><mrow><mi>b</mi></mrow></msub><mo>=</mo><mfrac><mrow><mn>10</mn><mo>(</mo><msub><mi>E</mi><mrow><mi>h</mi></mrow></msub><mo>+</mo><msub><mi>ε</mi><mrow><mi>b</mi></mrow></msub><mo>)</mo></mrow><mrow><msup><mrow><mo>(</mo><msubsup><mi>r</mi><mrow><mi>h</mi></mrow><mrow><mn>2</mn></mrow></msubsup><mo>−</mo><msubsup><mi>r</mi><mrow><mi>b</mi></mrow><mrow><mn>2</mn></mrow></msubsup><mo>)</mo></mrow><mrow><mn>2</mn></mrow></msup></mrow></mfrac><mspace width="1em"/><msub><mi>κ</mi><mrow><mi>h</mi></mrow></msub><mo>=</mo><mi>min</mi><mo>(</mo><mfrac><mrow><mn>4</mn></mrow><mrow><mn>9</mn></mrow></mfrac><msub><mi>κ</mi><mrow><mi>f</mi></mrow></msub><mo>,</mo><msub><mi>κ</mi><mrow><mi>b</mi></mrow></msub><mo>)</mo><mspace width="1em"/><mi>A</mi><mo>=</mo><mfrac><mrow><msub><mi>κ</mi><mrow><mi>b</mi></mrow></msub><msubsup><mi>r</mi><mrow><mi>b</mi></mrow><mrow><mn>4</mn></mrow></msubsup></mrow><mrow><mn>18</mn></mrow></mfrac></mrow></math></div><div class="n">H<sub>1</sub>, H<sub>2</sub>: the quintics in r² with zero slope through (r<sub>b</sub>², −ε<sub>b</sub>), (r<sub>h</sub>², E<sub>h</sub>) and (r<sub>f</sub>², −ε), with the curvatures κ<sub>b</sub>, −κ<sub>h</sub> and κ<sub>f</sub> in r² at their ends (κ = ∂²u/∂(r²)², which is u″/(4r²) at an extremum; κ<sub>f</sub> the Wang–Frenkel well's); u<sub>WF</sub> is the Wang–Frenkel well (<code>Epsilon</code>, <code>Sigma</code>, <code>Cutoff</code>) with its minimum at r<sub>f</sub>. In its parameter t<sub>i</sub> ∈ [0, 1] (linear in r²) a segment has the slope t<sub>i</sub>(1 − t<sub>i</sub>)Q(t<sub>i</sub>), Q quadratic with the Bernstein coefficients q<sub>0</sub>, 15|ΔE| − ¾(q<sub>0</sub> + q<sub>2</sub>), q<sub>2</sub> (q: κ times the segment's length in r², squared); it is monotone when the middle coefficient exceeds −√(q<sub>0</sub>q<sub>2</sub>). The first segment always is, the second when E<sub>h</sub> + ε is large enough (else refused). Everything depends on r² only: no square root. C² up to r<sub>c</sub>, where u = u′ = 0; the core diverges as r<sup>−12</sup>.</div></div>
 <div class="eqrow"><div class="eqlab">Coordination number n<sub>i</sub>: the switch s, summed over the neighbours j ≠ i</div><div class="eqgrid"><math display="block"><mrow><mi>s</mi><mo>(</mo><mi>r</mi><mo>)</mo><mo>=</mo><mrow><mo stretchy="true">{</mo><mtable columnalign="left left"><mtr><mtd><mrow><mn>1</mn></mrow></mtd><mtd><mrow><mi>r</mi><mo>≤</mo><msub><mi>r</mi><mrow><mi>s</mi></mrow></msub><mo>−</mo><mi>w</mi></mrow></mtd></mtr><mtr><mtd><mrow><mn>1</mn><mo>−</mo><msup><mrow><msub><mi>t</mi><mrow><mi>s</mi></mrow></msub></mrow><mrow><mn>3</mn></mrow></msup><mo>(</mo><mn>10</mn><mo>−</mo><mn>15</mn><msub><mi>t</mi><mrow><mi>s</mi></mrow></msub><mo>+</mo><mn>6</mn><msup><mrow><msub><mi>t</mi><mrow><mi>s</mi></mrow></msub></mrow><mrow><mn>2</mn></mrow></msup><mo>)</mo></mrow></mtd><mtd><mrow><msub><mi>r</mi><mrow><mi>s</mi></mrow></msub><mo>−</mo><mi>w</mi><mo>&lt;</mo><mi>r</mi><mo>&lt;</mo><msub><mi>r</mi><mrow><mi>s</mi></mrow></msub></mrow></mtd></mtr><mtr><mtd><mrow><mn>0</mn></mrow></mtd><mtd><mrow><mi>r</mi><mo>≥</mo><msub><mi>r</mi><mrow><mi>s</mi></mrow></msub></mrow></mtd></mtr></mtable></mrow></mrow></math><math display="block"><mrow><msub><mi>n</mi><mrow><mi>i</mi></mrow></msub><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>≠</mo><mi>i</mi></mrow></munder><mi>s</mi><mo>(</mo><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>)</mo></mrow></math></div><div class="n">r<sub>s</sub> = <code>SwitchCutoff</code>, w = <code>SwitchWidth</code>. The quintic smoothstep is flat (zero slope and curvature) at both ends, so s is C². t<sub>s</sub> runs from 0 at r<sub>s</sub> − w to 1 at r<sub>s</sub>, linear in r or in r² (below).</div></div>
 <div class="eqrow only-switch-r"><div class="eqlab">Switch parameter, linear in r (<code>SwitchVariable</code> R)</div><math display="block"><mrow><msub><mi>t</mi><mrow><mi>s</mi></mrow></msub><mo>=</mo><mfrac><mrow><mi>r</mi><mo>−</mo><msub><mi>r</mi><mrow><mi>s</mi></mrow></msub></mrow><mrow><mi>w</mi></mrow></mfrac><mo>+</mo><mn>1</mn></mrow></math><div class="n">Needs r = √(r²) for every pair inside the switch, as in mc (<code>CoordinationPenalty::switch</code>).</div></div>
@@ -284,21 +284,115 @@ function solveLinear(A, b){
   for(let i = n-1; i >= 0; i--){ let s = b[i]; for(let j = i+1; j < n; j++) s -= A[i][j]*x[j]; x[i] = s/A[i][i]; }
   return x;
 }
-// KickSum (page only): u = sum_i C_i r^-i, i = 6..12, with value and zero slope fixed at r_b
-// (-eb), r_h (Eh) and r_f (-eps) and C6 = -4 eps sigma^6, cut at rc. Solved in units of r_b,
-// as the C_i span many decades.
-function sumFit(rb, eb, rh, Eh, eps, sigma, rf, rc){
-  const P = [6, 7, 8, 9, 10, 11, 12];
-  const row = (r, d) => P.map(p => d ? -p*(r/rb)**(-p-1) : (r/rb)**-p);
-  const A = [row(rb, 0), row(rb, 1), row(rh, 0), row(rh, 1), row(rf, 0), row(rf, 1), P.map((p, i) => i === 0 ? 1 : 0)];
-  const C = solveLinear(A, [-eb, 0, Eh, 0, -eps, 0, -4*eps*(sigma/rb)**6]).map((c, i) => c*rb**P[i]);
+// max c.y subject to A y <= b and y >= 0, with b >= 0 (the origin feasible): a dense tableau
+// with Bland's rule, which cannot cycle. null when unbounded.
+function simplexMax(A, b, c){
+  const m = A.length, n = c.length, w = n + m;
+  const T = A.map((row, i) => { const r = new Float64Array(w + 1); row.forEach((v, j) => r[j] = v); r[n + i] = 1; r[w] = b[i]; return r; });
+  const z = new Float64Array(w + 1); c.forEach((v, j) => z[j] = -v);
+  const basis = Array.from({length: m}, (_, i) => n + i);
+  for(let it = 0; it < 100000; it++){
+    const col = z.findIndex((v, j) => j < w && v < -1e-12);
+    if(col < 0) break;
+    let row = -1;
+    for(let i = 0; i < m; i++) if(T[i][col] > 1e-12){
+      if(row < 0){ row = i; continue; }
+      const a = T[i][w]/T[i][col], best = T[row][w]/T[row][col];
+      if(a < best || (a === best && basis[i] < basis[row])) row = i;
+    }
+    if(row < 0) return null;
+    const pr = T[row], pv = pr[col];
+    for(let j = 0; j <= w; j++) pr[j] /= pv;
+    for(const r of [...T, z]) if(r !== pr && r[col] !== 0){ const f = r[col]; for(let j = 0; j <= w; j++) r[j] -= f*pr[j]; }
+    basis[row] = col;
+  }
+  const y = new Array(n).fill(0);
+  basis.forEach((v, i) => { if(v < n) y[v] = T[i][w]; });
+  return y;
+}
+// null when sum_j beta_j C(d,j) s^j (1-s)^(d-j) > 0 on [lo, hi] (beta: its Bernstein coefficients
+// there), else an s where that fails or cannot be decided. All coefficients positive suffice;
+// otherwise de Casteljau halves the interval, 40 times at most.
+function bernsteinPositive(beta, lo = 0, hi = 1, depth = 0){
+  if(beta.every(v => v > 0)) return null;
+  if(beta[0] <= 0) return lo;
+  if(beta.at(-1) <= 0) return hi;
+  if(depth === 40) return (lo + hi)/2;
+  const left = [], right = [];
+  for(let b = beta; b.length; b = b.slice(1).map((v, i) => (b[i] + v)/2)){ left.push(b[0]); right.unshift(b.at(-1)); }
+  const mid = (lo + hi)/2;
+  return bernsteinPositive(left, lo, mid, depth + 1) ?? bernsteinPositive(right, mid, hi, depth + 1);
+}
+// KickSum (page only): u = sum_n C_n r^-n, n = 6..nmax (nmax >= 12), with value and zero slope at
+// r_b (-eb), r_h (Eh) and r_f (-eps) and C6 = -4 eps sigma^6, cut at rc. Built from its slope, in
+// units of r_b (x = r/r_b, the C_n span many decades): u'(x) = x^-(nmax+1) B(x) Q(x) with
+// B = (x - 1)(x - x_h)(x - x_f) and Q of degree d = nmax - 9, so the three zero slopes hold by
+// construction and u has no other extremum when Q > 0 on x >= 0. The three values and C6 fix
+// four coefficients of Q; the nmax - 12 left maximize the margin min Q(x)/(1+x)^d on a grid
+// (a linear program; Thijs's construction, there certified by sums of squares). With s = x/(1+x),
+// Q(x)/(1+x)^d = sum_j q_j s^j (1-s)^(d-j), so Bernstein subdivision on s in [0, 1] certifies Q > 0.
+function sumFit(rb, eb, rh, Eh, eps, sigma, rf, rc, nmax){
+  const N = nmax, d = N - 9, P = Array.from({length: N - 5}, (_, i) => 6 + i);
+  const xh = rh/rb, xf = rf/rb, B = [-xh*xf, xh*xf + xh + xf, -(1 + xh + xf), 1];
+  // The coefficients c_n (x units) of the Q coefficients q: u' = -sum_n n c_n x^-(n+1) = x^-(N+1) B Q.
+  const cOf = q => {
+    const p = new Array(d + 4).fill(0);
+    q.forEach((qj, j) => B.forEach((bk, k) => p[j + k] += qj*bk));
+    return P.map(n => -p[N - n]/n);
+  };
+  const uAt = (c, x) => c.reduce((s, cn, i) => s + cn*x**-P[i], 0);
+  const unit = j => Array.from({length: d + 1}, (_, i) => +(i === j));
+  const bin = Array.from({length: d + 1}, (_, j) => { let b = 1; for(let i = 0; i < j; i++) b = b*(d - i)/(i + 1); return b; });
+  const dot = (a, b) => a.reduce((s, v, i) => s + v*b[i], 0);
+  // The unknowns are the Bernstein coefficients beta_j = q_j / C(d,j) of Q/(1+x)^d on s in [0, 1]
+  // (well conditioned there); the conditions: the three values and beta_d = q_d (C6).
+  const qd = 24*eps*(sigma/rb)**6;
+  const rows = [...[1, xh, xf].map(x => bin.map((b, j) => b*uAt(cOf(unit(j)), x))), unit(d)], rhs = [-eb, Eh, -eps, qd];
+  // Gram-Schmidt, twice against round-off: orthonormal condition rows W (W beta = F), the
+  // least-norm beta meeting them, and an orthonormal basis of the nmax - 12 free directions.
+  const W = [], F = [], dirs = [];
+  rows.forEach((row, i) => {
+    let v = row, f = rhs[i];
+    for(let pass = 0; pass < 2; pass++) W.forEach((w, k) => { const c = dot(v, w); v = v.map((x, m) => x - c*w[m]); f -= c*F[k]; });
+    const n = Math.sqrt(dot(v, v));
+    W.push(v.map(x => x/n)); F.push(f/n);
+  });
+  for(let j = 0; j <= d && dirs.length < d - 3; j++){
+    let v = unit(j);
+    for(let pass = 0; pass < 2; pass++) for(const w of [...W, ...dirs]){ const c = dot(v, w); v = v.map((x, m) => x - c*w[m]); }
+    const n = Math.sqrt(dot(v, v));
+    if(n > 1e-6) dirs.push(v.map(x => x/n));
+  }
+  const grid = Array.from({length: 201}, (_, g) => g/200);
+  const val = (beta, s) => beta.reduce((acc, b, j) => acc + b*bin[j]*s**j*(1 - s)**(d - j), 0);
+  const base = W.reduce((acc, w, k) => acc.map((x, m) => x + F[k]*w[m]), new Array(d + 1).fill(0));
+  let beta = base, bad = bernsteinPositive(beta);
+  // t <= Q/(1+x)^d / q_d at every grid point, beta = base + q_d sum z_m dir_m with z = z+ - z-,
+  // and t = t' - T0 (T0 keeps b >= 0). Where the certificate still fails between the grid
+  // points, that point joins the grid and the program runs again (8 rounds at most).
+  for(let round = 0; dirs.length && round < 8; round++){
+    const c0 = grid.map(s => val(base, s)/qd), T0 = 1 + Math.max(0, -Math.min(...c0));
+    const A = grid.map(s => { const a = dirs.map(v => val(v, s)); return [...a.map(x => -x), ...a, 1]; });
+    const y = simplexMax(A, c0.map(v => v + T0), [...new Array(2*dirs.length).fill(0), 1]);
+    if(!y) break;
+    beta = base.map((b0, i) => dirs.reduce((acc, v, m) => acc + qd*(y[m] - y[dirs.length + m])*v[i], b0));
+    bad = bernsteinPositive(beta);
+    if(bad === null || grid.includes(bad)) break;
+    grid.push(bad);
+  }
+  const C = cOf(beta.map((b, j) => b*bin[j])).map((c, i) => c*rb**P[i]);
   // [u, u', u''] of the bare sum.
   const raw = r => {
     let u = 0, du = 0, d2 = 0;
     for(let i = 0; i < P.length; i++){ const t = C[i]*r**-P[i]; u += t; du -= P[i]*t/r; d2 += P[i]*(P[i]+1)*t/(r*r); }
     return [u, du, d2];
   };
-  return {P, C, u: r => r >= rc ? [0, 0, 0] : raw(r), jump: raw(rc)[0]};
+  // The largest miss of the six value and slope conditions, relative to the energy scale: round-off
+  // where the C_n cancel.
+  const scale = eb + Math.abs(Eh) + eps;
+  const miss = Math.max(...[[rb, -eb], [rh, Eh], [rf, -eps]].map(([r, v]) => Math.max(Math.abs(raw(r)[0] - v), Math.abs(raw(r)[1])*r)))/scale;
+  return {P, C, u: r => r >= rc ? [0, 0, 0] : raw(r), jump: raw(rc)[0], miss,
+    margin: Math.min(...grid.map(s => val(beta, s)))/qd, notPositive: bad === null ? null : bad >= 1 ? Infinity : rb*bad/(1 - bad)};
 }
 // The first r (log grid from 0.05 r_b to rc) where u' has the wrong sign for a potential
 // whose only extrema are r_b, r_h and r_f; null when there is none.
@@ -465,8 +559,11 @@ function buildKick(S){
   const warn = [];
   if(Eh <= -eb || Eh <= -S.Epsilon) warn.push(`BarrierHeight ${Eh} K does not lie above both wells (-BondDepth and -Epsilon): BarrierSigma is no barrier top`);
   if(pot === "KickSum"){
-    const rc = S.Cutoff, fit = sumFit(rb, eb, rh, Eh, S.Epsilon, S.Sigma, rf, rc);
+    if(!(Number.isInteger(S.MaxPower) && S.MaxPower >= 12 && S.MaxPower <= 30)) return err("KickSum: MaxPower must be an integer from 12 to 30");
+    const rc = S.Cutoff, fit = sumFit(rb, eb, rh, Eh, S.Epsilon, S.Sigma, rf, rc, S.MaxPower);
     if(!fit.C.every(Number.isFinite)) return err("KickSum: the fit is singular");
+    if(fit.miss > 1e-5) warn.push(`round-off: the fit misses its values and zero slopes by ${fit.miss.toExponential(1)} of the energy scale, as its C_n cancel (lower MaxPower)`);
+    if(fit.notPositive !== null) warn.push(`Q(r) is not positive near r = ${fit.notPositive.toFixed(4)} A, so the construction does not exclude extra extrema (best margin ${fit.margin.toPrecision(3)}; raise MaxPower or move the extrema apart)`);
     if(fit.C[0] >= 0) warn.push(`C6 = ${fit.C[0].toPrecision(4)} K A^6 is not attractive`);
     if(fit.C.at(-1) <= 0) warn.push(`C${fit.P.at(-1)} = ${fit.C.at(-1).toPrecision(4)} K A^${fit.P.at(-1)} is not repulsive, so u falls to -infinity at r = 0`);
     Object.assign(K, {sum: fit, u: fit.u, bond: null, kb: fit.u(rb)[2], kh: -fit.u(rh)[2], kf: fit.u(rf)[2], khRange: null});
@@ -571,11 +668,20 @@ function selfTest(){
   // KickSum: the fit meets its conditions (Polat's dispersion, Cutoff = 2 sigma); the extremum
   // check flags the extra well of the fit with examples/kick-wf.json's dispersion.
   const pd = wfNew(262.17, 3.727, 7.454), near = (a, b) => Math.abs(a - b) <= 1e-6*(1 + Math.abs(b));
-  const f = sumFit(1.7, 12027.22, 2.6, 1202.722, 262.17, 3.727, pd.rmin, pd.cutoff), u = f.u;
+  const f = sumFit(1.7, 12027.22, 2.6, 1202.722, 262.17, 3.727, pd.rmin, pd.cutoff, 12), u = f.u;
   if(!(near(u(1.7)[0], -12027.22) && near(u(2.6)[0], 1202.722) && near(u(pd.rmin)[0], -262.17)
     && [1.7, 2.6, pd.rmin].every(r => Math.abs(u(r)[1]) < 1e-4) && near(f.C[0], -4*262.17*3.727**6))) bad.push("KickSum fit");
-  const wd = wfNew(120.2722, 3.031088913245535, 6.06217782649107), wf = sumFit(1.7, 12027.22, 2.6, 1202.722, 120.2722, wd.sigma, wd.rmin, wd.cutoff);
-  if(sumExtraExtremum(wf.u, 1.7, 2.6, wd.rmin, wd.cutoff, 12027.22/1.7) === null) bad.push("KickSum extremum check");
+  const wd = wfNew(120.2722, 3.031088913245535, 6.06217782649107), wf = sumFit(1.7, 12027.22, 2.6, 1202.722, 120.2722, wd.sigma, wd.rmin, wd.cutoff, 12);
+  if(sumExtraExtremum(wf.u, 1.7, 2.6, wd.rmin, wd.cutoff, 12027.22/1.7) === null || wf.notPositive === null) bad.push("KickSum extremum check");
+  // More powers: the same fit, its extra coefficients chosen so that Q > 0 is certified, and then the
+  // extremum scan agrees (MaxPower 20 for that dispersion, 18 for the page defaults).
+  const wf20 = sumFit(1.7, 12027.22, 2.6, 1202.722, 120.2722, wd.sigma, wd.rmin, wd.cutoff, 20);
+  if(!(wf20.notPositive === null && wf20.miss < 1e-5 && wf20.C.at(-1) > 0 && near(wf20.C[0], -4*120.2722*wd.sigma**6)
+    && sumExtraExtremum(wf20.u, 1.7, 2.6, wd.rmin, wd.cutoff, 12027.22/1.7) === null)) bad.push("KickSum MaxPower 20");
+  const dk = buildKick({Potential: "KickSum", BondDistance: 1.67715, BondDepth: 786.51, BarrierSigma: 2.930283, BarrierHeight: 262.17,
+    BarrierCurvature: null, Epsilon: 262.17, Sigma: 3.727, Cutoff: 7.454, CoordinationStrength: 2900, SwitchCutoff: 4.0,
+    SwitchWidth: 2.25, PenaltyWidth: 0.05, PenaltyGate: "smooth", SwitchForm: "r", MaxPower: 18});
+  if(dk.err || dk.warn !== null) bad.push("KickSum defaults: " + (dk.err ?? dk.warn));
   // KickQuintic in reduced units with a shallow bond well: the node values, only the three
   // extrema, u'' continuous at the nodes, the Wang-Frenkel well beyond r_f, and the refusal of a
   // barrier too close above that well.
@@ -607,15 +713,16 @@ const $ = id => document.getElementById(id);
 // keeps every bound trimer 2 kT above a dimer at 300 K (BondBeta only for switching to KickMorse).
 const DEF = {Potential: "KickWF", BondDistance: 1.67715, BondDepth: 786.51, BondBeta: 2.5, BondCutoffRatio: 2.0, BarrierSigma: 2.930283,
   BarrierHeight: 262.17, BarrierCurvature: null, Epsilon: 262.17, Sigma: 3.727, Cutoff: 7.454,
-  CoordinationStrength: 2900, SwitchCutoff: 4.0, SwitchWidth: 2.25, PenaltyWidth: 0.05, PenaltyGate: "smooth", SwitchForm: "r"};
+  CoordinationStrength: 2900, SwitchCutoff: 4.0, SwitchWidth: 2.25, PenaltyWidth: 0.05, PenaltyGate: "smooth", SwitchForm: "r", MaxPower: 18};
 const KEYS = {
   KickMorse: ["BondDistance", "BondDepth", "BondBeta", "BarrierSigma", "BarrierHeight", "BarrierCurvature", "Epsilon", "Sigma", "Cutoff",
     "CoordinationStrength", "SwitchCutoff", "SwitchWidth", "PenaltyWidth"]};
-// Keys the page may leave out of the export: BarrierCurvature (automatic).
-const OPTIONAL = {BarrierCurvature: null};
+// Keys the page may leave out of the export, at the value their absence means: BarrierCurvature
+// (automatic) and MaxPower (12, the sum whose conditions fix every coefficient).
+const OPTIONAL = {BarrierCurvature: null, MaxPower: 12};
 KEYS.KickWF = KEYS.KickMorse.map(k => k === "BondBeta" ? "BondCutoffRatio" : k);
-KEYS.KickSum = KEYS.KickMorse.filter(k => k !== "BondBeta" && k !== "BarrierCurvature");
-KEYS.KickQuintic = KEYS.KickSum;
+KEYS.KickQuintic = KEYS.KickMorse.filter(k => k !== "BondBeta" && k !== "BarrierCurvature");
+KEYS.KickSum = [...KEYS.KickQuintic, "MaxPower"];
 const SPEC = [
   ["bond", "BondDistance", "<i>r</i><sub>b</sub>, bond length (Å)", 0.5, 3, 0.01],
   ["tune", "BondDepth", "ε<sub>b</sub>, bond depth (K)", 100, 20000, 1],
@@ -623,6 +730,7 @@ const SPEC = [
   ["bond", "BondCutoffRatio", "<i>r</i><sub>c</sub>/σ of the bond well", 1.05, 4, 0.01, "KickWF"],
   ["barrier", "BarrierSigma", "<i>r</i><sub>h</sub>, position of the barrier top (Å)", 1, 6, 0.01],
   ["tune", "BarrierHeight", "<i>E</i><sub>h</sub>, barrier height (K)", -500, 6000, 1],
+  ["bond", "MaxPower", "<i>n</i><sub>max</sub>, highest power of the sum", 12, 24, 1, "KickSum"],
   ["barrier", "BarrierCurvature", "<i>k</i><sub>h</sub>, curvature at the top (K/Å²)", null, null, null, "Hermite"],
   ["polat", "Epsilon", "ε, dispersion depth (K)", 1, 2000, 0.01],
   ["polat", "Sigma", "σ, where the well crosses zero (Å)", 1, 8, 0.001],
@@ -910,7 +1018,8 @@ function stats(K){
     ["Bond curvature k<sub>b</sub>", `${fmt(K.kb)} K/Å²`],
     ["Barrier curvature k<sub>h</sub>", `${fmt(K.kh)} K/Å²${S.BarrierCurvature === null && !K.sum && !K.quintic ? " (auto)" : ""}`],
     ...(K.sum ? [...K.sum.P.map((p, i) => [`C<sub>${p}</sub>`, `${fmt(K.sum.C[i])} K Å<sup>${p}</sup>`]),
-        ["u just below <code>Cutoff</code> (the jump there)", `${fmt(K.sum.jump)} K`]]
+        ["u just below <code>Cutoff</code> (the jump there)", `${fmt(K.sum.jump)} K`],
+        ["Margin min Q/(1 + x)<sup>deg Q</sup>, over C<sub>6</sub>'s coefficient of Q", `${fmt(K.sum.margin)}${K.sum.notPositive === null ? " (Q > 0 certified)" : ""}`]]
       : K.quintic ? [] : [["Monotonic k<sub>h</sub> range", K.khRange ? `${fmt(K.khRange[0])} – ${fmt(K.khRange[1])} K/Å²` : "none"]]),
     ["Dispersion curvature k<sub>f</sub>", `${fmt(K.kf)} K/Å²`],
     ["Switch: s = 1 up to", `${fmt(p.cutoff-p.width)} Å`],

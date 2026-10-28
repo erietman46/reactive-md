@@ -839,6 +839,34 @@ fn write_input_schema() {
 }
 
 #[test]
+fn questionable_kick_potentials_are_legal_and_warn() {
+    // A barrier curvature that bends a Hermite segment back: the run is
+    // set up, with the warnings for the user. A switch reaching beyond the
+    // cut-off is legal too, but the box must hold twice the switch.
+    let mut kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    assert_eq!(settings(&kick.to_string()).warnings, Vec::<String>::new());
+    kick["Components"][0]["ForceField"]["Parameters"]["BarrierCurvature"] =
+        serde_json::json!(1.0e9);
+    let warned = settings(&kick.to_string()).warnings.join("\n");
+    assert!(
+        warned.contains("Warning Kick !!!") && warned.contains("non-monotonic"),
+        "{warned}"
+    );
+    let cutoff = kick["Components"][0]["ForceField"]["Parameters"]["Cutoff"]
+        .as_f64()
+        .unwrap();
+    kick["Components"][0]["ForceField"]["Parameters"]["SwitchCutoff"] =
+        serde_json::json!(cutoff + 1.0);
+    kick["Systems"][0]["BoxLengths"] =
+        serde_json::json!([2.0 * cutoff + 1.0, 2.0 * cutoff + 1.0, 2.0 * cutoff + 1.0]);
+    expect_error(&kick.to_string(), "Error BoxLengths !!! The shortest edge");
+    kick["Systems"][0]["BoxLengths"] =
+        serde_json::json!([2.0 * cutoff + 3.0, 2.0 * cutoff + 3.0, 2.0 * cutoff + 3.0]);
+    settings(&kick.to_string());
+}
+
+#[test]
 fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
     // The KickMorse example: valid as MonteCarlo without the hybrid move,
     // rejected as molecular dynamics and with the hybrid move.
@@ -877,7 +905,7 @@ fn kick_potentials_have_no_molecular_dynamics_and_no_hybrid_move() {
     second["Name"] = serde_json::json!("Other");
     expect_error(
         &with(serde_json::json!({ "Components": [kick["Components"][0], second] })),
-        "Error ForceField !!! KickMorse and KickWF need a single component",
+        "Error ForceField !!! The Kick potentials need a single component",
     );
 }
 

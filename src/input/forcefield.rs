@@ -14,6 +14,7 @@
 //! | `Morse`        | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta`, `Cutoff` (> `BondDistance`) |
 //! | `KickMorse`    | `BondDistance`, `BondDepth`, `BondBeta`, `BarrierSigma`, `BarrierHeight`, `BarrierCurvature` (optional), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 //! | `KickWF`       | as `KickMorse`, with `BondCutoffRatio` in place of `BondBeta` |
+//! | `KickQuintic`  | as `KickMorse`, without `BondBeta` and `BarrierCurvature` (its curvatures follow from the energies) |
 //!
 //! A parameter the potential does not take is an error. For the Kick
 //! potentials `Epsilon`, `Sigma` and `Cutoff` are the Wang-Frenkel
@@ -21,8 +22,15 @@
 //! coordination switch runs from 1 at `SwitchCutoff - SwitchWidth` to 0
 //! at `SwitchCutoff`. Units: energies in Kelvin, distances in Angstrom,
 //! `BondBeta` in 1/Angstrom, `BarrierCurvature` in K/Angstrom^2.
+//!
+//! Every Kick pair potential combines with every coordination penalty:
+//! next to `Parameters`, the optional `PenaltyGate` (`Tanh`, the default,
+//! `Smoothstep` or `CubicHinge`) and `SwitchVariable` (`R`, the default,
+//! or `R2`) pick the gate of `P(n)` and the variable the switch is linear
+//! in. A Kick potential with extra extrema or other questionable choices
+//! is legal; [`ForceFieldInput::warnings`] lists them.
 
-use super::enums::PotentialKind;
+use super::enums::{PenaltyGateKind, PotentialKind, SwitchVariableKind};
 use crate::coordination::{CoordinationPenalty, PenaltyGate, SwitchVariable};
 use crate::potentials::{ForceField, Kick, KickBond, Morse, WangFrenkel};
 use serde::{Deserialize, Serialize};
@@ -36,6 +44,13 @@ pub struct ForceFieldInput {
     /// Its parameters (see the table of the module docs).
     #[serde(default)]
     pub parameters: Parameters,
+    /// Kick: the gate of the coordination penalty `P(n)` (default `Tanh`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub penalty_gate: Option<PenaltyGateKind>,
+    /// Kick: the variable the coordination switch is linear in (default
+    /// `R`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_variable: Option<SwitchVariableKind>,
 }
 
 impl Default for ForceFieldInput {
@@ -44,6 +59,8 @@ impl Default for ForceFieldInput {
         ForceFieldInput {
             potential: PotentialKind::LennardJones,
             parameters: Parameters::default(),
+            penalty_gate: None,
+            switch_variable: None,
         }
     }
 }
@@ -154,7 +171,7 @@ impl ForceFieldInput {
     pub fn is_kick(&self) -> bool {
         matches!(
             self.potential,
-            PotentialKind::KickMorse | PotentialKind::KickWf
+            PotentialKind::KickMorse | PotentialKind::KickWf | PotentialKind::KickQuintic
         )
     }
 
@@ -195,6 +212,19 @@ impl ForceFieldInput {
                 "SwitchWidth",
                 "PenaltyWidth",
             ],
+            PotentialKind::KickQuintic => &[
+                "Epsilon",
+                "Sigma",
+                "Cutoff",
+                "BondDistance",
+                "BondDepth",
+                "BarrierSigma",
+                "BarrierHeight",
+                "CoordinationStrength",
+                "SwitchCutoff",
+                "SwitchWidth",
+                "PenaltyWidth",
+            ],
         }
     }
 
@@ -204,10 +234,25 @@ impl ForceFieldInput {
     /// # Errors
     ///
     /// `Error ForceField !!! ...`: a parameter the potential does not
-    /// take, a missing one, a non-finite or non-positive value, or an
-    /// inconsistent geometry.
+    /// take, a missing one, a non-finite or non-positive value, a Kick
+    /// potential that cannot be built (see `Kick::new`), or a
+    /// `PenaltyGate` or `SwitchVariable` for a potential without the
+    /// coordination penalty.
     pub fn to_force_field(&self) -> Result<ForceField, String> {
         let p = &self.parameters;
+        if !self.is_kick() {
+            for (name, given) in [
+                ("PenaltyGate", self.penalty_gate.is_some()),
+                ("SwitchVariable", self.switch_variable.is_some()),
+            ] {
+                if given {
+                    return Err(format!(
+                        "Error ForceField !!! {} has no coordination penalty and does not take {name}",
+                        self.potential
+                    ));
+                }
+            }
+        }
         for (name, value) in p.named() {
             if value.is_some() && !self.accepted().contains(&name) {
                 return Err(format!(
@@ -257,15 +302,15 @@ impl ForceFieldInput {
                 check_morse(&morse)?;
                 Ok(ForceField::Morse(morse))
             }
-            PotentialKind::KickMorse | PotentialKind::KickWf => {
-                let bond = if self.potential == PotentialKind::KickMorse {
-                    KickBond::Morse {
+            PotentialKind::KickMorse | PotentialKind::KickWf | PotentialKind::KickQuintic => {
+                let bond = match self.potential {
+                    PotentialKind::KickMorse => KickBond::Morse {
                         beta: required("BondBeta", p.bond_beta)?,
-                    }
-                } else {
-                    KickBond::WangFrenkel {
+                    },
+                    PotentialKind::KickWf => KickBond::WangFrenkel {
                         cutoff_ratio: required("BondCutoffRatio", p.bond_cutoff_ratio)?,
-                    }
+                    },
+                    _ => KickBond::Quintic,
                 };
                 let kick = Kick::new(
                     bond,
@@ -284,8 +329,8 @@ impl ForceFieldInput {
                         switch_cutoff: required("SwitchCutoff", p.switch_cutoff)?,
                         switch_width: required("SwitchWidth", p.switch_width)?,
                         penalty_width: required("PenaltyWidth", p.penalty_width)?,
-                        gate: PenaltyGate::Tanh,
-                        switch_variable: SwitchVariable::R,
+                        gate: self.penalty_gate.map_or(PenaltyGate::Tanh, Into::into),
+                        switch_variable: self.switch_variable.map_or(SwitchVariable::R, Into::into),
                     },
                 )?;
                 Ok(ForceField::Kick(Box::new(kick)))
@@ -293,8 +338,18 @@ impl ForceFieldInput {
         }
     }
 
+    /// The warnings of a legal force field that may not be what was
+    /// meant (see `Kick::warnings`); none for the other potentials.
+    pub fn warnings(ff: &ForceField) -> Vec<String> {
+        match ff {
+            ForceField::Kick(k) => k.warnings(),
+            _ => Vec::new(),
+        }
+    }
+
     /// This input with every optional parameter filled in from `ff` (its
-    /// force field): the defaults and the automatic barrier curvature.
+    /// force field): the defaults, the automatic barrier curvature and
+    /// the gate and switch variable of a Kick potential.
     #[must_use]
     pub fn completed(&self, ff: &ForceField) -> ForceFieldInput {
         let mut done = self.clone();
@@ -309,7 +364,13 @@ impl ForceFieldInput {
                     (Some(wf.epsilon), Some(wf.sigma), Some(wf.cutoff));
             }
             ForceField::Morse(_) => {}
-            ForceField::Kick(k) => p.barrier_curvature = Some(k.barrier_curvature),
+            ForceField::Kick(k) => {
+                if k.bond != KickBond::Quintic {
+                    p.barrier_curvature = Some(k.barrier_curvature);
+                }
+                done.penalty_gate = Some(k.coordination.gate.into());
+                done.switch_variable = Some(k.coordination.switch_variable.into());
+            }
         }
         done
     }
@@ -379,6 +440,60 @@ mod tests {
     }
 
     #[test]
+    fn every_kick_pair_part_combines_with_every_coordination_penalty() {
+        use crate::coordination::{PenaltyGate, SwitchVariable};
+        for (potential, bond) in [
+            ("KickMorse", r#", "BondBeta": 2.5"#),
+            ("KickWF", r#", "BondCutoffRatio": 2.0"#),
+            ("KickQuintic", ""),
+        ] {
+            for (gate, expected_gate) in [
+                ("tanh", PenaltyGate::Tanh),
+                ("Smoothstep", PenaltyGate::Smoothstep),
+                ("cubic-hinge", PenaltyGate::CubicHinge),
+            ] {
+                for (variable, expected_variable) in
+                    [("R", SwitchVariable::R), ("r2", SwitchVariable::R2)]
+                {
+                    let input = parse(&format!(
+                        r#"{{ "Potential": "{potential}", "Parameters": {{ {KICK}{bond} }}, "PenaltyGate": "{gate}", "SwitchVariable": "{variable}" }}"#
+                    ));
+                    let Ok(ForceField::Kick(kick)) = input.to_force_field() else {
+                        panic!("{potential} {gate} {variable}");
+                    };
+                    assert_eq!(kick.coordination.gate, expected_gate);
+                    assert_eq!(kick.coordination.switch_variable, expected_variable);
+                    assert_eq!(kick.bond == KickBond::Quintic, potential == "KickQuintic");
+                    // The completed input records the choices under their
+                    // canonical names (and the curvature, except KickQuintic's).
+                    let done = input.completed(&ForceField::Kick(kick.clone()));
+                    assert_eq!(done.penalty_gate, Some(expected_gate.into()));
+                    assert_eq!(done.switch_variable, Some(expected_variable.into()));
+                    assert_eq!(
+                        done.parameters.barrier_curvature.is_some(),
+                        potential != "KickQuintic"
+                    );
+                }
+            }
+        }
+        // Without the keys: the tanh gate and the switch in r.
+        let Ok(ForceField::Kick(kick)) = parse(&format!(
+            r#"{{ "Potential": "KickQuintic", "Parameters": {{ {KICK} }} }}"#
+        ))
+        .to_force_field() else {
+            panic!("KickQuintic");
+        };
+        assert_eq!(
+            (kick.coordination.gate, kick.coordination.switch_variable),
+            (PenaltyGate::Tanh, SwitchVariable::R)
+        );
+        assert_eq!(
+            ForceFieldInput::warnings(&ForceField::Kick(kick)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn wrong_missing_and_bad_parameters_are_rejected() {
         let error = |json: &str| parse(json).to_force_field().unwrap_err();
         assert!(
@@ -411,6 +526,34 @@ mod tests {
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 9.0, "Sigma": 3.0 } }"#).contains("Morse does not take the parameter Sigma"));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 0.0, "Cutoff": 9.0 } }"#).contains("Error ForceField.BondBeta !!! Must be positive"));
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 3.0 } }"#).contains("Cutoff must be larger than BondDistance"));
+        // KickQuintic takes no curvature and no bond-well shape; only the
+        // Kick potentials take a gate or a switch variable.
+        assert!(
+            error(&format!(
+                r#"{{ "Potential": "KickQuintic", "Parameters": {{ {KICK}, "BarrierCurvature": 5.0 }} }}"#
+            ))
+            .contains("KickQuintic does not take the parameter BarrierCurvature")
+        );
+        assert!(
+            error(&format!(
+                r#"{{ "Potential": "KickQuintic", "Parameters": {{ {KICK}, "BondBeta": 2.5 }} }}"#
+            ))
+            .contains("KickQuintic does not take the parameter BondBeta")
+        );
+        assert!(
+            error(r#"{ "Potential": "LennardJones", "PenaltyGate": "Smoothstep" }"#)
+                .contains("LennardJones has no coordination penalty and does not take PenaltyGate")
+        );
+        assert!(
+            error(r#"{ "Potential": "WangFrenkel", "SwitchVariable": "R2" }"#)
+                .contains("does not take SwitchVariable")
+        );
+        assert!(
+            serde_json::from_str::<ForceFieldInput>(
+                r#"{ "Potential": "KickQuintic", "PenaltyGate": "Sigmoid" }"#
+            )
+            .is_err()
+        );
         // Unknown names and potentials fail when the file is read.
         assert!(
             serde_json::from_str::<ForceFieldInput>(

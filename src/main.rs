@@ -26,7 +26,12 @@ fn load_input() -> Settings {
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
     let input: SimulationInput =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("Error Reading {path} !!! {e}"));
-    input.into_settings().unwrap_or_else(|e| panic!("{e}"))
+    let settings = input.into_settings().unwrap_or_else(|e| panic!("{e}"));
+    // Legal but questionable choices: the run goes ahead, the user may stop it.
+    for warning in &settings.warnings {
+        eprintln!("{warning}");
+    }
+    settings
 }
 
 /// The stop request of the termination signals (see

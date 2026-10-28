@@ -818,7 +818,7 @@ impl SimulationInput {
         let max_cutoff = self
             .components
             .iter()
-            .map(|c| c.force_field.to_force_field().map(|ff| ff.cutoff()))
+            .map(|c| c.force_field.to_force_field().map(|ff| ff.range()))
             .collect::<Result<Vec<f64>, String>>()?
             .into_iter()
             .fold(0.0, f64::max);
@@ -905,7 +905,7 @@ impl SimulationInput {
         }
         if self.components.len() > 1 && self.components.iter().any(|c| c.force_field.is_kick()) {
             return Err(
-                "Error ForceField !!! KickMorse and KickWF need a single component".to_string(),
+                "Error ForceField !!! The Kick potentials need a single component".to_string(),
             );
         }
         // The Kick potentials have no force kernel: no molecular
@@ -942,7 +942,7 @@ impl SimulationInput {
             if let Some(x) = comp.initial_dimer_fraction {
                 if !comp.force_field.is_kick() {
                     return Err(
-                        "Error InitialDimerFraction !!! Only a KickMorse or KickWF component has dimers"
+                        "Error InitialDimerFraction !!! Only a Kick component has dimers"
                             .to_string(),
                     );
                 }
@@ -1291,8 +1291,10 @@ impl SimulationInput {
         self.validate()?;
         let mut input = self.normalized();
         let mut components = Vec::new();
+        let mut warnings = Vec::new();
         for comp in &mut input.components {
             let mut force_field = comp.force_field.to_force_field()?;
+            warnings.extend(ForceFieldInput::warnings(&force_field));
             comp.force_field = comp.force_field.completed(&force_field);
             if let ForceField::LennardJones(lj) = &mut force_field {
                 lj.tail = input.tail_corrections;
@@ -1303,7 +1305,11 @@ impl SimulationInput {
                 force_field,
             });
         }
-        Ok(Settings { input, components })
+        Ok(Settings {
+            input,
+            components,
+            warnings,
+        })
     }
 }
 
@@ -1315,6 +1321,9 @@ pub struct Settings {
     pub input: SimulationInput,
     /// The components, force fields built.
     pub components: Vec<Component>,
+    /// The warnings of legal force fields that may not be what was meant
+    /// (a Kick potential with extra extrema, ...); the run goes ahead.
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]

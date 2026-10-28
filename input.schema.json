@@ -345,9 +345,31 @@
           "$ref": "#/$defs/Parameters",
           "default": {}
         },
+        "PenaltyGate": {
+          "description": "Kick: the gate of the coordination penalty `P(n)` (default `Tanh`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PenaltyGateKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "Potential": {
           "description": "The pair potential.",
           "$ref": "#/$defs/PotentialKind"
+        },
+        "SwitchVariable": {
+          "description": "Kick: the variable the coordination switch is linear in (default\n`R`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwitchVariableKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -749,6 +771,26 @@
       },
       "additionalProperties": false
     },
+    "PenaltyGateKind": {
+      "description": "The gate of the Kick coordination penalty `P(n)`.",
+      "oneOf": [
+        {
+          "description": "`(n - 1)^2 (1 + tanh((n - 1)/delta))/2`.",
+          "type": "string",
+          "const": "Tanh"
+        },
+        {
+          "description": "`(n - 1)^2` times the quintic smoothstep of `(n - 1)/delta`.",
+          "type": "string",
+          "const": "Smoothstep"
+        },
+        {
+          "description": "`(n - 1)^3 / (n - 1 + delta)` above one neighbor.",
+          "type": "string",
+          "const": "CubicHinge"
+        }
+      ]
+    },
     "PotentialKind": {
       "description": "A pair potential.",
       "oneOf": [
@@ -776,6 +818,11 @@
           "description": "Kick with a Wang-Frenkel bond well.",
           "type": "string",
           "const": "KickWF"
+        },
+        {
+          "description": "Kick with an r^-12 core and quintic segments in r^2.",
+          "type": "string",
+          "const": "KickQuintic"
         }
       ]
     },
@@ -912,6 +959,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "SwitchVariableKind": {
+      "description": "The variable the Kick coordination switch is linear in.",
+      "oneOf": [
+        {
+          "description": "The distance `r`.",
+          "type": "string",
+          "const": "R"
+        },
+        {
+          "description": "The squared distance `r^2` (no square root).",
+          "type": "string",
+          "const": "R2"
+        }
+      ]
     },
     "SystemInput": {
       "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes, the Gibbs\nmoves and the CFC moves) is a relative weight,\nnormalized by their sum.",

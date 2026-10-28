@@ -40,8 +40,8 @@ pub enum ForceField {
     WangFrenkel(WangFrenkel),
     /// The Morse potential, shifted at the cut-off.
     Morse(Morse),
-    /// The Kick potential with its coordination penalty (KickMorse /
-    /// KickWF); single component only. Boxed: it is much larger than the
+    /// The Kick potential with its coordination penalty (KickMorse,
+    /// KickWF, KickQuintic); single component only. Boxed: it is much larger than the
     /// other variants.
     Kick(Box<Kick>),
 }
@@ -75,6 +75,16 @@ impl ForceField {
             ForceField::WangFrenkel(wf) => wf.cutoff,
             ForceField::Morse(m) => m.cutoff,
             ForceField::Kick(k) => k.cutoff(),
+        }
+    }
+
+    /// The largest distance at which particles interact: the cut-off, or
+    /// the coordination switch of a Kick potential when it reaches
+    /// further (the box must hold twice this).
+    pub fn range(&self) -> f64 {
+        match self {
+            ForceField::Kick(k) => k.cutoff().max(k.coordination.switch_cutoff),
+            _ => self.cutoff(),
         }
     }
 

@@ -13,12 +13,10 @@
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
-//! | CFC lambda, hybrid  | a fractional group | `cfc/`     | Brick-CFCMC `lambdamove.f`, `*_hybrid.f` |
 //!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
-//! in the `Ensemble`, the CFC moves in their
-//! `Fractional` group. The step adjustment towards 50% acceptance is
+//! in the `Ensemble`. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
 //! hybrid MC move adjusts its time step (its `TrialMove` `max_step`)
@@ -28,7 +26,6 @@
 use crate::system::Ensemble;
 
 pub mod accept;
-pub mod cfc;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
 pub mod hybrid_mc;
@@ -42,11 +39,9 @@ pub const MIN_TRIALS: u64 = 5000;
 
 /// One trial move: its weight in the move selection, its maximum step
 /// and its acceptance counts. The step depends on the move: the
-/// displacement per axis in Angstrom (translation, CFC translation),
-/// the volume change in Angstrom^3 (volume and Gibbs volume changes),
-/// the time step in fs (hybrid MC) and the lambda change (CFC lambda).
-/// The regrow, the swaps and the CFC swap and change
-/// moves have no step (0).
+/// displacement per axis in Angstrom (translation), the volume change
+/// in Angstrom^3 (volume and Gibbs volume changes) and the time step in
+/// fs (hybrid MC). The regrow and the swaps have no step (0).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrialMove {
     /// The relative weight in the move selection (0: off).
@@ -144,18 +139,12 @@ pub enum Move {
     GibbsVolumeChange,
     /// A particle moved to the other box (Gibbs).
     GibbsSwap,
-    /// The lambda move of a random fractional group (CFC).
-    CfcLambda,
-    /// The hybrid move (swap or identity change) of a random fractional
-    /// group (CFC).
-    CfcHybrid,
 }
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
     /// the volume changes, the hybrid MC moves, the Gibbs volume change,
-    /// the Gibbs swap, the translations, the regrows,
-    /// then the CFC moves.
+    /// the Gibbs swap, the translations, the regrows.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
         let volume = (0..n).map(|b| (Move::VolumeChange(b), self.systems[b].volume_change.weight));
@@ -170,14 +159,6 @@ impl Ensemble {
                 (Move::Translation, translation),
                 (Move::Regrow, regrow),
             ])
-            .chain(
-                [
-                    (Move::CfcLambda, self.cfc.lambda_probability),
-                    (Move::CfcHybrid, self.cfc.hybrid_probability),
-                ]
-                .into_iter()
-                .filter(|_| !self.fractionals.is_empty()),
-            )
             .filter(|&(_, p)| p > 0.0)
     }
 
@@ -202,16 +183,6 @@ impl Ensemble {
     pub fn attempt(&mut self, mv: Move) {
         match mv {
             Move::Translation => self.translation(),
-            Move::CfcLambda => {
-                let g = self.select_fractional();
-                self.cfc_lambda(g);
-                self.wang_landau_update(g);
-            }
-            Move::CfcHybrid => {
-                let g = self.select_fractional();
-                self.cfc_hybrid(g);
-                self.wang_landau_update(g);
-            }
             Move::Regrow => self.regrow(),
             Move::HybridMc(b) => self.hybrid_mc(b),
             Move::VolumeChange(b) => self.volume_change(b),
@@ -239,11 +210,6 @@ impl Ensemble {
         }
         self.gibbs_volume_change.reset_counts();
         self.gibbs_swap.reset_counts();
-        for f in &mut self.fractionals {
-            f.lambda_move.reset_counts();
-            f.swap.reset_counts();
-            f.change.reset_counts();
-        }
     }
 
     /// Ensure fresh neighbor lists of box `isys` for its moves (see
@@ -315,10 +281,7 @@ mod tests {
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
                 Move::Regrow => counts[4] += 1,
-                other @ (Move::VolumeChange(_)
-                | Move::HybridMc(1..)
-                | Move::CfcLambda
-                | Move::CfcHybrid) => {
+                other @ (Move::VolumeChange(_) | Move::HybridMc(1..)) => {
                     panic!("{other:?} has no weight")
                 }
             }

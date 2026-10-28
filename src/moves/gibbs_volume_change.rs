@@ -63,7 +63,7 @@ impl Ensemble {
             [trials[0].upot, trials[1].upot],
             vol_old,
             vol_new,
-            [self.systems[0].nscaled(), self.systems[1].nscaled()],
+            [self.systems[0].npart(), self.systems[1].npart()],
         );
 
         let accepted = accept(&mut self.rng, factor);

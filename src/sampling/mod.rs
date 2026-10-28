@@ -17,7 +17,6 @@
 //! | [`Widom`]          | `Widom`          | `widom`             | `sample.f` |
 //! | [`Radial`]         | `Radial`, `RadialLong` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`DensityHistogram`] | `DensityHistogram` | `density_histogram` | `sample.f` |
-//! | [`LambdaProperties`] | a `CFC` block, at the `Averages` frequency | `lambda`, `cfc` | Brick `write_lambda_properties.f` |
 //! | [`Diffusion`]      | `Diffusion` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
@@ -35,7 +34,7 @@ pub mod widom;
 
 pub use averages::Averages;
 pub use emd::Diffusion;
-pub use mc::{DensityHistogram, LambdaProperties};
+pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
 
@@ -125,10 +124,6 @@ impl Samplers {
         add(sampling.density_histogram.map(|d| d.frequency), &|| {
             Box::new(DensityHistogram::new(ens))
         });
-        add(
-            (!ens.fractionals.is_empty()).then_some(sampling.averages.frequency),
-            &|| Box::new(LambdaProperties::new(ens)),
-        );
         if let Some(diffusion) = sampling.diffusion {
             add(Some(diffusion.frequency), &|| {
                 // Validation keeps the diffusion to molecular dynamics.

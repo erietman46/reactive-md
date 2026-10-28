@@ -27,14 +27,8 @@ impl System {
     /// potential also commits the coordination counts of the
     /// configuration and adds the penalty's forces, its energy to
     /// `etotal` and its virial as [`System::vcoord`]. Positions are not
-    /// touched. The fractional molecules of the CFC moves have no forces:
-    /// the input allows them neither in molecular dynamics nor with the
-    /// hybrid move.
+    /// touched.
     pub fn compute_forces(&mut self) {
-        debug_assert!(
-            self.fractional.is_empty(),
-            "the forces leave out the fractional molecules"
-        );
         let mut forces = self.particles.take_forces();
         forces.clear();
         forces.resize(self.npart(), [0.0; 3]);

@@ -23,7 +23,7 @@ mod simulation_box;
 pub mod testing;
 
 pub use ensemble::{Configuration, Ensemble};
-pub use particle::{Component, FracParticle, Particle};
+pub use particle::{Component, Particle};
 pub use particle_store::{ParticleMut, ParticleRef, ParticleStore, ParticleView};
 pub use simulation_box::{
     Fixed, SimulationBox, dot, fixed_displacement, fixed_distance2, min_edge, norm2,
@@ -49,11 +49,6 @@ pub struct System {
     /// step of molecular dynamics and of the hybrid move; none in a
     /// Monte Carlo run without hybrid moves).
     pub particles: ParticleStore,
-    /// The fractional molecules of the CFC moves in this box
-    /// (`crate::moves::cfc`): kept out of `particles`, so the
-    /// whole molecules alone make the counts, densities and coordinate
-    /// files; the energies add their scaled interactions.
-    pub fractional: Vec<FracParticle>,
     /// The pair kernel of every pair of species.
     pub pair_potentials: PairTable,
     /// The neighbor list of the pair energies (see `crate::neighbors`).
@@ -116,12 +111,11 @@ pub struct System {
     pub volume_change: TrialMove,
 }
 
-/// The box of a system and the positions of its fractional molecules
-/// before a volume change (the whole particles are fractions of the box
-/// and need no copy).
+/// The box of a system before a volume change (the particles are
+/// fractions of the box and need no copy).
+#[derive(Clone, Copy)]
 pub struct Snapshot {
     length: [f64; 3],
-    fractional: Vec<[f64; 3]>,
 }
 
 impl System {
@@ -133,7 +127,6 @@ impl System {
             id,
             box_: SimulationBox::new(length),
             particles: ParticleStore::new(length),
-            fractional: Vec::new(),
             pair_potentials: PairTable::new(components),
             verlet: VerletList::default(),
             verlet_coord: VerletList::default(),
@@ -167,12 +160,6 @@ impl System {
     /// The number of (whole) particles (`Npbox`).
     pub fn npart(&self) -> usize {
         self.particles.len()
-    }
-
-    /// The particles whose positions scale with the box: the whole and
-    /// the fractional ones (`N + N_frac` of the volume moves).
-    pub fn nscaled(&self) -> usize {
-        self.particles.len() + self.fractional.len()
     }
 
     /// `x` per particle of the box: over the particle count, an empty
@@ -266,27 +253,14 @@ impl System {
         );
         let before = Snapshot {
             length: self.box_.length(),
-            fractional: self
-                .fractional
-                .iter()
-                .map(|f| f.particle.position)
-                .collect(),
         };
         self.set_box_length(self.box_.length().map(|l| l * scale));
-        for f in &mut self.fractional {
-            for c in &mut f.particle.position {
-                *c *= scale;
-            }
-        }
         (scale, before)
     }
 
     /// Undo a [`System::rescale`].
     pub fn restore(&mut self, before: Snapshot) {
         self.set_box_length(before.length);
-        for (f, position) in self.fractional.iter_mut().zip(before.fractional) {
-            f.particle.position = position;
-        }
     }
 }
 

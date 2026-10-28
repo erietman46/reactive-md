@@ -50,34 +50,6 @@ fn twenty() -> usize {
     20
 }
 
-fn fifty() -> usize {
-    50
-}
-
-fn swap_switch() -> f64 {
-    0.3
-}
-
-fn change_switch() -> f64 {
-    0.7
-}
-
-fn lambda_change() -> f64 {
-    0.1
-}
-
-fn wang_landau_modification() -> f64 {
-    0.1
-}
-
-fn wang_landau_reduction() -> f64 {
-    4.0
-}
-
-fn wang_landau_flatness() -> f64 {
-    0.2
-}
-
 fn print_frequency() -> usize {
     10_000
 }
@@ -173,10 +145,6 @@ pub struct SimulationInput {
     /// The swap of a particle from one box to the other (Gibbs only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gibbs_swap: Option<WeightInput>,
-    /// The continuous fractional component (CFC) moves of Brick-CFCMC
-    /// (MonteCarlo, Lennard-Jones). Absent: none.
-    #[serde(default, rename = "CFC", skip_serializing_if = "Option::is_none")]
-    pub cfc: Option<CfcInput>,
     /// The boxes: two for Gibbs, one otherwise.
     pub systems: Vec<SystemInput>,
     /// The particle species.
@@ -467,9 +435,8 @@ impl NemdInput {
 }
 
 /// One box and the trial moves within it. A move runs when its block
-/// is present; the `Probability` of every move (all boxes, the Gibbs
-/// moves and the CFC moves) is a relative weight,
-/// normalized by their sum.
+/// is present; the `Probability` of every move (all boxes and the Gibbs
+/// moves) is a relative weight, normalized by their sum.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SystemInput {
@@ -574,92 +541,6 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
-}
-
-/// The CFC moves (`crate::moves::cfc`, Brick-CFCMC): fractional
-/// groups whose interactions scale with a parameter lambda, biased by a
-/// Wang-Landau weight function built in the equilibration. A move runs
-/// when its block is present; its weight joins the other move weights
-/// of the run.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct CfcInput {
-    /// The lambda move of a random group.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lambda: Option<WeightInput>,
-    /// The swap and identity change of a random group: the swap of its
-    /// type below `SwapSwitch`, its identity change above
-    /// `ChangeSwitch`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swap_change: Option<SwapChangeInput>,
-    /// The Wang-Landau scheme that builds the weight function in the
-    /// equilibration. Absent: no bias (the weights stay 0).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wang_landau: Option<WangLandauInput>,
-    /// The fractional groups.
-    pub fractionals: Vec<FractionalInput>,
-}
-
-impl CfcInput {
-    /// The weight of the lambda move (0 without it).
-    pub fn lambda_weight(&self) -> f64 {
-        self.lambda.map_or(0.0, |l| l.probability)
-    }
-
-    /// The weight of the swap and identity change (0 without it).
-    pub fn swap_change_weight(&self) -> f64 {
-        self.swap_change.map_or(0.0, |s| s.probability)
-    }
-}
-
-/// The swap and identity change of the CFC moves.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct SwapChangeInput {
-    /// The relative weight. Default 1.
-    #[serde(default = "unit_weight")]
-    pub probability: f64,
-    /// The swap runs below this lambda. Default 0.3.
-    #[serde(default = "swap_switch")]
-    pub swap_switch: f64,
-    /// The identity change runs above this lambda. Default 0.7.
-    #[serde(default = "change_switch")]
-    pub change_switch: f64,
-}
-
-/// The Wang-Landau scheme of the CFC weight functions.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct WangLandauInput {
-    /// The initial modification of the weights per visit (Brick
-    /// `Fmod`). Default 0.1.
-    #[serde(default = "wang_landau_modification")]
-    pub modification: f64,
-    /// The division of the modification at every flat histogram (Brick
-    /// `Fred`, at least 1). Default 4.
-    #[serde(default = "wang_landau_reduction")]
-    pub reduction: f64,
-    /// A histogram is flat when its spread is below this times its mean
-    /// (Brick `Flatc`, 0 to 1). Default 0.2.
-    #[serde(default = "wang_landau_flatness")]
-    pub flatness: f64,
-}
-
-/// One fractional group of the CFC moves: one molecule of a component
-/// in the box.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct FractionalInput {
-    /// The component of the fractional molecule.
-    pub component: String,
-    /// The bins of lambda (at least 3): lambda_LJ is 0 in the first, 1
-    /// in the last. Default 50.
-    #[serde(default = "fifty")]
-    pub lambda_bins: usize,
-    /// The maximum change of lambda in a lambda move (0 to 1). Default
-    /// 0.1.
-    #[serde(default = "lambda_change")]
-    pub maximum_lambda_change: f64,
 }
 
 /// The format of a coordinate file from its extension: `.xyz`,
@@ -832,9 +713,6 @@ impl SimulationInput {
             }
         }
         self.validate_moves(max_cutoff)?;
-        if let Some(cfc) = &self.cfc {
-            self.validate_cfc(cfc)?;
-        }
         if let Some(x) = self.initial_box1_fraction {
             if kind != EnsembleKind::Gibbs {
                 return Err(
@@ -1136,71 +1014,6 @@ impl SimulationInput {
         Ok(())
     }
 
-    /// Check the CFC block.
-    fn validate_cfc(&self, cfc: &CfcInput) -> Result<(), String> {
-        if self.is_md() {
-            return Err("Error CFC !!! The CFC moves need MonteCarlo".to_string());
-        }
-        if let Some(lambda) = cfc.lambda {
-            non_negative(&[("Lambda.Probability", lambda.probability)])?;
-        }
-        if let Some(sc) = cfc.swap_change {
-            non_negative(&[("SwapChange.Probability", sc.probability)])?;
-            if !((0.0..=1.0).contains(&sc.swap_switch)
-                && (0.0..=1.0).contains(&sc.change_switch)
-                && sc.swap_switch <= sc.change_switch)
-            {
-                return Err("Error SwapChange.SwapSwitch !!! SwapSwitch and ChangeSwitch lie between 0 and 1, SwapSwitch not above ChangeSwitch".to_string());
-            }
-        }
-        if let Some(wl) = cfc.wang_landau {
-            non_negative(&[("WangLandau.Modification", wl.modification)])?;
-            if wl.reduction.is_nan() || wl.reduction < 1.0 {
-                return Err("Error WangLandau.Reduction !!! At least 1".to_string());
-            }
-            if !(wl.flatness > 0.0 && wl.flatness <= 1.0) {
-                return Err("Error WangLandau.Flatness !!! Must lie in (0, 1]".to_string());
-            }
-        }
-        if cfc.fractionals.is_empty() {
-            return Err("Error Fractionals !!! The CFC moves need a fractional group".to_string());
-        }
-        if self
-            .components
-            .iter()
-            .any(|c| c.force_field.potential != PotentialKind::LennardJones)
-        {
-            return Err("Error CFC !!! Fractional molecules need the LennardJones potential (the soft core)".to_string());
-        }
-        if self.systems.iter().any(|s| s.hybrid_mc.is_some()) {
-            return Err(
-                "Error HybridMC !!! The hybrid move has no forces of fractional molecules"
-                    .to_string(),
-            );
-        }
-        if self.ensemble == EnsembleKind::Gibbs {
-            return Err(
-                "Error CFC !!! The fractional groups run in NVT and NPT, not in the Gibbs ensemble"
-                    .to_string(),
-            );
-        }
-        for f in &cfc.fractionals {
-            if f.lambda_bins < 3 {
-                return Err("Error LambdaBins !!! At least 3".to_string());
-            }
-            if !(f.maximum_lambda_change > 0.0 && f.maximum_lambda_change <= 1.0) {
-                return Err("Error MaximumLambdaChange !!! Must lie in (0, 1]".to_string());
-            }
-            if !self.components.iter().any(|c| c.name == f.component) {
-                return Err(format!(
-                    "Error Component !!! '{}' is no component",
-                    f.component
-                ));
-            }
-        }
-        Ok(())
-    }
-
     /// This input with the applied thermostat time constants filled in.
     fn normalized(&self) -> SimulationInput {
         let mut input = self.clone();
@@ -1217,9 +1030,8 @@ impl SimulationInput {
         input
     }
 
-    /// The trial-move blocks but the CFC ones, with their keys and
-    /// weights (`None`: the block is absent): per box, then the run-wide
-    /// ones.
+    /// The trial-move blocks with their keys and weights (`None`: the
+    /// block is absent): per box, then the run-wide ones.
     fn move_blocks(&self) -> impl Iterator<Item = (&'static str, Option<f64>)> + '_ {
         self.systems
             .iter()
@@ -1242,14 +1054,7 @@ impl SimulationInput {
 
     /// The sum of all move weights.
     fn move_weight(&self) -> f64 {
-        self.move_blocks()
-            .filter_map(|(_, weight)| weight)
-            .chain(
-                self.cfc
-                    .as_ref()
-                    .map(|c| c.lambda_weight() + c.swap_change_weight()),
-            )
-            .sum()
+        self.move_blocks().filter_map(|(_, weight)| weight).sum()
     }
 
     /// The input record of a run with the random seed `seed`: this input

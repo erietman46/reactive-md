@@ -198,12 +198,6 @@ fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
         &ens.gibbs_volume_change,
     ));
     moves.push(("gibbs_swap".into(), "all".into(), &ens.gibbs_swap));
-    for (g, f) in ens.fractionals.iter().enumerate() {
-        let place = format!("frac{}", g + 1);
-        moves.push(("cfc_lambda".into(), place.clone(), &f.lambda_move));
-        moves.push(("cfc_swap".into(), place.clone(), &f.swap));
-        moves.push(("cfc_change".into(), place, &f.change));
-    }
     for (name, place, m) in moves.iter().filter(|(_, _, m)| m.attempted > 0) {
         let has_step = m.max_step > 0.0;
         let mut row = vec![

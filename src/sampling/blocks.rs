@@ -8,12 +8,6 @@
 //! `MAX_BINS` bins of equal width; when the bins are full, neighbouring
 //! pairs merge and the width doubles, so the memory stays bounded
 //! however long the stage runs.
-//!
-//! A sample can carry a weight (the reweighting of the CFC bias, see
-//! `Ensemble::sample_weight`): a bin then sums the weights and the
-//! weighted values, and the "count" handed to the averages is the sum
-//! of the weights, so `sums / count` is the weighted mean. Unit weights
-//! give the plain sums and counts.
 
 use crate::io::table::Table;
 
@@ -30,9 +24,8 @@ const MAX_BINS: usize = 200;
 pub struct Blocks {
     /// The samples per full bin.
     width: usize,
-    /// Per bin: the number of samples, the sum of their weights and the
-    /// sums of their weighted values.
-    bins: Vec<(usize, f64, Vec<f64>)>,
+    /// Per bin: the number of samples and the sums of their values.
+    bins: Vec<(usize, Vec<f64>)>,
     len: usize,
 }
 
@@ -47,28 +40,19 @@ impl Blocks {
     }
 
     /// Add one sample: its `len` values.
-    #[cfg(test)]
-    fn add(&mut self, values: &[f64]) {
-        self.add_weighted(values, 1.0);
-    }
-
-    /// Add one sample of weight `weight`: its `len` values.
-    pub fn add_weighted(&mut self, values: &[f64], weight: f64) {
+    pub fn add(&mut self, values: &[f64]) {
         debug_assert_eq!(values.len(), self.len);
         if self.bins.last().is_none_or(|b| b.0 == self.width) {
             if self.bins.len() == MAX_BINS {
                 self.merge();
             }
-            self.bins.push((0, 0.0, vec![0.0; self.len]));
+            self.bins.push((0, vec![0.0; self.len]));
         }
         // The branch above leaves a bin open: the last one.
         let last = self.bins.len() - 1;
-        let (count, weights, sums) = &mut self.bins[last];
+        let (count, sums) = &mut self.bins[last];
         *count += 1;
-        *weights += weight;
-        for (sum, x) in sums.iter_mut().zip(values) {
-            *sum += weight * x;
-        }
+        add_into(sums, values);
     }
 
     /// Merge neighbouring pairs of the (full) bins.
@@ -77,36 +61,35 @@ impl Blocks {
         let mut pairs = bins.into_iter();
         while let (Some(mut a), Some(b)) = (pairs.next(), pairs.next()) {
             a.0 += b.0;
-            a.1 += b.1;
-            add_into(&mut a.2, &b.2);
+            add_into(&mut a.1, &b.1);
             self.bins.push(a);
         }
         self.width *= 2;
     }
 
-    /// The weight (unit weights: the number of samples) and the sums of
-    /// the weighted values over the whole stage.
+    /// The number of samples and the sums of the values over the whole
+    /// stage.
     pub fn total(&self) -> (f64, Vec<f64>) {
         let mut sums = vec![0.0; self.len];
-        let mut count = 0.0;
-        for (_, w, s) in &self.bins {
-            count += w;
+        let mut count = 0;
+        for (n, s) in &self.bins {
+            count += n;
             add_into(&mut sums, s);
         }
-        (count, sums)
+        (count as f64, sums)
     }
 
-    /// The blocks: per block the weight (unit weights: the number of
-    /// samples) and the sums of the weighted values. A bin goes to the
+    /// The blocks: per block the number of samples and the sums of the
+    /// values. A bin goes to the
     /// block its first sample falls in; with fewer samples than blocks
     /// some blocks stay empty and are left out.
     pub fn blocks(&self) -> Vec<(f64, Vec<f64>)> {
         let total: usize = self.bins.iter().map(|b| b.0).sum();
         let mut blocks = vec![(0.0, vec![0.0; self.len]); NUMBER_OF_BLOCKS];
         let mut start = 0;
-        for (n, w, s) in &self.bins {
+        for (n, s) in &self.bins {
             let (count, sums) = &mut blocks[start * NUMBER_OF_BLOCKS / total];
-            *count += *w;
+            *count += *n as f64;
             add_into(sums, s);
             start += n;
         }
@@ -177,18 +160,6 @@ mod tests {
             b.add(&[i as f64]);
         }
         b
-    }
-
-    #[test]
-    fn weights_count_as_weights() {
-        // Two samples of weights 1 and 3: the total weight is 4 and the
-        // weighted sum 1 * 1 + 3 * 3.
-        let mut b = Blocks::new(1);
-        b.add_weighted(&[1.0], 1.0);
-        b.add_weighted(&[3.0], 3.0);
-        assert_eq!(b.total(), (4.0, vec![10.0]));
-        let weight: f64 = b.blocks().iter().map(|(w, _)| w).sum();
-        assert_eq!(weight, 4.0);
     }
 
     #[test]

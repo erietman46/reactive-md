@@ -40,10 +40,9 @@ impl System {
                 upot += dupot;
             });
         });
-        let (v, u) = self.fractional_energy();
         let (vt, ut) = self.tail_total();
 
-        (vir + v + vt, upot + u + ut)
+        (vir + vt, upot + ut)
     }
 
     /// Whether the pairs carry tail corrections (`TailCorrections`).
@@ -51,17 +50,11 @@ impl System {
         self.pair_potentials.iter().any(|p| p.tail().is_some())
     }
 
-    /// The particle counts of the tail corrections per species: the
-    /// whole particles plus every fractional one at its scale (Brick
-    /// `N_FracmolLJ`).
+    /// The particle counts of the tail corrections per species.
     pub fn tail_counts(&self) -> Vec<f64> {
-        let mut counts: Vec<f64> = (0..self.pair_potentials.nspecies())
+        (0..self.pair_potentials.nspecies())
             .map(|s| self.particles.count_of(s) as f64)
-            .collect();
-        for f in &self.fractional {
-            counts[f.particle.species] += f.lambda;
-        }
-        counts
+            .collect()
     }
 
     /// The tail virial and energy `(vir, upot)` of `counts` particles

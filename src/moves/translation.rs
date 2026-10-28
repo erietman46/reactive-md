@@ -79,24 +79,9 @@ impl Ensemble {
         }
     }
 
-    /// Translate a random particle (FORTRAN `Subroutine Mcmove`); with
-    /// fractional molecules (CFC), one of them with their share of all
-    /// the molecules, every box's molecules weighted by its translation
-    /// weight.
+    /// Translate a random particle (FORTRAN `Subroutine Mcmove`), every
+    /// box's particles weighted by its translation weight.
     pub fn translation(&mut self) {
-        let weighted = |count: &dyn Fn(&System) -> usize| -> f64 {
-            self.systems
-                .iter()
-                .map(|s| s.translation.weight * count(s) as f64)
-                .sum()
-        };
-        let fractional = weighted(&|s| s.fractional.len());
-        if fractional > 0.0 {
-            let all = weighted(&|s| s.fractional.len() + s.npart());
-            if self.random() * all < fractional {
-                return self.cfc_translation();
-            }
-        }
         let Some((isys, ipart)) = self.select_particle_by(|s| s.translation.weight) else {
             return;
         };

@@ -126,10 +126,8 @@ impl Averages {
 }
 
 impl Sampler for Averages {
-    /// Add the current state of every box, weighted by the CFC sample
-    /// weight.
+    /// Add the current state of every box.
     fn sample(&mut self, ens: &mut Ensemble) {
-        let weight = ens.sample_weight();
         for (sys, blocks) in ens.systems.iter().zip(&mut self.blocks) {
             let mut values = vec![
                 sys.etotal,
@@ -154,7 +152,7 @@ impl Sampler for Averages {
             if self.mixture {
                 values.extend((0..ens.components.len()).map(|s| sys.npart_of_species(s) as f64));
             }
-            blocks.add_weighted(&values, weight);
+            blocks.add(&values);
         }
     }
 

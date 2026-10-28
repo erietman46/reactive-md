@@ -595,7 +595,7 @@ const $ = id => document.getElementById(id);
 // BondDepth = 3 eps, BarrierHeight = eps, BondDistance = 0.45 sigma, BarrierSigma = (0.45 + 2^(1/6))/2 sigma,
 // Cutoff = 2 sigma; the switch counts fully up to just past r_b and nothing at r_f, and CoordinationStrength
 // keeps every bound trimer 2 kT above a dimer at 300 K (BondBeta only for switching to KickMorse).
-const DEF = {Potential: "KickWF", BondDistance: 1.6771, BondDepth: 786.51, BondBeta: 2.5, BondCutoffRatio: 2.0, BarrierSigma: 2.9303,
+const DEF = {Potential: "KickWF", BondDistance: 1.67715, BondDepth: 786.51, BondBeta: 2.5, BondCutoffRatio: 2.0, BarrierSigma: 2.930283,
   BarrierHeight: 262.17, BarrierCurvature: null, Epsilon: 262.17, Sigma: 3.727, Cutoff: 7.454,
   CoordinationStrength: 2900, SwitchCutoff: 4.0, SwitchWidth: 2.25, PenaltyWidth: 0.05, PenaltyGate: "smooth"};
 const KEYS = {
@@ -643,8 +643,8 @@ const axis = (q, u) => red() ? `${q}/${u === "r" ? "σ" : "ε"}` : `${q} (${u ==
 const shown = key => unitOf(key) === 1 ? S[key] : +(S[key]/unitOf(key)).toPrecision(7);
 
 let S = {...DEF};
-try { const s = JSON.parse(localStorage.getItem("kickRustKeys2") || "null"); if(s) S = {...DEF, ...s}; } catch(e) {}
-const save = () => { try { localStorage.setItem("kickRustKeys2", JSON.stringify(S)); } catch(e) {} };
+try { const s = JSON.parse(localStorage.getItem("kickRustKeys3") || "null"); if(s) S = {...DEF, ...s}; } catch(e) {}
+const save = () => { try { localStorage.setItem("kickRustKeys3", JSON.stringify(S)); } catch(e) {} };
 
 // In reduced units Epsilon and Sigma are the units, so the other shown values change with them.
 const rescales = key => red() && (key === "Epsilon" || key === "Sigma");
@@ -819,8 +819,8 @@ $("setLam").onclick = () => { if(!lastCheck || !(lastCheck.needMargin > 0)) retu
 // settings, not in the input file.
 let ST = {T: 300, rho: 0.002, nkt: 2, lock: true, eunit: "K"};
 let savedST = null;
-try { savedST = JSON.parse(localStorage.getItem("kickRustKeysState1") || "null"); if(savedST) ST = {...ST, ...savedST}; } catch(e) {}
-const saveST = () => { try { localStorage.setItem("kickRustKeysState1", JSON.stringify(ST)); } catch(e) {} };
+try { savedST = JSON.parse(localStorage.getItem("kickRustKeysState2") || "null"); if(savedST) ST = {...ST, ...savedST}; } catch(e) {}
+const saveST = () => { try { localStorage.setItem("kickRustKeysState2", JSON.stringify(ST)); } catch(e) {} };
 // [key, valid, logarithmic slider]
 for(const [k, ok, log] of [["T", v => v > 0], ["rho", v => v > 0, true], ["nkt", v => v >= 0]]){
   const num = $("n-" + k), rng = $("r-" + k);

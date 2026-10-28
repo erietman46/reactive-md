@@ -573,7 +573,9 @@ impl<W: KickWell> KickKernel<W> {
     /// distance `r2`; the virial is `-r du/dr`. `(0, 0)` at and beyond
     /// the cut-off. Inlined, the unused force coefficient of
     /// [`KickKernel::forces_virial_energy`] is not computed.
-    #[inline]
+    // Always inlined, as forces_virial_energy (whose body it then holds).
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn virial_energy(&self, r2: f64) -> (f64, f64) {
         let (_, vir, upot) = self.forces_virial_energy(r2);
         (vir, upot)
@@ -587,7 +589,12 @@ impl<W: KickWell> KickKernel<W> {
     /// Hermite segments of KickMorse and KickWF (and the Morse well) take
     /// one square root, the Wang-Frenkel wells and every part of
     /// KickQuintic none (`c = -2 du/d(r^2)`).
-    #[inline]
+    // Always inlined: LLVM does not inline this kernel on its own (it is
+    // larger than the others), and as a call the pair loops pay a call per
+    // pair and the virial path the unused force term (checked in the
+    // release LLVM IR).
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
         if r2 >= self.rf2 {
             return self.dispersion.forces_virial_energy(r2);

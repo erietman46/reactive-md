@@ -17,10 +17,6 @@ impl System {
     /// the moved configuration and the second half kick. Updates the
     /// positions, the velocities, the forces (in [`System::particles`]), the running
     /// [`System::etotal`] and [`System::vtotal`].
-    ///
-    /// # Panics
-    ///
-    /// On a Kick potential (see [`System::compute_forces`]).
     pub fn nve_verlet_step(&mut self, dt: f64) {
         // The half kick and the drift; `step` is the largest per-axis
         // drift of this time step.
@@ -113,6 +109,53 @@ mod tests {
             s.systems[0].vtotal
         );
         assert!(s.systems[0].verlet.rebuilds > 0, "the skin was spent");
+    }
+
+    #[test]
+    fn kick_runs_conserve_the_total_energy() {
+        // Every Kick pair part, each with another coordination penalty,
+        // at 300 K with bonds forming and the penalty acting: over 2000
+        // steps of 1 fs the total energy moves by less than 1e-3 kT per
+        // particle (about 1e-4 kT seen), and the running energy, virial
+        // and counts match full recomputations.
+        use crate::coordination::{PenaltyGate, SwitchVariable};
+        use crate::potentials::KickBond;
+        use crate::system::testing::{check_running_state, kick_with};
+        for (bond, gate, variable) in [
+            (
+                KickBond::Morse { beta: 2.5 },
+                PenaltyGate::Tanh,
+                SwitchVariable::R,
+            ),
+            (
+                KickBond::WangFrenkel { cutoff_ratio: 2.0 },
+                PenaltyGate::CubicHinge,
+                SwitchVariable::R2,
+            ),
+            (
+                KickBond::Quintic,
+                PenaltyGate::Smoothstep,
+                SwitchVariable::R2,
+            ),
+        ] {
+            let what = format!("{bond:?} {gate:?} {variable:?}");
+            let component = kick_with(bond, 300.0, 1.2, gate, variable);
+            let mut s = liquid(&[component], &[100], 14.0, 300.0);
+            let e0 = s.systems[0].total_energy();
+            let mut bonded = 0.0_f64;
+            for _ in 0..2000 {
+                s.systems[0].nve_verlet_step(1.0);
+                bonded = bonded.max(s.systems[0].mean_coordination());
+            }
+            let e1 = s.systems[0].total_energy();
+            let n = s.systems[0].npart() as f64;
+            assert!(
+                (e1 - e0).abs() < 1e-3 * n * 300.0,
+                "{what}: total energy {e0} -> {e1}"
+            );
+            check_running_state(&s, 1e-9, &what);
+            assert!(bonded > 0.0, "{what}: bonds must form");
+        }
     }
 
     #[test]

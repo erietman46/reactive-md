@@ -11,8 +11,8 @@ NVE` or `NVT`): the velocity-Verlet integrator, one time step per
 cycle (NVT: with the stochastic velocity rescaling thermostat of
 Bussi, Donadio and Parrinello after every step, as LAMMPS `fix
 temp/csvr`), on the
-Lennard-Jones, Wang-Frenkel and Morse potentials (the Kick potentials
-have no force kernel), the initial velocities drawn from the Boltzmann distribution at
+Lennard-Jones, Wang-Frenkel, Morse and Kick potentials (the Kick forces
+include the coordination penalty), the initial velocities drawn from the Boltzmann distribution at
 `ExternalTemperature` with the centre-of-mass drift removed (zero total
 momentum, mixtures included), and the same neighbor lists as the Monte
 Carlo moves. The same integrator drives the hybrid
@@ -115,7 +115,7 @@ amu. The smallest input:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (Lennard-Jones, Wang-Frenkel and Morse; the Kick potentials have no force kernel) |
+| `SimulationType` | required | `MonteCarlo` or `MolecularDynamics` (every potential) |
 | `Description` | none | free text, printed and recorded |
 | `Ensemble` | required | `NVT`, `NPT` or `Gibbs` (MonteCarlo); `NVE` or `NVT` (MolecularDynamics; NVT runs the SVR thermostat after every time step) |
 | `ExternalTemperature` | required | the temperature in Kelvin, one for all boxes |
@@ -188,7 +188,7 @@ entry; the moves between the two Gibbs boxes are blocks of the run:
 |-------|-------|------|
 | `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; at most the cut-off, also when adjusted) |
 | `Regrow` | system | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
-| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble, Lennard-Jones, Wang-Frenkel and Morse (the Kick potentials have no force kernel) |
+| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble and potential |
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
 | `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
@@ -210,7 +210,7 @@ see [NEMD](#nemd)).
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
-| `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
+| `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`; a Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
@@ -219,6 +219,7 @@ see [NEMD](#nemd)).
 | `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; `Epsilon (e^(-2 beta (r - r_min)) - 2 e^(-beta (r - r_min)))`, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
+| `KickQuintic` | as `KickMorse`, without `BondBeta` and `BarrierCurvature` (its curvatures follow from the energies) |
 
 #### Tail corrections
 
@@ -243,21 +244,37 @@ hybrid moves and the Widom insertions.
 Mixtures combine with the Lorentz-Berthelot rules (the cut-off of an
 unlike pair is the mean of the two, so cut-offs of `k Sigma` combine to
 `k Sigma_ij`) and need one potential type. The Kick potentials ("Potential 1" of the pair potential explorer)
-join a bond well (Morse or Wang-Frenkel, minimum `-BondDepth` at
-`BondDistance`) and a Wang-Frenkel dispersion well (`Epsilon`, `Sigma`,
-`Cutoff`) through a barrier (`BarrierHeight` at `BarrierSigma`) with C²
-quintic Hermite segments, plus a coordination penalty that allows one
-bond per particle:
+join a bond well (minimum `-BondDepth` at `BondDistance`) and a
+Wang-Frenkel dispersion well (`Epsilon`, `Sigma`, `Cutoff`) through a
+barrier (`BarrierHeight` at `BarrierSigma`) with C² quintic segments,
+plus a coordination penalty that allows one bond per particle. The bond
+well is Morse (`KickMorse`) or Wang-Frenkel (`KickWF`), joined by quintic
+Hermite segments in `r` whose barrier curvature `BarrierCurvature`
+defaults to the middle of the range that keeps both segments monotonic;
+or (`KickQuintic`) a core `-BondDepth + A ((BondDistance/r)^6 - 1)^2`
+joined by quintics in `r^2` whose curvatures follow from the energies,
+which needs no square root. Every pair part combines with every
+penalty:
 
 ```text
-n_i = sum_j s(r_ij)     s: 1 below SwitchCutoff - SwitchWidth, 0 beyond SwitchCutoff
-E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   P(n) = (n-1)^2 (1 + tanh((n-1)/PenaltyWidth)) / 2
+n_i = sum_{j != i} s(r_ij),   s = 1 - t^3 (10 - 15 t + 6 t^2), t clamped to [0, 1]: 1 below SwitchCutoff - SwitchWidth, 0 beyond SwitchCutoff
+t   = (r - SwitchCutoff)/SwitchWidth + 1                 SwitchVariable R
+t   = (r^2 - r_in^2)/(SwitchCutoff^2 - r_in^2)           SwitchVariable R2 (no square root), r_in = SwitchCutoff - SwitchWidth
+E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   x = n - 1,   delta = PenaltyWidth
+P   = x^2 (1 + tanh(x/delta)) / 2                       PenaltyGate Tanh
+P   = x^2 S(y), y = x/delta clamped to [0, 1]           PenaltyGate Smoothstep (S the smoothstep above): 0 up to n = 1, x^2 from 1 + delta
+P   = max(x, 0)^3 / (max(x, 0) + delta)                 PenaltyGate CubicHinge: 0 up to n = 1
 ```
 
-`BarrierCurvature` defaults to the middle of the range that keeps both
-segments monotonic. A Kick run is single component; its initial
-configuration places separated monomers and dimers (the ideal
-monomer-dimer equilibrium, or `InitialDimerFraction`).
+Only what cannot be built is refused (the extrema out of order, a
+cut-off not beyond `Sigma`, a `SwitchCutoff` beyond `Cutoff`,
+non-positive sizes). A potential with extra
+extrema, a barrier below a well, a curvature that bends a segment back
+or a bond the switch does not count fully is legal: the run starts and
+prints a `Warning Kick !!!` per issue (the positions of the extra
+extrema included), and it is up to the user to stop it. A Kick run is
+single component; its initial configuration places separated monomers and
+dimers (the ideal monomer-dimer equilibrium, or `InitialDimerFraction`).
 [kick-coordination.md](kick-coordination.md) explains how the Monte
 Carlo moves update the coordination numbers and the penalty energy.
 
@@ -723,11 +740,14 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   `lambda` and Wang-Landau weights; the fractional molecules of a box
   sit in `System::fractional`, apart from the whole ones).
 - **Potentials.** Every potential is a parameter struct and a
-  precomputed kernel with `virial_energy(r2)` and (Lennard-Jones,
-  Wang-Frenkel, Morse) `forces_virial_energy(r2)`; the Kick kernel
-  reuses the unshifted Morse or a Wang-Frenkel kernel as its bond well
+  precomputed kernel with `virial_energy(r2)` and
+  `forces_virial_energy(r2)`; the Kick kernel reuses the unshifted Morse
+  or a Wang-Frenkel kernel as its bond well (KickQuintic: the `QuinticWell` kernel)
   and a Wang-Frenkel kernel as its dispersion well; a table of kernels per
-  species pair (Lorentz-Berthelot) feeds the pair loops.
+  species pair (Lorentz-Berthelot) feeds the pair loops. The Kick
+  coordination penalty adds its forces in a second pass over the shorter
+  coordination list (`System::coordination_forces`: the counts, then the
+  forces with every `P'(n)` known).
 - **Molecular dynamics.** One velocity-Verlet step per cycle: the half
   kick, the drift (wrapped, the images counting the crossings), one
   force pass over the pair walk (which also refreshes the running
@@ -788,9 +808,6 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
 - Bonded molecules: bond partners and a rotation move for them.
 - Three-body force fields, analytic and tabulated.
 - Partial radial distribution functions per species pair of a mixture.
-- Forces of the Kick potentials (the bond, barrier and dispersion
-  kernel and the coordination penalty), for molecular dynamics and the
-  hybrid move on them; the input rejects both for now.
 - The NPT barostat of molecular dynamics.
 - NEMD: more flux directions (now x momentum and heat along z), the
   mass-weighted heat exchange of molecules, and block error bars of

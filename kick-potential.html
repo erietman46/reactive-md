@@ -138,7 +138,7 @@ code{font-size:.88em}
       <select id="pot" style="grid-column:1/-1"><option value="KickWF">KickWF (Wang–Frenkel bond well)</option><option value="KickMorse">KickMorse (Morse bond well)</option><option value="KickSum">KickSum (Σ Cᵢ/rⁱ fit, page only)</option></select></div>
     <div class="row only-KickSum"><label for="sumv">KickSum fit (page only)</label>
       <select id="sumv" style="grid-column:1/-1"><option value="c6">r⁻⁶…r⁻¹², C₆ = −4εσ⁶, cut at Cutoff</option><option value="sf">r⁻⁶…r⁻¹², C₆ = −4εσ⁶, shifted force at Cutoff</option><option value="c8">r⁻⁶…r⁻¹³, u = u′ = 0 at Cutoff</option></select></div>
-    <p class="hint only-KickSum">One inverse-power sum over the whole range, fitted to the extrema −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub> (value and zero slope). The fit is refused when C<sub>6</sub> ≥ 0, the highest power is not repulsive, or u has any other extremum below <code>Cutoff</code>. mc has no KickSum: the input file block is for this page only.</p>
+    <p class="hint only-KickSum">One inverse-power sum over the whole range, fitted to the extrema −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub> (value and zero slope). The fit is flagged as illegal (in red, but still plotted) when C<sub>6</sub> ≥ 0, the highest power is not repulsive, or u has any other extremum below <code>Cutoff</code>. mc has no KickSum: the input file block is for this page only.</p>
   </div>
   <div class="panel bond"><fieldset><legend><span class="sw" style="background:var(--bond)"></span>Bond well</legend><div id="g-bond"></div>
     <p class="hint only-KickMorse">Morse: <i>u</i> = <i>D</i>(e<sup>−2β(r−r<sub>b</sub>)</sup> − 2e<sup>−β(r−r<sub>b</sub>)</sup>), finite at r = 0, <i>k</i><sub>b</sub> = 2ε<sub>b</sub>β².</p>
@@ -472,12 +472,15 @@ function buildKick(S){
   if(S.Potential === "KickSum"){
     const rc = S.Cutoff, fit = sumFit(S.SumVariant, rb, eb, rh, Eh, S.Epsilon, S.Sigma, rf, rc);
     if(!fit.C.every(Number.isFinite)) return err("KickSum: the fit is singular");
-    if(fit.C[0] >= 0) return err(`KickSum: C6 = ${fit.C[0].toPrecision(4)} K A^6 is not attractive`);
-    if(fit.C.at(-1) <= 0) return err(`KickSum: C${fit.P.at(-1)} = ${fit.C.at(-1).toPrecision(4)} K A^${fit.P.at(-1)} is not repulsive, so u falls to -infinity at r = 0`);
+    // An illegal fit is still returned (with warn) so that it can be plotted and inspected.
+    const warn = [];
+    if(fit.C[0] >= 0) warn.push(`C6 = ${fit.C[0].toPrecision(4)} K A^6 is not attractive`);
+    if(fit.C.at(-1) <= 0) warn.push(`C${fit.P.at(-1)} = ${fit.C.at(-1).toPrecision(4)} K A^${fit.P.at(-1)} is not repulsive, so u falls to -infinity at r = 0`);
     const x = sumExtraExtremum(fit.u, rb, rh, rf, rc, eb/rb);
-    if(x !== null) return err(`KickSum: u has an extra extremum near r = ${x.toFixed(3)} A (allowed only at r_b, r_h and r_f): move the wells, the barrier or Cutoff, or pick another fit`);
+    if(x !== null) warn.push(`u has an extra extremum near r = ${x.toFixed(3)} A (allowed only at r_b, r_h and r_f)`);
     const sw = switchErr(); if(sw) return sw;
-    Object.assign(K, {sum: fit, u: fit.u, bond: null, kb: fit.u(rb)[2], kh: -fit.u(rh)[2], kf: fit.u(rf)[2], khRange: null});
+    Object.assign(K, {sum: fit, u: fit.u, bond: null, kb: fit.u(rb)[2], kh: -fit.u(rh)[2], kf: fit.u(rf)[2], khRange: null,
+      warn: warn.length ? "Illegal KickSum fit: " + warn.join("; ") + ". Move the wells, the barrier or Cutoff, or pick another fit." : null});
     return K;
   }
   K.kb = morse ? 2*eb*K.beta*K.beta : wfCurvature(K.bondWF, rb);
@@ -664,8 +667,8 @@ function update(sync){
   const K = buildKick(S), st = $("status");
   if(K.err){ st.className = "status bad"; st.textContent = K.err + " (the code would refuse this input). The plots show the last valid parameters."; return; }
   lastK = K;
-  st.className = "status ok";
-st.textContent = (K.sum ? "Valid KickSum fit (page only: mc has no KickSum)." : "Valid: Kick::new accepts these parameters.") + (K.pen.gate === "tanh" ? "" : " The penalty gate is page only: the code uses tanh.");
+  st.className = K.warn ? "status bad" : "status ok";
+st.textContent = (K.warn ? K.warn + " Plotted anyway; the readouts below use this u." : K.sum ? "Valid KickSum fit (page only: mc has no KickSum)." : "Valid: Kick::new accepts these parameters.") + (K.pen.gate === "tanh" ? "" : " The penalty gate is page only: the code uses tanh.");
   $("khNote").textContent = S.BarrierCurvature === null ? `automatic: ${fmt(K.kh/unitOf("BarrierCurvature"))} ${eu()[1]}/Å²` : "";
   draw(K);
   drawTB(K);

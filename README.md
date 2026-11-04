@@ -123,7 +123,7 @@ amu. The smallest input:
 | `RandomGenerator` | `MT19937` | `MT19937` (the stream of the FORTRAN code), `MT19937_64`, `Xoshiro256++` or `PCG64`; the 64-bit generators take `RandomSeed` through their `seed_from_u64` (MT19937-64: `init_genrand64`) |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
-| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution) |
+| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
 
 ### Neighbor lists
 
@@ -339,7 +339,7 @@ present; `{}` takes the defaults:
 |-----|---------|--------|
 | `Format` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy and pressure (Gibbs: and particles per box), one line per N cycles of each stage after the line of its cycle 0 |
-| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` |
+| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` (molecular dynamics: an extended XYZ adds the `velocities:R:3` column a restart reads back; a PDB cannot) |
 | `EquilibrationSamples.Frequency` | off, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
 | `ProductionSamples.Frequency` | off, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `Trajectory.Frequency`, `File`, `Unwrapped` | off, 1, `traject.xyz`, `true` | the movie file (per box with `_1`/`_2` in Gibbs; unwrapped positions, position + L x image) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
@@ -361,7 +361,7 @@ takes its defaults); the averages always run:
 | Block | Default | Output |
 |-------|---------|--------|
 | `Averages` | always, 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
-| `Widom` | off, 1 | `widom`: the chemical potential per component |
+| `Widom` | off, 1 | `widom`: the chemical potential per component, `mu = -kT ln <V/(N+1) exp(-beta dU)>`, split into `mu_ideal = -kT ln <V/(N+1)>` and `mu_excess = mu - mu_ideal` (zero for an ideal gas; NVT: `-kT ln <exp(-beta dU)>`); every component needs a particle in the run |
 | `Radial` | off, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
 | `RadialLong` | off, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `DensityHistogram` | off, 1 | `density_histogram` of every box (NPT, Gibbs) |
@@ -657,7 +657,10 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   end of a step); the profile is sampled after it. The eHEX position
   correction moves particles by O(dt^3) after the step's force pass,
   which the next step's pass absorbs (the run's last step gets one
-  extra pass). Validated against LAMMPS 29Aug2024 on the LJ fluid
+  extra pass); an observed cycle recounts the energy of the corrected
+  positions, the forces left alone. eHEX needs at least two particles
+  in the source and the sink slab, checked at the start and at every
+  exchange. Validated against LAMMPS 29Aug2024 on the LJ fluid
   (`runs/NEMD` on hal: same system, run lengths and estimator).
 - **Hybrid move.** Fresh Boltzmann velocities every trial make the
   proposal symmetric, so the rule is plain Metropolis on the total

@@ -12,18 +12,14 @@ pub fn boltzmann_factor(beta: f64, e_old: f64, e_new: f64) -> f64 {
 
 /// Test acceptance of a trial move; draw a random number for this.
 ///
-/// Returns true when the trial move with Boltzmann `factor` is accepted.
-/// A factor above 1 is accepted and one below `1e-10` rejected without
-/// a draw, as in `accept.f`: the random stream stays that of the
-/// FORTRAN code.
+/// Returns true when the trial move with Boltzmann `factor` is accepted:
+/// with probability `min(1, factor)`. A factor above 1 is accepted
+/// without a draw, as in `accept.f`; every other factor draws. `accept.f`
+/// also rejected a factor below `1e-10` without a draw (a floor of its
+/// single precision): a move of `beta dE > 23` would never be accepted
+/// while its reverse always is, against detailed balance.
 pub fn accept<R: RngExt + ?Sized>(rng: &mut R, factor: f64) -> bool {
-    if factor > 1.0 {
-        true
-    } else if factor < 1.0e-10 {
-        false
-    } else {
-        rng.random::<f64>() < factor
-    }
+    factor > 1.0 || rng.random::<f64>() < factor
 }
 
 #[cfg(test)]
@@ -47,11 +43,15 @@ mod tests {
     }
 
     #[test]
-    fn factor_below_threshold_is_never_accepted() {
-        let mut rng = Mt::new(2);
+    fn a_tiny_factor_keeps_its_chance() {
+        // No floor: every factor up to 1 draws (the stream advances one
+        // number each) and is accepted with its own probability; 0 never.
+        let (mut rng, mut twin) = (Mt::new(2), Mt::new(2));
         for factor in [0.0, 1e-11, 1e-10 - 1e-15] {
             assert!(!accept(&mut rng, factor));
+            let _ = twin.random::<f64>();
         }
+        assert_eq!(rng.random::<f64>(), twin.random::<f64>());
     }
 
     #[test]

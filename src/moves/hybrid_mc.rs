@@ -62,8 +62,10 @@ impl Ensemble {
     /// uniformly), accepted on the total energy. An empty box has
     /// nothing to propagate and is skipped without a trial. A rejection
     /// puts back the positions, the running energy and virial and, for a
-    /// Kick potential, the coordination counts and their virial (the
-    /// force passes of the trajectory committed its own).
+    /// Kick potential, the coordination counts and the coordination
+    /// virial of the starting force pass (exact; the Monte Carlo moves
+    /// before may have left it stale). Either way the velocities end at
+    /// zero: a Monte Carlo state has none.
     pub fn hybrid_mc(&mut self, isys: usize) {
         let nmax = self.systems[isys].hybrid_mc_steps;
         if nmax == 0 || self.systems[isys].npart() == 0 {
@@ -81,7 +83,6 @@ impl Ensemble {
                 .map(|p| p.cn_old())
                 .collect()
         });
-        let vcoord = self.systems[isys].vcoord;
 
         // The velocities: Boltzmann at the run temperature, the drift
         // removed; then the forces of the starting configuration and
@@ -90,6 +91,7 @@ impl Ensemble {
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
         sys.compute_forces();
+        let vcoord = sys.vcoord;
         let h_old = sys.total_energy();
 
         let steps = 1 + select_int(&mut self.rng, nmax);
@@ -101,9 +103,9 @@ impl Ensemble {
         let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, h_old, h_new));
         let sys = &mut self.systems[isys];
         sys.hybrid_mc.record(accepted);
+        sys.particles.zero_velocities();
         if !accepted {
             sys.particles.restore_positions_images(&before);
-            sys.particles.zero_velocities();
             sys.etotal = etotal;
             sys.vtotal = vtotal;
             if let Some(counts) = &counts {
@@ -271,6 +273,33 @@ mod tests {
         assert_eq!(s.systems[0].particles.to_vec(), before);
         assert_eq!((s.systems[0].etotal, s.systems[0].vtotal), (etotal, vtotal));
         check_running_state(&s, 1e-9, "a rejected hybrid move");
+    }
+
+    #[test]
+    fn the_coordination_virial_is_exact_and_no_velocity_is_left_after_a_trial() {
+        // A Kick box whose coordination virial is stale before every
+        // hybrid trial (the Monte Carlo moves leave it to the observed
+        // cycles), half the trials rejected at a large time step: after
+        // every trial the coordination virial is that of the committed
+        // counts and the velocities are zero.
+        use crate::system::testing::kick_morse;
+        let mut s = ensemble(&[kick_morse(300.0)], &[&[60]], 14.0, 300.0, 3);
+        s.systems[0].hybrid_mc.max_step = 60.0;
+        s.systems[0].hybrid_mc_steps = 3;
+        for _ in 0..200 {
+            s.systems[0].vcoord = 1.0e9;
+            s.hybrid_mc(0);
+            let sys = &s.systems[0];
+            let w = sys.coordination_virial();
+            assert!(
+                (sys.vcoord - w).abs() < 1e-9 * (1.0 + w.abs()),
+                "{} vs {w}",
+                sys.vcoord
+            );
+            assert!(sys.particles.iter().all(|p| p.velocity() == [0.0; 3]));
+        }
+        let m = s.systems[0].hybrid_mc;
+        assert!(m.accepted > 0 && m.accepted < m.attempted, "{m:?}");
     }
 
     #[test]

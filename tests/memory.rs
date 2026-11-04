@@ -51,6 +51,7 @@ unsafe impl GlobalAlloc for Counting {
         }
     }
 
+    // how this unsafe block is safe in reality
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
         if !new_ptr.is_null() {

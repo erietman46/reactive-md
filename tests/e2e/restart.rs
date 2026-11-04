@@ -122,6 +122,13 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
     let final_temp = state_row(&first, "temperature_K", false)[0];
     assert!(final_temp > 0.0);
     assert_eq!(state_row(&second, "temperature_K", true), [final_temp]);
+    // So does the final coordinate file (an extended XYZ).
+    let dir = workdir("xyz_restart_md2");
+    std::fs::copy(first.dir.join("coordnew.xyz"), dir.join("old.xyz")).unwrap();
+    let mut xyz_restart = md.clone();
+    merge(&mut xyz_restart, &json!({ "RestartFile": "old.xyz" }));
+    let third = run_in(dir, &input(BASE, &xyz_restart));
+    assert_eq!(state_row(&third, "temperature_K", true), [final_temp]);
 
     // A MonteCarlo output.h5 carries no velocities: the molecular
     // dynamics restart draws them from the Boltzmann distribution.

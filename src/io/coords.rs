@@ -11,6 +11,7 @@ use std::path::Path;
 use molio::atom::Atom;
 use molio::format::FormatKind;
 use molio::frame::Frame;
+use molio::property::Property;
 use molio::trajectory::{Trajectory, TrajectoryWriter};
 use molio::unit_cell::{CellShape, UnitCell};
 
@@ -160,7 +161,9 @@ pub fn read_box(path: &str) -> Result<CoordinateBox, String> {
     })
 }
 
-/// Write one box (edge, atom names, positions).
+/// Write one box (edge, atom names, positions and, given, the
+/// velocities: the `velocities:R:3` column of an extended XYZ a restart
+/// reads back; a PDB has no place for them).
 ///
 /// # Errors
 ///
@@ -170,8 +173,9 @@ pub fn write_box(
     names: &[String],
     box_len: [f64; 3],
     positions: &[[f64; 3]],
+    velocities: Option<&[[f64; 3]]>,
 ) -> Result<(), String> {
-    TrajectoryFile::create(path)?.write_frame(box_len, positions, names)
+    TrajectoryFile::create(path)?.write_frame(box_len, positions, names, velocities)
 }
 
 /// A movie file: one frame after the other.
@@ -193,7 +197,8 @@ impl TrajectoryFile {
         })
     }
 
-    /// Append one frame with the cell edges, positions and atom names.
+    /// Append one frame with the cell edges, positions, atom names and,
+    /// given, the velocities (see [`write_box`]).
     ///
     /// # Errors
     ///
@@ -203,11 +208,17 @@ impl TrajectoryFile {
         lengths: [f64; 3],
         positions: &[[f64; 3]],
         names: &[String],
+        velocities: Option<&[[f64; 3]]>,
     ) -> Result<(), String> {
         let mut frame = Frame::new();
         frame.set_unit_cell(UnitCell::new_from_lengths(lengths.into()));
-        for (name, &position) in names.iter().zip(positions) {
-            frame.add_atom(Atom::new(name), position);
+        for (i, (name, &position)) in names.iter().zip(positions).enumerate() {
+            let mut atom = Atom::new(name);
+            if let Some(v) = velocities {
+                atom.properties
+                    .insert("velocities".to_string(), Property::Vector3D(v[i]));
+            }
+            frame.add_atom(atom, position);
         }
         self.writer
             .write(&frame)
@@ -257,6 +268,7 @@ mod tests {
                 &names(&["Ar", "Xe", "Ar"]),
                 [8.0, 9.0, 10.0],
                 &positions,
+                None,
             )
             .unwrap();
             let read = read_box(&path).unwrap();
@@ -272,7 +284,7 @@ mod tests {
         }
         // An empty box.
         let path = temp_path("empty.xyz");
-        write_box(&path, &[], [6.5; 3], &[]).unwrap();
+        write_box(&path, &[], [6.5; 3], &[], None).unwrap();
         let empty = read_box(&path).unwrap();
         assert_eq!((empty.length, empty.positions.len()), ([6.5; 3], 0));
     }
@@ -281,7 +293,7 @@ mod tests {
     fn bad_files_are_clear_errors() {
         // No cell.
         let path = temp_path("nocell.pdb");
-        write_box(&path, &names(&["LJ"]), [8.0; 3], &[[1.0, 2.0, 3.0]]).unwrap();
+        write_box(&path, &names(&["LJ"]), [8.0; 3], &[[1.0, 2.0, 3.0]], None).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let without: Vec<&str> = text.lines().filter(|l| !l.starts_with("CRYST1")).collect();
         std::fs::write(&path, without.join("\n")).unwrap();
@@ -328,10 +340,18 @@ mod tests {
                 [-4.0e-4, 0.0, 1.0e-3],
             ])
         );
-        // A plain XYZ (and a PDB) carries no velocities.
-        let path = temp_path("plain.xyz");
-        write_box(&path, &names(&["Ar"]), [8.0; 3], &[[1.0; 3]]).unwrap();
-        assert_eq!(read_box(&path).unwrap().velocities, None);
+        // Velocities written read back exactly; a plain XYZ (and a PDB)
+        // carries none.
+        let v = [[1.0e-3 / 3.0, -2.0e-3, 0.0]];
+        for (ext, given, read) in [
+            ("extxyz", Some(&v[..]), Some(v.to_vec())),
+            ("xyz", None, None),
+            ("pdb", Some(&v[..]), None),
+        ] {
+            let path = temp_path(&format!("written.{ext}"));
+            write_box(&path, &names(&["Ar"]), [8.0; 3], &[[1.0; 3]], given).unwrap();
+            assert_eq!(read_box(&path).unwrap().velocities, read, "{ext}");
+        }
     }
 
     #[test]
@@ -343,10 +363,11 @@ mod tests {
                 [8.0; 3],
                 &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
                 &names(&["LJ", "LJ"]),
+                None,
             )
             .unwrap();
         movie
-            .write_frame([8.5; 3], &[[0.5; 3]], &names(&["LJ"]))
+            .write_frame([8.5; 3], &[[0.5; 3]], &names(&["LJ"]), None)
             .unwrap();
         drop(movie);
         let mut reader = Trajectory::open_with_format(&path, FormatKind::XYZ).unwrap();

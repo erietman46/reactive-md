@@ -424,7 +424,7 @@ impl Output {
                     .collect();
                 let names = ens.particle_names(sys);
                 movie
-                    .write_frame(bl, &positions, &names)
+                    .write_frame(bl, &positions, &names, None)
                     .unwrap_or_else(|e| panic!("{e}"));
             }
         }
@@ -621,7 +621,9 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
     root.set_attr("final_state_cycle", cycle(|e| e.final_state_cycle))
 }
 
-/// Write the final coordinates: one file per box, named after `file`.
+/// Write the final coordinates: one file per box, named after `file`;
+/// a molecular dynamics run adds the velocities (an extended XYZ keeps
+/// them for a restart, a PDB cannot).
 ///
 /// # Panics
 ///
@@ -629,9 +631,11 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
 pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
     for sys in &ens.systems {
         let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position()).collect();
+        let velocities: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity()).collect();
         let names = ens.particle_names(sys);
         let path = coord_file(file, sys.id, ens.nbox());
-        crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions)
+        let velocities = ens.md.then_some(velocities.as_slice());
+        crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions, velocities)
             .unwrap_or_else(|e| panic!("{e}"));
     }
 }

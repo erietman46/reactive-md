@@ -74,7 +74,9 @@ impl Sampler for Radial {
         self.norm += n * (n - 1.0) / ens.systems[0].box_.volume();
         let mode = match self.range {
             RadialRange::Cutoff => {
-                let delta = ens.systems[0].translation.max_step;
+                // The radius of the moves' lists: no rebuild for a
+                // radius of its own.
+                let delta = ens.systems[0].list_delta();
                 ens.systems[0].ensure_neighbor_list(delta);
                 WalkMode::Auto
             }
@@ -111,6 +113,22 @@ mod tests {
     use crate::system::distance;
     use crate::system::testing::{argon, ensemble, jitter, liquid_box, lj};
     use rand_mt::Mt;
+
+    #[test]
+    fn a_sample_walks_the_list_of_the_moves() {
+        // Hybrid moves and no translations: the moves' list radius
+        // follows the hybrid drift, and the sample walks that list
+        // without a rebuild of its own.
+        let mut ens = ensemble(&[argon()], &[&[256]], 40.0, 87.3, 42);
+        let sys = &mut ens.systems[0];
+        sys.translation.weight = 0.0;
+        sys.hybrid_drift = 0.3;
+        sys.ensure_neighbor_list(sys.list_delta());
+        let rebuilds = sys.verlet.rebuilds;
+        let mut radial = Radial::new(&ens, RadialRange::Cutoff);
+        radial.sample(&mut ens);
+        assert_eq!(ens.systems[0].verlet.rebuilds, rebuilds);
+    }
 
     #[test]
     fn the_ranges_set_the_bins() {

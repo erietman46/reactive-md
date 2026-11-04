@@ -60,7 +60,9 @@ impl Sampler for Widom {
     /// insertion weights.
     fn sample(&mut self, ens: &mut Ensemble) {
         for b in 0..ens.nbox() {
-            let delta = ens.systems[b].translation.max_step;
+            // The radius of the moves' lists: no rebuild for a radius of
+            // its own.
+            let delta = ens.systems[b].list_delta();
             ens.systems[b].ensure_neighbor_list(delta);
             let mut values = vec![ens.systems[b].box_.volume()];
             for s in 0..ens.components.len() {

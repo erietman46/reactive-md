@@ -176,6 +176,23 @@ impl Nemd {
         self.samples > 0
     }
 
+    /// Check the start of the method on `sys`: eHEX exchanges heat with
+    /// the source and the sink slab, which must hold at least
+    /// [`ehex::MIN_SLAB_PARTICLES`] each (an exchange checks again as
+    /// the particles move).
+    ///
+    /// # Panics
+    ///
+    /// When the source or the sink slab holds too few particles.
+    pub fn check_slabs(&self, sys: &System) {
+        if matches!(self.drive, NemdDrive::Ehex { .. }) {
+            let slabs = self.slabs(sys);
+            for slab in [0, self.nslab / 2] {
+                ehex::check_slab(slab, slabs.iter().filter(|&&s| s == slab).count());
+            }
+        }
+    }
+
     /// Bring the running energy of `sys` to its positions at an observed
     /// cycle: the eHEX correction moved them after the step's force pass
     /// (the next step keeps those forces, as LAMMPS `fix ehex`), so the
@@ -382,6 +399,31 @@ mod tests {
         let after: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.force()).collect();
         assert_eq!(forces, after);
         check_running_state(&ens, 1e-9, "observed eHEX");
+    }
+
+    #[test]
+    fn ehex_needs_particles_in_the_source_and_the_sink_at_the_start() {
+        // Eight particles at z = 5 and 15 A of a 20 A box in six slabs:
+        // slabs 1 and 4, the source (0) and the sink (3) empty.
+        use crate::system::testing::{argon, ensemble};
+        let ens = ensemble(&[argon()], &[&[8]], 20.0, 120.0, 5);
+        Nemd::new(
+            NemdDrive::MullerPlathe {
+                exchange_frequency: 5,
+            },
+            6,
+        )
+        .check_slabs(&ens.systems[0]);
+        let ehex = Nemd::new(NemdDrive::Ehex { heat_rate: 1.0 }, 6);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ehex.check_slabs(&ens.systems[0]);
+        }));
+        let message = result.unwrap_err();
+        let message = message.downcast_ref::<String>().unwrap();
+        assert!(
+            message.starts_with("Error eHEX !!! Slab 0 holds 0 particle(s)"),
+            "{message}"
+        );
     }
 
     #[test]

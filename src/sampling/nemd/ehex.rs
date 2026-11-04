@@ -9,6 +9,23 @@
 use crate::system::{System, dot, norm2};
 use crate::units;
 
+/// The fewest particles of a slab eHEX exchanges heat with: the scaling
+/// about the centre of mass leaves a single particle no kinetic energy to
+/// scale (`K_rel = 0`).
+pub const MIN_SLAB_PARTICLES: usize = 2;
+
+/// Check that slab `slab`, holding `n` particles, can exchange heat.
+///
+/// # Panics
+///
+/// When `n` is below [`MIN_SLAB_PARTICLES`].
+pub fn check_slab(slab: usize, n: usize) {
+    assert!(
+        n >= MIN_SLAB_PARTICLES,
+        "Error eHEX !!! Slab {slab} holds {n} particle(s): the heat exchange scales the velocities about the slab's centre of mass, which needs at least {MIN_SLAB_PARTICLES}; use fewer slabs (NumberOfSlabs) or more particles"
+    );
+}
+
 /// Add `heat_rate * dt` (Kelvin; negative removes) to the kinetic energy
 /// of slab `slab` (`slabs`: the slab of every particle) relative to its
 /// centre of mass: every velocity becomes `v_cm + xi (v - v_cm)` with
@@ -19,13 +36,15 @@ use crate::units;
 ///
 /// # Panics
 ///
-/// When the slab is empty, or the heat to remove exceeds its kinetic
-/// energy relative to the centre of mass (`xi^2 < 0`), or the scaling
-/// is out of hand (`xi^2 > 100`) - as `fix ehex` stops.
+/// When the slab holds fewer than [`MIN_SLAB_PARTICLES`], or the heat to
+/// remove exceeds its kinetic energy relative to the centre of mass
+/// (`xi^2 < 0`), or the scaling is out of hand (`xi^2 > 100`) - as `fix
+/// ehex` stops.
 pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, dt: f64) {
     // One Kelvin in amu Angstrom^2 / fs^2.
     let c = 1.0 / units::AMU_A2_PER_FS2_IN_K;
     let members: Vec<usize> = (0..sys.npart()).filter(|&i| slabs[i] == slab).collect();
+    check_slab(slab, members.len());
     let mut mass = 0.0;
     let mut momentum = [0.0; 3];
     let mut kinetic = 0.0;
@@ -42,10 +61,6 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
             kinetic += 0.5 * p.mass() * p.velocity()[k] * p.velocity()[k];
         }
     }
-    assert!(
-        mass > 0.0,
-        "Error eHEX !!! Slab {slab} holds no particle; use fewer slabs (NumberOfSlabs)"
-    );
     let vcm = momentum.map(|p| p / mass);
     let kinetic_rel = kinetic - 0.5 * mass * norm2(vcm);
     // sum_i f_i . (v_i - v_cm), in amu Angstrom^2 / fs^3.
@@ -143,10 +158,20 @@ mod tests {
         let message = result.unwrap_err();
         let message = message.downcast_ref::<String>().unwrap();
         assert!(message.starts_with("Error eHEX !!!"), "{message}");
-        // An empty slab stops as well.
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            exchange(sys, &slabs, 1, 1.0, 1.0);
-        }));
-        assert!(result.is_err());
+        // An empty slab and a slab of one particle (nothing to scale about
+        // its centre of mass) stop as well, with the count.
+        let mut slabs = slabs;
+        slabs[0] = 2;
+        for (slab, n) in [(1, 0), (2, 1)] {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                exchange(sys, &slabs, slab, 1.0, 1.0);
+            }));
+            let message = result.unwrap_err();
+            let message = message.downcast_ref::<String>().unwrap();
+            assert!(
+                message.starts_with(&format!("Error eHEX !!! Slab {slab} holds {n} particle(s)")),
+                "{message}"
+            );
+        }
     }
 }

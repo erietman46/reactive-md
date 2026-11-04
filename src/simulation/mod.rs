@@ -325,14 +325,19 @@ impl Dynamics {
     ///
     /// On NEMD in a box not elongated along z (see
     /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
-    /// restart file; on an input without its `MolecularDynamics` block
-    /// (validation rejects it).
+    /// restart file; on eHEX with too few particles in its source or sink
+    /// slab (see [`Nemd::check_slabs`]); on an input without its
+    /// `MolecularDynamics` block (validation rejects it).
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
         let md = input.md();
         // Molecular dynamics runs one box.
-        let nemd = input.systems[0].nemd.as_ref();
-        if nemd.is_some() {
+        let nemd = input.systems[0]
+            .nemd
+            .as_ref()
+            .map(|n| Nemd::new(n.drive(), n.number_of_slabs));
+        if let Some(nemd) = &nemd {
             crate::sampling::nemd::check_box(ens.systems[0].box_.length());
+            nemd.check_slabs(&ens.systems[0]);
         }
         for sys in &mut ens.systems {
             sys.md_skin = Some(input.neighbor_list.skin.unwrap_or(MD_SKIN));
@@ -345,7 +350,7 @@ impl Dynamics {
             thermostat_equilibration: input.equilibration_thermostat(),
             thermostat_production: input.production_thermostat(),
             conserved: ens.systems.iter().map(System::conserved_energy).collect(),
-            nemd: nemd.map(|n| Nemd::new(n.drive(), n.number_of_slabs)),
+            nemd,
             nemd_equilibration: None,
         }
     }

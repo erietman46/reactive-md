@@ -14,6 +14,21 @@ impl System {
         self.etotal = e + self.coordination_reset();
     }
 
+    /// Recount the running energy and virial, and the coordination counts
+    /// and virial, of the current positions over the walks
+    /// ([`WalkMode::Auto`]: a list that no longer covers them is passed
+    /// over): positions moved without a force pass (the eHEX correction).
+    pub fn recount_energy(&mut self) {
+        let (v, e) = self.etot(1.0, WalkMode::Auto);
+        let counts = self.coordination_counts(WalkMode::Auto, 1.0);
+        if self.coordination.is_some() {
+            self.particles.set_coordination(&counts);
+            self.vcoord = self.coordination_virial();
+        }
+        self.vtotal = v;
+        self.etotal = e + self.coordination_energy(&counts);
+    }
+
     /// The virial and energy `(vir, upot)` from full scans: the pair
     /// terms plus the coordination penalty of a full count. The
     /// reference of the running `etotal` and `vtotal`.

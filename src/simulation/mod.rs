@@ -643,6 +643,9 @@ impl Cycles<'_> {
             || stage_end;
         if observed {
             if let Some(dynamics) = &self.dynamics {
+                if let Some(nemd) = &dynamics.nemd {
+                    nemd.observe(&mut ens.systems[0]);
+                }
                 dynamics.check(ens, input, cycle);
             }
             ens.refresh_coordination_virials();

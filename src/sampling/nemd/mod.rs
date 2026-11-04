@@ -176,12 +176,24 @@ impl Nemd {
         self.samples > 0
     }
 
+    /// Bring the running energy of `sys` to its positions at an observed
+    /// cycle: the eHEX correction moved them after the step's force pass
+    /// (the next step keeps those forces, as LAMMPS `fix ehex`), so the
+    /// running energy, virial and coordination are recounted, the forces
+    /// left alone. Müller-Plathe moves no position.
+    pub fn observe(&self, sys: &mut System) {
+        if matches!(self.drive, NemdDrive::Ehex { .. }) {
+            sys.recount_energy();
+        }
+    }
+
     /// Close the run: the eHEX position correction follows the force
-    /// pass of every step, so one more pass makes the forces and the
-    /// running energy of the final state match its positions (every
-    /// earlier step's pass already did).
+    /// pass of every step, so one more pass (on lists fresh for the
+    /// corrected positions) makes the forces and the running energy of
+    /// the final state match its positions.
     pub fn finish(&self, sys: &mut System) {
         if matches!(self.drive, NemdDrive::Ehex { .. }) {
+            sys.ensure_neighbor_list(sys.list_delta());
             sys.compute_forces();
         }
     }
@@ -342,6 +354,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_observed_ehex_state_has_the_energy_of_its_positions() {
+        // The eHEX correction moves the positions after the step's force
+        // pass: the running energy is that of the positions before it
+        // until an observed cycle recounts it (the forces stay).
+        use crate::system::testing::{argon, check_running_state, ensemble, jitter};
+        use rand_mt::Mt;
+        let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 120.0, 5);
+        jitter(&mut ens, &mut Mt::new(9), 0.5);
+        ens.init_velocities();
+        let sys = &mut ens.systems[0];
+        sys.md_skin = Some(crate::neighbors::MD_SKIN);
+        sys.compute_forces();
+        let mut nemd = Nemd::new(NemdDrive::Ehex { heat_rate: 2.0 }, 6);
+        for cycle in 1..=200 {
+            sys.nve_verlet_step(2.0);
+            nemd.step(sys, 2.0, cycle);
+        }
+        let forces: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.force()).collect();
+        let stale = sys.etotal - sys.energy_full_scan().1;
+        nemd.observe(sys);
+        let left = sys.etotal - sys.energy_full_scan().1;
+        assert!(left.abs() < 1e-3 * stale.abs(), "{stale} K -> {left} K");
+        let after: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.force()).collect();
+        assert_eq!(forces, after);
+        check_running_state(&ens, 1e-9, "observed eHEX");
     }
 
     #[test]

@@ -913,12 +913,16 @@ fn a_box_whose_short_edge_leaves_no_skin_keeps_no_list() {
     // short edge (9 A), so no threshold fits and a list would rebuild
     // after every accepted move. The sphere covers 9% of the box, below
     // MAX_LIST_FRACTION: the half-edge cap alone turns the list off,
-    // the probes take the full scan and stay exact.
+    // the probes take the full scan and stay exact. A 4 x 4 x 12 lattice
+    // (no overlap whose energy the running sum would carry).
     let mut ens = Ensemble::new(&[[18.0, 18.0, 120.0]], 87.3, 42, &[argon()]);
-    let mut rng = Mt::new(3);
-    for _ in 0..200 {
-        let x = [18.0, 18.0, 120.0].map(|l| l * rng.random::<f64>());
-        let particle = ens.components[0].make_particle(x, 0);
+    for k in 0..4 * 4 * 12 {
+        let x = [
+            4.5 * f64::from(k % 4),
+            4.5 * f64::from(k / 4 % 4),
+            10.0 * f64::from(k / 16),
+        ];
+        let particle = ens.components[0].make_particle(x.map(|c| c + 1.0), 0);
         ens.systems[0].add_particle(particle);
     }
     ens.systems[0].reset_energy();

@@ -188,11 +188,13 @@ mod tests {
                 w.sample(&mut ens);
             }
         }
-        let excess = w.table(&ens).columns[2][0];
-        // B2 alone is 9% off; the run is within 1%.
+        // Within three standard errors of the blocks (eight seeds average
+        // within 0.2% of the expansion; B2 alone is 9% off).
+        let t = w.table(&ens);
+        let (excess, error) = (t.columns[2][0], t.columns[2][1]);
         assert!(
-            (excess / expected - 1.0).abs() < 0.03,
-            "mu_ex {excess} K vs {expected} K"
+            (excess - expected).abs() < 3.0 * error,
+            "mu_ex {excess} +- {error} K vs {expected} K"
         );
     }
 }

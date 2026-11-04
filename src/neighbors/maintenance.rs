@@ -214,31 +214,21 @@ impl VerletList {
     /// displacement of any particle from its reference position (its
     /// position at the rebuild, or at its insertion or relocation since;
     /// at the current spacing, as a volume move keeps the lattice
-    /// points); or, at the first particle whose displacement alone
-    /// leaves the list stale, to that displacement, where the pass stops
-    /// (the rebuild that follows resets it). The pass compares
-    /// squared distances: square roots are taken of the maximum and of a
-    /// displacement past the threshold.
+    /// points). Every particle is measured, also once the list is stale:
+    /// a rejected hybrid move does not rebuild, and the pair walks after
+    /// it (`VerletList::covers`) trust the largest drift.
     pub(crate) fn note_net_drift(&mut self, lattice: Lattice<'_>) {
         if !self.grid_valid {
             return;
         }
         debug_assert_eq!(self.rebuild_positions.len(), lattice.points.len());
-        // Only a displacement past `threshold^2` is tested for staleness
-        // (one square root each); the others only enter the maximum, whose
-        // square root is the largest displacement (the root is monotone).
-        let threshold2 = self.threshold * self.threshold;
-        let mut max2 = 0.0_f64;
-        for (&q, &r) in lattice.points.iter().zip(&self.rebuild_positions) {
-            let d2 = fixed_distance2(q, r, lattice.spacing);
-            max2 = max2.max(d2);
-            if d2 > threshold2 {
-                self.displacement_max = d2.sqrt();
-                if !self.is_fresh() {
-                    return;
-                }
-            }
-        }
+        // Squared distances; one square root of the maximum (monotone).
+        let max2 = lattice
+            .points
+            .iter()
+            .zip(&self.rebuild_positions)
+            .map(|(&q, &r)| fixed_distance2(q, r, lattice.spacing))
+            .fold(0.0_f64, f64::max);
         self.displacement_max = max2.sqrt();
     }
 

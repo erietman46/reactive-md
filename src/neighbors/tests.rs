@@ -135,7 +135,7 @@ fn the_md_skin_rebuilds_on_the_net_displacement() {
 }
 
 #[test]
-fn the_net_drift_is_the_largest_displacement_until_one_spends_the_skin() {
+fn the_net_drift_is_the_largest_displacement() {
     // Every particle of a molecular dynamics box shifted by up to 0.5 A
     // per axis (below the threshold of 1 A): the largest counter is the
     // largest net displacement, exactly, and the list stays. One
@@ -860,4 +860,48 @@ fn a_restore_without_notice_keeps_the_largest_drift() {
     assert!((sys.verlet.displacement_max - 1.0).abs() < 1e-12);
     sys.note_volume_accepted(0.8);
     assert!((sys.verlet.displacement_max - 0.8).abs() < 1e-12);
+}
+
+#[test]
+fn the_net_drift_takes_the_largest_displacement_past_a_stale_one() {
+    // A rejected hybrid move puts the positions back and measures the
+    // drift anew without a rebuild; the volume moves and the pair walks
+    // after it trust the largest drift. Particle 3 just past the
+    // threshold (stale alone, but the list would still cover the
+    // cut-off), then particle 500 put 7.5 A from a particle it was more
+    // than 20 A from: the largest drift is that of particle 500, the list
+    // no longer covers the cut-off and the pair energy holds the new
+    // pair.
+    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
+    jitter(&mut ens, &mut Mt::new(17), 2.0);
+    let sys = &mut ens.systems[0];
+    sys.ensure_neighbor_list(0.5);
+    assert!(sys.verlet.valid);
+    let threshold = sys.verlet.threshold;
+    let mut p = sys.particles.get_mut(3);
+    let mut x = p.position();
+    x[0] += 1.05 * threshold;
+    p.move_to(x);
+    let (bl, old) = (sys.box_.length(), sys.particles.get(500).position());
+    let far = (0..sys.npart())
+        .find(|&j| distance2(old, sys.particles.get(j).position(), bl) > 400.0)
+        .unwrap();
+    let mut new = sys.particles.get(far).position();
+    new[0] = (new[0] + 7.5).rem_euclid(bl[0]);
+    sys.particles.get_mut(500).move_to(new);
+    sys.note_net_drift();
+    let moved = distance2(old, new, bl).sqrt();
+    assert!(
+        (sys.verlet.displacement_max - moved).abs() < 1e-6,
+        "{moved}"
+    );
+    assert_ne!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
+    let (auto, full) = (
+        sys.etot(1.0, WalkMode::Auto),
+        sys.etot(1.0, WalkMode::FullScan),
+    );
+    assert!(
+        (auto.1 - full.1).abs() < 1e-9 * full.1.abs(),
+        "{auto:?} vs {full:?}"
+    );
 }

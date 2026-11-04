@@ -84,8 +84,8 @@ pub struct VerletList {
     /// The largest drift since the rebuild: the largest net displacement
     /// of a particle from its reference position (see
     /// `rebuild_positions`) at an accepted move, never lowered between
-    /// rebuilds; a molecular dynamics run sets it to the largest net
-    /// displacement of the current positions.
+    /// rebuilds; a time step and a rejected hybrid move set it to the
+    /// largest net displacement of the current positions.
     pub(crate) displacement_max: f64,
     /// The net linear scale of the accepted volume moves since the
     /// rebuild.

@@ -6,6 +6,8 @@
 //! mc [path/to/input.json]
 //! ```
 
+#![forbid(unsafe_code)]
+
 use mc::input::{Settings, SimulationInput};
 use mc::simulation::run;
 use mc::simulation::status::Stop;

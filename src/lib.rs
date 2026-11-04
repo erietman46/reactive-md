@@ -19,6 +19,7 @@
 //! | `random`       | random integers, uniform and Gaussian draws                |
 //! | `units`        | the unit system and its conversions                        |
 
+#![forbid(unsafe_code)]
 // Exact float comparisons are the norm in the tests; in src/ each
 // deliberate site carries a local `#[allow]`.
 #![cfg_attr(test, allow(clippy::float_cmp))]

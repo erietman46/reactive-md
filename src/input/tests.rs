@@ -427,6 +427,10 @@ fn every_check_names_its_key() {
         ),
         (r#"{ "Components": [ { "Name": " " } ] }"#, "Error Name !!!"),
         (
+            r#"{ "Components": [ { "CreateNumberOfMolecules": 0 } ] }"#,
+            "Error CreateNumberOfMolecules !!! The run needs at least one particle",
+        ),
+        (
             r#"{ "Components": [ { "InitialDimerFraction": 0.5 } ] }"#,
             "Error InitialDimerFraction !!!",
         ),

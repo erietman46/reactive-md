@@ -89,9 +89,10 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 ///
 /// # Panics
 ///
-/// On an unreadable file, an atom name that matches no component, a
-/// box smaller than twice the cut-off, or a volume move whose maximum
-/// change exceeds 40% of the volume it changes.
+/// On an unreadable file, a file without a particle, an atom name that
+/// matches no component, a box smaller than twice the cut-off, or a
+/// volume move whose maximum change exceeds 40% of the volume it
+/// changes.
 fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     let nbox = ens.nbox();
     // One `output.h5` holds every box of the run that wrote it; the
@@ -107,6 +108,10 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
                 })
                 .collect()
         };
+    assert!(
+        boxes.iter().any(|b| !b.names.is_empty()),
+        "Error RestartFile !!! {file} holds no particle: a run needs at least one"
+    );
     let mut with_velocities = vec![false; nbox];
     for (b, read) in boxes.iter().enumerate() {
         ens.systems[b].set_box_length(read.length);
@@ -880,6 +885,21 @@ mod tests {
             read_restart(&mut ens, &path);
         }));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_restart_file_without_a_particle_stops_before_the_run() {
+        let path = crate::system::testing::TempPath::new("restart_empty.xyz");
+        crate::io::coords::write_box(&path, &[], [8.0; 3], &[], None).unwrap();
+        let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            read_restart(&mut ens, &path);
+        }));
+        let message = panic_message(&*result.unwrap_err());
+        assert!(
+            message.starts_with("Error RestartFile !!!") && message.contains("no particle"),
+            "{message}"
+        );
     }
 
     #[test]

@@ -766,6 +766,16 @@ impl SimulationInput {
     /// Check the components and their force fields.
     fn validate_components(&self) -> Result<(), String> {
         let md = self.is_md();
+        if self.restart_file.is_none()
+            && self
+                .components
+                .iter()
+                .all(|c| c.create_number_of_molecules == 0)
+        {
+            return Err(
+                "Error CreateNumberOfMolecules !!! The run needs at least one particle".to_string(),
+            );
+        }
         if self.tail_corrections {
             if md {
                 return Err("Error TailCorrections !!! MonteCarlo only (molecular dynamics needs the shifted potential)".to_string());

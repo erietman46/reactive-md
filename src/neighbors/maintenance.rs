@@ -138,7 +138,9 @@ impl VerletList {
     /// the threshold is [`SKIN_MOVES`] full-size moves, or more when the
     /// skin `skin` (the radius minus the cut-off) asks for a larger
     /// radius, capped so the radius `rcut + 2 * threshold + sqrt(3) *
-    /// delta` stays within half the shortest edge.
+    /// delta` stays within half the shortest edge. When `rcut + sqrt(3)
+    /// * delta` alone passes it (threshold 0), the radius passes too and
+    /// [`VerletList::ensure`] leaves the list off.
     pub fn policy(rcut: f64, bl: [f64; 3], delta: f64, skin: Option<f64>) -> (f64, f64) {
         let tmax = SQRT_3 * delta;
         let shortest = min_edge(bl);
@@ -166,8 +168,11 @@ impl VerletList {
     /// grid) when the grid is dirty, the skin budget spent, the radius
     /// or layout changed or the list is wanted but was not filled; leave
     /// list and grid off when the list sphere covers more than
-    /// [`MAX_LIST_FRACTION`] of the box. A dirty list alone does not
-    /// rebuild: the grid serves until the budget is spent.
+    /// [`MAX_LIST_FRACTION`] of the box, or its radius passes half the
+    /// shortest edge (a slab box: no threshold fits, a list would
+    /// rebuild after every accepted move, and the stencil does not pay).
+    /// A dirty list alone does not rebuild: the grid serves until the
+    /// budget is spent.
     pub(crate) fn ensure(
         &mut self,
         lattice: Lattice<'_>,
@@ -178,7 +183,9 @@ impl VerletList {
         let (radius, threshold) = policy;
         let volume: f64 = lattice.bl.iter().product();
         let fraction = (4.0 * std::f64::consts::PI / 3.0) * radius.powi(3) / volume;
-        if fraction > MAX_LIST_FRACTION {
+        // The tolerance keeps a radius capped at exactly half the edge.
+        let past_half = radius > 0.5 * min_edge(lattice.bl) * (1.0 + 1e-12);
+        if fraction > MAX_LIST_FRACTION || past_half {
             self.invalidate();
             return;
         }

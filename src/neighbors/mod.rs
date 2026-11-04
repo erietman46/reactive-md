@@ -25,8 +25,9 @@
 //!   list and grid; an insertion, removal or relocation (a regrow)
 //!   dirties the index-based list and updates the grid in O(1).
 //! - **Self-off.** A list whose sphere covers more than
-//!   [`MAX_LIST_FRACTION`] of the box is not built (the walks fall back
-//!   to the full scan); a grid stencil covering more than
+//!   [`MAX_LIST_FRACTION`] of the box, or whose radius passes half the
+//!   shortest edge, is not built (the walks fall back to the full
+//!   scan); a grid stencil covering more than
 //!   [`MAX_STENCIL_FRACTION`] of the box is not walked.
 //!
 //! `walk.rs` holds the walks: one probe (`walk_probe!`, the neighbors of

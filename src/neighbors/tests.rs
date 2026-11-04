@@ -905,3 +905,30 @@ fn the_net_drift_takes_the_largest_displacement_past_a_stale_one() {
         "{auto:?} vs {full:?}"
     );
 }
+
+#[test]
+fn a_box_whose_short_edge_leaves_no_skin_keeps_no_list() {
+    // Argon (cut-off 8.5 A) in an 18 x 18 x 120 A slab with trial steps
+    // of 0.5 A: the cut-off plus one full step (9.37 A) passes half the
+    // short edge (9 A), so no threshold fits and a list would rebuild
+    // after every accepted move. The sphere covers 9% of the box, below
+    // MAX_LIST_FRACTION: the half-edge cap alone turns the list off,
+    // the probes take the full scan and stay exact.
+    let mut ens = Ensemble::new(&[[18.0, 18.0, 120.0]], 87.3, 42, &[argon()]);
+    let mut rng = Mt::new(3);
+    for _ in 0..200 {
+        let x = [18.0, 18.0, 120.0].map(|l| l * rng.random::<f64>());
+        let particle = ens.components[0].make_particle(x, 0);
+        ens.systems[0].add_particle(particle);
+    }
+    ens.systems[0].reset_energy();
+    ens.systems[0].translation = crate::moves::TrialMove::new(1.0, 0.5);
+    for _ in 0..2000 {
+        ens.translation();
+    }
+    let sys = &ens.systems[0];
+    assert!(sys.translation.accepted > 100);
+    assert_eq!(sys.verlet.rebuilds, 0);
+    assert!(!sys.verlet.valid && !sys.verlet.grid_valid);
+    check_running_state(&ens, 1e-9, "slab");
+}

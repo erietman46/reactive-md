@@ -399,6 +399,18 @@ pub fn check_running_state(ens: &Ensemble, tol: f64, what: &str) {
             );
         }
         assert!(sys.cn_touched.is_empty(), "{what}: trial counts left over");
+        // The coordination virial against that of the committed counts
+        // (checked above): kept by the force passes of molecular
+        // dynamics; Monte Carlo moves leave it to the observed cycles
+        // (`Ensemble::refresh_coordination_virials`).
+        if sys.md_skin.is_some() {
+            let w = sys.coordination_virial();
+            assert!(
+                (sys.vcoord - w).abs() < tol * (1.0 + w.abs()),
+                "{what}, box {b}: running coordination virial {} vs {w}",
+                sys.vcoord
+            );
+        }
     }
 }
 

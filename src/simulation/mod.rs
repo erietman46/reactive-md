@@ -174,6 +174,12 @@ fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
 
 /// The ensemble of `settings` with its initial configuration (built or
 /// read from the restart file) and its running energies.
+///
+/// # Panics
+///
+/// On a restart file that does not fit the input (see [`read_restart`]),
+/// and with the Widom sampler on a component without a particle in the
+/// run (it would have no test insertions).
 fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
     let mut ens = build_ensemble(settings, seed);
@@ -200,6 +206,15 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
         );
         if input.is_md() {
             ens.init_velocities();
+        }
+    }
+    if input.sampling.widom.is_some() {
+        for (s, c) in ens.components.iter().enumerate() {
+            assert!(
+                ens.systems.iter().any(|sys| sys.npart_of_species(s) > 0),
+                "Error Widom !!! Component '{}' has no particle in the run: Widom inserts as many test particles of a component as the run holds of it, so it would have none; give it particles or switch Widom off",
+                c.name
+            );
         }
     }
     for sys in &mut ens.systems {
@@ -898,6 +913,29 @@ mod tests {
         let message = panic_message(&*result.unwrap_err());
         assert!(
             message.starts_with("Error RestartFile !!!") && message.contains("no particle"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn widom_on_a_component_without_a_particle_stops_before_the_run() {
+        let text = r#"{ "SimulationType": "MonteCarlo", "Ensemble": "NVT",
+            "ExternalTemperature": 100.0, "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 0,
+            "Systems": [ { "BoxLengths": [20.0, 20.0, 20.0], "Translation": { "MaximumDisplacement": 0.5 } } ],
+            "Sampling": { "Widom": { "Frequency": 10 } },
+            "Components": [
+                { "Name": "Ar", "CreateNumberOfMolecules": 8 },
+                { "Name": "Xe", "CreateNumberOfMolecules": 0 } ] }"#;
+        let settings = serde_json::from_str::<SimulationInput>(text)
+            .unwrap()
+            .into_settings()
+            .unwrap();
+        let result = std::panic::catch_unwind(|| {
+            initial_ensemble(&settings, 1);
+        });
+        let message = panic_message(&*result.unwrap_err());
+        assert!(
+            message.starts_with("Error Widom !!! Component 'Xe'"),
             "{message}"
         );
     }

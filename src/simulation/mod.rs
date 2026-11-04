@@ -172,6 +172,35 @@ fn samples_row(ens: &Ensemble, cycle: usize) -> Vec<f64> {
     row
 }
 
+/// The share of the kinetic energy of the velocities of `sys` (read from
+/// a restart file) above which their centre-of-mass drift is warned
+/// about: far above the rounding of a written and read drift-free state,
+/// far below a drift that moves the temperature.
+const DRIFT_SHARE: f64 = 1e-8;
+
+/// The warning about the centre-of-mass drift of the velocities of `sys`
+/// when it carries more than [`DRIFT_SHARE`] of their kinetic energy:
+/// the run keeps it, but the temperature and the SVR thermostat count
+/// `3 N - 3` degrees of freedom, which assumes none.
+fn drift_warning(sys: &System) -> Option<String> {
+    let mut momentum = [0.0; 3];
+    let mut mass = 0.0;
+    for p in sys.particles.iter() {
+        mass += p.mass();
+        for (m, v) in momentum.iter_mut().zip(p.velocity()) {
+            *m += p.mass() * v;
+        }
+    }
+    let vcm = momentum.map(|m| m / mass);
+    let share = units::kinetic_kelvin(mass, vcm) / sys.kinetic_energy();
+    (share > DRIFT_SHARE).then(|| {
+        format!(
+            "Warning RestartFile !!! The velocities of box {} drift with the centre of mass at {vcm:?} A/fs ({share:.2e} of their kinetic energy); the run keeps the drift, but the temperature and the thermostat count 3N - 3 degrees of freedom, which assumes none",
+            sys.id + 1
+        )
+    })
+}
+
 /// The ensemble of `settings` with its initial configuration (built or
 /// read from the restart file) and its running energies.
 ///
@@ -190,6 +219,8 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             for (b, &has_velocities) in from_file.iter().enumerate() {
                 if !has_velocities {
                     ens.init_velocity_box(b);
+                } else if let Some(warning) = drift_warning(&ens.systems[b]) {
+                    println!("{warning}");
                 }
             }
         }
@@ -888,7 +919,14 @@ mod tests {
             assert_eq!(sys.npart(), 2);
             let read: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity()).collect();
             assert_eq!(read, velocities);
+            // The two velocities of the file do not cancel: a drift.
+            assert_eq!(drift_warning(sys).is_some(), with, "{with}");
         }
+        // Without the drift, no warning.
+        let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
+        read_restart(&mut ens, &restart_file("velocities", true));
+        ens.init_velocity_box(0);
+        assert!(drift_warning(&ens.systems[0]).is_none());
         // A name that matches no component is an error.
         let path = restart_file("mismatch", false);
         let text = std::fs::read_to_string(&path)

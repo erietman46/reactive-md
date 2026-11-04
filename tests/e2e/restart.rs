@@ -129,6 +129,10 @@ fn every_run_restarts_from_the_output_h5_of_a_previous_run() {
     merge(&mut xyz_restart, &json!({ "RestartFile": "old.xyz" }));
     let third = run_in(dir, &input(BASE, &xyz_restart));
     assert_eq!(state_row(&third, "temperature_K", true), [final_temp]);
+    // The run's own velocities carry no drift to warn about.
+    for r in [&second, &third] {
+        assert!(!r.stdout.contains("Warning RestartFile"), "{}", r.stdout);
+    }
 
     // A MonteCarlo output.h5 carries no velocities: the molecular
     // dynamics restart draws them from the Boltzmann distribution.
@@ -190,4 +194,9 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         "{initial_temp} vs {expect}"
     );
     assert!(r.stdout.contains("\"RestartFile\": \"coordold.xyz\""));
+    // All of it is centre-of-mass drift: kept, and warned about.
+    assert!(
+        r.stdout
+            .contains("Warning RestartFile !!! The velocities of box 1 drift")
+    );
 }

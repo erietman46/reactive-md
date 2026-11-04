@@ -2,6 +2,33 @@
 
 This document summarizes the implementation bugs, numerical/consistency errors, and conceptual mistakes in statistical mechanics and molecular dynamics found in the Rust codebase.
 
+## Status (2026-11-04)
+
+Every item was checked against the code (`d97574e`); each fix is its own commit with its tests.
+
+| Item | Outcome | Commit |
+|---|---|---|
+| 1.1 | Fixed: the net drift measures every particle (a missed pair reproduced in a test) | `7b086cb` |
+| 1.2 | Fixed: Radial and Widom ensure `list_delta()` (extra rebuilds only) | `a122cf1` |
+| 1.3 | Fixed: no list when its radius passes half the shortest edge (a rebuild per accepted move; energies were exact) | `3b1c2d4` |
+| 1.4 | Fixed: a rejection keeps the exact coordination virial; no velocities left after a trial | `f67306c` |
+| 1.5 | Kept out of the run's Energy Check (its totals are what a run needs); checked in the test helper for molecular dynamics | `c85f8d7` |
+| 2.1 | Fixed: no `1e-10` floor, acceptance `min(1, factor)` | `804359f` |
+| 2.2 | Not a bug: `hybrid_drift` only sets the list radius; every walk level finds the same pairs, so the forces differ by summation order (rounding) only. No change | - |
+| 2.3 | Not changed (initialisation only) | - |
+| 2.4 a-c | Fixed: `mu_ideal = -kT ln <V/(N+1)>`, `mu_excess = mu - mu_ideal` (zero for an ideal gas, finite in an empty box) | `887d273` |
+| 2.4 d | A component without a particle stops the run at its start | `d7f5cd4` |
+| 3.1 a, c | Fixed: an observed eHEX cycle recounts the energy of the corrected positions; the closing force pass ensures the lists | `acb834c` |
+| 3.1 b | **Not applicable: the code it describes does not exist** (see the note under 3.1) | - |
+| 3.1 d | A source or sink slab of fewer than 2 particles stops with a clear error, at the start and at every exchange | `e59d7a9` |
+| 3.2 | Explained, not changed: the slab temperature keeps the flow as LAMMPS `fix ave/chunk temp` does; it only biases the Muller-Plathe temperature profile (a diagnostic) by `m u_x^2 / (3 kB)`; NVT with NEMD is already refused | - |
+| 3.3 | Explained, not changed: `(2K + W) / (3V)` is the mechanical pressure LAMMPS reports too; its `kT / V` difference to Monte Carlo is the O(1/N) difference of a momentum-conserving ensemble | - |
+| 4.1 | Fixed: the final coordinate file of a molecular dynamics run carries the velocities (`output.h5` already did) | `0685fc2` |
+| 4.1 (drift) | Restarted velocities keep their drift; a drift above 1e-8 of the kinetic energy is warned about on stdout | `80b1188` |
+| 4.2 | A restart file without a particle stops at once; so does an input creating none | `ca4a5c8` |
+
+`b01bc1c` made two tests independent of the random stream; `28cd202` updated the README.
+
 ---
 
 ## 1. Neighbor List, Cell Grid & Energy/Virial Consistency Bugs
@@ -126,6 +153,8 @@ This document summarizes the implementation bugs, numerical/consistency errors, 
      }
      ```
      Because `self.pending_forces` is never cleared when `nve_verlet_step` calls `sys.compute_forces()`, on every eHEX step after the first, `nemd.step` calls `sys.compute_forces()` a *second* time right after `nve_verlet_step` already computed the forces at the exact same positions.
+
+     > **Note (2026-11-04): not applicable, nothing to remove.** No `pending_forces` exists: `git log --all -S pending_forces` finds only the commit that added this file, and no source tree on hal holds it. `Nemd::step` never computes forces (eHEX scales the velocities and moves the positions by `-dt^3 eps`); the only force passes of a molecular dynamics run are one per step in `nve_verlet_step`, one at the start (`Dynamics::new`) and one at the end (`Nemd::finish`). The correction is absorbed by the next step's pass, as LAMMPS `fix ehex` does. The line numbers of 3.1 do not match the code either (`Dynamics::cycle` is at `simulation/mod.rs:315-324`, not 367-382), unlike those of 1.1: this item describes code that was never committed. The c109 timings on hal agree: eHEX costs 1-3% over Muller-Plathe per step, not the 2x of a second force pass.
   3. **Missing `ensure_neighbor_list` before `compute_forces()`**: `ehex::exchange` calls `sys.note_accepted_move(i)` (line 78), which increments `displacement_max`. Neither `Nemd::step` (line 146) nor `Nemd::finish` (line 165) calls `sys.ensure_neighbor_list(sys.list_delta())` before calling `sys.compute_forces()`.
   4. **Single-particle slab division by zero**: `ehex::exchange` (`src/sampling/nemd/ehex.rs:45-58`) only asserts `mass > 0.0` (which passes when `members.len() == 1`). For a slab containing 1 particle, `vcm` equals the particle's velocity, so `kinetic_rel = kinetic - 0.5 * mass * norm2(vcm)` is `0.0` (or $\sim \pm 10^{-19}$ rounding noise), causing `escale = 1.0 + rate * dt / kinetic_rel` and `eps` (which divides by `kinetic_rel * kinetic_rel`) to divide by zero or explode. A slab needs at least 2 particles ($3N_{\text{slab}} - 3 > 0$) to thermostat relative to its center of mass.
 

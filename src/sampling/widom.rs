@@ -4,20 +4,19 @@
 //! over all boxes (the FORTRAN `Do I=1,Npart`).
 //!
 //! With `N` the particles of the species in the box and `dU` the energy
-//! of a test particle, the chemical potential (NVT, NPT and Gibbs alike;
-//! Frenkel and Smit, Secs. 7.2 and 8.3) and its split are
+//! of a test particle, the chemical potential takes the weights of
+//! Brick-CFCMC (the ideal part of its CFC chemical potential,
+//! `finish_simulation.f`, and the unweighted insertions of
+//! `chemicalpotential_insertion.f`), in NVT, NPT and Gibbs alike:
 //!
 //! ```text
-//! mu        = -kT ln < V / (N + 1) exp(-beta dU) >
-//! mu_ideal  = -kT ln < V / (N + 1) >
-//! mu_excess = mu - mu_ideal = -kT ln ( < V / (N + 1) exp(-beta dU) > / < V / (N + 1) > )
+//! mu_ideal  = kT ln < N / V >
+//! mu_excess = -kT ln < exp(-beta dU) >
+//! mu        = mu_ideal + mu_excess
 //! ```
 //!
-//! The ideal part is the exact one of the finite box (adding a particle to
-//! `N`; `kT ln((N + 1) / V)` in NVT), so an ideal gas has no excess, the
-//! NVT excess is the textbook `-kT ln < exp(-beta dU) >`, the NPT and Gibbs
-//! excess weight each insertion with its own volume and count, and a box
-//! without a particle of the species stays finite.
+//! An ideal gas has no excess; a box that never holds the species has
+//! `mu_ideal = mu = -inf`, as in Brick.
 
 use crate::io::table::Table;
 use crate::neighbors::WalkMode;
@@ -26,9 +25,8 @@ use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 
 /// The block sums of the Widom insertions, per box. The values of a
-/// sample, per species and summed over its insertions: `V / (N_s + 1)
-/// exp(-beta U)`, the number of insertions and `V / (N_s + 1)` (the
-/// ideal-gas part).
+/// sample, per species and summed over its insertions: `exp(-beta U)`,
+/// the number of insertions and `N_s / V` (the ideal-gas part).
 pub struct Widom {
     blocks: Vec<Blocks>,
 }
@@ -58,10 +56,12 @@ impl Widom {
         box_statistics_table(&names, &self.blocks, |_, sums| {
             sums.chunks(3)
                 .flat_map(|species| {
-                    let [weights, insertions, ideal_weights] = [species[0], species[1], species[2]];
-                    let mu = -kt * (weights / insertions).ln();
-                    let ideal = -kt * (ideal_weights / insertions).ln();
-                    [mu, mu - ideal, ideal]
+                    let [weights, insertions, densities] = [species[0], species[1], species[2]];
+                    let excess = -kt * (weights / insertions).ln();
+                    // The insertions per sample are the same all run, so
+                    // this is the sample mean of N / V.
+                    let ideal = kt * (densities / insertions).ln();
+                    [ideal + excess, excess, ideal]
                 })
                 .collect()
         })
@@ -83,19 +83,19 @@ impl Sampler for Widom {
                 let mut weights = 0.0;
                 let inserts: usize = ens.systems.iter().map(|sys| sys.npart_of_species(s)).sum();
                 let (_, tail) = ens.systems[b].tail_change_one(s, 1.0);
-                // The trial insertions are never kept, so the count of the
+                // The trial insertions are never kept, so the density of the
                 // species in the box holds for all of them.
-                let in_box = ens.systems[b].npart_of_species(s);
-                let ideal = ens.systems[b].box_.volume() / (in_box + 1) as f64;
+                let density =
+                    ens.systems[b].npart_of_species(s) as f64 / ens.systems[b].box_.volume();
                 for _ in 0..inserts {
                     let position = ens.random_position(b);
                     let sys = &mut ens.systems[b];
                     let (_, u) = sys.epart(position, None, s, WalkMode::Auto);
                     let (dcoord, _) = sys.coordination_trial_insert(position);
                     sys.coordination_finish(false);
-                    weights += ideal * (-ens.beta * (u + dcoord + tail)).exp();
+                    weights += (-ens.beta * (u + dcoord + tail)).exp();
                 }
-                values.extend([weights, inserts as f64, inserts as f64 * ideal]);
+                values.extend([weights, inserts as f64, inserts as f64 * density]);
             }
             self.blocks[b].add(&values);
         }
@@ -126,15 +126,19 @@ mod tests {
         assert_eq!(t.names.len(), 1 + 2 * 3);
         assert_eq!(t.names[1], "mu_Ar_K");
         assert_eq!(t.rows(), 4, "a mean and a std row per box");
-        // Box 2 holds no xenon: its chemical potential stays finite.
-        assert!(t.columns[4..].iter().all(|c| c[2].is_finite()), "{t:?}");
+        // Box 2 holds no xenon: an excess, but no ideal part (Brick: ln 0).
+        assert!(t.columns[5][2].is_finite(), "{t:?}");
+        assert_eq!(
+            (t.columns[4][2], t.columns[6][2]),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY)
+        );
     }
 
     #[test]
     fn an_ideal_gas_has_no_excess_as_its_boxes_trade_particles() {
         // Hot and dilute: exp(-beta U) ~ 1, so the excess vanishes and
-        // mu = mu_ideal = -kT ln < V / (N + 1) >, also when the count of a
-        // box changes between samples (Gibbs) and when a box is empty.
+        // mu = mu_ideal = kT ln < N / V >, also when the count of a box
+        // changes between samples (Gibbs) and when a box is empty.
         // Half the samples hold 4 and 0 particles, half 1 and 3.
         let (v, kt) = (50.0f64.powi(3), 1.0e6);
         let mut a = ensemble(&[lj()], &[&[4], &[0]], 50.0, kt, 3);
@@ -146,7 +150,7 @@ mod tests {
         }
         let t = w.table(&a);
         for (row, n) in [(0, [4.0, 1.0]), (2, [0.0, 3.0])] {
-            let ideal = -kt * f64::midpoint(v / (n[0] + 1.0), v / (n[1] + 1.0)).ln();
+            let ideal = kt * f64::midpoint(n[0] / v, n[1] / v).ln();
             let (mu, excess) = (t.columns[1][row], t.columns[2][row]);
             assert!((t.columns[3][row] - ideal).abs() < 1e-9 * kt, "row {row}");
             assert!(excess.abs() < 1e-4 * kt, "row {row}: excess {excess}");

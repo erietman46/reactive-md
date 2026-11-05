@@ -4,7 +4,7 @@
 //! velocities of a molecular dynamics run (the Boltzmann distribution,
 //! the drift removed) live here too.
 
-use crate::moves::accept::accept;
+use crate::moves::accept::{accept, boltzmann_factor};
 use crate::potentials::{ForceField, Kick};
 use crate::random::standard_normal;
 use crate::system::{Ensemble, fixed_distance2};
@@ -95,9 +95,9 @@ impl Ensemble {
             }
         }
 
-        // Monte Carlo translation moves to remove initial overlaps.
-        // Note: like init.f, these moves are accepted with
-        // exp(-0.5*(Unew-Uold)) (temperature 2).
+        // Monte Carlo translation moves to remove initial overlaps, at
+        // the run temperature: init.f accepts with exp(-0.5*(Unew-Uold)),
+        // T* = 2 in its reduced units, but 2 K in the Kelvin energies here.
         for _ in 0..npart * 50 {
             let (isys, ipart) = self.select_particle();
 
@@ -116,7 +116,7 @@ impl Ensemble {
             let ((_, u_old), (_, u_new)) =
                 self.systems[isys].epart_old_new(old, new, ipart, species);
 
-            if accept(&mut self.rng, (-0.5 * (u_new - u_old)).exp()) {
+            if accept(&mut self.rng, boltzmann_factor(self.beta, u_old, u_new)) {
                 self.systems[isys].particles.get_mut(ipart).set_fixed(new);
                 self.systems[isys].note_accepted_move(ipart);
             }
@@ -304,7 +304,7 @@ mod tests {
     fn overlaps_are_reduced_by_the_equilibration_moves() {
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 42);
         s.init(&[32], None, None);
-        // After 50*Npart equilibration moves at effective temperature 2,
+        // After 50*Npart equilibration moves at the run temperature (1 K),
         // no two particles may sit on top of each other.
         for sys in &s.systems {
             for i in 0..sys.npart() {

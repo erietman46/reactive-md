@@ -34,10 +34,115 @@
 use crate::system::{System, dot, norm2};
 use crate::units;
 
+/// The column of the profile eHEX samples: the slab temperature.
+pub const PROFILE: &str = "temperature_K";
+
 /// The fewest particles of a slab eHEX exchanges heat with: the scaling
 /// about the centre of mass leaves a single particle no kinetic energy to
 /// scale (`K_rel = 0`).
 pub const MIN_SLAB_PARTICLES: usize = 2;
+
+/// The first half of the heat of an `eHEX` step (the paper's Eq. 19a),
+/// before the integration of the time step `dt` fs: `heat_rate dt / 2`
+/// (K/fs) into slab 0 and out of slab `sink` (`slabs`: the slab of every
+/// particle at the step's start), no position correction. `eHEX/a`
+/// (LAMMPS `fix ehex`) has no such half.
+///
+/// # Panics
+///
+/// As [`exchange`].
+pub fn start_step(sys: &mut System, slabs: &[usize], sink: usize, heat_rate: f64, dt: f64) {
+    let heat = 0.5 * heat_rate * dt;
+    exchange(sys, slabs, 0, heat, None, dt);
+    exchange(sys, slabs, sink, -heat, None, dt);
+}
+
+/// The heat after the integration of the time step `dt` fs (the
+/// paper's Eq. 19f) into slab 0 and out of slab `sink`: `eHEX`
+/// (`symmetric`) the second half, `eHEX/a` all of `heat_rate dt`; both
+/// with the position correction at the full rate (Eqs. 19g, 20).
+///
+/// # Panics
+///
+/// As [`exchange`].
+pub fn end_step(
+    sys: &mut System,
+    slabs: &[usize],
+    sink: usize,
+    heat_rate: f64,
+    symmetric: bool,
+    dt: f64,
+) {
+    let heat = if symmetric { 0.5 } else { 1.0 } * heat_rate * dt;
+    exchange(sys, slabs, 0, heat, Some(heat_rate), dt);
+    exchange(sys, slabs, sink, -heat, Some(-heat_rate), dt);
+}
+
+/// The terms of one slab at one step of the temperature profile, summed
+/// over the steps into `2 sum K / sum dof`: `n` particles of kinetic
+/// energy `kinetic` (Kelvin), mass `mass` and momentum `momentum`.
+/// `eHEX` (`symmetric`): the paper's Eq. 7, twice the kinetic energy
+/// relative to the slab's centre of mass and its `3 n - 3` degrees of
+/// freedom, exact also with the total momentum fixed. `eHEX/a`: twice
+/// all of it and `3 n`, the slab's centre-of-mass motion kept, as LAMMPS
+/// `ke/atom / (1.5 kB)` averaged by `fix ave/chunk` (a factor `1 - 1/N`
+/// below the box temperature, the total momentum being fixed).
+pub fn profile_terms(
+    n: f64,
+    kinetic: f64,
+    mass: f64,
+    momentum: [f64; 3],
+    symmetric: bool,
+) -> (f64, f64) {
+    if symmetric {
+        let vcm = momentum.map(|p| p / mass);
+        (
+            2.0 * (kinetic - units::kinetic_kelvin(mass, vcm)),
+            3.0 * n - 3.0,
+        )
+    } else {
+        (2.0 * kinetic, 3.0 * n)
+    }
+}
+
+/// The heat flux `heat_rate / (2 A)` through the area `area` (A^2), the
+/// temperature gradients of the two halves `slopes` (K/A: the first
+/// falls from the hot source, the second rises to it) and the thermal
+/// conductivity `J / |dT/dz|` in W/(m K), with their column names.
+pub fn result(heat_rate: f64, area: f64, slopes: (f64, f64)) -> (Vec<&'static str>, Vec<f64>) {
+    let (fall, rise) = slopes;
+    let gradient = 0.5 * (rise - fall);
+    let flux = heat_rate / (2.0 * area);
+    // Kelvin / (fs Angstrom^2) over Kelvin / Angstrom is kB / (fs
+    // Angstrom) in W / (m K).
+    let kappa = flux / gradient * units::KB / (units::FS * units::ANGSTROM);
+    (
+        vec![
+            "heat_flux_K_per_A2_fs",
+            "gradient_first_half_K_per_A",
+            "gradient_second_half_K_per_A",
+            "thermal_conductivity_W_per_m_K",
+        ],
+        vec![flux, fall, rise, kappa],
+    )
+}
+
+/// Bring the running energy of `sys` to its positions at an observed
+/// cycle: the correction moved them after the step's force pass (the
+/// next step keeps those forces, as LAMMPS `fix ehex`), so the running
+/// energy, virial and coordination are recounted, the forces left alone.
+pub fn observe(sys: &mut System) {
+    sys.recount_energy();
+}
+
+/// Close the run: the position correction follows the force pass of
+/// every step, so one more pass (on lists fresh for the corrected
+/// positions) makes the forces and the running energy of the final state
+/// match its positions.
+pub fn finish(sys: &mut System) {
+    sys.ensure_neighbor_list(sys.list_delta());
+    sys.compute_forces();
+}
 
 /// Check that slab `slab`, holding `n` particles, can exchange heat.
 ///

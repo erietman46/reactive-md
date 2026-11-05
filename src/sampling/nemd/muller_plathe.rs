@@ -2,6 +2,44 @@
 //! 1997, in the unequal-mass form of LAMMPS `fix viscosity`).
 
 use crate::system::System;
+use crate::units;
+
+/// The column of the profile Müller-Plathe samples: the slab's vx.
+pub const PROFILE: &str = "velocity_x_A_per_fs";
+
+/// The terms of one slab at one step of the vx profile, summed over the
+/// steps into the mass-weighted (barycentric) vx: the x momentum
+/// `momentum_x` (amu A/fs) over the mass `mass` (amu).
+pub fn profile_terms(mass: f64, momentum_x: f64) -> (f64, f64) {
+    (momentum_x, mass)
+}
+
+/// The momentum flux `P / (2 A t)` of the x momentum `exchanged` (amu
+/// A/fs) moved in `time` fs through the area `area` (A^2), the vx
+/// gradients of the two halves `slopes` (1/fs: the exchange drives vx up
+/// towards the sink in the first half, down in the second) and the shear
+/// viscosity `J / |dvx/dz|` in mPa s, with their column names.
+pub fn result(
+    exchanged: f64,
+    time: f64,
+    area: f64,
+    slopes: (f64, f64),
+) -> (Vec<&'static str>, Vec<f64>) {
+    let (rise, fall) = slopes;
+    let gradient = 0.5 * (rise - fall);
+    let flux = exchanged / (2.0 * area * time);
+    // amu / (Angstrom fs) in Pa s, reported in mPa s.
+    let eta = flux / gradient * units::AMU / (units::ANGSTROM * units::FS) * 1.0e3;
+    (
+        vec![
+            "momentum_flux_amu_per_A_fs2",
+            "gradient_first_half_per_fs",
+            "gradient_second_half_per_fs",
+            "viscosity_mPa_s",
+        ],
+        vec![flux, rise, fall, eta],
+    )
+}
 
 /// Exchange x momentum between the particle of slab `source` with the
 /// largest positive vx and the particle of slab `sink` with the most

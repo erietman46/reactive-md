@@ -150,9 +150,7 @@ impl Nemd {
         } = self.drive
         {
             let slabs = self.slabs(sys);
-            let heat = 0.5 * heat_rate * dt;
-            ehex::exchange(sys, &slabs, 0, heat, None, dt);
-            ehex::exchange(sys, &slabs, self.nslab / 2, -heat, None, dt);
+            ehex::start_step(sys, &slabs, self.nslab / 2, heat_rate, dt);
         }
     }
 
@@ -175,14 +173,7 @@ impl Nemd {
             NemdDrive::Ehex {
                 heat_rate,
                 symmetric,
-            } => {
-                // eHEX adds the second half here (Eq. 19f), eHEX/a all of
-                // it; both correct the positions with the full rate (Eqs.
-                // 19g, 20).
-                let heat = if symmetric { 0.5 } else { 1.0 } * heat_rate * dt;
-                ehex::exchange(sys, &slabs, 0, heat, Some(heat_rate), dt);
-                ehex::exchange(sys, &slabs, sink, -heat, Some(-heat_rate), dt);
-            }
+            } => ehex::end_step(sys, &slabs, sink, heat_rate, symmetric, dt),
         }
         self.time += dt;
         self.samples += 1;
@@ -196,12 +187,9 @@ impl Nemd {
         self.sample(sys, &slabs);
     }
 
-    /// Add the slabs of this step to the sums of the method's profile.
-    /// Müller-Plathe: the x momentum and the mass (vx, the viscosity).
-    /// `eHEX`: the paper's Eq. 7, twice the kinetic energy relative to
-    /// the slab's centre of mass at this step and its `3 n - 3` degrees of
-    /// freedom. `eHEX/a`: twice all of it and `3 n`, as LAMMPS `ke/atom /
-    /// (1.5 kB)` averaged by `fix ave/chunk`.
+    /// Add the slabs of this step to the sums of the method's profile:
+    /// [`muller_plathe::profile_terms`] (vx) or [`ehex::profile_terms`]
+    /// (the temperature).
     fn sample(&mut self, sys: &System, slabs: &[usize]) {
         // Per slab this step: particles, kinetic energy (K), mass and
         // momentum.
@@ -221,17 +209,10 @@ impl Nemd {
                 continue;
             }
             let (numerator, denominator) = match self.drive {
-                NemdDrive::MullerPlathe { .. } => (px, mass),
-                NemdDrive::Ehex {
-                    symmetric: true, ..
-                } => {
-                    let vcm = [px / mass, py / mass, pz / mass];
-                    let relative = kinetic - units::kinetic_kelvin(mass, vcm);
-                    (2.0 * relative, 3.0 * n - 3.0)
+                NemdDrive::MullerPlathe { .. } => muller_plathe::profile_terms(mass, px),
+                NemdDrive::Ehex { symmetric, .. } => {
+                    ehex::profile_terms(n, kinetic, mass, [px, py, pz], symmetric)
                 }
-                NemdDrive::Ehex {
-                    symmetric: false, ..
-                } => (2.0 * kinetic, 3.0 * n),
             };
             self.count[s] += n;
             self.numerator[s] += numerator;
@@ -269,37 +250,24 @@ impl Nemd {
     }
 
     /// Bring the running energy of `sys` to its positions at an observed
-    /// cycle: the eHEX correction moved them after the step's force pass
-    /// (the next step keeps those forces, as LAMMPS `fix ehex`), so the
-    /// running energy, virial and coordination are recounted, the forces
-    /// left alone. Müller-Plathe moves no position.
+    /// cycle (`ehex::observe`); Müller-Plathe moves no position.
     pub fn observe(&self, sys: &mut System) {
         if matches!(self.drive, NemdDrive::Ehex { .. }) {
-            sys.recount_energy();
+            ehex::observe(sys);
         }
     }
 
-    /// Close the run: the eHEX position correction follows the force
-    /// pass of every step, so one more pass (on lists fresh for the
-    /// corrected positions) makes the forces and the running energy of
-    /// the final state match its positions.
+    /// Close the run (`ehex::finish`); Müller-Plathe moves no position.
     pub fn finish(&self, sys: &mut System) {
         if matches!(self.drive, NemdDrive::Ehex { .. }) {
-            sys.ensure_neighbor_list(sys.list_delta());
-            sys.compute_forces();
+            ehex::finish(sys);
         }
     }
 
     /// The profile of the measured time steps per slab: the centre z,
-    /// the summed number of particles and the method's profile, summed
-    /// over the steps. Müller-Plathe: the mass-weighted (barycentric) vx.
-    /// eHEX: the kinetic temperature `2 sum K / sum dof` - `eHEX` the
-    /// paper's Eq. 7 (the kinetic energy relative to the slab's centre of
-    /// mass over `3 n - 3`, exact also with the total momentum fixed),
-    /// `eHEX/a` all of it over `3 n`, the slab's centre-of-mass motion
-    /// kept, as LAMMPS `ke/atom` averaged by `fix ave/chunk` (a factor
-    /// `1 - 1/N` below the box temperature, the total momentum being
-    /// fixed).
+    /// the summed number of particles and the method's profile (the
+    /// summed numerator over the summed denominator of its
+    /// `profile_terms`): vx (Müller-Plathe) or the temperature (eHEX).
     fn profile(&self, lz: f64) -> Vec<[f64; 3]> {
         (0..self.nslab)
             .map(|s| {
@@ -320,51 +288,17 @@ impl Nemd {
         (half(1..sink), half(sink + 1..self.nslab))
     }
 
-    /// The flux and the gradients of the two halves in the internal
-    /// units (amu, Angstrom, fs, Kelvin) and the transport coefficient
-    /// in mPa s or W/(m K), with their column names.
+    /// The flux, the gradients of the two halves and the transport
+    /// coefficient of the method ([`muller_plathe::result`],
+    /// [`ehex::result`]), with their column names.
     fn result(&self, sys: &System) -> (Vec<&'static str>, Vec<f64>) {
         let [lx, ly, lz] = sys.box_.length();
-        let area = lx * ly;
-        let profile = self.profile(lz);
+        let slopes = self.slopes(&self.profile(lz));
         match self.drive {
             NemdDrive::MullerPlathe { .. } => {
-                // The exchange drives vx up in the sink half way and down
-                // in the source: the first half rises, the second falls.
-                let (rise, fall) = self.slopes(&profile);
-                let gradient = 0.5 * (rise - fall);
-                let flux = self.exchanged / (2.0 * area * self.time);
-                // amu / (Angstrom fs) in Pa s, reported in mPa s.
-                let eta = flux / gradient * units::AMU / (units::ANGSTROM * units::FS) * 1.0e3;
-                (
-                    vec![
-                        "momentum_flux_amu_per_A_fs2",
-                        "gradient_first_half_per_fs",
-                        "gradient_second_half_per_fs",
-                        "viscosity_mPa_s",
-                    ],
-                    vec![flux, rise, fall, eta],
-                )
+                muller_plathe::result(self.exchanged, self.time, lx * ly, slopes)
             }
-            NemdDrive::Ehex { heat_rate, .. } => {
-                // Hot source, cold sink: the first half falls, the second
-                // rises.
-                let (fall, rise) = self.slopes(&profile);
-                let gradient = 0.5 * (rise - fall);
-                let flux = heat_rate / (2.0 * area);
-                // Kelvin / (fs Angstrom^2) over Kelvin / Angstrom is
-                // kB / (fs Angstrom) in W / (m K).
-                let kappa = flux / gradient * units::KB / (units::FS * units::ANGSTROM);
-                (
-                    vec![
-                        "heat_flux_K_per_A2_fs",
-                        "gradient_first_half_K_per_A",
-                        "gradient_second_half_K_per_A",
-                        "thermal_conductivity_W_per_m_K",
-                    ],
-                    vec![flux, fall, rise, kappa],
-                )
-            }
+            NemdDrive::Ehex { heat_rate, .. } => ehex::result(heat_rate, lx * ly, slopes),
         }
     }
 
@@ -375,8 +309,8 @@ impl Nemd {
     /// coefficient).
     pub fn tables(&self, sys: &System) -> Vec<(&'static str, Table)> {
         let value = match self.drive {
-            NemdDrive::MullerPlathe { .. } => "velocity_x_A_per_fs",
-            NemdDrive::Ehex { .. } => "temperature_K",
+            NemdDrive::MullerPlathe { .. } => muller_plathe::PROFILE,
+            NemdDrive::Ehex { .. } => ehex::PROFILE,
         };
         let mut profile = Table::new(&["slab", "z_A", "particles", value], &["slab"]);
         let samples = self.samples.max(1) as f64;

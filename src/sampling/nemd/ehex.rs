@@ -7,7 +7,14 @@
 //! | heat before the integration (19a) | `dQ / 2` | none | none | `dQ / 2` | none |
 //! | heat after the integration (19f) | `dQ / 2` | `dQ` | `dQ` (`end_of_step`) | `dQ / 2` | `dQ` |
 //! | position correction (19g, Eq. 20, full rate F) | with 19f | with 19f | with the rescale | with 19f | with 19f |
+//! | kinetic energy the rescale scales | `K_rel` | `K_rel` | `K_rel` (`Kr`) | `K_rel` | `K_rel` |
 //! | slab temperature | Eq. 7: `2 K_rel / (3n - 3)` | Eq. 7 | none (the user's `compute`) | Eq. 7 | `2 K / (3n)`, as `ke/atom` averaged by `ave/chunk` |
+//! | box temperature | - | - | `3N - 3` (`thermo temp`) | `3N - 3` | `3N - 3` |
+//!
+//! `K_rel` is the kinetic energy relative to the slab's centre of mass
+//! (`3n - 3` degrees of freedom). Every version rescales it, LAMMPS
+//! included; the `3n - 3` of Eq. 7 enters only the measured profile,
+//! which `fix ehex` leaves to the user's `compute`.
 //!
 //! LAMMPS `fix ehex` (its header: "the asymmetric version ... eHEX/a")
 //! is eHEX/a; `fix heat` is HEX/a, the same rescale without the

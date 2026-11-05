@@ -317,10 +317,16 @@ through both halves of the (periodic) box. Exactly one method block:
   | heat before the integration (19a) | `dQ/2` | none | none | `dQ/2` | none |
   | heat after the integration (19f) | `dQ/2` | `dQ` | `dQ` (`end_of_step`) | `dQ/2` | `dQ` |
   | position correction (19g, full rate) | yes | yes | yes (`hex` keyword: off) | yes | yes |
-  | slab temperature | Eq. 7: `2 K_rel / (3n - 3)` | Eq. 7 | none: the user's `compute` | Eq. 7 | `2 K / (3n)` |
+  | kinetic energy the rescale scales | `K_rel` | `K_rel` | `K_rel` (`Kr`) | `K_rel` | `K_rel` |
+  | slab temperature | Eq. 7: `2 K_rel / (3n - 3)` | Eq. 7 | none: the user's `compute` (`ke/atom` averaged by `ave/chunk` gives `2 K / (3n)`) | Eq. 7 | `2 K / (3n)` |
+  | box temperature | - | - | `3N - 3` (`thermo temp`) | `3N - 3` | `3N - 3` |
 
   `K_rel` is the kinetic energy relative to the slab's centre of mass
-  at each step, `K` all of it. LAMMPS `fix ehex` states that it is
+  at each step (its `3n - 3` degrees of freedom), `K` all of it. Every
+  version rescales `K_rel`, LAMMPS included; the `3n - 3` of the paper's
+  Eq. 7 enters only the measured profile, which `fix ehex` leaves to the
+  user (`ke/atom` per particle is the `3n` of `eHEX/a`; the difference
+  is a factor `1 - 1/N`, 0.2% for N = 500). LAMMPS `fix ehex` states that it is
   eHEX/a; LAMMPS `fix heat` is HEX/a (the same rescale, no correction).
   Two half rescales with no integration between them are one full
   rescale, so `eHEX` follows the `eHEX/a` trajectory shifted by half a

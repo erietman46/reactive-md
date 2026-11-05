@@ -4,9 +4,11 @@
 //! over all boxes (the FORTRAN `Do I=1,Npart`).
 //!
 //! With `N` the particles of the species in the box and `dU` the energy
-//! of a test particle, the chemical potential takes the weights of
+//! of a test particle, the weight of an insertion is `exp(-beta dU)`
+//! and every sample has weight 1 (Brick's `Myweight = exp(-W)` without a
+//! fractional molecule). The chemical potential takes these weights of
 //! Brick-CFCMC (the ideal part of its CFC chemical potential,
-//! `finish_simulation.f`, and the unweighted insertions of
+//! `finish_simulation.f`, and the insertions of
 //! `chemicalpotential_insertion.f`), in NVT, NPT and Gibbs alike:
 //!
 //! ```text
@@ -25,8 +27,9 @@ use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 
 /// The block sums of the Widom insertions, per box. The values of a
-/// sample, per species and summed over its insertions: `exp(-beta U)`,
-/// the number of insertions and `N_s / V` (the ideal-gas part).
+/// sample, per species and summed over its insertions: the weights
+/// `exp(-beta dU)`, the number of insertions and `N_s / V` (the
+/// ideal-gas part).
 pub struct Widom {
     blocks: Vec<Blocks>,
 }
@@ -116,7 +119,7 @@ mod tests {
         let mut ens = ensemble(&[argon(), xenon()], &[&[3, 1], &[2, 0]], 20.0, 200.0, 3);
         let mut w = Widom::new(&ens);
         w.sample(&mut ens);
-        // Per box and species: weights, insertions and ideal weights.
+        // Per box and species: weights, insertions and densities.
         for blocks in &w.blocks {
             let sums = blocks.total().1;
             assert_eq!((sums[1], sums[4]), (5.0, 1.0), "insertions");

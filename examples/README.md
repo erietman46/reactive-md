@@ -32,7 +32,7 @@ final coordinates and the stdout report (see the
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
 | [md-nvt-diffusion.json](md-nvt-diffusion.json) | MD NVT | self-diffusion and Onsager coefficients of an argon-xenon mixture (`Sampling.Diffusion`) |
 | [nemd-viscosity.json](nemd-viscosity.json) | MD NVE | the shear viscosity of an argon-xenon liquid by reverse NEMD (Müller-Plathe) |
-| [nemd-tconductivity.json](nemd-tconductivity.json) | MD NVE | its thermal conductivity by reverse NEMD (eHEX) |
+| [nemd-tconductivity.json](nemd-tconductivity.json) | MD NVE | its thermal conductivity by reverse NEMD (eHEX/a, as LAMMPS `fix ehex`; `eHEX` for the paper's version) |
 
 `fortran-comparison/` holds the cases of `benches/fortran_comparison.rs`
 (NVT, NPT and Gibbs argon against the FORTRAN code in

@@ -370,6 +370,11 @@ impl Dynamics {
     /// the equilibration's sample aside).
     fn cycle(&mut self, ens: &mut Ensemble, input: &SimulationInput, cycle: usize) {
         let (dt, thermostat) = self.stage_settings(input, cycle);
+        // eHEX (the paper's version) adds half its heat before the
+        // integration; the other methods act after it only.
+        if let Some(nemd) = &self.nemd {
+            nemd.start_step(&mut ens.systems[0], dt);
+        }
         md_step(ens, dt, thermostat);
         if let Some(nemd) = &mut self.nemd {
             nemd.step(&mut ens.systems[0], dt, cycle);

@@ -19,8 +19,9 @@ Carlo moves. The same integrator drives the hybrid
 Monte Carlo/molecular dynamics move (`HybridMC`) of every
 Monte Carlo ensemble. On top of NVE it runs reverse non-equilibrium
 molecular dynamics (`Nemd`): the shear viscosity by the momentum
-exchange of Müller-Plathe and the thermal conductivity by the enhanced
-heat exchange (eHEX), as LAMMPS `fix viscosity` and `fix ehex`. Equilibrium
+exchange of Müller-Plathe (as LAMMPS `fix viscosity`) and the thermal
+conductivity by the enhanced heat exchange, as in its paper (`eHEX`) or
+as LAMMPS `fix ehex` (`eHEX/a`). Equilibrium
 NVE and NVT runs sample the mean squared displacements of
 self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
@@ -282,7 +283,8 @@ Carlo moves update the coordination numbers and the penalty energy.
 ### NEMD
 
 `"Nemd": { "NumberOfSlabs": 20, "MullerPlathe": { "ExchangeFrequency": 20 } }`
-(or `"eHEX": { "HeatRate": 0.5 }` in place of the `MullerPlathe` block)
+(or `"eHEX": { "HeatRate": 0.5 }` or `"eHEX/a": { "HeatRate": 0.5 }` in
+place of the `MullerPlathe` block)
 in a `Systems` entry cuts that box into slabs along z, slab 0 the source
 and slab `NumberOfSlabs / 2` the sink, and drives a flux between them
 through both halves of the (periodic) box. Exactly one method block:
@@ -291,7 +293,8 @@ through both halves of the (periodic) box. Exactly one method block:
 |-----|---------|---------|
 | `NumberOfSlabs` | 20 | even, at least 6 |
 | `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
-| `eHEX.HeatRate` | required | the thermal conductivity: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
+| `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
+| `eHEX/a.HeatRate` | required | the same with eHEX/a, as LAMMPS `fix ehex` |
 
 - **Müller-Plathe** (J. Chem. Phys. 106, 6082, 1997): every
   `ExchangeFrequency` steps the particle of the source with the largest
@@ -299,11 +302,32 @@ through both halves of the (periodic) box. Exactly one method block:
   exchange x momentum as an elastic collision, `v' = 2 v_cm - v` (exact
   for unequal masses). `eta = J / |dvx/dz|` with the momentum flux
   `J = P / (2 A t)` (P the momentum moved, A = Lx Ly).
-- **eHEX** (Wirnsberger, Frenkel and Dellago, J. Chem. Phys. 143,
-  124104, 2015): every step the velocities of the source are scaled
-  about their centre of mass to add `HeatRate dt`, those of the sink to
-  remove it, with the position correction that removes the energy drift
-  of plain HEX. `kappa = J / |dT/dz|` with `J = HeatRate / (2 A)`.
+- **eHEX and eHEX/a** (Wirnsberger, Frenkel and Dellago, J. Chem.
+  Phys. 143, 124104, 2015; arXiv:1507.07081): every step the velocities
+  of the source are scaled about their centre of mass to add `dQ =
+  HeatRate dt`, those of the sink to remove it (`v -> v_cm + xi (v -
+  v_cm)`, `xi^2 = 1 + dQ / K_rel`, Eqs. 2-3), followed by the position
+  correction `r -= dt^3 eps` (Eq. 20) that removes the energy drift of
+  plain HEX. `kappa = J / |dT/dz|` with `J = HeatRate / (2 A)`. The two
+  versions differ in when the heat is added and in the slab
+  temperature:
+
+  | | paper eHEX (Eq. 19) | paper eHEX/a | LAMMPS `fix ehex` | ours `eHEX` | ours `eHEX/a` |
+  |---|---|---|---|---|---|
+  | heat before the integration (19a) | `dQ/2` | none | none | `dQ/2` | none |
+  | heat after the integration (19f) | `dQ/2` | `dQ` | `dQ` (`end_of_step`) | `dQ/2` | `dQ` |
+  | position correction (19g, full rate) | yes | yes | yes (`hex` keyword: off) | yes | yes |
+  | slab temperature | Eq. 7: `2 K_rel / (3n - 3)` | Eq. 7 | none: the user's `compute` | Eq. 7 | `2 K / (3n)` |
+
+  `K_rel` is the kinetic energy relative to the slab's centre of mass
+  at each step, `K` all of it. LAMMPS `fix ehex` states that it is
+  eHEX/a; LAMMPS `fix heat` is HEX/a (the same rescale, no correction).
+  Two half rescales with no integration between them are one full
+  rescale, so `eHEX` follows the `eHEX/a` trajectory shifted by half a
+  heat supply (a test checks this to 1e-9 A): the same heat flow, a
+  sample at the end of a step sees the source after `dQ/2` (eHEX) or
+  `dQ` (eHEX/a). The paper finds both conserve the energy (at least
+  500 and 450 times better than HEX and HEX/a, its Fig. 3).
 
 The method acts in every cycle: the equilibration builds the steady
 state (`NumberOfEquilibrationCycles` long enough for the profile to
@@ -312,9 +336,14 @@ momentum, so the mean temperature is the one the production starts
 with: set it with `MolecularDynamics.EquilibrationThermostat`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes; vx is the
-mass-weighted (barycentric) velocity of a slab, T its kinetic
-temperature `2 K / (3 n)` with the slab's flow included, as LAMMPS
-`fix ave/chunk temp` computes it. The box must be longer along z than along
+mass-weighted (barycentric) velocity of a slab. T is its kinetic
+temperature summed over the steps, `2 sum K / sum dof`: with `eHEX` the
+paper's Eq. 7 (the kinetic energy relative to the slab's centre of mass
+at each step, `3n - 3` degrees of freedom), exact also with the total
+momentum fixed; with `eHEX/a` and Müller-Plathe all of it over `3n`, the
+slab's flow included, as LAMMPS `ke/atom / (1.5 kB)` averaged by `fix
+ave/chunk` (the total momentum being fixed, a factor `1 - 1/N` below
+the box temperature, 0.2% for N = 500). The box must be longer along z than along
 x and y (`BoxLengths`, or the box of the restart file): a cubic box
 stops with `Error Nemd !!!` (LAMMPS uses Lz = 2 Lx = 2 Ly).
 
@@ -652,16 +681,19 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   energy drifts from its start by more than kT per particle has blown
   up (far too large a time step) and stops with `Error TimeStep !!!`;
   the check runs at the observed cycles.
-- **NEMD.** The method acts once per production time step, after the
-  integrator (as LAMMPS applies `fix viscosity` and `fix ehex` at the
-  end of a step); the profile is sampled after it. The eHEX position
+- **NEMD.** Müller-Plathe and `eHEX/a` act once per time step, after
+  the integrator (as LAMMPS applies `fix viscosity` and `fix ehex` at
+  the end of a step); `eHEX` adds half its heat before the integrator
+  as well (the paper's Eq. 19a, no correction there). The profile is
+  sampled after the step. The eHEX position
   correction moves particles by O(dt^3) after the step's force pass,
   which the next step's pass absorbs (the run's last step gets one
   extra pass); an observed cycle recounts the energy of the corrected
   positions, the forces left alone. eHEX needs at least two particles
   in the source and the sink slab, checked at the start and at every
-  exchange. Validated against LAMMPS 29Aug2024 on the LJ fluid
-  (`runs/NEMD` on hal: same system, run lengths and estimator).
+  exchange. `eHEX/a` was validated against LAMMPS 29Aug2024 `fix
+  ehex` on the LJ fluid (`runs/NEMD` on hal: same system, run lengths
+  and estimator).
 - **Hybrid move.** Fresh Boltzmann velocities every trial make the
   proposal symmetric, so the rule is plain Metropolis on the total
   energy, `exp(-beta (H_new - H_old))`. RASPA3's `hybridmc.cpp` uses

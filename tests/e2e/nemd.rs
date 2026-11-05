@@ -21,6 +21,12 @@ fn nemd_runs_write_their_profile_and_result() {
             3,
             "thermal_conductivity_W_per_m_K",
         ),
+        (
+            "eHEX/a",
+            json!({ "NumberOfSlabs": 6, "eHEX/a": { "HeatRate": 5.0 } }),
+            3,
+            "thermal_conductivity_W_per_m_K",
+        ),
     ] {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
             "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,
@@ -29,7 +35,10 @@ fn nemd_runs_write_their_profile_and_result() {
             "Output": { "Trajectory": null },
             "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Translation": null, "Nemd": settings } ],
             "Components": [ { "CreateNumberOfMolecules": 216 } ] });
-        let r = run(&format!("nemd_{method}"), &input(BASE, &patch));
+        let r = run(
+            &format!("nemd_{}", method.replace('/', "_")),
+            &input(BASE, &patch),
+        );
         // The thermostat held the second half of the equilibration at
         // the target temperature.
         let (header, rows) = r.csv("samples.equilibration.csv");
@@ -58,7 +67,7 @@ fn nemd_runs_write_their_profile_and_result() {
         // Müller-Plathe: the sink is the fastest along x, the source the
         // slowest.
         let (source, sink) = (profile[0][column], profile[3][column]);
-        if method == "eHEX" {
+        if method.starts_with("eHEX") {
             assert!(source > sink + 5.0, "T {source} -> {sink}");
         } else {
             assert!(sink > source, "vx {source} -> {sink}");

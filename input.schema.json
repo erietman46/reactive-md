@@ -452,7 +452,7 @@
       "additionalProperties": false
     },
     "NemdInput": {
-      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe` or\n`eHEX`.",
+      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,\n`eHEX` or `eHEX/a`.",
       "type": "object",
       "properties": {
         "MullerPlathe": {
@@ -474,7 +474,18 @@
           "minimum": 0
         },
         "eHEX": {
-          "description": "The enhanced heat exchange: the thermal conductivity (heat\nexchanged, the temperature gradient along z).",
+          "description": "The enhanced heat exchange as in the paper (Wirnsberger et al.\n2015, Eq. 19): the thermal conductivity, half the heat before the\nintegration and half after, the slab temperature of its Eq. 7.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EhexInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eHEX/a": {
+          "description": "eHEX/a, as LAMMPS `fix ehex`: the thermal conductivity, all the\nheat after the integration, the slab temperature `2 K / (3 n)`.",
           "anyOf": [
             {
               "$ref": "#/$defs/EhexInput"

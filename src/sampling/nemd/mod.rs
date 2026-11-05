@@ -9,13 +9,16 @@
 //!   `N/2` with the most negative vx exchange their x momentum as an
 //!   elastic collision (exact for unequal masses). The imposed momentum
 //!   flux `J = P / (2 A t)` builds a vx(z) profile; `eta = J / |dvx/dz|`.
-//! - **Thermal conductivity, eHEX** (`ehex.rs`; LAMMPS `fix ehex`,
-//!   Wirnsberger et al., J. Chem. Phys. 143, 124104, 2015): every time
-//!   step the velocities of slab 0 are scaled about their centre of
-//!   mass to add `HeatRate * dt`, those of slab `N/2` to remove it, with
-//!   the position correction that removes the energy drift of plain HEX.
-//!   The imposed heat flux `J = HeatRate / (2 A)` builds a T(z) profile;
-//!   `kappa = J / |dT/dz|`.
+//! - **Thermal conductivity, eHEX** (`ehex.rs`; Wirnsberger et al.,
+//!   J. Chem. Phys. 143, 124104, 2015): every time step the velocities
+//!   of slab 0 are scaled about their centre of mass to add `HeatRate *
+//!   dt`, those of slab `N/2` to remove it, with the position correction
+//!   that removes the energy drift of plain HEX. `eHEX` is the paper's
+//!   version: half the heat before the integration, half after (Eq. 19),
+//!   the slab temperature of its Eq. 7. `eHEX/a` is LAMMPS `fix ehex`:
+//!   all the heat after the integration, the slab temperature `2 K /
+//!   (3 n)`. The imposed heat flux `J = HeatRate / (2 A)` builds a T(z)
+//!   profile; `kappa = J / |dT/dz|`.
 //!
 //! Both conserve the total energy and momentum: the mean temperature is
 //! the one the run brings into the production (`EquilibrationThermostat`
@@ -45,6 +48,11 @@ pub enum NemdDrive {
         /// The heat added to slab 0 and removed from slab `N/2` in
         /// Kelvin / fs.
         heat_rate: f64,
+        /// `true`: eHEX as in the paper (half the heat before the
+        /// integration, half after; the slab temperature of Eq. 7).
+        /// `false`: eHEX/a as LAMMPS `fix ehex` (all the heat after;
+        /// the slab temperature `2 K / (3 n)`).
+        symmetric: bool,
     },
 }
 
@@ -60,10 +68,12 @@ pub struct Nemd {
     /// The measured time steps.
     samples: usize,
     /// Per slab, summed over the measured time steps: the particles, the
-    /// kinetic energy in Kelvin, the mass in amu and the x momentum in
-    /// amu Angstrom / fs.
+    /// kinetic energy in Kelvin (`eHEX`: relative to the slab's centre
+    /// of mass at each step) and its degrees of freedom, the mass in amu
+    /// and the x momentum in amu Angstrom / fs.
     count: Vec<f64>,
     kinetic: Vec<f64>,
+    dof: Vec<f64>,
     mass: Vec<f64>,
     momentum_x: Vec<f64>,
 }
@@ -112,6 +122,7 @@ impl Nemd {
             samples: 0,
             count: vec![0.0; nslab],
             kinetic: vec![0.0; nslab],
+            dof: vec![0.0; nslab],
             mass: vec![0.0; nslab],
             momentum_x: vec![0.0; nslab],
         }
@@ -124,6 +135,28 @@ impl Nemd {
             .iter()
             .map(|p| slab_of(p.position()[2], lz, self.nslab))
             .collect()
+    }
+
+    /// The first half of the heat of a step of `eHEX` (the paper's Eq.
+    /// 19a), before the integration of the time step `dt` fs: the slabs
+    /// of the positions at the step's start, no position correction.
+    /// `eHEX/a` (LAMMPS `fix ehex`) and Müller-Plathe act after the
+    /// integration only.
+    ///
+    /// # Panics
+    ///
+    /// As `ehex::exchange`.
+    pub fn start_step(&self, sys: &mut System, dt: f64) {
+        if let NemdDrive::Ehex {
+            heat_rate,
+            symmetric: true,
+        } = self.drive
+        {
+            let slabs = self.slabs(sys);
+            let heat = 0.5 * heat_rate * dt;
+            ehex::exchange(sys, &slabs, 0, heat, None, dt);
+            ehex::exchange(sys, &slabs, self.nslab / 2, -heat, None, dt);
+        }
     }
 
     /// Apply the method after the time step `dt` fs of cycle `cycle`
@@ -142,9 +175,16 @@ impl Nemd {
                     self.exchanged += muller_plathe::exchange(sys, &slabs, 0, sink);
                 }
             }
-            NemdDrive::Ehex { heat_rate } => {
-                ehex::exchange(sys, &slabs, 0, heat_rate, dt);
-                ehex::exchange(sys, &slabs, sink, -heat_rate, dt);
+            NemdDrive::Ehex {
+                heat_rate,
+                symmetric,
+            } => {
+                // eHEX adds the second half here (Eq. 19f), eHEX/a all of
+                // it; both correct the positions with the full rate (Eqs.
+                // 19g, 20).
+                let heat = if symmetric { 0.5 } else { 1.0 } * heat_rate * dt;
+                ehex::exchange(sys, &slabs, 0, heat, Some(heat_rate), dt);
+                ehex::exchange(sys, &slabs, sink, -heat, Some(-heat_rate), dt);
             }
         }
         self.time += dt;
@@ -156,11 +196,50 @@ impl Nemd {
             NemdDrive::MullerPlathe { .. } => slabs,
             NemdDrive::Ehex { .. } => self.slabs(sys),
         };
-        for (p, s) in sys.particles.iter().zip(slabs) {
-            self.count[s] += 1.0;
-            self.kinetic[s] += units::kinetic_kelvin(p.mass(), p.velocity());
-            self.mass[s] += p.mass();
-            self.momentum_x[s] += p.mass() * p.velocity()[0];
+        self.sample(sys, &slabs);
+    }
+
+    /// Add the slabs of this step to the profile sums. `eHEX` takes the
+    /// paper's Eq. 7: the kinetic energy relative to the slab's centre of
+    /// mass at this step over `3 n - 3` degrees of freedom. `eHEX/a` and
+    /// Müller-Plathe take all of it over `3 n`, as LAMMPS `ke/atom /
+    /// (1.5 kB)` averaged by `fix ave/chunk`.
+    fn sample(&mut self, sys: &System, slabs: &[usize]) {
+        // Per slab this step: particles, kinetic energy (K), mass and
+        // momentum.
+        let mut now = vec![[0.0; 6]; self.nslab];
+        for (p, &s) in sys.particles.iter().zip(slabs) {
+            let (m, v) = (p.mass(), p.velocity());
+            let slab = &mut now[s];
+            slab[0] += 1.0;
+            slab[1] += units::kinetic_kelvin(m, v);
+            slab[2] += m;
+            for k in 0..3 {
+                slab[3 + k] += m * v[k];
+            }
+        }
+        let relative = matches!(
+            self.drive,
+            NemdDrive::Ehex {
+                symmetric: true,
+                ..
+            }
+        );
+        for (s, &[n, kinetic, mass, px, py, pz]) in now.iter().enumerate() {
+            if n < 1.0 {
+                continue;
+            }
+            self.count[s] += n;
+            self.mass[s] += mass;
+            self.momentum_x[s] += px;
+            if relative {
+                let vcm = [px / mass, py / mass, pz / mass];
+                self.kinetic[s] += kinetic - units::kinetic_kelvin(mass, vcm);
+                self.dof[s] += 3.0 * n - 3.0;
+            } else {
+                self.kinetic[s] += kinetic;
+                self.dof[s] += 3.0 * n;
+            }
         }
     }
 
@@ -216,17 +295,20 @@ impl Nemd {
     }
 
     /// The profile of the measured time steps per slab: the centre z,
-    /// the mean number of particles, the kinetic temperature
-    /// `2 K / (3 n)` and the mass-weighted (barycentric) vx. The
-    /// temperature keeps the slab's centre-of-mass motion and all `3 n`
-    /// degrees of freedom, as LAMMPS `fix ave/chunk temp` (`adof = 3`,
-    /// `cdof = 0`); the vx of the Müller-Plathe flow adds `m vx^2 / 3`
-    /// per particle.
+    /// the mean number of particles, the kinetic temperature `2 sum K /
+    /// sum dof` (summed over the steps) and the mass-weighted
+    /// (barycentric) vx. `eHEX`: the paper's Eq. 7, the kinetic energy
+    /// relative to the slab's centre of mass over `3 n - 3`, exact also
+    /// with the total momentum fixed. `eHEX/a` and Müller-Plathe: all of
+    /// it over `3 n`, the slab's centre-of-mass motion kept, as LAMMPS
+    /// `ke/atom` averaged by `fix ave/chunk` (a factor `1 - 1/N` below
+    /// the box temperature, the total momentum being fixed); the vx of
+    /// the Müller-Plathe flow adds `m vx^2 / 3` per particle.
     fn profile(&self, lz: f64) -> Vec<[f64; 4]> {
         (0..self.nslab)
             .map(|s| {
                 let z = (s as f64 + 0.5) * lz / self.nslab as f64;
-                let temperature = 2.0 * self.kinetic[s] / (3.0 * self.count[s]);
+                let temperature = 2.0 * self.kinetic[s] / self.dof[s];
                 let vx = self.momentum_x[s] / self.mass[s];
                 [z, self.count[s], temperature, vx]
             })
@@ -271,7 +353,7 @@ impl Nemd {
                     vec![flux, rise, fall, eta],
                 )
             }
-            NemdDrive::Ehex { heat_rate } => {
+            NemdDrive::Ehex { heat_rate, .. } => {
                 // Hot source, cold sink: the first half falls, the second
                 // rises.
                 let (fall, rise) = self.slopes(&profile, 2);
@@ -332,7 +414,14 @@ mod tests {
             NemdDrive::MullerPlathe {
                 exchange_frequency: 5,
             },
-            NemdDrive::Ehex { heat_rate: 2.0 },
+            NemdDrive::Ehex {
+                heat_rate: 20.0,
+                symmetric: true,
+            },
+            NemdDrive::Ehex {
+                heat_rate: 20.0,
+                symmetric: false,
+            },
         ] {
             let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 120.0, 5);
             jitter(&mut ens, &mut Mt::new(9), 0.5);
@@ -342,6 +431,7 @@ mod tests {
             let mut nemd = Nemd::new(drive, 6);
             let h0 = sys.total_energy();
             for cycle in 1..=3000 {
+                nemd.start_step(sys, 2.0);
                 sys.nve_verlet_step(2.0);
                 if cycle == 501 {
                     // The steady state is built: measure from here.
@@ -351,8 +441,9 @@ mod tests {
             }
             // Both exchange energy between two slabs, never with the
             // outside: the total stays within the integration error
-            // (0.01 kT per particle), far below the 12000 K eHEX moves
-            // each way here.
+            // (0.01 kT per particle), far below the 120000 K eHEX and
+            // eHEX/a move each way here (20 K/fs: a gradient well above
+            // the noise of 256 particles at about 450 K).
             let h1 = sys.total_energy();
             assert!(
                 (h1 - h0).abs() < 1e-2 * sys.npart() as f64 * 120.0,
@@ -374,6 +465,55 @@ mod tests {
     }
 
     #[test]
+    fn ehex_is_ehex_a_shifted_by_half_a_heat_supply() {
+        // Two half rescales with no integration between them are one full
+        // rescale, and the correction sits between them with the same
+        // velocities and rate: after the first half of the next step, eHEX
+        // holds the state eHEX/a ends its step with.
+        use crate::system::testing::{argon, ensemble, jitter};
+        use rand_mt::Mt;
+        let run = |symmetric: bool| {
+            let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 120.0, 5);
+            jitter(&mut ens, &mut Mt::new(9), 0.5);
+            ens.init_velocities();
+            let sys = &mut ens.systems[0];
+            sys.compute_forces();
+            let nemd = Nemd::new(
+                NemdDrive::Ehex {
+                    heat_rate: 2.0,
+                    symmetric,
+                },
+                6,
+            );
+            // Both start with half a supply, 0.5 * 2 K/fs * 2 fs: eHEX's
+            // first half of step 1, eHEX/a's end of the step before.
+            let slabs = nemd.slabs(sys);
+            ehex::exchange(sys, &slabs, 0, 2.0, None, 2.0);
+            ehex::exchange(sys, &slabs, 3, -2.0, None, 2.0);
+            let mut nemd = nemd;
+            for cycle in 1..=100 {
+                if cycle > 1 {
+                    nemd.start_step(sys, 2.0);
+                }
+                sys.nve_verlet_step(2.0);
+                nemd.step(sys, 2.0, cycle);
+            }
+            nemd.start_step(sys, 2.0);
+            sys.particles
+                .iter()
+                .map(|p| (p.position(), p.velocity()))
+                .collect::<Vec<_>>()
+        };
+        let (paper, lammps) = (run(true), run(false));
+        for ((x, v), (y, w)) in paper.iter().zip(&lammps) {
+            for k in 0..3 {
+                assert!((x[k] - y[k]).abs() < 1e-9, "{x:?} vs {y:?}");
+                assert!((v[k] - w[k]).abs() < 1e-12, "{v:?} vs {w:?}");
+            }
+        }
+    }
+
+    #[test]
     fn an_observed_ehex_state_has_the_energy_of_its_positions() {
         // The eHEX correction moves the positions after the step's force
         // pass: the running energy is that of the positions before it
@@ -386,8 +526,15 @@ mod tests {
         let sys = &mut ens.systems[0];
         sys.md_skin = Some(crate::neighbors::MD_SKIN);
         sys.compute_forces();
-        let mut nemd = Nemd::new(NemdDrive::Ehex { heat_rate: 2.0 }, 6);
+        let mut nemd = Nemd::new(
+            NemdDrive::Ehex {
+                heat_rate: 2.0,
+                symmetric: true,
+            },
+            6,
+        );
         for cycle in 1..=200 {
+            nemd.start_step(sys, 2.0);
             sys.nve_verlet_step(2.0);
             nemd.step(sys, 2.0, cycle);
         }
@@ -414,7 +561,13 @@ mod tests {
             6,
         )
         .check_slabs(&ens.systems[0]);
-        let ehex = Nemd::new(NemdDrive::Ehex { heat_rate: 1.0 }, 6);
+        let ehex = Nemd::new(
+            NemdDrive::Ehex {
+                heat_rate: 1.0,
+                symmetric: false,
+            },
+            6,
+        );
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ehex.check_slabs(&ens.systems[0]);
         }));
@@ -424,6 +577,42 @@ mod tests {
             message.starts_with("Error eHEX !!! Slab 0 holds 0 particle(s)"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn ehex_takes_the_temperature_of_eq_7_and_ehex_a_all_the_motion() {
+        // Every particle at the same velocity: the slabs only drift. The
+        // paper's Eq. 7 (eHEX) removes each slab's centre-of-mass motion,
+        // so no temperature; eHEX/a keeps it, 2 K / (3 n) = m v^2 / 3.
+        use crate::system::testing::{argon, ensemble, jitter};
+        use rand_mt::Mt;
+        let mut ens = ensemble(&[argon()], &[&[64]], 20.0, 120.0, 5);
+        jitter(&mut ens, &mut Mt::new(9), 20.0);
+        let sys = &mut ens.systems[0];
+        let v = [0.003, -0.001, 0.002];
+        for i in 0..sys.npart() {
+            sys.particles.get_mut(i).set_velocity(v);
+        }
+        let drift = 2.0 * units::kinetic_kelvin(sys.particles.get(0).mass(), v) / 3.0;
+        for (symmetric, expected) in [(true, 0.0), (false, drift)] {
+            let mut nemd = Nemd::new(
+                NemdDrive::Ehex {
+                    heat_rate: 1.0,
+                    symmetric,
+                },
+                6,
+            );
+            let slabs = nemd.slabs(sys);
+            nemd.sample(sys, &slabs);
+            for (s, slab) in nemd.profile(20.0).iter().enumerate() {
+                if nemd.count[s] >= 2.0 {
+                    assert!(
+                        (slab[2] - expected).abs() < 1e-9 * drift,
+                        "{symmetric}: {slab:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

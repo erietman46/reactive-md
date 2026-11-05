@@ -1,6 +1,24 @@
 //! The enhanced heat exchange (eHEX) of Wirnsberger, Frenkel and
-//! Dellago (J. Chem. Phys. 143, 124104, 2015), as LAMMPS `fix ehex`
-//! applies it at the end of a velocity-Verlet step.
+//! Dellago (J. Chem. Phys. 143, 124104, 2015; arXiv:1507.07081) in its
+//! two versions, one velocity-Verlet step each:
+//!
+//! | | paper eHEX (Eq. 19) | paper eHEX/a | LAMMPS `fix ehex` | ours `eHEX` | ours `eHEX/a` |
+//! |---|---|---|---|---|---|
+//! | heat before the integration (19a) | `dQ / 2` | none | none | `dQ / 2` | none |
+//! | heat after the integration (19f) | `dQ / 2` | `dQ` | `dQ` (`end_of_step`) | `dQ / 2` | `dQ` |
+//! | position correction (19g, Eq. 20, full rate F) | with 19f | with 19f | with the rescale | with 19f | with 19f |
+//! | slab temperature | Eq. 7: `2 K_rel / (3n - 3)` | Eq. 7 | none (the user's `compute`) | Eq. 7 | `2 K / (3n)`, as `ke/atom` averaged by `ave/chunk` |
+//!
+//! LAMMPS `fix ehex` (its header: "the asymmetric version ... eHEX/a")
+//! is eHEX/a; `fix heat` is HEX/a, the same rescale without the
+//! correction. Every rescale scales the velocities of a slab about its
+//! centre of mass, `v -> v_cm + xi (v - v_cm)` with `xi^2 = 1 + dQ /
+//! K_rel` (Eqs. 2-3); the correction evaluates Eq. (20) with the
+//! velocities before the rescale after the integration (the state
+//! `x^{n+1}` with a bar), as `fix ehex` does. Two half rescales with no
+//! integration between them are one full rescale, so over a run eHEX and
+//! eHEX/a differ only in where the step ends: a sample of eHEX/a sees
+//! the source after the full `dQ`, of eHEX after half of it.
 //!
 //! The kinetic energy is carried in amu Angstrom^2 / fs^2 (`m v^2 / 2`
 //! with the velocities in Angstrom / fs); the heat rate and the forces
@@ -26,13 +44,15 @@ pub fn check_slab(slab: usize, n: usize) {
     );
 }
 
-/// Add `heat_rate * dt` (Kelvin; negative removes) to the kinetic energy
-/// of slab `slab` (`slabs`: the slab of every particle) relative to its
-/// centre of mass: every velocity becomes `v_cm + xi (v - v_cm)` with
-/// `xi^2 = 1 + heat_rate dt / K_rel`, so the momentum of the slab is
-/// kept. Before the scaling every position moves by `-dt^3 eps_i`, the
-/// correction of Eq. (20) of the paper (with the forces of the step's
-/// end), which removes the energy drift of plain HEX.
+/// Add `heat` (Kelvin; negative removes) to the kinetic energy of slab
+/// `slab` (`slabs`: the slab of every particle) relative to its centre
+/// of mass: every velocity becomes `v_cm + xi (v - v_cm)` with `xi^2 =
+/// 1 + heat / K_rel`, so the momentum of the slab is kept. With
+/// `Some(heat_rate)` (K/fs, the full rate F of the step, also when
+/// `heat` is half of it) every position first moves by `-dt^3 eps_i`,
+/// the correction of Eq. (20) of the paper (with the forces of the
+/// step's end), which removes the energy drift of plain HEX; `None` (the
+/// rescale before the integration, Eq. 19a) moves no position.
 ///
 /// # Panics
 ///
@@ -40,7 +60,14 @@ pub fn check_slab(slab: usize, n: usize) {
 /// remove exceeds its kinetic energy relative to the centre of mass
 /// (`xi^2 < 0`), or the scaling is out of hand (`xi^2 > 100`) - as `fix
 /// ehex` stops.
-pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, dt: f64) {
+pub fn exchange(
+    sys: &mut System,
+    slabs: &[usize],
+    slab: usize,
+    heat: f64,
+    heat_rate: Option<f64>,
+    dt: f64,
+) {
     // One Kelvin in amu Angstrom^2 / fs^2.
     let c = 1.0 / units::AMU_A2_PER_FS2_IN_K;
     let members: Vec<usize> = (0..sys.npart()).filter(|&i| slabs[i] == slab).collect();
@@ -65,8 +92,7 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
     let kinetic_rel = kinetic - 0.5 * mass * norm2(vcm);
     // sum_i f_i . (v_i - v_cm), in amu Angstrom^2 / fs^3.
     let sfv = c * (force_velocity - dot(vcm, force));
-    let rate = c * heat_rate;
-    let escale = 1.0 + rate * dt / kinetic_rel;
+    let escale = 1.0 + c * heat / kinetic_rel;
     assert!(
         (0.0..=100.0).contains(&escale),
         "Error eHEX !!! The kinetic energy scale {escale} of slab {slab} is out of range (0 to 100): lower the heat rate (eHEX.HeatRate) or use fewer slabs"
@@ -80,17 +106,22 @@ pub fn exchange(sys: &mut System, slabs: &[usize], slab: usize, heat_rate: f64, 
         let f = p.force();
         let (mut x, mut v) = (p.position(), p.velocity());
         for k in 0..3 {
-            let a = units::acceleration(f[k], p.mass());
-            let eps = rate / (2.0 * kinetic_rel * kinetic_rel)
-                * (v[k] - vcm[k])
-                * (rate / 48.0 + sfv / 6.0)
-                - rate / (12.0 * kinetic_rel) * (a - a_cm[k]);
-            x[k] += -dt3 * eps;
+            if let Some(heat_rate) = heat_rate {
+                let rate = c * heat_rate;
+                let a = units::acceleration(f[k], p.mass());
+                let eps = rate / (2.0 * kinetic_rel * kinetic_rel)
+                    * (v[k] - vcm[k])
+                    * (rate / 48.0 + sfv / 6.0)
+                    - rate / (12.0 * kinetic_rel) * (a - a_cm[k]);
+                x[k] += -dt3 * eps;
+            }
             v[k] = vcm[k] + xi * (v[k] - vcm[k]);
         }
         p.set_velocity(v);
-        p.move_to(x);
-        sys.note_accepted_move(i);
+        if heat_rate.is_some() {
+            p.move_to(x);
+            sys.note_accepted_move(i);
+        }
     }
 }
 
@@ -127,8 +158,8 @@ mod tests {
         let (p0, k0) = of_slab(sys, 0);
         let (q0, l0) = of_slab(sys, 1);
         let (heat, dt) = (0.05, 4.0);
-        exchange(sys, &slabs, 0, heat, dt);
-        exchange(sys, &slabs, 1, -heat, dt);
+        exchange(sys, &slabs, 0, heat * dt, Some(heat), dt);
+        exchange(sys, &slabs, 1, -heat * dt, Some(-heat), dt);
         let (p1, k1) = of_slab(sys, 0);
         let (q1, l1) = of_slab(sys, 1);
         // The kinetic energy relative to the centre of mass gains exactly
@@ -138,6 +169,20 @@ mod tests {
         for k in 0..3 {
             assert!((p1[k] - p0[k]).abs() < 1e-15 && (q1[k] - q0[k]).abs() < 1e-15);
         }
+        // The rescale before the integration (eHEX, Eq. 19a): the heat
+        // and the momentum as above, no position moved.
+        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position()).collect();
+        exchange(sys, &slabs, 0, 0.5 * heat * dt, None, dt);
+        let (p2, k2) = of_slab(sys, 0);
+        assert!(
+            (k2 - k1 - 0.5 * heat * dt).abs() < 1e-9 * k1,
+            "{k1} -> {k2}"
+        );
+        for k in 0..3 {
+            assert!((p2[k] - p1[k]).abs() < 1e-15);
+        }
+        let after: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position()).collect();
+        assert_eq!(positions, after);
     }
 
     #[test]
@@ -153,7 +198,7 @@ mod tests {
             .sum();
         let slabs = vec![0; 8];
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            exchange(sys, &slabs, 0, -2.0 * kinetic, 1.0);
+            exchange(sys, &slabs, 0, -2.0 * kinetic, Some(-2.0 * kinetic), 1.0);
         }));
         let message = result.unwrap_err();
         let message = message.downcast_ref::<String>().unwrap();
@@ -164,7 +209,7 @@ mod tests {
         slabs[0] = 2;
         for (slab, n) in [(1, 0), (2, 1)] {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                exchange(sys, &slabs, slab, 1.0, 1.0);
+                exchange(sys, &slabs, slab, 1.0, Some(1.0), 1.0);
             }));
             let message = result.unwrap_err();
             let message = message.downcast_ref::<String>().unwrap();

@@ -360,8 +360,8 @@ pub struct TrajectoryInput {
 
 /// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
 /// `NumberOfSlabs` slabs along z, slab 0 the source and slab
-/// `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe` or
-/// `eHEX`.
+/// `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,
+/// `eHEX` or `eHEX/a`.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct NemdInput {
@@ -373,10 +373,15 @@ pub struct NemdInput {
     /// momentum exchanged, its gradient along z).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muller_plathe: Option<MullerPlatheInput>,
-    /// The enhanced heat exchange: the thermal conductivity (heat
-    /// exchanged, the temperature gradient along z).
+    /// The enhanced heat exchange as in the paper (Wirnsberger et al.
+    /// 2015, Eq. 19): the thermal conductivity, half the heat before the
+    /// integration and half after, the slab temperature of its Eq. 7.
     #[serde(default, rename = "eHEX", skip_serializing_if = "Option::is_none")]
     pub ehex: Option<EhexInput>,
+    /// eHEX/a, as LAMMPS `fix ehex`: the thermal conductivity, all the
+    /// heat after the integration, the slab temperature `2 K / (3 n)`.
+    #[serde(default, rename = "eHEX/a", skip_serializing_if = "Option::is_none")]
+    pub ehex_asymmetric: Option<EhexInput>,
 }
 
 /// The Müller-Plathe momentum exchange.
@@ -404,14 +409,19 @@ impl NemdInput {
     ///
     /// Without a method block (validation rejects it).
     pub fn drive(&self) -> NemdDrive {
-        match (self.muller_plathe, self.ehex) {
-            (Some(m), _) => NemdDrive::MullerPlathe {
+        match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
+            (Some(m), _, _) => NemdDrive::MullerPlathe {
                 exchange_frequency: m.exchange_frequency,
             },
-            (None, Some(e)) => NemdDrive::Ehex {
+            (None, Some(e), _) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,
+                symmetric: true,
             },
-            (None, None) => panic!("a validated Nemd block has its method"),
+            (None, None, Some(e)) => NemdDrive::Ehex {
+                heat_rate: e.heat_rate,
+                symmetric: false,
+            },
+            (None, None, None) => panic!("a validated Nemd block has its method"),
         }
     }
 
@@ -420,12 +430,15 @@ impl NemdInput {
         if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
-        match (self.muller_plathe, self.ehex) {
-            (Some(m), None) => at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?,
-            (None, Some(e)) => positive("eHEX.HeatRate", e.heat_rate)?,
+        match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
+            (Some(m), None, None) => {
+                at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?;
+            }
+            (None, Some(e), None) => positive("eHEX.HeatRate", e.heat_rate)?,
+            (None, None, Some(e)) => positive("eHEX/a.HeatRate", e.heat_rate)?,
             _ => {
                 return Err(
-                    "Error Nemd !!! Needs exactly one method block: MullerPlathe or eHEX"
+                    "Error Nemd !!! Needs exactly one method block: MullerPlathe, eHEX or eHEX/a"
                         .to_string(),
                 );
             }

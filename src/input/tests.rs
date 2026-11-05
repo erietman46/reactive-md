@@ -610,6 +610,24 @@ fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
 }
 
 #[test]
+fn ehex_is_the_paper_version_and_ehex_a_the_lammps_one() {
+    for (key, symmetric) in [("eHEX", true), ("eHEX/a", false)] {
+        let s = settings(&md_with(&format!(
+            r#"{{ "Systems": [ {{ "Nemd": {{ "{key}": {{ "HeatRate": 0.7 }} }} }} ] }}"#
+        )));
+        assert_eq!(
+            s.input.systems[0].nemd.as_ref().unwrap().drive(),
+            crate::sampling::nemd::NemdDrive::Ehex {
+                heat_rate: 0.7,
+                symmetric
+            }
+        );
+        let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+        assert_eq!(record["Systems"][0]["Nemd"][key]["HeatRate"], 0.7);
+    }
+}
+
+#[test]
 fn nemd_and_the_equilibration_thermostat_are_checked() {
     let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     let s = settings(&md_with(mp));
@@ -643,7 +661,10 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
     ));
     assert_eq!(
         s.input.systems[0].nemd.as_ref().unwrap().drive(),
-        crate::sampling::nemd::NemdDrive::Ehex { heat_rate: 0.5 }
+        crate::sampling::nemd::NemdDrive::Ehex {
+            heat_rate: 0.5,
+            symmetric: true
+        }
     );
     let record: serde_json::Value = serde_json::from_str(&settings(MD).input.record(1)).unwrap();
     assert!(
@@ -680,8 +701,18 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
             "Error Nemd !!! Needs exactly one method block",
         ),
         (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 }, "eHEX/a": { "HeatRate": 1.0 } } } ] }"#,
+            ),
+            "Error Nemd !!! Needs exactly one method block",
+        ),
+        (
             md_with(r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": -1.0 } } } ] }"#),
             "Error eHEX.HeatRate !!! Must be positive",
+        ),
+        (
+            md_with(r#"{ "Systems": [ { "Nemd": { "eHEX/a": { "HeatRate": 0.0 } } } ] }"#),
+            "Error eHEX/a.HeatRate !!! Must be positive",
         ),
         (
             md_with(

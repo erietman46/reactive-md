@@ -1,4 +1,5 @@
-//! Random numbers from the ensemble's generator: `select_int`
+//! Random numbers from the ensemble's generator: `uniform` (one 32-bit
+//! draw in (0, 1), the `genrand_real3` of `ran_uniform.f`), `select_int`
 //! (port of `FORTRAN_SMIT_VLUGT/selectint.f`), `Ensemble::random` (the
 //! role of `ran_uniform.f`), the Gaussian `standard_normal` and the
 //! chi-squared draws of the SVR thermostat. `Generator` is the
@@ -74,6 +75,14 @@ impl TryRng for Generator {
     }
 }
 
+/// A uniform random number in (0, 1) from one 32-bit draw, `(x + 0.5) /
+/// 2^32` (MT19937 `genrand_real3`): never 0 (the logarithms of
+/// `standard_normal` and `gamma`), never 1 (`accept(rng, 1.0)` always
+/// accepts). Every uniform number of a run is drawn here.
+pub fn uniform<R: RngExt + ?Sized>(rng: &mut R) -> f64 {
+    (f64::from(rng.next_u32()) + 0.5) / 4_294_967_296.0
+}
+
 /// A random integer in `0..j` (FORTRAN: 1 to J); the retry guards the
 /// rounding of `j * u` to `j`. Returns 0 for `j == 0`.
 pub fn select_int<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
@@ -82,7 +91,7 @@ pub fn select_int<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
     }
     loop {
         // FORTRAN: Selectint = 1 + Int(Dble(J)*Ran_Uniform())
-        let i = (j as f64 * rng.random::<f64>()) as usize;
+        let i = (j as f64 * uniform(rng)) as usize;
         // FORTRAN: If (Selectint.Gt.J) Goto 1
         if i < j {
             return i;
@@ -91,10 +100,10 @@ pub fn select_int<R: RngExt + ?Sized>(rng: &mut R, j: usize) -> usize {
 }
 
 /// A standard normal random number (Box-Muller on two uniform draws:
-/// `sqrt(-2 ln u1) cos(2 pi u2)`; `1 - u1` keeps the logarithm finite).
+/// `sqrt(-2 ln u1) cos(2 pi u2)`; `u1 > 0` keeps the logarithm finite).
 pub fn standard_normal<R: RngExt + ?Sized>(rng: &mut R) -> f64 {
-    let u1 = 1.0 - rng.random::<f64>();
-    let u2 = rng.random::<f64>();
+    let u1 = uniform(rng);
+    let u2 = uniform(rng);
     (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
 }
 
@@ -112,7 +121,7 @@ fn gamma<R: RngExt + ?Sized>(rng: &mut R, shape: f64) -> f64 {
             continue;
         }
         let v = v * v * v;
-        let u = 1.0 - rng.random::<f64>();
+        let u = uniform(rng);
         if u.ln() < 0.5 * x * x + d - d * v + d * v.ln() {
             return d * v;
         }
@@ -133,12 +142,12 @@ pub fn sum_of_squared_normals<R: RngExt + ?Sized>(rng: &mut R, n: usize) -> f64 
 }
 
 impl Ensemble {
-    /// A uniform random number in [0, 1) (FORTRAN `Ran_Uniform()`).
+    /// A uniform random number in (0, 1) (FORTRAN `Ran_Uniform()`).
     pub fn random(&mut self) -> f64 {
-        self.rng.random()
+        uniform(&mut self.rng)
     }
 
-    /// A uniform random step in `[-delta, delta)`: one draw.
+    /// A uniform random step in `(-delta, delta)`: one draw.
     pub fn random_step(&mut self, delta: f64) -> f64 {
         (2.0 * self.random() - 1.0) * delta
     }
@@ -154,6 +163,7 @@ impl Ensemble {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::moves::accept::accept;
     use crate::system::testing::*;
     use rand_mt::Mt;
 
@@ -214,7 +224,7 @@ mod tests {
             let x = a.random();
             let y = b.random();
             assert_eq!(x, y);
-            assert!((0.0..1.0).contains(&x));
+            assert!(0.0 < x && x < 1.0, "{x}");
         }
         let mut c = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 124);
         assert_ne!(a.random(), c.random());
@@ -257,6 +267,50 @@ mod tests {
         assert_eq!(mt64.random::<u64>(), 14_514_284_786_278_117_030);
     }
 
+    /// A generator that draws the same 32-bit number every time.
+    struct Constant(u32);
+
+    impl TryRng for Constant {
+        type Error = Infallible;
+        fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+            Ok(self.0)
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+            Ok(u64::from(self.0))
+        }
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn uniform_excludes_zero_and_one() {
+        assert_eq!(uniform(&mut Constant(0)), 0.5 / 4_294_967_296.0);
+        assert_eq!(
+            uniform(&mut Constant(u32::MAX)),
+            1.0 - 0.5 / 4_294_967_296.0
+        );
+        assert!(accept(&mut Constant(u32::MAX), 1.0));
+        assert!(standard_normal(&mut Constant(0)).is_finite());
+    }
+
+    #[test]
+    fn uniform_takes_one_32_bit_draw() {
+        // The first output of the reference MT19937 seeded by
+        // init_genrand(5489) is 3499211612 (genrand_real3 of it below);
+        // the second uniform number is the second output.
+        let (mut rng, mut direct) = (
+            Generator::new(RandomGenerator::Mt19937, 5489),
+            Mt::new(5489),
+        );
+        assert_eq!(uniform(&mut rng), (3_499_211_612.0 + 0.5) / 4_294_967_296.0);
+        let _ = direct.next_u32();
+        assert_eq!(
+            uniform(&mut rng),
+            (f64::from(direct.next_u32()) + 0.5) / 4_294_967_296.0
+        );
+    }
+
     #[test]
     fn every_generator_draws_uniform_numbers() {
         for kind in GENERATORS {
@@ -264,8 +318,8 @@ mod tests {
             let n = 100_000;
             let (mut mean, mut m2) = (0.0, 0.0);
             for _ in 0..n {
-                let u: f64 = rng.random();
-                assert!((0.0..1.0).contains(&u));
+                let u = uniform(&mut rng);
+                assert!(0.0 < u && u < 1.0, "{kind}: {u}");
                 mean += u;
                 m2 += u * u;
             }

@@ -1,5 +1,6 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/accept.f`: Metropolis acceptance test.
 
+use crate::random::uniform;
 use rand::RngExt;
 
 /// The Boltzmann factor `exp(-beta (E_new - E_old))` of an energy change:
@@ -19,7 +20,7 @@ pub fn boltzmann_factor(beta: f64, e_old: f64, e_new: f64) -> f64 {
 /// single precision): a move of `beta dE > 23` would never be accepted
 /// while its reverse always is, against detailed balance.
 pub fn accept<R: RngExt + ?Sized>(rng: &mut R, factor: f64) -> bool {
-    factor > 1.0 || rng.random::<f64>() < factor
+    factor > 1.0 || uniform(rng) < factor
 }
 
 #[cfg(test)]
@@ -49,9 +50,9 @@ mod tests {
         let (mut rng, mut twin) = (Mt::new(2), Mt::new(2));
         for factor in [0.0, 1e-11, 1e-10 - 1e-15] {
             assert!(!accept(&mut rng, factor));
-            let _ = twin.random::<f64>();
+            let _ = uniform(&mut twin);
         }
-        assert_eq!(rng.random::<f64>(), twin.random::<f64>());
+        assert_eq!(uniform(&mut rng), uniform(&mut twin));
     }
 
     #[test]

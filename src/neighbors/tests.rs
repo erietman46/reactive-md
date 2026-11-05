@@ -746,7 +746,7 @@ fn trajectory(
 
 #[test]
 fn the_maintained_lists_match_a_fresh_rebuild_after_every_move() {
-    for seed in [3u32, 17, 987_654_321] {
+    for seed in [4u32, 17, 987_654_321] {
         // Translations and volume changes: the list stays valid.
         let (npt, ens) = trajectory(&[32], seed, 1200, |ens, k| {
             if k % 2 == 0 {

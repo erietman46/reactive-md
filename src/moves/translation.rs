@@ -5,8 +5,8 @@
 //! ([`boltzmann_factor`]).
 
 use crate::moves::accept::{accept, boltzmann_factor};
+use crate::random::uniform;
 use crate::system::{Ensemble, Fixed, System};
-use rand::RngExt;
 
 impl Ensemble {
     /// A random particle `(box, index)`, each weighted by `box_weight`
@@ -40,7 +40,7 @@ impl Ensemble {
         }
         let mut x = loop {
             // FORTRAN: Ipart = 1 + Int(Dble(Npart)*Randomnumber())
-            let x = total * self.rng.random::<f64>();
+            let x = total * uniform(&mut self.rng);
             if x < total {
                 break x;
             }

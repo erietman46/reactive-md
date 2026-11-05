@@ -341,15 +341,15 @@ settle), the production measures. Both keep the total energy and
 momentum, so the mean temperature is the one the production starts
 with: set it with `MolecularDynamics.EquilibrationThermostat`. The
 gradient is a least-squares line through each half of the box without
-the source and sink slabs, the mean of the two magnitudes; vx is the
-mass-weighted (barycentric) velocity of a slab. T is its kinetic
-temperature summed over the steps, `2 sum K / sum dof`: with `eHEX` the
+the source and sink slabs, the mean of the two magnitudes. Each method
+samples only its own profile. Müller-Plathe: vx, the mass-weighted
+(barycentric) velocity of a slab. eHEX: T, the slab's kinetic
+temperature summed over the steps, `2 sum K / sum dof` - with `eHEX` the
 paper's Eq. 7 (the kinetic energy relative to the slab's centre of mass
 at each step, `3n - 3` degrees of freedom), exact also with the total
-momentum fixed; with `eHEX/a` and Müller-Plathe all of it over `3n`, the
-slab's flow included, as LAMMPS `ke/atom / (1.5 kB)` averaged by `fix
-ave/chunk` (the total momentum being fixed, a factor `1 - 1/N` below
-the box temperature, 0.2% for N = 500). The box must be longer along z than along
+momentum fixed; with `eHEX/a` all of it over `3n`, as LAMMPS `ke/atom /
+(1.5 kB)` averaged by `fix ave/chunk` (the total momentum being fixed, a
+factor `1 - 1/N` below the box temperature, 0.2% for N = 500). The box must be longer along z than along
 x and y (`BoxLengths`, or the box of the restart file): a cubic box
 stops with `Error Nemd !!!` (LAMMPS uses Lz = 2 Lx = 2 Ly).
 
@@ -426,7 +426,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
-| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), `temperature_K`, `velocity_x_A_per_fs` (the time steps of the stage; the equilibration's shows the steady state building) |
+| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (Müller-Plathe) or `temperature_K` (eHEX, eHEX/a) (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
 | `traject.xyz` | the movie of the whole run (every `Trajectory.Frequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
 | `coordnew.xyz` | the final coordinates, one file per box |

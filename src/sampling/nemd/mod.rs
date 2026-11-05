@@ -67,15 +67,14 @@ pub struct Nemd {
     time: f64,
     /// The measured time steps.
     samples: usize,
-    /// Per slab, summed over the measured time steps: the particles, the
-    /// kinetic energy in Kelvin (`eHEX`: relative to the slab's centre
-    /// of mass at each step) and its degrees of freedom, the mass in amu
-    /// and the x momentum in amu Angstrom / fs.
+    /// Per slab, summed over the measured time steps: the particles and
+    /// the numerator and denominator of the method's profile -
+    /// Müller-Plathe the x momentum (amu Angstrom / fs) over the mass
+    /// (amu), the barycentric vx; eHEX twice the kinetic energy (K) over
+    /// its degrees of freedom, the temperature.
     count: Vec<f64>,
-    kinetic: Vec<f64>,
-    dof: Vec<f64>,
-    mass: Vec<f64>,
-    momentum_x: Vec<f64>,
+    numerator: Vec<f64>,
+    denominator: Vec<f64>,
 }
 
 /// Check that a box of edges `length` suits NEMD: longer along z (the
@@ -121,10 +120,8 @@ impl Nemd {
             time: 0.0,
             samples: 0,
             count: vec![0.0; nslab],
-            kinetic: vec![0.0; nslab],
-            dof: vec![0.0; nslab],
-            mass: vec![0.0; nslab],
-            momentum_x: vec![0.0; nslab],
+            numerator: vec![0.0; nslab],
+            denominator: vec![0.0; nslab],
         }
     }
 
@@ -199,10 +196,11 @@ impl Nemd {
         self.sample(sys, &slabs);
     }
 
-    /// Add the slabs of this step to the profile sums. `eHEX` takes the
-    /// paper's Eq. 7: the kinetic energy relative to the slab's centre of
-    /// mass at this step over `3 n - 3` degrees of freedom. `eHEX/a` and
-    /// Müller-Plathe take all of it over `3 n`, as LAMMPS `ke/atom /
+    /// Add the slabs of this step to the sums of the method's profile.
+    /// Müller-Plathe: the x momentum and the mass (vx, the viscosity).
+    /// `eHEX`: the paper's Eq. 7, twice the kinetic energy relative to
+    /// the slab's centre of mass at this step and its `3 n - 3` degrees of
+    /// freedom. `eHEX/a`: twice all of it and `3 n`, as LAMMPS `ke/atom /
     /// (1.5 kB)` averaged by `fix ave/chunk`.
     fn sample(&mut self, sys: &System, slabs: &[usize]) {
         // Per slab this step: particles, kinetic energy (K), mass and
@@ -218,28 +216,26 @@ impl Nemd {
                 slab[3 + k] += m * v[k];
             }
         }
-        let relative = matches!(
-            self.drive,
-            NemdDrive::Ehex {
-                symmetric: true,
-                ..
-            }
-        );
         for (s, &[n, kinetic, mass, px, py, pz]) in now.iter().enumerate() {
             if n < 1.0 {
                 continue;
             }
+            let (numerator, denominator) = match self.drive {
+                NemdDrive::MullerPlathe { .. } => (px, mass),
+                NemdDrive::Ehex {
+                    symmetric: true, ..
+                } => {
+                    let vcm = [px / mass, py / mass, pz / mass];
+                    let relative = kinetic - units::kinetic_kelvin(mass, vcm);
+                    (2.0 * relative, 3.0 * n - 3.0)
+                }
+                NemdDrive::Ehex {
+                    symmetric: false, ..
+                } => (2.0 * kinetic, 3.0 * n),
+            };
             self.count[s] += n;
-            self.mass[s] += mass;
-            self.momentum_x[s] += px;
-            if relative {
-                let vcm = [px / mass, py / mass, pz / mass];
-                self.kinetic[s] += kinetic - units::kinetic_kelvin(mass, vcm);
-                self.dof[s] += 3.0 * n - 3.0;
-            } else {
-                self.kinetic[s] += kinetic;
-                self.dof[s] += 3.0 * n;
-            }
+            self.numerator[s] += numerator;
+            self.denominator[s] += denominator;
         }
     }
 
@@ -295,33 +291,30 @@ impl Nemd {
     }
 
     /// The profile of the measured time steps per slab: the centre z,
-    /// the mean number of particles, the kinetic temperature `2 sum K /
-    /// sum dof` (summed over the steps) and the mass-weighted
-    /// (barycentric) vx. `eHEX`: the paper's Eq. 7, the kinetic energy
-    /// relative to the slab's centre of mass over `3 n - 3`, exact also
-    /// with the total momentum fixed. `eHEX/a` and Müller-Plathe: all of
-    /// it over `3 n`, the slab's centre-of-mass motion kept, as LAMMPS
-    /// `ke/atom` averaged by `fix ave/chunk` (a factor `1 - 1/N` below
-    /// the box temperature, the total momentum being fixed); the vx of
-    /// the Müller-Plathe flow adds `m vx^2 / 3` per particle.
-    fn profile(&self, lz: f64) -> Vec<[f64; 4]> {
+    /// the summed number of particles and the method's profile, summed
+    /// over the steps. Müller-Plathe: the mass-weighted (barycentric) vx.
+    /// eHEX: the kinetic temperature `2 sum K / sum dof` - `eHEX` the
+    /// paper's Eq. 7 (the kinetic energy relative to the slab's centre of
+    /// mass over `3 n - 3`, exact also with the total momentum fixed),
+    /// `eHEX/a` all of it over `3 n`, the slab's centre-of-mass motion
+    /// kept, as LAMMPS `ke/atom` averaged by `fix ave/chunk` (a factor
+    /// `1 - 1/N` below the box temperature, the total momentum being
+    /// fixed).
+    fn profile(&self, lz: f64) -> Vec<[f64; 3]> {
         (0..self.nslab)
             .map(|s| {
                 let z = (s as f64 + 0.5) * lz / self.nslab as f64;
-                let temperature = 2.0 * self.kinetic[s] / self.dof[s];
-                let vx = self.momentum_x[s] / self.mass[s];
-                [z, self.count[s], temperature, vx]
+                [z, self.count[s], self.numerator[s] / self.denominator[s]]
             })
             .collect()
     }
 
-    /// The slopes of the profile column `k` (2: temperature, 3: vx)
-    /// through the first half (slabs `1..N/2`) and the second half
-    /// (slabs `N/2 + 1..N`) of the box.
-    fn slopes(&self, profile: &[[f64; 4]], k: usize) -> (f64, f64) {
+    /// The slopes of the profile through the first half (slabs `1..N/2`)
+    /// and the second half (slabs `N/2 + 1..N`) of the box.
+    fn slopes(&self, profile: &[[f64; 3]]) -> (f64, f64) {
         let sink = self.nslab / 2;
         let half = |range: std::ops::Range<usize>| {
-            let points: Vec<(f64, f64)> = range.map(|s| (profile[s][0], profile[s][k])).collect();
+            let points: Vec<(f64, f64)> = range.map(|s| (profile[s][0], profile[s][2])).collect();
             slope(&points)
         };
         (half(1..sink), half(sink + 1..self.nslab))
@@ -338,7 +331,7 @@ impl Nemd {
             NemdDrive::MullerPlathe { .. } => {
                 // The exchange drives vx up in the sink half way and down
                 // in the source: the first half rises, the second falls.
-                let (rise, fall) = self.slopes(&profile, 3);
+                let (rise, fall) = self.slopes(&profile);
                 let gradient = 0.5 * (rise - fall);
                 let flux = self.exchanged / (2.0 * area * self.time);
                 // amu / (Angstrom fs) in Pa s, reported in mPa s.
@@ -356,7 +349,7 @@ impl Nemd {
             NemdDrive::Ehex { heat_rate, .. } => {
                 // Hot source, cold sink: the first half falls, the second
                 // rises.
-                let (fall, rise) = self.slopes(&profile, 2);
+                let (fall, rise) = self.slopes(&profile);
                 let gradient = 0.5 * (rise - fall);
                 let flux = heat_rate / (2.0 * area);
                 // Kelvin / (fs Angstrom^2) over Kelvin / Angstrom is
@@ -376,24 +369,19 @@ impl Nemd {
     }
 
     /// The tables at the end of the run: `nemd_profile` (one row per
-    /// slab) and `nemd` (one row: the flux, the gradients of the two
-    /// halves and the transport coefficient).
+    /// slab: the method's profile, `velocity_x_A_per_fs` for
+    /// Müller-Plathe, `temperature_K` for eHEX) and `nemd` (one row: the
+    /// flux, the gradients of the two halves and the transport
+    /// coefficient).
     pub fn tables(&self, sys: &System) -> Vec<(&'static str, Table)> {
-        let mut profile = Table::new(
-            &[
-                "slab",
-                "z_A",
-                "particles",
-                "temperature_K",
-                "velocity_x_A_per_fs",
-            ],
-            &["slab"],
-        );
+        let value = match self.drive {
+            NemdDrive::MullerPlathe { .. } => "velocity_x_A_per_fs",
+            NemdDrive::Ehex { .. } => "temperature_K",
+        };
+        let mut profile = Table::new(&["slab", "z_A", "particles", value], &["slab"]);
         let samples = self.samples.max(1) as f64;
-        for (s, [z, count, temperature, vx]) in
-            self.profile(sys.box_.length()[2]).into_iter().enumerate()
-        {
-            profile.push_row(&[s as f64, z, count / samples, temperature, vx]);
+        for (s, [z, count, value]) in self.profile(sys.box_.length()[2]).into_iter().enumerate() {
+            profile.push_row(&[s as f64, z, count / samples, value]);
         }
         let (names, values) = self.result(sys);
         let mut result = Table::new(&names, &[]);
@@ -455,7 +443,7 @@ mod tests {
             match drive {
                 NemdDrive::MullerPlathe { .. } => {
                     assert!(nemd.exchanged > 0.0);
-                    assert!(sink[3] > source[3], "vx {} -> {}", source[3], sink[3]);
+                    assert!(sink[2] > source[2], "vx {} -> {}", source[2], sink[2]);
                 }
                 NemdDrive::Ehex { .. } => {
                     assert!(source[2] > sink[2], "T {} -> {}", source[2], sink[2]);

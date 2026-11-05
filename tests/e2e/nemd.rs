@@ -12,19 +12,19 @@ fn nemd_runs_write_their_profile_and_result() {
         (
             "MullerPlathe",
             json!({ "NumberOfSlabs": 6, "MullerPlathe": { "ExchangeFrequency": 5 } }),
-            4,
+            "velocity_x_A_per_fs",
             "viscosity_mPa_s",
         ),
         (
             "eHEX",
             json!({ "NumberOfSlabs": 6, "eHEX": { "HeatRate": 5.0 } }),
-            3,
+            "temperature_K",
             "thermal_conductivity_W_per_m_K",
         ),
         (
             "eHEX/a",
             json!({ "NumberOfSlabs": 6, "eHEX/a": { "HeatRate": 5.0 } }),
-            3,
+            "temperature_K",
             "thermal_conductivity_W_per_m_K",
         ),
     ] {
@@ -50,23 +50,16 @@ fn nemd_runs_write_their_profile_and_result() {
         let mean = half.iter().map(|row| row[t]).sum::<f64>() / half.len() as f64;
         assert!((mean / 87.3 - 1.0).abs() < 0.03, "{method}: {mean}");
         let (header, profile) = r.csv("nemd_profile.production.csv");
-        assert_eq!(
-            header,
-            [
-                "slab",
-                "z_A",
-                "particles",
-                "temperature_K",
-                "velocity_x_A_per_fs"
-            ]
-        );
+        // Only the method's own profile: vx for the viscosity, T for the
+        // thermal conductivity.
+        assert_eq!(header, ["slab", "z_A", "particles", column]);
         assert_eq!(profile.len(), 6);
         let npart: f64 = profile.iter().map(|row| row[2]).sum();
         assert!((npart - 216.0).abs() < 1e-4, "{npart}");
         // eHEX: the source is the hottest slab, the sink the coldest;
         // Müller-Plathe: the sink is the fastest along x, the source the
         // slowest.
-        let (source, sink) = (profile[0][column], profile[3][column]);
+        let (source, sink) = (profile[0][3], profile[3][3]);
         if method.starts_with("eHEX") {
             assert!(source > sink + 5.0, "T {source} -> {sink}");
         } else {

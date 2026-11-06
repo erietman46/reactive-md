@@ -292,6 +292,7 @@ through both halves of the (periodic) box. Exactly one method block:
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `NumberOfSlabs` | 20 | even, at least 6 |
+| `ProfileFrequency` | 1 | time steps between two samples of the profile (`Nevery` of LAMMPS `fix ave/chunk`) |
 | `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
 | `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 | `eHEX/a.HeatRate` | required | the same with eHEX/a, as LAMMPS `fix ehex` |

@@ -628,6 +628,7 @@ fn ehex_is_the_paper_version_and_ehex_a_the_lammps_one() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn nemd_and_the_equilibration_thermostat_are_checked() {
     let mp = r#"{ "MolecularDynamics": { "EquilibrationThermostat": {} }, "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     let s = settings(&md_with(mp));
@@ -639,6 +640,7 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         }
     );
     assert_eq!(nemd.number_of_slabs, 20);
+    assert_eq!(nemd.profile_frequency, 1);
     assert_eq!(
         (
             s.input.production_thermostat(),
@@ -693,6 +695,12 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
                 r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 0 } } } ] }"#,
             ),
             "Error MullerPlathe.ExchangeFrequency !!! Must be at least 1",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "ProfileFrequency": 0 } } ] }"#,
+            ),
+            "Error Nemd.ProfileFrequency !!! Must be at least 1",
         ),
         (
             md_with(

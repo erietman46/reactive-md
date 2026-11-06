@@ -334,7 +334,7 @@ impl Dynamics {
         let nemd = input.systems[0]
             .nemd
             .as_ref()
-            .map(|n| Nemd::new(n.drive(), n.number_of_slabs));
+            .map(|n| Nemd::new(n.drive(), n.number_of_slabs, n.profile_frequency));
         if let Some(nemd) = &nemd {
             crate::sampling::nemd::check_box(ens.systems[0].box_.length());
             nemd.check_slabs(&ens.systems[0]);

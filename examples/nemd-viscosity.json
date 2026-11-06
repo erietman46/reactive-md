@@ -19,6 +19,7 @@
       "BoxLengths": [30.0, 30.0, 90.0],
       "Nemd": {
         "NumberOfSlabs": 20,
+        "ProfileFrequency": 10,
         "MullerPlathe": { "ExchangeFrequency": 100 }
       }
     }

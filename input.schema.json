@@ -473,6 +473,13 @@
           "default": 20,
           "minimum": 0
         },
+        "ProfileFrequency": {
+          "description": "The time steps between two samples of the profile (at least 1),\nas `Nevery` of LAMMPS `fix ave/chunk`. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
         "eHEX": {
           "description": "The enhanced heat exchange as in the paper (Wirnsberger et al.\n2015, Eq. 19): the thermal conductivity, half the heat before the\nintegration and half after, the slab temperature of its Eq. 7.",
           "anyOf": [

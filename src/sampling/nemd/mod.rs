@@ -61,11 +61,13 @@ pub enum NemdDrive {
 pub struct Nemd {
     drive: NemdDrive,
     nslab: usize,
+    /// The time steps between two samples of the profile.
+    profile_frequency: usize,
     /// The x momentum moved into slab `N/2` during the measurement in
     /// amu Angstrom / fs, and the measured time in fs.
     exchanged: f64,
     time: f64,
-    /// The measured time steps.
+    /// The time steps whose profile was sampled.
     samples: usize,
     /// Per slab, summed over the measured time steps: the particles and
     /// the numerator and denominator of the method's profile -
@@ -111,11 +113,13 @@ fn slope(points: &[(f64, f64)]) -> f64 {
 }
 
 impl Nemd {
-    /// A NEMD driven by `drive` over `nslab` slabs.
-    pub fn new(drive: NemdDrive, nslab: usize) -> Nemd {
+    /// A NEMD driven by `drive` over `nslab` slabs, its profile sampled
+    /// every `profile_frequency` time steps.
+    pub fn new(drive: NemdDrive, nslab: usize, profile_frequency: usize) -> Nemd {
         Nemd {
             drive,
             nslab,
+            profile_frequency,
             exchanged: 0.0,
             time: 0.0,
             samples: 0,
@@ -155,7 +159,8 @@ impl Nemd {
     }
 
     /// Apply the method after the time step `dt` fs of cycle `cycle`
-    /// (1-based), and sample the profile.
+    /// (1-based), and sample the profile every `profile_frequency`-th
+    /// cycle.
     ///
     /// # Panics
     ///
@@ -176,6 +181,9 @@ impl Nemd {
             } => ehex::end_step(sys, &slabs, sink, heat_rate, symmetric, dt),
         }
         self.time += dt;
+        if !cycle.is_multiple_of(self.profile_frequency) {
+            return;
+        }
         self.samples += 1;
         // The correction of eHEX moves particles by O(dt^3): the
         // profile takes the slabs of the step's end. Muller-Plathe swaps
@@ -224,7 +232,7 @@ impl Nemd {
     /// the next stage.
     #[must_use]
     pub fn restarted(&self) -> Nemd {
-        Nemd::new(self.drive, self.nslab)
+        Nemd::new(self.drive, self.nslab, self.profile_frequency)
     }
 
     /// Whether a time step of the stage was measured.
@@ -350,7 +358,7 @@ mod tests {
             ens.init_velocities();
             let sys = &mut ens.systems[0];
             sys.compute_forces();
-            let mut nemd = Nemd::new(drive, 6);
+            let mut nemd = Nemd::new(drive, 6, 1);
             let h0 = sys.total_energy();
             for cycle in 1..=3000 {
                 nemd.start_step(sys, 2.0);
@@ -387,6 +395,30 @@ mod tests {
     }
 
     #[test]
+    fn the_profile_is_sampled_every_profile_frequency_steps() {
+        // As LAMMPS fix ave/chunk Nevery: the flux time counts every
+        // step, the profile only every 10th.
+        use crate::system::testing::{argon, ensemble, jitter};
+        use rand_mt::Mt;
+        let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 120.0, 5);
+        jitter(&mut ens, &mut Mt::new(9), 0.5);
+        ens.init_velocities();
+        let sys = &mut ens.systems[0];
+        sys.compute_forces();
+        let drive = NemdDrive::MullerPlathe {
+            exchange_frequency: 5,
+        };
+        let mut nemd = Nemd::new(drive, 6, 10);
+        for cycle in 1..=95 {
+            sys.nve_verlet_step(2.0);
+            nemd.step(sys, 2.0, cycle);
+        }
+        assert_eq!(nemd.samples, 9);
+        assert!((nemd.time - 190.0).abs() < 1e-9);
+        assert!((nemd.count.iter().sum::<f64>() - 9.0 * 256.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn ehex_is_ehex_a_shifted_by_half_a_heat_supply() {
         // Two half rescales with no integration between them are one full
         // rescale, and the correction sits between them with the same
@@ -406,6 +438,7 @@ mod tests {
                     symmetric,
                 },
                 6,
+                1,
             );
             // Both start with half a supply, 0.5 * 2 K/fs * 2 fs: eHEX's
             // first half of step 1, eHEX/a's end of the step before.
@@ -454,6 +487,7 @@ mod tests {
                 symmetric: true,
             },
             6,
+            1,
         );
         for cycle in 1..=200 {
             nemd.start_step(sys, 2.0);
@@ -481,6 +515,7 @@ mod tests {
                 exchange_frequency: 5,
             },
             6,
+            1,
         )
         .check_slabs(&ens.systems[0]);
         let ehex = Nemd::new(
@@ -489,6 +524,7 @@ mod tests {
                 symmetric: false,
             },
             6,
+            1,
         );
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ehex.check_slabs(&ens.systems[0]);
@@ -523,6 +559,7 @@ mod tests {
                     symmetric,
                 },
                 6,
+                1,
             );
             let slabs = nemd.slabs(sys);
             nemd.sample(sys, &slabs);

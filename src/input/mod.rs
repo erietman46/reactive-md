@@ -369,6 +369,10 @@ pub struct NemdInput {
     /// for the gradient besides the source and the sink). Default 20.
     #[serde(default = "twenty")]
     pub number_of_slabs: usize,
+    /// The time steps between two samples of the profile (at least 1),
+    /// as `Nevery` of LAMMPS `fix ave/chunk`. Default 1.
+    #[serde(default = "one")]
+    pub profile_frequency: usize,
     /// The momentum exchange of Müller-Plathe: the shear viscosity (x
     /// momentum exchanged, its gradient along z).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -430,6 +434,7 @@ impl NemdInput {
         if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
+        at_least("Nemd.ProfileFrequency", self.profile_frequency, 1)?;
         match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
             (Some(m), None, None) => {
                 at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?;

@@ -717,6 +717,10 @@ impl Cycles<'_> {
             if !ens.md {
                 ens.reset_move_counts();
             }
+            // The production reports its own list rebuilds.
+            for sys in &mut ens.systems {
+                sys.verlet.rebuilds = 0;
+            }
             self.start_stage("Production");
             self.clock = std::time::Instant::now();
         }

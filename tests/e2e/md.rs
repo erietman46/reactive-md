@@ -17,6 +17,32 @@ fn assert_flat(r: &Run, name: &str, tol: f64) {
     }
 }
 
+/// The list rebuilds the stdout reports for box 1, one per stage.
+fn list_rebuilds(r: &Run) -> Vec<usize> {
+    r.report_lines("list_rebuilds_box1")
+        .iter()
+        .map(|cells| cells[2].parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn molecular_dynamics_reports_its_list_rebuilds() {
+    // A 26 A box, twice the list radius (8.5 A cut-off, 2 A skin), keeps
+    // a list: the equilibration counts its first build and those after
+    // it, the production its own (5 fs steps carry the fastest particles
+    // past half the skin within its 100).
+    let md = input(
+        BASE,
+        &json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE", "MolecularDynamics": { "TimeStep": 5.0 },
+            "Systems": [ { "BoxLengths": [26.0, 26.0, 26.0], "Translation": null } ],
+            "Components": [ { "CreateNumberOfMolecules": 350 } ] }),
+    );
+    let r = run("md_list_rebuilds", &md);
+    let rebuilds = list_rebuilds(&r);
+    assert_eq!(rebuilds.len(), 2, "{rebuilds:?}");
+    assert!(rebuilds.iter().all(|&n| n > 0), "{rebuilds:?}");
+}
+
 #[test]
 fn nvt_molecular_dynamics_holds_the_temperature() {
     // The argon box of BASE as NVT molecular dynamics: the SVR
@@ -148,6 +174,9 @@ fn nve_molecular_dynamics_conserves_the_energy() {
     );
     assert!(r.stdout.contains("timesteps_per_second"));
     assert!(r.stdout.contains("temperature_K"));
+    // The list rebuilds of each stage: none, the 17.6 A box is under
+    // twice the list radius (8.5 A cut-off, 2 A skin) and keeps no list.
+    assert_eq!(list_rebuilds(&r), [0, 0]);
     // The averages table carries the kinetic columns too.
     let (header, _) = r.csv("averages.production.csv");
     assert_eq!(

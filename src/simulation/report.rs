@@ -163,6 +163,12 @@ pub fn print_stage_moves(ens: &Ensemble, stage: &str, seconds: f64, cycles: usiz
     } else {
         print_moves(ens, seconds, cycles, adjusted);
     }
+    // The rebuilds of the pair list of every box in the stage (LAMMPS:
+    // "Neighbor list builds").
+    for sys in &ens.systems {
+        let name = format!("list_rebuilds_box{}", sys.id + 1);
+        println!("{name:<20} : {}", sys.verlet.rebuilds);
+    }
 }
 
 /// The trial moves of a stage of `cycles` cycles that took `seconds`:

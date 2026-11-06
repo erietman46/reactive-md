@@ -242,7 +242,7 @@ impl Nemd {
 
     /// Check the start of the method on `sys`: eHEX exchanges heat with
     /// the source and the sink slab, which must hold at least
-    /// [`ehex::MIN_SLAB_PARTICLES`] each (an exchange checks again as
+    /// `ehex::MIN_SLAB_PARTICLES` (2) each (an exchange checks again as
     /// the particles move).
     ///
     /// # Panics

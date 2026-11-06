@@ -81,14 +81,18 @@ a sampler due, a stdout line (every `PrintFrequency` cycles), a
 trajectory frame and the end of a stage. Only there it computes the
 output energies and the coordination virial and runs the blow-up check
 of molecular dynamics, so their cost follows the output frequencies
-rather than the cycles.
+rather than the cycles. The averages are due every cycle by default
+(`Sampling.Averages.Frequency` 1), which makes every cycle observed; a
+larger frequency (as LAMMPS computes its thermo output every `thermo`
+steps) leaves the cycles between unobserved.
 
 The status is the `Status` section that ends the stdout report and the
 root attributes of `output.h5` (`running` while the run writes it); the
 exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
 restart from the final state: `"RestartFile": "output.h5"` (a copy:
 the new run writes `output.h5`)
-with the cycles still to run.
+with the cycles still to run. The random stream continues from the file
+too, so the chained runs draw the numbers of one long run.
 
 ## Input reference
 
@@ -506,7 +510,10 @@ The stdout report has the sections:
   and the mean temperature; Gibbs: and the mean number of particles);
 - `Equilibration Moves`, after the equilibration cycles: attempts,
   acceptance and maximum step of every move and how often its step was
-  adjusted (MD: `Equilibration Timesteps`, the time step throughput);
+  adjusted (MD: `Equilibration Timesteps`, the time step throughput),
+  then per box the rebuilds of its pair list (`list_rebuilds_box<k>`, as
+  LAMMPS reports its `Neighbor list builds`; 0 in a box under twice the
+  list radius, which keeps no list);
 - `NEMD`: the flux, the gradients and the transport coefficient;
 - `Averages`: per box `mean +/- std` of the production averages and chemical potentials;
 - `Moves`: the same as `Equilibration Moves` for the production cycles, whose
@@ -685,7 +692,11 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   energy and virial), the second half kick. The neighbor lists hold
   the pairs within the cut-off plus a skin (`NeighborList.Skin`, 2 Å) and rebuild once a
   particle is half the skin away from its position at the last rebuild
-  (its net displacement). A run whose conserved
+  (its net displacement). They are half lists, every pair once (the
+  force pass applies it to both), built from a half stencil as LAMMPS
+  `half/bin/newton`: the own cell and the forward half of the others, so
+  the rebuild visits every pair once and the cells decide which of the
+  two lists holds it. Monte Carlo keeps full lists. A run whose conserved
   energy drifts from its start by more than kT per particle has blown
   up (far too large a time step) and stops with `Error TimeStep !!!`;
   the check runs at the observed cycles.
@@ -693,11 +704,15 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   the integrator (as LAMMPS applies `fix viscosity` and `fix ehex` at
   the end of a step); `eHEX` adds half its heat before the integrator
   as well (the paper's Eq. 19a, no correction there). The profile is
-  sampled after the step. The eHEX position
+  sampled after the step, every `ProfileFrequency`-th. The eHEX position
   correction moves particles by O(dt^3) after the step's force pass,
   which the next step's pass absorbs (the run's last step gets one
   extra pass); an observed cycle recounts the energy of the corrected
-  positions, the forces left alone. eHEX needs at least two particles
+  positions, the forces left alone. That recount is a second pair pass:
+  with the averages every cycle (the default) eHEX took 64-70% longer
+  per step than Müller-Plathe in the 8000-atom LJ runs of
+  `runs/NEMD_10ns` on hal, so sample them as rarely as the output needs
+  (`Sampling.Averages.Frequency`). eHEX needs at least two particles
   in the source and the sink slab, checked at the start and at every
   exchange. `eHEX/a` was validated against LAMMPS 29Aug2024 `fix
   ehex` on the LJ fluid (`runs/NEMD` on hal: same system, run lengths
@@ -735,6 +750,9 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   draws of `ran_uniform.f`), so a seed reproduces a run. Each uniform
   number is one 32-bit draw, `(x + 0.5) / 2^32` (`genrand_real3`), in
   (0, 1): never 0 or 1, and 2^-33 above the FORTRAN `genrand_real2`.
+  `output.h5` keeps the generator state with its final state (the
+  Mersenne Twisters the outputs they have ahead, which `recover`
+  rebuilds them from), and a restart from it continues the stream.
 - **Sampling.** Once per cycle - max(20, N) trial moves (RASPA), not
   after every move (`mc.f`), or one MD time step.
 

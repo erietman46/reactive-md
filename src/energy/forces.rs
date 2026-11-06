@@ -145,8 +145,8 @@ impl System {
 /// `row_of(i)` is the kernel lookup of the neighbors of `i`: its result
 /// maps `(j, r^2)` to the force coefficient, virial and energy of the
 /// pair `(i, j)` (with one species, the same kernel for the whole
-/// pass). `HALF`: the list holds every pair once (`j > i`, molecular
-/// dynamics); else twice, and the entries `j < i` are skipped. The force on `i` sums in registers and
+/// pass). `HALF`: the list holds every pair once (in the list of either,
+/// molecular dynamics); else twice, and the entries `j < i` are skipped. The force on `i` sums in registers and
 /// is added to `forces[i]` once per `i`.
 ///
 /// # Panics

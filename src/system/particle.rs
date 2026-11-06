@@ -15,7 +15,8 @@ pub struct Particle {
     /// zero in MonteCarlo).
     pub velocity: [f64; 3],
     /// The box crossings per axis since the particle was created: the
-    /// unwrapped position is [`Particle::unwrapped`].
+    /// unwrapped position is
+    /// [`ParticleView::unwrapped`](crate::system::ParticleView::unwrapped).
     pub image: [isize; 3],
     /// Mass in amu.
     pub mass: f64,

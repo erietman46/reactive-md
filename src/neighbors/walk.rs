@@ -180,6 +180,52 @@ macro_rules! for_each_stencil_particle {
     }};
 }
 
+/// `for_each_half_stencil_particle!(list, q, i, |j| { body })`: the body
+/// for every particle `j` the half list of particle `i` (at the lattice
+/// point `q`) takes from the stencil: those of its own cell above `i`,
+/// and all of the forward half of the other cells (the offset positive
+/// in z, else in y, else in x). Of two particles within the reach, one
+/// walks to the other and not back, as LAMMPS `half/bin/newton`: the
+/// stencil holds every cell once (`VerletList::stencil_pays`), and of
+/// the offsets `d` and `-d` between two cells one is forward. The half
+/// of the walk of [`for_each_stencil_particle`].
+macro_rules! for_each_half_stencil_particle {
+    ($list:expr, $q:expr, $i:expr, |$j:ident| $body:block) => {{
+        let list: &$crate::neighbors::VerletList = $list;
+        let i: usize = $i;
+        let wrap = |c: isize, n: isize| {
+            if c < 0 {
+                c + n
+            } else if c >= n {
+                c - n
+            } else {
+                c
+            }
+        };
+        let [nx, ny, nz] = list.cell_nc.map(|n| n as isize);
+        let [rx, ry, rz] = list.cell_reach.map(|r| r as isize);
+        let [cx, cy, cz] = list.cell_coords($q);
+        for dz in 0..=rz {
+            let z = wrap(cz + dz, nz);
+            for dy in (if dz == 0 { 0 } else { -ry })..=ry {
+                let y = wrap(cy + dy, ny);
+                for dx in (if dz == 0 && dy == 0 { 0 } else { -rx })..=rx {
+                    let own = dz == 0 && dy == 0 && dx == 0;
+                    let c = list.flat_cell([wrap(cx + dx, nx), y, z]);
+                    let mut k = list.cell_head[c];
+                    while k >= 0 {
+                        let $j = k as usize;
+                        k = list.cell_next[$j];
+                        if !own || $j > i {
+                            $body
+                        }
+                    }
+                }
+            }
+        }
+    }};
+}
+
 /// `walk_probe!(sys, mode, exclude, q, kind, |j, p| { kernel })`: the
 /// kernel once for every candidate neighbor `j` (`p` its `ParticleRef`)
 /// of a probe at the lattice point `q`, never the probed particle
@@ -244,12 +290,14 @@ macro_rules! walk_pairs {
         let n = sys.npart();
         match level {
             $crate::neighbors::WalkLevel::List => {
-                for $i in 0..n {
-                    let $pi = sys.particles.get($i);
-                    for &k in list.neighbors_of($i) {
-                        let $j = k as usize;
-                        if $j > $i {
-                            let $pj = sys.particles.get($j);
+                // A full list holds every pair twice, a half list once and
+                // either way round (see `VerletList::rebuild`).
+                for a in 0..n {
+                    for &k in list.neighbors_of(a) {
+                        let b = k as usize;
+                        if list.half || b > a {
+                            let ($i, $j) = (a.min(b), a.max(b));
+                            let ($pi, $pj) = (sys.particles.get($i), sys.particles.get($j));
                             $kernel
                         }
                     }
@@ -279,6 +327,7 @@ macro_rules! walk_pairs {
     }};
 }
 
+pub(crate) use for_each_half_stencil_particle;
 pub(crate) use for_each_stencil_particle;
 pub(crate) use walk_pairs;
 pub(crate) use walk_probe;

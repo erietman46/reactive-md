@@ -177,31 +177,60 @@ fn the_net_drift_is_the_largest_displacement() {
 
 #[test]
 fn a_molecular_dynamics_box_keeps_a_half_list() {
-    // With the MD skin the list holds every pair once (`j > i`); the
-    // pair walk still finds every pair, and a probe walks the grid.
-    let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
-    jitter(&mut ens, &mut Mt::new(17), 2.0);
-    let sys = &mut ens.systems[0];
-    sys.md_skin = Some(MD_SKIN);
-    sys.ensure_neighbor_list(0.0);
-    let radius = sys.verlet_policy(0.0).0;
-    assert!(sys.verlet.valid && sys.verlet.half);
-    for i in 0..sys.npart() {
-        let mut listed = sys.verlet.neighbors_of(i).to_vec();
-        listed.sort_unstable();
-        let above: Vec<u32> = brute_neighbors(sys, i, radius)
-            .into_iter()
-            .filter(|&j| j as usize > i)
+    // With the MD skin the list holds every pair once, in the list of one
+    // of the two (the half stencil: by their cells); the pair walk still
+    // finds every pair, and a probe walks the grid. The cubic box has 11
+    // cells per axis; the slab squeezed to 27 A in x has 5, as many as
+    // the stencil is wide, where an offset and its opposite reach the
+    // same cell row from both sides.
+    for squeezed in [None, Some([27.0, 60.0, 60.0])] {
+        let mut ens = ensemble(&[argon()], &[&[1024]], 60.0, 87.3, 42);
+        jitter(&mut ens, &mut Mt::new(17), 2.0);
+        let sys = &mut ens.systems[0];
+        if let Some(length) = squeezed {
+            sys.set_box_length(length);
+        }
+        sys.md_skin = Some(MD_SKIN);
+        sys.ensure_neighbor_list(0.0);
+        let radius = sys.verlet_policy(0.0).0;
+        let list = &sys.verlet;
+        assert!(
+            list.valid && list.half && list.grid_usable(),
+            "{squeezed:?}"
+        );
+        let full_width = list.cell_nc[0] == 2 * list.cell_reach[0] + 1;
+        assert_eq!(full_width, squeezed.is_some(), "{:?}", list.cell_nc);
+        let mut listed: Vec<(u32, u32)> = (0..sys.npart())
+            .flat_map(|i| {
+                let i = i as u32;
+                list.neighbors_of(i as usize)
+                    .iter()
+                    .map(move |&j| (i.min(j), i.max(j)))
+            })
             .collect();
-        assert_eq!(listed, above, "particle {i}");
+        listed.sort_unstable();
+        let mut pairs: Vec<(u32, u32)> = (0..sys.npart())
+            .flat_map(|i| {
+                brute_neighbors(sys, i, radius)
+                    .into_iter()
+                    .filter(move |&j| j as usize > i)
+                    .map(move |j| (i as u32, j))
+            })
+            .collect();
+        pairs.sort_unstable();
+        // Equal sorted lists: every pair, none twice.
+        assert_eq!(listed, pairs, "{squeezed:?}");
+        // Both ways round: the cell order, not the index, picks the list.
+        let below = |i: usize| list.neighbors_of(i).iter().any(|&j| (j as usize) < i);
+        assert!((0..sys.npart()).any(below), "{squeezed:?}");
+        assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
+        assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
+        let (vir, upot) = sys.energy_full_scan();
+        let (v, u) = sys.etot(1.0, WalkMode::Auto);
+        assert!((u - upot).abs() < 1e-9 * upot.abs(), "{u} vs {upot}");
+        assert!((v - vir).abs() < 1e-9 * vir.abs(), "{v} vs {vir}");
+        assert_probe_exact(sys, sys.particles.get(3).position(), Some(3), "probe");
     }
-    assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
-    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
-    let (vir, upot) = sys.energy_full_scan();
-    let (v, u) = sys.etot(1.0, WalkMode::Auto);
-    assert!((u - upot).abs() < 1e-9 * upot.abs(), "{u} vs {upot}");
-    assert!((v - vir).abs() < 1e-9 * vir.abs(), "{v} vs {vir}");
-    assert_probe_exact(sys, sys.particles.get(3).position(), Some(3), "probe");
 }
 
 #[test]

@@ -3,7 +3,8 @@
 //! insertions and removals (see the module docs of `crate::neighbors`).
 
 use super::{
-    MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_stencil_particle,
+    MAX_LIST_FRACTION, SKIN_MOVES, SQRT_3, VerletList, WalkLevel, for_each_half_stencil_particle,
+    for_each_stencil_particle,
 };
 use crate::system::{Fixed, ParticleStore, System, fixed_distance2, min_edge};
 
@@ -294,9 +295,11 @@ impl VerletList {
             return;
         }
 
-        // The list: every pair within the radius (a half list: `j > i`
-        // only), from the stencil where it pays, else from one
-        // contiguous pass over all pairs.
+        // The list: every pair within the radius, from the stencil where
+        // it pays, else from one contiguous pass over all pairs. A half
+        // list holds every pair once and visits it once: the half stencil
+        // (which of the two lists takes the pair follows their cells, as
+        // LAMMPS `half/bin/newton`), or the pairs `j > i` of the pass.
         let mut neighbors = std::mem::take(&mut self.neighbors);
         let mut offsets = std::mem::take(&mut self.offsets);
         neighbors.clear();
@@ -306,22 +309,28 @@ impl VerletList {
         let radius2 = radius * radius;
         let half = self.half;
         let push = |neighbors: &mut Vec<u32>, i: usize, j: usize| {
-            if (if half { j > i } else { j != i })
-                && fixed_distance2(points[j], points[i], s) < radius2
-            {
+            if fixed_distance2(points[j], points[i], s) < radius2 {
                 neighbors.push(j as u32);
             }
         };
         let use_stencil = self.stencil_pays();
         for (i, &qi) in points.iter().enumerate() {
             offsets.push(neighbors.len() as u32);
-            if use_stencil {
-                for_each_stencil_particle!(self, qi, |j| {
+            if use_stencil && half {
+                for_each_half_stencil_particle!(self, qi, i, |j| {
                     push(&mut neighbors, i, j);
                 });
+            } else if use_stencil {
+                for_each_stencil_particle!(self, qi, |j| {
+                    if j != i {
+                        push(&mut neighbors, i, j);
+                    }
+                });
             } else {
-                for j in 0..n {
-                    push(&mut neighbors, i, j);
+                for j in (if half { i + 1 } else { 0 })..n {
+                    if j != i {
+                        push(&mut neighbors, i, j);
+                    }
                 }
             }
         }

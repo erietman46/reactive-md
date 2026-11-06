@@ -3,27 +3,47 @@
 //! (port of `FORTRAN_SMIT_VLUGT/selectint.f`), `Ensemble::random` (the
 //! role of `ran_uniform.f`), the Gaussian `standard_normal` and the
 //! chi-squared draws of the SVR thermostat. `Generator` is the
-//! generator of the run, chosen by `RandomGenerator`.
+//! generator of the run, chosen by `RandomGenerator`; its state
+//! (`Generator::state`) goes into `output.h5`, and a restart from that
+//! file continues the stream (`Generator::resume`).
 
 use crate::input::RandomGenerator;
 use crate::system::Ensemble;
-use rand::{RngExt, SeedableRng, TryRng};
+use rand::{Rng, RngExt, SeedableRng, TryRng};
 use rand_mt::{Mt, Mt64};
 use rand_pcg::Pcg64;
 use rand_xoshiro::Xoshiro256PlusPlus;
+use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 
 /// The random number generator of the ensemble: one of the generators
-/// of [`RandomGenerator`].
+/// of [`RandomGenerator`]. A Mersenne Twister carries the outputs it
+/// replays before its own (reversed, the next one last): those of a
+/// stream resumed by [`Generator::resume`], none otherwise.
 #[derive(Debug, Clone)]
 pub enum Generator {
     /// MT19937.
-    Mt19937(Mt),
+    Mt19937(Mt, Vec<u32>),
     /// MT19937-64.
-    Mt19937_64(Mt64),
+    Mt19937_64(Mt64, Vec<u64>),
     /// xoshiro256++.
     Xoshiro256PlusPlus(Xoshiro256PlusPlus),
     /// PCG64.
+    Pcg64(Pcg64),
+}
+
+/// The saved state of a [`Generator`]: a Mersenne Twister the outputs
+/// it had ahead (`recover` rebuilds the generator that follows them),
+/// xoshiro256++ and PCG64 their state.
+#[derive(Serialize, Deserialize)]
+enum Saved {
+    #[serde(rename = "MT19937")]
+    Mt19937(Vec<u32>),
+    #[serde(rename = "MT19937_64")]
+    Mt19937_64(Vec<u64>),
+    #[serde(rename = "Xoshiro256++")]
+    Xoshiro256PlusPlus(Xoshiro256PlusPlus),
+    #[serde(rename = "PCG64")]
     Pcg64(Pcg64),
 }
 
@@ -34,12 +54,80 @@ impl Generator {
     pub fn new(kind: RandomGenerator, seed: u32) -> Generator {
         let seed64 = u64::from(seed);
         match kind {
-            RandomGenerator::Mt19937 => Generator::Mt19937(Mt::new(seed)),
-            RandomGenerator::Mt19937_64 => Generator::Mt19937_64(Mt64::new(seed64)),
+            RandomGenerator::Mt19937 => Generator::Mt19937(Mt::new(seed), Vec::new()),
+            RandomGenerator::Mt19937_64 => Generator::Mt19937_64(Mt64::new(seed64), Vec::new()),
             RandomGenerator::Xoshiro256PlusPlus => {
                 Generator::Xoshiro256PlusPlus(Xoshiro256PlusPlus::seed_from_u64(seed64))
             }
             RandomGenerator::Pcg64 => Generator::Pcg64(Pcg64::seed_from_u64(seed64)),
+        }
+    }
+
+    /// The kind of the generator.
+    fn kind(&self) -> RandomGenerator {
+        match self {
+            Generator::Mt19937(..) => RandomGenerator::Mt19937,
+            Generator::Mt19937_64(..) => RandomGenerator::Mt19937_64,
+            Generator::Xoshiro256PlusPlus(_) => RandomGenerator::Xoshiro256PlusPlus,
+            Generator::Pcg64(_) => RandomGenerator::Pcg64,
+        }
+    }
+
+    /// The state of the generator as JSON, from which
+    /// [`Generator::resume`] continues the stream: a Mersenne Twister
+    /// the outputs it has ahead (624 of MT19937, 312 of MT19937-64, the
+    /// state `recover` needs; drawn from a copy), xoshiro256++ and PCG64
+    /// their state.
+    ///
+    /// # Panics
+    ///
+    /// If the state does not serialize (it always does).
+    #[must_use]
+    pub fn state(&self) -> String {
+        let mut ahead = self.clone();
+        let saved = match self {
+            Generator::Mt19937(..) => Saved::Mt19937((0..624).map(|_| ahead.next_u32()).collect()),
+            Generator::Mt19937_64(..) => {
+                Saved::Mt19937_64((0..312).map(|_| ahead.next_u64()).collect())
+            }
+            Generator::Xoshiro256PlusPlus(r) => Saved::Xoshiro256PlusPlus(r.clone()),
+            Generator::Pcg64(r) => Saved::Pcg64(r.clone()),
+        };
+        serde_json::to_string(&saved).expect("a generator state serializes")
+    }
+
+    /// The generator `kind` resumed from `state` ([`Generator::state`]):
+    /// it draws the numbers the generator that saved `state` would have
+    /// drawn next. A Mersenne Twister replays the outputs it had ahead,
+    /// then continues with the generator `recover` rebuilds from them.
+    ///
+    /// # Errors
+    ///
+    /// The reason, when `state` is not a saved state or is that of
+    /// another generator than `kind`.
+    pub fn resume(kind: RandomGenerator, state: &str) -> Result<Generator, String> {
+        let saved: Saved =
+            serde_json::from_str(state).map_err(|e| format!("an unreadable random state ({e})"))?;
+        let unrecoverable = |e| format!("an unrecoverable random state ({e:?})");
+        let resumed = match saved {
+            Saved::Mt19937(ahead) => Generator::Mt19937(
+                Mt::recover(ahead.iter().copied()).map_err(unrecoverable)?,
+                ahead.into_iter().rev().collect(),
+            ),
+            Saved::Mt19937_64(ahead) => Generator::Mt19937_64(
+                Mt64::recover(ahead.iter().copied()).map_err(unrecoverable)?,
+                ahead.into_iter().rev().collect(),
+            ),
+            Saved::Xoshiro256PlusPlus(r) => Generator::Xoshiro256PlusPlus(r),
+            Saved::Pcg64(r) => Generator::Pcg64(r),
+        };
+        if resumed.kind() == kind {
+            Ok(resumed)
+        } else {
+            Err(format!(
+                "the random state of {}, not of {kind}",
+                resumed.kind()
+            ))
         }
     }
 }
@@ -47,10 +135,17 @@ impl Generator {
 impl TryRng for Generator {
     type Error = Infallible;
 
+    // The Mersenne Twisters draw as rand_mt does, the replayed outputs
+    // first: MT19937-64 a 32-bit number as the low half of a 64-bit
+    // output, MT19937 a 64-bit one from two outputs (the first the high
+    // half), and both fill bytes one output per chunk, little-endian.
+    #[allow(clippy::cast_possible_truncation)]
     fn try_next_u32(&mut self) -> Result<u32, Infallible> {
         match self {
-            Generator::Mt19937(r) => r.try_next_u32(),
-            Generator::Mt19937_64(r) => r.try_next_u32(),
+            Generator::Mt19937(r, ahead) => Ok(ahead.pop().unwrap_or_else(|| r.next_u32())),
+            Generator::Mt19937_64(r, ahead) => {
+                Ok(ahead.pop().unwrap_or_else(|| r.next_u64()) as u32)
+            }
             Generator::Xoshiro256PlusPlus(r) => r.try_next_u32(),
             Generator::Pcg64(r) => r.try_next_u32(),
         }
@@ -58,8 +153,12 @@ impl TryRng for Generator {
 
     fn try_next_u64(&mut self) -> Result<u64, Infallible> {
         match self {
-            Generator::Mt19937(r) => r.try_next_u64(),
-            Generator::Mt19937_64(r) => r.try_next_u64(),
+            Generator::Mt19937(r, ahead) => {
+                let mut next = || u64::from(ahead.pop().unwrap_or_else(|| r.next_u32()));
+                let high = next();
+                Ok((high << 32) | next())
+            }
+            Generator::Mt19937_64(r, ahead) => Ok(ahead.pop().unwrap_or_else(|| r.next_u64())),
             Generator::Xoshiro256PlusPlus(r) => r.try_next_u64(),
             Generator::Pcg64(r) => r.try_next_u64(),
         }
@@ -67,8 +166,20 @@ impl TryRng for Generator {
 
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
         match self {
-            Generator::Mt19937(r) => r.try_fill_bytes(dst),
-            Generator::Mt19937_64(r) => r.try_fill_bytes(dst),
+            Generator::Mt19937(..) => {
+                for chunk in dst.chunks_mut(4) {
+                    let bytes = self.next_u32().to_le_bytes();
+                    chunk.copy_from_slice(&bytes[..chunk.len()]);
+                }
+                Ok(())
+            }
+            Generator::Mt19937_64(..) => {
+                for chunk in dst.chunks_mut(8) {
+                    let bytes = self.next_u64().to_le_bytes();
+                    chunk.copy_from_slice(&bytes[..chunk.len()]);
+                }
+                Ok(())
+            }
             Generator::Xoshiro256PlusPlus(r) => r.try_fill_bytes(dst),
             Generator::Pcg64(r) => r.try_fill_bytes(dst),
         }
@@ -249,6 +360,42 @@ mod tests {
             assert_ne!(streams[i], draws(kind, 4), "{kind}");
             assert!(streams[i + 1..].iter().all(|s| *s != streams[i]), "{kind}");
         }
+    }
+
+    #[test]
+    fn a_resumed_generator_continues_the_stream() {
+        // The next numbers of a generator 1000 draws in (mid-block for the
+        // Mersenne Twisters), through every way of drawing.
+        fn draws(rng: &mut Generator) -> Vec<u64> {
+            let mut out = Vec::new();
+            for _ in 0..400 {
+                out.push(u64::from(rng.next_u32()));
+                out.push(rng.next_u64());
+                let mut bytes = [0u8; 13];
+                rng.fill_bytes(&mut bytes);
+                out.extend(bytes.map(u64::from));
+            }
+            out
+        }
+        for kind in GENERATORS {
+            let mut rng = Generator::new(kind, 11);
+            for _ in 0..1000 {
+                let _ = uniform(&mut rng);
+            }
+            let mut resumed = Generator::resume(kind, &rng.state()).unwrap();
+            assert_eq!(draws(&mut resumed), draws(&mut rng), "{kind}");
+            // A state saved while the outputs of a resume are replayed.
+            let mut again = Generator::resume(kind, &Generator::new(kind, 5).state()).unwrap();
+            let _ = again.next_u32();
+            let mut twice = Generator::resume(kind, &again.state()).unwrap();
+            assert_eq!(draws(&mut twice), draws(&mut again), "{kind}");
+        }
+        let other = Generator::new(RandomGenerator::Pcg64, 1).state();
+        assert_eq!(
+            Generator::resume(RandomGenerator::Mt19937, &other).unwrap_err(),
+            "the random state of PCG64, not of MT19937"
+        );
+        assert!(Generator::resume(RandomGenerator::Mt19937, "{}").is_err());
     }
 
     #[test]

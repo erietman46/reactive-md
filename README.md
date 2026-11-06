@@ -124,7 +124,7 @@ amu. The smallest input:
 | `RandomGenerator` | `MT19937` | `MT19937` (the stream of the FORTRAN code), `MT19937_64`, `Xoshiro256++` or `PCG64`; the 64-bit generators take `RandomSeed` through their `seed_from_u64` (MT19937-64: `init_genrand64`); every generator gives one 32-bit draw per uniform number, `(x + 0.5) / 2^32` in (0, 1) |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
-| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
+| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file, and its random stream, which the run continues: chained runs draw the numbers of one long run; a coordinate file or an older `output.h5` starts the stream from the seed again); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
 
 ### Neighbor lists
 
@@ -463,6 +463,7 @@ equilibration
                           per particle of every frame: x_A y_A z_A image_x image_y image_z species
   final_state/box<k>      a state: the boxes the equilibration ends in
 production                the same for the production, without final_state
+final_state               attrs: random_state (the generator state, JSON: the stream a restart continues)
 final_state/box<k>        a state: the boxes the run ends in (what a restart reads)
 
 a state:                  attrs: box_length_A [x, y, z], particles; per particle: name,

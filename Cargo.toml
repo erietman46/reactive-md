@@ -14,8 +14,8 @@ pprof = { version = "0.15.0", optional = true, default-features = false, feature
 # MT19937-64, xoshiro256++ and PCG64 are the other `RandomGenerator`s.
 rand = "0.10.3"
 rand_mt = "6.1.0"
-rand_pcg = "0.10.2"
-rand_xoshiro = "0.8.1"
+rand_pcg = { version = "0.10.2", features = ["serde"] }
+rand_xoshiro = { version = "0.8.1", features = ["serde"] }
 # The JSON input and its schema (input.schema.json).
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

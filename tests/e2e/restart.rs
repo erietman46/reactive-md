@@ -39,6 +39,65 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
 }
 
 #[test]
+fn a_chained_run_continues_the_random_stream_of_one_long_run() {
+    // MonteCarlo NVT without equilibration (which adjusts the move sizes,
+    // and those a restart does not carry): 200 cycles, or 100 and 100
+    // more from its output.h5. The second part draws the numbers the long
+    // run drew in its second half: the same moves, accepted alike, end at
+    // its final coordinates up to rounding (the restart reads the
+    // positions back as written and recounts the energies). The first
+    // part alone ends far from them: the comparison is not trivial.
+    let cycles = |n: usize| json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0 });
+    let long = run("stream_long", &input(BASE, &cycles(200)));
+    let first = run("stream_first", &input(BASE, &cycles(100)));
+    let dir = workdir("stream_second");
+    std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut patch = cycles(100);
+    merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
+    let second = run_in(dir, &input(BASE, &patch));
+    assert!(
+        second
+            .stdout
+            .contains("The random stream continues from old.h5"),
+        "{}",
+        second.stdout
+    );
+    // The x, y, z of every atom line of the final coordinates.
+    let coordinates = |r: &Run| -> Vec<f64> {
+        std::fs::read_to_string(r.dir.join("coordnew.xyz"))
+            .unwrap()
+            .lines()
+            .skip(2)
+            .flat_map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(3)
+                    .map(|x| x.parse().unwrap())
+                    .collect::<Vec<f64>>()
+            })
+            .collect()
+    };
+    let largest = |a: &[f64], b: &[f64]| {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    };
+    let (second, long, first) = (
+        coordinates(&second),
+        coordinates(&long),
+        coordinates(&first),
+    );
+    assert!(
+        largest(&second, &long) < 1e-9,
+        "{}",
+        largest(&second, &long)
+    );
+    assert!(largest(&first, &long) > 0.1, "{}", largest(&first, &long));
+}
+
+#[test]
 fn a_mixture_restarts_from_its_final_coordinates() {
     let short = short();
     let first = run("mixture", &example("mixture.json", &short));

@@ -83,6 +83,34 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     ens
 }
 
+/// Continue the random stream of the run that wrote the restart file
+/// `file`: an `output.h5` carries the generator state of its final
+/// state. A coordinate file carries none, and the stream starts from the
+/// seed; so does it, with a warning, from an `output.h5` without a state
+/// (written before it was saved) or with the state of another generator.
+///
+/// # Panics
+///
+/// On an unreadable `output.h5`.
+fn resume_random_stream(ens: &mut Ensemble, input: &SimulationInput, file: &str) {
+    if coords::FileFormat::from_path(file) != Some(coords::FileFormat::Hdf5) {
+        return;
+    }
+    let state = crate::io::h5::read_random_state(file).unwrap_or_else(|e| panic!("{e}"));
+    match state.map(|s| Generator::resume(input.random_generator, &s)) {
+        Some(Ok(rng)) => {
+            ens.rng = rng;
+            println!("The random stream continues from {file}");
+        }
+        Some(Err(reason)) => println!(
+            "Warning RestartFile !!! {file} holds {reason}: the random stream starts from the seed"
+        ),
+        None => println!(
+            "Warning RestartFile !!! {file} holds no random state: the random stream starts from the seed and repeats the numbers of the run that wrote it"
+        ),
+    }
+}
+
 /// Read the initial configuration of every box from the restart file.
 /// Returns, per box, whether the file carried velocities (assigned to
 /// the particles; the boxes without them are the caller's to draw).
@@ -215,6 +243,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     ens.md = input.is_md();
     if let Some(file) = &input.restart_file {
         let from_file = read_restart(&mut ens, file);
+        resume_random_stream(&mut ens, input, file);
         if input.is_md() {
             for (b, &has_velocities) in from_file.iter().enumerate() {
                 if !has_velocities {

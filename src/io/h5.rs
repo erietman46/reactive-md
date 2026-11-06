@@ -107,6 +107,27 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
     Ok(boxes)
 }
 
+/// The generator state of the `final_state` of the `output.h5` at
+/// `path` (its `random_state` attribute, see `Generator::state`); `None`
+/// in a file written before the state was saved.
+///
+/// # Errors
+///
+/// `Error ... !!!` for an unreadable file or a missing `final_state`
+/// group.
+pub fn read_random_state(path: &str) -> Result<Option<String>, String> {
+    let file = File::open(path).map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+    let attrs = file
+        .group("final_state")
+        .map_err(|_| format!("Error RestartFile !!! {path} has no final_state group"))?
+        .attrs()
+        .map_err(|e| format!("Error Reading final_state !!! {e}"))?;
+    Ok(match attrs.get("random_state") {
+        Some(AttrValue::String(state)) => Some(state.clone()),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::read_final_state;

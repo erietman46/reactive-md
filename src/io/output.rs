@@ -40,7 +40,9 @@
 //!                           y_A z_A image_x image_y image_z species
 //!   final_state/box<k>      a state: the boxes the equilibration ends in
 //! production                the same, without final_state
-//! final_state/box<k>        a state: the boxes the run ends in
+//! final_state               attrs: random_state (the generator state, JSON:
+//!                           the stream a restart continues)
+//!   box<k>                  a state: the boxes the run ends in
 //!
 //! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
@@ -507,6 +509,10 @@ impl Output {
                 h5.flush()?;
                 let root = h5.file.root();
                 write_state(&root, ens, "final_state")?;
+                // The stream a restart from this file continues.
+                let final_state = root.group("final_state")?;
+                final_state.set_attr("random_state", AttrValue::String(ens.rng.state()))?;
+                drop(final_state);
                 write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;

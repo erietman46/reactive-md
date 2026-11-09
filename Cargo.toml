@@ -51,11 +51,6 @@ must_use_candidate = "allow"
 name = "mc"
 harness = false
 
-# Wall time against the FORTRAN code (needs gfortran).
-[[bench]]
-name = "fortran_comparison"
-harness = false
-
 # One codegen unit keeps the hot loops' code placement, and so the
 # timings, reproducible; line tables let the profiler name functions.
 [profile.release]

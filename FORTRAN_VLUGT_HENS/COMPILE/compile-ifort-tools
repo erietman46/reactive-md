@@ -1,8 +1,0 @@
-echo -e "Compiling tools"
-ifort -132 -C -g -static -fpp -assume bscc -w ${BRICK_DIR}/TOOLS/SOURCE/create-input.f -o ${BRICK_DIR}/EXECUTABLES/create-input && echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/create-input \n"
-ifort -132 -C -g -static -fpp -assume bscc -w ${BRICK_DIR}/TOOLS/SOURCE/calculate-partition-functions.f -o ${BRICK_DIR}/EXECUTABLES/calculate-partition-functions && echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/calculate-partition-functions \n"
-ifort -132 -C -g -static -fpp -assume bscc -w ${BRICK_DIR}/TOOLS/SOURCE/calculate-fugacity-coefficients.f -o ${BRICK_DIR}/EXECUTABLES/calculate-fugacity-coefficients && echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/calculate-fugacity-coefficients \n"
-ifort -132 -C -g -static -fpp -assume bscc -w ${BRICK_DIR}/TOOLS/SOURCE/calculate-ewald-parameters.f -o ${BRICK_DIR}/EXECUTABLES/calculate-ewald-parameters && echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/calculate-ewald-parameters \n"
-ifort -132 -C -g -static -fpp -assume bscc -w ${BRICK_DIR}/TOOLS/SOURCE/smoothen-weightfunction.f -o ${BRICK_DIR}/EXECUTABLES/smoothen-weightfunction && echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/smoothen-weightfunction \n"
-ifort -132 -C -g -static -fpp -assume bscc -w ${BRICK_DIR}/TOOLS/SOURCE/iterative-scheme.f -o ${BRICK_DIR}/EXECUTABLES/iterative-scheme && echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/iterative-scheme \n"
-ifort -132 -C -g -static -fpp -assume bscc -w ${BRICK_DIR}/TOOLS/SOURCE/integrate-dUdl.f -o ${BRICK_DIR}/EXECUTABLES/integrate-dUdl && echo -e "Executable created: ${BRICK_DIR}/EXECUTABLES/integrate-dUdl \n"

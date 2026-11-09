@@ -1,7 +1,10 @@
 # mc — Monte Carlo in the NVT, NPT and Gibbs ensembles, and NVE and NVT molecular dynamics
 
 A Rust port of the Fortran Monte Carlo code of T.J.H. Vlugt and B. Smit
-(`FORTRAN_SMIT_VLUGT/`), in physical units, with Lennard-Jones,
+(its sources were in `FORTRAN_SMIT_VLUGT/` until 9 November 2026, with
+Brick-CFCMC in `FORTRAN_VLUGT_HENS/`; `git log --diff-filter=D --
+FORTRAN_SMIT_VLUGT` finds the commit that removed them, and its parent
+holds them), in physical units, with Lennard-Jones,
 Wang-Frenkel and Morse potentials (also mixtures) and the reactive Kick
 bond-barrier-dispersion potentials with a coordination penalty: cuboid
 boxes, translations, volume changes, Gibbs volume changes and swaps,
@@ -543,8 +546,6 @@ and the sections of the stages it reached.
 RASPA3 units: Angstrom, amu, Kelvin; energies in Kelvin (`E / kB`), so
 the Metropolis factor is `exp(-dU / T)`. Pressures are Pascal outside
 and `Kelvin / Angstrom^3` inside, where `P V` is an energy.
-The FORTRAN comparison bench (`benches/fortran_comparison.rs`) converts
-to the reduced Lennard-Jones units of the FORTRAN code.
 
 The virial `W` (pair plus coordination) is an energy, in Kelvin. The
 pressure is the ideal gas plus the virial term, `P = N kT / V + W /
@@ -614,8 +615,6 @@ allocations per move and the leaks.
 cargo bench --bench mc                      # every move, sampler and energy
 cargo bench --bench mc -- translation       # a filter
 cargo bench -- --test                       # one smoke iteration each
-cargo bench --bench fortran_comparison      # wall time against the FORTRAN code (needs gfortran)
-cargo bench --bench fortran_comparison -- 5 nvt   # 5 runs of one case
 ```
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`:
@@ -629,10 +628,7 @@ translation), `etot` (full scan and on the walks), `rebuild`. The moves:
 molecular dynamics benchmarks `forces` (one force pass),
 `nve_verlet_step` (one 1 fs step) and `nvt_svr_step` (the step and the
 SVR thermostat) run Lennard-Jones, Wang-Frenkel and Morse argon and an
-argon-xenon mixture. `benches/fortran_comparison.rs`
-runs the cases of `examples/fortran-comparison/` with the FORTRAN code
-(`gfortran -O3`, its `Input` generated from the case's `input.json`) and
-with this code at every `NeighborList.MaxWalkLevel`, and tabulates the wall times.
+argon-xenon mixture.
 With `--features profiling` the binary writes `flamegraph.svg` of every
 run (`cargo run --release --features profiling`).
 
@@ -667,10 +663,8 @@ src/
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
 tests/                 e2e/ (main.rs and one module per topic), memory.rs
-benches/               mc.rs, fortran_comparison.rs
-examples/              example inputs and their README; fortran-comparison/ the comparison cases
-FORTRAN_SMIT_VLUGT/    the reference FORTRAN code (Smit and Vlugt) this code ports
-FORTRAN_VLUGT_HENS/    Brick-CFCMC (Vlugt, Hens et al.), the reference of the step adjustment and the tail corrections
+benches/               mc.rs
+examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
 .cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build

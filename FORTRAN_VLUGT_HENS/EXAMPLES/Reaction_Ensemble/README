@@ -1,9 +1,0 @@
-Example 1: Ideal gas color mixture of Urea molecules (CH4N2O).
-
-In this example a fictive reaction Urea <-> Urea (dummy) is simulated for an color mixture of urea treated as an ideal gas. The activity coefficient of an ideal gas component is equal to 1. The lambda probability distribution for Urea should be flat. The temperature is 320 K and the pressure is 1 bar.
-
-#######################################
-
-Example 2: Haber Bosch Reaction N2+3H2 <-> 2NH3
-
-The ammonia synthesis reaction, N2+3H2 <-> 2NH3, is simulated at 573 K and 20 MPa. In this example, the starting composition is close to the equilibrium composition. The partition functions of the isolated molecule for N2, H2 and NH3 at 573 K, 673 K, 773 K and 873 K are reported in the Supporting Information of (doi: 10.1021/acs.jctc.7b00092). The simulation method is also explained in detail in this paper. Details on the computation of the partition function can be found in the Supporting Information of (doi: 10.1021/acs.jcim.0c00334). 

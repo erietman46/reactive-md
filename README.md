@@ -317,7 +317,7 @@ box. Exactly one method block:
 | `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 | `eHEX/a.HeatRate` | required | the same with eHEX/a, as LAMMPS `fix ehex` |
 
-- **Müller-Plathe** (J. Chem. Phys. 106, 6082, 1997): every
+- **Müller-Plathe** (Phys. Rev. E 59, 4894, 1999): every
   `ExchangeFrequency` steps the particle of the source with the largest
   positive vx and the particle of the sink with the most negative vx
   exchange x momentum as an elastic collision, `v' = 2 v_cm - v` (exact

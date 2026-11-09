@@ -1,5 +1,5 @@
-//! The momentum exchange of Müller-Plathe (J. Chem. Phys. 106, 6082,
-//! 1997, in the unequal-mass form of LAMMPS `fix viscosity`).
+//! The momentum exchange of Müller-Plathe (Phys. Rev. E 59, 4894, 1999,
+//! in the unequal-mass form of LAMMPS `fix viscosity`).
 
 use crate::system::System;
 use crate::units;

@@ -128,3 +128,44 @@ dimers. The diffusion coefficient is `slope / 6` in the diffusive regime.
 At lags beyond the lifetime of a state only the long-lived members remain,
 so the tail is biased towards them; the contributor columns show where the
 statistics run out.
+
+## TODO: test runs
+
+Test simulations of the three samplers with KickQuintic, evaluated in
+`r^2` only (`"PenaltyGate": "Smoothstep"`, `"SwitchVariable": "R2"`).
+Common settings: NO2, mass 46.0055, 300 K, NVT molecular dynamics with
+`TimeStep` 1 fs and `Thermostat.TimeConstant` 1000 fs, 20000
+equilibration steps; `BondDistance` 1.7, `BarrierSigma` 2.6, `Sigma`
+3.7, `Cutoff` 10, `CoordinationStrength` 3000, `SwitchCutoff` 2.8,
+`SwitchWidth` 1.0, `PenaltyWidth` 0.05. Sampling every 5 steps:
+`Diffusion` (`OrderNBlocks` 5, `OrderNBlockElements` 10) and
+`KickStates` (all methods, `Lifetime`, `Diffusion`, `OrderN` 5 x 10).
+
+1. Gas, done (2026-11-09): 256 particles, 40 A box, `BondDepth` 500,
+   `BarrierHeight` 400, `Epsilon` 100, 400 ps. Hard dimer fraction 0.30;
+   `hard_continuous` tau 7.3 ps, `stable_states` tau 57 ps (k 0.017/ps,
+   so about 6 in 7 crossings of `r_h` recross); D all particles
+   1.19e-7 m^2/s. The state-gated D are rough: the gas becomes diffusive
+   only after about 20 ps, as long as a state lasts.
+2. Liquid, to finish: 512 particles, 30 A box (1450 kg/m^3), `BondDepth`
+   300, `BarrierHeight` 900, `Epsilon` 262.17. Done: the short scans
+   (no warnings, 10 of 512 in `hard_other`, `hard_continuous` tau about
+   3 ps, `stable_states` about 100 ps); homogeneity (g(r) 0.96 to 1.04
+   from 10 to 15 A, P = -1185 bar: a liquid under tension, no cavity);
+   the bare molecular dynamics speed, 3898 steps/s = 0.34 ns/day.
+   To do: the 500 ps production with all samplers (about 2360 steps/s,
+   0.20 ns/day, so about 4 minutes), then the lifetimes (the integral
+   of C and a log-linear fit of its tail where 0.05 < C < 0.8), the
+   dissociation rates, and the diffusion coefficients (linear fits of
+   the MSD in the diffusive regime, cut where the contributions per
+   origin drop below 20 % of their first value).
+3. Lennard-Jones baseline, to do: the liquid input with `LennardJones`
+   (`Epsilon` 262.17, `Sigma` 3.7, `Cutoff` 10; rho* = 0.96, T* = 1.14)
+   and no samplers, 20000 + 50000 steps: the bare speed in ns/day, to
+   compare with the 0.34 ns/day of the Kick liquid.
+4. The KickStates classification walks the pair list up to the
+   potential's cut-off (10 A, about 200 neighbors per particle in the
+   liquid), while it only needs `MonomerCutoff` (2.8 A): sampling every
+   5 steps slows the liquid from about 3900 to 2360 steps/s. Measure
+   the classification on the coordination list (`ListKind::Coordination`,
+   the switch cut-off plus the skin) instead.

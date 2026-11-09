@@ -1014,6 +1014,10 @@ fn kick_states_are_checked() {
             r#"{ "Lifetime": true }"#,
             "Error KickStates.Lifetime !!! Needs molecular dynamics",
         ),
+        (
+            r#"{ "Diffusion": true }"#,
+            "Error KickStates.Diffusion !!! Needs molecular dynamics",
+        ),
     ] {
         let extra = format!(r#"{{ "Sampling": {{ "KickStates": {extra} }} }}"#);
         expect_error(&with(kick, &extra), needle);
@@ -1044,7 +1048,16 @@ fn kick_time_correlations_need_their_lags() {
         input.to_string()
     };
     settings(&md(r#"{ "Lifetime": true, "Correlator": "Linear" }"#));
+    settings(&md(r#"{ "Diffusion": true, "Methods": ["StableStates"] }"#));
     for (states, needle) in [
+        (
+            r#"{ "Diffusion": true, "Methods": ["Coordination"] }"#,
+            "Error KickStates.Diffusion !!! Needs the Hard or the StableStates method",
+        ),
+        (
+            r#"{ "Diffusion": true, "MaxLag": 0 }"#,
+            "Error KickStates.MaxLag !!!",
+        ),
         (
             r#"{ "Lifetime": true, "OrderNBlocks": 0 }"#,
             "Error KickStates.OrderNBlocks !!!",

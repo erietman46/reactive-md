@@ -1,10 +1,12 @@
 //! The dimers and monomers of a Kick potential (`Sampling.KickStates`,
 //! `kick-dimer-sampling.md`): every sample classifies the particles of
 //! every box by each method of `Methods` ([`states`]) and adds the counts
-//! to the `kick_states` table. With `Lifetime` the samples of box 1 also
-//! go to a [`Correlator`] for the lifetimes ([`lifetime`]).
+//! to the `kick_states` table. With `Lifetime` or `Diffusion` the
+//! samples of box 1 also go to a [`Correlator`] for the lifetimes
+//! ([`lifetime`]) and the state-gated displacements ([`diffusion`]).
 
 pub mod correlator;
+pub mod diffusion;
 pub mod lifetime;
 pub mod states;
 
@@ -17,6 +19,7 @@ use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::sampling::emd::order_n::OrderN;
 use crate::system::Ensemble;
 use correlator::{Correlator, KickCorrelator, Linear};
+use diffusion::Diffusion;
 use lifetime::Lifetime;
 use states::{Cutoffs, NEITHER, Neighbors};
 
@@ -95,6 +98,7 @@ struct Dynamics {
     committed: Vec<Vec<u32>>,
     since: Vec<Vec<usize>>,
     lifetime: Option<Lifetime>,
+    diffusion: Option<Diffusion>,
     switch: Option<CoordinationPenalty>,
 }
 
@@ -116,13 +120,13 @@ impl KickStates {
     /// # Panics
     ///
     /// Without a Kick potential (validation requires one), or with
-    /// `Lifetime` but no `interval`.
+    /// time correlations but no `interval`.
     pub fn new(ens: &Ensemble, input: &KickStatesInput, interval: Option<f64>) -> KickStates {
         let ForceField::Kick(kick) = &ens.components[0].force_field else {
             panic!("KickStates needs a Kick potential");
         };
         let len = 1 + 3 * input.methods.len();
-        let dynamics = input.lifetime.then(|| {
+        let dynamics = input.time_correlations().then(|| {
             let correlator = match input.correlator {
                 KickCorrelator::OrderN => Correlator::OrderN(
                     OrderN::new(input.order_n_blocks, input.order_n_block_elements),
@@ -134,7 +138,12 @@ impl KickStates {
             };
             let (n, methods) = (ens.systems[0].npart(), input.methods.len());
             Dynamics {
-                lifetime: Some(Lifetime::new(&input.methods, correlator.bins())),
+                lifetime: input
+                    .lifetime
+                    .then(|| Lifetime::new(&input.methods, correlator.bins())),
+                diffusion: input
+                    .diffusion
+                    .then(|| Diffusion::new(&input.methods, correlator.bins())),
                 correlator,
                 interval: interval.expect("validation: time correlations need molecular dynamics"),
                 samples: 0,
@@ -211,12 +220,16 @@ impl Dynamics {
             correlator,
             since,
             lifetime,
+            diffusion,
             switch,
             ..
         } = self;
         correlator.sample(&now, |bin, origin| {
             if let Some(lifetime) = lifetime {
                 lifetime.add(bin, origin, &now, since, *switch, box_length);
+            }
+            if let Some(diffusion) = diffusion {
+                diffusion.add(bin, origin, &now, since, box_length);
             }
         });
         self.samples += 1;
@@ -244,6 +257,9 @@ impl Sampler for KickStates {
             let lags = d.correlator.lags();
             if let Some(lifetime) = &d.lifetime {
                 tables.push(("kick_lifetime", lifetime.table(&lags, d.interval)));
+            }
+            if let Some(diffusion) = &d.diffusion {
+                tables.push(("kick_diffusion", diffusion.table(&lags, d.interval)));
             }
         }
         tables
@@ -386,6 +402,74 @@ mod tests {
             let num: f64 = (0..=5 - lag).map(|t| w[t] * w[t + lag]).sum();
             let den: f64 = (0..=5 - lag).map(|t| w[t] * w[t]).sum();
             assert!((column(4)[lag - 1] - num / den).abs() < 1e-12, "lag {lag}");
+        }
+    }
+
+    #[test]
+    fn the_displacements_count_only_while_the_state_lasts() {
+        // Particle 2: a monomer moving 3 A per sample along y, across the
+        // boundary. Particles 0 and 1: a dimer across the x boundary
+        // moving 2 A per sample along z for samples 0 to 2, then broken
+        // (3.2 A apart) and at rest: two monomers from sample 3 on.
+        let mut ens = ensemble(&[kick_morse(300.0)], &[&[3]], 30.0, 300.0, 1);
+        let input: KickStatesInput = serde_json::from_str(
+            r#"{ "Diffusion": true, "Correlator": "Linear", "MaxLag": 5, "OriginInterval": 1 }"#,
+        )
+        .unwrap();
+        let mut states = KickStates::new(&ens, &input, Some(1.0));
+        ens.systems[0]
+            .particles
+            .get_mut(2)
+            .move_to([15.0, 15.0, 15.0]);
+        for t in 0..6 {
+            let z = 5.0 + 2.0 * f64::from(t.min(2));
+            let x1 = if t < 3 { 1.2 } else { 2.7 };
+            let sys = &mut ens.systems[0];
+            sys.particles.get_mut(0).move_to([29.5, 5.0, z]);
+            sys.particles.get_mut(1).move_to([x1, 5.0, z]);
+            if t > 0 {
+                let mut r = sys.particles.get(2).position();
+                r[1] += 3.0;
+                sys.particles.get_mut(2).move_to(r);
+            }
+            sys.invalidate_neighbor_list();
+            states.sample(&mut ens);
+        }
+        let tables = states.tables(&Ensemble::new(&[[1.0; 3]], 1.0, 1, &[]));
+        let (name, table) = &tables[1];
+        assert_eq!(*name, "kick_diffusion");
+        assert_eq!(
+            table.names[2..6],
+            [
+                "hard_msd_monomer_A2",
+                "hard_monomers",
+                "hard_msd_dimer_A2",
+                "hard_dimers"
+            ]
+        );
+        assert_eq!(table.names[6], "stable_msd_monomer_A2");
+        let nan = f64::NAN;
+        // Lag L: particle 2 from 6 - L origins at (3 L)^2, particles 0 and
+        // 1 at rest from the max(0, 3 - L) origins after the break.
+        let expected = [
+            [5.0, 9.0 / 5.0, 4.0, 2.0 / 5.0],
+            [24.0, 6.0 / 4.0, 16.0, 1.0 / 4.0],
+            [81.0, 1.0, nan, 0.0],
+            [144.0, 1.0, nan, 0.0],
+            [225.0, 1.0, nan, 0.0],
+        ];
+        for (row, want) in expected.iter().enumerate() {
+            for method in [2, 6] {
+                for (c, w) in want.iter().enumerate() {
+                    let got = table.columns[method + c][row];
+                    assert!(
+                        (got - w).abs() < 1e-9 || (got.is_nan() && w.is_nan()),
+                        "lag {} column {}: {got} != {w}",
+                        row + 1,
+                        table.names[method + c]
+                    );
+                }
+            }
         }
     }
 }

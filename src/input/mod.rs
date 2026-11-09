@@ -364,6 +364,11 @@ pub struct KickStatesInput {
     /// `kick_lifetime` table); molecular dynamics only. Default false.
     #[serde(default)]
     pub lifetime: bool,
+    /// The state-gated mean squared displacements of the monomers and
+    /// dimers of box 1 by the Hard and StableStates methods (the
+    /// `kick_diffusion` table); molecular dynamics only. Default false.
+    #[serde(default)]
+    pub diffusion: bool,
     /// The time origins and lags of the time correlations: `OrderN`
     /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
     /// Default `OrderN`.
@@ -395,13 +400,29 @@ impl KickStatesInput {
         }
     }
 
+    /// Whether the sampler correlates box 1 in time (`Lifetime` or
+    /// `Diffusion`).
+    pub fn time_correlations(&self) -> bool {
+        self.lifetime || self.diffusion
+    }
+
     /// Check the methods and the cut-offs on the Kick potential `kick`:
     /// every distance a method walks lies within the cut-off of `kick`.
     fn validate(&self, kick: &Kick, md: bool) -> Result<(), String> {
-        if self.lifetime {
-            if !md {
-                return Err("Error KickStates.Lifetime !!! Needs molecular dynamics".to_string());
+        for (key, on) in [("Lifetime", self.lifetime), ("Diffusion", self.diffusion)] {
+            if on && !md {
+                return Err(format!(
+                    "Error KickStates.{key} !!! Needs molecular dynamics"
+                ));
             }
+        }
+        if self.diffusion && self.methods.iter().all(|&m| m == KickMethod::Coordination) {
+            return Err(
+                "Error KickStates.Diffusion !!! Needs the Hard or the StableStates method"
+                    .to_string(),
+            );
+        }
+        if self.time_correlations() {
             at_least("KickStates.OrderNBlocks", self.order_n_blocks, 1)?;
             at_least(
                 "KickStates.OrderNBlockElements",

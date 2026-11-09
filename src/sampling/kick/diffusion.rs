@@ -1,0 +1,106 @@
+//! The mean squared displacements of the monomers and of the dimer
+//! centres of mass of box 1, counted only while they stay in their state
+//! (the `kick_diffusion` table, `kick-dimer-sampling.md`; lionanalysis
+//! `TMSD` with `OldMemberEscape1 0 0 0 UR` and `NewMemberEscape1 -1 0 -1
+//! UR`). A particle in its state at the time origin contributes to a lag
+//! while its (committed) state has not changed since; afterwards it drops
+//! out of that origin.
+
+use super::states::{MONOMER, NEITHER};
+use super::{KickMethod, Snapshot, minimum_image};
+use crate::io::table::Table;
+use crate::system::norm2;
+
+/// The sums of the state-gated displacements per bin of the correlator.
+pub struct Diffusion {
+    /// The methods with whole-particle states (Hard, StableStates) and
+    /// their index in `Methods`.
+    methods: Vec<(usize, KickMethod)>,
+    /// Per bin, per method: the summed squared displacements and the
+    /// contributions of the monomers, then of the dimers.
+    sums: Vec<Vec<[f64; 4]>>,
+}
+
+impl Diffusion {
+    /// The displacements of the Hard and StableStates methods of
+    /// `methods` over `bins` bins.
+    pub fn new(methods: &[KickMethod], bins: usize) -> Diffusion {
+        let methods: Vec<(usize, KickMethod)> = methods
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, m)| *m != KickMethod::Coordination)
+            .collect();
+        Diffusion {
+            sums: vec![vec![[0.0; 4]; methods.len()]; bins],
+            methods,
+        }
+    }
+
+    /// Correlate the time origin `origin` with the current sample `now`
+    /// into `bin`; `since` holds per method the sample at which every
+    /// particle's (committed) state last changed.
+    pub fn add(
+        &mut self,
+        bin: usize,
+        origin: &Snapshot,
+        now: &Snapshot,
+        since: &[Vec<usize>],
+        box_length: [f64; 3],
+    ) {
+        let t0 = origin.sample;
+        // The centre of mass of the dimer of `i` and `p`, whole across the
+        // boundary.
+        let com = |r: &[[f64; 3]], i: usize, p: usize| -> [f64; 3] {
+            let d = minimum_image(r[p], r[i], box_length);
+            std::array::from_fn(|k| r[i][k] + 0.5 * d[k])
+        };
+        for (sums, &(k, _)) in self.sums[bin].iter_mut().zip(&self.methods) {
+            let since = &since[k];
+            for (i, &label) in origin.labels[k].iter().enumerate() {
+                if since[i] > t0 {
+                    continue;
+                }
+                if label == MONOMER {
+                    let d: [f64; 3] =
+                        std::array::from_fn(|c| now.positions[i][c] - origin.positions[i][c]);
+                    sums[0] += norm2(d);
+                    sums[1] += 1.0;
+                } else if label < NEITHER && label as usize > i && since[label as usize] <= t0 {
+                    let p = label as usize;
+                    let (a, b) = (com(&now.positions, i, p), com(&origin.positions, i, p));
+                    sums[2] += norm2(std::array::from_fn(|c| a[c] - b[c]));
+                    sums[3] += 1.0;
+                }
+            }
+        }
+    }
+
+    /// One row per lag `(bin, lag, correlations)` of `lags`: `time_fs`
+    /// (`interval` fs per sample), `correlations` (the time origins), then
+    /// per method `<method>_msd_monomer_A2` (NaN without a contribution),
+    /// `<method>_monomers` (the contributions per time origin) and the
+    /// same for the dimers.
+    pub fn table(&self, lags: &[(usize, usize, f64)], interval: f64) -> Table {
+        let mut names = vec!["time_fs".to_string(), "correlations".to_string()];
+        for (_, m) in &self.methods {
+            let p = m.prefix();
+            for state in ["monomer", "dimer"] {
+                names.push(format!("{p}_msd_{state}_A2"));
+                names.push(format!("{p}_{state}s"));
+            }
+        }
+        let mut table = Table::new(&names, &["correlations"]);
+        for &(bin, lag, n) in lags {
+            let mut row = vec![lag as f64 * interval, n];
+            for s in &self.sums[bin] {
+                for (msd, count) in [(s[0], s[1]), (s[2], s[3])] {
+                    row.push(if count > 0.0 { msd / count } else { f64::NAN });
+                    row.push(count / n);
+                }
+            }
+            table.push_row(&row);
+        }
+        table
+    }
+}

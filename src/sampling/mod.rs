@@ -148,7 +148,9 @@ impl Samplers {
         }
         if let Some(states) = &sampling.kick_states {
             add(Some(states.frequency), &|| {
-                let interval = states.lifetime.then(|| dt() * states.frequency as f64);
+                let interval = states
+                    .time_correlations()
+                    .then(|| dt() * states.frequency as f64);
                 Box::new(KickStates::new(ens, states, interval))
             });
         }

@@ -410,6 +410,11 @@
           "$ref": "#/$defs/KickCorrelator",
           "default": "OrderN"
         },
+        "Diffusion": {
+          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 by the Hard and StableStates methods (the\n`kick_diffusion` table); molecular dynamics only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
         "DimerCutoff": {
           "description": "StableStates: a bond shorter than this (Angstrom) is a stable\ndimer. Default `SwitchCutoff - SwitchWidth`.",
           "type": [

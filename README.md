@@ -648,6 +648,7 @@ README as its front page.
 
 ```text
 src/
+├── lib.rs             the crate root: the module table, the lints, this README as the cargo doc front page
 ├── main.rs            the binary: input.json -> simulation::run
 ├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
@@ -666,6 +667,9 @@ tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs
 examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
+kick-potential.html    the Kick potential and its input keys, interactive (open in a browser): tune the dimerisation, KickSum
+BUGGS.md               the audit of the MC and MD code (November 2026) and what became of each item
+.vscode/settings.json  input.schema.json for input.json and examples/*.json in the editor
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
 .cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build
 .cargo-husky/hooks/    the pre-commit and pre-push hooks
@@ -717,9 +721,12 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
   `runs/NEMD_10ns` on hal, so sample them as rarely as the output needs
   (`Sampling.Averages.Frequency`). eHEX needs at least two particles
   in the source and the sink slab, checked at the start and at every
-  exchange. `eHEX/a` was validated against LAMMPS 29Aug2024 `fix
-  ehex` on the LJ fluid (`runs/NEMD` on hal: same system, run lengths
-  and estimator).
+  exchange. All three methods were validated against LAMMPS 29Aug2024
+  (`fix viscosity`, `fix ehex`) on the 8000-atom LJ fluid at (rho*,
+  T*) = (0.6, 1.35) and (0.8442, 0.722), 10 ns and three seeds per run,
+  the same estimator (`runs/NEMD_10ns` and `runs/NEMD_10ns_sampling` on
+  hal): kappa* within 0.7% and eta* within 0.5% of LAMMPS, inside one
+  standard deviation; `runs/NEMD` holds the first, shorter validation.
 - **Hybrid move.** Fresh Boltzmann velocities every trial make the
   proposal symmetric, so the rule is plain Metropolis on the total
   energy, `exp(-beta (H_new - H_old))`. RASPA3's `hybridmc.cpp` uses

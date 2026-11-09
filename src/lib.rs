@@ -1,6 +1,7 @@
 //! Monte Carlo in the NVT, NPT and Gibbs ensembles
-//! and NVE and NVT molecular dynamics: a Rust port of the FORTRAN code in `FORTRAN_SMIT_VLUGT/`
-//! (each file header names the FORTRAN source it ports), with the
+//! and NVE and NVT molecular dynamics: a Rust port of the FORTRAN code of
+//! Smit and Vlugt (each file header names the FORTRAN source it ports; the
+//! sources left the repository in November 2026, see the README), with the
 //! MT19937 random numbers of `rand_mt`.
 //!
 //! | Module         | Concern                                                    |

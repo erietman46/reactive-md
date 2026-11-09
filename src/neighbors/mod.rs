@@ -24,6 +24,14 @@
 //!   accepted volume move scales the budget by its linear scale and keeps
 //!   list and grid; an insertion, removal or relocation (a regrow)
 //!   dirties the index-based list and updates the grid in O(1).
+//! - **Layout.** Monte Carlo keeps full lists: each particle lists all
+//!   its neighbors, every pair twice. Molecular dynamics keeps half
+//!   lists, every pair once, with the radius `rcut + skin` and a rebuild
+//!   once a particle is half the skin away (`System::md_policy`). A half
+//!   list is built from a half stencil, as LAMMPS `half/bin/newton`: the
+//!   own cell above `i` and the forward half of the other cells, so the
+//!   rebuild visits every pair once and their cells decide which of the
+//!   two lists holds it. A probe never walks a half list.
 //! - **Self-off.** A list whose sphere covers more than
 //!   [`MAX_LIST_FRACTION`] of the box, or whose radius passes half the
 //!   shortest edge, is not built (the walks fall back to the full

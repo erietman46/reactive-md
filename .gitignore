@@ -11,14 +11,6 @@ flamegraph.svg
 traject.*
 coordold*
 coordnew*
-# the FORTRAN reference code still writes capitalized names
-Results
-Rho
-Radial
-Traject.*
-Coordold*
-Coordnew*
-
 Agents.md
 AGENTS.md
 

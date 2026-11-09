@@ -173,6 +173,9 @@ equilibration steps; `BondDistance` 1.7, `BarrierSigma` 2.6, `Sigma`
 4. Done: the classification walks the coordination list (the switch
    cut-off plus the skin) instead of the pair list up to the potential's
    cut-off, on sample steps only, and every distance and displacement
-   of the samplers is taken on the lattice points. The same liquid, 20000
-   + 50000 steps back to back: 1664 steps/s bare, 1400 steps/s with all
-   samplers every 5 steps (16 % instead of 30 to 40 %).
+   of the samplers is taken on the lattice points. A/B on the same
+   liquid (20000 + 50000 steps, all samplers every 5 steps, runs
+   alternated in one session, repeats within 0.2 %): bare 1738 steps/s;
+   pair-list walk (1412f4e) 1211 steps/s; coordination-list walk 1341
+   steps/s. The samplers' cost per step drops from 0.25 to 0.17 ms,
+   their overhead from 30 % to 23 %.

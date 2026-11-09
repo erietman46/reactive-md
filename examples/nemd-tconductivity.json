@@ -19,6 +19,7 @@
       "BoxLengths": [30.0, 30.0, 90.0],
       "Nemd": {
         "NumberOfSlabs": 20,
+        "GradientAxis": "z",
         "ProfileFrequency": 10,
         "eHEX/a": { "HeatRate": 0.7 }
       }

@@ -4,21 +4,28 @@
 use crate::system::System;
 use crate::units;
 
-/// The column of the profile Müller-Plathe samples: the slab's vx.
-pub const PROFILE: &str = "velocity_x_A_per_fs";
+/// The column of the profile Müller-Plathe samples per exchanged
+/// component (x, y, z): the slab's velocity along it.
+pub const PROFILE: [&str; 3] = [
+    "velocity_x_A_per_fs",
+    "velocity_y_A_per_fs",
+    "velocity_z_A_per_fs",
+];
 
-/// The terms of one slab at one step of the vx profile, summed over the
-/// steps into the mass-weighted (barycentric) vx: the x momentum
-/// `momentum_x` (amu A/fs) over the mass `mass` (amu).
-pub fn profile_terms(mass: f64, momentum_x: f64) -> (f64, f64) {
-    (momentum_x, mass)
+/// The terms of one slab at one step of the velocity profile, summed
+/// over the steps into the mass-weighted (barycentric) velocity of the
+/// exchanged component: its momentum `momentum` (amu A/fs) over the mass
+/// `mass` (amu).
+pub fn profile_terms(mass: f64, momentum: f64) -> (f64, f64) {
+    (momentum, mass)
 }
 
-/// The momentum flux `P / (2 A t)` of the x momentum `exchanged` (amu
-/// A/fs) moved in `time` fs through the area `area` (A^2), the vx
-/// gradients of the two halves `slopes` (1/fs: the exchange drives vx up
-/// towards the sink in the first half, down in the second) and the shear
-/// viscosity `J / |dvx/dz|` in mPa s, with their column names.
+/// The momentum flux `P / (2 A t)` of the momentum `exchanged` (amu
+/// A/fs; the exchanged component) moved in `time` fs through the area
+/// `area` (A^2, across the gradient), the velocity gradients of the two
+/// halves `slopes` (1/fs: the exchange drives the velocity up towards the
+/// sink in the first half, down in the second) and the shear viscosity
+/// `J / |dv/dz|` in mPa s, with their column names.
 pub fn result(
     exchanged: f64,
     time: f64,
@@ -41,22 +48,22 @@ pub fn result(
     )
 }
 
-/// Exchange x momentum between the particle of slab `source` with the
-/// largest positive vx and the particle of slab `sink` with the most
-/// negative vx (`slabs`: the slab of every particle), as an elastic
-/// collision along x: `v' = 2 v_cm - v` for both, which keeps the total
-/// momentum and kinetic energy for any two masses. Returns the x
-/// momentum moved into the sink in amu Angstrom / fs (0: a slab had no
-/// candidate).
-pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize) -> f64 {
+/// Exchange the momentum component `c` (0, 1, 2: x, y, z) between the
+/// particle of slab `source` with the largest positive velocity along it
+/// and the particle of slab `sink` with the most negative (`slabs`: the
+/// slab of every particle), as an elastic collision along `c`: `v' = 2
+/// v_cm - v` for both, which keeps the total momentum and kinetic energy
+/// for any two masses. Returns the momentum moved into the sink in amu
+/// Angstrom / fs (0: a slab had no candidate).
+pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize, c: usize) -> f64 {
     let mut fast: Option<usize> = None;
     let mut slow: Option<usize> = None;
     for (i, (p, &s)) in sys.particles.iter().zip(slabs).enumerate() {
-        let vx = p.velocity()[0];
-        if s == source && vx > 0.0 && fast.is_none_or(|j| vx > sys.particles.get(j).velocity()[0]) {
+        let v = p.velocity()[c];
+        if s == source && v > 0.0 && fast.is_none_or(|j| v > sys.particles.get(j).velocity()[c]) {
             fast = Some(i);
         }
-        if s == sink && vx < 0.0 && slow.is_none_or(|j| vx < sys.particles.get(j).velocity()[0]) {
+        if s == sink && v < 0.0 && slow.is_none_or(|j| v < sys.particles.get(j).velocity()[c]) {
             slow = Some(i);
         }
     }
@@ -65,15 +72,15 @@ pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize) -
     };
     let (mi, vi) = (
         sys.particles.get(i).mass(),
-        sys.particles.get(i).velocity()[0],
+        sys.particles.get(i).velocity()[c],
     );
     let (mj, vj) = (
         sys.particles.get(j).mass(),
-        sys.particles.get(j).velocity()[0],
+        sys.particles.get(j).velocity()[c],
     );
     let vcm = (mi * vi + mj * vj) / (mi + mj);
-    sys.particles.get_mut(i).velocity_mut()[0] = 2.0 * vcm - vi;
-    sys.particles.get_mut(j).velocity_mut()[0] = 2.0 * vcm - vj;
+    sys.particles.get_mut(i).velocity_mut()[c] = 2.0 * vcm - vi;
+    sys.particles.get_mut(j).velocity_mut()[c] = 2.0 * vcm - vj;
     // What the source particle lost, the sink particle gained.
     2.0 * mi * (vi - vcm)
 }
@@ -114,7 +121,7 @@ mod tests {
                 .sum()
         };
         let (p0, e0) = (momentum(sys), energy(sys));
-        let moved = exchange(sys, &[0, 0, 1, 1], 0, 1);
+        let moved = exchange(sys, &[0, 0, 1, 1], 0, 1, 0);
         assert!((momentum(sys) - p0).abs() < 1e-15);
         assert!((energy(sys) - e0).abs() < 1e-12 * e0);
         // The fastest of slab 0 and the most negative of slab 1 swapped;
@@ -128,6 +135,6 @@ mod tests {
         let gained = 131.29 * (sys.particles.get(2).velocity()[0] + 0.003);
         assert!(moved > 0.0 && (moved - gained).abs() < 1e-15);
         // No forward particle in the source: nothing to exchange.
-        assert_eq!(exchange(sys, &[1, 1, 0, 0], 1, 0), 0.0);
+        assert_eq!(exchange(sys, &[1, 1, 0, 0], 1, 0, 0), 0.0);
     }
 }

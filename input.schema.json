@@ -164,6 +164,26 @@
     "Components"
   ],
   "$defs": {
+    "Axis": {
+      "description": "A box axis: the gradient direction of NEMD (`Nemd.GradientAxis`)\nor the momentum component Müller-Plathe exchanges\n(`MullerPlathe.MomentumComponent`).",
+      "oneOf": [
+        {
+          "description": "x.",
+          "type": "string",
+          "const": "x"
+        },
+        {
+          "description": "y.",
+          "type": "string",
+          "const": "y"
+        },
+        {
+          "description": "z.",
+          "type": "string",
+          "const": "z"
+        }
+      ]
+    },
     "ComponentInput": {
       "description": "One particle species.",
       "type": "object",
@@ -424,6 +444,11 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "MomentumComponent": {
+          "description": "The component of the momentum exchanged: `x` (default), `y` or\n`z`, across the gradient (not `Nemd.GradientAxis`).",
+          "$ref": "#/$defs/Axis",
+          "default": "x"
         }
       },
       "additionalProperties": false,
@@ -455,8 +480,13 @@
       "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,\n`eHEX` or `eHEX/a`.",
       "type": "object",
       "properties": {
+        "GradientAxis": {
+          "description": "The axis the slabs cut and the gradient runs along: `x`, `y` or\n`z` (default), the longest edge of the box.",
+          "$ref": "#/$defs/Axis",
+          "default": "z"
+        },
         "MullerPlathe": {
-          "description": "The momentum exchange of Müller-Plathe: the shear viscosity (x\nmomentum exchanged, its gradient along z).",
+          "description": "The momentum exchange of Müller-Plathe: the shear viscosity (the\n`MomentumComponent` of the momentum exchanged, its gradient along\n`GradientAxis`).",
           "anyOf": [
             {
               "$ref": "#/$defs/MullerPlatheInput"
@@ -467,7 +497,7 @@
           ]
         },
         "NumberOfSlabs": {
-          "description": "The slabs along z: even, at least 6 (each half keeps two slabs\nfor the gradient besides the source and the sink). Default 20.",
+          "description": "The slabs along the gradient axis: even, at least 6 (each half\nkeeps two slabs for the gradient besides the source and the sink).\nDefault 20.",
           "type": "integer",
           "format": "uint",
           "default": 20,

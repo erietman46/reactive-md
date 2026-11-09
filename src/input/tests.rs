@@ -636,11 +636,18 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
     assert_eq!(
         nemd.drive(),
         crate::sampling::nemd::NemdDrive::MullerPlathe {
-            exchange_frequency: 20
+            exchange_frequency: 20,
+            component: 0
         }
     );
     assert_eq!(nemd.number_of_slabs, 20);
     assert_eq!(nemd.profile_frequency, 1);
+    // The defaults: the gradient along z, Muller-Plathe moves x momentum.
+    assert_eq!(nemd.gradient_axis, super::Axis::Z);
+    assert_eq!(
+        nemd.muller_plathe.unwrap().momentum_component,
+        super::Axis::X
+    );
     assert_eq!(
         (
             s.input.production_thermostat(),
@@ -701,6 +708,12 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
                 r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "ProfileFrequency": 0 } } ] }"#,
             ),
             "Error Nemd.ProfileFrequency !!! Must be at least 1",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "GradientAxis": "x", "MullerPlathe": { "ExchangeFrequency": 5, "MomentumComponent": "X" } } } ] }"#,
+            ),
+            "Error MullerPlathe.MomentumComponent !!! Must differ from Nemd.GradientAxis (x)",
         ),
         (
             md_with(

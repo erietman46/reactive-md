@@ -360,12 +360,16 @@ impl Dynamics {
     fn new(input: &SimulationInput, ens: &mut Ensemble) -> Dynamics {
         let md = input.md();
         // Molecular dynamics runs one box.
-        let nemd = input.systems[0]
-            .nemd
-            .as_ref()
-            .map(|n| Nemd::new(n.drive(), n.number_of_slabs, n.profile_frequency));
+        let nemd = input.systems[0].nemd.as_ref().map(|n| {
+            Nemd::new(
+                n.drive(),
+                n.number_of_slabs,
+                n.profile_frequency,
+                n.gradient_axis.index(),
+            )
+        });
         if let Some(nemd) = &nemd {
-            crate::sampling::nemd::check_box(ens.systems[0].box_.length());
+            crate::sampling::nemd::check_box(ens.systems[0].box_.length(), nemd.axis());
             nemd.check_slabs(&ens.systems[0]);
         }
         for sys in &mut ens.systems {

@@ -234,3 +234,28 @@ mod tests {
         );
     }
 }
+
+input_enum! {
+    /// A box axis: the gradient direction of NEMD (`Nemd.GradientAxis`)
+    /// or the momentum component Müller-Plathe exchanges
+    /// (`MullerPlathe.MomentumComponent`).
+    pub enum Axis {
+        /// x.
+        X = "x",
+        /// y.
+        Y = "y",
+        /// z.
+        Z = "z",
+    }
+}
+
+impl Axis {
+    /// The index of the axis in a position or velocity: 0, 1 or 2.
+    pub fn index(self) -> usize {
+        match self {
+            Axis::X => 0,
+            Axis::Y => 1,
+            Axis::Z => 2,
+        }
+    }
+}

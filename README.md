@@ -298,15 +298,18 @@ Carlo moves update the coordination numbers and the penalty energy.
 `"Nemd": { "NumberOfSlabs": 20, "MullerPlathe": { "ExchangeFrequency": 20 } }`
 (or `"eHEX": { "HeatRate": 0.5 }` or `"eHEX/a": { "HeatRate": 0.5 }` in
 place of the `MullerPlathe` block)
-in a `Systems` entry cuts that box into slabs along z, slab 0 the source
-and slab `NumberOfSlabs / 2` the sink, and drives a flux between them
-through both halves of the (periodic) box. Exactly one method block:
+in a `Systems` entry cuts that box into slabs along `GradientAxis` (z
+by default), slab 0 the source and slab `NumberOfSlabs / 2` the sink,
+and drives a flux between them through both halves of the (periodic)
+box. Exactly one method block:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `NumberOfSlabs` | 20 | even, at least 6 |
+| `GradientAxis` | `z` | the axis the slabs cut and the gradient runs along: `x`, `y` or `z`; the longest box edge |
 | `ProfileFrequency` | 1 | time steps between two samples of the profile (`Nevery` of LAMMPS `fix ave/chunk`) |
 | `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
+| `MullerPlathe.MomentumComponent` | `x` | the momentum component exchanged: `x`, `y` or `z`, not the `GradientAxis` |
 | `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 | `eHEX/a.HeatRate` | required | the same with eHEX/a, as LAMMPS `fix ehex` |
 
@@ -315,7 +318,10 @@ through both halves of the (periodic) box. Exactly one method block:
   positive vx and the particle of the sink with the most negative vx
   exchange x momentum as an elastic collision, `v' = 2 v_cm - v` (exact
   for unequal masses). `eta = J / |dvx/dz|` with the momentum flux
-  `J = P / (2 A t)` (P the momentum moved, A = Lx Ly).
+  `J = P / (2 A t)` (P the momentum moved, A = Lx Ly). Written for the
+  defaults: x is `MomentumComponent` and z the `GradientAxis`, A the
+  cross-section across it; the profile column is `velocity_<c>_A_per_fs`
+  of the component and the slab position `<axis>_A`.
 - **eHEX and eHEX/a** (Wirnsberger, Frenkel and Dellago, J. Chem.
   Phys. 143, 124104, 2015; arXiv:1507.07081): every step the velocities
   of the source are scaled about their centre of mass to add `dQ =
@@ -363,9 +369,10 @@ paper's Eq. 7 (the kinetic energy relative to the slab's centre of mass
 at each step, `3n - 3` degrees of freedom), exact also with the total
 momentum fixed; with `eHEX/a` all of it over `3n`, as LAMMPS `ke/atom /
 (1.5 kB)` averaged by `fix ave/chunk` (the total momentum being fixed, a
-factor `1 - 1/N` below the box temperature, 0.2% for N = 500). The box must be longer along z than along
-x and y (`BoxLengths`, or the box of the restart file): a cubic box
-stops with `Error Nemd !!!` (LAMMPS uses Lz = 2 Lx = 2 Ly).
+factor `1 - 1/N` below the box temperature, 0.2% for N = 500). The box must be longer along the
+`GradientAxis` than along the other two edges (`BoxLengths`, or the box
+of the restart file): a cubic box stops with `Error Nemd !!!` (LAMMPS
+uses a gradient edge twice the others, Lz = 2 Lx = 2 Ly).
 
 ### The outputs
 
@@ -775,8 +782,7 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
 - Three-body force fields, analytic and tabulated.
 - Partial radial distribution functions per species pair of a mixture.
 - The NPT barostat of molecular dynamics.
-- NEMD: more flux directions (now x momentum and heat along z), the
-  mass-weighted heat exchange of molecules, and block error bars of
-  the transport coefficients.
+- NEMD: the mass-weighted heat exchange of molecules (needs the bonded
+  molecules above), and block error bars of the transport coefficients.
 - The neighbor-list skin of the hybrid move: it follows the largest
   drift of one time step seen so far and never shrinks.

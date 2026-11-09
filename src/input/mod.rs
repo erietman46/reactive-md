@@ -14,7 +14,7 @@ mod enums;
 mod forcefield;
 
 pub(crate) use enums::input_enum;
-pub use enums::{EnsembleKind, OutputFormat, PotentialKind, RandomGenerator, SimulationType};
+pub use enums::{Axis, EnsembleKind, OutputFormat, PotentialKind, RandomGenerator, SimulationType};
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
@@ -48,6 +48,14 @@ fn ten() -> usize {
 
 fn twenty() -> usize {
     20
+}
+
+fn x_axis() -> Axis {
+    Axis::X
+}
+
+fn z_axis() -> Axis {
+    Axis::Z
 }
 
 fn print_frequency() -> usize {
@@ -365,16 +373,22 @@ pub struct TrajectoryInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct NemdInput {
-    /// The slabs along z: even, at least 6 (each half keeps two slabs
-    /// for the gradient besides the source and the sink). Default 20.
+    /// The slabs along the gradient axis: even, at least 6 (each half
+    /// keeps two slabs for the gradient besides the source and the sink).
+    /// Default 20.
     #[serde(default = "twenty")]
     pub number_of_slabs: usize,
+    /// The axis the slabs cut and the gradient runs along: `x`, `y` or
+    /// `z` (default), the longest edge of the box.
+    #[serde(default = "z_axis")]
+    pub gradient_axis: Axis,
     /// The time steps between two samples of the profile (at least 1),
     /// as `Nevery` of LAMMPS `fix ave/chunk`. Default 1.
     #[serde(default = "one")]
     pub profile_frequency: usize,
-    /// The momentum exchange of Müller-Plathe: the shear viscosity (x
-    /// momentum exchanged, its gradient along z).
+    /// The momentum exchange of Müller-Plathe: the shear viscosity (the
+    /// `MomentumComponent` of the momentum exchanged, its gradient along
+    /// `GradientAxis`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muller_plathe: Option<MullerPlatheInput>,
     /// The enhanced heat exchange as in the paper (Wirnsberger et al.
@@ -394,6 +408,10 @@ pub struct NemdInput {
 pub struct MullerPlatheInput {
     /// The time steps between two momentum exchanges (at least 1).
     pub exchange_frequency: usize,
+    /// The component of the momentum exchanged: `x` (default), `y` or
+    /// `z`, across the gradient (not `Nemd.GradientAxis`).
+    #[serde(default = "x_axis")]
+    pub momentum_component: Axis,
 }
 
 /// The eHEX heat exchange.
@@ -416,6 +434,7 @@ impl NemdInput {
         match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
             (Some(m), _, _) => NemdDrive::MullerPlathe {
                 exchange_frequency: m.exchange_frequency,
+                component: m.momentum_component.index(),
             },
             (None, Some(e), _) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,
@@ -438,6 +457,12 @@ impl NemdInput {
         match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
             (Some(m), None, None) => {
                 at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?;
+                if m.momentum_component == self.gradient_axis {
+                    return Err(format!(
+                        "Error MullerPlathe.MomentumComponent !!! Must differ from Nemd.GradientAxis ({}): the momentum is exchanged across the gradient",
+                        self.gradient_axis
+                    ));
+                }
             }
             (None, Some(e), None) => positive("eHEX.HeatRate", e.heat_rate)?,
             (None, None, Some(e)) => positive("eHEX/a.HeatRate", e.heat_rate)?,

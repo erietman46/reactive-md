@@ -980,3 +980,47 @@ fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
         "Error TailCorrections !!! MonteCarlo only",
     );
 }
+
+#[test]
+fn kick_states_are_checked() {
+    let kick = include_str!("../../examples/kick-morse.json");
+    let s = settings(&with(kick, r#"{ "Sampling": { "KickStates": {} } }"#));
+    let states = s.input.sampling.kick_states.unwrap();
+    assert_eq!(states.methods, KickMethod::ALL);
+    for (extra, needle) in [
+        (
+            r#"{ "Methods": [] }"#,
+            "Error KickStates.Methods !!! At least one",
+        ),
+        (
+            r#"{ "Methods": ["Hard", "hard"] }"#,
+            "Error KickStates.Methods !!! Hard is listed twice",
+        ),
+        (r#"{ "BondCutoff": 0 }"#, "Error KickStates.BondCutoff !!!"),
+        (
+            r#"{ "BondCutoff": 99 }"#,
+            "Error KickStates.BondCutoff !!! 99 A lies beyond",
+        ),
+        (
+            r#"{ "DimerCutoff": 3, "MonomerCutoff": 2.5 }"#,
+            "Error KickStates.DimerCutoff !!! 3 A is not below",
+        ),
+        (
+            r#"{ "MonomerCutoff": 99 }"#,
+            "Error KickStates.MonomerCutoff !!!",
+        ),
+        (r#"{ "Frequency": 0 }"#, "Error KickStates.Frequency !!!"),
+    ] {
+        let extra = format!(r#"{{ "Sampling": {{ "KickStates": {extra} }} }}"#);
+        expect_error(&with(kick, &extra), needle);
+    }
+    // A method that does not use a cut-off leaves it unchecked.
+    settings(&with(
+        kick,
+        r#"{ "Sampling": { "KickStates": { "Methods": ["Coordination"], "BondCutoff": 99 } } }"#,
+    ));
+    expect_error(
+        &nvt_with(r#"{ "Sampling": { "KickStates": {} } }"#),
+        "Error KickStates !!! Needs a Kick potential",
+    );
+}

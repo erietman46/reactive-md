@@ -358,6 +358,76 @@
         "MaximumSteps"
       ]
     },
+    "KickMethod": {
+      "description": "How a particle is classified as a monomer or a dimer.",
+      "oneOf": [
+        {
+          "description": "A hard bond cut-off (`BondCutoff`).",
+          "type": "string",
+          "const": "Hard"
+        },
+        {
+          "description": "The coordination number of the penalty's switch.",
+          "type": "string",
+          "const": "Coordination"
+        },
+        {
+          "description": "Stable dimers (`DimerCutoff`) and stable monomers\n(`MonomerCutoff`), the window between them unassigned.",
+          "type": "string",
+          "const": "StableStates"
+        }
+      ]
+    },
+    "KickStatesInput": {
+      "description": "The Kick states sampler (`kick-dimer-sampling.md`).",
+      "type": "object",
+      "properties": {
+        "BondCutoff": {
+          "description": "Hard: a pair closer than this (Angstrom) is bonded. Default the\nbarrier top `r_h`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "DimerCutoff": {
+          "description": "StableStates: a bond shorter than this (Angstrom) is a stable\ndimer. Default `SwitchCutoff - SwitchWidth`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "Frequency": {
+          "description": "One sample every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Methods": {
+          "description": "The classifications sampled side by side. Default all three.",
+          "type": "array",
+          "default": [
+            "Hard",
+            "Coordination",
+            "StableStates"
+          ],
+          "items": {
+            "$ref": "#/$defs/KickMethod"
+          }
+        },
+        "MonomerCutoff": {
+          "description": "StableStates: a particle without a neighbor within this\n(Angstrom) is a stable monomer. Default `SwitchCutoff`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
     "MolecularDynamicsInput": {
       "description": "The settings of a molecular dynamics run.",
       "type": "object",
@@ -808,6 +878,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/DiffusionInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "KickStates": {
+          "description": "The monomers and dimers of a Kick potential in every box (the\n`kick_states` table).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KickStatesInput"
             },
             {
               "type": "null"

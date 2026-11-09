@@ -18,6 +18,7 @@
 //! | [`Radial`]         | `Radial`, `RadialLong` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`DensityHistogram`] | `DensityHistogram` | `density_histogram` | `sample.f` |
 //! | [`Diffusion`]      | `Diffusion` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
+//! | [`KickStates`]     | `KickStates` (Kick potentials) | `kick_states` | lionanalysis |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -27,6 +28,7 @@
 pub mod averages;
 pub mod blocks;
 pub mod emd;
+pub mod kick;
 pub mod mc;
 pub mod nemd;
 pub mod radial;
@@ -34,6 +36,7 @@ pub mod widom;
 
 pub use averages::Averages;
 pub use emd::Diffusion;
+pub use kick::KickStates;
 pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
@@ -138,6 +141,11 @@ impl Samplers {
                     diffusion.order_n_block_elements,
                     dt * diffusion.frequency as f64,
                 ))
+            });
+        }
+        if let Some(states) = &sampling.kick_states {
+            add(Some(states.frequency), &|| {
+                Box::new(KickStates::new(ens, states))
             });
         }
         Samplers { stage, samplers }

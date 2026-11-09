@@ -122,6 +122,13 @@ pub fn counts(labels: &[u32]) -> [f64; 3] {
 /// (kept by the moves and set by every force pass): the dimers
 /// `sum_i min(n_i, 1) / 2`, the rest monomers, none in neither.
 pub fn coordination_counts(sys: &System) -> [f64; 3] {
+    // shortcut: Monte Carlo updates `cn_old` by `n - s_old + s_new` per
+    // accepted move, so only a pair inside the switch window (s not
+    // exactly 0 or 1) can leave a rounding residue against a fresh count;
+    // the end-of-run `coordination_max_diff` reports it (0 after the 11000
+    // cycles of examples/kick-morse.json), far below the block errors of
+    // these counts. Count afresh in the walk if a test ever needs exact
+    // values such as `n == 1`.
     let dimers = sys
         .particles
         .iter()

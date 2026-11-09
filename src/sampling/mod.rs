@@ -18,6 +18,7 @@
 //! | [`Radial`]         | `Radial`, `RadialLong` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`DensityHistogram`] | `DensityHistogram` | `density_histogram` | `sample.f` |
 //! | [`Diffusion`]      | `Diffusion` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
+//! | [`KickStates`]     | `KickStates` (Kick potentials) | `kick_states` | lionanalysis |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -27,6 +28,7 @@
 pub mod averages;
 pub mod blocks;
 pub mod emd;
+pub mod kick;
 pub mod mc;
 pub mod nemd;
 pub mod radial;
@@ -34,6 +36,7 @@ pub mod widom;
 
 pub use averages::Averages;
 pub use emd::Diffusion;
+pub use kick::KickStates;
 pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
@@ -104,6 +107,15 @@ impl Samplers {
     pub fn new(input: &SimulationInput, ens: &Ensemble, stage: Stage, cycles: usize) -> Samplers {
         let mut samplers: Vec<Every<Box<dyn Sampler>>> = Vec::new();
         let sampling = &input.sampling;
+        // The time step of the stage; validation keeps the time
+        // correlations to molecular dynamics.
+        let dt = || {
+            let md = input.md();
+            match stage {
+                Stage::Equilibration => md.equilibration_dt(),
+                Stage::Production => md.time_step,
+            }
+        };
         let mut add = |frequency: Option<usize>, make: &dyn Fn() -> Box<dyn Sampler>| {
             if let Some(frequency) = frequency.filter(|&f| f <= cycles) {
                 samplers.push(Every::new(make(), frequency));
@@ -126,18 +138,20 @@ impl Samplers {
         });
         if let Some(diffusion) = sampling.diffusion {
             add(Some(diffusion.frequency), &|| {
-                // Validation keeps the diffusion to molecular dynamics.
-                let md = input.md();
-                let dt = match stage {
-                    Stage::Equilibration => md.equilibration_dt(),
-                    Stage::Production => md.time_step,
-                };
                 Box::new(Diffusion::new(
                     ens,
                     diffusion.order_n_blocks,
                     diffusion.order_n_block_elements,
-                    dt * diffusion.frequency as f64,
+                    dt() * diffusion.frequency as f64,
                 ))
+            });
+        }
+        if let Some(states) = &sampling.kick_states {
+            add(Some(states.frequency), &|| {
+                let interval = states
+                    .time_correlations()
+                    .then(|| dt() * states.frequency as f64);
+                Box::new(KickStates::new(ens, states, interval))
             });
         }
         Samplers { stage, samplers }

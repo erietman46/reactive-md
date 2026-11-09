@@ -378,6 +378,134 @@
         "MaximumSteps"
       ]
     },
+    "KickCorrelator": {
+      "description": "The time origins and lags of `KickStates.Lifetime` and\n`KickStates.Diffusion`.",
+      "oneOf": [
+        {
+          "description": "The order-n algorithm: logarithmic lags.",
+          "type": "string",
+          "const": "OrderN"
+        },
+        {
+          "description": "Linear origins: every lag up to `MaxLag`.",
+          "type": "string",
+          "const": "Linear"
+        }
+      ]
+    },
+    "KickMethod": {
+      "description": "How a particle is classified as a monomer or a dimer.",
+      "oneOf": [
+        {
+          "description": "A hard bond cut-off (`BondCutoff`).",
+          "type": "string",
+          "const": "Hard"
+        },
+        {
+          "description": "The coordination number of the penalty's switch.",
+          "type": "string",
+          "const": "Coordination"
+        },
+        {
+          "description": "Stable dimers (`DimerCutoff`) and stable monomers\n(`MonomerCutoff`), the window between them unassigned.",
+          "type": "string",
+          "const": "StableStates"
+        }
+      ]
+    },
+    "KickStatesInput": {
+      "description": "The Kick states sampler (`kick-dimer-sampling.md`).",
+      "type": "object",
+      "properties": {
+        "BondCutoff": {
+          "description": "Hard: a pair closer than this (Angstrom) is bonded. Default the\nbarrier top `r_h`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "Correlator": {
+          "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
+          "$ref": "#/$defs/KickCorrelator",
+          "default": "OrderN"
+        },
+        "Diffusion": {
+          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 by the Hard and StableStates methods (the\n`kick_diffusion` table); molecular dynamics only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "DimerCutoff": {
+          "description": "StableStates: a bond shorter than this (Angstrom) is a stable\ndimer. Default `SwitchCutoff - SwitchWidth`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "Frequency": {
+          "description": "One sample every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Lifetime": {
+          "description": "The dimer lifetime correlation functions of box 1 (the\n`kick_lifetime` table); molecular dynamics only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "MaxLag": {
+          "description": "`Linear`: the longest lag in samples. Default 1000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1000,
+          "minimum": 0
+        },
+        "Methods": {
+          "description": "The classifications sampled side by side. Default all three.",
+          "type": "array",
+          "default": [
+            "Hard",
+            "Coordination",
+            "StableStates"
+          ],
+          "items": {
+            "$ref": "#/$defs/KickMethod"
+          }
+        },
+        "MonomerCutoff": {
+          "description": "StableStates: a particle without a neighbor within this\n(Angstrom) is a stable monomer. Default `SwitchCutoff`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "OrderNBlockElements": {
+          "description": "`OrderN`: the elements of every block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "`OrderN`: the blocks; the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OriginInterval": {
+          "description": "`Linear`: a time origin every this many samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "MolecularDynamicsInput": {
       "description": "The settings of a molecular dynamics run.",
       "type": "object",
@@ -838,6 +966,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/DiffusionInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "KickStates": {
+          "description": "The monomers and dimers of a Kick potential in every box (the\n`kick_states` table).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KickStatesInput"
             },
             {
               "type": "null"

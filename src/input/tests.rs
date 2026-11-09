@@ -993,3 +993,105 @@ fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
         "Error TailCorrections !!! MonteCarlo only",
     );
 }
+
+#[test]
+fn kick_states_are_checked() {
+    let kick = include_str!("../../examples/kick-morse.json");
+    let s = settings(&with(kick, r#"{ "Sampling": { "KickStates": {} } }"#));
+    let states = s.input.sampling.kick_states.unwrap();
+    assert_eq!(states.methods, KickMethod::ALL);
+    for (extra, needle) in [
+        (
+            r#"{ "Methods": [] }"#,
+            "Error KickStates.Methods !!! At least one",
+        ),
+        (
+            r#"{ "Methods": ["Hard", "hard"] }"#,
+            "Error KickStates.Methods !!! Hard is listed twice",
+        ),
+        (r#"{ "BondCutoff": 0 }"#, "Error KickStates.BondCutoff !!!"),
+        (
+            r#"{ "BondCutoff": 99 }"#,
+            "Error KickStates.BondCutoff !!! 99 A lies beyond",
+        ),
+        (
+            r#"{ "DimerCutoff": 3, "MonomerCutoff": 2.5 }"#,
+            "Error KickStates.DimerCutoff !!! 3 A is not below",
+        ),
+        (
+            r#"{ "MonomerCutoff": 99 }"#,
+            "Error KickStates.MonomerCutoff !!!",
+        ),
+        (
+            r#"{ "BondCutoff": 2.9 }"#,
+            "Error KickStates.BondCutoff !!! 2.9 A lies beyond the SwitchCutoff 2.8 A",
+        ),
+        (r#"{ "Frequency": 0 }"#, "Error KickStates.Frequency !!!"),
+        (
+            r#"{ "Lifetime": true }"#,
+            "Error KickStates.Lifetime !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "Diffusion": true }"#,
+            "Error KickStates.Diffusion !!! Needs molecular dynamics",
+        ),
+    ] {
+        let extra = format!(r#"{{ "Sampling": {{ "KickStates": {extra} }} }}"#);
+        expect_error(&with(kick, &extra), needle);
+    }
+    // A method that does not use a cut-off leaves it unchecked.
+    settings(&with(
+        kick,
+        r#"{ "Sampling": { "KickStates": { "Methods": ["Coordination"], "BondCutoff": 99 } } }"#,
+    ));
+    expect_error(
+        &nvt_with(r#"{ "Sampling": { "KickStates": {} } }"#),
+        "Error KickStates !!! Needs a Kick potential",
+    );
+}
+
+#[test]
+fn kick_time_correlations_need_their_lags() {
+    let kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let md = |states: &str| {
+        let mut input = kick.clone();
+        input["SimulationType"] = serde_json::json!("MolecularDynamics");
+        input["Ensemble"] = serde_json::json!("NVE");
+        input["MolecularDynamics"] = serde_json::json!({ "TimeStep": 1.0 });
+        input["Systems"] = serde_json::json!([{ "BoxLengths": kick["Systems"][0]["BoxLengths"] }]);
+        input["Sampling"] =
+            serde_json::from_str(&format!(r#"{{ "KickStates": {states} }}"#)).unwrap();
+        input.to_string()
+    };
+    settings(&md(r#"{ "Lifetime": true, "Correlator": "Linear" }"#));
+    settings(&md(r#"{ "Diffusion": true, "Methods": ["StableStates"] }"#));
+    for (states, needle) in [
+        (
+            r#"{ "Diffusion": true, "Methods": ["Coordination"] }"#,
+            "Error KickStates.Diffusion !!! Needs the Hard or the StableStates method",
+        ),
+        (
+            r#"{ "Diffusion": true, "MaxLag": 0 }"#,
+            "Error KickStates.MaxLag !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "OrderNBlocks": 0 }"#,
+            "Error KickStates.OrderNBlocks !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "OrderNBlockElements": 1 }"#,
+            "Error KickStates.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "MaxLag": 0 }"#,
+            "Error KickStates.MaxLag !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "OriginInterval": 0 }"#,
+            "Error KickStates.OriginInterval !!!",
+        ),
+    ] {
+        expect_error(&md(states), needle);
+    }
+}

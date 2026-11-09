@@ -19,7 +19,10 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
-use crate::potentials::ForceField;
+use crate::potentials::{ForceField, Kick};
+use crate::sampling::kick::KickMethod;
+use crate::sampling::kick::correlator::KickCorrelator;
+use crate::sampling::kick::states::Cutoffs;
 use crate::sampling::nemd::NemdDrive;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
@@ -329,6 +332,148 @@ pub struct SamplingInput {
     /// `diffusion` table); molecular dynamics only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffusion: Option<DiffusionInput>,
+    /// The monomers and dimers of a Kick potential in every box (the
+    /// `kick_states` table).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kick_states: Option<KickStatesInput>,
+}
+
+fn thousand() -> usize {
+    1000
+}
+
+fn all_kick_methods() -> Vec<KickMethod> {
+    KickMethod::ALL.into()
+}
+
+/// The Kick states sampler (`kick-dimer-sampling.md`).
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct KickStatesInput {
+    /// One sample every this many cycles of each stage. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+    /// The classifications sampled side by side. Default all three.
+    #[serde(default = "all_kick_methods")]
+    pub methods: Vec<KickMethod>,
+    /// Hard: a pair closer than this (Angstrom) is bonded. Default the
+    /// barrier top `r_h`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bond_cutoff: Option<f64>,
+    /// StableStates: a bond shorter than this (Angstrom) is a stable
+    /// dimer. Default `SwitchCutoff - SwitchWidth`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimer_cutoff: Option<f64>,
+    /// StableStates: a particle without a neighbor within this
+    /// (Angstrom) is a stable monomer. Default `SwitchCutoff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monomer_cutoff: Option<f64>,
+    /// The dimer lifetime correlation functions of box 1 (the
+    /// `kick_lifetime` table); molecular dynamics only. Default false.
+    #[serde(default)]
+    pub lifetime: bool,
+    /// The state-gated mean squared displacements of the monomers and
+    /// dimers of box 1 by the Hard and StableStates methods (the
+    /// `kick_diffusion` table); molecular dynamics only. Default false.
+    #[serde(default)]
+    pub diffusion: bool,
+    /// The time origins and lags of the time correlations: `OrderN`
+    /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
+    /// Default `OrderN`.
+    #[serde(default)]
+    pub correlator: KickCorrelator,
+    /// `OrderN`: the blocks; the longest lag is
+    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
+    #[serde(default = "ten")]
+    pub order_n_blocks: usize,
+    /// `OrderN`: the elements of every block (at least 2). Default 10.
+    #[serde(default = "ten")]
+    pub order_n_block_elements: usize,
+    /// `Linear`: the longest lag in samples. Default 1000.
+    #[serde(default = "thousand")]
+    pub max_lag: usize,
+    /// `Linear`: a time origin every this many samples. Default 10.
+    #[serde(default = "ten")]
+    pub origin_interval: usize,
+}
+
+impl KickStatesInput {
+    /// The cut-offs on the Kick potential `kick`, the defaults filled in.
+    pub fn cutoffs(&self, kick: &Kick) -> Cutoffs {
+        let pen = kick.coordination;
+        Cutoffs {
+            bond: self.bond_cutoff.unwrap_or(kick.barrier_distance),
+            dimer: self.dimer_cutoff.unwrap_or(pen.start()),
+            monomer: self.monomer_cutoff.unwrap_or(pen.switch_cutoff),
+        }
+    }
+
+    /// Whether the sampler correlates box 1 in time (`Lifetime` or
+    /// `Diffusion`).
+    pub fn time_correlations(&self) -> bool {
+        self.lifetime || self.diffusion
+    }
+
+    /// Check the methods and the cut-offs on the Kick potential `kick`:
+    /// every distance a method walks lies within its switch cut-off.
+    fn validate(&self, kick: &Kick, md: bool) -> Result<(), String> {
+        for (key, on) in [("Lifetime", self.lifetime), ("Diffusion", self.diffusion)] {
+            if on && !md {
+                return Err(format!(
+                    "Error KickStates.{key} !!! Needs molecular dynamics"
+                ));
+            }
+        }
+        if self.diffusion && self.methods.iter().all(|&m| m == KickMethod::Coordination) {
+            return Err(
+                "Error KickStates.Diffusion !!! Needs the Hard or the StableStates method"
+                    .to_string(),
+            );
+        }
+        if self.time_correlations() {
+            at_least("KickStates.OrderNBlocks", self.order_n_blocks, 1)?;
+            at_least(
+                "KickStates.OrderNBlockElements",
+                self.order_n_block_elements,
+                2,
+            )?;
+            at_least("KickStates.MaxLag", self.max_lag, 1)?;
+            at_least("KickStates.OriginInterval", self.origin_interval, 1)?;
+        }
+        if self.methods.is_empty() {
+            return Err("Error KickStates.Methods !!! At least one method".to_string());
+        }
+        for (i, m) in self.methods.iter().enumerate() {
+            if self.methods[..i].contains(m) {
+                return Err(format!("Error KickStates.Methods !!! {m} is listed twice"));
+            }
+        }
+        let c = self.cutoffs(kick);
+        let mut reach = Vec::new();
+        if self.methods.contains(&KickMethod::Hard) {
+            positive("KickStates.BondCutoff", c.bond)?;
+            reach.push(("KickStates.BondCutoff", c.bond));
+        }
+        if self.methods.contains(&KickMethod::StableStates) {
+            positive("KickStates.DimerCutoff", c.dimer)?;
+            if c.dimer >= c.monomer {
+                return Err(format!(
+                    "Error KickStates.DimerCutoff !!! {} A is not below the MonomerCutoff {} A",
+                    c.dimer, c.monomer
+                ));
+            }
+            reach.push(("KickStates.MonomerCutoff", c.monomer));
+        }
+        let switch = kick.coordination.switch_cutoff;
+        for (key, r) in reach {
+            if r > switch {
+                return Err(format!(
+                    "Error {key} !!! {r} A lies beyond the SwitchCutoff {switch} A (the classification walks the coordination list)"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The order-n diffusion sampler.
@@ -770,7 +915,14 @@ impl SimulationInput {
         if !md && self.move_weight() <= 0.0 {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());
         }
-        self.validate_components()
+        self.validate_components()?;
+        if let Some(states) = &self.sampling.kick_states {
+            let Ok(ForceField::Kick(kick)) = self.components[0].force_field.to_force_field() else {
+                return Err("Error KickStates !!! Needs a Kick potential".to_string());
+            };
+            states.validate(&kick, md)?;
+        }
+        Ok(())
     }
 
     /// Check the `Output` block and the coordinate files.
@@ -931,6 +1083,10 @@ impl SimulationInput {
                 sampling.density_histogram.map(|w| w.frequency),
             ),
             ("Diffusion", sampling.diffusion.map(|d| d.frequency)),
+            (
+                "KickStates",
+                sampling.kick_states.as_ref().map(|k| k.frequency),
+            ),
         ] {
             let Some(frequency) = frequency else {
                 continue;

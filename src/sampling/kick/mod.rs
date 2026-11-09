@@ -17,7 +17,7 @@ use crate::potentials::ForceField;
 use crate::sampling::Sampler;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::sampling::emd::order_n::OrderN;
-use crate::system::Ensemble;
+use crate::system::{Ensemble, Fixed, fixed_displacement};
 use correlator::{Correlator, KickCorrelator, Linear};
 use diffusion::Diffusion;
 use lifetime::Lifetime;
@@ -63,13 +63,18 @@ impl KickMethod {
     }
 }
 
-/// The minimum image of the displacement `a - b` of two unwrapped
-/// positions in a box of edges `l`.
-pub fn minimum_image(a: [f64; 3], b: [f64; 3], l: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|k| {
-        let d = a[k] - b[k];
-        d - l[k] * (d / l[k]).round()
-    })
+/// The unwrapped lattice point of a particle: its image count above the
+/// `Fixed::BITS` bits of its lattice point. The difference of two is the
+/// exact unwrapped displacement in lattice units; its low bits are the
+/// minimum image ([`lattice_bond`]).
+fn unwrapped_lattice(q: [Fixed; 3], image: [isize; 3]) -> [i128; 3] {
+    std::array::from_fn(|k| ((image[k] as i128) << Fixed::BITS) + q[k] as i128)
+}
+
+/// The minimum-image displacement `a - b` in Angstrom of two unwrapped
+/// lattice points at the spacing `s`.
+pub fn lattice_bond(a: [i128; 3], b: [i128; 3], s: [f64; 3]) -> [f64; 3] {
+    fixed_displacement(a.map(|x| x as Fixed), b.map(|x| x as Fixed), s)
 }
 
 /// The classification of box 1 at one sample: a time origin of the
@@ -82,8 +87,8 @@ pub struct Snapshot {
     pub labels: Vec<Vec<u32>>,
     /// Per particle the switch of its strongest neighbor (Coordination).
     pub weights: Vec<f64>,
-    /// The unwrapped positions.
-    pub positions: Vec<[f64; 3]>,
+    /// The unwrapped lattice points ([`unwrapped_lattice`]).
+    pub lattice: Vec<[i128; 3]>,
 }
 
 /// The time evolution of box 1 (molecular dynamics).
@@ -204,7 +209,11 @@ impl Dynamics {
             sample: self.samples,
             labels: methods.iter().map(|&m| nb.labels(m, cutoffs)).collect(),
             weights: nb.strongest.iter().map(|s| s.1).collect(),
-            positions: sys.particles.iter().map(|p| p.unwrapped()).collect(),
+            lattice: sys
+                .particles
+                .iter()
+                .map(|p| unwrapped_lattice(p.fixed(), p.image()))
+                .collect(),
         };
         for (k, m) in methods.iter().enumerate() {
             let stable = *m == KickMethod::StableStates;
@@ -215,7 +224,7 @@ impl Dynamics {
                 }
             }
         }
-        let box_length = sys.box_.length();
+        let spacing = sys.particles.spacing();
         let Dynamics {
             correlator,
             since,
@@ -226,10 +235,10 @@ impl Dynamics {
         } = self;
         correlator.sample(&now, |bin, origin| {
             if let Some(lifetime) = lifetime {
-                lifetime.add(bin, origin, &now, since, *switch, box_length);
+                lifetime.add(bin, origin, &now, since, *switch, spacing);
             }
             if let Some(diffusion) = diffusion {
-                diffusion.add(bin, origin, &now, since, box_length);
+                diffusion.add(bin, origin, &now, since, spacing);
             }
         });
         self.samples += 1;

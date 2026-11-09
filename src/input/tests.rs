@@ -1009,6 +1009,10 @@ fn kick_states_are_checked() {
             r#"{ "MonomerCutoff": 99 }"#,
             "Error KickStates.MonomerCutoff !!!",
         ),
+        (
+            r#"{ "BondCutoff": 2.9 }"#,
+            "Error KickStates.BondCutoff !!! 2.9 A lies beyond the SwitchCutoff 2.8 A",
+        ),
         (r#"{ "Frequency": 0 }"#, "Error KickStates.Frequency !!!"),
         (
             r#"{ "Lifetime": true }"#,

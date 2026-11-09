@@ -407,7 +407,7 @@ impl KickStatesInput {
     }
 
     /// Check the methods and the cut-offs on the Kick potential `kick`:
-    /// every distance a method walks lies within the cut-off of `kick`.
+    /// every distance a method walks lies within its switch cut-off.
     fn validate(&self, kick: &Kick, md: bool) -> Result<(), String> {
         for (key, on) in [("Lifetime", self.lifetime), ("Diffusion", self.diffusion)] {
             if on && !md {
@@ -456,14 +456,11 @@ impl KickStatesInput {
             }
             reach.push(("KickStates.MonomerCutoff", c.monomer));
         }
-        if self.methods.contains(&KickMethod::Coordination) {
-            reach.push(("SwitchCutoff", kick.coordination.switch_cutoff));
-        }
-        let cutoff = kick.cutoff();
+        let switch = kick.coordination.switch_cutoff;
         for (key, r) in reach {
-            if r > cutoff {
+            if r > switch {
                 return Err(format!(
-                    "Error {key} !!! {r} A lies beyond the cut-off {cutoff} A of the potential"
+                    "Error {key} !!! {r} A lies beyond the SwitchCutoff {switch} A (the classification walks the coordination list)"
                 ));
             }
         }

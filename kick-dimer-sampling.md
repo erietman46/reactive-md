@@ -51,12 +51,13 @@ computed on the fly.
 The barrier top is the dividing surface of transition-state theory. The
 two stable-state cut-offs are the ends of the coordination switch, so the
 Coordination method interpolates smoothly between the two stable states.
-All cut-offs must lie within the cut-off of the potential (the pair walk
-reaches that far); the Coordination method also needs `r_s` within it.
+All cut-offs must lie within `SwitchCutoff` `r_s`: on a sample step the
+classification walks the coordination list (the switch cut-off plus the
+skin), about ten neighbors per particle in a liquid.
 
 ## 1. Classification
 
-Every classification walks the pairs of the box once and keeps per particle
+Every classification walks the pairs of the coordination list once and keeps per particle
 the neighbors within `BondCutoff` and within `MonomerCutoff`.
 
 | Method | Dimer | Monomer | Neither |
@@ -117,7 +118,9 @@ As lionanalysis' `TMSD` with `OldMemberEscape1 0 0 0 UR` and
 it was in the state at `t0` and stayed in it up to `t0 + t`; afterwards it
 drops out of that origin (it is not counted as zero).
 
-- Monomers: `|r_i(t) - r_i(t0)|^2` of the unwrapped positions.
+- Monomers: `|r_i(t) - r_i(t0)|^2` of the unwrapped lattice points (the
+  image count above the 64-bit lattice point, in `i128`): the
+  displacement is exact until its one conversion to Angstrom.
 - Dimers: the centre of mass `r_i + (p_i - r_i)/2` (minimum image of the
   bond, so a dimer across the boundary is whole), counted once per pair,
   while the same pair stays a dimer (both stamps).
@@ -167,9 +170,9 @@ equilibration steps; `BondDistance` 1.7, `BarrierSigma` 2.6, `Sigma`
    and 2360 steps/s: the absolute speed of the laptop varies by about 2,
    the ratios (Kick 0.52 of Lennard-Jones, samplers 0.6 to 0.7 of bare)
    less.
-4. The KickStates classification walks the pair list up to the
-   potential's cut-off (10 A, about 200 neighbors per particle in the
-   liquid), while it only needs `MonomerCutoff` (2.8 A): sampling every
-   5 steps costs 30 to 40 % of the liquid's speed (item 3). Measure
-   the classification on the coordination list (`ListKind::Coordination`,
-   the switch cut-off plus the skin) instead.
+4. Done: the classification walks the coordination list (the switch
+   cut-off plus the skin) instead of the pair list up to the potential's
+   cut-off, on sample steps only, and every distance and displacement
+   of the samplers is taken on the lattice points. The same liquid, 20000
+   + 50000 steps back to back: 1664 steps/s bare, 1400 steps/s with all
+   samplers every 5 steps (16 % instead of 30 to 40 %).

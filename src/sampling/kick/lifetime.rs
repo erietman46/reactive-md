@@ -3,7 +3,7 @@
 //! dimers of a time origin that are still dimers a lag later.
 
 use super::states::NEITHER;
-use super::{KickMethod, Snapshot, minimum_image};
+use super::{KickMethod, Snapshot, lattice_bond};
 use crate::coordination::CoordinationPenalty;
 use crate::io::table::Table;
 use crate::system::norm2;
@@ -41,8 +41,9 @@ impl Lifetime {
     }
 
     /// Correlate the time origin `origin` with the current sample `now`
-    /// into `bin`; `since` holds per method the sample at which every
-    /// particle's (committed) state last changed.
+    /// into `bin` (lattice spacing `spacing`); `since` holds per method
+    /// the sample at which every particle's (committed) state last
+    /// changed.
     ///
     /// # Panics
     ///
@@ -55,7 +56,7 @@ impl Lifetime {
         now: &Snapshot,
         since: &[Vec<usize>],
         switch: Option<CoordinationPenalty>,
-        box_length: [f64; 3],
+        spacing: [f64; 3],
     ) {
         let t0 = origin.sample;
         let mut sums = self.sums[bin].iter_mut();
@@ -92,7 +93,7 @@ impl Lifetime {
                     let s = sums.next().unwrap();
                     for i in dimers {
                         let (w0, p) = (origin.weights[i], labels0[i] as usize);
-                        let d = minimum_image(now.positions[p], now.positions[i], box_length);
+                        let d = lattice_bond(now.lattice[p], now.lattice[i], spacing);
                         s[0] += w0 * pen.switch(norm2(d)).0;
                         s[1] += w0 * w0;
                     }

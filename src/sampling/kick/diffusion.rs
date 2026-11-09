@@ -7,9 +7,9 @@
 //! out of that origin.
 
 use super::states::{MONOMER, NEITHER};
-use super::{KickMethod, Snapshot, minimum_image};
+use super::{KickMethod, Snapshot};
 use crate::io::table::Table;
-use crate::system::norm2;
+use crate::system::{Fixed, norm2};
 
 /// The sums of the state-gated displacements per bin of the correlator.
 pub struct Diffusion {
@@ -38,22 +38,27 @@ impl Diffusion {
     }
 
     /// Correlate the time origin `origin` with the current sample `now`
-    /// into `bin`; `since` holds per method the sample at which every
-    /// particle's (committed) state last changed.
+    /// into `bin` (lattice spacing `spacing`); `since` holds per method
+    /// the sample at which every particle's (committed) state last
+    /// changed. The displacements are differences of unwrapped lattice
+    /// points, exact until the one conversion to Angstrom.
     pub fn add(
         &mut self,
         bin: usize,
         origin: &Snapshot,
         now: &Snapshot,
         since: &[Vec<usize>],
-        box_length: [f64; 3],
+        spacing: [f64; 3],
     ) {
         let t0 = origin.sample;
-        // The centre of mass of the dimer of `i` and `p`, whole across the
-        // boundary.
-        let com = |r: &[[f64; 3]], i: usize, p: usize| -> [f64; 3] {
-            let d = minimum_image(r[p], r[i], box_length);
-            std::array::from_fn(|k| r[i][k] + 0.5 * d[k])
+        // Twice the centre of mass of the dimer of `i` and `p` in lattice
+        // units: `2 u_i` plus the minimum image of the bond (the low bits of
+        // `u_p - u_i`), whole across the boundary.
+        let com2 = |u: &[[i128; 3]], i: usize, p: usize| -> [i128; 3] {
+            std::array::from_fn(|k| 2 * u[i][k] + ((u[p][k] - u[i][k]) as Fixed as isize) as i128)
+        };
+        let angstrom = |a: [i128; 3], b: [i128; 3], scale: f64| -> [f64; 3] {
+            std::array::from_fn(|k| (a[k] - b[k]) as f64 * scale * spacing[k])
         };
         for (sums, &(k, _)) in self.sums[bin].iter_mut().zip(&self.methods) {
             let since = &since[k];
@@ -62,14 +67,12 @@ impl Diffusion {
                     continue;
                 }
                 if label == MONOMER {
-                    let d: [f64; 3] =
-                        std::array::from_fn(|c| now.positions[i][c] - origin.positions[i][c]);
-                    sums[0] += norm2(d);
+                    sums[0] += norm2(angstrom(now.lattice[i], origin.lattice[i], 1.0));
                     sums[1] += 1.0;
                 } else if label < NEITHER && label as usize > i && since[label as usize] <= t0 {
                     let p = label as usize;
-                    let (a, b) = (com(&now.positions, i, p), com(&origin.positions, i, p));
-                    sums[2] += norm2(std::array::from_fn(|c| a[c] - b[c]));
+                    let (a, b) = (com2(&now.lattice, i, p), com2(&origin.lattice, i, p));
+                    sums[2] += norm2(angstrom(a, b, 0.5));
                     sums[3] += 1.0;
                 }
             }

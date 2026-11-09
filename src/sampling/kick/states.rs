@@ -39,9 +39,10 @@ pub struct Neighbors {
 }
 
 impl Neighbors {
-    /// One walk over the pairs of `sys`. The switch is that of the
-    /// coordination penalty; validation keeps every cut-off within the
-    /// pair list.
+    /// One walk over the pairs of the coordination list of `sys` (the
+    /// switch cut-off plus the skin; validation keeps every cut-off within
+    /// the switch cut-off). The switch is that of the coordination
+    /// penalty.
     pub fn of(sys: &mut System, cutoffs: Cutoffs) -> Neighbors {
         let delta = sys.list_delta();
         sys.ensure_neighbor_list(delta);
@@ -57,25 +58,31 @@ impl Neighbors {
         let switch: Option<CoordinationPenalty> = sys.coordination;
         let s = sys.particles.spacing();
         let (bond2, monomer2) = (cutoffs.bond.powi(2), cutoffs.monomer.powi(2));
-        walk_pairs!(sys, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
-            for (a, b) in [(i, j), (j, i)] {
-                if r2 < bond2 {
-                    nb.bond[a] = (nb.bond[a].0 + 1, b as u32);
-                }
-                if r2 < monomer2 {
-                    nb.monomer[a] = (nb.monomer[a].0 + 1, b as u32);
-                    nb.monomer_r2[a] = r2;
-                }
-                if let Some(pen) = switch {
-                    let w = pen.switch(r2).0;
-                    nb.coordination[a] += w;
-                    if w > nb.strongest[a].1 {
-                        nb.strongest[a] = (b as u32, w);
+        walk_pairs!(
+            sys,
+            WalkMode::Auto,
+            ListKind::Coordination,
+            1.0,
+            |i, j, pi, pj| {
+                let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
+                for (a, b) in [(i, j), (j, i)] {
+                    if r2 < bond2 {
+                        nb.bond[a] = (nb.bond[a].0 + 1, b as u32);
+                    }
+                    if r2 < monomer2 {
+                        nb.monomer[a] = (nb.monomer[a].0 + 1, b as u32);
+                        nb.monomer_r2[a] = r2;
+                    }
+                    if let Some(pen) = switch {
+                        let w = pen.switch(r2).0;
+                        nb.coordination[a] += w;
+                        if w > nb.strongest[a].1 {
+                            nb.strongest[a] = (b as u32, w);
+                        }
                     }
                 }
             }
-        });
+        );
         nb
     }
 

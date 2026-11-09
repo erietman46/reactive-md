@@ -48,9 +48,15 @@ cargo build --release
 ```
 
 `.cargo/config.toml` builds for the CPU of the build machine
-(`-C target-cpu=native`), so build on the node type that runs the
-binary (or set `RUSTFLAGS`, e.g. `-C target-cpu=x86-64-v4`, for a
-portable AVX-512 build).
+(`-C target-cpu=native`): on c109 (AMD EPYC 9754) that is 24-29% faster
+in molecular dynamics and 26% in Monte Carlo than the plain x86-64
+build, but the binary runs only on CPUs with the same instruction sets.
+For a cluster of mixed nodes, `scripts/build-portable.sh [dir]` builds
+the whole binary once per x86-64 level - `mc-x86-64` (any x86-64 CPU),
+`mc-x86-64-v3` (AVX2) and `mc-x86-64-v4` (AVX-512) - and the launcher
+`mc`, which runs the widest one the CPU has (`mc --print-level` names
+it, `MC_CPU_LEVEL=x86-64-v3 mc ...` picks one). The stdout report names
+the instruction set of the binary that ran (`instruction_set`).
 
 The input file is the only argument. `examples/` holds one input per
 use case: every ensemble, potential and move, molecular dynamics with
@@ -500,7 +506,9 @@ the summed particle count, `<E> / <N>`.
 The stdout report has the sections:
 
 - `Input`: the input record, as JSON;
-- `Initial State`;
+- `Initial State`: first the instruction set the binary was built for
+  (`instruction_set`: `x86-64`, `x86-64-v3`, `x86-64-v4`, or the
+  architecture elsewhere), then the state;
 - `Equilibration` and `Production`, each as the stage runs: the line of
   its cycle 0 (the state the stage starts from), then one line per
   `PrintFrequency` cycles and one for a last partial block - the cycle,
@@ -667,6 +675,7 @@ kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numb
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
 .cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build
 .cargo-husky/hooks/    the pre-commit and pre-push hooks
+scripts/               build-portable.sh and mc-launcher: one binary per x86-64 level and the `mc` that picks it
 ```
 
 ## Design

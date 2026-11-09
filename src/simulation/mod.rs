@@ -816,6 +816,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let mut ens = initial_ensemble(settings, seed);
     let dynamics = input.is_md().then(|| Dynamics::new(input, &mut ens));
     report::header("Initial State");
+    println!("instruction_set      : {}", report::instruction_set());
     report::print_state(&ens);
 
     let mut output = create_output(input, &ens, json);

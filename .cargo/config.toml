@@ -3,9 +3,12 @@
 [alias]
 clippy-all = "clippy --all-targets --all-features"
 
-# Every build targets the CPU it is compiled on (AVX-512 on the cluster
-# nodes): +4-5% molecular dynamics on c109. The binary runs only on CPUs
-# with the same instruction sets; build on (or for) the node that runs it. The
-# RUSTFLAGS environment variable replaces this setting.
+# Every build targets the CPU it is compiled on: on c109 (AMD EPYC 9754)
+# 24-29% faster molecular dynamics and 26% faster Monte Carlo than the
+# plain x86-64 build (runs/NEMD_dispatch on hal). The binary runs only on
+# CPUs with the same instruction sets; build on (or for) the node that
+# runs it, or use scripts/build-portable.sh (one binary per x86-64 level
+# and a launcher). The RUSTFLAGS environment variable replaces this
+# setting.
 [build]
 rustflags = ["-C", "target-cpu=native"]

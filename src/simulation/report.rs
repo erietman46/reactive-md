@@ -19,6 +19,34 @@ pub fn header(title: &str) {
     println!("{:=^60}", format!(" {title} "));
 }
 
+/// The instruction set this binary was built for (its target features at
+/// compile time): the x86-64 level of the portable build
+/// (`scripts/build-portable.sh`) or of `target-cpu=native`, else the
+/// architecture.
+pub fn instruction_set() -> &'static str {
+    if !cfg!(target_arch = "x86_64") {
+        std::env::consts::ARCH
+    } else if cfg!(all(
+        target_feature = "avx512f",
+        target_feature = "avx512bw",
+        target_feature = "avx512cd",
+        target_feature = "avx512dq",
+        target_feature = "avx512vl",
+        target_feature = "avx2",
+        target_feature = "fma"
+    )) {
+        "x86-64-v4"
+    } else if cfg!(all(
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi2"
+    )) {
+        "x86-64-v3"
+    } else {
+        "x86-64"
+    }
+}
+
 /// One value of a report table: whole numbers plain, the rest
 /// [`rounded`]; NaN (an undefined difference) as `n/a`.
 // A whole number is exactly its truncation.
@@ -559,6 +587,24 @@ pub fn coordination_table(ens: &Ensemble) -> Option<Table> {
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    fn the_instruction_set_is_one_this_cpu_runs() {
+        // The binary runs here, so the CPU has every feature of the level
+        // it reports.
+        let isa = instruction_set();
+        #[cfg(target_arch = "x86_64")]
+        {
+            use std::arch::is_x86_feature_detected as has;
+            match isa {
+                "x86-64-v4" => assert!(has!("avx512f") && has!("avx512vl") && has!("avx2")),
+                "x86-64-v3" => assert!(has!("avx2") && has!("fma") && has!("bmi2")),
+                other => assert_eq!(other, "x86-64"),
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        assert_eq!(isa, std::env::consts::ARCH);
+    }
 
     #[test]
     fn the_coordination_table_compares_every_particle() {

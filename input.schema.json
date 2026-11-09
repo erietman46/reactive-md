@@ -358,6 +358,21 @@
         "MaximumSteps"
       ]
     },
+    "KickCorrelator": {
+      "description": "The time origins and lags of `KickStates.Lifetime` and\n`KickStates.Diffusion`.",
+      "oneOf": [
+        {
+          "description": "The order-n algorithm: logarithmic lags.",
+          "type": "string",
+          "const": "OrderN"
+        },
+        {
+          "description": "Linear origins: every lag up to `MaxLag`.",
+          "type": "string",
+          "const": "Linear"
+        }
+      ]
+    },
     "KickMethod": {
       "description": "How a particle is classified as a monomer or a dimer.",
       "oneOf": [
@@ -390,6 +405,11 @@
           ],
           "format": "double"
         },
+        "Correlator": {
+          "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
+          "$ref": "#/$defs/KickCorrelator",
+          "default": "OrderN"
+        },
         "DimerCutoff": {
           "description": "StableStates: a bond shorter than this (Angstrom) is a stable\ndimer. Default `SwitchCutoff - SwitchWidth`.",
           "type": [
@@ -403,6 +423,18 @@
           "type": "integer",
           "format": "uint",
           "default": 1,
+          "minimum": 0
+        },
+        "Lifetime": {
+          "description": "The dimer lifetime correlation functions of box 1 (the\n`kick_lifetime` table); molecular dynamics only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "MaxLag": {
+          "description": "`Linear`: the longest lag in samples. Default 1000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1000,
           "minimum": 0
         },
         "Methods": {
@@ -424,6 +456,27 @@
             "null"
           ],
           "format": "double"
+        },
+        "OrderNBlockElements": {
+          "description": "`OrderN`: the elements of every block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "`OrderN`: the blocks; the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OriginInterval": {
+          "description": "`Linear`: a time origin every this many samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
         }
       },
       "additionalProperties": false

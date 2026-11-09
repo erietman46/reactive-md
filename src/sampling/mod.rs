@@ -107,6 +107,15 @@ impl Samplers {
     pub fn new(input: &SimulationInput, ens: &Ensemble, stage: Stage, cycles: usize) -> Samplers {
         let mut samplers: Vec<Every<Box<dyn Sampler>>> = Vec::new();
         let sampling = &input.sampling;
+        // The time step of the stage; validation keeps the time
+        // correlations to molecular dynamics.
+        let dt = || {
+            let md = input.md();
+            match stage {
+                Stage::Equilibration => md.equilibration_dt(),
+                Stage::Production => md.time_step,
+            }
+        };
         let mut add = |frequency: Option<usize>, make: &dyn Fn() -> Box<dyn Sampler>| {
             if let Some(frequency) = frequency.filter(|&f| f <= cycles) {
                 samplers.push(Every::new(make(), frequency));
@@ -129,23 +138,18 @@ impl Samplers {
         });
         if let Some(diffusion) = sampling.diffusion {
             add(Some(diffusion.frequency), &|| {
-                // Validation keeps the diffusion to molecular dynamics.
-                let md = input.md();
-                let dt = match stage {
-                    Stage::Equilibration => md.equilibration_dt(),
-                    Stage::Production => md.time_step,
-                };
                 Box::new(Diffusion::new(
                     ens,
                     diffusion.order_n_blocks,
                     diffusion.order_n_block_elements,
-                    dt * diffusion.frequency as f64,
+                    dt() * diffusion.frequency as f64,
                 ))
             });
         }
         if let Some(states) = &sampling.kick_states {
             add(Some(states.frequency), &|| {
-                Box::new(KickStates::new(ens, states))
+                let interval = states.lifetime.then(|| dt() * states.frequency as f64);
+                Box::new(KickStates::new(ens, states, interval))
             });
         }
         Samplers { stage, samplers }

@@ -21,6 +21,7 @@ use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
 use crate::potentials::{ForceField, Kick};
 use crate::sampling::kick::KickMethod;
+use crate::sampling::kick::correlator::KickCorrelator;
 use crate::sampling::kick::states::Cutoffs;
 use crate::sampling::nemd::NemdDrive;
 use crate::system::Component;
@@ -329,6 +330,10 @@ pub struct SamplingInput {
     pub kick_states: Option<KickStatesInput>,
 }
 
+fn thousand() -> usize {
+    1000
+}
+
 fn all_kick_methods() -> Vec<KickMethod> {
     KickMethod::ALL.into()
 }
@@ -355,6 +360,28 @@ pub struct KickStatesInput {
     /// (Angstrom) is a stable monomer. Default `SwitchCutoff`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monomer_cutoff: Option<f64>,
+    /// The dimer lifetime correlation functions of box 1 (the
+    /// `kick_lifetime` table); molecular dynamics only. Default false.
+    #[serde(default)]
+    pub lifetime: bool,
+    /// The time origins and lags of the time correlations: `OrderN`
+    /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
+    /// Default `OrderN`.
+    #[serde(default)]
+    pub correlator: KickCorrelator,
+    /// `OrderN`: the blocks; the longest lag is
+    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
+    #[serde(default = "ten")]
+    pub order_n_blocks: usize,
+    /// `OrderN`: the elements of every block (at least 2). Default 10.
+    #[serde(default = "ten")]
+    pub order_n_block_elements: usize,
+    /// `Linear`: the longest lag in samples. Default 1000.
+    #[serde(default = "thousand")]
+    pub max_lag: usize,
+    /// `Linear`: a time origin every this many samples. Default 10.
+    #[serde(default = "ten")]
+    pub origin_interval: usize,
 }
 
 impl KickStatesInput {
@@ -370,7 +397,20 @@ impl KickStatesInput {
 
     /// Check the methods and the cut-offs on the Kick potential `kick`:
     /// every distance a method walks lies within the cut-off of `kick`.
-    fn validate(&self, kick: &Kick) -> Result<(), String> {
+    fn validate(&self, kick: &Kick, md: bool) -> Result<(), String> {
+        if self.lifetime {
+            if !md {
+                return Err("Error KickStates.Lifetime !!! Needs molecular dynamics".to_string());
+            }
+            at_least("KickStates.OrderNBlocks", self.order_n_blocks, 1)?;
+            at_least(
+                "KickStates.OrderNBlockElements",
+                self.order_n_block_elements,
+                2,
+            )?;
+            at_least("KickStates.MaxLag", self.max_lag, 1)?;
+            at_least("KickStates.OriginInterval", self.origin_interval, 1)?;
+        }
         if self.methods.is_empty() {
             return Err("Error KickStates.Methods !!! At least one method".to_string());
         }
@@ -837,7 +877,7 @@ impl SimulationInput {
             let Ok(ForceField::Kick(kick)) = self.components[0].force_field.to_force_field() else {
                 return Err("Error KickStates !!! Needs a Kick potential".to_string());
             };
-            states.validate(&kick)?;
+            states.validate(&kick, md)?;
         }
         Ok(())
     }

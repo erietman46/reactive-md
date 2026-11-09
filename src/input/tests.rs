@@ -1010,6 +1010,10 @@ fn kick_states_are_checked() {
             "Error KickStates.MonomerCutoff !!!",
         ),
         (r#"{ "Frequency": 0 }"#, "Error KickStates.Frequency !!!"),
+        (
+            r#"{ "Lifetime": true }"#,
+            "Error KickStates.Lifetime !!! Needs molecular dynamics",
+        ),
     ] {
         let extra = format!(r#"{{ "Sampling": {{ "KickStates": {extra} }} }}"#);
         expect_error(&with(kick, &extra), needle);
@@ -1023,4 +1027,41 @@ fn kick_states_are_checked() {
         &nvt_with(r#"{ "Sampling": { "KickStates": {} } }"#),
         "Error KickStates !!! Needs a Kick potential",
     );
+}
+
+#[test]
+fn kick_time_correlations_need_their_lags() {
+    let kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let md = |states: &str| {
+        let mut input = kick.clone();
+        input["SimulationType"] = serde_json::json!("MolecularDynamics");
+        input["Ensemble"] = serde_json::json!("NVE");
+        input["MolecularDynamics"] = serde_json::json!({ "TimeStep": 1.0 });
+        input["Systems"] = serde_json::json!([{ "BoxLengths": kick["Systems"][0]["BoxLengths"] }]);
+        input["Sampling"] =
+            serde_json::from_str(&format!(r#"{{ "KickStates": {states} }}"#)).unwrap();
+        input.to_string()
+    };
+    settings(&md(r#"{ "Lifetime": true, "Correlator": "Linear" }"#));
+    for (states, needle) in [
+        (
+            r#"{ "Lifetime": true, "OrderNBlocks": 0 }"#,
+            "Error KickStates.OrderNBlocks !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "OrderNBlockElements": 1 }"#,
+            "Error KickStates.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "MaxLag": 0 }"#,
+            "Error KickStates.MaxLag !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "OriginInterval": 0 }"#,
+            "Error KickStates.OriginInterval !!!",
+        ),
+    ] {
+        expect_error(&md(states), needle);
+    }
 }

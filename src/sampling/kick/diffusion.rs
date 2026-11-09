@@ -11,6 +11,13 @@ use super::{KickMethod, Snapshot};
 use crate::io::table::Table;
 use crate::system::{Fixed, norm2};
 
+/// The unwrapped lattice point of a lattice point and its image counts:
+/// the image count above the `Fixed::BITS` bits of the lattice point, so
+/// the difference of two is exact over any number of box crossings.
+fn unwrapped((q, image): ([Fixed; 3], [isize; 3])) -> [i128; 3] {
+    std::array::from_fn(|k| ((image[k] as i128) << Fixed::BITS) + q[k] as i128)
+}
+
 /// The sums of the state-gated displacements per bin of the correlator.
 pub struct Diffusion {
     /// The methods with whole-particle states (Hard, StableStates) and
@@ -52,10 +59,11 @@ impl Diffusion {
     ) {
         let t0 = origin.sample;
         // Twice the centre of mass of the dimer of `i` and `p` in lattice
-        // units: `2 u_i` plus the minimum image of the bond (the low bits of
-        // `u_p - u_i`), whole across the boundary.
-        let com2 = |u: &[[i128; 3]], i: usize, p: usize| -> [i128; 3] {
-            std::array::from_fn(|k| 2 * u[i][k] + ((u[p][k] - u[i][k]) as Fixed as isize) as i128)
+        // units: `2 u_i` plus the minimum image of the bond, whole across the
+        // boundary.
+        let com2 = |l: &[([Fixed; 3], [isize; 3])], i: usize, p: usize| -> [i128; 3] {
+            let u = unwrapped(l[i]);
+            std::array::from_fn(|k| 2 * u[k] + (l[p].0[k].wrapping_sub(l[i].0[k]) as isize) as i128)
         };
         let angstrom = |a: [i128; 3], b: [i128; 3], scale: f64| -> [f64; 3] {
             std::array::from_fn(|k| (a[k] - b[k]) as f64 * scale * spacing[k])
@@ -67,7 +75,8 @@ impl Diffusion {
                     continue;
                 }
                 if label == MONOMER {
-                    sums[0] += norm2(angstrom(now.lattice[i], origin.lattice[i], 1.0));
+                    let (a, b) = (unwrapped(now.lattice[i]), unwrapped(origin.lattice[i]));
+                    sums[0] += norm2(angstrom(a, b, 1.0));
                     sums[1] += 1.0;
                 } else if label < NEITHER && label as usize > i && since[label as usize] <= t0 {
                     let p = label as usize;

@@ -17,11 +17,11 @@ use crate::potentials::ForceField;
 use crate::sampling::Sampler;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::sampling::emd::order_n::OrderN;
-use crate::system::{Ensemble, Fixed, fixed_displacement};
+use crate::system::{Ensemble, Fixed, System};
 use correlator::{Correlator, KickCorrelator, Linear};
 use diffusion::Diffusion;
 use lifetime::Lifetime;
-use states::{Cutoffs, NEITHER, Neighbors};
+use states::{Cutoffs, NEITHER, Neighbors, coordination_counts, counts};
 
 crate::input::input_enum! {
     /// How a particle is classified as a monomer or a dimer.
@@ -63,20 +63,6 @@ impl KickMethod {
     }
 }
 
-/// The unwrapped lattice point of a particle: its image count above the
-/// `Fixed::BITS` bits of its lattice point. The difference of two is the
-/// exact unwrapped displacement in lattice units; its low bits are the
-/// minimum image ([`lattice_bond`]).
-fn unwrapped_lattice(q: [Fixed; 3], image: [isize; 3]) -> [i128; 3] {
-    std::array::from_fn(|k| ((image[k] as i128) << Fixed::BITS) + q[k] as i128)
-}
-
-/// The minimum-image displacement `a - b` in Angstrom of two unwrapped
-/// lattice points at the spacing `s`.
-pub fn lattice_bond(a: [i128; 3], b: [i128; 3], s: [f64; 3]) -> [f64; 3] {
-    fixed_displacement(a.map(|x| x as Fixed), b.map(|x| x as Fixed), s)
-}
-
 /// The classification of box 1 at one sample: a time origin of the
 /// correlator, or the sample it is correlated with.
 #[derive(Debug, Clone)]
@@ -87,8 +73,9 @@ pub struct Snapshot {
     pub labels: Vec<Vec<u32>>,
     /// Per particle the switch of its strongest neighbor (Coordination).
     pub weights: Vec<f64>,
-    /// The unwrapped lattice points ([`unwrapped_lattice`]).
-    pub lattice: Vec<[i128; 3]>,
+    /// The lattice points and image counts
+    /// ([`crate::system::ParticleStore::save_positions_images`]).
+    pub lattice: Vec<([Fixed; 3], [isize; 3])>,
 }
 
 /// The time evolution of box 1 (molecular dynamics).
@@ -201,19 +188,21 @@ impl KickStates {
 }
 
 impl Dynamics {
-    /// Correlate the classification `nb` of box 1 of `ens` with the
-    /// stored time origins, after updating the committed states.
-    fn sample(&mut self, ens: &Ensemble, nb: &Neighbors, methods: &[KickMethod], cutoffs: Cutoffs) {
-        let sys = &ens.systems[0];
+    /// Correlate box 1, `sys`, with its walk `nb` and per method its
+    /// `labels`, with the stored time origins, after updating the
+    /// committed states.
+    fn sample(
+        &mut self,
+        sys: &System,
+        nb: &Neighbors,
+        labels: Vec<Vec<u32>>,
+        methods: &[KickMethod],
+    ) {
         let now = Snapshot {
             sample: self.samples,
-            labels: methods.iter().map(|&m| nb.labels(m, cutoffs)).collect(),
+            labels,
             weights: nb.strongest.iter().map(|s| s.1).collect(),
-            lattice: sys
-                .particles
-                .iter()
-                .map(|p| unwrapped_lattice(p.fixed(), p.image()))
-                .collect(),
+            lattice: sys.particles.save_positions_images(),
         };
         for (k, m) in methods.iter().enumerate() {
             let stable = *m == KickMethod::StableStates;
@@ -249,13 +238,22 @@ impl Sampler for KickStates {
     fn sample(&mut self, ens: &mut Ensemble) {
         for b in 0..ens.nbox() {
             let nb = Neighbors::of(&mut ens.systems[b], self.cutoffs);
-            let mut values = vec![ens.systems[b].npart() as f64];
-            for &m in &self.methods {
-                values.extend(nb.counts(m, self.cutoffs));
+            let sys = &ens.systems[b];
+            let labels: Vec<Vec<u32>> = self
+                .methods
+                .iter()
+                .map(|&m| nb.labels(m, self.cutoffs))
+                .collect();
+            let mut values = vec![sys.npart() as f64];
+            for (&m, l) in self.methods.iter().zip(&labels) {
+                values.extend(match m {
+                    KickMethod::Coordination => coordination_counts(sys),
+                    _ => counts(l),
+                });
             }
             self.blocks[b].add(&values);
             if let Some(dynamics) = self.dynamics.as_mut().filter(|_| b == 0) {
-                dynamics.sample(ens, &nb, &self.methods, self.cutoffs);
+                dynamics.sample(sys, &nb, labels, &self.methods);
             }
         }
     }
@@ -296,6 +294,7 @@ mod tests {
             ens.systems[0].particles.get_mut(i).move_to(r);
         }
         ens.systems[0].invalidate_neighbor_list();
+        ens.systems[0].coordination_reset();
         let input: KickStatesInput = serde_json::from_str("{}").unwrap();
         let mut states = KickStates::new(&ens, &input, None);
         for _ in 0..3 {

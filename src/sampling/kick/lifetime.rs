@@ -3,10 +3,10 @@
 //! dimers of a time origin that are still dimers a lag later.
 
 use super::states::NEITHER;
-use super::{KickMethod, Snapshot, lattice_bond};
+use super::{KickMethod, Snapshot};
 use crate::coordination::CoordinationPenalty;
 use crate::io::table::Table;
-use crate::system::norm2;
+use crate::system::fixed_distance2;
 
 /// The sums of the correlation functions per bin of the correlator.
 pub struct Lifetime {
@@ -93,8 +93,8 @@ impl Lifetime {
                     let s = sums.next().unwrap();
                     for i in dimers {
                         let (w0, p) = (origin.weights[i], labels0[i] as usize);
-                        let d = lattice_bond(now.lattice[p], now.lattice[i], spacing);
-                        s[0] += w0 * pen.switch(norm2(d)).0;
+                        let r2 = fixed_distance2(now.lattice[p].0, now.lattice[i].0, spacing);
+                        s[0] += w0 * pen.switch(r2).0;
                         s[1] += w0 * w0;
                     }
                 }

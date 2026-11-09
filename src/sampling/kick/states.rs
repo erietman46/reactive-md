@@ -32,9 +32,8 @@ pub struct Neighbors {
     /// that neighbor.
     monomer: Vec<(u32, u32)>,
     monomer_r2: Vec<f64>,
-    /// The coordination number `n_i` and the neighbor of the largest
-    /// switch with that switch (0 without one).
-    pub coordination: Vec<f64>,
+    /// The neighbor of the largest switch and that switch (0 without
+    /// one).
     pub strongest: Vec<(u32, f64)>,
 }
 
@@ -52,7 +51,6 @@ impl Neighbors {
             bond: vec![(0, 0); n],
             monomer: vec![(0, 0); n],
             monomer_r2: vec![f64::INFINITY; n],
-            coordination: vec![0.0; n],
             strongest: vec![(MONOMER, 0.0); n],
         };
         let switch: Option<CoordinationPenalty> = sys.coordination;
@@ -75,7 +73,6 @@ impl Neighbors {
                     }
                     if let Some(pen) = switch {
                         let w = pen.switch(r2).0;
-                        nb.coordination[a] += w;
                         if w > nb.strongest[a].1 {
                             nb.strongest[a] = (b as u32, w);
                         }
@@ -105,25 +102,33 @@ impl Neighbors {
             })
             .collect()
     }
+}
 
-    /// The monomers, dimers and particles in neither state by `method`
-    /// (Coordination: the dimers `sum_i min(n_i, 1) / 2`, the rest
-    /// monomers, none in neither).
-    pub fn counts(&self, method: KickMethod, cutoffs: Cutoffs) -> [f64; 3] {
-        if method == KickMethod::Coordination {
-            let dimers = self.coordination.iter().map(|n| n.min(1.0)).sum::<f64>() / 2.0;
-            return [self.bond.len() as f64 - 2.0 * dimers, dimers, 0.0];
+/// The monomers, dimers and particles in neither state of the Hard or
+/// StableStates `labels`.
+pub fn counts(labels: &[u32]) -> [f64; 3] {
+    let mut counts = [0.0; 3];
+    for &label in labels {
+        match label {
+            MONOMER => counts[0] += 1.0,
+            NEITHER => counts[2] += 1.0,
+            _ => counts[1] += 0.5,
         }
-        let mut counts = [0.0; 3];
-        for label in self.labels(method, cutoffs) {
-            match label {
-                MONOMER => counts[0] += 1.0,
-                NEITHER => counts[2] += 1.0,
-                _ => counts[1] += 0.5,
-            }
-        }
-        counts
     }
+    counts
+}
+
+/// The Coordination counts of `sys` from the committed coordination numbers
+/// (kept by the moves and set by every force pass): the dimers
+/// `sum_i min(n_i, 1) / 2`, the rest monomers, none in neither.
+pub fn coordination_counts(sys: &System) -> [f64; 3] {
+    let dimers = sys
+        .particles
+        .iter()
+        .map(|p| p.cn_old().min(1.0))
+        .sum::<f64>()
+        / 2.0;
+    [sys.npart() as f64 - 2.0 * dimers, dimers, 0.0]
 }
 
 #[cfg(test)]
@@ -139,7 +144,8 @@ mod tests {
         monomer: 2.8,
     };
 
-    /// Particles at `positions` in a 30 A box.
+    /// Particles at `positions` in a 30 A box, the coordination numbers
+    /// counted afresh.
     fn placed(positions: &[[f64; 3]]) -> System {
         let mut ens = ensemble(&[kick_morse(300.0)], &[&[positions.len()]], 30.0, 300.0, 1);
         let sys = &mut ens.systems[0];
@@ -147,6 +153,7 @@ mod tests {
             sys.particles.get_mut(i).move_to(r);
         }
         sys.invalidate_neighbor_list();
+        sys.coordination_reset();
         ens.systems.swap_remove(0)
     }
 
@@ -177,9 +184,12 @@ mod tests {
             nb.labels(KickMethod::StableStates, CUTOFFS),
             [1, 0, m, n, n, n, n, n]
         );
-        assert_eq!(nb.counts(KickMethod::Hard, CUTOFFS), [1.0, 2.0, 3.0]);
         assert_eq!(
-            nb.counts(KickMethod::StableStates, CUTOFFS),
+            counts(&nb.labels(KickMethod::Hard, CUTOFFS)),
+            [1.0, 2.0, 3.0]
+        );
+        assert_eq!(
+            counts(&nb.labels(KickMethod::StableStates, CUTOFFS)),
             [1.0, 1.0, 5.0]
         );
         // Coordination: s = 1 at 1.7 A; the switch at 2.0 and 2.2 A.
@@ -187,7 +197,7 @@ mod tests {
         let ends = s(2.0).min(1.0);
         let middle = (2.0 * s(2.0)).min(1.0);
         let dimers = (2.0 + 2.0 * ends + middle + 2.0 * s(2.2)) / 2.0;
-        let [mono, di, none] = nb.counts(KickMethod::Coordination, CUTOFFS);
+        let [mono, di, none] = coordination_counts(&sys);
         assert!((di - dimers).abs() < 1e-12, "{di} {dimers}");
         assert!((mono - (8.0 - 2.0 * dimers)).abs() < 1e-12);
         assert_eq!(none, 0.0);

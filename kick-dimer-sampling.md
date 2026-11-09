@@ -147,25 +147,29 @@ equilibration steps; `BondDistance` 1.7, `BarrierSigma` 2.6, `Sigma`
    so about 6 in 7 crossings of `r_h` recross); D all particles
    1.19e-7 m^2/s. The state-gated D are rough: the gas becomes diffusive
    only after about 20 ps, as long as a state lasts.
-2. Liquid, to finish: 512 particles, 30 A box (1450 kg/m^3), `BondDepth`
-   300, `BarrierHeight` 900, `Epsilon` 262.17. Done: the short scans
-   (no warnings, 10 of 512 in `hard_other`, `hard_continuous` tau about
-   3 ps, `stable_states` about 100 ps); homogeneity (g(r) 0.96 to 1.04
-   from 10 to 15 A, P = -1185 bar: a liquid under tension, no cavity);
-   the bare molecular dynamics speed, 3898 steps/s = 0.34 ns/day.
-   To do: the 500 ps production with all samplers (about 2360 steps/s,
-   0.20 ns/day, so about 4 minutes), then the lifetimes (the integral
-   of C and a log-linear fit of its tail where 0.05 < C < 0.8), the
-   dissociation rates, and the diffusion coefficients (linear fits of
-   the MSD in the diffusive regime, cut where the contributions per
-   origin drop below 20 % of their first value).
-3. Lennard-Jones baseline, to do: the liquid input with `LennardJones`
-   (`Epsilon` 262.17, `Sigma` 3.7, `Cutoff` 10; rho* = 0.96, T* = 1.14)
-   and no samplers, 20000 + 50000 steps: the bare speed in ns/day, to
-   compare with the 0.34 ns/day of the Kick liquid.
+2. Liquid, done (2026-11-09): 512 particles, 30 A box (1450 kg/m^3),
+   `BondDepth` 300, `BarrierHeight` 900, `Epsilon` 262.17, 500 ps; no
+   warnings, g(r) 0.96 to 1.04 from 10 to 15 A, P = -1230 bar (a liquid
+   under tension, no cavity). Hard dimer fraction 0.87 (13 of 512 in
+   `hard_other`). `hard_continuous` tau 3.9 ps (k 0.25/ps),
+   `stable_states` tau 147 to 164 ps (k 0.0061/ps): about 2.5 % of the
+   crossings of `r_h` end in a dissociation; `hard_intermittent` and
+   `coordination` decay like `stable_states` (the same pair re-forms).
+   The liquid is diffusive from about 2 ps: D all particles 4.7e-9
+   m^2/s, stable dimers 4.1e-9 (contributions to 200 ps), stable
+   monomers about 8e-9 and Hard monomers about 10e-9 (which last about
+   5 ps).
+3. Speed, done (2026-11-09, one laptop session, `TimeStep` 1 fs): Kick
+   liquid bare 1698 steps/s (0.147 ns/day), with all samplers every 5
+   steps 1185 steps/s (0.102 ns/day); Lennard-Jones at the same box,
+   mass, temperature, `Sigma` 3.7 and `Cutoff` 10, bare, 3288 steps/s
+   (0.284 ns/day). An earlier session ran the same Kick inputs at 3898
+   and 2360 steps/s: the absolute speed of the laptop varies by about 2,
+   the ratios (Kick 0.52 of Lennard-Jones, samplers 0.6 to 0.7 of bare)
+   less.
 4. The KickStates classification walks the pair list up to the
    potential's cut-off (10 A, about 200 neighbors per particle in the
    liquid), while it only needs `MonomerCutoff` (2.8 A): sampling every
-   5 steps slows the liquid from about 3900 to 2360 steps/s. Measure
+   5 steps costs 30 to 40 % of the liquid's speed (item 3). Measure
    the classification on the coordination list (`ListKind::Coordination`,
    the switch cut-off plus the skin) instead.

@@ -779,6 +779,6 @@ input.schema.json      the JSON Schema of input.json (generated, see the input r
   the transport coefficients.
 - The neighbor-list skin of the hybrid move: it follows the largest
   drift of one time step seen so far and never shrinks.
-- The KickStates test runs (the liquid production, a Lennard-Jones speed
-  baseline) and the classification on the coordination list: see
+- The KickStates classification on the coordination list, not the pair
+  list up to the cut-off: see
   [kick-dimer-sampling.md](kick-dimer-sampling.md#todo-test-runs).

@@ -25,7 +25,7 @@ pub mod status;
 
 use crate::input::{Settings, SimulationInput};
 use crate::io::coords;
-use crate::io::output::{Output, OutputSpec, write_final_coordinates};
+use crate::io::output::{Output, OutputSpec, check_final_coordinates, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
 use crate::neighbors::MD_SKIN;
@@ -285,6 +285,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 
 /// The files the run writes as it goes, as `input` switches them on.
 fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) -> Output {
+    check_final_coordinates(ens, &input.output.final_coordinate_file);
     Output::create(
         &OutputSpec {
             csv: input.output.format.csv(),

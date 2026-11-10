@@ -427,6 +427,10 @@ fn every_check_names_its_key() {
         ),
         (r#"{ "Components": [ { "Name": " " } ] }"#, "Error Name !!!"),
         (
+            r#"{ "Output": { "Trajectory": { "File": "coordnew.xyz" } } }"#,
+            "Error Trajectory.File !!! 'coordnew.xyz' is also the FinalCoordinateFile",
+        ),
+        (
             r#"{ "Components": [ { "Name": "Xe+" } ] }"#,
             "Error Name !!! 'Xe+' may hold only letters, digits, _ and -",
         ),

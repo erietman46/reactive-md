@@ -1017,6 +1017,13 @@ impl SimulationInput {
         )?;
         if let Some(trajectory) = &self.output.trajectory {
             file_format("Trajectory.File", &trajectory.file, false)?;
+            if trajectory.file == self.output.final_coordinate_file {
+                return Err(format!(
+                    "Error Trajectory.File !!! '{}' is also the FinalCoordinateFile, \
+                     whose final frame would overwrite the trajectory",
+                    trajectory.file
+                ));
+            }
         }
         Ok(())
     }

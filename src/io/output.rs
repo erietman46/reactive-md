@@ -628,6 +628,33 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
     root.set_attr("final_state_cycle", cycle(|e| e.final_state_cycle))
 }
 
+/// Check at the start that the final coordinates of every box can be
+/// written, so a bad `FinalCoordinateFile` path stops the run before its
+/// cycles rather than after them. An existing file is left as it is, and a
+/// file this check creates is removed again.
+///
+/// # Panics
+///
+/// If a file cannot be opened for writing.
+pub fn check_final_coordinates(ens: &Ensemble, file: &str) {
+    for sys in &ens.systems {
+        let path = coord_file(file, sys.id, ens.nbox());
+        let existed = std::path::Path::new(&path).exists();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&path)
+            .and_then(|_| {
+                if existed {
+                    Ok(())
+                } else {
+                    std::fs::remove_file(&path)
+                }
+            })
+            .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
+    }
+}
+
 /// Write the final coordinates: one file per box, named after `file`;
 /// a molecular dynamics run adds the velocities (an extended XYZ keeps
 /// them for a restart, a PDB cannot).
@@ -651,6 +678,15 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    #[should_panic(expected = "Error Opening")]
+    fn a_final_coordinate_file_in_a_missing_folder_stops_the_run_at_once() {
+        check_final_coordinates(
+            &ensemble(&[lj()], &[&[4]], 8.0, 2.0, 1),
+            "no-such-folder/coordnew.xyz",
+        );
+    }
 
     #[test]
     fn the_trajectory_offsets_name_their_datasets() {

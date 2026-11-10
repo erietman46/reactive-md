@@ -439,11 +439,15 @@ impl Nemd {
     }
 
     /// The slopes of the profile through the first half (slabs `1..N/2`)
-    /// and the second half (slabs `N/2 + 1..N`) of the box.
+    /// and the second half (slabs `N/2 + 1..N`) of the box, without a slab
+    /// that stayed empty (its profile is 0/0, NaN in `nemd_profile`).
     fn slopes(&self, profile: &[[f64; 3]]) -> (f64, f64) {
         let sink = self.nslab / 2;
         let half = |range: std::ops::Range<usize>| {
-            let points: Vec<(f64, f64)> = range.map(|s| (profile[s][0], profile[s][2])).collect();
+            let points: Vec<(f64, f64)> = range
+                .map(|s| (profile[s][0], profile[s][2]))
+                .filter(|(_, y)| y.is_finite())
+                .collect();
             slope(&points)
         };
         (half(1..sink), half(sink + 1..self.nslab))
@@ -569,6 +573,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_empty_slab_stays_out_of_the_fit() {
+        // A profile v = z in 8 slabs, slab 2 never held a particle: the
+        // first half fits slabs 1 and 3, both halves give slope 1.
+        let mut nemd = Nemd::new(
+            NemdDrive::Ehex {
+                heat_rate: 1.0,
+                symmetric: true,
+            },
+            8,
+            1,
+            2,
+        );
+        for s in 0..8 {
+            let z = (s as f64 + 0.5) * 16.0 / 8.0;
+            let n = if s == 2 { 0.0 } else { 1.0 };
+            (nemd.numerator[s], nemd.denominator[s], nemd.count[s]) = (z * n, n, n);
+        }
+        let profile = nemd.profile(16.0);
+        assert!(profile[2][2].is_nan());
+        let (first, second) = nemd.slopes(&profile);
+        assert!(
+            (first - 1.0).abs() < 1e-12 && (second - 1.0).abs() < 1e-12,
+            "{first} {second}"
+        );
     }
 
     #[test]

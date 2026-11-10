@@ -407,7 +407,8 @@ thermostat holds the lab-frame kinetic energy, flow included, so with
 of 20 m/s, 1.3 K at 50 m/s, 5.3 K at 100 m/s); the thermal methods drive
 no flow. The
 gradient is a least-squares line through each half of the box without
-the source and sink slabs, the mean of the two magnitudes. Each method
+the source and sink slabs (and without a slab that stayed empty all run,
+NaN in `nemd_profile`), the mean of the two magnitudes. Each method
 samples only its own profile. `MullerPlathe`: vx, the mass-weighted
 (barycentric) velocity of a slab. The three thermal methods: T, the
 slab's kinetic temperature summed over the steps, `2 sum K / sum dof` -

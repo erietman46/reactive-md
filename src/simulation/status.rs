@@ -123,6 +123,7 @@ impl Stop {
     }
 
     /// Request the stop by hand.
+    #[cfg(test)]
     pub fn request(&self) {
         self.requested.store(true, Ordering::SeqCst);
     }

@@ -150,6 +150,7 @@ impl<S: Deref<Target = ParticleStore>> ParticleView<S> {
     }
 
     /// The particle as an owned value.
+    #[cfg(test)]
     pub fn to_particle(&self) -> Particle {
         self.store.particle(self.index)
     }
@@ -198,6 +199,7 @@ impl<S: DerefMut<Target = ParticleStore>> ParticleView<S> {
 
     /// Set the image counts.
     #[inline]
+    #[cfg(test)]
     pub fn set_image(&mut self, image: [isize; 3]) {
         self.store.images[self.index] = image;
     }
@@ -243,6 +245,7 @@ impl ParticleStore {
     }
 
     /// The store of `particles` (in order) in a box of edges `length`.
+    #[cfg(test)]
     pub fn from_particles(particles: Vec<Particle>, length: [f64; 3]) -> ParticleStore {
         let mut store = ParticleStore::new(length);
         for particle in particles {

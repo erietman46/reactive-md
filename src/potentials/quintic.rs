@@ -33,6 +33,7 @@ impl QuinticWell {
 
     /// The well with the curvature `k = U''(bond_distance)` in
     /// Kelvin/Angstrom^2: `a = k bond_distance^2 / 72`.
+    #[cfg(test)]
     pub fn with_curvature(epsilon: f64, bond_distance: f64, k: f64) -> QuinticWell {
         QuinticWell::new(
             epsilon,

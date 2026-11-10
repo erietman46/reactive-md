@@ -16,23 +16,12 @@ impl Ensemble {
         &mut self,
         box_weight: impl Fn(&System) -> f64,
     ) -> Option<(usize, usize)> {
-        self.select_by(box_weight, System::npart)
-    }
-
-    /// A random one `(box, index)` of the `count` items of every box,
-    /// each weighted by `box_weight` of its box. `None` without a
-    /// candidate.
-    pub(crate) fn select_by(
-        &mut self,
-        box_weight: impl Fn(&System) -> f64,
-        count: impl Fn(&System) -> usize,
-    ) -> Option<(usize, usize)> {
         let pmax = self.systems.iter().map(&box_weight).fold(0.0, f64::max);
         let weight = |s: &System| box_weight(s) / pmax;
         let total: f64 = self
             .systems
             .iter()
-            .map(|s| weight(s) * count(s) as f64)
+            .map(|s| weight(s) * s.npart() as f64)
             .sum();
         // NaN when every weight is 0.
         if total.is_nan() || total <= 0.0 {
@@ -47,9 +36,9 @@ impl Ensemble {
         };
         for (b, sys) in self.systems.iter().enumerate() {
             let w = weight(sys);
-            let share = w * count(sys) as f64;
+            let share = w * sys.npart() as f64;
             if x < share {
-                return Some((b, ((x / w) as usize).min(count(sys) - 1)));
+                return Some((b, ((x / w) as usize).min(sys.npart() - 1)));
             }
             x -= share;
         }

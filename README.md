@@ -81,8 +81,9 @@ it completed: the end-of-stage tables, the averages, `output.h5` with
 its `final_state`, the final coordinates and the stdout report.
 
 - **Interrupted**: SIGTERM (a batch scheduler at its time limit,
-  `kill`), SIGINT (Ctrl-C) or SIGUSR1 (an early warning, e.g. SLURM
-  `--signal=USR1@120`) stops the run after the cycle in progress; the
+  `kill`), SIGINT (Ctrl-C), SIGUSR1 (an early warning, e.g. SLURM
+  `--signal=USR1@120`) or SIGHUP (the terminal or the ssh session of the
+  run closed) stops the run after the cycle in progress; the
   final state is the state of the last cycle. A second signal exits at
   once, without the outputs.
 - **Failed**: an illegal state stops a cycle (a blown-up MD time step, a

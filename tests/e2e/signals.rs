@@ -162,6 +162,25 @@ fn an_interrupt_in_the_equilibration_writes_no_production_tables() {
 
 #[cfg(unix)]
 #[test]
+fn a_hangup_closes_the_run_like_a_termination() {
+    // SIGHUP (the terminal or the ssh session closed) once the run started:
+    // the run closes with its final state instead of dying at once.
+    let long = json!({ "NumberOfCycles": 100_000_000, "NumberOfEquilibrationCycles": 50_000_000 });
+    let (r, code) = run_signalled(
+        "sighup",
+        &input(BASE, &long),
+        |l| l.contains(" Input "),
+        &["HUP"],
+    );
+    assert_eq!(code, Some(2), "{}", r.stdout);
+    assert_eq!(status_line(&r, "message"), "signal SIGHUP");
+    let attrs = r.h5().root().attrs().unwrap();
+    assert_eq!(attr_string(&attrs, "status"), "interrupted");
+    assert!(r.h5().dataset("final_state/box1/x_A").is_ok());
+}
+
+#[cfg(unix)]
+#[test]
 fn a_second_signal_exits_at_once_and_output_h5_names_its_input() {
     // Two signals back to back: the second exits at once with 128 plus
     // its number, without closing output.h5. The file already holds the

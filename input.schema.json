@@ -122,7 +122,7 @@
       "minimum": 0
     },
     "RestartFile": {
-      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file; a copy, as the run writes `output.h5` anew). Absent:\nthe run builds its initial configuration.",
+      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file; a copy, as the run writes `output.h5` anew), whose\nrandom stream, adjusted move steps and thermostat energy the run\ncontinues. Absent: the run builds its initial configuration.",
       "type": [
         "string",
         "null"

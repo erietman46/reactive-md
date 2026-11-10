@@ -76,25 +76,34 @@ fn a_one_box_run_from_a_gibbs_output_h5_warns_that_it_leaves_box_2() {
 
 #[test]
 fn a_chained_run_continues_the_random_stream_of_one_long_run() {
-    // MonteCarlo NVT without equilibration (which adjusts the move sizes,
-    // and those a restart does not carry): 200 cycles, or 100 and 100
-    // more from its output.h5. The second part draws the numbers the long
-    // run drew in its second half: the same moves, accepted alike, end at
-    // its final coordinates up to rounding (the restart reads the
+    // MonteCarlo NVT: 20 equilibration cycles (which adjust the
+    // translation step) and 200 production cycles, or the same with 100
+    // and 100 more from its output.h5 without equilibration. The second
+    // part takes the adjusted step from the file and draws the numbers the
+    // long run drew in its second half: the same moves, accepted alike,
+    // end at its final coordinates up to rounding (the restart reads the
     // positions back as written and recounts the energies). The first
     // part alone ends far from them: the comparison is not trivial.
-    let cycles = |n: usize| json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0 });
-    let long = run("stream_long", &input(BASE, &cycles(200)));
-    let first = run("stream_first", &input(BASE, &cycles(100)));
+    let cycles =
+        |n: usize, eq: usize| json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": eq });
+    let long = run("stream_long", &input(BASE, &cycles(200, 20)));
+    let first = run("stream_first", &input(BASE, &cycles(100, 20)));
     let dir = workdir("stream_second");
     std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
-    let mut patch = cycles(100);
+    let mut patch = cycles(100, 0);
     merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
     let second = run_in(dir, &input(BASE, &patch));
     assert!(
         second
             .stdout
             .contains("The random stream continues from old.h5"),
+        "{}",
+        second.stdout
+    );
+    assert!(
+        second
+            .stdout
+            .contains("The move steps and the thermostat energy continue from old.h5"),
         "{}",
         second.stdout
     );
@@ -294,6 +303,46 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         r.stdout
             .contains("Warning RestartFile !!! The velocities of box 1 drift")
     );
+}
+
+#[test]
+fn a_chained_nvt_md_run_continues_the_conserved_energy() {
+    // NVT molecular dynamics: 200 time steps, or 100 and 100 more from
+    // its output.h5. The restart carries the energy the thermostat
+    // removed, so the conserved energy of the second part is the long
+    // run's second half, not shifted by that energy.
+    let cycles = |n: usize| {
+        json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT",
+            "MolecularDynamics": { "TimeStep": 5.0, "Thermostat": { "TimeConstant": 50.0 } },
+            "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0,
+            "Output": { "Trajectory": null },
+            "Systems": [ { "Translation": null } ] })
+    };
+    let conserved = |r: &Run| {
+        r.column(
+            "samples.production.csv",
+            "conserved_energy_per_particle_box1_K",
+        )
+    };
+    let long = run("nvt_chain_long", &input(BASE, &cycles(200)));
+    let first = run("nvt_chain_first", &input(BASE, &cycles(100)));
+    let dir = workdir("nvt_chain_second");
+    std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut patch = cycles(100);
+    merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
+    let second = run_in(dir, &input(BASE, &patch));
+    // The thermostat did remove energy, so a restart from zero would show.
+    let total = first.column("samples.production.csv", "total_energy_per_particle_box1_K");
+    let (long, first, second) = (conserved(&long), conserved(&first), conserved(&second));
+    let removed = first[first.len() - 1] - total[total.len() - 1];
+    assert!(removed.abs() > 1e-3, "{removed}");
+    let tail = &long[long.len() - second.len()..];
+    let largest = second
+        .iter()
+        .zip(tail)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max);
+    assert!(largest < 1e-6, "{largest}: {second:?} vs {tail:?}");
 }
 
 #[test]

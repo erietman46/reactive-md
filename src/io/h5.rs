@@ -143,6 +143,25 @@ pub fn read_random_state(path: &str) -> Result<Option<String>, String> {
     })
 }
 
+/// The number attribute `key` of the group `group` of the `output.h5` at
+/// `path`; `None` when absent (a file written before it was saved).
+///
+/// # Errors
+///
+/// `Error ... !!!` for an unreadable file or a missing group.
+pub fn read_f64_attr(path: &str, group: &str, key: &str) -> Result<Option<f64>, String> {
+    let file = File::open(path).map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+    let attrs = file
+        .group(group)
+        .map_err(|_| format!("Error RestartFile !!! {path} has no {group} group"))?
+        .attrs()
+        .map_err(|e| format!("Error Reading {group} !!! {e}"))?;
+    Ok(match attrs.get(key) {
+        Some(AttrValue::F64(x)) => Some(*x),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::read_final_state;

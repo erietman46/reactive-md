@@ -42,8 +42,11 @@
 //!   final_state/box<k>      a state: the boxes the equilibration ends in
 //! production                the same, without final_state
 //! final_state               attrs: random_state (the generator state, JSON:
-//!                           the stream a restart continues)
-//!   box<k>                  a state: the boxes the run ends in
+//!                           the stream a restart continues),
+//!                           gibbs_volume_change_max_step_A3
+//!   box<k>                  a state: the boxes the run ends in; attrs
+//!                           translation_max_step_A, volume_change_max_step_A3,
+//!                           hybrid_mc_time_step_fs, thermostat_removed_K
 //!
 //! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
@@ -68,6 +71,14 @@ pub const BATCH: usize = 1 << 16;
 
 /// The name of the HDF5 output.
 pub const H5_FILE: &str = "output.h5";
+
+/// The attributes of `final_state` (the Gibbs volume step) and of its
+/// `box<k>` groups (the rest) that a restart continues with.
+pub const GIBBS_VOLUME_STEP: &str = "gibbs_volume_change_max_step_A3";
+pub const TRANSLATION_STEP: &str = "translation_max_step_A";
+pub const VOLUME_STEP: &str = "volume_change_max_step_A3";
+pub const HYBRID_MC_STEP: &str = "hybrid_mc_time_step_fs";
+pub const THERMOSTAT_REMOVED: &str = "thermostat_removed_K";
 
 /// The stages of a run, each a group of `output.h5`, in the order of
 /// their `trajectory` offsets.
@@ -513,7 +524,24 @@ impl Output {
                 // The stream a restart from this file continues.
                 let final_state = root.group("final_state")?;
                 final_state.set_attr("random_state", AttrValue::String(ens.rng.state()))?;
+                // The adjusted steps and the thermostat energy a restart
+                // continues with.
+                final_state.set_attr(
+                    GIBBS_VOLUME_STEP,
+                    AttrValue::F64(ens.gibbs_volume_change.max_step),
+                )?;
                 drop(final_state);
+                for (b, sys) in ens.systems.iter().enumerate() {
+                    let group = root.group(&format!("final_state/box{}", b + 1))?;
+                    for (key, value) in [
+                        (TRANSLATION_STEP, sys.translation.max_step),
+                        (VOLUME_STEP, sys.volume_change.max_step),
+                        (HYBRID_MC_STEP, sys.hybrid_mc.max_step),
+                        (THERMOSTAT_REMOVED, sys.thermostat_removed),
+                    ] {
+                        group.set_attr(key, AttrValue::F64(value))?;
+                    }
+                }
                 write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;

@@ -109,8 +109,10 @@ exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
 restart from a copy of the final state (`cp output.h5 restart.h5`,
 then `"RestartFile": "restart.h5"`; the new run writes `output.h5`
 anew, so the run refuses to restart from that file itself)
-with the cycles still to run. The random stream continues from the file
-too, so the chained runs draw the numbers of one long run.
+with the cycles still to run. The random stream, the move steps the
+equilibration adjusted and the energy the thermostat removed continue
+from the file too, so the chained runs draw the numbers of one long run
+and the conserved energy runs on without a jump.
 
 ## Input reference
 
@@ -146,7 +148,7 @@ amu. The smallest input:
 | `RandomGenerator` | `MT19937` | `MT19937` (the stream of the FORTRAN code), `MT19937_64`, `Xoshiro256++` or `PCG64`; the 64-bit generators take `RandomSeed` through their `seed_from_u64` (MT19937-64: `init_genrand64`); every generator gives one 32-bit draw per uniform number, `(x + 0.5) / 2^32` in (0, 1) |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
-| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file, of which a run with fewer boxes reads the first ones and warns, and its random stream, which the run continues: chained runs draw the numbers of one long run; a coordinate file or an older `output.h5` starts the stream from the seed again); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
+| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file, of which a run with fewer boxes reads the first ones and warns, its random stream, its adjusted move steps and its thermostat energy, which the run continues: chained runs draw the numbers of one long run, the stored step of a move the run makes replaces the input's, and the conserved energy runs on; a coordinate file or an older `output.h5` starts the stream from the seed again and the steps from the input, with a warning); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
 
 ### Neighbor lists
 

@@ -111,6 +111,52 @@ fn resume_random_stream(ens: &mut Ensemble, input: &SimulationInput, file: &str)
     }
 }
 
+/// Continue the adjusted move steps and the thermostat energy of the run
+/// that wrote the restart file `file` (an `output.h5`): the step of a
+/// move the run makes replaces the input's, and the energy the
+/// thermostat removed keeps the conserved energy continuous. A file
+/// written before they were saved leaves both as they are, with a
+/// warning.
+///
+/// # Panics
+///
+/// On an unreadable `output.h5`.
+fn resume_steps(ens: &mut Ensemble, file: &str) {
+    use crate::io::output::{
+        GIBBS_VOLUME_STEP, HYBRID_MC_STEP, THERMOSTAT_REMOVED, TRANSLATION_STEP, VOLUME_STEP,
+    };
+    if coords::FileFormat::from_path(file) != Some(coords::FileFormat::Hdf5) {
+        return;
+    }
+    let read = |group: &str, key: &str| {
+        crate::io::h5::read_f64_attr(file, group, key).unwrap_or_else(|e| panic!("{e}"))
+    };
+    // A stored step of 0 is a move the earlier run did not make.
+    let resume = |m: &mut crate::moves::TrialMove, step: Option<f64>| {
+        if let Some(step) = step.filter(|&s| m.weight > 0.0 && s > 0.0) {
+            m.max_step = step;
+        }
+    };
+    if read("final_state/box1", THERMOSTAT_REMOVED).is_none() {
+        println!(
+            "Warning RestartFile !!! {file} holds no move steps or thermostat energy: the steps start from the input and the conserved energy from the total energy"
+        );
+        return;
+    }
+    for (b, sys) in ens.systems.iter_mut().enumerate() {
+        let group = format!("final_state/box{}", b + 1);
+        resume(&mut sys.translation, read(&group, TRANSLATION_STEP));
+        resume(&mut sys.volume_change, read(&group, VOLUME_STEP));
+        resume(&mut sys.hybrid_mc, read(&group, HYBRID_MC_STEP));
+        sys.thermostat_removed = read(&group, THERMOSTAT_REMOVED).unwrap_or(0.0);
+    }
+    resume(
+        &mut ens.gibbs_volume_change,
+        read("final_state", GIBBS_VOLUME_STEP),
+    );
+    println!("The move steps and the thermostat energy continue from {file}");
+}
+
 /// Read the initial configuration of every box from the restart file.
 /// Returns, per box, whether the file carried velocities (assigned to
 /// the particles; the boxes without them are the caller's to draw).
@@ -252,6 +298,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     if let Some(file) = &input.restart_file {
         let from_file = read_restart(&mut ens, file);
         resume_random_stream(&mut ens, input, file);
+        resume_steps(&mut ens, file);
         if input.is_md() {
             for (b, &has_velocities) in from_file.iter().enumerate() {
                 if !has_velocities {

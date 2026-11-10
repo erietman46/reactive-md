@@ -144,8 +144,9 @@ pub struct SimulationInput {
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
     /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
     /// `output.h5` of a previous run (its `final_state` group, every box
-    /// in one file; a copy, as the run writes `output.h5` anew). Absent:
-    /// the run builds its initial configuration.
+    /// in one file; a copy, as the run writes `output.h5` anew), whose
+    /// random stream, adjusted move steps and thermostat energy the run
+    /// continues. Absent: the run builds its initial configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_file: Option<String>,
     /// The files and the stdout report of the run. Absent: the

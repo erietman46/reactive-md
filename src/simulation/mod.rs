@@ -533,9 +533,8 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
 }
 
 /// The end-of-stage tables by path `<stage>/<name>`: those of the
-/// samplers and of the NEMD, each only when it sampled. Prints the NEMD
-/// result and the averages of the production. `production_cycles` are
-/// the production cycles the run completed.
+/// samplers and of the NEMD, each only when it sampled.
+/// `production_cycles` are the production cycles the run completed.
 fn end_tables(
     ens: &Ensemble,
     samplers: [&Samplers; 2],
@@ -561,15 +560,8 @@ fn end_tables(
             let Some(nemd) = nemd.filter(|n| n.measured()) else {
                 continue;
             };
-            let nemd_tables = nemd.tables(&ens.systems[0]);
-            if stage == Stage::Production
-                && let Some((_, result)) = nemd_tables.iter().find(|(name, _)| *name == "nemd")
-            {
-                report::header("NEMD");
-                report::print_row_table(result);
-            }
             tables.extend(
-                nemd_tables
+                nemd.tables(&ens.systems[0])
                     .into_iter()
                     .map(|(name, table)| (stage.path(name), table)),
             );
@@ -578,15 +570,24 @@ fn end_tables(
     tables.extend(
         report::coordination_table(ens).map(|t| ("production/coordination".to_string(), t)),
     );
+    tables
+}
+
+/// Print the NEMD result and the averages of the production from the
+/// end-of-stage `tables` (see [`end_tables`]).
+fn print_end_tables(ens: &Ensemble, tables: &[(String, Table)]) {
+    if let Some((_, result)) = tables.iter().find(|(name, _)| name == "production/nemd") {
+        report::header("NEMD");
+        report::print_row_table(result);
+    }
     report::header("Averages");
     let mut averages = report::BoxTable::new(ens.nbox());
-    for (name, table) in &tables {
+    for (name, table) in tables {
         if matches!(name.as_str(), "production/averages" | "production/widom") {
             averages.columns_of(table);
         }
     }
     averages.print();
-    tables
 }
 
 /// The restart point of a failed run, kept in memory: the boxes (edges
@@ -824,6 +825,28 @@ impl Cycles<'_> {
         let equilibration_cycles = input.number_of_equilibration_cycles;
         let seconds = self.clock.elapsed().as_secs_f64();
         let (_, stage_cycle) = stage(input, completed);
+
+        // The last cycle may not have been observed (an interrupt between
+        // the Averages cycles): its coordination virial is the one the
+        // final state reports.
+        self.ens.refresh_coordination_virials();
+        // The eHEX correction of the last step needs one more force pass.
+        if let Some(nemd) = self.dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
+            nemd.finish(&mut self.ens.systems[0]);
+        }
+        let tables = end_tables(
+            &self.ens,
+            [&self.equilibration_samplers, &self.samplers],
+            self.dynamics.as_ref(),
+            end.production_cycles,
+        );
+        // The files before the reports: a print to a closed stdout (a
+        // closed terminal, `mc input.json | head`) panics, and must not
+        // cost the final state.
+        let ens = &self.ens;
+        self.output.finish(ens, &tables, end);
+        write_final_coordinates(ens, &input.output.final_coordinate_file);
+
         if let Some(line) = self.block.finish(stage_cycle) {
             println!("{line}");
         }
@@ -839,28 +862,14 @@ impl Cycles<'_> {
         // A run stopped inside the equilibration reports its moves here.
         if completed < equilibration_cycles {
             report::print_stage_moves(
-                &self.ens,
+                ens,
                 "Equilibration",
                 seconds,
                 completed,
                 input.adjust_move_sizes(),
             );
         }
-
-        // The eHEX correction of the last step needs one more force pass.
-        if let Some(nemd) = self.dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
-            nemd.finish(&mut self.ens.systems[0]);
-        }
-        let tables = end_tables(
-            &self.ens,
-            [&self.equilibration_samplers, &self.samplers],
-            self.dynamics.as_ref(),
-            end.production_cycles,
-        );
-        let ens = &self.ens;
-        self.output.finish(ens, &tables, end);
-        write_final_coordinates(ens, &input.output.final_coordinate_file);
-
+        print_end_tables(ens, &tables);
         if end.production_cycles > 0 {
             report::print_stage_moves(ens, "", seconds, end.production_cycles, false);
         }

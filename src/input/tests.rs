@@ -618,6 +618,20 @@ fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
 }
 
 #[test]
+fn widom_needs_the_fixed_temperature_of_monte_carlo_or_nvt() {
+    let widom = r#"{ "Sampling": { "Widom": {} } }"#;
+    expect_error(&md_with(widom), "Error Widom !!! Needs a fixed temperature");
+    expect_error(
+        &md_with(
+            r#"{ "Sampling": { "Widom": {} }, "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#,
+        ),
+        "Error Widom !!! Needs a fixed temperature",
+    );
+    settings(&md_with(widom).replace("NVE", "NVT"));
+    settings(&nvt_with(widom));
+}
+
+#[test]
 fn ehex_is_the_paper_version_and_ehex_a_the_lammps_one() {
     for (key, symmetric) in [("eHEX", true), ("eHEX/a", false)] {
         let s = settings(&md_with(&format!(
@@ -975,10 +989,14 @@ fn kick_potentials_run_molecular_dynamics_and_the_hybrid_move() {
         input.to_string()
     };
     settings(&kick.to_string());
+    // Widom needs a fixed temperature, which NVE has not.
+    let mut sampling = kick["Sampling"].clone();
+    sampling.as_object_mut().unwrap().remove("Widom");
     settings(&with(serde_json::json!({
         "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
         "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ]
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
+        "Sampling": sampling
     })));
     let mut system = kick["Systems"][0].clone();
     system["HybridMC"] =

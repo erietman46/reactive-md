@@ -1053,7 +1053,7 @@
           ]
         },
         "Widom": {
-          "description": "The Widom chemical potential of every component (the `widom`\ntable).",
+          "description": "The Widom chemical potential of every component (the `widom`\ntable). MonteCarlo or NVT molecular dynamics only.",
           "anyOf": [
             {
               "$ref": "#/$defs/FrequencyInput"

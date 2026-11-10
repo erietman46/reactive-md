@@ -319,7 +319,7 @@ pub struct SamplingInput {
     #[serde(default)]
     pub averages: FrequencyInput,
     /// The Widom chemical potential of every component (the `widom`
-    /// table).
+    /// table). MonteCarlo or NVT molecular dynamics only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widom: Option<FrequencyInput>,
     /// The radial distribution function of box 1 up to the largest
@@ -1188,6 +1188,12 @@ impl SimulationInput {
                     "Error {key}.Frequency !!! {frequency} is more than the {production} production cycles: the sampler would never sample"
                 ));
             }
+        }
+        if sampling.widom.is_some() && kind == EnsembleKind::Nve {
+            return Err(
+                "Error Widom !!! Needs a fixed temperature (MonteCarlo or NVT molecular dynamics): an NVE run, and so every NEMD run, sits at its own temperature, not at the ExternalTemperature Widom weighs with"
+                    .to_string(),
+            );
         }
         if let Some(diffusion) = sampling.diffusion {
             if !self.is_md() {

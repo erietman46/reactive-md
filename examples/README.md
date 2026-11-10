@@ -31,8 +31,8 @@ final coordinates and the stdout report (see the
 | [md-nve-morse.json](md-nve-morse.json) | MD NVE | a Morse fluid with the Lennard-Jones well of argon, `EquilibrationThermostat` |
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
 | [md-nvt-diffusion.json](md-nvt-diffusion.json) | MD NVT | self-diffusion and Onsager coefficients of an argon-xenon mixture (`Sampling.Diffusion`) |
-| [nemd-viscosity.json](nemd-viscosity.json) | MD NVE | the shear viscosity of an argon-xenon liquid by reverse NEMD (Müller-Plathe: x momentum, `MomentumComponent`, exchanged across a gradient along z, `GradientAxis`; the profile sampled every 10 steps, `ProfileFrequency`, as LAMMPS `fix ave/chunk` Nevery) |
-| [nemd-tconductivity.json](nemd-tconductivity.json) | MD NVE | its thermal conductivity by reverse NEMD (eHEX/a, as LAMMPS `fix ehex`; `eHEX` for the paper's version; the heat flows along z, `GradientAxis`) |
+| [nemd-viscosity.json](nemd-viscosity.json) | MD NVE | the shear viscosity of an argon-xenon liquid by reverse NEMD (Müller-Plathe: x momentum, `MomentumComponent`, exchanged across a gradient along z, `GradientAxis`; the profile sampled every 10 steps, `ProfileFrequency`, as LAMMPS `fix ave/chunk` Nevery; `ShadowEnergyCorrection` or `SwapPlacement` `Staggered` in the `MullerPlathe` block remove the energy drift of the swaps) |
+| [nemd-tconductivity.json](nemd-tconductivity.json) | MD NVE | its thermal conductivity by reverse NEMD (eHEX/a, as LAMMPS `fix ehex`; `eHEX` for the paper's version, `MullerPlatheThermal` for the kinetic-energy exchange of Müller-Plathe; the heat flows along z, `GradientAxis`) |
 
 
 ## What they give

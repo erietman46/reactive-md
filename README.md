@@ -23,8 +23,12 @@ Monte Carlo/molecular dynamics move (`HybridMC`) of every
 Monte Carlo ensemble. On top of NVE it runs reverse non-equilibrium
 molecular dynamics (`Nemd`): the shear viscosity by the momentum
 exchange of Müller-Plathe (as LAMMPS `fix viscosity`) and the thermal
-conductivity by the enhanced heat exchange, as in its paper (`eHEX`) or
-as LAMMPS `fix ehex` (`eHEX/a`). Equilibrium
+conductivity by his kinetic-energy exchange (as LAMMPS `fix
+thermal/conductivity`) or by the enhanced heat exchange, as in its paper
+(`eHEX`) or as LAMMPS `fix ehex` (`eHEX/a`). The swaps of Müller-Plathe
+make the energy of a long NVE run drift under velocity Verlet; a
+per-swap correction or a staggered placement of the swaps removes that
+drift. Equilibrium
 NVE and NVT runs sample the mean squared displacements of
 self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
@@ -350,7 +354,10 @@ box. Exactly one method block:
   (`SwapPlacement`) sees velocity Verlet as drift-kick-drift, whose
   shadow Hamiltonian carries `-h^2/24 Q`: it moves `H_s` the other way by
   half as much, so `Staggered` (one swap at the end, two in the middle)
-  leaves no mean drift without any extra work.
+  leaves no mean drift without any extra work. The change of `Q` is
+  summed over the pairs of the two swapped particles with the pair
+  potential alone (a coordination penalty is left out), one pass over
+  the particles per swap; `Staggered` needs no curvature at all.
 - **eHEX and eHEX/a** (Wirnsberger, Frenkel and Dellago, J. Chem.
   Phys. 143, 124104, 2015; arXiv:1507.07081): every step the velocities
   of the source are scaled about their centre of mass to add `dQ =
@@ -386,17 +393,20 @@ box. Exactly one method block:
 
 The method acts in every cycle: the equilibration builds the steady
 state (`NumberOfEquilibrationCycles` long enough for the profile to
-settle), the production measures. Both keep the total energy and
+settle), the production measures. Every method keeps the total energy
+(the swaps up to the drift of the shadow energy above) and the total
 momentum, so the mean temperature is the one the production starts
 with: set it with `MolecularDynamics.EquilibrationThermostat`. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes. Each method
-samples only its own profile. Müller-Plathe: vx, the mass-weighted
-(barycentric) velocity of a slab. eHEX: T, the slab's kinetic
-temperature summed over the steps, `2 sum K / sum dof` - with `eHEX` the
+samples only its own profile. `MullerPlathe`: vx, the mass-weighted
+(barycentric) velocity of a slab. The three thermal methods: T, the
+slab's kinetic temperature summed over the steps, `2 sum K / sum dof` -
+with `eHEX` the
 paper's Eq. 7 (the kinetic energy relative to the slab's centre of mass
 at each step, `3n - 3` degrees of freedom), exact also with the total
-momentum fixed; with `eHEX/a` all of it over `3n`, as LAMMPS `ke/atom /
+momentum fixed; with `eHEX/a` and `MullerPlatheThermal` all of it over
+`3n`, as LAMMPS `ke/atom /
 (1.5 kB)` averaged by `fix ave/chunk` (the total momentum being fixed, a
 factor `1 - 1/N` below the box temperature, 0.2% for N = 500). The box must be longer along the
 `GradientAxis` than along the other two edges (`BoxLengths`, or the box
@@ -481,8 +491,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `kick_lifetime.<stage>.csv` | one row per lag: `time_fs`, `correlations` (the time origins), the correlation functions of the dimers of an origin, 1 at lag 0: `hard_intermittent` (still the same Hard dimer), `hard_continuous` (the same Hard dimer at every sample in between), `coordination` (`<w(0) w(t)> / <w(0)^2>`, `w` the switch of the origin's strongest pair) and `stable_states` (not yet absorbed in another stable state); the lifetime is the integral, e.g. of a fit to decaying exponentials |
 | `kick_diffusion.<stage>.csv` | one row per lag: `time_fs`, `correlations` (the time origins), per method (`hard`, `stable`) `<method>_msd_monomer_A2` (the monomers of an origin that stayed monomers throughout, `abs(dr)^2` of their unwrapped lattice points, exact), `<method>_monomers` (those contributions per origin), and `<method>_msd_dimer_A2`, `<method>_dimers` for the centres of mass of the dimers that stayed the same dimer; `D = slope / 6`; at lags beyond a state's lifetime only its long-lived members remain (the contributions show how many) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
-| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (Müller-Plathe) or `temperature_K` (eHEX, eHEX/a) (the time steps of the stage; the equilibration's shows the steady state building) |
-| `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`); Müller-Plathe also `swap_shadow_energy_change_K_per_particle`, the summed shadow-energy change of its swaps (the energy drift they predict) |
+| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (`MullerPlathe`) or `temperature_K` (`MullerPlatheThermal`, eHEX, eHEX/a) (the time steps of the stage; the equilibration's shows the steady state building) |
+| `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`); `MullerPlathe` and `MullerPlatheThermal` also `swap_shadow_energy_change_K_per_particle`, the summed shadow-energy change of the swaps (the energy drift they predict; with `ShadowEnergyCorrection` the energy given back) |
 | `traject.xyz` | the movie of the whole run (every `Trajectory.Frequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
 | `coordnew.xyz` | the final coordinates, one file per box |
 | `output.h5` | the input record and the initial state, then per stage every table at full precision and the trajectory, the state at the end of the equilibration and the final state of every box (the `final_state` group a restart reads back) |
@@ -698,9 +708,9 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
 ├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
-├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; kick/ the Kick monomers and dimers: states.rs the classification, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; kick/ the Kick monomers and dimers: states.rs the classification, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
@@ -748,10 +758,15 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
   energy drifts from its start by more than kT per particle has blown
   up (far too large a time step) and stops with `Error TimeStep !!!`;
   the check runs at the observed cycles.
-- **NEMD.** Müller-Plathe and `eHEX/a` act once per time step, after
-  the integrator (as LAMMPS applies `fix viscosity` and `fix ehex` at
-  the end of a step); `eHEX` adds half its heat before the integrator
-  as well (the paper's Eq. 19a, no correction there). The profile is
+- **NEMD.** The Müller-Plathe exchanges and `eHEX/a` act once per time
+  step, after the integrator (as LAMMPS applies `fix viscosity`, `fix
+  thermal/conductivity` and `fix ehex` at the end of a step); `eHEX`
+  adds half its heat before the integrator as well (the paper's Eq. 19a,
+  no correction there). With `SwapPlacement` `Middle` or `Staggered` a
+  Müller-Plathe swap acts inside the step instead: half kick, half
+  drift, the swap, half drift, forces, half kick
+  (`nve_verlet_step_split`; every other step keeps the fused kick and
+  drift). The profile is
   sampled after the step, every `ProfileFrequency`-th. The eHEX position
   correction moves particles by O(dt^3) after the step's force pass,
   which the next step's pass absorbs (the run's last step gets one
@@ -762,12 +777,20 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
   `runs/NEMD_10ns` on hal, so sample them as rarely as the output needs
   (`Sampling.Averages.Frequency`). eHEX needs at least two particles
   in the source and the sink slab, checked at the start and at every
-  exchange. All three methods were validated against LAMMPS 29Aug2024
-  (`fix viscosity`, `fix ehex`) on the 8000-atom LJ fluid at (rho*,
+  exchange. `MullerPlathe`, `eHEX` and `eHEX/a` were validated against
+  LAMMPS 29Aug2024 (`fix viscosity`, `fix ehex`) on the 8000-atom LJ
+  fluid at (rho*,
   T*) = (0.6, 1.35) and (0.8442, 0.722), 10 ns and three seeds per run,
   the same estimator (`runs/NEMD_10ns` and `runs/NEMD_10ns_sampling` on
   hal): kappa* within 0.7% and eta* within 0.5% of LAMMPS, inside one
   standard deviation; `runs/NEMD` holds the first, shorter validation.
+  `MullerPlatheThermal` was validated against LAMMPS `fix
+  thermal/conductivity` on 8000-atom Wang-Frenkel and LJ fluids
+  (`runs/MP_drift_WF` on hal): kappa within 0.7% of LAMMPS, and the
+  energy drift of the swaps of both exchanges within 5% of LAMMPS at the
+  liquid and supercritical states. `ShadowEnergyCorrection` and
+  `Staggered` remove that drift and leave eta and kappa unchanged within
+  the scatter of the seeds.
 - **Hybrid move.** Fresh Boltzmann velocities every trial make the
   proposal symmetric, so the rule is plain Metropolis on the total
   energy, `exp(-beta (H_new - H_old))`. RASPA3's `hybridmc.cpp` uses

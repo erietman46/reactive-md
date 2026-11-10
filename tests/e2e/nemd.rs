@@ -44,6 +44,15 @@ fn nemd_runs_write_their_profile_and_result() {
             "velocity_y_A_per_fs",
             "viscosity_mPa_s",
         ),
+        (
+            "MullerPlathe_corrected",
+            json!({ "NumberOfSlabs": 6,
+                "MullerPlathe": { "ExchangeFrequency": 5, "ShadowEnergyCorrection": true } }),
+            &along_z,
+            "z_A",
+            "velocity_x_A_per_fs",
+            "viscosity_mPa_s",
+        ),
     ] {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
             "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,

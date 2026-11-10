@@ -47,6 +47,11 @@ pub enum NemdDrive {
         exchange_frequency: usize,
         /// The momentum component exchanged: 0, 1 or 2 (x, y, z).
         component: usize,
+        /// Give the shadow-energy change of every swap back (the
+        /// velocities relative to each slab's flow scaled by one factor):
+        /// no energy drift. Off, the
+        /// method of Müller-Plathe and LAMMPS `fix viscosity`.
+        correct: bool,
     },
     /// eHEX heat exchange.
     Ehex {
@@ -193,11 +198,16 @@ impl Nemd {
             NemdDrive::MullerPlathe {
                 exchange_frequency,
                 component,
+                correct,
             } => {
                 if cycle.is_multiple_of(exchange_frequency) {
                     let (moved, dq) = muller_plathe::exchange(sys, &slabs, 0, sink, component);
+                    let change = dt * dt / 12.0 * dq;
                     self.exchanged += moved;
-                    self.shadow += dt * dt / 12.0 * dq;
+                    self.shadow += change;
+                    if correct {
+                        muller_plathe::give_back(sys, &slabs, self.nslab, -change);
+                    }
                 }
             }
             NemdDrive::Ehex {
@@ -386,6 +396,7 @@ mod tests {
             NemdDrive::MullerPlathe {
                 exchange_frequency: 5,
                 component: 0,
+                correct: false,
             },
             NemdDrive::Ehex {
                 heat_rate: 20.0,
@@ -451,6 +462,7 @@ mod tests {
         let drive = NemdDrive::MullerPlathe {
             exchange_frequency: 5,
             component: 0,
+            correct: false,
         };
         let mut nemd = Nemd::new(drive, 6, 10, 2);
         for cycle in 1..=95 {
@@ -560,6 +572,7 @@ mod tests {
             NemdDrive::MullerPlathe {
                 exchange_frequency: 5,
                 component: 0,
+                correct: false,
             },
             6,
             1,
@@ -680,6 +693,7 @@ mod tests {
         let mp = |component| NemdDrive::MullerPlathe {
             exchange_frequency: 1,
             component,
+            correct: false,
         };
         let (mut na, mut nb) = (Nemd::new(mp(0), 6, 1, 2), Nemd::new(mp(1), 6, 1, 0));
         let (sa, sb) = (na.slabs(a), nb.slabs(b));

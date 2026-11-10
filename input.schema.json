@@ -577,6 +577,11 @@
           "description": "The component of the momentum exchanged: `x` (default), `y` or\n`z`, across the gradient (not `Nemd.GradientAxis`).",
           "$ref": "#/$defs/Axis",
           "default": "x"
+        },
+        "ShadowEnergyCorrection": {
+          "description": "Give back the shadow-energy change of every swap (the velocities\nrelative to each slab's flow scaled by one factor), which removes\nthe energy drift the swaps leave under velocity Verlet. Default\nfalse: the method of Müller-Plathe and LAMMPS `fix viscosity`.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,

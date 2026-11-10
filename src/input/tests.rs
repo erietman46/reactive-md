@@ -637,7 +637,8 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         nemd.drive(),
         crate::sampling::nemd::NemdDrive::MullerPlathe {
             exchange_frequency: 20,
-            component: 0
+            component: 0,
+            correct: false
         }
     );
     assert_eq!(nemd.number_of_slabs, 20);
@@ -648,6 +649,15 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         nemd.muller_plathe.unwrap().momentum_component,
         super::Axis::X
     );
+    // The shadow-energy correction is off unless asked for.
+    let corrected = settings(&md_with(&mp.replace(
+        r#""ExchangeFrequency": 20"#,
+        r#""ExchangeFrequency": 20, "ShadowEnergyCorrection": true"#,
+    )));
+    assert!(matches!(
+        corrected.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlathe { correct: true, .. }
+    ));
     assert_eq!(
         (
             s.input.production_thermostat(),

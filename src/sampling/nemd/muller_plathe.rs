@@ -105,6 +105,58 @@ pub fn exchange(
     (2.0 * mi * (vi - vcm), dq)
 }
 
+/// Add `energy` (K) to the kinetic energy of `sys` by scaling the
+/// velocity of every particle relative to the mean (mass-weighted)
+/// velocity of its slab (`slabs`, `nslab` of them) by one factor `lambda =
+/// sqrt(1 + energy / K_th)`, `K_th` the kinetic energy relative to the
+/// slab means: every slab keeps its momentum, so the total momentum and
+/// the velocity profile stay. The correction of a swap gives back minus
+/// its shadow-energy change ([`exchange`]); the scaling moves `Q` by a
+/// fraction of order `(h Omega_E)^2` of that.
+///
+/// # Panics
+///
+/// When `energy` removes more than the thermal kinetic energy.
+pub fn give_back(sys: &mut System, slabs: &[usize], nslab: usize, energy: f64) {
+    let mut sums = vec![[0.0; 4]; nslab];
+    for (p, &s) in sys.particles.iter().zip(slabs) {
+        let (m, v) = (p.mass(), p.velocity());
+        let sum = &mut sums[s];
+        sum[0] += m;
+        for k in 0..3 {
+            sum[k + 1] += m * v[k];
+        }
+    }
+    let mean: Vec<[f64; 3]> = sums
+        .iter()
+        .map(|&[m, px, py, pz]| {
+            if m > 0.0 {
+                [px / m, py / m, pz / m]
+            } else {
+                [0.0; 3]
+            }
+        })
+        .collect();
+    let relative = |v: [f64; 3], u: [f64; 3]| [v[0] - u[0], v[1] - u[1], v[2] - u[2]];
+    let thermal: f64 = sys
+        .particles
+        .iter()
+        .zip(slabs)
+        .map(|(p, &s)| units::kinetic_kelvin(p.mass(), relative(p.velocity(), mean[s])))
+        .sum();
+    let lambda = (1.0 + energy / thermal).sqrt();
+    assert!(
+        lambda.is_finite(),
+        "Error MullerPlathe !!! The correction takes {energy} K of a thermal kinetic energy of {thermal} K"
+    );
+    for (i, &s) in slabs.iter().enumerate() {
+        let mut p = sys.particles.get_mut(i);
+        for (v, u) in p.velocity_mut().iter_mut().zip(mean[s]) {
+            *v = u + lambda * (*v - u);
+        }
+    }
+}
+
 /// The change of `Q = sum over pairs (v_a - v_b) . W_ab . (v_a - v_b)`
 /// (K/fs^2; `W_ab` the pair stiffness, [`stiffness`]) when the two
 /// particles of `moved` take their new velocities: every pair of a moved
@@ -214,15 +266,10 @@ mod tests {
         assert_eq!(exchange(sys, &[1, 1, 0, 0], 1, 0, 0), (0.0, 0.0));
     }
 
-    #[test]
-    fn the_swap_reports_the_change_of_q_over_every_pair() {
-        // An argon-xenon Wang-Frenkel liquid (unequal masses, three pair
-        // kernels) off its lattice with thermal velocities. The two
-        // "slabs" interleave, so the swapped pair may be neighbours. The
-        // change of Q the swap reports matches Q summed over every pair
-        // before and after it with the exact curvature of the potential.
+    /// An argon-xenon Wang-Frenkel liquid (unequal masses, three pair
+    /// kernels) off its lattice, with thermal velocities.
+    fn wf_mixture() -> crate::system::Ensemble {
         use crate::potentials::ForceField;
-        use crate::system::displacement;
         use crate::system::testing::{component, jitter, liquid_box};
         use rand_mt::Mt;
         let ar = component("Ar", 39.948, ForceField::wang_frenkel(119.8, 3.405, 6.81));
@@ -230,43 +277,114 @@ mod tests {
         let mut ens = ensemble(&[ar, xe], &[&[90, 18]], liquid_box(108), 100.0, 7);
         jitter(&mut ens, &mut Mt::new(3), 1.0);
         ens.init_velocities();
-        let components = ens.components.clone();
-        let q = |sys: &System| -> f64 {
-            let mut q = 0.0;
-            for a in 0..sys.particles.len() {
-                for b in a + 1..sys.particles.len() {
-                    let (pa, pb) = (sys.particles.get(a), sys.particles.get(b));
-                    let ForceField::WangFrenkel(wf) = ForceField::combine(
-                        &components[pa.species()].force_field,
-                        &components[pb.species()].force_field,
-                    ) else {
-                        unreachable!()
-                    };
-                    let d = displacement(pa.position(), pb.position(), sys.box_.length());
-                    let r = norm2(d).sqrt();
-                    if r >= wf.cutoff {
-                        continue;
-                    }
-                    let slope = -wf.kernel().virial_energy(r * r).0 / r;
-                    let (va, vb) = (pa.velocity(), pb.velocity());
-                    let x = [va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]];
-                    let xn = dot(x, d) / r;
-                    q += wf.curvature(r) * xn * xn + slope / r * (dot(x, x) - xn * xn);
+        ens
+    }
+
+    /// `Q` of box 1 of `ens` summed over every pair, with the exact
+    /// curvature of the Wang-Frenkel potential.
+    fn q_every_pair(ens: &crate::system::Ensemble) -> f64 {
+        use crate::potentials::ForceField;
+        use crate::system::displacement;
+        let sys = &ens.systems[0];
+        let mut q = 0.0;
+        for a in 0..sys.particles.len() {
+            for b in a + 1..sys.particles.len() {
+                let (pa, pb) = (sys.particles.get(a), sys.particles.get(b));
+                let ForceField::WangFrenkel(wf) = ForceField::combine(
+                    &ens.components[pa.species()].force_field,
+                    &ens.components[pb.species()].force_field,
+                ) else {
+                    unreachable!()
+                };
+                let d = displacement(pa.position(), pb.position(), sys.box_.length());
+                let r = norm2(d).sqrt();
+                if r >= wf.cutoff {
+                    continue;
                 }
+                let slope = -wf.kernel().virial_energy(r * r).0 / r;
+                let (va, vb) = (pa.velocity(), pb.velocity());
+                let x = [va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]];
+                let xn = dot(x, d) / r;
+                q += wf.curvature(r) * xn * xn + slope / r * (dot(x, x) - xn * xn);
             }
-            q
-        };
-        let sys = &mut ens.systems[0];
-        let slabs: Vec<usize> = (0..sys.particles.len()).map(|i| i % 2).collect();
+        }
+        q
+    }
+
+    fn kinetic(sys: &System) -> f64 {
+        sys.particles
+            .iter()
+            .map(|p| kinetic_kelvin(p.mass(), p.velocity()))
+            .sum()
+    }
+
+    #[test]
+    fn the_swap_reports_the_change_of_q_over_every_pair() {
+        // The two "slabs" interleave, so the swapped pair may be
+        // neighbours. The change of Q the swap reports matches Q summed
+        // over every pair before and after it.
+        let mut ens = wf_mixture();
+        let slabs: Vec<usize> = (0..ens.systems[0].particles.len()).map(|i| i % 2).collect();
         for _ in 0..3 {
-            let before = q(sys);
-            let (moved, dq) = exchange(sys, &slabs, 0, 1, 0);
-            let exact = q(sys) - before;
+            let before = q_every_pair(&ens);
+            let (moved, dq) = exchange(&mut ens.systems[0], &slabs, 0, 1, 0);
+            let exact = q_every_pair(&ens) - before;
             assert!(moved > 0.0 && exact.abs() > 0.0);
             assert!(
                 (dq - exact).abs() < 1e-6 * exact.abs(),
                 "reported {dq}, every pair {exact}"
             );
         }
+    }
+
+    #[test]
+    fn the_correction_keeps_the_shadow_energy_through_a_swap() {
+        // The shadow energy K + U + h^2/12 Q - h^2/24 sum F^2/m of velocity
+        // Verlet: the swap keeps K, U and the forces but moves Q; giving
+        // back h^2/12 of the change restores it up to the rescale's own
+        // change of Q, a fraction (h Omega_E)^2 / 6 of it (2.5e-3 at 10 fs
+        // in this stiff jittered lattice, 1e-4 at 2 fs).
+        let h = 2.0;
+        let mut ens = wf_mixture();
+        let slabs: Vec<usize> = (0..ens.systems[0].particles.len()).map(|i| i % 3).collect();
+        let shadow = |ens: &crate::system::Ensemble| {
+            kinetic(&ens.systems[0]) + h * h / 12.0 * q_every_pair(ens)
+        };
+        for _ in 0..3 {
+            let before = shadow(&ens);
+            let (_, dq) = exchange(&mut ens.systems[0], &slabs, 0, 1, 0);
+            let change = h * h / 12.0 * dq;
+            assert!(change.abs() > 0.0);
+            give_back(&mut ens.systems[0], &slabs, 3, -change);
+            let left = shadow(&ens) - before;
+            assert!(
+                left.abs() < 1e-3 * change.abs(),
+                "{change} K moved, {left} K left"
+            );
+        }
+    }
+
+    #[test]
+    fn giving_back_keeps_every_slab_momentum() {
+        let mut ens = wf_mixture();
+        let sys = &mut ens.systems[0];
+        let slabs: Vec<usize> = (0..sys.particles.len()).map(|i| i % 4).collect();
+        let momenta = |sys: &System| {
+            let mut p = [[0.0; 3]; 4];
+            for (q, &s) in sys.particles.iter().zip(&slabs) {
+                for (pk, v) in p[s].iter_mut().zip(q.velocity()) {
+                    *pk += q.mass() * v;
+                }
+            }
+            p
+        };
+        let (k0, p0) = (kinetic(sys), momenta(sys));
+        give_back(sys, &slabs, 4, 2.5);
+        assert!((kinetic(sys) - k0 - 2.5).abs() < 1e-9 * k0);
+        for (a, b) in momenta(sys).iter().flatten().zip(p0.iter().flatten()) {
+            assert!((a - b).abs() < 1e-12, "{a} {b}");
+        }
+        give_back(sys, &slabs, 4, -2.5);
+        assert!((kinetic(sys) - k0).abs() < 1e-9 * k0);
     }
 }

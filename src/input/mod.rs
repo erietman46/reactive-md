@@ -557,6 +557,12 @@ pub struct MullerPlatheInput {
     /// `z`, across the gradient (not `Nemd.GradientAxis`).
     #[serde(default = "x_axis")]
     pub momentum_component: Axis,
+    /// Give back the shadow-energy change of every swap (the velocities
+    /// relative to each slab's flow scaled by one factor), which removes
+    /// the energy drift the swaps leave under velocity Verlet. Default
+    /// false: the method of Müller-Plathe and LAMMPS `fix viscosity`.
+    #[serde(default)]
+    pub shadow_energy_correction: bool,
 }
 
 /// The eHEX heat exchange.
@@ -580,6 +586,7 @@ impl NemdInput {
             (Some(m), _, _) => NemdDrive::MullerPlathe {
                 exchange_frequency: m.exchange_frequency,
                 component: m.momentum_component.index(),
+                correct: m.shadow_energy_correction,
             },
             (None, Some(e), _) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,

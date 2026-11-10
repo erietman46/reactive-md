@@ -39,6 +39,26 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
 }
 
 #[test]
+fn a_restart_from_its_own_output_h5_is_refused_and_keeps_the_file() {
+    // The run would empty output.h5 at its start, the only restart point
+    // until its end: it stops before that and leaves the file as it was.
+    let first = run("restart_in_place", &input(BASE, &short()));
+    let before = std::fs::read(first.dir.join("output.h5")).unwrap();
+    let mut patch = short();
+    merge(&mut patch, &json!({ "RestartFile": "output.h5" }));
+    std::fs::write(
+        first.dir.join("input.json"),
+        serde_json::to_string_pretty(&input(BASE, &patch)).unwrap(),
+    )
+    .unwrap();
+    let out = mc(&first.dir, &[]);
+    assert!(!out.status.success(), "the restart in place must fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Error RestartFile !!!"), "{stderr}");
+    assert_eq!(std::fs::read(first.dir.join("output.h5")).unwrap(), before);
+}
+
+#[test]
 fn a_chained_run_continues_the_random_stream_of_one_long_run() {
     // MonteCarlo NVT without equilibration (which adjusts the move sizes,
     // and those a restart does not carry): 200 cycles, or 100 and 100

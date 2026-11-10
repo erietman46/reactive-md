@@ -106,8 +106,9 @@ steps) leaves the cycles between unobserved.
 The status is the `Status` section that ends the stdout report and the
 root attributes of `output.h5` (`running` while the run writes it); the
 exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
-restart from the final state: `"RestartFile": "output.h5"` (a copy:
-the new run writes `output.h5`)
+restart from a copy of the final state (`cp output.h5 restart.h5`,
+then `"RestartFile": "restart.h5"`; the new run writes `output.h5`
+anew, so the run refuses to restart from that file itself)
 with the cycles still to run. The random stream continues from the file
 too, so the chained runs draw the numbers of one long run.
 

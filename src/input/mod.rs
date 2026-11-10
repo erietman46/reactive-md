@@ -144,7 +144,8 @@ pub struct SimulationInput {
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
     /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
     /// `output.h5` of a previous run (its `final_state` group, every box
-    /// in one file). Absent: the run builds its initial configuration.
+    /// in one file; a copy, as the run writes `output.h5` anew). Absent:
+    /// the run builds its initial configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_file: Option<String>,
     /// The files and the stdout report of the run. Absent: the
@@ -806,6 +807,14 @@ fn file_format(key: &str, path: &str, hdf5: bool) -> Result<FileFormat, String> 
     FileFormat::checked(path, hdf5).map_err(|e| format!("Error {key} !!! {e}"))
 }
 
+/// Whether the paths `a` and `b` name one existing file.
+fn same_file(a: &str, b: &str) -> bool {
+    matches!(
+        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+        (Ok(x), Ok(y)) if x == y
+    )
+}
+
 /// `Error <key> !!! Must be positive` unless `value` is a positive
 /// number.
 fn positive(key: &str, value: f64) -> Result<(), String> {
@@ -1009,6 +1018,12 @@ impl SimulationInput {
         }
         if let Some(file) = &self.restart_file {
             file_format("RestartFile", file, true)?;
+            if self.output.format.hdf5() && same_file(file, crate::io::output::H5_FILE) {
+                return Err(format!(
+                    "Error RestartFile !!! '{file}' is the output.h5 this run writes, which it \
+                     empties at the start: restart from a copy (cp {file} restart.h5)"
+                ));
+            }
         }
         file_format(
             "FinalCoordinateFile",

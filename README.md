@@ -185,7 +185,7 @@ in a MonteCarlo run); a MonteCarlo run may set the `MonteCarlo` block
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles |
 | `Thermostat.TimeConstant` | 100 x `TimeStep` | NVT only: the time constant `tau` in fs of the SVR thermostat after every time step, the relaxation time of the kinetic energy towards `ExternalTemperature` (an NVT run thermostats with the defaults when the block is absent) |
 | `EquilibrationThermostat.TimeConstant` | 100 x `TimeStep` | NVE only: the SVR thermostat at `ExternalTemperature` after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
-| `AdjustMoveSizes` | `true` | MonteCarlo: scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
+| `AdjustMoveSizes` | `true` | MonteCarlo: scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials), capped where the lightest component at its thermal speed crosses half the shortest box edge in one step |
 
 ### The moves
 

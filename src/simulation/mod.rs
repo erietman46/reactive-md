@@ -319,11 +319,19 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 /// `ExternalTemperature` after it, the energy it removed added to the
 /// box's [`System::thermostat_removed`]. Without a thermostat the step
 /// computes no kinetic energy.
-fn md_step(ens: &mut Ensemble, dt: f64, thermostat: Option<f64>) {
+fn md_step(
+    ens: &mut Ensemble,
+    dt: f64,
+    thermostat: Option<f64>,
+    mut mid: Option<&mut dyn FnMut(&mut System)>,
+) {
     let kt = 1.0 / ens.beta;
     let Ensemble { systems, rng, .. } = ens;
     for sys in systems.iter_mut() {
-        sys.nve_verlet_step(dt);
+        match mid.take() {
+            Some(mid) => sys.nve_verlet_step_split(dt, mid),
+            None => sys.nve_verlet_step(dt),
+        }
         if let Some(tau) = thermostat {
             sys.thermostat_removed += sys.svr_step(kt, tau, dt, rng);
         }
@@ -408,7 +416,15 @@ impl Dynamics {
         if let Some(nemd) = &self.nemd {
             nemd.start_step(&mut ens.systems[0], dt);
         }
-        md_step(ens, dt, thermostat);
+        // A Müller-Plathe swap placed in the middle of the drift acts
+        // inside the time step.
+        match self.nemd.as_mut().filter(|n| n.swaps_in_middle(cycle)) {
+            Some(nemd) => {
+                let mut swap = |sys: &mut System| nemd.swap_in_middle(sys, dt);
+                md_step(ens, dt, thermostat, Some(&mut swap));
+            }
+            None => md_step(ens, dt, thermostat, None),
+        }
         if let Some(nemd) = &mut self.nemd {
             nemd.step(&mut ens.systems[0], dt, cycle);
             if cycle == input.number_of_equilibration_cycles {

@@ -54,6 +54,15 @@ fn nemd_runs_write_their_profile_and_result() {
             "thermal_conductivity_W_per_m_K",
         ),
         (
+            "MullerPlathe_staggered",
+            json!({ "NumberOfSlabs": 6,
+                "MullerPlathe": { "ExchangeFrequency": 5, "SwapPlacement": "Staggered" } }),
+            &along_z,
+            "z_A",
+            "velocity_x_A_per_fs",
+            "viscosity_mPa_s",
+        ),
+        (
             "MullerPlathe_corrected",
             json!({ "NumberOfSlabs": 6,
                 "MullerPlathe": { "ExchangeFrequency": 5, "ShadowEnergyCorrection": true } }),

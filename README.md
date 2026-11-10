@@ -316,8 +316,10 @@ box. Exactly one method block:
 | `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
 | `MullerPlathe.MomentumComponent` | `x` | the momentum component exchanged: `x`, `y` or `z`, not the `GradientAxis` |
 | `MullerPlathe.ShadowEnergyCorrection` | `false` | give back the shadow-energy change of every swap (the velocities relative to each slab's flow scaled by one factor): no energy drift under velocity Verlet; off, the method of Müller-Plathe and LAMMPS `fix viscosity` |
+| `MullerPlathe.SwapPlacement` | `End` | where in the time step the swap acts: `End` (after it, as Müller-Plathe and LAMMPS), `Middle` (in the middle of the drift: the drift reversed and halved) or `Staggered` (one swap in three at the end, two in the middle: no mean drift) |
 | `MullerPlatheThermal.ExchangeFrequency` | required | the thermal conductivity by Müller-Plathe: time steps between two kinetic-energy exchanges |
 | `MullerPlatheThermal.ShadowEnergyCorrection` | `false` | as for `MullerPlathe`; off, the method of LAMMPS `fix thermal/conductivity` |
+| `MullerPlatheThermal.SwapPlacement` | `End` | as for `MullerPlathe` |
 | `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 | `eHEX/a.HeatRate` | required | the same with eHEX/a, as LAMMPS `fix ehex` |
 
@@ -344,7 +346,11 @@ box. Exactly one method block:
   `H` follows: a linear energy drift of long NVE runs (LAMMPS alike).
   Both Müller-Plathe methods report the summed change per particle
   (`swap_shadow_energy_change_K_per_particle`); `ShadowEnergyCorrection`
-  gives it back after every swap.
+  gives it back after every swap. A swap in the middle of the drift
+  (`SwapPlacement`) sees velocity Verlet as drift-kick-drift, whose
+  shadow Hamiltonian carries `-h^2/24 Q`: it moves `H_s` the other way by
+  half as much, so `Staggered` (one swap at the end, two in the middle)
+  leaves no mean drift without any extra work.
 - **eHEX and eHEX/a** (Wirnsberger, Frenkel and Dellago, J. Chem.
   Phys. 143, 124104, 2015; arXiv:1507.07081): every step the velocities
   of the source are scaled about their centre of mass to add `dQ =

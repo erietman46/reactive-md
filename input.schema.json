@@ -582,6 +582,11 @@
           "description": "Give back the shadow-energy change of every swap (the velocities\nrelative to each slab's flow scaled by one factor), which removes\nthe energy drift the swaps leave under velocity Verlet. Default\nfalse: the method of Müller-Plathe and LAMMPS `fix viscosity`.",
           "type": "boolean",
           "default": false
+        },
+        "SwapPlacement": {
+          "description": "Where in the time step the swap acts: `End` (default, as\nMüller-Plathe and LAMMPS), `Middle` (in the middle of the drift:\nthe drift reversed and halved) or `Staggered` (one in three at the\nend, two in the middle: no mean drift).",
+          "$ref": "#/$defs/SwapPlacement",
+          "default": "End"
         }
       },
       "additionalProperties": false,
@@ -603,6 +608,11 @@
           "description": "Give back the shadow-energy change of every swap, as\n`MullerPlathe.ShadowEnergyCorrection`. Default false: the method\nof Müller-Plathe and LAMMPS `fix thermal/conductivity`.",
           "type": "boolean",
           "default": false
+        },
+        "SwapPlacement": {
+          "description": "Where in the time step the swap acts, as\n`MullerPlathe.SwapPlacement`.",
+          "$ref": "#/$defs/SwapPlacement",
+          "default": "End"
         }
       },
       "additionalProperties": false,
@@ -1068,6 +1078,26 @@
           "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE, or NVT with the SVR thermostat).",
           "type": "string",
           "const": "MolecularDynamics"
+        }
+      ]
+    },
+    "SwapPlacement": {
+      "description": "Where in the velocity-Verlet step a Müller-Plathe swap acts\n(`SwapPlacement`).",
+      "oneOf": [
+        {
+          "description": "After the step, as Müller-Plathe and LAMMPS: the shadow energy\nmoves by `+h^2/12` of the swap's change of `Q`.",
+          "type": "string",
+          "const": "End"
+        },
+        {
+          "description": "In the middle of the drift: `-h^2/24` of it, the drift of the\nend placement reversed and halved.",
+          "type": "string",
+          "const": "Middle"
+        },
+        {
+          "description": "One swap in three at the end, two in the middle: the mean\ndrift cancels.",
+          "type": "string",
+          "const": "Staggered"
         }
       ]
     },

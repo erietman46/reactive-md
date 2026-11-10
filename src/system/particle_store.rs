@@ -549,6 +549,36 @@ impl ParticleStore {
         step
     }
 
+    /// The drift `x += v dt` alone, on the lattice as in
+    /// [`ParticleStore::kick_drift`]: the two halves of a step split for an
+    /// action in its middle. Returns the largest per-axis drift.
+    pub fn drift(&mut self, dt: f64) -> f64 {
+        let (l, s) = (self.length, self.spacing);
+        let inv_l = l.map(|x| 1.0 / x);
+        let inv_s = s.map(|x| 1.0 / x);
+        let mut step = 0.0_f64;
+        for ((position, velocity), image) in self
+            .positions
+            .iter_mut()
+            .zip(&self.velocities)
+            .zip(&mut self.images)
+        {
+            for k in 0..3 {
+                let dx = velocity[k] * dt;
+                step = step.max(dx.abs());
+                drift_lattice(
+                    &mut position[k],
+                    &mut image[k],
+                    dx,
+                    l[k],
+                    inv_l[k],
+                    inv_s[k],
+                );
+            }
+        }
+        step
+    }
+
     /// The second half kick of a velocity-Verlet step of `dt` fs: `v +=
     /// dt/2 a` with the stored forces.
     pub fn kick(&mut self, dt: f64) {

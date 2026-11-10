@@ -236,6 +236,34 @@ mod tests {
 }
 
 input_enum! {
+    /// Where in the velocity-Verlet step a Müller-Plathe swap acts
+    /// (`SwapPlacement`).
+    pub enum SwapPlacement {
+        /// After the step, as Müller-Plathe and LAMMPS: the shadow energy
+        /// moves by `+h^2/12` of the swap's change of `Q`.
+        End = "End",
+        /// In the middle of the drift: `-h^2/24` of it, the drift of the
+        /// end placement reversed and halved.
+        Middle = "Middle",
+        /// One swap in three at the end, two in the middle: the mean
+        /// drift cancels.
+        Staggered = "Staggered",
+    }
+}
+
+impl SwapPlacement {
+    /// Whether swap number `k` (0-based, of the stage) acts in the middle
+    /// of the drift.
+    pub fn in_middle(self, k: usize) -> bool {
+        match self {
+            SwapPlacement::End => false,
+            SwapPlacement::Middle => true,
+            SwapPlacement::Staggered => !k.is_multiple_of(3),
+        }
+    }
+}
+
+input_enum! {
     /// A box axis: the gradient direction of NEMD (`Nemd.GradientAxis`)
     /// or the momentum component Müller-Plathe exchanges
     /// (`MullerPlathe.MomentumComponent`).

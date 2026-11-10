@@ -14,7 +14,9 @@ mod enums;
 mod forcefield;
 
 pub(crate) use enums::input_enum;
-pub use enums::{Axis, EnsembleKind, OutputFormat, PotentialKind, RandomGenerator, SimulationType};
+pub use enums::{
+    Axis, EnsembleKind, OutputFormat, PotentialKind, RandomGenerator, SimulationType, SwapPlacement,
+};
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
@@ -51,6 +53,10 @@ fn ten() -> usize {
 
 fn twenty() -> usize {
     20
+}
+
+fn end_placement() -> SwapPlacement {
+    SwapPlacement::End
 }
 
 fn x_axis() -> Axis {
@@ -568,6 +574,12 @@ pub struct MullerPlatheInput {
     /// false: the method of Müller-Plathe and LAMMPS `fix viscosity`.
     #[serde(default)]
     pub shadow_energy_correction: bool,
+    /// Where in the time step the swap acts: `End` (default, as
+    /// Müller-Plathe and LAMMPS), `Middle` (in the middle of the drift:
+    /// the drift reversed and halved) or `Staggered` (one in three at the
+    /// end, two in the middle: no mean drift).
+    #[serde(default = "end_placement")]
+    pub swap_placement: SwapPlacement,
 }
 
 /// The Müller-Plathe kinetic-energy exchange.
@@ -581,6 +593,10 @@ pub struct MullerPlatheThermalInput {
     /// of Müller-Plathe and LAMMPS `fix thermal/conductivity`.
     #[serde(default)]
     pub shadow_energy_correction: bool,
+    /// Where in the time step the swap acts, as
+    /// `MullerPlathe.SwapPlacement`.
+    #[serde(default = "end_placement")]
+    pub swap_placement: SwapPlacement,
 }
 
 /// The eHEX heat exchange.
@@ -610,10 +626,12 @@ impl NemdInput {
                 exchange_frequency: m.exchange_frequency,
                 component: m.momentum_component.index(),
                 correct: m.shadow_energy_correction,
+                placement: m.swap_placement,
             },
             (None, Some(t), _, _) => NemdDrive::MullerPlatheThermal {
                 exchange_frequency: t.exchange_frequency,
                 correct: t.shadow_energy_correction,
+                placement: t.swap_placement,
             },
             (None, None, Some(e), _) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,

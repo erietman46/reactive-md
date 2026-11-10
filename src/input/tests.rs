@@ -638,7 +638,8 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         crate::sampling::nemd::NemdDrive::MullerPlathe {
             exchange_frequency: 20,
             component: 0,
-            correct: false
+            correct: false,
+            placement: super::SwapPlacement::End
         }
     );
     assert_eq!(nemd.number_of_slabs, 20);
@@ -658,9 +659,22 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         thermal.input.systems[0].nemd.as_ref().unwrap().drive(),
         crate::sampling::nemd::NemdDrive::MullerPlatheThermal {
             exchange_frequency: 7,
-            correct: false
+            correct: false,
+            placement: super::SwapPlacement::End
         }
     );
+    // The swap placement: at the end unless asked for.
+    let staggered = settings(&md_with(&mp.replace(
+        r#""ExchangeFrequency": 20"#,
+        r#""ExchangeFrequency": 20, "SwapPlacement": "staggered""#,
+    )));
+    assert!(matches!(
+        staggered.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlathe {
+            placement: super::SwapPlacement::Staggered,
+            ..
+        }
+    ));
     // The shadow-energy correction is off unless asked for.
     let corrected = settings(&md_with(&mp.replace(
         r#""ExchangeFrequency": 20"#,

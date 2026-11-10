@@ -32,6 +32,8 @@ final coordinates and the stdout report (see the
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
 | [md-nvt-diffusion.json](md-nvt-diffusion.json) | MD NVT | self-diffusion and Onsager coefficients of an argon-xenon mixture (`Sampling.Diffusion`) |
 | [nemd-viscosity.json](nemd-viscosity.json) | MD NVE | the shear viscosity of an argon-xenon liquid by reverse NEMD (Müller-Plathe: x momentum, `MomentumComponent`, exchanged across a gradient along z, `GradientAxis`; the profile sampled every 10 steps, `ProfileFrequency`, as LAMMPS `fix ave/chunk` Nevery; `ShadowEnergyCorrection` or `SwapPlacement` `Staggered` in the `MullerPlathe` block remove the energy drift of the swaps) |
+| [nemd-viscosity-corrected.json](nemd-viscosity-corrected.json) | MD NVE | the same run with the per-swap correction (`ShadowEnergyCorrection`): every swap gives its shadow-energy change back, so the swaps make no energy drift |
+| [nemd-viscosity-staggered.json](nemd-viscosity-staggered.json) | MD NVE | the same run with the staggered swaps (`SwapPlacement` `Staggered`): one swap in three at the end of its time step, two in the middle of the drift, so the energy drift of the swaps cancels |
 | [nemd-tconductivity.json](nemd-tconductivity.json) | MD NVE | its thermal conductivity by reverse NEMD (eHEX/a, as LAMMPS `fix ehex`; `eHEX` for the paper's version, `MullerPlatheThermal` for the kinetic-energy exchange of Müller-Plathe; the heat flows along z, `GradientAxis`) |
 
 
@@ -61,4 +63,6 @@ row gives the mean over the seeds of its comparison with Brick in the
 | md-nvt | T = 88.6(4) K, P = 106(13) bar, U/N = -582.9 K |
 | md-nvt-diffusion | T = 99.8(3) K; D(Ar) = 3.0e-9 and D(Xe) = 2.4e-9 m^2/s from the slope of the MSDs |
 | nemd-viscosity | shear viscosity 0.246 mPa s (T = 99.3 K) |
+| nemd-viscosity-corrected | shear viscosity 0.217 mPa s (T = 101.2 K); the swaps logged -0.014 K per particle, given back |
+| nemd-viscosity-staggered | shear viscosity 0.237 mPa s (T = 99.4 K); the swaps logged +0.003 K per particle |
 | nemd-tconductivity | thermal conductivity 0.103 W/(m K) (T = 100.9 K) |

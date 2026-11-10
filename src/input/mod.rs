@@ -801,7 +801,8 @@ pub struct VolumeChangeInput {
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ComponentInput {
     /// The name: the atom name in the coordinate files and part of the
-    /// table column names, so only letters, digits, `_` and `-`.
+    /// table column names, so only letters, digits, `_` and `-`; at most
+    /// 4 characters with a `.pdb` file (its atom-name columns).
     pub name: String,
     /// The mass in amu. Default 1.
     #[serde(default = "unit_weight")]
@@ -1066,6 +1067,32 @@ impl SimulationInput {
                     trajectory.file
                 ));
             }
+        }
+        // A PDB atom name has 4 columns: a longer name shifts the rest of
+        // the line, and the file no longer reads back.
+        let pdb = [
+            Some((
+                "FinalCoordinateFile",
+                self.output.final_coordinate_file.as_str(),
+            )),
+            self.output
+                .trajectory
+                .as_ref()
+                .map(|t| ("Trajectory.File", t.file.as_str())),
+            self.restart_file.as_deref().map(|f| ("RestartFile", f)),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|(_, f)| {
+            crate::io::coords::FileFormat::from_path(f) == Some(crate::io::coords::FileFormat::Pdb)
+        });
+        if let Some((key, file)) = pdb
+            && let Some(c) = self.components.iter().find(|c| c.name.chars().count() > 4)
+        {
+            return Err(format!(
+                "Error Name !!! '{}' has more than the 4 characters of a PDB atom name ({key} '{file}'): use .xyz, or a shorter name",
+                c.name
+            ));
         }
         Ok(())
     }

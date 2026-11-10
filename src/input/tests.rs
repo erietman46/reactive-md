@@ -418,6 +418,10 @@ fn every_check_names_its_key() {
             "Error Translation.MaximumDisplacement !!!",
         ),
         (
+            r#"{ "Output": { "FinalCoordinateFile": "final.pdb" }, "Components": [ { "Name": "Argon" } ] }"#,
+            "Error Name !!! 'Argon' has more than the 4 characters of a PDB atom name (FinalCoordinateFile 'final.pdb')",
+        ),
+        (
             r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": 0.0 } } ] }"#,
             "Error Translation.MaximumDisplacement !!! Must be positive",
         ),

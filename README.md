@@ -481,7 +481,7 @@ present; `{}` takes the defaults:
 |-----|---------|--------|
 | `Format` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy and pressure (Gibbs: and particles per box), one line per N cycles of each stage after the line of its cycle 0 |
-| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` (molecular dynamics: an extended XYZ adds the `velocities:R:3` column a restart reads back; a PDB cannot) |
+| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` (molecular dynamics: an extended XYZ adds the `velocities:R:3` column a restart reads back; a PDB cannot). A PDB has fixed columns: component names of at most 4 characters (longer ones stop the run at the start), the element left blank for names of 3 or 4, and coordinates from -999.999 to 9999.999 A (an unwrapped trajectory that drifts beyond stops the run with its final state: use `.xyz` or `Unwrapped` false) |
 | `EquilibrationSamples.Frequency` | off, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
 | `ProductionSamples.Frequency` | off, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `Trajectory.Frequency`, `File`, `Unwrapped` | off, 1, `traject.xyz`, `true` | the movie file (per box with `_1`/`_2` in Gibbs; unwrapped positions, position + L x image) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |

@@ -74,6 +74,10 @@ pub struct Nemd {
     /// amu Angstrom / fs, and the measured time in fs.
     exchanged: f64,
     time: f64,
+    /// Müller-Plathe: the summed change of the shadow energy of velocity
+    /// Verlet by the swaps (`h^2/12` of the change of `Q`,
+    /// [`muller_plathe::exchange`]) in K: the energy drift they predict.
+    shadow: f64,
     /// The time steps whose profile was sampled.
     samples: usize,
     /// Per slab, summed over the measured time steps: the particles and
@@ -137,6 +141,7 @@ impl Nemd {
             axis,
             exchanged: 0.0,
             time: 0.0,
+            shadow: 0.0,
             samples: 0,
             count: vec![0.0; nslab],
             numerator: vec![0.0; nslab],
@@ -190,7 +195,9 @@ impl Nemd {
                 component,
             } => {
                 if cycle.is_multiple_of(exchange_frequency) {
-                    self.exchanged += muller_plathe::exchange(sys, &slabs, 0, sink, component);
+                    let (moved, dq) = muller_plathe::exchange(sys, &slabs, 0, sink, component);
+                    self.exchanged += moved;
+                    self.shadow += dt * dt / 12.0 * dq;
                 }
             }
             NemdDrive::Ehex {
@@ -335,7 +342,8 @@ impl Nemd {
             .product();
         match self.drive {
             NemdDrive::MullerPlathe { .. } => {
-                muller_plathe::result(self.exchanged, self.time, area, slopes)
+                let shadow = self.shadow / sys.particles.len() as f64;
+                muller_plathe::result(self.exchanged, self.time, area, slopes, shadow)
             }
             NemdDrive::Ehex { heat_rate, .. } => ehex::result(heat_rate, area, slopes),
         }
@@ -699,7 +707,11 @@ mod tests {
             tb[0].1.names,
             ["slab", "x_A", "particles", "velocity_y_A_per_fs"]
         );
-        assert_eq!(ta[1].1.columns, tb[1].1.columns);
+        // The result exactly; the shadow-energy change of the swap (its dot
+        // products add the components in another order) to rounding.
+        let (ra, rb) = (&ta[1].1.columns, &tb[1].1.columns);
+        assert_eq!(ra[..4], rb[..4]);
+        assert!((ra[4][0] - rb[4][0]).abs() < 1e-12 * ra[4][0].abs());
         // eHEX/a: the same heat, the same temperature profile.
         let ehex = NemdDrive::Ehex {
             heat_rate: 2.0,

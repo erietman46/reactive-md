@@ -1,7 +1,8 @@
 //! The momentum exchange of Müller-Plathe (Phys. Rev. E 59, 4894, 1999,
 //! in the unequal-mass form of LAMMPS `fix viscosity`).
 
-use crate::system::System;
+use crate::potentials::PairRef;
+use crate::system::{System, dot, fixed_displacement, norm2};
 use crate::units;
 
 /// The column of the profile Müller-Plathe samples per exchanged
@@ -24,13 +25,15 @@ pub fn profile_terms(mass: f64, momentum: f64) -> (f64, f64) {
 /// A/fs; the exchanged component) moved in `time` fs through the area
 /// `area` (A^2, across the gradient), the velocity gradients of the two
 /// halves `slopes` (1/fs: the exchange drives the velocity up towards the
-/// sink in the first half, down in the second) and the shear viscosity
-/// `J / |dv/dz|` in mPa s, with their column names.
+/// sink in the first half, down in the second), the shear viscosity
+/// `J / |dv/dz|` in mPa s and `shadow`, the summed shadow-energy change of
+/// the swaps per particle in K (see [`exchange`]), with their column names.
 pub fn result(
     exchanged: f64,
     time: f64,
     area: f64,
     slopes: (f64, f64),
+    shadow: f64,
 ) -> (Vec<&'static str>, Vec<f64>) {
     let (rise, fall) = slopes;
     let gradient = 0.5 * (rise - fall);
@@ -43,8 +46,9 @@ pub fn result(
             "gradient_first_half_per_fs",
             "gradient_second_half_per_fs",
             "viscosity_mPa_s",
+            "swap_shadow_energy_change_K_per_particle",
         ],
-        vec![flux, rise, fall, eta],
+        vec![flux, rise, fall, eta, shadow],
     )
 }
 
@@ -54,8 +58,17 @@ pub fn result(
 /// slab of every particle), as an elastic collision along `c`: `v' = 2
 /// v_cm - v` for both, which keeps the total momentum and kinetic energy
 /// for any two masses. Returns the momentum moved into the sink in amu
-/// Angstrom / fs (0: a slab had no candidate).
-pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize, c: usize) -> f64 {
+/// Angstrom / fs and the change of `Q` (K/fs^2, [`curvature_change`]):
+/// velocity Verlet conserves the shadow energy `H + h^2/12 Q - h^2/24
+/// sum F^2/m`, which the swap moves by `h^2/12` of it while it keeps `H`.
+/// `(0, 0)`: a slab had no candidate.
+pub fn exchange(
+    sys: &mut System,
+    slabs: &[usize],
+    source: usize,
+    sink: usize,
+    c: usize,
+) -> (f64, f64) {
     let mut fast: Option<usize> = None;
     let mut slow: Option<usize> = None;
     for (i, (p, &s)) in sys.particles.iter().zip(slabs).enumerate() {
@@ -68,7 +81,7 @@ pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize, c
         }
     }
     let (Some(i), Some(j)) = (fast, slow) else {
-        return 0.0;
+        return (0.0, 0.0);
     };
     let (mi, vi) = (
         sys.particles.get(i).mass(),
@@ -79,10 +92,73 @@ pub fn exchange(sys: &mut System, slabs: &[usize], source: usize, sink: usize, c
         sys.particles.get(j).velocity()[c],
     );
     let vcm = (mi * vi + mj * vj) / (mi + mj);
-    sys.particles.get_mut(i).velocity_mut()[c] = 2.0 * vcm - vi;
-    sys.particles.get_mut(j).velocity_mut()[c] = 2.0 * vcm - vj;
+    let (mut new_i, mut new_j) = (
+        sys.particles.get(i).velocity(),
+        sys.particles.get(j).velocity(),
+    );
+    new_i[c] = 2.0 * vcm - vi;
+    new_j[c] = 2.0 * vcm - vj;
+    let dq = curvature_change(sys, [(i, new_i), (j, new_j)]);
+    *sys.particles.get_mut(i).velocity_mut() = new_i;
+    *sys.particles.get_mut(j).velocity_mut() = new_j;
     // What the source particle lost, the sink particle gained.
-    2.0 * mi * (vi - vcm)
+    (2.0 * mi * (vi - vcm), dq)
+}
+
+/// The change of `Q = sum over pairs (v_a - v_b) . W_ab . (v_a - v_b)`
+/// (K/fs^2; `W_ab` the pair stiffness, [`stiffness`]) when the two
+/// particles of `moved` take their new velocities: every pair of a moved
+/// particle within its cut-off, the pair of the two once. `Q` is
+/// `sum_ik v_i . grad_i grad_k U . v_k` of a pair potential (a
+/// coordination penalty is left out).
+fn curvature_change(sys: &System, moved: [(usize, [f64; 3]); 2]) -> f64 {
+    let spacing = sys.particles.spacing();
+    let velocity = |k: usize, new: bool| match moved.iter().find(|m| m.0 == k) {
+        Some(&(_, v)) if new => v,
+        _ => sys.particles.get(k).velocity(),
+    };
+    let mut dq = 0.0;
+    for (n, &(a, _)) in moved.iter().enumerate() {
+        let pa = sys.particles.get(a);
+        for (b, pb) in sys.particles.iter().enumerate() {
+            if b == a || (n == 1 && b == moved[0].0) {
+                continue;
+            }
+            let pair = sys.pair_potentials.pair(pa.species(), pb.species());
+            let d = fixed_displacement(pa.fixed(), pb.fixed(), spacing);
+            let r2 = norm2(d);
+            if r2 >= pair.cutoff() * pair.cutoff() {
+                continue;
+            }
+            let (along, across) = stiffness(pair, r2);
+            let form = |new: bool| {
+                let (va, vb) = (velocity(a, new), velocity(b, new));
+                let x = [va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]];
+                let xd = dot(x, d);
+                let xn2 = xd * xd / r2;
+                along * xn2 + across * (dot(x, x) - xn2)
+            };
+            dq += form(true) - form(false);
+        }
+    }
+    dq
+}
+
+/// The stiffness of a pair at the squared distance `r2` (A^2), in K/A^2:
+/// `W = U'' n n + U'/r (1 - n n)`, returned as `(U'', U'/r)`. `U'` from
+/// the pair virial, `U''` its central difference (one-sided at the
+/// cut-off, where a shifted potential's force jumps), so any pair
+/// potential serves.
+fn stiffness(pair: PairRef<'_>, r2: f64) -> (f64, f64) {
+    let r = r2.sqrt();
+    let slope = |x: f64| -pair.virial_energy(x * x).0 / x;
+    let h = 1e-5 * r;
+    let curvature = if r + h < pair.cutoff() {
+        (slope(r + h) - slope(r - h)) / (2.0 * h)
+    } else {
+        (slope(r) - slope(r - h)) / h
+    };
+    (curvature, slope(r) / r)
 }
 
 #[cfg(test)]
@@ -121,7 +197,7 @@ mod tests {
                 .sum()
         };
         let (p0, e0) = (momentum(sys), energy(sys));
-        let moved = exchange(sys, &[0, 0, 1, 1], 0, 1, 0);
+        let (moved, _) = exchange(sys, &[0, 0, 1, 1], 0, 1, 0);
         assert!((momentum(sys) - p0).abs() < 1e-15);
         assert!((energy(sys) - e0).abs() < 1e-12 * e0);
         // The fastest of slab 0 and the most negative of slab 1 swapped;
@@ -135,6 +211,62 @@ mod tests {
         let gained = 131.29 * (sys.particles.get(2).velocity()[0] + 0.003);
         assert!(moved > 0.0 && (moved - gained).abs() < 1e-15);
         // No forward particle in the source: nothing to exchange.
-        assert_eq!(exchange(sys, &[1, 1, 0, 0], 1, 0, 0), 0.0);
+        assert_eq!(exchange(sys, &[1, 1, 0, 0], 1, 0, 0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_swap_reports_the_change_of_q_over_every_pair() {
+        // An argon-xenon Wang-Frenkel liquid (unequal masses, three pair
+        // kernels) off its lattice with thermal velocities. The two
+        // "slabs" interleave, so the swapped pair may be neighbours. The
+        // change of Q the swap reports matches Q summed over every pair
+        // before and after it with the exact curvature of the potential.
+        use crate::potentials::ForceField;
+        use crate::system::displacement;
+        use crate::system::testing::{component, jitter, liquid_box};
+        use rand_mt::Mt;
+        let ar = component("Ar", 39.948, ForceField::wang_frenkel(119.8, 3.405, 6.81));
+        let xe = component("Xe", 131.29, ForceField::wang_frenkel(229.0, 4.1, 8.2));
+        let mut ens = ensemble(&[ar, xe], &[&[90, 18]], liquid_box(108), 100.0, 7);
+        jitter(&mut ens, &mut Mt::new(3), 1.0);
+        ens.init_velocities();
+        let components = ens.components.clone();
+        let q = |sys: &System| -> f64 {
+            let mut q = 0.0;
+            for a in 0..sys.particles.len() {
+                for b in a + 1..sys.particles.len() {
+                    let (pa, pb) = (sys.particles.get(a), sys.particles.get(b));
+                    let ForceField::WangFrenkel(wf) = ForceField::combine(
+                        &components[pa.species()].force_field,
+                        &components[pb.species()].force_field,
+                    ) else {
+                        unreachable!()
+                    };
+                    let d = displacement(pa.position(), pb.position(), sys.box_.length());
+                    let r = norm2(d).sqrt();
+                    if r >= wf.cutoff {
+                        continue;
+                    }
+                    let slope = -wf.kernel().virial_energy(r * r).0 / r;
+                    let (va, vb) = (pa.velocity(), pb.velocity());
+                    let x = [va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]];
+                    let xn = dot(x, d) / r;
+                    q += wf.curvature(r) * xn * xn + slope / r * (dot(x, x) - xn * xn);
+                }
+            }
+            q
+        };
+        let sys = &mut ens.systems[0];
+        let slabs: Vec<usize> = (0..sys.particles.len()).map(|i| i % 2).collect();
+        for _ in 0..3 {
+            let before = q(sys);
+            let (moved, dq) = exchange(sys, &slabs, 0, 1, 0);
+            let exact = q(sys) - before;
+            assert!(moved > 0.0 && exact.abs() > 0.0);
+            assert!(
+                (dq - exact).abs() < 1e-6 * exact.abs(),
+                "reported {dq}, every pair {exact}"
+            );
+        }
     }
 }

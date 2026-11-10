@@ -87,6 +87,14 @@ fn nemd_runs_write_their_profile_and_result() {
         let value = result[0][header.iter().position(|h| h == coefficient).unwrap()];
         assert!(value.is_finite(), "{method}: {value}");
         assert!(r.stdout.contains(coefficient), "the result is printed");
+        // Müller-Plathe also reports the shadow-energy change of its swaps.
+        let shadow = header
+            .iter()
+            .position(|h| h == "swap_shadow_energy_change_K_per_particle");
+        assert_eq!(shadow.is_some(), method.starts_with("Muller"), "{method}");
+        if let Some(k) = shadow {
+            assert!(result[0][k].is_finite() && result[0][k] != 0.0, "{method}");
+        }
         // The equilibration builds the steady state and samples it on
         // its own.
         let (_, built) = r.csv("nemd_profile.equilibration.csv");

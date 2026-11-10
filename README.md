@@ -300,8 +300,9 @@ Carlo moves update the coordination numbers and the penalty energy.
 ### NEMD
 
 `"Nemd": { "NumberOfSlabs": 20, "MullerPlathe": { "ExchangeFrequency": 20 } }`
-(or `"eHEX": { "HeatRate": 0.5 }` or `"eHEX/a": { "HeatRate": 0.5 }` in
-place of the `MullerPlathe` block)
+(or `"MullerPlatheThermal": { "ExchangeFrequency": 20 }`, `"eHEX": {
+"HeatRate": 0.5 }` or `"eHEX/a": { "HeatRate": 0.5 }` in place of the
+`MullerPlathe` block)
 in a `Systems` entry cuts that box into slabs along `GradientAxis` (z
 by default), slab 0 the source and slab `NumberOfSlabs / 2` the sink,
 and drives a flux between them through both halves of the (periodic)
@@ -315,6 +316,8 @@ box. Exactly one method block:
 | `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
 | `MullerPlathe.MomentumComponent` | `x` | the momentum component exchanged: `x`, `y` or `z`, not the `GradientAxis` |
 | `MullerPlathe.ShadowEnergyCorrection` | `false` | give back the shadow-energy change of every swap (the velocities relative to each slab's flow scaled by one factor): no energy drift under velocity Verlet; off, the method of Müller-Plathe and LAMMPS `fix viscosity` |
+| `MullerPlatheThermal.ExchangeFrequency` | required | the thermal conductivity by Müller-Plathe: time steps between two kinetic-energy exchanges |
+| `MullerPlatheThermal.ShadowEnergyCorrection` | `false` | as for `MullerPlathe`; off, the method of LAMMPS `fix thermal/conductivity` |
 | `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 | `eHEX/a.HeatRate` | required | the same with eHEX/a, as LAMMPS `fix ehex` |
 
@@ -327,6 +330,21 @@ box. Exactly one method block:
   defaults: x is `MomentumComponent` and z the `GradientAxis`, A the
   cross-section across it; the profile column is `velocity_<c>_A_per_fs`
   of the component and the slab position `<axis>_A`.
+- **Müller-Plathe thermal** (J. Chem. Phys. 106, 6082, 1997): every
+  `ExchangeFrequency` steps the particle of the sink with the largest
+  kinetic energy and the particle of the source with the smallest collide
+  elastically, `v' = 2 v_cm - v` in all three components (a swap of the
+  two velocities for equal masses), as LAMMPS `fix thermal/conductivity`
+  with its slabs mirrored: the source (slab 0) turns hot as with eHEX.
+  `kappa = J / |dT/dz|` with `J = E / (2 A t)` (E the kinetic energy
+  moved); the slab temperature `2 K / (3n)`, as eHEX/a.
+- **The shadow energy of the swaps.** Velocity Verlet conserves `H_s = H
+  + h^2/12 Q - h^2/24 sum F^2/m`, `Q = sum_ik v_i . grad_i grad_k U .
+  v_k`, not `H`. A swap keeps `H` but changes `Q`, so it moves `H_s` and
+  `H` follows: a linear energy drift of long NVE runs (LAMMPS alike).
+  Both Müller-Plathe methods report the summed change per particle
+  (`swap_shadow_energy_change_K_per_particle`); `ShadowEnergyCorrection`
+  gives it back after every swap.
 - **eHEX and eHEX/a** (Wirnsberger, Frenkel and Dellago, J. Chem.
   Phys. 143, 124104, 2015; arXiv:1507.07081): every step the velocities
   of the source are scaled about their centre of mass to add `dQ =

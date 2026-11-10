@@ -536,6 +536,11 @@ pub struct NemdInput {
     /// `GradientAxis`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muller_plathe: Option<MullerPlatheInput>,
+    /// The kinetic-energy exchange of Müller-Plathe: the thermal
+    /// conductivity, as LAMMPS `fix thermal/conductivity` (slab 0 hot,
+    /// slab `NumberOfSlabs/2` cold, as with eHEX).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muller_plathe_thermal: Option<MullerPlatheThermalInput>,
     /// The enhanced heat exchange as in the paper (Wirnsberger et al.
     /// 2015, Eq. 19): the thermal conductivity, half the heat before the
     /// integration and half after, the slab temperature of its Eq. 7.
@@ -565,6 +570,19 @@ pub struct MullerPlatheInput {
     pub shadow_energy_correction: bool,
 }
 
+/// The Müller-Plathe kinetic-energy exchange.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct MullerPlatheThermalInput {
+    /// The time steps between two exchanges (at least 1).
+    pub exchange_frequency: usize,
+    /// Give back the shadow-energy change of every swap, as
+    /// `MullerPlathe.ShadowEnergyCorrection`. Default false: the method
+    /// of Müller-Plathe and LAMMPS `fix thermal/conductivity`.
+    #[serde(default)]
+    pub shadow_energy_correction: bool,
+}
+
 /// The eHEX heat exchange.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
@@ -582,21 +600,30 @@ impl NemdInput {
     ///
     /// Without a method block (validation rejects it).
     pub fn drive(&self) -> NemdDrive {
-        match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
-            (Some(m), _, _) => NemdDrive::MullerPlathe {
+        match (
+            self.muller_plathe,
+            self.muller_plathe_thermal,
+            self.ehex,
+            self.ehex_asymmetric,
+        ) {
+            (Some(m), _, _, _) => NemdDrive::MullerPlathe {
                 exchange_frequency: m.exchange_frequency,
                 component: m.momentum_component.index(),
                 correct: m.shadow_energy_correction,
             },
-            (None, Some(e), _) => NemdDrive::Ehex {
+            (None, Some(t), _, _) => NemdDrive::MullerPlatheThermal {
+                exchange_frequency: t.exchange_frequency,
+                correct: t.shadow_energy_correction,
+            },
+            (None, None, Some(e), _) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,
                 symmetric: true,
             },
-            (None, None, Some(e)) => NemdDrive::Ehex {
+            (None, None, None, Some(e)) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,
                 symmetric: false,
             },
-            (None, None, None) => panic!("a validated Nemd block has its method"),
+            (None, None, None, None) => panic!("a validated Nemd block has its method"),
         }
     }
 
@@ -606,8 +633,13 @@ impl NemdInput {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
         at_least("Nemd.ProfileFrequency", self.profile_frequency, 1)?;
-        match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
-            (Some(m), None, None) => {
+        match (
+            self.muller_plathe,
+            self.muller_plathe_thermal,
+            self.ehex,
+            self.ehex_asymmetric,
+        ) {
+            (Some(m), None, None, None) => {
                 at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?;
                 if m.momentum_component == self.gradient_axis {
                     return Err(format!(
@@ -616,11 +648,16 @@ impl NemdInput {
                     ));
                 }
             }
-            (None, Some(e), None) => positive("eHEX.HeatRate", e.heat_rate)?,
-            (None, None, Some(e)) => positive("eHEX/a.HeatRate", e.heat_rate)?,
+            (None, Some(t), None, None) => at_least(
+                "MullerPlatheThermal.ExchangeFrequency",
+                t.exchange_frequency,
+                1,
+            )?,
+            (None, None, Some(e), None) => positive("eHEX.HeatRate", e.heat_rate)?,
+            (None, None, None, Some(e)) => positive("eHEX/a.HeatRate", e.heat_rate)?,
             _ => {
                 return Err(
-                    "Error Nemd !!! Needs exactly one method block: MullerPlathe, eHEX or eHEX/a"
+                    "Error Nemd !!! Needs exactly one method block: MullerPlathe, MullerPlatheThermal, eHEX or eHEX/a"
                         .to_string(),
                 );
             }

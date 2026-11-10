@@ -589,6 +589,27 @@
         "ExchangeFrequency"
       ]
     },
+    "MullerPlatheThermalInput": {
+      "description": "The Müller-Plathe kinetic-energy exchange.",
+      "type": "object",
+      "properties": {
+        "ExchangeFrequency": {
+          "description": "The time steps between two exchanges (at least 1).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ShadowEnergyCorrection": {
+          "description": "Give back the shadow-energy change of every swap, as\n`MullerPlathe.ShadowEnergyCorrection`. Default false: the method\nof Müller-Plathe and LAMMPS `fix thermal/conductivity`.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ExchangeFrequency"
+      ]
+    },
     "NeighborListInput": {
       "description": "The neighbor walks and the Verlet lists of a run.",
       "type": "object",
@@ -623,6 +644,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/MullerPlatheInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "MullerPlatheThermal": {
+          "description": "The kinetic-energy exchange of Müller-Plathe: the thermal\nconductivity, as LAMMPS `fix thermal/conductivity` (slab 0 hot,\nslab `NumberOfSlabs/2` cold, as with eHEX).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MullerPlatheThermalInput"
             },
             {
               "type": "null"

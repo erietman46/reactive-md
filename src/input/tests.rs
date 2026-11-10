@@ -649,6 +649,18 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         nemd.muller_plathe.unwrap().momentum_component,
         super::Axis::X
     );
+    // The thermal Müller-Plathe, its correction off unless asked for.
+    let thermal = settings(&md_with(&mp.replace(
+        r#""MullerPlathe": { "ExchangeFrequency": 20 }"#,
+        r#""MullerPlatheThermal": { "ExchangeFrequency": 7 }"#,
+    )));
+    assert_eq!(
+        thermal.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlatheThermal {
+            exchange_frequency: 7,
+            correct: false
+        }
+    );
     // The shadow-energy correction is off unless asked for.
     let corrected = settings(&md_with(&mp.replace(
         r#""ExchangeFrequency": 20"#,

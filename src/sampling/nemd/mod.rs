@@ -53,6 +53,16 @@ pub enum NemdDrive {
         /// method of Müller-Plathe and LAMMPS `fix viscosity`.
         correct: bool,
     },
+    /// Müller-Plathe kinetic-energy exchange (the thermal conductivity,
+    /// as LAMMPS `fix thermal/conductivity`): slab 0 turns hot, slab
+    /// `N/2` cold, as with eHEX.
+    MullerPlatheThermal {
+        /// The time steps between two exchanges.
+        exchange_frequency: usize,
+        /// Give the shadow-energy change of every swap back, as for the
+        /// momentum exchange.
+        correct: bool,
+    },
     /// eHEX heat exchange.
     Ehex {
         /// The heat added to slab 0 and removed from slab `N/2` in
@@ -75,8 +85,10 @@ pub struct Nemd {
     profile_frequency: usize,
     /// The gradient axis the slabs cut: 0, 1 or 2 (x, y, z).
     axis: usize,
-    /// The momentum (Müller-Plathe's component) moved into slab `N/2` during the measurement in
-    /// amu Angstrom / fs, and the measured time in fs.
+    /// The momentum (Müller-Plathe's component) moved into slab `N/2`
+    /// during the measurement in amu Angstrom / fs, or the kinetic energy
+    /// moved into slab 0 in K (the thermal Müller-Plathe), and the
+    /// measured time in fs.
     exchanged: f64,
     time: f64,
     /// Müller-Plathe: the summed change of the shadow energy of velocity
@@ -194,26 +206,39 @@ impl Nemd {
     pub fn step(&mut self, sys: &mut System, dt: f64, cycle: usize) {
         let slabs = self.slabs(sys);
         let sink = self.nslab / 2;
-        match self.drive {
+        // A Müller-Plathe swap: what it moved, its change of Q and whether
+        // to give the shadow-energy change back.
+        let swap = match self.drive {
             NemdDrive::MullerPlathe {
                 exchange_frequency,
                 component,
                 correct,
-            } => {
-                if cycle.is_multiple_of(exchange_frequency) {
-                    let (moved, dq) = muller_plathe::exchange(sys, &slabs, 0, sink, component);
-                    let change = dt * dt / 12.0 * dq;
-                    self.exchanged += moved;
-                    self.shadow += change;
-                    if correct {
-                        muller_plathe::give_back(sys, &slabs, self.nslab, -change);
-                    }
-                }
-            }
+            } => cycle.is_multiple_of(exchange_frequency).then(|| {
+                let (moved, dq) = muller_plathe::exchange(sys, &slabs, 0, sink, component);
+                (moved, dq, correct)
+            }),
+            NemdDrive::MullerPlatheThermal {
+                exchange_frequency,
+                correct,
+            } => cycle.is_multiple_of(exchange_frequency).then(|| {
+                let (moved, dq) = muller_plathe::exchange_heat(sys, &slabs, 0, sink);
+                (moved, dq, correct)
+            }),
             NemdDrive::Ehex {
                 heat_rate,
                 symmetric,
-            } => ehex::end_step(sys, &slabs, sink, heat_rate, symmetric, dt),
+            } => {
+                ehex::end_step(sys, &slabs, sink, heat_rate, symmetric, dt);
+                None
+            }
+        };
+        if let Some((moved, dq, correct)) = swap {
+            let change = dt * dt / 12.0 * dq;
+            self.exchanged += moved;
+            self.shadow += change;
+            if correct {
+                muller_plathe::give_back(sys, &slabs, self.nslab, -change);
+            }
         }
         self.time += dt;
         if !cycle.is_multiple_of(self.profile_frequency) {
@@ -224,7 +249,7 @@ impl Nemd {
         // profile takes the slabs of the step's end. Muller-Plathe swaps
         // velocities only.
         let slabs = match self.drive {
-            NemdDrive::MullerPlathe { .. } => slabs,
+            NemdDrive::MullerPlathe { .. } | NemdDrive::MullerPlatheThermal { .. } => slabs,
             NemdDrive::Ehex { .. } => self.slabs(sys),
         };
         self.sample(sys, &slabs);
@@ -257,6 +282,11 @@ impl Nemd {
                 }
                 NemdDrive::Ehex { symmetric, .. } => {
                     ehex::profile_terms(n, kinetic, mass, [px, py, pz], symmetric)
+                }
+                // The temperature of LAMMPS `fix thermal/conductivity` runs:
+                // 2 K / (3 n), as eHEX/a.
+                NemdDrive::MullerPlatheThermal { .. } => {
+                    ehex::profile_terms(n, kinetic, mass, [px, py, pz], false)
                 }
             };
             self.count[s] += n;
@@ -355,6 +385,13 @@ impl Nemd {
                 let shadow = self.shadow / sys.particles.len() as f64;
                 muller_plathe::result(self.exchanged, self.time, area, slopes, shadow)
             }
+            NemdDrive::MullerPlatheThermal { .. } => {
+                let (mut names, mut values) =
+                    ehex::result(self.exchanged / self.time, area, slopes);
+                names.push("swap_shadow_energy_change_K_per_particle");
+                values.push(self.shadow / sys.particles.len() as f64);
+                (names, values)
+            }
             NemdDrive::Ehex { heat_rate, .. } => ehex::result(heat_rate, area, slopes),
         }
     }
@@ -368,7 +405,7 @@ impl Nemd {
     pub fn tables(&self, sys: &System) -> Vec<(&'static str, Table)> {
         let value = match self.drive {
             NemdDrive::MullerPlathe { component, .. } => muller_plathe::PROFILE[component],
-            NemdDrive::Ehex { .. } => ehex::PROFILE,
+            NemdDrive::Ehex { .. } | NemdDrive::MullerPlatheThermal { .. } => ehex::PROFILE,
         };
         let coordinate = ["x_A", "y_A", "z_A"][self.axis];
         let mut profile = Table::new(&["slab", coordinate, "particles", value], &["slab"]);
@@ -406,6 +443,10 @@ mod tests {
                 heat_rate: 20.0,
                 symmetric: false,
             },
+            NemdDrive::MullerPlatheThermal {
+                exchange_frequency: 5,
+                correct: false,
+            },
         ] {
             let mut ens = ensemble(&[argon()], &[&[256]], 23.4, 120.0, 5);
             jitter(&mut ens, &mut Mt::new(9), 0.5);
@@ -441,7 +482,7 @@ mod tests {
                     assert!(nemd.exchanged > 0.0);
                     assert!(sink[2] > source[2], "vx {} -> {}", source[2], sink[2]);
                 }
-                NemdDrive::Ehex { .. } => {
+                NemdDrive::Ehex { .. } | NemdDrive::MullerPlatheThermal { .. } => {
                     assert!(source[2] > sink[2], "T {} -> {}", source[2], sink[2]);
                 }
             }

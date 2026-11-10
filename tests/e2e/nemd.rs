@@ -3,6 +3,7 @@
 use super::*;
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn nemd_runs_write_their_profile_and_result() {
     // A small cuboid argon box, twice as long along the gradient (z by
     // default): the method acts throughout, the equilibration also runs
@@ -43,6 +44,14 @@ fn nemd_runs_write_their_profile_and_result() {
             "x_A",
             "velocity_y_A_per_fs",
             "viscosity_mPa_s",
+        ),
+        (
+            "MullerPlatheThermal",
+            json!({ "NumberOfSlabs": 6, "MullerPlatheThermal": { "ExchangeFrequency": 5 } }),
+            &along_z,
+            "z_A",
+            "temperature_K",
+            "thermal_conductivity_W_per_m_K",
         ),
         (
             "MullerPlathe_corrected",
@@ -87,7 +96,7 @@ fn nemd_runs_write_their_profile_and_result() {
         // Müller-Plathe: the sink is the fastest along the exchanged
         // component, the source the slowest.
         let (source, sink) = (profile[0][3], profile[3][3]);
-        if method.starts_with("eHEX") {
+        if method.starts_with("eHEX") || method == "MullerPlatheThermal" {
             assert!(source > sink + 5.0, "T {source} -> {sink}");
         } else {
             assert!(sink > source, "vx {source} -> {sink}");

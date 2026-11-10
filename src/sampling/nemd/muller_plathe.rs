@@ -1,5 +1,9 @@
-//! The momentum exchange of Müller-Plathe (Phys. Rev. E 59, 4894, 1999,
-//! in the unequal-mass form of LAMMPS `fix viscosity`).
+//! The exchanges of Müller-Plathe: momentum for the shear viscosity
+//! (Phys. Rev. E 59, 4894, 1999, in the unequal-mass form of LAMMPS `fix
+//! viscosity`) and kinetic energy for the thermal conductivity (J. Chem.
+//! Phys. 106, 6082, 1997, in the unequal-mass form of LAMMPS `fix
+//! thermal/conductivity`), each with the change of velocity Verlet's
+//! shadow energy it makes and its correction ([`give_back`]).
 
 use crate::potentials::PairRef;
 use crate::system::{System, dot, fixed_displacement, norm2};
@@ -103,6 +107,40 @@ pub fn exchange(
     *sys.particles.get_mut(j).velocity_mut() = new_j;
     // What the source particle lost, the sink particle gained.
     (2.0 * mi * (vi - vcm), dq)
+}
+
+/// Exchange kinetic energy (the thermal conductivity): the particle of
+/// slab `cold` with the largest kinetic energy and the particle of slab
+/// `hot` with the smallest collide elastically, `v' = 2 v_cm - v` for both
+/// (all three components), which keeps the total momentum and kinetic
+/// energy for any two masses and swaps the two velocities for equal ones.
+/// Returns the kinetic energy moved into `hot` in K and the change of `Q`
+/// (K/fs^2, as [`exchange`]); `(0, 0)`: a slab had no particle.
+pub fn exchange_heat(sys: &mut System, slabs: &[usize], hot: usize, cold: usize) -> (f64, f64) {
+    let mut fast: Option<(usize, f64)> = None;
+    let mut slow: Option<(usize, f64)> = None;
+    for (i, (p, &s)) in sys.particles.iter().zip(slabs).enumerate() {
+        let k = units::kinetic_kelvin(p.mass(), p.velocity());
+        if s == cold && fast.is_none_or(|(_, kf)| k > kf) {
+            fast = Some((i, k));
+        }
+        if s == hot && slow.is_none_or(|(_, ks)| k < ks) {
+            slow = Some((i, k));
+        }
+    }
+    let (Some((i, _)), Some((j, kj))) = (fast, slow) else {
+        return (0.0, 0.0);
+    };
+    let (pi, pj) = (sys.particles.get(i), sys.particles.get(j));
+    let (mi, mj, vi, vj) = (pi.mass(), pj.mass(), pi.velocity(), pj.velocity());
+    let vcm: [f64; 3] = std::array::from_fn(|k| (mi * vi[k] + mj * vj[k]) / (mi + mj));
+    let new_i: [f64; 3] = std::array::from_fn(|k| 2.0 * vcm[k] - vi[k]);
+    let new_j: [f64; 3] = std::array::from_fn(|k| 2.0 * vcm[k] - vj[k]);
+    let dq = curvature_change(sys, [(i, new_i), (j, new_j)]);
+    *sys.particles.get_mut(i).velocity_mut() = new_i;
+    *sys.particles.get_mut(j).velocity_mut() = new_j;
+    // What the particle of the hot slab gained.
+    (units::kinetic_kelvin(mj, new_j) - kj, dq)
 }
 
 /// Add `energy` (K) to the kinetic energy of `sys` by scaling the
@@ -361,6 +399,70 @@ mod tests {
                 left.abs() < 1e-3 * change.abs(),
                 "{change} K moved, {left} K left"
             );
+        }
+    }
+
+    #[test]
+    fn the_heat_exchange_keeps_momentum_and_energy_and_reports_q() {
+        // Unequal masses (argon-xenon): the hottest particle of the cold
+        // slab and the coldest of the hot slab collide elastically; the
+        // energy moved into the hot slab is what its particle gained, and
+        // the change of Q matches every pair. Interleaved slabs, so the
+        // two may be neighbours.
+        let mut ens = wf_mixture();
+        let n = ens.systems[0].particles.len();
+        let slabs: Vec<usize> = (0..n).map(|i| i % 2).collect();
+        let momentum = |sys: &System| -> [f64; 3] {
+            let mut p = [0.0; 3];
+            for q in sys.particles.iter() {
+                for (pk, v) in p.iter_mut().zip(q.velocity()) {
+                    *pk += q.mass() * v;
+                }
+            }
+            p
+        };
+        let slab_kinetic = |sys: &System, slab: usize| -> f64 {
+            sys.particles
+                .iter()
+                .zip(&slabs)
+                .filter(|&(_, &s)| s == slab)
+                .map(|(p, _)| kinetic_kelvin(p.mass(), p.velocity()))
+                .sum()
+        };
+        for _ in 0..3 {
+            let sys = &ens.systems[0];
+            let (p0, k0, hot0) = (momentum(sys), kinetic(sys), slab_kinetic(sys, 0));
+            let q0 = q_every_pair(&ens);
+            let (moved, dq) = exchange_heat(&mut ens.systems[0], &slabs, 0, 1);
+            let sys = &ens.systems[0];
+            assert!(moved > 0.0);
+            assert!((kinetic(sys) - k0).abs() < 1e-9 * k0);
+            assert!((slab_kinetic(sys, 0) - hot0 - moved).abs() < 1e-9 * k0);
+            for (a, b) in momentum(sys).iter().zip(p0) {
+                assert!((a - b).abs() < 1e-12, "{a} {b}");
+            }
+            let exact = q_every_pair(&ens) - q0;
+            assert!((dq - exact).abs() < 1e-6 * exact.abs(), "{dq} {exact}");
+        }
+        // Equal masses: the two velocities swap.
+        let mut ens = ensemble(&[argon()], &[&[4]], 20.0, 87.3, 1);
+        let sys = &mut ens.systems[0];
+        let setup = [
+            [0.004, 0.001, 0.0],
+            [0.001, 0.0, 0.0],
+            [-0.003, 0.0, 0.002],
+            [0.0005, 0.0, 0.0],
+        ];
+        let mut owned = sys.particles.to_vec();
+        for (p, v) in owned.iter_mut().zip(setup) {
+            p.velocity = v;
+        }
+        sys.particles = crate::system::ParticleStore::from_particles(owned, sys.box_.length());
+        exchange_heat(sys, &[1, 1, 0, 0], 0, 1);
+        for (i, j) in [(0, 3), (3, 0)] {
+            for (a, b) in sys.particles.get(i).velocity().iter().zip(setup[j]) {
+                assert!((a - b).abs() < 1e-18, "{i}: {a} {b}");
+            }
         }
     }
 

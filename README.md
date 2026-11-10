@@ -523,8 +523,10 @@ completed cycles in 5 blocks with their uncertainty.
 Every column is named the same way in the CSV header, the HDF5 dataset
 and the stdout report: lowercase words, the unit last (`pressure_Pa`,
 `density_kg_per_m3`; lengths before times, `K_per_A2_fs`). Boxes count
-from 1 (`box1`); bins and slabs from 0. The CSV values are rounded to six digits; `output.h5`
-holds the exact numbers:
+from 1 (`box1`); bins and slabs from 0. The CSV values are rounded to six
+decimals (scientific notation with six decimals below 1e-4 and from 1e10), so a
+value such as 0.000235 keeps only three significant digits; `output.h5` holds
+the exact numbers:
 
 ```text
 /                         attrs: status (running, then completed, interrupted or failed),

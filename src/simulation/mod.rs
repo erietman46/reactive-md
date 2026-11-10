@@ -495,7 +495,10 @@ impl Dynamics {
     /// integration blew up (far too large a time step, or overlapping
     /// particles). A stable run drifts by a tiny fraction of that; a
     /// blown-up one runs away by many orders of magnitude, or to a
-    /// non-finite value.
+    /// non-finite value. The uncorrected Müller-Plathe swaps drift the
+    /// energy by their logged shadow-energy change
+    /// ([`Nemd::swap_drift`]), which the check takes off first: a long
+    /// run of them is no blow-up.
     ///
     /// # Panics
     ///
@@ -503,12 +506,19 @@ impl Dynamics {
     fn check(&self, ens: &Ensemble, input: &SimulationInput, cycle: usize) {
         let kt = 1.0 / ens.beta;
         let (dt, _) = self.stage_settings(input, cycle);
+        let swaps: f64 = [&self.nemd_equilibration, &self.nemd]
+            .into_iter()
+            .flatten()
+            .map(Nemd::swap_drift)
+            .sum();
         for (sys, &h0) in ens.systems.iter().zip(&self.conserved) {
+            // The NEMD acts on box 1 only.
+            let expected = if sys.id == 0 { swaps } else { 0.0 };
             let h = sys.conserved_energy();
             let limit = sys.npart().max(1) as f64 * kt;
             assert!(
-                (h - h0).abs() <= limit,
-                "Error TimeStep !!! The conserved energy of box {} drifted from {h0} K to {h} K by cycle {cycle} (more than kT per particle): the integration blew up; lower the time step ({dt} fs)",
+                (h - h0 - expected).abs() <= limit,
+                "Error TimeStep !!! The conserved energy of box {} drifted from {h0} K to {h} K by cycle {cycle} (more than kT per particle beyond the {expected} K of the swaps): the integration blew up; lower the time step ({dt} fs)",
                 sys.id + 1
             );
         }

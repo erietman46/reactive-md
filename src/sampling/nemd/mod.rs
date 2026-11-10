@@ -371,6 +371,22 @@ impl Nemd {
         self.axis
     }
 
+    /// The change of the energy the swaps of this stage cause: their
+    /// summed shadow-energy change, which velocity Verlet turns into an
+    /// energy drift; 0 when the swaps give it back
+    /// (`ShadowEnergyCorrection`) and for eHEX.
+    pub fn swap_drift(&self) -> f64 {
+        match self.drive {
+            NemdDrive::MullerPlathe { correct, .. }
+            | NemdDrive::MullerPlatheThermal { correct, .. }
+                if !correct =>
+            {
+                self.shadow
+            }
+            _ => 0.0,
+        }
+    }
+
     /// Whether a time step of the stage was measured.
     pub fn measured(&self) -> bool {
         self.samples > 0
@@ -583,6 +599,21 @@ mod tests {
         middle.step(&mut b.systems[0], 4.0, 1);
         assert!(end.shadow != 0.0);
         assert!((middle.shadow + 0.5 * end.shadow).abs() < 1e-15 * end.shadow.abs());
+        // The drift the blow-up check expects: the log, unless given back.
+        assert_eq!(end.swap_drift(), end.shadow);
+        let mut corrected = Nemd::new(
+            NemdDrive::MullerPlathe {
+                exchange_frequency: 1,
+                component: 0,
+                correct: true,
+                placement: SwapPlacement::End,
+            },
+            6,
+            1,
+            2,
+        );
+        corrected.step(&mut liquid().systems[0], 4.0, 1);
+        assert!(corrected.shadow != 0.0 && corrected.swap_drift() == 0.0);
         assert_eq!((end.swaps, middle.swaps), (1, 1));
         assert_eq!(end.exchanged, middle.exchanged);
         let staggered: Vec<bool> = (0..6)

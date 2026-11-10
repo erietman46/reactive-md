@@ -1,13 +1,14 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "Liquid argon in NVE molecular dynamics, the initial velocities drawn at 87.3 K",
+  "Description": "Liquid argon in NVE molecular dynamics: the initial velocities drawn at 87.3 K, the SVR thermostat holds 87.3 K in the equilibration",
   "Ensemble": "NVE",
   "ExternalTemperature": 87.3,
   "NumberOfCycles": 10000,
-  "NumberOfEquilibrationCycles": 1000,
+  "NumberOfEquilibrationCycles": 8000,
   "MolecularDynamics": {
     "TimeStep": 1.0,
-    "EquilibrationTimeStep": 0.5
+    "EquilibrationTimeStep": 0.5,
+    "EquilibrationThermostat": { "TimeConstant": 100.0 }
   },
   "Output": {
     "PrintFrequency": 1000,

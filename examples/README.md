@@ -27,7 +27,7 @@ final coordinates and the stdout report (see the
 | [kick-wf.json](kick-wf.json) | MC NVT | the same with the KickWF bond |
 | [kick-quintic.json](kick-quintic.json) | MC NVT | kick-morse with the KickQuintic potential (quintics in r^2, no square root) and the coordination switch in r^2 (`SwitchVariable` R2) |
 | [npt-methane.json](npt-methane.json) | MC NPT | Brick's liquid methane (TraPPE united atom) with tail corrections |
-| [md-nve.json](md-nve.json) | MD NVE | liquid argon, velocity Verlet |
+| [md-nve.json](md-nve.json) | MD NVE | liquid argon, velocity Verlet, the temperature set by `EquilibrationThermostat` |
 | [md-nve-wf.json](md-nve-wf.json) | MD NVE | the Wang-Frenkel potential, a separate equilibration time step |
 | [md-nve-morse.json](md-nve-morse.json) | MD NVE | a Morse fluid with the Lennard-Jones well of argon, `EquilibrationThermostat` |
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
@@ -59,8 +59,8 @@ row gives the mean over the seeds of its comparison with Brick in the
 | kick-wf | mean coordination from 0.69 to 0.72, U/N = -4280 K: as kick-morse, bonds form but none breaks |
 | kick-quintic | mean coordination from 0.70 to 0.75, U/N = -4792 K: as kick-morse, bonds form (11 reached the well) but none breaks |
 | npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [tail corrections](../README.md#tail-corrections) |
-| md-nve | T = 104.1(4) K, P = 347(16) bar, U/N = -569.0 K |
-| md-nve-wf | T = 99.4(2) K, P = 125(5) bar, U/N = -677.6 K |
+| md-nve | T = 86.4(3) K, P = 32(11) bar, U/N = -586.1 K (82.6 to 88.2 K over four seeds) |
+| md-nve-wf | T = 94.7(2) K, P = 56(5) bar, U/N = -684.1 K (83.6 to 94.7 K over four seeds) |
 | md-nve-morse | T = 84.6(2) K, P = 68(7) bar, U/N = -527.9 K |
 | md-nvt | T = 87.7(8) K, P = 67(24) bar, U/N = -583.5 K |
 | md-nvt-diffusion | T = 99.9(4) K; D(Ar) = 2.9e-9 and D(Xe) = 2.1e-9 m^2/s from the slope of the MSDs |

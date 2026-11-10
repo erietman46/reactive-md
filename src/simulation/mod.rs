@@ -125,17 +125,25 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     let nbox = ens.nbox();
     // One `output.h5` holds every box of the run that wrote it; the
     // coordinate formats need one file per box.
-    let boxes: Vec<coords::CoordinateBox> =
-        if coords::FileFormat::from_path(file) == Some(coords::FileFormat::Hdf5) {
-            crate::io::h5::read_final_state(file, nbox).unwrap_or_else(|e| panic!("{e}"))
-        } else {
-            (0..nbox)
-                .map(|b| {
-                    let path = coords::coord_file(file, b, nbox);
-                    coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"))
-                })
-                .collect()
-        };
+    let hdf5 = coords::FileFormat::from_path(file) == Some(coords::FileFormat::Hdf5);
+    let boxes: Vec<coords::CoordinateBox> = if hdf5 {
+        // A run may take fewer boxes than the file holds (the liquid box
+        // of a Gibbs run, say), but says so.
+        let held = crate::io::h5::final_state_boxes(file).unwrap_or_else(|e| panic!("{e}"));
+        if held > nbox {
+            println!(
+                "Warning RestartFile !!! {file} holds {held} boxes: the run reads {nbox} of them and leaves the rest"
+            );
+        }
+        crate::io::h5::read_final_state(file, nbox).unwrap_or_else(|e| panic!("{e}"))
+    } else {
+        (0..nbox)
+            .map(|b| {
+                let path = coords::coord_file(file, b, nbox);
+                coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"))
+            })
+            .collect()
+    };
     assert!(
         boxes.iter().any(|b| !b.names.is_empty()),
         "Error RestartFile !!! {file} holds no particle: a run needs at least one"

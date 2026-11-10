@@ -38,6 +38,21 @@ fn triple<T: Copy>(
         .collect())
 }
 
+/// The number of boxes in the `final_state` group of the `output.h5` at
+/// `path` (`box1`, `box2`, ... up to the first one missing).
+///
+/// # Errors
+///
+/// `Error Opening ... !!!` for an unreadable file.
+pub fn final_state_boxes(path: &str) -> Result<usize, String> {
+    let file = File::open(path).map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+    let mut n = 0;
+    while file.group(&format!("final_state/box{}", n + 1)).is_ok() {
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// The `final_state` of every box of the `output.h5` at `path` (one
 /// `box<k>` group per box of the run that wrote it, `k` = 1..=`nbox`).
 /// The images count the box crossings of that run; the velocities are

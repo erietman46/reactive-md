@@ -59,6 +59,22 @@ fn a_restart_from_its_own_output_h5_is_refused_and_keeps_the_file() {
 }
 
 #[test]
+fn a_one_box_run_from_a_gibbs_output_h5_warns_that_it_leaves_box_2() {
+    // Taking the first box of a Gibbs run is allowed, but not silently.
+    let gibbs = run("gibbs_to_nvt", &example("gibbs.json", &short()));
+    let dir = workdir("gibbs_to_nvt_restart");
+    std::fs::copy(gibbs.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let nvt = run_in(dir, &input(BASE, &json!({ "RestartFile": "old.h5" })));
+    assert!(
+        nvt.stdout.contains(
+            "Warning RestartFile !!! old.h5 holds 2 boxes: the run reads 1 of them and leaves the rest"
+        ),
+        "{}",
+        nvt.stdout
+    );
+}
+
+#[test]
 fn a_chained_run_continues_the_random_stream_of_one_long_run() {
     // MonteCarlo NVT without equilibration (which adjusts the move sizes,
     // and those a restart does not carry): 200 cycles, or 100 and 100

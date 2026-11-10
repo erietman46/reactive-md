@@ -65,19 +65,29 @@ impl System {
     /// Ensure fresh lists for trial displacements of at most `delta` per
     /// axis (a molecular dynamics run: for its skin): the pair list and,
     /// for a Kick potential, the coordination list. A no-op under the
-    /// `FullScan` cap; under the `Grid` cap only the grids are built.
+    /// `FullScan` cap; under the `Grid` cap only the grids are built, and
+    /// so for a Monte Carlo list whose threshold the half-box cap pressed
+    /// below one full-size move (`sqrt(3) delta`, a box barely twice
+    /// the cut-off across): almost every accepted move would rebuild it,
+    /// about a hundred times the cost of the grid walk.
     pub fn ensure_neighbor_list(&mut self, delta: f64) {
         if self.max_walk_level == WalkLevel::FullScan {
             return;
         }
         // Molecular dynamics walks only pairs: half lists.
         let half = self.md_skin.is_some();
-        let fill = self.max_walk_level == WalkLevel::List;
+        let fill = |(_, threshold): (f64, f64)| {
+            self.max_walk_level == WalkLevel::List && (half || threshold >= SQRT_3 * delta)
+        };
         let policy = self.verlet_policy(delta);
+        let fill_pairs = fill(policy);
+        let coordination = self
+            .coordination
+            .map(|pen| self.list_policy(pen.switch_cutoff, delta))
+            .map(|policy| (policy, fill(policy)));
         let lattice = Lattice::of(&self.particles, self.box_.length());
-        self.verlet.ensure(lattice, policy, half, fill);
-        if let Some(pen) = self.coordination {
-            let policy = self.list_policy(pen.switch_cutoff, delta);
+        self.verlet.ensure(lattice, policy, half, fill_pairs);
+        if let Some((policy, fill)) = coordination {
             self.verlet_coord.ensure(lattice, policy, half, fill);
         }
     }

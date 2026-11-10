@@ -80,6 +80,23 @@ fn radius_covers_cutoff_and_skin() {
 }
 
 #[test]
+fn a_list_squeezed_below_one_move_leaves_the_walk_to_the_grid() {
+    // Argon (cut-off 8.5 A), displacements of 0.5 A (sqrt(3) delta =
+    // 0.87 A): an 18.8 A short edge caps the threshold at 0.017 A, so the
+    // list is left unfilled and the grid serves; a 24 A edge leaves 1.3 A,
+    // more than one move, and the list is filled.
+    for (short, filled) in [(18.8, false), (24.0, true)] {
+        let mut ens = ensemble(&[argon()], &[&[40]], 60.0, 87.3, 42);
+        let sys = &mut ens.systems[0];
+        sys.set_box_length([short, short, 60.0]);
+        sys.ensure_neighbor_list(0.5);
+        assert_eq!(sys.verlet.filled(), filled, "short edge {short}");
+        assert_eq!(sys.verlet.valid, filled);
+        assert!(sys.verlet.grid_valid, "short edge {short}");
+    }
+}
+
+#[test]
 fn the_input_skin_is_a_lower_bound_of_the_monte_carlo_skin() {
     // Argon (cut-off 8.5 A) in a 60 A box, displacements of 0.5 A: the
     // policy's own skin is 7 sqrt(3) 0.5 = 6.06 A. A smaller input skin

@@ -641,7 +641,7 @@
       "additionalProperties": false
     },
     "NemdInput": {
-      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,\n`eHEX` or `eHEX/a`.",
+      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along `GradientAxis`, slab 0 the source and\nslab `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,\n`MullerPlatheThermal`, `eHEX` or `eHEX/a`.",
       "type": "object",
       "properties": {
         "GradientAxis": {
@@ -1147,7 +1147,7 @@
           ]
         },
         "Nemd": {
-          "description": "Reverse non-equilibrium molecular dynamics in the production of\nthis box (MolecularDynamics, NVE): the shear viscosity\n(Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.",
+          "description": "Reverse non-equilibrium molecular dynamics in this box\n(MolecularDynamics, NVE; driven in the equilibration too, which\nbuilds the steady state): the shear viscosity (`MullerPlathe`) or\nthe thermal conductivity (`MullerPlatheThermal`, `eHEX`, `eHEX/a`).\nAbsent: none.",
           "anyOf": [
             {
               "$ref": "#/$defs/NemdInput"
@@ -1216,7 +1216,7 @@
       "type": "object",
       "properties": {
         "File": {
-          "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
+          "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; one file per box\nwith `_1`/`_2` appended in the Gibbs ensemble). Default\n`traject.xyz`.",
           "type": "string",
           "default": "traject.xyz"
         },

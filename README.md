@@ -221,8 +221,8 @@ cuboid box; the shortest edge at least twice the cut-off; the volume
 changes scale all three alike), `ExternalPressure` (in Pascal, default
 0; only with the `VolumeChange` of its box: in Gibbs the total volume
 is fixed and the boxes reach equal pressure) and `Nemd` (reverse
-non-equilibrium molecular dynamics in the production of the box, NVE;
-see [NEMD](#nemd)).
+non-equilibrium molecular dynamics in the box, NVE, driven in the
+equilibration too; see [NEMD](#nemd)).
 
 ### The components
 
@@ -553,13 +553,13 @@ a state:                  attrs: box_length_A [x, y, z], particles; per particle
                           (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 ```
 
-The input record holds the settings the run uses and nothing else: the
-input with the seed it used, every applied default filled in, and the
-settings it does not use dropped - the moves and the pressure of
-another ensemble, the switched-off samplers with their frequencies and
-files, the restart file of a run built from scratch. A setting absent
-from the record played no part in the run; the record reproduces it:
-write the `json` attribute of `initial_state` to a file and run it.
+The input record holds the settings the run uses: the input with the
+seed it used and the defaults it applied filled in (a switch left at
+`false`, such as `TailCorrections`, stays out, as do the samplers and
+outputs left off). A setting the run would not use, such as the moves or
+the pressure of another ensemble, stops the run at the start, so the
+record holds nothing that played no part in the run. It reproduces the
+run: write the `json` attribute of `initial_state` to a file and run it.
 
 The row tables and the movie stay open during the run behind buffers;
 `output.h5` is created at the start and grows in batches, so a long run
@@ -719,7 +719,7 @@ README as its front page.
 src/
 ├── lib.rs             the crate root: the module table, the lints, this README as the cargo doc front page
 ├── main.rs            the binary: input.json -> simulation::run
-├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout
+├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
 ├── potentials/        one module per potential: parameters + precomputed kernel
@@ -736,6 +736,7 @@ tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs
 examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
+kick-dimer-sampling.md the Kick monomer and dimer samplers (`Sampling.KickStates`)
 kick-potential.html    the Kick potential and its input keys, interactive (open in a browser): tune the dimerisation, KickSum
 BUGGS.md               the audit of the MC and MD code (November 2026) and what became of each item
 .vscode/settings.json  input.schema.json for input.json and examples/*.json in the editor
@@ -859,5 +860,3 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
 - The NPT barostat of molecular dynamics.
 - NEMD: the mass-weighted heat exchange of molecules (needs the bonded
   molecules above), and block error bars of the transport coefficients.
-- The neighbor-list skin of the hybrid move: it follows the largest
-  drift of one time step seen so far and never shrinks.

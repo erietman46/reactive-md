@@ -509,8 +509,9 @@ pub struct TrajectoryInput {
     /// One frame every this many cycles of each stage. Default 1.
     #[serde(default = "one")]
     pub frequency: usize,
-    /// The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by
-    /// side). Default `traject.xyz`.
+    /// The movie file (`.xyz`, `.extxyz` or `.pdb`; one file per box
+    /// with `_1`/`_2` appended in the Gibbs ensemble). Default
+    /// `traject.xyz`.
     #[serde(default = "trajectory_file")]
     pub file: String,
     /// Unwrapped positions (position + L * image) in the movie file, so
@@ -521,9 +522,9 @@ pub struct TrajectoryInput {
 }
 
 /// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
-/// `NumberOfSlabs` slabs along z, slab 0 the source and slab
-/// `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,
-/// `eHEX` or `eHEX/a`.
+/// `NumberOfSlabs` slabs along `GradientAxis`, slab 0 the source and
+/// slab `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,
+/// `MullerPlatheThermal`, `eHEX` or `eHEX/a`.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct NemdInput {
@@ -716,9 +717,11 @@ pub struct SystemInput {
     /// The volume change of this box (NPT only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_change: Option<VolumeChangeInput>,
-    /// Reverse non-equilibrium molecular dynamics in the production of
-    /// this box (MolecularDynamics, NVE): the shear viscosity
-    /// (Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.
+    /// Reverse non-equilibrium molecular dynamics in this box
+    /// (MolecularDynamics, NVE; driven in the equilibration too, which
+    /// builds the steady state): the shear viscosity (`MullerPlathe`) or
+    /// the thermal conductivity (`MullerPlatheThermal`, `eHEX`, `eHEX/a`).
+    /// Absent: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nemd: Option<NemdInput>,
 }

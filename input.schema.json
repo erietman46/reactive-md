@@ -431,7 +431,7 @@
           "default": "OrderN"
         },
         "Diffusion": {
-          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 by the Hard and StableStates methods (the\n`kick_diffusion` table); molecular dynamics only. Default false.",
+          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 by the Hard and StableStates methods (the\n`kick_diffusion` table); molecular dynamics without `Nemd` only.\nDefault false.",
           "type": "boolean",
           "default": false
         },
@@ -1009,7 +1009,7 @@
           ]
         },
         "Diffusion": {
-          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only.",
+          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only.",
           "anyOf": [
             {
               "$ref": "#/$defs/DiffusionInput"

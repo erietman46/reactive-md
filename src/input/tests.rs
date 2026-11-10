@@ -1057,6 +1057,33 @@ fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
 }
 
 #[test]
+fn diffusion_is_refused_with_nemd() {
+    let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
+    settings(&md_with(nemd));
+    expect_error(
+        &with(&md_with(nemd), r#"{ "Sampling": { "Diffusion": {} } }"#),
+        "Error Diffusion !!! Not with Nemd",
+    );
+    let kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let kick_nemd = serde_json::json!({
+        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+        "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"],
+                       "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ],
+        "Sampling": { "KickStates": { "Methods": ["Hard"], "Diffusion": true } }
+    });
+    let mut input = kick.clone();
+    for (key, value) in kick_nemd.as_object().unwrap() {
+        input[key] = value.clone();
+    }
+    expect_error(
+        &input.to_string(),
+        "Error KickStates.Diffusion !!! Not with Nemd",
+    );
+}
+
+#[test]
 fn kick_states_are_checked() {
     let kick = include_str!("../../examples/kick-morse.json");
     let s = settings(&with(kick, r#"{ "Sampling": { "KickStates": {} } }"#));

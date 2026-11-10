@@ -336,7 +336,7 @@ pub struct SamplingInput {
     pub density_histogram: Option<FrequencyInput>,
     /// The mean squared displacements of self-diffusion and of the
     /// Onsager coefficients of box 1 with the order-n algorithm (the
-    /// `diffusion` table); molecular dynamics only.
+    /// `diffusion` table); molecular dynamics without `Nemd` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffusion: Option<DiffusionInput>,
     /// The monomers and dimers of a Kick potential in every box (the
@@ -381,7 +381,8 @@ pub struct KickStatesInput {
     pub lifetime: bool,
     /// The state-gated mean squared displacements of the monomers and
     /// dimers of box 1 by the Hard and StableStates methods (the
-    /// `kick_diffusion` table); molecular dynamics only. Default false.
+    /// `kick_diffusion` table); molecular dynamics without `Nemd` only.
+    /// Default false.
     #[serde(default)]
     pub diffusion: bool,
     /// The time origins and lags of the time correlations: `OrderN`
@@ -1194,6 +1195,15 @@ impl SimulationInput {
                 "Error Widom !!! Needs a fixed temperature (MonteCarlo or NVT molecular dynamics): an NVE run, and so every NEMD run, sits at its own temperature, not at the ExternalTemperature Widom weighs with"
                     .to_string(),
             );
+        }
+        if self.systems.iter().any(|s| s.nemd.is_some()) {
+            let why = "Not with Nemd: the displacements hold the imposed flow or span the temperature gradient, so their slope is not the diffusion coefficient of one state point";
+            if sampling.diffusion.is_some() {
+                return Err(format!("Error Diffusion !!! {why}"));
+            }
+            if sampling.kick_states.as_ref().is_some_and(|k| k.diffusion) {
+                return Err(format!("Error KickStates.Diffusion !!! {why}"));
+            }
         }
         if let Some(diffusion) = sampling.diffusion {
             if !self.is_md() {

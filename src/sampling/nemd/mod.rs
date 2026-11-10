@@ -11,6 +11,14 @@
 //!   `MomentumComponent` (default), any axis but the gradient's. The
 //!   imposed momentum flux `J = P / (2 A t)` (`A` the cross-section
 //!   across the gradient) builds a vx(z) profile; `eta = J / |dvx/dz|`.
+//! - **Thermal conductivity, Müller-Plathe** (`muller_plathe.rs`; LAMMPS
+//!   `fix thermal/conductivity`): every `ExchangeFrequency` time steps
+//!   the hottest particle of slab `N/2` and the coldest of slab 0
+//!   exchange their velocities, so slab 0 heats and slab `N/2` cools;
+//!   `kappa = J / |dT/dz|` with the moved kinetic energy as the flux.
+//!   Both swaps shift the shadow energy of velocity Verlet: logged per
+//!   swap, given back with `ShadowEnergyCorrection`, or cancelled on
+//!   average by `SwapPlacement` `Staggered`.
 //! - **Thermal conductivity, eHEX** (`ehex.rs`; Wirnsberger et al.,
 //!   J. Chem. Phys. 143, 124104, 2015): every time step the velocities
 //!   of slab 0 are scaled about their centre of mass to add `HeatRate *
@@ -22,7 +30,8 @@
 //!   (3 n)`. The imposed heat flux `J = HeatRate / (2 A)` builds a T(z)
 //!   profile; `kappa = J / |dT/dz|`.
 //!
-//! Both conserve the total energy and momentum: the mean temperature is
+//! Every method keeps the total energy (the swaps up to the drift of the
+//! shadow energy above) and the momentum: the mean temperature is
 //! the one the run brings into the production (`EquilibrationThermostat`
 //! sets it in the equilibration with the SVR thermostat). The method acts in every cycle: the
 //! equilibration builds the steady state, the production measures it;

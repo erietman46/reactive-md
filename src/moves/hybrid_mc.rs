@@ -11,8 +11,10 @@
 //! energy change. The velocities are drawn fresh every trial, so the
 //! proposal is symmetric and the rule is plain Metropolis. A
 //! rejection puts the positions, the images and the running energy
-//! back; the neighbor lists follow the trajectory, and a rejection
-//! undoes them with a rebuild. The box does not change during the
+//! back; the neighbor lists follow the trajectory, and after a
+//! rejection the drift of the restored positions is measured anew, so
+//! a list is rebuilt only once that drift spends the skin. The box does
+//! not change during the
 //! move, so the NPT and Gibbs acceptance factors reduce to the NVT
 //! one and the move runs in every ensemble.
 

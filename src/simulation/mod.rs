@@ -416,7 +416,7 @@ impl Dynamics {
     ///
     /// # Panics
     ///
-    /// On NEMD in a box not elongated along z (see
+    /// On NEMD in a box not elongated along `Nemd.GradientAxis` (see
     /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
     /// restart file; on eHEX with too few particles in its source or sink
     /// slab (see [`Nemd::check_slabs`]); on an input without its

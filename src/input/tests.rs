@@ -928,7 +928,7 @@ fn the_hybrid_move_runs_when_its_block_is_present() {
 
 #[test]
 fn example_inputs_validate() {
-    // Every input under examples/, the FORTRAN comparison inputs included.
+    // Every input under examples/.
     fn inputs(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

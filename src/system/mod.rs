@@ -44,7 +44,7 @@ pub struct System {
     pub id: usize,
     /// The box edges.
     pub box_: SimulationBox,
-    /// The whole particles, with their forces (refreshed by
+    /// The particles, with their forces (refreshed by
     /// [`System::compute_forces`](crate::energy::forces) once per time
     /// step of molecular dynamics and of the hybrid move; none in a
     /// Monte Carlo run without hybrid moves).
@@ -70,7 +70,7 @@ pub struct System {
     /// The coordination penalty of a Kick component (`None` otherwise).
     pub coordination: Option<CoordinationPenalty>,
     /// The coordination virial of the committed counts, refreshed once
-    /// per cycle.
+    /// per observed cycle and at the end of the run.
     pub vcoord: f64,
     /// The particles whose trial coordination the move in progress set.
     pub cn_touched: Vec<usize>,
@@ -226,15 +226,15 @@ impl System {
     }
 
     /// Set the box edges to `length`: the box and the store, whose
-    /// lattice points stay, so the whole particles scale with the box.
+    /// lattice points stay, so the particles scale with the box.
     pub fn set_box_length(&mut self, length: [f64; 3]) {
         self.box_.set_length(length);
         self.particles.set_box(length);
     }
 
     /// Scale the box to `volume` and the positions with it, keeping the
-    /// shape (every edge scales by the same factor; the whole particles
-    /// keep their lattice points); returns the linear scale and the state
+    /// shape (every edge scales by the same factor; the particles keep
+    /// their lattice points); returns the linear scale and the state
     /// before, for [`System::restore`].
     ///
     /// # Panics

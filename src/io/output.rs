@@ -41,6 +41,8 @@
 //!                           y_A z_A image_x image_y image_z species
 //!   final_state/box<k>      a state: the boxes the equilibration ends in
 //! production                the same, without final_state
+//!   coordination            Kick: the running and the recounted coordination
+//!                           number per particle
 //! final_state               attrs: random_state (the generator state, JSON:
 //!                           the stream a restart continues),
 //!                           gibbs_volume_change_max_step_A3

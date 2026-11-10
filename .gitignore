@@ -1,11 +1,11 @@
 /target
 .envrc
-.vscode
+.vscode/*
+!.vscode/settings.json
 
-# Simulation outputs (the Rust code writes lowercase names)
+# Simulation outputs
 *.equilibration.csv
 *.production.csv
-widom.csv
 *.h5
 flamegraph.svg
 traject.*

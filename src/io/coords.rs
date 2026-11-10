@@ -3,7 +3,8 @@
 //! the `final_state` group of the `output.h5` of a previous run
 //! (`io::h5`). Every file holds one box (its edges in the XYZ `Lattice`
 //! entry or the PDB `CRYST1` record); the Gibbs ensemble writes one
-//! file per box (`coordold_1.xyz`, `coordold_2.xyz`). The atom names
+//! file per box (`coordnew_1.xyz`, `coordnew_2.xyz`; a restart reads
+//! `coordold_1.xyz`, `coordold_2.xyz` alike). The atom names
 //! are the component names.
 
 use std::path::Path;

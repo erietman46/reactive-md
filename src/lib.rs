@@ -2,7 +2,7 @@
 //! and NVE and NVT molecular dynamics: a Rust port of the FORTRAN code of
 //! Smit and Vlugt (each file header names the FORTRAN source it ports; the
 //! sources left the repository in November 2026, see the README), with the
-//! MT19937 random numbers of `rand_mt`.
+//! MT19937 random numbers of `rand_mt` by default (`RandomGenerator`).
 //!
 //! | Module         | Concern                                                    |
 //! |----------------|------------------------------------------------------------|
@@ -15,7 +15,7 @@
 //! | `energy`       | the energies of one particle and of a box, the forces (MD) |
 //! | `md`           | molecular dynamics: the NVE velocity-Verlet step, the SVR thermostat (NVT), the kinetic quantities |
 //! | `moves`        | the trial moves (with the hybrid MC/MD move), the Metropolis test |
-//! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms; `emd`: the order-n diffusion MSDs; `nemd`: reverse NEMD (Müller-Plathe viscosity, eHEX thermal conductivity) |
+//! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms; `emd`: the order-n diffusion MSDs; `nemd`: reverse NEMD (Müller-Plathe viscosity and thermal conductivity, eHEX and eHEX/a); `kick`: the Kick monomer and dimer samplers |
 //! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |
 //! | `random`       | random integers, uniform and Gaussian draws                |
 //! | `units`        | the unit system and its conversions                        |

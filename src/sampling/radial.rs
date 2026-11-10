@@ -29,7 +29,7 @@ pub struct Radial {
     inv_bin: f64,
     /// Every pair counts 2 in its bin (`Gg`).
     hist: Vec<f64>,
-    /// The sum over the samples of the weight times `N (N - 1) / V`, the
+    /// The sum over the samples of `N (N - 1) / V`, the
     /// ideal-gas pair density of the sampled box: the normalization that
     /// holds as N and V change (NPT, Gibbs).
     norm: f64,

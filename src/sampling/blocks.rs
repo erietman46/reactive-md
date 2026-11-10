@@ -1,10 +1,11 @@
 //! Block averages (as in RASPA3): the samples of a stage split into
-//! [`NUMBER_OF_BLOCKS`] consecutive blocks of equal size, the spread of
+//! [`NUMBER_OF_BLOCKS`] consecutive blocks of nearly equal size (see
+//! `MAX_BINS`), the spread of
 //! the block values giving the uncertainty of the mean.
 //!
 //! The blocks are formed at the end from the samples the stage
 //! completed, so a run stopped early (a signal, a failed cycle) still
-//! has its samples in equal blocks. The samples are summed into at most
+//! has its samples in nearly equal blocks. The samples are summed into at most
 //! `MAX_BINS` bins of equal width; when the bins are full, neighbouring
 //! pairs merge and the width doubles, so the memory stays bounded
 //! however long the stage runs.

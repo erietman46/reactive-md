@@ -2,7 +2,8 @@
 //! Monte Carlo and molecular dynamics alike, since they only look at the
 //! configuration; [`mc`] holds those of Monte Carlo runs only, [`nemd`]
 //! and [`emd`] the non-equilibrium and equilibrium molecular dynamics
-//! methods. Every sampler is built at the start of its stage and is a
+//! methods, [`kick`] the monomer and dimer samplers of the Kick
+//! potentials. Every sampler is built at the start of its stage and is a
 //! [`Sampler`]: `sample` once every `Frequency` cycles of its stage (its
 //! block of `Sampling`, default every cycle), `tables` at the end - a
 //! `mean` and a `std` row per box (averages, Widom: the block averages

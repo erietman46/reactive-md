@@ -521,7 +521,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 
 The averages and the chemical potentials are block averages (as in
 RASPA3): the samples a stage completed split into 5 consecutive blocks
-of equal size; `mean` is the average over the stage and `std` its
+of nearly equal size (within one part in 20); `mean` is the average over the stage and `std` its
 standard error, the standard deviation of the 5 block values over
 `sqrt(5)` (the chemical potentials per block from that block's
 insertions). The blocks form at the end from the samples taken, so a

@@ -19,7 +19,7 @@ use super::simulation_box::{
 use crate::units;
 use std::ops::{Deref, DerefMut};
 
-/// The whole particles of a box and their forces, one array per property
+/// The particles of a box and their forces, one array per property
 /// (all of one length, except `forces`), and the box edges the positions
 /// are fractions of.
 #[derive(Debug, Clone, PartialEq)]

@@ -239,7 +239,7 @@ equilibration too; see [NEMD](#nemd)).
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
-| `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; `Epsilon (e^(-2 beta (r - r_min)) - 2 e^(-beta (r - r_min)))`, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
+| `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; $\epsilon \left(e^{-2\beta (r - r_\text{min})} - 2 e^{-\beta (r - r_\text{min})}\right)$, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
 | `KickQuintic` | as `KickMorse`, without `BondBeta` and `BarrierCurvature` (its curvatures follow from the energies) |
@@ -250,13 +250,17 @@ With `TailCorrections` every Lennard-Jones pair is cut at its cut-off
 without the shift, and each box adds the pairs beyond it as a uniform
 fluid (Brick `energy_correction.f`):
 
-```text
-U_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 U_ij(r) dr        = sum_ij N_i N_j / V  2 pi [a / (9 rc^9) - b / (3 rc^3)]
-W_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 (-r dU_ij/dr) dr  = sum_ij N_i N_j / V  2 pi [4 a / (3 rc^9) - 2 b / rc^3]
+```math
+\begin{aligned}
+U_\text{tail} &= \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \int_{r_c}^{\infty} r^2\, U_{ij}(r)\, \mathrm{d}r
+  = \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \left[\frac{a}{9 r_c^9} - \frac{b}{3 r_c^3}\right] \\
+W_\text{tail} &= \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \int_{r_c}^{\infty} r^2 \left(-r\, \frac{\mathrm{d}U_{ij}}{\mathrm{d}r}\right) \mathrm{d}r
+  = \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \left[\frac{4a}{3 r_c^9} - \frac{2b}{r_c^3}\right]
+\end{aligned}
 ```
 
-with `a = 4 eps sigma^12`, `b = 4 eps sigma^6` per species pair; the
-pressure gets `W_tail / (3V)`. The tails are part of the running energy
+with $a = 4\epsilon\sigma^{12}$ and $b = 4\epsilon\sigma^6$ per species pair; the
+pressure gets $W_\text{tail}/(3V)$. The tails are part of the running energy
 and virial (and the full-scan check): every move that changes a volume
 or a count adds the change of the tails to its energy change - the
 volume changes, the Gibbs swaps and the Widom insertions.
@@ -278,20 +282,40 @@ plus a coordination penalty that allows one bond per particle. The bond
 well is Morse (`KickMorse`) or Wang-Frenkel (`KickWF`), joined by quintic
 Hermite segments in `r` whose barrier curvature `BarrierCurvature`
 defaults to the middle of the range that keeps both segments monotonic;
-or (`KickQuintic`) a core `-BondDepth + A ((BondDistance/r)^6 - 1)^2`
-joined by quintics in `r^2` whose curvatures follow from the energies,
+or (`KickQuintic`) a core $-\epsilon_b + A \left((r_b/r)^6 - 1\right)^2$ ($\epsilon_b$ = `BondDepth`,
+$r_b$ = `BondDistance`) joined by quintics in $r^2$ whose curvatures follow from the energies,
 which needs no square root. Every pair part combines with every
 penalty:
 
-```text
-n_i = sum_{j != i} s(r_ij),   s = 1 - t^3 (10 - 15 t + 6 t^2), t clamped to [0, 1]: 1 below SwitchCutoff - SwitchWidth, 0 beyond SwitchCutoff
-t   = (r - SwitchCutoff)/SwitchWidth + 1                 SwitchVariable R
-t   = (r^2 - r_in^2)/(SwitchCutoff^2 - r_in^2)           SwitchVariable R2 (no square root), r_in = SwitchCutoff - SwitchWidth
-E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   x = n - 1,   delta = PenaltyWidth
-P   = x^2 (1 + tanh(x/delta)) / 2                       PenaltyGate Tanh
-P   = x^2 S(y), y = x/delta clamped to [0, 1]           PenaltyGate Smoothstep (S the smoothstep above): 0 up to n = 1, x^2 from 1 + delta
-P   = max(x, 0)^3 / (max(x, 0) + delta)                 PenaltyGate CubicHinge: 0 up to n = 1
+```math
+n_i = \sum_{j \neq i} s(r_{ij}), \qquad
+s(r) = 1 - S(t), \qquad
+S(y) = y^3 \left(10 - 15 y + 6 y^2\right), \qquad
+t \text{ clamped to } [0, 1]
 ```
+
+```math
+t = \begin{cases}
+  \dfrac{r - r_s}{w} + 1 & \texttt{SwitchVariable} = \texttt{R} \\[2ex]
+  \dfrac{r^2 - r_\text{in}^2}{r_s^2 - r_\text{in}^2}, \quad r_\text{in} = r_s - w & \texttt{SwitchVariable} = \texttt{R2} \text{ (no square root)}
+\end{cases}
+```
+
+```math
+E_c = \lambda \sum_i \left[P(n_i) - P(0)\right], \qquad x = n - 1
+```
+
+```math
+P(n) = \begin{cases}
+  \tfrac{1}{2}\, x^2 \left(1 + \tanh(x/\delta)\right) & \texttt{PenaltyGate} = \texttt{Tanh} \\[1ex]
+  x^2\, S(y), \quad y = x/\delta \text{ clamped to } [0, 1] & \texttt{Smoothstep}\text{: 0 up to } n = 1,\ x^2 \text{ from } n = 1 + \delta \\[1ex]
+  \dfrac{\max(x, 0)^3}{\max(x, 0) + \delta} & \texttt{CubicHinge}\text{: 0 up to } n = 1
+\end{cases}
+```
+
+with $r_s$ = `SwitchCutoff`, $w$ = `SwitchWidth`, $\lambda$ =
+`CoordinationStrength` and $\delta$ = `PenaltyWidth`: $s = 1$ below
+$r_s - w$ and $s = 0$ beyond $r_s$.
 
 Only what cannot be built is refused (the extrema out of order, a
 cut-off not beyond `Sigma`, a `SwitchCutoff` beyond `Cutoff`,
@@ -334,52 +358,52 @@ box. Exactly one method block:
 - **Müller-Plathe** (Phys. Rev. E 59, 4894, 1999): every
   `ExchangeFrequency` steps the particle of the source with the largest
   positive vx and the particle of the sink with the most negative vx
-  exchange x momentum as an elastic collision, `v' = 2 v_cm - v` (exact
-  for unequal masses). `eta = J / |dvx/dz|` with the momentum flux
-  `J = P / (2 A t)` (P the momentum moved, A = Lx Ly). Written for the
+  exchange x momentum as an elastic collision, $v' = 2 v_\text{cm} - v$ (exact
+  for unequal masses). $\eta = J / \lvert \partial v_x / \partial z \rvert$ with the momentum flux
+  $J = P / (2 A t)$ ($P$ the momentum moved, $A = L_x L_y$). Written for the
   defaults: x is `MomentumComponent` and z the `GradientAxis`, A the
   cross-section across it; the profile column is `velocity_<c>_A_per_fs`
   of the component and the slab position `<axis>_A`.
 - **Müller-Plathe thermal** (J. Chem. Phys. 106, 6082, 1997): every
   `ExchangeFrequency` steps the particle of the sink with the largest
   kinetic energy and the particle of the source with the smallest collide
-  elastically, `v' = 2 v_cm - v` in all three components (a swap of the
+  elastically, $v' = 2 v_\text{cm} - v$ in all three components (a swap of the
   two velocities for equal masses), as LAMMPS `fix thermal/conductivity`
   with its slabs mirrored: the source (slab 0) turns hot as with eHEX.
-  `kappa = J / |dT/dz|` with `J = E / (2 A t)` (E the kinetic energy
-  moved); the slab temperature `2 K / (3n)`, as eHEX/a.
-- **The shadow energy of the swaps.** Velocity Verlet conserves `H_s = H
-  + h^2/12 Q - h^2/24 sum F^2/m`, `Q = sum_ik v_i . grad_i grad_k U .
-  v_k`, not `H`. A swap keeps `H` but changes `Q`, so it moves `H_s` and
-  `H` follows: a linear energy drift of long NVE runs (LAMMPS alike).
+  $\kappa = J / \lvert \partial T / \partial z \rvert$ with $J = E / (2 A t)$ ($E$ the kinetic energy
+  moved); the slab temperature $2K / (3n)$, as eHEX/a.
+- **The shadow energy of the swaps.** Velocity Verlet conserves
+  $H_s = H + \frac{h^2}{12} Q - \frac{h^2}{24} \sum_i F_i^2 / m_i$ with
+  $Q = \sum_{ik} \mathbf{v}_i \cdot \nabla_i \nabla_k U \cdot \mathbf{v}_k$, not $H$. A swap keeps $H$ but changes $Q$, so it moves $H_s$ and
+  $H$ follows: a linear energy drift of long NVE runs (LAMMPS alike).
   Both Müller-Plathe methods report the summed change per particle
   (`swap_shadow_energy_change_K_per_particle`); `ShadowEnergyCorrection`
   gives it back after every swap. A swap in the middle of the drift
   (`SwapPlacement`) sees velocity Verlet as drift-kick-drift, whose
-  shadow Hamiltonian carries `-h^2/24 Q`: it moves `H_s` the other way by
+  shadow Hamiltonian carries $-\frac{h^2}{24} Q$: it moves $H_s$ the other way by
   half as much, so `Staggered` (one swap at the end, two in the middle)
-  leaves no mean drift without any extra work. The change of `Q` is
+  leaves no mean drift without any extra work. The change of $Q$ is
   summed over the pairs of the two swapped particles with the pair
   potential alone (a coordination penalty is left out), one pass over
   the particles per swap; `Staggered` needs no curvature at all.
 - **eHEX and eHEX/a** (Wirnsberger, Frenkel and Dellago, J. Chem.
   Phys. 143, 124104, 2015; arXiv:1507.07081): every step the velocities
-  of the source are scaled about their centre of mass to add `dQ =
-  HeatRate dt`, those of the sink to remove it (`v -> v_cm + xi (v -
-  v_cm)`, `xi^2 = 1 + dQ / K_rel`, Eqs. 2-3), followed by the position
-  correction `r -= dt^3 eps` (Eq. 20) that removes the energy drift of
-  plain HEX. `kappa = J / |dT/dz|` with `J = HeatRate / (2 A)`. The two
+  of the source are scaled about their centre of mass to add
+  $\mathrm{d}Q = \dot{Q}\, \mathrm{d}t$ ($\dot{Q}$ = `HeatRate`), those of the sink to remove it
+  ($v \to v_\text{cm} + \xi (v - v_\text{cm})$, $\xi^2 = 1 + \mathrm{d}Q / K_\text{rel}$, Eqs. 2-3), followed by the position
+  correction $r \leftarrow r - \mathrm{d}t^3\, \varepsilon$ (Eq. 20) that removes the energy drift of
+  plain HEX. $\kappa = J / \lvert \partial T / \partial z \rvert$ with $J = \dot{Q} / (2 A)$. The two
   versions differ in when the heat is added and in the slab
   temperature:
 
   | | paper eHEX (Eq. 19) | paper eHEX/a | LAMMPS `fix ehex` | ours `eHEX` | ours `eHEX/a` |
   |---|---|---|---|---|---|
-  | heat before the integration (19a) | `dQ/2` | none | none | `dQ/2` | none |
-  | heat after the integration (19f) | `dQ/2` | `dQ` | `dQ` (`end_of_step`) | `dQ/2` | `dQ` |
+  | heat before the integration (19a) | $\mathrm{d}Q/2$ | none | none | $\mathrm{d}Q/2$ | none |
+  | heat after the integration (19f) | $\mathrm{d}Q/2$ | $\mathrm{d}Q$ | $\mathrm{d}Q$ (`end_of_step`) | $\mathrm{d}Q/2$ | $\mathrm{d}Q$ |
   | position correction (19g, full rate) | yes | yes | yes (`hex` keyword: off) | yes | yes |
-  | kinetic energy the rescale scales | `K_rel` | `K_rel` | `K_rel` (`Kr`) | `K_rel` | `K_rel` |
-  | slab temperature | Eq. 7: `2 K_rel / (3n - 3)` | Eq. 7 | none: the user's `compute` (`ke/atom` averaged by `ave/chunk` gives `2 K / (3n)`) | Eq. 7 | `2 K / (3n)` |
-  | box temperature | - | - | `3N - 3` (`thermo temp`) | `3N - 3` | `3N - 3` |
+  | kinetic energy the rescale scales | $K_\text{rel}$ | $K_\text{rel}$ | $K_\text{rel}$ (`Kr`) | $K_\text{rel}$ | $K_\text{rel}$ |
+  | slab temperature | Eq. 7: $2 K_\text{rel} / (3n - 3)$ | Eq. 7 | none: the user's `compute` (`ke/atom` averaged by `ave/chunk` gives $2K / (3n)$) | Eq. 7 | $2K / (3n)$ |
+  | box temperature | - | - | $3N - 3$ (`thermo temp`) | $3N - 3$ | $3N - 3$ |
 
   `K_rel` is the kinetic energy relative to the slab's centre of mass
   at each step (its `3n - 3` degrees of freedom), `K` all of it. Every
@@ -403,7 +427,7 @@ momentum, so the mean temperature is the one the production starts
 with: set it with `MolecularDynamics.EquilibrationThermostat`. That
 thermostat holds the lab-frame kinetic energy, flow included, so with
 `MullerPlathe` the thermal part, and the production, starts colder by
-`m <u_x^2> / (3 kB)` (argon with a linear profile: 0.2 K at a peak flow
+$m \langle u_x^2 \rangle / (3 k_\mathrm{B})$ (argon with a linear profile: 0.2 K at a peak flow
 of 20 m/s, 1.3 K at 50 m/s, 5.3 K at 100 m/s); the thermal methods drive
 no flow. The
 gradient is a least-squares line through each half of the box without
@@ -411,7 +435,7 @@ the source and sink slabs (and without a slab that stayed empty all run,
 NaN in `nemd_profile`), the mean of the two magnitudes. Each method
 samples only its own profile. `MullerPlathe`: vx, the mass-weighted
 (barycentric) velocity of a slab. The three thermal methods: T, the
-slab's kinetic temperature summed over the steps, `2 sum K / sum dof` -
+slab's kinetic temperature summed over the steps, $2 \sum K / \sum n_\text{dof}$ -
 with `eHEX` the
 paper's Eq. 7 (the kinetic energy relative to the slab's centre of mass
 at each step, `3n - 3` degrees of freedom), exact also with the total
@@ -480,7 +504,7 @@ takes its defaults); the averages always run:
 | Block | Default | Output |
 |-------|---------|--------|
 | `Averages` | always, 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
-| `Widom` | off, 1 | `widom`: the chemical potential per component with the weights of Brick-CFCMC (an insertion weighs `exp(-beta dU)`, every sample 1), `mu = mu_ideal + mu_excess`, `mu_ideal = kT ln <N/V>` and `mu_excess = -kT ln <exp(-beta dU)>` (zero for an ideal gas); this split is a convention: the textbook form (Frenkel and Smit) `mu = -kT ln <V/(N+1) exp(-beta dU)>` averages the volume and the weight together and differs by about `kT/N` per box (from `N` against `N+1`, and in NPT and Gibbs also from the fluctuating volume and particle number), so the two agree within the error bar for hundreds of particles but may differ by a few 0.01 kT in a vapour box of about 50; a box that never holds the component has `mu_ideal = mu = -inf`; every component needs a particle in the run; MonteCarlo or NVT molecular dynamics only (an NVE or NEMD run sits at its own temperature, not at `ExternalTemperature`) |
+| `Widom` | off, 1 | `widom`: the chemical potential per component with the weights of Brick-CFCMC (an insertion weighs $e^{-\beta \Delta U}$, every sample 1), $\mu = \mu_\text{ideal} + \mu_\text{excess}$, $\mu_\text{ideal} = kT \ln \langle N/V \rangle$ and $\mu_\text{excess} = -kT \ln \langle e^{-\beta \Delta U} \rangle$ (zero for an ideal gas); this split is a convention: the textbook form (Frenkel and Smit) $\mu = -kT \ln \langle \frac{V}{N+1} e^{-\beta \Delta U} \rangle$ averages the volume and the weight together and differs by about $kT/N$ per box (from $N$ against $N+1$, and in NPT and Gibbs also from the fluctuating volume and particle number), so the two agree within the error bar for hundreds of particles but may differ by a few 0.01 kT in a vapour box of about 50; a box that never holds the component has $\mu_\text{ideal} = \mu = -\infty$; every component needs a particle in the run; MonteCarlo or NVT molecular dynamics only (an NVE or NEMD run sits at its own temperature, not at `ExternalTemperature`) |
 | `Radial` | off, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
 | `RadialLong` | off, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `DensityHistogram` | off, 1 | `density_histogram` of every box (NPT, Gibbs) |
@@ -524,7 +548,7 @@ The averages and the chemical potentials are block averages (as in
 RASPA3): the samples a stage completed split into 5 consecutive blocks
 of nearly equal size (within one part in 20); `mean` is the average over the stage and `std` its
 standard error, the standard deviation of the 5 block values over
-`sqrt(5)` (the chemical potentials per block from that block's
+$\sqrt{5}$ (the chemical potentials per block from that block's
 insertions). The blocks form at the end from the samples taken, so a
 run that stops early, by a signal or a failed cycle, still reports its
 completed cycles in 5 blocks with their uncertainty.
@@ -580,7 +604,7 @@ kinetic energy the SVR thermostat removed since the start of the run
 (LAMMPS `econserve`): it is the total energy in NVE and stays put in NVT
 as well, so its drift is the error of the integration in either
 ensemble. An averages column per particle is the summed box total over
-the summed particle count, `<E> / <N>`.
+the summed particle count, $\langle E \rangle / \langle N \rangle$.
 
 The stdout report has the sections:
 
@@ -619,15 +643,15 @@ and the sections of the stages it reached.
 
 ## Units
 
-RASPA3 units: Angstrom, amu, Kelvin; energies in Kelvin (`E / kB`), so
-the Metropolis factor is `exp(-dU / T)`. Pressures are Pascal outside
-and `Kelvin / Angstrom^3` inside, where `P V` is an energy.
+RASPA3 units: Angstrom, amu, Kelvin; energies in Kelvin ($E / k_\mathrm{B}$), so
+the Metropolis factor is $e^{-\Delta U / T}$. Pressures are Pascal outside
+and K/Å³ inside, where $PV$ is an energy.
 
-The virial `W` (pair plus coordination) is an energy, in Kelvin. The
-pressure is the ideal gas plus the virial term, `P = N kT / V + W /
-(3V)`, written in Pascal; molecular dynamics takes `T` from the
-velocities (the kinetic term `2 Ekin / (3V)` in place of `N kT / V`).
-The reported temperature of molecular dynamics is `2 Ekin / (3N - 3)`:
+The virial $W$ (pair plus coordination) is an energy, in Kelvin. The
+pressure is the ideal gas plus the virial term, $P = NkT/V + W/(3V)$,
+written in Pascal; molecular dynamics takes $T$ from the
+velocities (the kinetic term $2 E_\text{kin} / (3V)$ in place of $NkT/V$).
+The reported temperature of molecular dynamics is $2 E_\text{kin} / (3N - 3)$:
 the total momentum is zero and conserved, which takes three degrees of
 freedom. The SVR thermostat draws its kinetic energy from the
 canonical distribution of the same `3N - 3` degrees of freedom; the
@@ -659,12 +683,11 @@ than a stored number:
   Boltzmann distribution of two particles, `P(r) ~ r^2 exp(-beta
   U(r))`. A dilute Lennard-Jones gas (T* = 2, rho* = 0.04) gives the
   energy and the compressibility of the virial expansion to second
-  order in the density, with `B2` and `B3` computed from the code's own
-  pair energy (`B3` from the bipolar-coordinate integral, checked on
+  order in the density, with $B_2$ and $B_3$ computed from the code's own
+  pair energy ($B_3$ from the bipolar-coordinate integral, checked on
   hard spheres; McQuarrie, Ch. 12). The Widom insertions there give
-  `beta mu_ex = 2 B2 rho + 3/2 B3 rho^2`. The ideal-gas limits: the NPT
-  volume, the Gibbs splits, Widom and `g(r) =
-  1`.
+  $\beta \mu_\text{ex} = 2 B_2 \rho + \tfrac{3}{2} B_3 \rho^2$. The ideal-gas limits: the NPT
+  volume, the Gibbs splits, Widom and $g(r) = 1$.
 - *Dynamics.* Velocity Verlet conserves the energy for every potential
   with forces and a mixture, with an error second order in the time
   step (twice the step, four times the fluctuation), and reversing the
@@ -819,8 +842,8 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
   the scatter of the seeds.
 - **Hybrid move.** Fresh Boltzmann velocities every trial make the
   proposal symmetric, so the rule is plain Metropolis on the total
-  energy, `exp(-beta (H_new - H_old))`. RASPA3's `hybridmc.cpp` uses
-  `exp(-beta |H_new - H_old|)` instead, which is biased: it rejects
+  energy, $e^{-\beta (H_\text{new} - H_\text{old})}$. RASPA3's `hybridmc.cpp` uses
+  $e^{-\beta \lvert H_\text{new} - H_\text{old} \rvert}$ instead, which is biased: it rejects
   energy-lowering trajectories as if they raised the energy (a pair
   distribution off by 10-20 sigma at large time steps, against
   1.5 sigma with this rule).
@@ -848,8 +871,8 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
 - **Random numbers.** MT19937 (the default `RandomGenerator`) replaces
   the FORTRAN generators with the same draw order (and the ten initial
   draws of `ran_uniform.f`), so a seed reproduces a run. Each uniform
-  number is one 32-bit draw, `(x + 0.5) / 2^32` (`genrand_real3`), in
-  (0, 1): never 0 or 1, and 2^-33 above the FORTRAN `genrand_real2`.
+  number is one 32-bit draw, $(x + 0.5) / 2^{32}$ (`genrand_real3`), in
+  $(0, 1)$: never 0 or 1, and $2^{-33}$ above the FORTRAN `genrand_real2`.
   `output.h5` keeps the generator state with its final state (the
   Mersenne Twisters the outputs they have ahead, which `recover`
   rebuilds them from), and a restart from it continues the stream.

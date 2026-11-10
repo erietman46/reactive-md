@@ -259,3 +259,98 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
             .contains("Warning RestartFile !!! The velocities of box 1 drift")
     );
 }
+
+#[test]
+fn a_chained_nemd_run_continues_one_long_run() {
+    // The Müller-Plathe swaps with the per-swap correction, with the
+    // staggered placement, and the kinetic-energy exchange with both: 240
+    // time steps in one run, or 120 and 120 more from its output.h5. The
+    // restart carries the positions and the velocities, so the flow or the
+    // temperature profile; the swap schedule and the staggered pattern
+    // count from the start of every run. With the restart after a whole
+    // number of staggered triples (24 swaps) the second part makes the
+    // swaps of the long run's second half, at the same place in the time
+    // step, and ends at its final coordinates up to rounding (the lists
+    // are rebuilt at the restart); the logged shadow-energy changes of the
+    // two parts add up to the long run's.
+    let coordinates = |r: &Run| -> Vec<f64> {
+        std::fs::read_to_string(r.dir.join("coordnew.xyz"))
+            .unwrap()
+            .lines()
+            .skip(2)
+            .flat_map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(3)
+                    .map(|x| x.parse().unwrap())
+                    .collect::<Vec<f64>>()
+            })
+            .collect()
+    };
+    let largest = |a: &[f64], b: &[f64]| {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    };
+    let logged = |r: &Run| {
+        r.column(
+            "nemd.production.csv",
+            "swap_shadow_energy_change_K_per_particle",
+        )[0]
+    };
+    for (name, method) in [
+        (
+            "corrected",
+            json!({ "MullerPlathe": { "ExchangeFrequency": 5, "ShadowEnergyCorrection": true } }),
+        ),
+        (
+            "staggered",
+            json!({ "MullerPlathe": { "ExchangeFrequency": 5, "SwapPlacement": "Staggered" } }),
+        ),
+        (
+            "thermal",
+            json!({ "MullerPlatheThermal": { "ExchangeFrequency": 5,
+                "ShadowEnergyCorrection": true, "SwapPlacement": "Staggered" } }),
+        ),
+    ] {
+        let mut nemd = json!({ "NumberOfSlabs": 6 });
+        merge(&mut nemd, &method);
+        let cycles = |n: usize| {
+            json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+                "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0,
+                "MolecularDynamics": { "TimeStep": 5.0 },
+                "Output": { "Trajectory": null },
+                "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Translation": null, "Nemd": nemd } ],
+                "Components": [ { "CreateNumberOfMolecules": 216 } ] })
+        };
+        let long = run(
+            &format!("nemd_chain_{name}_long"),
+            &input(BASE, &cycles(240)),
+        );
+        let first = run(
+            &format!("nemd_chain_{name}_first"),
+            &input(BASE, &cycles(120)),
+        );
+        let dir = workdir(&format!("nemd_chain_{name}_second"));
+        std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+        let mut patch = cycles(120);
+        merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
+        let second = run_in(dir, &input(BASE, &patch));
+        // The restart starts where the first part ended.
+        assert_eq!(
+            second.report_rows("temperature_K").first(),
+            first.report_rows("temperature_K").last(),
+            "{name}"
+        );
+        let apart = largest(&coordinates(&second), &coordinates(&long));
+        assert!(apart < 1e-6, "{name}: {apart}");
+        let alone = largest(&coordinates(&first), &coordinates(&long));
+        assert!(alone > 0.1, "{name}: {alone}");
+        // The tables hold six decimals.
+        let (parts, whole) = (logged(&first) + logged(&second), logged(&long));
+        assert!(whole != 0.0, "{name}");
+        assert!((parts - whole).abs() < 2e-6, "{name}: {parts} {whole}");
+    }
+}

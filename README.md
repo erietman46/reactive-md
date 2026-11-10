@@ -413,6 +413,19 @@ factor `1 - 1/N` below the box temperature, 0.2% for N = 500). The box must be l
 of the restart file): a cubic box stops with `Error Nemd !!!` (LAMMPS
 uses a gradient edge twice the others, Lz = 2 Lx = 2 Ly).
 
+A restart (`RestartFile`) carries the positions and the velocities, so
+the flow or the temperature profile of the run that wrote it: with
+`NumberOfEquilibrationCycles` 0 the steady state continues at once. The
+flux, the profile, the logged shadow-energy change and the swap schedule
+(`ExchangeFrequency` counts the cycles of the run) start anew with every
+run, and the `Staggered` pattern starts again with a swap at the end, in
+every run and in each of its two stages: at most one swap per stage
+stays unpaired. A restart never holds a state from inside a time step
+(a swap in the middle of the drift ends with its step). Tested: 240 time
+steps in one run, or 120 and 120 more from its `output.h5`, end at the
+same coordinates for the corrected, the staggered and the thermal swaps,
+and the logged changes of the two parts add up.
+
 ### The outputs
 
 The `Output` block (absent: its defaults, no samples tables and no

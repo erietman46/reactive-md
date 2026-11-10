@@ -131,11 +131,17 @@ impl Table {
     }
 }
 
-/// Check that `name` holds only letters, digits, `_` and `-`.
+/// Whether `name` holds only letters, digits, `_` and `-`: a valid CSV and
+/// HDF5 name. Component names go into column names, so the input checks them
+/// with this too.
+pub fn valid_name(name: &str) -> bool {
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 fn check_name(name: &str) {
     assert!(
-        name.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        valid_name(name),
         "Error Table !!! The column name '{name}' is not a valid CSV and HDF5 name"
     );
 }

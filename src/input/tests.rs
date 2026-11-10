@@ -427,6 +427,10 @@ fn every_check_names_its_key() {
         ),
         (r#"{ "Components": [ { "Name": " " } ] }"#, "Error Name !!!"),
         (
+            r#"{ "Components": [ { "Name": "Xe+" } ] }"#,
+            "Error Name !!! 'Xe+' may hold only letters, digits, _ and -",
+        ),
+        (
             r#"{ "Components": [ { "CreateNumberOfMolecules": 0 } ] }"#,
             "Error CreateNumberOfMolecules !!! The run needs at least one particle",
         ),

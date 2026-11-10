@@ -217,7 +217,7 @@
           "default": 1.0
         },
         "Name": {
-          "description": "The name: the atom name in the coordinate files.",
+          "description": "The name: the atom name in the coordinate files and part of the\ntable column names, so only letters, digits, `_` and `-`.",
           "type": "string"
         }
       },

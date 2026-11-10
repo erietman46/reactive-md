@@ -772,7 +772,8 @@ pub struct VolumeChangeInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ComponentInput {
-    /// The name: the atom name in the coordinate files.
+    /// The name: the atom name in the coordinate files and part of the
+    /// table column names, so only letters, digits, `_` and `-`.
     pub name: String,
     /// The mass in amu. Default 1.
     #[serde(default = "unit_weight")]
@@ -1056,6 +1057,12 @@ impl SimulationInput {
         for (i, comp) in self.components.iter().enumerate() {
             if comp.name.trim().is_empty() {
                 return Err("Error Name !!! Must not be empty".to_string());
+            }
+            if !crate::io::table::valid_name(&comp.name) {
+                return Err(format!(
+                    "Error Name !!! '{}' may hold only letters, digits, _ and -",
+                    comp.name
+                ));
             }
             for other in &self.components[i + 1..] {
                 if comp.name == other.name {

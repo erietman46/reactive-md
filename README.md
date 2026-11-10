@@ -400,7 +400,12 @@ state (`NumberOfEquilibrationCycles` long enough for the profile to
 settle), the production measures. Every method keeps the total energy
 (the swaps up to the drift of the shadow energy above) and the total
 momentum, so the mean temperature is the one the production starts
-with: set it with `MolecularDynamics.EquilibrationThermostat`. The
+with: set it with `MolecularDynamics.EquilibrationThermostat`. That
+thermostat holds the lab-frame kinetic energy, flow included, so with
+`MullerPlathe` the thermal part, and the production, starts colder by
+`m <u_x^2> / (3 kB)` (argon with a linear profile: 0.2 K at a peak flow
+of 20 m/s, 1.3 K at 50 m/s, 5.3 K at 100 m/s); the thermal methods drive
+no flow. The
 gradient is a least-squares line through each half of the box without
 the source and sink slabs, the mean of the two magnitudes. Each method
 samples only its own profile. `MullerPlathe`: vx, the mass-weighted

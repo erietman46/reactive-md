@@ -568,7 +568,7 @@
       "type": "object",
       "properties": {
         "ExchangeFrequency": {
-          "description": "The time steps between two momentum exchanges (at least 1).",
+          "description": "The time steps between two momentum exchanges (at least 1, at\nmost `NumberOfCycles`).",
           "type": "integer",
           "format": "uint",
           "minimum": 0
@@ -599,7 +599,7 @@
       "type": "object",
       "properties": {
         "ExchangeFrequency": {
-          "description": "The time steps between two exchanges (at least 1).",
+          "description": "The time steps between two exchanges (at least 1, at most\n`NumberOfCycles`).",
           "type": "integer",
           "format": "uint",
           "minimum": 0
@@ -679,7 +679,7 @@
           "minimum": 0
         },
         "ProfileFrequency": {
-          "description": "The time steps between two samples of the profile (at least 1),\nas `Nevery` of LAMMPS `fix ave/chunk`. Default 1.",
+          "description": "The time steps between two samples of the profile (at least 1,\nat most `NumberOfCycles`), as `Nevery` of LAMMPS `fix ave/chunk`.\nDefault 1.",
           "type": "integer",
           "format": "uint",
           "default": 1,
@@ -1240,7 +1240,7 @@
       "type": "object",
       "properties": {
         "MaximumDisplacement": {
-          "description": "The maximum displacement per axis in Angstrom; at most the\nlargest cut-off.",
+          "description": "The maximum displacement per axis in Angstrom: positive (with a\npositive `Probability`) and at most the largest cut-off.",
           "type": "number",
           "format": "double"
         },

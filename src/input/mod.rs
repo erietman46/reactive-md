@@ -537,8 +537,9 @@ pub struct NemdInput {
     /// `z` (default), the longest edge of the box.
     #[serde(default = "z_axis")]
     pub gradient_axis: Axis,
-    /// The time steps between two samples of the profile (at least 1),
-    /// as `Nevery` of LAMMPS `fix ave/chunk`. Default 1.
+    /// The time steps between two samples of the profile (at least 1,
+    /// at most `NumberOfCycles`), as `Nevery` of LAMMPS `fix ave/chunk`.
+    /// Default 1.
     #[serde(default = "one")]
     pub profile_frequency: usize,
     /// The momentum exchange of Müller-Plathe: the shear viscosity (the
@@ -566,7 +567,8 @@ pub struct NemdInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct MullerPlatheInput {
-    /// The time steps between two momentum exchanges (at least 1).
+    /// The time steps between two momentum exchanges (at least 1, at
+    /// most `NumberOfCycles`).
     pub exchange_frequency: usize,
     /// The component of the momentum exchanged: `x` (default), `y` or
     /// `z`, across the gradient (not `Nemd.GradientAxis`).
@@ -590,7 +592,8 @@ pub struct MullerPlatheInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct MullerPlatheThermalInput {
-    /// The time steps between two exchanges (at least 1).
+    /// The time steps between two exchanges (at least 1, at most
+    /// `NumberOfCycles`).
     pub exchange_frequency: usize,
     /// Give back the shadow-energy change of every swap, as
     /// `MullerPlathe.ShadowEnergyCorrection`. Default false: the method
@@ -650,11 +653,26 @@ impl NemdInput {
     }
 
     /// Check the settings.
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&self, production: usize) -> Result<(), String> {
+        // A frequency beyond the production would never exchange or sample
+        // there: a transport coefficient of 0, or no NEMD table at all.
+        let within = |key: &str, frequency: usize, what: &str| {
+            at_least(key, frequency, 1)?;
+            if frequency > production {
+                return Err(format!(
+                    "Error {key} !!! {frequency} is more than the {production} production cycles: the production would never {what}"
+                ));
+            }
+            Ok(())
+        };
         if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
-        at_least("Nemd.ProfileFrequency", self.profile_frequency, 1)?;
+        within(
+            "Nemd.ProfileFrequency",
+            self.profile_frequency,
+            "sample the profile",
+        )?;
         match (
             self.muller_plathe,
             self.muller_plathe_thermal,
@@ -662,7 +680,11 @@ impl NemdInput {
             self.ehex_asymmetric,
         ) {
             (Some(m), None, None, None) => {
-                at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?;
+                within(
+                    "MullerPlathe.ExchangeFrequency",
+                    m.exchange_frequency,
+                    "exchange",
+                )?;
                 if m.momentum_component == self.gradient_axis {
                     return Err(format!(
                         "Error MullerPlathe.MomentumComponent !!! Must differ from Nemd.GradientAxis ({}): the momentum is exchanged across the gradient",
@@ -670,10 +692,10 @@ impl NemdInput {
                     ));
                 }
             }
-            (None, Some(t), None, None) => at_least(
+            (None, Some(t), None, None) => within(
                 "MullerPlatheThermal.ExchangeFrequency",
                 t.exchange_frequency,
-                1,
+                "exchange",
             )?,
             (None, None, Some(e), None) => positive("eHEX.HeatRate", e.heat_rate)?,
             (None, None, None, Some(e)) => positive("eHEX/a.HeatRate", e.heat_rate)?,
@@ -742,8 +764,8 @@ pub struct TranslationInput {
     /// The relative weight. Default 1.
     #[serde(default = "unit_weight")]
     pub probability: f64,
-    /// The maximum displacement per axis in Angstrom; at most the
-    /// largest cut-off.
+    /// The maximum displacement per axis in Angstrom: positive (with a
+    /// positive `Probability`) and at most the largest cut-off.
     pub maximum_displacement: f64,
 }
 
@@ -957,7 +979,7 @@ impl SimulationInput {
                         .to_string(),
                 );
             }
-            nemd.validate()?;
+            nemd.validate(self.number_of_cycles)?;
         }
         self.validate_output()?;
         self.validate_sampling()?;
@@ -1292,6 +1314,10 @@ impl SimulationInput {
                 ("Translation.Probability", t.probability),
                 ("Translation.MaximumDisplacement", t.maximum_displacement),
             ])?;
+            // A zero step moves nothing, and the adjustment scales zero.
+            if t.probability > 0.0 {
+                positive("Translation.MaximumDisplacement", t.maximum_displacement)?;
+            }
             if t.maximum_displacement > max_cutoff {
                 return Err(format!(
                     "Error Translation.MaximumDisplacement !!! At most the cut-off {max_cutoff} A"

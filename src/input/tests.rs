@@ -418,6 +418,10 @@ fn every_check_names_its_key() {
             "Error Translation.MaximumDisplacement !!!",
         ),
         (
+            r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": 0.0 } } ] }"#,
+            "Error Translation.MaximumDisplacement !!! Must be positive",
+        ),
+        (
             r#"{ "Systems": [ { "Translation": { "Probability": 0.0 } } ] }"#,
             "Error Moves !!!",
         ),
@@ -766,6 +770,24 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
                 r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "ProfileFrequency": 0 } } ] }"#,
             ),
             "Error Nemd.ProfileFrequency !!! Must be at least 1",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "ProfileFrequency": 1001 } } ] }"#,
+            ),
+            "Error Nemd.ProfileFrequency !!! 1001 is more than the 1000 production cycles",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 2000 } } } ] }"#,
+            ),
+            "Error MullerPlathe.ExchangeFrequency !!! 2000 is more than the 1000 production cycles",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "MullerPlatheThermal": { "ExchangeFrequency": 1001 } } } ] }"#,
+            ),
+            "Error MullerPlatheThermal.ExchangeFrequency !!! 1001 is more than the 1000 production cycles",
         ),
         (
             md_with(

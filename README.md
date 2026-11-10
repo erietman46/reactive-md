@@ -210,7 +210,7 @@ entry; the moves between the two Gibbs boxes are blocks of the run:
 
 | Block | Where | Move |
 |-------|-------|------|
-| `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; at most the cut-off, also when adjusted) |
+| `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; positive and at most the cut-off, also when adjusted) |
 | `Regrow` | system | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
 | `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble and potential |
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
@@ -320,12 +320,12 @@ box. Exactly one method block:
 |-----|---------|---------|
 | `NumberOfSlabs` | 20 | even, at least 6 |
 | `GradientAxis` | `z` | the axis the slabs cut and the gradient runs along: `x`, `y` or `z`; the longest box edge |
-| `ProfileFrequency` | 1 | time steps between two samples of the profile (`Nevery` of LAMMPS `fix ave/chunk`) |
-| `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
+| `ProfileFrequency` | 1 | time steps between two samples of the profile (`Nevery` of LAMMPS `fix ave/chunk`), at most `NumberOfCycles` |
+| `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges, at most `NumberOfCycles` |
 | `MullerPlathe.MomentumComponent` | `x` | the momentum component exchanged: `x`, `y` or `z`, not the `GradientAxis` |
 | `MullerPlathe.ShadowEnergyCorrection` | `false` | give back the shadow-energy change of every swap (the velocities relative to each slab's flow scaled by one factor): no energy drift under velocity Verlet; off, the method of Müller-Plathe and LAMMPS `fix viscosity` |
 | `MullerPlathe.SwapPlacement` | `End` | where in the time step the swap acts: `End` (after it, as Müller-Plathe and LAMMPS), `Middle` (in the middle of the drift: the drift reversed and halved) or `Staggered` (one swap in three at the end, two in the middle: no mean drift) |
-| `MullerPlatheThermal.ExchangeFrequency` | required | the thermal conductivity by Müller-Plathe: time steps between two kinetic-energy exchanges |
+| `MullerPlatheThermal.ExchangeFrequency` | required | the thermal conductivity by Müller-Plathe: time steps between two kinetic-energy exchanges, at most `NumberOfCycles` |
 | `MullerPlatheThermal.ShadowEnergyCorrection` | `false` | as for `MullerPlathe`; off, the method of LAMMPS `fix thermal/conductivity` |
 | `MullerPlatheThermal.SwapPlacement` | `End` | as for `MullerPlathe` |
 | `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |

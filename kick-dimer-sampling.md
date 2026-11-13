@@ -73,7 +73,7 @@ always `monomers + 2 dimers + other = N`.
 
 The `kick_states` table holds per box the block-averaged mean and standard
 error of `particles` and per method `<method>_monomers`, `<method>_dimers`,
-`<method>_other` (Hard, StableStates) and `<method>_dimer_fraction`
+`<method>_other` (Hard) or `<method>_unassigned` (StableStates) and `<method>_dimer_fraction`
 (`2 dimers / particles`, from the summed counts).
 
 ## 2. Lifetimes
@@ -132,7 +132,7 @@ At lags beyond the lifetime of a state only the long-lived members remain,
 so the tail is biased towards them; the contributor columns show where the
 statistics run out.
 
-## TODO: test runs
+## Test runs
 
 Test simulations of the three samplers with KickQuintic, evaluated in
 `r^2` only (`"PenaltyGate": "Smoothstep"`, `"SwitchVariable": "R2"`).

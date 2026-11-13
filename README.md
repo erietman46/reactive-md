@@ -23,8 +23,12 @@ Monte Carlo/molecular dynamics move (`HybridMC`) of every
 Monte Carlo ensemble. On top of NVE it runs reverse non-equilibrium
 molecular dynamics (`Nemd`): the shear viscosity by the momentum
 exchange of Müller-Plathe (as LAMMPS `fix viscosity`) and the thermal
-conductivity by the enhanced heat exchange, as in its paper (`eHEX`) or
-as LAMMPS `fix ehex` (`eHEX/a`). Equilibrium
+conductivity by his kinetic-energy exchange (as LAMMPS `fix
+thermal/conductivity`) or by the enhanced heat exchange, as in its paper
+(`eHEX`) or as LAMMPS `fix ehex` (`eHEX/a`). The swaps of Müller-Plathe
+make the energy of a long NVE run drift under velocity Verlet; a
+per-swap correction or a staggered placement of the swaps removes that
+drift. Equilibrium
 NVE and NVT runs sample the mean squared displacements of
 self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
@@ -77,8 +81,9 @@ it completed: the end-of-stage tables, the averages, `output.h5` with
 its `final_state`, the final coordinates and the stdout report.
 
 - **Interrupted**: SIGTERM (a batch scheduler at its time limit,
-  `kill`), SIGINT (Ctrl-C) or SIGUSR1 (an early warning, e.g. SLURM
-  `--signal=USR1@120`) stops the run after the cycle in progress; the
+  `kill`), SIGINT (Ctrl-C), SIGUSR1 (an early warning, e.g. SLURM
+  `--signal=USR1@120`) or SIGHUP (the terminal or the ssh session of the
+  run closed) stops the run after the cycle in progress; the
   final state is the state of the last cycle. A second signal exits at
   once, without the outputs.
 - **Failed**: an illegal state stops a cycle (a blown-up MD time step, a
@@ -102,10 +107,13 @@ steps) leaves the cycles between unobserved.
 The status is the `Status` section that ends the stdout report and the
 root attributes of `output.h5` (`running` while the run writes it); the
 exit code is 0 (completed), 1 (failed) or 2 (interrupted). To continue,
-restart from the final state: `"RestartFile": "output.h5"` (a copy:
-the new run writes `output.h5`)
-with the cycles still to run. The random stream continues from the file
-too, so the chained runs draw the numbers of one long run.
+restart from a copy of the final state (`cp output.h5 restart.h5`,
+then `"RestartFile": "restart.h5"`; the new run writes `output.h5`
+anew, so the run refuses to restart from that file itself)
+with the cycles still to run. The random stream, the move steps the
+equilibration adjusted and the energy the thermostat removed continue
+from the file too, so the chained runs draw the numbers of one long run
+and the conserved energy runs on without a jump.
 
 ## Input reference
 
@@ -141,7 +149,7 @@ amu. The smallest input:
 | `RandomGenerator` | `MT19937` | `MT19937` (the stream of the FORTRAN code), `MT19937_64`, `Xoshiro256++` or `PCG64`; the 64-bit generators take `RandomSeed` through their `seed_from_u64` (MT19937-64: `init_genrand64`); every generator gives one 32-bit draw per uniform number, `(x + 0.5) / 2^32` in (0, 1) |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
-| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file, and its random stream, which the run continues: chained runs draw the numbers of one long run; a coordinate file or an older `output.h5` starts the stream from the seed again); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
+| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file, of which a run with fewer boxes reads the first ones and warns, its random stream, its adjusted move steps and its thermostat energy, which the run continues: chained runs draw the numbers of one long run, the stored step of a move the run makes replaces the input's, and the conserved energy runs on; a coordinate file or an older `output.h5` starts the stream from the seed again and the steps from the input, with a warning); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
 
 ### Neighbor lists
 
@@ -177,7 +185,7 @@ in a MonteCarlo run); a MonteCarlo run may set the `MonteCarlo` block
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles |
 | `Thermostat.TimeConstant` | 100 x `TimeStep` | NVT only: the time constant `tau` in fs of the SVR thermostat after every time step, the relaxation time of the kinetic energy towards `ExternalTemperature` (an NVT run thermostats with the defaults when the block is absent) |
 | `EquilibrationThermostat.TimeConstant` | 100 x `TimeStep` | NVE only: the SVR thermostat at `ExternalTemperature` after every equilibration time step, never in the production; NVE keeps the energy, so this sets the temperature the production runs at (a NEMD run needs it) |
-| `AdjustMoveSizes` | `true` | MonteCarlo: scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials) |
+| `AdjustMoveSizes` | `true` | MonteCarlo: scale every maximum step towards 50% acceptance during the equilibration only (2 x acceptance per window of 5000 trials, clamped to 0.5..2); the hybrid time step towards 65% (acceptance / 0.65 per window of 100 trials), capped where the lightest component at its thermal speed crosses half the shortest box edge in one step |
 
 ### The moves
 
@@ -202,7 +210,7 @@ entry; the moves between the two Gibbs boxes are blocks of the run:
 
 | Block | Where | Move |
 |-------|-------|------|
-| `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; at most the cut-off, also when adjusted) |
+| `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; positive and at most the cut-off, also when adjusted) |
 | `Regrow` | system | regrow: a random particle moved to a uniformly random position anywhere in its box, accepted as a translation (no step; the unwrapped trajectory of a regrown particle jumps) |
 | `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble and potential |
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
@@ -214,8 +222,8 @@ cuboid box; the shortest edge at least twice the cut-off; the volume
 changes scale all three alike), `ExternalPressure` (in Pascal, default
 0; only with the `VolumeChange` of its box: in Gibbs the total volume
 is fixed and the boxes reach equal pressure) and `Nemd` (reverse
-non-equilibrium molecular dynamics in the production of the box, NVE;
-see [NEMD](#nemd)).
+non-equilibrium molecular dynamics in the box, NVE, driven in the
+equilibration too; see [NEMD](#nemd)).
 
 ### The components
 
@@ -231,7 +239,7 @@ see [NEMD](#nemd)).
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
-| `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; `Epsilon (e^(-2 beta (r - r_min)) - 2 e^(-beta (r - r_min)))`, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
+| `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`; $\epsilon \left(e^{-2\beta (r - r_\text{min})} - 2 e^{-\beta (r - r_\text{min})}\right)$, shifted to zero at the cut-off; mixtures take the geometric mean of the depths, the arithmetic means of `BondDistance` and `BondBeta` |
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
 | `KickQuintic` | as `KickMorse`, without `BondBeta` and `BarrierCurvature` (its curvatures follow from the energies) |
@@ -242,13 +250,17 @@ With `TailCorrections` every Lennard-Jones pair is cut at its cut-off
 without the shift, and each box adds the pairs beyond it as a uniform
 fluid (Brick `energy_correction.f`):
 
-```text
-U_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 U_ij(r) dr        = sum_ij N_i N_j / V  2 pi [a / (9 rc^9) - b / (3 rc^3)]
-W_tail = sum_ij N_i N_j / V  2 pi int_rc^inf r^2 (-r dU_ij/dr) dr  = sum_ij N_i N_j / V  2 pi [4 a / (3 rc^9) - 2 b / rc^3]
+```math
+\begin{aligned}
+U_\text{tail} &= \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \int_{r_c}^{\infty} r^2\, U_{ij}(r)\, \mathrm{d}r
+  = \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \left[\frac{a}{9 r_c^9} - \frac{b}{3 r_c^3}\right] \\
+W_\text{tail} &= \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \int_{r_c}^{\infty} r^2 \left(-r\, \frac{\mathrm{d}U_{ij}}{\mathrm{d}r}\right) \mathrm{d}r
+  = \sum_{ij} \frac{N_i N_j}{V}\, 2\pi \left[\frac{4a}{3 r_c^9} - \frac{2b}{r_c^3}\right]
+\end{aligned}
 ```
 
-with `a = 4 eps sigma^12`, `b = 4 eps sigma^6` per species pair; the
-pressure gets `W_tail / (3V)`. The tails are part of the running energy
+with $a = 4\epsilon\sigma^{12}$ and $b = 4\epsilon\sigma^6$ per species pair; the
+pressure gets $W_\text{tail}/(3V)$. The tails are part of the running energy
 and virial (and the full-scan check): every move that changes a volume
 or a count adds the change of the tails to its energy change - the
 volume changes, the Gibbs swaps and the Widom insertions.
@@ -270,20 +282,40 @@ plus a coordination penalty that allows one bond per particle. The bond
 well is Morse (`KickMorse`) or Wang-Frenkel (`KickWF`), joined by quintic
 Hermite segments in `r` whose barrier curvature `BarrierCurvature`
 defaults to the middle of the range that keeps both segments monotonic;
-or (`KickQuintic`) a core `-BondDepth + A ((BondDistance/r)^6 - 1)^2`
-joined by quintics in `r^2` whose curvatures follow from the energies,
+or (`KickQuintic`) a core $-\epsilon_b + A \left((r_b/r)^6 - 1\right)^2$ ($\epsilon_b$ = `BondDepth`,
+$r_b$ = `BondDistance`) joined by quintics in $r^2$ whose curvatures follow from the energies,
 which needs no square root. Every pair part combines with every
 penalty:
 
-```text
-n_i = sum_{j != i} s(r_ij),   s = 1 - t^3 (10 - 15 t + 6 t^2), t clamped to [0, 1]: 1 below SwitchCutoff - SwitchWidth, 0 beyond SwitchCutoff
-t   = (r - SwitchCutoff)/SwitchWidth + 1                 SwitchVariable R
-t   = (r^2 - r_in^2)/(SwitchCutoff^2 - r_in^2)           SwitchVariable R2 (no square root), r_in = SwitchCutoff - SwitchWidth
-E_c = CoordinationStrength sum_i [P(n_i) - P(0)],   x = n - 1,   delta = PenaltyWidth
-P   = x^2 (1 + tanh(x/delta)) / 2                       PenaltyGate Tanh
-P   = x^2 S(y), y = x/delta clamped to [0, 1]           PenaltyGate Smoothstep (S the smoothstep above): 0 up to n = 1, x^2 from 1 + delta
-P   = max(x, 0)^3 / (max(x, 0) + delta)                 PenaltyGate CubicHinge: 0 up to n = 1
+```math
+n_i = \sum_{j \neq i} s(r_{ij}), \qquad
+s(r) = 1 - S(t), \qquad
+S(y) = y^3 \left(10 - 15 y + 6 y^2\right), \qquad
+t \text{ clamped to } [0, 1]
 ```
+
+```math
+t = \begin{cases}
+  \dfrac{r - r_s}{w} + 1 & \texttt{SwitchVariable} = \texttt{R} \\[2ex]
+  \dfrac{r^2 - r_\text{in}^2}{r_s^2 - r_\text{in}^2}, \quad r_\text{in} = r_s - w & \texttt{SwitchVariable} = \texttt{R2} \text{ (no square root)}
+\end{cases}
+```
+
+```math
+E_c = \lambda \sum_i \left[P(n_i) - P(0)\right], \qquad x = n - 1
+```
+
+```math
+P(n) = \begin{cases}
+  \tfrac{1}{2}\, x^2 \left(1 + \tanh(x/\delta)\right) & \texttt{PenaltyGate} = \texttt{Tanh} \\[1ex]
+  x^2\, S(y), \quad y = x/\delta \text{ clamped to } [0, 1] & \texttt{Smoothstep}\text{: 0 up to } n = 1,\ x^2 \text{ from } n = 1 + \delta \\[1ex]
+  \dfrac{\max(x, 0)^3}{\max(x, 0) + \delta} & \texttt{CubicHinge}\text{: 0 up to } n = 1
+\end{cases}
+```
+
+with $r_s$ = `SwitchCutoff`, $w$ = `SwitchWidth`, $\lambda$ =
+`CoordinationStrength` and $\delta$ = `PenaltyWidth`: $s = 1$ below
+$r_s - w$ and $s = 0$ beyond $r_s$.
 
 Only what cannot be built is refused (the extrema out of order, a
 cut-off not beyond `Sigma`, a `SwitchCutoff` beyond `Cutoff`,
@@ -300,8 +332,9 @@ Carlo moves update the coordination numbers and the penalty energy.
 ### NEMD
 
 `"Nemd": { "NumberOfSlabs": 20, "MullerPlathe": { "ExchangeFrequency": 20 } }`
-(or `"eHEX": { "HeatRate": 0.5 }` or `"eHEX/a": { "HeatRate": 0.5 }` in
-place of the `MullerPlathe` block)
+(or `"MullerPlatheThermal": { "ExchangeFrequency": 20 }`, `"eHEX": {
+"HeatRate": 0.5 }` or `"eHEX/a": { "HeatRate": 0.5 }` in place of the
+`MullerPlathe` block)
 in a `Systems` entry cuts that box into slabs along `GradientAxis` (z
 by default), slab 0 the source and slab `NumberOfSlabs / 2` the sink,
 and drives a flux between them through both halves of the (periodic)
@@ -311,39 +344,66 @@ box. Exactly one method block:
 |-----|---------|---------|
 | `NumberOfSlabs` | 20 | even, at least 6 |
 | `GradientAxis` | `z` | the axis the slabs cut and the gradient runs along: `x`, `y` or `z`; the longest box edge |
-| `ProfileFrequency` | 1 | time steps between two samples of the profile (`Nevery` of LAMMPS `fix ave/chunk`) |
-| `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges |
+| `ProfileFrequency` | 1 | time steps between two samples of the profile (`Nevery` of LAMMPS `fix ave/chunk`), at most `NumberOfCycles` |
+| `MullerPlathe.ExchangeFrequency` | required | the shear viscosity: time steps between two momentum exchanges, at most `NumberOfCycles` |
 | `MullerPlathe.MomentumComponent` | `x` | the momentum component exchanged: `x`, `y` or `z`, not the `GradientAxis` |
+| `MullerPlathe.ShadowEnergyCorrection` | `false` | give back the shadow-energy change of every swap (the velocities relative to each slab's flow scaled by one factor): no energy drift under velocity Verlet; off, the method of Müller-Plathe and LAMMPS `fix viscosity` |
+| `MullerPlathe.SwapPlacement` | `End` | where in the time step the swap acts: `End` (after it, as Müller-Plathe and LAMMPS), `Middle` (in the middle of the drift: the drift reversed and halved) or `Staggered` (one swap in three at the end, two in the middle: no mean drift) |
+| `MullerPlatheThermal.ExchangeFrequency` | required | the thermal conductivity by Müller-Plathe: time steps between two kinetic-energy exchanges, at most `NumberOfCycles` |
+| `MullerPlatheThermal.ShadowEnergyCorrection` | `false` | as for `MullerPlathe`; off, the method of LAMMPS `fix thermal/conductivity` |
+| `MullerPlatheThermal.SwapPlacement` | `End` | as for `MullerPlathe` |
 | `eHEX.HeatRate` | required | the thermal conductivity, eHEX as in the paper: the heat added to the source and removed from the sink, in K/fs (energies in Kelvin; 1 K/fs = 1.380649e-8 W) |
 | `eHEX/a.HeatRate` | required | the same with eHEX/a, as LAMMPS `fix ehex` |
 
-- **Müller-Plathe** (J. Chem. Phys. 106, 6082, 1997): every
+- **Müller-Plathe** (Phys. Rev. E 59, 4894, 1999): every
   `ExchangeFrequency` steps the particle of the source with the largest
   positive vx and the particle of the sink with the most negative vx
-  exchange x momentum as an elastic collision, `v' = 2 v_cm - v` (exact
-  for unequal masses). `eta = J / |dvx/dz|` with the momentum flux
-  `J = P / (2 A t)` (P the momentum moved, A = Lx Ly). Written for the
+  exchange x momentum as an elastic collision, $v' = 2 v_\text{cm} - v$ (exact
+  for unequal masses). $\eta = J / \lvert \partial v_x / \partial z \rvert$ with the momentum flux
+  $J = P / (2 A t)$ ($P$ the momentum moved, $A = L_x L_y$). Written for the
   defaults: x is `MomentumComponent` and z the `GradientAxis`, A the
   cross-section across it; the profile column is `velocity_<c>_A_per_fs`
   of the component and the slab position `<axis>_A`.
+- **Müller-Plathe thermal** (J. Chem. Phys. 106, 6082, 1997): every
+  `ExchangeFrequency` steps the particle of the sink with the largest
+  kinetic energy and the particle of the source with the smallest collide
+  elastically, $v' = 2 v_\text{cm} - v$ in all three components (a swap of the
+  two velocities for equal masses), as LAMMPS `fix thermal/conductivity`
+  with its slabs mirrored: the source (slab 0) turns hot as with eHEX.
+  $\kappa = J / \lvert \partial T / \partial z \rvert$ with $J = E / (2 A t)$ ($E$ the kinetic energy
+  moved); the slab temperature $2K / (3n)$, as eHEX/a.
+- **The shadow energy of the swaps.** Velocity Verlet conserves
+  $H_s = H + \frac{h^2}{12} Q - \frac{h^2}{24} \sum_i F_i^2 / m_i$ with
+  $Q = \sum_{ik} \mathbf{v}_i \cdot \nabla_i \nabla_k U \cdot \mathbf{v}_k$, not $H$. A swap keeps $H$ but changes $Q$, so it moves $H_s$ and
+  $H$ follows: a linear energy drift of long NVE runs (LAMMPS alike).
+  Both Müller-Plathe methods report the summed change per particle
+  (`swap_shadow_energy_change_K_per_particle`); `ShadowEnergyCorrection`
+  gives it back after every swap. A swap in the middle of the drift
+  (`SwapPlacement`) sees velocity Verlet as drift-kick-drift, whose
+  shadow Hamiltonian carries $-\frac{h^2}{24} Q$: it moves $H_s$ the other way by
+  half as much, so `Staggered` (one swap at the end, two in the middle)
+  leaves no mean drift without any extra work. The change of $Q$ is
+  summed over the pairs of the two swapped particles with the pair
+  potential alone (a coordination penalty is left out), one pass over
+  the particles per swap; `Staggered` needs no curvature at all.
 - **eHEX and eHEX/a** (Wirnsberger, Frenkel and Dellago, J. Chem.
   Phys. 143, 124104, 2015; arXiv:1507.07081): every step the velocities
-  of the source are scaled about their centre of mass to add `dQ =
-  HeatRate dt`, those of the sink to remove it (`v -> v_cm + xi (v -
-  v_cm)`, `xi^2 = 1 + dQ / K_rel`, Eqs. 2-3), followed by the position
-  correction `r -= dt^3 eps` (Eq. 20) that removes the energy drift of
-  plain HEX. `kappa = J / |dT/dz|` with `J = HeatRate / (2 A)`. The two
+  of the source are scaled about their centre of mass to add
+  $\mathrm{d}Q = \dot{Q}\, \mathrm{d}t$ ($\dot{Q}$ = `HeatRate`), those of the sink to remove it
+  ($v \to v_\text{cm} + \xi (v - v_\text{cm})$, $\xi^2 = 1 + \mathrm{d}Q / K_\text{rel}$, Eqs. 2-3), followed by the position
+  correction $r \leftarrow r - \mathrm{d}t^3\, \varepsilon$ (Eq. 20) that removes the energy drift of
+  plain HEX. $\kappa = J / \lvert \partial T / \partial z \rvert$ with $J = \dot{Q} / (2 A)$. The two
   versions differ in when the heat is added and in the slab
   temperature:
 
   | | paper eHEX (Eq. 19) | paper eHEX/a | LAMMPS `fix ehex` | ours `eHEX` | ours `eHEX/a` |
   |---|---|---|---|---|---|
-  | heat before the integration (19a) | `dQ/2` | none | none | `dQ/2` | none |
-  | heat after the integration (19f) | `dQ/2` | `dQ` | `dQ` (`end_of_step`) | `dQ/2` | `dQ` |
+  | heat before the integration (19a) | $\mathrm{d}Q/2$ | none | none | $\mathrm{d}Q/2$ | none |
+  | heat after the integration (19f) | $\mathrm{d}Q/2$ | $\mathrm{d}Q$ | $\mathrm{d}Q$ (`end_of_step`) | $\mathrm{d}Q/2$ | $\mathrm{d}Q$ |
   | position correction (19g, full rate) | yes | yes | yes (`hex` keyword: off) | yes | yes |
-  | kinetic energy the rescale scales | `K_rel` | `K_rel` | `K_rel` (`Kr`) | `K_rel` | `K_rel` |
-  | slab temperature | Eq. 7: `2 K_rel / (3n - 3)` | Eq. 7 | none: the user's `compute` (`ke/atom` averaged by `ave/chunk` gives `2 K / (3n)`) | Eq. 7 | `2 K / (3n)` |
-  | box temperature | - | - | `3N - 3` (`thermo temp`) | `3N - 3` | `3N - 3` |
+  | kinetic energy the rescale scales | $K_\text{rel}$ | $K_\text{rel}$ | $K_\text{rel}$ (`Kr`) | $K_\text{rel}$ | $K_\text{rel}$ |
+  | slab temperature | Eq. 7: $2 K_\text{rel} / (3n - 3)$ | Eq. 7 | none: the user's `compute` (`ke/atom` averaged by `ave/chunk` gives $2K / (3n)$) | Eq. 7 | $2K / (3n)$ |
+  | box temperature | - | - | $3N - 3$ (`thermo temp`) | $3N - 3$ | $3N - 3$ |
 
   `K_rel` is the kinetic energy relative to the slab's centre of mass
   at each step (its `3n - 3` degrees of freedom), `K` all of it. Every
@@ -361,22 +421,44 @@ box. Exactly one method block:
 
 The method acts in every cycle: the equilibration builds the steady
 state (`NumberOfEquilibrationCycles` long enough for the profile to
-settle), the production measures. Both keep the total energy and
+settle), the production measures. Every method keeps the total energy
+(the swaps up to the drift of the shadow energy above) and the total
 momentum, so the mean temperature is the one the production starts
-with: set it with `MolecularDynamics.EquilibrationThermostat`. The
+with: set it with `MolecularDynamics.EquilibrationThermostat`. That
+thermostat holds the lab-frame kinetic energy, flow included, so with
+`MullerPlathe` the thermal part, and the production, starts colder by
+$m \langle u_x^2 \rangle / (3 k_\mathrm{B})$ (argon with a linear profile: 0.2 K at a peak flow
+of 20 m/s, 1.3 K at 50 m/s, 5.3 K at 100 m/s); the thermal methods drive
+no flow. The
 gradient is a least-squares line through each half of the box without
-the source and sink slabs, the mean of the two magnitudes. Each method
-samples only its own profile. Müller-Plathe: vx, the mass-weighted
-(barycentric) velocity of a slab. eHEX: T, the slab's kinetic
-temperature summed over the steps, `2 sum K / sum dof` - with `eHEX` the
+the source and sink slabs (and without a slab that stayed empty all run,
+NaN in `nemd_profile`), the mean of the two magnitudes. Each method
+samples only its own profile. `MullerPlathe`: vx, the mass-weighted
+(barycentric) velocity of a slab. The three thermal methods: T, the
+slab's kinetic temperature summed over the steps, $2 \sum K / \sum n_\text{dof}$ -
+with `eHEX` the
 paper's Eq. 7 (the kinetic energy relative to the slab's centre of mass
 at each step, `3n - 3` degrees of freedom), exact also with the total
-momentum fixed; with `eHEX/a` all of it over `3n`, as LAMMPS `ke/atom /
+momentum fixed; with `eHEX/a` and `MullerPlatheThermal` all of it over
+`3n`, as LAMMPS `ke/atom /
 (1.5 kB)` averaged by `fix ave/chunk` (the total momentum being fixed, a
 factor `1 - 1/N` below the box temperature, 0.2% for N = 500). The box must be longer along the
 `GradientAxis` than along the other two edges (`BoxLengths`, or the box
 of the restart file): a cubic box stops with `Error Nemd !!!` (LAMMPS
 uses a gradient edge twice the others, Lz = 2 Lx = 2 Ly).
+
+A restart (`RestartFile`) carries the positions and the velocities, so
+the flow or the temperature profile of the run that wrote it: with
+`NumberOfEquilibrationCycles` 0 the steady state continues at once. The
+flux, the profile, the logged shadow-energy change and the swap schedule
+(`ExchangeFrequency` counts the cycles of the run) start anew with every
+run, and the `Staggered` pattern starts again with a swap at the end, in
+every run and in each of its two stages: at most one swap per stage
+stays unpaired. A restart never holds a state from inside a time step
+(a swap in the middle of the drift ends with its step). Tested: 240 time
+steps in one run, or 120 and 120 more from its `output.h5`, end at the
+same coordinates for the corrected, the staggered and the thermal swaps,
+and the logged changes of the two parts add up.
 
 ### The outputs
 
@@ -399,7 +481,7 @@ present; `{}` takes the defaults:
 |-----|---------|--------|
 | `Format` | `Both` | `CSV` (the CSV and movie files), `HDF5` (`output.h5`) or `Both` |
 | `PrintFrequency` | 10000 | stdout: the block averages of density, energy and pressure (Gibbs: and particles per box), one line per N cycles of each stage after the line of its cycle 0 |
-| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` (molecular dynamics: an extended XYZ adds the `velocities:R:3` column a restart reads back; a PDB cannot) |
+| `FinalCoordinateFile` | `coordnew.xyz` | the final coordinates, named like `RestartFile` (molecular dynamics: an extended XYZ adds the `velocities:R:3` column a restart reads back; a PDB cannot). A PDB has fixed columns: component names of at most 4 characters (longer ones stop the run at the start), the element left blank for names of 3 or 4, and coordinates from -999.999 to 9999.999 A (an unwrapped trajectory that drifts beyond stops the run with its final state: use `.xyz` or `Unwrapped` false) |
 | `EquilibrationSamples.Frequency` | off, 1 | `samples.equilibration`: one row every N equilibration cycles, from cycle 0 (the initial state) |
 | `ProductionSamples.Frequency` | off, 1 | `samples.production`: one row every N production cycles, from cycle 0 (the state the equilibration left) |
 | `Trajectory.Frequency`, `File`, `Unwrapped` | off, 1, `traject.xyz`, `true` | the movie file (per box with `_1`/`_2` in Gibbs; unwrapped positions, position + L x image) and the `trajectory` group of each stage in `output.h5`; every N cycles of each stage |
@@ -422,12 +504,12 @@ takes its defaults); the averages always run:
 | Block | Default | Output |
 |-------|---------|--------|
 | `Averages` | always, 1 | `averages`: energy, virial, pressure, density, volume, particles per box |
-| `Widom` | off, 1 | `widom`: the chemical potential per component with the weights of Brick-CFCMC (an insertion weighs `exp(-beta dU)`, every sample 1), `mu = mu_ideal + mu_excess`, `mu_ideal = kT ln <N/V>` and `mu_excess = -kT ln <exp(-beta dU)>` (zero for an ideal gas); a box that never holds the component has `mu_ideal = mu = -inf`; every component needs a particle in the run |
+| `Widom` | off, 1 | `widom`: the chemical potential per component with the weights of Brick-CFCMC (an insertion weighs $e^{-\beta \Delta U}$, every sample 1), $\mu = \mu_\text{ideal} + \mu_\text{excess}$, $\mu_\text{ideal} = kT \ln \langle N/V \rangle$ and $\mu_\text{excess} = -kT \ln \langle e^{-\beta \Delta U} \rangle$ (zero for an ideal gas); this split is a convention: the textbook form (Frenkel and Smit) $\mu = -kT \ln \langle \frac{V}{N+1} e^{-\beta \Delta U} \rangle$ averages the volume and the weight together and differs by about $kT/N$ per box (from $N$ against $N+1$, and in NPT and Gibbs also from the fluctuating volume and particle number), so the two agree within the error bar for hundreds of particles but may differ by a few 0.01 kT in a vapour box of about 50; a box that never holds the component has $\mu_\text{ideal} = \mu = -\infty$; every component needs a particle in the run; MonteCarlo or NVT molecular dynamics only (an NVE or NEMD run sits at its own temperature, not at `ExternalTemperature`) |
 | `Radial` | off, 1 | `radial`: g(r) of box 1 up to the largest cut-off |
 | `RadialLong` | off, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `DensityHistogram` | off, 1 | `density_histogram` of every box (NPT, Gibbs) |
-| `Diffusion` | off, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics); one sample every N time steps, the shortest lag; `OrderNBlocks` and `OrderNBlockElements` (10, 10; at least 2 elements): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
-| `KickStates` | off, 1 | `kick_states`: the monomers and dimers of every box of a Kick run, by each of `Methods` (default all): `Hard` (one neighbor within `BondCutoff`, default the barrier top `r_h`, which has only this particle), `Coordination` (dimers `sum_i min(n_i, 1) / 2`) and `StableStates` (stable dimers below `DimerCutoff`, default `SwitchCutoff - SwitchWidth`, with no other neighbor within `MonomerCutoff`, default `SwitchCutoff`; stable monomers with none; the rest unassigned); every cut-off within `SwitchCutoff` (the classification walks the coordination list on the sample steps). `Lifetime` (molecular dynamics, off): `kick_lifetime` of box 1; `Diffusion` (molecular dynamics, off; Hard and StableStates): `kick_diffusion` of box 1; `Correlator` of both `OrderN` (lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, 10 and 10) or `Linear` (every lag up to `MaxLag` samples, 1000, an origin every `OriginInterval` samples, 10) |
+| `Diffusion` | off, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics without `Nemd`, whose flow or temperature gradient the displacements would hold); one sample every N time steps, the shortest lag; `OrderNBlocks` and `OrderNBlockElements` (10, 10; at least 2 elements): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
+| `KickStates` | off, 1 | `kick_states`: the monomers and dimers of every box of a Kick run, by each of `Methods` (default all): `Hard` (one neighbor within `BondCutoff`, default the barrier top `r_h`, which has only this particle), `Coordination` (dimers `sum_i min(n_i, 1) / 2`) and `StableStates` (stable dimers below `DimerCutoff`, default `SwitchCutoff - SwitchWidth`, with no other neighbor within `MonomerCutoff`, default `SwitchCutoff`; stable monomers with none; the rest unassigned); every cut-off within `SwitchCutoff` (the classification walks the coordination list on the sample steps). `Lifetime` (molecular dynamics, off): `kick_lifetime` of box 1; `Diffusion` (molecular dynamics without `Nemd`, off; Hard and StableStates): `kick_diffusion` of box 1; `Correlator` of both `OrderN` (lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, 10 and 10) or `Linear` (every lag up to `MaxLag` samples, 1000, an origin every `OriginInterval` samples, 10) |
 
 A run has two stages, the equilibration and the production; each counts
 its cycles from 0 and writes its own files, `<name>.equilibration.csv`
@@ -450,23 +532,23 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `samples.<stage>.csv` | per row: `cycle`, then per box `density_box<k>_kg_per_m3` (the mass density), `potential_energy_per_particle_box<k>_K`, then (MD) `kinetic_energy_per_particle_box<k>_K`, `total_energy_per_particle_box<k>_K` and `conserved_energy_per_particle_box<k>_K`, then `virial_per_particle_box<k>_K`, `pressure_box<k>_Pa`, then (MD) `temperature_box<k>_K` (and `coordination_box<k>` for Kick) |
 | `averages.<stage>.csv`, `widom.<stage>.csv` | block averages: per box a `mean` and a `std` row (`statistic`, `box`, `potential_energy_per_particle_K`, `virial_per_particle_K`, `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then (Kick) `coordination` (the mean per particle), then (MD) `kinetic_energy_per_particle_K`, `total_energy_per_particle_K`, `conserved_energy_per_particle_K` and `temperature_K`, and `particles_<name>`; `mu_<name>_K`, `mu_excess_<name>_K`, `mu_ideal_<name>_K`) |
 | `coordination.production.csv` | Kick: one row per particle at the end of the run - `box`, `particle` (1-based, the order of the final state), `coordination_running` (the running count), `coordination_full` (a full recount), `coordination_diff` (running - full) |
-| `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g` |
+| `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g`; none when box 1 never held two particles |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
 | `kick_states.<stage>.csv` | two rows per box, `statistic` `mean` and `std`: `box`, `particles`, per method `<method>_monomers`, `<method>_dimers`, `hard_other` / `stable_unassigned` (the particles in neither state) and `<method>_dimer_fraction` (`2 dimers / particles`); methods `hard`, `coordination`, `stable` |
 | `kick_lifetime.<stage>.csv` | one row per lag: `time_fs`, `correlations` (the time origins), the correlation functions of the dimers of an origin, 1 at lag 0: `hard_intermittent` (still the same Hard dimer), `hard_continuous` (the same Hard dimer at every sample in between), `coordination` (`<w(0) w(t)> / <w(0)^2>`, `w` the switch of the origin's strongest pair) and `stable_states` (not yet absorbed in another stable state); the lifetime is the integral, e.g. of a fit to decaying exponentials |
 | `kick_diffusion.<stage>.csv` | one row per lag: `time_fs`, `correlations` (the time origins), per method (`hard`, `stable`) `<method>_msd_monomer_A2` (the monomers of an origin that stayed monomers throughout, `abs(dr)^2` of their unwrapped lattice points, exact), `<method>_monomers` (those contributions per origin), and `<method>_msd_dimer_A2`, `<method>_dimers` for the centres of mass of the dimers that stayed the same dimer; `D = slope / 6`; at lags beyond a state's lifetime only its long-lived members remain (the contributions show how many) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
-| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (Müller-Plathe) or `temperature_K` (eHEX, eHEX/a) (the time steps of the stage; the equilibration's shows the steady state building) |
-| `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`) |
+| `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (`MullerPlathe`) or `temperature_K` (`MullerPlatheThermal`, eHEX, eHEX/a) (the time steps of the stage; the equilibration's shows the steady state building) |
+| `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`); `MullerPlathe` and `MullerPlatheThermal` also `swap_shadow_energy_change_K_per_particle`, the summed shadow-energy change of the swaps (the energy drift they predict; with `ShadowEnergyCorrection` the energy given back) |
 | `traject.xyz` | the movie of the whole run (every `Trajectory.Frequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
 | `coordnew.xyz` | the final coordinates, one file per box |
 | `output.h5` | the input record and the initial state, then per stage every table at full precision and the trajectory, the state at the end of the equilibration and the final state of every box (the `final_state` group a restart reads back) |
 
 The averages and the chemical potentials are block averages (as in
 RASPA3): the samples a stage completed split into 5 consecutive blocks
-of equal size; `mean` is the average over the stage and `std` its
+of nearly equal size (within one part in 20); `mean` is the average over the stage and `std` its
 standard error, the standard deviation of the 5 block values over
-`sqrt(5)` (the chemical potentials per block from that block's
+$\sqrt{5}$ (the chemical potentials per block from that block's
 insertions). The blocks form at the end from the samples taken, so a
 run that stops early, by a signal or a failed cycle, still reports its
 completed cycles in 5 blocks with their uncertainty.
@@ -474,8 +556,10 @@ completed cycles in 5 blocks with their uncertainty.
 Every column is named the same way in the CSV header, the HDF5 dataset
 and the stdout report: lowercase words, the unit last (`pressure_Pa`,
 `density_kg_per_m3`; lengths before times, `K_per_A2_fs`). Boxes count
-from 1 (`box1`); bins and slabs from 0. The CSV values are rounded to six digits; `output.h5`
-holds the exact numbers:
+from 1 (`box1`); bins and slabs from 0. The CSV values are rounded to six
+decimals (scientific notation with six decimals below 1e-4 and from 1e10), so a
+value such as 0.000235 keeps only three significant digits; `output.h5` holds
+the exact numbers:
 
 ```text
 /                         attrs: status (running, then completed, interrupted or failed),
@@ -500,13 +584,13 @@ a state:                  attrs: box_length_A [x, y, z], particles; per particle
                           (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 ```
 
-The input record holds the settings the run uses and nothing else: the
-input with the seed it used, every applied default filled in, and the
-settings it does not use dropped - the moves and the pressure of
-another ensemble, the switched-off samplers with their frequencies and
-files, the restart file of a run built from scratch. A setting absent
-from the record played no part in the run; the record reproduces it:
-write the `json` attribute of `initial_state` to a file and run it.
+The input record holds the settings the run uses: the input with the
+seed it used and the defaults it applied filled in (a switch left at
+`false`, such as `TailCorrections`, stays out, as do the samplers and
+outputs left off). A setting the run would not use, such as the moves or
+the pressure of another ensemble, stops the run at the start, so the
+record holds nothing that played no part in the run. It reproduces the
+run: write the `json` attribute of `initial_state` to a file and run it.
 
 The row tables and the movie stay open during the run behind buffers;
 `output.h5` is created at the start and grows in batches, so a long run
@@ -520,7 +604,7 @@ kinetic energy the SVR thermostat removed since the start of the run
 (LAMMPS `econserve`): it is the total energy in NVE and stays put in NVT
 as well, so its drift is the error of the integration in either
 ensemble. An averages column per particle is the summed box total over
-the summed particle count, `<E> / <N>`.
+the summed particle count, $\langle E \rangle / \langle N \rangle$.
 
 The stdout report has the sections:
 
@@ -559,15 +643,15 @@ and the sections of the stages it reached.
 
 ## Units
 
-RASPA3 units: Angstrom, amu, Kelvin; energies in Kelvin (`E / kB`), so
-the Metropolis factor is `exp(-dU / T)`. Pressures are Pascal outside
-and `Kelvin / Angstrom^3` inside, where `P V` is an energy.
+RASPA3 units: Angstrom, amu, Kelvin; energies in Kelvin ($E / k_\mathrm{B}$), so
+the Metropolis factor is $e^{-\Delta U / T}$. Pressures are Pascal outside
+and K/Å³ inside, where $PV$ is an energy.
 
-The virial `W` (pair plus coordination) is an energy, in Kelvin. The
-pressure is the ideal gas plus the virial term, `P = N kT / V + W /
-(3V)`, written in Pascal; molecular dynamics takes `T` from the
-velocities (the kinetic term `2 Ekin / (3V)` in place of `N kT / V`).
-The reported temperature of molecular dynamics is `2 Ekin / (3N - 3)`:
+The virial $W$ (pair plus coordination) is an energy, in Kelvin. The
+pressure is the ideal gas plus the virial term, $P = NkT/V + W/(3V)$,
+written in Pascal; molecular dynamics takes $T$ from the
+velocities (the kinetic term $2 E_\text{kin} / (3V)$ in place of $NkT/V$).
+The reported temperature of molecular dynamics is $2 E_\text{kin} / (3N - 3)$:
 the total momentum is zero and conserved, which takes three degrees of
 freedom. The SVR thermostat draws its kinetic energy from the
 canonical distribution of the same `3N - 3` degrees of freedom; the
@@ -599,12 +683,11 @@ than a stored number:
   Boltzmann distribution of two particles, `P(r) ~ r^2 exp(-beta
   U(r))`. A dilute Lennard-Jones gas (T* = 2, rho* = 0.04) gives the
   energy and the compressibility of the virial expansion to second
-  order in the density, with `B2` and `B3` computed from the code's own
-  pair energy (`B3` from the bipolar-coordinate integral, checked on
+  order in the density, with $B_2$ and $B_3$ computed from the code's own
+  pair energy ($B_3$ from the bipolar-coordinate integral, checked on
   hard spheres; McQuarrie, Ch. 12). The Widom insertions there give
-  `beta mu_ex = 2 B2 rho + 3/2 B3 rho^2`. The ideal-gas limits: the NPT
-  volume, the Gibbs splits, Widom and `g(r) =
-  1`.
+  $\beta \mu_\text{ex} = 2 B_2 \rho + \tfrac{3}{2} B_3 \rho^2$. The ideal-gas limits: the NPT
+  volume, the Gibbs splits, Widom and $g(r) = 1$.
 - *Dynamics.* Velocity Verlet conserves the energy for every potential
   with forces and a mixture, with an error second order in the time
   step (twice the step, four times the fluctuation), and reversing the
@@ -666,16 +749,16 @@ README as its front page.
 src/
 ├── lib.rs             the crate root: the module table, the lints, this README as the cargo doc front page
 ├── main.rs            the binary: input.json -> simulation::run
-├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout
+├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
 ├── potentials/        one module per potential: parameters + precomputed kernel
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator; nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
 ├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
-├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; kick/ the Kick monomers and dimers: states.rs the classification, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (viscosity), ehex.rs (thermal conductivity)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; kick/ the Kick monomers and dimers: states.rs the classification, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
@@ -683,6 +766,7 @@ tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs
 examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
+kick-dimer-sampling.md the Kick monomer and dimer samplers (`Sampling.KickStates`)
 kick-potential.html    the Kick potential and its input keys, interactive (open in a browser): tune the dimerisation, KickSum
 BUGGS.md               the audit of the MC and MD code (November 2026) and what became of each item
 .vscode/settings.json  input.schema.json for input.json and examples/*.json in the editor
@@ -723,10 +807,15 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
   energy drifts from its start by more than kT per particle has blown
   up (far too large a time step) and stops with `Error TimeStep !!!`;
   the check runs at the observed cycles.
-- **NEMD.** Müller-Plathe and `eHEX/a` act once per time step, after
-  the integrator (as LAMMPS applies `fix viscosity` and `fix ehex` at
-  the end of a step); `eHEX` adds half its heat before the integrator
-  as well (the paper's Eq. 19a, no correction there). The profile is
+- **NEMD.** The Müller-Plathe exchanges and `eHEX/a` act once per time
+  step, after the integrator (as LAMMPS applies `fix viscosity`, `fix
+  thermal/conductivity` and `fix ehex` at the end of a step); `eHEX`
+  adds half its heat before the integrator as well (the paper's Eq. 19a,
+  no correction there). With `SwapPlacement` `Middle` or `Staggered` a
+  Müller-Plathe swap acts inside the step instead: half kick, half
+  drift, the swap, half drift, forces, half kick
+  (`nve_verlet_step_split`; every other step keeps the fused kick and
+  drift). The profile is
   sampled after the step, every `ProfileFrequency`-th. The eHEX position
   correction moves particles by O(dt^3) after the step's force pass,
   which the next step's pass absorbs (the run's last step gets one
@@ -737,16 +826,24 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
   `runs/NEMD_10ns` on hal, so sample them as rarely as the output needs
   (`Sampling.Averages.Frequency`). eHEX needs at least two particles
   in the source and the sink slab, checked at the start and at every
-  exchange. All three methods were validated against LAMMPS 29Aug2024
-  (`fix viscosity`, `fix ehex`) on the 8000-atom LJ fluid at (rho*,
+  exchange. `MullerPlathe`, `eHEX` and `eHEX/a` were validated against
+  LAMMPS 29Aug2024 (`fix viscosity`, `fix ehex`) on the 8000-atom LJ
+  fluid at (rho*,
   T*) = (0.6, 1.35) and (0.8442, 0.722), 10 ns and three seeds per run,
   the same estimator (`runs/NEMD_10ns` and `runs/NEMD_10ns_sampling` on
   hal): kappa* within 0.7% and eta* within 0.5% of LAMMPS, inside one
   standard deviation; `runs/NEMD` holds the first, shorter validation.
+  `MullerPlatheThermal` was validated against LAMMPS `fix
+  thermal/conductivity` on 8000-atom Wang-Frenkel and LJ fluids
+  (`runs/MP_drift_WF` on hal): kappa within 0.7% of LAMMPS, and the
+  energy drift of the swaps of both exchanges within 5% of LAMMPS at the
+  liquid and supercritical states. `ShadowEnergyCorrection` and
+  `Staggered` remove that drift and leave eta and kappa unchanged within
+  the scatter of the seeds.
 - **Hybrid move.** Fresh Boltzmann velocities every trial make the
   proposal symmetric, so the rule is plain Metropolis on the total
-  energy, `exp(-beta (H_new - H_old))`. RASPA3's `hybridmc.cpp` uses
-  `exp(-beta |H_new - H_old|)` instead, which is biased: it rejects
+  energy, $e^{-\beta (H_\text{new} - H_\text{old})}$. RASPA3's `hybridmc.cpp` uses
+  $e^{-\beta \lvert H_\text{new} - H_\text{old} \rvert}$ instead, which is biased: it rejects
   energy-lowering trajectories as if they raised the energy (a pair
   distribution off by 10-20 sigma at large time steps, against
   1.5 sigma with this rule).
@@ -774,8 +871,8 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
 - **Random numbers.** MT19937 (the default `RandomGenerator`) replaces
   the FORTRAN generators with the same draw order (and the ten initial
   draws of `ran_uniform.f`), so a seed reproduces a run. Each uniform
-  number is one 32-bit draw, `(x + 0.5) / 2^32` (`genrand_real3`), in
-  (0, 1): never 0 or 1, and 2^-33 above the FORTRAN `genrand_real2`.
+  number is one 32-bit draw, $(x + 0.5) / 2^{32}$ (`genrand_real3`), in
+  $(0, 1)$: never 0 or 1, and $2^{-33}$ above the FORTRAN `genrand_real2`.
   `output.h5` keeps the generator state with its final state (the
   Mersenne Twisters the outputs they have ahead, which `recover`
   rebuilds them from), and a restart from it continues the stream.
@@ -793,5 +890,3 @@ scripts/               build-portable.sh and mc-launcher: one binary per x86-64 
 - The NPT barostat of molecular dynamics.
 - NEMD: the mass-weighted heat exchange of molecules (needs the bonded
   molecules above), and block error bars of the transport coefficients.
-- The neighbor-list skin of the hybrid move: it follows the largest
-  drift of one time step seen so far and never shrinks.

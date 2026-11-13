@@ -122,7 +122,7 @@
       "minimum": 0
     },
     "RestartFile": {
-      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file). Absent: the run builds its initial configuration.",
+      "description": "The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per\nbox with `_1`/`_2` appended in the Gibbs ensemble), or the\n`output.h5` of a previous run (its `final_state` group, every box\nin one file; a copy, as the run writes `output.h5` anew), whose\nrandom stream, adjusted move steps and thermostat energy the run\ncontinues. Absent: the run builds its initial configuration.",
       "type": [
         "string",
         "null"
@@ -217,7 +217,7 @@
           "default": 1.0
         },
         "Name": {
-          "description": "The name: the atom name in the coordinate files.",
+          "description": "The name: the atom name in the coordinate files and part of the\ntable column names, so only letters, digits, `_` and `-`; at most\n4 characters with a `.pdb` file (its atom-name columns).",
           "type": "string"
         }
       },
@@ -431,7 +431,7 @@
           "default": "OrderN"
         },
         "Diffusion": {
-          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 by the Hard and StableStates methods (the\n`kick_diffusion` table); molecular dynamics only. Default false.",
+          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 by the Hard and StableStates methods (the\n`kick_diffusion` table); molecular dynamics without `Nemd` only.\nDefault false.",
           "type": "boolean",
           "default": false
         },
@@ -568,7 +568,7 @@
       "type": "object",
       "properties": {
         "ExchangeFrequency": {
-          "description": "The time steps between two momentum exchanges (at least 1).",
+          "description": "The time steps between two momentum exchanges (at least 1, at\nmost `NumberOfCycles`).",
           "type": "integer",
           "format": "uint",
           "minimum": 0
@@ -577,6 +577,42 @@
           "description": "The component of the momentum exchanged: `x` (default), `y` or\n`z`, across the gradient (not `Nemd.GradientAxis`).",
           "$ref": "#/$defs/Axis",
           "default": "x"
+        },
+        "ShadowEnergyCorrection": {
+          "description": "Give back the shadow-energy change of every swap (the velocities\nrelative to each slab's flow scaled by one factor), which removes\nthe energy drift the swaps leave under velocity Verlet. Default\nfalse: the method of Müller-Plathe and LAMMPS `fix viscosity`.",
+          "type": "boolean",
+          "default": false
+        },
+        "SwapPlacement": {
+          "description": "Where in the time step the swap acts: `End` (default, as\nMüller-Plathe and LAMMPS), `Middle` (in the middle of the drift:\nthe drift reversed and halved) or `Staggered` (one in three at the\nend, two in the middle: no mean drift).",
+          "$ref": "#/$defs/SwapPlacement",
+          "default": "End"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ExchangeFrequency"
+      ]
+    },
+    "MullerPlatheThermalInput": {
+      "description": "The Müller-Plathe kinetic-energy exchange.",
+      "type": "object",
+      "properties": {
+        "ExchangeFrequency": {
+          "description": "The time steps between two exchanges (at least 1, at most\n`NumberOfCycles`).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ShadowEnergyCorrection": {
+          "description": "Give back the shadow-energy change of every swap, as\n`MullerPlathe.ShadowEnergyCorrection`. Default false: the method\nof Müller-Plathe and LAMMPS `fix thermal/conductivity`.",
+          "type": "boolean",
+          "default": false
+        },
+        "SwapPlacement": {
+          "description": "Where in the time step the swap acts, as\n`MullerPlathe.SwapPlacement`.",
+          "$ref": "#/$defs/SwapPlacement",
+          "default": "End"
         }
       },
       "additionalProperties": false,
@@ -605,7 +641,7 @@
       "additionalProperties": false
     },
     "NemdInput": {
-      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along z, slab 0 the source and slab\n`NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,\n`eHEX` or `eHEX/a`.",
+      "description": "The NEMD of a run (`crate::sampling::nemd`): the box is cut into\n`NumberOfSlabs` slabs along `GradientAxis`, slab 0 the source and\nslab `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,\n`MullerPlatheThermal`, `eHEX` or `eHEX/a`.",
       "type": "object",
       "properties": {
         "GradientAxis": {
@@ -624,6 +660,17 @@
             }
           ]
         },
+        "MullerPlatheThermal": {
+          "description": "The kinetic-energy exchange of Müller-Plathe: the thermal\nconductivity, as LAMMPS `fix thermal/conductivity` (slab 0 hot,\nslab `NumberOfSlabs/2` cold, as with eHEX).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MullerPlatheThermalInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "NumberOfSlabs": {
           "description": "The slabs along the gradient axis: even, at least 6 (each half\nkeeps two slabs for the gradient besides the source and the sink).\nDefault 20.",
           "type": "integer",
@@ -632,7 +679,7 @@
           "minimum": 0
         },
         "ProfileFrequency": {
-          "description": "The time steps between two samples of the profile (at least 1),\nas `Nevery` of LAMMPS `fix ave/chunk`. Default 1.",
+          "description": "The time steps between two samples of the profile (at least 1,\nat most `NumberOfCycles`), as `Nevery` of LAMMPS `fix ave/chunk`.\nDefault 1.",
           "type": "integer",
           "format": "uint",
           "default": 1,
@@ -962,7 +1009,7 @@
           ]
         },
         "Diffusion": {
-          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics only.",
+          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only.",
           "anyOf": [
             {
               "$ref": "#/$defs/DiffusionInput"
@@ -1006,7 +1053,7 @@
           ]
         },
         "Widom": {
-          "description": "The Widom chemical potential of every component (the `widom`\ntable).",
+          "description": "The Widom chemical potential of every component (the `widom`\ntable). MonteCarlo or NVT molecular dynamics only.",
           "anyOf": [
             {
               "$ref": "#/$defs/FrequencyInput"
@@ -1031,6 +1078,26 @@
           "description": "Molecular dynamics: every cycle is one time step of the\nintegrator (`Ensemble`: NVE, or NVT with the SVR thermostat).",
           "type": "string",
           "const": "MolecularDynamics"
+        }
+      ]
+    },
+    "SwapPlacement": {
+      "description": "Where in the velocity-Verlet step a Müller-Plathe swap acts\n(`SwapPlacement`).",
+      "oneOf": [
+        {
+          "description": "After the step, as Müller-Plathe and LAMMPS: the shadow energy\nmoves by `+h^2/12` of the swap's change of `Q`.",
+          "type": "string",
+          "const": "End"
+        },
+        {
+          "description": "In the middle of the drift: `-h^2/24` of it, the drift of the\nend placement reversed and halved.",
+          "type": "string",
+          "const": "Middle"
+        },
+        {
+          "description": "One swap in three at the end, two in the middle: the mean\ndrift cancels.",
+          "type": "string",
+          "const": "Staggered"
         }
       ]
     },
@@ -1080,7 +1147,7 @@
           ]
         },
         "Nemd": {
-          "description": "Reverse non-equilibrium molecular dynamics in the production of\nthis box (MolecularDynamics, NVE): the shear viscosity\n(Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.",
+          "description": "Reverse non-equilibrium molecular dynamics in this box\n(MolecularDynamics, NVE; driven in the equilibration too, which\nbuilds the steady state): the shear viscosity (`MullerPlathe`) or\nthe thermal conductivity (`MullerPlatheThermal`, `eHEX`, `eHEX/a`).\nAbsent: none.",
           "anyOf": [
             {
               "$ref": "#/$defs/NemdInput"
@@ -1149,7 +1216,7 @@
       "type": "object",
       "properties": {
         "File": {
-          "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by\nside). Default `traject.xyz`.",
+          "description": "The movie file (`.xyz`, `.extxyz` or `.pdb`; one file per box\nwith `_1`/`_2` appended in the Gibbs ensemble). Default\n`traject.xyz`.",
           "type": "string",
           "default": "traject.xyz"
         },
@@ -1173,7 +1240,7 @@
       "type": "object",
       "properties": {
         "MaximumDisplacement": {
-          "description": "The maximum displacement per axis in Angstrom; at most the\nlargest cut-off.",
+          "description": "The maximum displacement per axis in Angstrom: positive (with a\npositive `Probability`) and at most the largest cut-off.",
           "type": "number",
           "format": "double"
         },

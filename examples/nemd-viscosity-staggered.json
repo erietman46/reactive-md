@@ -1,0 +1,56 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "The shear viscosity of a liquid argon-xenon mixture at 100 K by reverse NEMD (Müller-Plathe): x momentum exchanged between slab 0 and slab 10 (counted from 0) of 20 along z every 100 time steps; the equilibration builds the steady state with the SVR thermostat at 100 K; one swap in three acts at the end of its time step and two in the middle of the drift (SwapPlacement Staggered), so the energy drift of the swaps cancels",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 100.0,
+  "NumberOfCycles": 40000,
+  "NumberOfEquilibrationCycles": 14000,
+  "MolecularDynamics": {
+    "TimeStep": 5.0,
+    "EquilibrationThermostat": { "TimeConstant": 500.0 }
+  },
+  "Output": {
+    "PrintFrequency": 4000,
+    "EquilibrationSamples": { "Frequency": 100 },
+    "ProductionSamples": { "Frequency": 100 }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [30.0, 30.0, 90.0],
+      "Nemd": {
+        "NumberOfSlabs": 20,
+        "GradientAxis": "z",
+        "ProfileFrequency": 10,
+        "MullerPlathe": { "ExchangeFrequency": 100, "MomentumComponent": "x", "SwapPlacement": "Staggered" }
+      }
+    }
+  ],
+  "Components": [
+    {
+      "Name": "Ar",
+      "Mass": 39.948,
+      "CreateNumberOfMolecules": 1400,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5
+        }
+      }
+    },
+    {
+      "Name": "Xe",
+      "Mass": 131.29,
+      "CreateNumberOfMolecules": 150,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 229.0,
+          "Sigma": 4.1,
+          "Cutoff": 8.5
+        }
+      }
+    }
+  ]
+}

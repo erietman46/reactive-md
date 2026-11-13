@@ -3,7 +3,8 @@
 //! the `final_state` group of the `output.h5` of a previous run
 //! (`io::h5`). Every file holds one box (its edges in the XYZ `Lattice`
 //! entry or the PDB `CRYST1` record); the Gibbs ensemble writes one
-//! file per box (`coordold_1.xyz`, `coordold_2.xyz`). The atom names
+//! file per box (`coordnew_1.xyz`, `coordnew_2.xyz`; a restart reads
+//! `coordold_1.xyz`, `coordold_2.xyz` alike). The atom names
 //! are the component names.
 
 use std::path::Path;
@@ -182,6 +183,7 @@ pub fn write_box(
 pub struct TrajectoryFile {
     writer: TrajectoryWriter,
     path: String,
+    pdb: bool,
 }
 
 impl TrajectoryFile {
@@ -194,15 +196,21 @@ impl TrajectoryFile {
         Ok(TrajectoryFile {
             writer,
             path: path.to_string(),
+            pdb: FileFormat::from_path(path) == Some(FileFormat::Pdb),
         })
     }
 
     /// Append one frame with the cell edges, positions, atom names and,
-    /// given, the velocities (see [`write_box`]).
+    /// given, the velocities (see [`write_box`]). A PDB has fixed
+    /// columns: the element symbol (2 columns) is left blank for a longer
+    /// name, and a name longer than 4 or a coordinate outside
+    /// -999.999..9999.999 A (the `%8.3f` field; an unwrapped trajectory
+    /// that drifted that far) is refused rather than shifting the line.
     ///
     /// # Errors
     ///
-    /// `Error Writing ... !!!` when the frame cannot be written.
+    /// `Error Writing ... !!!` when the frame cannot be written, or does
+    /// not fit a PDB.
     pub fn write_frame(
         &mut self,
         lengths: [f64; 3],
@@ -210,10 +218,31 @@ impl TrajectoryFile {
         names: &[String],
         velocities: Option<&[[f64; 3]]>,
     ) -> Result<(), String> {
+        let path = &self.path;
+        if self.pdb {
+            if let Some(name) = names.iter().find(|n| n.chars().count() > 4) {
+                return Err(format!(
+                    "Error Writing {path} !!! The atom name '{name}' has more than the 4 characters of a PDB atom name"
+                ));
+            }
+            if let Some(x) = positions
+                .iter()
+                .flatten()
+                .find(|&&x| !(-999.999..=9999.999).contains(&x))
+            {
+                return Err(format!(
+                    "Error Writing {path} !!! The coordinate {x} A does not fit the 8 columns of a PDB (-999.999 to 9999.999 A): use .xyz, or Trajectory.Unwrapped false"
+                ));
+            }
+        }
         let mut frame = Frame::new();
         frame.set_unit_cell(UnitCell::new_from_lengths(lengths.into()));
         for (i, (name, &position)) in names.iter().zip(positions).enumerate() {
-            let mut atom = Atom::new(name);
+            let mut atom = if self.pdb && name.chars().count() > 2 {
+                Atom::with_symbol(name, "")
+            } else {
+                Atom::new(name)
+            };
             if let Some(v) = velocities {
                 atom.properties
                     .insert("velocities".to_string(), Property::Vector3D(v[i]));
@@ -237,6 +266,41 @@ mod tests {
 
     fn names(n: &[&str]) -> Vec<String> {
         n.iter().copied().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_pdb_keeps_its_columns() {
+        // A 3-letter name reads back, its element left blank (the 2
+        // columns before the charge); a 5-letter name and a coordinate past
+        // 9999.999 A are refused instead of shifting the line.
+        let path = temp_path("columns.pdb");
+        write_box(&path, &names(&["NO2"]), [30.0; 3], &[[1.0, 2.0, 3.0]], None).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let atom = text.lines().find(|l| l.starts_with("HETATM")).unwrap();
+        assert_eq!(atom[76..].trim(), "", "{atom}");
+        let read = read_box(&path).unwrap();
+        assert_eq!(
+            (read.names, read.positions),
+            (names(&["NO2"]), vec![[1.0, 2.0, 3.0]])
+        );
+        let long = write_box(&path, &names(&["Argon"]), [30.0; 3], &[[1.0; 3]], None);
+        assert!(long.unwrap_err().contains("more than the 4 characters"));
+        let far = write_box(
+            &path,
+            &names(&["Ar"]),
+            [30.0; 3],
+            &[[12345.678, 0.0, 0.0]],
+            None,
+        );
+        assert!(far.unwrap_err().contains("does not fit the 8 columns"));
+        let low = write_box(
+            &path,
+            &names(&["Ar"]),
+            [30.0; 3],
+            &[[-1000.5, 0.0, 0.0]],
+            None,
+        );
+        assert!(low.is_err());
     }
 
     #[test]

@@ -19,7 +19,7 @@ use super::simulation_box::{
 use crate::units;
 use std::ops::{Deref, DerefMut};
 
-/// The whole particles of a box and their forces, one array per property
+/// The particles of a box and their forces, one array per property
 /// (all of one length, except `forces`), and the box edges the positions
 /// are fractions of.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +150,7 @@ impl<S: Deref<Target = ParticleStore>> ParticleView<S> {
     }
 
     /// The particle as an owned value.
+    #[cfg(test)]
     pub fn to_particle(&self) -> Particle {
         self.store.particle(self.index)
     }
@@ -198,6 +199,7 @@ impl<S: DerefMut<Target = ParticleStore>> ParticleView<S> {
 
     /// Set the image counts.
     #[inline]
+    #[cfg(test)]
     pub fn set_image(&mut self, image: [isize; 3]) {
         self.store.images[self.index] = image;
     }
@@ -243,6 +245,7 @@ impl ParticleStore {
     }
 
     /// The store of `particles` (in order) in a box of edges `length`.
+    #[cfg(test)]
     pub fn from_particles(particles: Vec<Particle>, length: [f64; 3]) -> ParticleStore {
         let mut store = ParticleStore::new(length);
         for particle in particles {
@@ -534,6 +537,36 @@ impl ParticleStore {
         {
             for k in 0..3 {
                 velocity[k] += 0.5 * dt * units::acceleration(force[k], mass);
+                let dx = velocity[k] * dt;
+                step = step.max(dx.abs());
+                drift_lattice(
+                    &mut position[k],
+                    &mut image[k],
+                    dx,
+                    l[k],
+                    inv_l[k],
+                    inv_s[k],
+                );
+            }
+        }
+        step
+    }
+
+    /// The drift `x += v dt` alone, on the lattice as in
+    /// [`ParticleStore::kick_drift`]: the two halves of a step split for an
+    /// action in its middle. Returns the largest per-axis drift.
+    pub fn drift(&mut self, dt: f64) -> f64 {
+        let (l, s) = (self.length, self.spacing);
+        let inv_l = l.map(|x| 1.0 / x);
+        let inv_s = s.map(|x| 1.0 / x);
+        let mut step = 0.0_f64;
+        for ((position, velocity), image) in self
+            .positions
+            .iter_mut()
+            .zip(&self.velocities)
+            .zip(&mut self.images)
+        {
+            for k in 0..3 {
                 let dx = velocity[k] * dt;
                 step = step.max(dx.abs());
                 drift_lattice(

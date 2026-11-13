@@ -25,7 +25,7 @@ pub mod status;
 
 use crate::input::{Settings, SimulationInput};
 use crate::io::coords;
-use crate::io::output::{Output, OutputSpec, write_final_coordinates};
+use crate::io::output::{Output, OutputSpec, check_final_coordinates, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
 use crate::neighbors::MD_SKIN;
@@ -111,6 +111,52 @@ fn resume_random_stream(ens: &mut Ensemble, input: &SimulationInput, file: &str)
     }
 }
 
+/// Continue the adjusted move steps and the thermostat energy of the run
+/// that wrote the restart file `file` (an `output.h5`): the step of a
+/// move the run makes replaces the input's, and the energy the
+/// thermostat removed keeps the conserved energy continuous. A file
+/// written before they were saved leaves both as they are, with a
+/// warning.
+///
+/// # Panics
+///
+/// On an unreadable `output.h5`.
+fn resume_steps(ens: &mut Ensemble, file: &str) {
+    use crate::io::output::{
+        GIBBS_VOLUME_STEP, HYBRID_MC_STEP, THERMOSTAT_REMOVED, TRANSLATION_STEP, VOLUME_STEP,
+    };
+    if coords::FileFormat::from_path(file) != Some(coords::FileFormat::Hdf5) {
+        return;
+    }
+    let read = |group: &str, key: &str| {
+        crate::io::h5::read_f64_attr(file, group, key).unwrap_or_else(|e| panic!("{e}"))
+    };
+    // A stored step of 0 is a move the earlier run did not make.
+    let resume = |m: &mut crate::moves::TrialMove, step: Option<f64>| {
+        if let Some(step) = step.filter(|&s| m.weight > 0.0 && s > 0.0) {
+            m.max_step = step;
+        }
+    };
+    if read("final_state/box1", THERMOSTAT_REMOVED).is_none() {
+        println!(
+            "Warning RestartFile !!! {file} holds no move steps or thermostat energy: the steps start from the input and the conserved energy from the total energy"
+        );
+        return;
+    }
+    for (b, sys) in ens.systems.iter_mut().enumerate() {
+        let group = format!("final_state/box{}", b + 1);
+        resume(&mut sys.translation, read(&group, TRANSLATION_STEP));
+        resume(&mut sys.volume_change, read(&group, VOLUME_STEP));
+        resume(&mut sys.hybrid_mc, read(&group, HYBRID_MC_STEP));
+        sys.thermostat_removed = read(&group, THERMOSTAT_REMOVED).unwrap_or(0.0);
+    }
+    resume(
+        &mut ens.gibbs_volume_change,
+        read("final_state", GIBBS_VOLUME_STEP),
+    );
+    println!("The move steps and the thermostat energy continue from {file}");
+}
+
 /// Read the initial configuration of every box from the restart file.
 /// Returns, per box, whether the file carried velocities (assigned to
 /// the particles; the boxes without them are the caller's to draw).
@@ -125,17 +171,25 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     let nbox = ens.nbox();
     // One `output.h5` holds every box of the run that wrote it; the
     // coordinate formats need one file per box.
-    let boxes: Vec<coords::CoordinateBox> =
-        if coords::FileFormat::from_path(file) == Some(coords::FileFormat::Hdf5) {
-            crate::io::h5::read_final_state(file, nbox).unwrap_or_else(|e| panic!("{e}"))
-        } else {
-            (0..nbox)
-                .map(|b| {
-                    let path = coords::coord_file(file, b, nbox);
-                    coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"))
-                })
-                .collect()
-        };
+    let hdf5 = coords::FileFormat::from_path(file) == Some(coords::FileFormat::Hdf5);
+    let boxes: Vec<coords::CoordinateBox> = if hdf5 {
+        // A run may take fewer boxes than the file holds (the liquid box
+        // of a Gibbs run, say), but says so.
+        let held = crate::io::h5::final_state_boxes(file).unwrap_or_else(|e| panic!("{e}"));
+        if held > nbox {
+            println!(
+                "Warning RestartFile !!! {file} holds {held} boxes: the run reads {nbox} of them and leaves the rest"
+            );
+        }
+        crate::io::h5::read_final_state(file, nbox).unwrap_or_else(|e| panic!("{e}"))
+    } else {
+        (0..nbox)
+            .map(|b| {
+                let path = coords::coord_file(file, b, nbox);
+                coords::read_box(&path).unwrap_or_else(|e| panic!("{e}"))
+            })
+            .collect()
+    };
     assert!(
         boxes.iter().any(|b| !b.names.is_empty()),
         "Error RestartFile !!! {file} holds no particle: a run needs at least one"
@@ -244,6 +298,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     if let Some(file) = &input.restart_file {
         let from_file = read_restart(&mut ens, file);
         resume_random_stream(&mut ens, input, file);
+        resume_steps(&mut ens, file);
         if input.is_md() {
             for (b, &has_velocities) in from_file.iter().enumerate() {
                 if !has_velocities {
@@ -285,6 +340,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 
 /// The files the run writes as it goes, as `input` switches them on.
 fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) -> Output {
+    check_final_coordinates(ens, &input.output.final_coordinate_file);
     Output::create(
         &OutputSpec {
             csv: input.output.format.csv(),
@@ -319,11 +375,19 @@ fn create_output(input: &SimulationInput, ens: &Ensemble, input_json: String) ->
 /// `ExternalTemperature` after it, the energy it removed added to the
 /// box's [`System::thermostat_removed`]. Without a thermostat the step
 /// computes no kinetic energy.
-fn md_step(ens: &mut Ensemble, dt: f64, thermostat: Option<f64>) {
+fn md_step(
+    ens: &mut Ensemble,
+    dt: f64,
+    thermostat: Option<f64>,
+    mut mid: Option<&mut dyn FnMut(&mut System)>,
+) {
     let kt = 1.0 / ens.beta;
     let Ensemble { systems, rng, .. } = ens;
     for sys in systems.iter_mut() {
-        sys.nve_verlet_step(dt);
+        match mid.take() {
+            Some(mid) => sys.nve_verlet_step_split(dt, mid),
+            None => sys.nve_verlet_step(dt),
+        }
         if let Some(tau) = thermostat {
             sys.thermostat_removed += sys.svr_step(kt, tau, dt, rng);
         }
@@ -352,7 +416,7 @@ impl Dynamics {
     ///
     /// # Panics
     ///
-    /// On NEMD in a box not elongated along z (see
+    /// On NEMD in a box not elongated along `Nemd.GradientAxis` (see
     /// [`crate::sampling::nemd::check_box`]): the box of the input or of the
     /// restart file; on eHEX with too few particles in its source or sink
     /// slab (see [`Nemd::check_slabs`]); on an input without its
@@ -408,7 +472,15 @@ impl Dynamics {
         if let Some(nemd) = &self.nemd {
             nemd.start_step(&mut ens.systems[0], dt);
         }
-        md_step(ens, dt, thermostat);
+        // A Müller-Plathe swap placed in the middle of the drift acts
+        // inside the time step.
+        match self.nemd.as_mut().filter(|n| n.swaps_in_middle(cycle)) {
+            Some(nemd) => {
+                let mut swap = |sys: &mut System| nemd.swap_in_middle(sys, dt);
+                md_step(ens, dt, thermostat, Some(&mut swap));
+            }
+            None => md_step(ens, dt, thermostat, None),
+        }
         if let Some(nemd) = &mut self.nemd {
             nemd.step(&mut ens.systems[0], dt, cycle);
             if cycle == input.number_of_equilibration_cycles {
@@ -423,7 +495,10 @@ impl Dynamics {
     /// integration blew up (far too large a time step, or overlapping
     /// particles). A stable run drifts by a tiny fraction of that; a
     /// blown-up one runs away by many orders of magnitude, or to a
-    /// non-finite value.
+    /// non-finite value. The uncorrected Müller-Plathe swaps drift the
+    /// energy by their logged shadow-energy change
+    /// ([`Nemd::swap_drift`]), which the check takes off first: a long
+    /// run of them is no blow-up.
     ///
     /// # Panics
     ///
@@ -431,12 +506,19 @@ impl Dynamics {
     fn check(&self, ens: &Ensemble, input: &SimulationInput, cycle: usize) {
         let kt = 1.0 / ens.beta;
         let (dt, _) = self.stage_settings(input, cycle);
+        let swaps: f64 = [&self.nemd_equilibration, &self.nemd]
+            .into_iter()
+            .flatten()
+            .map(Nemd::swap_drift)
+            .sum();
         for (sys, &h0) in ens.systems.iter().zip(&self.conserved) {
+            // The NEMD acts on box 1 only.
+            let expected = if sys.id == 0 { swaps } else { 0.0 };
             let h = sys.conserved_energy();
             let limit = sys.npart().max(1) as f64 * kt;
             assert!(
-                (h - h0).abs() <= limit,
-                "Error TimeStep !!! The conserved energy of box {} drifted from {h0} K to {h} K by cycle {cycle} (more than kT per particle): the integration blew up; lower the time step ({dt} fs)",
+                (h - h0 - expected).abs() <= limit,
+                "Error TimeStep !!! The conserved energy of box {} drifted from {h0} K to {h} K by cycle {cycle} (more than kT per particle beyond the {expected} K of the swaps): the integration blew up; lower the time step ({dt} fs)",
                 sys.id + 1
             );
         }
@@ -461,9 +543,8 @@ fn stage_boundary(output: &mut Output, input: &SimulationInput, ens: &Ensemble, 
 }
 
 /// The end-of-stage tables by path `<stage>/<name>`: those of the
-/// samplers and of the NEMD, each only when it sampled. Prints the NEMD
-/// result and the averages of the production. `production_cycles` are
-/// the production cycles the run completed.
+/// samplers and of the NEMD, each only when it sampled.
+/// `production_cycles` are the production cycles the run completed.
 fn end_tables(
     ens: &Ensemble,
     samplers: [&Samplers; 2],
@@ -489,15 +570,8 @@ fn end_tables(
             let Some(nemd) = nemd.filter(|n| n.measured()) else {
                 continue;
             };
-            let nemd_tables = nemd.tables(&ens.systems[0]);
-            if stage == Stage::Production
-                && let Some((_, result)) = nemd_tables.iter().find(|(name, _)| *name == "nemd")
-            {
-                report::header("NEMD");
-                report::print_row_table(result);
-            }
             tables.extend(
-                nemd_tables
+                nemd.tables(&ens.systems[0])
                     .into_iter()
                     .map(|(name, table)| (stage.path(name), table)),
             );
@@ -506,15 +580,24 @@ fn end_tables(
     tables.extend(
         report::coordination_table(ens).map(|t| ("production/coordination".to_string(), t)),
     );
+    tables
+}
+
+/// Print the NEMD result and the averages of the production from the
+/// end-of-stage `tables` (see [`end_tables`]).
+fn print_end_tables(ens: &Ensemble, tables: &[(String, Table)]) {
+    if let Some((_, result)) = tables.iter().find(|(name, _)| name == "production/nemd") {
+        report::header("NEMD");
+        report::print_row_table(result);
+    }
     report::header("Averages");
     let mut averages = report::BoxTable::new(ens.nbox());
-    for (name, table) in &tables {
+    for (name, table) in tables {
         if matches!(name.as_str(), "production/averages" | "production/widom") {
             averages.columns_of(table);
         }
     }
     averages.print();
-    tables
 }
 
 /// The restart point of a failed run, kept in memory: the boxes (edges
@@ -752,6 +835,28 @@ impl Cycles<'_> {
         let equilibration_cycles = input.number_of_equilibration_cycles;
         let seconds = self.clock.elapsed().as_secs_f64();
         let (_, stage_cycle) = stage(input, completed);
+
+        // The last cycle may not have been observed (an interrupt between
+        // the Averages cycles): its coordination virial is the one the
+        // final state reports.
+        self.ens.refresh_coordination_virials();
+        // The eHEX correction of the last step needs one more force pass.
+        if let Some(nemd) = self.dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
+            nemd.finish(&mut self.ens.systems[0]);
+        }
+        let tables = end_tables(
+            &self.ens,
+            [&self.equilibration_samplers, &self.samplers],
+            self.dynamics.as_ref(),
+            end.production_cycles,
+        );
+        // The files before the reports: a print to a closed stdout (a
+        // closed terminal, `mc input.json | head`) panics, and must not
+        // cost the final state.
+        let ens = &self.ens;
+        self.output.finish(ens, &tables, end);
+        write_final_coordinates(ens, &input.output.final_coordinate_file);
+
         if let Some(line) = self.block.finish(stage_cycle) {
             println!("{line}");
         }
@@ -767,28 +872,14 @@ impl Cycles<'_> {
         // A run stopped inside the equilibration reports its moves here.
         if completed < equilibration_cycles {
             report::print_stage_moves(
-                &self.ens,
+                ens,
                 "Equilibration",
                 seconds,
                 completed,
                 input.adjust_move_sizes(),
             );
         }
-
-        // The eHEX correction of the last step needs one more force pass.
-        if let Some(nemd) = self.dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
-            nemd.finish(&mut self.ens.systems[0]);
-        }
-        let tables = end_tables(
-            &self.ens,
-            [&self.equilibration_samplers, &self.samplers],
-            self.dynamics.as_ref(),
-            end.production_cycles,
-        );
-        let ens = &self.ens;
-        self.output.finish(ens, &tables, end);
-        write_final_coordinates(ens, &input.output.final_coordinate_file);
-
+        print_end_tables(ens, &tables);
         if end.production_cycles > 0 {
             report::print_stage_moves(ens, "", seconds, end.production_cycles, false);
         }

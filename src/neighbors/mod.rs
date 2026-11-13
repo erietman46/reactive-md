@@ -27,7 +27,7 @@
 //! - **Layout.** Monte Carlo keeps full lists: each particle lists all
 //!   its neighbors, every pair twice. Molecular dynamics keeps half
 //!   lists, every pair once, with the radius `rcut + skin` and a rebuild
-//!   once a particle is half the skin away (`System::md_policy`). A half
+//!   once a particle is half the skin away (`VerletList::md_policy`). A half
 //!   list is built from a half stencil, as LAMMPS `half/bin/newton`: the
 //!   own cell above `i` and the forward half of the other cells, so the
 //!   rebuild visits every pair once and their cells decide which of the

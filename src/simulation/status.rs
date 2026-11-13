@@ -73,10 +73,11 @@ pub struct RunEnd {
 
 /// The termination signals [`Stop::on_signals`] handles.
 #[cfg(unix)]
-const SIGNALS: [i32; 3] = [
+const SIGNALS: [i32; 4] = [
     signal_hook::consts::SIGTERM,
     signal_hook::consts::SIGINT,
     signal_hook::consts::SIGUSR1,
+    signal_hook::consts::SIGHUP,
 ];
 #[cfg(not(unix))]
 const SIGNALS: [i32; 2] = [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT];
@@ -97,8 +98,9 @@ impl Stop {
     }
 
     /// A request set by SIGTERM (a batch scheduler at its time limit,
-    /// `kill`), SIGINT (Ctrl-C) or SIGUSR1 (a scheduler's early warning,
-    /// e.g. SLURM `--signal=USR1@120`). A second signal exits at once
+    /// `kill`), SIGINT (Ctrl-C), SIGUSR1 (a scheduler's early warning,
+    /// e.g. SLURM `--signal=USR1@120`) or SIGHUP (Unix: the terminal or
+    /// the ssh session of the run closed). A second signal exits at once
     /// with code `128 + signal`.
     ///
     /// # Errors
@@ -121,6 +123,7 @@ impl Stop {
     }
 
     /// Request the stop by hand.
+    #[cfg(test)]
     pub fn request(&self) {
         self.requested.store(true, Ordering::SeqCst);
     }

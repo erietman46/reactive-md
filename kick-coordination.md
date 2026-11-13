@@ -1,7 +1,7 @@
 # Coordination numbers in Monte Carlo with the Kick potential
 
-The Kick potentials (`KickMorse`, `KickWF`) add a many-body coordination
-penalty to the pair potential. This document explains how the
+The Kick potentials (`KickMorse`, `KickWF`, `KickQuintic`) add a
+many-body coordination penalty to the pair potential. This document explains how the
 coordination numbers and the penalty energy are kept up to date during a
 Monte Carlo run. The code lives in `src/coordination/mod.rs`; the moves
 call it from `src/moves/`.
@@ -14,6 +14,12 @@ n_i   = sum_{j != i} s(r_ij)          coordination number of particle i
 E_c   = lambda sum_i [P(n_i) - P(0)]
 P(n)  = (n - 1)^2 (1 + tanh((n - 1)/delta)) / 2
 ```
+
+This is the default switch (`SwitchVariable` R, linear in r) and gate
+(`PenaltyGate` Tanh). `SwitchVariable` R2 makes the switch linear in
+`r^2`, and the gates Smoothstep and CubicHinge are exactly zero up to
+`n = 1`; the README gives their formulas. The bookkeeping below is the
+same for all of them.
 
 | Symbol   | Input key              |
 |----------|------------------------|

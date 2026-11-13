@@ -29,7 +29,7 @@ pub struct Radial {
     inv_bin: f64,
     /// Every pair counts 2 in its bin (`Gg`).
     hist: Vec<f64>,
-    /// The sum over the samples of the weight times `N (N - 1) / V`, the
+    /// The sum over the samples of `N (N - 1) / V`, the
     /// ideal-gas pair density of the sampled box: the normalization that
     /// holds as N and V change (NPT, Gibbs).
     norm: f64,
@@ -98,7 +98,12 @@ impl Sampler for Radial {
         });
     }
 
+    /// No table when box 1 never held two particles (a Gibbs box that
+    /// emptied): every `g` would be 0/0.
     fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
+        if self.norm == 0.0 {
+            return Vec::new();
+        }
         let name = match self.range {
             RadialRange::Cutoff => "radial",
             RadialRange::HalfBox => "radial_long",
@@ -128,6 +133,18 @@ mod tests {
         let mut radial = Radial::new(&ens, RadialRange::Cutoff);
         radial.sample(&mut ens);
         assert_eq!(ens.systems[0].verlet.rebuilds, rebuilds);
+    }
+
+    #[test]
+    fn a_box_without_a_pair_writes_no_table() {
+        // One particle: no pair in any sample, so no g(r) rather than a
+        // column of NaN; two particles give the table.
+        for (n, tables) in [(1, 0), (2, 1)] {
+            let mut ens = ensemble(&[lj()], &[&[n]], 8.0, 1.0, 1);
+            let mut radial = Radial::new(&ens, RadialRange::HalfBox);
+            radial.sample(&mut ens);
+            assert_eq!(radial.tables(&ens).len(), tables, "{n} particles");
+        }
     }
 
     #[test]

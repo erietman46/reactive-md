@@ -13,8 +13,8 @@
 //! trial per particle. The hybrid move and the molecular dynamics
 //! benchmarks (the force pass and the time steps) need forces: they run
 //! the argon geometry with Lennard-Jones, Wang-Frenkel and Morse, and an
-//! argon-xenon mixture (the kernel table of several species) - the Kick
-//! potentials have no force kernel.
+//! argon-xenon mixture (the kernel table of several species); the Kick
+//! potentials have their own sweeps above.
 
 use std::hint::black_box;
 
@@ -171,8 +171,7 @@ fn sampling(c: &mut Criterion) {
 
 /// The molecular dynamics workloads: the argon geometry of the `lj`
 /// workload with the Lennard-Jones, Wang-Frenkel and Morse potentials,
-/// and the argon-xenon mixture (the Kick potentials have no force
-/// kernel).
+/// and the argon-xenon mixture.
 fn md_workloads() -> Vec<(&'static str, Vec<Component>)> {
     vec![
         ("lj", vec![argon()]),

@@ -418,6 +418,14 @@ fn every_check_names_its_key() {
             "Error Translation.MaximumDisplacement !!!",
         ),
         (
+            r#"{ "Output": { "FinalCoordinateFile": "final.pdb" }, "Components": [ { "Name": "Argon" } ] }"#,
+            "Error Name !!! 'Argon' has more than the 4 characters of a PDB atom name (FinalCoordinateFile 'final.pdb')",
+        ),
+        (
+            r#"{ "Systems": [ { "Translation": { "MaximumDisplacement": 0.0 } } ] }"#,
+            "Error Translation.MaximumDisplacement !!! Must be positive",
+        ),
+        (
             r#"{ "Systems": [ { "Translation": { "Probability": 0.0 } } ] }"#,
             "Error Moves !!!",
         ),
@@ -426,6 +434,14 @@ fn every_check_names_its_key() {
             "Error Moves !!!",
         ),
         (r#"{ "Components": [ { "Name": " " } ] }"#, "Error Name !!!"),
+        (
+            r#"{ "Output": { "Trajectory": { "File": "coordnew.xyz" } } }"#,
+            "Error Trajectory.File !!! 'coordnew.xyz' is also the FinalCoordinateFile",
+        ),
+        (
+            r#"{ "Components": [ { "Name": "Xe+" } ] }"#,
+            "Error Name !!! 'Xe+' may hold only letters, digits, _ and -",
+        ),
         (
             r#"{ "Components": [ { "CreateNumberOfMolecules": 0 } ] }"#,
             "Error CreateNumberOfMolecules !!! The run needs at least one particle",
@@ -610,6 +626,20 @@ fn molecular_dynamics_nvt_runs_the_svr_thermostat() {
 }
 
 #[test]
+fn widom_needs_the_fixed_temperature_of_monte_carlo_or_nvt() {
+    let widom = r#"{ "Sampling": { "Widom": {} } }"#;
+    expect_error(&md_with(widom), "Error Widom !!! Needs a fixed temperature");
+    expect_error(
+        &md_with(
+            r#"{ "Sampling": { "Widom": {} }, "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#,
+        ),
+        "Error Widom !!! Needs a fixed temperature",
+    );
+    settings(&md_with(widom).replace("NVE", "NVT"));
+    settings(&nvt_with(widom));
+}
+
+#[test]
 fn ehex_is_the_paper_version_and_ehex_a_the_lammps_one() {
     for (key, symmetric) in [("eHEX", true), ("eHEX/a", false)] {
         let s = settings(&md_with(&format!(
@@ -637,7 +667,9 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         nemd.drive(),
         crate::sampling::nemd::NemdDrive::MullerPlathe {
             exchange_frequency: 20,
-            component: 0
+            component: 0,
+            correct: false,
+            placement: super::SwapPlacement::End
         }
     );
     assert_eq!(nemd.number_of_slabs, 20);
@@ -648,6 +680,40 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
         nemd.muller_plathe.unwrap().momentum_component,
         super::Axis::X
     );
+    // The thermal Müller-Plathe, its correction off unless asked for.
+    let thermal = settings(&md_with(&mp.replace(
+        r#""MullerPlathe": { "ExchangeFrequency": 20 }"#,
+        r#""MullerPlatheThermal": { "ExchangeFrequency": 7 }"#,
+    )));
+    assert_eq!(
+        thermal.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlatheThermal {
+            exchange_frequency: 7,
+            correct: false,
+            placement: super::SwapPlacement::End
+        }
+    );
+    // The swap placement: at the end unless asked for.
+    let staggered = settings(&md_with(&mp.replace(
+        r#""ExchangeFrequency": 20"#,
+        r#""ExchangeFrequency": 20, "SwapPlacement": "staggered""#,
+    )));
+    assert!(matches!(
+        staggered.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlathe {
+            placement: super::SwapPlacement::Staggered,
+            ..
+        }
+    ));
+    // The shadow-energy correction is off unless asked for.
+    let corrected = settings(&md_with(&mp.replace(
+        r#""ExchangeFrequency": 20"#,
+        r#""ExchangeFrequency": 20, "ShadowEnergyCorrection": true"#,
+    )));
+    assert!(matches!(
+        corrected.input.systems[0].nemd.as_ref().unwrap().drive(),
+        crate::sampling::nemd::NemdDrive::MullerPlathe { correct: true, .. }
+    ));
     assert_eq!(
         (
             s.input.production_thermostat(),
@@ -708,6 +774,24 @@ fn nemd_and_the_equilibration_thermostat_are_checked() {
                 r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "ProfileFrequency": 0 } } ] }"#,
             ),
             "Error Nemd.ProfileFrequency !!! Must be at least 1",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 5 }, "ProfileFrequency": 1001 } } ] }"#,
+            ),
+            "Error Nemd.ProfileFrequency !!! 1001 is more than the 1000 production cycles",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 2000 } } } ] }"#,
+            ),
+            "Error MullerPlathe.ExchangeFrequency !!! 2000 is more than the 1000 production cycles",
+        ),
+        (
+            md_with(
+                r#"{ "Systems": [ { "Nemd": { "MullerPlatheThermal": { "ExchangeFrequency": 1001 } } } ] }"#,
+            ),
+            "Error MullerPlatheThermal.ExchangeFrequency !!! 1001 is more than the 1000 production cycles",
         ),
         (
             md_with(
@@ -848,7 +932,7 @@ fn the_hybrid_move_runs_when_its_block_is_present() {
 
 #[test]
 fn example_inputs_validate() {
-    // Every input under examples/, the FORTRAN comparison inputs included.
+    // Every input under examples/.
     fn inputs(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -931,10 +1015,14 @@ fn kick_potentials_run_molecular_dynamics_and_the_hybrid_move() {
         input.to_string()
     };
     settings(&kick.to_string());
+    // Widom needs a fixed temperature, which NVE has not.
+    let mut sampling = kick["Sampling"].clone();
+    sampling.as_object_mut().unwrap().remove("Widom");
     settings(&with(serde_json::json!({
         "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
         "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ]
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
+        "Sampling": sampling
     })));
     let mut system = kick["Systems"][0].clone();
     system["HybridMC"] =
@@ -991,6 +1079,33 @@ fn tail_corrections_unshift_the_lennard_jones_pairs_and_are_checked() {
     expect_error(
         &md_with(r#"{ "TailCorrections": true }"#),
         "Error TailCorrections !!! MonteCarlo only",
+    );
+}
+
+#[test]
+fn diffusion_is_refused_with_nemd() {
+    let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
+    settings(&md_with(nemd));
+    expect_error(
+        &with(&md_with(nemd), r#"{ "Sampling": { "Diffusion": {} } }"#),
+        "Error Diffusion !!! Not with Nemd",
+    );
+    let kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let kick_nemd = serde_json::json!({
+        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+        "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"],
+                       "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ],
+        "Sampling": { "KickStates": { "Methods": ["Hard"], "Diffusion": true } }
+    });
+    let mut input = kick.clone();
+    for (key, value) in kick_nemd.as_object().unwrap() {
+        input[key] = value.clone();
+    }
+    expect_error(
+        &input.to_string(),
+        "Error KickStates.Diffusion !!! Not with Nemd",
     );
 }
 

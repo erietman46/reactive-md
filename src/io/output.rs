@@ -41,9 +41,14 @@
 //!                           y_A z_A image_x image_y image_z species
 //!   final_state/box<k>      a state: the boxes the equilibration ends in
 //! production                the same, without final_state
+//!   coordination            Kick: the running and the recounted coordination
+//!                           number per particle
 //! final_state               attrs: random_state (the generator state, JSON:
-//!                           the stream a restart continues)
-//!   box<k>                  a state: the boxes the run ends in
+//!                           the stream a restart continues),
+//!                           gibbs_volume_change_max_step_A3
+//!   box<k>                  a state: the boxes the run ends in; attrs
+//!                           translation_max_step_A, volume_change_max_step_A3,
+//!                           hybrid_mc_time_step_fs, thermostat_removed_K
 //!
 //! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
@@ -68,6 +73,14 @@ pub const BATCH: usize = 1 << 16;
 
 /// The name of the HDF5 output.
 pub const H5_FILE: &str = "output.h5";
+
+/// The attributes of `final_state` (the Gibbs volume step) and of its
+/// `box<k>` groups (the rest) that a restart continues with.
+pub const GIBBS_VOLUME_STEP: &str = "gibbs_volume_change_max_step_A3";
+pub const TRANSLATION_STEP: &str = "translation_max_step_A";
+pub const VOLUME_STEP: &str = "volume_change_max_step_A3";
+pub const HYBRID_MC_STEP: &str = "hybrid_mc_time_step_fs";
+pub const THERMOSTAT_REMOVED: &str = "thermostat_removed_K";
 
 /// The stages of a run, each a group of `output.h5`, in the order of
 /// their `trajectory` offsets.
@@ -513,7 +526,24 @@ impl Output {
                 // The stream a restart from this file continues.
                 let final_state = root.group("final_state")?;
                 final_state.set_attr("random_state", AttrValue::String(ens.rng.state()))?;
+                // The adjusted steps and the thermostat energy a restart
+                // continues with.
+                final_state.set_attr(
+                    GIBBS_VOLUME_STEP,
+                    AttrValue::F64(ens.gibbs_volume_change.max_step),
+                )?;
                 drop(final_state);
+                for (b, sys) in ens.systems.iter().enumerate() {
+                    let group = root.group(&format!("final_state/box{}", b + 1))?;
+                    for (key, value) in [
+                        (TRANSLATION_STEP, sys.translation.max_step),
+                        (VOLUME_STEP, sys.volume_change.max_step),
+                        (HYBRID_MC_STEP, sys.hybrid_mc.max_step),
+                        (THERMOSTAT_REMOVED, sys.thermostat_removed),
+                    ] {
+                        group.set_attr(key, AttrValue::F64(value))?;
+                    }
+                }
                 write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;
@@ -628,6 +658,33 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
     root.set_attr("final_state_cycle", cycle(|e| e.final_state_cycle))
 }
 
+/// Check at the start that the final coordinates of every box can be
+/// written, so a bad `FinalCoordinateFile` path stops the run before its
+/// cycles rather than after them. An existing file is left as it is, and a
+/// file this check creates is removed again.
+///
+/// # Panics
+///
+/// If a file cannot be opened for writing.
+pub fn check_final_coordinates(ens: &Ensemble, file: &str) {
+    for sys in &ens.systems {
+        let path = coord_file(file, sys.id, ens.nbox());
+        let existed = std::path::Path::new(&path).exists();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&path)
+            .and_then(|_| {
+                if existed {
+                    Ok(())
+                } else {
+                    std::fs::remove_file(&path)
+                }
+            })
+            .unwrap_or_else(|e| panic!("Error Opening {path} !!! {e}"));
+    }
+}
+
 /// Write the final coordinates: one file per box, named after `file`;
 /// a molecular dynamics run adds the velocities (an extended XYZ keeps
 /// them for a restart, a PDB cannot).
@@ -651,6 +708,15 @@ pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
 mod tests {
     use super::*;
     use crate::system::testing::{ensemble, lj};
+
+    #[test]
+    #[should_panic(expected = "Error Opening")]
+    fn a_final_coordinate_file_in_a_missing_folder_stops_the_run_at_once() {
+        check_final_coordinates(
+            &ensemble(&[lj()], &[&[4]], 8.0, 2.0, 1),
+            "no-such-folder/coordnew.xyz",
+        );
+    }
 
     #[test]
     fn the_trajectory_offsets_name_their_datasets() {

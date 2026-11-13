@@ -29,7 +29,7 @@
 //! move then commits or restores them. A regrow (`coordination_trial_regrow`)
 //! walks both its old and its new position. `E_c` is part of the running
 //! energy `System::etotal`; its virial `System::vcoord` is refreshed once
-//! per cycle (and by every force pass of molecular dynamics, which also
+//! per observed cycle and at the end of the run (and by every force pass of molecular dynamics, which also
 //! sets the counts, see `System::compute_forces`). The pairs within the
 //! switch come from the walks of `crate::neighbors` on the coordination
 //! list.

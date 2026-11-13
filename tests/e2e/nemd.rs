@@ -3,6 +3,7 @@
 use super::*;
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn nemd_runs_write_their_profile_and_result() {
     // A small cuboid argon box, twice as long along the gradient (z by
     // default): the method acts throughout, the equilibration also runs
@@ -44,6 +45,32 @@ fn nemd_runs_write_their_profile_and_result() {
             "velocity_y_A_per_fs",
             "viscosity_mPa_s",
         ),
+        (
+            "MullerPlatheThermal",
+            json!({ "NumberOfSlabs": 6, "MullerPlatheThermal": { "ExchangeFrequency": 5 } }),
+            &along_z,
+            "z_A",
+            "temperature_K",
+            "thermal_conductivity_W_per_m_K",
+        ),
+        (
+            "MullerPlathe_staggered",
+            json!({ "NumberOfSlabs": 6,
+                "MullerPlathe": { "ExchangeFrequency": 5, "SwapPlacement": "Staggered" } }),
+            &along_z,
+            "z_A",
+            "velocity_x_A_per_fs",
+            "viscosity_mPa_s",
+        ),
+        (
+            "MullerPlathe_corrected",
+            json!({ "NumberOfSlabs": 6,
+                "MullerPlathe": { "ExchangeFrequency": 5, "ShadowEnergyCorrection": true } }),
+            &along_z,
+            "z_A",
+            "velocity_x_A_per_fs",
+            "viscosity_mPa_s",
+        ),
     ] {
         let patch = json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
             "NumberOfCycles": 1500, "NumberOfEquilibrationCycles": 1000,
@@ -78,7 +105,7 @@ fn nemd_runs_write_their_profile_and_result() {
         // Müller-Plathe: the sink is the fastest along the exchanged
         // component, the source the slowest.
         let (source, sink) = (profile[0][3], profile[3][3]);
-        if method.starts_with("eHEX") {
+        if method.starts_with("eHEX") || method == "MullerPlatheThermal" {
             assert!(source > sink + 5.0, "T {source} -> {sink}");
         } else {
             assert!(sink > source, "vx {source} -> {sink}");
@@ -87,6 +114,14 @@ fn nemd_runs_write_their_profile_and_result() {
         let value = result[0][header.iter().position(|h| h == coefficient).unwrap()];
         assert!(value.is_finite(), "{method}: {value}");
         assert!(r.stdout.contains(coefficient), "the result is printed");
+        // Müller-Plathe also reports the shadow-energy change of its swaps.
+        let shadow = header
+            .iter()
+            .position(|h| h == "swap_shadow_energy_change_K_per_particle");
+        assert_eq!(shadow.is_some(), method.starts_with("Muller"), "{method}");
+        if let Some(k) = shadow {
+            assert!(result[0][k].is_finite() && result[0][k] != 0.0, "{method}");
+        }
         // The equilibration builds the steady state and samples it on
         // its own.
         let (_, built) = r.csv("nemd_profile.equilibration.csv");

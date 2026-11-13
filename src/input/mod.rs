@@ -14,7 +14,9 @@ mod enums;
 mod forcefield;
 
 pub(crate) use enums::input_enum;
-pub use enums::{Axis, EnsembleKind, OutputFormat, PotentialKind, RandomGenerator, SimulationType};
+pub use enums::{
+    Axis, EnsembleKind, OutputFormat, PotentialKind, RandomGenerator, SimulationType, SwapPlacement,
+};
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
@@ -51,6 +53,10 @@ fn ten() -> usize {
 
 fn twenty() -> usize {
     20
+}
+
+fn end_placement() -> SwapPlacement {
+    SwapPlacement::End
 }
 
 fn x_axis() -> Axis {
@@ -138,7 +144,9 @@ pub struct SimulationInput {
     /// The initial coordinates (`.xyz`, `.extxyz` or `.pdb`; one file per
     /// box with `_1`/`_2` appended in the Gibbs ensemble), or the
     /// `output.h5` of a previous run (its `final_state` group, every box
-    /// in one file). Absent: the run builds its initial configuration.
+    /// in one file; a copy, as the run writes `output.h5` anew), whose
+    /// random stream, adjusted move steps and thermostat energy the run
+    /// continues. Absent: the run builds its initial configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_file: Option<String>,
     /// The files and the stdout report of the run. Absent: the
@@ -312,7 +320,7 @@ pub struct SamplingInput {
     #[serde(default)]
     pub averages: FrequencyInput,
     /// The Widom chemical potential of every component (the `widom`
-    /// table).
+    /// table). MonteCarlo or NVT molecular dynamics only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widom: Option<FrequencyInput>,
     /// The radial distribution function of box 1 up to the largest
@@ -329,7 +337,7 @@ pub struct SamplingInput {
     pub density_histogram: Option<FrequencyInput>,
     /// The mean squared displacements of self-diffusion and of the
     /// Onsager coefficients of box 1 with the order-n algorithm (the
-    /// `diffusion` table); molecular dynamics only.
+    /// `diffusion` table); molecular dynamics without `Nemd` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffusion: Option<DiffusionInput>,
     /// The monomers and dimers of a Kick potential in every box (the
@@ -374,7 +382,8 @@ pub struct KickStatesInput {
     pub lifetime: bool,
     /// The state-gated mean squared displacements of the monomers and
     /// dimers of box 1 by the Hard and StableStates methods (the
-    /// `kick_diffusion` table); molecular dynamics only. Default false.
+    /// `kick_diffusion` table); molecular dynamics without `Nemd` only.
+    /// Default false.
     #[serde(default)]
     pub diffusion: bool,
     /// The time origins and lags of the time correlations: `OrderN`
@@ -500,8 +509,9 @@ pub struct TrajectoryInput {
     /// One frame every this many cycles of each stage. Default 1.
     #[serde(default = "one")]
     pub frequency: usize,
-    /// The movie file (`.xyz`, `.extxyz` or `.pdb`; all boxes side by
-    /// side). Default `traject.xyz`.
+    /// The movie file (`.xyz`, `.extxyz` or `.pdb`; one file per box
+    /// with `_1`/`_2` appended in the Gibbs ensemble). Default
+    /// `traject.xyz`.
     #[serde(default = "trajectory_file")]
     pub file: String,
     /// Unwrapped positions (position + L * image) in the movie file, so
@@ -512,9 +522,9 @@ pub struct TrajectoryInput {
 }
 
 /// The NEMD of a run (`crate::sampling::nemd`): the box is cut into
-/// `NumberOfSlabs` slabs along z, slab 0 the source and slab
-/// `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,
-/// `eHEX` or `eHEX/a`.
+/// `NumberOfSlabs` slabs along `GradientAxis`, slab 0 the source and
+/// slab `NumberOfSlabs / 2` the sink; one method block, `MullerPlathe`,
+/// `MullerPlatheThermal`, `eHEX` or `eHEX/a`.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct NemdInput {
@@ -527,8 +537,9 @@ pub struct NemdInput {
     /// `z` (default), the longest edge of the box.
     #[serde(default = "z_axis")]
     pub gradient_axis: Axis,
-    /// The time steps between two samples of the profile (at least 1),
-    /// as `Nevery` of LAMMPS `fix ave/chunk`. Default 1.
+    /// The time steps between two samples of the profile (at least 1,
+    /// at most `NumberOfCycles`), as `Nevery` of LAMMPS `fix ave/chunk`.
+    /// Default 1.
     #[serde(default = "one")]
     pub profile_frequency: usize,
     /// The momentum exchange of Müller-Plathe: the shear viscosity (the
@@ -536,6 +547,11 @@ pub struct NemdInput {
     /// `GradientAxis`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muller_plathe: Option<MullerPlatheInput>,
+    /// The kinetic-energy exchange of Müller-Plathe: the thermal
+    /// conductivity, as LAMMPS `fix thermal/conductivity` (slab 0 hot,
+    /// slab `NumberOfSlabs/2` cold, as with eHEX).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muller_plathe_thermal: Option<MullerPlatheThermalInput>,
     /// The enhanced heat exchange as in the paper (Wirnsberger et al.
     /// 2015, Eq. 19): the thermal conductivity, half the heat before the
     /// integration and half after, the slab temperature of its Eq. 7.
@@ -551,12 +567,43 @@ pub struct NemdInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct MullerPlatheInput {
-    /// The time steps between two momentum exchanges (at least 1).
+    /// The time steps between two momentum exchanges (at least 1, at
+    /// most `NumberOfCycles`).
     pub exchange_frequency: usize,
     /// The component of the momentum exchanged: `x` (default), `y` or
     /// `z`, across the gradient (not `Nemd.GradientAxis`).
     #[serde(default = "x_axis")]
     pub momentum_component: Axis,
+    /// Give back the shadow-energy change of every swap (the velocities
+    /// relative to each slab's flow scaled by one factor), which removes
+    /// the energy drift the swaps leave under velocity Verlet. Default
+    /// false: the method of Müller-Plathe and LAMMPS `fix viscosity`.
+    #[serde(default)]
+    pub shadow_energy_correction: bool,
+    /// Where in the time step the swap acts: `End` (default, as
+    /// Müller-Plathe and LAMMPS), `Middle` (in the middle of the drift:
+    /// the drift reversed and halved) or `Staggered` (one in three at the
+    /// end, two in the middle: no mean drift).
+    #[serde(default = "end_placement")]
+    pub swap_placement: SwapPlacement,
+}
+
+/// The Müller-Plathe kinetic-energy exchange.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct MullerPlatheThermalInput {
+    /// The time steps between two exchanges (at least 1, at most
+    /// `NumberOfCycles`).
+    pub exchange_frequency: usize,
+    /// Give back the shadow-energy change of every swap, as
+    /// `MullerPlathe.ShadowEnergyCorrection`. Default false: the method
+    /// of Müller-Plathe and LAMMPS `fix thermal/conductivity`.
+    #[serde(default)]
+    pub shadow_energy_correction: bool,
+    /// Where in the time step the swap acts, as
+    /// `MullerPlathe.SwapPlacement`.
+    #[serde(default = "end_placement")]
+    pub swap_placement: SwapPlacement,
 }
 
 /// The eHEX heat exchange.
@@ -576,32 +623,68 @@ impl NemdInput {
     ///
     /// Without a method block (validation rejects it).
     pub fn drive(&self) -> NemdDrive {
-        match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
-            (Some(m), _, _) => NemdDrive::MullerPlathe {
+        match (
+            self.muller_plathe,
+            self.muller_plathe_thermal,
+            self.ehex,
+            self.ehex_asymmetric,
+        ) {
+            (Some(m), _, _, _) => NemdDrive::MullerPlathe {
                 exchange_frequency: m.exchange_frequency,
                 component: m.momentum_component.index(),
+                correct: m.shadow_energy_correction,
+                placement: m.swap_placement,
             },
-            (None, Some(e), _) => NemdDrive::Ehex {
+            (None, Some(t), _, _) => NemdDrive::MullerPlatheThermal {
+                exchange_frequency: t.exchange_frequency,
+                correct: t.shadow_energy_correction,
+                placement: t.swap_placement,
+            },
+            (None, None, Some(e), _) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,
                 symmetric: true,
             },
-            (None, None, Some(e)) => NemdDrive::Ehex {
+            (None, None, None, Some(e)) => NemdDrive::Ehex {
                 heat_rate: e.heat_rate,
                 symmetric: false,
             },
-            (None, None, None) => panic!("a validated Nemd block has its method"),
+            (None, None, None, None) => panic!("a validated Nemd block has its method"),
         }
     }
 
     /// Check the settings.
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&self, production: usize) -> Result<(), String> {
+        // A frequency beyond the production would never exchange or sample
+        // there: a transport coefficient of 0, or no NEMD table at all.
+        let within = |key: &str, frequency: usize, what: &str| {
+            at_least(key, frequency, 1)?;
+            if frequency > production {
+                return Err(format!(
+                    "Error {key} !!! {frequency} is more than the {production} production cycles: the production would never {what}"
+                ));
+            }
+            Ok(())
+        };
         if self.number_of_slabs < 6 || !self.number_of_slabs.is_multiple_of(2) {
             return Err("Error NumberOfSlabs !!! Must be even and at least 6".to_string());
         }
-        at_least("Nemd.ProfileFrequency", self.profile_frequency, 1)?;
-        match (self.muller_plathe, self.ehex, self.ehex_asymmetric) {
-            (Some(m), None, None) => {
-                at_least("MullerPlathe.ExchangeFrequency", m.exchange_frequency, 1)?;
+        within(
+            "Nemd.ProfileFrequency",
+            self.profile_frequency,
+            "sample the profile",
+        )?;
+        match (
+            self.muller_plathe,
+            self.muller_plathe_thermal,
+            self.ehex,
+            self.ehex_asymmetric,
+        ) {
+            (Some(m), None, None, None) => {
+                within(
+                    "MullerPlathe.ExchangeFrequency",
+                    m.exchange_frequency,
+                    "exchange",
+                )?;
                 if m.momentum_component == self.gradient_axis {
                     return Err(format!(
                         "Error MullerPlathe.MomentumComponent !!! Must differ from Nemd.GradientAxis ({}): the momentum is exchanged across the gradient",
@@ -609,11 +692,16 @@ impl NemdInput {
                     ));
                 }
             }
-            (None, Some(e), None) => positive("eHEX.HeatRate", e.heat_rate)?,
-            (None, None, Some(e)) => positive("eHEX/a.HeatRate", e.heat_rate)?,
+            (None, Some(t), None, None) => within(
+                "MullerPlatheThermal.ExchangeFrequency",
+                t.exchange_frequency,
+                "exchange",
+            )?,
+            (None, None, Some(e), None) => positive("eHEX.HeatRate", e.heat_rate)?,
+            (None, None, None, Some(e)) => positive("eHEX/a.HeatRate", e.heat_rate)?,
             _ => {
                 return Err(
-                    "Error Nemd !!! Needs exactly one method block: MullerPlathe, eHEX or eHEX/a"
+                    "Error Nemd !!! Needs exactly one method block: MullerPlathe, MullerPlatheThermal, eHEX or eHEX/a"
                         .to_string(),
                 );
             }
@@ -651,9 +739,11 @@ pub struct SystemInput {
     /// The volume change of this box (NPT only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_change: Option<VolumeChangeInput>,
-    /// Reverse non-equilibrium molecular dynamics in the production of
-    /// this box (MolecularDynamics, NVE): the shear viscosity
-    /// (Müller-Plathe) or the thermal conductivity (eHEX). Absent: none.
+    /// Reverse non-equilibrium molecular dynamics in this box
+    /// (MolecularDynamics, NVE; driven in the equilibration too, which
+    /// builds the steady state): the shear viscosity (`MullerPlathe`) or
+    /// the thermal conductivity (`MullerPlatheThermal`, `eHEX`, `eHEX/a`).
+    /// Absent: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nemd: Option<NemdInput>,
 }
@@ -674,8 +764,8 @@ pub struct TranslationInput {
     /// The relative weight. Default 1.
     #[serde(default = "unit_weight")]
     pub probability: f64,
-    /// The maximum displacement per axis in Angstrom; at most the
-    /// largest cut-off.
+    /// The maximum displacement per axis in Angstrom: positive (with a
+    /// positive `Probability`) and at most the largest cut-off.
     pub maximum_displacement: f64,
 }
 
@@ -710,7 +800,9 @@ pub struct VolumeChangeInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ComponentInput {
-    /// The name: the atom name in the coordinate files.
+    /// The name: the atom name in the coordinate files and part of the
+    /// table column names, so only letters, digits, `_` and `-`; at most
+    /// 4 characters with a `.pdb` file (its atom-name columns).
     pub name: String,
     /// The mass in amu. Default 1.
     #[serde(default = "unit_weight")]
@@ -741,6 +833,14 @@ pub struct ComponentInput {
 /// where no restart is read.
 fn file_format(key: &str, path: &str, hdf5: bool) -> Result<FileFormat, String> {
     FileFormat::checked(path, hdf5).map_err(|e| format!("Error {key} !!! {e}"))
+}
+
+/// Whether the paths `a` and `b` name one existing file.
+fn same_file(a: &str, b: &str) -> bool {
+    matches!(
+        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+        (Ok(x), Ok(y)) if x == y
+    )
 }
 
 /// `Error <key> !!! Must be positive` unless `value` is a positive
@@ -880,7 +980,7 @@ impl SimulationInput {
                         .to_string(),
                 );
             }
-            nemd.validate()?;
+            nemd.validate(self.number_of_cycles)?;
         }
         self.validate_output()?;
         self.validate_sampling()?;
@@ -946,6 +1046,12 @@ impl SimulationInput {
         }
         if let Some(file) = &self.restart_file {
             file_format("RestartFile", file, true)?;
+            if self.output.format.hdf5() && same_file(file, crate::io::output::H5_FILE) {
+                return Err(format!(
+                    "Error RestartFile !!! '{file}' is the output.h5 this run writes, which it \
+                     empties at the start: restart from a copy (cp {file} restart.h5)"
+                ));
+            }
         }
         file_format(
             "FinalCoordinateFile",
@@ -954,6 +1060,39 @@ impl SimulationInput {
         )?;
         if let Some(trajectory) = &self.output.trajectory {
             file_format("Trajectory.File", &trajectory.file, false)?;
+            if trajectory.file == self.output.final_coordinate_file {
+                return Err(format!(
+                    "Error Trajectory.File !!! '{}' is also the FinalCoordinateFile, \
+                     whose final frame would overwrite the trajectory",
+                    trajectory.file
+                ));
+            }
+        }
+        // A PDB atom name has 4 columns: a longer name shifts the rest of
+        // the line, and the file no longer reads back.
+        let pdb = [
+            Some((
+                "FinalCoordinateFile",
+                self.output.final_coordinate_file.as_str(),
+            )),
+            self.output
+                .trajectory
+                .as_ref()
+                .map(|t| ("Trajectory.File", t.file.as_str())),
+            self.restart_file.as_deref().map(|f| ("RestartFile", f)),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|(_, f)| {
+            crate::io::coords::FileFormat::from_path(f) == Some(crate::io::coords::FileFormat::Pdb)
+        });
+        if let Some((key, file)) = pdb
+            && let Some(c) = self.components.iter().find(|c| c.name.chars().count() > 4)
+        {
+            return Err(format!(
+                "Error Name !!! '{}' has more than the 4 characters of a PDB atom name ({key} '{file}'): use .xyz, or a shorter name",
+                c.name
+            ));
         }
         Ok(())
     }
@@ -994,6 +1133,12 @@ impl SimulationInput {
         for (i, comp) in self.components.iter().enumerate() {
             if comp.name.trim().is_empty() {
                 return Err("Error Name !!! Must not be empty".to_string());
+            }
+            if !crate::io::table::valid_name(&comp.name) {
+                return Err(format!(
+                    "Error Name !!! '{}' may hold only letters, digits, _ and -",
+                    comp.name
+                ));
             }
             for other in &self.components[i + 1..] {
                 if comp.name == other.name {
@@ -1098,6 +1243,21 @@ impl SimulationInput {
                 ));
             }
         }
+        if sampling.widom.is_some() && kind == EnsembleKind::Nve {
+            return Err(
+                "Error Widom !!! Needs a fixed temperature (MonteCarlo or NVT molecular dynamics): an NVE run, and so every NEMD run, sits at its own temperature, not at the ExternalTemperature Widom weighs with"
+                    .to_string(),
+            );
+        }
+        if self.systems.iter().any(|s| s.nemd.is_some()) {
+            let why = "Not with Nemd: the displacements hold the imposed flow or span the temperature gradient, so their slope is not the diffusion coefficient of one state point";
+            if sampling.diffusion.is_some() {
+                return Err(format!("Error Diffusion !!! {why}"));
+            }
+            if sampling.kick_states.as_ref().is_some_and(|k| k.diffusion) {
+                return Err(format!("Error KickStates.Diffusion !!! {why}"));
+            }
+        }
         if let Some(diffusion) = sampling.diffusion {
             if !self.is_md() {
                 return Err("Error Diffusion !!! Needs molecular dynamics".to_string());
@@ -1181,6 +1341,10 @@ impl SimulationInput {
                 ("Translation.Probability", t.probability),
                 ("Translation.MaximumDisplacement", t.maximum_displacement),
             ])?;
+            // A zero step moves nothing, and the adjustment scales zero.
+            if t.probability > 0.0 {
+                positive("Translation.MaximumDisplacement", t.maximum_displacement)?;
+            }
             if t.maximum_displacement > max_cutoff {
                 return Err(format!(
                     "Error Translation.MaximumDisplacement !!! At most the cut-off {max_cutoff} A"

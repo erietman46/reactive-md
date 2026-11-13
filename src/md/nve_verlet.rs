@@ -34,6 +34,26 @@ impl System {
         // The second half kick with the new forces.
         self.particles.kick(dt);
     }
+
+    /// [`System::nve_verlet_step`] with `mid` acting in the middle of the
+    /// drift: the half kick, half the drift, `mid`, the other half, the
+    /// force pass and the second half kick. Seen from there velocity
+    /// Verlet is drift-kick-drift, whose shadow Hamiltonian carries
+    /// `-h^2/24 Q` instead of `+h^2/12 Q` (the staggered Müller-Plathe
+    /// swap).
+    pub fn nve_verlet_step_split(&mut self, dt: f64, mid: &mut dyn FnMut(&mut System)) {
+        self.particles.kick(dt);
+        let first = self.particles.drift(0.5 * dt);
+        mid(self);
+        let second = self.particles.drift(0.5 * dt);
+        self.note_net_drift();
+        if self.md_skin.is_none() {
+            self.hybrid_drift = self.hybrid_drift.max(first + second);
+        }
+        self.ensure_neighbor_list(self.list_delta());
+        self.compute_forces();
+        self.particles.kick(dt);
+    }
 }
 
 #[cfg(test)]
@@ -70,6 +90,39 @@ mod tests {
             .collect();
         let mean = energies.iter().sum::<f64>() / steps as f64;
         (energies.iter().map(|e| (e - mean).powi(2)).sum::<f64>() / steps as f64).sqrt()
+    }
+
+    #[test]
+    fn the_split_step_follows_the_fused_one() {
+        // A Wang-Frenkel liquid: 400 steps of 5 fs with the drift split in
+        // two halves (nothing done between them) against the fused
+        // kick-drift. The lattice rounds the two half drifts on their
+        // own, so the trajectories part by rounding only, and both keep
+        // the energy.
+        let mut fused = liquid(&[wf_argon()], &[64], 15.0, 120.0);
+        let mut split = liquid(&[wf_argon()], &[64], 15.0, 120.0);
+        let e0 = fused.systems[0].total_energy();
+        let mut calls = 0;
+        for _ in 0..400 {
+            fused.systems[0].nve_verlet_step(5.0);
+            split.systems[0].nve_verlet_step_split(5.0, &mut |_| calls += 1);
+        }
+        assert_eq!(calls, 400);
+        let (a, b) = (&fused.systems[0], &split.systems[0]);
+        for i in 0..64 {
+            for (x, y) in a
+                .particles
+                .get(i)
+                .position()
+                .iter()
+                .zip(b.particles.get(i).position())
+            {
+                assert!((x - y).abs() < 1e-6, "{i}: {x} {y}");
+            }
+        }
+        for e in [a.total_energy(), b.total_energy()] {
+            assert!((e - e0).abs() < 1e-3 * e0.abs(), "{e0} -> {e}");
+        }
     }
 
     #[test]

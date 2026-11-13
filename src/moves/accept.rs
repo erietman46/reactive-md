@@ -15,10 +15,13 @@ pub fn boltzmann_factor(beta: f64, e_old: f64, e_new: f64) -> f64 {
 ///
 /// Returns true when the trial move with Boltzmann `factor` is accepted:
 /// with probability `min(1, factor)`. A factor above 1 is accepted
-/// without a draw, as in `accept.f`; every other factor draws. `accept.f`
-/// also rejected a factor below `1e-10` without a draw (a floor of its
-/// single precision): a move of `beta dE > 23` would never be accepted
-/// while its reverse always is, against detailed balance.
+/// without a draw, as in `accept.f`; every other factor draws (so the
+/// random stream does not depend on the factor). `accept.f` rejected a
+/// factor below `1e-10` without a draw. A floor remains here all the
+/// same: the smallest [`uniform`] is `2^-33` (1.16e-10), so a factor
+/// below it (`beta dE > 22.87`) is never accepted while its reverse
+/// always is. Such a move has a chance below 1.2e-10, so the breach of
+/// detailed balance is of that size.
 pub fn accept<R: RngExt + ?Sized>(rng: &mut R, factor: f64) -> bool {
     factor > 1.0 || uniform(rng) < factor
 }
@@ -44,9 +47,9 @@ mod tests {
     }
 
     #[test]
-    fn a_tiny_factor_keeps_its_chance() {
-        // No floor: every factor up to 1 draws (the stream advances one
-        // number each) and is accepted with its own probability; 0 never.
+    fn a_tiny_factor_draws_but_is_never_accepted() {
+        // Every factor up to 1 draws (the stream advances one number
+        // each); below the smallest uniform, 2^-33, none is accepted.
         let (mut rng, mut twin) = (Mt::new(2), Mt::new(2));
         for factor in [0.0, 1e-11, 1e-10 - 1e-15] {
             assert!(!accept(&mut rng, factor));

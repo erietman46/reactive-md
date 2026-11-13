@@ -645,6 +645,7 @@ impl AnyKickKernel {
     }
 
     /// See [`KickKernel::forces_virial_energy`].
+    #[cfg(test)]
     pub fn forces_virial_energy(&self, r2: f64) -> (f64, f64, f64) {
         match self {
             AnyKickKernel::Morse(k) => k.forces_virial_energy(r2),
@@ -654,6 +655,7 @@ impl AnyKickKernel {
     }
 
     /// The cut-off radius in Angstrom.
+    #[cfg(test)]
     pub fn cutoff(&self) -> f64 {
         match self {
             AnyKickKernel::Morse(k) => k.cutoff(),

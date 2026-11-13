@@ -85,7 +85,8 @@ impl System {
 
     /// The level of the walk of one probe; `exclude` is the probed
     /// particle (`None`: an insertion, which is in no list). A half list
-    /// misses the neighbors `j < i`, so a probe walks the grid instead.
+    /// holds each pair in only one of its two particles' lists (the half
+    /// stencil), so a probe walks the grid instead.
     pub fn probe_level(&self, exclude: Option<usize>, kind: ListKind) -> WalkLevel {
         let in_list = exclude.is_some() && !self.list_of(kind).half;
         self.level(kind, in_list, true)

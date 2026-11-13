@@ -11,8 +11,10 @@
 //! energy change. The velocities are drawn fresh every trial, so the
 //! proposal is symmetric and the rule is plain Metropolis. A
 //! rejection puts the positions, the images and the running energy
-//! back; the neighbor lists follow the trajectory, and a rejection
-//! undoes them with a rebuild. The box does not change during the
+//! back; the neighbor lists follow the trajectory, and after a
+//! rejection the drift of the restored positions is measured anew, so
+//! a list is rebuilt only once that drift spends the skin. The box does
+//! not change during the
 //! move, so the NPT and Gibbs acceptance factors reduce to the NVT
 //! one and the move runs in every ensemble.
 
@@ -35,20 +37,30 @@ pub const HYBRID_MIN_TRIALS: u64 = 100;
 impl Ensemble {
     /// Adjust the hybrid time step of every box towards
     /// [`HYBRID_TARGET_ACCEPTANCE`], once its window holds more than
-    /// [`HYBRID_MIN_TRIALS`] trials; the acceptance bounds it, so no
-    /// cap. Called in the equilibration cycles only
+    /// [`HYBRID_MIN_TRIALS`] trials, capped at the step in which the
+    /// lightest component at its thermal speed crosses half the shortest
+    /// box edge: in a box whose trials are nearly always accepted (one
+    /// particle, a near-empty vapour box) the acceptance never bounds
+    /// it, and the step would double to infinity, after which every
+    /// trial fails. Called in the equilibration cycles only
     /// (`AdjustMoveSizes`): a time step that changed during the
     /// production would break detailed balance. An adjustment resets the
     /// box's [`hybrid_drift`](crate::system::System::hybrid_drift),
     /// so the list skin follows the new step instead of the largest one
     /// tried.
     pub fn adjust_hybrid_mc(&mut self) {
+        let lightest = self
+            .components
+            .iter()
+            .map(|c| c.mass)
+            .fold(f64::INFINITY, f64::min);
+        let speed = crate::units::thermal_velocity(1.0 / self.beta, lightest);
         for sys in &mut self.systems {
             let adjustments = sys.hybrid_mc.adjustments;
             sys.hybrid_mc.adjust_towards(
                 HYBRID_TARGET_ACCEPTANCE,
                 HYBRID_MIN_TRIALS,
-                f64::INFINITY,
+                0.5 * sys.box_.min_length() / speed,
             );
             if sys.hybrid_mc.adjustments != adjustments {
                 sys.hybrid_drift = 0.0;
@@ -203,6 +215,24 @@ mod tests {
         set(&mut s, 101, 101);
         s.adjust_steps();
         assert!(s.systems[0].hybrid_mc.max_step > 2.0);
+    }
+
+    #[test]
+    fn a_step_that_is_always_accepted_stops_at_the_cap() {
+        // One particle: no interaction, every trial accepted, so every
+        // window raises the step; the cap holds it at half the box edge
+        // per step at the thermal speed instead of letting it overflow.
+        let mut s = ensemble(&[lj()], &[&[1]], 8.0, 1.0, 1);
+        s.systems[0].hybrid_mc = crate::moves::TrialMove::new(1.0, 2.0);
+        for _ in 0..2000 {
+            for _ in 0..=HYBRID_MIN_TRIALS {
+                s.systems[0].hybrid_mc.record(true);
+            }
+            s.adjust_hybrid_mc();
+        }
+        let cap = 0.5 * 8.0 / crate::units::thermal_velocity(1.0, 1.0);
+        let step = s.systems[0].hybrid_mc.max_step;
+        assert!((step - cap).abs() < 1e-9 * cap, "{step} vs {cap}");
     }
 
     #[test]

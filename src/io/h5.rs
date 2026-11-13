@@ -38,6 +38,21 @@ fn triple<T: Copy>(
         .collect())
 }
 
+/// The number of boxes in the `final_state` group of the `output.h5` at
+/// `path` (`box1`, `box2`, ... up to the first one missing).
+///
+/// # Errors
+///
+/// `Error Opening ... !!!` for an unreadable file.
+pub fn final_state_boxes(path: &str) -> Result<usize, String> {
+    let file = File::open(path).map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+    let mut n = 0;
+    while file.group(&format!("final_state/box{}", n + 1)).is_ok() {
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// The `final_state` of every box of the `output.h5` at `path` (one
 /// `box<k>` group per box of the run that wrote it, `k` = 1..=`nbox`).
 /// The images count the box crossings of that run; the velocities are
@@ -124,6 +139,25 @@ pub fn read_random_state(path: &str) -> Result<Option<String>, String> {
         .map_err(|e| format!("Error Reading final_state !!! {e}"))?;
     Ok(match attrs.get("random_state") {
         Some(AttrValue::String(state)) => Some(state.clone()),
+        _ => None,
+    })
+}
+
+/// The number attribute `key` of the group `group` of the `output.h5` at
+/// `path`; `None` when absent (a file written before it was saved).
+///
+/// # Errors
+///
+/// `Error ... !!!` for an unreadable file or a missing group.
+pub fn read_f64_attr(path: &str, group: &str, key: &str) -> Result<Option<f64>, String> {
+    let file = File::open(path).map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+    let attrs = file
+        .group(group)
+        .map_err(|_| format!("Error RestartFile !!! {path} has no {group} group"))?
+        .attrs()
+        .map_err(|e| format!("Error Reading {group} !!! {e}"))?;
+    Ok(match attrs.get(key) {
+        Some(AttrValue::F64(x)) => Some(*x),
         _ => None,
     })
 }

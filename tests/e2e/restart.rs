@@ -39,26 +39,71 @@ fn a_cuboid_box_keeps_its_shape_and_restarts() {
 }
 
 #[test]
+fn a_restart_from_its_own_output_h5_is_refused_and_keeps_the_file() {
+    // The run would empty output.h5 at its start, the only restart point
+    // until its end: it stops before that and leaves the file as it was.
+    let first = run("restart_in_place", &input(BASE, &short()));
+    let before = std::fs::read(first.dir.join("output.h5")).unwrap();
+    let mut patch = short();
+    merge(&mut patch, &json!({ "RestartFile": "output.h5" }));
+    std::fs::write(
+        first.dir.join("input.json"),
+        serde_json::to_string_pretty(&input(BASE, &patch)).unwrap(),
+    )
+    .unwrap();
+    let out = mc(&first.dir, &[]);
+    assert!(!out.status.success(), "the restart in place must fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Error RestartFile !!!"), "{stderr}");
+    assert_eq!(std::fs::read(first.dir.join("output.h5")).unwrap(), before);
+}
+
+#[test]
+fn a_one_box_run_from_a_gibbs_output_h5_warns_that_it_leaves_box_2() {
+    // Taking the first box of a Gibbs run is allowed, but not silently.
+    let gibbs = run("gibbs_to_nvt", &example("gibbs.json", &short()));
+    let dir = workdir("gibbs_to_nvt_restart");
+    std::fs::copy(gibbs.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let nvt = run_in(dir, &input(BASE, &json!({ "RestartFile": "old.h5" })));
+    assert!(
+        nvt.stdout.contains(
+            "Warning RestartFile !!! old.h5 holds 2 boxes: the run reads 1 of them and leaves the rest"
+        ),
+        "{}",
+        nvt.stdout
+    );
+}
+
+#[test]
 fn a_chained_run_continues_the_random_stream_of_one_long_run() {
-    // MonteCarlo NVT without equilibration (which adjusts the move sizes,
-    // and those a restart does not carry): 200 cycles, or 100 and 100
-    // more from its output.h5. The second part draws the numbers the long
-    // run drew in its second half: the same moves, accepted alike, end at
-    // its final coordinates up to rounding (the restart reads the
+    // MonteCarlo NVT: 20 equilibration cycles (which adjust the
+    // translation step) and 200 production cycles, or the same with 100
+    // and 100 more from its output.h5 without equilibration. The second
+    // part takes the adjusted step from the file and draws the numbers the
+    // long run drew in its second half: the same moves, accepted alike,
+    // end at its final coordinates up to rounding (the restart reads the
     // positions back as written and recounts the energies). The first
     // part alone ends far from them: the comparison is not trivial.
-    let cycles = |n: usize| json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0 });
-    let long = run("stream_long", &input(BASE, &cycles(200)));
-    let first = run("stream_first", &input(BASE, &cycles(100)));
+    let cycles =
+        |n: usize, eq: usize| json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": eq });
+    let long = run("stream_long", &input(BASE, &cycles(200, 20)));
+    let first = run("stream_first", &input(BASE, &cycles(100, 20)));
     let dir = workdir("stream_second");
     std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
-    let mut patch = cycles(100);
+    let mut patch = cycles(100, 0);
     merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
     let second = run_in(dir, &input(BASE, &patch));
     assert!(
         second
             .stdout
             .contains("The random stream continues from old.h5"),
+        "{}",
+        second.stdout
+    );
+    assert!(
+        second
+            .stdout
+            .contains("The move steps and the thermostat energy continue from old.h5"),
         "{}",
         second.stdout
     );
@@ -258,4 +303,139 @@ fn md_restarts_from_the_velocities_of_the_restart_file() {
         r.stdout
             .contains("Warning RestartFile !!! The velocities of box 1 drift")
     );
+}
+
+#[test]
+fn a_chained_nvt_md_run_continues_the_conserved_energy() {
+    // NVT molecular dynamics: 200 time steps, or 100 and 100 more from
+    // its output.h5. The restart carries the energy the thermostat
+    // removed, so the conserved energy of the second part is the long
+    // run's second half, not shifted by that energy.
+    let cycles = |n: usize| {
+        json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVT",
+            "MolecularDynamics": { "TimeStep": 5.0, "Thermostat": { "TimeConstant": 50.0 } },
+            "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0,
+            "Output": { "Trajectory": null },
+            "Systems": [ { "Translation": null } ] })
+    };
+    let conserved = |r: &Run| {
+        r.column(
+            "samples.production.csv",
+            "conserved_energy_per_particle_box1_K",
+        )
+    };
+    let long = run("nvt_chain_long", &input(BASE, &cycles(200)));
+    let first = run("nvt_chain_first", &input(BASE, &cycles(100)));
+    let dir = workdir("nvt_chain_second");
+    std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut patch = cycles(100);
+    merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
+    let second = run_in(dir, &input(BASE, &patch));
+    // The thermostat did remove energy, so a restart from zero would show.
+    let total = first.column("samples.production.csv", "total_energy_per_particle_box1_K");
+    let (long, first, second) = (conserved(&long), conserved(&first), conserved(&second));
+    let removed = first[first.len() - 1] - total[total.len() - 1];
+    assert!(removed.abs() > 1e-3, "{removed}");
+    let tail = &long[long.len() - second.len()..];
+    let largest = second
+        .iter()
+        .zip(tail)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max);
+    assert!(largest < 1e-6, "{largest}: {second:?} vs {tail:?}");
+}
+
+#[test]
+fn a_chained_nemd_run_continues_one_long_run() {
+    // The Müller-Plathe swaps with the per-swap correction, with the
+    // staggered placement, and the kinetic-energy exchange with both: 240
+    // time steps in one run, or 120 and 120 more from its output.h5. The
+    // restart carries the positions and the velocities, so the flow or the
+    // temperature profile; the swap schedule and the staggered pattern
+    // count from the start of every run. With the restart after a whole
+    // number of staggered triples (24 swaps) the second part makes the
+    // swaps of the long run's second half, at the same place in the time
+    // step, and ends at its final coordinates up to rounding (the lists
+    // are rebuilt at the restart); the logged shadow-energy changes of the
+    // two parts add up to the long run's.
+    let coordinates = |r: &Run| -> Vec<f64> {
+        std::fs::read_to_string(r.dir.join("coordnew.xyz"))
+            .unwrap()
+            .lines()
+            .skip(2)
+            .flat_map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(3)
+                    .map(|x| x.parse().unwrap())
+                    .collect::<Vec<f64>>()
+            })
+            .collect()
+    };
+    let largest = |a: &[f64], b: &[f64]| {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    };
+    let logged = |r: &Run| {
+        r.column(
+            "nemd.production.csv",
+            "swap_shadow_energy_change_K_per_particle",
+        )[0]
+    };
+    for (name, method) in [
+        (
+            "corrected",
+            json!({ "MullerPlathe": { "ExchangeFrequency": 5, "ShadowEnergyCorrection": true } }),
+        ),
+        (
+            "staggered",
+            json!({ "MullerPlathe": { "ExchangeFrequency": 5, "SwapPlacement": "Staggered" } }),
+        ),
+        (
+            "thermal",
+            json!({ "MullerPlatheThermal": { "ExchangeFrequency": 5,
+                "ShadowEnergyCorrection": true, "SwapPlacement": "Staggered" } }),
+        ),
+    ] {
+        let mut nemd = json!({ "NumberOfSlabs": 6 });
+        merge(&mut nemd, &method);
+        let cycles = |n: usize| {
+            json!({ "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+                "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0,
+                "MolecularDynamics": { "TimeStep": 5.0 },
+                "Output": { "Trajectory": null },
+                "Systems": [ { "BoxLengths": [17.6, 17.6, 35.2], "Translation": null, "Nemd": nemd } ],
+                "Components": [ { "CreateNumberOfMolecules": 216 } ] })
+        };
+        let long = run(
+            &format!("nemd_chain_{name}_long"),
+            &input(BASE, &cycles(240)),
+        );
+        let first = run(
+            &format!("nemd_chain_{name}_first"),
+            &input(BASE, &cycles(120)),
+        );
+        let dir = workdir(&format!("nemd_chain_{name}_second"));
+        std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+        let mut patch = cycles(120);
+        merge(&mut patch, &json!({ "RestartFile": "old.h5" }));
+        let second = run_in(dir, &input(BASE, &patch));
+        // The restart starts where the first part ended.
+        assert_eq!(
+            second.report_rows("temperature_K").first(),
+            first.report_rows("temperature_K").last(),
+            "{name}"
+        );
+        let apart = largest(&coordinates(&second), &coordinates(&long));
+        assert!(apart < 1e-6, "{name}: {apart}");
+        let alone = largest(&coordinates(&first), &coordinates(&long));
+        assert!(alone > 0.1, "{name}: {alone}");
+        // The tables hold six decimals.
+        let (parts, whole) = (logged(&first) + logged(&second), logged(&long));
+        assert!(whole != 0.0, "{name}");
+        assert!((parts - whole).abs() < 2e-6, "{name}: {parts} {whole}");
+    }
 }

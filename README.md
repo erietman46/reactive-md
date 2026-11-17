@@ -767,7 +767,7 @@ benches/               mc.rs
 examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
 kick-dimer-sampling.md the Kick monomer and dimer samplers (`Sampling.KickStates`)
-kick-potential.html    the Kick potential and its input keys, interactive (open in a browser): tune the dimerisation, KickSum
+kick-potential.html    the Kick potential and its input keys, interactive (open in a browser): tune the dimerisation, KickSum and KickScaled (page only)
 BUGGS.md               the audit of the MC and MD code (November 2026) and what became of each item
 .vscode/settings.json  input.schema.json for input.json and examples/*.json in the editor
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)

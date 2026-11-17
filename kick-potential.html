@@ -49,7 +49,7 @@ input[type=number],select{width:100%;font:inherit;font-size:.88rem;font-variant-
 input.bad{border-color:var(--warn)}
 .check{display:flex;gap:8px;align-items:center;font-size:.88rem;margin:6px 0}
 .hint{font-size:.8rem;color:var(--muted);margin:2px 0 0}
-body:not([data-pot="KickMorse"]) .only-KickMorse, body:not([data-pot="KickWF"]) .only-KickWF, body:not([data-pot="KickSum"]) .only-KickSum, body[data-pot="KickSum"] .only-Hermite, body:not([data-pot="KickQuintic"]) .only-KickQuintic, body[data-pot="KickQuintic"] .only-Hermite, body:not([data-pot="KickScaled"]) .only-KickScaled, body[data-pot="KickScaled"] .only-Hermite{display:none}
+body:not([data-pot="KickMorse"]) .only-KickMorse, body:not([data-pot="KickWF"]) .only-KickWF, body:not([data-pot="KickSum"]) .only-KickSum, body[data-pot="KickSum"] .only-Hermite, body:not([data-pot="KickQuintic"]):not([data-pot="KickScaled"]) .only-KickQuintic, body[data-pot="KickQuintic"] .only-Hermite, body:not([data-pot="KickScaled"]) .only-KickScaled, body[data-pot="KickScaled"] .only-Hermite{display:none}
 body:not([data-switch="r"]) .only-switch-r, body:not([data-switch="r2"]) .only-switch-r2, body:not([data-gate="tanh"]) .only-gate-tanh, body:not([data-gate="smooth"]) .only-gate-smooth, body:not([data-gate="cubic"]) .only-gate-cubic{display:none}
 .plots{display:flex;flex-direction:column;gap:18px;min-width:0}
 h2{font-family:var(--serif);font-weight:600;font-size:1.1rem;margin:0 0 4px}
@@ -102,7 +102,7 @@ code{font-size:.88em}
 <div class="wrap">
 <header>
   <h1>Kick potential, Rust input keys</h1>
-  <p>The Kick pair potentials of mc (<code>src/potentials/kick.rs</code>): <code>KickWF</code> and <code>KickMorse</code> (Wang–Frenkel or Morse bond well, two quintic Hermite segments over the barrier, Wang–Frenkel dispersion well) and <code>KickQuintic</code> (an r⁻¹² core and quintic segments in r² that are monotone by construction, Wang–Frenkel dispersion well), each with any of the coordination penalties against trimers (<code>src/coordination/mod.rs</code>: <code>PenaltyGate</code>, <code>SwitchVariable</code>); and the page-only <code>KickSum</code> (one Σ C<sub>i</sub>/r<sup>i</sup> fit) and <code>KickScaled</code> (coordination-scaled bond well that disappears for n > 1). Every input is named by its JSON key. mc refuses only what it cannot build and warns about the rest (extra extrema, a barrier below a well, a partly counted bond); so does this page, which still plots it.</p>
+  <p>The Kick pair potentials of mc (<code>src/potentials/kick.rs</code>): <code>KickWF</code> and <code>KickMorse</code> (Wang–Frenkel or Morse bond well, two quintic Hermite segments over the barrier, Wang–Frenkel dispersion well) and <code>KickQuintic</code> (an r⁻¹² core and quintic segments in r² that are monotone by construction, Wang–Frenkel dispersion well), each with any of the coordination penalties against trimers (<code>src/coordination/mod.rs</code>: <code>PenaltyGate</code>, <code>SwitchVariable</code>); and the page-only <code>KickSum</code> (one Σ C<sub>i</sub>/r<sup>i</sup> fit) and <code>KickScaled</code> (<code>KickQuintic</code> that switches to the plain Wang–Frenkel well once a particle has more than one neighbour). Every input is named by its JSON key. mc refuses only what it cannot build and warns about the rest (extra extrema, a barrier below a well, a partly counted bond); so does this page, which still plots it.</p>
   <p>The band below sets the dimerisation by hand: <code>BondDepth</code> and <code>BarrierHeight</code>, the dispersion fixed to Polat et al.'s NO<sub>2</sub>, and the state point (T, ρ<sub>0</sub>: page settings, not in the input file). The equilibrium (ln K<sub>p</sub>, ΔH, f<sub>d</sub>) follows E. Rietman's <code>force-field-calibration</code> branch (dilute gas).</p>
   <p>Units as in the code: energies in K, distances in Å, <code>BondBeta</code> in Å⁻¹, <code>BarrierCurvature</code> in K/Å². The unit selector shows the inputs and numbers in kJ/mol, kcal/mol, eV or reduced units (ε = <code>Epsilon</code>, σ = <code>Sigma</code>, which also scale the plots). The box at the bottom is the <code>ForceField</code> block of an input file; paste one in to load it.</p>
 </header>
@@ -136,10 +136,10 @@ code{font-size:.88em}
 <div class="controls">
   <div class="panel">
     <div class="row"><label for="pot"><code>Potential</code></label>
-      <select id="pot" style="grid-column:1/-1"><option value="KickWF">KickWF (Wang–Frenkel bond well)</option><option value="KickMorse">KickMorse (Morse bond well)</option><option value="KickSum">KickSum (Σ Cᵢ/rⁱ fit, page only)</option><option value="KickQuintic">KickQuintic (monotone quintics in r²)</option><option value="KickScaled">KickScaled (coordination-scaled bond well, page only)</option></select></div>
+      <select id="pot" style="grid-column:1/-1"><option value="KickWF">KickWF (Wang–Frenkel bond well)</option><option value="KickMorse">KickMorse (Morse bond well)</option><option value="KickSum">KickSum (Σ Cᵢ/rⁱ fit, page only)</option><option value="KickQuintic">KickQuintic (monotone quintics in r²)</option><option value="KickScaled">KickScaled (KickQuintic switched to Wang–Frenkel for n &gt; 1, page only)</option></select></div>
     <p class="hint only-KickQuintic">Quintic segments in r² (no square root) through −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub>, all with zero slope, the Wang–Frenkel well itself from r<sub>f</sub> and a core −ε<sub>b</sub> + A((r<sub>b</sub>/r)⁶ − 1)² below r<sub>b</sub>. The curvatures at r<sub>b</sub> and r<sub>h</sub> follow from the energies so that both segments are monotone: no other extrema. A barrier too close above the dispersion well breaks the second segment's monotonicity: legal, with a warning that gives the bound. C² up to <code>Cutoff</code>, where u and u′ are zero (Wang–Frenkel). No <code>BarrierCurvature</code>: the curvatures follow from the energies.</p>
     <p class="hint only-KickSum">One inverse-power sum over the whole range, r⁻⁶…r<sup>−n<sub>max</sub></sup> (<code>MaxPower</code>, at least 12), with the extrema −ε<sub>b</sub> at r<sub>b</sub>, E<sub>h</sub> at r<sub>h</sub> and −ε at r<sub>f</sub> (value and zero slope) and C<sub>6</sub> = −4εσ⁶, cut at <code>Cutoff</code>. Built from its slope u′ ∝ (r − r<sub>b</sub>)(r − r<sub>h</sub>)(r − r<sub>f</sub>) Q(r): when Q &gt; 0 for all r ≥ 0, which the page certifies, those are the only extrema. At <code>MaxPower</code> 12 the conditions fix the sum; every higher power adds one coefficient, chosen to keep Q as far above zero as possible. The fit is flagged as illegal (in red, but still plotted) when Q is not certified positive or u has another extremum below <code>Cutoff</code>. mc has no KickSum: the input file block is for this page only.</p>
-    <p class="hint only-KickScaled">Coordination-scaled pair potential: the <b>WF dispersion well is always present</b> (independent of n). The bond well and barrier are scaled by <i>g</i>(n<sub>i</sub>)<i>g</i>(n<sub>j</sub>), where <i>g</i>(n) = exp(−λ(n − 1)<sup>2</sup>) with λ = <code>CoordinationStrength</code>. For n = 1 (dimers): full KickWF potential. For n > 1 (over-coordinated): bond well and barrier disappear, leaving <b>only</b> the WF dispersion well (which has its own short-range repulsion). This prevents trimers while allowing natural dimer formation. The coordination numbers n<sub>i</sub> are computed from the switch function s(r). Page only; mc implements the additive penalty, not this scaling.</p>
+    <p class="hint only-KickScaled">KickQuintic for a pair whose particles have n ≤ 1, switched towards the plain Wang–Frenkel well (<code>Epsilon</code>, <code>Sigma</code>, <code>Cutoff</code>) as either particle gets a second neighbour: u = u<sub>WF</sub> + (u<sub>KQ</sub> − u<sub>WF</sub>) σ(n<sub>i</sub>)σ(n<sub>j</sub>), σ(n) = exp(−λ(P(n) − P(0))) with λ = <code>CoordinationStrength</code> (dimensionless here) and the gate P of <code>PenaltyGate</code> and <code>PenaltyWidth</code>. With the smoothstep or cubic gate σ = 1 exactly up to n = 1, so a lone pair is exactly KickQuintic; above n = 1 the bond well and barrier give way to the Wang–Frenkel well, whose repulsion at r<sub>b</sub> keeps a third particle out. Beyond r<sub>f</sub> the two potentials are the same. There is no additive penalty. Page only: mc rejects it.</p>
   </div>
   <div class="panel bond"><fieldset><legend><span class="sw" style="background:var(--bond)"></span>Bond well</legend><div id="g-bond"></div>
     <p class="hint only-KickMorse">Morse: <i>u</i> = <i>D</i>(e<sup>−2β(r−r<sub>b</sub>)</sup> − 2e<sup>−β(r−r<sub>b</sub>)</sup>), finite at r = 0, <i>k</i><sub>b</sub> = 2ε<sub>b</sub>β².</p>
@@ -162,7 +162,7 @@ code{font-size:.88em}
   </div>
   <div class="two">
     <div class="panel"><h2>Switch s(r)</h2><p class="sub">The neighbour count of one pair; n<sub>i</sub> = Σ<sub>j</sub> s(r<sub>ij</sub>).</p><div id="pS" class="plot"></div></div>
-    <div class="panel"><h2 id="pP-title">Coordination penalty per particle</h2><p class="sub only-Hermite only-KickSum">P(n) − P(0), without the strength λ (<code>CoordinationStrength</code>): zero for monomers and dimers (n ≤ 1; with the tanh gate only nearly).</p><p class="sub only-KickScaled">Scaling function <i>g</i>(n) = exp(−λ(n − 1)<sup>2</sup>) and <i>g</i>(n)<sup>2</sup> (the pair scaling factor for bond+barrier), with λ = <code>CoordinationStrength</code>. <i>g</i>(1) = 1 (dimers: full bond+barrier), <i>g</i>(0) = <i>g</i>(2) = e<sup>−λ</sup> (monomers/trimers: bond+barrier scaled down), <i>g</i>(n) → 0 for large <i>n</i>. The WF dispersion is always present regardless of <i>g</i>.</p><div id="pP" class="plot"></div></div>
+    <div class="panel"><h2 id="pP-title">Coordination penalty per particle</h2><p class="sub only-Hermite only-KickSum">P(n) − P(0), without the strength λ (<code>CoordinationStrength</code>): zero for monomers and dimers (n ≤ 1; with the tanh gate only nearly).</p><p class="sub only-KickScaled">The switch σ(n) = exp(−λ(P(n) − P(0))) and σ(n)², the factor on u<sub>KQ</sub> − u<sub>WF</sub> for a pair whose particles share n, with λ = <code>CoordinationStrength</code> and the gate P of <code>PenaltyGate</code>. σ = 1 up to n = 1 (exactly with the smoothstep or cubic gate) and falls to 0 above it, within about <code>PenaltyWidth</code> for a large λ.</p><div id="pP" class="plot"></div></div>
   </div>
   <div class="panel">
     <h2>Energy of particle 3 along r<sub>13</sub> and θ</h2>
@@ -215,20 +215,9 @@ code{font-size:.88em}
 <div class="eqrow"><div class="eqlab">Dimer fraction at the number density ρ<sub>0</sub> (dilute mass action)</div><math display="block"><mrow><mrow><mfrac><msub><mi>f</mi><mi>d</mi></msub><msup><mrow><mo>(</mo><mrow><mn>1</mn><mo>-</mo><msub><mi>f</mi><mi>d</mi></msub></mrow><mo>)</mo></mrow><mn>2</mn></msup></mfrac></mrow><mo>=</mo><mrow><mfrac><mrow><mn>2</mn><mo>⁢</mo><msub><mi>ρ</mi><mi>0</mi></msub><mo>⁢</mo><mi>K</mi></mrow><mrow><mi>β</mi><mo>⁢</mo><msub><mi>p</mi><mi>0</mi></msub></mrow></mfrac></mrow></mrow></math><div class="n">f<sub>d</sub> = 2N<sub>dimer</sub>/N is the fraction of the particles in dimers, ρ<sub>0</sub> = N/V. Exact in the dilute limit; the MC runs give it at finite density.</div></div>
 <div class="eqrow"><div class="eqlab">Reaction enthalpy of 2A → A<sub>2</sub> (van 't Hoff)</div><div class="eqgrid"><math display="block"><mrow><mrow><mfrac><mrow><mo>d</mo></mrow><mrow><mo>d</mo><mi>(1/T)</mi></mrow></mfrac><mrow><mi>ln</mi><mrow><mo>(</mo><mi>K</mi><mo>)</mo></mrow></mrow></mrow><mo>=</mo><mrow><mfrac><mrow><mo>-</mo><mi>ΔH</mi></mrow><mi>R</mi></mfrac></mrow></mrow></math><math display="block"><mrow><mi>ΔH</mi><mo>=</mo><mrow><msub><mi>N</mi><mi>A</mi></msub><mo>⁢</mo><mrow><mo>(</mo><mrow><msub><mi>⟨u⟩</mi><mi>b</mi></msub><mo>-</mo><mfrac><mn>1</mn><mi>β</mi></mfrac></mrow><mo>)</mo></mrow></mrow></mrow></math><math display="block"><mrow><msub><mi>⟨u⟩</mi><mi>b</mi></msub><mo>=</mo><mfrac><mrow><msubsup><mo>∫</mo><mn>0</mn><msub><mi>r</mi><mi>h</mi></msub></msubsup><mrow><mrow><msup><mi>r</mi><mn>2</mn></msup><mo>⁢</mo><mrow><mi>u</mi><mrow><mo>(</mo><mi>r</mi><mo>)</mo></mrow></mrow><mo>⁢</mo><msup><mi>e</mi><mrow><mo>-</mo><mi>β</mi><mo>⁢</mo><mrow><mi>u</mi><mrow><mo>(</mo><mi>r</mi><mo>)</mo></mrow></mrow></mrow></msup></mrow></mrow><mo>d</mo><mi>r</mi></mrow><mrow><msubsup><mo>∫</mo><mn>0</mn><msub><mi>r</mi><mi>h</mi></msub></msubsup><mrow><mrow><msup><mi>r</mi><mn>2</mn></msup><mo>⁢</mo><msup><mi>e</mi><mrow><mo>-</mo><mi>β</mi><mo>⁢</mo><mrow><mi>u</mi><mrow><mo>(</mo><mi>r</mi><mo>)</mo></mrow></mrow></mrow></msup></mrow></mrow><mo>d</mo><mi>r</mi></mrow></mfrac></mrow></math></div><div class="n">⟨ ⟩<sub>b</sub> averages over the bound pair with the weight r² e<sup>−βu</sup>. ΔH = N<sub>A</sub>(⟨u⟩<sub>b</sub> − k<sub>B</sub>T) is the van 't Hoff slope exactly, for a temperature-independent potential and dividing surface.</div></div>
 <!-- sympy-thermo:end -->
-<div class="eqrow only-KickScaled"><div class="eqlab">Coordination-scaled pair potential, <code>KickScaled</code> (page only)</div>
-<math display="block"><mrow><mi>u</mi><mo>(</mo><mi>r</mi><mo>,</mo><msub><mi>n</mi><mi>i</mi></msub><mo>,</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo><mo>=</mo><mi>u</mi><sub>disp</sub><mo>(</mo><mi>r</mi><mo>)</mo><mo>+</mo><mo>[</mo><mi>u</mi><sub>pair</sub><mo>(</mo><mi>r</mi><mo>)</mo><mo>−</mo><mi>u</mi><sub>disp</sub><mo>(</mo><mi>r</mi><mo>)</mo><mo>]</mo><mo>·</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>i</mi></msub><mo>)</mo><mo>·</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo></mrow></math>
-<math display="block"><mrow><mi>g</mi><mo>(</mo><mi>n</mi><mo>)</mo><mo>=</mo><mi>exp</mi><mo>(</mo><mo>−</mo><mi>λ</mi><mo>·</mo><msup><mrow><mo>(</mo><mi>n</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow><mn>2</mn></msup><mo>)</mo></mrow></math>
-<math display="block"><mrow><mfrac><mrow><mo>∂</mo><mi>g</mi></mrow><mrow><mo>∂</mo><mi>n</mi></mrow></mfrac><mo>=</mo><mo>−</mo><mn>2</mn><mi>λ</mi><mo>·</mo><mrow><mo>(</mo><mi>n</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow><mo>·</mo><mi>g</mi><mo>(</mo><mi>n</mi><mo>)</mo></mrow></math>
-<math display="block"><mrow><msub><mi>n</mi><mrow><mi>i</mi></mrow></msub><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>≠</mo><mi>i</mi></mrow></munder><mi>s</mi><mo>(</mo><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>)</mo></mrow></math>
-<div class="n">λ = <code>CoordinationStrength</code>. The WF <i>dispersion</i> well <i>u</i><sub>disp</sub>(<i>r</i>) is <b>always present</b>. The bond well + barrier (<i>u</i><sub>pair</sub>(<i>r</i>) − <i>u</i><sub>disp</sub>(<i>r</i>)) is scaled by <i>g</i>(<i>n</i><sub>i</sub>)<i>g</i>(<i>n</i><sub>j</sub>). For n ≤ 1: <i>g</i>(1) = 1, full KickWF potential. For n > 1: bond well disappears, leaving only the WF dispersion. The count <i>n</i><sub>i</sub> uses the switch <i>s</i>(r).</div></div>
-<div class="eqrow only-KickScaled"><div class="eqlab">Total energy and forces for <code>KickScaled</code></div>
-<math display="block"><mrow><mi>U</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>i</mi><mo>&lt;</mo><mi>j</mi></mrow></munder><mo>{</mo><mi>u</mi><sub>disp</sub><mo>(</mo><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>)</mo><mo>+</mo><mo>[</mo><mi>u</mi><sub>bond+barrier</sub><mo>(</mo><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>)</mo><mo>]</mo><mo>·</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>i</mi></msub><mo>)</mo><mo>·</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo><mo>}</mo></mrow></math>
-<math display="block"><mrow><msub><mi mathvariant="bold">f</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub><mo>=</mo><mo>−</mo><mo>{</mo><msup><mi>u</mi><mo>′</mo></msup><sub>disp</sub><mo>(</mo><msub><mi>r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub><mo>)</mo><mo>+</mo><msup><mi>u</mi><mo>′</mo></msup><sub>bond+barrier</sub><mo>(</mo><msub><mi>r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub><mo>)</mo><mo>·</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>k</mi></msub><mo>)</mo><mo>·</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo><mo>}</mo><mo>·</mo><mfrac><mrow><msub><mi mathvariant="bold">r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub></mrow><mrow><msub><mi>r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub></mrow></mfrac><mo>−</mo><mo>{</mo><mi>u</mi><sub>bond+barrier</sub><mo>(</mo><msub><mi>r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub><mo>)</mo><mo>·</mo><mfrac><mrow><mo>∂</mo><mrow><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>k</mi></msub><mo>)</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo></mrow></mrow><mrow><mo>∂</mo><msub><mi mathvariant="bold">r</mi><mrow><mi>k</mi></mrow></msub></mrow></mfrac></mrow></math>
-<math display="block"><mrow><mfrac><mrow><mo>∂</mo><mrow><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>k</mi></msub><mo>)</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo></mrow></mrow><mrow><mo>∂</mo><msub><mi mathvariant="bold">r</mi><mrow><mi>k</mi></mrow></msub></mrow></mfrac><mo>=</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo><mo>·</mo><msup><mi>g</mi><mo>′</mo></msup><mo>(</mo><msub><mi>n</mi><mi>k</mi></msub><mo>)</mo><munder><mo>∑</mo><mrow><mi>i</mi><mo>≠</mo><mi>k</mi></mrow></munder><msup><mi>s</mi><mo>′</mo></msup><mo>(</mo><msub><mi>r</mi><mrow><mi>k</mi><mi>i</mi></mrow></msub><mo>)</mo><mfrac><mrow><msub><mi mathvariant="bold">r</mi><mrow><mi>k</mi><mi>i</mi></mrow></msub></mrow><mrow><msub><mi>r</mi><mrow><mi>k</mi><mi>i</mi></mrow></msub></mrow></mfrac><mo>+</mo><mi>g</mi><mo>(</mo><msub><mi>n</mi><mi>k</mi></msub><mo>)</mo><mo>·</mo><msup><mi>g</mi><mo>′</mo></msup><mo>(</mo><msub><mi>n</mi><mi>j</mi></msub><mo>)</mo><mo>·</mo><msup><mi>s</mi><mo>′</mo></msup><mo>(</mo><msub><mi>r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub><mo>)</mo><mfrac><mrow><msub><mi mathvariant="bold">r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub></mrow><mrow><msub><mi>r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub></mrow></mfrac></mrow></math>
-<div class="n">The force has the dispersion derivative (always present) plus the scaled bond+barrier derivative (first term), and a coordination force from ∂<i>g</i>/∂<b>r</b> (second term), with <i>g</i>′ = −2λ(<i>n</i>−1)<i>g</i>. Only pairs inside the switch (<i>s</i>′ ≠ 0) contribute to the coordination force. The virial <i>W</i> = Σ <b>r</b><sub>ij</sub> · <b>f</b><sub>ij</sub> includes both.</div></div>
-<div class="eqrow only-KickScaled"><div class="eqlab">Effect on dimers and trimers</div>
-<div class="eqgrid"><math display="block"><mrow><mtable columnalign="left left"><mtr><mtd><mrow><mi>Dimer</mi></mrow></mtd><mtd><mrow><mi>u</mi><sub>disp</sub><mo>(</mo><msub><mi>r</mi><mi>ij</mi></msub><mo>)</mo><mo>+</mo><mo>[</mo><mi>u</mi><sub>bond+barrier</sub><mo>(</mo><msub><mi>r</mi><mi>ij</mi></msub><mo>)</mo><mo>]</mo><mo>·</mo><mn>1</mn><mo>·</mo><mn>1</mn><mo>=</mo><mi>u</mi><sub>full</sub><mo>(</mo><msub><mi>r</mi><mi>ij</mi></msub><mo>)</mo></mrow></mtd></mtr><mtr><mtd><mrow><mi>Trimer (all bonds)</mi></mrow></mtd><mtd><mrow><mi>u</mi><sub>disp</sub><mo>(</mo><mi>r</mi><mo>)</mo><mo>+</mo><mo>[</mo><mi>u</mi><sub>bond+barrier</sub><mo>(</mo><mi>r</mi><mo>)</mo><mo>]</mo><mo>·</mo><msup><mi>e</mi><mrow><mo>−</mo><mi>λ</mi></mrow></msup></mrow></mtd></mtr></mtable></mrow></math>
-<div class="n">In a dimer both particles have <i>n</i> = 1, so <i>g</i>(1) = 1: full KickWF potential (bond+barrier+dispersion). In a trimer A–B–C, each particle has <i>n</i> ≥ 2, so bond+barrier is scaled by e<sup>−λ</sup> or less. For λ ≫ 1, the bond+barrier effectively disappears, leaving <b>only</b> the WF dispersion well (which prevents collapse via its short-range repulsion). Dimers form naturally, trimers do not. Unlike the additive penalty (which adds positive energy), this <i>removes</i> the attractive bond well.</div></div>
+<div class="eqrow only-KickScaled"><div class="eqlab">Pair potential switched by the coordination, <code>KickScaled</code> (page only)</div><div class="eqgrid"><math display="block"><mrow><mi>u</mi><mo>(</mo><mi>r</mi><mo>,</mo><msub><mi>n</mi><mrow><mi>i</mi></mrow></msub><mo>,</mo><msub><mi>n</mi><mrow><mi>j</mi></mrow></msub><mo>)</mo><mo>=</mo><msub><mi>u</mi><mrow><mi>WF</mi></mrow></msub><mo>(</mo><mi>r</mi><mo>)</mo><mo>+</mo><mo>[</mo><msub><mi>u</mi><mrow><mi>KQ</mi></mrow></msub><mo>(</mo><mi>r</mi><mo>)</mo><mo>−</mo><msub><mi>u</mi><mrow><mi>WF</mi></mrow></msub><mo>(</mo><mi>r</mi><mo>)</mo><mo>]</mo><mi>σ</mi><mo>(</mo><msub><mi>n</mi><mrow><mi>i</mi></mrow></msub><mo>)</mo><mi>σ</mi><mo>(</mo><msub><mi>n</mi><mrow><mi>j</mi></mrow></msub><mo>)</mo></mrow></math><math display="block"><mrow><mi>σ</mi><mo>(</mo><mi>n</mi><mo>)</mo><mo>=</mo><mi>exp</mi><mo>(</mo><mo>−</mo><mi>λ</mi><mo>[</mo><mi>P</mi><mo>(</mo><mi>n</mi><mo>)</mo><mo>−</mo><mi>P</mi><mo>(</mo><mn>0</mn><mo>)</mo><mo>]</mo><mo>)</mo><mspace width="1em"/><msup><mi>σ</mi><mo>′</mo></msup><mo>(</mo><mi>n</mi><mo>)</mo><mo>=</mo><mo>−</mo><mi>λ</mi><msup><mi>P</mi><mo>′</mo></msup><mo>(</mo><mi>n</mi><mo>)</mo><mi>σ</mi><mo>(</mo><mi>n</mi><mo>)</mo></mrow></math></div><div class="n">u<sub>KQ</sub> is <code>KickQuintic</code> (above), u<sub>WF</sub> the plain Wang–Frenkel well (<code>Epsilon</code>, <code>Sigma</code>, <code>Cutoff</code>) that u<sub>KQ</sub> follows from r<sub>f</sub>, so the two differ only below r<sub>f</sub>. P is the gate of <code>PenaltyGate</code> with δ = <code>PenaltyWidth</code> (below); λ = <code>CoordinationStrength</code> is dimensionless here. n<sub>i</sub> = Σ<sub>j≠i</sub> s(r<sub>ij</sub>) as for the penalty. A lone pair has n = s(r) ≤ 1, so σ = 1 (exactly with the smoothstep or cubic gate) and u = u<sub>KQ</sub>; everything stays in r² with <code>SwitchVariable</code> R2.</div></div>
+<div class="eqrow only-KickScaled"><div class="eqlab">Total energy and forces, <code>KickScaled</code></div><div class="eqgrid"><math display="block"><mrow><mi>U</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>i</mi><mo>&lt;</mo><mi>j</mi></mrow></munder><mo>{</mo><msub><mi>u</mi><mrow><mi>WF</mi></mrow></msub><mo>(</mo><msub><mi>r</mi><mrow><mi>ij</mi></mrow></msub><mo>)</mo><mo>+</mo><mi>Δ</mi><mo>(</mo><msub><mi>r</mi><mrow><mi>ij</mi></mrow></msub><mo>)</mo><mi>σ</mi><mo>(</mo><msub><mi>n</mi><mrow><mi>i</mi></mrow></msub><mo>)</mo><mi>σ</mi><mo>(</mo><msub><mi>n</mi><mrow><mi>j</mi></mrow></msub><mo>)</mo><mo>}</mo><mspace width="1em"/><mi>Δ</mi><mo>=</mo><msub><mi>u</mi><mrow><mi>KQ</mi></mrow></msub><mo>−</mo><msub><mi>u</mi><mrow><mi>WF</mi></mrow></msub></mrow></math><math display="block"><mrow><msub><mi mathvariant="bold">F</mi><mi>k</mi></msub><mo>=</mo><mo>−</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>≠</mo><mi>k</mi></mrow></munder><mo>[</mo><msubsup><mi>u</mi><mrow><mi>WF</mi></mrow><mo>′</mo></msubsup><mo>+</mo><msup><mi>Δ</mi><mo>′</mo></msup><mi>σ</mi><mo>(</mo><msub><mi>n</mi><mrow><mi>k</mi></mrow></msub><mo>)</mo><mi>σ</mi><mo>(</mo><msub><mi>n</mi><mrow><mi>j</mi></mrow></msub><mo>)</mo><mo>+</mo><mo>(</mo><msub><mi>A</mi><mi>k</mi></msub><mo>+</mo><msub><mi>A</mi><mi>j</mi></msub><mo>)</mo><msup><mi>s</mi><mo>′</mo></msup><mo>]</mo><mo>(</mo><msub><mi>r</mi><mrow><mi>kj</mi></mrow></msub><mo>)</mo><mfrac><msub><mi mathvariant="bold">r</mi><mrow><mi>k</mi><mi>j</mi></mrow></msub><msub><mi>r</mi><mrow><mi>kj</mi></mrow></msub></mfrac></mrow></math><math display="block"><mrow><msub><mi>A</mi><mi>i</mi></msub><mo>=</mo><msup><mi>σ</mi><mo>′</mo></msup><mo>(</mo><msub><mi>n</mi><mrow><mi>i</mi></mrow></msub><mo>)</mo><munder><mo>∑</mo><mrow><mi>l</mi><mo>≠</mo><mi>i</mi></mrow></munder><mi>Δ</mi><mo>(</mo><msub><mi>r</mi><mrow><mi>il</mi></mrow></msub><mo>)</mo><mi>σ</mi><mo>(</mo><msub><mi>n</mi><mrow><mi>l</mi></mrow></msub><mo>)</mo></mrow></math></div><div class="n">A<sub>i</sub> = ∂U/∂n<sub>i</sub> takes the place of λP′(n<sub>i</sub>) of the additive penalty: one pass for every n<sub>i</sub>, one for every A<sub>i</sub>, then the pair forces, antisymmetric in k and j. Only pairs inside the switch (s′ ≠ 0) carry the coordination term; with the smoothstep or cubic gate A<sub>i</sub> = 0 for n<sub>i</sub> ≤ 1.</div></div>
+<div class="eqrow only-KickScaled"><div class="eqlab">Effect on dimers and trimers</div><div class="n">A dimer alone: n = s(r<sub>b</sub>) = 1 for both, σ = 1, u = u<sub>KQ</sub>: the bond well −ε<sub>b</sub> and the barrier E<sub>h</sub> of <code>KickQuintic</code>. A third particle inside <code>SwitchCutoff</code> raises the n of the particles it approaches above 1; their σ falls, and every pair they are in, the bond itself included, moves towards u<sub>WF</sub>. At r<sub>b</sub> the Wang–Frenkel well is strongly repulsive (r<sub>b</sub> &lt; <code>Sigma</code>), so the switch costs up to u<sub>WF</sub>(r<sub>b</sub>) + ε<sub>b</sub> per bond: the third particle is pushed out of the switch, or the bond breaks. Unlike the additive penalty, which lifts the bond well by λP(n), the switch replaces the well; the cost is bounded by that difference and no longer grows with λ.</div></div>
       </div>
     <h2 style="margin-top:14px">Explorer page ↔ Rust keys</h2>
     <div class="tablewrap"><table class="map">
@@ -450,22 +439,13 @@ function e3parts(K, r12, r13, deg){
   const t=deg*Math.PI/180, x=r13*Math.cos(t), y=r13*Math.sin(t), r23=Math.hypot(x-r12, y);
   if(r13 < 1e-6 || r23 < 1e-6) return {pair: NaN, three: NaN};
   if(K.scaled){
-    // For KickScaled: dispersion always present, bond+barrier scaled by g(n_i)*g(n_j).
+    // KickScaled: every pair at the coordinations of the triplet; three is the change of the 1-2
+    // pair from the lone pair at r12, so pair + three is the triplet relative to that pair plus a
+    // free particle, as for the additive penalty.
     const s12 = switchS(K.pen, r12), s13 = switchS(K.pen, r13), s23 = switchS(K.pen, r23);
     const n1 = s12 + s13, n2 = s12 + s23, n3 = s13 + s23;
-    const g = n => Math.exp(-K.pen.lambda * (n - 1)**2);
-    // For each pair: u = u_disp + (u_full - u_disp) * g(n_i) * g(n_j)
-    const pairEnergy = (r, ni, nj) => {
-      const [u_full] = K.base.u(r);
-      const [u_disp] = wfU(K.disp, r);
-      return u_disp + (u_full - u_disp) * g(ni) * g(nj);
-    };
-    const u12 = pairEnergy(r12, n1, n2);
-    const u13 = pairEnergy(r13, n1, n3);
-    const u23 = pairEnergy(r23, n2, n3);
-    // Reference: a bonded pair at r_b with n1=n2=1 (full bond)
-    const ref = K.base.u(K.rb)[0];
-    return {u13, u23, pair: u13 + u23, three: (u12 + u13 + u23) - ref};
+    const u13 = K.uPair(r13, n1, n3)[0], u23 = K.uPair(r23, n2, n3)[0];
+    return {u13, u23, pair: u13 + u23, three: K.uPair(r12, n1, n2)[0] - K.uLone(r12)[0]};
   }
   const u13 = K.u(r13)[0], u23 = K.u(r23)[0];
   return {u13, u23, pair: u13 + u23, three: coordTriplet(K.pen, r12, r13, r23) - coordPairE(K.pen, r12)};
@@ -486,18 +466,13 @@ function trimerCheck(K, margin = 0){
   const geom = (a, b, th) => Math.sqrt(Math.max(a*a + b*b - 2*a*b*Math.cos(th), 1e-12));
   
   if(K.scaled){
-    // For KickScaled: dispersion always present, bond+barrier scaled by g(n_i)*g(n_j).
-    const g = n => Math.exp(-K.pen.lambda * (n - 1)**2);
-    const pairE = (r, ni, nj) => {
-      const [u_full] = K.base.u(r);
-      const [u_disp] = wfU(K.disp, r);
-      return u_disp + (u_full - u_disp) * g(ni) * g(nj);
-    };
+    // KickScaled: the triplet relative to a lone bonded pair at r_b plus a free particle.
+    const ref = K.uLone(rb)[0];
     const E_total = (a, b, th) => {
       const c = geom(a, b, th);
       const s12 = switchS(K.pen, a), s13 = switchS(K.pen, b), s23 = switchS(K.pen, c);
       const n1 = s12 + s13, n2 = s12 + s23, n3 = s13 + s23;
-      return pairE(a, n1, n2) + pairE(b, n1, n3) + pairE(c, n2, n3) - ref;
+      return K.uPair(a, n1, n2)[0] + K.uPair(b, n1, n3)[0] + K.uPair(c, n2, n3)[0] - ref;
     };
     let worst={E: Infinity};
     const scan = fn => {
@@ -508,8 +483,7 @@ function trimerCheck(K, margin = 0){
       const e = E_total(a, b, deg);
       if(e < worst.E) worst={E: e, a, b, deg};
     });
-    // For KickScaled, there's no additive penalty. The bond+barrier is removed for n>1.
-    // worstBound and worst0 are the same since there's no separate penalty term.
+    // No additive penalty: worstBound and worst0 are the same arrangement, and no strength is suggested.
     return {worst, worstBound: worst, worst0: worst, need: 0, at: null, needMargin: 0, atMargin: null, unfixable: -Infinity, lo, edge};
   }
   
@@ -552,7 +526,7 @@ function boundGrid(K){
   let lo = rb;
   for(let i = 1; i <= 4000; i++){ const r = rb*(1 - 0.99*i/4000); if(!(K.u(r)[0] - umin < 80*2000)) break; lo = r; }
   const N = 6000, h = (K.rh - lo)/N, r = new Float64Array(N+1), u = new Float64Array(N+1), w = new Float64Array(N+1);
-  for(let i = 0; i <= N; i++){ const x = lo + i*h; r[i] = x; u[i] = K.u(x)[0]; w[i] = h/3*(i === 0 || i === N ? 1 : i % 2 ? 4 : 2)*x*x; }
+  for(let i = 0; i <= N; i++){ const x = lo + i*h; r[i] = x; u[i] = (K.uLone ?? K.u)(x)[0]; w[i] = h/3*(i === 0 || i === N ? 1 : i % 2 ? 4 : 2)*x*x; }
   return K._bg = {r, u, w, umin};
 }
 // The bound pair at T: Z_b = 4 pi int_0^r_h r^2 exp(-u/T) dr, K_V = Z_b/2 (identical
@@ -630,7 +604,7 @@ function buildKick(S){
     if(fit.C.at(-1) <= 0) warn.push(`C${fit.P.at(-1)} = ${fit.C.at(-1).toPrecision(4)} K A^${fit.P.at(-1)} is not repulsive, so u falls to -infinity at r = 0`);
     Object.assign(K, {sum: fit, u: fit.u, bond: null, kb: fit.u(rb)[2], kh: -fit.u(rh)[2], kf: fit.u(rf)[2], khRange: null});
   }
-  else if(pot === "KickQuintic"){
+  else if(pot === "KickQuintic" || pot === "KickScaled"){
     // Quintic Hermite segments in r^2 from r_b to r_f, zero slope at each node, and the
     // Wang-Frenkel well itself from r_f (Kick::quintic_curvatures). A segment's slope is t(1-t)Q(t),
     // Q with the Bernstein coefficients q0, 15|dE| - 3/4 (q0 + q2), q2 (q0, q2 the end curvatures
@@ -654,32 +628,21 @@ function buildKick(S){
       return [v, 2*r*dv];
     };
     Object.assign(K, {quintic: true, bond: null, kb: 4*R2[0]*kapb, kh: 4*R2[1]*kaph, kf: 4*R2[2]*kapf, khRange: null});
-  }
-  else if(pot === "KickScaled"){
-    // KickScaled: WF dispersion is always present; bond well + barrier removed for n > 1.
-    // Build a base KickWF potential, then separate the dispersion from the bond+barrier.
-    const base = buildKick({...S, Potential: "KickWF", BondCutoffRatio: S.BondCutoffRatio ?? 2.0, BarrierCurvature: S.BarrierCurvature ?? null});
-    if(base.err) return base;
-    // g(n) = exp(-lambda * (n - 1)^2) where lambda = CoordinationStrength
-    // Note: K.pen.lambda is already set above with S.CoordinationStrength
-    K.base = base;
-    // Store base properties.
-    K.kb = base.kb; K.kh = base.kh; K.kf = base.kf;
-    K.rb = base.rb; K.eb = base.eb; K.rh = base.rh; K.Eh = base.Eh;
-    K.disp = base.disp; K.rf = base.rf; K.bond = base.bond; K.bondWF = base.bondWF;
-    // Mark as scaled
-    K.scaled = true;
-    // The u function for KickScaled: u(r, n) = u_dispersion(r) + [u_full(r) - u_dispersion(r)] * g(n)^2
-    // For default plotting, use n=1 (full potential, g=1)
-    K.u_n = (r, n) => {
-      const g_val = Math.exp(-K.pen.lambda * (n - 1)**2);
-      const scale = g_val * g_val;  // g(n_i) * g(n_j) for symmetric case
-      const [u_full, du_full] = base.u(r);
-      const [u_disp, du_disp] = wfU(K.disp, r);
-      return [u_disp + (u_full - u_disp) * scale, du_disp + (du_full - du_disp) * scale];
-    };
-    // Default u (n=1) - full potential
-    K.u = r => K.u_n(r, 1);
+    if(pot === "KickScaled"){
+      // KickScaled: K.u is KickQuintic, the potential of a pair whose particles have n <= 1. The pair
+      // potential switches from it to the plain Wang-Frenkel well as either particle's coordination
+      // exceeds 1: u(r, ni, nj) = u_WF + (u_KQ - u_WF) sigma(ni) sigma(nj), sigma(n) =
+      // exp(-lambda (P(n) - P(0))) with the gate P of PenaltyGate (lambda dimensionless here).
+      // Beyond r_f u_KQ = u_WF, so the switch acts below r_f only.
+      K.scaled = true;
+      K.sigma = n => Math.exp(-coordEnergy(K.pen, n));
+      K.uPair = (r, ni, nj) => {
+        const [u, du] = K.u(r), [w, dw] = wfU(disp, r), f = K.sigma(ni)*K.sigma(nj);
+        return [w + (u - w)*f, dw + (du - dw)*f];
+      };
+      // A pair with no other neighbours: n = s(r) for both.
+      K.uLone = r => { const n = switchS(K.pen, r); return K.uPair(r, n, n); };
+    }
   }
   else {
     K.kb = morse ? 2*eb*K.beta*K.beta : wfCurvature(K.bondWF, rb);
@@ -785,6 +748,15 @@ function selfTest(){
   }
   if(!buildKick({...base, Potential: "KickQuintic", BondDistance: 0.45, BondDepth: 3, BarrierSigma: 0.8, BarrierHeight: -0.99,
     Epsilon: 1, Sigma: 1, Cutoff: 2.5, SwitchCutoff: 1.0, SwitchWidth: 0.3}).warn?.includes("too close above the dispersion well")) bad.push("KickQuintic barrier bound");
+  // KickScaled: a lone pair is KickQuintic (smoothstep gate), over-coordinated pairs are the plain
+  // Wang-Frenkel well, and beyond r_f nothing changes.
+  const kq = {...base, BondDistance: 0.45, BondDepth: 3, BarrierSigma: 0.8, BarrierHeight: 1, Epsilon: 1, Sigma: 1, Cutoff: 2.5,
+    SwitchCutoff: 1.0, SwitchWidth: 0.3, CoordinationStrength: 2900, PenaltyGate: "smooth"};
+  const qs = buildKick({...kq, Potential: "KickScaled"}), qq = buildKick({...kq, Potential: "KickQuintic"});
+  if(qs.err || qq.err) bad.push("KickScaled: " + (qs.err ?? qq.err));
+  else if(![0.4, 0.45, 0.6, 0.8, 1.0, 1.5].every(r => near(qs.uLone(r)[0], qq.u(r)[0]) && near(qs.uLone(r)[1], qq.u(r)[1]))
+    || ![0.45, 0.8].every(r => near(qs.uPair(r, 2, 1)[0], wfU(qs.disp, r)[0]))
+    || qs.uPair(qs.rf + 0.2, 2, 2)[0] !== qq.u(qs.rf + 0.2)[0] || !(qs.sigma(1.02) > 0 && qs.sigma(1.02) < 1)) bad.push("KickScaled switch");
   // NO2/N2O4 against forcefield_calibration/data/reference_Kp.csv (Rietman's branch); f_d and its inverse.
   const r298 = refNO2(298.15), r450 = refNO2(450);
   if(Math.abs(r298.lnKp - 1.949647) > 2e-5 || Math.abs(r298.dH + 57.2748) > 2e-4 || Math.abs(r450.lnKp + 5.782165) > 2e-5) bad.push("NASA-7 reference");
@@ -811,7 +783,7 @@ const OPTIONAL = {BarrierCurvature: null, MaxPower: 12};
 KEYS.KickWF = KEYS.KickMorse.map(k => k === "BondBeta" ? "BondCutoffRatio" : k);
 KEYS.KickQuintic = KEYS.KickMorse.filter(k => k !== "BondBeta" && k !== "BarrierCurvature");
 KEYS.KickSum = [...KEYS.KickQuintic, "MaxPower"];
-KEYS.KickScaled = [...KEYS.KickWF];
+KEYS.KickScaled = [...KEYS.KickQuintic];
 const SPEC = [
   ["bond", "BondDistance", "<i>r</i><sub>b</sub>, bond length (Å)", 0.5, 3, 0.01],
   ["tune", "BondDepth", "ε<sub>b</sub>, bond depth (K)", 100, 20000, 1],
@@ -963,11 +935,11 @@ function drawTB(K){
     const tr = (y, name, line) => ({x: xs, y, name, visible: TBVIS[name] ?? true, hovertemplate: hx + `<br>%{y:.6g} ${EL()}<extra>${name}</extra>`, line});
     if(K.scaled){
       return [
-        tr(a13, "u(r₁₃) × g(n₁)g(n₃)", {color: css("--bond"), dash: "dash", width: 1.6}),
-        tr(a23, "u(r₂₃) × g(n₂)g(n₃)", {color: css("--fluid"), dash: "dashdot", width: 1.6}),
-        tr(pr, "u(r₁₃) × g(...) + u(r₂₃) × g(...)", {color: muted, dash: "longdash", width: 1.6}),
-        tr(th, "total trimer − base pair", {color: css("--coord"), dash: "dot", width: 1.8}),
-        tr(sm, "total trimer energy", {color: ink, width: 2.5})];
+        tr(a13, "u(r₁₃; n₁, n₃)", {color: css("--bond"), dash: "dash", width: 1.6}),
+        tr(a23, "u(r₂₃; n₂, n₃)", {color: css("--fluid"), dash: "dashdot", width: 1.6}),
+        tr(pr, "u(r₁₃) + u(r₂₃)", {color: muted, dash: "longdash", width: 1.6}),
+        tr(th, "change of u(r₁₂; n₁, n₂)", {color: css("--coord"), dash: "dot", width: 1.8}),
+        tr(sm, "u(r₁₃) + u(r₂₃) + change of u(r₁₂)", {color: ink, width: 2.5})];
     }
     return [
       tr(a13, "u(r₁₃)", {color: css("--bond"), dash: "dash", width: 1.6}),
@@ -1018,14 +990,17 @@ function trimer(K){
   const inKT = e => `${e >= 0 ? "+" : ""}${fmt(e/kT, 3)} kT`;
   
   if(K.scaled){
-    // For KickScaled: W.E is the cheapest trimer energy (with scaling) relative to a dimer + free particle.
-    if(W.E >= 0) msgs.push(["ok", `Trimers suppressed: the cheapest trimer arrangement (${geo(W)}) costs +${fmt(W.E)} K = ${inKT(W.E)}. With <i>g</i>(<i>n</i>) = exp(−λ(<i>n</i>−1)<sup>2</sup>), over-coordinated particles (n > 1) lose their bond well, leaving only the WF dispersion. Trimers cannot form stable bonds.`]);
-    else msgs.push(["bad", `Trimers still possible: the arrangement ${geo(W)} lies ${fmt(-W.E)} K = ${fmt(-W.E/kT, 3)} kT below a bonded pair plus a free particle. Increase <code>CoordinationStrength</code> (λ) to make the bond well disappear faster.`]);
-    msgs.push(["info", `For <code>KickScaled</code>, the WF dispersion is <b>always present</b>. The bond well + barrier disappears for <i>n</i> > 1 via scaling <i>g</i>(<i>n</i>). There is no additive penalty; dimers form naturally and higher oligomers do not. The scaling is set by <code>CoordinationStrength</code> = λ = ${fmt(K.pen.lambda)}.`]);
+    // KickScaled: W.E is the cheapest triplet relative to a lone bonded pair plus a free particle.
+    const region = `both bond lengths anywhere in the bonded region (${fmt(T.lo)}–${fmt(T.edge)} Å) and any angle`;
+    if(W.E >= ST.nkt*kT) msgs.push(["ok", `Trimers suppressed at ${fmt(kT)} K: every arrangement with ${region} costs at least the ${fmt(ST.nkt)} kT margin. The cheapest is +${fmt(W.E)} K = ${inKT(W.E)} at ${geo(W)}.`]);
+    else if(W.E >= 0) msgs.push(["bad", `Trimers energetically neutral but not suppressed at ${fmt(kT)} K: the cheapest, at ${geo(W)}, is only +${fmt(W.E)} K = ${inKT(W.E)} above a bonded pair plus a free particle, below the ${fmt(ST.nkt)} kT margin.`]);
+    else msgs.push(["bad", `Trimers still possible: the arrangement ${geo(W)} lies ${fmt(-W.E)} K = ${fmt(-W.E/kT, 3)} kT below a bonded pair plus a free particle. Raise <code>CoordinationStrength</code> or lower <code>PenaltyWidth</code>, so that σ(n) falls faster above n = 1.`]);
+    const cost = wfU(K.disp, K.rb)[0] + K.eb;
+    msgs.push(["info", `No additive penalty: each pair switches from KickQuintic to the plain Wang–Frenkel well by σ(n<sub>i</sub>)σ(n<sub>j</sub>), σ(n) = exp(−λ(P(n) − P(0))) with λ = <code>CoordinationStrength</code> = ${fmt(p.lambda)} (dimensionless here) and the <code>PenaltyGate</code> P. σ(1 + δ) = ${fmt(K.sigma(1 + p.delta), 3)}, σ(2) = ${fmt(K.sigma(2), 3)}. Switching a bonded pair (r<sub>b</sub> = ${fmt(K.rb)} Å) fully to Wang–Frenkel raises it by u<sub>WF</sub>(r<sub>b</sub>) + ε<sub>b</sub> = ${fmt(cost)} K = ${inKT(cost)}. The button below sets the additive penalty's strength and does nothing here.`]);
     const sd = switchS(p, K.rf);
     if(sd > 1e-3) msgs.push(["bad", `The switch still counts ${fmt(sd, 3)} of a bond at the dispersion minimum (r<sub>f</sub> = ${fmt(K.rf)} Å), so liquid neighbours would raise n<sub>i</sub>. Pull <code>SwitchCutoff</code> in.`]);
     const cnt = switchS(p, K.rb);
-    msgs.push(["ok", `A bonded pair (r = ${fmt(K.rb)} Å) counts s = ${fmt(cnt, 6)} neighbours each. The scaling <i>g</i>(<i>n</i>) at <i>n</i> = ${fmt(cnt, 3)} is ${fmt(Math.exp(-K.pen.lambda * (cnt - 1)**2), 6)}.`]);
+    msgs.push(["ok", `A bonded pair (r = ${fmt(K.rb)} Å) counts s = ${fmt(cnt, 6)} neighbours each, so σ = ${fmt(K.sigma(cnt), 6)}${K.sigma(cnt) === 1 ? ": a lone pair is exactly KickQuintic" : ""}.`]);
     $("trimer").innerHTML = msgs.map(([c, t]) => `<div class="status ${c}">${t}</div>`).join("");
     return;
   }
@@ -1173,27 +1148,18 @@ function draw(K){
   const rc = K.disp.cutoff, x0 = Math.max(0.05, 0.4*K.rb), N = 1500, xs = [];
   for(let i=0; i<=N; i++) xs.push(x0 + (1.08*rc - x0)*i/N);
   
-  // For KickScaled, plot u(r) for n = 0, 1, 2: dispersion always present, bond+barrier scaled
+  // KickScaled: the pair potential with both particles at n <= 1 (KickQuintic), at 1 + delta/2 and
+  // 1 + delta inside the gate, and the plain Wang-Frenkel well it switches to.
   const traces = [];
   if(K.scaled){
-    const colors = [css("--coord"), ink, css("--warn")];
-    const names = ["n = 0 (monomer: bond+barrier scaled)", "n = 1 (dimer: full potential)", "n = 2 (over-coord: bond+barrier gone)"];
-    for(const [n, color, name] of [[0, colors[0], names[0]], [1, colors[1], names[1]], [2, colors[2], names[2]]]){
-      const us = [], ub = [], ud = [];
-      for(const r of xs){
-        const [u_val, du_val] = K.u_n(r/X, n);
-        us.push(u_val/Y); ub.push(null); ud.push(wfU(K.disp, r/X)[0]/Y);
-      }
-      traces.push({x: xs.map(r => r/X), y: us, name, line: {color, width: 2.2}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>n = ${n}<extra></extra>`});
+    const d = K.pen.delta, ud = [], ul = [];
+    for(const r of xs){ ud.push(wfU(K.disp, r/X)[0]/Y); ul.push(K.uLone(r/X)[0]/Y); }
+    traces.push({x: xs.map(r => r/X), y: ud, name: "plain WF well (n → ∞)", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
+    for(const [n, color, dash] of [[1 + d, css("--warn"), "dot"], [1 + d/2, css("--coord"), "dashdot"]]){
+      const f = K.sigma(n)**2, us = xs.map(r => K.uPair(r/X, n, n)[0]/Y);
+      traces.push({x: xs.map(r => r/X), y: us, name: `n = ${fmt(n, 4)} (σ² = ${fmt(f, 3)})`, line: {color, dash, width: 1.8}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>n = ${fmt(n, 4)}<extra></extra>`});
     }
-    // Add full bond+barrier+dispersion as dashed line for reference (n=1)
-    const u_full = [];
-    for(const r of xs) u_full.push(K.base.u(r/X)[0]/Y);
-    traces.push({x: xs.map(r => r/X), y: u_full, name: "Full KickWF (n=1)", line: {color: ink, dash: "dot", width: 1.3}, hoverinfo: "skip"});
-    // Add WF dispersion well as dashed line
-    const ud = [];
-    for(const r of xs) ud.push(wfU(K.disp, r/X)[0]/Y);
-    traces.push({x: xs.map(r => r/X), y: ud, name: "WF dispersion (always present)", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
+    traces.push({x: xs.map(r => r/X), y: ul, name: "u(r), lone pair (KickQuintic)", line: {color: ink, width: 2.5}, hovertemplate: hv});
     traces.push({x: [K.rb/X, K.rh/X, K.rf/X], y: [-K.eb/Y, K.Eh/Y, -K.disp.epsilon/Y], mode: "markers", name: "r_b, r_h, r_f (drag)",
       marker: {size: 14, symbol: "circle-open", color: [css("--bond"), css("--barrier"), css("--fluid")], line: {width: 2.5}},
       hovertemplate: hv});
@@ -1231,14 +1197,13 @@ function draw(K){
 
   const ns = [], es = [];
   if(K.scaled){
-    // For KickScaled, plot g(n) and g(n)^2 (the scaling for a pair)
-    const g = n => Math.exp(-K.pen.lambda * (n - 1)**2);
-    for(let i=0; i<=600; i++){ const n = 3.2*i/600; ns.push(n); es.push(g(n)); }
-    const LP = base("coordination n", "g(n)"); LP.showlegend = false;
+    // KickScaled: sigma(n) and sigma(n)^2, the switch of a pair whose particles share n.
+    for(let i=0; i<=600; i++){ const n = 3.2*i/600; ns.push(n); es.push(K.sigma(n)); }
+    const LP = base("coordination n", "σ(n)"); LP.showlegend = false;
     plot("pP", [
-      {x: ns, y: es, line: {color: css("--coord"), width: 2.2}, hovertemplate: "n = %{x:.3f}<br>g(n) = %{y:.6g}<extra></extra>"},
-      {x: [0, 1, 2, 3], y: [0, 1, 2, 3].map(n => g(n)), mode: "markers", marker: {size: 8, color: ink}, hovertemplate: "n = %{x}: g = %{y:.6g}<extra></extra>"},
-      {x: ns, y: ns.map(n => g(n)*g(n)), line: {color: css("--warn"), width: 2.2, dash: "dot"}, name: "g(n)² (pair scaling)", hovertemplate: "n = %{x:.3f}<br>g(n)² = %{y:.6g}<extra></extra>"}
+      {x: ns, y: es, line: {color: css("--coord"), width: 2.2}, hovertemplate: "n = %{x:.3f}<br>σ(n) = %{y:.6g}<extra></extra>"},
+      {x: [0, 1, 1 + p.delta, 2, 3], y: [0, 1, 1 + p.delta, 2, 3].map(n => K.sigma(n)), mode: "markers", marker: {size: 8, color: ink}, hovertemplate: "n = %{x}: σ = %{y:.6g}<extra></extra>"},
+      {x: ns, y: ns.map(n => K.sigma(n)**2), line: {color: css("--warn"), width: 2.2, dash: "dot"}, name: "σ(n)²", hovertemplate: "n = %{x:.3f}<br>σ(n)² = %{y:.6g}<extra></extra>"}
     ], LP, {responsive: true, displaylogo: false});
   } else {
     for(let i=0; i<=600; i++){ const n = 3.2*i/600; ns.push(n); es.push(penaltyP(p, n) - penaltyP(p, 0)); }

@@ -192,10 +192,16 @@ fn read_restart(ens: &mut Ensemble, file: &str) -> Vec<bool> {
     };
     assert!(
         boxes.iter().any(|b| !b.names.is_empty()),
-        "Error RestartFile !!! {file} holds no particle: a run needs at least one"
+        "Error RestartFile !!! {file} holds no particle: every box needs at least 2"
     );
     let mut with_velocities = vec![false; nbox];
     for (b, read) in boxes.iter().enumerate() {
+        assert!(
+            read.names.len() > 1,
+            "Error RestartFile !!! Box {} of {file} holds {} particle(s): every box needs at least 2",
+            b + 1,
+            read.names.len()
+        );
         ens.systems[b].set_box_length(read.length);
         for (i, (name, &position)) in read.names.iter().zip(&read.positions).enumerate() {
             let species = ens
@@ -654,6 +660,12 @@ impl Checkpoint {
 fn check_state(ens: &Ensemble, cycle: usize) {
     for sys in &ens.systems {
         assert!(
+            sys.npart() > 1,
+            "Error State !!! Box {} holds {} particle(s) after cycle {cycle}: every box needs at least 2",
+            sys.id + 1,
+            sys.npart()
+        );
+        assert!(
             sys.etotal.is_finite() && sys.vtotal.is_finite(),
             "Error State !!! The running energy {} K or virial {} K of box {} is not finite after cycle {cycle}",
             sys.etotal,
@@ -1083,18 +1095,27 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_file_without_a_particle_stops_before_the_run() {
-        let path = crate::system::testing::TempPath::new("restart_empty.xyz");
-        crate::io::coords::write_box(&path, &[], [8.0; 3], &[], None).unwrap();
-        let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            read_restart(&mut ens, &path);
-        }));
-        let message = panic_message(&*result.unwrap_err());
-        assert!(
-            message.starts_with("Error RestartFile !!!") && message.contains("no particle"),
-            "{message}"
-        );
+    fn a_restart_file_without_enough_particles_stops_before_the_run() {
+        for (names, positions, needle) in [
+            (&[][..], &[][..], "no particle"),
+            (
+                &["LJ".to_string()][..],
+                &[[1.0, 1.0, 1.0]][..],
+                "at least 2",
+            ),
+        ] {
+            let path = crate::system::testing::TempPath::new("restart_empty.xyz");
+            crate::io::coords::write_box(&path, names, [8.0; 3], positions, None).unwrap();
+            let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                read_restart(&mut ens, &path);
+            }));
+            let message = panic_message(&*result.unwrap_err());
+            assert!(
+                message.starts_with("Error RestartFile !!!") && message.contains(needle),
+                "{message}"
+            );
+        }
     }
 
     #[test]

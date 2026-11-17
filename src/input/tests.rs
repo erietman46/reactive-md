@@ -444,7 +444,19 @@ fn every_check_names_its_key() {
         ),
         (
             r#"{ "Components": [ { "CreateNumberOfMolecules": 0 } ] }"#,
-            "Error CreateNumberOfMolecules !!! The run needs at least one particle",
+            "Error CreateNumberOfMolecules !!! Every box needs at least 2 particles",
+        ),
+        (
+            r#"{ "Components": [ { "CreateNumberOfMolecules": 1 } ] }"#,
+            "Error CreateNumberOfMolecules !!! Every box needs at least 2 particles",
+        ),
+        (
+            r#"{ "Ensemble": "Gibbs", "Systems": [ { "BoxLengths": [8.0, 8.0, 8.0], "Translation": { "MaximumDisplacement": 0.5 } }, { "BoxLengths": [8.0, 8.0, 8.0], "Translation": { "MaximumDisplacement": 0.5 } } ], "Components": [ { "CreateNumberOfMolecules": 3 } ] }"#,
+            "Error CreateNumberOfMolecules !!! Every box needs at least 2 particles",
+        ),
+        (
+            r#"{ "Ensemble": "Gibbs", "InitialBox1Fraction": 0.99, "Systems": [ { "BoxLengths": [8.0, 8.0, 8.0], "Translation": { "MaximumDisplacement": 0.5 } }, { "BoxLengths": [8.0, 8.0, 8.0], "Translation": { "MaximumDisplacement": 0.5 } } ], "Components": [ { "CreateNumberOfMolecules": 20 } ] }"#,
+            "Error CreateNumberOfMolecules !!! Every box needs at least 2 particles",
         ),
         (
             r#"{ "Components": [ { "InitialDimerFraction": 0.5 } ] }"#,

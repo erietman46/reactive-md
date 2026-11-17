@@ -1100,15 +1100,31 @@ impl SimulationInput {
     /// Check the components and their force fields.
     fn validate_components(&self) -> Result<(), String> {
         let md = self.is_md();
-        if self.restart_file.is_none()
-            && self
+        if self.restart_file.is_none() {
+            let total: usize = self
                 .components
                 .iter()
-                .all(|c| c.create_number_of_molecules == 0)
-        {
-            return Err(
-                "Error CreateNumberOfMolecules !!! The run needs at least one particle".to_string(),
-            );
+                .map(|c| c.create_number_of_molecules)
+                .sum();
+            let in_boxes = if self.ensemble == EnsembleKind::Gibbs {
+                let box1: usize = self
+                    .components
+                    .iter()
+                    .map(|c| match self.initial_box1_fraction {
+                        Some(f) => (c.create_number_of_molecules as f64 * f).round() as usize,
+                        None => c.create_number_of_molecules.div_ceil(2),
+                    })
+                    .sum();
+                vec![box1, total - box1]
+            } else {
+                vec![total]
+            };
+            if in_boxes.iter().any(|&n| n <= 1) {
+                return Err(
+                    "Error CreateNumberOfMolecules !!! Every box needs at least 2 particles"
+                        .to_string(),
+                );
+            }
         }
         if self.tail_corrections {
             if md {

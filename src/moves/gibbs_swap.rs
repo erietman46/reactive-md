@@ -28,13 +28,21 @@ pub fn gibbs_swap_factor(
 
 impl Ensemble {
     /// Move a random particle to the other box (FORTRAN `Subroutine
-    /// Swap_Gibbs`). An empty donor box is a rejected trial.
+    /// Swap_Gibbs`).
+    ///
+    /// # Panics
+    ///
+    /// When a box holds 1 or fewer particles before or after the swap.
     pub fn gibbs_swap(&mut self) {
-        let (iadd, idel) = if self.random() < 0.5 { (0, 1) } else { (1, 0) };
-        if self.systems[idel].npart() == 0 {
-            self.gibbs_swap.record(false);
-            return;
+        for sys in &self.systems {
+            assert!(
+                sys.npart() > 1,
+                "Error GibbsSwap !!! Box {} holds {} particle(s): every box needs at least 2",
+                sys.id + 1,
+                sys.npart()
+            );
         }
+        let (iadd, idel) = if self.random() < 0.5 { (0, 1) } else { (1, 0) };
         // FORTRAN: pick over all particles until one is in the donor box.
         let ipart = loop {
             let (isys, i) = self.select_particle();
@@ -86,6 +94,12 @@ impl Ensemble {
             self.systems[iadd].vtotal += vir_add;
             self.systems[idel].etotal -= u_del;
             self.systems[idel].vtotal -= vir_del;
+            assert!(
+                self.systems[idel].npart() > 1,
+                "Error GibbsSwap !!! Box {} has {} particle(s) left after a swap: every box needs at least 2",
+                idel + 1,
+                self.systems[idel].npart()
+            );
         }
     }
 }
@@ -105,7 +119,7 @@ mod tests {
 
     #[test]
     fn the_bookkeeping_conserves_every_species() {
-        let mut s = ensemble(&[argon(), xenon()], &[&[4, 2], &[2, 4]], 8.0, 2.0, 11);
+        let mut s = ensemble(&[argon(), xenon()], &[&[12, 6], &[6, 12]], 8.0, 2.0, 11);
         for _ in 0..500 {
             s.gibbs_swap();
         }
@@ -117,15 +131,22 @@ mod tests {
                 .iter()
                 .map(|sys| sys.npart_of_species(species))
                 .sum();
-            assert_eq!(total, 6);
+            assert_eq!(total, 18);
         }
-        // An empty donor box: rejected trials.
-        let mut s = ensemble(&[lj()], &[&[8], &[0]], 8.0, 0.7, 3);
-        for _ in 0..10 {
-            s.gibbs_swap();
+        // A box with 1 or fewer particles before or after a swap stops the run.
+        for counts in [
+            &[&[8][..], &[0][..]],
+            &[&[8][..], &[1][..]],
+            &[&[2][..], &[2][..]],
+        ] {
+            let mut s = ensemble(&[lj()], counts, 200.0, 1.0e6, 3);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for _ in 0..20 {
+                    s.gibbs_swap();
+                }
+            }));
+            assert!(result.is_err(), "{counts:?}");
         }
-        assert_eq!(s.gibbs_swap.attempted, 10);
-        assert_eq!(s.systems[0].npart() + s.systems[1].npart(), 8);
     }
 
     #[test]
@@ -151,9 +172,9 @@ mod tests {
     #[test]
     fn gibbs_swaps_sample_the_ideal_gas_split() {
         // Dilute and hot: every particle is in box 1 with probability
-        // V1 / (V1 + V2) = 8/9, whatever its species.
-        let mut s = ensemble(&[argon(), xenon()], &[&[40, 8], &[0, 0]], 200.0, 1.0e6, 5);
-        s.systems[1].set_box_length([100.0; 3]);
+        // V1 / (V1 + V2) = 8 / (8 + 2.197) = 8000 / 10197, whatever its species.
+        let mut s = ensemble(&[argon(), xenon()], &[&[40, 8], &[15, 4]], 200.0, 1.0e6, 5);
+        s.systems[1].set_box_length([130.0; 3]);
         let (mut sum, mut n) = (0.0, 0.0);
         for step in 0..200_000 {
             s.gibbs_swap();
@@ -162,9 +183,10 @@ mod tests {
                 n += 1.0;
             }
         }
+        let expected = 12.0 * 8000.0 / 10_197.0;
         assert!(
-            (sum / n - 64.0 / 9.0).abs() < 0.15,
-            "<N_Xe,box1> = {}",
+            (sum / n - expected).abs() < 0.15,
+            "<N_Xe,box1> = {} vs {expected}",
             sum / n
         );
     }

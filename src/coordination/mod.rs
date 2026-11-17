@@ -40,27 +40,30 @@
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
 use crate::system::{Ensemble, Fixed, System, fixed_displacement, fixed_distance2, norm2};
 
-/// The gate of the penalty `P(n)`: how it switches on above one neighbor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PenaltyGate {
-    /// `(n - 1)^2 (1 + tanh((n - 1)/delta))/2`.
-    #[default]
-    Tanh,
-    /// `(n - 1)^2` times the quintic smoothstep of `(n - 1)/delta`:
-    /// exactly 0 up to `n = 1`, exactly `(n - 1)^2` from `1 + delta`.
-    Smoothstep,
-    /// `(n - 1)^3 / (n - 1 + delta)` above `n = 1`, 0 below.
-    CubicHinge,
+crate::input::input_enum! {
+    /// The gate of the Kick coordination penalty `P(n)`.
+    #[derive(Default)]
+    pub enum PenaltyGate {
+        /// `(n - 1)^2 (1 + tanh((n - 1)/delta))/2`.
+        #[default]
+        Tanh = "Tanh",
+        /// `(n - 1)^2` times the quintic smoothstep of `(n - 1)/delta`.
+        Smoothstep = "Smoothstep",
+        /// `(n - 1)^3 / (n - 1 + delta)` above one neighbor.
+        CubicHinge = "CubicHinge",
+    }
 }
 
-/// The variable the switch is linear in across its window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SwitchVariable {
-    /// `t = (r - r_s)/w + 1`: one square root per pair.
-    #[default]
-    R,
-    /// `t = (r^2 - r_in^2)/(r_s^2 - r_in^2)`: no square root.
-    R2,
+crate::input::input_enum! {
+    /// The variable the Kick coordination switch is linear in.
+    #[derive(Default)]
+    pub enum SwitchVariable {
+        /// The distance `r`.
+        #[default]
+        R = "R",
+        /// The squared distance `r^2` (no square root).
+        R2 = "R2",
+    }
 }
 
 /// The coordination penalty: strength `lambda` (Kelvin), the switch

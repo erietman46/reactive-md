@@ -308,7 +308,7 @@
           "description": "Kick: the gate of the coordination penalty `P(n)` (default `Tanh`).",
           "anyOf": [
             {
-              "$ref": "#/$defs/PenaltyGateKind"
+              "$ref": "#/$defs/PenaltyGate"
             },
             {
               "type": "null"
@@ -323,7 +323,7 @@
           "description": "Kick: the variable the coordination switch is linear in (default\n`R`).",
           "anyOf": [
             {
-              "$ref": "#/$defs/SwitchVariableKind"
+              "$ref": "#/$defs/SwitchVariable"
             },
             {
               "type": "null"
@@ -906,7 +906,7 @@
       },
       "additionalProperties": false
     },
-    "PenaltyGateKind": {
+    "PenaltyGate": {
       "description": "The gate of the Kick coordination penalty `P(n)`.",
       "oneOf": [
         {
@@ -1101,7 +1101,7 @@
         }
       ]
     },
-    "SwitchVariableKind": {
+    "SwitchVariable": {
       "description": "The variable the Kick coordination switch is linear in.",
       "oneOf": [
         {

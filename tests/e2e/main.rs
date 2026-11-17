@@ -38,27 +38,7 @@ const BASE: &str = r#"{
     ]
 }"#;
 
-/// Merge `patch` into `value`: objects key by key, arrays element by
-/// element, anything else replaced.
-fn merge(value: &mut Value, patch: &Value) {
-    match (value, patch) {
-        (Value::Object(v), Value::Object(p)) => {
-            for (k, x) in p {
-                merge(v.entry(k.clone()).or_insert(Value::Null), x);
-            }
-        }
-        (Value::Array(v), Value::Array(p)) => {
-            for (i, x) in p.iter().enumerate() {
-                if i < v.len() {
-                    merge(&mut v[i], x);
-                } else {
-                    v.push(x.clone());
-                }
-            }
-        }
-        (v, p) => *v = p.clone(),
-    }
-}
+pub use ::mc::system::testing::merge;
 
 /// `base` (JSON text) with `patch` merged in.
 fn input(base: &str, patch: &Value) -> Value {

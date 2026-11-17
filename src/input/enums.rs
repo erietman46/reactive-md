@@ -153,66 +153,6 @@ input_enum! {
     }
 }
 
-input_enum! {
-    /// The gate of the Kick coordination penalty `P(n)`.
-    pub enum PenaltyGateKind {
-        /// `(n - 1)^2 (1 + tanh((n - 1)/delta))/2`.
-        Tanh = "Tanh",
-        /// `(n - 1)^2` times the quintic smoothstep of `(n - 1)/delta`.
-        Smoothstep = "Smoothstep",
-        /// `(n - 1)^3 / (n - 1 + delta)` above one neighbor.
-        CubicHinge = "CubicHinge",
-    }
-}
-
-input_enum! {
-    /// The variable the Kick coordination switch is linear in.
-    pub enum SwitchVariableKind {
-        /// The distance `r`.
-        R = "R",
-        /// The squared distance `r^2` (no square root).
-        R2 = "R2",
-    }
-}
-
-impl From<PenaltyGateKind> for crate::coordination::PenaltyGate {
-    fn from(kind: PenaltyGateKind) -> Self {
-        match kind {
-            PenaltyGateKind::Tanh => Self::Tanh,
-            PenaltyGateKind::Smoothstep => Self::Smoothstep,
-            PenaltyGateKind::CubicHinge => Self::CubicHinge,
-        }
-    }
-}
-
-impl From<crate::coordination::PenaltyGate> for PenaltyGateKind {
-    fn from(gate: crate::coordination::PenaltyGate) -> Self {
-        match gate {
-            crate::coordination::PenaltyGate::Tanh => Self::Tanh,
-            crate::coordination::PenaltyGate::Smoothstep => Self::Smoothstep,
-            crate::coordination::PenaltyGate::CubicHinge => Self::CubicHinge,
-        }
-    }
-}
-
-impl From<SwitchVariableKind> for crate::coordination::SwitchVariable {
-    fn from(kind: SwitchVariableKind) -> Self {
-        match kind {
-            SwitchVariableKind::R => Self::R,
-            SwitchVariableKind::R2 => Self::R2,
-        }
-    }
-}
-
-impl From<crate::coordination::SwitchVariable> for SwitchVariableKind {
-    fn from(variable: crate::coordination::SwitchVariable) -> Self {
-        match variable {
-            crate::coordination::SwitchVariable::R => Self::R,
-            crate::coordination::SwitchVariable::R2 => Self::R2,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

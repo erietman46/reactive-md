@@ -30,7 +30,7 @@
 //! in. A Kick potential with extra extrema or other questionable choices
 //! is legal; [`ForceFieldInput::warnings`] lists them.
 
-use super::enums::{PenaltyGateKind, PotentialKind, SwitchVariableKind};
+use super::enums::PotentialKind;
 use crate::coordination::{CoordinationPenalty, PenaltyGate, SwitchVariable};
 use crate::potentials::{ForceField, Kick, KickBond, Morse, WangFrenkel};
 use serde::{Deserialize, Serialize};
@@ -46,11 +46,11 @@ pub struct ForceFieldInput {
     pub parameters: Parameters,
     /// Kick: the gate of the coordination penalty `P(n)` (default `Tanh`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub penalty_gate: Option<PenaltyGateKind>,
+    pub penalty_gate: Option<PenaltyGate>,
     /// Kick: the variable the coordination switch is linear in (default
     /// `R`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub switch_variable: Option<SwitchVariableKind>,
+    pub switch_variable: Option<SwitchVariable>,
 }
 
 impl Default for ForceFieldInput {
@@ -329,8 +329,8 @@ impl ForceFieldInput {
                         switch_cutoff: required("SwitchCutoff", p.switch_cutoff)?,
                         switch_width: required("SwitchWidth", p.switch_width)?,
                         penalty_width: required("PenaltyWidth", p.penalty_width)?,
-                        gate: self.penalty_gate.map_or(PenaltyGate::Tanh, Into::into),
-                        switch_variable: self.switch_variable.map_or(SwitchVariable::R, Into::into),
+                        gate: self.penalty_gate.unwrap_or_default(),
+                        switch_variable: self.switch_variable.unwrap_or_default(),
                     },
                 )?;
                 Ok(ForceField::Kick(Box::new(kick)))
@@ -368,8 +368,8 @@ impl ForceFieldInput {
                 if k.bond != KickBond::Quintic {
                     p.barrier_curvature = Some(k.barrier_curvature);
                 }
-                done.penalty_gate = Some(k.coordination.gate.into());
-                done.switch_variable = Some(k.coordination.switch_variable.into());
+                done.penalty_gate = Some(k.coordination.gate);
+                done.switch_variable = Some(k.coordination.switch_variable);
             }
         }
         done
@@ -467,8 +467,8 @@ mod tests {
                     // The completed input records the choices under their
                     // canonical names (and the curvature, except KickQuintic's).
                     let done = input.completed(&ForceField::Kick(kick.clone()));
-                    assert_eq!(done.penalty_gate, Some(expected_gate.into()));
-                    assert_eq!(done.switch_variable, Some(expected_variable.into()));
+                    assert_eq!(done.penalty_gate, Some(expected_gate));
+                    assert_eq!(done.switch_variable, Some(expected_variable));
                     assert_eq!(
                         done.parameters.barrier_curvature.is_some(),
                         potential != "KickQuintic"

@@ -32,27 +32,7 @@ fn md_with(extra: &str) -> String {
     with(MD, extra)
 }
 
-/// Merge `patch` into `value`: objects key by key, arrays element by
-/// element, everything else replaced.
-fn merge(value: &mut serde_json::Value, patch: &serde_json::Value) {
-    match (value, patch) {
-        (serde_json::Value::Object(v), serde_json::Value::Object(p)) => {
-            for (k, x) in p {
-                merge(v.entry(k.clone()).or_insert(serde_json::Value::Null), x);
-            }
-        }
-        (serde_json::Value::Array(v), serde_json::Value::Array(p)) => {
-            for (i, x) in p.iter().enumerate() {
-                if i < v.len() {
-                    merge(&mut v[i], x);
-                } else {
-                    v.push(x.clone());
-                }
-            }
-        }
-        (v, p) => *v = p.clone(),
-    }
-}
+use crate::system::testing::merge;
 
 fn settings(text: &str) -> Settings {
     serde_json::from_str::<SimulationInput>(text)

@@ -65,6 +65,7 @@ h2{font-family:var(--serif);font-weight:600;font-size:1.1rem;margin:0 0 4px}
 @media (max-width:700px){.two{grid-template-columns:1fr}}
 .two .plot{height:280px}
 .plot.tb{height:520px;margin-top:10px}
+.plot.map{height:640px}
 .status{margin-top:10px;padding:9px 12px;border-radius:8px;font-size:.9rem;border:1px solid var(--line)}
 .status.ok{color:var(--ok)} .status.bad{color:var(--warn);border-color:var(--warn)} .status.info{color:var(--muted)}
 .row3{display:grid;grid-template-columns:70px minmax(0,1fr) 96px;align-items:center;gap:8px;margin:5px 0;max-width:620px}
@@ -163,6 +164,13 @@ code{font-size:.88em}
   <div class="two">
     <div class="panel"><h2>Switch s(r)</h2><p class="sub">The neighbour count of one pair; n<sub>i</sub> = Σ<sub>j</sub> s(r<sub>ij</sub>).</p><div id="pS" class="plot"></div></div>
     <div class="panel"><h2 id="pP-title">Coordination penalty per particle</h2><p class="sub only-Hermite only-KickSum">P(n) − P(0), without the strength λ (<code>CoordinationStrength</code>): zero for monomers and dimers (n ≤ 1; with the tanh gate only nearly).</p><p class="sub only-KickScaled">The switch σ(n) = exp(−λ(P(n) − P(0))) and σ(n)², the factor on u<sub>KQ</sub> − u<sub>WF</sub> for a pair whose particles share n, with λ = <code>CoordinationStrength</code> and the gate P of <code>PenaltyGate</code>. σ = 1 up to n = 1 (exactly with the smoothstep or cubic gate) and falls to 0 above it, within about <code>PenaltyWidth</code> for a large λ.</p><div id="pP" class="plot"></div></div>
+  </div>
+  <div class="panel">
+    <h2>Energy map of particle 3</h2>
+    <p class="sub">Total energy of the three particles: particle 1 at the origin, particle 2 at (r<sub>12</sub>, 0) with r<sub>12</sub> set in the panel below, particle 3 at every point (x, y) from −<code>Cutoff</code> to <code>Cutoff</code> in both directions. White contour: the energy with particle 3 far away (the pair 1–2 alone); ×: the lowest point; open circle: particle 3 at r<sub>13</sub> and θ of the panel below. Dotted circles: where the switch starts (r<sub>s</sub> − w) and ends (r<sub>s</sub>) around particles 1 and 2. Zoom with the mouse, double-click to reset; the colour range stays fixed while zooming.</p>
+    <div class="inl">colour range from <input type="number" id="mapLo" step="any" style="width:100px"> to <input type="number" id="mapHi" step="any" style="width:100px"> <span id="mapUnit">K</span> <button class="ghost" id="mapReset">−ε<sub>b</sub> to 2E<sub>h</sub></button></div>
+    <div id="pM" class="plot map"></div>
+    <div id="mapInfo" class="small"></div>
   </div>
   <div class="panel">
     <h2>Energy of particle 3 along r<sub>13</sub> and θ</h2>
@@ -932,6 +940,7 @@ $("d13b").onclick = () => { G.d13 = null; syncGeom(); if(lastK) drawTB(lastK); }
 
 function drawTB(K){
   syncGeom();
+  drawMap(K);
   const ink = css("--ink"), muted = css("--muted"), grid = css("--grid"), panel = css("--panel"), ch = css("--barrier");
   const th3 = geomVal("th3"), d12 = geomVal("d12"), d13 = geomVal("d13"), Ub = K.eb, X = PX(), Y = PE();
   // sx: plot units per x unit (PX for a distance, 1 for the angle).
@@ -988,6 +997,67 @@ function drawTB(K){
     }
   }
 }
+
+// The energy map of particle 3: particle 1 at the origin, 2 at (r12, 0), 3 at every point of a
+// grid over -Cutoff..Cutoff; the total energy of the three (pair terms and coordination) in plot
+// units. The grid is kept for the same potential and r12, so moving particle 3 only redraws.
+// MAPZ is the colour range in K (null: -BondDepth and 2 BarrierHeight), set by the parameters
+// and not by the data, so zooming leaves the colours as they are.
+let MAPC = null;
+const MAPZ = {lo: null, hi: null};
+const mapDefault = K => [-K.eb, 2*K.Eh > -K.eb ? 2*K.Eh : 0];
+function mapRange(K){
+  const [dlo, dhi] = mapDefault(K), lo = MAPZ.lo ?? dlo, hi = MAPZ.hi ?? dhi;
+  return [lo, hi > lo ? hi : lo + K.eb];
+}
+function drawMap(K){
+  const d12 = geomVal("d12"), rc = K.disp.cutoff, X = PX(), Y = PE(), N = 301, p = K.pen;
+  if(!MAPC || MAPC.K !== K || MAPC.d12 !== d12 || MAPC.X !== X || MAPC.Y !== Y){
+    // The pair 1-2 alone at r12: the level with particle 3 far away.
+    const lone = K.scaled ? K.uLone(d12)[0] : K.u(d12)[0] + coordPairE(p, d12), s12 = switchS(p, d12);
+    const xs = [], z = [], cd = [];
+    let best = null;
+    for(let i = 0; i < N; i++) xs.push(-rc + 2*rc*i/(N - 1));
+    for(const y of xs){
+      const zr = [], cr = [];
+      for(const x of xs){
+        const r13 = Math.hypot(x, y), r23 = Math.hypot(x - d12, y);
+        const q = e3parts(K, d12, r13, Math.atan2(Math.abs(y), x)*180/Math.PI), e = lone + q.pair + q.three;
+        if(Number.isFinite(e)){ zr.push(e/Y); if(!best || e < best.e) best = {x, y, e}; } else zr.push(null);
+        const s13 = switchS(p, r13), s23 = switchS(p, r23);
+        cr.push([s12 + s13, s12 + s23, s13 + s23]);
+      }
+      z.push(zr); cd.push(cr);
+    }
+    MAPC = {K, d12, X, Y, xs: xs.map(x => x/X), z, cd, best, lone};
+  }
+  const C = MAPC, [lo, hi] = mapRange(K), th = geomVal("th3")*Math.PI/180, d13 = geomVal("d13"), white = "rgba(255,255,255,.85)";
+  $("mapUnit").textContent = EL();
+  const [dlo, dhi] = mapDefault(K);
+  $("mapLo").placeholder = fmt(dlo/Y, 4); $("mapHi").placeholder = fmt(dhi/Y, 4);
+  const traces = [
+    {type: "heatmap", x: C.xs, y: C.xs, z: C.z, customdata: C.cd, zmin: lo/Y, zmax: hi/Y, zsmooth: "best", colorscale: "Viridis",
+      colorbar: {title: {text: `E (${EL()})`, side: "right"}, thickness: 12, len: 0.95, outlinewidth: 0},
+      hovertemplate: `particle 3 at (%{x:.3f}, %{y:.3f}) ${RL()}<br>E = %{z:.5g} ${EL()}<br>n₁ = %{customdata[0]:.3f}, n₂ = %{customdata[1]:.3f}, n₃ = %{customdata[2]:.3f}<extra></extra>`},
+    {type: "contour", x: C.xs, y: C.xs, z: C.z, showscale: false, hoverinfo: "skip", contours: {coloring: "none", start: C.lone/Y, end: C.lone/Y, size: 1}, line: {color: white, width: 1.2}},
+    {type: "scatter", mode: "markers+text", x: [0, C.d12/X], y: [0, 0], text: ["1", "2"], textposition: "middle center", textfont: {color: "#fff", size: 11},
+      marker: {size: 20, color: [css("--bond"), css("--barrier")], line: {width: 2, color: "#fff"}}, hovertemplate: `particle %{text} at (%{x:.3f}, 0) ${RL()}<extra></extra>`, cliponaxis: false},
+    {type: "scatter", mode: "markers", x: [d13*Math.cos(th)/X], y: [d13*Math.sin(th)/X], marker: {size: 14, symbol: "circle-open", color: "#fff", line: {width: 2.5}},
+      hovertemplate: `particle 3 (r<sub>13</sub>, θ of the panel below)<extra></extra>`}];
+  if(C.best) traces.push({type: "scatter", mode: "markers", x: [C.best.x/X], y: [C.best.y/X], marker: {symbol: "x-thin", size: 13, line: {width: 2.5, color: "#fff"}},
+    hovertemplate: `lowest: ${fmt(C.best.e/Y)} ${EL()}<extra></extra>`});
+  const circ = (cx, R) => ({type: "circle", xref: "x", yref: "y", x0: (cx - R)/X, x1: (cx + R)/X, y0: -R/X, y1: R/X, line: {color: "rgba(255,255,255,.55)", width: 1, dash: "dot"}});
+  const L = baseLayout(axis("x", "r"), axis("y", "r"));
+  L.showlegend = false; L.margin = {l: 64, r: 12, t: 8, b: 56};
+  L.xaxis.range = [-rc/X, rc/X]; L.yaxis.range = [-rc/X, rc/X]; L.yaxis.scaleanchor = "x";
+  L.shapes = [0, C.d12].flatMap(cx => [circ(cx, p.cutoff - p.width), circ(cx, p.cutoff)]);
+  plot("pM", traces, L, {responsive: true, displaylogo: false});
+  $("mapInfo").innerHTML = `With particle 3 far away (white contour) E = ${fmt(C.lone/Y)} ${EL()}: the pair 1–2 alone at r<sub>12</sub> = ${fmt(C.d12/X)} ${RL()}.`
+    + (C.best ? ` The lowest point (×) is ${fmt(C.best.e/Y)} ${EL()} at (${fmt(C.best.x/X, 4)}, ${fmt(Math.abs(C.best.y)/X, 4)}) ${RL()}, ${fmt((C.best.e - C.lone)/Y)} ${EL()} from that level.` : "");
+}
+const mapInput = (id, k) => $(id).addEventListener("change", () => { const v = $(id).value.trim(); MAPZ[k] = v === "" || !Number.isFinite(Number(v)) ? null : Number(v)*PE(); if(lastK) drawMap(lastK); });
+mapInput("mapLo", "lo"); mapInput("mapHi", "hi");
+$("mapReset").onclick = () => { MAPZ.lo = MAPZ.hi = null; $("mapLo").value = $("mapHi").value = ""; if(lastK) drawMap(lastK); };
 
 function trimer(K){
   const kT = ST.T, T = trimerCheck(K, ST.nkt*kT), W = T.worst, p = K.pen, msgs = [];

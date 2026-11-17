@@ -169,7 +169,7 @@ code{font-size:.88em}
   </div>
   <div class="panel">
     <h2>Energy map of particle 3</h2>
-    <p class="sub">Total energy of the three particles: particle 1 at the origin, particle 2 at (r<sub>12</sub>, 0) with r<sub>12</sub> set in the panel below, particle 3 at every point (x, y) from −<code>Cutoff</code> to <code>Cutoff</code> in both directions. White contour: the energy with particle 3 far away (the pair 1–2 alone); ×: the lowest point; open circle: particle 3 at r<sub>13</sub> and θ of the panel below. Dotted circles: where the switch starts (r<sub>s</sub> − w) and ends (r<sub>s</sub>) around particles 1 and 2. Zoom with the mouse, double-click to reset; the colour range stays fixed while zooming.</p>
+    <p class="sub">Total energy of the three particles: particle 1 at the origin, particle 2 at (r<sub>12</sub>, 0) with r<sub>12</sub> set in the panel below, particle 3 at every point (x, y), x from −<code>Cutoff</code> to <code>Cutoff</code> + <code>Sigma</code> + 0.2 Å (so the dispersion well of particle 2 stays in view) and y from −<code>Cutoff</code> to <code>Cutoff</code>. White contour: the energy with particle 3 far away (the pair 1–2 alone); ×: the lowest point; open circle: particle 3 at r<sub>13</sub> and θ of the panel below. Dotted circles: where the switch starts (r<sub>s</sub> − w) and ends (r<sub>s</sub>) around particles 1 and 2. Zoom with the mouse, double-click to reset; the colour range stays fixed while zooming.</p>
     <div class="inl">colour range from <input type="number" id="mapLo" step="any" style="width:100px"> to <input type="number" id="mapHi" step="any" style="width:100px"> <span id="mapUnit">K</span> <button class="ghost" id="mapReset">−ε<sub>b</sub> to 2E<sub>h</sub></button></div>
     <div id="pM" class="plot map"></div>
     <div id="mapInfo" class="small"></div>
@@ -1013,14 +1013,16 @@ function mapRange(K){
   return [lo, hi > lo ? hi : lo + K.eb];
 }
 function drawMap(K){
-  const d12 = geomVal("d12"), rc = K.disp.cutoff, X = PX(), Y = PE(), N = 301, p = K.pen;
-  if(!MAPC || MAPC.K !== K || MAPC.d12 !== d12 || MAPC.X !== X || MAPC.Y !== Y){
+  // x runs to Cutoff + Sigma + 0.2 A, so a particle 3 in the dispersion well of particle 2 stays in view.
+  const d12 = geomVal("d12"), rc = K.disp.cutoff, xhi = rc + K.disp.sigma + 0.2, X = PX(), Y = PE(), N = 301, p = K.pen;
+  if(!MAPC || MAPC.K !== K || MAPC.xhi !== xhi || MAPC.d12 !== d12 || MAPC.X !== X || MAPC.Y !== Y){
     // The pair 1-2 alone at r12: the level with particle 3 far away.
     const lone = K.scaled ? K.uLone(d12)[0] : K.u(d12)[0] + coordPairE(p, d12), s12 = switchS(p, d12);
-    const xs = [], z = [], cd = [];
+    const xs = [], ys = [], z = [], cd = [], Nx = Math.round((N - 1)*(xhi + rc)/(2*rc)) + 1;
     let best = null;
-    for(let i = 0; i < N; i++) xs.push(-rc + 2*rc*i/(N - 1));
-    for(const y of xs){
+    for(let i = 0; i < N; i++) ys.push(-rc + 2*rc*i/(N - 1));
+    for(let i = 0; i < Nx; i++) xs.push(-rc + (xhi + rc)*i/(Nx - 1));
+    for(const y of ys){
       const zr = [], cr = [];
       for(const x of xs){
         const r13 = Math.hypot(x, y), r23 = Math.hypot(x - d12, y);
@@ -1031,17 +1033,17 @@ function drawMap(K){
       }
       z.push(zr); cd.push(cr);
     }
-    MAPC = {K, d12, X, Y, xs: xs.map(x => x/X), z, cd, best, lone};
+    MAPC = {K, d12, X, Y, xhi, xs: xs.map(x => x/X), ys: ys.map(y => y/X), z, cd, best, lone};
   }
   const C = MAPC, [lo, hi] = mapRange(K), th = geomVal("th3")*Math.PI/180, d13 = geomVal("d13"), white = "rgba(255,255,255,.85)";
   $("mapUnit").textContent = EL();
   const [dlo, dhi] = mapDefault(K);
   $("mapLo").placeholder = fmt(dlo/Y, 4); $("mapHi").placeholder = fmt(dhi/Y, 4);
   const traces = [
-    {type: "heatmap", x: C.xs, y: C.xs, z: C.z, customdata: C.cd, zmin: lo/Y, zmax: hi/Y, zsmooth: "best", colorscale: "Viridis",
+    {type: "heatmap", x: C.xs, y: C.ys, z: C.z, customdata: C.cd, zmin: lo/Y, zmax: hi/Y, zsmooth: "best", colorscale: "Viridis",
       colorbar: {title: {text: `E (${EL()})`, side: "right"}, thickness: 12, len: 0.95, outlinewidth: 0},
       hovertemplate: `particle 3 at (%{x:.3f}, %{y:.3f}) ${RL()}<br>E = %{z:.5g} ${EL()}<br>n₁ = %{customdata[0]:.3f}, n₂ = %{customdata[1]:.3f}, n₃ = %{customdata[2]:.3f}<extra></extra>`},
-    {type: "contour", x: C.xs, y: C.xs, z: C.z, showscale: false, hoverinfo: "skip", contours: {coloring: "none", start: C.lone/Y, end: C.lone/Y, size: 1}, line: {color: white, width: 1.2}},
+    {type: "contour", x: C.xs, y: C.ys, z: C.z, showscale: false, hoverinfo: "skip", contours: {coloring: "none", start: C.lone/Y, end: C.lone/Y, size: 1}, line: {color: white, width: 1.2}},
     {type: "scatter", mode: "markers+text", x: [0, C.d12/X], y: [0, 0], text: ["1", "2"], textposition: "middle center", textfont: {color: "#fff", size: 11},
       marker: {size: 20, color: [css("--bond"), css("--barrier")], line: {width: 2, color: "#fff"}}, hovertemplate: `particle %{text} at (%{x:.3f}, 0) ${RL()}<extra></extra>`, cliponaxis: false},
     {type: "scatter", mode: "markers", x: [d13*Math.cos(th)/X], y: [d13*Math.sin(th)/X], marker: {size: 14, symbol: "circle-open", color: "#fff", line: {width: 2.5}},
@@ -1051,7 +1053,7 @@ function drawMap(K){
   const circ = (cx, R) => ({type: "circle", xref: "x", yref: "y", x0: (cx - R)/X, x1: (cx + R)/X, y0: -R/X, y1: R/X, line: {color: "rgba(255,255,255,.55)", width: 1, dash: "dot"}});
   const L = baseLayout(axis("x", "r"), axis("y", "r"));
   L.showlegend = false; L.margin = {l: 64, r: 12, t: 8, b: 56};
-  L.xaxis.range = [-rc/X, rc/X]; L.yaxis.range = [-rc/X, rc/X]; L.yaxis.scaleanchor = "x";
+  L.xaxis.range = [-rc/X, xhi/X]; L.yaxis.range = [-rc/X, rc/X]; L.yaxis.scaleanchor = "x";
   L.shapes = [0, C.d12].flatMap(cx => [circ(cx, p.cutoff - p.width), circ(cx, p.cutoff)]);
   plot("pM", traces, L, {responsive: true, displaylogo: false});
   $("mapInfo").innerHTML = `With particle 3 far away (white contour) E = ${fmt(C.lone/Y)} ${EL()}: the pair 1–2 alone at r<sub>12</sub> = ${fmt(C.d12/X)} ${RL()}.`

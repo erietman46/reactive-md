@@ -1,189 +1,237 @@
-# Audit of Monte Carlo (MC) and Molecular Dynamics (MD) Code
+# Scientific, Algorithmic, and Kick Implementation Issues (`BUGGS.md`)
 
-This document summarizes the implementation bugs, numerical/consistency errors, and conceptual mistakes in statistical mechanics and molecular dynamics found in the Rust codebase.
+This document records the open scientific, statistical-mechanical, and Kick-specific implementation issues that require manual scientific review or design decisions before changing the physics or output conventions.
 
-## Status (2026-11-04)
+## Summary Table (Ranked by Severity)
 
-Every item was checked against the code (`d97574e`); each fix is its own commit with its tests.
-
-| Item | Outcome | Commit |
-|---|---|---|
-| 1.1 | Fixed: the net drift measures every particle (a missed pair reproduced in a test) | `7b086cb` |
-| 1.2 | Fixed: Radial and Widom ensure `list_delta()` (extra rebuilds only) | `a122cf1` |
-| 1.3 | Fixed: no list when its radius passes half the shortest edge (a rebuild per accepted move; energies were exact) | `3b1c2d4` |
-| 1.4 | Fixed: a rejection keeps the exact coordination virial; no velocities left after a trial | `f67306c` |
-| 1.5 | Kept out of the run's Energy Check (its totals are what a run needs); checked in the test helper for molecular dynamics | `c85f8d7` |
-| 2.1 | Fixed: no `1e-10` floor, acceptance `min(1, factor)` | `804359f` |
-| 2.2 | Not a bug: `hybrid_drift` only sets the list radius; every walk level finds the same pairs, so the forces differ by summation order (rounding) only. No change | - |
-| 2.3 | Not changed (initialisation only) | - |
-| 2.4 a-c | Fixed: `mu_ideal = -kT ln <V/(N+1)>`, `mu_excess = mu - mu_ideal` (zero for an ideal gas, finite in an empty box) | `887d273` |
-| 2.4 d | A component without a particle stops the run at its start | `d7f5cd4` |
-| 3.1 a, c | Fixed: an observed eHEX cycle recounts the energy of the corrected positions; the closing force pass ensures the lists | `acb834c` |
-| 3.1 b | **Not applicable: the code it describes does not exist** (see the note under 3.1) | - |
-| 3.1 d | A source or sink slab of fewer than 2 particles stops with a clear error, at the start and at every exchange | `e59d7a9` |
-| 3.2 | Explained, not changed: the slab temperature keeps the flow as LAMMPS `fix ave/chunk temp` does; it only biases the Muller-Plathe temperature profile (a diagnostic) by `m u_x^2 / (3 kB)`; NVT with NEMD is already refused | - |
-| 3.3 | Explained, not changed: `(2K + W) / (3V)` is the mechanical pressure LAMMPS reports too; its `kT / V` difference to Monte Carlo is the O(1/N) difference of a momentum-conserving ensemble | - |
-| 4.1 | Fixed: the final coordinate file of a molecular dynamics run carries the velocities (`output.h5` already did) | `0685fc2` |
-| 4.1 (drift) | Restarted velocities keep their drift; a drift above 1e-8 of the kinetic energy is warned about on stdout | `80b1188` |
-| 4.2 | A restart file without a particle stops at once; so does an input creating none | `ca4a5c8` |
-
-`b01bc1c` made two tests independent of the random stream; `28cd202` updated the README.
+| ID | Severity | Subsystem & Location | Summary |
+|---|---|---|---|
+| **1.2** | **High** | Kick `StableStates` Dimer Lifetime & Commitment<br>`src/sampling/kick/mod.rs:207-215`<br>`src/sampling/kick/lifetime.rs:81-90`<br>`src/sampling/kick/diffusion.rs:82` | Third-body buffer overlaps make the `NEITHER` transition zone asymmetric between separating partners $(i, p)$. `lifetime.rs` checks only `since[i] <= t0` (ignoring `since[p] <= t0`), and `kick/mod.rs` leaves `committed[i] == p` stale when $p$ commits to `MONOMER` while $i$ is buffered in `NEITHER`, missing re-bonding transitions. |
+| **1.3** | **Medium-High** | Kick + Reverse NEMD (`MullerPlathe` / `MullerPlatheThermal`)<br>`src/sampling/nemd/muller_plathe.rs:204-235` | `curvature_change` computes the Velocity-Verlet shadow-energy jump $\Delta H_{\text{swap}} = \frac{\Delta t^2}{24}\Delta Q$ from the two-body pair Hessian only, omitting the Hessian of the three-body Kick coordination penalty $E_c = \lambda \sum_k [P(n_k) - P(0)]$. |
+| **2.1** | **Medium** | Widom Chemical Potential in `NPT` & `Gibbs`<br>`src/sampling/widom.rs:13-21, 59-103` | Uses the Brick-CFCMC factored estimator $\mu_{\text{id}} = k_\text{B}T\ln\langle N_s/V\rangle$, $\mu_{\text{ex}} = -k_\text{B}T\ln\langle e^{-\beta\Delta U^+}\rangle$, which omits the ensemble covariance between volume $V$, particle count $N_s$, and insertion factor $e^{-\beta\Delta U^+}$. |
+| **2.2** | **Medium** | `HybridMC` Center-of-Mass Momentum Projection<br>`src/moves/hybrid_mc.rs:102`<br>`src/simulation/init.rs:142-165` | `hybrid_mc` initializes trial velocities via `init_velocity_box`, which subtracts the box center-of-mass velocity $\mathbf{v}_{\text{COM}}$ and restricts HMC displacements to the $(3N-3)$-dimensional zero-momentum hyperplane $\sum_i m_i \Delta\mathbf{r}_i = \mathbf{0}$. |
+| **2.3** | **Medium** | Checkpoint Rollback vs. Streaming Outputs on Cycle Failure<br>`src/simulation/mod.rs:748-819, 944-975` | When a cycle panics mid-stage, `checkpoint.restore()` rewinds `final_state` to the last trajectory checkpoint cycle, while `samples`, `BlockAverages`, and `stage_samplers` retain samples recorded between the checkpoint and the failed cycle. |
+| **1.4** | **Low-Medium** | Kick Coordination Virial `vcoord` in Monte Carlo<br>`src/coordination/mod.rs`<br>`src/simulation/mod.rs:777, 868` | In MC runs, `sys.etotal` and per-particle coordination counts are maintained incrementally on every accepted trial, whereas `sys.vcoord` is refreshed lazily only on observed cycles (`refresh_coordination_virials`) and at stage close. |
+| **2.4** | **Low-Medium** | Mixture Radial Distribution Function $g(r)$<br>`src/sampling/radial.rs:72-99` | `Radial` and `RadialLong` accumulate a single number-weighted total $g(r)$ across all pairs rather than species-resolved partial $g_{\alpha\beta}(r)$ tables. |
 
 ---
 
-## 1. Neighbor List, Cell Grid & Energy/Virial Consistency Bugs
+## 1. Kick Implementation & Sampling Issues
 
-### 1.1 Early return in `VerletList::note_net_drift` underestimates `displacement_max`, allowing stale neighbor lists/grids to be used
-- **Locations**: `src/neighbors/maintenance.rs:223-243`, `src/moves/hybrid_mc.rs:116`
-- **Bug**:
-  ```rust
-  for (&q, &r) in lattice.points.iter().zip(&self.rebuild_positions) {
-      let d2 = fixed_distance2(q, r, lattice.spacing);
-      max2 = max2.max(d2);
-      if d2 > threshold2 {
-          self.displacement_max = d2.sqrt();
-          if !self.is_fresh() {
-              return;
-          }
-      }
-  }
-  ```
-  As soon as the *first* particle in index order exceeds `threshold` and triggers `!self.is_fresh()`, `note_net_drift` sets `self.displacement_max = d2.sqrt()` and returns without checking the remaining particles.
-- **Impact**: `VerletList::skin_budget` (`src/neighbors/mod.rs:152-154`) and `VerletList::covers` (`src/neighbors/mod.rs:172-174`) require `self.displacement_max` to be the true maximum displacement across *all* particles (`scale * (s * radius - 2 * displacement_max) >= cutoff`). When `Ensemble::hybrid_mc` (`src/moves/hybrid_mc.rs:104-117`) rejects a trajectory, it restores the old positions and calls `sys.note_net_drift()` (`src/moves/hybrid_mc.rs:116`) *without* rebuilding. If an early particle $i$ has $d_i$ just over `threshold` while a later particle $j > i$ has a much larger displacement $d_j > d_i$, `displacement_max` is underestimated as $d_i$. A subsequent `volume_trial` (`src/moves/volume_change.rs:30-39`), `gibbs_volume_change` (`src/moves/gibbs_volume_change.rs:48-62`), `etot` (`src/energy/etot.rs:31-55`), or `coordination_virial` (`src/coordination/mod.rs:121-150`) (none of which call `ensure_neighbor_list`) queries `list.covers(scale, cutoff)` with the overestimated `skin_budget()` and can walk a stale list or cell grid that misses pairs within the cutoff.
+### 1.1 How the `Kick` Potential and Coordination Penalty Work in Code
 
-### 1.2 `Radial::sample` and `Widom::sample` pass `translation.max_step` instead of `System::list_delta()`
-- **Locations**: `src/sampling/radial.rs:77-78`, `src/sampling/widom.rs:63-64`, `src/neighbors/maintenance.rs:45-53`
-- **Bug**: Both samplers call `ens.systems[b].ensure_neighbor_list(ens.systems[b].translation.max_step)` instead of using `ens.systems[b].list_delta()`.
-- **Impact**:
-  - When `HybridMC` is active (`hybrid_drift > translation.max_step`) or when `translation.weight == 0.0` (e.g., pure `Regrow` or pure `HybridMC`, where `list_delta()` uses `0.0` for translation), `Radial::sample` and `Widom::sample` pass a different `delta` to `VerletList::ensure` (`src/neighbors/maintenance.rs:180-198`).
-  - Because `VerletList::ensure` (`src/neighbors/maintenance.rs:185-194`) rebuilds whenever `(self.radius - radius).abs() > 1e-12`, this triggers two unnecessary full neighbor-list rebuilds on every sampling cycle (one during sampling, one on the next MC move).
-  - Worse, if `NeighborList.Skin` is set or the half-box cap keeps `radius` unchanged while `threshold` differs, line 190 (`self.threshold = threshold;`) silently overwrites the list's rebuild threshold with the wrong value.
+A `Kick` fluid (`KickMorse`, `KickWF`, `KickQuintic`) is a single-component reactive model with total potential energy
 
-### 1.3 `VerletList::policy` violates its half-box radius cap in elongated (non-cubic) boxes
-- **Location**: `src/neighbors/maintenance.rs:142-150`
-- **Bug**: The docstring states that the list radius $r_{\text{cut}} + 2\cdot\text{threshold} + \sqrt{3}\delta$ is capped to stay within half the shortest box edge (`0.5 * shortest`). However:
-  ```rust
-  let cap = ((0.5 * shortest - rcut - tmax) / 2.0).max(0.0);
-  ...
-  let threshold = wanted.min(cap);
-  (rcut + 2.0 * threshold + tmax, threshold)
-  ```
-  When $0.5 L_{\min} \ge r_{\text{cut}}$ (a valid box) but $r_{\text{cut}} + \sqrt{3}\delta > 0.5 L_{\min}$, `cap` clamps `threshold` to `0.0`, returning `radius = rcut + tmax > 0.5 * shortest`.
-- **Impact**: In a cubic box, `MAX_LIST_FRACTION = 0.51` accidentally masks this because $\frac{4}{3}\pi (0.5 L)^3 / L^3 = \pi/6 \approx 0.5236 > 0.51$. In an elongated rectangular box ($L_x = L_y \ll L_z$), the sphere occupies a small fraction of $L_x L_y L_z$, so the list and cell stencil are built with `radius > 0.5 * L_x` and `threshold = 0.0`.
+$$U(\mathbf{r}^N) = \sum_{i < j} u_{\text{pair}}(r_{ij}) + E_c(\mathbf{r}^N), \qquad E_c(\mathbf{r}^N) = \lambda \sum_{i=1}^N \bigl[P(n_i) - P(0)\bigr], \qquad n_i = \sum_{j \neq i} S(r_{ij})$$
 
-### 1.4 `Ensemble::hybrid_mc` saves and restores a stale coordination virial `sys.vcoord` on rejection
-- **Location**: `src/moves/hybrid_mc.rs:84-115`
-- **Bug**: In MC runs with a `Kick` coordination penalty, `System::vcoord` (`src/system/mod.rs:106`) is not maintained incrementally by `translation`, `regrow`, `volume_change`, `gibbs_volume_change`, or `gibbs_swap`; it is only refreshed on observed cycles via `Ensemble::refresh_coordination_virials` (`src/simulation/mod.rs:597`). At the start of `hybrid_mc`:
-  1. Line 84 saves `let vcoord = self.systems[isys].vcoord;` (which is stale if any other MC move was accepted since the last observed cycle).
-  2. Line 92 calls `sys.compute_forces()`, which computes the *exact* `sys.vcoord` for the pre-trajectory configuration.
-  3. If the HMC trial is rejected, line 112 (`sys.vcoord = vcoord;`) overwrites the exact value of the restored configuration with the stale pre-HMC value.
-- Additionally, when an HMC move is *accepted*, `sys.particles` is left with non-zero MD velocities (unlike rejected moves, which call `sys.particles.zero_velocities()` at line 106).
+1. **Two-body pair potential (`src/potentials/kick.rs`):**
+   - `KickMorse` and `KickWF` splice a short-range covalent bond well (Morse or Wang–Frenkel around $r_b$, depth $\epsilon_b$) to a long-range Wang–Frenkel dispersion well (minimum at $r_f$, depth $\epsilon$, cutoff $r_c$) over an activation barrier at $(r_h, E_h)$ using two $C^2$ quintic Hermite polynomial segments in $r$ on $[r_b, r_h]$ and $[r_h, r_f]$.
+   - `KickQuintic` uses a repulsive core $u_{\text{core}}(r) = -\epsilon_b + C_{12}(r^{-2} - r_b^{-2})^2 r^{-8}$ for $r \le r_b$ and two $C^2$ quintic Hermite segments in $s = r^2$ on $[r_b^2, r_h^2]$ and $[r_h^2, r_f^2]$. Because $u$, $\mathrm{d}u/\mathrm{d}(r^2)$, and the Wang–Frenkel tail ($\mu = \nu = 1$) depend only on $r^2$, `KickQuintic` coupled with `SwitchVariable: R2` evaluates both energies and forces without any `sqrt` inside the pair loops.
 
-### 1.5 `System::energy_full_scan` and `print_energy_check` do not verify the coordination virial `vcoord`
-- **Locations**: `src/energy/etot.rs:20-24`, `src/simulation/report.rs:415-465`
-- **Bug**: `energy_full_scan` includes `self.coordination_energy(&counts)` in the full-scan energy, but returns only the two-body pair virial `v` from `etot(1.0, WalkMode::FullScan)` without `self.coordination_virial()`. `print_energy_check` (`src/simulation/report.rs:426`) compares `s.vtotal` against `v`, completely omitting `s.vcoord` from the end-of-run drift check even though `System::virial()` (`src/system/mod.rs:172-174`) reports `self.vtotal + self.vcoord`.
+2. **Three-body coordination switch and gate (`src/coordination/mod.rs`):**
+   - Each pair within `SwitchCutoff` ($r_{cs} = r_0 + d$) contributes a smooth $C^2$ switch $S(r_{ij}) \in [0, 1]$ (`SwitchVariable::R` or `SwitchVariable::R2`), equal to $1$ for $r_{ij} \le r_0$ (`SwitchOnset`) and $0$ for $r_{ij} \ge r_{cs}$.
+   - Each particle's coordination number $n_i = \sum_{j \neq i} S(r_{ij})$ feeds a penalty gate $P(n_i)$ (`Tanh`, `Smoothstep`, or `CubicHinge`) that is flat ($P(n) \approx P(0), P'(n) \approx 0$) for $n \le 1$ (so monomers and isolated dimers experience zero three-body penalty) and rises with unit slope ($P'(n) = 1$) above the gate window $1 + \delta$, penalizing trimers and higher clusters by $\lambda$ per excess bond.
+   - A dedicated short-range Verlet list and cell grid (`System::verlet_coord`, cutoff $r_{cs}$) are maintained alongside the full pair list (`System::verlet`, cutoff $r_c$) so coordination walks only visit neighbors within $r_{cs}$.
+
+3. **How MC vs. MD maintain Kick state:**
+   - **Monte Carlo (`src/coordination/mod.rs`, `kick-coordination.md`):** Every particle stores `(cn_old, cn_new)` in `ParticleStore::coordination`. Each trial move (`translation`, `regrow`, `gibbs_swap`) walks `verlet_coord` around the moved particle, updates the trial coordination numbers `cn_new` of affected neighbors (pushing their indices into `System::coord_touched`), and returns $\Delta E_c$ for the Metropolis acceptance test; `coordination_finish(accepted)` then either commits `cn_old = cn_new` or reverts `cn_new = cn_old` over `coord_touched`. Isotropic volume trials (`volume_change`, `gibbs_volume_change`) recount $n_i$ at the scaled box edge and copy `cn_trial` into the store on acceptance.
+   - **Molecular Dynamics (`System::coordination_forces` in `src/coordination/mod.rs:206-254`):** During `System::compute_forces`, the first pair pass accumulates two-body forces, energy, and virial. Then `coordination_forces` runs two passes over the half-list `verlet_coord`:
+     1. Pass 1 zeros and accumulates $n_i = \sum_{j \neq i} S(r_{ij})$ for all particles and adds $E_c = \lambda \sum_i [P(n_i) - P(0)]$ to `sys.etotal`.
+     2. Pass 2 evaluates $P'(n_i)$ for every particle, then walks each pair $(i, j)$ within $r_{cs}$ to add the three-body force
+        $$\mathbf{F}_{ij}^{(c)} = -\lambda \bigl[P'(n_i) + P'(n_j)\bigr] \frac{1}{r_{ij}}\frac{\mathrm{d}S(r_{ij})}{\mathrm{d}r_{ij}} \mathbf{r}_{ij}$$
+        and accumulates the exact coordination virial $W_c = -\lambda \sum_{i<j} [P'(n_i) + P'(n_j)] r_{ij} S'(r_{ij})$ into `sys.vcoord`.
 
 ---
 
-## 2. Monte Carlo Conceptual & Statistical-Mechanical Mistakes
+### 1.2 [High] `StableStates` Dimer Lifetime and Partner Commitment Asymmetry
 
-### 2.1 Hardcoded `1.0e-10` floor in `accept` violates detailed balance for high-barrier / rare moves
-- **Location**: `src/moves/accept.rs:19-26`
-- **Conceptual Error**:
-  ```rust
-  if factor > 1.0 {
-      true
-  } else if factor < 1.0e-10 {
-      false
-  } else {
-      rng.random::<f64>() < factor
-  }
-  ```
-  In legacy FORTRAN (`accept.f`), a cutoff on $\beta \Delta U$ was applied *before* `EXP(-\beta \Delta U)` to prevent single-precision underflow. Here, `boltzmann_factor` (`src/moves/accept.rs:33-39`) already computes `.exp()` in `f64` (which represents down to $\sim 10^{-308}$).
-- **Impact**: Any trial move with $\beta \Delta E > \ln(10^{10}) \approx 23.026$ (such as single-step bond dissociation or particle deletion/regrowth out of a deep covalent `Kick` well where `BondDepth` + `BarrierHeight` exceeds $23\,k_B T$) is rejected with probability **strictly 0** ($P_{i \to j} = 0$), whereas its reverse move has `factor > 1.0` and is accepted with probability **1** ($P_{j \to i} = 1$). This breaks microscopic reversibility.
+- **Locations:**
+  - `src/sampling/kick/states.rs:78-174` (`classify`)
+  - `src/sampling/kick/mod.rs:207-215` (`KickStates::sample`)
+  - `src/sampling/kick/lifetime.rs:81-90` (`lifetime::accumulate`)
+  - `src/sampling/kick/diffusion.rs:75-86` (`diffusion::accumulate`)
 
-### 2.2 `System::nve_verlet_step` mutates `self.hybrid_drift` during production `hybrid_mc` trajectories, breaking strict time-reversibility
-- **Locations**: `src/md/nve_verlet.rs:26-29`, `src/moves/hybrid_mc.rs:94-96`
-- **Conceptual Error**: Inside `nve_verlet_step`:
-  ```rust
-  if self.md_skin.is_none() {
-      self.hybrid_drift = self.hybrid_drift.max(step);
-  }
-  self.ensure_neighbor_list(self.list_delta());
-  ```
-  `self.hybrid_drift` is a history-dependent high-water mark that continues to mutate during production (even when `AdjustMoveSizes` is `false`) and is not rolled back when an HMC trial is rejected.
-- **Impact**: When a step in an HMC trajectory encounters a velocity spike with `step > self.hybrid_drift`, `self.list_delta()` increases mid-trajectory. This changes the `(radius, threshold)` policy and triggers an immediate mid-trajectory neighbor-list rebuild (or switches walk levels if `MAX_LIST_FRACTION` is crossed), changing the pair summation order of the forces. The time-reversed trajectory starting from the final state with negated velocities starts with the already-increased `self.hybrid_drift` and does not rebuild at the symmetric step.
-
-### 2.3 `Ensemble::init` overlap-removal MC uses a hardcoded reduced-unit $\beta = 0.5\text{ K}^{-1}$ ($T = 2\text{ K}$) and omits `coordination_trial_move`
-- **Location**: `src/simulation/init.rs:98-124`
-- **Conceptual Error**:
-  - Line 114 accepts initial overlap-removal moves with `(-0.5 * (u_new - u_old)).exp()`. The factor `0.5` was ported directly from reduced Lennard-Jones units ($T^* = 2.0 \implies \beta^* = 0.5$ in `init.f`), whereas energies in this codebase are in **Kelvin** (e.g., Argon $\epsilon/k_B = 119.8\text{ K}$). Using $\beta = 0.5\text{ K}^{-1}$ quenches the system at a cryogenic $T = 2\text{ K}$ ($T^* \approx 0.017$) instead of `self.beta`.
-  - Furthermore, the relaxation loop only computes two-body `epart_old_new` and ignores the 3-body `CoordinationPenalty` (`src/coordination/mod.rs:241`). For reactive `Kick` potentials initialized via `init_kick`, 50 cycles of quenching at $T = 2\text{ K}$ without the coordination penalty allows unpenalized trimer/cluster formation before `reset_energy()` is called.
-
-### 2.4 `Widom` chemical potential calculation has statistical-mechanical errors and produces `±inf` / `NaN` when a species count is zero
-- **Location**: `src/sampling/widom.rs:42-85`
-- **Conceptual & Numerical Bugs**:
-  In `Widom::sample` (`src/sampling/widom.rs:65-83`) and `Widom::table` (`src/sampling/widom.rs:42-53`):
-  ```rust
-  weights += sys.box_.volume() / (in_box + 1) as f64 * (-ens.beta * (u + dcoord + tail)).exp();
-  ...
-  let mu = -kt * (weights / insertions).ln();
-  let ideal = kt * (npart / volume).ln();
-  [mu, mu - ideal, ideal]
-  ```
-  1. **$\mathcal{O}(1/N_s)$ bias in $\mu_{\text{excess}}$ in $NVT$**: Because `weights` divides by $N_s + 1$ while `ideal` uses $N_s / V$, their difference in $NVT$ is:
-     $$\mu_{\text{excess}} = -k_B T \ln\left\langle e^{-\beta \Delta U}\right\rangle + k_B T \ln\frac{N_s + 1}{N_s}$$
-     This includes a spurious ideal-gas finite-size term $k_B T \ln\frac{N_s + 1}{N_s}$ inside the reported *excess* chemical potential (so even for an ideal gas with $\Delta U = 0$, `mu_excess` is non-zero).
-  2. **Invalid ideal/excess separation in $NPT$ and Gibbs ensembles**: In the $NPT$ ensemble, $\mu^{\text{ex}} = -k_B T \ln\left\langle \frac{V}{\langle V \rangle} e^{-\beta \Delta U}\right\rangle$. When $V$ and/or $N_s$ fluctuate, computing `ideal` as $k_B T \ln(\langle N_s \rangle / \langle V \rangle)$ and subtracting it from $-k_B T \ln\left\langle \frac{V}{N_s+1} e^{-\beta \Delta U}\right\rangle$ does not yield the excess chemical potential $\mu^{\text{ex}}$.
-  3. **`±inf` when `npart == 0` in a box**: In a Gibbs ensemble run where one box is temporarily depleted of species $s$ (`npart == 0.0`), `mu` is finite (since `in_box + 1 == 1`), but `ideal = kt * (0.0 / volume).ln()` evaluates to `-inf` and `mu_excess = mu - ideal` evaluates to `+inf`.
-  4. **`NaN` when `CreateNumberOfMolecules == 0`**: If a component has 0 total molecules (`inserts == 0`), `weights / insertions` evaluates to `0.0 / 0.0 = NaN`.
-
----
-
-## 3. Molecular Dynamics & NEMD Bugs
-
-### 3.1 eHEX (`ehex::exchange` and `Nemd::step`) leaves `sys.etotal` and `sys.vtotal` stale during sampling, duplicates force evaluations, and divides by zero for 1-particle slabs
-- **Locations**: `src/sampling/nemd/ehex.rs:45-80`, `src/sampling/nemd/mod.rs:140-168`, `src/simulation/mod.rs:367-382`
-- **Bugs**:
-  1. **Stale `etotal` and `vtotal` at the end of every cycle**: In `Dynamics::cycle` (`src/simulation/mod.rs:367-382`), `nemd.step` runs *after* `nve_verlet_step`. When `ehex::exchange` (`src/sampling/nemd/ehex.rs:73-79`) executes on the final step of a cycle, it shifts particle positions by $-\Delta t_{\text{ex}}^3 \boldsymbol{\epsilon}_i$ and rescales velocities, setting `self.pending_forces = true` without updating `sys.etotal`, `sys.vtotal`, or `sys.vcoord`. Immediately afterward in `Cycles::cycle` (`src/simulation/mod.rs:590-615`), the energy-conservation check `dynamics.check`, `Averages::sample`, and `samples.production.csv` read `sys.etotal` and `sys.vtotal` from *before* the eHEX coordinate shift combined with `sys.kinetic_energy()` from *after* the eHEX velocity scaling. (The whole purpose of the eHEX position shift $-\Delta t_{\text{ex}}^3 \boldsymbol{\epsilon}_i$ in Wirnsberger et al. is that its potential energy change $\Delta U$ cancels the $\mathcal{O}(\Delta t^3)$ truncation error in total energy; leaving `sys.etotal` unrefreshed omits $\Delta U$ from every sampled energy and pressure during the run.)
-  2. **Redundant $O(N)$ force evaluation on every subsequent eHEX step**: In `Nemd::step` (`src/sampling/nemd/mod.rs:145-147`):
+- **How `StableStates` is currently implemented:**
+  1. On each sampled step, `states::classify` (`src/sampling/kick/states.rs:124-137`) classifies particle $i$ for `KickMethod::StableStates`:
+     - Mutual nearest neighbors $(i, j)$ with $r_{ij} < r_{\text{dimer}}$ (`DimerCutoff`) receive `labels[i] = j` and `labels[j] = i`.
+     - Otherwise, if particle $i$'s nearest neighbor is at distance $r_{\min}(i) \ge r_{\text{monomer}}$ (`MonomerCutoff`), it receives `labels[i] = MONOMER`.
+     - Otherwise ($r_{\text{dimer}} \le r_{\min}(i) < r_{\text{monomer}}$, or $r_{\min}(i) < r_{\text{dimer}}$ when the nearest neighbor is bonded to an even closer third particle), it receives `labels[i] = NEITHER`.
+  2. In `KickStates::sample` (`src/sampling/kick/mod.rs:207-215`), each particle's committed label and residence timestamp are updated independently:
      ```rust
-     if self.pending_forces {
-         sys.compute_forces();
+     for (k, &m) in d.methods.iter().enumerate() {
+         if m == KickMethod::StableStates {
+             for i in 0..n {
+                 let l = d.now.labels[k][i];
+                 if l != NEITHER && l != d.committed[k][i] {
+                     d.committed[k][i] = l;
+                     d.now.since[k][i] = d.step;
+                 }
+             }
+             d.now.labels[k].clone_from(&d.committed[k]);
+         }
      }
      ```
-     Because `self.pending_forces` is never cleared when `nve_verlet_step` calls `sys.compute_forces()`, on every eHEX step after the first, `nemd.step` calls `sys.compute_forces()` a *second* time right after `nve_verlet_step` already computed the forces at the exact same positions.
+  3. In `lifetime::accumulate` (`src/sampling/kick/lifetime.rs:81-90`), continuous dimer survival at lag $t = s - s_0$ is accumulated as:
+     ```rust
+     KickMethod::StableStates => {
+         for i in 0..n {
+             let p = origin.labels[k][i];
+             if p < n && i < p {
+                 n0 += 1;
+                 c_cont += u64::from(now.since[k][i] <= t0);
+                 c_int += u64::from(now.labels[k][i] == p);
+             }
+         }
+     }
+     ```
+     Compare this with `diffusion::accumulate` (`src/sampling/kick/diffusion.rs:81-82`), which checks **both** partners:
+     ```rust
+     KickMethod::StableStates => {
+         now.since[k][i] <= t0 && now.since[k][p] <= t0
+     }
+     ```
 
-     > **Note (2026-11-04): not applicable, nothing to remove.** No `pending_forces` exists: `git log --all -S pending_forces` finds only the commit that added this file, and no source tree on hal holds it. `Nemd::step` never computes forces (eHEX scales the velocities and moves the positions by `-dt^3 eps`); the only force passes of a molecular dynamics run are one per step in `nve_verlet_step`, one at the start (`Dynamics::new`) and one at the end (`Nemd::finish`). The correction is absorbed by the next step's pass, as LAMMPS `fix ehex` does. The line numbers of 3.1 do not match the code either (`Dynamics::cycle` is at `simulation/mod.rs:315-324`, not 367-382), unlike those of 1.1: this item describes code that was never committed. The c109 timings on hal agree: eHEX costs 1-3% over Muller-Plathe per step, not the 2x of a second force pass.
-     >
-     > **Note (2026-11-09): the cost of the 3.1 a fix.** The 1-3% above held for runs that observe few cycles. The recount of `acb834c` (3.1 a) is a second pair pass on every observed cycle, and the averages sampler makes every cycle observed by default (`Sampling.Averages.Frequency` 1): in the 10 ns LJ runs on hal (`runs/NEMD_10ns`, 8000 atoms, c109) eHEX took 64-70% longer per step than Muller-Plathe. With the averages every 10000 steps (`runs/NEMD_10ns_sampling`) the difference is 4-6%. The README (NEMD notes) says to sample the averages as rarely as the output needs.
-  3. **Missing `ensure_neighbor_list` before `compute_forces()`**: `ehex::exchange` calls `sys.note_accepted_move(i)` (line 78), which increments `displacement_max`. Neither `Nemd::step` (line 146) nor `Nemd::finish` (line 165) calls `sys.ensure_neighbor_list(sys.list_delta())` before calling `sys.compute_forces()`.
-  4. **Single-particle slab division by zero**: `ehex::exchange` (`src/sampling/nemd/ehex.rs:45-58`) only asserts `mass > 0.0` (which passes when `members.len() == 1`). For a slab containing 1 particle, `vcm` equals the particle's velocity, so `kinetic_rel = kinetic - 0.5 * mass * norm2(vcm)` is `0.0` (or $\sim \pm 10^{-19}$ rounding noise), causing `escale = 1.0 + rate * dt / kinetic_rel` and `eps` (which divides by `kinetic_rel * kinetic_rel`) to divide by zero or explode. A slab needs at least 2 particles ($3N_{\text{slab}} - 3 > 0$) to thermostat relative to its center of mass.
+- **The two bugs caused by third-body buffer overlaps:**
+  In a two-particle vacuum, $r_{\min}(i) = r_{\min}(p) = r_{ip}$, so $i$ and $p$ always enter and leave `NEITHER` on the exact same step. In a many-particle fluid, however, a third particle $q$ can lie in the transition shell of $i$ ($r_{\text{dimer}} \le r_{iq} < r_{\text{monomer}}$) while dimer $(i, p)$ dissociates ($r_{ip} \ge r_{\text{monomer}}$):
+  1. **Bug A (`lifetime.rs` counts a dissociated dimer as still intact):**
+     When $r_{ip} \ge r_{\text{monomer}}$, particle $p$ has no neighbor within $r_{\text{monomer}}$, so `d.now.labels[k][p] == MONOMER`; $p$ commits to `MONOMER` and sets `since[k][p] = step > t0`. Meanwhile, particle $i$ has $r_{\text{dimer}} \le r_{iq} < r_{\text{monomer}}$, so `d.now.labels[k][i] == NEITHER`; `committed[k][i]` remains `p` and `since[k][i]` remains $\le t_0$.
+     - If $i < p$, `lifetime.rs` checks only `now.since[k][i] <= t0` (which is still `true`!) and counts dimer $(i, p)$ as **continuously intact** at lag $t$, even though $p$ has already reached the `MONOMER` product state (or even formed a new dimer with a fourth particle $r$!).
+     - Furthermore, for `c_int` (intermittent correlation), `now.labels[k][i]` was overwritten by `d.committed[k][i]` (still `p`), so `now.labels[k][i] == p` is `true` while `now.labels[k][p] == MONOMER`! Thus both `c_cont` and `c_int` depend on whether the arbitrary particle index satisfies $i < p$ or $p < i$.
+  2. **Bug B (Re-bonding with the same partner while buffered in `NEITHER` fails to update `since[i]`):**
+     Suppose $(i, p)$ dissociates at step $s_1 > t_0$ with $p$ committing to `MONOMER` (`committed[p] = MONOMER`, `since[p] = s_1`) while $i$ stays in `NEITHER` because of neighbor $q$ (`committed[i]` stays `p`, `since[i]` stays $\le t_0$). At a later step $s_2 > s_1$, $(i, p)$ re-associates ($r_{ip} < r_{\text{dimer}}$):
+     - For $p$: `l = i != committed[p] (MONOMER)`, so `committed[p] = i` and `since[p] = s_2`.
+     - For $i$: `l = p == committed[i] (p)`, so the condition `l != d.committed[k][i]` is **false**! `since[k][i]` is never updated to $s_2$, remaining at its pre-dissociation value $\le t_0$.
+     - If $p$ had instead been the one buffered in `NEITHER` at $s_1$ while $i$ committed to `MONOMER` and then another neighbor buffered $i$ while $p$ re-bonded, or for origins $t_0 \in [s_1, s_2]$, `since[i]` carries a stale timestamp across a full bond-breaking and re-forming cycle.
 
-### 3.2 `Nemd::profile` and `System::svr_step` do not subtract the macroscopic streaming velocity in Müller-Plathe shear flow
-- **Locations**: `src/sampling/nemd/mod.rs:194-197`, `src/md/nvt_svr.rs:39-55`, `src/md/kinetic.rs:42-51`
-- **Conceptual Error**:
-  - In `Nemd::profile` (`src/sampling/nemd/mod.rs:196`), slab temperature is computed from the unshifted lab-frame kinetic energy:
-    ```rust
-    let temperature = 2.0 * self.kinetic[s] / (3.0 * self.count[s]);
-    ```
-    In Müller-Plathe shear viscosity runs, each slab has a non-zero streaming velocity $u_x(z_s)$. Including the convective kinetic energy $\frac{1}{2} m_i u_x(z_s)^2$ in the temperature definition (rather than computing peculiar velocities $\mathbf{v}_i - \mathbf{u}(z_s)$ with $3N_{\text{slab}} - 3$ DOFs) produces an artificial parabolic/W-shaped temperature profile across the box.
-  - Furthermore, `SimulationInput::validate` (`src/input/mod.rs:748-775`) permits combining `ThermostatTimeConstant` (NVT SVR thermostat) with `MullerPlathe`. In that combination, `System::svr_step` (`src/md/nvt_svr.rs:39-55`) includes the macroscopic shear-flow kinetic energy in `self.kinetic_energy()` and scales all lab-frame velocities by $\alpha$, which both damps the shear velocity profile and thermostats the wrong temperature.
-
-### 3.3 `System::md_pressure` has a $(N-1)/N$ finite-size mismatch with `System::temperature` and `System::pressure`
-- **Location**: `src/md/kinetic.rs:35-51`
-- **Conceptual Error**: Because total linear momentum $\mathbf{P} = \mathbf{0}$ is conserved, `System::temperature()` and `System::svr_step()` use $N_f = 3N - 3$ degrees of freedom, so $\langle 2 E_{\text{kin}} \rangle = 3(N - 1) k_B T$. However, `md_pressure` computes the ideal-gas pressure term as $\frac{2 E_{\text{kin}}}{3 V}$, whose ensemble average is $\frac{N - 1}{V} k_B T$ instead of $\frac{N}{V} k_B T$ (as used in MC `System::pressure` at `src/system/mod.rs:178-180`).
+- **Options to check manually:**
+  - **Option 1 (Pair-symmetric commitment):** A dimer commitment `committed[k][i] == p` ($p < n$) represents a **pair** state $\{i, p\}$. Whenever either partner commits to `MONOMER` or to a different partner $r$ (so `committed[k][p] != i`), the dimer $(i, p)$ has reached an absorbing product state as a pair; if the other partner is currently in `NEITHER`, its commitment to the broken pair should also be cleared (or transitioned so re-bonding at $s_2$ always records `since = s_2`), and `lifetime.rs` should check `now.since[k][i] <= t0 && now.since[k][p] <= t0 && now.labels[k][p] == i`.
+  - **Option 2 (Keep single-particle commitment in `kick/mod.rs`, check both partners in `lifetime.rs`):** In `lifetime.rs:83`, require `now.since[k][i] <= t0 && now.since[k][p] <= t0` for `c_cont` and `now.labels[k][i] == p && now.labels[k][p] == i` for `c_int`, and in `kick/mod.rs:211` also update `since[k][i] = d.step` when `l < n && d.committed[k][l] != i` (so re-bonding after the partner left always resets `since`).
 
 ---
 
-## 4. I/O & Restart Bugs
+### 1.3 [Medium-High] Müller-Plathe Reverse NEMD Ignores the `Kick` Coordination Penalty in `curvature_change`
 
-### 4.1 `write_final_coordinates` omits velocities when writing `FinalCoordinateFile` in MD runs, and restarting from `.extxyz` with velocities does not zero center-of-mass momentum
-- **Locations**: `src/io/output.rs:629-637`, `src/io/coords.rs:168-175`, `src/simulation/mod.rs:176-184`
-- **Bugs**:
-  - Although `read_box` (`src/io/coords.rs:142-153`) reads the `velocities:R:3` column from extended XYZ files, `write_final_coordinates` only writes positions. Restarting an MD run from `FinalCoordinateFile` (`coordnew.xyz` / `coordnew.extxyz`) instead of `output.h5` silently drops the final velocities and draws fresh random velocities.
-  - Conversely, when an MD run is restarted from an `.extxyz` file that *does* contain velocities (`has_velocities == true`), `initial_ensemble` (`src/simulation/mod.rs:178-184`) accepts the velocities as-is without removing net center-of-mass momentum $\mathbf{P}_{\text{cm}}$, even though `System::kinetic_dof` (`src/md/kinetic.rs:35-37`) and `System::svr_step` (`src/md/nvt_svr.rs:40`) unconditionally assume $\mathbf{P}_{\text{cm}} = \mathbf{0}$ ($N_f = 3N - 3$).
+- **Locations:**
+  - `src/sampling/nemd/muller_plathe.rs:19-40, 204-235` (`curvature_change`)
+  - `src/potentials/mod.rs:220-258` (`PairKernel::hessian`)
+  - `src/coordination/mod.rs:206-254` (`System::coordination_forces`)
+  - `src/simulation/mod.rs:506-525` (`Dynamics::check`)
 
-### 4.2 `read_restart` does not check that the restart file contains at least one particle
-- **Location**: `src/simulation/mod.rs:95-153`
-- **Bug**: `SimulationInput::validate` (`src/input/mod.rs:484-488`) only validates `CreateNumberOfMolecules > 0`, which is ignored when `RestartFile` is used. If `RestartFile` contains 0 particles (which `coords::read_box` accepts and tests at `src/io/coords.rs:274-278`), `read_restart` succeeds with an empty system, causing division-by-zero (`NaN`) in `Radial::table`, `Widom::table`, and panics in `ehex::exchange`.
+- **Problem:**
+  For Velocity-Verlet integration, a Müller-Plathe velocity swap (either `MullerPlathe` momentum exchange or `MullerPlatheThermal` kinetic-energy exchange) between particles $i$ and $j$ conserves the exact Hamiltonian $H = K + U$, but jumps the second-order shadow Hamiltonian
+
+  $$\tilde{H} = H + \frac{\Delta t^2}{24}\left(\sum_{a < b} \mathbf{v}_{ab} \cdot \nabla_{\mathbf{r}_{ab}}^2 U \cdot \mathbf{v}_{ab} - \frac{1}{2}\sum_a \frac{|\mathbf{F}_a|^2}{m_a}\right) + \mathcal{O}(\Delta t^4)$$
+
+  by $\Delta H_{\text{swap}} = \frac{\Delta t^2}{24} \Delta Q$, because the velocities $\mathbf{v}_i, \mathbf{v}_j$ change while all positions and forces remain fixed.
+  In `src/sampling/nemd/muller_plathe.rs:204-235`, `curvature_change` computes $\Delta Q$ using **only** the two-body pair Hessian `kernel.hessian(r2, dr)`:
+  ```rust
+  let w = sys.pair_kernels[species_a * ncomp + species_b].hessian(r2, dr);
+  q += quad(w, dv_new) - quad(w, dv_old);
+  ```
+  When the force field is a `Kick` potential (`KickMorse`, `KickWF`, `KickQuintic`), `PairKernel::Kick` (`src/potentials/mod.rs:236`) returns only the two-body bond+barrier+dispersion Hessian $\nabla^2 u_{\text{pair}}(r_{ab})$ and completely omits the Hessian of the many-body coordination penalty $E_c = \lambda \sum_k [P(n_k) - P(0)]$:
+
+  $$\frac{\partial^2 E_c}{\partial \mathbf{r}_a \partial \mathbf{r}_b} = \sum_k \lambda P''(n_k) \nabla_{\mathbf{r}_a} n_k \otimes \nabla_{\mathbf{r}_b} n_k + \sum_k \lambda P'(n_k) \frac{\partial^2 n_k}{\partial \mathbf{r}_a \partial \mathbf{r}_b}$$
+
+  Because $n_k = \sum_{m \neq k} S(r_{km})$, this adds:
+  1. A two-body coordination-hessian term on every pair $(a, b)$ within $r_{cs}$:
+     $$\mathbf{W}_{ab}^{(c,1)} = \lambda \bigl[P'(n_a) + P'(n_b)\bigr] \nabla_{\mathbf{r}_{ab}}^2 S(r_{ab})$$
+  2. A three-body cross-pair term coupling the velocities of $a$ and $b$ whenever they share a coordination neighbor $k$ (or for $k = a, b$):
+     $$\mathbf{W}_{ab}^{(c,2)} = \lambda \sum_k P''(n_k) \frac{\partial n_k}{\partial \mathbf{r}_a} \otimes \frac{\partial n_k}{\partial \mathbf{r}_b}$$
+
+- **Impact:**
+  - In a `Kick` run with `MullerPlathe` or `MullerPlatheThermal`:
+    - The logged column `swap_shadow_energy_change_K_per_particle` in `nemd.production.csv` omits the coordination-penalty curvature change.
+    - If `ShadowEnergyCorrection: true` is enabled, the velocity rescaling factor does not cancel the coordination part of the shadow-energy drift.
+    - In `Dynamics::check` (`src/simulation/mod.rs:509-524`), the blow-up check subtracts `Nemd::swap_drift()` from the conserved energy drift, which will be inaccurate by the unlogged coordination shadow-energy change.
+
+- **Options to check manually:**
+  - **Option 1:** Implement the coordination Hessian terms $\mathbf{W}^{(c,1)}$ and $\mathbf{W}^{(c,2)}$ inside `curvature_change` when `sys.coordination.is_some()`.
+  - **Option 2:** If `ShadowEnergyCorrection` is only intended for two-body potentials, reject `ShadowEnergyCorrection: true` with `Kick` potentials during input validation (`src/input/mod.rs`).
+
+---
+
+### 1.4 [Low-Medium] Lazy Coordination Virial `vcoord` Between Observed MC Cycles
+
+- **Locations:**
+  - `src/system/mod.rs:106, 172-174` (`System::vcoord`, `System::virial`)
+  - `src/simulation/mod.rs:777, 868` (`Ensemble::refresh_coordination_virials`)
+  - `src/moves/hybrid_mc.rs:84-115`
+
+- **How it works:**
+  In Monte Carlo runs with a `Kick` potential, accepted moves (`translation`, `regrow`, `volume_change`, `gibbs_volume_change`, `gibbs_swap`) update `sys.etotal` and the per-particle coordination counts `cn_old`/`cn_new` incrementally on every move, because Metropolis acceptance depends only on $\Delta U = \Delta U_{\text{pair}} + \Delta E_c$. The coordination virial `sys.vcoord` is **not** updated per trial move; instead, `Ensemble::refresh_coordination_virials()` recomputes `sys.vcoord` once at the end of each `observed` cycle (`src/simulation/mod.rs:777`) and when closing the run (`src/simulation/mod.rs:868`), and `hybrid_mc` refreshes it via `compute_forces()`.
+- **Note for future extensions:**
+  Every current sampler (`Averages`, `samples.production.csv`, `BlockAverages`, `Final State`, `Energy Check`) runs only on `observed` cycles or at stage close, so all reported virials and pressures are exact. However, if any future MC move (such as a virial-biased move) or non-observed callback calls `sys.virial()` or `sys.pressure()` mid-cycle, `sys.vcoord` will hold the value from the last observed cycle unless `sys.coordination_virial()` is called first.
+
+---
+
+## 2. Other High/Medium Scientific & Statistical-Mechanical Issues
+
+### 2.1 [Medium] Widom Chemical Potential Covariance in `NPT` and `Gibbs` Ensembles
+
+- **Locations:**
+  - `src/sampling/widom.rs:13-21, 59-103`
+  - `README.md:507-513`
+
+- **Current implementation:**
+  `Widom` uses the Brick-CFCMC convention in all ensembles (`NVT`, `NPT`, and `Gibbs`):
+
+  $$\mu_{s,\text{ideal}} = k_\text{B}T \ln\left\langle \frac{N_s}{V}\right\rangle, \qquad \mu_{s,\text{excess}} = -k_\text{B}T \ln\left\langle e^{-\beta \Delta U^+}\right\rangle, \qquad \mu_s = \mu_{s,\text{ideal}} + \mu_{s,\text{excess}}$$
+
+- **Statistical-mechanical comparison:**
+  - In the **canonical (`NVT`)** ensemble, $N_s$ and $V$ are constant, so the exact Widom identity is $\mu_s = k_\text{B}T \ln\frac{N_s + 1}{V} - k_\text{B}T \ln\langle e^{-\beta\Delta U^+}\rangle$, which differs from the Brick split only by the deterministic finite-size shift $k_\text{B}T \ln\frac{N_s + 1}{N_s} \approx \frac{k_\text{B}T}{N_s}$ in the ideal term.
+  - In the **isothermal-isobaric (`NPT`)** ensemble ($V$ fluctuates, $N_s$ constant), the exact chemical potential and excess chemical potential (Frenkel & Smit, *Understanding Molecular Simulation*, Sec. 7.2.1, Eq. 7.2.5) are:
+
+    $$\mu_s = -k_\text{B}T \ln\left\langle \frac{V}{N_s + 1} e^{-\beta \Delta U^+}\right\rangle, \qquad \mu_{s,\text{ex}}^{\text{NPT}} = -k_\text{B}T \ln \frac{\langle V e^{-\beta \Delta U^+}\rangle}{\langle V\rangle}$$
+
+  - In the **Gibbs (`Gibbs`)** ensemble (both $V$ and $N_s$ fluctuate in each box), the exact total chemical potential in box $b$ (Frenkel & Smit, Sec. 8.3, Eq. 8.3.1) is:
+
+    $$\mu_{s,b} = -k_\text{B}T \ln\left\langle \frac{V_b}{N_{s,b} + 1} e^{-\beta \Delta U_b^+}\right\rangle$$
+
+  Because steric overlaps are much less probable when a box fluctuates to a larger instantaneous volume $V$ or lower instantaneous particle count $N_s$, the random variables $\frac{V}{N_s + 1}$ and $e^{-\beta \Delta U^+}$ are positively correlated ($\text{Cov}(\frac{V}{N_s+1}, e^{-\beta \Delta U^+}) > 0$). Factoring the expectation of the product into $\langle e^{-\beta\Delta U^+}\rangle / \langle N_s/V\rangle$ omits the covariance term:
+
+  $$\ln\left\langle \frac{V}{N_s + 1} e^{-\beta \Delta U^+}\right\rangle \neq \ln\left\langle \frac{V}{N_s + 1}\right\rangle + \ln\left\langle e^{-\beta \Delta U^+}\right\rangle$$
+
+  This covariance bias is small in large, stiff liquid boxes far from criticality, but becomes significant in small or highly compressible `NPT` boxes and in `Gibbs` boxes near the critical point or with small vapor particle counts.
+
+---
+
+### 2.2 [Medium] `HybridMC` Center-of-Mass Momentum Projection
+
+- **Locations:**
+  - `src/moves/hybrid_mc.rs:102`
+  - `src/simulation/init.rs:142-165` (`Ensemble::init_velocity_box`)
+
+- **Issue:**
+  At the start of each `HybridMC` trial trajectory, `Ensemble::hybrid_mc` calls `self.init_velocity_box(isys)`. That method draws independent Maxwell–Boltzmann velocities $\mathbf{v}_i \sim \mathcal{N}(\mathbf{0}, \frac{k_\text{B}T}{m_i}\mathbf{I})$ and then subtracts the box center-of-mass velocity $\mathbf{v}_{\text{COM}} = \frac{\sum_i m_i \mathbf{v}_i}{\sum_i m_i}$ from every particle.
+  - Because internal pair and three-body forces sum to zero ($\sum_i \mathbf{F}_i = \mathbf{0}$), the zero-momentum condition $\sum_i m_i \mathbf{v}_i(t) = \mathbf{0}$ is preserved throughout the Velocity-Verlet trajectory, and the quadratic form $\frac{1}{2}\sum_i m_i |\mathbf{v}_i|^2$ remains an exact Gaussian on the $(3N-3)$-dimensional zero-momentum subspace, so detailed balance within fixed-COM configurations holds.
+  - However, projecting out $\mathbf{v}_{\text{COM}}$ means a pure `HybridMC` run (`Translation: null`, `Regrow: null`) **never displaces the center of mass of the box** ($\sum_i m_i \Delta\mathbf{r}_i = \mathbf{0}$). While potential energy is translationally invariant in periodic boundary conditions, single-particle displacements in lab coordinates acquire a $-\frac{1}{N}$ correlation across particles unless `Translation` or `Regrow` moves are also active, or unless `HybridMC` draws unprojected $3N$-DOF Maxwell–Boltzmann velocities.
+
+---
+
+### 2.3 [Medium] Checkpoint Rollback vs. Streaming Outputs on Mid-Stage Failure
+
+- **Locations:**
+  - `src/simulation/mod.rs:603-647` (`Checkpoint`)
+  - `src/simulation/mod.rs:748-819` (`Cycles::cycle`)
+  - `src/simulation/mod.rs:944-975` (`run` loop and `catch_unwind`)
+
+- **Issue:**
+  During a run with `Output.Trajectory` enabled (default `Frequency: 100`), `Cycles::cycle` returns `true` (updating the in-memory `Checkpoint`) only on cycles that write a trajectory frame (`stage_cycle.is_multiple_of(t.frequency)`). Meanwhile:
+  - `stage_samplers.sample(ens, stage_cycle)` (default `Averages.Frequency: 1`),
+  - `self.output.row(samples_path, ...)` (default `ProductionSamples.Frequency: 1`, which streams directly to `samples.production.csv` and batches to `output.h5`), and
+  - `self.block.add(ens)`
+  all execute on every observed cycle between trajectory frames.
+  If a cycle panics at cycle $c$ between trajectory frames (for example, at cycle 95 when `Trajectory.Frequency` is 100, or inside `self.output.trajectory_frame` at line 789 after `stage_samplers.sample` and `self.output.row` already ran at lines 780–784), `catch_unwind` calls `checkpoint.restore(&mut run.ens)` (`src/simulation/mod.rs:956`):
+  - `final_state` and `final_state_cycle` in `output.h5` (and `coordnew.xyz`) are rolled back to the last trajectory checkpoint (e.g., cycle 0),
+  - whereas `production_cycles_completed`, `samples.production.csv`, `production/samples` in `output.h5`, and `averages.production.csv` contain all data up to cycle 94 (or cycle 95 if the panic occurred inside `trajectory_frame`).
+
+---
+
+### 2.4 [Low-Medium] Mixture Partial Radial Distribution Functions $g_{\alpha\beta}(r)$
+
+- **Locations:**
+  - `src/sampling/radial.rs:72-99`
+  - `README.md:889`
+
+- **Issue:**
+  In a multi-component mixture (`Components.len() > 1`), `Radial` and `RadialLong` bin all pair distances $r_{ij}$ into a single histogram `counts[bin]` regardless of species $(\alpha, \beta)$ and normalize by $\sum_t \frac{N_t(N_t - 1)}{V_t}$. This yields the number-weighted total pair distribution function $g_{\text{tot}}(r)$, rather than the partial radial distribution functions $g_{\alpha\beta}(r)$ normalized by $\frac{N_\alpha (N_\beta - \delta_{\alpha\beta})}{V}$.

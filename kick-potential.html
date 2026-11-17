@@ -161,9 +161,8 @@ code{font-size:.88em}
     <h2>Pair energy u(r)</h2>
     <p class="sub">Solid: the potential. Dashed: the bond well (<code>KickWF</code>, <code>KickMorse</code>) and the Wang–Frenkel dispersion well over the full range. Shaded: the coordination switch. Dotted: the cut-off. Drag the rings to move r<sub>b</sub> and r<sub>h</sub> with their energies, r<sub>f</sub> too unless the dispersion is fixed to Polat et al. or the units are reduced, and the diamond to move <code>Cutoff</code>. Zoom stays when you change parameters; double-click the plot to reset it.</p>
     <div class="btns" style="margin:0 0 6px"><button class="ghost" id="zFull">Full view</button><button class="ghost" id="zDisp">Zoom on the dispersion well</button></div>
-    <div class="row3 only-KickQuintic"><label for="n-nI"><i>n</i><sub>i</sub>⁰ own</label><input type="range" id="r-nI" min="0" max="3" step="0.001"><input type="number" id="n-nI" step="any"></div>
-    <div class="row3 only-KickQuintic"><label for="n-nJ"><i>n</i><sub>j</sub>⁰ other</label><input type="range" id="r-nJ" min="0" max="3" step="0.001"><input type="number" id="n-nJ" step="any"></div>
-    <p class="small only-KickQuintic" style="margin:0 0 6px">Two separate lines, each a particle with the coordination n⁰ from its other neighbours meeting a free particle, so along r the counts are n⁰ + s(r) and s(r): red for n<sub>i</sub>⁰ (own), blue for n<sub>j</sub>⁰ (other); defaults 0 and 1. <code>KickScaled</code>: the pair, u<sub>WF</sub> + Δσ(n⁰ + s)σ(s); the change of the other pairs is not in it (the energy map has it). <code>KickQuintic</code>: u(r) + λ[P(n⁰ + s) − P(n⁰) + P(s) − P(0)], the pair and the change of both penalties. At n⁰ = 0 a line is the lone pair. The pair is symmetric, so both lines coincide when the two sliders are equal.</p>
+    <div class="row3 only-KickQuintic"><label for="n-n0"><i>n</i>⁰</label><input type="range" id="r-n0" min="0" max="3" step="0.001"><input type="number" id="n-n0" step="any"></div>
+    <p class="small only-KickQuintic" style="margin:0 0 6px">Red dotted line: a particle with the coordination n⁰ from its other neighbours (default 1, a member of a dimer) meeting a free particle, so along r the counts are n⁰ + s(r) and s(r). The pair is symmetric, so it does not matter which of the two carries n⁰. <code>KickScaled</code>: the pair, u<sub>WF</sub> + Δσ(n⁰ + s)σ(s); the change of the other pairs of the particle with n⁰ is not in it (the energy map has it). <code>KickQuintic</code>: u(r) + λ[P(n⁰ + s) − P(n⁰) + P(s) − P(0)], the pair and the change of both penalties. At n⁰ = 0 the line is the lone pair.</p>
     <div id="pU" class="plot"></div>
     <div id="status" class="status"></div>
   </div>
@@ -1247,22 +1246,18 @@ function draw(K){
   const rc = K.disp.cutoff, x0 = Math.max(0.05, 0.4*K.rb), N = 1500, xs = [];
   for(let i=0; i<=N; i++) xs.push(x0 + (1.08*rc - x0)*i/N);
   
-  // KickQuintic and KickScaled: the plain Wang-Frenkel well, the lone pair (KickQuintic) and two
-  // separate slider lines, each a particle with n0 from its other neighbours meeting a free particle,
-  // so along r the counts are n0 + s(r) and s(r): red for n_i0 (own), blue for n_j0 (other).
-  // KickScaled: the pair u_WF + Delta sigma(n0 + s) sigma(s); KickQuintic: u(r) + lambda (P(n0 + s) -
-  // P(n0) + P(s) - P(0)), the pair and both penalty changes.
-  const traces = [], sOf = r => switchS(K.pen, r/X);
-  const nLines = [["i", "own", NC.i, css("--warn")], ["j", "other", NC.j, css("--bond")]].map(([k, w, n0, color]) => {
-    const name = `n<sub>${k}</sub>⁰ = ${fmt(n0, 4)} (${w})`;
-    return {n0, name, line: {color, dash: "dot", width: 1.8}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>${name}<extra></extra>`};
-  });
-  if(K.quintic) for(const [k, v] of [["I", NC.i], ["J", NC.j]]){ $("n-n" + k).value = +v.toFixed(4); $("r-n" + k).value = v; }
+  // KickQuintic and KickScaled: the plain Wang-Frenkel well, the lone pair (KickQuintic) and the slider
+  // line, a particle with N0 from its other neighbours meeting a free particle, so along r the counts
+  // are N0 + s(r) and s(r). KickScaled: the pair u_WF + Delta sigma(N0 + s) sigma(s); KickQuintic:
+  // u(r) + lambda (P(N0 + s) - P(N0) + P(s) - P(0)), the pair and both penalty changes.
+  const traces = [], sOf = r => switchS(K.pen, r/X), n0 = N0, n0Name = `n⁰ = ${fmt(n0, 4)}`;
+  const n0Line = {line: {color: css("--warn"), dash: "dot", width: 1.8}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>${n0Name}<extra></extra>`};
+  if(K.quintic){ $("n-n0").value = +n0.toFixed(4); $("r-n0").value = n0; }
   if(K.scaled){
     const ud = [], ul = [];
     for(const r of xs){ ud.push(wfU(K.disp, r/X)[0]/Y); ul.push(K.uLone(r/X)[0]/Y); }
     traces.push({x: xs.map(r => r/X), y: ud, name: "plain WF well (n → ∞)", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
-    for(const L of nLines) traces.push({x: xs.map(r => r/X), y: xs.map(r => K.uPair(r/X, L.n0 + sOf(r), sOf(r))[0]/Y), name: L.name, line: L.line, hovertemplate: L.hovertemplate});
+    traces.push({x: xs.map(r => r/X), y: xs.map(r => K.uPair(r/X, n0 + sOf(r), sOf(r))[0]/Y), name: n0Name, ...n0Line});
     traces.push({x: xs.map(r => r/X), y: ul, name: "u(r), lone pair (KickQuintic)", line: {color: ink, width: 2.5}, hovertemplate: hv});
     traces.push({x: [K.rb/X, K.rh/X, K.rf/X], y: [-K.eb/Y, K.Eh/Y, -K.disp.epsilon/Y], mode: "markers", name: "r_b, r_h, r_f (drag)",
       marker: {size: 14, symbol: "circle-open", color: [css("--bond"), css("--barrier"), css("--fluid")], line: {width: 2.5}},
@@ -1277,11 +1272,8 @@ function draw(K){
     traces.push({x: xs.map(r => r/X), y: ub, visible: !!K.bond, name: S.Potential === "KickMorse" ? "Morse bond well" : "WF bond well", line: {color: css("--bond"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
     traces.push({x: xs.map(r => r/X), y: ud, name: K.quintic ? "plain WF well" : "WF dispersion well", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
     if(K.quintic){
-      const c = n => coordEnergy(K.pen, n);
-      for(const L of nLines){
-        const pen = r => { const sr = sOf(r); return c(L.n0 + sr) - c(L.n0) + c(sr) - c(0); };
-        traces.push({x: xs.map(r => r/X), y: u.map((v, i) => v + pen(xs[i])/Y), name: L.name, line: L.line, hovertemplate: L.hovertemplate});
-      }
+      const c = n => coordEnergy(K.pen, n), pen = r => { const sr = sOf(r); return c(n0 + sr) - c(n0) + c(sr) - c(0); };
+      traces.push({x: xs.map(r => r/X), y: u.map((v, i) => v + pen(xs[i])/Y), name: n0Name, ...n0Line});
     }
     traces.push({x: xs.map(r => r/X), y: u, name: K.quintic ? "u(r), lone pair" : "u(r)", line: {color: ink, width: 2.5}, hovertemplate: hv});
     traces.push({x: [K.rb/X, K.rh/X, K.rf/X], y: [-K.eb/Y, K.Eh/Y, -K.disp.epsilon/Y], mode: "markers", name: "r_b, r_h, r_f (drag)",
@@ -1363,13 +1355,10 @@ $("pU").addEventListener("mousedown", e => {
   window.addEventListener("mouseup", up, true);
 }, true);
 
-// The coordinations from other neighbours of the two u(r) slider lines (KickQuintic, KickScaled):
-// i (own, red) and j (other, blue), each line meeting a free particle.
-const NC = {i: 0, j: 1};
-for(const [k, key] of [["I", "i"], ["J", "j"]]){
-  $("r-n" + k).addEventListener("input", () => { NC[key] = Number($("r-n" + k).value); if(lastK) draw(lastK); });
-  $("n-n" + k).addEventListener("change", () => { const v = Number($("n-n" + k).value); if($("n-n" + k).value.trim() !== "" && Number.isFinite(v) && v >= 0){ NC[key] = v; if(lastK) draw(lastK); } });
-}
+// The coordination from other neighbours of the u(r) slider line (KickQuintic, KickScaled).
+let N0 = 1;
+$("r-n0").addEventListener("input", () => { N0 = Number($("r-n0").value); if(lastK) draw(lastK); });
+$("n-n0").addEventListener("change", () => { const v = Number($("n-n0").value); if($("n-n0").value.trim() !== "" && Number.isFinite(v) && v >= 0){ N0 = v; if(lastK) draw(lastK); } });
 $("zFull").onclick = () => { view = "full"; delete ZOOM.pU; if(lastK) draw(lastK); };
 $("zDisp").onclick = () => { view = "disp"; delete ZOOM.pU; if(lastK) draw(lastK); };
 $("copy").onclick = async () => {

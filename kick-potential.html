@@ -949,10 +949,12 @@ try { const g = JSON.parse(localStorage.getItem("kickRustKeysGeom1") || "null");
 const geomVal = k => G[k] ?? (k === "th3" ? 180 : S.BondDistance);
 // The number boxes of r12 and r13 are in plot units (sigma in reduced units), the sliders and G in A.
 const gUnit = k => k === "th3" ? 1 : PX();
-function syncGeom(){ for(const k of ["th3", "d12", "d13"]){ $("n-" + k).value = +(geomVal(k)/gUnit(k)).toFixed(4); $("r-" + k).value = geomVal(k); } }
+// The box being typed in keeps its text, so "2." or "2.0" can be continued to "2.05".
+function syncGeom(){ for(const k of ["th3", "d12", "d13"]){ if($("n-" + k) !== document.activeElement) $("n-" + k).value = +(geomVal(k)/gUnit(k)).toFixed(4); $("r-" + k).value = geomVal(k); } }
 for(const k of ["th3", "d12", "d13"]){
   const set = v => { if(!Number.isFinite(v)) return; G[k] = v; try { localStorage.setItem("kickRustKeysGeom1", JSON.stringify(G)); } catch(e) {} if(lastK) drawTB(lastK); };
-  $("n-" + k).addEventListener("input", () => { const v = Number($("n-" + k).value)*gUnit(k); $("r-" + k).value = v; set(v); });
+  $("n-" + k).addEventListener("input", () => { const t = $("n-" + k).value.trim(); if(t === "") return; const v = Number(t)*gUnit(k); $("r-" + k).value = v; set(v); });
+  $("n-" + k).addEventListener("change", syncGeom);
   $("r-" + k).addEventListener("input", () => { const v = Number($("r-" + k).value); $("n-" + k).value = +(v/gUnit(k)).toFixed(4); set(v); });
 }
 $("d12b").onclick = () => { G.d12 = null; syncGeom(); if(lastK) drawTB(lastK); };

@@ -158,8 +158,8 @@ code{font-size:.88em}
     <h2>Pair energy u(r)</h2>
     <p class="sub">Solid: the potential. Dashed: the bond well (<code>KickWF</code>, <code>KickMorse</code>) and the Wang–Frenkel dispersion well over the full range. Shaded: the coordination switch. Dotted: the cut-off. Drag the rings to move r<sub>b</sub> and r<sub>h</sub> with their energies, r<sub>f</sub> too unless the dispersion is fixed to Polat et al. or the units are reduced, and the diamond to move <code>Cutoff</code>. Zoom stays when you change parameters; double-click the plot to reset it.</p>
     <div class="btns" style="margin:0 0 6px"><button class="ghost" id="zFull">Full view</button><button class="ghost" id="zDisp">Zoom on the dispersion well</button></div>
-    <div class="row3 only-KickScaled"><label for="n-nU"><i>n</i></label><input type="range" id="r-nU" min="0" max="3" step="0.001"><input type="number" id="n-nU" step="any"></div>
-    <p class="small only-KickScaled" style="margin:0 0 6px">The coordination n of both particles for the red dotted line, u<sub>WF</sub> + Δσ(n)² (default 1 + <code>PenaltyWidth</code>).</p>
+    <div class="row3 only-KickQuintic"><label for="n-nU"><i>n</i></label><input type="range" id="r-nU" min="0" max="3" step="0.001"><input type="number" id="n-nU" step="any"></div>
+    <p class="small only-KickQuintic" style="margin:0 0 6px">The coordination n of both particles for the red dotted line (default 1 + <code>PenaltyWidth</code>): u<sub>WF</sub> + Δσ(n)² for <code>KickScaled</code>, u(r) + 2λ(P(n) − P(0)) for <code>KickQuintic</code>, where the penalty of the two particles lifts the curve without changing its shape.</p>
     <div id="pU" class="plot"></div>
     <div id="status" class="status"></div>
   </div>
@@ -1229,18 +1229,16 @@ function draw(K){
   for(let i=0; i<=N; i++) xs.push(x0 + (1.08*rc - x0)*i/N);
   
   // KickScaled: the pair potential with both particles at n <= 1 (KickQuintic), at the n of the
-  // slider (NU, default 1 + delta) and at 1 + delta/2, and the plain Wang-Frenkel well it switches to.
-  const traces = [];
+  // slider (NU, default 1 + delta), and the plain Wang-Frenkel well it switches to. KickQuintic:
+  // u(r) and u(r) + 2 lambda (P(n) - P(0)), the pair with both particles at the slider's n.
+  const traces = [], nu = NU ?? 1 + K.pen.delta;
+  if(K.quintic){ $("n-nU").value = +nu.toFixed(4); $("r-nU").value = nu; }
   if(K.scaled){
-    const d = K.pen.delta, ud = [], ul = [];
+    const ud = [], ul = [];
     for(const r of xs){ ud.push(wfU(K.disp, r/X)[0]/Y); ul.push(K.uLone(r/X)[0]/Y); }
     traces.push({x: xs.map(r => r/X), y: ud, name: "plain WF well (n → ∞)", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
-    const nu = NU ?? 1 + d;
-    $("n-nU").value = +nu.toFixed(4); $("r-nU").value = nu;
-    for(const [n, color, dash] of [[nu, css("--warn"), "dot"], [1 + d/2, css("--coord"), "dashdot"]]){
-      const f = K.sigma(n)**2, us = xs.map(r => K.uPair(r/X, n, n)[0]/Y);
-      traces.push({x: xs.map(r => r/X), y: us, name: `n = ${fmt(n, 4)} (σ² = ${fmt(f, 3)})`, line: {color, dash, width: 1.8}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>n = ${fmt(n, 4)}<extra></extra>`});
-    }
+    const us = xs.map(r => K.uPair(r/X, nu, nu)[0]/Y);
+    traces.push({x: xs.map(r => r/X), y: us, name: `n = ${fmt(nu, 4)} (σ² = ${fmt(K.sigma(nu)**2, 3)})`, line: {color: css("--warn"), dash: "dot", width: 1.8}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>n = ${fmt(nu, 4)}<extra></extra>`});
     traces.push({x: xs.map(r => r/X), y: ul, name: "u(r), lone pair (KickQuintic)", line: {color: ink, width: 2.5}, hovertemplate: hv});
     traces.push({x: [K.rb/X, K.rh/X, K.rf/X], y: [-K.eb/Y, K.Eh/Y, -K.disp.epsilon/Y], mode: "markers", name: "r_b, r_h, r_f (drag)",
       marker: {size: 14, symbol: "circle-open", color: [css("--bond"), css("--barrier"), css("--fluid")], line: {width: 2.5}},
@@ -1254,6 +1252,10 @@ function draw(K){
     }
     traces.push({x: xs.map(r => r/X), y: ub, visible: !!K.bond, name: S.Potential === "KickMorse" ? "Morse bond well" : "WF bond well", line: {color: css("--bond"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
     traces.push({x: xs.map(r => r/X), y: ud, name: "WF dispersion well", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
+    if(K.quintic){
+      const shift = 2*coordEnergy(K.pen, nu);
+      traces.push({x: xs.map(r => r/X), y: u.map(v => v + shift/Y), name: `n = ${fmt(nu, 4)} (+2λ(P(n) − P(0)) = ${fmt(shift/Y, 4)} ${EL()})`, line: {color: css("--warn"), dash: "dot", width: 1.8}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>n = ${fmt(nu, 4)}<extra></extra>`});
+    }
     traces.push({x: xs.map(r => r/X), y: u, name: "u(r)", line: {color: ink, width: 2.5}, hovertemplate: hv});
     traces.push({x: [K.rb/X, K.rh/X, K.rf/X], y: [-K.eb/Y, K.Eh/Y, -K.disp.epsilon/Y], mode: "markers", name: "r_b, r_h, r_f (drag)",
       marker: {size: 14, symbol: "circle-open", color: [css("--bond"), css("--barrier"), css("--fluid")], line: {width: 2.5}},

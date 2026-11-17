@@ -158,6 +158,8 @@ code{font-size:.88em}
     <h2>Pair energy u(r)</h2>
     <p class="sub">Solid: the potential. Dashed: the bond well (<code>KickWF</code>, <code>KickMorse</code>) and the Wang–Frenkel dispersion well over the full range. Shaded: the coordination switch. Dotted: the cut-off. Drag the rings to move r<sub>b</sub> and r<sub>h</sub> with their energies, r<sub>f</sub> too unless the dispersion is fixed to Polat et al. or the units are reduced, and the diamond to move <code>Cutoff</code>. Zoom stays when you change parameters; double-click the plot to reset it.</p>
     <div class="btns" style="margin:0 0 6px"><button class="ghost" id="zFull">Full view</button><button class="ghost" id="zDisp">Zoom on the dispersion well</button></div>
+    <div class="row3 only-KickScaled"><label for="n-nU"><i>n</i></label><input type="range" id="r-nU" min="0" max="3" step="0.001"><input type="number" id="n-nU" step="any"></div>
+    <p class="small only-KickScaled" style="margin:0 0 6px">The coordination n of both particles for the red dotted line, u<sub>WF</sub> + Δσ(n)² (default 1 + <code>PenaltyWidth</code>).</p>
     <div id="pU" class="plot"></div>
     <div id="status" class="status"></div>
   </div>
@@ -1224,14 +1226,16 @@ function draw(K){
   const rc = K.disp.cutoff, x0 = Math.max(0.05, 0.4*K.rb), N = 1500, xs = [];
   for(let i=0; i<=N; i++) xs.push(x0 + (1.08*rc - x0)*i/N);
   
-  // KickScaled: the pair potential with both particles at n <= 1 (KickQuintic), at 1 + delta/2 and
-  // 1 + delta inside the gate, and the plain Wang-Frenkel well it switches to.
+  // KickScaled: the pair potential with both particles at n <= 1 (KickQuintic), at the n of the
+  // slider (NU, default 1 + delta) and at 1 + delta/2, and the plain Wang-Frenkel well it switches to.
   const traces = [];
   if(K.scaled){
     const d = K.pen.delta, ud = [], ul = [];
     for(const r of xs){ ud.push(wfU(K.disp, r/X)[0]/Y); ul.push(K.uLone(r/X)[0]/Y); }
     traces.push({x: xs.map(r => r/X), y: ud, name: "plain WF well (n → ∞)", line: {color: css("--fluid"), dash: "dash", width: 1.3}, hoverinfo: "skip"});
-    for(const [n, color, dash] of [[1 + d, css("--warn"), "dot"], [1 + d/2, css("--coord"), "dashdot"]]){
+    const nu = NU ?? 1 + d;
+    $("n-nU").value = +nu.toFixed(4); $("r-nU").value = nu;
+    for(const [n, color, dash] of [[nu, css("--warn"), "dot"], [1 + d/2, css("--coord"), "dashdot"]]){
       const f = K.sigma(n)**2, us = xs.map(r => K.uPair(r/X, n, n)[0]/Y);
       traces.push({x: xs.map(r => r/X), y: us, name: `n = ${fmt(n, 4)} (σ² = ${fmt(f, 3)})`, line: {color, dash, width: 1.8}, hovertemplate: `r = %{x:.4f} ${RL()}<br>u = %{y:.6g} ${EL()}<br>n = ${fmt(n, 4)}<extra></extra>`});
     }
@@ -1328,6 +1332,10 @@ $("pU").addEventListener("mousedown", e => {
   window.addEventListener("mouseup", up, true);
 }, true);
 
+// The n of the KickScaled slider line in u(r); null: 1 + PenaltyWidth.
+let NU = null;
+$("r-nU").addEventListener("input", () => { NU = Number($("r-nU").value); if(lastK) draw(lastK); });
+$("n-nU").addEventListener("change", () => { const v = Number($("n-nU").value); NU = $("n-nU").value.trim() === "" || !Number.isFinite(v) ? null : v; if(lastK) draw(lastK); });
 $("zFull").onclick = () => { view = "full"; delete ZOOM.pU; if(lastK) draw(lastK); };
 $("zDisp").onclick = () => { view = "disp"; delete ZOOM.pU; if(lastK) draw(lastK); };
 $("copy").onclick = async () => {

@@ -198,6 +198,11 @@ impl Dynamics {
         labels: Vec<Vec<u32>>,
         methods: &[KickMethod],
     ) {
+        assert_eq!(
+            sys.npart(),
+            self.since[0].len(),
+            "KickStates time correlations require a constant particle count"
+        );
         let now = Snapshot {
             sample: self.samples,
             labels,

@@ -43,13 +43,7 @@ impl Ensemble {
             );
         }
         let (iadd, idel) = if self.random() < 0.5 { (0, 1) } else { (1, 0) };
-        // FORTRAN: pick over all particles until one is in the donor box.
-        let ipart = loop {
-            let (isys, i) = self.select_particle();
-            if isys == idel {
-                break i;
-            }
-        };
+        let ipart = crate::random::select_int(&mut self.rng, self.systems[idel].npart());
         let p = self.systems[idel].particles.get(ipart);
         let (at, species) = (p.fixed(), p.species());
         self.ensure_list(idel);

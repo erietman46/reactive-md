@@ -132,50 +132,6 @@ At lags beyond the lifetime of a state only the long-lived members remain,
 so the tail is biased towards them; the contributor columns show where the
 statistics run out.
 
-## Test runs
-
-Test simulations of the three samplers with KickQuintic, evaluated in
-`r^2` only (`"PenaltyGate": "Smoothstep"`, `"SwitchVariable": "R2"`).
-Common settings: NO2, mass 46.0055, 300 K, NVT molecular dynamics with
-`TimeStep` 1 fs and `Thermostat.TimeConstant` 1000 fs, 20000
-equilibration steps; `BondDistance` 1.7, `BarrierSigma` 2.6, `Sigma`
-3.7, `Cutoff` 10, `CoordinationStrength` 3000, `SwitchCutoff` 2.8,
-`SwitchWidth` 1.0, `PenaltyWidth` 0.05. Sampling every 5 steps:
-`Diffusion` (`OrderNBlocks` 5, `OrderNBlockElements` 10) and
-`KickStates` (all methods, `Lifetime`, `Diffusion`, `OrderN` 5 x 10).
-
-1. Gas, done (2026-11-09): 256 particles, 40 A box, `BondDepth` 500,
-   `BarrierHeight` 400, `Epsilon` 100, 400 ps. Hard dimer fraction 0.30;
-   `hard_continuous` tau 7.3 ps, `stable_states` tau 57 ps (k 0.017/ps,
-   so about 6 in 7 crossings of `r_h` recross); D all particles
-   1.19e-7 m^2/s. The state-gated D are rough: the gas becomes diffusive
-   only after about 20 ps, as long as a state lasts.
-2. Liquid, done (2026-11-09): 512 particles, 30 A box (1450 kg/m^3),
-   `BondDepth` 300, `BarrierHeight` 900, `Epsilon` 262.17, 500 ps; no
-   warnings, g(r) 0.96 to 1.04 from 10 to 15 A, P = -1230 bar (a liquid
-   under tension, no cavity). Hard dimer fraction 0.87 (13 of 512 in
-   `hard_other`). `hard_continuous` tau 3.9 ps (k 0.25/ps),
-   `stable_states` tau 147 to 164 ps (k 0.0061/ps): about 2.5 % of the
-   crossings of `r_h` end in a dissociation; `hard_intermittent` and
-   `coordination` decay like `stable_states` (the same pair re-forms).
-   The liquid is diffusive from about 2 ps: D all particles 4.7e-9
-   m^2/s, stable dimers 4.1e-9 (contributions to 200 ps), stable
-   monomers about 8e-9 and Hard monomers about 10e-9 (which last about
-   5 ps).
-3. Speed, done (2026-11-09, one laptop session, `TimeStep` 1 fs): Kick
-   liquid bare 1698 steps/s (0.147 ns/day), with all samplers every 5
-   steps 1185 steps/s (0.102 ns/day); Lennard-Jones at the same box,
-   mass, temperature, `Sigma` 3.7 and `Cutoff` 10, bare, 3288 steps/s
-   (0.284 ns/day). An earlier session ran the same Kick inputs at 3898
-   and 2360 steps/s: the absolute speed of the laptop varies by about 2,
-   the ratios (Kick 0.52 of Lennard-Jones, samplers 0.6 to 0.7 of bare)
-   less.
-4. Done: the classification walks the coordination list (the switch
-   cut-off plus the skin) instead of the pair list up to the potential's
-   cut-off, on sample steps only, and every distance and displacement
-   of the samplers is taken on the lattice points. A/B on the same
-   liquid (20000 + 50000 steps, all samplers every 5 steps, runs
-   alternated in one session, repeats within 0.2 %): bare 1738 steps/s;
-   pair-list walk (1412f4e) 1211 steps/s; coordination-list walk 1341
-   steps/s. The samplers' cost per step drops from 0.25 to 0.17 ms,
-   their overhead from 30 % to 23 %.
+See `BUGGS.md` (Section 1.2) for the `StableStates` partner-commitment
+asymmetry when a third particle lies in the transition window during
+dissociation.

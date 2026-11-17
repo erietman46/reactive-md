@@ -149,7 +149,7 @@ amu. The smallest input:
 | `RandomGenerator` | `MT19937` | `MT19937` (the stream of the FORTRAN code), `MT19937_64`, `Xoshiro256++` or `PCG64`; the 64-bit generators take `RandomSeed` through their `seed_from_u64` (MT19937-64: `init_genrand64`); every generator gives one 32-bit draw per uniform number, `(x + 0.5) / 2^32` in (0, 1) |
 | `TailCorrections` | `false` | Lennard-Jones truncated at the cut-off without the shift, with the analytic tail corrections of the energy and the pressure (Brick `LJ_Truncation TailCorrections`; see [tail corrections](#tail-corrections)); MonteCarlo only |
 | `InitialBox1Fraction` | 0.5 | Gibbs: the share of each component that starts in box 1, rounded (e.g. most of them in a small liquid box next to a large vapour box) |
-| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file, of which a run with fewer boxes reads the first ones and warns, its random stream, its adjusted move steps and its thermostat energy, which the run continues: chained runs draw the numbers of one long run, the stored step of a move the run makes replaces the input's, and the conserved energy runs on; a coordinate file or an older `output.h5` starts the stream from the seed again and the steps from the input, with a warning); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a file without a particle stops the run |
+| `RestartFile` | none: built from scratch | the initial coordinates (`.xyz`, `.extxyz` or `.pdb`; `_1`/`_2` per Gibbs box) or the `output.h5` of a previous run (its `final_state`, every box in one file, of which a run with fewer boxes reads the first ones and warns, its random stream, its adjusted move steps and its thermostat energy, which the run continues: chained runs draw the numbers of one long run, the stored step of a move the run makes replaces the input's, and the conserved energy runs on; a coordinate file or an older `output.h5` starts the stream from the seed again and the steps from the input, with a warning); an extended XYZ with a `velocities:R:3` column seeds the molecular dynamics velocities (absent: drawn from the Boltzmann distribution; a centre-of-mass drift is kept and warned about on stdout); a box with 1 or fewer particles stops the run |
 
 ### Neighbor lists
 
@@ -215,7 +215,7 @@ entry; the moves between the two Gibbs boxes are blocks of the run:
 | `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step adjusted towards 65% acceptance in the equilibration), accepted on the total energy; every ensemble and potential |
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
 | `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
-| `GibbsSwap` | run | a particle moves to the other box (Gibbs) |
+| `GibbsSwap` | run | a particle moves to the other box (Gibbs; a box with 1 or fewer particles before or after a swap stops the run) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
@@ -231,7 +231,7 @@ equilibration too; see [NEMD](#nemd)).
 |-----|---------|---------|
 | `Name` | required | non-empty and unique; the atom name of the coordinate files |
 | `Mass` | 1 | amu |
-| `CreateNumberOfMolecules` | required | particles of the initial configuration; a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
+| `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box); a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`; a Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
 
@@ -575,7 +575,7 @@ equilibration
   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, particles;
                           per particle of every frame: x_A y_A z_A image_x image_y image_z species
   final_state/box<k>      a state: the boxes the equilibration ends in
-production                the same for the production, without final_state
+production                the same for the production (plus coordination for Kick), without final_state
 final_state               attrs: random_state (the generator state, JSON: the stream a restart continues)
 final_state/box<k>        a state: the boxes the run ends in (what a restart reads)
 
@@ -768,7 +768,7 @@ examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
 kick-dimer-sampling.md the Kick monomer and dimer samplers (`Sampling.KickStates`)
 kick-potential.html    the Kick potential and its input keys, interactive (open in a browser): tune the dimerisation, KickSum and KickScaled (page only)
-BUGGS.md               the audit of the MC and MD code (November 2026) and what became of each item
+BUGGS.md               open scientific, statistical-mechanical and Kick implementation issues
 .vscode/settings.json  input.schema.json for input.json and examples/*.json in the editor
 input.schema.json      the JSON Schema of input.json (generated, see the input reference)
 .cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build

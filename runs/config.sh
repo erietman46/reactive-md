@@ -15,3 +15,15 @@ PARTITION="compute-p1"
 # build directory, the binary and the run directories.
 RUNS_ROOT="/scratch/$USER/no2-runs"
 MC_BIN="$RUNS_ROOT/bin/mc"
+
+# The patch mass in amu of the NO2 molecule (46.0055 amu); the core
+# takes the rest. It sets the moment of inertia, and the stable time
+# step depends on it.
+# PLACEHOLDER: empty = the code's default, half the mass on each site.
+# Set it once task 5 (roadmap 6.1) has decided the masses, then run task 7.
+PATCH_MASS_AMU=""
+
+# The production time step in fs of tasks 8 and 11.
+# PLACEHOLDER: set it from the result of task 7 (the largest step that
+# passes the dense-fluid test, see runs/README.md), then submit task 8.
+PRODUCTION_TIME_STEP_FS=0.5

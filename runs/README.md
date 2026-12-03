@@ -1,25 +1,27 @@
 # Production runs on DelftBlue
 
-Job scripts for the TU Delft cluster DelftBlue (Slurm). The binary `mc` is
-serial: one run uses one core (no threads, no MPI). A campaign is
-therefore many independent single-core runs, submitted as Slurm job
-arrays; Slurm packs 48 of them on a Phase 1 node.
+Job scripts for the TU Delft cluster DelftBlue (Slurm), organised by the
+tasks of the roadmap. The binary `mc` is serial: one run uses one core
+(no threads, no MPI), so every campaign is a Slurm job array of
+single-core tasks, which Slurm packs 48 to a Phase 1 node.
 
 ```
 runs/
-├── config.sh              account, partition, scratch paths: edit once
-├── setup.sh               install Rust, build the binary on a compute node
-├── build.slurm            the build job (setup.sh submits it)
-├── collect.py             per-replica outputs -> one summary table
-├── plot_energy.gp         conserved energy against time, per time step
-├── campaign-A-md-check/   MD check: time step, ensemble and size (ready)
-└── campaign-B-mc-then-md/ Monte Carlo equilibration, then MD (placeholder)
+├── config.sh                 account, partition, paths, site masses, production step: edit here
+├── setup.sh, build.slurm     install Rust, build the binary on a compute node
+├── md/                       the NO2 input template (+ masses, template.py) and the array job
+├── task07-nve-validation/    task 7: NVE validation, the time-step sweep (ready)
+├── task08-nvt-clusters/      task 8: equilibrium and clusters in NVT (ready; needs task 7's step)
+├── task11-viscosity/         task 11: viscosity (placeholder)
+├── campaign-B-mc-then-md/    Monte Carlo equilibration, then MD (placeholder)
+├── collect.py                task 8: replicas -> one summary table
+└── plot_energy.gp            task 8: energy error against time
 ```
 
-Not checked against the DelftBlue documentation (it was not reachable when
-these scripts were written): the partition names (`compute-p1`, 48 cores;
-`compute-p2`, 64 cores) and the module names in step 3. Check them with
-`sinfo -s` and `module spider numpy`.
+Not checked against the DelftBlue documentation (it was not reachable
+when these scripts were written): the partition names (`compute-p1`,
+48 cores; `compute-p2`, 64 cores) and the module names in step 4. Check
+them with `sinfo -s` and `module spider numpy`.
 
 ## 1. Clone and build (once)
 
@@ -39,155 +41,166 @@ nano config.sh       # set ACCOUNT (research-<faculty>-<department>); see the co
 `cargo` is missing (minimal profile, well under 1 GB of the home quota),
 downloads the crates on the login node (the compute nodes have no
 internet), then submits `build.slurm` and waits for it: the release build
-runs on a node of `PARTITION` with `RUSTFLAGS="-C target-cpu=native"`, so
-the binary uses that CPU's instruction set. It ends by printing the
-binary path, `/scratch/$USER/no2-runs/bin/mc`. The build directory is on
-scratch too. The binary runs only on the partition it was built on: to
-switch partition, change `PARTITION` and run `setup.sh` again (also after
-`git pull`).
+runs on a node of `PARTITION` with `RUSTFLAGS="-C target-cpu=native"`.
+It prints the binary path, `/scratch/$USER/no2-runs/bin/mc`. The build
+directory is on scratch too. The binary runs only on the partition it
+was built on: after changing `PARTITION`, or after `git pull`, run
+`setup.sh` again.
 
-## 2. Campaign A: MD check
+## 2. Task 7: NVE validation
+
+First set the site masses: `PATCH_MASS_AMU` in `config.sh` (the core
+takes the rest of the 46.0055 amu). It is a **placeholder**, empty = the
+code's default of half the mass on each site, until task 5 (roadmap 6.1)
+decides the moment of inertia; the stable time step depends on it, so
+run task 7 (and then task 8) with the decided masses. Every generator
+reads it through `md/template.py`; the inputs record it as
+`Sites.PatchMass`.
 
 ```sh
-cd ~/reactive_wf_test/runs/campaign-A-md-check
+cd ~/reactive_wf_test/runs/task07-nve-validation
+./submit.sh prepare      # the start states of the two fluids, under a minute each
+squeue --me              # wait until they are done
+./submit.sh sweep        # 42 runs, the longest about 7 minutes
+squeue --me
+python3 analyse.py /scratch/$USER/no2-runs/task07-nve-validation
+gnuplot -e "root='/scratch/$USER/no2-runs/task07-nve-validation'" plot.gp
+```
+
+The tests of the roadmap's Table 3, all NO2 (`md/template.json`: our
+model and cut-off, `ShiftedForce` at 2.5 sigma; the masses of
+`PATCH_MASS_AMU`), at 300 K, without any thermostat:
+
+| test | set-up | runs for |
+|------|--------|----------|
+| `free` | two molecules 5 sigma apart, out of range of each other, drifting and spinning (rotational energy kT and 2kT) | 2 tau |
+| `pair` | two molecules 1.3 sigma apart, axes perpendicular, patches turned away, a slow orbit: the Lennard-Jones branch with torques | 2 tau |
+| `dimer` | patches bonded head to head at the minimum of the bonded well, a bond vibration (kT/2) and the dimer spinning (kT) | 2 tau |
+| `encounter` | head-on, patches facing, 2 sigma apart, each moving in at sqrt(3kT/m): through the bonded well and out again | 2 tau |
+| `small` | N = 64 at rho* = 0.4: the smallest box at this density that holds twice the cut-off | 10 tau |
+| `dense` | N = 256 at rho* = 0.8: long-time stability | 100 tau |
+
+`make_inputs.py` writes them (all set-ups and lengths at its top). The
+two-molecule start states are written there as extended XYZ files; the
+fluids start from the final state of an NVT run (`prepare`: SVR at 300 K,
+50 ps at 0.5 fs from a random start), with the total momentum as that
+run left it (zero to round-off: the velocities are drawn with zero
+momentum once and the SVR rescaling keeps it). Every step of a test
+starts from the same `start.xyz`, runs the same physical time and
+samples at the same times (every 0.005 tau, the largest step).
+
+Time steps, dt* = dt / tau with tau = sigma sqrt(m / epsilon) = 1.7122 ps:
+the roadmap's trial sweep 0.005, 0.0025, 0.001, 0.0005, 0.00025, and two
+halvings below it, 0.000125 and 0.0000625, added because the encounter
+failed the energy tolerance at every trial step in a first local run
+(half the mass on each site). A step that blows up is a
+result: the run's own guard ends it (status `failed`, the time reached
+in the table) and the other runs carry on.
+
+Metrics (`analyse.py`, per run; reduced units sigma, epsilon, m, tau,
+v0 = sigma / tau): e_E(t) = (E(t) - E(0)) / (N epsilon) with its maximum
+and RMS (normalised by N epsilon, not E(0), because E(0) of the
+two-molecule tests can be close to zero); the drift, the least-squares
+slope of e_E(t); the change of the total momentum and, for the
+two-molecule tests, of the angular momentum about the centre of mass;
+the position and velocity constraint residuals; the observed order p of
+max |e_E| between consecutive steps. Per test it reports the largest
+step that passes, with every smaller step passing too.
+
+Our pass tolerances:
+
+| metric | tolerance | why |
+|--------|-----------|-----|
+| max \|e_E\| | 1e-3 | a thousandth of epsilon per molecule, under 0.1% of kT and 4 orders below the bond depth (27 epsilon) |
+| \|drift\| | 1e-4 per tau | at most 0.1 epsilon (0.09 kT) per molecule over a 1000-tau (1.7 ns) production |
+| momentum | 1e-10 N m v0 | the pair forces cancel exactly; only round-off (1e-15) may remain, so anything near 1e-10 is a bug |
+| angular momentum | 1e-10 N m sigma v0 | the same for the isolated two-molecule tests (central site-site forces) |
+| position residual | 1e-10 (relative to a) | RATTLE solves the bond in closed form: round-off level, 1e-15 |
+| velocity residual | 1e-10 a v0 | as above, for the velocity constraint |
+
+Set `PRODUCTION_TIME_STEP_FS` in `config.sh` from the DelftBlue result:
+the largest step that passes `small` and `dense` (the fluids; an
+isolated encounter puts its whole error on two molecules, while in a
+fluid it is shared by N). It is a placeholder, 0.5 fs, until then.
+
+## 3. Task 8: equilibrium and clusters (NVT)
+
+After setting `PRODUCTION_TIME_STEP_FS` in `config.sh`:
+
+```sh
+cd ~/reactive_wf_test/runs/task08-nvt-clusters
 ./submit.sh
 squeue --me
 ```
 
-`submit.sh` writes the inputs to `/scratch/$USER/no2-runs/campaign-A/`
-and submits two job arrays of 64 single-core tasks, one per size. Each
-task runs one directory, e.g. `N2048/nve_dt0.25_r03/`, and writes its
-tables (`*.production.csv`), `output.h5` and `stdout.txt` there; the Slurm
-logs go to `campaign-A/logs/`. Running `./submit.sh` again resubmits
-everything but skips the runs whose `stdout.txt` says `completed`.
-
-### What it runs
-
-Rigid NO2 (anchor potential, the parameters of
-`examples/md-nve-anchor-no2.json`) at rho* = 0.4 and 300 K:
-
-| | |
-|-|-|
-| sizes | 256 and 2048 molecules |
-| ensembles | NVT (SVR thermostat, tau = 100 fs) and NVE |
-| time steps | 0.25, 0.5, 1.0 and 2.0 fs |
-| replicas | 8 per combination, each with its own seed: 128 runs |
-| equilibration | 50 ps at 0.5 fs from a random start, SVR at 300 K (NVE: only here) |
-| production | 2 ns (NVE and NVT) |
-| samples | energy, T, P every 100 fs; clusters every 2 fs; trajectory every 50 ps |
-
-All lengths are physical times, so every time step samples at the same
-times (the clusters every 2 fs, the longest step, so all lifetimes share
-one lag grid). The inputs come from one template, `template.json`,
-filled in by `make_inputs.py` (sizes, time steps, replicas and lengths
-at its top).
-
-Bonds and stable states (`Sampling.Clusters`):
+256 and 2048 molecules at rho* = 0.4 and 300 K, 8 replicas each (each
+its own seed): 51 ps (30 tau) of SVR equilibration at 0.5 fs from a
+random start, then 2.05 ns (1200 tau) of NVT production (SVR, time
+constant 100 fs) at the production step, with the cluster sampler
+(`md/template.json`):
 
 - `BondCutoff` = `DimerCutoff` = 2.6089 A = 0.70 sigma: the model's bond
   criterion R_c (roadmap, Table 1).
-- `MonomerCutoff` = 3.2798 A = 0.88 sigma: just past the barrier top of
-  the converged NO2 radial PMF at 298.15 K
+- `MonomerCutoff` = 3.2798 A = 0.88 sigma: past the top of the barrier
+  of the converged NO2 radial PMF at 298.15 K
   (`fits/quintic-fit/results/no2_pmf_quintic_n1e8_298K.dat` on branch
-  `fit7-optimization`, column 4 = W/kT): the well is at 0.65 sigma
-  (-11.9 kT), the barrier a broad plateau from about 0.69 to 0.875 sigma
-  with its top (4.37 kT) at 0.875 sigma. A bond that stretches into the
+  `fit7-optimization`, column 4 = W/kT): its well is at 0.65 sigma
+  (-11.9 kT), its barrier a broad plateau from about 0.69 to 0.875 sigma
+  with the top (4.37 kT) at 0.875 sigma. A bond that stretches into the
   plateau and comes back is no event.
 
-### Cost
-
-Timed on a 2.1 GHz Xeon (the 2-ns lengths extrapolated from short runs):
-256 molecules about 8000 time steps per second, 2048 about 700.
-
-| size | per run, dt = 0.25 / 0.5 / 1.0 / 2.0 fs | 64 runs | time limit |
-|------|------------------------------------------|---------|-----------|
-| 256 | 17 / 8 / 4 / 2 min | ~9 core-hours | 2 h |
-| 2048 | 3.2 / 1.6 / 0.8 / 0.4 h (+ 3 min equilibration) | ~100 core-hours | 10 h |
-
-About 110 core-hours in all, finished within half a day once the jobs
-start. The account is charged for the time used, not the time limit. A
-run that reaches the limit stops cleanly 5 minutes before it
-(`--signal`), with status `interrupted` and all its tables.
-
-## 3. Collect
+Cost at the placeholder 0.5 fs (4.1 million steps; about 8000 steps per
+second for 256 molecules, 700 for 2048 on a 2.1 GHz Xeon): 10 minutes
+per run of 256, 1.7 hours per run of 2048, about 15 core-hours in all;
+a smaller step costs proportionally more. `submit.sh` sets the time
+limit from the step (2.5 times the estimate); the account is charged
+for the time used.
 
 ```sh
 module load 2024r1 python py-numpy      # or any Python 3 with numpy
 cd ~/reactive_wf_test/runs
-python3 collect.py /scratch/$USER/no2-runs/campaign-A
-gnuplot -e "root='/scratch/$USER/no2-runs/campaign-A'; n=256"  plot_energy.gp
-gnuplot -e "root='/scratch/$USER/no2-runs/campaign-A'; n=2048" plot_energy.gp
+python3 collect.py /scratch/$USER/no2-runs/task08-nvt-clusters
+gnuplot -e "root='/scratch/$USER/no2-runs/task08-nvt-clusters'; n=256; dt='0.5'" plot_energy.gp
 ```
 
-`collect.py` prints one line per (size, ensemble, time step), mean +-
-standard error over the completed replicas, and writes next to the runs
-`runs.csv` (one row per run), `summary.csv` (every column) and
-`energy/energy_N<size>_dt<dt>.dat`, the conserved energy against time
-(replica mean and error, NVE and NVT), which `plot_energy.gp` draws into
-`energy/energy_N<size>.png`. The columns, defined in the docstring of
-`collect.py`:
+`collect.py` prints per size the mean +- standard error over the
+replicas of the integration checks (e_E, drift, the Allen-Tildesley
+ratio, momentum, constraint) and of the clusters (T, P, dimer fraction,
+bond length from the bond-length histogram, association events, the
+dimer lifetime, the relaxation time of the dimer fraction), and writes
+`runs.csv`, `summary.csv` and `energy/`. Its docstring defines every
+column.
 
-- `drift_K_per_ns`: the linear drift of the conserved energy, K per
-  molecule per ns;
-- `at_ratio`: the Allen-Tildesley ratio rms(E_conserved) / rms(E_kinetic)
-  of the fluctuations (about a fitted line);
-- T, P, the dimer fraction (hard cut-off) and the mean core-core bond
-  length (from the bond-length histogram);
-- the association events and rate, the dimer lifetime from the events
-  (time in committed pairs per dissociation), the integrals of the
-  lifetime correlations and the relaxation time of the dimer fraction.
+What to expect: the runs start from monomers, and the model dimerises
+slowly in MD. In a local test (256 molecules, NVT, 1 fs) the dimer
+fraction went from 6% in the first 100 ps to 70% after 1.5 ns and was
+still rising; the event rate fell from about 1.3 to 0.2 associations
+per ps as the monomers ran out (several hundred to a thousand per
+2-ns run of 256, about 8 times as many for 2048). The dimer fraction
+and the energies therefore drift through the production: compare runs
+of the same protocol, not with an equilibrium value. Equilibrium comes
+from campaign B.
 
-## 4. What to expect from campaign A
+## 4. Task 11 and campaign B
 
-**The runs start from monomers and are not at equilibrium.** The model
-dimerises almost completely at 300 K (about 97% dimers once equilibrated
-by Monte Carlo), but MD from a random start gets there slowly: in a test
-of 256 molecules (NVT, 1 fs) the dimer fraction went from 6% after
-100 ps to 70% after 1.5 ns and was still rising. During the production
-the dimer fraction grows, the potential energy falls and in NVE the
-released bond energy heats the system: in a test (256, NVE, 1 fs) T rose
-from 312 K to 520 K in 500 ps, while the conserved energy stayed within
-0.5 K per molecule. So:
+Placeholders: see `task11-viscosity/README.md` and
+`campaign-B-mc-then-md/README.md`.
 
-1. **Energy conservation (the main result).** Per time step, the NVE
-   drift and the Allen-Tildesley ratio. Both are valid away from
-   equilibrium. Expect both to grow as dt^2; the drift should stay well
-   below kT = 300 K per molecule per ns, and the ratio should stay below
-   the 0.01-0.05 of Allen and Tildesley. Tests: 1 fs gave -1.6 K/ns and a
-   ratio of 0.003 over 500 ps; 2 fs gave 35 K/ns and 0.023 over 50 ps.
-   The longest step that keeps the drift small is the step to use.
-2. **Time-step dependence of everything else.** Within one ensemble,
-   every time step runs the same protocol, so the dimer fraction, the
-   bond length (about 2.40 A), the event counts and the lifetimes should
-   agree across time steps within the error bars; the step whose numbers
-   break away from those of 0.25 fs is too long.
-3. **Size.** The rates per molecule of N = 256 and 2048 should agree.
-4. **NVE against NVT**: not comparable here (NVE heats as it
-   dimerises), apart from the conserved energy.
+## Checking inputs without the cluster
 
-Association events: in the tests about 1.3 per ps per 256 molecules
-early on, falling to about 0.2 per ps as the monomers run out. That makes
-roughly 800-1000 per 2-ns run of 256 molecules (several thousand over
-the 8 replicas) and about 8 times as many per run of 2048.
-
-These runs say little about the stability of bonded dimers, since they
-start from mostly monomers. The decisive test is NVE from a
-Monte-Carlo-equilibrated state (about 97% dimers), campaign B.
-
-## Quick local check of the inputs
-
-Every generated input can be run for a few hundred steps (seconds each,
-fine on a login node) to check that the binary accepts it:
+Every generator takes `--test` (runs of a few hundred steps; seconds
+each, fine on a login node), e.g.
 
 ```sh
-cd runs/campaign-A-md-check
-python3 make_inputs.py /tmp/$USER-A-test --test
-for d in /tmp/$USER-A-test/N*/*/; do (cd "$d" && "$MC" input.json > stdout.txt) || echo "FAILED: $d"; done
-python3 ../collect.py /tmp/$USER-A-test       # numbers meaningless, runs too short
+cd runs/task08-nvt-clusters
+python3 make_inputs.py 0.5 /tmp/$USER-t8 --test
+for d in /tmp/$USER-t8/N*/*/; do (cd "$d" && "$MC" input.json > stdout.txt) || echo "FAILED: $d"; done
+python3 ../collect.py /tmp/$USER-t8      # numbers meaningless, runs too short
 ```
 
 with `MC=/scratch/$USER/no2-runs/bin/mc` (or `../../target/release/mc`).
-
-## Campaign B: Monte Carlo, then MD
-
-A placeholder: see `campaign-B-mc-then-md/README.md`.
+For task 7 the same with `make_inputs.py prepare DIR --test`, the two
+runs in `DIR/prepare/*/`, then `make_inputs.py sweep DIR --test` and the
+runs listed in `DIR/tasks.txt` (100 of each test's largest steps; a few
+end `failed` at dt* = 0.005 and 0.0025: blow-ups, a result, not a bad
+input).

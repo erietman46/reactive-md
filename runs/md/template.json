@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "Campaign A (MD check): rigid NO2, anchor potential, rho* = 0.4, 300 K. make_inputs.py fills in the ensemble, the time step, the size, the seed and the lengths.",
+  "Description": "Rigid NO2, anchor potential, rho* = 0.4, 300 K (roadmap tasks 7 and 8). make_inputs.py fills in the ensemble, the time step, the size, the seed and the lengths.",
   "Ensemble": "NVE",
   "ExternalTemperature": 300.0,
   "RandomSeed": 1,

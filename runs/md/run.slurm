@@ -1,11 +1,13 @@
 #!/bin/bash
-# One run of campaign A per array task, on one core. The binary is
-# serial (no threads), so Slurm packs 48 of these tasks on a node.
+# One MD run per array task, on one core. The binary is serial (no
+# threads), so Slurm packs 48 of these tasks on a node.
 #
-#     sbatch --array=0-47 run.slurm <size dir>     (submit.sh does this)
+#     sbatch --array=0-39 run.slurm <size dir>     (submit.sh does this)
 #
 # Array task k runs the run directory on line k+1 of <size dir>/tasks.txt.
-#SBATCH --job-name=no2-A
+# A run whose time step blows up ends with status "failed" (exit code 1,
+# Slurm state FAILED) and all its tables; the other tasks carry on.
+#SBATCH --job-name=no2-md
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem-per-cpu=1G

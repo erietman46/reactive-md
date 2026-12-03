@@ -1,14 +1,14 @@
 //! The bond graph of one configuration: molecules whose cores lie closer
 //! than `BondCutoff` (minimum image) are bonded, and the connected
 //! components of the bonds are the clusters (`cluster-sampling.md`). One
-//! walk over the pair list finds the bonds, a [`UnionFind`] the
-//! clusters; the buffers are kept from sample to sample.
+//! walk over the pairs of cores near enough ([`ClusterSites`]) finds
+//! the bonds, a [`UnionFind`] the clusters; the buffers are kept from
+//! sample to sample.
 
 use super::bond_lengths::BondLengths;
+use super::sites::ClusterSites;
 use super::states::{Cutoffs, Within, pair_label};
 use super::union_find::UnionFind;
-use crate::neighbors::{ListKind, WalkMode, walk_pairs};
-use crate::system::{System, fixed_distance2};
 
 /// The bonds and clusters of the last configuration built.
 pub struct BondGraph {
@@ -43,20 +43,19 @@ impl BondGraph {
         }
     }
 
-    /// Find the bonds and the clusters of `sys`, adding every bond length
-    /// to `lengths` when given. The walk runs over the pair list the
-    /// moves keep (validation keeps the cut-offs within the pair
-    /// cut-off), so it is O(N) and rebuilds nothing of its own.
-    pub fn build(&mut self, sys: &mut System, mut lengths: Option<&mut BondLengths>) {
-        let delta = sys.list_delta();
-        sys.ensure_neighbor_list(delta);
-        let sys = &*sys;
-        self.reset(sys.npart());
-        let s = sys.particles.spacing();
+    /// Find the bonds and the clusters of `sites`, adding every bond
+    /// length to `lengths` when given, in one pass over the pairs of
+    /// cores within the cut-offs (see [`ClusterSites::for_each_pair`]).
+    pub fn build(&mut self, sites: &mut impl ClusterSites, mut lengths: Option<&mut BondLengths>) {
+        self.reset(sites.molecules());
         let bond2 = self.cutoffs.bond * self.cutoffs.bond;
         let monomer2 = self.cutoffs.monomer * self.cutoffs.monomer;
-        walk_pairs!(sys, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
-            let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
+        let reach = if self.stable_states {
+            self.cutoffs.bond.max(self.cutoffs.monomer)
+        } else {
+            self.cutoffs.bond
+        };
+        sites.for_each_pair(reach, |i, j, r2| {
             if r2 < bond2 {
                 self.add_bond(i, j, r2.sqrt(), lengths.as_deref_mut());
             }
@@ -158,6 +157,7 @@ impl BondGraph {
 mod tests {
     use super::*;
     use crate::sampling::clusters::states::{MONOMER, NEITHER};
+    use crate::system::System;
     use crate::system::testing::{argon, ensemble};
     use rand::RngExt;
     use rand_mt::Mt;

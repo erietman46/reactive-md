@@ -21,6 +21,39 @@ The code lives in `src/sampling/clusters/`. The time correlations follow
 lionanalysis (M. Hellström, `TResidenceTime`, `TResidenceTimeSSP`, `TMSD`
 with membership escapes), computed on the fly.
 
+## Point particles and rigid molecules
+
+The sampler reads a box through one interface (`ClusterSites`,
+`sites.rs`): the number of molecules, the pairs of cores within a reach
+with their squared minimum-image distance, and the point whose
+displacement is a molecule's diffusion. It serves two kinds of run with
+the same tables:
+
+| | Point particles | Rigid molecules (`Sites`, NVE or NVT MD) |
+|-|-----------------|-------------------------------------------|
+| node of the bond graph | a particle | a molecule |
+| core | the particle | the core site |
+| pairs | the pair list the moves keep | the half list of the cores of the force pass (`AnchorForces`) |
+| reach of the pairs | the largest pair cut-off | the anchor `Cutoff` |
+| diffusion point | the particle | the molecular centre of mass |
+
+For rigid molecules the bonds are the core-core distances (the patches
+play no part), and the sampler reuses the half Verlet list the force
+pass built at the end of the time step: right after a pass it holds
+every pair of cores within its radius less twice the drift bound of the
+cores, at least the anchor cut-off. When it does not reach (no list in a
+box too small for one, or a reach asked beyond it) the sampler walks
+every pair instead, so the graph is always exact. The time step does not
+see the sampler: it reads the list without refreshing it.
+
+The displacements follow the centre of mass, not the core: the
+diffusion of a molecule is that of its COM, while the core also turns
+with the molecule, a wobble of up to `2 (m_p / m) a` that adds nothing
+to the long-time slope but distorts the short lags. The COM is put on
+the lattice of the box by moving the core by `(m_p / m) d`, so its
+unwrapped displacement keeps the exact image count of the core. The
+centre of a dimer is the midpoint of the two COMs, the dimer's COM.
+
 ## Input
 
 ```json
@@ -58,10 +91,11 @@ with membership escapes), computed on the fly.
 | `MaxLag`, `OriginInterval` | 1000, 10 | `Linear`: every lag from 1 to `MaxLag` samples, a time origin every `OriginInterval` samples |
 
 `BondCutoff` and, when a time correlation uses them, `MonomerCutoff` must
-lie within the largest pair cut-off: the bonds are searched in the pair
-list the moves keep (no list of its own), about ten neighbors per molecule
-in a liquid. `DimerCutoff` must lie below `MonomerCutoff`. The defaults of
-the stable states are starting points: set them from the bond-length
+lie within the largest pair cut-off (rigid molecules: the anchor
+`Cutoff`): the bonds are searched in the pair list the moves or the
+force pass keep (no list of its own), about ten neighbors per molecule
+in a liquid. `DimerCutoff` must lie below `MonomerCutoff`. The defaults
+of the stable states are starting points: set them from the bond-length
 histogram and the free energy along the bond, `DimerCutoff` where the
 dimer well ends and `MonomerCutoff` past the barrier.
 
@@ -156,8 +190,9 @@ it was in the state at `t0` and stayed in it up to `t0 + t`; afterwards it
 drops out of that origin (it is not counted as zero).
 
 - Monomers: `|r_i(t) - r_i(t0)|^2` of the unwrapped lattice points (the
-  image count above the 64-bit lattice point, in `i128`): the displacement
-  is exact until its one conversion to Angstrom.
+  image count above the 64-bit lattice point, in `i128`) of the particles,
+  or of the COMs of rigid molecules: the displacement is exact until its
+  one conversion to Angstrom.
 - Dimers: the centre of mass `r_i + (r_p - r_i)/2` (minimum image of the
   bond, so a dimer across the boundary is whole), counted once per pair,
   while the same pair stays a dimer.

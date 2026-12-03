@@ -32,6 +32,13 @@
 //! continuous dynamics (`MoleculeStore::set_continuous_multipliers`), so
 //! the site pressure of the start is defined.
 //!
+//! **Sampling.** Besides the `averages` of each stage, the run samples
+//! the bonded clusters of `Sampling.Clusters` (`cluster-sampling.md`)
+//! with every table the point particles write: the molecules are the
+//! nodes, bonded by the distance of their cores, whose pairs come from
+//! the neighbor list of the force pass; the state-gated displacements
+//! follow the molecular centres of mass (`MoleculeCores`).
+//!
 //! **The blow-up check.** At every observed cycle the conserved energy
 //! (the total plus what the thermostat removed) must lie within `N kT`
 //! of the start, as for the point particles; a non-finite potential
@@ -52,6 +59,8 @@ use crate::neighbors::MD_SKIN;
 use crate::potentials::Anchor;
 use crate::random::Generator;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
+use crate::sampling::clusters::sites::MoleculeCores;
+use crate::sampling::{Clusters, Every};
 use crate::units;
 use hdf5_pure::AttrValue;
 
@@ -351,6 +360,12 @@ impl Molecular {
             velocities: Some((0..n).map(|i| store.core_velocity(i)).collect()),
         }
     }
+
+    /// The molecules as the clusters sampler reads them: by their cores,
+    /// through the list of the last force pass.
+    fn cluster_sites(&self) -> MoleculeCores<'_> {
+        MoleculeCores::new(&self.store, &self.forces)
+    }
 }
 
 /// The edges `length` of the box of the restart file `file` must hold
@@ -480,6 +495,8 @@ struct MolecularRun<'a> {
     /// The conserved energy of the start, for the blow-up check.
     conserved: f64,
     averages: [StageAverages; 2],
+    /// The clusters sampler of each stage (`Sampling.Clusters`).
+    clusters: [Option<Every<Clusters>>; 2],
     block: report::BlockAverages,
     clock: std::time::Instant,
     checkpoint: Checkpoint,
@@ -502,6 +519,30 @@ fn stage_index(stage: Stage) -> usize {
     }
 }
 
+/// The clusters sampler of `stage` on `molecules` molecules
+/// (`Sampling.Clusters`): none without the block, or when the stage is
+/// shorter than its frequency (as `crate::sampling::Samplers` decides).
+fn stage_clusters(
+    input: &SimulationInput,
+    stage: Stage,
+    molecules: usize,
+) -> Option<Every<Clusters>> {
+    let cycles = match stage {
+        Stage::Equilibration => input.number_of_equilibration_cycles,
+        Stage::Production => input.number_of_cycles,
+    };
+    let clusters = input.sampling.clusters.as_ref()?;
+    let frequency = clusters.frequency;
+    if frequency > cycles {
+        return None;
+    }
+    let interval = clusters
+        .time_correlations()
+        .then(|| stage.time_step(input.md()) * frequency as f64);
+    let sampler = Clusters::for_boxes(clusters, 1, molecules, interval);
+    Some(Every::new(sampler, frequency))
+}
+
 /// The `samples` table of each stage: the cycle and [`QUANTITIES`].
 fn samples_table() -> Table {
     let mut names = vec!["cycle".to_string()];
@@ -513,13 +554,11 @@ impl MolecularRun<'_> {
     /// The time step and the thermostat of `stage`.
     fn stage_settings(&self, stage: Stage) -> (f64, Option<f64>) {
         let input = self.input;
-        match stage {
-            Stage::Equilibration => (
-                input.md().equilibration_dt(),
-                input.equilibration_thermostat(),
-            ),
-            Stage::Production => (input.md().time_step, input.production_thermostat()),
-        }
+        let thermostat = match stage {
+            Stage::Equilibration => input.equilibration_thermostat(),
+            Stage::Production => input.production_thermostat(),
+        };
+        (stage.time_step(input.md()), thermostat)
     }
 
     /// The `samples` row of cycle `cycle` of its stage with the values
@@ -548,10 +587,11 @@ impl MolecularRun<'_> {
     }
 
     /// Run cycle `cycle`: a time step, the state check, and at an
-    /// observed cycle (a samples row, the averages, a stdout line, a
-    /// trajectory frame or the end of a stage) the blow-up check and
-    /// the quantities; then the end of the equilibration. Returns
-    /// whether the cycle is a restart point (as `super::Cycles`).
+    /// observed cycle (a samples row, the averages, a clusters sample, a
+    /// stdout line, a trajectory frame or the end of a stage) the
+    /// blow-up check and the quantities, then the clusters sample; then
+    /// the end of the equilibration. Returns whether the cycle is a
+    /// restart point (as `super::Cycles`).
     fn advance(&mut self, cycle: usize) -> bool {
         let input = self.input;
         let equilibration_cycles = input.number_of_equilibration_cycles;
@@ -571,11 +611,15 @@ impl MolecularRun<'_> {
         };
         let samples_due = samples_output.is_some_and(|s| stage_cycle.is_multiple_of(s.frequency));
         let averages_due = self.averages[stage_index(stage)].due(stage_cycle);
+        let clusters_due = self.clusters[stage_index(stage)]
+            .as_ref()
+            .is_some_and(|c| c.is_due(stage_cycle));
         let trajectory = input.output.trajectory.as_ref();
         let trajectory_cycle = trajectory.is_some_and(|t| stage_cycle.is_multiple_of(t.frequency));
         let stage_end = cycle == equilibration_cycles || cycle == input.total_cycles();
         let observed = samples_due
             || averages_due
+            || clusters_due
             || self.block.due(stage_cycle)
             || trajectory_cycle
             || stage_end;
@@ -590,6 +634,10 @@ impl MolecularRun<'_> {
                 self.output
                     .row(samples_path, &Self::samples_row(stage_cycle, &values));
             }
+        }
+        let clusters = self.clusters[stage_index(stage)].as_mut();
+        if let Some(clusters) = clusters.and_then(|c| c.due(stage_cycle)) {
+            clusters.sample_box(0, &mut self.state.cluster_sites());
         }
         if self.block.due(stage_cycle) {
             println!("{}", self.block.close(stage_cycle));
@@ -668,6 +716,23 @@ impl MolecularRun<'_> {
         );
     }
 
+    /// The end-of-stage tables by path `<stage>/<name>`: the `averages`
+    /// and the clusters tables of each stage, each only when it sampled.
+    fn end_tables(&self) -> Vec<(String, Table)> {
+        let mut tables = Vec::new();
+        for s in [Stage::Equilibration, Stage::Production] {
+            if let Some(table) = self.averages[stage_index(s)].table() {
+                tables.push((s.path("averages"), table));
+            }
+            let clusters = self.clusters[stage_index(s)].as_ref();
+            if let Some(clusters) = clusters.and_then(Every::sampled) {
+                let named = clusters.stage_tables().into_iter();
+                tables.extend(named.map(|(name, table)| (s.path(name), table)));
+            }
+        }
+        tables
+    }
+
     /// Close the run that ended as `end` after cycle `completed`, as
     /// `super::Cycles::close`: the files first, then the reports.
     fn close(mut self, end: &RunEnd, completed: usize) {
@@ -675,13 +740,7 @@ impl MolecularRun<'_> {
         let equilibration_cycles = input.number_of_equilibration_cycles;
         let (_, stage_cycle) = stage(input, completed);
         let seconds = self.clock.elapsed().as_secs_f64();
-        let tables: Vec<(String, Table)> = [Stage::Equilibration, Stage::Production]
-            .into_iter()
-            .filter_map(|s| {
-                let table = self.averages[stage_index(s)].table()?;
-                Some((s.path("averages"), table))
-            })
-            .collect();
+        let tables = self.end_tables();
         let state = &self.state;
         self.output.finish(state, &tables, end);
         write_final_coordinates(state, &input.output.final_coordinate_file);
@@ -803,6 +862,10 @@ pub fn run(
         averages: [
             StageAverages::new(frequency, equilibration_cycles),
             StageAverages::new(frequency, input.number_of_cycles),
+        ],
+        clusters: [
+            stage_clusters(input, Stage::Equilibration, state.store.len()),
+            stage_clusters(input, Stage::Production, state.store.len()),
         ],
         block: report::BlockAverages::of_names(
             BLOCK_QUANTITIES

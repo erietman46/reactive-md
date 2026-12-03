@@ -1505,3 +1505,30 @@ fn clusters_are_checked() {
     );
     settings(&with_clusters(&md_with(nemd), r#"{ "Lifetime": true }"#));
 }
+
+#[test]
+fn rigid_molecules_sample_clusters_within_the_reach_of_the_core_list() {
+    let nvt_md = MD.replace("NVE", "NVT");
+    let every_table = r#"{ "Sampling": { "Clusters":
+        { "Lifetime": true, "Diffusion": true, "FractionCorrelation": true } } }"#;
+    for base in [MD, &nvt_md] {
+        let s = settings(&no2_with(base, NO2_SITES, every_table));
+        assert!(s.molecules.is_some());
+        assert!(s.input.sampling.clusters.unwrap().time_correlations());
+    }
+    // The bonds are searched in the neighbor list of the cores, which
+    // reaches the cut-off 9.3175 A of the anchor potential.
+    for (clusters, needle) in [
+        (
+            r#"{ "BondCutoff": 9.5 }"#,
+            "Error Clusters.BondCutoff !!! 9.5 A lies beyond the largest pair cut-off 9.3175 A",
+        ),
+        (
+            r#"{ "Lifetime": true, "MonomerCutoff": 9.4 }"#,
+            "Error Clusters.MonomerCutoff !!! 9.4 A lies beyond the largest pair cut-off 9.3175 A",
+        ),
+    ] {
+        let sampling = format!(r#"{{ "Sampling": {{ "Clusters": {clusters} }} }}"#);
+        expect_error(&no2_with(MD, NO2_SITES, &sampling), needle);
+    }
+}

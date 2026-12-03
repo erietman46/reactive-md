@@ -239,7 +239,7 @@ equilibration too; see [NEMD](#nemd)).
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box); a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`; a Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
-| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion, restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
+| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion (`Clusters` samples their cores), restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
@@ -382,6 +382,15 @@ are per molecule. The trajectory and the final coordinates hold the
 cores (the component name), then the patches (`X`); `output.h5` holds
 the cores with the bond vectors and the patch velocities, which a
 restart reads back.
+
+`Sampling.Clusters` samples the molecules by their cores, with every
+table it writes for point particles: two molecules are bonded when
+their cores lie closer than `BondCutoff` (the example: 2.6089 A, 0.70
+sigma, with `Lifetime` and `FractionCorrelation`). The bonds are
+searched in the half list of the cores of the force pass, so
+`BondCutoff` (and `MonomerCutoff` when used) must lie within the anchor
+`Cutoff`; the state-gated displacements of `Diffusion` follow the
+molecular centres of mass ([cluster-sampling.md](cluster-sampling.md)).
 
 ### NEMD
 
@@ -818,9 +827,9 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, virials); pressure.rs their molecular and site pressures
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, which the clusters sampler reuses, virials); pressure.rs their molecular and site pressures
 ├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
-├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; clusters/ the bonded clusters of any potential: graph.rs the bond graph, union_find.rs the clusters, states.rs the monomer and dimer labels, commitment.rs the committed states and events, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation; kick/ the Kick monomers and dimers (on the clusters machinery): states.rs the classification, lifetime.rs the lifetime correlation functions; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; clusters/ the bonded clusters of any potential: graph.rs the bond graph, union_find.rs the clusters, sites.rs what it reads (the point particles, or the cores of rigid molecules through the core list), states.rs the monomer and dimer labels, commitment.rs the committed states and events, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation; kick/ the Kick monomers and dimers (on the clusters machinery): states.rs the classification, lifetime.rs the lifetime correlation functions; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions

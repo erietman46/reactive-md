@@ -4,15 +4,15 @@
 //! `TMSD` with `OldMemberEscape1 0 0 0 UR` and `NewMemberEscape1 -1 0 -1
 //! UR`). A molecule in its state at the time origin contributes to a lag
 //! while its committed state has not changed since; afterwards it drops
-//! out of that origin.
+//! out of that origin. A molecule moves with the point of
+//! [`ClusterSites::diffusion_points`](super::sites::ClusterSites::diffusion_points):
+//! a point particle itself, a rigid molecule its centre of mass.
 
 use super::commitment::Commitment;
+use super::sites::LatticeImage;
 use super::states::{Criterion, MONOMER, NEITHER, Snapshot};
 use crate::io::table::Table;
 use crate::system::{Fixed, norm2};
-
-/// The lattice point and image counts of one molecule.
-type LatticeImage = ([Fixed; 3], [isize; 3]);
 
 /// The unwrapped lattice point of a lattice point and its image counts:
 /// the image count above the `Fixed::BITS` bits of the lattice point, so

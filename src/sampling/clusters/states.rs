@@ -2,7 +2,7 @@
 //! [`Criterion`] (`cluster-sampling.md`): every molecule gets a label,
 //! its partner when it is in a dimer, else [`MONOMER`] or [`NEITHER`].
 
-use crate::system::{Fixed, System};
+use super::sites::LatticeImage;
 
 /// The label of a monomer (a dimer's label is its partner).
 pub const MONOMER: u32 = u32::MAX;
@@ -102,19 +102,11 @@ pub struct Snapshot {
     pub sample: usize,
     /// Per criterion the label of every molecule.
     pub labels: Vec<Vec<u32>>,
-    /// The lattice points and image counts of the molecules (empty when
-    /// no displacement is sampled).
-    pub lattice: Vec<([Fixed; 3], [isize; 3])>,
-}
-
-impl Snapshot {
-    /// Set the lattice points and image counts to those of `sys`,
-    /// reusing the buffer.
-    pub fn record_lattice(&mut self, sys: &System) {
-        self.lattice.clear();
-        self.lattice
-            .extend(sys.particles.iter().map(|p| (p.fixed(), p.image())));
-    }
+    /// The lattice points and image counts the displacements of the
+    /// molecules follow
+    /// ([`ClusterSites::diffusion_points`](super::sites::ClusterSites::diffusion_points);
+    /// empty when no displacement is sampled).
+    pub lattice: Vec<LatticeImage>,
 }
 
 // By hand rather than derived: the derived `clone_from` allocates anew,

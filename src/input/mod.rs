@@ -1425,7 +1425,10 @@ impl SimulationInput {
     /// NVT molecular dynamics of a single component with the Anchor
     /// potential, without the parts of the run that move or count point
     /// particles only, and restart from the `output.h5` of a molecular
-    /// run (a coordinate file holds no bonds).
+    /// run (a coordinate file holds no bonds). `Sampling.Clusters` reads
+    /// the cores, so it runs, its cut-offs checked as for the point
+    /// particles against the cut-off of the anchor potential: the reach
+    /// of the neighbor list of the cores.
     fn validate_sites(&self) -> Result<(), String> {
         if !self.has_sites() {
             return Ok(());

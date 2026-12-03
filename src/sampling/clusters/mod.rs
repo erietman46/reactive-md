@@ -5,7 +5,11 @@
 //! ([`graph`]) and adds the cluster sizes, the dimer fraction and the
 //! bonds to the `clusters` table, and the bond lengths of box 1 to the
 //! `cluster_bond_lengths` table ([`bond_lengths`]). The analysis only
-//! looks at the core positions, whatever the potential.
+//! looks at the core positions, whatever the potential, and reads them
+//! through [`ClusterSites`] ([`sites`]): the point particles of the boxes
+//! of an [`Ensemble`] (the [`Sampler`]), or the cores of the rigid
+//! molecules of a molecular run ([`sites::MoleculeCores`], which
+//! `crate::simulation::molecular` hands to [`Clusters::sample_box`]).
 //!
 //! In molecular dynamics the samples of box 1 can also go to a
 //! [`Correlator`]: the dimer lifetimes ([`lifetime`]) and the
@@ -21,6 +25,7 @@ pub mod diffusion;
 pub mod fraction;
 pub mod graph;
 pub mod lifetime;
+pub mod sites;
 pub mod states;
 pub mod union_find;
 
@@ -28,7 +33,7 @@ use crate::input::ClustersInput;
 use crate::io::table::Table;
 use crate::sampling::Sampler;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
-use crate::system::{Ensemble, System};
+use crate::system::Ensemble;
 use bond_lengths::BondLengths;
 use commitment::{Commitment, Events};
 use correlator::Correlator;
@@ -36,6 +41,7 @@ use diffusion::Diffusion;
 use fraction::FractionCorrelation;
 use graph::BondGraph;
 use lifetime::Lifetime;
+use sites::ClusterSites;
 use states::{Criterion, Snapshot};
 
 /// One sample of box 1 for the correlator: the classification and the
@@ -118,21 +124,21 @@ impl Dynamics {
         self.lifetime.is_some() || self.diffusion.is_some()
     }
 
-    /// Correlate box 1, `sys`, with its bond graph `graph` and dimer
-    /// fraction `dimer_fraction`, with the stored time origins, after
-    /// updating the committed states.
-    fn sample(&mut self, sys: &System, graph: &BondGraph, dimer_fraction: f64) {
+    /// Correlate box 1, read through `sites`, with its bond graph `graph`
+    /// and dimer fraction `dimer_fraction`, with the stored time origins,
+    /// after updating the committed states.
+    fn sample(&mut self, sites: &impl ClusterSites, graph: &BondGraph, dimer_fraction: f64) {
         assert_eq!(
-            sys.npart(),
+            sites.molecules(),
             self.commitments[0].committed().len(),
             "Clusters time correlations require a constant molecule count"
         );
         self.now.states.sample = self.samples;
         self.now.dimer_fraction = dimer_fraction;
         if self.classifies() {
-            self.classify(sys, graph);
+            self.classify(sites, graph);
         }
-        let spacing = sys.particles.spacing();
+        let spacing = sites.spacing();
         let Dynamics {
             correlator,
             now,
@@ -159,11 +165,11 @@ impl Dynamics {
         self.samples += 1;
     }
 
-    /// Label the molecules of `sys` by both criteria from `graph` and
+    /// Label the molecules of `sites` by both criteria from `graph` and
     /// commit them (counting the events of the stable states).
-    fn classify(&mut self, sys: &System, graph: &BondGraph) {
+    fn classify(&mut self, sites: &impl ClusterSites, graph: &BondGraph) {
         if self.diffusion.is_some() {
-            self.now.states.record_lattice(sys);
+            sites.diffusion_points(&mut self.now.states.lattice);
         }
         let (hard, stable) = (Criterion::Hard.index(), Criterion::StableStates.index());
         let labels = &mut self.now.states.labels;
@@ -226,17 +232,32 @@ impl Clusters {
     /// With time correlations but no `interval` (validation keeps them to
     /// molecular dynamics).
     pub fn new(ens: &Ensemble, input: &ClustersInput, interval: Option<f64>) -> Clusters {
+        Clusters::for_boxes(input, ens.nbox(), ens.systems[0].npart(), interval)
+    }
+
+    /// The sampler of `input` on `nbox` boxes, `molecules` molecules in
+    /// box 1, one sample every `interval` fs (see [`Clusters::new`]).
+    ///
+    /// # Panics
+    ///
+    /// With time correlations but no `interval`.
+    pub fn for_boxes(
+        input: &ClustersInput,
+        nbox: usize,
+        molecules: usize,
+        interval: Option<f64>,
+    ) -> Clusters {
         let cutoffs = input.cutoffs();
         let len = input.max_cluster_size + 4;
         let dynamics = input.time_correlations().then(|| {
             let interval = interval.expect("validation: time correlations need molecular dynamics");
-            Dynamics::new(input, ens.systems[0].npart(), interval)
+            Dynamics::new(input, molecules, interval)
         });
         let stable_states = dynamics.as_ref().is_some_and(Dynamics::classifies);
         Clusters {
             graph: BondGraph::new(cutoffs, stable_states),
             max_size: input.max_cluster_size,
-            blocks: (0..ens.nbox()).map(|_| Blocks::new(len)).collect(),
+            blocks: (0..nbox).map(|_| Blocks::new(len)).collect(),
             values: vec![0.0; len],
             bond_lengths: BondLengths::new(cutoffs.bond, input.bond_length_bins),
             dynamics,
@@ -291,6 +312,30 @@ impl Clusters {
             values
         })
     }
+
+    /// Sample box `b`, its molecules read through `sites`: the counts,
+    /// and for box 1 the bond lengths and the time correlations.
+    pub fn sample_box(&mut self, b: usize, sites: &mut impl ClusterSites) {
+        let lengths = (b == 0).then_some(&mut self.bond_lengths);
+        self.graph.build(sites, lengths);
+        let fraction = self.record_counts(b, sites.molecules());
+        if let Some(dynamics) = self.dynamics.as_mut().filter(|_| b == 0) {
+            dynamics.sample(sites, &self.graph, fraction);
+        }
+    }
+
+    /// Every table of the sampler: `clusters`, `cluster_bond_lengths` and
+    /// those of the time correlations that are on.
+    pub fn stage_tables(&self) -> Vec<(&'static str, Table)> {
+        let mut tables = vec![
+            ("clusters", self.table()),
+            ("cluster_bond_lengths", self.bond_lengths.table()),
+        ];
+        if let Some(dynamics) = &self.dynamics {
+            tables.extend(dynamics.tables());
+        }
+        tables
+    }
 }
 
 /// The fraction of the `molecules` bound in the `dimers`: `2 N_d / N`
@@ -305,26 +350,13 @@ fn dimer_fraction(dimers: f64, molecules: f64) -> f64 {
 
 impl Sampler for Clusters {
     fn sample(&mut self, ens: &mut Ensemble) {
-        for b in 0..ens.nbox() {
-            let lengths = (b == 0).then_some(&mut self.bond_lengths);
-            self.graph.build(&mut ens.systems[b], lengths);
-            let sys = &ens.systems[b];
-            let fraction = self.record_counts(b, sys.npart());
-            if let Some(dynamics) = self.dynamics.as_mut().filter(|_| b == 0) {
-                dynamics.sample(sys, &self.graph, fraction);
-            }
+        for (b, sys) in ens.systems.iter_mut().enumerate() {
+            self.sample_box(b, sys);
         }
     }
 
     fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
-        let mut tables = vec![
-            ("clusters", self.table()),
-            ("cluster_bond_lengths", self.bond_lengths.table()),
-        ];
-        if let Some(dynamics) = &self.dynamics {
-            tables.extend(dynamics.tables());
-        }
-        tables
+        self.stage_tables()
     }
 }
 

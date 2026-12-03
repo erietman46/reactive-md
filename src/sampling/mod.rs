@@ -59,15 +59,16 @@ pub trait Sampler {
 }
 
 /// A sampler, its frequency in the cycles of its stage and the number
-/// of times it sampled.
-struct Every<T> {
+/// of times it sampled (the samplers of [`Samplers`], and the clusters
+/// sampler of a run of rigid molecules).
+pub(crate) struct Every<T> {
     sampler: T,
     frequency: usize,
     samples: usize,
 }
 
 impl<T> Every<T> {
-    fn new(sampler: T, frequency: usize) -> Every<T> {
+    pub(crate) fn new(sampler: T, frequency: usize) -> Every<T> {
         Every {
             sampler,
             frequency,
@@ -75,10 +76,15 @@ impl<T> Every<T> {
         }
     }
 
+    /// Whether the sampler samples at cycle `cycle` of its stage.
+    pub(crate) fn is_due(&self, cycle: usize) -> bool {
+        cycle.is_multiple_of(self.frequency)
+    }
+
     /// The sampler when it samples at cycle `cycle` of its stage,
     /// counting the sample.
-    fn due(&mut self, cycle: usize) -> Option<&mut T> {
-        cycle.is_multiple_of(self.frequency).then(|| {
+    pub(crate) fn due(&mut self, cycle: usize) -> Option<&mut T> {
+        self.is_due(cycle).then(|| {
             self.samples += 1;
             &mut self.sampler
         })
@@ -86,7 +92,7 @@ impl<T> Every<T> {
 
     /// The sampler when it sampled at least once (a run stopped early
     /// can end a stage before a sampler's first sample).
-    fn sampled(&self) -> Option<&T> {
+    pub(crate) fn sampled(&self) -> Option<&T> {
         (self.samples > 0).then_some(&self.sampler)
     }
 }
@@ -113,13 +119,7 @@ impl Samplers {
         let sampling = &input.sampling;
         // The time step of the stage; validation keeps the time
         // correlations to molecular dynamics.
-        let dt = || {
-            let md = input.md();
-            match stage {
-                Stage::Equilibration => md.equilibration_dt(),
-                Stage::Production => md.time_step,
-            }
-        };
+        let dt = || stage.time_step(input.md());
         let mut add = |frequency: Option<usize>, make: &dyn Fn() -> Box<dyn Sampler>| {
             if let Some(frequency) = frequency.filter(|&f| f <= cycles) {
                 samplers.push(Every::new(make(), frequency));
@@ -171,9 +171,7 @@ impl Samplers {
 
     /// Whether a sampler samples at cycle `cycle` (1-based) of the stage.
     pub fn due(&self, cycle: usize) -> bool {
-        self.samplers
-            .iter()
-            .any(|every| cycle.is_multiple_of(every.frequency))
+        self.samplers.iter().any(|every| every.is_due(cycle))
     }
 
     /// Sample with every sampler due at cycle `cycle` (1-based) of the

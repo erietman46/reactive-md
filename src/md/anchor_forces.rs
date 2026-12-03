@@ -25,7 +25,11 @@
 //! the pass measures the net displacements (one pass over the cores)
 //! and rebuilds only once that bound reaches half the skin. A pass
 //! without a step in between (the energy of a state put back) adds
-//! nothing.
+//! nothing. Right after a pass the list holds every pair within its
+//! radius less twice that bound, at least `r_c`: the clusters sampler
+//! searches its bonds there ([`AnchorForces::list_reach`],
+//! [`AnchorForces::for_each_listed_pair`]) rather than keeping a list
+//! of its own.
 //!
 //! **Virials.** With `F_j = f_j,core + f_j,patch = -(f_core + f_patch)`
 //! the force of the pair on molecule `j`, the pass accumulates the core
@@ -183,6 +187,35 @@ impl AnchorForces {
     /// The virials of the last pass, which filled the forces of `store`.
     pub fn virials(&self, store: &MoleculeStore) -> Virials {
         Virials::of(self.core_virial, store, store.forces())
+    }
+
+    /// The distance within which the half list holds every pair of the
+    /// cores of `store`: the list radius less twice the drift bound, as
+    /// no core has moved further since the rebuild. 0 when the list was
+    /// not built for the current positions: no list (a box too small for
+    /// one), another molecule count, or a time step since the last pass.
+    pub fn list_reach(&self, store: &MoleculeStore) -> f64 {
+        let current =
+            self.list.valid && self.listed == store.len() && store.core_drift_since_forces() <= 0.0;
+        if current {
+            self.list.radius - 2.0 * self.drift_bound
+        } else {
+            0.0
+        }
+    }
+
+    /// Call `pair(i, j)` once for every pair of molecules in the half
+    /// list (none without a list); [`AnchorForces::list_reach`] says how
+    /// far it reaches.
+    pub fn for_each_listed_pair(&self, mut pair: impl FnMut(usize, usize)) {
+        if !self.list.valid {
+            return;
+        }
+        for i in 0..self.listed {
+            for &j in self.list.neighbors_of(i) {
+                pair(i, j as usize);
+            }
+        }
     }
 
     /// The potential energy and the virials of `store` from a pass over

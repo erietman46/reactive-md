@@ -19,7 +19,7 @@
 //! `P_site` (`crate::md::pressure`), the temperature of the `5 N - 3`
 //! degrees of freedom and its translational (`3 N - 3`) and rotational
 //! (`2 N`) parts. `pressure_Pa` is the molecular pressure, the
-//! Green-Kubo one; `site_pressure_Pa` agrees with it on average.
+//! Green-Kubo one; `site_pressure_Pa` equals it to rounding.
 //!
 //! **The start.** A fresh run places the cores uniformly in the box, at
 //! least [`MIN_CORE_DISTANCE`] sigma apart, with uniform orientations,
@@ -27,10 +27,11 @@
 //! reads the `final_state` of the `output.h5` of a run of rigid
 //! molecules: the cores with their images and velocities, the bond
 //! vectors and the patch velocities (`crate::io::output`), the random
-//! stream and the energy the thermostat removed. Either way the first
-//! force pass takes the multipliers of the velocity constraint from the
-//! continuous dynamics (`MoleculeStore::set_continuous_multipliers`), so
-//! the site pressure of the start is defined.
+//! stream and the energy the thermostat removed. The site pressure of
+//! every state, the start included, takes the constraint virial of the
+//! continuous dynamics at the stored positions and velocities
+//! (`MoleculeStore::constraint_virial`), after the thermostat when there
+//! is one: it equals the molecular pressure.
 //!
 //! **Sampling.** Besides the `averages` of each stage, the run samples
 //! the bonded clusters of `Sampling.Clusters` (`cluster-sampling.md`)
@@ -173,7 +174,6 @@ impl Molecular {
                 .init_velocities(state.temperature, &mut state.rng);
         }
         state.refresh_forces();
-        state.store.set_continuous_multipliers();
         state
     }
 

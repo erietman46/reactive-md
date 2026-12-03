@@ -14,7 +14,10 @@
 //! (2 K + tr W_site + tr W_constraint) / 3V` with all `5N - 3`.
 //!
 //! **Why they agree.** With `u = v_p - v_c`, `m_red = m_c m_p / m` and
-//! the COM `e = (m_p / m) d` from the core, the two differ by
+//! the COM `e = (m_p / m) d` from the core, the kinetic tensors differ
+//! by the rotation, `sum_i m_red u ⊗ u` (`2 K_rot` in the trace), and
+//! the virials by `W_site - W_mol = sum_i d ⊗ (m_c f_p - m_p f_c) / m`
+//! (`crate::md::anchor_forces`), so
 //!
 //! ```text
 //! (P_site - P_mol) V = sum_i [ m_red u ⊗ u + d ⊗ (m_c f_p - m_p f_c) / m - lambda d ⊗ d ]
@@ -27,24 +30,33 @@
 //! quantity, so the two tensors have the same mean and the same
 //! Green-Kubo integrals. Its trace vanishes at every instant: `d . u =
 //! 0` holds at all times, so its derivative `|u|^2 + d . du/dt` does, and
-//! that is the trace over `m_red`. That is the bond-length constraint
-//! solved for its multiplier, `lambda a^2 = m_red |u|^2 + d . (m_c f_p -
-//! m_p f_c) / m` ([`MoleculeStore::set_continuous_multipliers`]). With
-//! that multiplier the two scalar pressures are equal to rounding.
+//! that is the trace over `m_red`. In the virials,
 //!
-//! **The time level.** The pressure at the end of a step takes the
-//! multiplier of that step's velocity constraint, `lambda_velocity`,
-//! which acts on the bonds `d(t + dt)` (see `crate::md::rattle`). It is
-//! the multiplier above with the drift velocity `(d(t + dt) - d(t)) /
-//! dt` in place of `u(t + dt)`, an `O(dt)` difference of the rotational
-//! kinetic energy at each step whose mean vanishes to `O(dt^2)`: the
-//! scalar site pressure scatters about the molecular one by that much
-//! and agrees with it on average.
+//! ```text
+//! tr W_mol = tr W_site + tr W_constraint + 2 K_rot,
+//! ```
 //!
-//! **Which one.** The molecular pressure has no constraint force in it:
-//! it is exact at the end of the step, free of the stiff fluctuations
-//! of the multipliers, and the conventional molecular stress of the
-//! Green-Kubo viscosity. The site pressure checks it. Units: Kelvin /
+//! which is the bond-length constraint solved for its multiplier,
+//! `lambda |d|^2 = m_red |u|^2 + d . (m_c f_p - m_p f_c) / m`.
+//!
+//! **The time level.** The identity holds for the multiplier of the
+//! state the pressure is sampled in: its positions, velocities and
+//! forces. [`MoleculeStore::constraint_virial`] takes exactly that
+//! multiplier ([`MoleculeStore::continuous_multiplier`]), so the two
+//! scalar pressures are equal to rounding at every sample: at the end
+//! of a time step, after a velocity rescaling of the thermostat (which
+//! changes `|u|^2` but no force) and at the start of a run. The
+//! multiplier of a step's own velocity constraint, `lambda_velocity`,
+//! would not do: it is the multiplier above with the drift velocity
+//! `(d(t + dt) - d(t)) / dt` in place of `u(t + dt)` (see
+//! `crate::md::rattle`), an `O(dt)` difference of the rotational
+//! kinetic energy at each step (whose mean vanishes to `O(dt^2)`), and
+//! it is stale after a rescaling.
+//!
+//! **Which one.** The molecular pressure has no constraint force in it,
+//! and it is the conventional molecular stress of the Green-Kubo
+//! viscosity; the off-diagonal elements of the site pressure differ
+//! from it by the time derivative above. The site pressure checks it. Units: Kelvin /
 //! Angstrom^3.
 
 use super::anchor_forces::{Tensor, Virials, add_outer, trace};
@@ -130,38 +142,73 @@ impl MolecularPressure {
 mod tests {
     use super::*;
     use crate::md::AnchorForces;
-    use crate::md::molecule_testing::no2_fluid;
+    use crate::md::molecule_testing::{no2_fluid, random};
+    use crate::system::norm2;
 
-    /// The scalar pressures (molecular, site) of `store` and the force
-    /// pass `forces` that filled its forces.
-    fn scalars(store: &MoleculeStore, forces: &AnchorForces) -> (f64, f64) {
-        let pressure = MolecularPressure::of(store, &forces.virials(store));
-        (pressure.molecular_scalar(), pressure.site_scalar())
+    fn volume(store: &MoleculeStore) -> f64 {
+        store.length().iter().product()
+    }
+
+    /// For the state of `store` (forces filled by `forces`): `P_site -
+    /// P_mol` times `3V` and the defect `tr W_site + tr W_constraint + 2
+    /// K_rot - tr W_mol` of the virial identity, both over the magnitude
+    /// of the terms that cancel in them.
+    fn relative_deviations(store: &MoleculeStore, forces: &AnchorForces) -> (f64, f64) {
+        let virials = forces.virials(store);
+        let pressure = MolecularPressure::of(store, &virials);
+        let (molecular, site) = (trace(&virials.molecular), trace(&virials.site));
+        let constraint = trace(&store.constraint_virial());
+        let rotation = 2.0 * store.rotational_kinetic_energy();
+        let scale = molecular.abs() + site.abs() + constraint.abs() + 2.0 * store.kinetic_energy();
+        let pressures =
+            3.0 * volume(store) * (pressure.site_scalar() - pressure.molecular_scalar());
+        let identity = site + constraint + rotation - molecular;
+        (pressures.abs() / scale, identity.abs() / scale)
     }
 
     #[test]
-    fn the_pressures_are_equal_with_the_multipliers_of_the_continuous_dynamics() {
+    fn the_site_pressure_is_the_molecular_one_at_every_sample_of_nve_and_nvt() {
+        // 128 NO2 at rho* = 0.4: the fresh start, 300 NVE steps of 1 fs
+        // from 300 K, then 300 NVT steps towards 450 K with a short time
+        // constant, so the thermostat rescales the velocities noticeably
+        // after every step.
         let (mut store, mut forces) = no2_fluid(128, 0.4, 300.0, 7);
-        for _ in 0..50 {
+        let mut rng = random(11);
+        let mut worst = relative_deviations(&store, &forces);
+        let mut rescaled = 0.0_f64;
+        for step in 0..600 {
             store.rattle_step(1.0, &mut forces.force_field());
+            if step >= 300 {
+                let removed = store.svr_step(450.0, 20.0, 1.0, &mut rng);
+                rescaled = rescaled.max(removed.abs() / store.kinetic_energy());
+            }
+            let (pressures, identity) = relative_deviations(&store, &forces);
+            assert!(
+                pressures < 1e-12,
+                "step {step}: P_site - P_mol {pressures:e}"
+            );
+            assert!(
+                identity < 1e-12,
+                "step {step}: virial identity {identity:e}"
+            );
+            worst = (worst.0.max(pressures), worst.1.max(identity));
         }
-        store.set_continuous_multipliers();
-        let (molecular, site) = scalars(&store, &forces);
-        // The scale of the terms that cancel: the kinetic pressure.
-        let volume: f64 = store.length().iter().product();
-        let scale = 2.0 * store.kinetic_energy() / (3.0 * volume);
-        assert!(
-            (molecular - site).abs() < 1e-12 * scale,
-            "{molecular} vs {site} (scale {scale})"
+        eprintln!(
+            "largest relative |P_site - P_mol| {:.1e}, virial identity {:.1e}",
+            worst.0, worst.1
         );
+        assert!(rescaled > 1e-3, "the thermostat acted: {rescaled}");
     }
 
     #[test]
-    fn the_site_pressure_scatters_about_the_molecular_one_by_order_dt() {
-        // NVE of 128 NO2 at rho* = 0.4 over 1 ps: per step the site
-        // pressure (the multipliers of the step's end) less the molecular
-        // one. Its mean vanishes within the noise of the pressure, its
-        // spread halves with the time step.
+    fn the_multipliers_of_the_time_step_are_order_dt_off_the_stored_state() {
+        // NVE of 128 NO2 at rho* = 0.4 over 1 ps: per step the scalar
+        // pressure of the constraint virial `-sum lambda_velocity |d|^2`
+        // of the step's own multipliers less that of the stored state
+        // (the multipliers of the continuous dynamics). Its mean vanishes
+        // within the noise of the pressure, its spread halves with the
+        // time step: the step's multipliers would make the site pressure
+        // scatter about the molecular one by O(dt).
         let mut spreads = Vec::new();
         for dt in [1.0, 0.5] {
             let (mut store, mut forces) = no2_fluid(128, 0.4, 300.0, 13);
@@ -169,9 +216,16 @@ mod tests {
             let (mut differences, mut pressures) = (Vec::new(), Vec::new());
             for _ in 0..steps {
                 store.rattle_step(dt, &mut forces.force_field());
-                let (molecular, site) = scalars(&store, &forces);
-                differences.push(site - molecular);
-                pressures.push(molecular);
+                let step: f64 = store
+                    .bonds()
+                    .iter()
+                    .zip(store.lambda_velocity())
+                    .map(|(&d, &lambda)| -lambda * norm2(d))
+                    .sum();
+                let stored = trace(&store.constraint_virial());
+                differences.push((step - stored) / (3.0 * volume(&store)));
+                let pressure = MolecularPressure::of(&store, &forces.virials(&store));
+                pressures.push(pressure.molecular_scalar());
             }
             let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
             let spread = |x: &[f64]| {
@@ -180,7 +234,7 @@ mod tests {
             };
             let (bias, noise) = (mean(&differences), spread(&pressures));
             eprintln!(
-                "dt {dt} fs: mean P_site - P_mol {bias:.3e}, its spread {:.3e}, spread of P_mol {noise:.3e} K/A^3",
+                "dt {dt} fs: mean difference {bias:.3e}, its spread {:.3e}, spread of P_mol {noise:.3e} K/A^3",
                 spread(&differences)
             );
             assert!(bias.abs() < 1e-3 * noise, "{bias} vs {noise}");

@@ -373,10 +373,15 @@ of the COMs (the bonds fixed), and the site one (`site_pressure_Pa`),
 $P V = 2K/3 + (\operatorname{tr} W_\text{site} + \operatorname{tr}
 W_\text{constraint})/3$. Their tensors differ by the time derivative of
 $\sum_i m_\text{red}\, \mathbf d_i \otimes \mathbf u_i$, so they have
-the same mean and the same Green-Kubo integral; the site pressure takes
-the RATTLE multipliers of the end of the step and scatters about the
-molecular one by $O(\Delta t)$. The molecular pressure is the one to
-use. The `samples` and `averages` tables add the translational ($3N -
+the same mean and the same Green-Kubo integral. Their traces are equal
+at every instant, $\operatorname{tr} W_\text{mol} = \operatorname{tr}
+W_\text{site} + \operatorname{tr} W_\text{constraint} + 2K_\text{rot}$,
+when the constraint virial is that of the stored positions and
+velocities: the site pressure takes the multipliers of the continuous
+dynamics there (not the RATTLE multipliers of the step, which are
+$O(\Delta t)$ off), so the two scalar pressures agree to rounding at
+every sample, after the thermostat too. The molecular pressure is the
+one to use. The `samples` and `averages` tables add the translational ($3N -
 3$) and the rotational ($2N$) temperature; every energy and the virial
 are per molecule. The trajectory and the final coordinates hold the
 cores (the component name), then the patches (`X`); `output.h5` holds

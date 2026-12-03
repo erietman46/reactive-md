@@ -462,6 +462,14 @@ fn every_check_names_its_key() {
             r#"{ "Systems": [ { "HybridMC": { "Probability": -0.5, "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
             "Error HybridMC.Probability !!!",
         ),
+        (
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "FixedSteps": 0 } } ] }"#,
+            "Error HybridMC.FixedSteps !!! Must be at least 1",
+        ),
+        (
+            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "FixedSteps": 100, "MaximumSteps": 5 } } ] }"#,
+            "Error HybridMC !!! MaximumSteps or FixedSteps, not both",
+        ),
     ] {
         expect_error(&nvt_with(extra), needle);
     }
@@ -482,16 +490,13 @@ fn every_check_names_its_key() {
     settings(&nvt_with(
         r#"{ "Ensemble": "NPT", "Systems": [ { "Translation": { "MaximumDisplacement": 2.5 }, "VolumeChange": { "MaximumChange": 204.8 } } ] }"#,
     ));
-    // A block without its required step does not parse.
-    for missing in [
-        NVT.replace(r#"{ "MaximumDisplacement": 0.5 }"#, "{}"),
-        nvt_with(r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0 } } ] }"#),
-    ] {
-        assert!(
-            serde_json::from_str::<SimulationInput>(&missing).is_err(),
-            "{missing}"
-        );
-    }
+    // A block without its required step does not parse (a HybridMC
+    // block without a length runs the fixed 100 steps).
+    let missing = NVT.replace(r#"{ "MaximumDisplacement": 0.5 }"#, "{}");
+    assert!(
+        serde_json::from_str::<SimulationInput>(&missing).is_err(),
+        "{missing}"
+    );
 }
 
 #[test]
@@ -919,6 +924,32 @@ fn the_hybrid_move_runs_when_its_block_is_present() {
     expect_error(
         &md_with(hybrid),
         "Error HybridMC !!! Molecular dynamics runs no trial moves",
+    );
+}
+
+#[test]
+fn the_hybrid_trajectory_is_fixed_or_drawn_up_to_a_maximum() {
+    use crate::moves::hybrid_mc::TrajectoryLength;
+    let length = |block: &str| {
+        let input = nvt_with(&format!(
+            r#"{{ "Systems": [ {{ "HybridMC": {block} }} ] }}"#
+        ));
+        settings(&input).input.systems[0]
+            .hybrid_mc
+            .unwrap()
+            .length()
+    };
+    assert_eq!(
+        length(r#"{ "TimeStep": 1.0, "MaximumSteps": 5 }"#),
+        TrajectoryLength::UpTo(5)
+    );
+    assert_eq!(
+        length(r#"{ "TimeStep": 1.0, "FixedSteps": 30 }"#),
+        TrajectoryLength::Fixed(30)
+    );
+    assert_eq!(
+        length(r#"{ "TimeStep": 1.0 }"#),
+        TrajectoryLength::Fixed(100)
     );
 }
 

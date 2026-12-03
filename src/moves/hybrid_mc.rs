@@ -4,9 +4,12 @@
 //! displacement.
 //!
 //! The velocities of the box are drawn from the Boltzmann distribution
-//! at the run temperature (the centre-of-mass drift removed), then `1..=
-//! HybridMC.MaximumSteps` NVE velocity-Verlet time steps of
-//! `HybridMC.TimeStep` fs propagate the box, and the move is accepted
+//! at the run temperature (the centre-of-mass drift removed), then NVE
+//! velocity-Verlet time steps of `HybridMC.TimeStep` fs propagate the
+//! box - exactly `HybridMC.FixedSteps` of them (100 when neither length
+//! is given), or a number drawn uniformly from `1..=
+//! HybridMC.MaximumSteps` (the original mode, which the regression tests
+//! keep; [`TrajectoryLength`]) - and the move is accepted
 //! on the Boltzmann factor of the total (potential plus kinetic)
 //! energy change. The velocities are drawn fresh every trial, so the
 //! proposal is symmetric and the rule is plain Metropolis. A
@@ -17,10 +20,59 @@
 //! not change during the
 //! move, so the NPT and Gibbs acceptance factors reduce to the NVT
 //! one and the move runs in every ensemble.
+//!
+//! The rigid molecules have their own hybrid move, with the same
+//! trajectory lengths: `crate::moves::molecule_mc` (`hybrid.rs`).
+//!
+//! **HMC iteration time is not physical time.** The trajectories are a
+//! proposal: the velocities are redrawn every trial and a rejection
+//! throws the trajectory away, so neither the trial count nor the summed
+//! trajectory time measures time. Use the configurations of a hybrid
+//! chain to start physical molecular dynamics; never take reaction
+//! rates, diffusion or Green-Kubo transport from the chain itself.
 
 use crate::moves::accept::{accept, boltzmann_factor};
 use crate::random::select_int;
 use crate::system::Ensemble;
+use rand::RngExt;
+
+/// The time steps of a trial of a hybrid move without a set length:
+/// the fixed 100-step NVE trajectory of the roadmap.
+pub const DEFAULT_FIXED_STEPS: usize = 100;
+
+/// The number of time steps of a hybrid trial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrajectoryLength {
+    /// Exactly this many steps every trial (`FixedSteps`); no random
+    /// draw.
+    Fixed(usize),
+    /// A number drawn uniformly from `1..=maximum` every trial
+    /// (`MaximumSteps`, the original mode). The draw does not depend on
+    /// the state, so the proposal stays reversible.
+    UpTo(usize),
+}
+
+impl TrajectoryLength {
+    /// The length of a move that takes no step (no hybrid move).
+    pub const NONE: TrajectoryLength = TrajectoryLength::Fixed(0);
+
+    /// The number of time steps of the next trial: the fixed length, or
+    /// `1..=maximum` drawn uniformly (one draw; 0 for a maximum of 0).
+    pub fn draw<R: RngExt + ?Sized>(self, rng: &mut R) -> usize {
+        match self {
+            TrajectoryLength::Fixed(steps) => steps,
+            TrajectoryLength::UpTo(0) => 0,
+            TrajectoryLength::UpTo(maximum) => 1 + select_int(rng, maximum),
+        }
+    }
+
+    /// The largest number of steps of a trial.
+    pub fn maximum(self) -> usize {
+        match self {
+            TrajectoryLength::Fixed(steps) | TrajectoryLength::UpTo(steps) => steps,
+        }
+    }
+}
 
 /// The acceptance the hybrid time step adjusts towards: near the
 /// optimum 0.651 of hybrid Monte Carlo (Beskos et al., Bernoulli 19,
@@ -69,9 +121,9 @@ impl Ensemble {
     }
 
     /// One hybrid Monte Carlo/molecular dynamics trial move on box
-    /// `isys`: Boltzmann velocities for the whole box, `1..=nmax` NVE
-    /// time steps of `hybrid_mc.max_step` fs (the length drawn
-    /// uniformly), accepted on the total energy. An empty box has
+    /// `isys`: Boltzmann velocities for the whole box, the NVE time
+    /// steps of `hybrid_mc.max_step` fs that `hybrid_mc_length` gives,
+    /// accepted on the total energy. An empty box has
     /// nothing to propagate and is skipped without a trial. A rejection
     /// puts back the positions, the running energy and virial and, for a
     /// Kick potential, the coordination counts and the coordination
@@ -79,8 +131,8 @@ impl Ensemble {
     /// before may have left it stale). Either way the velocities end at
     /// zero: a Monte Carlo state has none.
     pub fn hybrid_mc(&mut self, isys: usize) {
-        let nmax = self.systems[isys].hybrid_mc_steps;
-        if nmax == 0 || self.systems[isys].npart() == 0 {
+        let length = self.systems[isys].hybrid_mc_length;
+        if length.maximum() == 0 || self.systems[isys].npart() == 0 {
             return;
         }
         let dt = self.systems[isys].hybrid_mc.max_step;
@@ -106,7 +158,7 @@ impl Ensemble {
         let vcoord = sys.vcoord;
         let h_old = sys.total_energy();
 
-        let steps = 1 + select_int(&mut self.rng, nmax);
+        let steps = length.draw(&mut self.rng);
         for _ in 0..steps {
             sys.nve_verlet_step(dt);
         }
@@ -134,7 +186,7 @@ impl Ensemble {
 
 #[cfg(test)]
 mod tests {
-    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE};
+    use super::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE, TrajectoryLength};
     use crate::system::Component;
     use crate::system::testing::{assert_pair_distribution, check_running_state, ensemble, lj};
 
@@ -159,7 +211,7 @@ mod tests {
         // only rebuild when a particle drifted through the skin.
         let mut s = ensemble(&[lj()], &[&[256]], 12.0, 1.0, 3);
         s.systems[0].hybrid_mc = crate::moves::TrialMove::new(1.0, 1.0);
-        s.systems[0].hybrid_mc_steps = 1;
+        s.systems[0].hybrid_mc_length = TrajectoryLength::UpTo(1);
         s.hybrid_mc(0);
         let radius = s.systems[0].verlet.radius;
         for _ in 0..20 {
@@ -245,7 +297,7 @@ mod tests {
         for start in [1000.0, 1.0] {
             let mut s = ensemble(&[lj()], &[&[60]], 14.0, 1.0, 3);
             s.systems[0].hybrid_mc.max_step = start;
-            s.systems[0].hybrid_mc_steps = 3;
+            s.systems[0].hybrid_mc_length = TrajectoryLength::UpTo(3);
             // Up by at most 1 / 0.65 per window, so 80 windows.
             for _ in 0..80 {
                 for _ in 0..=HYBRID_MIN_TRIALS {
@@ -288,7 +340,7 @@ mod tests {
             .set_position([1.9, 1.0, 1.0]);
         s.systems[0].reset_energy();
         s.systems[0].hybrid_mc.max_step = 100.0;
-        s.systems[0].hybrid_mc_steps = 1;
+        s.systems[0].hybrid_mc_length = TrajectoryLength::UpTo(1);
         // The particles without their forces: the trial computed forces.
         let before = s.systems[0].particles.to_vec();
         let (etotal, vtotal) = (s.systems[0].etotal, s.systems[0].vtotal);
@@ -315,7 +367,7 @@ mod tests {
         use crate::system::testing::kick_morse;
         let mut s = ensemble(&[kick_morse(300.0)], &[&[60]], 14.0, 300.0, 3);
         s.systems[0].hybrid_mc.max_step = 60.0;
-        s.systems[0].hybrid_mc_steps = 3;
+        s.systems[0].hybrid_mc_length = TrajectoryLength::UpTo(3);
         for _ in 0..200 {
             s.systems[0].vcoord = 1.0e9;
             s.hybrid_mc(0);
@@ -337,7 +389,7 @@ mod tests {
         for (name, component, temp) in supported_potentials() {
             let mut s = ensemble(&[component], &[&[60]], 14.0, temp, 3);
             s.systems[0].hybrid_mc.max_step = 0.5;
-            s.systems[0].hybrid_mc_steps = 3;
+            s.systems[0].hybrid_mc_length = TrajectoryLength::UpTo(3);
             for _ in 0..500 {
                 s.hybrid_mc(0);
             }
@@ -348,6 +400,42 @@ mod tests {
             );
             check_running_state(&s, 1e-7, name);
         }
+    }
+
+    #[test]
+    fn a_fixed_length_draws_nothing_and_a_maximum_draws_every_length() {
+        use crate::random::Generator;
+        let mut rng = Generator::new(crate::input::RandomGenerator::Mt19937, 3);
+        let untouched = rng.clone();
+        for _ in 0..10 {
+            assert_eq!(TrajectoryLength::Fixed(100).draw(&mut rng), 100);
+        }
+        assert_eq!(rng.state(), untouched.state());
+        assert_eq!(TrajectoryLength::UpTo(0).draw(&mut rng), 0);
+        let mut seen = [0u32; 5];
+        for _ in 0..5000 {
+            let steps = TrajectoryLength::UpTo(5).draw(&mut rng);
+            assert!((1..=5).contains(&steps), "{steps}");
+            seen[steps - 1] += 1;
+        }
+        assert!(seen.iter().all(|&n| (850..1150).contains(&n)), "{seen:?}");
+        assert_eq!(TrajectoryLength::UpTo(7).maximum(), 7);
+        assert_eq!(TrajectoryLength::NONE.maximum(), 0);
+    }
+
+    #[test]
+    fn a_fixed_length_keeps_the_running_state_exact() {
+        // Ten steps every trial: the same acceptance bookkeeping and
+        // rollback as the drawn lengths.
+        let mut s = ensemble(&[lj()], &[&[60]], 14.0, 1.0, 3);
+        s.systems[0].hybrid_mc.max_step = 10.0;
+        s.systems[0].hybrid_mc_length = TrajectoryLength::Fixed(10);
+        for _ in 0..300 {
+            s.hybrid_mc(0);
+        }
+        let m = s.systems[0].hybrid_mc;
+        assert!(m.accepted > 30 && m.accepted < m.attempted, "{m:?}");
+        check_running_state(&s, 1e-7, "fixed length");
     }
 
     #[test]
@@ -362,7 +450,7 @@ mod tests {
             390_000,
             |s| {
                 s.systems[0].hybrid_mc.max_step = 100.0;
-                s.systems[0].hybrid_mc_steps = 2;
+                s.systems[0].hybrid_mc_length = TrajectoryLength::UpTo(2);
             },
             |s| s.hybrid_mc(0),
         );

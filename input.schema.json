@@ -544,9 +544,21 @@
       "description": "The hybrid Monte Carlo/molecular dynamics move of a box.",
       "type": "object",
       "properties": {
+        "FixedSteps": {
+          "description": "The number of time steps of every trial. Absent (and without\n`MaximumSteps`): 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "MaximumSteps": {
-          "description": "The maximum number of time steps: the move draws its length\nuniformly from 1..=this.",
-          "type": "integer",
+          "description": "The maximum number of time steps: the move draws its length\nuniformly from 1..=this (the original mode). Not with\n`FixedSteps`.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint",
           "minimum": 0
         },
@@ -564,8 +576,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "TimeStep",
-        "MaximumSteps"
+        "TimeStep"
       ]
     },
     "KickMethod": {
@@ -1430,7 +1441,7 @@
           "format": "double"
         },
         "HybridMC": {
-          "description": "The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,\nevery ensemble): Boltzmann velocities for the whole box, then\n1..=`MaximumSteps` NVE time steps of `TimeStep` fs, accepted on\nthe total energy.",
+          "description": "The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,\nevery ensemble; rigid molecules: NVT): Boltzmann velocities for\nthe whole box, then `FixedSteps` (default 100) or 1..=`MaximumSteps`\nNVE time steps of `TimeStep` fs, accepted on the total energy.",
           "anyOf": [
             {
               "$ref": "#/$defs/HybridMcInput"

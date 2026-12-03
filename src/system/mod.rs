@@ -37,6 +37,7 @@ pub(crate) use simulation_box::{drift_lattice, from_lattice, lattice_spacing, to
 
 use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
+use crate::moves::hybrid_mc::TrajectoryLength;
 use crate::neighbors::{VerletList, WalkLevel};
 use crate::potentials::{ForceField, PairRef, PairTable};
 
@@ -106,9 +107,9 @@ pub struct System {
     /// (adjusted towards 65% acceptance in the equilibration cycles),
     /// and its acceptance counts.
     pub hybrid_mc: TrialMove,
-    /// The maximum number of time steps of the hybrid move: the move
-    /// draws its length uniformly from `1..=this`.
-    pub hybrid_mc_steps: usize,
+    /// The number of time steps of a trial of the hybrid move (fixed,
+    /// or drawn uniformly from `1..=maximum`).
+    pub hybrid_mc_length: TrajectoryLength,
     /// The volume change of this box (NPT): the weight, the maximum
     /// change in Angstrom^3 and the acceptance counts.
     pub volume_change: TrialMove,
@@ -155,7 +156,7 @@ impl System {
             translation: TrialMove::new(1.0, 0.5),
             regrow: TrialMove::new(0.0, 0.0),
             hybrid_mc: TrialMove::new(0.0, 0.0),
-            hybrid_mc_steps: 0,
+            hybrid_mc_length: TrajectoryLength::NONE,
             volume_change: TrialMove::new(0.0, 0.0),
         }
     }

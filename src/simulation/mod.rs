@@ -35,6 +35,7 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, check_final_coordinates, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
+use crate::moves::hybrid_mc::TrajectoryLength;
 use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::Samplers;
@@ -73,7 +74,7 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             s.hybrid_mc.map_or(0.0, |h| h.probability),
             s.hybrid_mc.map_or(0.0, |h| h.time_step),
         );
-        sys.hybrid_mc_steps = s.hybrid_mc.map_or(0, |h| h.maximum_steps);
+        sys.hybrid_mc_length = s.hybrid_mc.map_or(TrajectoryLength::NONE, |h| h.length());
         sys.volume_change = TrialMove::new(
             s.volume_change.map_or(0.0, |v| v.probability),
             s.volume_change.map_or(0.0, |v| v.maximum_change),

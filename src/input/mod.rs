@@ -21,6 +21,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::md::SiteModel;
+use crate::moves::hybrid_mc::{DEFAULT_FIXED_STEPS, TrajectoryLength};
 use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
 use crate::potentials::{Anchor, ForceField, Kick};
@@ -899,9 +900,9 @@ pub struct SystemInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regrow: Option<WeightInput>,
     /// The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,
-    /// every ensemble): Boltzmann velocities for the whole box, then
-    /// 1..=`MaximumSteps` NVE time steps of `TimeStep` fs, accepted on
-    /// the total energy.
+    /// every ensemble; rigid molecules: NVT): Boltzmann velocities for
+    /// the whole box, then `FixedSteps` (default 100) or 1..=`MaximumSteps`
+    /// NVE time steps of `TimeStep` fs, accepted on the total energy.
     #[serde(default, rename = "HybridMC", skip_serializing_if = "Option::is_none")]
     pub hybrid_mc: Option<HybridMcInput>,
     /// The volume change of this box (NPT only).
@@ -1016,8 +1017,26 @@ pub struct HybridMcInput {
     /// towards 65% acceptance during the equilibration cycles.
     pub time_step: f64,
     /// The maximum number of time steps: the move draws its length
-    /// uniformly from 1..=this.
-    pub maximum_steps: usize,
+    /// uniformly from 1..=this (the original mode). Not with
+    /// `FixedSteps`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_steps: Option<usize>,
+    /// The number of time steps of every trial. Absent (and without
+    /// `MaximumSteps`): 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_steps: Option<usize>,
+}
+
+impl HybridMcInput {
+    /// The trajectory length: `FixedSteps`, `MaximumSteps`, or the fixed
+    /// 100 steps.
+    pub fn length(&self) -> TrajectoryLength {
+        match (self.fixed_steps, self.maximum_steps) {
+            (Some(steps), _) => TrajectoryLength::Fixed(steps),
+            (None, Some(maximum)) => TrajectoryLength::UpTo(maximum),
+            (None, None) => TrajectoryLength::Fixed(DEFAULT_FIXED_STEPS),
+        }
+    }
 }
 
 /// A volume change (of one box, or between the two Gibbs boxes).
@@ -1781,7 +1800,15 @@ impl SimulationInput {
         if let Some(h) = sys.hybrid_mc {
             non_negative(&[("HybridMC.Probability", h.probability)])?;
             positive("HybridMC.TimeStep", h.time_step)?;
-            at_least("HybridMC.MaximumSteps", h.maximum_steps, 1)?;
+            if h.maximum_steps.is_some() && h.fixed_steps.is_some() {
+                return Err("Error HybridMC !!! MaximumSteps or FixedSteps, not both".to_string());
+            }
+            if let Some(maximum) = h.maximum_steps {
+                at_least("HybridMC.MaximumSteps", maximum, 1)?;
+            }
+            if let Some(steps) = h.fixed_steps {
+                at_least("HybridMC.FixedSteps", steps, 1)?;
+            }
         }
         if let Some(v) = sys.volume_change {
             if kind != EnsembleKind::Npt {

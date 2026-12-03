@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Gather the replicas of an MD campaign (roadmap task 8) into summary tables.
+"""Gather the replicas of campaign B (make_inputs.py) into summary tables.
 
-    python3 collect.py /scratch/$USER/no2-runs/task08-nvt-clusters
+    python3 collect.py /scratch/$USER/no2-runs/campaign-B
 
 Reads every run directory <root>/N<size>/<series>_r<replica>/
 (input.json, stdout.txt, the production CSV tables, traject.xyz and
-coordnew.xyz), reduces each run to one row of numbers, groups the runs
+coordnew.xyz; the Monte Carlo starts in <root>/mc/ are not read),
+reduces each run to one row of numbers, groups the runs
 by (size, series, time step) and prints the mean and the standard
 error over the completed replicas (std / sqrt(n)): one table for the
-integration checks, one for the clusters. Task 8's series are mainA
-(production 0-300 tau), mainB (300-1200 tau, continuing mainA) and
-control (0-300 tau at half the step); then a time-step control table per
-size compares control with mainA, the same window. A run that blew up (status
+integration checks, one for the clusters. The series are mainA (NVE,
+the production step) and control (NVE, half the step, the same start
+and seed); a time-step control table per size compares control with
+mainA, the same window. A run that blew up (status
 "failed": the conserved energy left its start by more than kT per
 molecule) counts as unstable, with the time it reached. Writes
 
@@ -355,7 +356,7 @@ def control_table(runs):
 
 def print_control(rows):
     print(
-        "\nTime-step control: control (half the step) against mainA, production 0-300 tau;"
+        "\nTime-step control: control (half the step) against mainA, the same production window;"
         " z = difference / combined standard error, agree = |z| <= 2"
     )
     head = ["N", "observable", "mainA", "control", "difference", "z", "agree", "note"]

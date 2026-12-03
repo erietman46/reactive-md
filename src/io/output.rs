@@ -34,7 +34,9 @@
 //! equilibration
 //!   samples                 one 1-D dataset per column, one value per row
 //!   averages widom radial radial_long density_histogram diffusion kick_states
-//!   kick_lifetime kick_diffusion nemd_profile nemd
+//!   kick_lifetime kick_diffusion clusters cluster_bond_lengths
+//!   cluster_lifetime cluster_events cluster_diffusion
+//!   cluster_fraction_correlation nemd_profile nemd
 //!                           one 1-D dataset per column
 //!   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A
 //!                           box_z_A, particles; per particle of every frame: x_A

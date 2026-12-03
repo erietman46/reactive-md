@@ -1,0 +1,184 @@
+# Bonded clusters: counts, bond lengths, lifetimes, events, relaxation
+
+The `Sampling.Clusters` block finds the bonded clusters of every box at
+every sample. Two molecules are bonded when their cores lie closer than
+`BondCutoff` (minimum image); the connected components of the bonds are
+the clusters: a monomer is a cluster of one, a dimer (N2O4 for
+`2 NO2 <-> N2O4`) a cluster of two. The criterion looks only at the core
+positions, so the sampler works with any potential. From the clusters it
+samples
+
+1. the cluster-size counts, the dimer fraction and the bonds of every box
+   (every run: Monte Carlo, molecular dynamics, NEMD), table `clusters`;
+2. the bond-length distribution of box 1, table `cluster_bond_lengths`;
+3. in molecular dynamics, for box 1: the dimer lifetime correlation
+   functions (`cluster_lifetime`), the committed association and
+   dissociation events (`cluster_events`), the state-gated mean squared
+   displacements of monomers and dimers (`cluster_diffusion`) and the
+   relaxation of the dimer fraction (`cluster_fraction_correlation`).
+
+The code lives in `src/sampling/clusters/`. The time correlations follow
+lionanalysis (M. Hellström, `TResidenceTime`, `TResidenceTimeSSP`, `TMSD`
+with membership escapes), computed on the fly.
+
+## Input
+
+```json
+"Clusters": {
+  "Frequency": 1,
+  "BondCutoff": 2.6089,
+  "MaxClusterSize": 4,
+  "BondLengthBins": 100,
+  "DimerCutoff": 2.6089,
+  "MonomerCutoff": 3.1307,
+  "Lifetime": true,
+  "Diffusion": false,
+  "FractionCorrelation": true,
+  "Correlator": "OrderN",
+  "OrderNBlocks": 10,
+  "OrderNBlockElements": 10,
+  "MaxLag": 1000,
+  "OriginInterval": 10
+}
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `Frequency` | 1 | sample every N cycles (time steps); the shortest lag |
+| `BondCutoff` | 2.6089 | a core-core distance below this (Angstrom) is a bond: 0.70 sigma of NO2 |
+| `MaxClusterSize` | 4 | the largest size counted on its own, the larger clusters with it (at least 3) |
+| `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
+| `DimerCutoff` | `BondCutoff` | stable states: a bond shorter than this is a stable dimer |
+| `MonomerCutoff` | 1.2 `BondCutoff` | stable states: no neighbor within this is a stable monomer |
+| `Lifetime` | false | `cluster_lifetime` and `cluster_events` (molecular dynamics) |
+| `Diffusion` | false | `cluster_diffusion` (molecular dynamics without `Nemd`) |
+| `FractionCorrelation` | false | `cluster_fraction_correlation` (molecular dynamics) |
+| `Correlator` | `OrderN` | the time origins and lags of the time correlations: `OrderN` or `Linear` |
+| `OrderNBlocks`, `OrderNBlockElements` | 10, 10 | `OrderN`: lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, spaced logarithmically |
+| `MaxLag`, `OriginInterval` | 1000, 10 | `Linear`: every lag from 1 to `MaxLag` samples, a time origin every `OriginInterval` samples |
+
+`BondCutoff` and, when a time correlation uses them, `MonomerCutoff` must
+lie within the largest pair cut-off: the bonds are searched in the pair
+list the moves keep (no list of its own), about ten neighbors per molecule
+in a liquid. `DimerCutoff` must lie below `MonomerCutoff`. The defaults of
+the stable states are starting points: set them from the bond-length
+histogram and the free energy along the bond, `DimerCutoff` where the
+dimer well ends and `MonomerCutoff` past the barrier.
+
+## 1. Clusters
+
+One walk over the pairs of the pair list finds every bond `R < BondCutoff`
+(a pair exactly at the cut-off is not bonded). Each bond joins the sets of
+its two molecules in a union-find (union by size, full path compression),
+so the clusters cost O(N) per sample; the buffers are kept from sample to
+sample, so the search allocates nothing once the first sample has sized
+them.
+
+The `clusters` table holds per box the block-averaged mean and standard
+error (`src/sampling/blocks.rs`) of
+
+| Column | Meaning |
+|--------|---------|
+| `molecules` | the molecules `N` |
+| `clusters_of_1` ... `clusters_of_<max>_or_more` | the clusters per size: monomers, dimers, trimers, ..., the last also counting the larger ones |
+| `dimer_fraction` | `f_d = 2 N_d / N`, `N_d` the clusters of two, from the summed counts |
+| `overbonded_molecules` | the molecules with more than one bonded neighbor (every cluster of three or more holds at least one) |
+| `bonds` | the bonds |
+| `mean_bond_length_A` | the summed bond lengths over the summed bonds (NaN without a bond) |
+
+## 2. Bond lengths
+
+`cluster_bond_lengths` holds one row per bin of box 1: `r_A` (the bin
+centre), `bonds` (counted over the stage) and `probability_density_per_A`
+(normalized to 1 over `[0, BondCutoff)`). For NO2 at 298.15 K the target
+mean bond length is 2.4136 A, to compare with `mean_bond_length_A`.
+
+## 3. Time correlations (molecular dynamics, box 1)
+
+### Classification
+
+Every molecule is labelled by two criteria:
+
+| Criterion | Dimer | Monomer | Neither |
+|-----------|-------|---------|---------|
+| hard | a cluster of two (exactly one bonded neighbor, which has only it) | a cluster of one | a cluster of three or more |
+| stable states | exactly one neighbor within `MonomerCutoff`, which has only it, closer than `DimerCutoff` | no neighbor within `MonomerCutoff` | `unassigned`: the window between the two states |
+
+A molecule commits to a state when it enters one. By the stable states it
+keeps its last stable state while it passes through the window, so a bond
+that stretches into the window and comes back (a rapid recrossing) is no
+event; by the hard cut-off every change of label is a change of state.
+Every molecule keeps the sample `since_i` at which its committed state
+last changed: "in the same state throughout `[t0, t]`" is `since_i <= t0`,
+an end-point test the order-n correlator can use without the samples in
+between. `Frequency` must resolve the shortest event that should break a
+state.
+
+### Lifetimes: `cluster_lifetime`
+
+The lifetime is the integral of a correlation function that decays from 1
+to 0, usually from a fit to one or two decaying exponentials; the lags are
+therefore spaced logarithmically by default (the order-n algorithm of
+`src/sampling/emd/order_n.rs`). A molecule in a dimer at the time origin
+`t0` stores its partner `p`.
+
+| Column | Function | lionanalysis |
+|--------|----------|--------------|
+| `hard_intermittent` | `<h(t0) h(t)> / <h(t0)>`, `h = 1` while the molecule is in a hard dimer with `p` | `TResidenceTime` |
+| `hard_continuous` | as above, and `h = 1` at every sample in between | `TResidenceTime`, `NewMemberEscape1 -1 0 -1 VR` |
+| `stable_states` | a stable dimer at `t0` that has not reached another stable state by `t` | `TResidenceTimeSSP` with absorbing products |
+
+`Linear` correlates every sample with every open origin, at a cost of
+`MaxLag / OriginInterval` origins per sample; it is there to check
+`OrderN` against.
+
+### Events: `cluster_events`
+
+A committed pair is two molecules committed (by the stable states) to each
+other. A pair that becomes committed associates; a committed pair that one
+of the two leaves (for a stable monomer or another partner) dissociates.
+Each event is counted once per pair, and a molecule's first commitment,
+where the run starts observing it, is no event. The table holds one row:
+
+| Column | Meaning |
+|--------|---------|
+| `time_fs` | the time from the first sample to the last |
+| `associations`, `dissociations` | the events |
+| `association_rate_per_ps`, `dissociation_rate_per_ps` | the events per ps in box 1 |
+| `committed_dimers` | the mean number of committed pairs |
+| `dimer_lifetime_fs` | the time spent in committed pairs per dissociation: the mean lifetime of a stable dimer, `1 / k_d` |
+
+### State-gated diffusion: `cluster_diffusion`
+
+As lionanalysis' `TMSD` with `OldMemberEscape1 0 0 0 UR` and
+`NewMemberEscape1 -1 0 -1 UR`: a molecule contributes to lag `t` only when
+it was in the state at `t0` and stayed in it up to `t0 + t`; afterwards it
+drops out of that origin (it is not counted as zero).
+
+- Monomers: `|r_i(t) - r_i(t0)|^2` of the unwrapped lattice points (the
+  image count above the 64-bit lattice point, in `i128`): the displacement
+  is exact until its one conversion to Angstrom.
+- Dimers: the centre of mass `r_i + (r_p - r_i)/2` (minimum image of the
+  bond, so a dimer across the boundary is whole), counted once per pair,
+  while the same pair stays a dimer.
+
+Per criterion (`hard`, `stable`) the table holds
+`<criterion>_msd_monomer_A2`, `<criterion>_monomers` (the contributors per
+time origin), and the same for dimers. The diffusion coefficient is
+`slope / 6` in the diffusive regime. At lags beyond the lifetime of a state
+only its long-lived members remain, so the tail is biased towards them;
+the contributor columns show where the statistics run out.
+
+### Relaxation of the dimer fraction: `cluster_fraction_correlation`
+
+`C_f(t) = <df(0) df(t)> / <df^2>`, `df = f_d - <f_d>` with the hard dimer
+fraction `f_d = 2 N_d / N` and its mean over the stage. The mean is not
+known while sampling, so every lag keeps the sums of `f(t0)`,
+`f(t0 + t)` and their product, and the end of the stage expands the
+product of the deviations with the final mean. One row per lag:
+`time_fs`, `correlations` (the time origins), `dimer_fraction_correlation`
+(`C_f`) and `relaxation_time_fs`, the running trapezoidal integral
+`tau_r(t) = int_0^t C_f` from `C_f(0) = 1`; its plateau is the relaxation
+time. Near equilibrium, with `d[N2O4]/dt = k_a [NO2]^2 - k_d [N2O4]`, the
+fraction relaxes as `exp(-t / tau_r)` with `1 / tau_r = k_d + 4 k_a
+[NO2]_eq`.

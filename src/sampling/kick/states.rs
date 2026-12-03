@@ -5,32 +5,16 @@
 use super::KickMethod;
 use crate::coordination::CoordinationPenalty;
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
+use crate::sampling::clusters::states::{Cutoffs, MONOMER, Within, pair_label};
 use crate::system::{System, fixed_distance2};
-
-/// The label of a monomer (a dimer's label is its partner).
-pub const MONOMER: u32 = u32::MAX;
-/// The label of a particle in neither state.
-pub const NEITHER: u32 = u32::MAX - 1;
-
-/// The distances of the classification in Angstrom.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Cutoffs {
-    /// Hard: the dividing distance of a bond.
-    pub bond: f64,
-    /// StableStates: a bond shorter than this is a stable dimer.
-    pub dimer: f64,
-    /// StableStates: no neighbor within this is a stable monomer.
-    pub monomer: f64,
-}
 
 /// The neighbors of every particle of one configuration.
 pub struct Neighbors {
-    /// Per particle: the neighbors within the bond cut-off and the last
-    /// one found (the only one when there is one).
-    bond: Vec<(u32, u32)>,
+    /// Per particle: the neighbors within the bond cut-off.
+    bond: Vec<Within>,
     /// The same within the monomer cut-off, and the squared distance to
-    /// that neighbor.
-    monomer: Vec<(u32, u32)>,
+    /// the last one found.
+    monomer: Vec<Within>,
     monomer_r2: Vec<f64>,
     /// The neighbor of the largest switch and that switch (0 without
     /// one).
@@ -48,8 +32,8 @@ impl Neighbors {
         let sys = &*sys;
         let n = sys.npart();
         let mut nb = Neighbors {
-            bond: vec![(0, 0); n],
-            monomer: vec![(0, 0); n],
+            bond: vec![Within::default(); n],
+            monomer: vec![Within::default(); n],
             monomer_r2: vec![f64::INFINITY; n],
             strongest: vec![(MONOMER, 0.0); n],
         };
@@ -65,10 +49,10 @@ impl Neighbors {
                 let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
                 for (a, b) in [(i, j), (j, i)] {
                     if r2 < bond2 {
-                        nb.bond[a] = (nb.bond[a].0 + 1, b as u32);
+                        nb.bond[a].add(b);
                     }
                     if r2 < monomer2 {
-                        nb.monomer[a] = (nb.monomer[a].0 + 1, b as u32);
+                        nb.monomer[a].add(b);
                         nb.monomer_r2[a] = r2;
                     }
                     if let Some(pen) = switch {
@@ -84,38 +68,20 @@ impl Neighbors {
     }
 
     /// The label of every particle by `method`: the partner of a dimer,
-    /// [`MONOMER`] or [`NEITHER`]. Coordination: the neighbor of the
-    /// largest switch, [`MONOMER`] without one.
+    /// [`MONOMER`] or `NEITHER` ([`pair_label`]). Coordination: the
+    /// neighbor of the largest switch, [`MONOMER`] without one.
     pub fn labels(&self, method: KickMethod, cutoffs: Cutoffs) -> Vec<u32> {
         let dimer2 = cutoffs.dimer.powi(2);
-        // A dimer: exactly one neighbor, which has only this particle.
-        let label = |within: &[(u32, u32)], i: usize, close: bool| match within[i] {
-            (0, _) => MONOMER,
-            (1, j) if within[j as usize].0 == 1 && close => j,
-            _ => NEITHER,
-        };
         (0..self.bond.len())
             .map(|i| match method {
-                KickMethod::Hard => label(&self.bond, i, true),
-                KickMethod::StableStates => label(&self.monomer, i, self.monomer_r2[i] < dimer2),
+                KickMethod::Hard => pair_label(&self.bond, i, true),
+                KickMethod::StableStates => {
+                    pair_label(&self.monomer, i, self.monomer_r2[i] < dimer2)
+                }
                 KickMethod::Coordination => self.strongest[i].0,
             })
             .collect()
     }
-}
-
-/// The monomers, dimers and particles in neither state of the Hard or
-/// StableStates `labels`.
-pub fn counts(labels: &[u32]) -> [f64; 3] {
-    let mut counts = [0.0; 3];
-    for &label in labels {
-        match label {
-            MONOMER => counts[0] += 1.0,
-            NEITHER => counts[2] += 1.0,
-            _ => counts[1] += 0.5,
-        }
-    }
-    counts
 }
 
 /// The Coordination counts of `sys` from the committed coordination numbers
@@ -141,6 +107,7 @@ pub fn coordination_counts(sys: &System) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sampling::clusters::states::{NEITHER, counts};
     use crate::system::testing::{ensemble, kick_morse};
 
     /// The test Kick potential (`r_b` 1.7, `r_h` 2.6, switch 1.8 to

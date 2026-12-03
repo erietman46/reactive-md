@@ -22,9 +22,9 @@ pub use forcefield::{ForceFieldInput, Parameters};
 use crate::io::coords::FileFormat;
 use crate::neighbors::WalkLevel;
 use crate::potentials::{ForceField, Kick};
+use crate::sampling::clusters::correlator::CorrelatorKind;
+use crate::sampling::clusters::states::Cutoffs;
 use crate::sampling::kick::KickMethod;
-use crate::sampling::kick::correlator::KickCorrelator;
-use crate::sampling::kick::states::Cutoffs;
 use crate::sampling::nemd::NemdDrive;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
@@ -344,10 +344,162 @@ pub struct SamplingInput {
     /// `kick_states` table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kick_states: Option<KickStatesInput>,
+    /// The bonded clusters of every box (the `clusters` and
+    /// `cluster_bond_lengths` tables), whatever the potential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clusters: Option<ClustersInput>,
 }
 
 fn thousand() -> usize {
     1000
+}
+
+fn four() -> usize {
+    4
+}
+
+fn hundred() -> usize {
+    100
+}
+
+/// The bond cut-off of NO2 in Angstrom: 0.70 sigma of its core.
+fn no2_bond_cutoff() -> f64 {
+    2.6089
+}
+
+/// The default `MonomerCutoff` over the `BondCutoff`: a bond has to
+/// stretch 20% past the cut-off before its molecules count as stable
+/// monomers.
+const MONOMER_CUTOFF_RATIO: f64 = 1.2;
+
+/// The clusters sampler (`cluster-sampling.md`).
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct ClustersInput {
+    /// One sample every this many cycles of each stage. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+    /// Two molecules whose cores lie closer than this (Angstrom) are
+    /// bonded. At most the largest pair cut-off. Default 2.6089 (0.70
+    /// sigma of NO2).
+    #[serde(default = "no2_bond_cutoff")]
+    pub bond_cutoff: f64,
+    /// The largest cluster size counted on its own; larger clusters count
+    /// with it (at least 3, so that the dimers stay apart). Default 4.
+    #[serde(default = "four")]
+    pub max_cluster_size: usize,
+    /// The bins of the bond-length histogram of box 1 over `[0,
+    /// BondCutoff)`. Default 100.
+    #[serde(default = "hundred")]
+    pub bond_length_bins: usize,
+    /// Stable states: a bond shorter than this (Angstrom) is a stable
+    /// dimer. Default `BondCutoff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimer_cutoff: Option<f64>,
+    /// Stable states: a molecule without a neighbor within this
+    /// (Angstrom) is a stable monomer. Default 1.2 `BondCutoff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monomer_cutoff: Option<f64>,
+    /// The dimer lifetime correlation functions of box 1 (the
+    /// `cluster_lifetime` table) and its association and dissociation
+    /// events (the `cluster_events` table); molecular dynamics only.
+    /// Default false.
+    #[serde(default)]
+    pub lifetime: bool,
+    /// The state-gated mean squared displacements of the monomers and
+    /// dimers of box 1 (the `cluster_diffusion` table); molecular dynamics
+    /// without `Nemd` only. Default false.
+    #[serde(default)]
+    pub diffusion: bool,
+    /// The autocorrelation of the dimer fraction of box 1 and its
+    /// integral, the relaxation time (the `cluster_fraction_correlation`
+    /// table); molecular dynamics only. Default false.
+    #[serde(default)]
+    pub fraction_correlation: bool,
+    /// The time origins and lags of the time correlations: `OrderN`
+    /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
+    /// Default `OrderN`.
+    #[serde(default)]
+    pub correlator: CorrelatorKind,
+    /// `OrderN`: the blocks; the longest lag is
+    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
+    #[serde(default = "ten")]
+    pub order_n_blocks: usize,
+    /// `OrderN`: the elements of every block (at least 2). Default 10.
+    #[serde(default = "ten")]
+    pub order_n_block_elements: usize,
+    /// `Linear`: the longest lag in samples. Default 1000.
+    #[serde(default = "thousand")]
+    pub max_lag: usize,
+    /// `Linear`: a time origin every this many samples. Default 10.
+    #[serde(default = "ten")]
+    pub origin_interval: usize,
+}
+
+impl ClustersInput {
+    /// The cut-offs, the defaults filled in.
+    pub fn cutoffs(&self) -> Cutoffs {
+        Cutoffs {
+            bond: self.bond_cutoff,
+            dimer: self.dimer_cutoff.unwrap_or(self.bond_cutoff),
+            monomer: self
+                .monomer_cutoff
+                .unwrap_or(MONOMER_CUTOFF_RATIO * self.bond_cutoff),
+        }
+    }
+
+    /// Whether the sampler correlates box 1 in time.
+    pub fn time_correlations(&self) -> bool {
+        self.lifetime || self.diffusion || self.fraction_correlation
+    }
+
+    /// Check the settings; `md` whether the run is molecular dynamics,
+    /// `pair_cutoff` the largest pair cut-off, the reach of the pair list
+    /// the bonds are searched in.
+    fn validate(&self, md: bool, pair_cutoff: f64) -> Result<(), String> {
+        let c = self.cutoffs();
+        positive("Clusters.BondCutoff", c.bond)?;
+        let mut reach = vec![("Clusters.BondCutoff", c.bond)];
+        at_least("Clusters.MaxClusterSize", self.max_cluster_size, 3)?;
+        at_least("Clusters.BondLengthBins", self.bond_length_bins, 1)?;
+        for (key, on) in [
+            ("Lifetime", self.lifetime),
+            ("Diffusion", self.diffusion),
+            ("FractionCorrelation", self.fraction_correlation),
+        ] {
+            if on && !md {
+                return Err(format!("Error Clusters.{key} !!! Needs molecular dynamics"));
+            }
+        }
+        if self.time_correlations() {
+            at_least("Clusters.OrderNBlocks", self.order_n_blocks, 1)?;
+            at_least(
+                "Clusters.OrderNBlockElements",
+                self.order_n_block_elements,
+                2,
+            )?;
+            at_least("Clusters.MaxLag", self.max_lag, 1)?;
+            at_least("Clusters.OriginInterval", self.origin_interval, 1)?;
+        }
+        if self.lifetime || self.diffusion {
+            positive("Clusters.DimerCutoff", c.dimer)?;
+            if c.dimer >= c.monomer {
+                return Err(format!(
+                    "Error Clusters.DimerCutoff !!! {} A is not below the MonomerCutoff {} A",
+                    c.dimer, c.monomer
+                ));
+            }
+            reach.push(("Clusters.MonomerCutoff", c.monomer));
+        }
+        for (key, r) in reach {
+            if r > pair_cutoff {
+                return Err(format!(
+                    "Error {key} !!! {r} A lies beyond the largest pair cut-off {pair_cutoff} A (the bonds are searched in the pair list)"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn all_kick_methods() -> Vec<KickMethod> {
@@ -390,7 +542,7 @@ pub struct KickStatesInput {
     /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
     /// Default `OrderN`.
     #[serde(default)]
-    pub correlator: KickCorrelator,
+    pub correlator: CorrelatorKind,
     /// `OrderN`: the blocks; the longest lag is
     /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
     #[serde(default = "ten")]
@@ -1022,6 +1174,9 @@ impl SimulationInput {
             };
             states.validate(&kick, md)?;
         }
+        if let Some(clusters) = &self.sampling.clusters {
+            clusters.validate(md, max_cutoff)?;
+        }
         Ok(())
     }
 
@@ -1248,6 +1403,7 @@ impl SimulationInput {
                 "KickStates",
                 sampling.kick_states.as_ref().map(|k| k.frequency),
             ),
+            ("Clusters", sampling.clusters.as_ref().map(|c| c.frequency)),
         ] {
             let Some(frequency) = frequency else {
                 continue;
@@ -1272,6 +1428,9 @@ impl SimulationInput {
             }
             if sampling.kick_states.as_ref().is_some_and(|k| k.diffusion) {
                 return Err(format!("Error KickStates.Diffusion !!! {why}"));
+            }
+            if sampling.clusters.as_ref().is_some_and(|c| c.diffusion) {
+                return Err(format!("Error Clusters.Diffusion !!! {why}"));
             }
         }
         if let Some(diffusion) = sampling.diffusion {

@@ -184,6 +184,104 @@
         }
       ]
     },
+    "ClustersInput": {
+      "description": "The clusters sampler (`cluster-sampling.md`).",
+      "type": "object",
+      "properties": {
+        "BondCutoff": {
+          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 2.6089 (0.70\nsigma of NO2).",
+          "type": "number",
+          "format": "double",
+          "default": 2.6089
+        },
+        "BondLengthBins": {
+          "description": "The bins of the bond-length histogram of box 1 over `[0,\nBondCutoff)`. Default 100.",
+          "type": "integer",
+          "format": "uint",
+          "default": 100,
+          "minimum": 0
+        },
+        "Correlator": {
+          "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
+          "$ref": "#/$defs/CorrelatorKind",
+          "default": "OrderN"
+        },
+        "Diffusion": {
+          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 (the `cluster_diffusion` table); molecular dynamics\nwithout `Nemd` only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "DimerCutoff": {
+          "description": "Stable states: a bond shorter than this (Angstrom) is a stable\ndimer. Default `BondCutoff`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "FractionCorrelation": {
+          "description": "The autocorrelation of the dimer fraction of box 1 and its\nintegral, the relaxation time (the `cluster_fraction_correlation`\ntable); molecular dynamics only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "Frequency": {
+          "description": "One sample every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Lifetime": {
+          "description": "The dimer lifetime correlation functions of box 1 (the\n`cluster_lifetime` table) and its association and dissociation\nevents (the `cluster_events` table); molecular dynamics only.\nDefault false.",
+          "type": "boolean",
+          "default": false
+        },
+        "MaxClusterSize": {
+          "description": "The largest cluster size counted on its own; larger clusters count\nwith it (at least 3, so that the dimers stay apart). Default 4.",
+          "type": "integer",
+          "format": "uint",
+          "default": 4,
+          "minimum": 0
+        },
+        "MaxLag": {
+          "description": "`Linear`: the longest lag in samples. Default 1000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1000,
+          "minimum": 0
+        },
+        "MonomerCutoff": {
+          "description": "Stable states: a molecule without a neighbor within this\n(Angstrom) is a stable monomer. Default 1.2 `BondCutoff`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "OrderNBlockElements": {
+          "description": "`OrderN`: the elements of every block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "`OrderN`: the blocks; the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OriginInterval": {
+          "description": "`Linear`: a time origin every this many samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "ComponentInput": {
       "description": "One particle species.",
       "type": "object",
@@ -225,6 +323,21 @@
       "required": [
         "Name",
         "CreateNumberOfMolecules"
+      ]
+    },
+    "CorrelatorKind": {
+      "description": "The time origins and lags of the time correlations of `Clusters`.",
+      "oneOf": [
+        {
+          "description": "The order-n algorithm: logarithmic lags.",
+          "type": "string",
+          "const": "OrderN"
+        },
+        {
+          "description": "Linear origins: every lag up to `MaxLag`.",
+          "type": "string",
+          "const": "Linear"
+        }
       ]
     },
     "DiffusionInput": {
@@ -378,21 +491,6 @@
         "MaximumSteps"
       ]
     },
-    "KickCorrelator": {
-      "description": "The time origins and lags of `KickStates.Lifetime` and\n`KickStates.Diffusion`.",
-      "oneOf": [
-        {
-          "description": "The order-n algorithm: logarithmic lags.",
-          "type": "string",
-          "const": "OrderN"
-        },
-        {
-          "description": "Linear origins: every lag up to `MaxLag`.",
-          "type": "string",
-          "const": "Linear"
-        }
-      ]
-    },
     "KickMethod": {
       "description": "How a particle is classified as a monomer or a dimer.",
       "oneOf": [
@@ -427,7 +525,7 @@
         },
         "Correlator": {
           "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
-          "$ref": "#/$defs/KickCorrelator",
+          "$ref": "#/$defs/CorrelatorKind",
           "default": "OrderN"
         },
         "Diffusion": {
@@ -996,6 +1094,17 @@
           "default": {
             "Frequency": 1
           }
+        },
+        "Clusters": {
+          "description": "The bonded clusters of every box (the `clusters` and\n`cluster_bond_lengths` tables), whatever the potential.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClustersInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "DensityHistogram": {
           "description": "The density histogram of every box (the `density_histogram`\ntable); changing boxes only (NPT, Gibbs).",

@@ -29,6 +29,7 @@ pub mod commitment;
 pub mod contacts;
 pub mod correlator;
 pub mod diffusion;
+pub mod durations;
 pub mod fraction;
 pub mod graph;
 pub mod lifetime;
@@ -186,7 +187,12 @@ impl Dynamics {
         let [hard_commitment, stable_commitment] = &mut self.commitments;
         hard_commitment.update(&labels[hard], self.samples);
         match &mut self.events {
-            Some(events) => events.record(stable_commitment, &labels[stable], self.samples),
+            Some(events) => events.record(
+                stable_commitment,
+                &labels[stable],
+                self.samples,
+                sites.volume(),
+            ),
             None => stable_commitment.update(&labels[stable], self.samples),
         }
     }
@@ -200,6 +206,10 @@ impl Dynamics {
         }
         if let Some(events) = &self.events {
             tables.push(("cluster_events", events.table(self.interval)));
+            tables.push((
+                "cluster_waiting_times",
+                events.durations_table(self.interval),
+            ));
         }
         if let Some(diffusion) = &self.diffusion {
             tables.push(("cluster_diffusion", diffusion.table(&lags, self.interval)));
@@ -209,8 +219,21 @@ impl Dynamics {
                 "cluster_fraction_correlation",
                 fraction.table(&lags, self.interval),
             ));
+            let relaxation = fraction.relaxation(&lags, self.interval);
+            tables.push(("cluster_relaxation", relaxation.table()));
         }
         tables
+    }
+
+    /// The warnings of the stage: a run too short for the relaxation of
+    /// its dimer fraction.
+    fn warnings(&self) -> Vec<String> {
+        let lags = self.correlator.lags();
+        let relaxation = self
+            .fraction
+            .as_ref()
+            .map(|f| f.relaxation(&lags, self.interval));
+        relaxation.and_then(|r| r.warning()).into_iter().collect()
     }
 }
 
@@ -354,6 +377,17 @@ impl Clusters {
         }
     }
 
+    /// The warnings of the stage (box 1, molecular dynamics): a run
+    /// shorter than [`fraction::MIN_RUNS_OVER_TAU`] relaxation times of
+    /// the dimer fraction, or one whose dimer-fraction correlation never
+    /// decays (`cluster-sampling.md`).
+    pub fn warnings(&self) -> Vec<String> {
+        self.dynamics
+            .as_ref()
+            .map(Dynamics::warnings)
+            .unwrap_or_default()
+    }
+
     /// Every table of the sampler: `clusters`, `cluster_bond_lengths`,
     /// those of the patch contacts and those of the time correlations
     /// that are on.
@@ -398,6 +432,10 @@ impl Sampler for Clusters {
 
     fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
         self.stage_tables()
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        Clusters::warnings(self)
     }
 }
 
@@ -551,9 +589,14 @@ mod tests {
         );
         // The window is no event: one dissociation (sample 4) and one
         // association (sample 5) in 10 fs, the pair committed for 8 fs.
-        let events = row(&table(&clusters, "cluster_events"), 0);
-        let want = [10.0, 1.0, 1.0, 100.0, 100.0, 0.8, 8.0];
-        assert_close(&events, &want, "events");
+        let events = table(&clusters, "cluster_events");
+        let want = [10.0, 1.0, 1.0, 100.0, 100.0, 25.0, 25.0, 0.8];
+        assert_close(&row(&events, 0)[..8], &want, "events");
+        assert_eq!(events.names[9], "dimer_lifetime_fs");
+        assert_close(&[events.columns[9][0]], &[8.0], "lifetime");
+        // The monomer between the break and the bond waits one sample.
+        let waits = table(&clusters, "cluster_waiting_times");
+        assert_eq!(waits.columns[5][0], 2.0, "both molecules wait one sample");
     }
 
     #[test]

@@ -32,6 +32,9 @@ pub trait ClusterSites {
     /// [`ClusterSites::diffusion_points`].
     fn spacing(&self) -> [f64; 3];
 
+    /// The volume of the box in cubic Angstrom.
+    fn volume(&self) -> f64;
+
     /// Call `pair(i, j, r2)` once for every pair of molecules `i != j`
     /// whose cores lie closer than `reach` Angstrom, `r2` their squared
     /// minimum-image distance; pairs further apart may be passed too.
@@ -64,6 +67,10 @@ impl ClusterSites for System {
 
     fn spacing(&self) -> [f64; 3] {
         self.particles.spacing()
+    }
+
+    fn volume(&self) -> f64 {
+        self.box_.volume()
     }
 
     /// The walk runs over the pair list the moves keep, so it is O(N)
@@ -108,6 +115,10 @@ impl ClusterSites for MoleculeCores<'_> {
 
     fn spacing(&self) -> [f64; 3] {
         self.store.spacing()
+    }
+
+    fn volume(&self) -> f64 {
+        self.store.length().iter().product()
     }
 
     /// The pairs of the half list of the force pass while it reaches

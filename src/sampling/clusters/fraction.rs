@@ -10,8 +10,116 @@
 //! sums of `f(t0)`, `f(t0 + t)` and their product, and every sample the
 //! sums of `f` and `f^2`; the end of the stage expands
 //! `(f(t0) - m)(f(t0 + t) - m)` with the final mean `m`.
+//!
+//! The `cluster_relaxation` table summarizes it: `tau_r` from the running
+//! integral up to the first lag where `C_f` reaches zero (the noise of
+//! the tail would otherwise make the plateau wander), and the stage
+//! length in units of it. A stage shorter than [`MIN_RUNS_OVER_TAU`]
+//! relaxation times, or one whose `C_f` never reaches zero within its
+//! longest lag, gives a warning ([`Relaxation::warning`]): its `C_f`, its
+//! mean dimer fraction and its event counts are then poorly converged.
 
 use crate::io::table::Table;
+
+/// The stage length, in relaxation times, below which the relaxation of
+/// the dimer fraction is too poorly sampled to trust.
+pub const MIN_RUNS_OVER_TAU: f64 = 20.0;
+
+/// The relaxation time of the dimer fraction and the stage it comes
+/// from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Relaxation {
+    /// The stage length in fs, from the first sample to the last.
+    pub stage_fs: f64,
+    /// `tau_r`, the integral of `C_f` up to `cutoff_fs` (NaN when the
+    /// dimer fraction never changed).
+    pub tau_fs: f64,
+    /// Where the integral stops: the first zero of `C_f`, or the longest
+    /// lag.
+    pub cutoff_fs: f64,
+    /// Whether `C_f` reached zero; if not, `tau_fs` is a lower bound.
+    pub decayed: bool,
+}
+
+impl Relaxation {
+    /// The relaxation from the rows `(t, C_f(t), tau_r(t))` of the lags,
+    /// shortest first, of a stage `stage_fs` long: `tau_r` is the integral
+    /// of the piecewise-linear `C_f` (from `C_f(0) = 1`) up to its first
+    /// zero, interpolated between the last positive lag and the first
+    /// that is not, so a coarse long lag cannot add a large negative
+    /// trapezoid.
+    fn from_points(points: &[(f64, f64, f64)], stage_fs: f64) -> Relaxation {
+        let zero = points.iter().position(|&(_, c, _)| c <= 0.0);
+        let (cutoff_fs, tau_fs) = if let Some(k) = zero {
+            let (t, c, _) = points[k];
+            let (t0, c0, tau0) = if k == 0 {
+                (0.0, 1.0, 0.0)
+            } else {
+                points[k - 1]
+            };
+            let crossing = t0 + (t - t0) * c0 / (c0 - c);
+            (crossing, tau0 + 0.5 * c0 * (crossing - t0))
+        } else {
+            let last = points.last();
+            last.map_or((f64::NAN, f64::NAN), |&(t, _, tau)| (t, tau))
+        };
+        let decayed = zero.is_some();
+        Relaxation {
+            stage_fs,
+            tau_fs,
+            cutoff_fs,
+            decayed,
+        }
+    }
+
+    /// The one-row `cluster_relaxation` table: `time_fs` (the stage),
+    /// `relaxation_time_fs` (`tau_r`), `integration_cutoff_fs`,
+    /// `decayed` (1 when `C_f` reached zero, else 0: `tau_r` is then a
+    /// lower bound) and `stage_over_relaxation_time`.
+    pub fn table(&self) -> Table {
+        let mut table = Table::new(
+            &[
+                "time_fs",
+                "relaxation_time_fs",
+                "integration_cutoff_fs",
+                "decayed",
+                "stage_over_relaxation_time",
+            ],
+            &["decayed"],
+        );
+        table.push_row(&[
+            self.stage_fs,
+            self.tau_fs,
+            self.cutoff_fs,
+            f64::from(u8::from(self.decayed)),
+            self.stage_fs / self.tau_fs,
+        ]);
+        table
+    }
+
+    /// The warning of a stage too short for its relaxation, if it is: its
+    /// `C_f` never reached zero, or it lasted under [`MIN_RUNS_OVER_TAU`]
+    /// relaxation times.
+    pub fn warning(&self) -> Option<String> {
+        let tau = self.tau_fs;
+        if tau.is_nan() {
+            return None;
+        }
+        if !self.decayed {
+            return Some(format!(
+                "Warning: the dimer-fraction correlation C_f has not reached zero by its longest lag ({:.6} fs): tau_r > {tau:.6} fs; lengthen the lags (OrderNBlocks, MaxLag) and the run to at least {MIN_RUNS_OVER_TAU} tau_r",
+                self.cutoff_fs
+            ));
+        }
+        let runs = self.stage_fs / tau;
+        (runs < MIN_RUNS_OVER_TAU).then(|| {
+            format!(
+                "Warning: the run lasted {:.6} fs, only {runs:.3} relaxation times of the dimer fraction (tau_r = {tau:.6} fs); at least {MIN_RUNS_OVER_TAU} are needed for C_f, the mean dimer fraction and the event rates",
+                self.stage_fs
+            )
+        })
+    }
+}
 
 /// The sums of the dimer-fraction correlation.
 pub struct FractionCorrelation {
@@ -58,6 +166,30 @@ impl FractionCorrelation {
     /// (`tau_r`, the trapezoidal integral of `C_f` from `C_f(0) = 1`
     /// through the lags so far). NaN while the fraction never changed.
     pub fn table(&self, lags: &[(usize, usize, f64)], interval: f64) -> Table {
+        let mut table = Table::new(
+            &[
+                "time_fs",
+                "correlations",
+                "dimer_fraction_correlation",
+                "relaxation_time_fs",
+            ],
+            &["correlations"],
+        );
+        for ((t, c, tau), &(_, _, n)) in self.points(lags, interval).into_iter().zip(lags) {
+            table.push_row(&[t, n, c, tau]);
+        }
+        table
+    }
+
+    /// The relaxation time of the stage from the lags `lags`, `interval`
+    /// fs per sample.
+    pub fn relaxation(&self, lags: &[(usize, usize, f64)], interval: f64) -> Relaxation {
+        let stage_fs = (self.samples - 1.0).max(0.0) * interval;
+        Relaxation::from_points(&self.points(lags, interval), stage_fs)
+    }
+
+    /// Per lag of `lags`: `(t, C_f(t), tau_r(t))`.
+    fn points(&self, lags: &[(usize, usize, f64)], interval: f64) -> Vec<(f64, f64, f64)> {
         let mean = self.sum / self.samples;
         let variance = self.sum2 / self.samples - mean * mean;
         let points: Vec<(f64, f64)> = lags
@@ -74,19 +206,11 @@ impl FractionCorrelation {
             })
             .collect();
         let tau = running_integral(&points);
-        let mut table = Table::new(
-            &[
-                "time_fs",
-                "correlations",
-                "dimer_fraction_correlation",
-                "relaxation_time_fs",
-            ],
-            &["correlations"],
-        );
-        for ((&(t, c), &(_, _, n)), tau) in points.iter().zip(lags).zip(tau) {
-            table.push_row(&[t, n, c, tau]);
-        }
-        table
+        points
+            .iter()
+            .zip(tau)
+            .map(|(&(t, c), tau)| (t, c, tau))
+            .collect()
     }
 }
 
@@ -162,5 +286,77 @@ mod tests {
         for (&(t, _), got) in points.iter().zip(integral) {
             assert!((got - (t - t * t / 20.0)).abs() < 1e-12, "t {t}: {got}");
         }
+    }
+
+    /// The dimer fraction of `pairs` random telegraph pairs over `samples`
+    /// samples: a bonded pair breaks with probability `off` per sample, a
+    /// broken one bonds with probability `on`. Its `C_f(t)` is `(1 - on -
+    /// off)^t`, `tau_r = -1 / ln(1 - on - off)` samples.
+    fn telegraph(pairs: usize, samples: usize, on: f64, off: f64) -> Vec<f64> {
+        use rand::SeedableRng;
+        let mut rng = rand_pcg::Pcg64::seed_from_u64(7);
+        let mut bonded = vec![false; pairs];
+        (0..samples)
+            .map(|_| {
+                for b in &mut bonded {
+                    let flip = if *b { off } else { on };
+                    *b ^= crate::random::uniform(&mut rng) < flip;
+                }
+                bonded.iter().filter(|&&b| b).count() as f64 / pairs as f64
+            })
+            .collect()
+    }
+
+    /// The relaxation of the fraction series `series`, 1 fs apart, with
+    /// every lag up to 300 samples (the coarse long lags of the order-n
+    /// correlator would add the noise of the tail with large weights).
+    fn relaxation_of(series: &[f64]) -> Relaxation {
+        let mut correlator = Correlator::new(CorrelatorKind::Linear, 0, 0, 300, 1);
+        let mut fraction = FractionCorrelation::new(correlator.bins());
+        for &f in series {
+            fraction.record(f);
+            correlator.sample(&f, |bin, &f0| fraction.add(bin, f0, f));
+        }
+        fraction.relaxation(&correlator.lags(), 1.0)
+    }
+
+    #[test]
+    fn a_telegraph_of_known_rates_relaxes_in_its_time() {
+        let (on, off) = (0.02, 0.03);
+        let tau = -1.0 / (1.0f64 - on - off).ln();
+        // The error of tau_r falls as the run lengthens, not with the pairs.
+        let long = relaxation_of(&telegraph(10, 200_000, on, off));
+        assert!(long.decayed);
+        assert!(
+            (long.tau_fs / tau - 1.0).abs() < 0.05,
+            "{} vs {tau}",
+            long.tau_fs
+        );
+        assert_eq!(long.stage_fs, 199_999.0);
+        assert_eq!(long.warning(), None, "10000 tau_r");
+        // 10 tau_r: decayed, but too short.
+        let short = relaxation_of(&telegraph(10, 200, on, off));
+        let warning = short.warning().expect("a run of 10 tau_r");
+        assert!(warning.contains("relaxation times"), "{warning}");
+        let table = short.table();
+        assert_eq!(table.columns[3], [f64::from(u8::from(short.decayed))]);
+    }
+
+    #[test]
+    fn a_correlation_that_never_reaches_zero_is_a_lower_bound() {
+        let points = [(1.0, 0.9, 0.95), (2.0, 0.8, 1.8)];
+        let relaxation = Relaxation::from_points(&points, 1000.0);
+        assert!(!relaxation.decayed);
+        assert_eq!((relaxation.tau_fs, relaxation.cutoff_fs), (1.8, 2.0));
+        let warning = relaxation.warning().unwrap();
+        assert!(warning.contains("not reached zero"), "{warning}");
+        // The first zero ends the integral: C_f falls from 0.5 at 1 fs
+        // to -0.1 at 2 fs, through zero at 11/6 fs.
+        let points = [(1.0, 0.5, 0.75), (2.0, -0.1, 0.95), (3.0, 0.1, 0.95)];
+        let relaxation = Relaxation::from_points(&points, 1000.0);
+        assert!(relaxation.decayed);
+        assert!((relaxation.cutoff_fs - 11.0 / 6.0).abs() < 1e-12);
+        assert!((relaxation.tau_fs - (0.75 + 0.25 * 5.0 / 6.0)).abs() < 1e-12);
+        assert_eq!(relaxation.warning(), None);
     }
 }

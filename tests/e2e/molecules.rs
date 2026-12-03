@@ -406,6 +406,7 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
         ("cluster_events", "time_fs"),
         ("cluster_diffusion", "time_fs"),
         ("cluster_fraction_correlation", "time_fs"),
+        ("cluster_relaxation", "time_fs"),
     ] {
         for stage in ["equilibration", "production"] {
             let (header, rows) = r.csv(&format!("{table}.{stage}.csv"));

@@ -282,7 +282,7 @@
           "format": "double"
         },
         "FractionCorrelation": {
-          "description": "The autocorrelation of the dimer fraction of box 1 and its\nintegral, the relaxation time (the `cluster_fraction_correlation`\ntable); molecular dynamics only. Default false.",
+          "description": "The autocorrelation of the dimer fraction of box 1 and its\nintegral, the relaxation time (the `cluster_fraction_correlation`\ntable, summarized with the run length in `cluster_relaxation`; a\nwarning when the run lasts under 20 relaxation times); molecular\ndynamics only. Default false.",
           "type": "boolean",
           "default": false
         },
@@ -294,7 +294,7 @@
           "minimum": 0
         },
         "Lifetime": {
-          "description": "The dimer lifetime correlation functions of box 1 (the\n`cluster_lifetime` table) and its association and dissociation\nevents (the `cluster_events` table); molecular dynamics only.\nDefault false.",
+          "description": "The dimer lifetime correlation functions of box 1 (the\n`cluster_lifetime` table), its association and dissociation\nevents and rate constants (the `cluster_events` table) and the\ndistributions of the dimer lifetimes and monomer waiting times\n(the `cluster_waiting_times` table); molecular dynamics only.\nDefault false.",
           "type": "boolean",
           "default": false
         },

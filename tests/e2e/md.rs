@@ -433,6 +433,7 @@ fn clusters_write_counts_lengths_and_correlations() {
         ("cluster_events", "time_fs"),
         ("cluster_diffusion", "time_fs"),
         ("cluster_fraction_correlation", "time_fs"),
+        ("cluster_relaxation", "time_fs"),
     ] {
         let (header, rows) = r.csv(&format!("{table}.production.csv"));
         assert_eq!(header[0], first, "{table}");

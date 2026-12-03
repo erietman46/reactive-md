@@ -3,3 +3,6 @@ toy_eval
 *.png
 histogram_*.bin
 toy_histogram.tsv
+# Written by every fit_radial run; keep results in results/
+radial_pmf.dat
+plots.gp

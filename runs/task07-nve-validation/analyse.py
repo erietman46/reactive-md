@@ -3,7 +3,9 @@
 
     python3 analyse.py /scratch/$USER/no2-runs/task07-nve-validation
 
-Reads every <root>/<test>/dt<dt*>/ (input.json, start.xyz, stdout.txt,
+For the toy models, run it once per model: <root>/toys/<model>.
+
+Reads every <root>/<test>/dt<dt*>/ (input.json, its RestartFile, stdout.txt,
 samples.production.csv, traject.xyz, coordnew.xyz), prints one table per
 test and writes <root>/task07_summary.csv and, per test,
 <root>/energy/<test>.dat (e_E against t/tau, one column per step) for
@@ -94,7 +96,9 @@ def run_metrics(d):
     row["eE_rms"] = float(np.sqrt(np.mean(e**2)))
     row["drift"] = float(np.polyfit(t, e, 1)[0]) if len(t) > 2 else float("nan")
 
-    start, end = sites(d / "start.xyz"), sites(d / "coordnew.xyz")
+    # The start state: the input's RestartFile (start.xyz, or for --linked
+    # fluids the final state of the preparation).
+    start, end = sites(d / inp.get("RestartFile", "start.xyz")), sites(d / "coordnew.xyz")
     n = len(start[1])
     momentum = [mc * vc.sum(0) + mp * vp.sum(0) for _, _, _, vc, vp in (start, end)]
     row["momentum"] = float(np.linalg.norm(momentum[1] - momentum[0])) / (n * mass * v0)

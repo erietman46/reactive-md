@@ -24,6 +24,9 @@ MC_BIN="$RUNS_ROOT/bin/mc"
 # of NO2). Toy models with a = 0.2 sigma keep I* with 8.947 amu.
 # Empty = the code's own default, half the mass on each site.
 PATCH_MASS_AMU="2.913844"
+# The patch mass in amu of the toy models of task 7 (a = 0.2 sigma,
+# md/toy_models.json): 8.947 amu keeps I* = 0.006266 of NO2.
+TOY_PATCH_MASS_AMU="8.947"
 
 # The production time step of tasks 8 and 11 in reduced units,
 # dt* = dt / tau, tau = sigma sqrt(m / epsilon) = 1712.2047 fs for NO2.

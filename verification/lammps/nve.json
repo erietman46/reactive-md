@@ -1,0 +1,57 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "The NVE run of the LAMMPS cross-check: the 256 rigid NO2 molecules of equilibrate.json (Lennard-Jones limit of the anchor potential) from the final state of that run, every time step sampled",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 300.0,
+  "RestartFile": "../equilibrate/output.h5",
+  "NumberOfCycles": 10000,
+  "NumberOfEquilibrationCycles": 0,
+  "MolecularDynamics": {
+    "TimeStep": 0.21402559
+  },
+  "Output": {
+    "Format": "HDF5",
+    "PrintFrequency": 1000,
+    "ProductionSamples": {
+      "Frequency": 1
+    },
+    "Trajectory": {
+      "Frequency": 10
+    }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [
+        32.118312,
+        32.118312,
+        32.118312
+      ]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "N",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 256,
+      "Sites": {
+        "CorePatchDistance": 1.211275,
+        "PatchMass": 2.913844
+      },
+      "ForceField": {
+        "Potential": "Anchor",
+        "Tail": "ShiftedForce",
+        "Parameters": {
+          "Sigma": 3.727,
+          "Epsilon": 262.17,
+          "BondedSize": 3.727,
+          "BondDepth": 262.17,
+          "SizeSwitchLower": 0.020114619,
+          "SizeSwitchUpper": 2.04985,
+          "DepthSwitchLower": 0.020114619,
+          "DepthSwitchUpper": 0.270434847,
+          "Cutoff": 9.3175
+        }
+      }
+    }
+  ]
+}

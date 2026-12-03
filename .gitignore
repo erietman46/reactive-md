@@ -20,3 +20,9 @@ lammps*
 RASPA3*
 OCTP*
 lionanalysis*
+
+# The LAMMPS cross-check is kept (the `lammps*` rule above would drop
+# it); its runs are not.
+!/verification/lammps/
+/verification/lammps/work/
+/verification/lammps/rust_state/target/

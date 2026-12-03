@@ -348,6 +348,32 @@ are the relative motion of the two sites. The kinetic energy counts
 $5N - 3$ degrees of freedom; the SVR thermostat of NVT acts on all of
 them.
 
+**Site masses and inertia.** With $m = m_c + m_p$ the centre of mass
+lies on the axis at $(m_p / m)\,a$ from the core, and the moment of
+inertia about any perpendicular axis through it is $I = m_c m_p a^2 /
+m \le m a^2 / 4$. The site masses only change the dynamics: the
+configurational distribution, and so every equilibrium property, does
+not depend on them (one fixed-length constraint per molecule has a
+constant metric determinant).
+
+The NO2 masses follow from matching the rotational speed of the axis.
+The patch axis stands for the C2 axis of the bent molecule (N-O 1.197
+A, O-N-O 134.3 deg), which turns about two principal axes: in plane,
+$I_A = 2.105$ u A$^2$, and out of plane, $I_C = 41.039$ u A$^2$ (the
+third moment, $I_B = 38.935$ u A$^2$ about C2 itself, does not turn
+it). By equipartition the mean square angular speed of the axis is
+$k_BT\,(1/I_A + 1/I_C)$ for NO2 and $2k_BT/I$ for a linear rotor, so
+the rotor reorients as fast as NO2 when $I$ is the harmonic mean,
+$I = 2 / (1/I_A + 1/I_C) = 4.004$ u A$^2$. Two sites can realise it
+(the maximum at $a = 1.2113$ A is 16.87 u A$^2$): with $m = 46.0055$ u,
+$m_p = \tfrac{m}{2}\bigl(1 - \sqrt{1 - 4I/(m a^2)}\bigr) = 2.913844$
+u (`PatchMass`) and $m_c = 43.091656$ u. In reduced units $I^* = I /
+(m\sigma^2) = 0.006266$; a toy model keeps the same $I^*$ (with $a =
+0.2\,\sigma$: $m_p = 8.947$ u), so that its kinetics are not
+confounded with inertia. A light patch couples rotation and
+translation weakly, so the two exchange energy slowly; equilibrate
+with a thermostat before NVE.
+
 The pair potential is the `Anchor` potential (the NO2 dimerisation
 model): a Lennard-Jones interaction of the cores whose size and depth
 switch from `Sigma`, `Epsilon` to `BondedSize`, `BondDepth` as the two

@@ -33,7 +33,7 @@
       "Name": "N",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "Sites": { "CorePatchDistance": 1.211275 },
+      "Sites": { "CorePatchDistance": 1.211275, "PatchMass": 2.913844 },
       "ForceField": {
         "Potential": "Anchor",
         "Tail": "ShiftedForce",

@@ -1,6 +1,6 @@
 # Quintic fit and the patch-distance histogram
 
-`fit_radial.cpp` is the Fit 7 fitting program with three changes:
+`fit_radial.cpp` is the Fit 7 fitting program with four changes:
 
 1. The size and depth switches use the quintic smoothstep
    `S(y) = 6y^5 - 15y^4 + 10y^3` (roadmap Eq. 3) instead of the cubic `y^2 (3 - 2y)`.
@@ -15,6 +15,9 @@
    anchor loads it. The file name records the geometry and the sample count,
    for example `histogram_a0.325_dr0.005_nr1160_ds0.0001_n100000000.bin`.
    A saved file gives exactly the same results as sampling again.
+4. `s_hi` and the starting `k0`, `s_lo = z_lo` and `z_hi` can be given on the
+   command line (arguments 5 to 8). Without them the values in the source are
+   used, so the fit runs exactly as before.
 
 Set the thread count with `OMP_NUM_THREADS`. On 4 cores the histogram builds
 4.2x faster than on one. The thermodynamic fit after it is unchanged and
@@ -24,10 +27,22 @@ The starting values hard-coded in `fit_radial.cpp` are still the cubic Fit 7
 ones. For the quintic model, start from the roadmap Table 1 values:
 
 ```bash
-./fit_radial 26.9750 298.15 0.70
+./fit_radial 26.9750 298.15 0.70 100000000 0.55 0.5906 0.005397 0.072561
 ```
 
-(`s_lo`, `z_hi` and `k0` are set in the source, not on the command line.)
+The arguments are `Delta T Rb samples s_hi k0 s_lo z_hi`. With `Rb = 0` the
+program only writes the PMF for the given parameters. All outputs go to the
+current directory, so run each fit of a sweep in its own directory with a
+link to the saved histogram:
+
+```bash
+mkdir shi_0.40 && cd shi_0.40
+ln -s ../histogram_a0.325_dr0.005_nr1160_ds0.0001_n100000000.bin .
+../fit_radial 26.9750 298.15 0.70 100000000 0.40
+```
+
+`pmf_from_histogram.py` evaluates the PMF of any parameter set from the saved
+histogram without fitting.
 
 ## Toy models with the histogram
 

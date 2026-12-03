@@ -23,7 +23,7 @@ const double eps_kb = 262.17;     // LJ well depth / kb (K), Polat
 const double anchor = 0.325;
 double k0 = 0.5904;
 double s_lo = 0.010779;
-const double s_hi = 0.55;
+double s_hi = 0.55;
 double z_lo=0.010779;
 double z_hi=0.069422;
 
@@ -214,10 +214,20 @@ Vertex optimise(Params start,double Rb,const std::vector<JANAF>& data){
 }
 int main(int argc,char** argv){
     // Usage: ./fit_radial [Delta/epsilon] [T in K] [Rb/sigma] [samples per R]
+    //                     [s_hi] [start k0] [start s_lo = z_lo] [start z_hi]
+    // The last four default to the values above; the fit itself is unchanged.
     double Delta=argc>1?std::atof(argv[1]):26.8057;
     double T=argc>2?std::atof(argv[2]):298.15;
     double Rb=argc>3?std::atof(argv[3]):0.70;
     if(argc>4) n_anchor_sample=std::atoi(argv[4]);
+    if(argc>5) s_hi=std::atof(argv[5]);
+    if(argc>6) k0=std::atof(argv[6]);
+    if(argc>7) s_lo=z_lo=std::atof(argv[7]);
+    if(argc>8) z_hi=std::atof(argv[8]);
+    if(!std::isfinite(s_hi)||!std::isfinite(k0)||!std::isfinite(s_lo)||!std::isfinite(z_hi)||s_lo<0||s_hi<=s_lo||z_hi<=z_lo||k0<=0||k0>=1){
+        std::cerr<<"Invalid switch parameters\n";
+        return 1;
+    }
     if(!std::isfinite(Delta)||!std::isfinite(T)||!std::isfinite(Rb)||Delta<=0||T<=0||Rb<0||Rb>Nr*Size|| (Rb>0&&Rb<=Size)||n_anchor_sample<=0){
         std::cerr<<"Invalid parameters\n";
         return 1;

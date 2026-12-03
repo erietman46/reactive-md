@@ -1546,8 +1546,6 @@ impl SimulationInput {
         });
         let unsupported = if matches!(self.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
             Some(format!("the {} ensemble", self.ensemble))
-        } else if self.systems.iter().any(|s| s.hybrid_mc.is_some()) {
-            Some("the HybridMC move".to_string())
         } else if self.systems.iter().any(|s| s.regrow.is_some()) {
             Some("the Regrow move".to_string())
         } else if self.systems.iter().any(|s| s.nemd.is_some()) {

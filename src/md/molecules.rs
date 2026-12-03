@@ -483,6 +483,24 @@ impl MoleculeStore {
     /// `(5 N - 3) T / 2`, the temperature of
     /// [`MoleculeStore::kinetic_dof`].
     pub fn init_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
+        self.draw_velocities(temperature, rng);
+        let kinetic = self.kinetic_energy();
+        if kinetic > 0.0 {
+            let target = 0.5 * self.kinetic_dof() as f64 * temperature;
+            self.scale_velocities((target / kinetic).sqrt());
+        }
+    }
+
+    /// The velocities of [`MoleculeStore::init_velocities`] without the
+    /// rescaling: every site velocity Maxwell-Boltzmann at `temperature`
+    /// Kelvin (core then patch, x, y, z), the bond component removed by
+    /// the mass-weighted projection and then the total momentum. Both
+    /// projections are orthogonal in the mass metric and commute (the
+    /// bond directions they remove carry no momentum, and a common shift
+    /// of every site keeps the bonds), so the velocities are exactly
+    /// Boltzmann on the `5 N - 3` constrained degrees of freedom: the
+    /// momenta of a hybrid Monte Carlo trial.
+    pub fn draw_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
         for i in 0..self.len() {
             let model = *self.model(i);
             let core = units::thermal_velocity(temperature, model.core_mass);
@@ -492,11 +510,6 @@ impl MoleculeStore {
             self.project_velocities(i);
         }
         self.remove_momentum();
-        let kinetic = self.kinetic_energy();
-        if kinetic > 0.0 {
-            let target = 0.5 * self.kinetic_dof() as f64 * temperature;
-            self.scale_velocities((target / kinetic).sqrt());
-        }
     }
 
     /// Subtract the COM velocity of the box from every site: the same

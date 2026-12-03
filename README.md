@@ -424,13 +424,27 @@ molecular centres of mass ([cluster-sampling.md](cluster-sampling.md)).
 NVT Monte Carlo of rigid molecules (`SimulationType` `MonteCarlo`,
 [examples/mc-nvt-anchor-no2.json](examples/mc-nvt-anchor-no2.json))
 runs the `Translation` (core and patch together), `Rotation`,
-`Reorientation` and `AVBMC` moves of its box, a cycle being $N$ trial
+`Reorientation`, `AVBMC` and `HybridMC` moves of its box, a cycle being $N$ trial
 moves; the moves are documented in `src/moves/molecule_mc/mod.rs`. The
 NO2 bond is about 23 $kT$ deep at 300 K, so the local moves practically
 never make or break one: the AVBMC moves do, moving a molecule into the
 bonded region of a target (the core within `BondedRadius`, the
 direction and the orientation biased towards facing patches) or out of
-it. The partners of a molecule come from a cell list of the cores
+it. A `HybridMC` block adds the hybrid move of the whole box: site
+velocities drawn Maxwell-Boltzmann and projected onto the bond
+constraints (mass-weighted) with zero total momentum, `FixedSteps` (or
+up to `MaximumSteps`) RATTLE time steps of `TimeStep` fs, accepted on
+the change of potential plus kinetic energy; a step whose bond
+constraint has no solution rejects the trial. RATTLE is symplectic and
+exactly reversible with its root choice, so the move samples the same
+distribution as the others and mixes with them in any weights (the
+argument is in `src/moves/molecule_mc/mod.rs`). A trial costs about one
+force pass per time step, so its `Probability` is usually small (some
+$1/(N \cdot 	ext{steps})$ of the others for an even cost); its time
+step adjusts towards 65% acceptance in the equilibration, capped where
+a thermal rotor turns 0.25 rad per step, and continues on a restart.
+The trajectories are a proposal: take no rates or transport from them,
+but use the configurations to start molecular dynamics. The partners of a molecule come from a cell list of the cores
 (cells of at least the cut-off, used once the 27 cells around a
 molecule cover at most half the box). The `samples` and `averages`
 tables hold the density, the potential energy (the running energy of

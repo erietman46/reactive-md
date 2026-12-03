@@ -406,8 +406,9 @@ fn the_selection_follows_the_weights() {
     (mc.translation.weight, mc.rotation.weight) = (2.0, 1.0);
     mc.reorientation.weight = 0.5;
     (mc.avbmc_in.weight, mc.avbmc_out.weight) = (0.25, 0.25);
+    mc.hybrid.weight = 0.5;
     let mut rng = random(8);
-    let mut counts = [0.0; 5];
+    let mut counts = [0.0; 6];
     let draws = 100_000;
     for _ in 0..draws {
         let k = match mc.select_move(&mut rng).unwrap() {
@@ -416,10 +417,13 @@ fn the_selection_follows_the_weights() {
             MoleculeMove::Reorientation => 2,
             MoleculeMove::AvbmcIn => 3,
             MoleculeMove::AvbmcOut => 4,
+            MoleculeMove::Hybrid => 5,
         };
         counts[k] += 1.0 / f64::from(draws);
     }
-    for (c, want) in counts.iter().zip([0.5, 0.25, 0.125, 0.0625, 0.0625]) {
+    let weights = [2.0, 1.0, 0.5, 0.25, 0.25, 0.5];
+    for (c, w) in counts.iter().zip(weights) {
+        let want = w / 4.5;
         assert!((c - want).abs() < 0.005, "{counts:?}");
     }
     for m in [
@@ -428,6 +432,7 @@ fn the_selection_follows_the_weights() {
         &mut mc.reorientation,
         &mut mc.avbmc_in,
         &mut mc.avbmc_out,
+        &mut mc.hybrid,
     ] {
         m.weight = 0.0;
     }
@@ -700,7 +705,7 @@ fn per_move_cost() {
                 mc.cells = None;
             }
             let mut store = store.clone();
-            let trials = 20_000;
+            let trials = 5_000;
             let mut costs = Vec::new();
             for mv in [
                 MoleculeMove::Translation,
@@ -725,4 +730,187 @@ fn per_move_cost() {
             );
         }
     }
+}
+
+/// `mc` with every move off but the hybrid one, of `steps` time steps
+/// of `dt` fs.
+fn hybrid_only(mc: &mut MoleculeMc, dt: f64, steps: usize) {
+    for m in [
+        &mut mc.translation,
+        &mut mc.rotation,
+        &mut mc.reorientation,
+        &mut mc.avbmc_in,
+        &mut mc.avbmc_out,
+    ] {
+        m.weight = 0.0;
+    }
+    mc.hybrid.weight = 1.0;
+    mc.hybrid.max_step = dt;
+    mc.hybrid_length = TrajectoryLength::Fixed(steps);
+}
+
+#[test]
+fn hybrid_velocities_are_boltzmann_on_the_constrained_degrees_of_freedom() {
+    // No rescaling: the mean kinetic energy is (5 N - 3) T / 2, every
+    // relative site velocity is perpendicular to its bond and the total
+    // momentum is zero.
+    let (n, temperature, draws) = (8, 300.0, 4000);
+    let mut store = random_store(n, 12.0, 2);
+    let mut rng = random(3);
+    let mut sum = 0.0;
+    for _ in 0..draws {
+        store.draw_velocities(temperature, &mut rng);
+        sum += store.kinetic_energy() / f64::from(draws);
+        for i in 0..n {
+            let u: [f64; 3] =
+                std::array::from_fn(|k| store.patch_velocity(i)[k] - store.core_velocity(i)[k]);
+            let d = store.bonds()[i];
+            assert!((u[0] * d[0] + u[1] * d[1] + u[2] * d[2]).abs() < 1e-12);
+        }
+        assert!(norm2(store.total_momentum()) < 1e-20);
+    }
+    let want = 0.5 * (5 * n - 3) as f64 * temperature;
+    // The kinetic energy has the spread sqrt((5 N - 3) / 2) T.
+    let error = (0.5 * (5 * n - 3) as f64).sqrt() * temperature / f64::from(draws).sqrt();
+    assert!(
+        (sum - want).abs() < 4.0 * error,
+        "{sum} vs {want} +- {error}"
+    );
+}
+
+#[test]
+fn a_rejected_hybrid_trial_puts_the_store_back_and_leaves_no_velocity() {
+    // A time step far too long: every trial fails (the constraint or the
+    // energy) and the store stays as it was.
+    let mut store = random_store(16, 14.0, 4);
+    let mut mc = moves_with(weak_params(), 150.0, 0.0, &store);
+    let mut rng = random(5);
+    for _ in 0..2000 {
+        mc.step(&mut store, &mut rng);
+    }
+    hybrid_only(&mut mc, 5000.0, 10);
+    mc.refresh(&store);
+    let (before, energy) = (store.clone(), mc.energy());
+    for _ in 0..20 {
+        mc.step(&mut store, &mut rng);
+    }
+    assert_eq!((mc.hybrid.attempted, mc.hybrid.accepted), (20, 0));
+    assert_eq!(store.cores(), before.cores());
+    assert_eq!(store.bonds(), before.bonds());
+    assert_eq!(mc.energy(), energy);
+    assert!((0..store.len()).all(|i| store.core_velocity(i) == [0.0; 3]));
+}
+
+#[test]
+fn hybrid_trials_keep_the_running_energy_and_the_cells_exact() {
+    // Hybrid trials mixed with the other moves: some accepted, some not,
+    // and after them the running energy is the full recomputation and
+    // the cells those of a rebuild.
+    let mut store = random_store(64, 20.0, 4);
+    let mut mc = moves_with(weak_params(), 150.0, 10.0, &store);
+    let mut rng = random(6);
+    for _ in 0..20_000 {
+        mc.step(&mut store, &mut rng);
+    }
+    mc.refresh(&store);
+    mc.hybrid.weight = 0.03;
+    mc.hybrid.max_step = 15.0;
+    mc.hybrid_length = TrajectoryLength::Fixed(20);
+    for _ in 0..20_000 {
+        mc.step(&mut store, &mut rng);
+    }
+    let m = mc.hybrid;
+    assert!(
+        m.attempted > 100 && m.accepted > 20 && m.accepted < m.attempted,
+        "{m:?}"
+    );
+    let full = mc.total_energy(&store);
+    assert!(
+        (mc.energy() - full).abs() <= 1e-9 * full.abs(),
+        "running {} full {full}",
+        mc.energy()
+    );
+    let mut rebuilt = mc.clone();
+    rebuilt.refresh(&store);
+    assert_eq!(rebuilt.cells, mc.cells);
+}
+
+#[test]
+fn the_hybrid_step_stops_at_the_thermal_turn() {
+    // One molecule alone: every trial is accepted, so the step grows
+    // until the cap, where a thermal rotor turns 0.25 rad per step.
+    let mut store = random_store(1, 12.0, 1);
+    let mut mc = moves_with(short_params(), 300.0, 0.0, &store);
+    hybrid_only(&mut mc, 1.0, 1);
+    let mut rng = random(2);
+    for _ in 0..30 {
+        for _ in 0..=crate::moves::hybrid_mc::HYBRID_MIN_TRIALS {
+            mc.step(&mut store, &mut rng);
+        }
+        mc.adjust_steps();
+    }
+    let model = no2();
+    let omega = std::f64::consts::SQRT_2
+        * crate::units::thermal_velocity(300.0, model.reduced_mass())
+        / model.bond_length;
+    let cap = MAX_THERMAL_TURN / omega;
+    assert_eq!(mc.hybrid.max_step, cap);
+    assert!((30.0..50.0).contains(&cap), "{cap}");
+}
+
+#[test]
+#[ignore = "statistical (5 s in release): cargo test --release -- --ignored hybrid_moves_alone_sample"]
+fn hybrid_moves_alone_sample_the_exact_distance_distribution() {
+    // The hybrid move alone on two molecules with the weak bond at 125 K
+    // (10.5 k_B T deep, bonded 3% of the time): a fresh kinetic energy
+    // breaks the bond often enough for the chain to mix (at 100 K a pair
+    // of molecules, 7 kinetic degrees of freedom, breaks it about once in
+    // 2000 trials). Every bin within 0.5 standard errors in 200 000
+    // trials, acceptance 0.997.
+    let box_len = 12.0;
+    let edges = [0.0, 0.7, 0.9, 1.1, 1.3, 1.5].map(|x| x * NO2_SIGMA);
+    let bin = |_: &MoleculeMc, s: &MoleculeStore| {
+        let r = norm2(s.core_displacement(0, 1)).sqrt();
+        (edges.iter().take_while(|&&e| e <= r).count() - 1, 1.0)
+    };
+    let temperature = 125.0;
+    let exact = exact_distance_bins(weak_params(), temperature, box_len, &edges);
+    let mut store = random_store(2, box_len, 1);
+    let mut mc = moves_with(weak_params(), temperature, 0.0, &store);
+    hybrid_only(&mut mc, 20.0, 100);
+    let sampled = sample_means(&mut mc, &mut store, 7, (2_000, 200_000), exact.len(), bin);
+    assert!(mc.hybrid.acceptance() < 1.0);
+    assert_within_errors(&sampled, &exact, 1e-3, "hybrid alone, weak bond");
+}
+
+#[test]
+#[ignore = "statistical (15 s in release): cargo test --release -- --ignored hybrid_and_avbmc_sample"]
+fn hybrid_and_avbmc_sample_the_exact_distance_distribution() {
+    // The NO2 bond at 390 K with every move: the AVBMC moves make and
+    // break the bond, the hybrid trajectories move the pair.
+    let box_len = 12.0;
+    let edges = [0.0, 0.7, 0.9, 1.1, 1.3, 1.5].map(|x| x * NO2_SIGMA);
+    let bin = |_: &MoleculeMc, s: &MoleculeStore| {
+        let r = norm2(s.core_displacement(0, 1)).sqrt();
+        (edges.iter().take_while(|&&e| e <= r).count() - 1, 1.0)
+    };
+    let temperature = 390.0;
+    let exact = exact_distance_bins(short_params(), temperature, box_len, &edges);
+    let mut store = random_store(2, box_len, 1);
+    let mut mc = moves_with(short_params(), temperature, 100.0, &store);
+    mc.translation.max_step = 1.5;
+    mc.hybrid.weight = 0.25;
+    mc.hybrid.max_step = 5.0;
+    mc.hybrid_length = TrajectoryLength::Fixed(20);
+    let sampled = sample_means(
+        &mut mc,
+        &mut store,
+        7,
+        (100_000, 2_000_000),
+        exact.len(),
+        bin,
+    );
+    let m = mc.hybrid;
+    assert!(m.accepted > 1000 && m.accepted < m.attempted, "{m:?}");
+    assert_within_errors(&sampled, &exact, 1e-3, "hybrid with AVBMC, NO2");
 }

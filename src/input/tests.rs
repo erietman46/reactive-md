@@ -1285,6 +1285,18 @@ fn rigid_molecules_take_their_sites_and_split_the_mass() {
 }
 
 #[test]
+fn rigid_molecules_run_the_hybrid_move() {
+    let hybrid = r#"{ "Systems": [ { "HybridMC": { "Probability": 0.01, "TimeStep": 2.0, "FixedSteps": 50 } } ] }"#;
+    let s = settings(&no2_with(NVT, NO2_SITES, hybrid));
+    assert!(s.molecules.is_some());
+    let h = s.input.systems[0].hybrid_mc.unwrap();
+    assert_eq!(
+        h.length(),
+        crate::moves::hybrid_mc::TrajectoryLength::Fixed(50)
+    );
+}
+
+#[test]
 fn rigid_molecules_refuse_what_they_cannot_run_yet() {
     let nvt_md = MD.replace("NVE", "NVT");
     let not = "Error Sites !!! Rigid molecules run NVT Monte Carlo or NVE and NVT molecular dynamics only, not";
@@ -1292,14 +1304,6 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
         (
             no2_with(NVT, NO2_SITES, r#"{ "Systems": [ { "Regrow": {} } ] }"#),
             format!("{not} the Regrow move"),
-        ),
-        (
-            no2_with(
-                NVT,
-                NO2_SITES,
-                r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 10 } } ] }"#,
-            ),
-            format!("{not} the HybridMC move"),
         ),
         (
             no2_with(

@@ -733,18 +733,14 @@ impl MolecularRun<'_> {
         tables
     }
 
-    /// The warnings of the clusters sampler of each stage that sampled,
-    /// each after its stage name.
+    /// The warnings of the clusters sampler of the production, if it
+    /// sampled (the equilibration need not be stationary).
     fn warnings(&self) -> Vec<String> {
-        let mut warnings = Vec::new();
-        for stage in [Stage::Equilibration, Stage::Production] {
-            let clusters = self.clusters[stage_index(stage)].as_ref();
-            if let Some(clusters) = clusters.and_then(Every::sampled) {
-                let named = clusters.warnings().into_iter();
-                warnings.extend(named.map(|w| format!("{}: {w}", stage.name())));
-            }
-        }
-        warnings
+        let stage = Stage::Production;
+        let clusters = self.clusters[stage_index(stage)].as_ref();
+        let warnings = clusters.and_then(Every::sampled).map(Clusters::warnings);
+        let named = warnings.into_iter().flatten();
+        named.map(|w| format!("{}: {w}", stage.name())).collect()
     }
 
     /// Close the run that ended as `end` after cycle `completed`, as

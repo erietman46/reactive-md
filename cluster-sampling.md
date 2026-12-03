@@ -282,11 +282,13 @@ fraction relaxes as `exp(-t / tau_r)` with `1 / tau_r = k_d + 4 k_a
 
 The noise of the tail of `C_f` makes the running integral wander once
 `C_f` has decayed, so the summary takes `tau_r` where `C_f` first
-reaches zero. One row: `time_fs` (the stage), `relaxation_time_fs`
+reaches zero (the piecewise-linear `C_f` integrated to its zero between
+the last positive lag and the next). One row: `time_fs` (the stage), `relaxation_time_fs`
 (`tau_r`), `integration_cutoff_fs` (the lag it stops at), `decayed` (1
 when `C_f` reached zero; 0: it did not within the longest lag, and
-`tau_r` is a lower bound) and `stage_over_relaxation_time`. The run
-prints a warning to stderr when `C_f` did not decay, or when the stage
+`tau_r` is a lower bound) and `stage_over_relaxation_time`. At the
+end of the production the run prints a warning to stderr when `C_f` did
+not decay, or when the stage
 lasted fewer than 20 relaxation times: below that `C_f`, the mean dimer
 fraction and the event rates of a slow reaction are not converged. The
 logarithmic lags of `OrderN` are coarse at long times, where a noisy lag

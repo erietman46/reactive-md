@@ -34,8 +34,8 @@ pub struct Relaxation {
     /// `tau_r`, the integral of `C_f` up to `cutoff_fs` (NaN when the
     /// dimer fraction never changed).
     pub tau_fs: f64,
-    /// The lag where the integral stops: the first where `C_f <= 0`, or
-    /// the longest lag.
+    /// Where the integral stops: the first zero of `C_f`, or the longest
+    /// lag.
     pub cutoff_fs: f64,
     /// Whether `C_f` reached zero; if not, `tau_fs` is a lower bound.
     pub decayed: bool,
@@ -43,15 +43,27 @@ pub struct Relaxation {
 
 impl Relaxation {
     /// The relaxation from the rows `(t, C_f(t), tau_r(t))` of the lags,
-    /// shortest first, of a stage `stage_fs` long.
+    /// shortest first, of a stage `stage_fs` long: `tau_r` is the integral
+    /// of the piecewise-linear `C_f` (from `C_f(0) = 1`) up to its first
+    /// zero, interpolated between the last positive lag and the first
+    /// that is not, so a coarse long lag cannot add a large negative
+    /// trapezoid.
     fn from_points(points: &[(f64, f64, f64)], stage_fs: f64) -> Relaxation {
         let zero = points.iter().position(|&(_, c, _)| c <= 0.0);
+        let (cutoff_fs, tau_fs) = if let Some(k) = zero {
+            let (t, c, _) = points[k];
+            let (t0, c0, tau0) = if k == 0 {
+                (0.0, 1.0, 0.0)
+            } else {
+                points[k - 1]
+            };
+            let crossing = t0 + (t - t0) * c0 / (c0 - c);
+            (crossing, tau0 + 0.5 * c0 * (crossing - t0))
+        } else {
+            let last = points.last();
+            last.map_or((f64::NAN, f64::NAN), |&(t, _, tau)| (t, tau))
+        };
         let decayed = zero.is_some();
-        let end = zero.or(points.len().checked_sub(1));
-        let (cutoff_fs, tau_fs) = end.map_or((f64::NAN, f64::NAN), |k| {
-            let (t, c, tau) = points[k];
-            if c.is_nan() { (t, f64::NAN) } else { (t, tau) }
-        });
         Relaxation {
             stage_fs,
             tau_fs,
@@ -338,11 +350,13 @@ mod tests {
         assert_eq!((relaxation.tau_fs, relaxation.cutoff_fs), (1.8, 2.0));
         let warning = relaxation.warning().unwrap();
         assert!(warning.contains("not reached zero"), "{warning}");
-        // A zero crossing ends the integral there.
+        // The first zero ends the integral: C_f falls from 0.5 at 1 fs
+        // to -0.1 at 2 fs, through zero at 11/6 fs.
         let points = [(1.0, 0.5, 0.75), (2.0, -0.1, 0.95), (3.0, 0.1, 0.95)];
         let relaxation = Relaxation::from_points(&points, 1000.0);
         assert!(relaxation.decayed);
-        assert_eq!((relaxation.tau_fs, relaxation.cutoff_fs), (0.95, 2.0));
+        assert!((relaxation.cutoff_fs - 11.0 / 6.0).abs() < 1e-12);
+        assert!((relaxation.tau_fs - (0.75 + 0.25 * 5.0 / 6.0)).abs() < 1e-12);
         assert_eq!(relaxation.warning(), None);
     }
 }

@@ -1,7 +1,7 @@
 //! Port of the averages of `FORTRAN_SMIT_VLUGT/Source/sample.f`: the mean
 //! energies and virial per particle, pressure, density, volume and
-//! particle counts of every box (and the mean coordination number of a
-//! Kick run), with their standard errors from the block averages
+//! particle counts of every box, with their standard errors from the
+//! block averages
 //! ([`crate::sampling::blocks`]).
 use crate::io::table::Table;
 use crate::sampling::Sampler;
@@ -18,18 +18,15 @@ const NPART: usize = 5;
 /// The block averages of every box.
 pub struct Averages {
     /// Per box the values of a sample: the potential energy, the virial,
-    /// the pressure, the density, the volume, the particles, then (Kick)
-    /// the summed coordination numbers, then (molecular dynamics) the
-    /// kinetic, total and conserved energy and the temperature, then the
-    /// particles per species of a mixture. The energies, the virial and
-    /// the coordination are box totals: the table divides their sums by
-    /// the summed particle counts.
+    /// the pressure, the density, the volume, the particles, then
+    /// (molecular dynamics) the kinetic, total and conserved energy and
+    /// the temperature, then the particles per species of a mixture. The
+    /// energies and the virial are box totals: the table divides their
+    /// sums by the summed particle counts.
     blocks: Vec<Blocks>,
     /// Whether the run is molecular dynamics (the kinetic, total and
     /// conserved energy and the temperature are averages of it).
     md: bool,
-    /// Whether the run has a coordination penalty (a Kick potential).
-    coordination: bool,
     mixture: bool,
 }
 
@@ -37,31 +34,21 @@ impl Averages {
     /// The block averages of every box of `ens`.
     pub fn new(ens: &Ensemble) -> Averages {
         let mixture = ens.components.len() > 1;
-        let coordination = ens.systems[0].coordination.is_some();
-        let len = 6
-            + usize::from(coordination)
-            + if ens.md { 4 } else { 0 }
-            + if mixture { ens.components.len() } else { 0 };
+        let len = 6 + if ens.md { 4 } else { 0 } + if mixture { ens.components.len() } else { 0 };
         Averages {
             blocks: (0..ens.nbox()).map(|_| Blocks::new(len)).collect(),
             md: ens.md,
-            coordination,
             mixture,
         }
     }
 
     /// The positions of the box totals among the values of a sample: the
-    /// potential energy, the virial, then the coordination and the
-    /// kinetic, total and conserved energy where the run has them.
+    /// potential energy, the virial, then the kinetic, total and
+    /// conserved energy where the run has them.
     fn per_particle(&self) -> Vec<usize> {
         let mut extensive = vec![0, 1];
-        let mut next = NPART + 1;
-        if self.coordination {
-            extensive.push(next);
-            next += 1;
-        }
         if self.md {
-            extensive.extend(next..next + 3);
+            extensive.extend(NPART + 1..NPART + 4);
         }
         extensive
     }
@@ -70,8 +57,7 @@ impl Averages {
     /// and `std` (its standard error over the blocks): `box`,
     /// `potential_energy_per_particle_K`, `virial_per_particle_K`,
     /// `pressure_Pa`, `density_kg_per_m3`, `volume_A3`, `particles`, then
-    /// (Kick) `coordination` (the mean per particle), then (molecular
-    /// dynamics) `kinetic_energy_per_particle_K`,
+    /// (molecular dynamics) `kinetic_energy_per_particle_K`,
     /// `total_energy_per_particle_K`, `conserved_energy_per_particle_K`
     /// and `temperature_K`, and `particles_<name>` per component of a
     /// mixture. A per-particle mean is the summed box total over the
@@ -88,9 +74,6 @@ impl Averages {
         ]
         .map(String::from)
         .into();
-        if self.coordination {
-            names.push("coordination".to_string());
-        }
         if self.md {
             names.extend(
                 [
@@ -137,9 +120,6 @@ impl Sampler for Averages {
                 sys.box_.volume(),
                 sys.npart() as f64,
             ];
-            if self.coordination {
-                values.push(sys.mean_coordination() * sys.npart() as f64);
-            }
             if ens.md {
                 let kinetic = sys.kinetic_energy();
                 values.extend([
@@ -221,27 +201,6 @@ mod tests {
         let t = a.table(&ens);
         assert_eq!(&t.names[7..], ["particles_Ar", "particles_Xe"]);
         assert_eq!((t.columns[7][0], t.columns[8][0]), (3.0, 1.0));
-    }
-
-    #[test]
-    fn kick_runs_average_the_coordination_per_particle() {
-        use crate::system::testing::kick_morse;
-        let mut ens = ensemble(&[kick_morse(300.0)], &[&[4], &[0]], 18.0, 300.0, 1);
-        let mut a = Averages::new(&ens);
-        for i in 0..ens.systems[0].npart() {
-            ens.systems[0].particles.get_mut(i).set_cn_old(1.0);
-        }
-        a.sample(&mut ens);
-        ens.systems[0].particles.truncate(2);
-        for i in 0..ens.systems[0].npart() {
-            ens.systems[0].particles.get_mut(i).set_cn_old(0.5);
-        }
-        a.sample(&mut ens);
-        let t = a.table(&ens);
-        assert_eq!(t.names[7], "coordination");
-        // Weighted by the particles: (4 * 1 + 2 * 0.5) / (4 + 2).
-        assert!((t.columns[7][0] - 5.0 / 6.0).abs() < 1e-12);
-        assert_eq!(t.columns[7][2], 0.0, "an empty box");
     }
 
     #[test]

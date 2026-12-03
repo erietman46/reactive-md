@@ -15,35 +15,6 @@ fn nvt_runs_every_potential() {
         assert_eq!(r.csv("samples.equilibration.csv").1.len(), 21);
         assert_eq!(r.csv("samples.production.csv").1.len(), 101);
     }
-    for name in ["kick-morse.json", "kick-wf.json"] {
-        let r = run(name, &example(name, &short()));
-        let (header, rows) = r.csv("samples.production.csv");
-        assert_eq!(header.last().unwrap(), "coordination_box1");
-        assert!(
-            rows.iter().all(|row| row.last().unwrap() > &0.0),
-            "{name}: bonds"
-        );
-        // The running counts accumulate rounding over the accepted moves.
-        let max_diff = r.report_row("coordination_max_diff")[0];
-        assert!(max_diff < 1e-9, "{name}: coordination_max_diff {max_diff}");
-        // The coordination table holds the check per particle.
-        let h5 = r.h5();
-        let at = |what: &str| {
-            h5.dataset(what)
-                .and_then(|d| d.read_f64())
-                .unwrap_or_else(|e| panic!("{name}: {what}: {e}"))
-        };
-        let (running, full, diff) = (
-            at("production/coordination/coordination_running"),
-            at("production/coordination/coordination_full"),
-            at("production/coordination/coordination_diff"),
-        );
-        assert_eq!(running.len(), at("final_state/box1/x_A").len());
-        assert!(running.iter().any(|&n| n > 0.0), "{name}: bonds");
-        for k in 0..running.len() {
-            assert_eq!(diff[k], running[k] - full[k]);
-        }
-    }
 }
 
 #[test]

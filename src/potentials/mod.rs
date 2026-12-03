@@ -18,17 +18,13 @@
 //! Kelvin, lengths in Angstrom.
 
 pub mod anchor;
-pub mod kick;
 pub mod lennardjones;
 pub mod morse;
-pub mod quintic;
 pub mod wangfrenkel;
 
 pub use anchor::{Anchor, AnchorPair, AnchorParams, AnchorTail, NO2_EPSILON, NO2_SIGMA};
-pub use kick::{AnyKickKernel, Kick, KickBond, KickKernel, KickWell};
 pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};
-pub use quintic::{QuinticWell, QuinticWellKernel};
 pub use wangfrenkel::{WangFrenkel, WfKernel};
 
 use crate::system::Component;
@@ -44,10 +40,6 @@ pub enum ForceField {
     WangFrenkel(WangFrenkel),
     /// The Morse potential, shifted at the cut-off.
     Morse(Morse),
-    /// The Kick potential with its coordination penalty (KickMorse,
-    /// KickWF, KickQuintic); single component only. Boxed: it is much larger than the
-    /// other variants.
-    Kick(Box<Kick>),
 }
 
 impl Default for ForceField {
@@ -78,7 +70,6 @@ impl ForceField {
             ForceField::LennardJones(lj) => lj.cutoff,
             ForceField::WangFrenkel(wf) => wf.cutoff,
             ForceField::Morse(m) => m.cutoff,
-            ForceField::Kick(k) => k.cutoff(),
         }
     }
 
@@ -90,8 +81,7 @@ impl ForceField {
     ///
     /// # Panics
     ///
-    /// If the two force fields are of different potential types, or two
-    /// different Kick potentials.
+    /// If the two force fields are of different potential types.
     pub fn combine(a: &ForceField, b: &ForceField) -> ForceField {
         let mix = |e1: f64, s1: f64, c1: f64, e2: f64, s2: f64, c2: f64| {
             (
@@ -123,10 +113,7 @@ impl ForceField {
                 );
                 ForceField::morse(e, r, f64::midpoint(x.beta, y.beta), c)
             }
-            (ForceField::Kick(x), ForceField::Kick(y)) if x == y => ForceField::Kick(x.clone()),
-            _ => panic!(
-                "Error ForceField !!! Mixing different potentials (or two different Kick potentials) is not supported"
-            ),
+            _ => panic!("Error ForceField !!! Mixing different potentials is not supported"),
         }
     }
 }
@@ -144,12 +131,6 @@ pub enum Kernels {
     WangFrenkel(Vec<WfKernel>),
     /// Morse.
     Morse(Vec<MorseKernel>),
-    /// Kick with a Morse bond well (KickMorse).
-    KickMorse(Vec<KickKernel<MorseKernel>>),
-    /// Kick with a Wang-Frenkel bond well (KickWF).
-    KickWf(Vec<KickKernel<WfKernel>>),
-    /// Kick with the quintic well (KickQuintic).
-    KickQuintic(Vec<KickKernel<QuinticWellKernel>>),
 }
 
 /// One kernel of a [`PairTable`], borrowed.
@@ -161,12 +142,6 @@ pub enum PairRef<'a> {
     WangFrenkel(&'a WfKernel),
     /// Morse.
     Morse(&'a MorseKernel),
-    /// KickMorse.
-    KickMorse(&'a KickKernel<MorseKernel>),
-    /// KickWF.
-    KickWf(&'a KickKernel<WfKernel>),
-    /// KickQuintic.
-    KickQuintic(&'a KickKernel<QuinticWellKernel>),
 }
 
 /// The kernel of every pair of species (see [`Kernels`]), one lookup per
@@ -238,15 +213,6 @@ macro_rules! dispatch_kernels {
             $crate::potentials::Kernels::Morse(v) => {
                 $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
             }
-            $crate::potentials::Kernels::KickMorse(v) => {
-                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
-            }
-            $crate::potentials::Kernels::KickWf(v) => {
-                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
-            }
-            $crate::potentials::Kernels::KickQuintic(v) => {
-                $crate::potentials::dispatch_kernels!(@typed n, v, $kernel_of, $body)
-            }
         }
     }};
     (@typed $n:ident, $v:ident, $kernel_of:ident, $body:block) => {{
@@ -284,39 +250,10 @@ impl Kernels {
                 )
             };
         }
-        // A Kick table is typed by its bond well (one Kick potential per
-        // table, see ForceField::combine).
-        macro_rules! kick_typed {
-            ($variant:ident, $well:ident) => {
-                Kernels::$variant(
-                    pairs
-                        .iter()
-                        .map(|p| {
-                            let ForceField::Kick(k) = p else {
-                                unreachable!(
-                                    "ForceField::combine keeps one potential type per table"
-                                )
-                            };
-                            let AnyKickKernel::$well(kernel) = k.kernel() else {
-                                unreachable!(
-                                    "ForceField::combine keeps one Kick potential per table"
-                                )
-                            };
-                            kernel
-                        })
-                        .collect(),
-                )
-            };
-        }
         match pairs.first() {
             None | Some(ForceField::LennardJones(_)) => typed!(LennardJones),
             Some(ForceField::WangFrenkel(_)) => typed!(WangFrenkel),
             Some(ForceField::Morse(_)) => typed!(Morse),
-            Some(ForceField::Kick(k)) => match k.bond {
-                KickBond::Morse { .. } => kick_typed!(KickMorse, Morse),
-                KickBond::WangFrenkel { .. } => kick_typed!(KickWf, WangFrenkel),
-                KickBond::Quintic => kick_typed!(KickQuintic, Quintic),
-            },
         }
     }
 
@@ -327,9 +264,6 @@ impl Kernels {
             Kernels::LennardJones(v) => PairRef::LennardJones(&v[k]),
             Kernels::WangFrenkel(v) => PairRef::WangFrenkel(&v[k]),
             Kernels::Morse(v) => PairRef::Morse(&v[k]),
-            Kernels::KickMorse(v) => PairRef::KickMorse(&v[k]),
-            Kernels::KickWf(v) => PairRef::KickWf(&v[k]),
-            Kernels::KickQuintic(v) => PairRef::KickQuintic(&v[k]),
         }
     }
 }
@@ -344,9 +278,6 @@ impl PairRef<'_> {
             PairRef::LennardJones(k) => k.virial_energy(r2),
             PairRef::WangFrenkel(k) => k.virial_energy(r2),
             PairRef::Morse(k) => k.virial_energy(r2),
-            PairRef::KickMorse(k) => k.virial_energy(r2),
-            PairRef::KickWf(k) => k.virial_energy(r2),
-            PairRef::KickQuintic(k) => k.virial_energy(r2),
         }
     }
 
@@ -365,9 +296,6 @@ impl PairRef<'_> {
             PairRef::LennardJones(k) => k.cutoff(),
             PairRef::WangFrenkel(k) => k.cutoff(),
             PairRef::Morse(k) => k.cutoff(),
-            PairRef::KickMorse(k) => k.cutoff(),
-            PairRef::KickWf(k) => k.cutoff(),
-            PairRef::KickQuintic(k) => k.cutoff(),
         }
     }
 }

@@ -11,10 +11,8 @@ works in physical units (Angstrom, amu, Kelvin).
 
 The research goal is to test develop and test a cheap anisotropic "anchor" model of reactive NO2 (2 NO2 <-> N2O4): a
 Lennard-Jones core plus a bonding patch, as rigid two-site molecules,
-whose dimer and cluster statistics we want to sample. That model is
-under development and not yet in this branch. This branch holds the
-engine it builds on, plus the older point-particle Kick model of NO2,
-which is deprecated.
+whose dimer and cluster statistics we want to sample. This branch holds
+that model and the engine it builds on.
 
 ## Quick start
 
@@ -52,7 +50,6 @@ the working directory). Start from an example and see the
 | Reverse NEMD | shear viscosity (Müller-Plathe); thermal conductivity (Müller-Plathe, eHEX, eHEX/a) | [nemd.md](docs/nemd.md) |
 | Samplers | block averages, Widom chemical potential, g(r), density histogram, order-n MSDs for self-diffusion and Onsager coefficients | [sampling](docs/input-reference.md#sampling) |
 | Restarts | continue from `output.h5`, random stream included; clean stop on SIGTERM, SIGINT, SIGUSR1, SIGHUP | [running.md](docs/running.md) |
-| Kick model of NO2 (deprecated) | `KickMorse`, `KickWF`, `KickQuintic` with a coordination penalty; monomer and dimer samplers | [docs/kick/](docs/kick/potential.md) |
 
 Positions are stored as 64-bit fixed-point fractions of the box edges,
 so periodic wrapping and the minimum image are exact
@@ -81,7 +78,6 @@ One input per use case in [examples/](examples/). Its
 | `nemd-viscosity-corrected.json` | the same, with the per-swap energy correction |
 | `nemd-viscosity-staggered.json` | the same, with staggered swaps |
 | `nemd-tconductivity.json` | thermal conductivity by eHEX/a |
-| `kick-morse.json`, `kick-wf.json`, `kick-quintic.json` | the deprecated Kick model of NO2 |
 
 ## Tests
 
@@ -102,7 +98,7 @@ theorem, virial expansion, ideal-gas limits, energy conservation). See
 | `src/main.rs`, `src/simulation/` | the binary and the run: setup, cycles, report, how a run ends |
 | `src/input/` | reading and validating `input.json` |
 | `src/system/` | the state: boxes, particles, components |
-| `src/potentials/`, `src/coordination/` | pair potentials; the Kick coordination penalty |
+| `src/potentials/` | pair potentials and the Anchor potential |
 | `src/neighbors/`, `src/energy/` | Verlet lists, cell grid, pair walks; energies and forces |
 | `src/moves/` | Monte Carlo moves and the Metropolis test |
 | `src/md/` | velocity Verlet and the SVR thermostat |
@@ -125,4 +121,3 @@ The full layout is in [development.md](docs/development.md#code-layout).
 | [docs/nemd.md](docs/nemd.md) | the reverse NEMD methods, their energy drift and their validation |
 | [docs/development.md](docs/development.md) | origins, testing, benchmarks, lints and hooks, code layout, design notes, TODO |
 | [docs/BUGGS.md](docs/BUGGS.md) | known scientific and implementation issues |
-| [docs/kick/](docs/kick/potential.md) | the deprecated Kick model: potential, coordination bookkeeping, dimer samplers |

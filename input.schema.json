@@ -367,14 +367,6 @@
             "Potential": "LennardJones"
           }
         },
-        "InitialDimerFraction": {
-          "description": "Kick potentials: the fraction of the initial particles bound in\ndimers (0 to 1); absent: the ideal monomer-dimer equilibrium.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
         "Mass": {
           "description": "The mass in amu. Default 1.",
           "type": "number",
@@ -467,31 +459,9 @@
           "$ref": "#/$defs/Parameters",
           "default": {}
         },
-        "PenaltyGate": {
-          "description": "Kick: the gate of the coordination penalty `P(n)` (default `Tanh`).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PenaltyGate"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "Potential": {
           "description": "The pair potential.",
           "$ref": "#/$defs/PotentialKind"
-        },
-        "SwitchVariable": {
-          "description": "Kick: the variable the coordination switch is linear in (default\n`R`).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SwitchVariable"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "Tail": {
           "description": "Anchor: the treatment of the pair at the cut-off (default\n`ShiftedForce`).",
@@ -562,119 +532,6 @@
       "required": [
         "TimeStep"
       ]
-    },
-    "KickMethod": {
-      "description": "How a particle is classified as a monomer or a dimer.",
-      "oneOf": [
-        {
-          "description": "A hard bond cut-off (`BondCutoff`).",
-          "type": "string",
-          "const": "Hard"
-        },
-        {
-          "description": "The coordination number of the penalty's switch.",
-          "type": "string",
-          "const": "Coordination"
-        },
-        {
-          "description": "Stable dimers (`DimerCutoff`) and stable monomers\n(`MonomerCutoff`), the window between them unassigned.",
-          "type": "string",
-          "const": "StableStates"
-        }
-      ]
-    },
-    "KickStatesInput": {
-      "description": "The Kick states sampler (`docs/kick/dimer-sampling.md`).",
-      "type": "object",
-      "properties": {
-        "BondCutoff": {
-          "description": "Hard: a pair closer than this (Angstrom) is bonded. Default the\nbarrier top `r_h`.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "Correlator": {
-          "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
-          "$ref": "#/$defs/CorrelatorKind",
-          "default": "OrderN"
-        },
-        "Diffusion": {
-          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 by the Hard and StableStates methods (the\n`kick_diffusion` table); molecular dynamics without `Nemd` only.\nDefault false.",
-          "type": "boolean",
-          "default": false
-        },
-        "DimerCutoff": {
-          "description": "StableStates: a bond shorter than this (Angstrom) is a stable\ndimer. Default `SwitchCutoff - SwitchWidth`.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "Frequency": {
-          "description": "One sample every this many cycles of each stage. Default 1.",
-          "type": "integer",
-          "format": "uint",
-          "default": 1,
-          "minimum": 0
-        },
-        "Lifetime": {
-          "description": "The dimer lifetime correlation functions of box 1 (the\n`kick_lifetime` table); molecular dynamics only. Default false.",
-          "type": "boolean",
-          "default": false
-        },
-        "MaxLag": {
-          "description": "`Linear`: the longest lag in samples. Default 1000.",
-          "type": "integer",
-          "format": "uint",
-          "default": 1000,
-          "minimum": 0
-        },
-        "Methods": {
-          "description": "The classifications sampled side by side. Default all three.",
-          "type": "array",
-          "default": [
-            "Hard",
-            "Coordination",
-            "StableStates"
-          ],
-          "items": {
-            "$ref": "#/$defs/KickMethod"
-          }
-        },
-        "MonomerCutoff": {
-          "description": "StableStates: a particle without a neighbor within this\n(Angstrom) is a stable monomer. Default `SwitchCutoff`.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "OrderNBlockElements": {
-          "description": "`OrderN`: the elements of every block (at least 2). Default 10.",
-          "type": "integer",
-          "format": "uint",
-          "default": 10,
-          "minimum": 0
-        },
-        "OrderNBlocks": {
-          "description": "`OrderN`: the blocks; the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
-          "type": "integer",
-          "format": "uint",
-          "default": 10,
-          "minimum": 0
-        },
-        "OriginInterval": {
-          "description": "`Linear`: a time origin every this many samples. Default 10.",
-          "type": "integer",
-          "format": "uint",
-          "default": 10,
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false
     },
     "MolecularDynamicsInput": {
       "description": "The settings of a molecular dynamics run.",
@@ -989,40 +846,8 @@
       "description": "The parameters of every potential; each potential takes its own\nsubset.",
       "type": "object",
       "properties": {
-        "BarrierCurvature": {
-          "description": "Kick: the curvature at the barrier top in K/Angstrom^2; absent:\nthe middle of the range that keeps the barrier monotonic.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "BarrierHeight": {
-          "description": "Kick: the barrier height in Kelvin.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "BarrierSigma": {
-          "description": "Kick: the position of the barrier top in Angstrom.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
         "BondBeta": {
-          "description": "Morse, KickMorse: the Morse width in 1/Angstrom.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "BondCutoffRatio": {
-          "description": "KickWF: cut-off over sigma of the Wang-Frenkel bond well.",
+          "description": "Morse: the width in 1/Angstrom.",
           "type": [
             "number",
             "null"
@@ -1030,7 +855,7 @@
           "format": "double"
         },
         "BondDepth": {
-          "description": "Kick: the bond-well depth in Kelvin; Anchor: the depth `delta` of\nthe pair when the patches meet.",
+          "description": "Anchor: the depth `delta` in Kelvin of the pair when the patches\nmeet.",
           "type": [
             "number",
             "null"
@@ -1038,7 +863,7 @@
           "format": "double"
         },
         "BondDistance": {
-          "description": "Kick: the bond length in Angstrom; Morse: the position of the\nminimum.",
+          "description": "Morse: the position of the minimum in Angstrom.",
           "type": [
             "number",
             "null"
@@ -1047,14 +872,6 @@
         },
         "BondedSize": {
           "description": "Anchor: the size `k0` in Angstrom of the pair when the patches\nmeet.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "CoordinationStrength": {
-          "description": "Kick: the coordination penalty strength in Kelvin.",
           "type": [
             "number",
             "null"
@@ -1086,15 +903,7 @@
           "format": "double"
         },
         "Epsilon": {
-          "description": "Well depth in Kelvin (Kick: of the dispersion well).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "PenaltyWidth": {
-          "description": "Kick: the width of the coordination penalty.",
+          "description": "Well depth in Kelvin.",
           "type": [
             "number",
             "null"
@@ -1124,45 +933,9 @@
             "null"
           ],
           "format": "double"
-        },
-        "SwitchCutoff": {
-          "description": "Kick: where the coordination switch reaches zero, in Angstrom.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "SwitchWidth": {
-          "description": "Kick: the width of the coordination switch in Angstrom.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
         }
       },
       "additionalProperties": false
-    },
-    "PenaltyGate": {
-      "description": "The gate of the Kick coordination penalty `P(n)`.",
-      "oneOf": [
-        {
-          "description": "`(n - 1)^2 (1 + tanh((n - 1)/delta))/2`.",
-          "type": "string",
-          "const": "Tanh"
-        },
-        {
-          "description": "`(n - 1)^2` times the quintic smoothstep of `(n - 1)/delta`.",
-          "type": "string",
-          "const": "Smoothstep"
-        },
-        {
-          "description": "`(n - 1)^3 / (n - 1 + delta)` above one neighbor.",
-          "type": "string",
-          "const": "CubicHinge"
-        }
-      ]
     },
     "PotentialKind": {
       "description": "A pair potential.",
@@ -1181,21 +954,6 @@
           "description": "Morse.",
           "type": "string",
           "const": "Morse"
-        },
-        {
-          "description": "Kick with a Morse bond well.",
-          "type": "string",
-          "const": "KickMorse"
-        },
-        {
-          "description": "Kick with a Wang-Frenkel bond well.",
-          "type": "string",
-          "const": "KickWF"
-        },
-        {
-          "description": "Kick with an r^-12 core and quintic segments in r^2.",
-          "type": "string",
-          "const": "KickQuintic"
         },
         {
           "description": "The core + patch pair of the rigid molecules (`Sites`).",
@@ -1294,17 +1052,6 @@
             }
           ]
         },
-        "KickStates": {
-          "description": "The monomers and dimers of a Kick potential in every box (the\n`kick_states` table).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/KickStatesInput"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "Radial": {
           "description": "The radial distribution function of box 1 up to the largest\ncut-off (the `radial` table).",
           "anyOf": [
@@ -1328,7 +1075,7 @@
           ]
         },
         "ThermalConductivity": {
-          "description": "The thermal conductivity of box 1 from the Helfand moments of the\nheat current with the order-n algorithm (the\n`thermal_conductivity` table); molecular dynamics of a single\ncomponent without `Nemd` and without a Kick potential only. Every\nsample takes a pass over the pairs.",
+          "description": "The thermal conductivity of box 1 from the Helfand moments of the\nheat current with the order-n algorithm (the\n`thermal_conductivity` table); molecular dynamics of a single\ncomponent without `Nemd` only. Every sample takes a pass over the\npairs.",
           "anyOf": [
             {
               "$ref": "#/$defs/OrderNInput"
@@ -1350,7 +1097,7 @@
           ]
         },
         "Viscosity": {
-          "description": "The shear viscosity of box 1 from the Helfand moments of the\npressure tensor with the order-n algorithm (the `viscosity`\ntable); molecular dynamics without `Nemd` and without a Kick\npotential only. Every sample takes a pass over the pairs.",
+          "description": "The shear viscosity of box 1 from the Helfand moments of the\npressure tensor with the order-n algorithm (the `viscosity`\ntable); molecular dynamics without `Nemd` only. Every sample takes\na pass over the pairs.",
           "anyOf": [
             {
               "$ref": "#/$defs/OrderNInput"
@@ -1437,21 +1184,6 @@
           "description": "One swap in three at the end, two in the middle: the mean\ndrift cancels.",
           "type": "string",
           "const": "Staggered"
-        }
-      ]
-    },
-    "SwitchVariable": {
-      "description": "The variable the Kick coordination switch is linear in.",
-      "oneOf": [
-        {
-          "description": "The distance `r`.",
-          "type": "string",
-          "const": "R"
-        },
-        {
-          "description": "The squared distance `r^2` (no square root).",
-          "type": "string",
-          "const": "R2"
         }
       ]
     },

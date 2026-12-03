@@ -144,12 +144,6 @@ input_enum! {
         WangFrenkel = "WangFrenkel",
         /// Morse.
         Morse = "Morse",
-        /// Kick with a Morse bond well.
-        KickMorse = "KickMorse",
-        /// Kick with a Wang-Frenkel bond well.
-        KickWf = "KickWF",
-        /// Kick with an r^-12 core and quintic segments in r^2.
-        KickQuintic = "KickQuintic",
         /// The core + patch pair of the rigid molecules (`Sites`).
         Anchor = "Anchor",
     }
@@ -165,10 +159,10 @@ mod tests {
             let kind: EnsembleKind = serde_json::from_str(&format!("\"{text}\"")).unwrap();
             assert_eq!(kind, EnsembleKind::Nvt);
         }
-        let kind: PotentialKind = serde_json::from_str("\"kick-wf\"").unwrap();
-        assert_eq!(kind, PotentialKind::KickWf);
-        assert_eq!(kind.to_string(), "KickWF");
-        assert_eq!(serde_json::to_string(&kind).unwrap(), "\"KickWF\"");
+        let kind: PotentialKind = serde_json::from_str("\"wang-frenkel\"").unwrap();
+        assert_eq!(kind, PotentialKind::WangFrenkel);
+        assert_eq!(kind.to_string(), "WangFrenkel");
+        assert_eq!(serde_json::to_string(&kind).unwrap(), "\"WangFrenkel\"");
         let err = serde_json::from_str::<OutputFormat>("\"NetCDF\"").unwrap_err();
         assert!(
             err.to_string().contains("unknown variant `NetCDF`"),

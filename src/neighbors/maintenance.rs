@@ -34,13 +34,7 @@ impl System {
     /// trial displacements of at most `delta` per axis with the skin of
     /// the input as a lower bound ([`System::neighbor_skin`]).
     pub fn verlet_policy(&self, delta: f64) -> (f64, f64) {
-        self.list_policy(self.max_cutoff(), delta)
-    }
-
-    /// The policy of a list with cut-off `rcut` (see
-    /// [`System::verlet_policy`]).
-    fn list_policy(&self, rcut: f64, delta: f64) -> (f64, f64) {
-        let bl = self.box_.length();
+        let (rcut, bl) = (self.max_cutoff(), self.box_.length());
         match self.md_skin {
             Some(skin) => VerletList::md_policy(rcut, bl, skin),
             None => VerletList::policy(rcut, bl, delta, self.neighbor_skin),
@@ -63,8 +57,7 @@ impl System {
     }
 
     /// Ensure fresh lists for trial displacements of at most `delta` per
-    /// axis (a molecular dynamics run: for its skin): the pair list and,
-    /// for a Kick potential, the coordination list. A no-op under the
+    /// axis (a molecular dynamics run: for its skin). A no-op under the
     /// `FullScan` cap; under the `Grid` cap only the grids are built, and
     /// so for a Monte Carlo list whose threshold the half-box cap pressed
     /// below one full-size move (`sqrt(3) delta`, a box barely twice
@@ -76,70 +69,58 @@ impl System {
         }
         // Molecular dynamics walks only pairs: half lists.
         let half = self.md_skin.is_some();
-        let fill = |(_, threshold): (f64, f64)| {
-            self.max_walk_level == WalkLevel::List && (half || threshold >= SQRT_3 * delta)
-        };
         let policy = self.verlet_policy(delta);
-        let fill_pairs = fill(policy);
-        let coordination = self
-            .coordination
-            .map(|pen| self.list_policy(pen.switch_cutoff, delta))
-            .map(|policy| (policy, fill(policy)));
+        let (_, threshold) = policy;
+        let fill = self.max_walk_level == WalkLevel::List && (half || threshold >= SQRT_3 * delta);
         let lattice = Lattice::of(&self.particles, self.box_.length());
-        self.verlet.ensure(lattice, policy, half, fill_pairs);
-        if let Some((policy, fill)) = coordination {
-            self.verlet_coord.ensure(lattice, policy, half, fill);
-        }
+        self.verlet.ensure(lattice, policy, half, fill);
     }
 
-    /// Apply `f` to every list this system keeps.
-    fn for_each_list(&mut self, mut f: impl FnMut(&mut VerletList, Lattice<'_>)) {
+    /// Apply `f` to the neighbor list of this system.
+    fn with_list(&mut self, mut f: impl FnMut(&mut VerletList, Lattice<'_>)) {
         let lattice = Lattice::of(&self.particles, self.box_.length());
         f(&mut self.verlet, lattice);
-        if self.coordination.is_some() {
-            f(&mut self.verlet_coord, lattice);
-        }
     }
 
     /// Mark the lists and grids for a rebuild (a new configuration).
     pub fn invalidate_neighbor_list(&mut self) {
-        self.for_each_list(|v, _| v.invalidate());
+        self.with_list(|v, _| v.invalidate());
     }
 
     /// Set the largest drift to the largest net displacement since the
     /// rebuild (a time step, or the positions a rejected hybrid move put
     /// back; see `VerletList::note_net_drift`).
     pub fn note_net_drift(&mut self) {
-        self.for_each_list(VerletList::note_net_drift);
+        self.with_list(VerletList::note_net_drift);
     }
 
     /// Record the accepted move of particle `index`, after its position
     /// changed: its net displacement raises the largest drift (see
     /// `VerletList::note_accepted_move`).
     pub fn note_accepted_move(&mut self, index: usize) {
-        self.for_each_list(|v, lattice| v.note_accepted_move(index, lattice));
+        self.with_list(|v, lattice| v.note_accepted_move(index, lattice));
     }
 
     /// Fold the accepted relocation of particle `index` (a regrow: its
     /// new position already set) into the lists.
     pub fn note_relocated(&mut self, index: usize) {
-        self.for_each_list(|v, lattice| v.note_relocated(index, lattice));
+        self.with_list(|v, lattice| v.note_relocated(index, lattice));
     }
 
     /// Record an accepted volume move of linear scale `scale`.
     pub fn note_volume_accepted(&mut self, scale: f64) {
-        self.for_each_list(|v, _| v.note_volume_accepted(scale));
+        self.with_list(|v, _| v.note_volume_accepted(scale));
     }
 
     /// Fold the just-appended last particle into the lists.
     pub(crate) fn note_inserted(&mut self) {
-        self.for_each_list(VerletList::note_inserted);
+        self.with_list(VerletList::note_inserted);
     }
 
     /// Fold the removal of particle `index` (the last particle moved
     /// into its slot) into the lists.
     pub(crate) fn note_removed(&mut self, index: usize) {
-        self.for_each_list(|v, _| v.note_removed(index));
+        self.with_list(|v, _| v.note_removed(index));
     }
 }
 

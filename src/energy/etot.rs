@@ -1,41 +1,28 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/etot.f`: the energy of a whole
 //! box, a pair kernel over the all-pairs walk of `crate::neighbors`.
 
-use crate::neighbors::{ListKind, WalkMode, walk_pairs};
+use crate::neighbors::{WalkMode, walk_pairs};
 use crate::potentials::dispatch_kernels;
 use crate::system::{System, fixed_distance2};
 
 impl System {
-    /// Start the running energy and virial from full scans (for a Kick
-    /// potential this also resets the coordination counts).
+    /// Start the running energy and virial from full scans.
     pub fn reset_energy(&mut self) {
-        let (v, e) = self.etot(1.0, WalkMode::FullScan);
-        self.vtotal = v;
-        self.etotal = e + self.coordination_reset();
+        (self.vtotal, self.etotal) = self.energy_full_scan();
     }
 
-    /// Recount the running energy and virial, and the coordination counts
-    /// and virial, of the current positions over the walks
-    /// ([`WalkMode::Auto`]: a list that no longer covers them is passed
-    /// over): positions moved without a force pass (the eHEX correction).
+    /// Recount the running energy and virial of the current positions
+    /// over the walks ([`WalkMode::Auto`]: a list that no longer covers
+    /// them is passed over): positions moved without a force pass (the
+    /// eHEX correction).
     pub fn recount_energy(&mut self) {
-        let (v, e) = self.etot(1.0, WalkMode::Auto);
-        let counts = self.coordination_counts(WalkMode::Auto, 1.0);
-        if self.coordination.is_some() {
-            self.particles.set_coordination(&counts);
-            self.vcoord = self.coordination_virial();
-        }
-        self.vtotal = v;
-        self.etotal = e + self.coordination_energy(&counts);
+        (self.vtotal, self.etotal) = self.etot(1.0, WalkMode::Auto);
     }
 
-    /// The virial and energy `(vir, upot)` from full scans: the pair
-    /// terms plus the coordination penalty of a full count. The
+    /// The virial and energy `(vir, upot)` from full scans: the
     /// reference of the running `etotal` and `vtotal`.
     pub fn energy_full_scan(&self) -> (f64, f64) {
-        let (v, e) = self.etot(1.0, WalkMode::FullScan);
-        let counts = self.coordination_counts(WalkMode::FullScan, 1.0);
-        (v, e + self.coordination_energy(&counts))
+        self.etot(1.0, WalkMode::FullScan)
     }
 
     /// The virial and energy `(vir, upot)` of all pairs. `scale` is the
@@ -48,7 +35,7 @@ impl System {
         let s = self.particles.spacing();
 
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
-            walk_pairs!(self, mode, ListKind::Pair, scale, |i, j, pi, pj| {
+            walk_pairs!(self, mode, scale, |i, j, pi, pj| {
                 let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
                 let (dvir, dupot) = kernel_of(pi.species(), pj.species()).virial_energy(r2);
                 vir += dvir;
@@ -127,7 +114,7 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::neighbors::{ListKind, WalkLevel, WalkMode};
+    use crate::neighbors::{WalkLevel, WalkMode};
     use crate::potentials::{ForceField, LennardJones, WangFrenkel};
     use crate::system::testing::*;
     use crate::system::{Component, Ensemble};
@@ -264,7 +251,7 @@ mod tests {
         for level in [WalkLevel::List, WalkLevel::Grid] {
             ens.systems[0].max_walk_level = level;
             let sys = &ens.systems[0];
-            assert_eq!(sys.pair_level(ListKind::Pair, 1.0), level);
+            assert_eq!(sys.pair_level(1.0), level);
             let (v_l, u_l) = sys.etot(1.0, WalkMode::Auto);
             let (v_f, u_f) = sys.etot(1.0, WalkMode::FullScan);
             assert!(
@@ -379,8 +366,8 @@ mod tests {
         // = -W / (3V)`: the virial `W = -sum r dU/dr` of the pressure
         // `P = N kT / V + W / (3V)` (Allen and Tildesley, Sec. 2.4). A
         // central difference of the full energy over a relative volume
-        // change of 1e-6 against the running virial, the pairs and the
-        // coordination penalty, for every potential and a mixture.
+        // change of 1e-6 against the running virial, for every potential
+        // and a mixture.
         let mut cases: Vec<(String, Ensemble)> = all_potentials()
             .into_iter()
             .map(|(name, c, t)| (name.to_string(), ensemble(&[c], &[&[64]], 13.0, t, 1)))
@@ -392,7 +379,6 @@ mod tests {
         for (name, mut ens) in cases {
             jitter(&mut ens, &mut Mt::new(3), 1.5);
             let sys = &mut ens.systems[0];
-            sys.vcoord = sys.coordination_virial();
             let volume = sys.box_.volume();
             let h = 1e-6;
             let mut energy_at = |v: f64| {

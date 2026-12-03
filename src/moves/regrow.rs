@@ -4,8 +4,8 @@
 //! on the old position, so the proposal is symmetric and the acceptance
 //! rule is the translation's: `exp(-beta (U_new - U_old))`.
 //!
-//! The new position can lie far from the old one: its energy and
-//! coordination come from a walk that does not use the particle's own
+//! The new position can lie far from the old one: its energy comes
+//! from a walk that does not use the particle's own
 //! neighbor list (`WalkMode::Relocated`), and an accepted regrow moves the
 //! particle to the cell of its new position and dirties the lists
 //! (`System::note_relocated`), as an insertion does. The images stay as
@@ -22,24 +22,19 @@ impl Ensemble {
             return;
         };
         let p = self.systems[isys].particles.get(ipart);
-        let (species, at, old) = (p.species(), p.fixed(), p.position());
+        let (species, at) = (p.species(), p.fixed());
         let new = self.random_position(isys);
 
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
         let (vir_old, u_old) = sys.epart_at(at, Some(ipart), species, WalkMode::Auto);
         let (vir_new, u_new) = sys.epart(new, Some(ipart), species, WalkMode::Relocated);
-        let dcoord = sys.coordination_trial_regrow(ipart, old, new);
 
-        let accepted = accept(
-            &mut self.rng,
-            boltzmann_factor(self.beta, u_old, u_new + dcoord),
-        );
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, u_old, u_new));
         let sys = &mut self.systems[isys];
         sys.regrow.record(accepted);
-        sys.coordination_finish(accepted);
         if accepted {
-            sys.etotal += u_new - u_old + dcoord;
+            sys.etotal += u_new - u_old;
             sys.vtotal += vir_new - vir_old;
             sys.particles.get_mut(ipart).set_position(new);
             sys.note_relocated(ipart);
@@ -108,7 +103,6 @@ mod tests {
     #[test]
     fn the_running_state_stays_exact_for_every_potential() {
         // A dilute fluid: a random position in a dense liquid overlaps.
-        // The Kick potentials check the coordination trial of a regrow.
         for (name, component, temp) in all_potentials() {
             let mut s = ensemble(&[component], &[&[25]], 14.0, temp, 3);
             s.systems[0].regrow.weight = 1.0;

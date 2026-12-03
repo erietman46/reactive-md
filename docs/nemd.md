@@ -67,8 +67,7 @@ same).
   `Staggered` (one swap at the end, two in the middle) leaves no mean
   drift without any extra work.
 - The change of $Q$ is summed over the pairs of the two swapped
-  particles with the pair potential alone (a coordination penalty is
-  left out), one pass over the particles per swap. `Staggered` needs no
+  particles with the pair potential, one pass over the particles per swap. `Staggered` needs no
   curvature at all.
 
 ### eHEX and eHEX/a (thermal conductivity)

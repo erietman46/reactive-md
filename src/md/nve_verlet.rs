@@ -165,53 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn kick_runs_conserve_the_total_energy() {
-        // Every Kick pair part, each with another coordination penalty,
-        // at 300 K with bonds forming and the penalty acting: over 2000
-        // steps of 1 fs the total energy moves by less than 1e-3 kT per
-        // particle (about 1e-4 kT seen), and the running energy, virial
-        // and counts match full recomputations.
-        use crate::coordination::{PenaltyGate, SwitchVariable};
-        use crate::potentials::KickBond;
-        use crate::system::testing::{check_running_state, kick_with};
-        for (bond, gate, variable) in [
-            (
-                KickBond::Morse { beta: 2.5 },
-                PenaltyGate::Tanh,
-                SwitchVariable::R,
-            ),
-            (
-                KickBond::WangFrenkel { cutoff_ratio: 2.0 },
-                PenaltyGate::CubicHinge,
-                SwitchVariable::R2,
-            ),
-            (
-                KickBond::Quintic,
-                PenaltyGate::Smoothstep,
-                SwitchVariable::R2,
-            ),
-        ] {
-            let what = format!("{bond:?} {gate:?} {variable:?}");
-            let component = kick_with(bond, 300.0, 1.2, gate, variable);
-            let mut s = liquid(&[component], &[100], 14.0, 300.0);
-            let e0 = s.systems[0].total_energy();
-            let mut bonded = 0.0_f64;
-            for _ in 0..2000 {
-                s.systems[0].nve_verlet_step(1.0);
-                bonded = bonded.max(s.systems[0].mean_coordination());
-            }
-            let e1 = s.systems[0].total_energy();
-            let n = s.systems[0].npart() as f64;
-            assert!(
-                (e1 - e0).abs() < 1e-3 * n * 300.0,
-                "{what}: total energy {e0} -> {e1}"
-            );
-            check_running_state(&s, 1e-9, &what);
-            assert!(bonded > 0.0, "{what}: bonds must form");
-        }
-    }
-
-    #[test]
     fn the_md_skin_list_keeps_the_energies_exact() {
         // Argon at 87.3 K in a box the list serves, with the skin of a
         // molecular dynamics run: the lists rebuild on the net

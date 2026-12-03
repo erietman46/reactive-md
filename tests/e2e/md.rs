@@ -370,40 +370,6 @@ fn a_blown_up_md_run_stops_with_an_error() {
 }
 
 #[test]
-fn kick_states_writes_counts_lifetimes_and_diffusion() {
-    let patch = json!({
-        "SimulationType": "MolecularDynamics",
-        "Ensemble": "NVT",
-        "NumberOfCycles": 100,
-        "NumberOfEquilibrationCycles": 20,
-        "MolecularDynamics": { "TimeStep": 1.0, "Thermostat": { "TimeConstant": 50.0 } },
-        "Systems": [ { "Translation": null } ],
-        "Sampling": {
-            "KickStates": {
-                "Frequency": 5,
-                "Lifetime": true,
-                "Diffusion": true
-            }
-        }
-    });
-    let r = run("md_kick_states", &example("kick-quintic.json", &patch));
-    let h5 = r.h5();
-    for (table, first) in [
-        ("kick_states", "statistic"),
-        ("kick_lifetime", "time_fs"),
-        ("kick_diffusion", "time_fs"),
-    ] {
-        let (header, rows) = r.csv(&format!("{table}.production.csv"));
-        assert_eq!(header[0], first, "{table}");
-        assert!(!rows.is_empty(), "{table}");
-        assert!(
-            h5.dataset(&format!("production/{table}/{first}")).is_ok(),
-            "{table}"
-        );
-    }
-}
-
-#[test]
 fn clusters_write_counts_lengths_and_correlations() {
     // Liquid argon with its first neighbors bonded: clusters of every
     // size, and bonds that form and break.

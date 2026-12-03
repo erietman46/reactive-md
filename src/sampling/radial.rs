@@ -5,7 +5,7 @@
 //! FORTRAN range, fixed boxes only; a full scan).
 
 use crate::io::table::Table;
-use crate::neighbors::{ListKind, WalkMode, walk_pairs};
+use crate::neighbors::{WalkMode, walk_pairs};
 use crate::sampling::Sampler;
 use crate::system::{Ensemble, fixed_distance2};
 
@@ -87,7 +87,7 @@ impl Sampler for Radial {
         // The candidates beyond the range (with a margin over the rounding
         // of rmax^2) skip the square root; the exact test follows it.
         let rmax2 = self.rmax * self.rmax * (1.0 + 1e-9);
-        walk_pairs!(sys, mode, ListKind::Pair, 1.0, |i, j, pi, pj| {
+        walk_pairs!(sys, mode, 1.0, |i, j, pi, pj| {
             let r2 = fixed_distance2(pi.fixed(), pj.fixed(), s);
             if r2 < rmax2 {
                 let r = r2.sqrt();

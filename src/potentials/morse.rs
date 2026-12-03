@@ -4,8 +4,7 @@
 //! `U(r) = epsilon (e^{-2 beta (r - bond_distance)} - 2 e^{-beta (r - bond_distance)}) - U_cut`
 //!
 //! with its minimum `-epsilon` (before the shift) at `bond_distance`; finite at
-//! `r = 0`. The bond well of the KickMorse potential is the unshifted
-//! Morse kernel (an infinite cut-off, [`Morse::unshifted`]).
+//! `r = 0`.
 
 /// The Morse parameters of a species. `epsilon` in Kelvin, `bond_distance` and
 /// the cut-off in Angstrom, `beta` in 1/Angstrom.
@@ -31,17 +30,6 @@ impl Morse {
             beta,
             cutoff,
         }
-    }
-
-    /// The Morse well without cut-off and shift: `U(bond_distance) = -epsilon`
-    /// exactly.
-    pub fn unshifted(epsilon: f64, bond_distance: f64, beta: f64) -> Morse {
-        Morse::new(epsilon, bond_distance, beta, f64::INFINITY)
-    }
-
-    /// `d^2U/dr^2` at the minimum, `2 epsilon beta^2`.
-    pub fn curvature_at_minimum(&self) -> f64 {
-        2.0 * self.epsilon * self.beta * self.beta
     }
 
     /// The precomputed pair kernel of these parameters.
@@ -148,15 +136,6 @@ mod tests {
         assert_eq!(k.virial_energy(100.0), (0.0, 0.0));
         assert!(k.virial_energy(k.rcut2 * (1.0 - 1e-12)).1.abs() < 1e-9);
         assert_eq!(k.cutoff(), 9.0);
-    }
-
-    #[test]
-    fn the_unshifted_well_has_its_minimum_at_r_min() {
-        let k = Morse::unshifted(500.0, 1.7, 2.5).kernel();
-        assert_eq!(k.ecut, 0.0);
-        let (vir, u) = k.virial_energy(1.7 * 1.7);
-        assert!((u + 500.0).abs() < 1e-12 && vir.abs() < 1e-9);
-        assert!(k.virial_energy(1.0e6).0.is_finite());
     }
 
     #[test]

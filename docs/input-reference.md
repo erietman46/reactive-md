@@ -184,20 +184,13 @@ Besides its moves, a `Systems` entry holds:
 | `Name` | required | non-empty and unique; the atom name in the coordinate files |
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box). A Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
-| `InitialDimerFraction` | equilibrium | Kick only (deprecated): the fraction of the initial particles in dimers |
-| `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`. A Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
+| `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
 | `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`. $\epsilon \left(e^{-2\beta (r - r_\text{min})} - 2 e^{-\beta (r - r_\text{min})}\right)$, shifted to zero at the cut-off. Mixtures take the geometric mean of the depths and the arithmetic means of `BondDistance` and `BondBeta` |
-| `KickMorse` (deprecated) | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
-| `KickWF` (deprecated) | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
-| `KickQuintic` (deprecated) | as `KickMorse`, without `BondBeta` and `BarrierCurvature` (its curvatures follow from the energies) |
-
-The Kick potentials, their formulas and their checks are described in
-[kick/potential.md](kick/potential.md).
 
 **Mixtures** combine with the Lorentz-Berthelot rules and need one
 potential type. The cut-off of an unlike pair is the mean of the two, so
@@ -318,8 +311,7 @@ averages always run.
   "Radial": { "Frequency": 1 },
   "RadialLong": { "Frequency": 1 },
   "DensityHistogram": { "Frequency": 1 },
-  "Diffusion": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
-  "KickStates": { "Frequency": 1, "Methods": ["Hard", "Coordination", "StableStates"], "Lifetime": false, "Diffusion": false, "Correlator": "OrderN" }
+  "Diffusion": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 }
 }
 ```
 
@@ -331,7 +323,6 @@ averages always run.
 | `RadialLong` | off; 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `DensityHistogram` | off; 1 | `density_histogram` of every box (NPT, Gibbs) |
 | `Diffusion` | off; 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (see below) |
-| `KickStates` (deprecated) | off; 1 | `kick_states`, `kick_lifetime`, `kick_diffusion`: the monomers and dimers of a Kick run (see below) |
 
 The number after "off;" is the default `Frequency`: a sample every N
 cycles.
@@ -365,26 +356,6 @@ every N time steps, which is the shortest lag. `OrderNBlocks` and
 to `OrderNBlockElements^OrderNBlocks` samples, with
 `OrderNBlocks x OrderNBlockElements` stored positions per particle.
 
-**`KickStates` (deprecated).** The monomers and dimers of every box of a
-Kick run, by each of `Methods` (default all):
-
-- `Hard`: one neighbor within `BondCutoff` (default the barrier top
-  `r_h`), which has only this particle.
-- `Coordination`: dimers `sum_i min(n_i, 1) / 2`.
-- `StableStates`: stable dimers below `DimerCutoff` (default
-  `SwitchCutoff - SwitchWidth`) with no other neighbor within
-  `MonomerCutoff` (default `SwitchCutoff`); stable monomers with none;
-  the rest unassigned.
-
-Every cut-off must lie within `SwitchCutoff`: the classification walks
-the coordination list on the sample steps. Molecular dynamics adds, for
-box 1, `Lifetime` (off): `kick_lifetime`; and `Diffusion` (off; not with
-`Nemd`; Hard and StableStates): `kick_diffusion`. Both use `Correlator`:
-`OrderN` (lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, 10
-and 10) or `Linear` (every lag up to `MaxLag` samples, 1000, with an
-origin every `OriginInterval` samples, 10). Details:
-[kick/dimer-sampling.md](kick/dimer-sampling.md).
-
 ## Stages and frequencies
 
 A run has two stages, the equilibration and the production. Each counts
@@ -405,7 +376,7 @@ Kelvin ($E / k_\mathrm{B}$), so the Metropolis factor is
 $e^{-\Delta U / T}$. Pressures are Pascal in the input and output and
 K/Å³ inside the code, where $PV$ is an energy.
 
-The virial $W$ (pair plus coordination) is an energy, in Kelvin. The
+The virial $W$ is an energy, in Kelvin. The
 pressure is the ideal gas plus the virial term, $P = NkT/V + W/(3V)$,
 written in Pascal. Molecular dynamics takes $T$ from the velocities: the
 kinetic term $2 E_\text{kin} / (3V)$ replaces $NkT/V$.

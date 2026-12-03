@@ -53,12 +53,6 @@ impl Ensemble {
         let new_position = self.random_position(iadd);
         let (vir_add, u_add) =
             self.systems[iadd].epart(new_position, None, species, WalkMode::Auto);
-
-        // The coordination penalty: the donor loses the particle's
-        // contacts, the receiver gains new ones.
-        let u_del = u_del - self.systems[idel].coordination_trial_remove(ipart);
-        let (dc_add, cn) = self.systems[iadd].coordination_trial_insert(new_position);
-        let u_add = u_add + dc_add;
         // The tail corrections of one particle fewer and one more.
         let tail_del = self.systems[idel].tail_change_one(species, -1.0);
         let tail_add = self.systems[iadd].tail_change_one(species, 1.0);
@@ -76,13 +70,10 @@ impl Ensemble {
         );
         let accepted = accept(&mut self.rng, factor);
         self.gibbs_swap.record(accepted);
-        self.systems[idel].coordination_finish(accepted);
-        self.systems[iadd].coordination_finish(accepted);
         if accepted {
             let mut particle = self.systems[idel].remove_particle(ipart);
             particle.position = new_position;
             particle.image = [0; 3];
-            (particle.cn_old, particle.cn_new) = (cn, cn);
             self.systems[iadd].add_particle(particle);
             self.systems[iadd].etotal += u_add;
             self.systems[iadd].vtotal += vir_add;

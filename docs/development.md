@@ -40,7 +40,7 @@ stored number.
 
 - **Thermodynamics of the potentials.** The virial of a box is minus
   `3V dU/dV`, a finite difference of the energy under a uniform rescale.
-  This is checked for every potential, the Kick coordination penalty and
+  This is checked for every potential and
   an argon-xenon mixture (Allen and Tildesley, Sec. 2.4). The tail
   corrections of a Lennard-Jones mixture match the textbook integrals
   (Allen and Tildesley, Eqs. 2.143-2.144), also for one particle added.
@@ -88,7 +88,7 @@ cargo bench -- --test                       # one smoke iteration each
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`. The
 systems are argon at liquid density (1024 and 2048 particles; 256 in a
-40 A box, where the Verlet list is on) and KickMorse.
+40 A box, where the Verlet list is on).
 
 | Group | Benchmarks |
 |-------|------------|
@@ -130,7 +130,6 @@ src/
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
 ├── potentials/        one module per potential: parameters + precomputed kernel
-├── coordination/      the coordination penalty of the Kick potentials (deprecated)
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step
@@ -142,9 +141,8 @@ src/
 │                      mc/ Monte Carlo only: density_histogram;
 │                      emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator,
 │                           diffusion.rs the self-diffusion and Onsager MSDs;
-│                      kick/ the Kick monomers and dimers (deprecated): states.rs the classification,
-│                           correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions,
-│                           diffusion.rs the state-gated displacements;
+│                      clusters/ the dimers and clusters of rigid molecules: their fractions, bond lengths,
+│                           lifetimes, events and the state-gated diffusion;
 │                      nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum
 │                           and the kinetic-energy exchange, the shadow-energy change of a swap and its correction),
 │                           ehex.rs (the heat exchange)
@@ -155,9 +153,7 @@ tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs
 examples/              example inputs and their README
 docs/                  the detailed documentation (this file, the input reference, outputs, NEMD, ...)
-docs/kick/             the Kick potentials (deprecated): formulas, coordination bookkeeping, dimer samplers,
-                       potential-explorer.html (interactive, open in a browser)
-docs/BUGGS.md          open scientific, statistical-mechanical and Kick implementation issues
+docs/BUGGS.md          open scientific and statistical-mechanical issues
 scripts/               build-portable.sh and mc-launcher: one binary per x86-64 level and the `mc` that picks it
 input.schema.json      the JSON Schema of input.json (generated)
 .vscode/settings.json  links input.schema.json to input.json and examples/*.json in the editor
@@ -169,20 +165,14 @@ input.schema.json      the JSON Schema of input.json (generated)
 
 - **State.** One `System` per box holds its particles (a store with one
   array per property: position, velocity, image, mass, species,
-  coordination, force), its running energy, its forces (MD), its
+  force), its running energy, its forces (MD), its
   neighbor lists and the moves within it. The `Ensemble` holds the
   boxes, the components, the temperature, the RNG, whether the run is
   molecular dynamics, and the moves between boxes.
 - **Potentials.** Every potential is a parameter struct and a
   precomputed kernel with `virial_energy(r2)` and
   `forces_virial_energy(r2)`. A table of kernels per species pair
-  (Lorentz-Berthelot) feeds the pair loops. The Kick kernel reuses the
-  unshifted Morse or a Wang-Frenkel kernel as its bond well
-  (KickQuintic: the `QuinticWell` kernel) and a Wang-Frenkel kernel as
-  its dispersion well. The Kick coordination penalty adds its forces in
-  a second pass over the shorter coordination list
-  (`System::coordination_forces`: the counts first, then the forces with
-  every `P'(n)` known).
+  (Lorentz-Berthelot) feeds the pair loops.
 - **Molecular dynamics.** One velocity-Verlet step per cycle: the half
   kick, the drift (wrapped, with the images counting the crossings), one
   force pass over the pair walk (which also refreshes the running energy
@@ -253,4 +243,3 @@ input.schema.json      the JSON Schema of input.json (generated)
 - The NPT barostat of molecular dynamics.
 - NEMD: block error bars of the transport coefficients, and the
   mass-weighted heat exchange of molecules (needs bonded molecules).
-- Remove the deprecated Kick potentials ([kick/](kick/potential.md)).

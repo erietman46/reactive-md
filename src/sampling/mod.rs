@@ -2,8 +2,8 @@
 //! Monte Carlo and molecular dynamics alike, since they only look at the
 //! configuration; [`mc`] holds those of Monte Carlo runs only, [`nemd`]
 //! and [`emd`] the non-equilibrium and equilibrium molecular dynamics
-//! methods, [`clusters`] the bonded clusters of any potential, [`kick`]
-//! the monomer and dimer samplers of the Kick potentials. Every sampler is built at the start of its stage and is a
+//! methods, [`clusters`] the bonded clusters of any potential. Every
+//! sampler is built at the start of its stage and is a
 //! [`Sampler`]: `sample` once every `Frequency` cycles of its stage (its
 //! block of `Sampling`, default every cycle), `tables` at the end - a
 //! `mean` and a `std` row per box (averages, Widom: the block averages
@@ -23,7 +23,6 @@
 //! | [`VelocityAutocorrelation`] | `VelocityAutocorrelation` (`MaxLag`, `OriginInterval`) | `velocity_autocorrelation` | |
 //! | [`Viscosity`]      | `Viscosity` (`OrderNBlocks`, `OrderNBlockElements`) | `viscosity` | RASPA |
 //! | [`ThermalConductivity`] | `ThermalConductivity` (`OrderNBlocks`, `OrderNBlockElements`) | `thermal_conductivity` | |
-//! | [`KickStates`]     | `KickStates` (Kick potentials) | `kick_states` | lionanalysis |
 //! | [`Clusters`]       | `Clusters`       | `clusters`, `cluster_bond_lengths` | lionanalysis |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
@@ -35,7 +34,6 @@ pub mod averages;
 pub mod blocks;
 pub mod clusters;
 pub mod emd;
-pub mod kick;
 pub mod mc;
 pub mod nemd;
 pub mod radial;
@@ -44,7 +42,6 @@ pub mod widom;
 pub use averages::Averages;
 pub use clusters::Clusters;
 pub use emd::{Diffusion, ThermalConductivity, VelocityAutocorrelation, Viscosity};
-pub use kick::KickStates;
 pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
 pub use widom::Widom;
@@ -187,14 +184,6 @@ impl Samplers {
                     conductivity.order_n_block_elements,
                     dt() * conductivity.frequency as f64,
                 ))
-            });
-        }
-        if let Some(states) = &sampling.kick_states {
-            add(Some(states.frequency), &|| {
-                let interval = states
-                    .time_correlations()
-                    .then(|| dt() * states.frequency as f64);
-                Box::new(KickStates::new(ens, states, interval))
             });
         }
         if let Some(clusters) = &sampling.clusters {

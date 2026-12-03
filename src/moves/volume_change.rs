@@ -9,7 +9,7 @@ use crate::system::{Ensemble, Snapshot, System};
 
 /// The volume trial of one box: the linear scale of the rescale, the
 /// state before it, and the virial and energy `(vir, upot)` at the
-/// trial volume (the pairs and the coordination penalty).
+/// trial volume.
 #[derive(Clone, Copy)]
 pub(crate) struct VolumeTrial {
     scale: f64,
@@ -19,9 +19,8 @@ pub(crate) struct VolumeTrial {
 }
 
 impl System {
-    /// Rescale the box to `volume` and take its energy there: the pairs
-    /// from the walks at the rescale, the coordination penalty from its
-    /// trial counts.
+    /// Rescale the box to `volume` and take its energy there, from the
+    /// walks at the rescale.
     ///
     /// # Panics
     ///
@@ -30,7 +29,6 @@ impl System {
     pub(crate) fn volume_trial(&mut self, volume: f64) -> VolumeTrial {
         let (scale, before) = self.rescale(volume);
         let (vir, upot) = self.etot(scale, WalkMode::Auto);
-        let upot = upot + self.coordination_trial_volume(scale);
         VolumeTrial {
             scale,
             before,
@@ -42,7 +40,6 @@ impl System {
     /// Keep the volume trial (`accepted`: its energy, virial and the
     /// lists' rescale) or put the box back.
     pub(crate) fn finish_volume_trial(&mut self, trial: VolumeTrial, accepted: bool) {
-        self.coordination_finish(accepted);
         if accepted {
             self.etotal = trial.upot;
             self.vtotal = trial.vir;

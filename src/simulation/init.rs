@@ -1,46 +1,12 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/init.f`: the initial configuration -
-//! random positions and overlap-removing translations; for a Kick
-//! potential separated monomers and dimers instead. The initial
+//! random positions and overlap-removing translations. The initial
 //! velocities of a molecular dynamics run (the Boltzmann distribution,
 //! the drift removed) live here too.
 
 use crate::moves::accept::{accept, boltzmann_factor};
-use crate::potentials::{ForceField, Kick};
 use crate::random::standard_normal;
-use crate::system::{Ensemble, fixed_distance2};
+use crate::system::Ensemble;
 use crate::units;
-
-/// The fraction of the particles bound in dimers at the ideal
-/// monomer-dimer equilibrium `2 M <-> D` of number density `rho`:
-/// `rho_D / rho_M^2 = K / 2` with `K = int_0^{r_h} 4 pi r^2 exp(-beta u(r)) dr`,
-/// the bound region ending at the barrier top `r_h`; the 1/2 counts each
-/// pair of identical particles once. With `a = K rho` the fraction `x`
-/// solves `a (1 - x)^2 = x`.
-pub fn dimer_fraction(kick: &Kick, beta: f64, rho: f64) -> f64 {
-    const N: usize = 4000;
-    let h = kick.barrier_distance / N as f64;
-    // Shifted by the bond depth against overflow: ln K = shift + ln(sum).
-    let shift = beta * kick.bond_depth;
-    let kernel = kick.kernel();
-    let sum: f64 = (0..N)
-        .map(|i| {
-            let r = (i as f64 + 0.5) * h;
-            4.0 * std::f64::consts::PI
-                * r
-                * r
-                * (-beta * kernel.virial_energy(r * r).1 - shift).exp()
-        })
-        .sum::<f64>()
-        * h;
-    let ln_a = rho.ln() + shift + sum.ln();
-    // Beyond ln a = 600 the fraction is 1 to machine precision (1 -
-    // O(a^-1/2)), and exp(ln a) overflows from ln a = 709 on.
-    if ln_a > 600.0 {
-        return 1.0;
-    }
-    let a = ln_a.exp();
-    2.0 * a / (2.0 * a + 1.0 + (4.0 * a + 1.0).sqrt())
-}
 
 /// The maximum displacement per axis of the overlap-removal moves: their
 /// draws `random() - 0.5` span +-0.5 Angstrom, as in init.f; also the
@@ -63,22 +29,11 @@ impl Ensemble {
     /// `counts[s]` particles of species `s`, half of them in each box of
     /// a Gibbs run (box 1 takes the odd one), or the share
     /// `box1_fraction` in box 1; random positions, then translations that
-    /// remove the overlaps. A Kick potential starts from monomers and
-    /// dimers (`Ensemble::init_kick`; `dimer_fraction` as in the input).
-    pub fn init(
-        &mut self,
-        counts: &[usize],
-        dimer_fraction: Option<f64>,
-        box1_fraction: Option<f64>,
-    ) {
+    /// remove the overlaps.
+    pub fn init(&mut self, counts: &[usize], box1_fraction: Option<f64>) {
         for sys in &mut self.systems {
             sys.particles.clear();
             sys.invalidate_neighbor_list();
-        }
-
-        if let ForceField::Kick(kick) = &self.components[0].force_field {
-            let kick = **kick;
-            return self.init_kick(&kick, counts[0], dimer_fraction, box1_fraction);
         }
 
         // Generate random coordinates and place particles in a box.
@@ -126,8 +81,7 @@ impl Ensemble {
     /// The initial velocities of a molecular dynamics run: every
     /// particle of every box gets each velocity component drawn from the
     /// Boltzmann distribution at `1 / beta` (standard normal times
-    /// `sqrt(kB T / m)`, in Angstrom/fs - dimers draw their atoms
-    /// independently), then the drift is removed: the centre-of-mass
+    /// `sqrt(kB T / m)`, in Angstrom/fs), then the drift is removed: the centre-of-mass
     /// velocity `sum m v / sum m` of each box is subtracted from its
     /// particles, so the total momentum is zero and the centre of mass
     /// stays at rest, mixtures of different masses included.
@@ -164,91 +118,11 @@ impl Ensemble {
             }
         }
     }
-
-    /// The start of a (single-component) Kick system: the `npart`
-    /// particles are split over the boxes like in [`Ensemble::init`];
-    /// each box gets the equilibrium
-    /// number of dimers of its density and temperature
-    /// ([`dimer_fraction`], or the `initial_dimer_fraction` given in the
-    /// input), the rest are monomers. Dimers (bond length
-    /// `r_b`, random orientation) and monomers are placed as units, each
-    /// where no particle of another unit is closer than the switch
-    /// cut-off (and the barrier): every dimer starts with `n = 1`, every
-    /// monomer with `n = 0`, and no overlap moves change that ratio.
-    fn init_kick(
-        &mut self,
-        kick: &Kick,
-        npart: usize,
-        fraction: Option<f64>,
-        box1_fraction: Option<f64>,
-    ) {
-        let in_box_1 = self.box_1_share(npart, box1_fraction);
-        let mut per_box = vec![in_box_1];
-        if self.nbox() > 1 {
-            per_box.push(npart - in_box_1);
-        }
-        let d_min = kick.coordination.switch_cutoff.max(kick.barrier_distance);
-        for (b, &n) in per_box.iter().enumerate() {
-            let bl = self.systems[b].box_.length();
-            let x = fraction.unwrap_or_else(|| {
-                dimer_fraction(kick, self.beta, n as f64 / self.systems[b].box_.volume())
-            });
-            let ndimer = ((x * n as f64 / 2.0).round() as usize).min(n / 2);
-            for unit in 0..n - ndimer {
-                let size = if unit < ndimer { 2 } else { 1 };
-                // Random placement with retries; the unit with the
-                // largest clearance wins if the box is too dense.
-                let mut best = (f64::NEG_INFINITY, Vec::new());
-                for _ in 0..10_000 {
-                    let centre = self.random_position(b);
-                    let z = 2.0 * self.random() - 1.0;
-                    let phi = 2.0 * std::f64::consts::PI * self.random();
-                    let s = (1.0 - z * z).sqrt();
-                    let half = 0.5 * kick.bond_distance;
-                    let axis = [half * s * phi.cos(), half * s * phi.sin(), half * z];
-                    let sites: Vec<[f64; 3]> = if size == 1 {
-                        vec![centre]
-                    } else {
-                        [1.0, -1.0]
-                            .iter()
-                            .map(|&sign| {
-                                std::array::from_fn(|k| {
-                                    (centre[k] + sign * axis[k]).rem_euclid(bl[k])
-                                })
-                            })
-                            .collect()
-                    };
-                    let particles = &self.systems[b].particles;
-                    let spacing = particles.spacing();
-                    let clearance = sites
-                        .iter()
-                        .flat_map(|&a| {
-                            let qa = particles.lattice_point(a);
-                            particles
-                                .iter()
-                                .map(move |p| fixed_distance2(qa, p.fixed(), spacing).sqrt())
-                        })
-                        .fold(f64::INFINITY, f64::min);
-                    if clearance > best.0 {
-                        best = (clearance, sites);
-                    }
-                    if best.0 >= d_min {
-                        break;
-                    }
-                }
-                for position in best.1 {
-                    let particle = self.components[0].make_particle(position, 0);
-                    self.systems[b].add_particle(particle);
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::distance;
     use crate::system::testing::*;
 
     /// All particle positions of the ensemble, box by box.
@@ -262,7 +136,7 @@ mod tests {
     #[test]
     fn single_box_places_all_particles_in_box_zero() {
         let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 42, &[crate::system::testing::lj()]);
-        s.init(&[27], None, None);
+        s.init(&[27], None);
         assert_eq!(s.nbox(), 1);
         assert_eq!(s.systems[0].npart(), 27);
         for p in s.systems[0].particles.iter() {
@@ -275,11 +149,11 @@ mod tests {
     #[test]
     fn two_boxes_split_the_particles() {
         let mut s = ensemble(&[lj()], &[&[0], &[0]], 8.0, 1.0, 7);
-        s.init(&[40], None, None);
+        s.init(&[40], None);
         // Half of the 40 particles start in each box.
         assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (20, 20));
         // InitialBox1Fraction overrides the half split.
-        s.init(&[40], None, Some(0.8));
+        s.init(&[40], Some(0.8));
         assert_eq!((s.systems[0].npart(), s.systems[1].npart()), (32, 8));
         for sys in &s.systems {
             for p in sys.particles.iter() {
@@ -294,8 +168,8 @@ mod tests {
     fn deterministic_for_fixed_seed() {
         let mut a = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
         let mut b = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 99);
-        a.init(&[8], None, None);
-        b.init(&[8], None, None);
+        a.init(&[8], None);
+        b.init(&[8], None);
         assert_eq!(positions(&a), positions(&b));
         assert_eq!(a.npart(), b.npart());
     }
@@ -303,7 +177,7 @@ mod tests {
     #[test]
     fn overlaps_are_reduced_by_the_equilibration_moves() {
         let mut s = ensemble(&[lj()], &[&[0]], 8.0, 1.0, 42);
-        s.init(&[32], None, None);
+        s.init(&[32], None);
         // After 50*Npart equilibration moves at the run temperature (1 K),
         // no two particles may sit on top of each other.
         for sys in &s.systems {
@@ -323,82 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn the_dimer_fraction_solves_the_mass_action_law() {
-        let kick = match crate::system::testing::kick_morse(300.0).force_field {
-            crate::potentials::ForceField::Kick(k) => *k,
-            _ => unreachable!(),
-        };
-        let x = dimer_fraction(&kick, 1.0 / 300.0, 0.01);
-        assert!(x > 0.01 && x < 0.99, "x = {x}");
-        // Check a (1 - x)^2 = x against a direct (unshifted) K.
-        let h = kick.barrier_distance / 4000.0;
-        let kernel = kick.kernel();
-        let k: f64 = (0..4000)
-            .map(|i| {
-                let r = (f64::from(i) + 0.5) * h;
-                4.0 * std::f64::consts::PI
-                    * r
-                    * r
-                    * (-kernel.virial_energy(r * r).1 / 300.0).exp()
-                    * h
-            })
-            .sum();
-        let a = k * 0.01;
-        assert!((a * (1.0 - x).powi(2) - x).abs() < 1e-12);
-        // No particles, no dimers; a cold deep well binds everything.
-        assert_eq!(dimer_fraction(&kick, 1.0 / 300.0, 0.0), 0.0);
-        assert_eq!(dimer_fraction(&kick, 1.0, 0.01), 1.0);
-    }
-
-    #[test]
-    fn kick_systems_start_from_separated_monomers_and_dimers() {
-        use crate::system::testing::*;
-        for boxes in [&[[30.0; 3]][..], &[[30.0; 3], [30.0; 3]][..]] {
-            let mut ens = Ensemble::new(boxes, 300.0, 5, &[kick_morse(300.0)]);
-            ens.init(&[200], None, None);
-            assert_eq!(ens.npart(), 200);
-            let ForceField::Kick(kick) = ens.components[0].force_field.clone() else {
-                unreachable!()
-            };
-            for sys in &mut ens.systems {
-                sys.coordination_reset();
-                let n = sys.npart();
-                let x = dimer_fraction(&kick, ens.beta, n as f64 / sys.box_.volume());
-                let ndimer = (x * n as f64 / 2.0).round() as usize;
-                assert!(ndimer > 0 && 2 * ndimer < n);
-                // Dimers at the bond length count exactly 1, monomers 0:
-                // nothing else lies within the switch.
-                let bonded = sys.particles.iter().filter(|p| p.cn_old() == 1.0).count();
-                let free = sys.particles.iter().filter(|p| p.cn_old() == 0.0).count();
-                assert_eq!((bonded, free), (2 * ndimer, n - 2 * ndimer));
-                let bl = sys.box_.length();
-                for i in (0..2 * ndimer).step_by(2) {
-                    let r = distance(
-                        sys.particles.get(i).position(),
-                        sys.particles.get(i + 1).position(),
-                        bl,
-                    );
-                    assert!((r - kick.bond_distance).abs() < 1e-9);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_given_dimer_fraction_overrides_the_equilibrium() {
-        use crate::system::testing::*;
-        let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
-        ens.init(&[201], Some(2.0 / 3.0), None);
-        let sys = &mut ens.systems[0];
-        sys.coordination_reset();
-        let bonded = sys.particles.iter().filter(|p| p.cn_old() == 1.0).count();
-        assert_eq!(bonded, 134); // 67 dimers, 67 monomers
-    }
-
-    #[test]
     fn empty_system_initializes_cleanly() {
         let mut s = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[crate::system::testing::lj()]);
-        s.init(&[0], None, None);
+        s.init(&[0], None);
         assert_eq!(s.npart(), 0);
         assert_eq!(s.systems[0].npart(), 0);
     }
@@ -426,7 +227,7 @@ mod tests {
         use crate::system::testing::*;
         // 2000 particles of two masses: the width must follow each mass.
         let mut ens = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
-        ens.init(&[1000, 1000], None, None);
+        ens.init(&[1000, 1000], None);
         ens.init_velocities();
         let sys = &ens.systems[0];
         let (mean, temp) = drift_and_temperature(sys);
@@ -457,7 +258,7 @@ mod tests {
         }
         // The same seed repeats the velocities.
         let mut other = Ensemble::new(&[[30.0; 3]], 87.3, 5, &[lj(), argon()]);
-        other.init(&[1000, 1000], None, None);
+        other.init(&[1000, 1000], None);
         other.init_velocities();
         let a: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity()).collect();
         let b: Vec<[f64; 3]> = other.systems[0]
@@ -466,20 +267,5 @@ mod tests {
             .map(|p| p.velocity())
             .collect();
         assert_eq!(a, b);
-    }
-
-    #[test]
-    fn the_kick_dimers_get_velocities_like_the_monomers() {
-        use crate::system::testing::*;
-        // Dimers draw their two atoms independently; the drift
-        // correction runs over the whole box.
-        let mut ens = Ensemble::new(&[[30.0; 3]], 300.0, 5, &[kick_morse(300.0)]);
-        ens.init(&[200], None, None);
-        ens.init_velocities();
-        let (mean, temp) = drift_and_temperature(&ens.systems[0]);
-        for m in &mean {
-            assert!(m.abs() < 1e-15);
-        }
-        assert!((temp - 300.0).abs() < 40.0, "temperature {temp} K");
     }
 }

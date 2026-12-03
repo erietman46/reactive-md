@@ -27,8 +27,7 @@
 //! plateau as `1 / t`.
 //!
 //! **Point particles** take the pressure tensor of the pairs
-//! (`System::md_pressure_tensor`); a Kick potential is refused, its
-//! coordination penalty has no virial tensor. **Rigid molecules** take
+//! (`System::md_pressure_tensor`). **Rigid molecules** take
 //! the molecular (centre-of-mass) pressure tensor `P_mol` of
 //! `crate::md::pressure`, not the site one: the two differ by the time
 //! derivative of a bounded quantity, so their Helfand moments differ

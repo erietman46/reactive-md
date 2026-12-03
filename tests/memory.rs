@@ -139,7 +139,7 @@ fn allocations_and_leaks_of_the_moves() {
     // small peak.
     for (_, component, temp) in all_potentials() {
         let mut ens = Ensemble::new(&[[23.4; 3]], temp, 42, &[component]);
-        ens.init(&[256], None, None);
+        ens.init(&[256], None);
         for sys in &mut ens.systems {
             sys.reset_energy();
         }

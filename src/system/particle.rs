@@ -23,12 +23,6 @@ pub struct Particle {
     /// The index of the component (species) of this particle, into
     /// `Ensemble::components` and `System::pair_potentials`.
     pub species: usize,
-    /// The committed coordination number (Kick potentials, see
-    /// `crate::coordination`; 0 otherwise).
-    pub cn_old: f64,
-    /// The trial coordination number of the move in progress; equal to
-    /// `cn_old` outside a move.
-    pub cn_new: f64,
 }
 
 /// One species: the properties shared by its particles.
@@ -52,8 +46,6 @@ impl Component {
             image: [0; 3],
             mass: self.mass,
             species,
-            cn_old: 0.0,
-            cn_new: 0.0,
         }
     }
 }

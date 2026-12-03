@@ -5,9 +5,7 @@
 //! displacement per axis), stored in CSR layout, plus the cell grid it
 //! is built from: doubly linked per-cell chains, cells of about half the
 //! list radius per axis, a stencil of `2 * reach + 1` cells per axis
-//! around a position. Kick systems
-//! keep a second list with the coordination switch as cut-off
-//! (`System::verlet_coord`). Both are derived state; the positions stay
+//! around a position. The list is derived state; the positions stay
 //! the single source of truth.
 //!
 //! - **Freshness.** A list is fresh while its skin budget
@@ -42,8 +40,8 @@
 //! one position) and all pairs (`walk_pairs!`), each at one of three
 //! [`WalkLevel`]s - the list, the grid stencil or the full scan - picked
 //! by [`WalkMode::Auto`] or forced to the full scan by
-//! [`WalkMode::FullScan`]. The energies, the coordination counts and the
-//! radial histograms are kernels handed to these walks.
+//! [`WalkMode::FullScan`]. The energies, the forces and the radial
+//! histograms are kernels handed to these walks.
 //! `maintenance.rs` builds and updates the structures.
 
 use crate::system::Fixed;
@@ -56,7 +54,7 @@ mod tests;
 mod walk;
 
 pub(crate) use maintenance::Lattice;
-pub use walk::{ListKind, WalkLevel, WalkMode};
+pub use walk::{WalkLevel, WalkMode};
 pub(crate) use walk::{
     for_each_half_stencil_particle, for_each_stencil_particle, walk_pairs, walk_probe, wrap_cell,
 };

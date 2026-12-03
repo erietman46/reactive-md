@@ -240,8 +240,8 @@ fn a_molecular_dynamics_box_keeps_a_half_list() {
         // Both ways round: the cell order, not the index, picks the list.
         let below = |i: usize| list.neighbors_of(i).iter().any(|&j| (j as usize) < i);
         assert!((0..sys.npart()).any(below), "{squeezed:?}");
-        assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
-        assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
+        assert_eq!(sys.pair_level(1.0), WalkLevel::List);
+        assert_eq!(sys.probe_level(Some(0)), WalkLevel::Grid);
         let (vir, upot) = sys.energy_full_scan();
         let (v, u) = sys.etot(1.0, WalkMode::Auto);
         assert!((u - upot).abs() < 1e-9 * upot.abs(), "{u} vs {upot}");
@@ -294,21 +294,18 @@ fn auto_picks_the_level_of_the_state() {
     let sys = &mut ens.systems[0];
     // Fresh list: existing particles gather the list, an insertion the
     // grid.
-    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::List);
-    assert_eq!(sys.probe_level(None, ListKind::Pair), WalkLevel::Grid);
-    assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
+    assert_eq!(sys.probe_level(Some(0)), WalkLevel::List);
+    assert_eq!(sys.probe_level(None), WalkLevel::Grid);
+    assert_eq!(sys.pair_level(1.0), WalkLevel::List);
     // A dirty list: the grid serves everything.
     sys.verlet.valid = false;
-    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
-    assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::Grid);
+    assert_eq!(sys.probe_level(Some(0)), WalkLevel::Grid);
+    assert_eq!(sys.pair_level(1.0), WalkLevel::Grid);
     // A contraction beyond the skin budget: the full scan.
-    assert_eq!(sys.pair_level(ListKind::Pair, 0.5), WalkLevel::FullScan);
+    assert_eq!(sys.pair_level(0.5), WalkLevel::FullScan);
     // Nothing built: the full scan.
     sys.verlet.grid_valid = false;
-    assert_eq!(
-        sys.probe_level(Some(0), ListKind::Pair),
-        WalkLevel::FullScan
-    );
+    assert_eq!(sys.probe_level(Some(0)), WalkLevel::FullScan);
 }
 
 #[test]
@@ -316,11 +313,11 @@ fn the_cap_limits_the_selection() {
     let mut ens = listed();
     let sys = &mut ens.systems[0];
     sys.max_walk_level = WalkLevel::Grid;
-    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::Grid);
-    assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::Grid);
+    assert_eq!(sys.probe_level(Some(0)), WalkLevel::Grid);
+    assert_eq!(sys.pair_level(1.0), WalkLevel::Grid);
     sys.max_walk_level = WalkLevel::FullScan;
-    assert_eq!(sys.probe_level(None, ListKind::Pair), WalkLevel::FullScan);
-    assert_eq!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::FullScan);
+    assert_eq!(sys.probe_level(None), WalkLevel::FullScan);
+    assert_eq!(sys.pair_level(1.0), WalkLevel::FullScan);
     // Under the FullScan cap nothing is built.
     let rebuilds = sys.verlet.rebuilds;
     sys.invalidate_neighbor_list();
@@ -349,7 +346,7 @@ fn the_grid_cap_builds_only_the_grid() {
     sys.ensure_neighbor_list(0.5);
     assert!(sys.verlet.valid);
     assert_eq!(sys.verlet.rebuilds, rebuilds + 1);
-    assert_eq!(sys.probe_level(Some(0), ListKind::Pair), WalkLevel::List);
+    assert_eq!(sys.probe_level(Some(0)), WalkLevel::List);
     let radius = sys.verlet_policy(0.5).0;
     let mut listed = sys.verlet.neighbors_of(0).to_vec();
     listed.sort_unstable();
@@ -369,30 +366,24 @@ fn every_level_walks_the_same_candidates() {
     ] {
         let sys = &mut ens.systems[0];
         sys.max_walk_level = cap;
-        assert_eq!(sys.probe_level(Some(0), ListKind::Pair), level);
-        assert_eq!(sys.pair_level(ListKind::Pair, 1.0), level);
+        assert_eq!(sys.probe_level(Some(0)), level);
+        assert_eq!(sys.pair_level(1.0), level);
         let sys = &ens.systems[0];
         let bl = sys.box_.length();
         let at = |j: usize| sys.particles.get(j).position();
         let probe = |mode| {
             let mut found = Vec::new();
-            sys.for_each_candidate(
-                mode,
-                Some(0),
-                sys.particles.get(0).fixed(),
-                ListKind::Pair,
-                |j| {
-                    if distance2(at(j), at(0), bl) < rcut2 {
-                        found.push(j);
-                    }
-                },
-            );
+            sys.for_each_candidate(mode, Some(0), sys.particles.get(0).fixed(), |j| {
+                if distance2(at(j), at(0), bl) < rcut2 {
+                    found.push(j);
+                }
+            });
             found.sort_unstable();
             found
         };
         let pairs = |mode| {
             let mut found = Vec::new();
-            sys.for_each_candidate_pair(mode, ListKind::Pair, 1.0, |i, j| {
+            sys.for_each_candidate_pair(mode, 1.0, |i, j| {
                 if distance2(at(i), at(j), bl) < rcut2 {
                     found.push((i, j));
                 }
@@ -441,7 +432,7 @@ fn a_cuboid_box_walks_the_same_candidates_at_every_level() {
     let pairs = |sys: &System, mode| {
         let at = |j: usize| sys.particles.get(j).position();
         let mut found = Vec::new();
-        sys.for_each_candidate_pair(mode, ListKind::Pair, 1.0, |i, j| {
+        sys.for_each_candidate_pair(mode, 1.0, |i, j| {
             if distance2(at(i), at(j), bl) < rcut2 {
                 found.push((i, j));
             }
@@ -454,7 +445,7 @@ fn a_cuboid_box_walks_the_same_candidates_at_every_level() {
     for cap in [WalkLevel::List, WalkLevel::Grid] {
         let sys = &mut ens.systems[0];
         sys.max_walk_level = cap;
-        assert_eq!(sys.pair_level(ListKind::Pair, 1.0), cap);
+        assert_eq!(sys.pair_level(1.0), cap);
         assert_eq!(pairs(&ens.systems[0], WalkMode::Auto), exact, "{cap:?}");
         for i in (0..1024).step_by(97) {
             let position = ens.systems[0].particles.get(i).position();
@@ -504,10 +495,7 @@ fn the_list_disables_itself_when_the_skin_covers_half_the_box() {
     let sys = &ens.systems[0];
     assert!(!sys.verlet.valid && !sys.verlet.grid_valid);
     assert_eq!(sys.verlet.rebuilds, 0);
-    assert_eq!(
-        sys.probe_level(Some(0), ListKind::Pair),
-        WalkLevel::FullScan
-    );
+    assert_eq!(sys.probe_level(Some(0)), WalkLevel::FullScan);
     assert_probe_exact(sys, sys.particles.get(0).position(), Some(0), "self-off");
 }
 
@@ -941,7 +929,7 @@ fn the_net_drift_takes_the_largest_displacement_past_a_stale_one() {
         (sys.verlet.displacement_max - moved).abs() < 1e-6,
         "{moved}"
     );
-    assert_ne!(sys.pair_level(ListKind::Pair, 1.0), WalkLevel::List);
+    assert_ne!(sys.pair_level(1.0), WalkLevel::List);
     let (auto, full) = (
         sys.etot(1.0, WalkMode::Auto),
         sys.etot(1.0, WalkMode::FullScan),

@@ -1,7 +1,7 @@
 //! Port of `FORTRAN_SMIT_VLUGT/Source/epart.f`: the energy of one
 //! particle, a pair kernel over the probe walk of `crate::neighbors`.
 
-use crate::neighbors::{ListKind, WalkLevel, WalkMode, walk_probe};
+use crate::neighbors::{WalkLevel, WalkMode, walk_probe};
 use crate::potentials::dispatch_kernels;
 use crate::system::{Fixed, System, fixed_distance2};
 
@@ -35,7 +35,7 @@ impl System {
         let (mut vir, mut upot) = (0.0, 0.0);
         let s = self.particles.spacing();
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
-            walk_probe!(self, mode, exclude, q, ListKind::Pair, |j, p| {
+            walk_probe!(self, mode, exclude, q, |j, p| {
                 let r2 = fixed_distance2(p.fixed(), q, s);
                 let (dvir, dupot) = kernel_of(probe_species, p.species()).virial_energy(r2);
                 vir += dvir;
@@ -58,7 +58,7 @@ impl System {
         i: usize,
         species: usize,
     ) -> ((f64, f64), (f64, f64)) {
-        if self.probe_level(Some(i), ListKind::Pair) == WalkLevel::Grid {
+        if self.probe_level(Some(i)) == WalkLevel::Grid {
             return (
                 self.epart_at(old, Some(i), species, WalkMode::Auto),
                 self.epart_at(new, Some(i), species, WalkMode::Auto),
@@ -67,22 +67,15 @@ impl System {
         let (mut vir_old, mut u_old, mut vir_new, mut u_new) = (0.0, 0.0, 0.0, 0.0);
         let s = self.particles.spacing();
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
-            walk_probe!(
-                self,
-                WalkMode::Auto,
-                Some(i),
-                old,
-                ListKind::Pair,
-                |j, p| {
-                    let kernel = kernel_of(species, p.species());
-                    let (dvir, dupot) = kernel.virial_energy(fixed_distance2(p.fixed(), old, s));
-                    u_old += dupot;
-                    vir_old += dvir;
-                    let (dvir, dupot) = kernel.virial_energy(fixed_distance2(p.fixed(), new, s));
-                    u_new += dupot;
-                    vir_new += dvir;
-                }
-            );
+            walk_probe!(self, WalkMode::Auto, Some(i), old, |j, p| {
+                let kernel = kernel_of(species, p.species());
+                let (dvir, dupot) = kernel.virial_energy(fixed_distance2(p.fixed(), old, s));
+                u_old += dupot;
+                vir_old += dvir;
+                let (dvir, dupot) = kernel.virial_energy(fixed_distance2(p.fixed(), new, s));
+                u_new += dupot;
+                vir_new += dvir;
+            });
         });
         ((vir_old, u_old), (vir_new, u_new))
     }
@@ -90,7 +83,7 @@ impl System {
 
 #[cfg(test)]
 mod tests {
-    use crate::neighbors::{ListKind, WalkLevel, WalkMode};
+    use crate::neighbors::{WalkLevel, WalkMode};
     use crate::potentials::{LennardJones, WangFrenkel};
     use crate::system::Ensemble;
     use crate::system::testing::*;
@@ -264,7 +257,7 @@ mod tests {
                 } else {
                     level
                 };
-                assert_eq!(sys.probe_level(Some(0), ListKind::Pair), expected);
+                assert_eq!(sys.probe_level(Some(0)), expected);
                 for i in 0..sys.npart() {
                     assert_probe_matches_the_full_scan(sys, i, WalkMode::Auto);
                 }

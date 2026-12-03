@@ -199,8 +199,7 @@ pub fn give_back(sys: &mut System, slabs: &[usize], nslab: usize, energy: f64) {
 /// (K/fs^2; `W_ab` the pair stiffness, [`stiffness`]) when the two
 /// particles of `moved` take their new velocities: every pair of a moved
 /// particle within its cut-off, the pair of the two once. `Q` is
-/// `sum_ik v_i . grad_i grad_k U . v_k` of a pair potential (a
-/// coordination penalty is left out).
+/// `sum_ik v_i . grad_i grad_k U . v_k` of a pair potential.
 fn curvature_change(sys: &System, moved: [(usize, [f64; 3]); 2]) -> f64 {
     let spacing = sys.particles.spacing();
     let velocity = |k: usize, new: bool| match moved.iter().find(|m| m.0 == k) {

@@ -102,7 +102,7 @@
 
 use super::anchor_forces::AnchorForces;
 use super::molecules::{MoleculeStore, add_scaled};
-use crate::neighbors::{ListKind, WalkMode, walk_pairs};
+use crate::neighbors::{WalkMode, walk_pairs};
 use crate::potentials::dispatch_kernels;
 use crate::system::{System, dot, fixed_displacement, norm2};
 use crate::units;
@@ -149,39 +149,23 @@ impl System {
     /// The extensive heat current of the box in Kelvin Angstrom / fs
     /// (see the module documentation): a pass over the pairs, as after a
     /// force pass. The tail energy, a constant per particle, drops out.
-    ///
-    /// # Panics
-    ///
-    /// With the coordination penalty of a Kick potential, a many-body
-    /// energy without a pair split (validation keeps the thermal
-    /// conductivity away from Kick runs).
     pub fn md_heat_current(&self) -> [f64; 3] {
-        assert!(
-            self.coordination.is_none(),
-            "the coordination penalty has no pair heat current"
-        );
         let mut sums = CurrentSums::default();
         for p in self.particles.iter() {
             sums.add_molecule(units::kinetic_kelvin(p.mass(), p.velocity()), p.velocity());
         }
         let s = self.particles.spacing();
         dispatch_kernels!(&self.pair_potentials, |kernel_of| {
-            walk_pairs!(
-                self,
-                WalkMode::Auto,
-                ListKind::Pair,
-                1.0,
-                |_i, _j, pi, pj| {
-                    // r = r_i - r_j; the force on i is c r (c = 0 beyond the
-                    // kernel's cut-off).
-                    let r = fixed_displacement(pi.fixed(), pj.fixed(), s);
-                    let (c, _, energy) =
-                        kernel_of(pi.species(), pj.species()).forces_virial_energy(norm2(r));
-                    let (v_i, v_j) = (pi.velocity(), pj.velocity());
-                    let power = c * dot(r, add_scaled(v_i, 1.0, v_j));
-                    sums.add_pair(energy, v_i, v_j, r.map(|x| 0.5 * power * x));
-                }
-            );
+            walk_pairs!(self, WalkMode::Auto, 1.0, |_i, _j, pi, pj| {
+                // r = r_i - r_j; the force on i is c r (c = 0 beyond the
+                // kernel's cut-off).
+                let r = fixed_displacement(pi.fixed(), pj.fixed(), s);
+                let (c, _, energy) =
+                    kernel_of(pi.species(), pj.species()).forces_virial_energy(norm2(r));
+                let (v_i, v_j) = (pi.velocity(), pj.velocity());
+                let power = c * dot(r, add_scaled(v_i, 1.0, v_j));
+                sums.add_pair(energy, v_i, v_j, r.map(|x| 0.5 * power * x));
+            });
         });
         sums.finish()
     }

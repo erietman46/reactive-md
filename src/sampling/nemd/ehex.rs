@@ -130,7 +130,7 @@ pub fn result(heat_rate: f64, area: f64, slopes: (f64, f64)) -> (Vec<&'static st
 /// Bring the running energy of `sys` to its positions at an observed
 /// cycle: the correction moved them after the step's force pass (the
 /// next step keeps those forces, as LAMMPS `fix ehex`), so the running
-/// energy, virial and coordination are recounted, the forces left alone.
+/// energy and virial are recounted, the forces left alone.
 pub fn observe(sys: &mut System) {
     sys.recount_energy();
 }

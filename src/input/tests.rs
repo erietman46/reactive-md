@@ -480,10 +480,6 @@ fn every_check_names_its_key() {
             "Error CreateNumberOfMolecules !!! Every box needs at least 2 particles",
         ),
         (
-            r#"{ "Components": [ { "InitialDimerFraction": 0.5 } ] }"#,
-            "Error InitialDimerFraction !!!",
-        ),
-        (
             r#"{ "Output": { "FinalCoordinateFile": "coordnew.h5" } }"#,
             "is the HDF5 output of a run; only RestartFile reads one",
         ),
@@ -1043,70 +1039,6 @@ fn write_input_schema() {
 }
 
 #[test]
-fn questionable_kick_potentials_are_legal_and_warn() {
-    // A barrier curvature that bends a Hermite segment back: the run is
-    // set up, with the warnings for the user. A switch reaching beyond the
-    // cut-off is refused.
-    let mut kick: serde_json::Value =
-        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
-    assert_eq!(settings(&kick.to_string()).warnings, Vec::<String>::new());
-    kick["Components"][0]["ForceField"]["Parameters"]["BarrierCurvature"] =
-        serde_json::json!(1.0e9);
-    let warned = settings(&kick.to_string()).warnings.join("\n");
-    assert!(
-        warned.contains("Warning Kick !!!") && warned.contains("non-monotonic"),
-        "{warned}"
-    );
-    let cutoff = kick["Components"][0]["ForceField"]["Parameters"]["Cutoff"]
-        .as_f64()
-        .unwrap();
-    kick["Components"][0]["ForceField"]["Parameters"]["SwitchCutoff"] =
-        serde_json::json!(cutoff + 1.0);
-    expect_error(&kick.to_string(), "Error Kick !!! SwitchCutoff");
-}
-
-#[test]
-fn kick_potentials_run_molecular_dynamics_and_the_hybrid_move() {
-    // The KickMorse example as Monte Carlo, as molecular dynamics and
-    // with the hybrid move.
-    let kick: serde_json::Value =
-        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
-    let with = |patch: serde_json::Value| {
-        let mut input = kick.clone();
-        for (key, value) in patch.as_object().unwrap() {
-            input[key] = value.clone();
-        }
-        input.to_string()
-    };
-    settings(&kick.to_string());
-    // Widom needs a fixed temperature, which NVE has not.
-    let mut sampling = kick["Sampling"].clone();
-    sampling.as_object_mut().unwrap().remove("Widom");
-    settings(&with(serde_json::json!({
-        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-        "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
-        "Sampling": sampling
-    })));
-    let mut system = kick["Systems"][0].clone();
-    system["HybridMC"] =
-        serde_json::json!({ "Probability": 0.1, "TimeStep": 1.0, "MaximumSteps": 5 });
-    settings(&with(serde_json::json!({ "Systems": [system] })));
-    let mut dimers = kick["Components"][0].clone();
-    dimers["InitialDimerFraction"] = serde_json::json!(1.5);
-    expect_error(
-        &with(serde_json::json!({ "Components": [dimers] })),
-        "Error InitialDimerFraction !!! Must lie between 0 and 1",
-    );
-    let mut second = kick["Components"][0].clone();
-    second["Name"] = serde_json::json!("Other");
-    expect_error(
-        &with(serde_json::json!({ "Components": [kick["Components"][0], second] })),
-        "Error ForceField !!! The Kick potentials need a single component",
-    );
-}
-
-#[test]
 fn the_gibbs_box_share_is_checked() {
     // The Gibbs share of box 1 is a fraction, and only Gibbs has it.
     expect_error(
@@ -1154,29 +1086,12 @@ fn diffusion_is_refused_with_nemd() {
         &with(&md_with(nemd), r#"{ "Sampling": { "Diffusion": {} } }"#),
         "Error Diffusion !!! Not with Nemd",
     );
-    let kick: serde_json::Value =
-        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
-    let kick_nemd = serde_json::json!({
-        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-        "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"],
-                       "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ],
-        "Sampling": { "KickStates": { "Methods": ["Hard"], "Diffusion": true } }
-    });
-    let mut input = kick.clone();
-    for (key, value) in kick_nemd.as_object().unwrap() {
-        input[key] = value.clone();
-    }
-    expect_error(
-        &input.to_string(),
-        "Error KickStates.Diffusion !!! Not with Nemd",
-    );
 }
 
 #[test]
 fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
     // Point particles of a pair potential and rigid molecules take it,
-    // with its defaults; NEMD and the Kick potentials do not.
+    // with its defaults; NEMD does not.
     let viscosity = r#"{ "Sampling": { "Viscosity": {} } }"#;
     assert_eq!(
         settings(&md_with(viscosity)).input.sampling.viscosity,
@@ -1191,21 +1106,6 @@ fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
     expect_error(
         &with(&md_with(nemd), viscosity),
         "Error Viscosity !!! Not with Nemd",
-    );
-    let mut kick: serde_json::Value =
-        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
-    let patch = serde_json::json!({
-        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-        "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
-        "Sampling": { "Viscosity": {} }
-    });
-    for (key, value) in patch.as_object().unwrap() {
-        kick[key] = value.clone();
-    }
-    expect_error(
-        &kick.to_string(),
-        "Error Viscosity !!! Not with a Kick potential",
     );
 }
 
@@ -1236,8 +1136,8 @@ fn the_transport_samplers_take_rigid_molecules() {
 
 #[test]
 fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
-    // NEMD drives the heat current; a Kick potential has no pair split of
-    // its energy; a mixture needs the partial enthalpies. The velocity
+    // NEMD drives the heat current; a mixture needs the partial
+    // enthalpies. The velocity
     // autocorrelation is refused with NEMD as well.
     let conductivity = r#"{ "Sampling": { "ThermalConductivity": {} } }"#;
     settings(&md_with(conductivity));
@@ -1261,123 +1161,6 @@ fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
         &mixture.to_string(),
         "Error ThermalConductivity !!! A single component only",
     );
-    let mut kick: serde_json::Value =
-        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
-    let patch = serde_json::json!({
-        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
-        "MolecularDynamics": { "TimeStep": 1.0 },
-        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
-        "Sampling": { "ThermalConductivity": {} }
-    });
-    for (key, value) in patch.as_object().unwrap() {
-        kick[key] = value.clone();
-    }
-    expect_error(
-        &kick.to_string(),
-        "Error ThermalConductivity !!! Not with a Kick potential",
-    );
-}
-
-#[test]
-fn kick_states_are_checked() {
-    let kick = include_str!("../../examples/kick-morse.json");
-    let s = settings(&with(kick, r#"{ "Sampling": { "KickStates": {} } }"#));
-    let states = s.input.sampling.kick_states.unwrap();
-    assert_eq!(states.methods, KickMethod::ALL);
-    for (extra, needle) in [
-        (
-            r#"{ "Methods": [] }"#,
-            "Error KickStates.Methods !!! At least one",
-        ),
-        (
-            r#"{ "Methods": ["Hard", "hard"] }"#,
-            "Error KickStates.Methods !!! Hard is listed twice",
-        ),
-        (r#"{ "BondCutoff": 0 }"#, "Error KickStates.BondCutoff !!!"),
-        (
-            r#"{ "BondCutoff": 99 }"#,
-            "Error KickStates.BondCutoff !!! 99 A lies beyond",
-        ),
-        (
-            r#"{ "DimerCutoff": 3, "MonomerCutoff": 2.5 }"#,
-            "Error KickStates.DimerCutoff !!! 3 A is not below",
-        ),
-        (
-            r#"{ "MonomerCutoff": 99 }"#,
-            "Error KickStates.MonomerCutoff !!!",
-        ),
-        (
-            r#"{ "BondCutoff": 2.9 }"#,
-            "Error KickStates.BondCutoff !!! 2.9 A lies beyond the SwitchCutoff 2.8 A",
-        ),
-        (r#"{ "Frequency": 0 }"#, "Error KickStates.Frequency !!!"),
-        (
-            r#"{ "Lifetime": true }"#,
-            "Error KickStates.Lifetime !!! Needs molecular dynamics",
-        ),
-        (
-            r#"{ "Diffusion": true }"#,
-            "Error KickStates.Diffusion !!! Needs molecular dynamics",
-        ),
-    ] {
-        let extra = format!(r#"{{ "Sampling": {{ "KickStates": {extra} }} }}"#);
-        expect_error(&with(kick, &extra), needle);
-    }
-    // A method that does not use a cut-off leaves it unchecked.
-    settings(&with(
-        kick,
-        r#"{ "Sampling": { "KickStates": { "Methods": ["Coordination"], "BondCutoff": 99 } } }"#,
-    ));
-    expect_error(
-        &nvt_with(r#"{ "Sampling": { "KickStates": {} } }"#),
-        "Error KickStates !!! Needs a Kick potential",
-    );
-}
-
-#[test]
-fn kick_time_correlations_need_their_lags() {
-    let kick: serde_json::Value =
-        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
-    let md = |states: &str| {
-        let mut input = kick.clone();
-        input["SimulationType"] = serde_json::json!("MolecularDynamics");
-        input["Ensemble"] = serde_json::json!("NVE");
-        input["MolecularDynamics"] = serde_json::json!({ "TimeStep": 1.0 });
-        input["Systems"] = serde_json::json!([{ "BoxLengths": kick["Systems"][0]["BoxLengths"] }]);
-        input["Sampling"] =
-            serde_json::from_str(&format!(r#"{{ "KickStates": {states} }}"#)).unwrap();
-        input.to_string()
-    };
-    settings(&md(r#"{ "Lifetime": true, "Correlator": "Linear" }"#));
-    settings(&md(r#"{ "Diffusion": true, "Methods": ["StableStates"] }"#));
-    for (states, needle) in [
-        (
-            r#"{ "Diffusion": true, "Methods": ["Coordination"] }"#,
-            "Error KickStates.Diffusion !!! Needs the Hard or the StableStates method",
-        ),
-        (
-            r#"{ "Diffusion": true, "MaxLag": 0 }"#,
-            "Error KickStates.MaxLag !!!",
-        ),
-        (
-            r#"{ "Lifetime": true, "OrderNBlocks": 0 }"#,
-            "Error KickStates.OrderNBlocks !!!",
-        ),
-        (
-            r#"{ "Lifetime": true, "OrderNBlockElements": 1 }"#,
-            "Error KickStates.OrderNBlockElements !!!",
-        ),
-        (
-            r#"{ "Lifetime": true, "MaxLag": 0 }"#,
-            "Error KickStates.MaxLag !!!",
-        ),
-        (
-            r#"{ "Lifetime": true, "OriginInterval": 0 }"#,
-            "Error KickStates.OriginInterval !!!",
-        ),
-    ] {
-        expect_error(&md(states), needle);
-    }
 }
 
 /// The rigid NO2 molecule: `CorePatchDistance` 0.325 x 3.727 A.
@@ -1633,7 +1416,6 @@ fn rigid_molecules_need_a_valid_anchor_potential() {
             anchor(r#"{ "Parameters": { "Cutoff": 4.0 } }"#),
             "Error ForceField !!! The Anchor Cutoff 4 A must lie beyond",
         ),
-        (anchor(r#"{ "PenaltyGate": "Tanh" }"#), "PenaltyGate"),
         (anchor(r#"{ "Parameters": { "Cutoff": 12.0 } }"#), "twice"),
     ] {
         expect_error(&text, needle);

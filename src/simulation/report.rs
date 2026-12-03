@@ -7,7 +7,6 @@
 
 use crate::io::table::{Table, rounded};
 use crate::moves::TrialMove;
-use crate::neighbors::WalkMode;
 use crate::simulation::status::RunEnd;
 use crate::system::{Ensemble, System};
 use crate::units;
@@ -480,8 +479,8 @@ pub fn print_status(end: &RunEnd, equilibration: usize, production: usize) {
     println!("final_state_cycle    : {}", end.final_state_cycle);
 }
 
-/// The end-of-run check: the running potential energy, pair virial and
-/// coordination of every box against full recomputations, per particle;
+/// The end-of-run check: the running potential energy and pair virial of
+/// every box against full recomputations, per particle;
 /// in molecular dynamics then the kinetic, total and conserved energy.
 pub fn print_energy_check(ens: &Ensemble) {
     // Per box `[energy, virial]` per particle: of full scans and the
@@ -513,21 +512,6 @@ pub fn print_energy_check(ens: &Ensemble) {
                 .collect::<Vec<_>>(),
         );
     }
-    if ens.systems[0].coordination.is_some() {
-        let max_diff: Vec<f64> = ens
-            .systems
-            .iter()
-            .map(|s| {
-                let (running, full) = s.coordination_check();
-                running
-                    .iter()
-                    .zip(&full)
-                    .map(|(r, f)| (r - f).abs())
-                    .fold(0.0, f64::max)
-            })
-            .collect();
-        t.row("coordination_max_diff", &max_diff);
-    }
     if ens.md {
         rows_of(&mut t, ens, &energy_columns(ens)[1..]);
         t.of("temperature_K", ens, System::temperature);
@@ -539,8 +523,7 @@ pub fn print_energy_check(ens: &Ensemble) {
 /// density, the energies per particle ([`energy_columns`]: the
 /// potential energy; molecular dynamics also the kinetic, total and
 /// conserved energy), the virial per particle, the pressure, then
-/// (molecular dynamics) the instantaneous temperature and (Kick
-/// potentials) the mean coordination number.
+/// (molecular dynamics) the instantaneous temperature.
 pub fn samples_columns(ens: &Ensemble) -> Vec<BoxColumn> {
     let mut columns: Vec<BoxColumn> = vec![("density_box{}_kg_per_m3", |_, s| s.density())];
     columns.extend(energy_columns(ens));
@@ -550,9 +533,6 @@ pub fn samples_columns(ens: &Ensemble) -> Vec<BoxColumn> {
     columns.push(("pressure_box{}_Pa", pressure_pa));
     if ens.md {
         columns.push(("temperature_box{}_K", |_, s| s.temperature()));
-    }
-    if ens.systems[0].coordination.is_some() {
-        columns.push(("coordination_box{}", |_, s| s.mean_coordination()));
     }
     columns
 }
@@ -589,37 +569,6 @@ fn rows_of(t: &mut BoxTable, ens: &Ensemble, columns: &[BoxColumn]) {
     }
 }
 
-/// The `coordination` table of a Kick run (`None` without a Kick
-/// potential): one row per particle of every box with its running
-/// coordination number, a full recount and `running - full`. `particle`
-/// is the 1-based position of the particle in its box.
-pub fn coordination_table(ens: &Ensemble) -> Option<Table> {
-    ens.systems[0].coordination?;
-    let mut table = Table::new(
-        &[
-            "box",
-            "particle",
-            "coordination_running",
-            "coordination_full",
-            "coordination_diff",
-        ],
-        &["box", "particle"],
-    );
-    for (b, sys) in ens.systems.iter().enumerate() {
-        let counts = sys.coordination_counts(WalkMode::FullScan, 1.0);
-        for (i, (p, &n)) in sys.particles.iter().zip(&counts).enumerate() {
-            table.push_row(&[
-                (b + 1) as f64,
-                (i + 1) as f64,
-                p.cn_old(),
-                n,
-                p.cn_old() - n,
-            ]);
-        }
-    }
-    Some(table)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,27 +590,6 @@ mod tests {
         }
         #[cfg(not(target_arch = "x86_64"))]
         assert_eq!(isa, std::env::consts::ARCH);
-    }
-
-    #[test]
-    fn the_coordination_table_compares_every_particle() {
-        use crate::system::testing::kick_morse;
-        assert!(coordination_table(&ensemble(&[lj()], &[&[4]], 8.0, 2.0, 1)).is_none());
-        let mut ens = ensemble(&[kick_morse(300.0)], &[&[20], &[10]], 18.0, 300.0, 3);
-        for sys in &mut ens.systems {
-            sys.coordination_reset();
-        }
-        let mut p = ens.systems[1].particles.get_mut(4);
-        let cn = p.cn_old() + 0.5;
-        p.set_cn_old(cn);
-        let table = coordination_table(&ens).unwrap();
-        assert_eq!(table.columns[0].len(), 30);
-        assert_eq!(table.columns[0][20], 2.0, "box of the first box-2 row");
-        assert_eq!(table.columns[1][24], 5.0, "particle numbers are 1-based");
-        for (k, &diff) in table.columns[4].iter().enumerate() {
-            assert_eq!(diff, if k == 24 { 0.5 } else { 0.0 }, "row {k}");
-            assert_eq!(table.columns[2][k] - table.columns[3][k], diff);
-        }
     }
 
     #[test]

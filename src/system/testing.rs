@@ -3,9 +3,7 @@
 //! running state.
 
 use super::{Component, Ensemble, fixed_distance2};
-use crate::coordination::{CoordinationPenalty, PenaltyGate, SwitchVariable};
-use crate::neighbors::WalkMode;
-use crate::potentials::{ForceField, Kick, KickBond, WangFrenkel};
+use crate::potentials::ForceField;
 use rand::RngExt;
 use rand_mt::Mt;
 
@@ -136,74 +134,6 @@ pub fn xenon() -> Component {
     component("Xe", 131.29, ForceField::lennard_jones(229.0, 4.1, 8.5))
 }
 
-/// A Kick component with energies of the order of `kt` (bonds form and
-/// break at temperature `kt`): bond well 2 kt at 1.7 A, barrier 0.7 kt at
-/// 2.6 A, dispersion well 0.2 kt at 3.5 A with cut-off `cutoff_ratio`
-/// sigma, coordination strength 3 kt, switch from 1.8 A to 2.8 A; the
-/// tanh gate and the switch in r.
-///
-/// # Panics
-///
-/// If the parameters make no valid Kick potential.
-pub fn kick(bond: KickBond, kt: f64, cutoff_ratio: f64) -> Component {
-    kick_with(bond, kt, cutoff_ratio, PenaltyGate::Tanh, SwitchVariable::R)
-}
-
-/// [`kick`] with the coordination penalty's `gate` and `switch_variable`.
-///
-/// # Panics
-///
-/// If the parameters make no valid Kick potential.
-pub fn kick_with(
-    bond: KickBond,
-    kt: f64,
-    cutoff_ratio: f64,
-    gate: PenaltyGate,
-    switch_variable: SwitchVariable,
-) -> Component {
-    let kick = Kick::new(
-        bond,
-        1.7,
-        2.0 * kt,
-        2.6,
-        0.7 * kt,
-        None,
-        WangFrenkel::with_minimum_at(0.2 * kt, 3.5, cutoff_ratio),
-        CoordinationPenalty {
-            strength: 3.0 * kt,
-            switch_cutoff: 2.8,
-            switch_width: 1.0,
-            penalty_width: 0.05,
-            gate,
-            switch_variable,
-        },
-    )
-    .expect("a valid Kick potential");
-    component("K", 46.0, ForceField::Kick(Box::new(kick)))
-}
-
-/// [`kick`] with a Morse bond and a short dispersion tail (cut-off 3.98 A).
-pub fn kick_morse(kt: f64) -> Component {
-    kick(KickBond::Morse { beta: 2.5 }, kt, 1.2)
-}
-
-/// [`kick`] with a Wang-Frenkel bond and a short dispersion tail.
-pub fn kick_wf(kt: f64) -> Component {
-    kick(KickBond::WangFrenkel { cutoff_ratio: 2.0 }, kt, 1.2)
-}
-
-/// KickQuintic with the smoothstep gate and the switch in r^2 (no square
-/// root anywhere), otherwise [`kick`] with a short dispersion tail.
-pub fn kick_quintic(kt: f64) -> Component {
-    kick_with(
-        KickBond::Quintic,
-        kt,
-        1.2,
-        PenaltyGate::Smoothstep,
-        SwitchVariable::R2,
-    )
-}
-
 /// Every potential with a short cut-off (at most 6 A) and a temperature
 /// where its moves are accepted and rejected: `(name, component,
 /// temperature)`.
@@ -215,9 +145,11 @@ pub fn all_potentials() -> Vec<(&'static str, Component, f64)> {
             150.0,
         ),
         ("WangFrenkel", wf_argon(), 150.0),
-        ("KickMorse", kick_morse(300.0), 300.0),
-        ("KickWF", kick_wf(300.0), 300.0),
-        ("KickQuintic", kick_quintic(300.0), 300.0),
+        (
+            "Morse",
+            component("Mo", 39.948, ForceField::morse(119.8, 3.8, 1.5, 6.0)),
+            150.0,
+        ),
     ]
 }
 
@@ -290,8 +222,8 @@ pub fn assert_close(a: f64, b: f64, tol: f64, what: &str) {
 /// Detailed balance of a move on the simplest interacting system: two
 /// particles of `component` in a periodic cubic box of edge `box_len` at
 /// temperature `temp`. Their minimum-image distance `r` is distributed
-/// as `P(r) ~ r^2 exp(-beta U(r))` (`U` the full energy of the pair: the
-/// pair potential plus any coordination penalty), so the fraction of the
+/// as `P(r) ~ r^2 exp(-beta U(r))` (`U` the pair potential), so the
+/// fraction of the
 /// samples with `r < far` that lie below `near` is the ratio of the
 /// integrals of `r^2 exp(-beta U(r))` over `[0, near]` and `[0, far]`,
 /// taken here over the code's own energies. `prepare` sets the move up
@@ -387,8 +319,7 @@ pub fn virial_coefficients(u: &dyn Fn(f64) -> f64, beta: f64, rc: f64) -> (f64, 
 }
 
 /// Check the running state of every box against full recomputations:
-/// energy and virial to the relative tolerance `tol`, and the
-/// coordination counts with no trial count left over.
+/// energy and virial to the relative tolerance `tol`.
 ///
 /// # Panics
 ///
@@ -407,33 +338,6 @@ pub fn check_running_state(ens: &Ensemble, tol: f64, what: &str) {
             "{what}, box {b}: running virial {} vs full {v}",
             sys.vtotal
         );
-        let counts = sys.coordination_counts(WalkMode::FullScan, 1.0);
-        for (i, (p, n)) in sys.particles.iter().zip(&counts).enumerate() {
-            assert!(
-                (p.cn_old() - n).abs() < 1e-9,
-                "{what}, box {b}: particle {i} n {} vs {n}",
-                p.cn_old()
-            );
-            // The trial count must be an exact copy, so compare the bits.
-            assert_eq!(
-                p.cn_new().to_bits(),
-                p.cn_old().to_bits(),
-                "{what}: a trial count was left over"
-            );
-        }
-        assert!(sys.cn_touched.is_empty(), "{what}: trial counts left over");
-        // The coordination virial against that of the committed counts
-        // (checked above): kept by the force passes of molecular
-        // dynamics; Monte Carlo moves leave it to the observed cycles
-        // (`Ensemble::refresh_coordination_virials`).
-        if sys.md_skin.is_some() {
-            let w = sys.coordination_virial();
-            assert!(
-                (sys.vcoord - w).abs() < tol * (1.0 + w.abs()),
-                "{what}, box {b}: running coordination virial {} vs {w}",
-                sys.vcoord
-            );
-        }
     }
 }
 

@@ -71,17 +71,7 @@ impl System {
     /// pairs ([`System::pair_virial_tensor`]) and the tail virial, which
     /// is isotropic, on the diagonal: a third of its trace is
     /// [`System::md_pressure`]. It takes a pass over the pairs.
-    ///
-    /// # Panics
-    ///
-    /// With the coordination penalty of a Kick potential, whose virial
-    /// has no tensor (validation keeps the samplers of the tensor away
-    /// from Kick runs).
     pub fn md_pressure_tensor(&self) -> Tensor {
-        assert!(
-            self.coordination.is_none(),
-            "the coordination penalty has no virial tensor"
-        );
         let kinetic = self.kinetic_tensor();
         let pairs = self.pair_virial_tensor();
         let (tail, _) = self.tail_total();

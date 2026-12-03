@@ -17,7 +17,7 @@
 
 use super::contacts::PatchPair;
 use crate::md::{AnchorForces, MoleculeStore};
-use crate::neighbors::{ListKind, WalkMode, walk_pairs};
+use crate::neighbors::{WalkMode, walk_pairs};
 use crate::system::{Fixed, System, drift_lattice, fixed_distance2, norm2};
 
 /// The lattice point and image counts of one point.
@@ -82,7 +82,7 @@ impl ClusterSites for System {
         self.ensure_neighbor_list(delta);
         let sys = &*self;
         let s = sys.particles.spacing();
-        walk_pairs!(sys, WalkMode::Auto, ListKind::Pair, 1.0, |i, j, pi, pj| {
+        walk_pairs!(sys, WalkMode::Auto, 1.0, |i, j, pi, pj| {
             pair(i, j, fixed_distance2(pi.fixed(), pj.fixed(), s));
         });
     }

@@ -82,17 +82,12 @@ impl Ensemble {
         self.ensure_list(isys);
         let sys = &mut self.systems[isys];
         let ((vir_old, u_old), (vir_new, u_new)) = sys.epart_old_new(old, new, ipart, species);
-        let dcoord = sys.coordination_trial_move(ipart, old, new);
 
-        let accepted = accept(
-            &mut self.rng,
-            boltzmann_factor(self.beta, u_old, u_new + dcoord),
-        );
+        let accepted = accept(&mut self.rng, boltzmann_factor(self.beta, u_old, u_new));
         let sys = &mut self.systems[isys];
         sys.translation.record(accepted);
-        sys.coordination_finish(accepted);
         if accepted {
-            sys.etotal += u_new - u_old + dcoord;
+            sys.etotal += u_new - u_old;
             sys.vtotal += vir_new - vir_old;
             let mut p = sys.particles.get_mut(ipart);
             p.set_fixed(new);
@@ -109,10 +104,8 @@ mod tests {
     use crate::moves::MIN_TRIALS;
     use crate::system::Ensemble;
     use crate::system::testing::{
-        all_potentials, assert_pair_distribution, check_running_state, ensemble, kick_morse, lj,
+        all_potentials, assert_pair_distribution, check_running_state, ensemble, lj,
     };
-    use rand::RngExt;
-    use rand_mt::Mt;
 
     #[test]
     fn the_adjustment_caps_the_displacement_at_the_cutoff() {
@@ -195,67 +188,15 @@ mod tests {
 
     #[test]
     fn translations_sample_the_boltzmann_pair_distribution() {
-        // LJ at T = epsilon, Kick with its coordination penalty at 300 K.
-        for (component, box_len, temp, range, steps) in [
-            (lj(), 6.0, 1.0, (1.5, 3.0), 390_000),
-            (kick_morse(300.0), 13.0, 300.0, (2.6, 6.5), 590_000),
-        ] {
-            assert_pair_distribution(
-                &component,
-                box_len,
-                temp,
-                range,
-                steps,
-                |s| s.systems[0].translation.max_step = 1.0,
-                Ensemble::translation,
-            );
-        }
-    }
-
-    #[test]
-    fn kick_translations_sample_the_trimer_penalty() {
-        // Three Kick particles: the trimer fraction (some particle with
-        // n > 1.5) is suppressed by the coordination penalty. Exact value:
-        // a brute-force integral over the code's own energies.
-        let box_len = 8.5;
-        let mut probe = ensemble(&[kick_morse(300.0)], &[&[3]], box_len, 300.0, 1);
-        let mut rng = Mt::new(11);
-        let trimer = |sys: &crate::system::System| sys.particles.iter().any(|p| p.cn_old() > 1.5);
-        let (mut w_sum, mut w_trimer) = (0.0, 0.0);
-        for _ in 0..400_000 {
-            let sys = &mut probe.systems[0];
-            sys.particles.get_mut(0).set_position([0.0; 3]);
-            for i in 1..3 {
-                sys.particles
-                    .get_mut(i)
-                    .set_position([0; 3].map(|_| rng.random::<f64>() * box_len));
-            }
-            sys.reset_energy();
-            let w = (-probe.beta * sys.etotal).exp();
-            w_sum += w;
-            if trimer(&probe.systems[0]) {
-                w_trimer += w;
-            }
-        }
-        let exact = w_trimer / w_sum;
-
-        let mut s = ensemble(&[kick_morse(300.0)], &[&[3]], box_len, 300.0, 7);
-        s.systems[0].translation.max_step = 1.5;
-        let (mut trimers, mut n) = (0.0, 0.0);
-        for step in 0..3_000_000 {
-            s.translation();
-            if step >= 20_000 {
-                n += 1.0;
-                if trimer(&s.systems[0]) {
-                    trimers += 1.0;
-                }
-            }
-        }
-        assert!(exact > 0.005, "the test needs trimers: {exact}");
-        assert!(
-            (trimers / n / exact - 1.0).abs() < 0.2,
-            "sampled {} exact {exact}",
-            trimers / n
+        // LJ at T = epsilon.
+        assert_pair_distribution(
+            &lj(),
+            6.0,
+            1.0,
+            (1.5, 3.0),
+            390_000,
+            |s| s.systems[0].translation.max_step = 1.0,
+            Ensemble::translation,
         );
     }
 }

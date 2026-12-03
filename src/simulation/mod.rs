@@ -330,11 +330,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             .iter()
             .map(|c| c.create_number_of_molecules)
             .collect();
-        ens.init(
-            &counts,
-            input.components[0].initial_dimer_fraction,
-            input.initial_box1_fraction,
-        );
+        ens.init(&counts, input.initial_box1_fraction);
         if input.is_md() {
             ens.init_velocities();
         }
@@ -593,9 +589,6 @@ fn end_tables(
             );
         }
     }
-    tables.extend(
-        report::coordination_table(ens).map(|t| ("production/coordination".to_string(), t)),
-    );
     tables
 }
 
@@ -648,8 +641,8 @@ impl Checkpoint {
         }
     }
 
-    /// Put the state back into `ens`, with fresh energies, coordination
-    /// numbers and virials, and lists to rebuild.
+    /// Put the state back into `ens`, with fresh energies and virials,
+    /// and lists to rebuild.
     fn restore(&self, ens: &mut Ensemble) {
         let boxes = self.configuration.boxes.iter().zip(&self.removed);
         for (((length, particles), removed), sys) in boxes.zip(&mut ens.systems) {
@@ -806,7 +799,6 @@ impl Cycles<'_> {
                 }
                 dynamics.check(ens, input, cycle);
             }
-            ens.refresh_coordination_virials();
             self.block.add(ens);
         }
         stage_samplers.sample(ens, stage_cycle);
@@ -868,10 +860,6 @@ impl Cycles<'_> {
         let seconds = self.clock.elapsed().as_secs_f64();
         let (_, stage_cycle) = stage(input, completed);
 
-        // The last cycle may not have been observed (an interrupt between
-        // the Averages cycles): its coordination virial is the one the
-        // final state reports.
-        self.ens.refresh_coordination_virials();
         // The eHEX correction of the last step needs one more force pass.
         if let Some(nemd) = self.dynamics.as_ref().and_then(|d| d.nemd.as_ref()) {
             nemd.finish(&mut self.ens.systems[0]);
@@ -1063,15 +1051,14 @@ mod tests {
 
     #[test]
     fn a_failed_cycle_rolls_back_to_the_checkpoint_with_exact_energies() {
-        use crate::system::testing::{check_running_state, ensemble, kick_morse};
-        let mut ens = ensemble(&[kick_morse(300.0)], &[&[30]], 14.0, 300.0, 3);
+        use crate::system::testing::{check_running_state, ensemble, wf_argon};
+        let mut ens = ensemble(&[wf_argon()], &[&[30]], 14.0, 300.0, 3);
         let checkpoint = Checkpoint::of(&ens);
         let before = ens.systems[0].particles.clone();
         // A half-done move: a particle shifted, the box changed, the
-        // running energy and a trial count left inconsistent.
+        // running energy left inconsistent.
         let sys = &mut ens.systems[0];
         sys.particles.get_mut(4).set_position([1.0, 2.0, 3.0]);
-        sys.particles.get_mut(7).set_cn_new(5.0);
         sys.set_box_length([15.0; 3]);
         sys.etotal = f64::NAN;
         sys.thermostat_removed = 1.0e6;

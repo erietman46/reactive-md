@@ -71,7 +71,7 @@ completed: the end-of-stage tables, the averages, `output.h5` with its
 The run inspects its state only at *observed* cycles: a samples row, a
 sampler due, a stdout line (every `PrintFrequency` cycles), a trajectory
 frame, or the end of a stage. Only there does it compute the output
-energies and the coordination virial and run the molecular dynamics
+energies and virials and run the molecular dynamics
 blow-up check, so their cost follows the output frequencies rather than
 the number of cycles.
 

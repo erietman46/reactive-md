@@ -24,10 +24,9 @@ use crate::md::SiteModel;
 use crate::moves::hybrid_mc::{DEFAULT_FIXED_STEPS, TrajectoryLength};
 use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
-use crate::potentials::{Anchor, ForceField, Kick};
+use crate::potentials::{Anchor, ForceField};
 use crate::sampling::clusters::correlator::CorrelatorKind;
 use crate::sampling::clusters::states::Cutoffs;
-use crate::sampling::kick::KickMethod;
 use crate::sampling::nemd::NemdDrive;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
@@ -352,21 +351,17 @@ pub struct SamplingInput {
     pub velocity_autocorrelation: Option<VelocityAutocorrelationInput>,
     /// The shear viscosity of box 1 from the Helfand moments of the
     /// pressure tensor with the order-n algorithm (the `viscosity`
-    /// table); molecular dynamics without `Nemd` and without a Kick
-    /// potential only. Every sample takes a pass over the pairs.
+    /// table); molecular dynamics without `Nemd` only. Every sample takes
+    /// a pass over the pairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viscosity: Option<OrderNInput>,
     /// The thermal conductivity of box 1 from the Helfand moments of the
     /// heat current with the order-n algorithm (the
     /// `thermal_conductivity` table); molecular dynamics of a single
-    /// component without `Nemd` and without a Kick potential only. Every
-    /// sample takes a pass over the pairs.
+    /// component without `Nemd` only. Every sample takes a pass over the
+    /// pairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thermal_conductivity: Option<OrderNInput>,
-    /// The monomers and dimers of a Kick potential in every box (the
-    /// `kick_states` table).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kick_states: Option<KickStatesInput>,
     /// The bonded clusters of every box (the `clusters` and
     /// `cluster_bond_lengths` tables), whatever the potential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -540,141 +535,6 @@ impl ClustersInput {
             if r > pair_cutoff {
                 return Err(format!(
                     "Error {key} !!! {r} A lies beyond the largest pair cut-off {pair_cutoff} A (the bonds are searched in the pair list)"
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
-fn all_kick_methods() -> Vec<KickMethod> {
-    KickMethod::ALL.into()
-}
-
-/// The Kick states sampler (`docs/kick/dimer-sampling.md`).
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct KickStatesInput {
-    /// One sample every this many cycles of each stage. Default 1.
-    #[serde(default = "one")]
-    pub frequency: usize,
-    /// The classifications sampled side by side. Default all three.
-    #[serde(default = "all_kick_methods")]
-    pub methods: Vec<KickMethod>,
-    /// Hard: a pair closer than this (Angstrom) is bonded. Default the
-    /// barrier top `r_h`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bond_cutoff: Option<f64>,
-    /// StableStates: a bond shorter than this (Angstrom) is a stable
-    /// dimer. Default `SwitchCutoff - SwitchWidth`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dimer_cutoff: Option<f64>,
-    /// StableStates: a particle without a neighbor within this
-    /// (Angstrom) is a stable monomer. Default `SwitchCutoff`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub monomer_cutoff: Option<f64>,
-    /// The dimer lifetime correlation functions of box 1 (the
-    /// `kick_lifetime` table); molecular dynamics only. Default false.
-    #[serde(default)]
-    pub lifetime: bool,
-    /// The state-gated mean squared displacements of the monomers and
-    /// dimers of box 1 by the Hard and StableStates methods (the
-    /// `kick_diffusion` table); molecular dynamics without `Nemd` only.
-    /// Default false.
-    #[serde(default)]
-    pub diffusion: bool,
-    /// The time origins and lags of the time correlations: `OrderN`
-    /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
-    /// Default `OrderN`.
-    #[serde(default)]
-    pub correlator: CorrelatorKind,
-    /// `OrderN`: the blocks; the longest lag is
-    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
-    #[serde(default = "ten")]
-    pub order_n_blocks: usize,
-    /// `OrderN`: the elements of every block (at least 2). Default 10.
-    #[serde(default = "ten")]
-    pub order_n_block_elements: usize,
-    /// `Linear`: the longest lag in samples. Default 1000.
-    #[serde(default = "thousand")]
-    pub max_lag: usize,
-    /// `Linear`: a time origin every this many samples. Default 10.
-    #[serde(default = "ten")]
-    pub origin_interval: usize,
-}
-
-impl KickStatesInput {
-    /// The cut-offs on the Kick potential `kick`, the defaults filled in.
-    pub fn cutoffs(&self, kick: &Kick) -> Cutoffs {
-        let pen = kick.coordination;
-        Cutoffs {
-            bond: self.bond_cutoff.unwrap_or(kick.barrier_distance),
-            dimer: self.dimer_cutoff.unwrap_or(pen.start()),
-            monomer: self.monomer_cutoff.unwrap_or(pen.switch_cutoff),
-        }
-    }
-
-    /// Whether the sampler correlates box 1 in time (`Lifetime` or
-    /// `Diffusion`).
-    pub fn time_correlations(&self) -> bool {
-        self.lifetime || self.diffusion
-    }
-
-    /// Check the methods and the cut-offs on the Kick potential `kick`:
-    /// every distance a method walks lies within its switch cut-off.
-    fn validate(&self, kick: &Kick, md: bool) -> Result<(), String> {
-        for (key, on) in [("Lifetime", self.lifetime), ("Diffusion", self.diffusion)] {
-            if on && !md {
-                return Err(format!(
-                    "Error KickStates.{key} !!! Needs molecular dynamics"
-                ));
-            }
-        }
-        if self.diffusion && self.methods.iter().all(|&m| m == KickMethod::Coordination) {
-            return Err(
-                "Error KickStates.Diffusion !!! Needs the Hard or the StableStates method"
-                    .to_string(),
-            );
-        }
-        if self.time_correlations() {
-            at_least("KickStates.OrderNBlocks", self.order_n_blocks, 1)?;
-            at_least(
-                "KickStates.OrderNBlockElements",
-                self.order_n_block_elements,
-                2,
-            )?;
-            at_least("KickStates.MaxLag", self.max_lag, 1)?;
-            at_least("KickStates.OriginInterval", self.origin_interval, 1)?;
-        }
-        if self.methods.is_empty() {
-            return Err("Error KickStates.Methods !!! At least one method".to_string());
-        }
-        for (i, m) in self.methods.iter().enumerate() {
-            if self.methods[..i].contains(m) {
-                return Err(format!("Error KickStates.Methods !!! {m} is listed twice"));
-            }
-        }
-        let c = self.cutoffs(kick);
-        let mut reach = Vec::new();
-        if self.methods.contains(&KickMethod::Hard) {
-            positive("KickStates.BondCutoff", c.bond)?;
-            reach.push(("KickStates.BondCutoff", c.bond));
-        }
-        if self.methods.contains(&KickMethod::StableStates) {
-            positive("KickStates.DimerCutoff", c.dimer)?;
-            if c.dimer >= c.monomer {
-                return Err(format!(
-                    "Error KickStates.DimerCutoff !!! {} A is not below the MonomerCutoff {} A",
-                    c.dimer, c.monomer
-                ));
-            }
-            reach.push(("KickStates.MonomerCutoff", c.monomer));
-        }
-        let switch = kick.coordination.switch_cutoff;
-        for (key, r) in reach {
-            if r > switch {
-                return Err(format!(
-                    "Error {key} !!! {r} A lies beyond the SwitchCutoff {switch} A (the classification walks the coordination list)"
                 ));
             }
         }
@@ -1129,10 +989,6 @@ pub struct ComponentInput {
     /// in box 1, absent half of them (box 1 takes an odd one), the rest
     /// in box 2.
     pub create_number_of_molecules: usize,
-    /// Kick potentials: the fraction of the initial particles bound in
-    /// dimers (0 to 1); absent: the ideal monomer-dimer equilibrium.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial_dimer_fraction: Option<f64>,
     /// The pair potential; absent: Lennard-Jones with epsilon 1 K,
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
@@ -1408,12 +1264,6 @@ impl SimulationInput {
             return Err("Error Moves !!! No trial move has a positive probability".to_string());
         }
         self.validate_components()?;
-        if let Some(states) = &self.sampling.kick_states {
-            let Ok(ForceField::Kick(kick)) = self.components[0].force_field.to_force_field() else {
-                return Err("Error KickStates !!! Needs a Kick potential".to_string());
-            };
-            states.validate(&kick, md)?;
-        }
         if let Some(clusters) = &self.sampling.clusters {
             clusters.validate(md, max_cutoff)?;
         }
@@ -1536,11 +1386,6 @@ impl SimulationInput {
                 );
             }
         }
-        if self.components.len() > 1 && self.components.iter().any(|c| c.force_field.is_kick()) {
-            return Err(
-                "Error ForceField !!! The Kick potentials need a single component".to_string(),
-            );
-        }
         for (i, comp) in self.components.iter().enumerate() {
             if comp.name.trim().is_empty() {
                 return Err("Error Name !!! Must not be empty".to_string());
@@ -1562,19 +1407,6 @@ impl SimulationInput {
                 }
             }
             positive("Mass", comp.mass)?;
-            if let Some(x) = comp.initial_dimer_fraction {
-                if !comp.force_field.is_kick() {
-                    return Err(
-                        "Error InitialDimerFraction !!! Only a Kick component has dimers"
-                            .to_string(),
-                    );
-                }
-                if !(0.0..=1.0).contains(&x) {
-                    return Err(
-                        "Error InitialDimerFraction !!! Must lie between 0 and 1".to_string()
-                    );
-                }
-            }
         }
         Ok(())
     }
@@ -1730,10 +1562,6 @@ impl SimulationInput {
                 "VelocityAutocorrelation",
                 sampling.velocity_autocorrelation.map(|v| v.frequency),
             ),
-            (
-                "KickStates",
-                sampling.kick_states.as_ref().map(|k| k.frequency),
-            ),
             ("Clusters", sampling.clusters.as_ref().map(|c| c.frequency)),
         ] {
             let Some(frequency) = frequency else {
@@ -1759,9 +1587,6 @@ impl SimulationInput {
             }
             if sampling.velocity_autocorrelation.is_some() {
                 return Err(format!("Error VelocityAutocorrelation !!! {why}"));
-            }
-            if sampling.kick_states.as_ref().is_some_and(|k| k.diffusion) {
-                return Err(format!("Error KickStates.Diffusion !!! {why}"));
             }
             if sampling.clusters.as_ref().is_some_and(|c| c.diffusion) {
                 return Err(format!("Error Clusters.Diffusion !!! {why}"));
@@ -1824,25 +1649,11 @@ impl SimulationInput {
                 2,
             )?;
         }
-        if sampling.viscosity.is_some() && self.components.iter().any(|c| c.force_field.is_kick()) {
+        if sampling.thermal_conductivity.is_some() && self.components.len() > 1 {
             return Err(
-                "Error Viscosity !!! Not with a Kick potential: its coordination penalty has no virial tensor"
+                "Error ThermalConductivity !!! A single component only: the heat current of a mixture needs the partial enthalpies of its components and the conductivity at zero diffusion flux"
                     .to_string(),
             );
-        }
-        if sampling.thermal_conductivity.is_some() {
-            if self.components.iter().any(|c| c.force_field.is_kick()) {
-                return Err(
-                    "Error ThermalConductivity !!! Not with a Kick potential: its coordination penalty is a many-body energy with no pair heat current"
-                        .to_string(),
-                );
-            }
-            if self.components.len() > 1 {
-                return Err(
-                    "Error ThermalConductivity !!! A single component only: the heat current of a mixture needs the partial enthalpies of its components and the conductivity at zero diffusion flux"
-                        .to_string(),
-                );
-            }
         }
         Ok(())
     }
@@ -2057,7 +1868,6 @@ impl SimulationInput {
         self.validate()?;
         let mut input = self.normalized();
         let mut components = Vec::new();
-        let mut warnings = Vec::new();
         let mut molecules = None;
         for comp in &mut input.components {
             if let Some(sites) = comp.sites {
@@ -2072,7 +1882,6 @@ impl SimulationInput {
                 continue;
             }
             let mut force_field = comp.force_field.to_force_field()?;
-            warnings.extend(ForceFieldInput::warnings(&force_field));
             comp.force_field = comp.force_field.completed(&force_field);
             if let ForceField::LennardJones(lj) = &mut force_field {
                 lj.tail = input.tail_corrections;
@@ -2094,7 +1903,6 @@ impl SimulationInput {
             input,
             components,
             molecules,
-            warnings,
         })
     }
 }
@@ -2124,9 +1932,6 @@ pub struct Settings {
     /// The rigid molecules (`Sites`), which run on their own path
     /// (`crate::simulation::molecular`); `None`: point particles.
     pub molecules: Option<Molecules>,
-    /// The warnings of legal force fields that may not be what was meant
-    /// (a Kick potential with extra extrema, ...); the run goes ahead.
-    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]

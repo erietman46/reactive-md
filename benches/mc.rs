@@ -8,13 +8,11 @@
 //!
 //! The workloads: argon (Lennard-Jones, cut-off 8.5 A) at liquid density
 //! with 1024 and 2048 particles, and 256 particles in a 40 A box (where
-//! the Verlet list is on); the reactive KickMorse fluid with the same
-//! counts at the density of `examples/kick-morse.json`. A sweep is one
+//! the Verlet list is on). A sweep is one
 //! trial per particle. The hybrid move and the molecular dynamics
 //! benchmarks (the force pass and the time steps) need forces: they run
 //! the argon geometry with Lennard-Jones, Wang-Frenkel and Morse, and an
-//! argon-xenon mixture (the kernel table of several species); the Kick
-//! potentials have their own sweeps above.
+//! argon-xenon mixture (the kernel table of several species).
 
 use std::hint::black_box;
 
@@ -22,7 +20,7 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use mc::neighbors::WalkMode;
 use mc::potentials::ForceField;
 use mc::sampling::{Averages, DensityHistogram, Radial, RadialRange, Sampler, Widom};
-use mc::system::testing::{argon, component, ensemble, kick_morse, liquid_box, xenon};
+use mc::system::testing::{argon, component, ensemble, liquid_box, xenon};
 use mc::system::{Component, Ensemble, System};
 use rand_mt::Mt;
 
@@ -34,16 +32,10 @@ type Build = fn(usize, usize) -> Ensemble;
 
 /// The potentials: name and builder.
 fn workloads() -> Vec<(&'static str, Build)> {
-    vec![
-        ("lj", |n, boxes| {
-            let l = if n == 256 { 40.0 } else { liquid_box(n) };
-            ensemble(&[argon()], &vec![&[n][..]; boxes], l, 87.3, 42)
-        }),
-        ("kick", |n, boxes| {
-            let l = 50.0 * (n as f64 / 256.0).cbrt();
-            ensemble(&[kick_morse(300.0)], &vec![&[n][..]; boxes], l, 300.0, 42)
-        }),
-    ]
+    vec![("lj", |n, boxes| {
+        let l = if n == 256 { 40.0 } else { liquid_box(n) };
+        ensemble(&[argon()], &vec![&[n][..]; boxes], l, 87.3, 42)
+    })]
 }
 
 /// Benchmark `op` on every workload and size, the ensemble built once.

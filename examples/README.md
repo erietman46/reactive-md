@@ -23,9 +23,6 @@ final coordinates and the stdout report (see the
 | [mixture.json](mixture.json) | MC NVT | an argon-xenon mixture: Lorentz-Berthelot pairs, Widom per component |
 | [hybrid-mixture.json](hybrid-mixture.json) | MC NVT | the hybrid MC/MD move next to the translations, its time step adjusted towards 65% acceptance |
 | [nvt-gas-regrow.json](nvt-gas-regrow.json) | MC NVT | supercritical argon gas: regrows, `NeighborList` (grid cap, skin), `RandomGenerator`, the radial distribution |
-| [kick-morse.json](kick-morse.json) | MC NVT | reactive NO2 with the KickMorse potential: bonds, the coordination penalty |
-| [kick-wf.json](kick-wf.json) | MC NVT | the same with the KickWF bond |
-| [kick-quintic.json](kick-quintic.json) | MC NVT | kick-morse with the KickQuintic potential (quintics in r^2, no square root) and the coordination switch in r^2 (`SwitchVariable` R2) |
 | [npt-methane.json](npt-methane.json) | MC NPT | Brick's liquid methane (TraPPE united atom) with tail corrections |
 | [md-nve.json](md-nve.json) | MD NVE | liquid argon, velocity Verlet, the temperature set by `EquilibrationThermostat` |
 | [md-nve-wf.json](md-nve-wf.json) | MD NVE | the Wang-Frenkel potential, a separate equilibration time step |
@@ -62,9 +59,6 @@ row gives the mean over the seeds of its comparison with Brick in the
 | mixture | U/N = -681.5 K, P = 260(32) bar |
 | hybrid-mixture | U/N = -687.0 K, P = 157(8) bar (the mixture above, sampled by the hybrid move) |
 | nvt-gas-regrow | 159 kg/m^3, P = 98.76(9) bar, U/N = -58.6 K, mu_ex = -6.0(5) K; about 60% of the regrows accepted |
-| kick-morse | mean coordination from 0.71 to 0.80 (first and last fifth of the production), U/N = -4974 K: bonds form but none breaks at 300 K (the bond well is about 40 kT), so the run is not at equilibrium and the coordination climbs |
-| kick-wf | mean coordination from 0.69 to 0.72, U/N = -4280 K: as kick-morse, bonds form but none breaks |
-| kick-quintic | mean coordination from 0.70 to 0.75, U/N = -4792 K: as kick-morse, bonds form (11 reached the well) but none breaks |
 | npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [tail corrections](../docs/input-reference.md#tail-corrections) |
 | md-nve | T = 86.4(3) K, P = 32(11) bar, U/N = -586.1 K (82.6 to 88.2 K over four seeds) |
 | md-nve-wf | T = 94.7(2) K, P = 56(5) bar, U/N = -684.1 K (83.6 to 94.7 K over four seeds) |

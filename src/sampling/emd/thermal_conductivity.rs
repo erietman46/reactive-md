@@ -19,8 +19,7 @@
 //!
 //! **Point particles** take the heat current of the pairs
 //! (`System::md_heat_current`, a pass over the pairs per sample); a
-//! Kick potential is refused (its coordination penalty is a many-body
-//! energy without a pair split), and so is a mixture, whose heat current
+//! mixture is refused, its heat current
 //! needs the partial enthalpies of its components. **Rigid molecules**
 //! take the molecular heat current of `AnchorForces::heat_current` (the
 //! derivation, with the constraint forces, is in

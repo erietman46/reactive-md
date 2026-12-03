@@ -32,8 +32,6 @@ pub struct ParticleStore {
     species: Vec<u32>,
     /// The number of particles of every species (index: the species).
     counts: Vec<usize>,
-    cn_old: Vec<f64>,
-    cn_new: Vec<f64>,
     /// The forces of the last force pass in Kelvin/Angstrom, one per
     /// particle; empty before the first pass and after an insertion or
     /// removal (they belong to the configuration of that pass).
@@ -121,18 +119,6 @@ impl<S: Deref<Target = ParticleStore>> ParticleView<S> {
         self.species
     }
 
-    /// The committed coordination number (Kick potentials).
-    #[inline]
-    pub fn cn_old(&self) -> f64 {
-        self.store.cn_old[self.index]
-    }
-
-    /// The trial coordination number of the move in progress.
-    #[inline]
-    pub fn cn_new(&self) -> f64 {
-        self.store.cn_new[self.index]
-    }
-
     /// The force of the last force pass in Kelvin/Angstrom.
     ///
     /// # Panics
@@ -209,18 +195,6 @@ impl<S: DerefMut<Target = ParticleStore>> ParticleView<S> {
     pub fn image_mut(&mut self) -> &mut [isize; 3] {
         &mut self.store.images[self.index]
     }
-
-    /// Set the committed coordination number.
-    #[inline]
-    pub fn set_cn_old(&mut self, cn: f64) {
-        self.store.cn_old[self.index] = cn;
-    }
-
-    /// Set the trial coordination number.
-    #[inline]
-    pub fn set_cn_new(&mut self, cn: f64) {
-        self.store.cn_new[self.index] = cn;
-    }
 }
 
 impl ParticleStore {
@@ -233,8 +207,6 @@ impl ParticleStore {
             masses: Vec::new(),
             species: Vec::new(),
             counts: Vec::new(),
-            cn_old: Vec::new(),
-            cn_new: Vec::new(),
             forces: Vec::new(),
             length: [0.0; 3],
             spacing: [0.0; 3],
@@ -351,8 +323,6 @@ impl ParticleStore {
             image: self.images[index],
             mass: self.masses[index],
             species: self.species[index] as usize,
-            cn_old: self.cn_old[index],
-            cn_new: self.cn_new[index],
         }
     }
 
@@ -369,8 +339,6 @@ impl ParticleStore {
             image,
             mass,
             species,
-            cn_old,
-            cn_new,
         } = particle;
         let (q, image) = self.lattice_image(position, image);
         self.positions.push(q);
@@ -382,8 +350,6 @@ impl ParticleStore {
             self.counts.resize(species + 1, 0);
         }
         self.counts[species] += 1;
-        self.cn_old.push(cn_old);
-        self.cn_new.push(cn_new);
     }
 
     /// Remove particle `index`, moving the last particle into its slot
@@ -399,8 +365,6 @@ impl ParticleStore {
             image: self.images.swap_remove(index),
             mass: self.masses.swap_remove(index),
             species,
-            cn_old: self.cn_old.swap_remove(index),
-            cn_new: self.cn_new.swap_remove(index),
         }
     }
 
@@ -419,8 +383,6 @@ impl ParticleStore {
         self.images.truncate(len);
         self.masses.truncate(len);
         self.species.truncate(len);
-        self.cn_old.truncate(len);
-        self.cn_new.truncate(len);
         self.forces.clear();
     }
 
@@ -481,15 +443,6 @@ impl ParticleStore {
             for v in velocity {
                 *v *= alpha;
             }
-        }
-    }
-
-    /// Set the committed and the trial coordination number of every
-    /// particle to `counts`.
-    pub fn set_coordination(&mut self, counts: &[f64]) {
-        for ((old, new), &n) in self.cn_old.iter_mut().zip(&mut self.cn_new).zip(counts) {
-            *old = n;
-            *new = n;
         }
     }
 
@@ -613,8 +566,6 @@ mod tests {
             image: [1, 0, -1],
             mass: 1.0 + x,
             species,
-            cn_old: x,
-            cn_new: x,
         }
     }
 
@@ -663,16 +614,14 @@ mod tests {
         assert_eq!(p.position(), [1.0, 2.0, 3.0]);
         assert_eq!(p.velocity(), [1.0, -1.0, 0.5]);
         assert_eq!((p.image(), p.mass(), p.species()), ([1, 0, -1], 2.0, 1));
-        assert_eq!((p.cn_old(), p.cn_new()), (1.0, 1.0));
         assert_eq!(p.to_particle(), particle(1.0, 1));
         let mut m = s.get_mut(2);
         m.set_position([0.5; 3]);
         m.velocity_mut()[0] = 9.0;
         m.set_image([0; 3]);
-        m.set_cn_new(4.0);
         assert_eq!(s.get(2).position(), [0.5; 3]);
         assert_eq!(s.get(2).velocity()[0], 9.0);
-        assert_eq!((s.get(2).image(), s.get(2).cn_new()), ([0; 3], 4.0));
+        assert_eq!(s.get(2).image(), [0; 3]);
         assert_eq!(s.iter().map(|p| p.index()).collect::<Vec<_>>(), [0, 1, 2]);
     }
 
@@ -805,8 +754,6 @@ mod tests {
         assert_eq!(s.get(1).velocity(), [-1.0, 1.0, -0.5]);
         s.zero_velocities();
         assert!(s.iter().all(|p| p.velocity() == [0.0; 3]));
-        s.set_coordination(&[3.0, 4.0, 5.0]);
-        assert_eq!((s.get(2).cn_old(), s.get(2).cn_new()), (5.0, 5.0));
         let forces = s.take_forces();
         assert_eq!(forces, Vec::<[f64; 3]>::new());
         s.put_forces(vec![[1.0; 3]; 3]);

@@ -35,11 +35,10 @@ pub use simulation_box::{displacement, distance, distance2};
 // which keep their cores on the lattice of the point particles.
 pub(crate) use simulation_box::{drift_lattice, from_lattice, lattice_spacing, to_lattice};
 
-use crate::coordination::CoordinationPenalty;
 use crate::moves::TrialMove;
 use crate::moves::hybrid_mc::TrajectoryLength;
 use crate::neighbors::{VerletList, WalkLevel};
-use crate::potentials::{ForceField, PairRef, PairTable};
+use crate::potentials::{PairRef, PairTable};
 
 /// One box with its particles.
 #[derive(Debug, Clone)]
@@ -57,8 +56,6 @@ pub struct System {
     pub pair_potentials: PairTable,
     /// The neighbor list of the pair energies (see `crate::neighbors`).
     pub verlet: VerletList,
-    /// The neighbor list of the coordination counts (Kick potentials).
-    pub verlet_coord: VerletList,
     /// The fastest walk the neighbor walks may use (`MaxWalkLevel`).
     pub max_walk_level: WalkLevel,
     /// The running energy in Kelvin (`Etotal`).
@@ -71,13 +68,6 @@ pub struct System {
     /// total energy plus this is what the dynamics conserves
     /// ([`System::conserved_energy`]).
     pub thermostat_removed: f64,
-    /// The coordination penalty of a Kick component (`None` otherwise).
-    pub coordination: Option<CoordinationPenalty>,
-    /// The coordination virial of the committed counts, refreshed once
-    /// per observed cycle and at the end of the run.
-    pub vcoord: f64,
-    /// The particles whose trial coordination the move in progress set.
-    pub cn_touched: Vec<usize>,
     /// The largest per-axis drift of one time step of the hybrid move
     /// seen so far: part of the delta the neighbor-list skin is built
     /// for ([`System::list_delta`]). It only grows between hybrid
@@ -133,22 +123,10 @@ impl System {
             particles: ParticleStore::new(length),
             pair_potentials: PairTable::new(components),
             verlet: VerletList::default(),
-            verlet_coord: VerletList::default(),
             max_walk_level: WalkLevel::List,
             etotal: 0.0,
             vtotal: 0.0,
             thermostat_removed: 0.0,
-            coordination: match components {
-                [
-                    Component {
-                        force_field: ForceField::Kick(k),
-                        ..
-                    },
-                ] => Some(k.coordination),
-                _ => None,
-            },
-            vcoord: 0.0,
-            cn_touched: Vec::new(),
             hybrid_drift: 0.0,
             neighbor_skin: None,
             md_skin: None,
@@ -197,9 +175,9 @@ impl System {
         crate::units::amu_per_a3_to_kg_per_m3(mass / self.box_.volume())
     }
 
-    /// The virial `W` in Kelvin: pair plus coordination.
+    /// The virial `W` in Kelvin.
     pub fn virial(&self) -> f64 {
-        self.vtotal + self.vcoord
+        self.vtotal
     }
 
     /// The pressure in Kelvin / Angstrom^3 at `beta = 1 / kT`: the ideal

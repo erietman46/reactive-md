@@ -20,19 +20,7 @@
 //! Every level visits its candidates in a fixed order: the full scan in
 //! particle order, the list in CSR order, the grid along its chains.
 
-use super::VerletList;
 use crate::system::{Fixed, System};
-
-/// Which list a walk runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListKind {
-    /// `System::verlet`, the largest pair cut-off: the energies and the
-    /// radial histogram.
-    Pair,
-    /// `System::verlet_coord`, the coordination switch: the coordination
-    /// counts and virial.
-    Coordination,
-}
 
 /// How a walk picks its level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,46 +53,28 @@ crate::input::input_enum! {
 }
 
 impl System {
-    /// The list a walk of `kind` runs on.
-    pub(crate) fn list_of(&self, kind: ListKind) -> &VerletList {
-        match kind {
-            ListKind::Pair => &self.verlet,
-            ListKind::Coordination => &self.verlet_coord,
-        }
-    }
-
-    /// The largest distance the kernels of `kind` accept.
-    fn walk_cutoff(&self, kind: ListKind) -> f64 {
-        match kind {
-            ListKind::Pair => self.max_cutoff(),
-            ListKind::Coordination => self
-                .coordination
-                .map_or(f64::INFINITY, |pen| pen.switch_cutoff),
-        }
-    }
-
     /// The level of the walk of one probe; `exclude` is the probed
     /// particle (`None`: an insertion, which is in no list). A half list
     /// holds each pair in only one of its two particles' lists (the half
     /// stencil), so a probe walks the grid instead.
-    pub fn probe_level(&self, exclude: Option<usize>, kind: ListKind) -> WalkLevel {
-        let in_list = exclude.is_some() && !self.list_of(kind).half;
-        self.level(kind, in_list, true)
+    pub fn probe_level(&self, exclude: Option<usize>) -> WalkLevel {
+        let in_list = exclude.is_some() && !self.verlet.half;
+        self.level(in_list, true)
     }
 
     /// The level of the walk over all pairs of the configuration
     /// rescaled by `scale` (`1.0`: the current one; the volume moves pass
     /// their scale).
-    pub fn pair_level(&self, kind: ListKind, scale: f64) -> WalkLevel {
-        let covers = self.list_of(kind).covers(scale, self.walk_cutoff(kind));
-        self.level(kind, true, covers)
+    pub fn pair_level(&self, scale: f64) -> WalkLevel {
+        let covers = self.verlet.covers(scale, self.max_cutoff());
+        self.level(true, covers)
     }
 
     /// The list when it holds the probe and covers the walk, else the
     /// grid when it covers the walk and pays, else the full scan - capped
     /// at `max_walk_level`.
-    fn level(&self, kind: ListKind, in_list: bool, covers: bool) -> WalkLevel {
-        let v = self.list_of(kind);
+    fn level(&self, in_list: bool, covers: bool) -> WalkLevel {
+        let v = &self.verlet;
         if covers && in_list && v.valid && self.max_walk_level >= WalkLevel::List {
             WalkLevel::List
         } else if covers && v.grid_usable() && self.max_walk_level >= WalkLevel::Grid {
@@ -123,10 +93,9 @@ impl System {
         mode: WalkMode,
         exclude: Option<usize>,
         q: [Fixed; 3],
-        kind: ListKind,
         mut f: impl FnMut(usize),
     ) {
-        walk_probe!(self, mode, exclude, q, kind, |j, _p| { f(j) });
+        walk_probe!(self, mode, exclude, q, |j, _p| { f(j) });
     }
 
     /// Call `f(i, j)` once for every candidate pair `i < j` of the
@@ -135,11 +104,10 @@ impl System {
     pub fn for_each_candidate_pair(
         &self,
         mode: WalkMode,
-        kind: ListKind,
         scale: f64,
         mut f: impl FnMut(usize, usize),
     ) {
-        walk_pairs!(self, mode, kind, scale, |i, j, _pi, _pj| { f(i, j) });
+        walk_pairs!(self, mode, scale, |i, j, _pi, _pj| { f(i, j) });
     }
 }
 
@@ -222,21 +190,21 @@ macro_rules! for_each_half_stencil_particle {
     }};
 }
 
-/// `walk_probe!(sys, mode, exclude, q, kind, |j, p| { kernel })`: the
+/// `walk_probe!(sys, mode, exclude, q, |j, p| { kernel })`: the
 /// kernel once for every candidate neighbor `j` (`p` its `ParticleRef`)
 /// of a probe at the lattice point `q`, never the probed particle
 /// `exclude`.
 macro_rules! walk_probe {
-    ($sys:expr, $mode:expr, $exclude:expr, $q:expr, $kind:expr,
+    ($sys:expr, $mode:expr, $exclude:expr, $q:expr,
      |$j:ident, $p:ident| $kernel:block) => {{
         let sys: &$crate::system::System = $sys;
         let exclude: Option<usize> = $exclude;
         let level = match $mode {
-            $crate::neighbors::WalkMode::Auto => sys.probe_level(exclude, $kind),
-            $crate::neighbors::WalkMode::Relocated => sys.probe_level(None, $kind),
+            $crate::neighbors::WalkMode::Auto => sys.probe_level(exclude),
+            $crate::neighbors::WalkMode::Relocated => sys.probe_level(None),
             $crate::neighbors::WalkMode::FullScan => $crate::neighbors::WalkLevel::FullScan,
         };
-        let list = sys.list_of($kind);
+        let list = &sys.verlet;
         match level {
             $crate::neighbors::WalkLevel::List => {
                 debug_assert!(list.is_fresh(), "walk on a stale neighbor list");
@@ -268,21 +236,21 @@ macro_rules! walk_probe {
     }};
 }
 
-/// `walk_pairs!(sys, mode, kind, scale, |i, j, pi, pj| { kernel })`: the
+/// `walk_pairs!(sys, mode, scale, |i, j, pi, pj| { kernel })`: the
 /// kernel once for every candidate pair `i < j` (`pi`, `pj` their
 /// `ParticleRef`s) of the configuration rescaled by `scale` (see
 /// `System::pair_level`).
 macro_rules! walk_pairs {
-    ($sys:expr, $mode:expr, $kind:expr, $scale:expr,
+    ($sys:expr, $mode:expr, $scale:expr,
      |$i:ident, $j:ident, $pi:ident, $pj:ident| $kernel:block) => {{
         let sys: &$crate::system::System = $sys;
         let level = match $mode {
             $crate::neighbors::WalkMode::Auto | $crate::neighbors::WalkMode::Relocated => {
-                sys.pair_level($kind, $scale)
+                sys.pair_level($scale)
             }
             $crate::neighbors::WalkMode::FullScan => $crate::neighbors::WalkLevel::FullScan,
         };
-        let list = sys.list_of($kind);
+        let list = &sys.verlet;
         let n = sys.npart();
         match level {
             $crate::neighbors::WalkLevel::List => {

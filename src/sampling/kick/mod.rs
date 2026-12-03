@@ -1,5 +1,5 @@
 //! The dimers and monomers of a Kick potential (`Sampling.KickStates`,
-//! `kick-dimer-sampling.md`): every sample classifies the particles of
+//! `docs/kick/dimer-sampling.md`): every sample classifies the particles of
 //! every box by each method of `Methods` ([`states`]) and adds the counts
 //! to the `kick_states` table. With `Lifetime` or `Diffusion` the
 //! samples of box 1 also go to a [`Correlator`] for the lifetimes

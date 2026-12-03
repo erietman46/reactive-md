@@ -1,5 +1,9 @@
 # Dimers and monomers of the Kick potential: counts, lifetimes, diffusion
 
+> **Deprecated.** The Kick potentials and everything built on them will
+> be removed in a later version. They still work and are still tested.
+> See [potential.md](potential.md).
+
 The `Sampling.KickStates` block classifies every particle of a Kick run as a
 monomer, part of a dimer, or neither, and from that classification samples
 
@@ -132,6 +136,6 @@ At lags beyond the lifetime of a state only the long-lived members remain,
 so the tail is biased towards them; the contributor columns show where the
 statistics run out.
 
-See `BUGGS.md` (Section 1.2) for the `StableStates` partner-commitment
+See [BUGGS.md](../BUGGS.md) (Section 1.2) for the `StableStates` partner-commitment
 asymmetry when a third particle lies in the transition window during
 dissociation.

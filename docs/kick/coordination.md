@@ -1,5 +1,9 @@
 # Coordination numbers in Monte Carlo with the Kick potential
 
+> **Deprecated.** The Kick potentials and everything built on them will
+> be removed in a later version. They still work and are still tested.
+> See [potential.md](potential.md).
+
 The Kick potentials (`KickMorse`, `KickWF`, `KickQuintic`) add a
 many-body coordination penalty to the pair potential. This document explains how the
 coordination numbers and the penalty energy are kept up to date during a
@@ -18,7 +22,7 @@ P(n)  = (n - 1)^2 (1 + tanh((n - 1)/delta)) / 2
 This is the default switch (`SwitchVariable` R, linear in r) and gate
 (`PenaltyGate` Tanh). `SwitchVariable` R2 makes the switch linear in
 `r^2`, and the gates Smoothstep and CubicHinge are exactly zero up to
-`n = 1`; the README gives their formulas. The bookkeeping below is the
+`n = 1`; [potential.md](potential.md) gives their formulas. The bookkeeping below is the
 same for all of them.
 
 | Symbol   | Input key              |

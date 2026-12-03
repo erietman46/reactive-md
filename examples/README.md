@@ -9,7 +9,7 @@ mkdir run && cd run
 
 The run writes its tables (`<name>.<stage>.csv` and `output.h5`), the
 final coordinates and the stdout report (see the
-[outputs](../README.md#the-outputs) of the main README). No example sets
+[outputs](../docs/outputs.md)). No example sets
 `RandomSeed`, so every run draws its own (recorded in `output.h5`). The
 `Description` key of each file says what it models.
 
@@ -45,7 +45,7 @@ in parentheses, its standard error over the block averages (the
 `averages` table). `U/N` is the potential energy per particle, `mu_ex`
 the excess chemical potential of the Widom insertions. The npt-methane
 row gives the mean over the seeds of its comparison with Brick in the
-[tail corrections](../README.md#tail-corrections) of the main README.
+[tail corrections](../docs/input-reference.md#tail-corrections) of the input reference.
 
 | Example | Result |
 |---|---|
@@ -58,7 +58,7 @@ row gives the mean over the seeds of its comparison with Brick in the
 | kick-morse | mean coordination from 0.71 to 0.80 (first and last fifth of the production), U/N = -4974 K: bonds form but none breaks at 300 K (the bond well is about 40 kT), so the run is not at equilibrium and the coordination climbs |
 | kick-wf | mean coordination from 0.69 to 0.72, U/N = -4280 K: as kick-morse, bonds form but none breaks |
 | kick-quintic | mean coordination from 0.70 to 0.75, U/N = -4792 K: as kick-morse, bonds form (11 reached the well) but none breaks |
-| npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [tail corrections](../README.md#tail-corrections) |
+| npt-methane | 298.3 kg/m^3, mu_ex = -444.5 K; against Brick in the [tail corrections](../docs/input-reference.md#tail-corrections) |
 | md-nve | T = 86.4(3) K, P = 32(11) bar, U/N = -586.1 K (82.6 to 88.2 K over four seeds) |
 | md-nve-wf | T = 94.7(2) K, P = 56(5) bar, U/N = -684.1 K (83.6 to 94.7 K over four seeds) |
 | md-nve-morse | T = 84.6(2) K, P = 68(7) bar, U/N = -527.9 K |

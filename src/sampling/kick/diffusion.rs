@@ -1,6 +1,6 @@
 //! The mean squared displacements of the monomers and of the dimer
 //! centres of mass of box 1, counted only while they stay in their state
-//! (the `kick_diffusion` table, `kick-dimer-sampling.md`; lionanalysis
+//! (the `kick_diffusion` table, `docs/kick/dimer-sampling.md`; lionanalysis
 //! `TMSD` with `OldMemberEscape1 0 0 0 UR` and `NewMemberEscape1 -1 0 -1
 //! UR`). A particle in its state at the time origin contributes to a lag
 //! while its (committed) state has not changed since; afterwards it drops

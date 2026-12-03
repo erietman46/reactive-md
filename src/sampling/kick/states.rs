@@ -1,6 +1,6 @@
 //! The classification of the particles of a Kick box into monomers,
 //! dimers and neither, by the three methods of [`KickMethod`]
-//! (`kick-dimer-sampling.md`).
+//! (`docs/kick/dimer-sampling.md`).
 
 use super::KickMethod;
 use crate::coordination::CoordinationPenalty;

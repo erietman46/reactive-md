@@ -34,7 +34,7 @@ $$U(\mathbf{r}^N) = \sum_{i < j} u_{\text{pair}}(r_{ij}) + E_c(\mathbf{r}^N), \q
    - A dedicated short-range Verlet list and cell grid (`System::verlet_coord`, cutoff $r_{cs}$) are maintained alongside the full pair list (`System::verlet`, cutoff $r_c$) so coordination walks only visit neighbors within $r_{cs}$.
 
 3. **How MC vs. MD maintain Kick state:**
-   - **Monte Carlo (`src/coordination/mod.rs`, `kick-coordination.md`):** Every particle stores `(cn_old, cn_new)` in `ParticleStore::coordination`. Each trial move (`translation`, `regrow`, `gibbs_swap`) walks `verlet_coord` around the moved particle, updates the trial coordination numbers `cn_new` of affected neighbors (pushing their indices into `System::coord_touched`), and returns $\Delta E_c$ for the Metropolis acceptance test; `coordination_finish(accepted)` then either commits `cn_old = cn_new` or reverts `cn_new = cn_old` over `coord_touched`. Isotropic volume trials (`volume_change`, `gibbs_volume_change`) recount $n_i$ at the scaled box edge and copy `cn_trial` into the store on acceptance.
+   - **Monte Carlo (`src/coordination/mod.rs`, `docs/kick/coordination.md`):** Every particle stores `(cn_old, cn_new)` in `ParticleStore::coordination`. Each trial move (`translation`, `regrow`, `gibbs_swap`) walks `verlet_coord` around the moved particle, updates the trial coordination numbers `cn_new` of affected neighbors (pushing their indices into `System::coord_touched`), and returns $\Delta E_c$ for the Metropolis acceptance test; `coordination_finish(accepted)` then either commits `cn_old = cn_new` or reverts `cn_new = cn_old` over `coord_touched`. Isotropic volume trials (`volume_change`, `gibbs_volume_change`) recount $n_i$ at the scaled box edge and copy `cn_trial` into the store on acceptance.
    - **Molecular Dynamics (`System::coordination_forces` in `src/coordination/mod.rs:206-254`):** During `System::compute_forces`, the first pair pass accumulates two-body forces, energy, and virial. Then `coordination_forces` runs two passes over the half-list `verlet_coord`:
      1. Pass 1 zeros and accumulates $n_i = \sum_{j \neq i} S(r_{ij})$ for all particles and adds $E_c = \lambda \sum_i [P(n_i) - P(0)]$ to `sys.etotal`.
      2. Pass 2 evaluates $P'(n_i)$ for every particle, then walks each pair $(i, j)$ within $r_{cs}$ to add the three-body force
@@ -170,7 +170,7 @@ $$U(\mathbf{r}^N) = \sum_{i < j} u_{\text{pair}}(r_{ij}) + E_c(\mathbf{r}^N), \q
 
 - **Locations:**
   - `src/sampling/widom.rs:13-21, 59-103`
-  - `README.md:507-513`
+  - `docs/input-reference.md` (the `Widom` paragraph under Sampling)
 
 - **Current implementation:**
   `Widom` uses the Brick-CFCMC convention in all ensembles (`NVT`, `NPT`, and `Gibbs`):
@@ -231,7 +231,7 @@ $$U(\mathbf{r}^N) = \sum_{i < j} u_{\text{pair}}(r_{ij}) + E_c(\mathbf{r}^N), \q
 
 - **Locations:**
   - `src/sampling/radial.rs:72-99`
-  - `README.md:889`
+  - `docs/development.md` (TODO)
 
 - **Issue:**
   In a multi-component mixture (`Components.len() > 1`), `Radial` and `RadialLong` bin all pair distances $r_{ij}$ into a single histogram `counts[bin]` regardless of species $(\alpha, \beta)$ and normalize by $\sum_t \frac{N_t(N_t - 1)}{V_t}$. This yields the number-weighted total pair distribution function $g_{\text{tot}}(r)$, rather than the partial radial distribution functions $g_{\alpha\beta}(r)$ normalized by $\frac{N_\alpha (N_\beta - \delta_{\alpha\beta})}{V}$.

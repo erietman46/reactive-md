@@ -354,7 +354,7 @@ fn all_kick_methods() -> Vec<KickMethod> {
     KickMethod::ALL.into()
 }
 
-/// The Kick states sampler (`kick-dimer-sampling.md`).
+/// The Kick states sampler (`docs/kick/dimer-sampling.md`).
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct KickStatesInput {

@@ -414,7 +414,7 @@
       ]
     },
     "KickStatesInput": {
-      "description": "The Kick states sampler (`kick-dimer-sampling.md`).",
+      "description": "The Kick states sampler (`docs/kick/dimer-sampling.md`).",
       "type": "object",
       "properties": {
         "BondCutoff": {

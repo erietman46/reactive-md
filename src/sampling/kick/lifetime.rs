@@ -1,5 +1,5 @@
 //! The dimer lifetime correlation functions of box 1 (the
-//! `kick_lifetime` table, `kick-dimer-sampling.md`): per method, the
+//! `kick_lifetime` table, `docs/kick/dimer-sampling.md`): per method, the
 //! dimers of a time origin that are still dimers a lag later.
 
 use super::states::NEITHER;

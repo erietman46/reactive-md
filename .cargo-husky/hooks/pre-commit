@@ -5,6 +5,14 @@
 # (the first `cargo test`): the code must be formatted and the pedantic
 # clippy must pass. Nothing is staged by the hook.
 
+# A commit that stages no Rust (sources, manifests, cargo or lint
+# settings) has nothing for fmt or clippy to check: run scripts, docs
+# and data commit at once.
+RUST='(\.rs$|(^|/)Cargo\.(toml|lock)$|^\.cargo/|(^|/)(rustfmt|clippy)\.toml$)'
+if ! git diff --cached --name-only | grep -Eq "$RUST"; then
+  exit 0
+fi
+
 # Formatting must be clean: the commit holds exactly what was staged.
 if ! cargo fmt --check > /dev/null; then
   echo ""

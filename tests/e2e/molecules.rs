@@ -49,9 +49,11 @@ fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
         "conserved_energy_per_particle_box1_K",
     );
     let total = r.column("samples.production.csv", "total_energy_per_particle_box1_K");
+    // The CSV rounds both energies to 1e-6 K, so their difference can
+    // move by up to 2e-6 K from rounding alone.
     for (h, e) in conserved.iter().zip(&total) {
         assert!((h - conserved[0]).abs() < 0.05, "{h} vs {}", conserved[0]);
-        assert!((h - e - (conserved[0] - total[0])).abs() < 1e-6);
+        assert!((h - e - (conserved[0] - total[0])).abs() <= 2.0e-6);
     }
     // Both pressures, both temperatures.
     let (header, _) = r.csv("samples.production.csv");
@@ -328,4 +330,126 @@ fn a_monte_carlo_run_continues_its_steps_and_random_stream() {
     };
     assert!(largest(&s, &l) < 1e-8, "{}", largest(&s, &l));
     assert!(largest(&f, &l) > 0.01, "{}", largest(&f, &l));
+}
+
+#[test]
+fn an_nve_molecular_run_writes_every_cluster_table() {
+    // The example's clusters with the state-gated diffusion too, both
+    // stages, CSV and output.h5.
+    let r = run(
+        "molecules_clusters",
+        &no2(
+            &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100,
+            "RandomSeed": 4, "Output": { "Trajectory": null },
+            "Sampling": { "Clusters": { "Diffusion": true } } }),
+        ),
+    );
+    let h5 = r.h5();
+    for (table, first) in [
+        ("clusters", "statistic"),
+        ("cluster_bond_lengths", "r_A"),
+        ("cluster_lifetime", "time_fs"),
+        ("cluster_events", "time_fs"),
+        ("cluster_diffusion", "time_fs"),
+        ("cluster_fraction_correlation", "time_fs"),
+    ] {
+        for stage in ["equilibration", "production"] {
+            let (header, rows) = r.csv(&format!("{table}.{stage}.csv"));
+            assert_eq!(header[0], first, "{table}.{stage}");
+            assert!(!rows.is_empty(), "{table}.{stage}");
+            assert!(
+                h5.dataset(&format!("{stage}/{table}/{first}")).is_ok(),
+                "{stage}/{table}"
+            );
+        }
+    }
+    let molecules = r.column("clusters.production.csv", "molecules");
+    assert_eq!(molecules[0], 256.0);
+    // 200 samples of 0.5 fs, from the first to the last.
+    let time = r.column("cluster_events.production.csv", "time_fs");
+    assert_eq!(time, [99.5]);
+}
+
+/// The clusters of 1, 2, 3 and 4 or more of the cores `cores` in a
+/// cubic box of edge `length`, bonded below `cutoff` (minimum image),
+/// by a search over all pairs.
+fn brute_force_sizes(cores: &[[f64; 3]], length: f64, cutoff: f64) -> [f64; 4] {
+    let n = cores.len();
+    let mut cluster: Vec<usize> = (0..n).collect();
+    let root = |cluster: &[usize], mut i: usize| {
+        while cluster[i] != i {
+            i = cluster[i];
+        }
+        i
+    };
+    for a in 0..n {
+        for b in a + 1..n {
+            let r2: f64 = (0..3)
+                .map(|k| {
+                    let d = cores[a][k] - cores[b][k];
+                    (d - length * (d / length).round()).powi(2)
+                })
+                .sum();
+            if r2 < cutoff * cutoff {
+                let (ra, rb) = (root(&cluster, a), root(&cluster, b));
+                cluster[ra] = rb;
+            }
+        }
+    }
+    let mut sizes = vec![0usize; n];
+    for i in 0..n {
+        sizes[root(&cluster, i)] += 1;
+    }
+    let mut counts = [0.0; 4];
+    for size in sizes.into_iter().filter(|&s| s > 0) {
+        counts[(size - 1).min(3)] += 1.0;
+    }
+    counts
+}
+
+#[test]
+fn nvt_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
+    // A bond cut-off at the first shell of the cores gives clusters of
+    // every size; a clusters sample and a trajectory frame every 10
+    // cycles.
+    let cutoff = 4.2;
+    let mut input = nvt(100);
+    merge(
+        &mut input,
+        &json!({ "Output": { "Trajectory": { "Frequency": 10 } },
+            "Sampling": { "Clusters": { "Frequency": 10, "BondCutoff": cutoff } } }),
+    );
+    let r = run("molecules_clusters_brute_force", &input);
+    let h5 = r.h5();
+    let read = |name: &str| {
+        h5.dataset(&format!("production/trajectory/box1/{name}"))
+            .unwrap()
+            .read_f64()
+            .unwrap()
+    };
+    let (x, y, z, length) = (read("x_A"), read("y_A"), read("z_A"), read("box_x_A"));
+    assert_eq!(length.len(), 10, "frames");
+    // Per frame the 256 cores, then the 256 patches.
+    let mut mean = [0.0; 4];
+    for (frame, &length) in length.iter().enumerate() {
+        let cores: Vec<[f64; 3]> = (frame * 512..frame * 512 + 256)
+            .map(|i| [x[i], y[i], z[i]])
+            .collect();
+        let sizes = brute_force_sizes(&cores, length, cutoff);
+        for (m, s) in mean.iter_mut().zip(sizes) {
+            *m += s / 10.0;
+        }
+    }
+    assert!(mean[3] > 0.0, "{mean:?}");
+    // The mean row of the table, at full precision in output.h5.
+    for (k, &want) in mean.iter().enumerate() {
+        let name = if k < 3 {
+            format!("clusters_of_{}", k + 1)
+        } else {
+            "clusters_of_4_or_more".to_string()
+        };
+        let column = h5.dataset(&format!("production/clusters/{name}")).unwrap();
+        let got = column.read_f64().unwrap()[0];
+        assert!((got - want).abs() < 1e-12, "{name}: {got} vs {want}");
+    }
 }

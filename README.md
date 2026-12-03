@@ -37,6 +37,11 @@ dimers by a hard cut-off, the coordination number or stable states, and
 in molecular dynamics the dimer lifetime correlation functions of each
 and the mean squared displacements of monomers and dimers counted only
 while they stay in their state (`Sampling.KickStates`, [kick-dimer-sampling.md](kick-dimer-sampling.md)).
+Any run counts its bonded clusters (core-core distance below a cut-off,
+union-find components), the dimer fraction and the bond lengths, and in
+molecular dynamics the dimer lifetimes, the association and
+dissociation events and the relaxation of the dimer fraction
+(`Sampling.Clusters`, [cluster-sampling.md](cluster-sampling.md)).
 The continuous fractional component (CFC) moves of Brick-CFCMC, the
 MuVT ensemble and the reaction ensemble are kept on the
 `stale_muvt_cfcmc_reaction` branch.
@@ -237,7 +242,7 @@ equilibration too; see [NEMD](#nemd)).
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box); a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`; a Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
-| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVT Monte Carlo or NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion, restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
+| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVT Monte Carlo or NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion (`Clusters` samples their cores), restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
@@ -346,6 +351,32 @@ are the relative motion of the two sites. The kinetic energy counts
 $5N - 3$ degrees of freedom; the SVR thermostat of NVT acts on all of
 them.
 
+**Site masses and inertia.** With $m = m_c + m_p$ the centre of mass
+lies on the axis at $(m_p / m)\,a$ from the core, and the moment of
+inertia about any perpendicular axis through it is $I = m_c m_p a^2 /
+m \le m a^2 / 4$. The site masses only change the dynamics: the
+configurational distribution, and so every equilibrium property, does
+not depend on them (one fixed-length constraint per molecule has a
+constant metric determinant).
+
+The NO2 masses follow from matching the rotational speed of the axis.
+The patch axis stands for the C2 axis of the bent molecule (N-O 1.197
+A, O-N-O 134.3 deg), which turns about two principal axes: in plane,
+$I_A = 2.105$ u A$^2$, and out of plane, $I_C = 41.039$ u A$^2$ (the
+third moment, $I_B = 38.935$ u A$^2$ about C2 itself, does not turn
+it). By equipartition the mean square angular speed of the axis is
+$k_BT\,(1/I_A + 1/I_C)$ for NO2 and $2k_BT/I$ for a linear rotor, so
+the rotor reorients as fast as NO2 when $I$ is the harmonic mean,
+$I = 2 / (1/I_A + 1/I_C) = 4.004$ u A$^2$. Two sites can realise it
+(the maximum at $a = 1.2113$ A is 16.87 u A$^2$): with $m = 46.0055$ u,
+$m_p = \tfrac{m}{2}\bigl(1 - \sqrt{1 - 4I/(m a^2)}\bigr) = 2.913844$
+u (`PatchMass`) and $m_c = 43.091656$ u. In reduced units $I^* = I /
+(m\sigma^2) = 0.006266$; a toy model keeps the same $I^*$ (with $a =
+0.2\,\sigma$: $m_p = 8.947$ u), so that its kinetics are not
+confounded with inertia. A light patch couples rotation and
+translation weakly, so the two exchange energy slowly; equilibrate
+with a thermostat before NVE.
+
 The pair potential is the `Anchor` potential (the NO2 dimerisation
 model): a Lennard-Jones interaction of the cores whose size and depth
 switch from `Sigma`, `Epsilon` to `BondedSize`, `BondDepth` as the two
@@ -402,6 +433,15 @@ holds the cores and the bonds without velocities, and the adjusted
 steps; a molecular dynamics run restarting from it draws the
 velocities at `ExternalTemperature`, so molecular dynamics can follow
 a Monte Carlo equilibration.
+
+`Sampling.Clusters` samples the molecules by their cores, with every
+table it writes for point particles: two molecules are bonded when
+their cores lie closer than `BondCutoff` (the example: 2.6089 A, 0.70
+sigma, with `Lifetime` and `FractionCorrelation`). The bonds are
+searched in the half list of the cores of the force pass, so
+`BondCutoff` (and `MonomerCutoff` when used) must lie within the anchor
+`Cutoff`; the state-gated displacements of `Diffusion` follow the
+molecular centres of mass ([cluster-sampling.md](cluster-sampling.md)).
 
 ### NEMD
 
@@ -571,7 +611,8 @@ takes its defaults); the averages always run:
   "RadialLong": { "Frequency": 1 },
   "DensityHistogram": { "Frequency": 1 },
   "Diffusion": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
-  "KickStates": { "Frequency": 1, "Methods": ["Hard", "Coordination", "StableStates"], "Lifetime": false, "Diffusion": false, "Correlator": "OrderN" }
+  "KickStates": { "Frequency": 1, "Methods": ["Hard", "Coordination", "StableStates"], "Lifetime": false, "Diffusion": false, "Correlator": "OrderN" },
+  "Clusters": { "Frequency": 1, "BondCutoff": 2.6089, "MaxClusterSize": 4, "Lifetime": false, "Diffusion": false, "FractionCorrelation": false, "Correlator": "OrderN" }
 }
 ```
 
@@ -584,6 +625,7 @@ takes its defaults); the averages always run:
 | `DensityHistogram` | off, 1 | `density_histogram` of every box (NPT, Gibbs) |
 | `Diffusion` | off, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics without `Nemd`, whose flow or temperature gradient the displacements would hold); one sample every N time steps, the shortest lag; `OrderNBlocks` and `OrderNBlockElements` (10, 10; at least 2 elements): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
 | `KickStates` | off, 1 | `kick_states`: the monomers and dimers of every box of a Kick run, by each of `Methods` (default all): `Hard` (one neighbor within `BondCutoff`, default the barrier top `r_h`, which has only this particle), `Coordination` (dimers `sum_i min(n_i, 1) / 2`) and `StableStates` (stable dimers below `DimerCutoff`, default `SwitchCutoff - SwitchWidth`, with no other neighbor within `MonomerCutoff`, default `SwitchCutoff`; stable monomers with none; the rest unassigned); every cut-off within `SwitchCutoff` (the classification walks the coordination list on the sample steps). `Lifetime` (molecular dynamics, off): `kick_lifetime` of box 1; `Diffusion` (molecular dynamics without `Nemd`, off; Hard and StableStates): `kick_diffusion` of box 1; `Correlator` of both `OrderN` (lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, 10 and 10) or `Linear` (every lag up to `MaxLag` samples, 1000, an origin every `OriginInterval` samples, 10) |
+| `Clusters` | off, 1 | `clusters`: the bonded clusters of every box, whatever the potential ([cluster-sampling.md](cluster-sampling.md)): two molecules whose cores lie closer than `BondCutoff` (2.6089 A, 0.70 sigma of NO2; within the largest pair cut-off) are bonded, the connected components are the clusters, counted by size up to `MaxClusterSize` (4, the larger ones with it); `cluster_bond_lengths`: the bond-length histogram of box 1 (`BondLengthBins`, 100). Molecular dynamics, box 1: `Lifetime` (off): `cluster_lifetime` and `cluster_events` by the hard cut-off and by stable states (`DimerCutoff`, default `BondCutoff`; `MonomerCutoff`, default 1.2 `BondCutoff`); `Diffusion` (off, not with `Nemd`): `cluster_diffusion`; `FractionCorrelation` (off): `cluster_fraction_correlation`; `Correlator` and its keys as in `KickStates` |
 
 A run has two stages, the equilibration and the production; each counts
 its cycles from 0 and writes its own files, `<name>.equilibration.csv`
@@ -611,6 +653,7 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `kick_states.<stage>.csv` | two rows per box, `statistic` `mean` and `std`: `box`, `particles`, per method `<method>_monomers`, `<method>_dimers`, `hard_other` / `stable_unassigned` (the particles in neither state) and `<method>_dimer_fraction` (`2 dimers / particles`); methods `hard`, `coordination`, `stable` |
 | `kick_lifetime.<stage>.csv` | one row per lag: `time_fs`, `correlations` (the time origins), the correlation functions of the dimers of an origin, 1 at lag 0: `hard_intermittent` (still the same Hard dimer), `hard_continuous` (the same Hard dimer at every sample in between), `coordination` (`<w(0) w(t)> / <w(0)^2>`, `w` the switch of the origin's strongest pair) and `stable_states` (not yet absorbed in another stable state); the lifetime is the integral, e.g. of a fit to decaying exponentials |
 | `kick_diffusion.<stage>.csv` | one row per lag: `time_fs`, `correlations` (the time origins), per method (`hard`, `stable`) `<method>_msd_monomer_A2` (the monomers of an origin that stayed monomers throughout, `abs(dr)^2` of their unwrapped lattice points, exact), `<method>_monomers` (those contributions per origin), and `<method>_msd_dimer_A2`, `<method>_dimers` for the centres of mass of the dimers that stayed the same dimer; `D = slope / 6`; at lags beyond a state's lifetime only its long-lived members remain (the contributions show how many) |
+| `clusters.<stage>.csv`, `cluster_bond_lengths.<stage>.csv`, `cluster_lifetime.<stage>.csv`, `cluster_events.<stage>.csv`, `cluster_diffusion.<stage>.csv`, `cluster_fraction_correlation.<stage>.csv` | the `Clusters` sampler: see [cluster-sampling.md](cluster-sampling.md) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (`MullerPlathe`) or `temperature_K` (`MullerPlatheThermal`, eHEX, eHEX/a) (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`); `MullerPlathe` and `MullerPlatheThermal` also `swap_shadow_energy_change_K_per_particle`, the summed shadow-energy change of the swaps (the energy drift they predict; with `ShadowEnergyCorrection` the energy given back) |
@@ -644,7 +687,9 @@ initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
   samples/<column>        the rows of the equilibration, from cycle 0
-  averages, widom, radial, radial_long, density_histogram, diffusion, kick_states, kick_lifetime, kick_diffusion, nemd_profile, nemd
+  averages, widom, radial, radial_long, density_histogram, diffusion, kick_states, kick_lifetime, kick_diffusion,
+  clusters, cluster_bond_lengths, cluster_lifetime, cluster_events, cluster_diffusion, cluster_fraction_correlation,
+  nemd_profile, nemd
                           the end-of-stage tables, one dataset per column
   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, particles;
                           per particle of every frame: x_A y_A z_A image_x image_y image_z species
@@ -833,9 +878,9 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, virials); pressure.rs their molecular and site pressures
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, which the clusters sampler reuses, virials); pressure.rs their molecular and site pressures
 ├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow; molecule_mc/ the moves of the rigid molecules with AVBMC and the cell list of their cores); accept.rs the Metropolis test (accept.f)
-├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; kick/ the Kick monomers and dimers: states.rs the classification, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; clusters/ the bonded clusters of any potential: graph.rs the bond graph, union_find.rs the clusters, sites.rs what it reads (the point particles, or the cores of rigid molecules through the core list), states.rs the monomer and dimer labels, commitment.rs the committed states and events, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation; kick/ the Kick monomers and dimers (on the clusters machinery): states.rs the classification, lifetime.rs the lifetime correlation functions; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
@@ -844,6 +889,7 @@ benches/               mc.rs
 examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers
 kick-dimer-sampling.md the Kick monomer and dimer samplers (`Sampling.KickStates`)
+cluster-sampling.md    the bonded clusters of any potential (`Sampling.Clusters`)
 kick-potential.html    the Kick potential and its input keys, interactive (open in a browser): tune the dimerisation, KickSum and KickScaled (page only)
 BUGGS.md               open scientific, statistical-mechanical and Kick implementation issues
 .vscode/settings.json  input.schema.json for input.json and examples/*.json in the editor

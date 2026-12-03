@@ -2,10 +2,12 @@
 //! `kick_lifetime` table, `kick-dimer-sampling.md`): per method, the
 //! dimers of a time origin that are still dimers a lag later.
 
-use super::states::NEITHER;
-use super::{KickMethod, Snapshot};
+use super::{KickMethod, KickSnapshot};
 use crate::coordination::CoordinationPenalty;
 use crate::io::table::Table;
+use crate::sampling::clusters::commitment::Commitment;
+use crate::sampling::clusters::lifetime::survival;
+use crate::sampling::clusters::states::NEITHER;
 use crate::system::fixed_distance2;
 
 /// The sums of the correlation functions per bin of the correlator.
@@ -41,8 +43,8 @@ impl Lifetime {
     }
 
     /// Correlate the time origin `origin` with the current sample `now`
-    /// into `bin` (lattice spacing `spacing`); `since` holds per method
-    /// the sample at which every particle's (committed) state last
+    /// into `bin` (lattice spacing `spacing`); `commitments` hold per
+    /// method the sample at which every particle's committed state last
     /// changed.
     ///
     /// # Panics
@@ -52,48 +54,40 @@ impl Lifetime {
     pub fn add(
         &mut self,
         bin: usize,
-        origin: &Snapshot,
-        now: &Snapshot,
-        since: &[Vec<usize>],
+        origin: &KickSnapshot,
+        now: &KickSnapshot,
+        commitments: &[Commitment],
         switch: Option<CoordinationPenalty>,
         spacing: [f64; 3],
     ) {
-        let t0 = origin.sample;
+        let (states0, states) = (&origin.states, &now.states);
         let mut sums = self.sums[bin].iter_mut();
         for (k, m) in self.methods.iter().enumerate() {
-            let (labels0, labels, since) = (&origin.labels[k], &now.labels[k], &since[k]);
-            // Particles in a dimer at the origin: labels below NEITHER.
-            let dimers = (0..labels0.len()).filter(|&i| labels0[i] < NEITHER);
+            let (labels0, labels) = (&states0.labels[k], &states.labels[k]);
+            let survived = || survival(labels0, labels, commitments[k].since(), states0.sample);
             match m {
                 KickMethod::Hard => {
-                    let (mut same, mut kept, mut n) = (0.0, 0.0, 0.0);
-                    for i in dimers {
-                        n += 1.0;
-                        same += f64::from(u8::from(labels[i] == labels0[i]));
-                        kept += f64::from(u8::from(since[i] <= t0));
-                    }
-                    for c in [same, kept] {
-                        let s = sums.next().unwrap();
-                        s[0] += c;
-                        s[1] += n;
+                    let s = survived();
+                    for c in [s.same_partner, s.unbroken] {
+                        let sum = sums.next().unwrap();
+                        sum[0] += c;
+                        sum[1] += s.dimers;
                     }
                 }
                 KickMethod::StableStates => {
-                    let (mut kept, mut n) = (0.0, 0.0);
-                    for i in dimers {
-                        n += 1.0;
-                        kept += f64::from(u8::from(since[i] <= t0));
-                    }
-                    let s = sums.next().unwrap();
-                    s[0] += kept;
-                    s[1] += n;
+                    let s = survived();
+                    let sum = sums.next().unwrap();
+                    sum[0] += s.unbroken;
+                    sum[1] += s.dimers;
                 }
                 KickMethod::Coordination => {
                     let pen = switch.expect("validation: a Kick potential has the switch");
                     let s = sums.next().unwrap();
-                    for i in dimers {
+                    // Particles in a dimer at the origin: labels below NEITHER.
+                    for i in (0..labels0.len()).filter(|&i| labels0[i] < NEITHER) {
                         let (w0, p) = (origin.weights[i], labels0[i] as usize);
-                        let r2 = fixed_distance2(now.lattice[p].0, now.lattice[i].0, spacing);
+                        let lattice = &states.lattice;
+                        let r2 = fixed_distance2(lattice[p].0, lattice[i].0, spacing);
                         s[0] += w0 * pen.switch(r2).0;
                         s[1] += w0 * w0;
                     }

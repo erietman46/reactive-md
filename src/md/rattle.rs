@@ -57,6 +57,7 @@
 
 use super::molecules::{MoleculeStore, SiteForces, add_scaled};
 use crate::system::{dot, drift_lattice, norm2};
+use crate::units;
 
 /// What one [`MoleculeStore::rattle_step`] reports.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,6 +97,8 @@ impl MoleculeStore {
         forces.reset(self.len());
         let energy = force_field(self, &mut forces);
         self.forces = forces;
+        // The pass took the drift since the pass before into account.
+        self.core_drift = 0.0;
         energy
     }
 
@@ -154,6 +157,35 @@ impl MoleculeStore {
         &self.lambda_velocity
     }
 
+    /// Set the multipliers of the velocity constraint to those of the
+    /// continuous dynamics in the current state, `lambda a^2 = m_red
+    /// |u|^2 + d . (m_c f_p - m_p f_c) / m` (`u = v_p - v_c`, see
+    /// `crate::md::pressure`): the constraint virial of a state no time
+    /// step has led to (the start of a run).
+    ///
+    /// # Panics
+    ///
+    /// Without the forces of the current positions.
+    pub fn set_continuous_multipliers(&mut self) {
+        assert_eq!(
+            self.forces.core.len(),
+            self.len(),
+            "the multipliers need the forces of the current positions"
+        );
+        for i in 0..self.len() {
+            let model = *self.model(i);
+            let d = self.bonds[i];
+            let relative = add_scaled(self.patch_velocities[i], -1.0, self.core_velocities[i]);
+            let rotation = model.reduced_mass() * norm2(relative) * units::AMU_A2_PER_FS2_IN_K;
+            let forces = add_scaled(
+                self.forces.patch[i].map(|f| f * model.core_mass / model.mass()),
+                -model.patch_mass / model.mass(),
+                self.forces.core[i],
+            );
+            self.lambda_velocity[i] = (rotation + dot(d, forces)) / norm2(d);
+        }
+    }
+
     /// Steps 1 and 5: `v += dt/2 f / m` on every site.
     fn half_kick(&mut self, dt: f64) {
         let h = 0.5 * dt;
@@ -175,7 +207,8 @@ impl MoleculeStore {
     /// Steps 2 and 3: the drift with the position constraint solved in
     /// closed form; the cores drift on the lattice, wrapped with the
     /// crossings in their images. Returns the largest per-axis core
-    /// drift.
+    /// drift, also added up for the force pass that follows
+    /// ([`MoleculeStore::core_drift_since_forces`]).
     fn drift_with_position_constraint(&mut self, dt: f64) -> f64 {
         let inv_dt = 1.0 / dt;
         let inv_length = self.length.map(|l| 1.0 / l);
@@ -210,6 +243,7 @@ impl MoleculeStore {
                 );
             }
         }
+        self.core_drift += max_drift;
         max_drift
     }
 

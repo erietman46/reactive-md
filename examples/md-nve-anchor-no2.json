@@ -1,0 +1,46 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "Rigid NO2 molecules (core + patch, the anchor dimerisation potential, NO2 baseline) in NVE molecular dynamics at rho* = 0.4: 256 molecules in a box of (256 / 0.4)^(1/3) sigma, the initial velocities drawn at 300 K, the SVR thermostat holds 300 K in the equilibration",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 300.0,
+  "NumberOfCycles": 20000,
+  "NumberOfEquilibrationCycles": 20000,
+  "MolecularDynamics": {
+    "TimeStep": 0.5,
+    "EquilibrationThermostat": { "TimeConstant": 100.0 }
+  },
+  "Output": {
+    "PrintFrequency": 1000,
+    "EquilibrationSamples": { "Frequency": 10 },
+    "ProductionSamples": { "Frequency": 10 },
+    "Trajectory": { "Frequency": 1000 }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [32.118312, 32.118312, 32.118312]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "N",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 256,
+      "Sites": { "CorePatchDistance": 1.211275 },
+      "ForceField": {
+        "Potential": "Anchor",
+        "Tail": "ShiftedForce",
+        "Parameters": {
+          "Sigma": 3.727,
+          "Epsilon": 262.17,
+          "BondedSize": 2.2011662,
+          "BondDepth": 7072.03575,
+          "SizeSwitchLower": 0.020114619,
+          "SizeSwitchUpper": 2.04985,
+          "DepthSwitchLower": 0.020114619,
+          "DepthSwitchUpper": 0.270434847,
+          "Cutoff": 9.3175
+        }
+      }
+    }
+  ]
+}

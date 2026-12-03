@@ -54,17 +54,21 @@ pub const NO2_SIGMA: f64 = 3.727;
 /// The NO2 well depth `epsilon / k_B` in Kelvin.
 pub const NO2_EPSILON: f64 = 262.17;
 
-/// The treatment of the Lennard-Jones tail at the cut-off `r_c`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AnchorTail {
-    /// Cut at `r_c`: the energy jumps there.
-    Truncated,
-    /// Shifted by `U_LJ(r_c)`: the energy is continuous, the force jumps.
-    Shifted,
-    /// Shifted by `U_LJ(r_c) + (R - r_c) U_LJ'(r_c)`: energy and force are
-    /// continuous at `r_c`.
-    #[default]
-    ShiftedForce,
+crate::input::input_enum! {
+    /// The treatment of the Lennard-Jones tail at the cut-off `r_c` (the
+    /// input's `ForceField.Tail`).
+    #[derive(Default)]
+    pub enum AnchorTail {
+        /// Cut at `r_c`: the energy jumps there.
+        Truncated = "Truncated",
+        /// Shifted by `U_LJ(r_c)`: the energy is continuous, the force
+        /// jumps.
+        Shifted = "Shifted",
+        /// Shifted by `U_LJ(r_c) + (R - r_c) U_LJ'(r_c)`: energy and force
+        /// are continuous at `r_c`.
+        #[default]
+        ShiftedForce = "ShiftedForce",
+    }
 }
 
 /// The parameters of an anchor potential, validated by [`Anchor::new`].
@@ -335,6 +339,11 @@ impl Anchor {
     /// The patch distance `a` in Angstrom.
     pub fn a(&self) -> f64 {
         self.a
+    }
+
+    /// The Lennard-Jones size `sigma` of separated patches in Angstrom.
+    pub fn sigma(&self) -> f64 {
+        self.sigma
     }
 
     /// The cut-off radius `r_c` of the core distance in Angstrom.

@@ -93,6 +93,27 @@ impl MoleculeStore {
     pub fn temperature(&self) -> f64 {
         2.0 * self.kinetic_energy() / self.kinetic_dof().max(1) as f64
     }
+
+    /// The temperature of the COM motion in Kelvin, `2 K_trans / (3 N -
+    /// 3)`: the three degrees of freedom of the total momentum are all
+    /// translational.
+    pub fn translational_temperature(&self) -> f64 {
+        let dof = (3 * self.len()).saturating_sub(3).max(1);
+        2.0 * self.translational_kinetic_energy() / dof as f64
+    }
+
+    /// The temperature of the rotations in Kelvin, `2 K_rot / 2 N`: two
+    /// per linear molecule.
+    pub fn rotational_temperature(&self) -> f64 {
+        self.rotational_kinetic_energy() / self.len().max(1) as f64
+    }
+
+    /// The mass density in kg/m^3.
+    pub fn density(&self) -> f64 {
+        let mass: f64 = (0..self.len()).map(|i| self.model(i).mass()).sum();
+        let volume: f64 = self.length().iter().product();
+        units::amu_per_a3_to_kg_per_m3(mass / volume)
+    }
 }
 
 #[cfg(test)]

@@ -55,6 +55,7 @@ mod maintenance;
 mod tests;
 mod walk;
 
+pub(crate) use maintenance::Lattice;
 pub use walk::{ListKind, WalkLevel, WalkMode};
 pub(crate) use walk::{
     for_each_half_stencil_particle, for_each_stencil_particle, walk_pairs, walk_probe, wrap_cell,
@@ -62,7 +63,7 @@ pub(crate) use walk::{
 
 /// `sqrt(3)`: the norm of a trial displacement with per-axis maximum
 /// `delta` (all three axes at the extreme).
-const SQRT_3: f64 = 1.732_050_807_568_877_2;
+pub(crate) const SQRT_3: f64 = 1.732_050_807_568_877_2;
 
 /// The largest fraction of the box volume the list sphere may cover;
 /// beyond it the list is not built. The sphere covers at most `pi / 6`

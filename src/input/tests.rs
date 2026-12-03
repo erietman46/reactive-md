@@ -1,5 +1,5 @@
 use super::*;
-use crate::potentials::ForceField;
+use crate::potentials::{AnchorTail, ForceField};
 
 /// A minimal NVT input.
 const NVT: &str = r#"{
@@ -1206,18 +1206,36 @@ fn kick_time_correlations_need_their_lags() {
 /// The rigid NO2 molecule: `CorePatchDistance` 0.325 x 3.727 A.
 const NO2_SITES: &str = r#"{ "CorePatchDistance": 1.211275 }"#;
 
-/// `base` with its component made a rigid molecule of 46.0055 amu with
-/// `sites` (a JSON object), and the top-level keys of `extra` merged in.
+/// The NO2 baseline of the Anchor potential in Angstrom and Kelvin
+/// (`AnchorParams::no2_baseline`), its `a` the `CorePatchDistance` of
+/// [`NO2_SITES`].
+const NO2_ANCHOR: &str = r#"{ "Potential": "Anchor", "Parameters": {
+    "Sigma": 3.727, "Epsilon": 262.17, "BondedSize": 2.2011662, "BondDepth": 7072.03575,
+    "SizeSwitchLower": 0.020114619, "SizeSwitchUpper": 2.04985,
+    "DepthSwitchLower": 0.020114619, "DepthSwitchUpper": 0.270434847, "Cutoff": 9.3175 } }"#;
+
+/// `base` with its component made a rigid NO2 molecule of 46.0055 amu
+/// with `sites` (a JSON object) and the [`NO2_ANCHOR`] potential in a
+/// box of 20 A, and the top-level keys of `extra` merged in.
 fn no2_with(base: &str, sites: &str, extra: &str) -> String {
-    let component = format!(r#"{{ "Components": [ {{ "Mass": 46.0055, "Sites": {sites} }} ] }}"#);
+    let component = format!(
+        r#"{{ "Systems": [ {{ "BoxLengths": [20.0, 20.0, 20.0] }} ],
+            "Components": [ {{ "Mass": 46.0055, "Sites": {sites}, "ForceField": {NO2_ANCHOR} }} ] }}"#
+    );
     with(&with(base, &component), extra)
 }
 
 #[test]
 fn rigid_molecules_take_their_sites_and_split_the_mass() {
     let s = settings(&no2_with(MD, NO2_SITES, "{}"));
-    let model = s.site_models[0].expect("a site model");
+    let molecules = s.molecules.expect("rigid molecules");
+    assert!(s.components.is_empty(), "no point particles");
+    let model = molecules.sites;
+    assert_eq!(molecules.name, "LJ");
     assert_eq!(model.bond_length, 1.211_275);
+    // The patch distance of the potential is the CorePatchDistance.
+    assert_eq!(molecules.potential.a(), 1.211_275);
+    assert_eq!(molecules.potential.cutoff(), 9.3175);
     assert_eq!((model.core_mass, model.patch_mass), (23.00275, 23.00275));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(
@@ -1226,10 +1244,13 @@ fn rigid_molecules_take_their_sites_and_split_the_mass() {
     );
     // One site mass given: the other is the rest of the Mass.
     let uneven = r#"{ "CorePatchDistance": 1.211275, "CoreMass": 14.0067 }"#;
-    let model = settings(&no2_with(MD, uneven, "{}")).site_models[0].unwrap();
+    let model = settings(&no2_with(MD, uneven, "{}"))
+        .molecules
+        .unwrap()
+        .sites;
     assert!((model.patch_mass - 31.9988).abs() < 1e-9);
     // Point particles have none.
-    assert_eq!(settings(MD).site_models, vec![None]);
+    assert_eq!(settings(MD).molecules, None);
 }
 
 #[test]
@@ -1261,7 +1282,7 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
             no2_with(
                 NVT,
                 NO2_SITES,
-                r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [8.0, 8.0, 8.0] } ] }"#,
+                r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [20.0, 20.0, 20.0] } ] }"#,
             ),
             format!("{not} the Gibbs ensemble"),
         ),
@@ -1278,7 +1299,19 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
             format!("{not} Widom insertions"),
         ),
         (
-            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "old.h5" }"#),
+            no2_with(MD, NO2_SITES, r#"{ "Sampling": { "Radial": {} } }"#),
+            format!("{not} the Radial samplers"),
+        ),
+        (
+            no2_with(MD, NO2_SITES, r#"{ "Sampling": { "Diffusion": {} } }"#),
+            format!("{not} the Diffusion sampler"),
+        ),
+        (
+            no2_with(MD, NO2_SITES, r#"{ "TailCorrections": true }"#),
+            format!("{not} TailCorrections"),
+        ),
+        (
+            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
             format!("{not} a RestartFile"),
         ),
         (
@@ -1316,7 +1349,62 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
 }
 
 #[test]
-#[should_panic(expected = "Error Sites !!! The run loop does not integrate rigid molecules yet")]
-fn the_run_loop_refuses_rigid_molecules_until_it_integrates_them() {
-    crate::simulation::build_ensemble(&settings(&no2_with(MD, NO2_SITES, "{}")), 1);
+fn rigid_molecules_need_a_valid_anchor_potential() {
+    let anchor = |parameters: &str| {
+        no2_with(
+            MD,
+            NO2_SITES,
+            &format!(r#"{{ "Components": [ {{ "ForceField": {parameters} }} ] }}"#),
+        )
+    };
+    for (text, needle) in [
+        (
+            anchor(r#"{ "Potential": "LennardJones" }"#),
+            "Error ForceField !!! Rigid molecules (Sites) need the Anchor potential, not LennardJones",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "BondDepth": null } }"#),
+            "BondDepth",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "BondedSize": -1.0 } }"#),
+            "BondedSize",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "SizeSwitchLower": 3.0 } }"#),
+            "Error ForceField !!! Need 0 <= SizeSwitchLower < SizeSwitchUpper",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "Cutoff": 4.0 } }"#),
+            "Error ForceField !!! The Anchor Cutoff 4 A must lie beyond",
+        ),
+        (anchor(r#"{ "PenaltyGate": "Tanh" }"#), "PenaltyGate"),
+        (anchor(r#"{ "Parameters": { "Cutoff": 12.0 } }"#), "twice"),
+    ] {
+        expect_error(&text, needle);
+    }
+    // The tail is the Anchor's alone, and point particles cannot take
+    // the Anchor potential.
+    expect_error(
+        &md_with(
+            r#"{ "Components": [ { "ForceField": { "Potential": "LennardJones", "Tail": "Shifted" } } ] }"#,
+        ),
+        "Tail",
+    );
+    expect_error(
+        &with(
+            MD,
+            &format!(r#"{{ "Components": [ {{ "ForceField": {NO2_ANCHOR} }} ] }}"#),
+        ),
+        "Error ForceField !!! Anchor is the pair potential of rigid molecules: its component needs Sites",
+    );
+    // The tail is recorded, its default filled in.
+    let s = settings(&anchor(r#"{ "Tail": "Truncated" }"#));
+    assert_eq!(s.molecules.unwrap().potential.tail(), AnchorTail::Truncated);
+    let record: serde_json::Value =
+        serde_json::from_str(&settings(&anchor("{}")).input.record(1)).unwrap();
+    assert_eq!(
+        record["Components"][0]["ForceField"]["Tail"],
+        "ShiftedForce"
+    );
 }

@@ -22,7 +22,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 use crate::io::coords::FileFormat;
 use crate::md::SiteModel;
 use crate::neighbors::WalkLevel;
-use crate::potentials::{ForceField, Kick};
+use crate::potentials::{Anchor, ForceField, Kick};
 use crate::sampling::kick::KickMethod;
 use crate::sampling::kick::correlator::KickCorrelator;
 use crate::sampling::kick::states::Cutoffs;
@@ -822,11 +822,30 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
-    /// Rigid two-site molecules (molecular dynamics only): a core and a
-    /// patch at a fixed distance, sharing `Mass`. Absent: point
-    /// particles.
+    /// Rigid two-site molecules (molecular dynamics with the Anchor
+    /// potential only): a core and a patch at a fixed distance, sharing
+    /// `Mass`. Absent: point particles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sites: Option<SitesInput>,
+}
+
+impl ComponentInput {
+    /// The cut-off radius in Angstrom of the pair potential: of the
+    /// cores of rigid molecules (`Sites`), else of the particles.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`ForceFieldInput::to_anchor`] and
+    /// [`ForceFieldInput::to_force_field`].
+    fn cutoff(&self) -> Result<f64, String> {
+        match self.sites {
+            Some(sites) => self
+                .force_field
+                .to_anchor(sites.core_patch_distance)
+                .map(|anchor| anchor.cutoff()),
+            None => self.force_field.to_force_field().map(|ff| ff.cutoff()),
+        }
+    }
 }
 
 /// The two sites of a rigid linear molecule: a core and a patch at the
@@ -836,7 +855,8 @@ pub struct ComponentInput {
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SitesInput {
-    /// The core-patch distance in Angstrom.
+    /// The core-patch distance in Angstrom: also the patch distance `a`
+    /// of the Anchor potential, which takes it from here.
     pub core_patch_distance: f64,
     /// The core mass in amu; absent: `Mass` less the `PatchMass`, or
     /// half the `Mass` without either (the split of the largest moment
@@ -1044,7 +1064,7 @@ impl SimulationInput {
         let max_cutoff = self
             .components
             .iter()
-            .map(|c| c.force_field.to_force_field().map(|ff| ff.cutoff()))
+            .map(ComponentInput::cutoff)
             .collect::<Result<Vec<f64>, String>>()?
             .into_iter()
             .fold(0.0, f64::max);
@@ -1247,12 +1267,19 @@ impl SimulationInput {
     }
 
     /// Check the `Sites` of the components: rigid molecules run NVE or
-    /// NVT molecular dynamics of a single component, without the parts
-    /// of the run that move or count point particles only.
+    /// NVT molecular dynamics of a single component with the Anchor
+    /// potential, without the parts of the run that move or count point
+    /// particles only, and restart from the `output.h5` of a molecular
+    /// run (a coordinate file holds no bonds).
     fn validate_sites(&self) -> Result<(), String> {
         if !self.has_sites() {
             return Ok(());
         }
+        let sampling = &self.sampling;
+        let restart = self.restart_file.as_deref().filter(|file| {
+            crate::io::coords::FileFormat::from_path(file)
+                != Some(crate::io::coords::FileFormat::Hdf5)
+        });
         let unsupported = if matches!(self.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
             Some(format!("the {} ensemble", self.ensemble))
         } else if self.systems.iter().any(|s| s.hybrid_mc.is_some()) {
@@ -1261,12 +1288,18 @@ impl SimulationInput {
             Some("MonteCarlo moves".to_string())
         } else if self.systems.iter().any(|s| s.nemd.is_some()) {
             Some("Nemd".to_string())
-        } else if self.sampling.widom.is_some() {
+        } else if sampling.widom.is_some() {
             Some("Widom insertions".to_string())
-        } else if self.restart_file.is_some() {
-            Some("a RestartFile (it holds no patches)".to_string())
+        } else if sampling.radial.is_some() || sampling.radial_long.is_some() {
+            Some("the Radial samplers".to_string())
+        } else if sampling.diffusion.is_some() {
+            Some("the Diffusion sampler".to_string())
+        } else if self.tail_corrections {
+            Some("TailCorrections (the Anchor potential takes its Tail)".to_string())
         } else {
-            None
+            restart.map(|file| {
+                format!("a RestartFile other than an output.h5 ('{file}' holds no bonds)")
+            })
         };
         if let Some(what) = unsupported {
             return Err(format!(
@@ -1279,6 +1312,7 @@ impl SimulationInput {
         for comp in &self.components {
             if let Some(sites) = comp.sites {
                 sites.site_model(comp.mass)?;
+                comp.force_field.to_anchor(sites.core_patch_distance)?;
             }
         }
         Ok(())
@@ -1570,9 +1604,19 @@ impl SimulationInput {
         let mut input = self.normalized();
         let mut components = Vec::new();
         let mut warnings = Vec::new();
-        let mut site_models = Vec::new();
+        let mut molecules = None;
         for comp in &mut input.components {
-            site_models.push(comp.sites.map(|s| s.site_model(comp.mass)).transpose()?);
+            if let Some(sites) = comp.sites {
+                let potential = comp.force_field.to_anchor(sites.core_patch_distance)?;
+                // The record names the tail the run uses.
+                comp.force_field.tail = Some(potential.tail());
+                molecules = Some(Molecules {
+                    name: comp.name.clone(),
+                    sites: sites.site_model(comp.mass)?,
+                    potential,
+                });
+                continue;
+            }
             let mut force_field = comp.force_field.to_force_field()?;
             warnings.extend(ForceFieldInput::warnings(&force_field));
             comp.force_field = comp.force_field.completed(&force_field);
@@ -1588,10 +1632,23 @@ impl SimulationInput {
         Ok(Settings {
             input,
             components,
-            site_models,
+            molecules,
             warnings,
         })
     }
+}
+
+/// The rigid molecules of a run (the component with `Sites`): their
+/// name, their two sites and their pair potential.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Molecules {
+    /// The component name.
+    pub name: String,
+    /// The masses and the core-patch distance.
+    pub sites: SiteModel,
+    /// The anchor pair potential, of patch distance
+    /// `sites.bond_length`.
+    pub potential: Anchor,
 }
 
 /// The settings of a run.
@@ -1600,11 +1657,12 @@ pub struct Settings {
     /// The validated input, every force-field parameter and thermostat
     /// filled in.
     pub input: SimulationInput,
-    /// The components, force fields built.
+    /// The components of point particles, force fields built (none in a
+    /// run of rigid molecules).
     pub components: Vec<Component>,
-    /// The rigid two-site model of every component (`Sites`; `None`:
-    /// point particles).
-    pub site_models: Vec<Option<SiteModel>>,
+    /// The rigid molecules (`Sites`), which run on their own path
+    /// (`crate::simulation::molecular`); `None`: point particles.
+    pub molecules: Option<Molecules>,
     /// The warnings of legal force fields that may not be what was meant
     /// (a Kick potential with extra extrema, ...); the run goes ahead.
     pub warnings: Vec<String>,

@@ -20,10 +20,15 @@
 
 use crate::random::{standard_normal, uniform};
 use crate::system::{
-    Fixed, fixed_displacement, from_lattice, lattice_spacing, to_lattice, unwrap_position,
+    Fixed, fixed_displacement, fixed_distance2, from_lattice, lattice_spacing, to_lattice,
+    unwrap_position,
 };
 use crate::units;
 use rand::RngExt;
+
+/// The draws of a core [`MoleculeStore::insert_random_apart`] makes
+/// before it gives up.
+pub const PLACEMENT_ATTEMPTS: usize = 10_000;
 
 /// The two sites of one species of rigid molecule.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,6 +153,11 @@ pub struct MoleculeStore {
     /// velocity constraint of the last time step (see `rattle.rs`).
     pub(super) lambda_position: Vec<f64>,
     pub(super) lambda_velocity: Vec<f64>,
+    /// The sum of the largest per-axis drifts of a core in the time
+    /// steps since the last force pass in Angstrom: the force pass reads
+    /// it to tell whether its neighbor list of the cores is still fresh,
+    /// and resets it.
+    pub(super) core_drift: f64,
     /// The box edges in Angstrom, the lattice spacing and the largest
     /// coordinate below each edge.
     pub(super) length: [f64; 3],
@@ -188,6 +198,7 @@ impl MoleculeStore {
             forces: SiteForces::default(),
             lambda_position: Vec::new(),
             lambda_velocity: Vec::new(),
+            core_drift: 0.0,
             length,
             spacing,
             top: length.map(f64::next_down),
@@ -230,6 +241,52 @@ impl MoleculeStore {
             let n = random_orientation(rng);
             self.push(core, n.map(|x| a * x), species);
         }
+    }
+
+    /// [`MoleculeStore::insert_random`] without overlaps: a core drawn
+    /// closer than `min_distance` (minimum image) to a core already in
+    /// the box is drawn again, at most [`PLACEMENT_ATTEMPTS`] times per
+    /// molecule, before its orientation is drawn.
+    ///
+    /// # Errors
+    ///
+    /// `Error Overlap !!! ...` when a molecule finds no place: the box is
+    /// too full for `min_distance`.
+    pub fn insert_random_apart<R: RngExt + ?Sized>(
+        &mut self,
+        count: usize,
+        species: usize,
+        min_distance: f64,
+        rng: &mut R,
+    ) -> Result<(), String> {
+        let a = self.models[species].bond_length;
+        let min_distance2 = min_distance * min_distance;
+        for placed in 0..count {
+            let core = (0..PLACEMENT_ATTEMPTS)
+                .map(|_| self.length.map(|l| uniform(rng) * l))
+                .find(|&core| {
+                    let q = std::array::from_fn(|k| to_lattice(core[k], self.length[k]).0);
+                    self.cores
+                        .iter()
+                        .all(|&other| fixed_distance2(q, other, self.spacing) >= min_distance2)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "Error Overlap !!! No place for molecule {} of {count} at least {min_distance} A from every other core in {PLACEMENT_ATTEMPTS} draws: the box is too full",
+                        placed + 1
+                    )
+                })?;
+            let n = random_orientation(rng);
+            self.push(core, n.map(|x| a * x), species);
+        }
+        Ok(())
+    }
+
+    /// The sum of the largest per-axis drifts of a core in the time
+    /// steps since the last force pass in Angstrom (0 right after one):
+    /// a bound of the per-axis displacement of every core since then.
+    pub fn core_drift_since_forces(&self) -> f64 {
+        self.core_drift
     }
 
     /// The number of molecules.
@@ -281,6 +338,17 @@ impl MoleculeStore {
     /// The unwrapped core of molecule `i`.
     pub fn core_unwrapped(&self, i: usize) -> [f64; 3] {
         unwrap_position(self.core_position(i), self.images[i], self.length)
+    }
+
+    /// The box crossings of the core of molecule `i`.
+    pub fn core_image(&self, i: usize) -> [isize; 3] {
+        self.images[i]
+    }
+
+    /// Set the box crossings of the core of molecule `i` (a restart
+    /// continues those of the run that wrote it).
+    pub fn set_core_image(&mut self, i: usize, image: [isize; 3]) {
+        self.images[i] = image;
     }
 
     /// The unwrapped patch `r + d` of molecule `i`.

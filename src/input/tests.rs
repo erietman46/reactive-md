@@ -1481,3 +1481,127 @@ fn rigid_molecules_need_a_valid_anchor_potential() {
         "ShiftedForce"
     );
 }
+
+/// `base` with the `Clusters` sampler `clusters` (a JSON object, the
+/// bond cut-off 0.7 sigma of the reduced Lennard-Jones fluid unless it
+/// sets one).
+fn with_clusters(base: &str, clusters: &str) -> String {
+    let base = with(
+        base,
+        r#"{ "Sampling": { "Clusters": { "BondCutoff": 0.7 } } }"#,
+    );
+    with(
+        &base,
+        &format!(r#"{{ "Sampling": {{ "Clusters": {clusters} }} }}"#),
+    )
+}
+
+#[test]
+fn clusters_take_their_defaults() {
+    let s = settings(&with_clusters(NVT, "{}"));
+    let clusters = s.input.sampling.clusters.unwrap();
+    assert_eq!(
+        (clusters.max_cluster_size, clusters.bond_length_bins),
+        (4, 100)
+    );
+    let c = clusters.cutoffs();
+    assert_eq!((c.bond, c.dimer), (0.7, 0.7));
+    assert!((c.monomer - 0.84).abs() < 1e-15);
+    assert!(!clusters.time_correlations());
+    // The NO2 bond cut-off lies beyond the reduced pair cut-off 2.5.
+    let default: ClustersInput = serde_json::from_str("{}").unwrap();
+    assert_eq!(default.bond_cutoff, 2.6089);
+    expect_error(
+        &nvt_with(r#"{ "Sampling": { "Clusters": {} } }"#),
+        "Error Clusters.BondCutoff !!! 2.6089 A lies beyond the largest pair cut-off 2.5 A",
+    );
+}
+
+#[test]
+fn clusters_are_checked() {
+    for (clusters, needle) in [
+        (r#"{ "BondCutoff": 0 }"#, "Error Clusters.BondCutoff !!!"),
+        (
+            r#"{ "MaxClusterSize": 2 }"#,
+            "Error Clusters.MaxClusterSize !!! Must be at least 3",
+        ),
+        (
+            r#"{ "BondLengthBins": 0 }"#,
+            "Error Clusters.BondLengthBins !!!",
+        ),
+        (r#"{ "Frequency": 0 }"#, "Error Clusters.Frequency !!!"),
+        (
+            r#"{ "Lifetime": true }"#,
+            "Error Clusters.Lifetime !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "FractionCorrelation": true }"#,
+            "Error Clusters.FractionCorrelation !!! Needs molecular dynamics",
+        ),
+    ] {
+        expect_error(&with_clusters(NVT, clusters), needle);
+    }
+    // A stable-state cut-off is only checked when a correlation uses it.
+    settings(&with_clusters(MD, r#"{ "MonomerCutoff": 99 }"#));
+    settings(&with_clusters(
+        MD,
+        r#"{ "Lifetime": true, "Diffusion": true, "FractionCorrelation": true }"#,
+    ));
+    for (clusters, needle) in [
+        (
+            r#"{ "Lifetime": true, "DimerCutoff": 1.0, "MonomerCutoff": 0.9 }"#,
+            "Error Clusters.DimerCutoff !!! 1 A is not below the MonomerCutoff 0.9 A",
+        ),
+        (
+            r#"{ "Diffusion": true, "MonomerCutoff": 3 }"#,
+            "Error Clusters.MonomerCutoff !!! 3 A lies beyond the largest pair cut-off 2.5 A",
+        ),
+        (
+            r#"{ "Lifetime": true, "DimerCutoff": 0 }"#,
+            "Error Clusters.DimerCutoff !!! Must be positive",
+        ),
+        (
+            r#"{ "FractionCorrelation": true, "OrderNBlockElements": 1 }"#,
+            "Error Clusters.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "Correlator": "Linear", "MaxLag": 0 }"#,
+            "Error Clusters.MaxLag !!!",
+        ),
+    ] {
+        expect_error(&with_clusters(MD, clusters), needle);
+    }
+    let nemd = r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#;
+    expect_error(
+        &with_clusters(&md_with(nemd), r#"{ "Diffusion": true }"#),
+        "Error Clusters.Diffusion !!! Not with Nemd",
+    );
+    settings(&with_clusters(&md_with(nemd), r#"{ "Lifetime": true }"#));
+}
+
+#[test]
+fn rigid_molecules_sample_clusters_within_the_reach_of_the_core_list() {
+    let nvt_md = MD.replace("NVE", "NVT");
+    let every_table = r#"{ "Sampling": { "Clusters":
+        { "Lifetime": true, "Diffusion": true, "FractionCorrelation": true } } }"#;
+    for base in [MD, &nvt_md] {
+        let s = settings(&no2_with(base, NO2_SITES, every_table));
+        assert!(s.molecules.is_some());
+        assert!(s.input.sampling.clusters.unwrap().time_correlations());
+    }
+    // The bonds are searched in the neighbor list of the cores, which
+    // reaches the cut-off 9.3175 A of the anchor potential.
+    for (clusters, needle) in [
+        (
+            r#"{ "BondCutoff": 9.5 }"#,
+            "Error Clusters.BondCutoff !!! 9.5 A lies beyond the largest pair cut-off 9.3175 A",
+        ),
+        (
+            r#"{ "Lifetime": true, "MonomerCutoff": 9.4 }"#,
+            "Error Clusters.MonomerCutoff !!! 9.4 A lies beyond the largest pair cut-off 9.3175 A",
+        ),
+    ] {
+        let sampling = format!(r#"{{ "Sampling": {{ "Clusters": {clusters} }} }}"#);
+        expect_error(&no2_with(MD, NO2_SITES, &sampling), needle);
+    }
+}

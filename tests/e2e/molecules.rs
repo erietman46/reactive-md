@@ -49,9 +49,11 @@ fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
         "conserved_energy_per_particle_box1_K",
     );
     let total = r.column("samples.production.csv", "total_energy_per_particle_box1_K");
+    // The CSV rounds both energies to 1e-6 K, so their difference can
+    // move by up to 2e-6 K from rounding alone.
     for (h, e) in conserved.iter().zip(&total) {
         assert!((h - conserved[0]).abs() < 0.05, "{h} vs {}", conserved[0]);
-        assert!((h - e - (conserved[0] - total[0])).abs() < 1e-6);
+        assert!((h - e - (conserved[0] - total[0])).abs() <= 2.0e-6);
     }
     // Both pressures, both temperatures.
     let (header, _) = r.csv("samples.production.csv");

@@ -50,6 +50,17 @@ pub fn no2() -> SiteModel {
     SiteModel::equal_split(46.0055, 0.325 * 3.727)
 }
 
+/// NO2 with the production site masses (core 43.091656 u, patch
+/// 2.913844 u: the rotational speed of the C2 axis, as the runs use
+/// them), the patch 0.325 sigma from the core.
+pub fn no2_production_masses() -> SiteModel {
+    SiteModel {
+        core_mass: 43.091_656,
+        patch_mass: 2.913_844,
+        bond_length: 0.325 * 3.727,
+    }
+}
+
 /// The MT19937 generator seeded with `seed`.
 pub fn random(seed: u32) -> Generator {
     Generator::new(RandomGenerator::Mt19937, seed)

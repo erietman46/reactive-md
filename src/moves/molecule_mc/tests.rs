@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::md::SiteModel;
-use crate::md::molecule_testing::{no2, random};
+use crate::md::molecule_testing::{no2, no2_production_masses, random};
 use crate::md::molecules::random_orientation;
 use crate::potentials::{AnchorParams, NO2_EPSILON};
 use crate::random::uniform;
@@ -34,7 +34,19 @@ fn weak_params() -> AnchorParams {
 /// `n` NO2 molecules uniform in a cubic box of edge `box_len`, random
 /// orientations.
 pub(super) fn random_store(n: usize, box_len: f64, seed: u32) -> MoleculeStore {
-    let mut store = MoleculeStore::new([box_len; 3], vec![no2()]);
+    random_store_of(no2(), n, box_len, seed)
+}
+
+/// [`random_store`] of NO2 with the production site masses (a light
+/// patch), for the hybrid move, whose dynamics depend on the masses.
+fn production_store(n: usize, box_len: f64, seed: u32) -> MoleculeStore {
+    random_store_of(no2_production_masses(), n, box_len, seed)
+}
+
+/// `n` molecules of `model` uniform in a cubic box of edge `box_len`,
+/// random orientations.
+fn random_store_of(model: SiteModel, n: usize, box_len: f64, seed: u32) -> MoleculeStore {
+    let mut store = MoleculeStore::new([box_len; 3], vec![model]);
     store.insert_random(n, 0, &mut random(seed));
     store
 }
@@ -755,7 +767,7 @@ fn hybrid_velocities_are_boltzmann_on_the_constrained_degrees_of_freedom() {
     // relative site velocity is perpendicular to its bond and the total
     // momentum is zero.
     let (n, temperature, draws) = (8, 300.0, 4000);
-    let mut store = random_store(n, 12.0, 2);
+    let mut store = production_store(n, 12.0, 2);
     let mut rng = random(3);
     let mut sum = 0.0;
     for _ in 0..draws {
@@ -782,7 +794,7 @@ fn hybrid_velocities_are_boltzmann_on_the_constrained_degrees_of_freedom() {
 fn a_rejected_hybrid_trial_puts_the_store_back_and_leaves_no_velocity() {
     // A time step far too long: every trial fails (the constraint or the
     // energy) and the store stays as it was.
-    let mut store = random_store(16, 14.0, 4);
+    let mut store = production_store(16, 14.0, 4);
     let mut mc = moves_with(weak_params(), 150.0, 0.0, &store);
     let mut rng = random(5);
     for _ in 0..2000 {
@@ -806,7 +818,7 @@ fn hybrid_trials_keep_the_running_energy_and_the_cells_exact() {
     // Hybrid trials mixed with the other moves: some accepted, some not,
     // and after them the running energy is the full recomputation and
     // the cells those of a rebuild.
-    let mut store = random_store(64, 20.0, 4);
+    let mut store = production_store(64, 20.0, 4);
     let mut mc = moves_with(weak_params(), 150.0, 10.0, &store);
     let mut rng = random(6);
     for _ in 0..20_000 {
@@ -814,7 +826,9 @@ fn hybrid_trials_keep_the_running_energy_and_the_cells_exact() {
     }
     mc.refresh(&store);
     mc.hybrid.weight = 0.03;
-    mc.hybrid.max_step = 15.0;
+    // The light patch of the production masses rejects nearly every
+    // trajectory of 15 fs steps.
+    mc.hybrid.max_step = 5.0;
     mc.hybrid_length = TrajectoryLength::Fixed(20);
     for _ in 0..20_000 {
         mc.step(&mut store, &mut rng);
@@ -839,7 +853,7 @@ fn hybrid_trials_keep_the_running_energy_and_the_cells_exact() {
 fn the_hybrid_step_stops_at_the_thermal_turn() {
     // One molecule alone: every trial is accepted, so the step grows
     // until the cap, where a thermal rotor turns 0.25 rad per step.
-    let mut store = random_store(1, 12.0, 1);
+    let mut store = production_store(1, 12.0, 1);
     let mut mc = moves_with(short_params(), 300.0, 0.0, &store);
     hybrid_only(&mut mc, 1.0, 1);
     let mut rng = random(2);
@@ -849,13 +863,14 @@ fn the_hybrid_step_stops_at_the_thermal_turn() {
         }
         mc.adjust_steps();
     }
-    let model = no2();
+    let model = no2_production_masses();
     let omega = std::f64::consts::SQRT_2
         * crate::units::thermal_velocity(300.0, model.reduced_mass())
         / model.bond_length;
     let cap = MAX_THERMAL_TURN / omega;
     assert_eq!(mc.hybrid.max_step, cap);
-    assert!((30.0..50.0).contains(&cap), "{cap}");
+    // About 22 fs with the light patch of the production masses.
+    assert!((20.0..25.0).contains(&cap), "{cap}");
 }
 
 #[test]
@@ -875,7 +890,7 @@ fn hybrid_moves_alone_sample_the_exact_distance_distribution() {
     };
     let temperature = 125.0;
     let exact = exact_distance_bins(weak_params(), temperature, box_len, &edges);
-    let mut store = random_store(2, box_len, 1);
+    let mut store = production_store(2, box_len, 1);
     let mut mc = moves_with(weak_params(), temperature, 0.0, &store);
     hybrid_only(&mut mc, 20.0, 100);
     let sampled = sample_means(&mut mc, &mut store, 7, (2_000, 200_000), exact.len(), bin);
@@ -896,7 +911,7 @@ fn hybrid_and_avbmc_sample_the_exact_distance_distribution() {
     };
     let temperature = 390.0;
     let exact = exact_distance_bins(short_params(), temperature, box_len, &edges);
-    let mut store = random_store(2, box_len, 1);
+    let mut store = production_store(2, box_len, 1);
     let mut mc = moves_with(short_params(), temperature, 100.0, &store);
     mc.translation.max_step = 1.5;
     mc.hybrid.weight = 0.25;

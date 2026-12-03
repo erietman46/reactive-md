@@ -75,7 +75,7 @@ use crate::units;
 use hdf5_pure::AttrValue;
 
 /// The quantities of a state, one column per box (`{}` the box, as in
-/// `report::BoxColumn`), in the order of [`MolecularMc::observe`].
+/// `report::BoxColumn`), in the order of `MolecularMc::observe`.
 pub const QUANTITIES: [&str; 5] = [
     "density_box{}_kg_per_m3",
     "potential_energy_per_particle_box{}_K",

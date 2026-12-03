@@ -21,7 +21,7 @@
 //! (`2 N`) parts. `pressure_Pa` is the molecular pressure, the
 //! Green-Kubo one; `site_pressure_Pa` equals it to rounding.
 //! The time correlations of the transport coefficients
-//! ([`TransportSampler`]) follow the molecules: `Sampling.Diffusion`
+//! (`TransportSampler`) follow the molecules: `Sampling.Diffusion`
 //! the unwrapped centres of mass (those of the clusters sampler),
 //! `Sampling.VelocityAutocorrelation` their velocities,
 //! `Sampling.Viscosity` the Helfand moments of the molecular pressure

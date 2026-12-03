@@ -22,8 +22,9 @@ pub struct BondGraph {
     /// squared distance to the last one found.
     near: Vec<Within>,
     near_r2: Vec<f64>,
-    /// The bonds and the sum of their lengths in Angstrom.
-    bonds: usize,
+    /// The bonds: the two molecules and their core distance in Angstrom.
+    bonds: Vec<(usize, usize, f64)>,
+    /// The sum of the bond lengths in Angstrom.
     bond_length_sum: f64,
 }
 
@@ -38,7 +39,7 @@ impl BondGraph {
             bonded: Vec::new(),
             near: Vec::new(),
             near_r2: Vec::new(),
-            bonds: 0,
+            bonds: Vec::new(),
             bond_length_sum: 0.0,
         }
     }
@@ -79,7 +80,7 @@ impl BondGraph {
             self.near_r2.clear();
             self.near_r2.resize(n, f64::INFINITY);
         }
-        self.bonds = 0;
+        self.bonds.clear();
         self.bond_length_sum = 0.0;
     }
 
@@ -88,7 +89,7 @@ impl BondGraph {
         self.bonded[i].add(j);
         self.bonded[j].add(i);
         self.clusters.union(i, j);
-        self.bonds += 1;
+        self.bonds.push((i, j, r));
         self.bond_length_sum += r;
         if let Some(lengths) = lengths {
             lengths.add(r);
@@ -97,7 +98,13 @@ impl BondGraph {
 
     /// The number of bonds.
     pub fn bonds(&self) -> usize {
-        self.bonds
+        self.bonds.len()
+    }
+
+    /// The bonds: the two molecules and their core distance in
+    /// Angstrom, in the order found.
+    pub fn bond_list(&self) -> &[(usize, usize, f64)] {
+        &self.bonds
     }
 
     /// The summed length of the bonds in Angstrom.
@@ -146,10 +153,15 @@ impl BondGraph {
         );
     }
 
-    /// The root of the cluster of molecule `i`.
-    #[cfg(test)]
+    /// The root of the cluster of molecule `i`: the same for every
+    /// molecule of the cluster.
     pub fn cluster_of(&mut self, i: usize) -> usize {
         self.clusters.find(i)
+    }
+
+    /// The number of molecules in the cluster of molecule `i`.
+    pub fn cluster_size(&mut self, i: usize) -> usize {
+        self.clusters.size_of(i)
     }
 }
 

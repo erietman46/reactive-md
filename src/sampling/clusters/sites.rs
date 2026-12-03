@@ -15,9 +15,10 @@
 //!   molecule, which adds a bounded wobble of up to `2 (m_p / m) a` to
 //!   its displacement but nothing to the slope).
 
+use super::contacts::PatchPair;
 use crate::md::{AnchorForces, MoleculeStore};
 use crate::neighbors::{ListKind, WalkMode, walk_pairs};
-use crate::system::{Fixed, System, drift_lattice, fixed_distance2};
+use crate::system::{Fixed, System, drift_lattice, fixed_distance2, norm2};
 
 /// The lattice point and image counts of one point.
 pub type LatticeImage = ([Fixed; 3], [isize; 3]);
@@ -40,6 +41,20 @@ pub trait ClusterSites {
     /// molecule whose unwrapped displacement is its diffusion, reusing
     /// the buffer.
     fn diffusion_points(&self, points: &mut Vec<LatticeImage>);
+
+    /// The patch distance and the pair energy of molecules `i` and `j`:
+    /// rigid molecules only, point particles have no patches (`None`, the
+    /// default).
+    fn patch_pair(&self, _i: usize, _j: usize) -> Option<PatchPair> {
+        None
+    }
+
+    /// The core and the patch of molecule `i` in Angstrom, placed by the
+    /// minimum image next to the core of molecule `origin` (inside the
+    /// box): rigid molecules only (`None`, the default).
+    fn sites_near(&self, _i: usize, _origin: usize) -> Option<[[f64; 3]; 2]> {
+        None
+    }
 }
 
 impl ClusterSites for System {
@@ -118,6 +133,29 @@ impl ClusterSites for MoleculeCores<'_> {
     fn diffusion_points(&self, points: &mut Vec<LatticeImage>) {
         points.clear();
         points.extend((0..self.store.len()).map(|i| centre_of_mass_point(self.store, i)));
+    }
+
+    /// The patch distance `|r_j + d_j - r_i - d_i|` (minimum image of the
+    /// cores) and the pair energy of the anchor potential of the force
+    /// pass.
+    fn patch_pair(&self, i: usize, j: usize) -> Option<PatchPair> {
+        let r = self.store.core_displacement(j, i);
+        let bonds = self.store.bonds();
+        let s = std::array::from_fn(|k| r[k] + bonds[j][k] - bonds[i][k]);
+        Some(PatchPair {
+            s: norm2(s).sqrt(),
+            energy: self.forces.kernel().energy_sites(r, s),
+        })
+    }
+
+    fn sites_near(&self, i: usize, origin: usize) -> Option<[[f64; 3]; 2]> {
+        let (centre, r) = (
+            self.store.core_position(origin),
+            self.store.core_displacement(i, origin),
+        );
+        let core: [f64; 3] = std::array::from_fn(|k| centre[k] + r[k]);
+        let bond = self.store.bonds()[i];
+        Some([core, std::array::from_fn(|k| core[k] + bond[k])])
     }
 }
 

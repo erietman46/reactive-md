@@ -53,6 +53,12 @@ impl UnionFind {
         self.size[large] += self.size[small];
     }
 
+    /// The size of the set of `i`.
+    pub fn size_of(&mut self, i: usize) -> usize {
+        let root = self.find(i);
+        self.size[root] as usize
+    }
+
     /// The size of every set, once per set.
     pub fn set_sizes(&self) -> impl Iterator<Item = usize> + '_ {
         self.parent
@@ -89,6 +95,16 @@ mod tests {
             [1, 2, 3]
         );
         assert_eq!(sorted_sizes(5, &[(0, 1), (2, 3), (1, 3), (4, 0)]), [5]);
+    }
+
+    #[test]
+    fn every_member_has_the_size_of_its_set() {
+        let mut sets = UnionFind::default();
+        sets.reset(5);
+        sets.union(0, 3);
+        sets.union(3, 4);
+        let sizes: Vec<usize> = (0..5).map(|i| sets.size_of(i)).collect();
+        assert_eq!(sizes, [3, 1, 1, 3, 3]);
     }
 
     #[test]

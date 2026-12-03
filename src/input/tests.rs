@@ -1536,7 +1536,19 @@ fn clusters_are_checked() {
         ),
         (
             r#"{ "FractionCorrelation": true }"#,
-            "Error Clusters.FractionCorrelation !!! Needs molecular dynamics",
+            "Error Clusters.FractionCorrelation !!! Needs molecular dynamics: a time correlation",
+        ),
+        (
+            r#"{ "Diffusion": true }"#,
+            "Error Clusters.Diffusion !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "ClusterSnapshots": 5 }"#,
+            "Error Clusters.ClusterSnapshots !!! Needs PatchContacts",
+        ),
+        (
+            r#"{ "PatchContacts": true }"#,
+            "Error Clusters.PatchContacts !!! Needs rigid molecules (Sites)",
         ),
     ] {
         expect_error(&with_clusters(NVT, clusters), needle);

@@ -26,6 +26,13 @@
 //! pass with a fresh neighbor list and the dimer fraction a pass over
 //! the cell list of the moves, together about the cost of one cycle.
 //!
+//! `Sampling.Clusters` samples the cores as in the molecular dynamics
+//! (`super::molecular`): the cluster sizes, the bond lengths and, with
+//! `PatchContacts`, the patch contacts of the bonds, at its cycles; a
+//! clusters cycle is an observed one, so the bonds are searched in the
+//! list of the fresh force pass. The time correlations have no meaning
+//! here and validation refuses them.
+//!
 //! **The start.** A fresh run places the molecules as the molecular
 //! dynamics does. A restart reads the cores with their images and the
 //! bonds of the `final_state` of the `output.h5` of a run of rigid
@@ -37,7 +44,8 @@
 //! equilibration.
 
 use super::molecular::{
-    MIN_CORE_DISTANCE, PATCH_NAME, box1, boxless, read_restart_molecules, stage_index, wrap,
+    MIN_CORE_DISTANCE, PATCH_NAME, box1, boxless, cluster_tables, read_restart_molecules,
+    stage_clusters, stage_index, wrap, write_cluster_snapshots,
 };
 use super::report::{self, BoxTable};
 use super::status::{RunEnd, RunStatus, Stop};
@@ -56,6 +64,8 @@ use crate::moves::molecule_mc::{CONCENTRATION, TARGET_ACCEPTANCE};
 use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
+use crate::sampling::clusters::sites::MoleculeCores;
+use crate::sampling::{Clusters, Every};
 use crate::units;
 use hdf5_pure::AttrValue;
 
@@ -228,6 +238,13 @@ impl MolecularMc {
         ]
     }
 
+    /// The molecules as the clusters sampler reads them: by their cores,
+    /// through the list of the last force pass (that of
+    /// [`MolecularMc::observe`]).
+    fn cluster_sites(&self) -> MoleculeCores<'_> {
+        MoleculeCores::new(&self.store, &self.forces)
+    }
+
     /// The box, the molecules and [`QUANTITIES`] of the current state.
     fn print_state(&mut self) {
         let mut t = BoxTable::new(1);
@@ -397,6 +414,8 @@ struct MolecularMcRun<'a> {
     state: MolecularMc,
     output: Output,
     averages: [StageAverages; 2],
+    /// The clusters sampler of each stage (`Sampling.Clusters`).
+    clusters: [Option<Every<Clusters>>; 2],
     block: report::BlockAverages,
     clock: std::time::Instant,
     checkpoint: Checkpoint,
@@ -419,8 +438,10 @@ fn samples_row(cycle: usize, values: &[f64]) -> Vec<f64> {
 
 impl MolecularMcRun<'_> {
     /// Run cycle `cycle`: the moves, the step adjustment of the
-    /// equilibration and at an observed cycle the quantities; then the
-    /// end of the equilibration. Returns whether the cycle is a restart
+    /// equilibration and at an observed cycle (a samples row, the
+    /// averages, a clusters sample, a stdout line, a trajectory frame or
+    /// the end of a stage) the quantities, then the clusters sample; then
+    /// the end of the equilibration. Returns whether the cycle is a restart
     /// point (as `super::Cycles`).
     fn advance(&mut self, cycle: usize) -> bool {
         let input = self.input;
@@ -442,11 +463,15 @@ impl MolecularMcRun<'_> {
         };
         let samples_due = samples_output.is_some_and(|s| stage_cycle.is_multiple_of(s.frequency));
         let averages_due = self.averages[stage_index(stage)].due(stage_cycle);
+        let clusters_due = self.clusters[stage_index(stage)]
+            .as_ref()
+            .is_some_and(|c| c.is_due(stage_cycle));
         let trajectory = input.output.trajectory.as_ref();
         let trajectory_cycle = trajectory.is_some_and(|t| stage_cycle.is_multiple_of(t.frequency));
         let stage_end = cycle == equilibration_cycles || cycle == input.total_cycles();
         let observed = samples_due
             || averages_due
+            || clusters_due
             || self.block.due(stage_cycle)
             || trajectory_cycle
             || stage_end;
@@ -460,6 +485,10 @@ impl MolecularMcRun<'_> {
                 self.output
                     .row(samples_path, &samples_row(stage_cycle, &values));
             }
+        }
+        let clusters = self.clusters[stage_index(stage)].as_mut();
+        if let Some(clusters) = clusters.and_then(|c| c.due(stage_cycle)) {
+            clusters.sample_box(0, &mut self.state.cluster_sites());
         }
         if self.block.due(stage_cycle) {
             println!("{}", self.block.close(stage_cycle));
@@ -538,14 +567,16 @@ impl MolecularMcRun<'_> {
         let equilibration_cycles = input.number_of_equilibration_cycles;
         let (_, stage_cycle) = stage(input, completed);
         let seconds = self.clock.elapsed().as_secs_f64();
-        let tables: Vec<(String, Table)> = [Stage::Equilibration, Stage::Production]
+        let mut tables: Vec<(String, Table)> = [Stage::Equilibration, Stage::Production]
             .into_iter()
             .filter_map(|s| {
                 let table = self.averages[stage_index(s)].table()?;
                 Some((s.path("averages"), table))
             })
             .collect();
+        tables.extend(cluster_tables(&self.clusters));
         self.output.finish(&self.state, &tables, end);
+        write_cluster_snapshots(&self.clusters);
         write_final_coordinates(&self.state, &input.output.final_coordinate_file);
 
         if let Some(line) = self.block.finish(stage_cycle) {
@@ -667,6 +698,8 @@ pub fn run(
             StageAverages::new(frequency, equilibration_cycles),
             StageAverages::new(frequency, input.number_of_cycles),
         ],
+        clusters: [Stage::Equilibration, Stage::Production]
+            .map(|s| stage_clusters(input, s, state.store.len(), &molecules.potential)),
         block: report::BlockAverages::of_names(
             BLOCK_QUANTITIES
                 .iter()

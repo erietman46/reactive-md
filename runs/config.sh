@@ -18,10 +18,12 @@ MC_BIN="$RUNS_ROOT/bin/mc"
 
 # The patch mass in amu of the NO2 molecule (46.0055 amu); the core
 # takes the rest. It sets the moment of inertia, and the stable time
-# step depends on it.
-# PLACEHOLDER: empty = the code's default, half the mass on each site.
-# Set it once task 5 (roadmap 6.1) has decided the masses, then run task 7.
-PATCH_MASS_AMU=""
+# step depends on it. Task 5 (roadmap 6.1; README "Site masses and
+# inertia" on anchor-md-clusters): 2.913844 amu, core 43.091656 amu,
+# I = 4.004 amu A^2, I* = 0.006266 (the rotational speed of the C2 axis
+# of NO2). Toy models with a = 0.2 sigma keep I* with 8.947 amu.
+# Empty = the code's own default, half the mass on each site.
+PATCH_MASS_AMU="2.913844"
 
 # The production time step in fs of tasks 8 and 11.
 # PLACEHOLDER: set it from the result of task 7 (the largest step that

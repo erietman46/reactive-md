@@ -3,9 +3,10 @@
 template.json holds the model (anchor parameters, cut-off, cluster
 cut-offs). The split of the molecular mass over core and patch, and so
 the moment of inertia, comes from the environment variable
-PATCH_MASS_AMU (set in config.sh, exported by the submit scripts): empty
-or unset keeps the code's default, half of the mass on each site; a
-value sets Sites.PatchMass, the core taking the rest of Mass.
+PATCH_MASS_AMU (set in config.sh, exported by the submit scripts); unset,
+it is the task 5 value below. A value sets Sites.PatchMass, the core
+taking the rest of Mass; an empty value keeps the code's own default,
+half of the mass on each site.
 """
 
 import json
@@ -14,11 +15,14 @@ from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parent / "template.json"
 
+# Task 5 (roadmap 6.1): the NO2 patch mass in amu, I* = 0.006266.
+DEFAULT_PATCH_MASS_AMU = "2.913844"
+
 
 def load_template():
     d = json.loads(TEMPLATE.read_text())
     comp = d["Components"][0]
-    patch = os.environ.get("PATCH_MASS_AMU", "").strip()
+    patch = os.environ.get("PATCH_MASS_AMU", DEFAULT_PATCH_MASS_AMU).strip()
     if patch:
         comp["Sites"]["PatchMass"] = float(patch)
         comp["Sites"].pop("CoreMass", None)

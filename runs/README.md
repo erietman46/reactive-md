@@ -49,13 +49,16 @@ was built on: after changing `PARTITION`, or after `git pull`, run
 
 ## 2. Task 7: NVE validation
 
-First set the site masses: `PATCH_MASS_AMU` in `config.sh` (the core
-takes the rest of the 46.0055 amu). It is a **placeholder**, empty = the
-code's default of half the mass on each site, until task 5 (roadmap 6.1)
-decides the moment of inertia; the stable time step depends on it, so
-run task 7 (and then task 8) with the decided masses. Every generator
-reads it through `md/template.py`; the inputs record it as
-`Sites.PatchMass`.
+Site masses: `PATCH_MASS_AMU` in `config.sh` (the core takes the rest
+of the 46.0055 amu). The default is the task 5 (roadmap 6.1) value,
+2.913844 amu on the patch and 43.091656 amu on the core (I = 4.004 amu
+A^2, I* = 0.006266; derivation in the README section "Site masses and
+inertia" on branch `anchor-md-clusters`). It stays a variable: a toy
+model with a = 0.2 sigma keeps the same I* with 8.947 amu, and an empty
+value gives the code's own default, half the mass on each site. The
+stable time step depends on it, so tasks 7 and 8 must use the same
+value. Every generator reads it through `md/template.py`; the inputs
+record it as `Sites.PatchMass`.
 
 ```sh
 cd ~/reactive_wf_test/runs/task07-nve-validation
@@ -83,7 +86,11 @@ model and cut-off, `ShiftedForce` at 2.5 sigma; the masses of
 `make_inputs.py` writes them (all set-ups and lengths at its top). The
 two-molecule start states are written there as extended XYZ files; the
 fluids start from the final state of an NVT run (`prepare`: SVR at 300 K,
-50 ps at 0.5 fs from a random start), with the total momentum as that
+50 ps at 0.5 fs from a random start). This NVT step comes before every
+NVE run of a fluid: with a light patch, energy moves only slowly between
+rotation and translation, so a fluid started from random velocities
+would still be redistributing its energy during the NVE test. The
+fluids keep the total momentum as that
 run left it (zero to round-off: the velocities are drawn with zero
 momentum once and the SVR rescaling keeps it). Every step of a test
 starts from the same `start.xyz`, runs the same physical time and
@@ -93,7 +100,7 @@ Time steps, dt* = dt / tau with tau = sigma sqrt(m / epsilon) = 1.7122 ps:
 the roadmap's trial sweep 0.005, 0.0025, 0.001, 0.0005, 0.00025, and two
 halvings below it, 0.000125 and 0.0000625, added because the encounter
 failed the energy tolerance at every trial step in a first local run
-(half the mass on each site). A step that blows up is a
+(made with half the mass on each site, before task 5). A step that blows up is a
 result: the run's own guard ends it (status `failed`, the time reached
 in the table) and the other runs carry on.
 

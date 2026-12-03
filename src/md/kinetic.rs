@@ -1,7 +1,9 @@
 //! The kinetic quantities of a box in molecular dynamics: the kinetic
 //! energy, its degrees of freedom, the instantaneous temperature and
-//! the pressure of the velocities.
+//! the pressure of the velocities; for the point particles of a
+//! [`System`] and for the rigid molecules of a [`MoleculeStore`].
 
+use super::molecules::MoleculeStore;
 use crate::system::System;
 use crate::units;
 
@@ -51,9 +53,54 @@ impl System {
     }
 }
 
+impl MoleculeStore {
+    /// The kinetic energy of the sites in Kelvin.
+    pub fn kinetic_energy(&self) -> f64 {
+        (0..self.len())
+            .map(|i| {
+                let model = self.model(i);
+                units::kinetic_kelvin(model.core_mass, self.core_velocity(i))
+                    + units::kinetic_kelvin(model.patch_mass, self.patch_velocity(i))
+            })
+            .sum()
+    }
+
+    /// The kinetic energy of the COM motion in Kelvin.
+    pub fn translational_kinetic_energy(&self) -> f64 {
+        (0..self.len())
+            .map(|i| units::kinetic_kelvin(self.model(i).mass(), self.centre_of_mass_velocity(i)))
+            .sum()
+    }
+
+    /// The kinetic energy of the rotations in Kelvin: the rest of the
+    /// kinetic energy, `m_red |v_p - v_c|^2 / 2` per molecule while the
+    /// velocity constraint holds.
+    pub fn rotational_kinetic_energy(&self) -> f64 {
+        self.kinetic_energy() - self.translational_kinetic_energy()
+    }
+
+    /// The degrees of freedom of the kinetic energy, `5 N - 3`: three
+    /// translations and two rotations per linear molecule (the bond
+    /// constraint takes the sixth), less the three of the total
+    /// momentum, which the initial velocities remove and the dynamics
+    /// conserves.
+    pub fn kinetic_dof(&self) -> usize {
+        (5 * self.len()).saturating_sub(3)
+    }
+
+    /// The instantaneous kinetic temperature in Kelvin, `2 Ekin / Nf`
+    /// with `Nf` the [`MoleculeStore::kinetic_dof`].
+    pub fn temperature(&self) -> f64 {
+        2.0 * self.kinetic_energy() / self.kinetic_dof().max(1) as f64
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::md::molecule_testing::lattice_gas;
+    use crate::md::molecules::add_scaled;
     use crate::system::testing::{ensemble, lj};
+    use crate::units;
 
     #[test]
     fn the_temperature_counts_3n_minus_3_degrees_of_freedom() {
@@ -65,5 +112,21 @@ mod tests {
         // The kinetic term of the pressure is 2 Ekin / (3 V).
         let kinetic = sys.md_pressure() - sys.virial() / (3.0 * sys.box_.volume());
         assert!((kinetic - 2.0 * sys.kinetic_energy() / (3.0 * 512.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rigid_molecules_count_5n_minus_3_degrees_of_freedom() {
+        // 27 molecules: 132 degrees of freedom. The rotational energy is
+        // m_red |v_p - v_c|^2 / 2 per molecule.
+        let store = lattice_gas(3, 300.0, 4);
+        assert_eq!(store.kinetic_dof(), 132);
+        assert!((store.temperature() - 2.0 * store.kinetic_energy() / 132.0).abs() < 1e-9);
+        let rotation: f64 = (0..store.len())
+            .map(|i| {
+                let relative = add_scaled(store.patch_velocity(i), -1.0, store.core_velocity(i));
+                units::kinetic_kelvin(store.model(i).reduced_mass(), relative)
+            })
+            .sum();
+        assert!((store.rotational_kinetic_energy() - rotation).abs() < 1e-9 * rotation);
     }
 }

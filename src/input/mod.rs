@@ -20,6 +20,7 @@ pub use enums::{
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
+use crate::md::SiteModel;
 use crate::neighbors::WalkLevel;
 use crate::potentials::{ForceField, Kick};
 use crate::sampling::kick::KickMethod;
@@ -821,6 +822,61 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
+    /// Rigid two-site molecules (molecular dynamics only): a core and a
+    /// patch at a fixed distance, sharing `Mass`. Absent: point
+    /// particles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sites: Option<SitesInput>,
+}
+
+/// The two sites of a rigid linear molecule: a core and a patch at the
+/// fixed `CorePatchDistance`, integrated with RATTLE
+/// (`crate::md::rattle`). The site masses add up to the `Mass` of the
+/// component.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct SitesInput {
+    /// The core-patch distance in Angstrom.
+    pub core_patch_distance: f64,
+    /// The core mass in amu; absent: `Mass` less the `PatchMass`, or
+    /// half the `Mass` without either (the split of the largest moment
+    /// of inertia).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_mass: Option<f64>,
+    /// The patch mass in amu; absent: `Mass` less the `CoreMass`, or
+    /// half the `Mass`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_mass: Option<f64>,
+}
+
+impl SitesInput {
+    /// The site model of a molecule of `mass` amu.
+    ///
+    /// # Errors
+    ///
+    /// `Error Sites.<key> !!! ...` for a distance or a site mass that is
+    /// not positive, or site masses that do not add up to `mass`.
+    pub fn site_model(&self, mass: f64) -> Result<SiteModel, String> {
+        positive("Sites.CorePatchDistance", self.core_patch_distance)?;
+        let (core_mass, patch_mass) = match (self.core_mass, self.patch_mass) {
+            (None, None) => (0.5 * mass, 0.5 * mass),
+            (Some(core), None) => (core, mass - core),
+            (None, Some(patch)) => (mass - patch, patch),
+            (Some(core), Some(patch)) => (core, patch),
+        };
+        positive("Sites.CoreMass", core_mass)?;
+        positive("Sites.PatchMass", patch_mass)?;
+        if (core_mass + patch_mass - mass).abs() > 1e-9 * mass {
+            return Err(format!(
+                "Error Sites !!! CoreMass {core_mass} + PatchMass {patch_mass} amu is not the Mass {mass} amu"
+            ));
+        }
+        Ok(SiteModel {
+            core_mass,
+            patch_mass,
+            bond_length: self.core_patch_distance,
+        })
+    }
 }
 
 /// The format of a coordinate file from its extension: `.xyz`,
@@ -966,6 +1022,7 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
+        self.validate_sites()?;
         self.validate_dynamics()?;
         if let Some(skin) = self.neighbor_list.skin {
             positive("NeighborList.Skin", skin)?;
@@ -1179,6 +1236,49 @@ impl SimulationInput {
                         "Error InitialDimerFraction !!! Must lie between 0 and 1".to_string()
                     );
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the components are rigid two-site molecules (`Sites`).
+    pub fn has_sites(&self) -> bool {
+        self.components.iter().any(|c| c.sites.is_some())
+    }
+
+    /// Check the `Sites` of the components: rigid molecules run NVE or
+    /// NVT molecular dynamics of a single component, without the parts
+    /// of the run that move or count point particles only.
+    fn validate_sites(&self) -> Result<(), String> {
+        if !self.has_sites() {
+            return Ok(());
+        }
+        let unsupported = if matches!(self.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
+            Some(format!("the {} ensemble", self.ensemble))
+        } else if self.systems.iter().any(|s| s.hybrid_mc.is_some()) {
+            Some("the HybridMC move".to_string())
+        } else if !self.is_md() {
+            Some("MonteCarlo moves".to_string())
+        } else if self.systems.iter().any(|s| s.nemd.is_some()) {
+            Some("Nemd".to_string())
+        } else if self.sampling.widom.is_some() {
+            Some("Widom insertions".to_string())
+        } else if self.restart_file.is_some() {
+            Some("a RestartFile (it holds no patches)".to_string())
+        } else {
+            None
+        };
+        if let Some(what) = unsupported {
+            return Err(format!(
+                "Error Sites !!! Rigid molecules run NVE or NVT molecular dynamics only, not {what}"
+            ));
+        }
+        if self.components.len() > 1 {
+            return Err("Error Sites !!! Rigid molecules need a single component".to_string());
+        }
+        for comp in &self.components {
+            if let Some(sites) = comp.sites {
+                sites.site_model(comp.mass)?;
             }
         }
         Ok(())
@@ -1470,7 +1570,9 @@ impl SimulationInput {
         let mut input = self.normalized();
         let mut components = Vec::new();
         let mut warnings = Vec::new();
+        let mut site_models = Vec::new();
         for comp in &mut input.components {
+            site_models.push(comp.sites.map(|s| s.site_model(comp.mass)).transpose()?);
             let mut force_field = comp.force_field.to_force_field()?;
             warnings.extend(ForceFieldInput::warnings(&force_field));
             comp.force_field = comp.force_field.completed(&force_field);
@@ -1486,6 +1588,7 @@ impl SimulationInput {
         Ok(Settings {
             input,
             components,
+            site_models,
             warnings,
         })
     }
@@ -1499,6 +1602,9 @@ pub struct Settings {
     pub input: SimulationInput,
     /// The components, force fields built.
     pub components: Vec<Component>,
+    /// The rigid two-site model of every component (`Sites`; `None`:
+    /// point particles).
+    pub site_models: Vec<Option<SiteModel>>,
     /// The warnings of legal force fields that may not be what was meant
     /// (a Kick potential with extra extrema, ...); the run goes ahead.
     pub warnings: Vec<String>,

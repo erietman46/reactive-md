@@ -219,6 +219,17 @@
         "Name": {
           "description": "The name: the atom name in the coordinate files and part of the\ntable column names, so only letters, digits, `_` and `-`; at most\n4 characters with a `.pdb` file (its atom-name columns).",
           "type": "string"
+        },
+        "Sites": {
+          "description": "Rigid two-site molecules (molecular dynamics only): a core and a\npatch at a fixed distance, sharing `Mass`. Absent: point\nparticles.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SitesInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1079,6 +1090,37 @@
           "type": "string",
           "const": "MolecularDynamics"
         }
+      ]
+    },
+    "SitesInput": {
+      "description": "The two sites of a rigid linear molecule: a core and a patch at the\nfixed `CorePatchDistance`, integrated with RATTLE\n(`crate::md::rattle`). The site masses add up to the `Mass` of the\ncomponent.",
+      "type": "object",
+      "properties": {
+        "CoreMass": {
+          "description": "The core mass in amu; absent: `Mass` less the `PatchMass`, or\nhalf the `Mass` without either (the split of the largest moment\nof inertia).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "CorePatchDistance": {
+          "description": "The core-patch distance in Angstrom.",
+          "type": "number",
+          "format": "double"
+        },
+        "PatchMass": {
+          "description": "The patch mass in amu; absent: `Mass` less the `CoreMass`, or\nhalf the `Mass`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "CorePatchDistance"
       ]
     },
     "SwapPlacement": {

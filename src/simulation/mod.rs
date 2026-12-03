@@ -45,8 +45,17 @@ fn time_seed() -> u32 {
 }
 
 /// The ensemble of the settings: the boxes, the components, the moves.
+///
+/// # Panics
+///
+/// For rigid molecules (`Sites`): the run loop does not integrate them
+/// yet (`crate::md::MoleculeStore` is their library API).
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
+    assert!(
+        !input.has_sites(),
+        "Error Sites !!! The run loop does not integrate rigid molecules yet"
+    );
     let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
     let temperature = input.external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);

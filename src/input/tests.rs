@@ -1202,3 +1202,121 @@ fn kick_time_correlations_need_their_lags() {
         expect_error(&md(states), needle);
     }
 }
+
+/// The rigid NO2 molecule: `CorePatchDistance` 0.325 x 3.727 A.
+const NO2_SITES: &str = r#"{ "CorePatchDistance": 1.211275 }"#;
+
+/// `base` with its component made a rigid molecule of 46.0055 amu with
+/// `sites` (a JSON object), and the top-level keys of `extra` merged in.
+fn no2_with(base: &str, sites: &str, extra: &str) -> String {
+    let component = format!(r#"{{ "Components": [ {{ "Mass": 46.0055, "Sites": {sites} }} ] }}"#);
+    with(&with(base, &component), extra)
+}
+
+#[test]
+fn rigid_molecules_take_their_sites_and_split_the_mass() {
+    let s = settings(&no2_with(MD, NO2_SITES, "{}"));
+    let model = s.site_models[0].expect("a site model");
+    assert_eq!(model.bond_length, 1.211_275);
+    assert_eq!((model.core_mass, model.patch_mass), (23.00275, 23.00275));
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert_eq!(
+        record["Components"][0]["Sites"]["CorePatchDistance"],
+        1.211_275
+    );
+    // One site mass given: the other is the rest of the Mass.
+    let uneven = r#"{ "CorePatchDistance": 1.211275, "CoreMass": 14.0067 }"#;
+    let model = settings(&no2_with(MD, uneven, "{}")).site_models[0].unwrap();
+    assert!((model.patch_mass - 31.9988).abs() < 1e-9);
+    // Point particles have none.
+    assert_eq!(settings(MD).site_models, vec![None]);
+}
+
+#[test]
+fn rigid_molecules_refuse_what_they_cannot_run_yet() {
+    let nvt_md = MD.replace("NVE", "NVT");
+    let not = "Error Sites !!! Rigid molecules run NVE or NVT molecular dynamics only, not";
+    for (text, needle) in [
+        (
+            no2_with(NVT, NO2_SITES, "{}"),
+            format!("{not} MonteCarlo moves"),
+        ),
+        (
+            no2_with(
+                NVT,
+                NO2_SITES,
+                r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 10 } } ] }"#,
+            ),
+            format!("{not} the HybridMC move"),
+        ),
+        (
+            no2_with(
+                NVT,
+                NO2_SITES,
+                r#"{ "Ensemble": "NPT", "Systems": [ { "VolumeChange": { "MaximumChange": 10.0 } } ] }"#,
+            ),
+            format!("{not} the NPT ensemble"),
+        ),
+        (
+            no2_with(
+                NVT,
+                NO2_SITES,
+                r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [8.0, 8.0, 8.0] } ] }"#,
+            ),
+            format!("{not} the Gibbs ensemble"),
+        ),
+        (
+            no2_with(
+                MD,
+                NO2_SITES,
+                r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#,
+            ),
+            format!("{not} Nemd"),
+        ),
+        (
+            no2_with(&nvt_md, NO2_SITES, r#"{ "Sampling": { "Widom": {} } }"#),
+            format!("{not} Widom insertions"),
+        ),
+        (
+            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "old.h5" }"#),
+            format!("{not} a RestartFile"),
+        ),
+        (
+            no2_with(
+                MD,
+                NO2_SITES,
+                r#"{ "Components": [ {}, { "Name": "Ar", "CreateNumberOfMolecules": 10 } ] }"#,
+            ),
+            "Error Sites !!! Rigid molecules need a single component".to_string(),
+        ),
+        (
+            no2_with(MD, r#"{ "CorePatchDistance": 0.0 }"#, "{}"),
+            "Error Sites.CorePatchDistance !!! Must be positive".to_string(),
+        ),
+        (
+            no2_with(
+                MD,
+                r#"{ "CorePatchDistance": 1.2, "CoreMass": 50.0 }"#,
+                "{}",
+            ),
+            "Error Sites.PatchMass !!! Must be positive".to_string(),
+        ),
+        (
+            no2_with(
+                MD,
+                r#"{ "CorePatchDistance": 1.2, "CoreMass": 20.0, "PatchMass": 20.0 }"#,
+                "{}",
+            ),
+            "Error Sites !!! CoreMass 20 + PatchMass 20 amu is not the Mass 46.0055 amu"
+                .to_string(),
+        ),
+    ] {
+        expect_error(&text, &needle);
+    }
+}
+
+#[test]
+#[should_panic(expected = "Error Sites !!! The run loop does not integrate rigid molecules yet")]
+fn the_run_loop_refuses_rigid_molecules_until_it_integrates_them() {
+    crate::simulation::build_ensemble(&settings(&no2_with(MD, NO2_SITES, "{}")), 1);
+}

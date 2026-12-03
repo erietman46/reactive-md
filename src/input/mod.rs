@@ -1425,7 +1425,8 @@ impl SimulationInput {
     /// NVT molecular dynamics of a single component with the Anchor
     /// potential, without the parts of the run that move or count point
     /// particles only, and restart from the `output.h5` of a molecular
-    /// run (a coordinate file holds no bonds). `Sampling.Clusters` reads
+    /// run or an extended XYZ of its sites (a PDB holds no velocities).
+    /// `Sampling.Clusters` reads
     /// the cores, so it runs, its cut-offs checked as for the point
     /// particles against the cut-off of the anchor potential: the reach
     /// of the neighbor list of the cores.
@@ -1436,7 +1437,7 @@ impl SimulationInput {
         let sampling = &self.sampling;
         let restart = self.restart_file.as_deref().filter(|file| {
             crate::io::coords::FileFormat::from_path(file)
-                != Some(crate::io::coords::FileFormat::Hdf5)
+                == Some(crate::io::coords::FileFormat::Pdb)
         });
         let unsupported = if matches!(self.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
             Some(format!("the {} ensemble", self.ensemble))
@@ -1456,7 +1457,7 @@ impl SimulationInput {
             Some("TailCorrections (the Anchor potential takes its Tail)".to_string())
         } else {
             restart.map(|file| {
-                format!("a RestartFile other than an output.h5 ('{file}' holds no bonds)")
+                format!("a PDB RestartFile ('{file}' holds no velocities): an output.h5 or an extended XYZ")
             })
         };
         if let Some(what) = unsupported {

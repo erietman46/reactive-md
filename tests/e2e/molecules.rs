@@ -153,6 +153,36 @@ fn a_chained_molecular_run_continues_one_long_run() {
 }
 
 #[test]
+fn rigid_molecules_start_from_their_final_coordinates() {
+    // NVE: 100 time steps, then a run from its coordnew.xyz (the cores,
+    // the patches and their velocities). The second run starts where the
+    // first ended: the same total energy up to the printed digits.
+    let nve = |cycles: usize| {
+        no2(
+            &json!({ "RandomSeed": 4, "NumberOfCycles": cycles, "NumberOfEquilibrationCycles": 0,
+            "MolecularDynamics": { "TimeStep": 0.5, "EquilibrationThermostat": null },
+            "Output": { "Trajectory": null, "ProductionSamples": { "Frequency": 1 } } }),
+        )
+    };
+    let first = run("molecules_xyz_first", &nve(100));
+    let dir = workdir("molecules_xyz_second");
+    std::fs::copy(first.dir.join("coordnew.xyz"), dir.join("start.xyz")).unwrap();
+    let mut second = nve(100);
+    merge(&mut second, &json!({ "RestartFile": "start.xyz" }));
+    let second = run_in(dir, &second);
+    assert!(
+        second
+            .stdout
+            .contains("The molecules start from the sites and velocities of start.xyz"),
+        "{}",
+        second.stdout
+    );
+    let total = |r: &Run| r.column("samples.production.csv", "total_energy_per_particle_box1_K");
+    let (end, start) = (*total(&first).last().unwrap(), total(&second)[0]);
+    assert!((end - start).abs() < 1e-6 * end.abs(), "{end} vs {start}");
+}
+
+#[test]
 fn rigid_molecules_refuse_a_restart_without_bonds() {
     // The output.h5 of argon (point particles) holds no bond vectors.
     let argon = run(

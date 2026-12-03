@@ -11,8 +11,9 @@ monomer, part of a dimer, or neither, and from that classification samples
    counted only while the particle stays in its state (molecular dynamics),
    table `kick_diffusion`.
 
-The code lives in `src/sampling/kick/`. The analysis follows the
-time-correlation functions of lionanalysis (M. Hellström,
+The code lives in `src/sampling/kick/`, on the potential-independent
+machinery of `src/sampling/clusters/` (`cluster-sampling.md`). The
+analysis follows the time-correlation functions of lionanalysis (M. Hellström,
 `TResidenceTime`, `TResidenceTimeSSP`, `TMSD` with membership escapes),
 computed on the fly.
 

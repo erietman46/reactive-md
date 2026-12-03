@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "Rigid NO2 molecules (core + patch, the anchor dimerisation potential, NO2 baseline) in NVE molecular dynamics at rho* = 0.4: 256 molecules in a box of (256 / 0.4)^(1/3) sigma, the initial velocities drawn at 300 K, the SVR thermostat holds 300 K in the equilibration",
+  "Description": "Rigid NO2 molecules (core + patch, the anchor dimerisation potential, NO2 baseline) in NVE molecular dynamics at rho* = 0.4: 256 molecules in a box of (256 / 0.4)^(1/3) sigma, the initial velocities drawn at 300 K, the SVR thermostat holds 300 K in the equilibration; the clusters of the cores (bonded below 0.70 sigma) with the dimer lifetimes, the association and dissociation events and the relaxation of the dimer fraction",
   "Ensemble": "NVE",
   "ExternalTemperature": 300.0,
   "NumberOfCycles": 20000,
@@ -15,6 +15,14 @@
     "ProductionSamples": { "Frequency": 10 },
     "Trajectory": { "Frequency": 1000 }
   },
+  "Sampling": {
+    "Clusters": {
+      "Frequency": 1,
+      "BondCutoff": 2.6089,
+      "Lifetime": true,
+      "FractionCorrelation": true
+    }
+  },
   "Systems": [
     {
       "BoxLengths": [32.118312, 32.118312, 32.118312]
@@ -25,7 +33,7 @@
       "Name": "N",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "Sites": { "CorePatchDistance": 1.211275 },
+      "Sites": { "CorePatchDistance": 1.211275, "PatchMass": 2.913844 },
       "ForceField": {
         "Potential": "Anchor",
         "Tail": "ShiftedForce",

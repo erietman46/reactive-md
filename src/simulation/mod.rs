@@ -28,7 +28,7 @@ pub mod molecular;
 pub mod report;
 pub mod status;
 
-use crate::input::{Settings, SimulationInput};
+use crate::input::{MolecularDynamicsInput, Settings, SimulationInput};
 use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, check_final_coordinates, write_final_coordinates};
 use crate::io::table::Table;
@@ -705,6 +705,15 @@ impl Stage {
     /// group of `output.h5`, the `<name>.<stage>.csv` file).
     pub fn path(self, name: &str) -> String {
         format!("{}/{name}", self.name())
+    }
+
+    /// The time step in fs of the stage's cycles in the molecular
+    /// dynamics `md`.
+    pub fn time_step(self, md: &MolecularDynamicsInput) -> f64 {
+        match self {
+            Stage::Equilibration => md.equilibration_dt(),
+            Stage::Production => md.time_step,
+        }
     }
 }
 

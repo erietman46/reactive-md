@@ -357,3 +357,44 @@ fn kick_states_writes_counts_lifetimes_and_diffusion() {
         );
     }
 }
+
+#[test]
+fn clusters_write_counts_lengths_and_correlations() {
+    // Liquid argon with its first neighbors bonded: clusters of every
+    // size, and bonds that form and break.
+    let patch = json!({
+        "NumberOfCycles": 100,
+        "NumberOfEquilibrationCycles": 20,
+        "Output": { "Trajectory": null },
+        "Sampling": {
+            "Radial": null,
+            "Clusters": {
+                "Frequency": 5,
+                "BondCutoff": 3.6,
+                "DimerCutoff": 3.4,
+                "MonomerCutoff": 4.0,
+                "Lifetime": true,
+                "Diffusion": true,
+                "FractionCorrelation": true
+            }
+        }
+    });
+    let r = run("md_clusters", &example("md-nvt.json", &patch));
+    let h5 = r.h5();
+    for (table, first) in [
+        ("clusters", "statistic"),
+        ("cluster_bond_lengths", "r_A"),
+        ("cluster_lifetime", "time_fs"),
+        ("cluster_events", "time_fs"),
+        ("cluster_diffusion", "time_fs"),
+        ("cluster_fraction_correlation", "time_fs"),
+    ] {
+        let (header, rows) = r.csv(&format!("{table}.production.csv"));
+        assert_eq!(header[0], first, "{table}");
+        assert!(!rows.is_empty(), "{table}");
+        assert!(
+            h5.dataset(&format!("production/{table}/{first}")).is_ok(),
+            "{table}"
+        );
+    }
+}

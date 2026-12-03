@@ -2,11 +2,12 @@
 """Write the inputs of roadmap task 8: chemical equilibrium and trimers.
 
     python3 make_inputs.py OUT_DIR            # the campaign
+    python3 make_inputs.py OUT_DIR --pilot    # the pilot: PILOT's subset, full lengths
     python3 make_inputs.py OUT_DIR --test     # every run, a few hundred cycles
 
 The model is examples/mc-nvt-anchor-no2.json (NO2 baseline, quintic
-switches, ShiftedForce at 2.5 sigma) with the task 5 site masses
-(PATCH_MASS_AMU, config.sh; default 2.913844 amu on the patch). Every
+switches, ShiftedForce at 2.5 sigma) with the NO2 sites of ../config.sh
+(../md/template.py: PatchMass 2.913844 amu, CorePatchDistance 1.211275 A). Every
 run samples the clusters (bond criterion R < Rc = 0.70 sigma, roadmap
 Table 1) with the patch contacts of the bonds and a few snapshots of the
 clusters of 3 or more. Four series, each a directory of run directories
@@ -34,15 +35,15 @@ grid/ (monomers) and dimers/ (dimers) must meet within their errors.
 """
 
 import json
-import os
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ in runs/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "md"))
 from kn_exact import Model, kn  # noqa: E402  (this directory)
+from template import box_edge, load_mc_template, production_time_step_fs, write_run, write_tasks  # noqa: E402
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "mc-nvt-anchor-no2.json"
-DEFAULT_PATCH_MASS_AMU = "2.913844"  # task 5, roadmap 6.1: I* = 0.006266
 
 TEMPERATURES = [250.0, 298.15, 300.0, 350.0, 400.0, 450.0, 500.0]  # the JANAF points of the fit
 # From the gas to the liquid: 0.01 and 0.05 are gases where the ideal
@@ -60,7 +61,7 @@ DILUTE_RHO_MIN = 2.6e-5  # rho*: a box edge of at most about 800 A (the cell lis
 DILUTE_REPLICAS = 8
 
 MD_STATE = (300.0, 0.4)
-MD_TIME_STEP_FS = 0.21402559  # dt* = 1.25e-4 (runs/config.sh, task 7)
+MD_TIME_STEP_FS = production_time_step_fs()  # dt* = 1.25e-4 (../config.sh, task 7)
 THERMOSTAT_TAU_FS = 100.0
 
 # Cycles (a Monte Carlo cycle is N trial moves) and MD steps, and the
@@ -90,18 +91,10 @@ LENGTHS = {
 }
 FIRST_SEED = 20260801
 
-
-def template():
-    d = json.loads(EXAMPLE.read_text())
-    patch = os.environ.get("PATCH_MASS_AMU", DEFAULT_PATCH_MASS_AMU).strip()
-    if patch:
-        d["Components"][0]["Sites"]["PatchMass"] = float(patch)
-    return d
-
-
-def box_edge(d, n, rho_star):
-    sigma = d["Components"][0]["ForceField"]["Parameters"]["Sigma"]
-    return round((n / rho_star) ** (1.0 / 3.0) * sigma, 6)
+# The pilot (--pilot): the start checks at 300 K (rho* 0.05 and 0.4, from
+# monomers and from dimers, with the MD cross-check at 0.4) and the dilute
+# check at 300 K, 2 replicas each, at the full lengths; some 3 core-hours.
+PILOT = {"temperatures": [300.0], "rho_stars": [0.05, 0.4], "replicas": 2}
 
 
 def monte_carlo(d, label, t, n, rho_star, cycles, clusters_every, seed):
@@ -159,61 +152,57 @@ def dilute_density(t, model):
     return min(DILUTE_RHO_MAX, max(DILUTE_RHO_MIN, 1.0 / k_star))
 
 
-def write(root, series, name, d, tasks):
-    run = root / series / name
-    run.mkdir(parents=True, exist_ok=True)
-    (run / "input.json").write_text(json.dumps(d, indent=2) + "\n")
-    tasks.setdefault(series, []).append(name)
-
-
 def main():
-    profiles = {"--test": "test"}
+    profiles = {"--test": "test", "--pilot": "production"}
     args = [a for a in sys.argv[1:] if a not in profiles]
     if len(args) != 1:
         sys.exit(__doc__)
     root = Path(args[0])
     profile = next((profiles[a] for a in sys.argv[1:] if a in profiles), "production")
     lengths = LENGTHS[profile]
-    base = template()
+    temperatures, rho_stars = TEMPERATURES, RHO_STARS
+    replicas, dilute_replicas = REPLICAS, DILUTE_REPLICAS
+    if "--pilot" in sys.argv:
+        temperatures, rho_stars = PILOT["temperatures"], PILOT["rho_stars"]
+        replicas = dilute_replicas = PILOT["replicas"]
+    base = load_mc_template()
     model = Model(EXAMPLE)
     tasks = {}
     seed = FIRST_SEED
 
-    for t in TEMPERATURES:
-        for rho in RHO_STARS:
-            for r in range(1, REPLICAS + 1):
+    for t in temperatures:
+        for rho in rho_stars:
+            for r in range(1, replicas + 1):
                 name = f"T{t:g}_rho{rho:g}_r{r:02d}"
                 d = monte_carlo(base, "grid", t, N_GRID, rho, lengths["grid"], lengths["clusters_mc"], seed)
-                write(root, "grid", name, d, tasks)
+                write_run(root, "grid", name, d, tasks)
                 seed += 1
                 if (t, rho) in START_CHECKS:
                     prepare = monte_carlo(
                         base, "prepare", PREPARE_T, N_GRID, rho, lengths["prepare"], lengths["clusters_mc"], seed
                     )
-                    write(root, "prepare", name, prepare, tasks)
+                    write_run(root, "prepare", name, prepare, tasks)
                     d = monte_carlo(base, "dimers", t, N_GRID, rho, lengths["grid"], lengths["clusters_mc"], seed + 1)
                     d["RestartFile"] = f"../../prepare/{name}/output.h5"
-                    write(root, "dimers", name, d, tasks)
+                    write_run(root, "dimers", name, d, tasks)
                     seed += 2
                 if (t, rho) == MD_STATE:
                     restart = f"../../grid/{name}/output.h5"
                     d = molecular_dynamics(
                         base, t, N_GRID, rho, lengths["md"], lengths["clusters_md"], seed, restart
                     )
-                    write(root, "md", name, d, tasks)
+                    write_run(root, "md", name, d, tasks)
                     seed += 1
 
-    for t in TEMPERATURES:
+    for t in temperatures:
         rho = dilute_density(t, model)
-        for r in range(1, DILUTE_REPLICAS + 1):
+        for r in range(1, dilute_replicas + 1):
             name = f"T{t:g}_r{r:02d}"
             d = monte_carlo(base, "dilute", t, DILUTE_N, rho, lengths["dilute"], lengths["clusters_dilute"], seed)
-            write(root, "dilute", name, d, tasks)
+            write_run(root, "dilute", name, d, tasks)
             seed += 1
 
-    for series, names in tasks.items():
-        (root / f"tasks_{series}.txt").write_text("\n".join(names) + "\n")
-        print(f"{root / series}: {len(names)} runs")
+    write_tasks(root, tasks)
 
 
 if __name__ == "__main__":

@@ -41,8 +41,8 @@ from pathlib import Path
 import numpy as np
 
 sys.dont_write_bytecode = True  # no __pycache__ in runs/
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from collect import read_table, xyz_frames  # noqa: E402  (runs/collect.py)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "campaign-B-mc-then-md"))
+from collect import read_table, xyz_frames  # noqa: E402  (../campaign-B-mc-then-md/collect.py)
 
 # The pass tolerances (runs/README.md gives the reason for each).
 TOLERANCES = {

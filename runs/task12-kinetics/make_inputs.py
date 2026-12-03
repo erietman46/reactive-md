@@ -14,11 +14,11 @@ sampler: the events, rate constants, lifetime and waiting-time
 distributions and the dimer-fraction relaxation (docs/cluster-sampling.md).
 OUT_DIR/<model>/model.json keeps the model's parameters and targets for
 collect.py. OUT_DIR/tasks.txt lists the run directories, line k for Slurm array index
-k (run.slurm); submit.sh submits it.
+k (../md/run.slurm); submit.sh submits it.
 
 The time step, both stages: NO2 at --no2-dt-fs (default 0.21402559 fs,
-dt* = 1.25e-4, the production step from task 7, runs/README.md on branch
-delftblue-runs); the toys (a = 0.2 sigma, a heavier patch) at --toy-dt-fs,
+dt* = 1.25e-4, the production step from task 7, PRODUCTION_TIME_STEP_FS
+of ../config.sh); the toys (a = 0.2 sigma, a heavier patch) at --toy-dt-fs,
 which has no default: set it from their own task 7 sweep (TOY_TIME_STEP_FS
 in submit.sh). --test falls back to the NO2 step for them, to check the
 inputs only.
@@ -35,10 +35,12 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ in runs/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "md"))
 from model import NO2_BASELINE, engine_input, read_model, tau_fs  # noqa: E402
+from template import production_time_step_fs, set_no2_sites  # noqa: E402  (../md/template.py)
 
 HERE = Path(__file__).resolve().parent
-NO2_TIME_STEP_FS = 0.21402559  # dt* = 1.25e-4
+NO2_TIME_STEP_FS = production_time_step_fs()  # dt* = 1.25e-4, PRODUCTION_TIME_STEP_FS of ../config.sh
 REPLICAS = 8
 MOLECULES = 256
 RHO_STAR = 0.4  # N sigma^3 / V
@@ -139,6 +141,8 @@ def main():
         # The size and density of this campaign (the template's are defaults).
         template["Systems"] = engine_input(model, args.molecules, args.rho)["Systems"]
         template["Components"][0]["CreateNumberOfMolecules"] = args.molecules
+        if not toy:
+            set_no2_sites(template)  # PatchMass and CorePatchDistance of ../config.sh
         production_tau = production.get(model["name"], production.get("*", lengths["production"]))
         if args.test:
             production_tau = lengths["production"]

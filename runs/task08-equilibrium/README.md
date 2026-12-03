@@ -9,7 +9,9 @@ is the roadmap's, R < Rc = 0.70 sigma = 2.6089 A between the cores.
 
 ```sh
 cd ~/reactive_wf_test/runs/task08-equilibrium
-./submit.sh                   # needs ../config.sh and ../md/run.slurm (branch delftblue-runs)
+./submit.sh pilot             # ../config.sh first; 300 K, rho* 0.05 and 0.4, 2 replicas: ~3 core-hours
+python3 collect.py /scratch/$USER/no2-runs/task08-equilibrium-pilot
+./submit.sh full              # the campaign, about 45 core-hours
 squeue --me
 python3 collect.py /scratch/$USER/no2-runs/task08-equilibrium
 ```
@@ -20,7 +22,6 @@ python3 collect.py /scratch/$USER/no2-runs/task08-equilibrium
 | `submit.sh` | one Slurm array per series, the dependencies, the time limits |
 | `collect.py` | per state point the mean +- standard error over the replicas; the dilute check and the start and MD checks |
 | `kn_exact.py` | the exact dilute K_n(T) of the model, ln K_p against JANAF |
-| `run_local.sh` | the series without Slurm (the `--test` check) |
 
 ## The series
 
@@ -133,7 +134,9 @@ least an hour); the account is charged for the time used.
 
 ```sh
 python3 make_inputs.py /tmp/$USER-t8eq --test     # a few hundred cycles each
-./run_local.sh ../../target/release/mc /tmp/$USER-t8eq 4 grid prepare dilute dimers md
+for s in grid prepare dilute dimers md; do
+    ../run_local.sh "$MC" 4 /tmp/$USER-t8eq/$s ../tasks_$s.txt
+done
 python3 collect.py /tmp/$USER-t8eq                # numbers meaningless
 ```
 

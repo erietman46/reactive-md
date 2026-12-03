@@ -50,7 +50,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ in runs/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "md"))
-from template import load_model, site_masses, tau_fs  # noqa: E402  (runs/md/template.py)
+from template import load_model, production_time_step_fs, site_masses, tau_fs  # noqa: E402  (runs/md/template.py)
 
 # The trial sweep of the roadmap, dt* = dt / tau, and two halvings below
 # it: in a first local run (half the mass on each site) the encounter
@@ -71,8 +71,10 @@ TESTS = {
 SAMPLES_TAU = max(TIME_STEPS_REDUCED)
 FLUIDS = {"small": (64, 0.4), "dense": (256, 0.8)}  # N, rho*
 PAIR_BOX = 12.0  # sigma: the two-molecule tests never see an image
-# The preparation of the fluids: NVT (SVR, 100 fs) at 0.5 fs from a random start.
-PREPARE = {"time_step_fs": 0.5, "length_ps": 50.0, "thermostat_fs": 100.0}
+# The preparation of the fluids: NVT (SVR, 100 fs) from a random start at
+# the production step of every campaign (PRODUCTION_TIME_STEP_FS of
+# ../config.sh, 0.21402559 fs; the toys too).
+PREPARE = {"time_step_fs": production_time_step_fs(), "length_ps": 50.0, "thermostat_fs": 100.0}
 # --test: the preparation 100 steps, every test 100 of its largest steps (the
 # fewest the code runs): a check that the inputs run, not a result.
 TEST_RUN_TAU = 100 * SAMPLES_TAU

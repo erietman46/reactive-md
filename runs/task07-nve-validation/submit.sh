@@ -2,12 +2,15 @@
 # Roadmap task 7: the NVE validation.
 #     ./submit.sh prepare    # NO2: the start states of the two fluids (NVT, ~2 min)
 #     ./submit.sh sweep      # NO2, once they completed: every test at every step
-#     ./submit.sh toys       # the toy models of ../md/toy_models.json: the
-#                            # preparations, then (a dependent job array) the sweeps
+#     ./submit.sh toys [MODEL ...]
+#                            # the toy models of ../md/toy_models.json (default
+#                            # all; the pilot: ind_D4_B10): the preparations,
+#                            # then (a dependent job array) the sweeps
 # Runs in $RUNS_ROOT/task07-nve-validation (the toys in its toys/<model>/).
 # Resubmitting skips the runs that already completed.
 set -euo pipefail
-stage=${1:?usage: submit.sh prepare|sweep|toys}
+stage=${1:?usage: submit.sh prepare|sweep|toys [MODEL ...]}
+shift
 cd "$(dirname "$0")"
 source ../config.sh
 if [[ "$ACCOUNT" == *FACULTY* ]]; then
@@ -20,7 +23,6 @@ if [ ! -x "$MC_BIN" ]; then
 fi
 
 out="$RUNS_ROOT/task07-nve-validation"
-export MC_BIN PATCH_MASS_AMU TOY_PATCH_MASS_AMU
 mkdir -p "$out/logs"
 
 # prepare: 2 runs of under a minute; sweep: 42 runs per model, the longest
@@ -50,7 +52,11 @@ toys)
     mkdir -p "$toys/prepare" "$toys/sweep"
     : > "$toys/prepare/tasks.txt"
     : > "$toys/sweep/tasks.txt"
-    for model in $(python3 -c "import sys; sys.path.insert(0, '../md'); import template; print(*template.toy_names())"); do
+    models=("$@")
+    if [ ${#models[@]} -eq 0 ]; then
+        read -ra models <<< "$(python3 -c "import sys; sys.path.insert(0, '../md'); import template; print(*template.toy_names())")"
+    fi
+    for model in "${models[@]}"; do
         python3 make_inputs.py prepare "$toys/$model" --model "$model"
         python3 make_inputs.py sweep "$toys/$model" --model "$model" --linked
         sed "s|^|../$model/prepare/|" "$toys/$model/prepare/tasks.txt" >> "$toys/prepare/tasks.txt"
@@ -60,7 +66,7 @@ toys)
     array "$toys/sweep" task07-toys-sweep --dependency="afterok:$p" > /dev/null
     ;;
 *)
-    echo "usage: submit.sh prepare|sweep|toys" >&2
+    echo "usage: submit.sh prepare|sweep|toys [MODEL ...]" >&2
     exit 1
     ;;
 esac

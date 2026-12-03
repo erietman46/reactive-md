@@ -49,7 +49,7 @@
 //! equilibration.
 
 use super::molecular::{
-    MIN_CORE_DISTANCE, PATCH_NAME, box1, boxless, cluster_tables, read_restart_molecules,
+    PATCH_NAME, box1, boxless, cluster_tables, insert_fresh, read_restart_molecules,
     stage_clusters, stage_index, wrap, write_cluster_snapshots,
 };
 use super::report::{self, BoxTable};
@@ -200,9 +200,7 @@ impl MolecularMc {
         } else {
             let mut store = MoleculeStore::new(input.systems[0].box_lengths, vec![molecules.sites]);
             let count = input.components[0].create_number_of_molecules;
-            let closest = MIN_CORE_DISTANCE * potential.sigma();
-            store
-                .insert_random_apart(count, 0, closest, &mut rng)
+            insert_fresh(&mut store, count, potential.sigma(), &mut rng)
                 .unwrap_or_else(|e| panic!("{e}"));
             store
         };

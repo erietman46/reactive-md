@@ -30,7 +30,8 @@
 //! (`crate::md::heat_current`), each with its table per stage.
 //!
 //! **The start.** A fresh run places the cores uniformly in the box, at
-//! least [`MIN_CORE_DISTANCE`] sigma apart, with uniform orientations,
+//! least [`MIN_CORE_DISTANCE`] sigma apart (closer in a box too full for
+//! that: [`insert_fresh`]), with uniform orientations,
 //! and draws the site velocities at `ExternalTemperature`. A restart
 //! from an extended XYZ (the final coordinates of a run, or a state set
 //! by hand) reads the cores, the patches and their velocities. A restart
@@ -85,6 +86,49 @@ use hdf5_pure::AttrValue;
 /// anchor `sigma`: close enough to fill a dense liquid by random
 /// insertion, far enough that the first force is moderate.
 pub const MIN_CORE_DISTANCE: f64 = 0.9;
+
+/// The closest distance a fresh start falls back to, step by step, when
+/// the box has no room at [`MIN_CORE_DISTANCE`] (a liquid at rho* near
+/// 1, beyond the jamming of random insertion at 0.9 sigma).
+pub const MIN_CORE_DISTANCE_DENSE: f64 = 0.7;
+
+/// Places `count` molecules of species 0 at random, at least
+/// [`MIN_CORE_DISTANCE`] sigma apart, or, where the box has no room for
+/// that, at the largest of 0.85, 0.8, .. [`MIN_CORE_DISTANCE_DENSE`]
+/// sigma that fits (printed): the first Monte Carlo cycles relax the
+/// close pairs.
+///
+/// # Errors
+///
+/// The overlap error of the last attempt when not even
+/// [`MIN_CORE_DISTANCE_DENSE`] sigma fits.
+pub fn insert_fresh<R: rand::RngExt + ?Sized>(
+    store: &mut MoleculeStore,
+    count: usize,
+    sigma: f64,
+    rng: &mut R,
+) -> Result<(), String> {
+    let empty = store.clone();
+    let mut closest = MIN_CORE_DISTANCE;
+    loop {
+        match store.insert_random_apart(count, 0, closest * sigma, rng) {
+            Ok(()) => {
+                if closest < MIN_CORE_DISTANCE {
+                    println!(
+                        "The fresh start placed the cores at least {closest:.2} sigma apart \
+                         (no room at {MIN_CORE_DISTANCE} sigma)"
+                    );
+                }
+                return Ok(());
+            }
+            Err(e) if closest - 0.05 < MIN_CORE_DISTANCE_DENSE - 1e-9 => return Err(e),
+            Err(_) => {
+                *store = empty.clone();
+                closest -= 0.05;
+            }
+        }
+    }
+}
 
 /// The name of the patch sites in the trajectory and the final
 /// coordinates (the cores carry the component name).
@@ -185,10 +229,7 @@ impl Molecular {
             }
         } else {
             let count = input.components[0].create_number_of_molecules;
-            let closest = MIN_CORE_DISTANCE * potential.sigma();
-            state
-                .store
-                .insert_random_apart(count, 0, closest, &mut state.rng)
+            insert_fresh(&mut state.store, count, potential.sigma(), &mut state.rng)
                 .unwrap_or_else(|e| panic!("{e}"));
             state
                 .store
@@ -1232,4 +1273,31 @@ pub fn run(
     let (end, completed) = run_cycles(&mut run, input, stop);
     run.close(&end, completed);
     end
+}
+
+#[cfg(test)]
+mod fresh_start_tests {
+    use super::*;
+    use rand::SeedableRng;
+
+    #[test]
+    fn a_fresh_start_fills_a_liquid_too_dense_for_the_usual_distance() {
+        // 256 cores at rho* = 1.03 (liquid N2O4): random insertion jams
+        // at 0.9 sigma; the fallback places them all, none closer than
+        // MIN_CORE_DISTANCE_DENSE sigma.
+        let (sigma, n, rho) = (3.727, 256, 1.03);
+        let edge = (n as f64 / rho).cbrt() * sigma;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let mut store = MoleculeStore::new([edge; 3], vec![SiteModel::equal_split(46.0, 1.2)]);
+        insert_fresh(&mut store, n, sigma, &mut rng).unwrap();
+        assert_eq!(store.len(), n);
+        // A dilute box keeps the usual distance and its first attempt.
+        let mut dilute =
+            MoleculeStore::new([4.0 * edge; 3], vec![SiteModel::equal_split(46.0, 1.2)]);
+        insert_fresh(&mut dilute, n, sigma, &mut rng).unwrap();
+        assert_eq!(dilute.len(), n);
+        // A box with no room even at the closest fallback is an error.
+        let mut full = MoleculeStore::new([edge / 2.0; 3], vec![SiteModel::equal_split(46.0, 1.2)]);
+        assert!(insert_fresh(&mut full, n, sigma, &mut rng).is_err());
+    }
 }

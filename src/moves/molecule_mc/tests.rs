@@ -7,6 +7,7 @@ use crate::md::SiteModel;
 use crate::md::molecule_testing::{no2, random};
 use crate::md::molecules::random_orientation;
 use crate::potentials::{AnchorParams, NO2_EPSILON};
+use crate::random::uniform;
 use crate::system::norm2;
 use std::f64::consts::PI;
 
@@ -376,7 +377,7 @@ fn the_running_energy_stays_the_full_recomputation() {
     for _ in 0..50_000 {
         mc.step(&mut store, &mut rng);
     }
-    mc.reset_energy(&store);
+    mc.refresh(&store);
     mc.reset_move_counts();
     for _ in 0..300_000 {
         mc.step(&mut store, &mut rng);
@@ -621,4 +622,107 @@ fn no2_dimer_fraction_converges_from_monomers_and_dimers() {
     }
     eprintln!("dimer fraction, second half of the production: {finals:?}");
     assert!((finals[0] - finals[1]).abs() < 0.03, "{finals:?}");
+}
+
+#[test]
+fn the_cells_and_the_loop_over_all_molecules_agree() {
+    // A box of four cells per axis: the stencil covers 42% of it.
+    // The energies of trial places and the bonded counts first, then the
+    // same run with and without the cells: the same moves accepted, as
+    // the energies differ only in the order of their sums.
+    let mut store = random_store(400, 24.0, 7);
+    let mut cells = moves_with(weak_params(), 150.0, 10.0, &store);
+    assert!(cells.cells.is_some());
+    let mut all = cells.clone();
+    all.cells = None;
+    let mut rng = random(9);
+    for i in 0..store.len() {
+        let core = store.lattice_point(store.length().map(|l| uniform(&mut rng) * l));
+        let bond = store.bonds()[(i + 1) % store.len()];
+        let (a, b) = (
+            cells.energy_at(&store, i, core, bond),
+            all.energy_at(&store, i, core, bond),
+        );
+        assert!((a - b).abs() <= 1e-12 * a.abs().max(1.0), "{i}: {a} vs {b}");
+        assert_eq!(cells.bonded_count(&store, i), all.bonded_count(&store, i));
+    }
+    let mut other = store.clone();
+    let (mut rng_cells, mut rng_all) = (random(10), random(10));
+    for _ in 0..200_000 {
+        cells.step(&mut store, &mut rng_cells);
+        all.step(&mut other, &mut rng_all);
+    }
+    assert_eq!(store.cores(), other.cores());
+    assert_eq!(store.bonds(), other.bonds());
+    // Some dozens of AVBMC moves accepted, with the partners from the
+    // cells.
+    for m in [
+        cells.translation,
+        cells.rotation,
+        cells.avbmc_in,
+        cells.avbmc_out,
+    ] {
+        assert!(m.accepted > 20, "{m:?}");
+    }
+    assert_eq!(
+        [cells.avbmc_in.accepted, cells.avbmc_out.accepted],
+        [all.avbmc_in.accepted, all.avbmc_out.accepted]
+    );
+    // The cells followed the moves: a rebuild finds the same partners.
+    let mut rebuilt = cells.clone();
+    rebuilt.refresh(&store);
+    assert_eq!(rebuilt.cells, cells.cells);
+}
+
+#[test]
+#[ignore = "timing (a minute in release): cargo test --release -- --ignored --nocapture per_move_cost"]
+fn per_move_cost() {
+    // The cost of each move on NO2 at rho* = 0.4 and 300 K after a short
+    // warm-up from the random start, with the cell list and with the
+    // loop over all molecules; rough on a busy machine.
+    use crate::md::molecule_testing::no2_fluid;
+    use std::time::Instant;
+    for n in [256, 2048] {
+        let (mut store, _) = no2_fluid(n, 0.4, 300.0, 3);
+        let mut mc = MoleculeMc::new(
+            Anchor::no2_baseline(),
+            MoleculeMcSettings::no2(300.0),
+            &store,
+        )
+        .unwrap();
+        let mut rng = random(5);
+        for _ in 0..20 * n {
+            mc.step(&mut store, &mut rng);
+        }
+        for with_cells in [true, false] {
+            let mut mc = mc.clone();
+            if !with_cells {
+                mc.cells = None;
+            }
+            let mut store = store.clone();
+            let trials = 20_000;
+            let mut costs = Vec::new();
+            for mv in [
+                MoleculeMove::Translation,
+                MoleculeMove::Rotation,
+                MoleculeMove::Reorientation,
+                MoleculeMove::AvbmcIn,
+                MoleculeMove::AvbmcOut,
+            ] {
+                let started = Instant::now();
+                for _ in 0..trials {
+                    mc.attempt(mv, &mut store, &mut rng);
+                }
+                let us = started.elapsed().as_secs_f64() * 1e6 / f64::from(trials);
+                costs.push(format!("{mv:?} {us:.2} us"));
+            }
+            let started = Instant::now();
+            let fraction = mc.bonded_fraction(&store);
+            let fraction_ms = started.elapsed().as_secs_f64() * 1e3;
+            eprintln!(
+                "N = {n}, cells {with_cells}: {}; bonded fraction {fraction:.3} in {fraction_ms:.2} ms",
+                costs.join(", ")
+            );
+        }
+    }
 }

@@ -83,21 +83,38 @@ fn orthonormal_basis(n: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-/// The side of the bonded region of a target a molecule is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
-    In,
-    Out,
-}
-
 impl MoleculeMc {
-    /// The `nth` molecule (in index order) on `side` of the bonded
-    /// region of `j`.
-    fn nth_on_side(&self, store: &MoleculeStore, j: usize, side: Side, nth: usize) -> usize {
-        (0..store.len())
-            .filter(|&k| k != j && (self.is_bonded(store, j, k) == (side == Side::In)))
-            .nth(nth)
-            .expect("the count of the side bounds `nth`")
+    /// Collect the molecules in the bonded region of `j` into
+    /// `self.partners`, in index order.
+    fn find_partners(&mut self, store: &MoleculeStore, j: usize) {
+        let mut partners = std::mem::take(&mut self.partners);
+        partners.clear();
+        self.for_each_candidate(store, store.cores()[j], |k| {
+            if k != j && self.is_bonded(store, j, k) {
+                partners.push(k);
+            }
+        });
+        partners.sort_unstable();
+        self.partners = partners;
+    }
+
+    /// The `nth` molecule (in index order) outside the bonded region of
+    /// the target `j` whose partners [`MoleculeMc::find_partners`]
+    /// collected: the `nth` index of `0..N` that is neither `j` nor a
+    /// partner.
+    fn nth_outside(&self, j: usize, nth: usize) -> usize {
+        let at = self.partners.partition_point(|&k| k < j);
+        let (below, above) = self.partners.split_at(at);
+        // Every skipped index at or below the candidate pushes it up by
+        // one; the skipped indices ascend.
+        let mut k = nth;
+        for &skipped in below.iter().chain([&j]).chain(above) {
+            if skipped > k {
+                break;
+            }
+            k += 1;
+        }
+        k
     }
 
     /// The bias factor `b_r b_n` of the core of `i` at the unit
@@ -106,10 +123,11 @@ impl MoleculeMc {
         self.bias.density_ratio(dot(u, n_j)) * self.bias.density_ratio(-dot(u, n_i))
     }
 
-    /// The target and the counts `(j, N_in, N_out)` of an AVBMC move;
-    /// `None` with fewer than two molecules.
+    /// The target and the counts `(j, N_in, N_out)` of an AVBMC move,
+    /// with the partners of `j` collected; `None` with fewer than two
+    /// molecules.
     fn target<R: RngExt + ?Sized>(
-        &self,
+        &mut self,
         store: &MoleculeStore,
         rng: &mut R,
     ) -> Option<(usize, usize, usize)> {
@@ -118,7 +136,8 @@ impl MoleculeMc {
             return None;
         }
         let j = select_int(rng, n);
-        let n_in = self.bonded_count(store, j);
+        self.find_partners(store, j);
+        let n_in = self.partners.len();
         Some((j, n_in, n - 1 - n_in))
     }
 
@@ -133,7 +152,7 @@ impl MoleculeMc {
             self.avbmc_in.record(false);
             return;
         }
-        let i = self.nth_on_side(store, j, Side::Out, select_int(rng, n_out));
+        let i = self.nth_outside(j, select_int(rng, n_out));
         let n_j = store.orientation(j);
         let u = self.bias.sample(n_j, rng);
         // U^(1/3) < 1 - 1e-11, so the core lands inside far beyond the
@@ -165,7 +184,7 @@ impl MoleculeMc {
             self.avbmc_out.record(false);
             return;
         }
-        let i = self.nth_on_side(store, j, Side::In, select_int(rng, n_in));
+        let i = self.partners[select_int(rng, n_in)];
         // The bias of the in-move that would put `i` back where it is.
         let r = store.core_displacement(i, j);
         let u = r.map(|x| x / norm2(r).sqrt());

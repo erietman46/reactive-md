@@ -34,12 +34,13 @@ impl MoleculeMc {
         bond: [f64; 3],
     ) -> f64 {
         let (cores, bonds, spacing) = (store.cores(), store.bonds(), store.spacing());
-        // The partners of `i`: every other molecule. A cell list of the
-        // cores replaces this range by the cells around `core`.
-        (0..i)
-            .chain(i + 1..store.len())
-            .map(|j| self.pair_energy((core, bond), (cores[j], bonds[j]), spacing))
-            .sum()
+        let mut energy = 0.0;
+        self.for_each_candidate(store, core, |j| {
+            if j != i {
+                energy += self.pair_energy((core, bond), (cores[j], bonds[j]), spacing);
+            }
+        });
+        energy
     }
 
     /// The energy in Kelvin of molecule `i` with all the others.

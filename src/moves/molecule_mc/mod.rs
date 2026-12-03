@@ -127,12 +127,21 @@
 //! history breaks detailed balance, so the caller adjusts during the
 //! equilibration only and freezes the steps for the production.
 //!
-//! **Cost.** The energy of a molecule is a brute-force loop over all
-//! others (`energy.rs`), the counts of AVBMC a loop over the cores: O(N)
-//! per move, no allocation. The partner loop is the place a cell list
-//! of the cores replaces.
+//! **Cost.** The partners of a molecule, for its energy (`energy.rs`)
+//! and for the bonded region of AVBMC, come from a cell list of the
+//! cores (`cells.rs`, cells of at least the cut-off and the bonded
+//! radius, updated at every accepted move): O(1) per move at a fixed
+//! density. A box where the 27 cells around a point would cover more
+//! than half of it (256 NO2 at `rho sigma^3 = 0.4`: 3 cells per axis)
+//! loops over all molecules instead, O(N) per move, which the cells
+//! reproduce up to the order of the energy sums (2048 NO2 there: 6
+//! cells per axis, a local move about 3 times faster than the loop). An
+//! AVBMC move collects the bonded partners of its target, in index
+//! order, in a buffer kept between the moves; the local moves allocate
+//! nothing.
 
 mod avbmc;
+mod cells;
 mod energy;
 mod local;
 #[cfg(test)]
@@ -145,7 +154,20 @@ use crate::potentials::{Anchor, NO2_SIGMA};
 use crate::random::uniform;
 use crate::system::{Fixed, fixed_distance2, min_edge};
 use avbmc::DirectionBias;
+use cells::CoreCells;
 use rand::RngExt;
+
+/// The default radius of the bonded region in units of the anchor
+/// `sigma`: the NO2 bond criterion `R < 0.70 sigma`.
+pub const BONDED_RADIUS_SIGMA: f64 = 0.70;
+
+/// The default concentration `kappa` of the orientation bias of the
+/// AVBMC in-move (see [`MoleculeMcSettings::no2`]).
+pub const CONCENTRATION: f64 = 100.0;
+
+/// The default acceptance the maximum displacement and angle adjust
+/// towards.
+pub const TARGET_ACCEPTANCE: f64 = 0.5;
 
 /// The settings of [`MoleculeMc`] that are not moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -172,9 +194,9 @@ impl MoleculeMcSettings {
     pub fn no2(temperature: f64) -> MoleculeMcSettings {
         MoleculeMcSettings {
             temperature,
-            bonded_radius: 0.70 * NO2_SIGMA,
-            concentration: 100.0,
-            target_acceptance: 0.5,
+            bonded_radius: BONDED_RADIUS_SIGMA * NO2_SIGMA,
+            concentration: CONCENTRATION,
+            target_acceptance: TARGET_ACCEPTANCE,
         }
     }
 }
@@ -211,6 +233,12 @@ pub struct MoleculeMc {
     target_acceptance: f64,
     /// The running potential energy in Kelvin.
     energy: f64,
+    /// The cell list of the cores; `None`: a box too small for it, where
+    /// every molecule is a candidate partner.
+    cells: Option<CoreCells>,
+    /// The molecules in the bonded region of the target of the AVBMC move
+    /// in progress, in index order.
+    partners: Vec<usize>,
     /// The translation: its step is the maximum displacement per axis
     /// in Angstrom.
     pub translation: TrialMove,
@@ -265,13 +293,15 @@ impl MoleculeMc {
             bias: DirectionBias::new(settings.concentration),
             target_acceptance: settings.target_acceptance,
             energy: 0.0,
+            cells: None,
+            partners: Vec::new(),
             translation: TrialMove::new(1.0, 0.5),
             rotation: TrialMove::new(1.0, 0.5),
             reorientation: TrialMove::new(0.25, 0.0),
             avbmc_in: TrialMove::new(0.25, 0.0),
             avbmc_out: TrialMove::new(0.25, 0.0),
         };
-        mc.reset_energy(store);
+        mc.refresh(store);
         Ok(mc)
     }
 
@@ -290,10 +320,26 @@ impl MoleculeMc {
         self.energy
     }
 
-    /// Set the running energy to the full recomputation for `store`
-    /// (after the store changed outside these moves).
-    pub fn reset_energy(&mut self, store: &MoleculeStore) {
+    /// Set the running energy to the full recomputation for `store` and
+    /// rebuild the cell list of its cores: the start, and after the store
+    /// changed outside these moves (a state put back).
+    pub fn refresh(&mut self, store: &MoleculeStore) {
         self.energy = self.total_energy(store);
+        let reach = self.kernel.cutoff().max(self.bonded_radius);
+        self.cells = CoreCells::new(store.length(), reach, store.cores());
+    }
+
+    /// Call `f` with every molecule of `store` whose core may lie within
+    /// the cut-off or the bonded radius of the lattice point `q`: those of
+    /// the cells around it, without cells all of them.
+    fn for_each_candidate(&self, store: &MoleculeStore, q: [Fixed; 3], f: impl FnMut(usize)) {
+        match &self.cells {
+            Some(cells) => {
+                debug_assert_eq!(cells.len(), store.len(), "the cells of another store");
+                cells.for_each_near(q, f);
+            }
+            None => (0..store.len()).for_each(f),
+        }
     }
 
     /// Every move with its weight.
@@ -389,9 +435,13 @@ impl MoleculeMc {
 
     /// The number of molecules in the bonded region of `j`.
     pub fn bonded_count(&self, store: &MoleculeStore, j: usize) -> usize {
-        (0..store.len())
-            .filter(|&k| k != j && self.is_bonded(store, j, k))
-            .count()
+        let mut count = 0;
+        self.for_each_candidate(store, store.cores()[j], |k| {
+            if k != j && self.is_bonded(store, j, k) {
+                count += 1;
+            }
+        });
+        count
     }
 
     /// The fraction of the molecules with at least one other in their
@@ -420,6 +470,9 @@ impl MoleculeMc {
         let accepted = accept(rng, ratio * boltzmann_factor(self.beta, old, new));
         if accepted {
             store.move_molecule(i, trial.core, trial.crossings, trial.bond);
+            if let Some(cells) = &mut self.cells {
+                cells.moved(i, trial.core);
+            }
             self.energy += new - old;
         }
         accepted

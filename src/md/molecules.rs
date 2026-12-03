@@ -20,7 +20,8 @@
 
 use crate::random::{standard_normal, uniform};
 use crate::system::{
-    Fixed, fixed_displacement, from_lattice, lattice_spacing, to_lattice, unwrap_position,
+    Fixed, drift_lattice, fixed_displacement, from_lattice, lattice_spacing, to_lattice,
+    unwrap_position,
 };
 use crate::units;
 use rand::RngExt;
@@ -307,6 +308,53 @@ impl MoleculeStore {
     /// of the patches.
     pub fn core_displacement(&self, i: usize, j: usize) -> [f64; 3] {
         fixed_displacement(self.cores[i], self.cores[j], self.spacing)
+    }
+
+    /// The lattice point of the Cartesian position `position` wrapped
+    /// into the box: where a Monte Carlo jump puts a core.
+    pub fn lattice_point(&self, position: [f64; 3]) -> [Fixed; 3] {
+        std::array::from_fn(|k| to_lattice(position[k], self.length[k]).0)
+    }
+
+    /// The core of molecule `i` moved by `d` Angstrom per axis, wrapped
+    /// by the integer overflow, and the box crossings of the move: a
+    /// trial displacement. The lattice rounding is ties to even, so `-d`
+    /// undoes `d` exactly and the proposal stays symmetric.
+    pub fn displaced_core(&self, i: usize, d: [f64; 3]) -> ([Fixed; 3], [isize; 3]) {
+        let mut core = self.cores[i];
+        let mut crossings = [0; 3];
+        for k in 0..3 {
+            let l = self.length[k];
+            drift_lattice(
+                &mut core[k],
+                &mut crossings[k],
+                d[k],
+                l,
+                1.0 / l,
+                1.0 / self.spacing[k],
+            );
+        }
+        (core, crossings)
+    }
+
+    /// Put molecule `i` at the lattice point `core`, adding `crossings`
+    /// to its image counts, with the bond vector `bond`: an accepted
+    /// Monte Carlo move. The velocities and multipliers are left alone
+    /// (a molecular dynamics run after Monte Carlo draws new
+    /// velocities); the forces are dropped, as by [`MoleculeStore::push`].
+    pub fn move_molecule(
+        &mut self,
+        i: usize,
+        core: [Fixed; 3],
+        crossings: [isize; 3],
+        bond: [f64; 3],
+    ) {
+        self.cores[i] = core;
+        for (image, k) in self.images[i].iter_mut().zip(crossings) {
+            *image += k;
+        }
+        self.bonds[i] = bond;
+        self.forces = SiteForces::default();
     }
 
     /// The core velocity of molecule `i` in Angstrom/fs.

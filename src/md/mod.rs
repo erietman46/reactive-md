@@ -14,7 +14,7 @@
 
 pub mod kinetic;
 #[cfg(test)]
-mod molecule_testing;
+pub(crate) mod molecule_testing;
 pub mod molecules;
 pub mod nve_verlet;
 pub mod nvt_svr;

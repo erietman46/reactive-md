@@ -450,9 +450,11 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
     }
     let molecules = r.column("clusters.production.csv", "molecules");
     assert_eq!(molecules[0], 256.0);
-    // 200 samples of 0.5 fs, from the first to the last.
+    // 200 samples, one per time step of the example (0.21402559 fs),
+    // from the first to the last.
     let time = r.column("cluster_events.production.csv", "time_fs");
-    assert_eq!(time, [99.5]);
+    assert_eq!(time.len(), 1);
+    assert!((time[0] - 199.0 * 0.214_025_59).abs() < 1e-6, "{time:?}");
 }
 
 /// The clusters of 1, 2, 3 and 4 or more of the cores `cores` in a

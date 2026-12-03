@@ -1,21 +1,21 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The shear viscosity of rigid NO2 molecules (the anchor dimerisation potential of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K from the Helfand moments of the molecular (centre-of-mass) pressure tensor: NVE molecular dynamics after an SVR equilibration, sampled every 4 time steps of 0.5 fs (order-n, 5 blocks of 10 elements: lags from 2 fs to 0.2 ns)",
+  "Description": "The shear viscosity of rigid NO2 molecules (the anchor dimerisation potential of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K from the Helfand moments of the molecular (centre-of-mass) pressure tensor: NVE molecular dynamics after an SVR equilibration, sampled every 9 time steps of 0.21402559 fs, the production step of runs/ (order-n, 5 blocks of 10 elements: lags from 1.9 fs to 0.19 ns); the NO2 site masses (PatchMass 2.913844 amu)",
   "Ensemble": "NVE",
   "ExternalTemperature": 300.0,
-  "NumberOfCycles": 400000,
-  "NumberOfEquilibrationCycles": 20000,
+  "NumberOfCycles": 934000,
+  "NumberOfEquilibrationCycles": 46700,
   "MolecularDynamics": {
-    "TimeStep": 0.5,
+    "TimeStep": 0.21402559,
     "EquilibrationThermostat": { "TimeConstant": 100.0 }
   },
   "Output": {
-    "PrintFrequency": 20000,
-    "EquilibrationSamples": { "Frequency": 100 },
-    "ProductionSamples": { "Frequency": 100 }
+    "PrintFrequency": 46700,
+    "EquilibrationSamples": { "Frequency": 234 },
+    "ProductionSamples": { "Frequency": 234 }
   },
   "Sampling": {
-    "Viscosity": { "Frequency": 4, "OrderNBlocks": 5, "OrderNBlockElements": 10 }
+    "Viscosity": { "Frequency": 9, "OrderNBlocks": 5, "OrderNBlockElements": 10 }
   },
   "Systems": [
     {
@@ -27,7 +27,7 @@
       "Name": "N",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "Sites": { "CorePatchDistance": 1.211275 },
+      "Sites": { "CorePatchDistance": 1.211275, "PatchMass": 2.913844 },
       "ForceField": {
         "Potential": "Anchor",
         "Tail": "ShiftedForce",

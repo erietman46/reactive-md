@@ -1,33 +1,33 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The self-diffusion of rigid NO2 molecules (the anchor dimerisation potential of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 0.5 fs",
+  "Description": "The self-diffusion of rigid NO2 molecules (the anchor dimerisation potential of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 0.21402559 fs, the production step of runs/; the NO2 site masses (PatchMass 2.913844 amu)",
   "Ensemble": "NVE",
   "ExternalTemperature": 300.0,
-  "NumberOfCycles": 400000,
-  "NumberOfEquilibrationCycles": 20000,
+  "NumberOfCycles": 934000,
+  "NumberOfEquilibrationCycles": 46700,
   "MolecularDynamics": {
-    "TimeStep": 0.5,
+    "TimeStep": 0.21402559,
     "EquilibrationThermostat": {
       "TimeConstant": 100.0
     }
   },
   "Output": {
-    "PrintFrequency": 20000,
+    "PrintFrequency": 46700,
     "EquilibrationSamples": {
-      "Frequency": 100
+      "Frequency": 234
     },
     "ProductionSamples": {
-      "Frequency": 100
+      "Frequency": 234
     }
   },
   "Sampling": {
     "Diffusion": {
-      "Frequency": 20,
+      "Frequency": 47,
       "OrderNBlocks": 5,
       "OrderNBlockElements": 10
     },
     "VelocityAutocorrelation": {
-      "Frequency": 4,
+      "Frequency": 9,
       "MaxLag": 5000,
       "OriginInterval": 50
     }
@@ -47,7 +47,8 @@
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
       "Sites": {
-        "CorePatchDistance": 1.211275
+        "CorePatchDistance": 1.211275,
+        "PatchMass": 2.913844
       },
       "ForceField": {
         "Potential": "Anchor",

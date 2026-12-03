@@ -153,9 +153,10 @@ a Monte Carlo equilibration.
 **`HybridMC` trajectory length.** Give the hybrid move `MaximumSteps`,
 so that each trial draws its length uniformly from `1..=MaximumSteps`.
 A fixed length (`FixedSteps`, or the default of 100 fixed steps) can
-fall on a near-period of a fast motion, such as the libration of the
-light patch, and bring the box back close to where it started: the
-chain stays correct but mixes poorly. The default stays at 100 fixed
+fall on a near-period of a fast motion, such as the vibration of a
+bonded dimer or the libration of the light patch, and bring the box
+back close to where it started: the chain stays correct but mixes
+poorly. The default stays at 100 fixed
 steps so that existing inputs keep their random stream; every campaign
 in `runs/` sets `MaximumSteps`.
 

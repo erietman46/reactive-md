@@ -415,8 +415,8 @@ pub fn check_running_state(ens: &Ensemble, tol: f64, what: &str) {
                 p.cn_old()
             );
             assert_eq!(
-                p.cn_new(),
-                p.cn_old(),
+                p.cn_new().to_bits(),
+                p.cn_old().to_bits(),
                 "{what}: a trial count was left over"
             );
         }

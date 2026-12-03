@@ -1,16 +1,15 @@
-//! The time origins and lags of the Kick lifetimes and diffusion: the
-//! order-n algorithm ([`OrderN`], logarithmic lags) or linear origins
-//! (every lag up to `MaxLag`, an origin every `OriginInterval` samples,
-//! as lionanalysis).
+//! The time origins and lags of the cluster lifetimes, displacements
+//! and dimer-fraction correlation: the order-n algorithm ([`OrderN`],
+//! logarithmic lags) or linear origins (every lag up to `MaxLag`, an
+//! origin every `OriginInterval` samples, as lionanalysis).
 
 use crate::sampling::emd::order_n::OrderN;
 use std::collections::VecDeque;
 
 crate::input::input_enum! {
-    /// The time origins and lags of `KickStates.Lifetime` and
-    /// `KickStates.Diffusion`.
+    /// The time origins and lags of the time correlations of `Clusters`.
     #[derive(Default)]
-    pub enum KickCorrelator {
+    pub enum CorrelatorKind {
         /// The order-n algorithm: logarithmic lags.
         #[default]
         OrderN = "OrderN",
@@ -30,6 +29,25 @@ pub enum Correlator<T> {
 }
 
 impl<T: Clone> Correlator<T> {
+    /// The correlator of `kind`: `OrderN` with `order_n_blocks` blocks of
+    /// `order_n_block_elements` elements, or `Linear` up to `max_lag`
+    /// samples with an origin every `origin_interval` samples.
+    pub fn new(
+        kind: CorrelatorKind,
+        order_n_blocks: usize,
+        order_n_block_elements: usize,
+        max_lag: usize,
+        origin_interval: usize,
+    ) -> Correlator<T> {
+        match kind {
+            CorrelatorKind::OrderN => Correlator::OrderN(
+                OrderN::new(order_n_blocks, order_n_block_elements),
+                order_n_block_elements,
+            ),
+            CorrelatorKind::Linear => Correlator::Linear(Linear::new(max_lag, origin_interval)),
+        }
+    }
+
     /// The number of bins.
     pub fn bins(&self) -> usize {
         match self {

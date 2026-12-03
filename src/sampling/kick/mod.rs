@@ -3,10 +3,10 @@
 //! every box by each method of `Methods` ([`states`]) and adds the counts
 //! to the `kick_states` table. With `Lifetime` or `Diffusion` the
 //! samples of box 1 also go to a [`Correlator`] for the lifetimes
-//! ([`lifetime`]) and the state-gated displacements ([`diffusion`]).
+//! ([`lifetime`]) and the state-gated displacements ([`Diffusion`]). The
+//! machinery that does not depend on the Kick potential lives in
+//! [`crate::sampling::clusters`].
 
-pub mod correlator;
-pub mod diffusion;
 pub mod lifetime;
 pub mod states;
 
@@ -16,12 +16,13 @@ use crate::io::table::Table;
 use crate::potentials::ForceField;
 use crate::sampling::Sampler;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
-use crate::sampling::emd::order_n::OrderN;
-use crate::system::{Ensemble, Fixed, System};
-use correlator::{Correlator, KickCorrelator, Linear};
-use diffusion::Diffusion;
+use crate::sampling::clusters::commitment::Commitment;
+use crate::sampling::clusters::correlator::Correlator;
+use crate::sampling::clusters::diffusion::Diffusion;
+use crate::sampling::clusters::states::{Criterion, Cutoffs, Snapshot, counts};
+use crate::system::{Ensemble, System};
 use lifetime::Lifetime;
-use states::{Cutoffs, NEITHER, Neighbors, coordination_counts, counts};
+use states::{Neighbors, coordination_counts};
 
 crate::input::input_enum! {
     /// How a particle is classified as a monomer or a dimer.
@@ -61,34 +62,37 @@ impl KickMethod {
             KickMethod::StableStates => Some("unassigned"),
         }
     }
+
+    /// The whole-particle criterion of the method (not Coordination).
+    fn criterion(self) -> Option<Criterion> {
+        match self {
+            KickMethod::Hard => Some(Criterion::Hard),
+            KickMethod::Coordination => None,
+            KickMethod::StableStates => Some(Criterion::StableStates),
+        }
+    }
 }
 
 /// The classification of box 1 at one sample: a time origin of the
 /// correlator, or the sample it is correlated with.
 #[derive(Debug, Clone)]
-pub struct Snapshot {
-    /// The sample (counted from 0 in the stage).
-    pub sample: usize,
-    /// Per method the label of every particle ([`Neighbors::labels`]).
-    pub labels: Vec<Vec<u32>>,
+pub struct KickSnapshot {
+    /// Per method the label of every particle ([`Neighbors::labels`])
+    /// and the lattice points and image counts.
+    pub states: Snapshot,
     /// Per particle the switch of its strongest neighbor (Coordination).
     pub weights: Vec<f64>,
-    /// The lattice points and image counts
-    /// ([`crate::system::ParticleStore::save_positions_images`]).
-    pub lattice: Vec<([Fixed; 3], [isize; 3])>,
 }
 
 /// The time evolution of box 1 (molecular dynamics).
 struct Dynamics {
-    correlator: Correlator<Snapshot>,
+    correlator: Correlator<KickSnapshot>,
     /// The time between two samples in fs.
     interval: f64,
     samples: usize,
-    /// Per method and particle: the committed label (StableStates keeps
-    /// the last stable state through the unassigned window) and the
-    /// sample at which it last changed.
-    committed: Vec<Vec<u32>>,
-    since: Vec<Vec<usize>>,
+    /// Per method the committed states (StableStates keeps the last
+    /// stable state through the unassigned window).
+    commitments: Vec<Commitment>,
     lifetime: Option<Lifetime>,
     diffusion: Option<Diffusion>,
     switch: Option<CoordinationPenalty>,
@@ -119,28 +123,35 @@ impl KickStates {
         };
         let len = 1 + 3 * input.methods.len();
         let dynamics = input.time_correlations().then(|| {
-            let correlator = match input.correlator {
-                KickCorrelator::OrderN => Correlator::OrderN(
-                    OrderN::new(input.order_n_blocks, input.order_n_block_elements),
-                    input.order_n_block_elements,
-                ),
-                KickCorrelator::Linear => {
-                    Correlator::Linear(Linear::new(input.max_lag, input.origin_interval))
-                }
-            };
-            let (n, methods) = (ens.systems[0].npart(), input.methods.len());
+            let correlator = Correlator::new(
+                input.correlator,
+                input.order_n_blocks,
+                input.order_n_block_elements,
+                input.max_lag,
+                input.origin_interval,
+            );
+            let n = ens.systems[0].npart();
+            let criteria = input
+                .methods
+                .iter()
+                .enumerate()
+                .filter_map(|(k, m)| m.criterion().map(|c| (k, c)))
+                .collect();
             Dynamics {
                 lifetime: input
                     .lifetime
                     .then(|| Lifetime::new(&input.methods, correlator.bins())),
                 diffusion: input
                     .diffusion
-                    .then(|| Diffusion::new(&input.methods, correlator.bins())),
+                    .then(|| Diffusion::new(criteria, correlator.bins())),
                 correlator,
                 interval: interval.expect("validation: time correlations need molecular dynamics"),
                 samples: 0,
-                committed: vec![vec![NEITHER; n]; methods],
-                since: vec![vec![0; n]; methods],
+                commitments: input
+                    .methods
+                    .iter()
+                    .map(|&m| Commitment::new(n, m == KickMethod::StableStates))
+                    .collect(),
                 switch: ens.systems[0].coordination,
             }
         });
@@ -191,37 +202,27 @@ impl Dynamics {
     /// Correlate box 1, `sys`, with its walk `nb` and per method its
     /// `labels`, with the stored time origins, after updating the
     /// committed states.
-    fn sample(
-        &mut self,
-        sys: &System,
-        nb: &Neighbors,
-        labels: Vec<Vec<u32>>,
-        methods: &[KickMethod],
-    ) {
+    fn sample(&mut self, sys: &System, nb: &Neighbors, labels: Vec<Vec<u32>>) {
         assert_eq!(
             sys.npart(),
-            self.since[0].len(),
+            self.commitments[0].committed().len(),
             "KickStates time correlations require a constant particle count"
         );
-        let now = Snapshot {
-            sample: self.samples,
-            labels,
+        let now = KickSnapshot {
+            states: Snapshot {
+                sample: self.samples,
+                labels,
+                lattice: sys.particles.save_positions_images(),
+            },
             weights: nb.strongest.iter().map(|s| s.1).collect(),
-            lattice: sys.particles.save_positions_images(),
         };
-        for (k, m) in methods.iter().enumerate() {
-            let stable = *m == KickMethod::StableStates;
-            for (i, &label) in now.labels[k].iter().enumerate() {
-                if !(stable && label == NEITHER) && label != self.committed[k][i] {
-                    self.committed[k][i] = label;
-                    self.since[k][i] = self.samples;
-                }
-            }
+        for (commitment, labels) in self.commitments.iter_mut().zip(&now.states.labels) {
+            commitment.update(labels, self.samples);
         }
         let spacing = sys.particles.spacing();
         let Dynamics {
             correlator,
-            since,
+            commitments,
             lifetime,
             diffusion,
             switch,
@@ -229,10 +230,10 @@ impl Dynamics {
         } = self;
         correlator.sample(&now, |bin, origin| {
             if let Some(lifetime) = lifetime {
-                lifetime.add(bin, origin, &now, since, *switch, spacing);
+                lifetime.add(bin, origin, &now, commitments, *switch, spacing);
             }
             if let Some(diffusion) = diffusion {
-                diffusion.add(bin, origin, &now, since, spacing);
+                diffusion.add(bin, &origin.states, &now.states, commitments, spacing);
             }
         });
         self.samples += 1;
@@ -258,7 +259,7 @@ impl Sampler for KickStates {
             }
             self.blocks[b].add(&values);
             if let Some(dynamics) = self.dynamics.as_mut().filter(|_| b == 0) {
-                dynamics.sample(sys, &nb, labels, &self.methods);
+                dynamics.sample(sys, &nb, labels);
             }
         }
     }

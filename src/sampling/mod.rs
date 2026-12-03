@@ -2,8 +2,8 @@
 //! Monte Carlo and molecular dynamics alike, since they only look at the
 //! configuration; [`mc`] holds those of Monte Carlo runs only, [`nemd`]
 //! and [`emd`] the non-equilibrium and equilibrium molecular dynamics
-//! methods, [`kick`] the monomer and dimer samplers of the Kick
-//! potentials. Every sampler is built at the start of its stage and is a
+//! methods, [`clusters`] the bonded clusters of any potential, [`kick`]
+//! the monomer and dimer samplers of the Kick potentials. Every sampler is built at the start of its stage and is a
 //! [`Sampler`]: `sample` once every `Frequency` cycles of its stage (its
 //! block of `Sampling`, default every cycle), `tables` at the end - a
 //! `mean` and a `std` row per box (averages, Widom: the block averages
@@ -20,6 +20,7 @@
 //! | [`DensityHistogram`] | `DensityHistogram` | `density_histogram` | `sample.f` |
 //! | [`Diffusion`]      | `Diffusion` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
 //! | [`KickStates`]     | `KickStates` (Kick potentials) | `kick_states` | lionanalysis |
+//! | [`Clusters`]       | `Clusters`       | `clusters`, `cluster_bond_lengths` | lionanalysis |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -28,6 +29,7 @@
 
 pub mod averages;
 pub mod blocks;
+pub mod clusters;
 pub mod emd;
 pub mod kick;
 pub mod mc;
@@ -36,6 +38,7 @@ pub mod radial;
 pub mod widom;
 
 pub use averages::Averages;
+pub use clusters::Clusters;
 pub use emd::Diffusion;
 pub use kick::KickStates;
 pub use mc::DensityHistogram;
@@ -153,6 +156,14 @@ impl Samplers {
                     .time_correlations()
                     .then(|| dt() * states.frequency as f64);
                 Box::new(KickStates::new(ens, states, interval))
+            });
+        }
+        if let Some(clusters) = &sampling.clusters {
+            add(Some(clusters.frequency), &|| {
+                let interval = clusters
+                    .time_correlations()
+                    .then(|| dt() * clusters.frequency as f64);
+                Box::new(Clusters::new(ens, clusters, interval))
             });
         }
         Samplers { stage, samplers }

@@ -1,75 +1,72 @@
 //! The mean squared displacements of the monomers and of the dimer
 //! centres of mass of box 1, counted only while they stay in their state
-//! (the `kick_diffusion` table, `kick-dimer-sampling.md`; lionanalysis
+//! (the `cluster_diffusion` table, `cluster-sampling.md`; lionanalysis
 //! `TMSD` with `OldMemberEscape1 0 0 0 UR` and `NewMemberEscape1 -1 0 -1
-//! UR`). A particle in its state at the time origin contributes to a lag
-//! while its (committed) state has not changed since; afterwards it drops
+//! UR`). A molecule in its state at the time origin contributes to a lag
+//! while its committed state has not changed since; afterwards it drops
 //! out of that origin.
 
-use super::states::{MONOMER, NEITHER};
-use super::{KickMethod, Snapshot};
+use super::commitment::Commitment;
+use super::states::{Criterion, MONOMER, NEITHER, Snapshot};
 use crate::io::table::Table;
 use crate::system::{Fixed, norm2};
+
+/// The lattice point and image counts of one molecule.
+type LatticeImage = ([Fixed; 3], [isize; 3]);
 
 /// The unwrapped lattice point of a lattice point and its image counts:
 /// the image count above the `Fixed::BITS` bits of the lattice point, so
 /// the difference of two is exact over any number of box crossings.
-fn unwrapped((q, image): ([Fixed; 3], [isize; 3])) -> [i128; 3] {
+fn unwrapped((q, image): LatticeImage) -> [i128; 3] {
     std::array::from_fn(|k| ((image[k] as i128) << Fixed::BITS) + q[k] as i128)
+}
+
+/// Twice the centre of mass of the dimer of `i` and `p` in lattice units:
+/// `2 u_i` plus the minimum image of the bond, whole across the boundary.
+fn doubled_centre(lattice: &[LatticeImage], i: usize, p: usize) -> [i128; 3] {
+    let u = unwrapped(lattice[i]);
+    let bond = |k: usize| lattice[p].0[k].wrapping_sub(lattice[i].0[k]) as isize as i128;
+    std::array::from_fn(|k| 2 * u[k] + bond(k))
 }
 
 /// The sums of the state-gated displacements per bin of the correlator.
 pub struct Diffusion {
-    /// The methods with whole-particle states (Hard, StableStates) and
-    /// their index in `Methods`.
-    methods: Vec<(usize, KickMethod)>,
-    /// Per bin, per method: the summed squared displacements and the
+    /// The criteria and the index of their labels in a [`Snapshot`].
+    criteria: Vec<(usize, Criterion)>,
+    /// Per bin, per criterion: the summed squared displacements and the
     /// contributions of the monomers, then of the dimers.
     sums: Vec<Vec<[f64; 4]>>,
 }
 
 impl Diffusion {
-    /// The displacements of the Hard and StableStates methods of
-    /// `methods` over `bins` bins.
-    pub fn new(methods: &[KickMethod], bins: usize) -> Diffusion {
-        let methods: Vec<(usize, KickMethod)> = methods
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, m)| *m != KickMethod::Coordination)
-            .collect();
+    /// The displacements by `criteria` (with the index of their labels
+    /// and commitments) over `bins` bins.
+    pub fn new(criteria: Vec<(usize, Criterion)>, bins: usize) -> Diffusion {
         Diffusion {
-            sums: vec![vec![[0.0; 4]; methods.len()]; bins],
-            methods,
+            sums: vec![vec![[0.0; 4]; criteria.len()]; bins],
+            criteria,
         }
     }
 
     /// Correlate the time origin `origin` with the current sample `now`
-    /// into `bin` (lattice spacing `spacing`); `since` holds per method
-    /// the sample at which every particle's (committed) state last
-    /// changed. The displacements are differences of unwrapped lattice
-    /// points, exact until the one conversion to Angstrom.
+    /// into `bin` (lattice spacing `spacing`); `commitments` hold per
+    /// criterion the sample at which every molecule's committed state
+    /// last changed. The displacements are differences of unwrapped
+    /// lattice points, exact until the one conversion to Angstrom.
     pub fn add(
         &mut self,
         bin: usize,
         origin: &Snapshot,
         now: &Snapshot,
-        since: &[Vec<usize>],
+        commitments: &[Commitment],
         spacing: [f64; 3],
     ) {
         let t0 = origin.sample;
-        // Twice the centre of mass of the dimer of `i` and `p` in lattice
-        // units: `2 u_i` plus the minimum image of the bond, whole across the
-        // boundary.
-        let com2 = |l: &[([Fixed; 3], [isize; 3])], i: usize, p: usize| -> [i128; 3] {
-            let u = unwrapped(l[i]);
-            std::array::from_fn(|k| 2 * u[k] + (l[p].0[k].wrapping_sub(l[i].0[k]) as isize) as i128)
-        };
         let angstrom = |a: [i128; 3], b: [i128; 3], scale: f64| -> [f64; 3] {
             std::array::from_fn(|k| (a[k] - b[k]) as f64 * scale * spacing[k])
         };
-        for (sums, &(k, _)) in self.sums[bin].iter_mut().zip(&self.methods) {
-            let since = &since[k];
+        for (sums, &(k, _)) in self.sums[bin].iter_mut().zip(&self.criteria) {
+            let since = commitments[k].since();
             for (i, &label) in origin.labels[k].iter().enumerate() {
                 if since[i] > t0 {
                     continue;
@@ -80,7 +77,8 @@ impl Diffusion {
                     sums[1] += 1.0;
                 } else if label < NEITHER && label as usize > i && since[label as usize] <= t0 {
                     let p = label as usize;
-                    let (a, b) = (com2(&now.lattice, i, p), com2(&origin.lattice, i, p));
+                    let a = doubled_centre(&now.lattice, i, p);
+                    let b = doubled_centre(&origin.lattice, i, p);
                     sums[2] += norm2(angstrom(a, b, 0.5));
                     sums[3] += 1.0;
                 }
@@ -90,13 +88,13 @@ impl Diffusion {
 
     /// One row per lag `(bin, lag, correlations)` of `lags`: `time_fs`
     /// (`interval` fs per sample), `correlations` (the time origins), then
-    /// per method `<method>_msd_monomer_A2` (NaN without a contribution),
-    /// `<method>_monomers` (the contributions per time origin) and the
-    /// same for the dimers.
+    /// per criterion `<criterion>_msd_monomer_A2` (NaN without a
+    /// contribution), `<criterion>_monomers` (the contributions per time
+    /// origin) and the same for the dimers.
     pub fn table(&self, lags: &[(usize, usize, f64)], interval: f64) -> Table {
         let mut names = vec!["time_fs".to_string(), "correlations".to_string()];
-        for (_, m) in &self.methods {
-            let p = m.prefix();
+        for (_, criterion) in &self.criteria {
+            let p = criterion.prefix();
             for state in ["monomer", "dimer"] {
                 names.push(format!("{p}_msd_{state}_A2"));
                 names.push(format!("{p}_{state}s"));

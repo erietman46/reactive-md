@@ -70,6 +70,7 @@ use crate::neighbors::MD_SKIN;
 use crate::potentials::Anchor;
 use crate::random::Generator;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
+use crate::sampling::clusters::contacts::ContactSpec;
 use crate::sampling::clusters::sites::MoleculeCores;
 use crate::sampling::{
     Clusters, Diffusion, Every, ThermalConductivity, VelocityAutocorrelation, Viscosity,
@@ -689,13 +690,16 @@ pub(super) fn stage_index(stage: Stage) -> usize {
     }
 }
 
-/// The clusters sampler of `stage` on `molecules` molecules
-/// (`Sampling.Clusters`): none without the block, or when the stage is
+/// The clusters sampler of `stage` on `molecules` molecules of the
+/// anchor potential `potential` (`Sampling.Clusters`, with the patch
+/// contacts when asked): none without the block, or when the stage is
 /// shorter than its frequency (as `crate::sampling::Samplers` decides).
-fn stage_clusters(
+/// Monte Carlo runs it too, without time correlations (validation).
+pub(super) fn stage_clusters(
     input: &SimulationInput,
     stage: Stage,
     molecules: usize,
+    potential: &Anchor,
 ) -> Option<Every<Clusters>> {
     let cycles = match stage {
         Stage::Equilibration => input.number_of_equilibration_cycles,
@@ -709,8 +713,43 @@ fn stage_clusters(
     let interval = clusters
         .time_correlations()
         .then(|| stage.time_step(input.md()) * frequency as f64);
-    let sampler = Clusters::for_boxes(clusters, 1, molecules, interval);
+    let spec = ContactSpec::of(potential, clusters.bond_cutoff);
+    let sampler =
+        Clusters::for_boxes(clusters, 1, molecules, interval).with_patch_contacts(clusters, spec);
     Some(Every::new(sampler, frequency))
+}
+
+/// The clusters tables of both stages by path `<stage>/<name>`, each
+/// only when its stage sampled.
+pub(super) fn cluster_tables(clusters: &[Option<Every<Clusters>>; 2]) -> Vec<(String, Table)> {
+    let mut tables = Vec::new();
+    for s in [Stage::Equilibration, Stage::Production] {
+        let sampled = clusters[stage_index(s)].as_ref().and_then(Every::sampled);
+        if let Some(clusters) = sampled {
+            let named = clusters.stage_tables().into_iter();
+            tables.extend(named.map(|(name, table)| (s.path(name), table)));
+        }
+    }
+    tables
+}
+
+/// Write the snapshots of the clusters of 3 or more molecules of each
+/// stage (`Clusters.ClusterSnapshots`) to `cluster_snapshots.<stage>.xyz`
+/// in the run directory, when the stage kept any.
+///
+/// # Panics
+///
+/// On an I/O error.
+pub(super) fn write_cluster_snapshots(clusters: &[Option<Every<Clusters>>; 2]) {
+    for s in [Stage::Equilibration, Stage::Production] {
+        let sampled = clusters[stage_index(s)].as_ref().and_then(Every::sampled);
+        let Some(frames) = sampled.map(Clusters::snapshots).filter(|f| !f.is_empty()) else {
+            continue;
+        };
+        let path = format!("cluster_snapshots.{}.xyz", s.name());
+        std::fs::write(&path, frames.concat())
+            .unwrap_or_else(|e| panic!("Error {path} !!! Cannot write it: {e}"));
+    }
 }
 
 /// The `samples` table of each stage: the cycle and [`QUANTITIES`].
@@ -906,12 +945,8 @@ impl MolecularRun<'_> {
                 let named = sampler.tables().into_iter();
                 tables.extend(named.map(|(name, table)| (s.path(name), table)));
             }
-            let clusters = self.clusters[stage_index(s)].as_ref();
-            if let Some(clusters) = clusters.and_then(Every::sampled) {
-                let named = clusters.stage_tables().into_iter();
-                tables.extend(named.map(|(name, table)| (s.path(name), table)));
-            }
         }
+        tables.extend(cluster_tables(&self.clusters));
         tables
     }
 
@@ -925,6 +960,7 @@ impl MolecularRun<'_> {
         let tables = self.end_tables();
         let state = &self.state;
         self.output.finish(state, &tables, end);
+        write_cluster_snapshots(&self.clusters);
         write_final_coordinates(state, &input.output.final_coordinate_file);
 
         if let Some(line) = self.block.finish(stage_cycle) {
@@ -1060,8 +1096,18 @@ pub fn run(
             ),
         ],
         clusters: [
-            stage_clusters(input, Stage::Equilibration, state.store.len()),
-            stage_clusters(input, Stage::Production, state.store.len()),
+            stage_clusters(
+                input,
+                Stage::Equilibration,
+                state.store.len(),
+                &molecules.potential,
+            ),
+            stage_clusters(
+                input,
+                Stage::Production,
+                state.store.len(),
+                &molecules.potential,
+            ),
         ],
         block: report::BlockAverages::of_names(
             BLOCK_QUANTITIES

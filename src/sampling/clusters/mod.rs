@@ -11,6 +11,12 @@
 //! molecules of a molecular run ([`sites::MoleculeCores`], which
 //! `crate::simulation::molecular` hands to [`Clusters::sample_box`]).
 //!
+//! With `PatchContacts` (rigid molecules) every bond of box 1 is also
+//! classed by its patch distance and pair energy ([`contacts`]): the
+//! trimer check of whether a cluster of 3 or more is chemically bonded or
+//! a radial false positive. These, the counts and the bond lengths are
+//! static and sample Monte Carlo and molecular dynamics alike.
+//!
 //! In molecular dynamics the samples of box 1 can also go to a
 //! [`Correlator`]: the dimer lifetimes ([`lifetime`]) and the
 //! association and dissociation events ([`commitment`]) with
@@ -20,6 +26,7 @@
 
 pub mod bond_lengths;
 pub mod commitment;
+pub mod contacts;
 pub mod correlator;
 pub mod diffusion;
 pub mod fraction;
@@ -36,6 +43,7 @@ use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::system::Ensemble;
 use bond_lengths::BondLengths;
 use commitment::{Commitment, Events};
+use contacts::{ContactSpec, PatchContacts};
 use correlator::Correlator;
 use diffusion::Diffusion;
 use fraction::FractionCorrelation;
@@ -220,6 +228,8 @@ pub struct Clusters {
     values: Vec<f64>,
     /// Box 1.
     bond_lengths: BondLengths,
+    /// Box 1, rigid molecules: the patch contacts of the bonds.
+    contacts: Option<PatchContacts>,
     dynamics: Option<Dynamics>,
 }
 
@@ -260,8 +270,25 @@ impl Clusters {
             blocks: (0..nbox).map(|_| Blocks::new(len)).collect(),
             values: vec![0.0; len],
             bond_lengths: BondLengths::new(cutoffs.bond, input.bond_length_bins),
+            contacts: None,
             dynamics,
         }
+    }
+
+    /// This sampler with the patch contacts of the bonds of box 1 when
+    /// `input` asks for them (`PatchContacts`), classed by `spec`; the
+    /// sites sampled must then be rigid molecules.
+    #[must_use]
+    pub fn with_patch_contacts(mut self, input: &ClustersInput, spec: ContactSpec) -> Clusters {
+        if input.patch_contacts {
+            self.contacts = Some(PatchContacts::new(
+                spec,
+                self.max_size,
+                input.bond_length_bins,
+                input.cluster_snapshots,
+            ));
+        }
+        self
     }
 
     /// Add the counts of the graph of box `b`, `n` molecules, to its
@@ -319,22 +346,36 @@ impl Clusters {
         let lengths = (b == 0).then_some(&mut self.bond_lengths);
         self.graph.build(sites, lengths);
         let fraction = self.record_counts(b, sites.molecules());
+        if let Some(contacts) = self.contacts.as_mut().filter(|_| b == 0) {
+            contacts.sample(sites, &mut self.graph);
+        }
         if let Some(dynamics) = self.dynamics.as_mut().filter(|_| b == 0) {
             dynamics.sample(sites, &self.graph, fraction);
         }
     }
 
-    /// Every table of the sampler: `clusters`, `cluster_bond_lengths` and
-    /// those of the time correlations that are on.
+    /// Every table of the sampler: `clusters`, `cluster_bond_lengths`,
+    /// those of the patch contacts and those of the time correlations
+    /// that are on.
     pub fn stage_tables(&self) -> Vec<(&'static str, Table)> {
         let mut tables = vec![
             ("clusters", self.table()),
             ("cluster_bond_lengths", self.bond_lengths.table()),
         ];
+        if let Some(contacts) = &self.contacts {
+            tables.extend(contacts.tables());
+        }
         if let Some(dynamics) = &self.dynamics {
             tables.extend(dynamics.tables());
         }
         tables
+    }
+
+    /// The extended-XYZ frames of the first clusters of 3 or more
+    /// molecules of box 1 (`ClusterSnapshots`; none without the patch
+    /// contacts).
+    pub fn snapshots(&self) -> &[String] {
+        self.contacts.as_ref().map_or(&[], PatchContacts::snapshots)
     }
 }
 

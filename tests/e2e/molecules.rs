@@ -560,3 +560,87 @@ fn rigid_molecules_sample_their_diffusion_and_thermal_conductivity() {
         "running conductivity {lambda} W/m/K"
     );
 }
+
+#[test]
+fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
+    // The Monte Carlo example with a bond cut-off at the first shell of
+    // the cores (clusters of every size), a clusters sample and a
+    // trajectory frame every 10 cycles, and the patch contacts.
+    let cutoff = 4.2;
+    let r = run(
+        "molecules_mc_clusters",
+        &no2_mc(
+            &json!({ "NumberOfEquilibrationCycles": 20, "NumberOfCycles": 100,
+            "Output": { "Trajectory": { "Frequency": 10 } },
+            "Sampling": { "Clusters": { "Frequency": 10, "BondCutoff": cutoff,
+                "PatchContacts": true, "ClusterSnapshots": 3 } } }),
+        ),
+    );
+    let h5 = r.h5();
+    let read = |name: &str| {
+        h5.dataset(&format!("production/trajectory/box1/{name}"))
+            .unwrap()
+            .read_f64()
+            .unwrap()
+    };
+    let (x, y, z, length) = (read("x_A"), read("y_A"), read("z_A"), read("box_x_A"));
+    assert_eq!(length.len(), 10, "frames");
+    let mut mean = [0.0; 4];
+    for (frame, &length) in length.iter().enumerate() {
+        let cores: Vec<[f64; 3]> = (frame * 512..frame * 512 + 256)
+            .map(|i| [x[i], y[i], z[i]])
+            .collect();
+        let sizes = brute_force_sizes(&cores, length, cutoff);
+        for (m, s) in mean.iter_mut().zip(sizes) {
+            *m += s / 10.0;
+        }
+    }
+    assert!(mean[3] > 0.0, "{mean:?}");
+    for (k, &want) in mean.iter().enumerate() {
+        let name = if k < 3 {
+            format!("clusters_of_{}", k + 1)
+        } else {
+            "clusters_of_4_or_more".to_string()
+        };
+        let column = h5.dataset(&format!("production/clusters/{name}")).unwrap();
+        let got = column.read_f64().unwrap()[0];
+        assert!((got - want).abs() < 1e-12, "{name}: {got} vs {want}");
+    }
+    // The bonds of the contacts table are those of the clusters table.
+    let bonds = r.column("clusters.production.csv", "bonds")[0];
+    let classed: f64 = r
+        .column("cluster_contacts.production.csv", "bonds_per_sample")
+        .iter()
+        .sum();
+    assert!((classed - bonds).abs() < 1e-9, "{classed} vs {bonds}");
+    for table in [
+        "cluster_chemical_bonds",
+        "cluster_patch_distances",
+        "cluster_bond_energies",
+    ] {
+        assert!(r.exists(&format!("{table}.production.csv")), "{table}");
+    }
+    // Three clusters of 3 or more kept per stage, 6 or more sites each.
+    let frames = std::fs::read_to_string(r.dir.join("cluster_snapshots.production.xyz")).unwrap();
+    let counts: Vec<usize> = frames
+        .lines()
+        .filter(|l| !l.contains(' '))
+        .map(|l| l.parse().unwrap())
+        .collect();
+    assert_eq!(counts.len(), 3, "{frames}");
+    assert!(counts.iter().all(|&n| n >= 6), "{counts:?}");
+}
+
+#[test]
+fn monte_carlo_refuses_the_time_correlations_of_the_clusters() {
+    let mut input = no2_mc(&json!({}));
+    merge(
+        &mut input,
+        &json!({ "Sampling": { "Clusters": { "Lifetime": true } } }),
+    );
+    let stderr = run_failing("molecules_mc_lifetime", &input.to_string(), &[]);
+    assert!(
+        stderr.contains("Error Clusters.Lifetime !!! Needs molecular dynamics: a time correlation"),
+        "{stderr}"
+    );
+}

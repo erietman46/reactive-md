@@ -398,6 +398,8 @@ const MONOMER_CUTOFF_RATIO: f64 = 1.2;
 /// The clusters sampler (`cluster-sampling.md`).
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
+// The parts of the sampler are switched on by plain flags.
+#[allow(clippy::struct_excessive_bools)]
 pub struct ClustersInput {
     /// One sample every this many cycles of each stage. Default 1.
     #[serde(default = "one")]
@@ -423,6 +425,17 @@ pub struct ClustersInput {
     /// (Angstrom) is a stable monomer. Default 1.2 `BondCutoff`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monomer_cutoff: Option<f64>,
+    /// Rigid molecules: class every bond of box 1 by its patch distance
+    /// and pair energy (the trimer check: the `cluster_contacts`,
+    /// `cluster_chemical_bonds`, `cluster_patch_distances` and
+    /// `cluster_bond_energies` tables). Default false.
+    #[serde(default)]
+    pub patch_contacts: bool,
+    /// With `PatchContacts`: write the first this many clusters of 3 or
+    /// more molecules of box 1 of each stage, with their bonds, to
+    /// `cluster_snapshots.<stage>.xyz` (extended XYZ). Default 0.
+    #[serde(default)]
+    pub cluster_snapshots: usize,
     /// The dimer lifetime correlation functions of box 1 (the
     /// `cluster_lifetime` table) and its association and dissociation
     /// events (the `cluster_events` table); molecular dynamics only.
@@ -491,8 +504,13 @@ impl ClustersInput {
             ("FractionCorrelation", self.fraction_correlation),
         ] {
             if on && !md {
-                return Err(format!("Error Clusters.{key} !!! Needs molecular dynamics"));
+                return Err(format!(
+                    "Error Clusters.{key} !!! Needs molecular dynamics: a time correlation, and Monte Carlo has no time (the cluster counts, the bond lengths and the patch contacts do sample Monte Carlo)"
+                ));
             }
+        }
+        if self.cluster_snapshots > 0 && !self.patch_contacts {
+            return Err("Error Clusters.ClusterSnapshots !!! Needs PatchContacts".to_string());
         }
         if self.time_correlations() {
             at_least("Clusters.OrderNBlocks", self.order_n_blocks, 1)?;
@@ -1573,6 +1591,17 @@ impl SimulationInput {
     /// of the cores.
     fn validate_sites(&self) -> Result<(), String> {
         if !self.has_sites() {
+            if self
+                .sampling
+                .clusters
+                .as_ref()
+                .is_some_and(|c| c.patch_contacts)
+            {
+                return Err(
+                    "Error Clusters.PatchContacts !!! Needs rigid molecules (Sites): point particles have no patches"
+                        .to_string(),
+                );
+            }
             return match self.systems.iter().find_map(SystemInput::molecule_move) {
                 Some(key) => Err(format!("Error {key} !!! Needs rigid molecules (Sites)")),
                 None => Ok(()),

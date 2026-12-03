@@ -256,6 +256,13 @@
           "default": 100,
           "minimum": 0
         },
+        "ClusterSnapshots": {
+          "description": "With `PatchContacts`: write the first this many clusters of 3 or\nmore molecules of box 1 of each stage, with their bonds, to\n`cluster_snapshots.<stage>.xyz` (extended XYZ). Default 0.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
         "Correlator": {
           "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
           "$ref": "#/$defs/CorrelatorKind",
@@ -333,6 +340,11 @@
           "format": "uint",
           "default": 10,
           "minimum": 0
+        },
+        "PatchContacts": {
+          "description": "Rigid molecules: class every bond of box 1 by its patch distance\nand pair energy (the trimer check: the `cluster_contacts`,\n`cluster_chemical_bonds`, `cluster_patch_distances` and\n`cluster_bond_energies` tables). Default false.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

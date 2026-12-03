@@ -177,7 +177,9 @@ pub struct Anchor {
     a: f64,
     /// `r_c^2`.
     rc2: f64,
-    /// `max(s_hi, z_hi)^2`: at and beyond it the pair is plain LJ.
+    /// `max(s_hi, z_hi)` and its square: at and beyond it the pair is
+    /// plain LJ.
+    smax: f64,
     smax2: f64,
     /// `4 epsilon sigma^12` and `4 epsilon sigma^6`.
     lj12: f64,
@@ -193,6 +195,8 @@ pub struct Anchor {
     epsilon_minus_delta: f64,
     z_lo: f64,
     inv_z_width: f64,
+    /// `z_hi`: below it the depth has switched towards `delta`.
+    z_hi: f64,
     /// The tail: `r_c`, the energy shift `U_LJ(r_c)` (0 when truncated)
     /// and the shifted-force slope `U_LJ'(r_c)` (0 unless shifted-force).
     rc: f64,
@@ -299,6 +303,7 @@ impl Anchor {
         let mut kernel = Anchor {
             a: p.a,
             rc2: p.cutoff * p.cutoff,
+            smax,
             smax2: smax * smax,
             lj12: 4.0 * p.epsilon * sigma6 * sigma6,
             lj6: 4.0 * p.epsilon * sigma6,
@@ -310,6 +315,7 @@ impl Anchor {
             epsilon_minus_delta: p.epsilon - p.delta,
             z_lo: p.z_lo,
             inv_z_width: 1.0 / (p.z_hi - p.z_lo),
+            z_hi: p.z_hi,
             rc: p.cutoff,
             energy_shift: 0.0,
             force_shift: 0.0,
@@ -354,6 +360,27 @@ impl Anchor {
     /// The tail treatment.
     pub fn tail(&self) -> AnchorTail {
         self.tail
+    }
+
+    /// The patch distance `z_hi` in Angstrom below which the depth of the
+    /// pair has switched from `epsilon` towards the bond depth `delta`:
+    /// the patches are in chemical contact.
+    pub fn depth_switch_end(&self) -> f64 {
+        self.z_hi
+    }
+
+    /// The patch distance `max(s_hi, z_hi)` in Angstrom at and beyond
+    /// which the pair is plain Lennard-Jones: the patches no longer act.
+    pub fn patch_reach(&self) -> f64 {
+        self.smax
+    }
+
+    /// The pair energy in Kelvin of the bonded minimum: the patches
+    /// together (`s = 0`) and the cores at `2^(1/6) k0`, the minimum of
+    /// the well of size `k0` and depth `delta` (tail included).
+    pub fn bond_minimum(&self) -> f64 {
+        let k0 = self.sigma - self.sigma_minus_k0;
+        self.energy_rs(2.0_f64.powf(1.0 / 6.0) * k0, 0.0)
     }
 
     /// The energy, the forces on core `i` and patch `i` and the site
@@ -677,6 +704,22 @@ mod tests {
         }
         let at_zero = pair_of(&k, &facing(&k, 0.0));
         assert!(at_zero.upot.is_finite() && at_zero.f_core.iter().all(|f| f.is_finite()));
+    }
+
+    #[test]
+    fn the_bond_minimum_is_the_lowest_energy_of_patches_in_contact() {
+        let k = Anchor::no2_baseline();
+        let p = AnchorParams::no2_baseline();
+        assert_eq!(k.depth_switch_end(), p.z_hi);
+        assert_eq!(k.patch_reach(), p.s_hi.max(p.z_hi));
+        let minimum = k.bond_minimum();
+        // The depth delta less the small tail shifts.
+        assert!((minimum + p.delta).abs() < 0.01 * p.delta, "{minimum}");
+        for r in [0.95, 0.99, 1.01, 1.05].map(|f| f * 2.0_f64.powf(1.0 / 6.0) * p.k0) {
+            for s in [0.0, 0.5 * p.z_lo, p.z_hi] {
+                assert!(k.energy_rs(r, s) > minimum, "R = {r}, s = {s}");
+            }
+        }
     }
 
     /// The plain 12-6 Lennard-Jones energy.

@@ -17,12 +17,14 @@
 //! Units are the RASPA3 unit system (see [`crate::units`]): energies in
 //! Kelvin, lengths in Angstrom.
 
+pub mod anchor;
 pub mod kick;
 pub mod lennardjones;
 pub mod morse;
 pub mod quintic;
 pub mod wangfrenkel;
 
+pub use anchor::{Anchor, AnchorPair, AnchorParams, AnchorTail, NO2_EPSILON, NO2_SIGMA};
 pub use kick::{AnyKickKernel, Kick, KickBond, KickKernel, KickWell};
 pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};

@@ -3,10 +3,13 @@
 `mc` is a Rust simulation code for classical fluids. It runs Monte Carlo
 in the NVT, NPT and Gibbs ensembles and molecular dynamics in NVE and
 NVT, with Lennard-Jones, Wang-Frenkel and Morse potentials, mixtures,
-reverse NEMD for transport coefficients, and on-the-fly samplers. It
-started as a port of the FORTRAN Monte Carlo code of Vlugt and Smit and
-works in physical units (Angstrom, amu, Kelvin). The research goal is a
-cheap anisotropic "anchor" model of reactive NO2 (2 NO2 <-> N2O4): a
+reverse NEMD for transport coefficients, and on-the-fly samplers. 
+
+
+It started as a port of the FORTRAN Monte Carlo code of Vlugt and Smit and
+works in physical units (Angstrom, amu, Kelvin). 
+
+The research goal is to test develop and test a cheap anisotropic "anchor" model of reactive NO2 (2 NO2 <-> N2O4): a
 Lennard-Jones core plus a bonding patch, as rigid two-site molecules,
 whose dimer and cluster statistics we want to sample. That model is
 under development and not yet in this branch. This branch holds the

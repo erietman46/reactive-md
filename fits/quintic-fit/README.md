@@ -45,6 +45,33 @@ exactly: `R_b`, `D`, `R_h`, `B` (relative to the outer minimum, `W(R_h) + 1`) an
 It writes both methods' values side by side and prints the median and largest
 differences.
 
+### Results with 1e8 samples (`results/toy_histogram_n1e8.tsv`)
+
+Every one of the 12,764 models finds its barrier. Histogram against quadrature:
+
+| Quantity | Median difference | Largest difference |
+|---|---|---|
+| D (epsilon) | 0.0017 | 1.08 |
+| B (epsilon) | 0.0029 | 0.43 |
+| R_h (sigma) | 0.0003 | 0.004 |
+| K_n (relative) | 9e-5 | 0.036 |
+
+Only 256 models (2%) differ in B by more than 0.05 epsilon. The large
+differences have two causes:
+
+* **A depth switch narrower than the bins.** 340 models have
+  `z_hi - z_lo < 0.002 sigma` (as little as 0.001 sigma, ten bins of 1e-4 over
+  which the depth changes by about 22 epsilon). Evaluating `U` at the bin
+  centre is then poor, and `D` is off by up to 1.08 epsilon (mean 0.15). For all
+  other models the mean `|dD|` is 0.007. Finer `s` bins would fix this.
+* **The highest barriers (B >= 18).** `exp(-B)` comes from rare orientations,
+  and the barrier height is still noisy at the 0.4 epsilon level.
+
+The histogram `histogram_a0.2_dr0.005_nr260_ds0.0001_n100000000.bin` (15 MB) is
+committed, so `toy_eval` loads it instead of spending about 20 minutes sampling.
+
+### Too few samples
+
 The Monte Carlo histogram cannot resolve the highest barriers. At the barrier top
 `g0 ~ exp(-B)`, which comes from rare orientations whose `s` bins stay empty when
 the sample count is too low. `W` is then infinite there and no barrier is found.

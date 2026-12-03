@@ -833,7 +833,8 @@ src/
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
-tests/                 e2e/ (main.rs and one module per topic), memory.rs
+tests/                 e2e/ (main.rs and one module per topic), memory.rs, anchor_reference.rs (the anchor kernel against reference/)
+reference/             anchor_reference.py: an independent NumPy reference of the anchor potential and the fixtures it writes (pairs, periodic boxes) for tests/anchor_reference.rs
 benches/               mc.rs
 examples/              example inputs and their README
 kick-coordination.md   how the Monte Carlo moves keep the Kick coordination numbers

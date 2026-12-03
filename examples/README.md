@@ -31,6 +31,7 @@ final coordinates and the stdout report (see the
 | [md-nve-wf.json](md-nve-wf.json) | MD NVE | the Wang-Frenkel potential, a separate equilibration time step |
 | [md-nve-morse.json](md-nve-morse.json) | MD NVE | a Morse fluid with the Lennard-Jones well of argon, `EquilibrationThermostat` |
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
+| [md-nve-anchor-no2.json](md-nve-anchor-no2.json) | MD NVE | rigid NO2 molecules (`Sites`: a core and a patch, RATTLE) with the `Anchor` dimerisation potential at rho* = 0.4 and 300 K: the molecular and the site pressure, the translational and the rotational temperature |
 | [md-nvt-diffusion.json](md-nvt-diffusion.json) | MD NVT | self-diffusion and Onsager coefficients of an argon-xenon mixture (`Sampling.Diffusion`) |
 | [nemd-viscosity.json](nemd-viscosity.json) | MD NVE | the shear viscosity of an argon-xenon liquid by reverse NEMD (Müller-Plathe: x momentum, `MomentumComponent`, exchanged across a gradient along z, `GradientAxis`; the profile sampled every 10 steps, `ProfileFrequency`, as LAMMPS `fix ave/chunk` Nevery; `ShadowEnergyCorrection` or `SwapPlacement` `Staggered` in the `MullerPlathe` block remove the energy drift of the swaps) |
 | [nemd-viscosity-corrected.json](nemd-viscosity-corrected.json) | MD NVE | the same run with the per-swap correction (`ShadowEnergyCorrection`): every swap gives its shadow-energy change back, so the swaps make no energy drift |
@@ -63,6 +64,7 @@ row gives the mean over the seeds of its comparison with Brick in the
 | md-nve-wf | T = 94.7(2) K, P = 56(5) bar, U/N = -684.1 K (83.6 to 94.7 K over four seeds) |
 | md-nve-morse | T = 84.6(2) K, P = 68(7) bar, U/N = -527.9 K |
 | md-nvt | T = 87.7(8) K, P = 67(24) bar, U/N = -583.5 K |
+| md-nve-anchor-no2 | T = 293.9(15) K (translations 294(3) K, rotations 293(2) K), P = 142(8) bar (site pressure 142(8) bar), U/N = -579.5 K; the total energy steady to 0.0015 K per molecule |
 | md-nvt-diffusion | T = 99.9(4) K; D(Ar) = 2.9e-9 and D(Xe) = 2.1e-9 m^2/s from the slope of the MSDs |
 | nemd-viscosity | shear viscosity 0.242 mPa s (T = 99.5 K) |
 | nemd-viscosity-corrected | shear viscosity 0.230 mPa s (T = 100.5 K); the swaps logged -0.014 K per particle, given back |

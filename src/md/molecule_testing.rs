@@ -1,11 +1,42 @@
 //! The fixtures of the rigid-molecule tests: the NO2 site model, a
 //! lattice of molecules and a soft site-site force field that stands in
-//! for the real pair potential.
+//! for the real pair potential; a fluid of NO2 molecules under the
+//! anchor potential, as a run starts it.
 
+use super::anchor_forces::AnchorForces;
 use super::molecules::{MoleculeStore, SiteForces, SiteModel, add_scaled, random_orientation};
 use crate::input::RandomGenerator;
+use crate::potentials::{Anchor, NO2_SIGMA};
 use crate::random::Generator;
 use crate::system::{dot, norm2};
+
+/// The edge in Angstrom of the box of `count` NO2 molecules at the
+/// reduced density `density` (`rho* = N sigma^3 / V`).
+pub fn no2_box(count: usize, density: f64) -> f64 {
+    (count as f64 / density).cbrt() * NO2_SIGMA
+}
+
+/// `count` NO2 molecules at the reduced density `density`, placed as a
+/// run places them (cores at least 0.9 sigma apart, uniform
+/// orientations), with the initial velocities of `temperature`, and the
+/// force pass of the NO2 baseline anchor potential (skin 2 A) with the
+/// forces of their positions.
+pub fn no2_fluid(
+    count: usize,
+    density: f64,
+    temperature: f64,
+    seed: u32,
+) -> (MoleculeStore, AnchorForces) {
+    let mut rng = random(seed);
+    let mut store = MoleculeStore::new([no2_box(count, density); 3], vec![no2()]);
+    store
+        .insert_random_apart(count, 0, 0.9 * NO2_SIGMA, &mut rng)
+        .expect("room for the molecules");
+    store.init_velocities(temperature, &mut rng);
+    let mut forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+    store.compute_site_forces(&mut forces.force_field());
+    (store, forces)
+}
 
 /// The box edge of the test stores in Angstrom: at least twice the
 /// soft cut-off plus two bond lengths, so the core minimum image gives

@@ -150,6 +150,8 @@ input_enum! {
         KickWf = "KickWF",
         /// Kick with an r^-12 core and quintic segments in r^2.
         KickQuintic = "KickQuintic",
+        /// The core + patch pair of the rigid molecules (`Sites`).
+        Anchor = "Anchor",
     }
 }
 

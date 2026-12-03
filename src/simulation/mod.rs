@@ -18,8 +18,13 @@
 //! Gibbs: and the particles per box) every `PrintFrequency` cycles.
 //! `mc.f` samples after every trial move; the cycle convention is
 //! RASPA's.
+//!
+//! Rigid molecules (`Sites`) run the same cycles on their own path,
+//! [`molecular`]; both share the cycle loop with its stop requests and
+//! its roll-back of a failed cycle (`run_cycles`).
 
 pub mod init;
+pub mod molecular;
 pub mod report;
 pub mod status;
 
@@ -44,18 +49,11 @@ fn time_seed() -> u32 {
     (d.as_secs() as u32) ^ d.subsec_nanos()
 }
 
-/// The ensemble of the settings: the boxes, the components, the moves.
-///
-/// # Panics
-///
-/// For rigid molecules (`Sites`): the run loop does not integrate them
-/// yet (`crate::md::MoleculeStore` is their library API).
+/// The ensemble of the settings: the boxes, the components of point
+/// particles, the moves (rigid molecules run on their own path,
+/// [`molecular`]).
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
-    assert!(
-        !input.has_sites(),
-        "Error Sites !!! The run loop does not integrate rigid molecules yet"
-    );
     let lengths: Vec<[f64; 3]> = input.systems.iter().map(|s| s.box_lengths).collect();
     let temperature = input.external_temperature;
     let mut ens = Ensemble::new(&lengths, temperature, seed, &settings.components);
@@ -101,14 +99,14 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
 /// # Panics
 ///
 /// On an unreadable `output.h5`.
-fn resume_random_stream(ens: &mut Ensemble, input: &SimulationInput, file: &str) {
+fn resume_random_stream(rng: &mut Generator, input: &SimulationInput, file: &str) {
     if coords::FileFormat::from_path(file) != Some(coords::FileFormat::Hdf5) {
         return;
     }
     let state = crate::io::h5::read_random_state(file).unwrap_or_else(|e| panic!("{e}"));
     match state.map(|s| Generator::resume(input.random_generator, &s)) {
-        Some(Ok(rng)) => {
-            ens.rng = rng;
+        Some(Ok(resumed)) => {
+            *rng = resumed;
             println!("The random stream continues from {file}");
         }
         Some(Err(reason)) => println!(
@@ -312,7 +310,7 @@ fn initial_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     ens.md = input.is_md();
     if let Some(file) = &input.restart_file {
         let from_file = read_restart(&mut ens, file);
-        resume_random_stream(&mut ens, input, file);
+        resume_random_stream(&mut ens.rng, input, file);
         resume_steps(&mut ens, file);
         if input.is_md() {
             for (b, &has_velocities) in from_file.iter().enumerate() {
@@ -734,6 +732,7 @@ struct Cycles<'a> {
     samplers: Samplers,
     block: report::BlockAverages,
     clock: std::time::Instant,
+    checkpoint: Checkpoint,
 }
 
 impl Cycles<'_> {
@@ -746,7 +745,7 @@ impl Cycles<'_> {
     /// Returns whether the cycle is a restart point: a trajectory cycle
     /// (every `Trajectory.Frequency`-th of its stage), or without a
     /// trajectory an observed cycle.
-    fn cycle(&mut self, cycle: usize) -> bool {
+    fn advance(&mut self, cycle: usize) -> bool {
         let input = self.input;
         let ens = &mut self.ens;
         let equilibration_cycles = input.number_of_equilibration_cycles;
@@ -913,6 +912,75 @@ impl Cycles<'_> {
     }
 }
 
+impl CycleRun for Cycles<'_> {
+    fn cycle(&mut self, cycle: usize) -> bool {
+        self.advance(cycle)
+    }
+
+    fn keep(&mut self, cycle: usize) {
+        self.checkpoint.update(&self.ens, cycle);
+    }
+
+    fn roll_back(&mut self) -> usize {
+        self.checkpoint.restore(&mut self.ens);
+        self.checkpoint.cycle
+    }
+}
+
+/// A run between its setup and its close as [`run_cycles`] drives it:
+/// the point particles of an [`Ensemble`] or the rigid molecules of
+/// [`molecular`].
+trait CycleRun {
+    /// Run cycle `cycle` (counted over the whole run); returns whether
+    /// it is a restart point.
+    fn cycle(&mut self, cycle: usize) -> bool;
+
+    /// Keep the state after cycle `cycle` as the restart point.
+    fn keep(&mut self, cycle: usize);
+
+    /// Put the state of the restart point back after a failed cycle;
+    /// returns the cycle of that state.
+    fn roll_back(&mut self) -> usize;
+}
+
+/// Run the cycles of `run` from 1 until the last of `input`, a stop
+/// request of `stop` (checked before every cycle) or a failed cycle (a
+/// panic), which rolls the state back to the last restart point. Returns
+/// how the run ended and the last cycle it completed.
+fn run_cycles(run: &mut impl CycleRun, input: &SimulationInput, stop: &Stop) -> (RunEnd, usize) {
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    let mut completed = 0;
+    let mut status = RunStatus::Completed;
+    let mut rolled_back = None;
+    for cycle in 1..=input.total_cycles() {
+        if let Some(reason) = stop.requested() {
+            status = RunStatus::Interrupted(reason);
+            break;
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.cycle(cycle))) {
+            Ok(restart_point) => {
+                if restart_point {
+                    run.keep(cycle);
+                }
+                completed = cycle;
+            }
+            Err(payload) => {
+                status = RunStatus::Failed(panic_message(&*payload));
+                rolled_back = Some(run.roll_back());
+                break;
+            }
+        }
+    }
+    let end = RunEnd {
+        status,
+        equilibration_cycles: completed.min(equilibration_cycles),
+        production_cycles: completed.saturating_sub(equilibration_cycles),
+        // A failed run ends in its rolled-back restart point.
+        final_state_cycle: rolled_back.unwrap_or(completed),
+    };
+    (end, completed)
+}
+
 /// Run the simulation of `settings` until its last cycle, a stop
 /// request of `stop` or an illegal state, and close it: the averages,
 /// the end-of-stage tables, the final state and the reports of the
@@ -928,6 +996,9 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     let json = input.record(seed);
     report::header("Input");
     println!("{json}");
+    if let Some(molecules) = &settings.molecules {
+        return molecular::run(input, molecules, seed, json, stop);
+    }
 
     let mut ens = initial_ensemble(settings, seed);
     let dynamics = input.is_md().then(|| Dynamics::new(input, &mut ens));
@@ -952,6 +1023,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
         dynamics,
         output,
         clock: std::time::Instant::now(),
+        checkpoint: Checkpoint::of(&ens),
         ens,
     };
     if equilibration_cycles > 0 {
@@ -959,39 +1031,7 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     } else {
         run.start_stage("Production");
     }
-    let mut checkpoint = Checkpoint::of(&run.ens);
-    let mut completed = 0;
-    let mut status = RunStatus::Completed;
-    for cycle in 1..=input.total_cycles() {
-        if let Some(reason) = stop.requested() {
-            status = RunStatus::Interrupted(reason);
-            break;
-        }
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.cycle(cycle))) {
-            Ok(restart_point) => {
-                if restart_point {
-                    checkpoint.update(&run.ens, cycle);
-                }
-                completed = cycle;
-            }
-            Err(payload) => {
-                status = RunStatus::Failed(panic_message(&*payload));
-                checkpoint.restore(&mut run.ens);
-                break;
-            }
-        }
-    }
-    // A failed run ends in its rolled-back restart point.
-    let final_state_cycle = match status {
-        RunStatus::Failed(_) => checkpoint.cycle,
-        _ => completed,
-    };
-    let end = RunEnd {
-        status,
-        equilibration_cycles: completed.min(equilibration_cycles),
-        production_cycles: completed.saturating_sub(equilibration_cycles),
-        final_state_cycle,
-    };
+    let (end, completed) = run_cycles(&mut run, input, stop);
     run.close(&end, completed);
     end
 }

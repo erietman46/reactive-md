@@ -164,6 +164,26 @@
     "Components"
   ],
   "$defs": {
+    "AnchorTail": {
+      "description": "The treatment of the Lennard-Jones tail at the cut-off `r_c` (the\ninput's `ForceField.Tail`).",
+      "oneOf": [
+        {
+          "description": "Cut at `r_c`: the energy jumps there.",
+          "type": "string",
+          "const": "Truncated"
+        },
+        {
+          "description": "Shifted by `U_LJ(r_c)`: the energy is continuous, the force\njumps.",
+          "type": "string",
+          "const": "Shifted"
+        },
+        {
+          "description": "Shifted by `U_LJ(r_c) + (R - r_c) U_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
+          "type": "string",
+          "const": "ShiftedForce"
+        }
+      ]
+    },
     "Axis": {
       "description": "A box axis: the gradient direction of NEMD (`Nemd.GradientAxis`)\nor the momentum component Müller-Plathe exchanges\n(`MullerPlathe.MomentumComponent`).",
       "oneOf": [
@@ -221,7 +241,7 @@
           "type": "string"
         },
         "Sites": {
-          "description": "Rigid two-site molecules (molecular dynamics only): a core and a\npatch at a fixed distance, sharing `Mass`. Absent: point\nparticles.",
+          "description": "Rigid two-site molecules (molecular dynamics with the Anchor\npotential only): a core and a patch at a fixed distance, sharing\n`Mass`. Absent: point particles.",
           "anyOf": [
             {
               "$ref": "#/$defs/SitesInput"
@@ -335,6 +355,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SwitchVariable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Tail": {
+          "description": "Anchor: the treatment of the pair at the cut-off (default\n`ShiftedForce`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnchorTail"
             },
             {
               "type": "null"
@@ -843,7 +874,7 @@
           "format": "double"
         },
         "BondDepth": {
-          "description": "Kick: the bond-well depth in Kelvin.",
+          "description": "Kick: the bond-well depth in Kelvin; Anchor: the depth `delta` of\nthe pair when the patches meet.",
           "type": [
             "number",
             "null"
@@ -852,6 +883,14 @@
         },
         "BondDistance": {
           "description": "Kick: the bond length in Angstrom; Morse: the position of the\nminimum.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "BondedSize": {
+          "description": "Anchor: the size `k0` in Angstrom of the pair when the patches\nmeet.",
           "type": [
             "number",
             "null"
@@ -868,6 +907,22 @@
         },
         "Cutoff": {
           "description": "Cut-off radius in Angstrom.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "DepthSwitchLower": {
+          "description": "Anchor: the patch distance in Angstrom where the depth switch from\n`BondDepth` to `Epsilon` starts.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "DepthSwitchUpper": {
+          "description": "Anchor: the patch distance in Angstrom where the depth switch ends.",
           "type": [
             "number",
             "null"
@@ -892,6 +947,22 @@
         },
         "Sigma": {
           "description": "Size in Angstrom: where the pair energy crosses zero.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "SizeSwitchLower": {
+          "description": "Anchor: the patch distance in Angstrom where the size switch from\n`BondedSize` to `Sigma` starts.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "SizeSwitchUpper": {
+          "description": "Anchor: the patch distance in Angstrom where the size switch ends.",
           "type": [
             "number",
             "null"
@@ -969,6 +1040,11 @@
           "description": "Kick with an r^-12 core and quintic segments in r^2.",
           "type": "string",
           "const": "KickQuintic"
+        },
+        {
+          "description": "The core + patch pair of the rigid molecules (`Sites`).",
+          "type": "string",
+          "const": "Anchor"
         }
       ]
     },
@@ -1105,7 +1181,7 @@
           "format": "double"
         },
         "CorePatchDistance": {
-          "description": "The core-patch distance in Angstrom.",
+          "description": "The core-patch distance in Angstrom: also the patch distance `a`\nof the Anchor potential, which takes it from here.",
           "type": "number",
           "format": "double"
         },

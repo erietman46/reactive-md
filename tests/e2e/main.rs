@@ -15,6 +15,7 @@ use std::process::{Command, Output};
 mod examples;
 mod mc;
 mod md;
+mod molecules;
 mod nemd;
 mod output;
 mod restart;

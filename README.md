@@ -234,7 +234,7 @@ equilibration too; see [NEMD](#nemd)).
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box); a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`; a Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
-| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component in NVE or NVT molecular dynamics, without NEMD, Widom or a restart. Library level so far (`md::MoleculeStore`, `md::rattle`): the run stops with an error until the run loop integrates them |
+| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion, restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
@@ -244,6 +244,7 @@ equilibration too; see [NEMD](#nemd)).
 | `KickMorse` | `BondDistance`, `BondDepth`, `BondBeta` (1/A), `BarrierSigma`, `BarrierHeight`, `BarrierCurvature`\* (K/A^2), `Epsilon`, `Sigma`, `Cutoff`, `CoordinationStrength`, `SwitchCutoff`, `SwitchWidth`, `PenaltyWidth` |
 | `KickWF` | as `KickMorse`, with `BondCutoffRatio` (cut-off / sigma of the bond well) in place of `BondBeta` |
 | `KickQuintic` | as `KickMorse`, without `BondBeta` and `BarrierCurvature` (its curvatures follow from the energies) |
+| `Anchor` | rigid molecules (`Sites`) only: `Sigma`, `Epsilon`, `BondedSize` ($k_0$), `BondDepth` ($\delta$), `SizeSwitchLower`, `SizeSwitchUpper`, `DepthSwitchLower`, `DepthSwitchUpper`, `Cutoff` > 2 `CorePatchDistance` + max(`SizeSwitchUpper`, `DepthSwitchUpper`); the patch distance $a$ is `Sites.CorePatchDistance`; the ForceField key `"Tail"`: `ShiftedForce` (default), `Shifted` or `Truncated` |
 
 #### Tail corrections
 
@@ -329,6 +330,53 @@ single component; its initial configuration places separated monomers and
 dimers (the ideal monomer-dimer equilibrium, or `InitialDimerFraction`).
 [kick-coordination.md](kick-coordination.md) explains how the Monte
 Carlo moves update the coordination numbers and the penalty energy.
+
+#### Rigid molecules
+
+A component with `Sites` is a rigid linear molecule of two massive
+sites, a core at $\mathbf r$ and a patch at $\mathbf p = \mathbf r +
+\mathbf d$ held at $|\mathbf d| = a$ (`CorePatchDistance`). Both sites
+move by Newton's law under their site forces; the bond is a holonomic
+constraint solved by RATTLE (closed form, one square root per molecule
+and step). There is no rotational equation of motion: the rotations
+are the relative motion of the two sites. The kinetic energy counts
+$5N - 3$ degrees of freedom; the SVR thermostat of NVT acts on all of
+them.
+
+The pair potential is the `Anchor` potential (the NO2 dimerisation
+model): a Lennard-Jones interaction of the cores whose size and depth
+switch from `Sigma`, `Epsilon` to `BondedSize`, `BondDepth` as the two
+patches meet ($s = |\mathbf p_j - \mathbf p_i|$ below the switch
+intervals), cut at the core distance `Cutoff`. Its patch distance $a$
+is `Sites.CorePatchDistance`, the one source of the bond length. The
+NO2 baseline in reduced units is $a = 0.325$, $k_0 = 0.5906$, $\delta
+= 26.975$, the switches $[0.005397, 0.55]$ (size) and $[0.005397,
+0.072561]$ (depth), $r_c = 2.5$, with $\sigma = 3.727$ A and
+$\epsilon = 262.17$ K ([examples/md-nve-anchor-no2.json](examples/md-nve-anchor-no2.json)).
+
+The force pass runs over a half Verlet list of the cores with the
+radius `Cutoff` + skin (`NeighborList.Skin`, default 2 A): the
+potential is zero beyond the core cut-off, and the patch displacement
+is built from the same core image, so no $2a$ is added; the list is
+rebuilt once the drift of the cores may have reached half the skin. A
+fresh run places the cores at least $0.9\,\sigma$ apart with uniform
+orientations.
+
+Two pressures: the molecular one (`pressure_Pa`), $P V = 2K_\text{trans}/3 +
+\operatorname{tr} W_\text{mol}/3$ with the COM kinetic energy and the virial
+of the COMs (the bonds fixed), and the site one (`site_pressure_Pa`),
+$P V = 2K/3 + (\operatorname{tr} W_\text{site} + \operatorname{tr}
+W_\text{constraint})/3$. Their tensors differ by the time derivative of
+$\sum_i m_\text{red}\, \mathbf d_i \otimes \mathbf u_i$, so they have
+the same mean and the same Green-Kubo integral; the site pressure takes
+the RATTLE multipliers of the end of the step and scatters about the
+molecular one by $O(\Delta t)$. The molecular pressure is the one to
+use. The `samples` and `averages` tables add the translational ($3N -
+3$) and the rotational ($2N$) temperature; every energy and the virial
+are per molecule. The trajectory and the final coordinates hold the
+cores (the component name), then the patches (`X`); `output.h5` holds
+the cores with the bond vectors and the patch velocities, which a
+restart reads back.
 
 ### NEMD
 
@@ -728,7 +776,10 @@ translation), `etot` (full scan and on the walks), `rebuild`. The moves:
 molecular dynamics benchmarks `forces` (one force pass),
 `nve_verlet_step` (one 1 fs step) and `nvt_svr_step` (the step and the
 SVR thermostat) run Lennard-Jones, Wang-Frenkel and Morse argon and an
-argon-xenon mixture.
+argon-xenon mixture. `benches/anchor.rs` times the anchor pair kernel
+alone, `benches/anchor_md.rs` (`cargo bench --bench anchor_md`) one
+force pass and one RATTLE step of 256 and 2048 rigid NO2 molecules at
+$\rho^* = 0.4$, per element one pair of cores within the cut-off.
 With `--features profiling` the binary writes `flamegraph.svg` of every
 run (`cargo run --release --features profiling`).
 
@@ -750,14 +801,14 @@ README as its front page.
 src/
 ├── lib.rs             the crate root: the module table, the lints, this README as the cargo doc front page
 ├── main.rs            the binary: input.json -> simulation::run
-├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
+├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), molecular.rs the run of rigid molecules, report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
 ├── potentials/        one module per potential: parameters + precomputed kernel
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves)
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, virials); pressure.rs their molecular and site pressures
 ├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; kick/ the Kick monomers and dimers: states.rs the classification, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run

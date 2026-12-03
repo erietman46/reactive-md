@@ -191,11 +191,15 @@ pub fn print_stage_moves(ens: &Ensemble, stage: &str, seconds: f64, cycles: usiz
     } else {
         print_moves(ens, seconds, cycles, adjusted);
     }
-    // The rebuilds of the pair list of every box in the stage (LAMMPS:
-    // "Neighbor list builds").
-    for sys in &ens.systems {
-        let name = format!("list_rebuilds_box{}", sys.id + 1);
-        println!("{name:<20} : {}", sys.verlet.rebuilds);
+    print_list_rebuilds(ens.systems.iter().map(|sys| sys.verlet.rebuilds));
+}
+
+/// The rebuilds of the pair list of every box in a stage (LAMMPS:
+/// "Neighbor list builds"), box by box.
+pub fn print_list_rebuilds(rebuilds: impl IntoIterator<Item = usize>) {
+    for (b, count) in rebuilds.into_iter().enumerate() {
+        let name = format!("list_rebuilds_box{}", b + 1);
+        println!("{name:<20} : {count}");
     }
 }
 
@@ -268,7 +272,7 @@ fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
 
 /// The timing summary of a molecular dynamics stage of `cycles` time
 /// steps that took `seconds`.
-fn print_timesteps(seconds: f64, cycles: usize) {
+pub fn print_timesteps(seconds: f64, cycles: usize) {
     println!();
     println!("timesteps_per_second : {}", cell(cycles as f64 / seconds));
     print_rates(seconds, cycles);
@@ -363,9 +367,20 @@ impl BlockAverages {
         }
         let names = box_names(ens, &columns);
         BlockAverages {
-            every,
-            sums: vec![0.0; names.len()],
             columns,
+            ..BlockAverages::of_names(names, every)
+        }
+    }
+
+    /// The running averages of the columns `names` over blocks of
+    /// `every` cycles, their values handed in by
+    /// [`BlockAverages::add_values`] (the rigid molecules, which have no
+    /// [`Ensemble`]).
+    pub fn of_names(names: Vec<String>, every: usize) -> BlockAverages {
+        BlockAverages {
+            every,
+            columns: Vec::new(),
+            sums: vec![0.0; names.len()],
             names,
             count: 0,
         }
@@ -386,8 +401,9 @@ impl BlockAverages {
         self.line(0, &box_values(ens, &self.columns).collect::<Vec<_>>())
     }
 
-    /// One table line: `cycle` and the block means.
-    fn line(&self, cycle: usize, means: &[f64]) -> String {
+    /// One table line: `cycle` and the block means (the values of a
+    /// state for the line of cycle 0).
+    pub fn line(&self, cycle: usize, means: &[f64]) -> String {
         let mut line = format!("{cycle:>CYCLE_WIDTH$}");
         for (name, x) in self.names.iter().zip(means) {
             let w = VALUE_WIDTH.max(name.len() + 2);
@@ -399,6 +415,16 @@ impl BlockAverages {
     /// Add the current state to the block.
     pub fn add(&mut self, ens: &Ensemble) {
         for (sum, x) in self.sums.iter_mut().zip(box_values(ens, &self.columns)) {
+            *sum += x;
+        }
+        self.count += 1;
+    }
+
+    /// Add a state of the columns of [`BlockAverages::of_names`]: one
+    /// value per name.
+    pub fn add_values(&mut self, values: &[f64]) {
+        debug_assert_eq!(values.len(), self.names.len());
+        for (sum, x) in self.sums.iter_mut().zip(values) {
             *sum += x;
         }
         self.count += 1;

@@ -8,17 +8,24 @@
 //!
 //! The rigid two-site molecules (a core and a patch at a fixed
 //! distance) have their own path beside the point particles: their
-//! state (`molecules.rs`) and their constrained time step (RATTLE,
-//! `rattle.rs`), with the site forces from a force pass the caller
-//! supplies; `kinetic.rs` and `nvt_svr.rs` serve them too.
+//! state (`molecules.rs`), their constrained time step (RATTLE,
+//! `rattle.rs`), the force pass of the anchor potential with its
+//! neighbor list of the cores and its virials (`anchor_forces.rs`) and
+//! their molecular and site pressures (`pressure.rs`); `kinetic.rs` and
+//! `nvt_svr.rs` serve them too. `crate::simulation::molecular` runs
+//! them.
 
+pub mod anchor_forces;
 pub mod kinetic;
 #[cfg(test)]
 pub(crate) mod molecule_testing;
 pub mod molecules;
 pub mod nve_verlet;
 pub mod nvt_svr;
+pub mod pressure;
 pub mod rattle;
 
+pub use anchor_forces::{AnchorForces, Tensor, Virials};
 pub use molecules::{MoleculeStore, SiteForces, SiteModel};
+pub use pressure::MolecularPressure;
 pub use rattle::RattleStep;

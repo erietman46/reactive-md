@@ -55,6 +55,15 @@
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
 //! ```
 //!
+//! A run of rigid molecules (`crate::simulation::molecular`) writes the
+//! molecules of its box as the particles of a state (the cores: their
+//! positions, images and velocities) with the bond vectors `bond_x_A
+//! bond_y_A bond_z_A` and the patch velocities `patch_vx_A_per_fs
+//! patch_vy_A_per_fs patch_vz_A_per_fs` beside them, and on
+//! `final_state/box1` the `thermostat_removed_K` alone. Its trajectory
+//! frames and final coordinates hold two sites per molecule, the cores
+//! and then the patches (named `X`), each at its own image.
+//!
 //! The final state is the state a restart reads back (`RestartFile`:
 //! `output.h5`).
 
@@ -62,7 +71,7 @@ use crate::io::coords::{TrajectoryFile, coord_file};
 use crate::io::table::Table;
 use crate::simulation::Stage;
 use crate::simulation::status::RunEnd;
-use crate::system::Ensemble;
+use crate::system::{Ensemble, unwrap_position};
 use hdf5_pure::{AttrValue, FileAccessProperties, MaxExtent, SyncPolicy};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -92,6 +101,14 @@ const STAGES: [Stage; 2] = [Stage::Equilibration, Stage::Production];
 pub(crate) const POSITIONS: [&str; 3] = ["x_A", "y_A", "z_A"];
 pub(crate) const IMAGES: [&str; 3] = ["image_x", "image_y", "image_z"];
 pub(crate) const VELOCITIES: [&str; 3] = ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"];
+/// The per-molecule datasets a state of rigid molecules adds to those
+/// of its cores: the bond vectors `d = p - r` and the patch velocities.
+pub(crate) const BONDS: [&str; 3] = ["bond_x_A", "bond_y_A", "bond_z_A"];
+pub(crate) const PATCH_VELOCITIES: [&str; 3] = [
+    "patch_vx_A_per_fs",
+    "patch_vy_A_per_fs",
+    "patch_vz_A_per_fs",
+];
 
 /// A new buffered file at `path`.
 ///
@@ -268,14 +285,14 @@ pub struct OutputSpec<'a> {
 }
 
 impl Output {
-    /// Create the files of a run whose initial state is `ens`.
+    /// Create the files of the run `run` from its initial state.
     ///
     /// # Panics
     ///
     /// If a file cannot be created.
-    pub fn create(spec: &OutputSpec, ens: &Ensemble) -> Output {
+    pub fn create(spec: &OutputSpec, run: &dyn RunState) -> Output {
         let h5 = spec.hdf5.then(|| {
-            Self::create_h5(spec, ens).unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"))
+            Self::create_h5(spec, run).unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"))
         });
         let tables = spec
             .tables
@@ -309,9 +326,9 @@ impl Output {
             .trajectory
             .filter(|_| spec.csv)
             .map(|(path, unwrapped)| {
-                let files = (0..ens.nbox())
+                let files = (0..run.nbox())
                     .map(|b| {
-                        TrajectoryFile::create(&coord_file(path, b, ens.nbox()))
+                        TrajectoryFile::create(&coord_file(path, b, run.nbox()))
                             .unwrap_or_else(|e| panic!("{e}"))
                     })
                     .collect();
@@ -325,7 +342,7 @@ impl Output {
         }
     }
 
-    fn create_h5(spec: &OutputSpec, ens: &Ensemble) -> Result<H5, hdf5_pure::Error> {
+    fn create_h5(spec: &OutputSpec, run: &dyn RunState) -> Result<H5, hdf5_pure::Error> {
         let mut builder = hdf5_pure::FileBuilder::new();
         let mut pending = Vec::new();
         let mut trajectory = [None; 2];
@@ -348,8 +365,8 @@ impl Output {
             if spec.trajectory.is_some() {
                 trajectory[s] = Some(pending.len());
                 let mut g = st.create_group("trajectory");
-                for sys in &ens.systems {
-                    let name = format!("box{}", sys.id + 1);
+                for b in 0..run.nbox() {
+                    let name = format!("box{}", b + 1);
                     let mut b = g.create_group(&name);
                     for (dataset, integer) in TRAJECTORY {
                         appendable(&mut b, dataset, integer);
@@ -371,7 +388,7 @@ impl Output {
             FileAccessProperties::new().with_sync_policy(SyncPolicy::OnClose),
         )?;
         let root = file.root();
-        write_state(&root, ens, "initial_state")?;
+        run.write_state(&root, "initial_state")?;
         let initial = root.group("initial_state")?;
         initial.set_attr("json", AttrValue::String(spec.input_json.clone()))?;
         initial.set_attr(
@@ -423,50 +440,46 @@ impl Output {
     /// # Panics
     ///
     /// If writing fails.
-    pub fn trajectory_frame(&mut self, ens: &Ensemble, stage: Stage, cycle: usize) {
+    pub fn trajectory_frame(&mut self, run: &dyn RunState, stage: Stage, cycle: usize) {
+        if self.movie.is_none() && self.h5.is_none() {
+            return;
+        }
+        let boxes: Vec<BoxSites> = (0..run.nbox()).map(|b| run.sites(b)).collect();
         if let Some((movies, unwrapped)) = &mut self.movie {
-            for (sys, movie) in ens.systems.iter().zip(movies) {
-                let bl = sys.box_.length();
-                let positions: Vec<[f64; 3]> = sys
-                    .particles
-                    .iter()
-                    .map(|p| {
-                        if *unwrapped {
-                            p.unwrapped()
-                        } else {
-                            p.position()
-                        }
-                    })
-                    .collect();
-                let names = ens.particle_names(sys);
+            for (sites, movie) in boxes.iter().zip(movies) {
+                let positions: Vec<[f64; 3]> = if *unwrapped {
+                    sites.unwrapped().collect()
+                } else {
+                    sites.positions.clone()
+                };
                 movie
-                    .write_frame(bl, &positions, &names, None)
+                    .write_frame(sites.length, &positions, &sites.names, None)
                     .unwrap_or_else(|e| panic!("{e}"));
             }
         }
         if let Some(h5) = &mut self.h5 {
             let s = STAGES.iter().position(|&s| s == stage).expect("a stage");
             let start = h5.trajectory[s].expect("the trajectory is on");
-            for sys in &ens.systems {
-                let first = start + sys.id * TRAJECTORY.len();
+            for (b, sites) in boxes.iter().enumerate() {
+                let first = start + b * TRAJECTORY.len();
                 h5.push(first + TRAJ_CYCLE, cycle as f64);
-                for (k, l) in sys.box_.length().into_iter().enumerate() {
+                for (k, l) in sites.length.into_iter().enumerate() {
                     h5.push(first + TRAJ_BOX + k, l);
                 }
-                h5.push(first + TRAJ_PARTICLES, sys.npart() as f64);
+                h5.push(first + TRAJ_PARTICLES, sites.names.len() as f64);
                 for k in 0..3 {
                     h5.extend(
                         first + TRAJ_POSITION + k,
-                        sys.particles.iter().map(|p| p.position()[k]),
+                        sites.positions.iter().map(|x| x[k]),
                     );
                     h5.extend(
                         first + TRAJ_IMAGE + k,
-                        sys.particles.iter().map(|p| p.image()[k] as f64),
+                        sites.images.iter().map(|i| i[k] as f64),
                     );
                 }
                 h5.extend(
                     first + TRAJ_SPECIES,
-                    sys.particles.iter().map(|p| p.species() as f64),
+                    sites.species.iter().map(|&s| s as f64),
                 );
             }
             h5.flush_if_full();
@@ -480,11 +493,11 @@ impl Output {
     /// # Panics
     ///
     /// If writing fails.
-    pub fn equilibration_end(&mut self, ens: &Ensemble) {
+    pub fn equilibration_end(&mut self, run: &dyn RunState) {
         if let Some(h5) = &mut self.h5 {
             let result = (|| {
                 h5.flush()?;
-                write_state(&h5.file.root(), ens, "equilibration/final_state")?;
+                run.write_state(&h5.file.root(), "equilibration/final_state")?;
                 h5.file.commit()
             })();
             result.unwrap_or_else(|e| panic!("Error Writing {H5_FILE} !!! {e}"));
@@ -500,7 +513,7 @@ impl Output {
     /// # Panics
     ///
     /// If writing fails.
-    pub fn finish(self, ens: &Ensemble, tables: &[(String, Table)], end: &RunEnd) {
+    pub fn finish(self, run: &dyn RunState, tables: &[(String, Table)], end: &RunEnd) {
         for table in self.tables {
             if let Some(mut f) = table.csv {
                 f.flush()
@@ -522,28 +535,8 @@ impl Output {
             let result = (|| {
                 h5.flush()?;
                 let root = h5.file.root();
-                write_state(&root, ens, "final_state")?;
-                // The stream a restart from this file continues.
-                let final_state = root.group("final_state")?;
-                final_state.set_attr("random_state", AttrValue::String(ens.rng.state()))?;
-                // The adjusted steps and the thermostat energy a restart
-                // continues with.
-                final_state.set_attr(
-                    GIBBS_VOLUME_STEP,
-                    AttrValue::F64(ens.gibbs_volume_change.max_step),
-                )?;
-                drop(final_state);
-                for (b, sys) in ens.systems.iter().enumerate() {
-                    let group = root.group(&format!("final_state/box{}", b + 1))?;
-                    for (key, value) in [
-                        (TRANSLATION_STEP, sys.translation.max_step),
-                        (VOLUME_STEP, sys.volume_change.max_step),
-                        (HYBRID_MC_STEP, sys.hybrid_mc.max_step),
-                        (THERMOSTAT_REMOVED, sys.thermostat_removed),
-                    ] {
-                        group.set_attr(key, AttrValue::F64(value))?;
-                    }
-                }
+                run.write_state(&root, "final_state")?;
+                run.write_restart_attributes(&root)?;
                 write_status(&root, Some(end))?;
                 for (name, table) in tables {
                     root.create_group(name)?;
@@ -572,51 +565,175 @@ impl Output {
     }
 }
 
-/// Write the state of `ens` as the group `group` (`initial_state`,
-/// `equilibration/final_state`, `final_state`): per box its edge, and per
-/// particle the name, the position, the image, the species and
-/// (molecular dynamics) the velocity. `final_state` is the state a
-/// restart reads back.
-fn write_state(
-    root: &hdf5_pure::Group,
-    ens: &Ensemble,
-    group: &str,
-) -> Result<(), hdf5_pure::Error> {
-    root.create_group(group)?;
-    let names = ens.component_names();
-    for (b, sys) in ens.systems.iter().enumerate() {
-        let particles = &sys.particles;
-        let path = format!("{group}/box{}", b + 1);
-        let group = root.create_group(&path)?;
-        group.set_attr(
-            "box_length_A",
-            AttrValue::F64Array(sys.box_.length().to_vec()),
-        )?;
-        group.set_attr("particles", AttrValue::U64(particles.len() as u64))?;
-        drop(group);
-        let names: Vec<&str> = particles
+/// One box as the files write it: its edges and per site the name, the
+/// position in the box, the image, the species and, in molecular
+/// dynamics, the velocity. A point particle is one site, a rigid
+/// molecule two: its core, then its patch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoxSites {
+    /// The box edges in Angstrom.
+    pub length: [f64; 3],
+    /// The atom names.
+    pub names: Vec<String>,
+    /// The positions in the box `[0, L)` in Angstrom.
+    pub positions: Vec<[f64; 3]>,
+    /// The box crossings.
+    pub images: Vec<[isize; 3]>,
+    /// The species: the index of the component.
+    pub species: Vec<usize>,
+    /// The velocities in Angstrom/fs (molecular dynamics).
+    pub velocities: Option<Vec<[f64; 3]>>,
+}
+
+impl BoxSites {
+    /// The unwrapped positions.
+    pub fn unwrapped(&self) -> impl Iterator<Item = [f64; 3]> + '_ {
+        self.positions
             .iter()
-            .map(|p| names[p.species()].as_str())
-            .collect();
-        root.create_dataset(&format!("{path}/name"), |b| {
-            b.with_vlen_strings(&names);
-        })?;
-        for (k, name) in POSITIONS.into_iter().enumerate() {
-            let x: Vec<f64> = particles.iter().map(|p| p.position()[k]).collect();
-            write_f64(root, &format!("{path}/{name}"), &x)?;
+            .zip(&self.images)
+            .map(|(&x, &image)| unwrap_position(x, image, self.length))
+    }
+}
+
+/// The boxes of a run as its files write them: the point particles of
+/// an [`Ensemble`], or the rigid molecules of a molecular run
+/// (`crate::simulation::molecular`).
+pub trait RunState {
+    /// The number of boxes.
+    fn nbox(&self) -> usize;
+
+    /// The sites of box `b` (0-based): the trajectory frames and the
+    /// final coordinates.
+    fn sites(&self, b: usize) -> BoxSites;
+
+    /// Write every box as the group `group` of `output.h5`
+    /// (`initial_state`, `equilibration/final_state`, `final_state`, the
+    /// state a restart reads back), one `box<k>` group per box (see
+    /// `write_particles`).
+    ///
+    /// # Errors
+    ///
+    /// The errors of the HDF5 writer.
+    fn write_state(&self, root: &hdf5_pure::Group, group: &str) -> Result<(), hdf5_pure::Error>;
+
+    /// Set what a restart continues with beyond the state: the
+    /// attributes of the `final_state` group and of its boxes.
+    ///
+    /// # Errors
+    ///
+    /// The errors of the HDF5 writer.
+    fn write_restart_attributes(&self, root: &hdf5_pure::Group) -> Result<(), hdf5_pure::Error>;
+}
+
+impl RunState for Ensemble {
+    fn nbox(&self) -> usize {
+        self.systems.len()
+    }
+
+    fn sites(&self, b: usize) -> BoxSites {
+        let sys = &self.systems[b];
+        let particles = &sys.particles;
+        BoxSites {
+            length: sys.box_.length(),
+            names: self.particle_names(sys),
+            positions: particles.iter().map(|p| p.position()).collect(),
+            images: particles.iter().map(|p| p.image()).collect(),
+            species: particles.iter().map(|p| p.species()).collect(),
+            velocities: self
+                .md
+                .then(|| particles.iter().map(|p| p.velocity()).collect()),
         }
-        for (k, name) in IMAGES.into_iter().enumerate() {
-            let image: Vec<i64> = particles.iter().map(|p| p.image()[k] as i64).collect();
-            write_i64(root, &format!("{path}/{name}"), &image)?;
+    }
+
+    /// Per box its particles.
+    fn write_state(&self, root: &hdf5_pure::Group, group: &str) -> Result<(), hdf5_pure::Error> {
+        root.create_group(group)?;
+        for b in 0..self.nbox() {
+            write_particles(root, &format!("{group}/box{}", b + 1), &self.sites(b))?;
         }
-        let species: Vec<i64> = particles.iter().map(|p| p.species() as i64).collect();
-        write_i64(root, &format!("{path}/species"), &species)?;
-        if ens.md {
-            for (k, name) in VELOCITIES.into_iter().enumerate() {
-                let v: Vec<f64> = particles.iter().map(|p| p.velocity()[k]).collect();
-                write_f64(root, &format!("{path}/{name}"), &v)?;
+        Ok(())
+    }
+
+    /// The random state and the Gibbs volume step on `final_state`; per
+    /// box the move steps and the energy the thermostat removed.
+    fn write_restart_attributes(&self, root: &hdf5_pure::Group) -> Result<(), hdf5_pure::Error> {
+        let final_state = root.group("final_state")?;
+        // The stream a restart from this file continues.
+        final_state.set_attr("random_state", AttrValue::String(self.rng.state()))?;
+        // The adjusted steps and the thermostat energy a restart
+        // continues with.
+        final_state.set_attr(
+            GIBBS_VOLUME_STEP,
+            AttrValue::F64(self.gibbs_volume_change.max_step),
+        )?;
+        drop(final_state);
+        for (b, sys) in self.systems.iter().enumerate() {
+            let group = root.group(&format!("final_state/box{}", b + 1))?;
+            for (key, value) in [
+                (TRANSLATION_STEP, sys.translation.max_step),
+                (VOLUME_STEP, sys.volume_change.max_step),
+                (HYBRID_MC_STEP, sys.hybrid_mc.max_step),
+                (THERMOSTAT_REMOVED, sys.thermostat_removed),
+            ] {
+                group.set_attr(key, AttrValue::F64(value))?;
             }
         }
+        Ok(())
+    }
+}
+
+/// Write `particles` as the box group `path` of a state: the edges
+/// (`box_length_A`) and the count (`particles`) as attributes, and per
+/// particle the name, the position, the image, the species and
+/// (molecular dynamics) the velocity.
+///
+/// # Errors
+///
+/// The errors of the HDF5 writer.
+pub(crate) fn write_particles(
+    root: &hdf5_pure::Group,
+    path: &str,
+    particles: &BoxSites,
+) -> Result<(), hdf5_pure::Error> {
+    let group = root.create_group(path)?;
+    group.set_attr(
+        "box_length_A",
+        AttrValue::F64Array(particles.length.to_vec()),
+    )?;
+    group.set_attr("particles", AttrValue::U64(particles.names.len() as u64))?;
+    drop(group);
+    let names: Vec<&str> = particles.names.iter().map(String::as_str).collect();
+    root.create_dataset(&format!("{path}/name"), |b| {
+        b.with_vlen_strings(&names);
+    })?;
+    write_triples(root, path, POSITIONS, &particles.positions)?;
+    for (k, name) in IMAGES.into_iter().enumerate() {
+        let image: Vec<i64> = particles.images.iter().map(|i| i[k] as i64).collect();
+        write_i64(root, &format!("{path}/{name}"), &image)?;
+    }
+    let species: Vec<i64> = particles.species.iter().map(|&s| s as i64).collect();
+    write_i64(root, &format!("{path}/species"), &species)?;
+    if let Some(velocities) = &particles.velocities {
+        write_triples(root, path, VELOCITIES, velocities)?;
+    }
+    Ok(())
+}
+
+/// Write the vectors `values` as the datasets `<path>/<names[k]>`, one
+/// per axis `k`.
+///
+/// # Errors
+///
+/// The errors of the HDF5 writer.
+pub(crate) fn write_triples(
+    root: &hdf5_pure::Group,
+    path: &str,
+    names: [&str; 3],
+    values: &[[f64; 3]],
+) -> Result<(), hdf5_pure::Error> {
+    for (k, name) in names.into_iter().enumerate() {
+        let x: Vec<f64> = values.iter().map(|v| v[k]).collect();
+        write_f64(root, &format!("{path}/{name}"), &x)?;
     }
     Ok(())
 }
@@ -666,9 +783,9 @@ fn write_status(root: &hdf5_pure::Group, end: Option<&RunEnd>) -> Result<(), hdf
 /// # Panics
 ///
 /// If a file cannot be opened for writing.
-pub fn check_final_coordinates(ens: &Ensemble, file: &str) {
-    for sys in &ens.systems {
-        let path = coord_file(file, sys.id, ens.nbox());
+pub fn check_final_coordinates(run: &dyn RunState, file: &str) {
+    for b in 0..run.nbox() {
+        let path = coord_file(file, b, run.nbox());
         let existed = std::path::Path::new(&path).exists();
         std::fs::OpenOptions::new()
             .append(true)
@@ -692,15 +809,18 @@ pub fn check_final_coordinates(ens: &Ensemble, file: &str) {
 /// # Panics
 ///
 /// If a file cannot be written.
-pub fn write_final_coordinates(ens: &Ensemble, file: &str) {
-    for sys in &ens.systems {
-        let positions: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.position()).collect();
-        let velocities: Vec<[f64; 3]> = sys.particles.iter().map(|p| p.velocity()).collect();
-        let names = ens.particle_names(sys);
-        let path = coord_file(file, sys.id, ens.nbox());
-        let velocities = ens.md.then_some(velocities.as_slice());
-        crate::io::coords::write_box(&path, &names, sys.box_.length(), &positions, velocities)
-            .unwrap_or_else(|e| panic!("{e}"));
+pub fn write_final_coordinates(run: &dyn RunState, file: &str) {
+    for b in 0..run.nbox() {
+        let sites = run.sites(b);
+        let path = coord_file(file, b, run.nbox());
+        crate::io::coords::write_box(
+            &path,
+            &sites.names,
+            sites.length,
+            &sites.positions,
+            sites.velocities.as_deref(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 

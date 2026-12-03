@@ -1,0 +1,831 @@
+//! The run of rigid molecules: one component with `Sites` and the
+//! `Anchor` potential (`Settings::molecules`) in NVE or NVT molecular
+//! dynamics. Every molecule is two massive sites, its core and its
+//! patch, moved by Newton's law under the site forces of the anchor
+//! potential (`crate::md::AnchorForces`) and held at the bond length by
+//! the RATTLE constraint (`crate::md::rattle`): there is no rotational
+//! equation of motion. NVT adds the SVR thermostat after every time
+//! step, on the `5 N - 3` degrees of freedom of the sites.
+//!
+//! The run follows that of the point particles (`super`): the cycles,
+//! one time step each, in an equilibration and a production stage, with
+//! the time step and the thermostat of each stage; the `samples` rows,
+//! the block averages on stdout, the trajectory frames, the `averages`
+//! table of each stage, the final state, the stop requests and the
+//! roll-back of a failed cycle to the last restart point. The
+//! quantities ([`QUANTITIES`]) are per molecule ("particle" in the
+//! names, as the files of the point particles name them): the energies
+//! and the virial, the molecular pressure `P_mol` and the site pressure
+//! `P_site` (`crate::md::pressure`), the temperature of the `5 N - 3`
+//! degrees of freedom and its translational (`3 N - 3`) and rotational
+//! (`2 N`) parts. `pressure_Pa` is the molecular pressure, the
+//! Green-Kubo one; `site_pressure_Pa` agrees with it on average.
+//!
+//! **The start.** A fresh run places the cores uniformly in the box, at
+//! least [`MIN_CORE_DISTANCE`] sigma apart, with uniform orientations,
+//! and draws the site velocities at `ExternalTemperature`. A restart
+//! reads the `final_state` of the `output.h5` of a run of rigid
+//! molecules: the cores with their images and velocities, the bond
+//! vectors and the patch velocities (`crate::io::output`), the random
+//! stream and the energy the thermostat removed. Either way the first
+//! force pass takes the multipliers of the velocity constraint from the
+//! continuous dynamics (`MoleculeStore::set_continuous_multipliers`), so
+//! the site pressure of the start is defined.
+//!
+//! **The blow-up check.** At every observed cycle the conserved energy
+//! (the total plus what the thermostat removed) must lie within `N kT`
+//! of the start, as for the point particles; a non-finite potential
+//! energy stops the run at any cycle.
+
+use super::report::{self, BoxTable};
+use super::status::{RunEnd, RunStatus, Stop};
+use super::{CycleRun, Stage, resume_random_stream, run_cycles, stage};
+use crate::input::{Molecules, SimulationInput};
+use crate::io::output::{
+    BONDS, BoxSites, Output, OutputSpec, PATCH_VELOCITIES, RunState, THERMOSTAT_REMOVED,
+    check_final_coordinates, write_final_coordinates, write_particles, write_triples,
+};
+use crate::io::table::Table;
+use crate::md::anchor_forces::trace;
+use crate::md::{AnchorForces, MolecularPressure, MoleculeStore, SiteModel};
+use crate::neighbors::MD_SKIN;
+use crate::potentials::Anchor;
+use crate::random::Generator;
+use crate::sampling::blocks::{Blocks, box_statistics_table};
+use crate::units;
+use hdf5_pure::AttrValue;
+
+/// The closest two cores of a fresh start may come, in units of the
+/// anchor `sigma`: close enough to fill a dense liquid by random
+/// insertion, far enough that the first force is moderate.
+pub const MIN_CORE_DISTANCE: f64 = 0.9;
+
+/// The name of the patch sites in the trajectory and the final
+/// coordinates (the cores carry the component name).
+pub const PATCH_NAME: &str = "X";
+
+/// The relative deviation of a bond length read from a restart file
+/// from `CorePatchDistance` beyond which the file does not fit the
+/// input: far above the rounding of RATTLE, far below another model.
+const BOND_TOLERANCE: f64 = 1e-6;
+
+/// The quantities of a state, one column per box (`{}` the box, as in
+/// `report::BoxColumn`), in the order of [`Molecular::quantities`].
+pub const QUANTITIES: [&str; 11] = [
+    "density_box{}_kg_per_m3",
+    "potential_energy_per_particle_box{}_K",
+    "kinetic_energy_per_particle_box{}_K",
+    "total_energy_per_particle_box{}_K",
+    "conserved_energy_per_particle_box{}_K",
+    "virial_per_particle_box{}_K",
+    "pressure_box{}_Pa",
+    "site_pressure_box{}_Pa",
+    "temperature_box{}_K",
+    "translational_temperature_box{}_K",
+    "rotational_temperature_box{}_K",
+];
+
+/// The quantities of the stdout block averages, as positions in
+/// [`QUANTITIES`]: the density, the total and the conserved energy, the
+/// pressure and the temperature, as for the point particles.
+const BLOCK_QUANTITIES: [usize; 5] = [0, 3, 4, 6, 8];
+
+/// The positions in [`QUANTITIES`] of the potential energy and the
+/// virial (the energy check) and of the conserved energy (the blow-up
+/// check).
+const POTENTIAL_ENERGY: usize = 1;
+const CONSERVED_ENERGY: usize = 4;
+const VIRIAL: usize = 5;
+
+/// The quantity `name` of [`QUANTITIES`] in box 1.
+fn box1(name: &str) -> String {
+    name.replace("{}", "1")
+}
+
+/// The quantity `name` of [`QUANTITIES`] without the box (the report
+/// rows and the `averages` columns).
+fn boxless(name: &str) -> String {
+    name.replace("_box{}", "")
+}
+
+/// The rigid molecules of a run with their force pass, the random
+/// stream, the thermostat and the energy it removed.
+pub struct Molecular {
+    /// The component name: the name of the cores.
+    name: String,
+    store: MoleculeStore,
+    forces: AnchorForces,
+    rng: Generator,
+    /// `ExternalTemperature` in Kelvin: of the initial velocities and the
+    /// thermostat.
+    temperature: f64,
+    /// The potential energy of the last force pass in Kelvin.
+    potential_energy: f64,
+    /// The energy the thermostat removed since the start of the first
+    /// run of a chain of restarts, in Kelvin.
+    thermostat_removed: f64,
+}
+
+impl Molecular {
+    /// The molecules of `input` (seeded with `seed`) at the start of the
+    /// run, with the forces of their positions.
+    ///
+    /// # Panics
+    ///
+    /// When the box has no room for the molecules (see
+    /// [`MoleculeStore::insert_random_apart`]) and on a restart file that
+    /// does not fit the input (see `Molecular::read_restart`).
+    pub fn new(input: &SimulationInput, molecules: &Molecules, seed: u32) -> Molecular {
+        let potential = molecules.potential;
+        let skin = input.neighbor_list.skin.unwrap_or(MD_SKIN);
+        let mut state = Molecular {
+            name: molecules.name.clone(),
+            store: MoleculeStore::new(input.systems[0].box_lengths, vec![molecules.sites]),
+            forces: AnchorForces::new(potential, skin),
+            rng: Generator::new(input.random_generator, seed),
+            temperature: input.external_temperature,
+            potential_energy: 0.0,
+            thermostat_removed: 0.0,
+        };
+        if let Some(file) = &input.restart_file {
+            state
+                .read_restart(file, molecules)
+                .unwrap_or_else(|e| panic!("{e}"));
+            resume_random_stream(&mut state.rng, input, file);
+        } else {
+            let count = input.components[0].create_number_of_molecules;
+            let closest = MIN_CORE_DISTANCE * potential.sigma();
+            state
+                .store
+                .insert_random_apart(count, 0, closest, &mut state.rng)
+                .unwrap_or_else(|e| panic!("{e}"));
+            state
+                .store
+                .init_velocities(state.temperature, &mut state.rng);
+        }
+        state.refresh_forces();
+        state.store.set_continuous_multipliers();
+        state
+    }
+
+    /// Replace the molecules by the `final_state` of the `output.h5` at
+    /// `file` and take the energy the thermostat removed from it.
+    ///
+    /// # Errors
+    ///
+    /// `Error RestartFile !!! ...` for a file that is no state of rigid
+    /// molecules (no bond vectors or site velocities), a name other than
+    /// the component's, fewer than two molecules, bonds of another
+    /// length than `CorePatchDistance` and a box edge below twice the
+    /// cut-off; the errors of the reader.
+    fn read_restart(&mut self, file: &str, molecules: &Molecules) -> Result<(), String> {
+        use crate::io::h5::{read_box_vectors, read_f64_attr, read_final_state};
+        let read = read_final_state(file, 1)?.remove(0);
+        let npart = read.names.len();
+        if npart < 2 {
+            return Err(format!(
+                "Error RestartFile !!! {file} holds {npart} molecule(s): the box needs at least 2"
+            ));
+        }
+        if let Some(name) = read.names.iter().find(|&n| *n != self.name) {
+            return Err(format!(
+                "Error RestartFile !!! Atom '{name}' in {file} is not the component {}",
+                self.name
+            ));
+        }
+        let missing = |what: &str| {
+            format!(
+                "Error RestartFile !!! {file} holds no {what}: it is no state of rigid molecules"
+            )
+        };
+        let bonds = read_box_vectors(file, 1, BONDS, npart, "bonds")?
+            .ok_or_else(|| missing("bond vectors"))?;
+        let patch_velocities =
+            read_box_vectors(file, 1, PATCH_VELOCITIES, npart, "patch velocities")?
+                .ok_or_else(|| missing("patch velocities"))?;
+        let core_velocities = read.velocities.ok_or_else(|| missing("core velocities"))?;
+        check_restart_box(file, read.length, &molecules.potential)?;
+        let model: SiteModel = molecules.sites;
+        let mut store = MoleculeStore::new(read.length, vec![model]);
+        let images = read.images.unwrap_or_default();
+        for (i, (&core, &bond)) in read.positions.iter().zip(&bonds).enumerate() {
+            let length = bond.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if (length / model.bond_length - 1.0).abs() > BOND_TOLERANCE {
+                return Err(format!(
+                    "Error RestartFile !!! Molecule {} of {file} has a bond of {length} A, not the CorePatchDistance {} A",
+                    i + 1,
+                    model.bond_length
+                ));
+            }
+            store.push(core, bond, 0);
+            if let Some(&image) = images.get(i) {
+                store.set_core_image(i, image);
+            }
+            store.set_velocities(i, core_velocities[i], patch_velocities[i]);
+        }
+        self.store = store;
+        self.thermostat_removed = read_f64_attr(file, "final_state/box1", THERMOSTAT_REMOVED)?
+            .unwrap_or_else(|| {
+                println!(
+                    "Warning RestartFile !!! {file} holds no thermostat energy: the conserved energy starts from the total energy"
+                );
+                0.0
+            });
+        println!("The molecules and the thermostat energy continue from {file}");
+        Ok(())
+    }
+
+    /// A force pass of the current positions (a fresh start, a state
+    /// put back): the forces, the potential energy and the virials.
+    fn refresh_forces(&mut self) {
+        self.forces.invalidate();
+        self.potential_energy = self
+            .store
+            .compute_site_forces(&mut self.forces.force_field());
+    }
+
+    /// One time step of `dt` fs, with `thermostat` (the SVR time
+    /// constant in fs) the thermostat after it.
+    fn step(&mut self, dt: f64, thermostat: Option<f64>) {
+        let step = self.store.rattle_step(dt, &mut self.forces.force_field());
+        self.potential_energy = step.potential_energy;
+        if let Some(tau) = thermostat {
+            self.thermostat_removed +=
+                self.store
+                    .svr_step(self.temperature, tau, dt, &mut self.rng);
+        }
+    }
+
+    /// The conserved energy in Kelvin: the total energy plus what the
+    /// thermostat removed (the total in NVE).
+    fn conserved_energy(&self) -> f64 {
+        self.potential_energy + self.store.kinetic_energy() + self.thermostat_removed
+    }
+
+    /// The values of [`QUANTITIES`] of the current state.
+    pub fn quantities(&self) -> [f64; QUANTITIES.len()] {
+        let store = &self.store;
+        let n = store.len().max(1) as f64;
+        let kinetic = store.kinetic_energy();
+        let total = self.potential_energy + kinetic;
+        let virials = self.forces.virials(store);
+        let pressure = MolecularPressure::of(store, &virials);
+        [
+            store.density(),
+            self.potential_energy / n,
+            kinetic / n,
+            total / n,
+            (total + self.thermostat_removed) / n,
+            trace(&virials.molecular) / n,
+            units::kelvin_per_a3_to_pressure_pa(pressure.molecular_scalar()),
+            units::kelvin_per_a3_to_pressure_pa(pressure.site_scalar()),
+            store.temperature(),
+            store.translational_temperature(),
+            store.rotational_temperature(),
+        ]
+    }
+
+    /// Stop the run on a non-finite potential energy after cycle
+    /// `cycle` (overlapping cores, a blown-up step).
+    ///
+    /// # Panics
+    ///
+    /// When the potential energy is not finite.
+    fn check_finite(&self, cycle: usize) {
+        assert!(
+            self.potential_energy.is_finite(),
+            "Error State !!! The potential energy {} K of box 1 is not finite after cycle {cycle}",
+            self.potential_energy
+        );
+    }
+
+    /// The box, the molecules and [`QUANTITIES`] of the current state.
+    fn print_state(&self) {
+        let mut t = BoxTable::new(1);
+        for (k, axis) in ["x", "y", "z"].into_iter().enumerate() {
+            t.row(&format!("box_{axis}_A"), &[self.store.length()[k]]);
+        }
+        t.row("particles", &[self.store.len() as f64]);
+        for (name, value) in QUANTITIES.iter().zip(self.quantities()) {
+            t.row(&boxless(name), &[value]);
+        }
+        t.print();
+    }
+
+    /// The energy check: the potential energy and the molecular virial
+    /// of the last force pass (with the list) against a pass over all
+    /// pairs, per molecule, then the kinetic quantities.
+    fn print_energy_check(&self) {
+        let n = self.store.len().max(1) as f64;
+        let (energy, virials) = self.forces.full_scan(&self.store);
+        let running = self.quantities();
+        let mut t = BoxTable::new(1);
+        for (name, full, k) in [
+            ("potential_energy", energy / n, POTENTIAL_ENERGY),
+            ("virial", trace(&virials.molecular) / n, VIRIAL),
+        ] {
+            t.row(&format!("{name}_per_particle_K"), &[full]);
+            t.row(&format!("{name}_per_particle_running_K"), &[running[k]]);
+            t.row(
+                &format!("{name}_diff_percent"),
+                &[report::diff_percent(running[k], full)],
+            );
+        }
+        for k in [2, 3, CONSERVED_ENERGY, 8, 9, 10] {
+            t.row(&boxless(QUANTITIES[k]), &[running[k]]);
+        }
+        t.print();
+    }
+
+    /// The cores as the particles of a state: positions, images and
+    /// velocities.
+    fn cores(&self) -> BoxSites {
+        let store = &self.store;
+        let n = store.len();
+        BoxSites {
+            length: store.length(),
+            names: vec![self.name.clone(); n],
+            positions: (0..n).map(|i| store.core_position(i)).collect(),
+            images: (0..n).map(|i| store.core_image(i)).collect(),
+            species: vec![0; n],
+            velocities: Some((0..n).map(|i| store.core_velocity(i)).collect()),
+        }
+    }
+}
+
+/// The edges `length` of the box of the restart file `file` must hold
+/// twice the cut-off of `potential`, as the input's do.
+fn check_restart_box(file: &str, length: [f64; 3], potential: &Anchor) -> Result<(), String> {
+    let shortest = length.into_iter().fold(f64::INFINITY, f64::min);
+    let cutoff = potential.cutoff();
+    if shortest < 2.0 * cutoff {
+        return Err(format!(
+            "Error RestartFile !!! The shortest box edge {shortest} A of {file} is smaller than twice the cut-off {cutoff} A"
+        ));
+    }
+    Ok(())
+}
+
+/// The point `x` (unwrapped) as its position in the box `[0, L)` and
+/// its box crossings.
+fn wrap(x: [f64; 3], length: [f64; 3]) -> ([f64; 3], [isize; 3]) {
+    let image: [f64; 3] = std::array::from_fn(|k| (x[k] / length[k]).floor());
+    (
+        std::array::from_fn(|k| (x[k] - image[k] * length[k]).clamp(0.0, length[k].next_down())),
+        image.map(|i| i as isize),
+    )
+}
+
+impl RunState for Molecular {
+    fn nbox(&self) -> usize {
+        1
+    }
+
+    /// The cores, then the patches, each wrapped into the box with its
+    /// own image.
+    fn sites(&self, _b: usize) -> BoxSites {
+        let store = &self.store;
+        let mut sites = self.cores();
+        for i in 0..store.len() {
+            let (position, image) = wrap(store.patch_unwrapped(i), store.length());
+            sites.names.push(PATCH_NAME.to_string());
+            sites.positions.push(position);
+            sites.images.push(image);
+            sites.species.push(0);
+        }
+        if let Some(velocities) = &mut sites.velocities {
+            velocities.extend((0..store.len()).map(|i| store.patch_velocity(i)));
+        }
+        sites
+    }
+
+    /// The cores as the particles of `box1`, with the bond vectors and
+    /// the patch velocities beside them.
+    fn write_state(&self, root: &hdf5_pure::Group, group: &str) -> Result<(), hdf5_pure::Error> {
+        root.create_group(group)?;
+        let path = format!("{group}/box1");
+        write_particles(root, &path, &self.cores())?;
+        write_triples(root, &path, BONDS, self.store.bonds())?;
+        let patch_velocities: Vec<[f64; 3]> = (0..self.store.len())
+            .map(|i| self.store.patch_velocity(i))
+            .collect();
+        write_triples(root, &path, PATCH_VELOCITIES, &patch_velocities)
+    }
+
+    /// The random state on `final_state`, the energy the thermostat
+    /// removed on its box.
+    fn write_restart_attributes(&self, root: &hdf5_pure::Group) -> Result<(), hdf5_pure::Error> {
+        root.group("final_state")?
+            .set_attr("random_state", AttrValue::String(self.rng.state()))?;
+        root.group("final_state/box1")?
+            .set_attr(THERMOSTAT_REMOVED, AttrValue::F64(self.thermostat_removed))
+    }
+}
+
+/// The `averages` table of a stage: the block averages of
+/// [`QUANTITIES`], taken every `Sampling.Averages.Frequency`-th cycle
+/// of the stage (none when the stage is shorter than that).
+struct StageAverages {
+    frequency: Option<usize>,
+    blocks: Blocks,
+    samples: usize,
+}
+
+impl StageAverages {
+    fn new(frequency: usize, cycles: usize) -> StageAverages {
+        StageAverages {
+            frequency: (frequency <= cycles).then_some(frequency),
+            blocks: Blocks::new(QUANTITIES.len()),
+            samples: 0,
+        }
+    }
+
+    /// Whether the averages sample at cycle `cycle` of the stage.
+    fn due(&self, cycle: usize) -> bool {
+        self.frequency.is_some_and(|f| cycle.is_multiple_of(f))
+    }
+
+    fn add(&mut self, values: &[f64]) {
+        self.blocks.add(values);
+        self.samples += 1;
+    }
+
+    /// The table, a `mean` and a `std` row, once the stage sampled.
+    fn table(&self) -> Option<Table> {
+        let mut names = vec!["box".to_string()];
+        names.extend(QUANTITIES.iter().map(|name| boxless(name)));
+        (self.samples > 0).then(|| {
+            box_statistics_table(&names, std::slice::from_ref(&self.blocks), |n, sums| {
+                sums.iter().map(|s| s / n).collect()
+            })
+        })
+    }
+}
+
+/// The restart point of a failed run: the molecules and the thermostat
+/// energy after the last trajectory cycle (every observed cycle without
+/// a trajectory), the start before the first.
+struct Checkpoint {
+    cycle: usize,
+    store: MoleculeStore,
+    thermostat_removed: f64,
+}
+
+/// A run of rigid molecules between its setup and its close (the
+/// counterpart of `super::Cycles`).
+struct MolecularRun<'a> {
+    input: &'a SimulationInput,
+    state: Molecular,
+    output: Output,
+    /// The conserved energy of the start, for the blow-up check.
+    conserved: f64,
+    averages: [StageAverages; 2],
+    block: report::BlockAverages,
+    clock: std::time::Instant,
+    checkpoint: Checkpoint,
+}
+
+/// The timing of a stage of `cycles` time steps that took `seconds`
+/// (`stage` empty for the production) and the list rebuilds of `state`
+/// in it.
+fn print_timesteps(stage: &str, seconds: f64, cycles: usize, molecules: &Molecular) {
+    report::header(format!("{stage} Timesteps").trim_start());
+    report::print_timesteps(seconds, cycles);
+    report::print_list_rebuilds([molecules.forces.rebuilds()]);
+}
+
+/// The position of `stage` in the arrays of both stages.
+fn stage_index(stage: Stage) -> usize {
+    match stage {
+        Stage::Equilibration => 0,
+        Stage::Production => 1,
+    }
+}
+
+/// The `samples` table of each stage: the cycle and [`QUANTITIES`].
+fn samples_table() -> Table {
+    let mut names = vec!["cycle".to_string()];
+    names.extend(QUANTITIES.iter().map(|name| box1(name)));
+    Table::new(&names, &["cycle"])
+}
+
+impl MolecularRun<'_> {
+    /// The time step and the thermostat of `stage`.
+    fn stage_settings(&self, stage: Stage) -> (f64, Option<f64>) {
+        let input = self.input;
+        match stage {
+            Stage::Equilibration => (
+                input.md().equilibration_dt(),
+                input.equilibration_thermostat(),
+            ),
+            Stage::Production => (input.md().time_step, input.production_thermostat()),
+        }
+    }
+
+    /// The `samples` row of cycle `cycle` of its stage with the values
+    /// `values` of [`QUANTITIES`].
+    fn samples_row(cycle: usize, values: &[f64]) -> Vec<f64> {
+        let mut row = vec![cycle as f64];
+        row.extend_from_slice(values);
+        row
+    }
+
+    /// The blow-up check after cycle `cycle` (time step `dt`): a
+    /// conserved energy more than `N kT` from the start (see the module
+    /// documentation).
+    ///
+    /// # Panics
+    ///
+    /// When the drift exceeds `N kT`, or is not finite.
+    fn check_conserved(&self, cycle: usize, dt: f64, values: &[f64]) {
+        let n = self.state.store.len() as f64;
+        let h = values[CONSERVED_ENERGY] * n;
+        let h0 = self.conserved;
+        assert!(
+            (h - h0).abs() <= n * self.state.temperature,
+            "Error TimeStep !!! The conserved energy of box 1 drifted from {h0} K to {h} K by cycle {cycle} (more than kT per molecule): the integration blew up; lower the time step ({dt} fs)"
+        );
+    }
+
+    /// Run cycle `cycle`: a time step, the state check, and at an
+    /// observed cycle (a samples row, the averages, a stdout line, a
+    /// trajectory frame or the end of a stage) the blow-up check and
+    /// the quantities; then the end of the equilibration. Returns
+    /// whether the cycle is a restart point (as `super::Cycles`).
+    fn advance(&mut self, cycle: usize) -> bool {
+        let input = self.input;
+        let equilibration_cycles = input.number_of_equilibration_cycles;
+        let (stage, stage_cycle) = stage(input, cycle);
+        let (dt, thermostat) = self.stage_settings(stage);
+        self.state.step(dt, thermostat);
+        self.state.check_finite(cycle);
+        let (samples_output, samples_path) = match stage {
+            Stage::Equilibration => (
+                input.output.equilibration_samples.as_ref(),
+                "equilibration/samples",
+            ),
+            Stage::Production => (
+                input.output.production_samples.as_ref(),
+                "production/samples",
+            ),
+        };
+        let samples_due = samples_output.is_some_and(|s| stage_cycle.is_multiple_of(s.frequency));
+        let averages_due = self.averages[stage_index(stage)].due(stage_cycle);
+        let trajectory = input.output.trajectory.as_ref();
+        let trajectory_cycle = trajectory.is_some_and(|t| stage_cycle.is_multiple_of(t.frequency));
+        let stage_end = cycle == equilibration_cycles || cycle == input.total_cycles();
+        let observed = samples_due
+            || averages_due
+            || self.block.due(stage_cycle)
+            || trajectory_cycle
+            || stage_end;
+        if observed {
+            let values = self.state.quantities();
+            self.check_conserved(cycle, dt, &values);
+            self.block.add_values(&BLOCK_QUANTITIES.map(|k| values[k]));
+            if averages_due {
+                self.averages[stage_index(stage)].add(&values);
+            }
+            if samples_due {
+                self.output
+                    .row(samples_path, &Self::samples_row(stage_cycle, &values));
+            }
+        }
+        if self.block.due(stage_cycle) {
+            println!("{}", self.block.close(stage_cycle));
+        }
+        if trajectory_cycle {
+            self.output
+                .trajectory_frame(&self.state, stage, stage_cycle);
+        }
+        self.stage_boundary(cycle);
+        if cycle == equilibration_cycles {
+            if let Some(line) = self.block.finish(equilibration_cycles) {
+                println!("{line}");
+            }
+            self.print_timesteps("Equilibration", equilibration_cycles);
+            // The production reports its own list rebuilds.
+            self.state.forces.reset_rebuilds();
+            self.start_stage("Production");
+            self.clock = std::time::Instant::now();
+        }
+        if trajectory.is_some() {
+            trajectory_cycle
+        } else {
+            observed
+        }
+    }
+
+    /// After cycle `cycle` (0: the start of the run): the final state of
+    /// the equilibration at its end, and the cycle-0 row of the stage
+    /// that starts there (as `super::stage_boundary`).
+    fn stage_boundary(&mut self, cycle: usize) {
+        let input = self.input;
+        let equilibration_cycles = input.number_of_equilibration_cycles;
+        if cycle == equilibration_cycles && equilibration_cycles > 0 {
+            self.output.equilibration_end(&self.state);
+        }
+        let starts = [
+            (
+                cycle == 0 && equilibration_cycles > 0,
+                input.output.equilibration_samples.is_some(),
+                "equilibration/samples",
+            ),
+            (
+                cycle == equilibration_cycles,
+                input.output.production_samples.is_some(),
+                "production/samples",
+            ),
+        ];
+        for (starts_here, written, path) in starts {
+            if starts_here && written {
+                let row = Self::samples_row(0, &self.state.quantities());
+                self.output.row(path, &row);
+            }
+        }
+    }
+
+    /// Open the stdout section `title` of a stage: the header of its
+    /// block averages and the line of its cycle 0.
+    fn start_stage(&self, title: &str) {
+        report::header(title);
+        println!("{}", self.block.header());
+        let values = self.state.quantities();
+        println!(
+            "{}",
+            self.block.line(0, &BLOCK_QUANTITIES.map(|k| values[k]))
+        );
+    }
+
+    /// The timing of the stage in progress after `cycles` time steps
+    /// (`stage` empty for the production) and its list rebuilds.
+    fn print_timesteps(&self, stage: &str, cycles: usize) {
+        print_timesteps(
+            stage,
+            self.clock.elapsed().as_secs_f64(),
+            cycles,
+            &self.state,
+        );
+    }
+
+    /// Close the run that ended as `end` after cycle `completed`, as
+    /// `super::Cycles::close`: the files first, then the reports.
+    fn close(mut self, end: &RunEnd, completed: usize) {
+        let input = self.input;
+        let equilibration_cycles = input.number_of_equilibration_cycles;
+        let (_, stage_cycle) = stage(input, completed);
+        let seconds = self.clock.elapsed().as_secs_f64();
+        let tables: Vec<(String, Table)> = [Stage::Equilibration, Stage::Production]
+            .into_iter()
+            .filter_map(|s| {
+                let table = self.averages[stage_index(s)].table()?;
+                Some((s.path("averages"), table))
+            })
+            .collect();
+        let state = &self.state;
+        self.output.finish(state, &tables, end);
+        write_final_coordinates(state, &input.output.final_coordinate_file);
+
+        if let Some(line) = self.block.finish(stage_cycle) {
+            println!("{line}");
+        }
+        if end.status != RunStatus::Completed {
+            report::header("Stopped");
+            println!(
+                "The run stopped after cycle {completed} ({}: {}); it closes with the cycles it completed and the state of cycle {}",
+                end.status.name(),
+                end.status.message(),
+                end.final_state_cycle
+            );
+        }
+        if completed < equilibration_cycles {
+            print_timesteps("Equilibration", seconds, completed, state);
+        }
+        report::header("Averages");
+        let mut averages = BoxTable::new(1);
+        if let Some((_, table)) = tables
+            .iter()
+            .find(|(name, _)| name == "production/averages")
+        {
+            averages.columns_of(table);
+        }
+        averages.print();
+        if end.production_cycles > 0 {
+            print_timesteps("", seconds, end.production_cycles, state);
+        }
+        report::header("Final State");
+        state.print_state();
+        report::header("Energy Check");
+        state.print_energy_check();
+        report::header("Status");
+        report::print_status(end, equilibration_cycles, input.number_of_cycles);
+    }
+}
+
+impl CycleRun for MolecularRun<'_> {
+    fn cycle(&mut self, cycle: usize) -> bool {
+        self.advance(cycle)
+    }
+
+    fn keep(&mut self, cycle: usize) {
+        self.checkpoint.cycle = cycle;
+        self.checkpoint.store.clone_from(&self.state.store);
+        self.checkpoint.thermostat_removed = self.state.thermostat_removed;
+    }
+
+    /// The molecules of the restart point with a fresh force pass and
+    /// list.
+    fn roll_back(&mut self) -> usize {
+        self.state.store.clone_from(&self.checkpoint.store);
+        self.state.thermostat_removed = self.checkpoint.thermostat_removed;
+        self.state.refresh_forces();
+        self.checkpoint.cycle
+    }
+}
+
+/// Run the rigid molecules of `molecules` as `input` says (`seed` the
+/// seed of the run, `json` its input record) until the last cycle, a
+/// stop request of `stop` or an illegal state, and close the run (see
+/// `super::run`).
+///
+/// # Panics
+///
+/// On the I/O errors of the output files, a box without room for the
+/// molecules and a restart file that does not fit the input.
+pub fn run(
+    input: &SimulationInput,
+    molecules: &Molecules,
+    seed: u32,
+    json: String,
+    stop: &Stop,
+) -> RunEnd {
+    let state = Molecular::new(input, molecules, seed);
+    report::header("Initial State");
+    println!("instruction_set      : {}", report::instruction_set());
+    state.print_state();
+
+    check_final_coordinates(&state, &input.output.final_coordinate_file);
+    let tables = [
+        (
+            "equilibration/samples",
+            input.output.equilibration_samples.is_some(),
+        ),
+        (
+            "production/samples",
+            input.output.production_samples.is_some(),
+        ),
+    ]
+    .into_iter()
+    .filter(|&(_, on)| on)
+    .map(|(name, _)| (name, samples_table()))
+    .collect();
+    let output = Output::create(
+        &OutputSpec {
+            csv: input.output.format.csv(),
+            hdf5: input.output.format.hdf5(),
+            tables,
+            trajectory: input
+                .output
+                .trajectory
+                .as_ref()
+                .map(|t| (t.file.as_str(), t.unwrapped)),
+            input_json: json,
+        },
+        &state,
+    );
+    let every = input.output.print_frequency;
+    let frequency = input.sampling.averages.frequency;
+    let equilibration_cycles = input.number_of_equilibration_cycles;
+    let mut run = MolecularRun {
+        input,
+        output,
+        conserved: state.conserved_energy(),
+        averages: [
+            StageAverages::new(frequency, equilibration_cycles),
+            StageAverages::new(frequency, input.number_of_cycles),
+        ],
+        block: report::BlockAverages::of_names(
+            BLOCK_QUANTITIES
+                .iter()
+                .map(|&k| box1(QUANTITIES[k]))
+                .collect(),
+            every,
+        ),
+        clock: std::time::Instant::now(),
+        checkpoint: Checkpoint {
+            cycle: 0,
+            store: state.store.clone(),
+            thermostat_removed: state.thermostat_removed,
+        },
+        state,
+    };
+    run.stage_boundary(0);
+    run.start_stage(if equilibration_cycles > 0 {
+        "Equilibration"
+    } else {
+        "Production"
+    });
+    let (end, completed) = run_cycles(&mut run, input, stop);
+    run.close(&end, completed);
+    end
+}

@@ -1,0 +1,95 @@
+{
+  "model": {
+    "D_target": 2.0,
+    "B_target": 10.5,
+    "k0": 0.320437053735,
+    "delta": 6.301197620336,
+    "s_lo": 0.0,
+    "s_hi": 0.66019372314,
+    "z_lo": 0.15,
+    "z_hi": 0.575973,
+    "D": 2.0,
+    "B": 10.5,
+    "R_h": 0.845517761425,
+    "K_n": 1.928790991492,
+    "switching": "independent",
+    "source": "independent-lower",
+    "R_min": 0.36110000000000003,
+    "name": "toy-D2-intermediate",
+    "a": 0.2,
+    "temperature_K": 262.17,
+    "bond_cutoff": 0.8455,
+    "dimer_cutoff": 0.6955,
+    "monomer_cutoff": 0.9455
+  },
+  "input": {
+    "SimulationType": "MolecularDynamics",
+    "Description": "Task 12 model toy-D2-intermediate (independent-lower): rigid core + patch, anchor potential, rho* = 0.4, 262.17 K",
+    "Ensemble": "NVE",
+    "ExternalTemperature": 262.17,
+    "RandomSeed": 1,
+    "NumberOfCycles": 0,
+    "NumberOfEquilibrationCycles": 0,
+    "MolecularDynamics": {
+      "TimeStep": 0.5,
+      "EquilibrationTimeStep": 0.5,
+      "EquilibrationThermostat": {
+        "TimeConstant": 100.0
+      }
+    },
+    "Output": {
+      "PrintFrequency": 0,
+      "EquilibrationSamples": {
+        "Frequency": 0
+      },
+      "ProductionSamples": {
+        "Frequency": 0
+      }
+    },
+    "Sampling": {
+      "Clusters": {
+        "Frequency": 0,
+        "BondCutoff": 3.151178,
+        "DimerCutoff": 2.592128,
+        "MonomerCutoff": 3.523878,
+        "Lifetime": true,
+        "FractionCorrelation": true
+      }
+    },
+    "Systems": [
+      {
+        "BoxLengths": [
+          32.118312,
+          32.118312,
+          32.118312
+        ]
+      }
+    ],
+    "Components": [
+      {
+        "Name": "N",
+        "Mass": 46.0055,
+        "CreateNumberOfMolecules": 256,
+        "Sites": {
+          "CorePatchDistance": 0.7454,
+          "PatchMass": 8.947
+        },
+        "ForceField": {
+          "Potential": "Anchor",
+          "Tail": "ShiftedForce",
+          "Parameters": {
+            "Sigma": 3.727,
+            "Epsilon": 262.17,
+            "BondedSize": 1.1942688993,
+            "BondDepth": 1651.98498012,
+            "SizeSwitchLower": 0.0,
+            "SizeSwitchUpper": 2.4605420061,
+            "DepthSwitchLower": 0.55905,
+            "DepthSwitchUpper": 2.146651371,
+            "Cutoff": 9.3175
+          }
+        }
+      }
+    ]
+  }
+}

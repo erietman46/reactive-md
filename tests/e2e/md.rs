@@ -168,6 +168,51 @@ fn the_lennard_jones_viscosity_near_the_triple_point_matches_the_literature() {
 }
 
 #[test]
+#[ignore = "about a minute: cargo test --test e2e -- --ignored"]
+fn the_lennard_jones_thermal_conductivity_near_the_triple_point_matches_the_literature() {
+    // The viscosity state point above (T* = 0.722, rho* = 0.8442, 256
+    // atoms, 10 fs steps, 1 ns of NVE production): the slope of the
+    // Einstein-Helfand moment of the heat current between 2 and 10 ps
+    // against lambda* = 7.1 (Evans, Phys. Rev. A 34, 1449 (1986),
+    // homogeneous NEMD; Green-Kubo and Helfand-moment values of the
+    // literature lie between about 6.6 and 7.3), in units of kB / (sigma
+    // tau) = 0.0188 W/(m K) for argon, within a generous 25%.
+    let md = example(
+        "emd-thermal-conductivity-argon.json",
+        &json!({ "RandomSeed": 3, "NumberOfCycles": 100_000, "NumberOfEquilibrationCycles": 5000,
+            "MolecularDynamics": { "TimeStep": 10.0 },
+            "Output": { "PrintFrequency": 10_000, "EquilibrationSamples": null, "ProductionSamples": null },
+            "Sampling": { "ThermalConductivity": { "Frequency": 2, "OrderNBlocks": 4, "OrderNBlockElements": 10 },
+                "Diffusion": null, "VelocityAutocorrelation": null },
+            "Systems": [ { "BoxLengths": [22.872, 22.872, 22.872] } ],
+            "Components": [ { "CreateNumberOfMolecules": 256 } ] }),
+    );
+    let r = run("md_thermal_conductivity_lj", &md);
+    let (header, rows) = r.csv("thermal_conductivity.production.csv");
+    assert_eq!(
+        header,
+        [
+            "time_fs",
+            "correlations",
+            "einstein_W_per_m_K_fs",
+            "thermal_conductivity_W_per_m_K"
+        ]
+    );
+    let linear: Vec<(f64, f64)> = rows
+        .iter()
+        .filter(|row| (2000.0..=10_000.0).contains(&row[0]))
+        .map(|row| (row[0], row[2]))
+        .collect();
+    let lambda = slope(&linear);
+    let (amu, kb, angstrom) = (1.660_539_066_60e-27_f64, 1.380_649e-23, 1e-10_f64);
+    let sigma = 3.405 * angstrom;
+    let tau = sigma * (39.948 * amu / (119.8 * kb)).sqrt();
+    let reduced = lambda / (kb / (sigma * tau));
+    eprintln!("lambda = {lambda:.4} W/(m K), lambda* = {reduced:.3}");
+    assert!((reduced / 7.1 - 1.0).abs() < 0.25, "lambda* = {reduced}");
+}
+
+#[test]
 fn the_morse_potential_runs_monte_carlo_and_molecular_dynamics() {
     // Argon as a Morse fluid with the Lennard-Jones well (depth,
     // minimum and curvature): Monte Carlo keeps its running energy

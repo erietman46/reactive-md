@@ -20,9 +20,14 @@
 //! degrees of freedom and its translational (`3 N - 3`) and rotational
 //! (`2 N`) parts. `pressure_Pa` is the molecular pressure, the
 //! Green-Kubo one; `site_pressure_Pa` agrees with it on average.
-//! `Sampling.Viscosity` correlates the Helfand moments of the molecular
-//! pressure tensor (`crate::sampling::emd::viscosity`), the `viscosity`
-//! table of each stage.
+//! The time correlations of the transport coefficients
+//! ([`TransportSampler`]) follow the molecules: `Sampling.Diffusion`
+//! the unwrapped centres of mass (those of the clusters sampler),
+//! `Sampling.VelocityAutocorrelation` their velocities,
+//! `Sampling.Viscosity` the Helfand moments of the molecular pressure
+//! tensor (`crate::sampling::emd::viscosity`) and
+//! `Sampling.ThermalConductivity` those of the molecular heat current
+//! (`crate::md::heat_current`), each with its table per stage.
 //!
 //! **The start.** A fresh run places the cores uniformly in the box, at
 //! least [`MIN_CORE_DISTANCE`] sigma apart, with uniform orientations,
@@ -61,10 +66,11 @@ use crate::md::{AnchorForces, MolecularPressure, MoleculeStore, SiteModel};
 use crate::neighbors::MD_SKIN;
 use crate::potentials::Anchor;
 use crate::random::Generator;
-use crate::sampling::Viscosity;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::sampling::clusters::sites::MoleculeCores;
-use crate::sampling::{Clusters, Every};
+use crate::sampling::{
+    Clusters, Diffusion, Every, ThermalConductivity, VelocityAutocorrelation, Viscosity,
+};
 use crate::units;
 use hdf5_pure::AttrValue;
 
@@ -486,44 +492,120 @@ impl StageAverages {
     }
 }
 
-/// The `viscosity` table of a stage (`Sampling.Viscosity`): the
-/// Helfand moments of the molecular pressure tensor `P_mol`, taken every
-/// `Frequency`-th cycle of the stage.
-struct StageViscosity {
-    frequency: usize,
-    sampler: Viscosity,
+/// A sampler of the time correlations of the molecules (the transport
+/// coefficients), fed what it correlates at its samples.
+trait TransportSampler {
+    /// Sample `state` at the end of a time step.
+    fn sample(&mut self, state: &Molecular);
+    /// The tables `(name, table)` at the end of the stage.
+    fn tables(&self) -> Vec<(&'static str, Table)>;
 }
 
-impl StageViscosity {
-    /// The sampler of a stage of `cycles` time steps of `dt` fs in the
-    /// box of `store`; none without `Sampling.Viscosity` or when the
-    /// stage is shorter than its frequency.
-    fn new(input: &SimulationInput, store: &MoleculeStore, dt: f64, cycles: usize) -> Option<Self> {
-        let order_n = input.sampling.viscosity.filter(|v| v.frequency <= cycles)?;
-        let volume = store.length().iter().product();
-        Some(StageViscosity {
-            frequency: order_n.frequency,
-            sampler: Viscosity::new(
-                volume,
-                order_n.order_n_blocks,
-                order_n.order_n_block_elements,
-                dt * order_n.frequency as f64,
-            ),
-        })
+impl TransportSampler for Diffusion {
+    /// The unwrapped centres of mass, as the clusters sampler builds
+    /// them from the cores and their image counts.
+    fn sample(&mut self, state: &Molecular) {
+        self.add_sites(&state.cluster_sites());
     }
 
-    /// Sample `state` if cycle `cycle` of the stage is due.
-    fn sample(&mut self, cycle: usize, state: &Molecular) {
-        if cycle.is_multiple_of(self.frequency) {
-            self.sampler
-                .add(&state.pressure().molecular, state.store.temperature());
-        }
+    fn tables(&self) -> Vec<(&'static str, Table)> {
+        vec![("diffusion", self.table())]
+    }
+}
+
+impl TransportSampler for VelocityAutocorrelation {
+    /// The centre-of-mass velocities.
+    fn sample(&mut self, state: &Molecular) {
+        let store = &state.store;
+        self.add((0..store.len()).map(|i| store.centre_of_mass_velocity(i)));
     }
 
-    /// The table, once the stage sampled.
-    fn table(&self) -> Option<Table> {
-        (self.sampler.samples() > 0).then(|| self.sampler.table())
+    fn tables(&self) -> Vec<(&'static str, Table)> {
+        vec![("velocity_autocorrelation", self.table())]
     }
+}
+
+impl TransportSampler for Viscosity {
+    /// The molecular pressure tensor `P_mol`.
+    fn sample(&mut self, state: &Molecular) {
+        self.add(&state.pressure().molecular, state.store.temperature());
+    }
+
+    fn tables(&self) -> Vec<(&'static str, Table)> {
+        vec![("viscosity", self.table())]
+    }
+}
+
+impl TransportSampler for ThermalConductivity {
+    /// The molecular heat current (a pass over the pairs).
+    fn sample(&mut self, state: &Molecular) {
+        let current = state.forces.heat_current(&state.store);
+        self.add(current, state.store.temperature());
+    }
+
+    fn tables(&self) -> Vec<(&'static str, Table)> {
+        vec![("thermal_conductivity", self.table())]
+    }
+}
+
+/// The transport samplers of a stage of `cycles` time steps of `dt` fs
+/// on the molecules of `store`: every one of `Sampling` the stage
+/// reaches the frequency of.
+fn stage_transport(
+    input: &SimulationInput,
+    store: &MoleculeStore,
+    dt: f64,
+    cycles: usize,
+) -> Vec<Every<Box<dyn TransportSampler>>> {
+    let sampling = &input.sampling;
+    let volume = store.length().iter().product();
+    let interval = |frequency: usize| dt * frequency as f64;
+    let species = || vec![0; store.len()];
+    let names = || vec![input.components[0].name.clone()];
+    let mut samplers: Vec<(usize, Box<dyn TransportSampler>)> = Vec::new();
+    if let Some(d) = sampling.diffusion {
+        let sampler = Diffusion::of_species(
+            species(),
+            names(),
+            d.order_n_blocks,
+            d.order_n_block_elements,
+            interval(d.frequency),
+        );
+        samplers.push((d.frequency, Box::new(sampler)));
+    }
+    if let Some(v) = sampling.velocity_autocorrelation {
+        let sampler = VelocityAutocorrelation::of_species(
+            species(),
+            names(),
+            v.max_lag,
+            v.origin_interval,
+            interval(v.frequency),
+        );
+        samplers.push((v.frequency, Box::new(sampler)));
+    }
+    if let Some(v) = sampling.viscosity {
+        let sampler = Viscosity::new(
+            volume,
+            v.order_n_blocks,
+            v.order_n_block_elements,
+            interval(v.frequency),
+        );
+        samplers.push((v.frequency, Box::new(sampler)));
+    }
+    if let Some(t) = sampling.thermal_conductivity {
+        let sampler = ThermalConductivity::new(
+            volume,
+            t.order_n_blocks,
+            t.order_n_block_elements,
+            interval(t.frequency),
+        );
+        samplers.push((t.frequency, Box::new(sampler)));
+    }
+    samplers
+        .into_iter()
+        .filter(|&(frequency, _)| frequency <= cycles)
+        .map(|(frequency, sampler)| Every::new(sampler, frequency))
+        .collect()
 }
 
 /// The restart point of a failed run: the molecules and the thermostat
@@ -544,8 +626,8 @@ struct MolecularRun<'a> {
     /// The conserved energy of the start, for the blow-up check.
     conserved: f64,
     averages: [StageAverages; 2],
-    /// The viscosity sampler of each stage (`Sampling.Viscosity`).
-    viscosity: [Option<StageViscosity>; 2],
+    /// The transport samplers of each stage.
+    transport: [Vec<Every<Box<dyn TransportSampler>>>; 2],
     /// The clusters sampler of each stage (`Sampling.Clusters`).
     clusters: [Option<Every<Clusters>>; 2],
     block: report::BlockAverages,
@@ -650,8 +732,10 @@ impl MolecularRun<'_> {
         let (dt, thermostat) = self.stage_settings(stage);
         self.state.step(dt, thermostat);
         self.state.check_finite(cycle);
-        if let Some(viscosity) = &mut self.viscosity[stage_index(stage)] {
-            viscosity.sample(stage_cycle, &self.state);
+        for every in &mut self.transport[stage_index(stage)] {
+            if let Some(sampler) = every.due(stage_cycle) {
+                sampler.sample(&self.state);
+            }
         }
         let (samples_output, samples_path) = match stage {
             Stage::Equilibration => (
@@ -771,16 +855,19 @@ impl MolecularRun<'_> {
     }
 
     /// The end-of-stage tables by path `<stage>/<name>`: the `averages`,
-    /// the `viscosity` and the clusters tables of each stage, each only when it sampled.
+    /// the transport and the clusters tables of each stage, each only when it sampled.
     fn end_tables(&self) -> Vec<(String, Table)> {
         let mut tables = Vec::new();
         for s in [Stage::Equilibration, Stage::Production] {
             if let Some(table) = self.averages[stage_index(s)].table() {
                 tables.push((s.path("averages"), table));
             }
-            let viscosity = self.viscosity[stage_index(s)].as_ref();
-            if let Some(table) = viscosity.and_then(StageViscosity::table) {
-                tables.push((s.path("viscosity"), table));
+            for sampler in self.transport[stage_index(s)]
+                .iter()
+                .filter_map(Every::sampled)
+            {
+                let named = sampler.tables().into_iter();
+                tables.extend(named.map(|(name, table)| (s.path(name), table)));
             }
             let clusters = self.clusters[stage_index(s)].as_ref();
             if let Some(clusters) = clusters.and_then(Every::sampled) {
@@ -921,14 +1008,14 @@ pub fn run(
             StageAverages::new(frequency, equilibration_cycles),
             StageAverages::new(frequency, input.number_of_cycles),
         ],
-        viscosity: [
-            StageViscosity::new(
+        transport: [
+            stage_transport(
                 input,
                 &state.store,
                 input.md().equilibration_dt(),
                 equilibration_cycles,
             ),
-            StageViscosity::new(
+            stage_transport(
                 input,
                 &state.store,
                 input.md().time_step,

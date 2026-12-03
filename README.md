@@ -34,7 +34,12 @@ self-diffusion and of the Onsager coefficients (pure components and
 mixtures) with the multiple-window order-n algorithm of OCTP `fix
 ordern` (`Sampling.Diffusion`), and the shear viscosity from the
 Helfand moments of the pressure tensor with the same correlator, as
-RASPA (`Sampling.Viscosity`; point particles and rigid molecules). A
+RASPA (`Sampling.Viscosity`; point particles and rigid molecules),
+the velocity autocorrelation with its Green-Kubo self-diffusion
+(`Sampling.VelocityAutocorrelation`), and the thermal conductivity
+from the Helfand moments of the heat current
+(`Sampling.ThermalConductivity`; point particles and rigid molecules,
+see [heat current](#the-heat-current-of-rigid-molecules)). A
 Kick run counts its monomers and
 dimers by a hard cut-off, the coordination number or stable states, and
 in molecular dynamics the dimer lifetime correlation functions of each
@@ -242,7 +247,7 @@ equilibration too; see [NEMD](#nemd)).
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box); a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`; a Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
-| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion (`Viscosity` takes the molecular pressure tensor, `Clusters` samples their cores), restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
+| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVE or NVT molecular dynamics, without NEMD, Widom or Radial (`Diffusion` and `VelocityAutocorrelation` follow the centres of mass, `Viscosity` takes the molecular pressure tensor, `ThermalConductivity` the molecular heat current, `Clusters` samples their cores), restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
@@ -406,7 +411,10 @@ the same mean and the same Green-Kubo integral; the site pressure takes
 the RATTLE multipliers of the end of the step and scatters about the
 molecular one by $O(\Delta t)$. The molecular pressure is the one to
 use; `Sampling.Viscosity` correlates its tensor (the smoother of the
-two, with no constraint forces in it; the same viscosity). The `samples` and `averages` tables add the translational ($3N -
+two, with no constraint forces in it; the same viscosity).
+`Sampling.Diffusion` follows the unwrapped centres of mass (built from
+the cores and their image counts, as the clusters sampler builds
+them), `Sampling.VelocityAutocorrelation` their velocities. The `samples` and `averages` tables add the translational ($3N -
 3$) and the rotational ($2N$) temperature; every energy and the virial
 are per molecule. The trajectory and the final coordinates hold the
 cores (the component name), then the patches (`X`); `output.h5` holds
@@ -421,6 +429,59 @@ searched in the half list of the cores of the force pass, so
 `BondCutoff` (and `MonomerCutoff` when used) must lie within the anchor
 `Cutoff`; the state-gated displacements of `Diffusion` follow the
 molecular centres of mass ([cluster-sampling.md](cluster-sampling.md)).
+
+#### The heat current of rigid molecules
+
+`Sampling.ThermalConductivity` correlates the extensive heat current
+`J` (`src/md/heat_current.rs`, which holds the full derivation). Each
+molecule carries the energy $e_i = k_i + \frac12\sum_{j\ne i} U_{ij}$:
+the kinetic energy of its two sites and half of each of its pair
+energies (the anchor energy $U(R, s)$ of the core distance and the
+patch distance has no site-site split). With $\mathbf x_i$ the centre
+of mass (COM), $\mathbf V_i$ its velocity and $P_{ij} = \sum_{a\in i}
+\mathbf f_a^{(ij)}\cdot\mathbf v_a$ the power of the forces of pair
+$ij$ on the sites of $i$, $\dot e_i = \frac12\sum_j (P_{ij} - P_{ji})$:
+the constraint forces ($+\lambda\mathbf d$ on the core, $-\lambda\mathbf
+d$ on the patch) do no work on their molecule, since $\mathbf d\cdot
+(\mathbf v_p - \mathbf v_c) = 0$. So
+
+$$
+\mathbf J = \frac{d}{dt}\sum_i \mathbf x_i e_i = \sum_i (e_i - \bar e)\,
+\mathbf V_i - \frac12 \sum_{i<j} \mathbf X_{ij}\left[\mathbf f_c\cdot
+(\mathbf v_{c,i} + \mathbf v_{c,j}) + \mathbf f_p\cdot(\mathbf v_{p,i} +
+\mathbf v_{p,j})\right],
+$$
+
+with $\mathbf X_{ij} = \mathbf x_j - \mathbf x_i$ the minimum-image COM
+separation and $\mathbf f_c$, $\mathbf f_p$ the forces of the pair on the
+core and the patch of $i$ (their negatives act on $j$). The site powers
+are the translational power $\mathbf F\cdot\mathbf V$ plus the torque
+term $\boldsymbol\tau\cdot\boldsymbol\omega$ of the molecular heat flux,
+without an angular velocity. Attaching the energies to the sites
+instead changes $\sum \mathbf x e$ by a bounded amount, so the same
+conductivity, but that site form carries the constraint forces,
+$-\lambda(\mathbf d\cdot\mathbf v_c)\,\mathbf d$ per molecule, with the
+stiff multiplier; the molecular form needs none. One component with
+zero total momentum has no mass current, $\sum_i\mathbf V_i = 0$, so the
+enthalpy correction $h\sum_i\mathbf V_i$ vanishes and the heat current
+is the energy current; $\bar e$ (the mean energy per molecule) only
+makes it independent of the zero of the energy when rounding leaves a
+residual momentum. A mixture (refused) would need the partial
+enthalpies and the zero-mass-flux conductivity. Point particles reduce
+to the standard form $\sum_i e_i\mathbf v_i + \frac12\sum_{i<j}
+\mathbf r_{ij}(\mathbf f_{ij}\cdot(\mathbf v_i + \mathbf v_j))$.
+
+The tests check the current against the textbook Lennard-Jones one,
+against the point one in the Lennard-Jones limit of the anchor
+potential, and by the energy-conservation identity: along a RATTLE
+trajectory of an NO2 droplet the central difference of $\sum_i \mathbf
+x_i e_i$ over $\pm h$ is $\mathbf J$ to $O(h^2)$ (relative errors
+1.1e-3, 2.8e-4, 6.9e-5 at h = 0.4, 0.2, 0.1 fs); the site form passes
+the same check only with its constraint term. The conductivity is
+$\lambda = \frac{1}{3Vk_BT^2}\int_0^\infty\langle\mathbf J(t)\cdot
+\mathbf J(0)\rangle dt$, the slope of $k_B\langle(G_a(t) -
+G_a(0))^2\rangle/(2Vk_BT^2)$ with $G_a$ the time integral of a
+component, averaged over $x, y, z$.
 
 ### NEMD
 
@@ -604,7 +665,9 @@ takes its defaults); the averages always run:
 | `RadialLong` | off, 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `DensityHistogram` | off, 1 | `density_histogram` of every box (NPT, Gibbs) |
 | `Diffusion` | off, 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (molecular dynamics without `Nemd`, whose flow or temperature gradient the displacements would hold); one sample every N time steps, the shortest lag; `OrderNBlocks` and `OrderNBlockElements` (10, 10; at least 2 elements): lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, with `OrderNBlocks x OrderNBlockElements` stored positions per particle |
+| `VelocityAutocorrelation` | off, 1 | `velocity_autocorrelation`: the velocity autocorrelation of box 1 per component and its running Green-Kubo integral `D(t) = 1/3 int_0^t C dt'` (molecular dynamics without `Nemd`; rigid molecules: the centre-of-mass velocities), the independent check of the Einstein slope of `Diffusion`; one sample every N time steps, the shortest lag and the step of the integral; `MaxLag` (1000) samples, an origin every `OriginInterval` (10) samples |
 | `Viscosity` | off, 1 | `viscosity`: the shear viscosity of box 1 from the Einstein-Helfand relation, the order-n mean squared Helfand moments (time integrals) of the five shear stresses `Pxy, Pxz, Pyz, (Pxx - Pyy) / 2, (Pyy - Pzz) / 2` (molecular dynamics without `Nemd` and without a Kick potential, whose coordination penalty has no virial tensor; rigid molecules take the molecular pressure tensor); one sample every N time steps, the shortest lag and the step of the trapezoidal time integral, so keep it well below the decay of the stress correlation (some 100 fs in a simple liquid); `OrderNBlocks` and `OrderNBlockElements` as for `Diffusion`. Every sample of point particles takes a pass over the pairs for the pressure tensor |
+| `ThermalConductivity` | off, 1 | `thermal_conductivity`: the thermal conductivity of box 1 from the order-n mean squared Helfand moments of the three components of the heat current (molecular dynamics of one component without `Nemd` and without a Kick potential; rigid molecules take the molecular heat current, see [heat current](#the-heat-current-of-rigid-molecules)); sampling as `Viscosity` (the heat current decorrelates within some 100 fs to 1 ps in a liquid); every sample takes a pass over the pairs; prefer NVE production, the thermostat acts on the energy |
 | `KickStates` | off, 1 | `kick_states`: the monomers and dimers of every box of a Kick run, by each of `Methods` (default all): `Hard` (one neighbor within `BondCutoff`, default the barrier top `r_h`, which has only this particle), `Coordination` (dimers `sum_i min(n_i, 1) / 2`) and `StableStates` (stable dimers below `DimerCutoff`, default `SwitchCutoff - SwitchWidth`, with no other neighbor within `MonomerCutoff`, default `SwitchCutoff`; stable monomers with none; the rest unassigned); every cut-off within `SwitchCutoff` (the classification walks the coordination list on the sample steps). `Lifetime` (molecular dynamics, off): `kick_lifetime` of box 1; `Diffusion` (molecular dynamics without `Nemd`, off; Hard and StableStates): `kick_diffusion` of box 1; `Correlator` of both `OrderN` (lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, 10 and 10) or `Linear` (every lag up to `MaxLag` samples, 1000, an origin every `OriginInterval` samples, 10) |
 | `Clusters` | off, 1 | `clusters`: the bonded clusters of every box, whatever the potential ([cluster-sampling.md](cluster-sampling.md)): two molecules whose cores lie closer than `BondCutoff` (2.6089 A, 0.70 sigma of NO2; within the largest pair cut-off) are bonded, the connected components are the clusters, counted by size up to `MaxClusterSize` (4, the larger ones with it); `cluster_bond_lengths`: the bond-length histogram of box 1 (`BondLengthBins`, 100). Molecular dynamics, box 1: `Lifetime` (off): `cluster_lifetime` and `cluster_events` by the hard cut-off and by stable states (`DimerCutoff`, default `BondCutoff`; `MonomerCutoff`, default 1.2 `BondCutoff`); `Diffusion` (off, not with `Nemd`): `cluster_diffusion`; `FractionCorrelation` (off): `cluster_fraction_correlation`; `Correlator` and its keys as in `KickStates` |
 
@@ -637,6 +700,8 @@ gives editors completion and checks; `.vscode/settings.json` links it to
 | `clusters.<stage>.csv`, `cluster_bond_lengths.<stage>.csv`, `cluster_lifetime.<stage>.csv`, `cluster_events.<stage>.csv`, `cluster_diffusion.<stage>.csv`, `cluster_fraction_correlation.<stage>.csv` | the `Clusters` sampler: see [cluster-sampling.md](cluster-sampling.md) |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`); in the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
 | `viscosity.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations`, `einstein_mPa_s_fs` (`V <(G(t) - G(0))^2> / (2 kB T)` averaged over the five shear stresses, `G` the time integral of a stress, `T` the mean temperature of the samples) and the running viscosity `viscosity_mPa_s` (`einstein_mPa_s_fs / time_fs`); the viscosity is the slope of `einstein_mPa_s_fs` in its linear regime, which `viscosity_mPa_s` approaches as `1 / t` (Dubbeldam et al., Mol. Simul. 35, 1084 (2009), as RASPA) |
+| `velocity_autocorrelation.<stage>.csv` | one row per lag from 0: `time_fs`, `correlations` (the origins; lag 0: every sample), per component `vacf_<name>_A2_per_fs2` (`<v(t) . v(0)>`) and `diffusion_<name>_A2_per_fs` (the running Green-Kubo integral over 3; 1 A^2/fs = 1e-5 m^2/s), up to the first lag without a correlation |
+| `thermal_conductivity.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations`, `einstein_W_per_m_K_fs` (`kB <(G(t) - G(0))^2> / (2 V T^2)` averaged over x, y and z, `G` the time integral of the heat current, `T` the mean temperature of the samples) and the running conductivity `thermal_conductivity_W_per_m_K` (that over `time_fs`); the conductivity is the slope of `einstein_W_per_m_K_fs` in its linear regime |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab - `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (`MullerPlathe`) or `temperature_K` (`MullerPlatheThermal`, eHEX, eHEX/a) (the time steps of the stage; the equilibration's shows the steady state building) |
 | `nemd.<stage>.csv` | NEMD: one row - the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`); `MullerPlathe` and `MullerPlatheThermal` also `swap_shadow_energy_change_K_per_particle`, the summed shadow-energy change of the swaps (the energy drift they predict; with `ShadowEnergyCorrection` the energy given back) |
 | `traject.xyz` | the movie of the whole run (every `Trajectory.Frequency`-th cycle of each stage); a Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
@@ -669,7 +734,7 @@ initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
   samples/<column>        the rows of the equilibration, from cycle 0
-  averages, widom, radial, radial_long, density_histogram, diffusion, viscosity, kick_states, kick_lifetime, kick_diffusion,
+  averages, widom, radial, radial_long, density_histogram, diffusion, velocity_autocorrelation, viscosity, thermal_conductivity, kick_states, kick_lifetime, kick_diffusion,
   clusters, cluster_bond_lengths, cluster_lifetime, cluster_events, cluster_diffusion, cluster_fraction_correlation,
   nemd_profile, nemd
                           the end-of-stage tables, one dataset per column
@@ -860,9 +925,9 @@ src/
 ├── coordination/      the coordination penalty of the Kick potentials
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
-├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, which the clusters sampler reuses, virials); pressure.rs their molecular and site pressures
+├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, which the clusters sampler reuses, virials); pressure.rs their molecular and site pressures; heat_current.rs the heat current of both (the derivation for the rigid molecules)
 ├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
-├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs, viscosity.rs the Helfand moments of the shear stresses; clusters/ the bonded clusters of any potential: graph.rs the bond graph, union_find.rs the clusters, sites.rs what it reads (the point particles, or the cores of rigid molecules through the core list), states.rs the monomer and dimer labels, commitment.rs the committed states and events, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation; kick/ the Kick monomers and dimers (on the clusters machinery): states.rs the classification, lifetime.rs the lifetime correlation functions; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
+├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs (particles or centres of mass), vacf.rs the velocity autocorrelation, helfand.rs the Helfand moments of a current, viscosity.rs those of the shear stresses, thermal_conductivity.rs those of the heat current; clusters/ the bonded clusters of any potential: graph.rs the bond graph, union_find.rs the clusters, sites.rs what it reads (the point particles, or the cores of rigid molecules through the core list), states.rs the monomer and dimer labels, commitment.rs the committed states and events, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation; kick/ the Kick monomers and dimers (on the clusters machinery): states.rs the classification, lifetime.rs the lifetime correlation functions; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions

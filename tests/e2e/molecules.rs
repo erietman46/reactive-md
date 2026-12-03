@@ -365,3 +365,56 @@ fn nvt_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
         assert!((got - want).abs() < 1e-12, "{name}: {got} vs {want}");
     }
 }
+
+#[test]
+fn rigid_molecules_sample_their_diffusion_and_thermal_conductivity() {
+    // A short NVT run with the transport samplers of the centres of
+    // mass: the tables and their lags, a mean squared displacement that
+    // grows with the lag, a velocity autocorrelation at lag 0 of the
+    // size of 3 kB T / M, and a positive running thermal conductivity of
+    // a plausible size.
+    let mut md = nvt(400);
+    merge(
+        &mut md,
+        &json!({ "Sampling": {
+            "Diffusion": { "Frequency": 2, "OrderNBlocks": 2, "OrderNBlockElements": 10 },
+            "VelocityAutocorrelation": { "Frequency": 2, "MaxLag": 50, "OriginInterval": 5 },
+            "ThermalConductivity": { "Frequency": 2, "OrderNBlocks": 2, "OrderNBlockElements": 10 } } }),
+    );
+    let r = run("molecules_transport", &md);
+    let (header, rows) = r.csv("diffusion.production.csv");
+    assert_eq!(
+        header,
+        ["time_fs", "correlations", "msd_N_A2", "onsager_N_N_A2"]
+    );
+    assert_eq!(rows.len(), 19);
+    assert!(rows.windows(2).all(|w| w[1][2] > w[0][2]), "{rows:?}");
+    let (header, rows) = r.csv("velocity_autocorrelation.production.csv");
+    assert_eq!(
+        header,
+        [
+            "time_fs",
+            "correlations",
+            "vacf_N_A2_per_fs2",
+            "diffusion_N_A2_per_fs"
+        ]
+    );
+    assert_eq!(rows.len(), 51);
+    // <|V|^2> = 3 kB T / M: about 1.6e-5 A^2/fs^2 for NO2 at 300 K.
+    assert!((1e-5..3e-5).contains(&rows[0][2]), "{:?}", rows[0]);
+    let (header, rows) = r.csv("thermal_conductivity.production.csv");
+    assert_eq!(
+        header,
+        [
+            "time_fs",
+            "correlations",
+            "einstein_W_per_m_K_fs",
+            "thermal_conductivity_W_per_m_K"
+        ]
+    );
+    let lambda = rows.last().unwrap()[3];
+    assert!(
+        lambda > 1e-4 && lambda < 10.0,
+        "running conductivity {lambda} W/m/K"
+    );
+}

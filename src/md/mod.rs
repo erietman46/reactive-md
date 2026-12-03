@@ -12,10 +12,12 @@
 //! `rattle.rs`), the force pass of the anchor potential with its
 //! neighbor list of the cores and its virials (`anchor_forces.rs`) and
 //! their molecular and site pressures (`pressure.rs`); `kinetic.rs` and
-//! `nvt_svr.rs` serve them too. `crate::simulation::molecular` runs
-//! them.
+//! `nvt_svr.rs` serve them too, and `heat_current.rs` holds the heat
+//! current of both, with its derivation for the rigid molecules.
+//! `crate::simulation::molecular` runs them.
 
 pub mod anchor_forces;
+pub mod heat_current;
 pub mod kinetic;
 #[cfg(test)]
 pub(crate) mod molecule_testing;

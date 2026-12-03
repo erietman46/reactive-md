@@ -16,10 +16,23 @@
 //! diffusivities of a mixture follow. A pure component's
 //! `onsager_aa` is the displacement of the centre of mass, zero while
 //! the total momentum is.
+//!
+//! The displaced points are those the clusters sampler follows
+//! ([`ClusterSites::diffusion_points`]): the point particles, or the
+//! centres of mass of rigid molecules (`MoleculeCores`), unwrapped from
+//! the lattice point of the core and its image counts. The diffusion of
+//! a rigid molecule is that of its centre of mass: any point fixed in
+//! the molecule (the core) adds a bounded wobble to the displacement
+//! and nothing to its slope, but only the centre of mass moves
+//! ballistically at the shortest lags. The velocity autocorrelation
+//! ([`super::VelocityAutocorrelation`]) is the independent Green-Kubo
+//! check of the slope.
 
 use super::order_n::OrderN;
 use crate::io::table::Table;
 use crate::sampling::Sampler;
+use crate::sampling::clusters::diffusion::unwrapped;
+use crate::sampling::clusters::sites::{ClusterSites, LatticeImage};
 use crate::system::{Ensemble, dot, norm2};
 
 /// The order-n displacement correlations of box 1.
@@ -38,15 +51,33 @@ pub struct Diffusion {
     cross_sums: Vec<Vec<Vec<f64>>>,
     /// The unwrapped positions of the sample being taken.
     current: Vec<[f64; 3]>,
+    /// The lattice points and image counts of the sample being taken.
+    points: Vec<LatticeImage>,
 }
 
 impl Diffusion {
-    /// The correlations of box 1 with `blocks` blocks of `elements`
-    /// elements, one sample every `interval` fs.
+    /// The correlations of the particles of box 1 of `ens` with `blocks`
+    /// blocks of `elements` elements, one sample every `interval` fs.
     pub fn new(ens: &Ensemble, blocks: usize, elements: usize, interval: f64) -> Diffusion {
-        let sys = &ens.systems[0];
-        let nspecies = ens.components.len();
-        let species: Vec<usize> = sys.particles.iter().map(|p| p.species()).collect();
+        let species = ens.systems[0]
+            .particles
+            .iter()
+            .map(|p| p.species())
+            .collect();
+        Diffusion::of_species(species, ens.component_names(), blocks, elements, interval)
+    }
+
+    /// The correlations of points of the species `species` (indices into
+    /// `names`), as [`Diffusion::new`]: the molecules of a run of rigid
+    /// molecules.
+    pub fn of_species(
+        species: Vec<usize>,
+        names: Vec<String>,
+        blocks: usize,
+        elements: usize,
+        interval: f64,
+    ) -> Diffusion {
+        let nspecies = names.len();
         let mut npart = vec![0; nspecies];
         for &s in &species {
             npart[s] += 1;
@@ -54,13 +85,27 @@ impl Diffusion {
         Diffusion {
             order: OrderN::new(blocks, elements),
             npart,
-            names: ens.component_names(),
+            names,
             interval,
             self_sums: vec![vec![vec![0.0; nspecies]; elements]; blocks],
             cross_sums: vec![vec![vec![0.0; nspecies * nspecies]; elements]; blocks],
             current: vec![[0.0; 3]; species.len()],
+            points: Vec::new(),
             species,
         }
+    }
+
+    /// Add the unwrapped diffusion points of `sites` to the correlators
+    /// (one per particle or molecule, in the order of the species given
+    /// to the constructor).
+    pub fn add_sites(&mut self, sites: &impl ClusterSites) {
+        sites.diffusion_points(&mut self.points);
+        let spacing = sites.spacing();
+        for (r, &point) in self.current.iter_mut().zip(&self.points) {
+            let u = unwrapped(point);
+            *r = std::array::from_fn(|k| u[k] as f64 * spacing[k]);
+        }
+        self.correlate();
     }
 
     /// One row per lag: `time_fs`, the `correlations` behind it, per
@@ -96,13 +141,9 @@ impl Diffusion {
     }
 }
 
-impl Sampler for Diffusion {
-    /// Add the current positions (unwrapped) to the correlators.
-    fn sample(&mut self, ens: &mut Ensemble) {
-        let sys = &ens.systems[0];
-        for (r, p) in self.current.iter_mut().zip(sys.particles.iter()) {
-            *r = p.unwrapped();
-        }
+impl Diffusion {
+    /// Correlate the positions of `current` with the stored ones.
+    fn correlate(&mut self) {
         let nspecies = self.npart.len();
         let Diffusion {
             order,
@@ -132,6 +173,13 @@ impl Sampler for Diffusion {
             }
         });
     }
+}
+
+impl Sampler for Diffusion {
+    /// Add the current positions (unwrapped) to the correlators.
+    fn sample(&mut self, ens: &mut Ensemble) {
+        self.add_sites(&ens.systems[0]);
+    }
 
     fn tables(&self, _ens: &Ensemble) -> Vec<(&'static str, Table)> {
         vec![("diffusion", self.table())]
@@ -141,7 +189,12 @@ impl Sampler for Diffusion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::md::molecule_testing::cubic_gas;
+    use crate::md::{AnchorForces, MoleculeStore, SiteForces};
     use crate::neighbors::MD_SKIN;
+    use crate::potentials::Anchor;
+    use crate::sampling::VelocityAutocorrelation;
+    use crate::sampling::clusters::sites::MoleculeCores;
     use crate::system::testing::{argon, assert_close, ensemble, xenon};
 
     /// Two species, two particles each; species 0 moves along x at
@@ -232,6 +285,43 @@ mod tests {
             let scale = m_ar * m_ar * ar_ar;
             assert_close(m_xe * m_xe * xe_xe / scale, 1.0, 1e-8, "Xe-Xe");
             assert_close(-m_ar * m_xe * ar_xe / scale, 1.0, 1e-8, "Ar-Xe");
+        }
+    }
+
+    #[test]
+    fn free_rigid_molecules_move_ballistically() {
+        // An ideal gas of NO2 molecules (no forces: they only turn, held by
+        // the bond constraint): every centre of mass moves uniformly, so
+        // the MSD of the centres of mass is <|V|^2> t^2 at every lag, also
+        // across the faces of the box (lags to 900 steps of 5 fs carry them some
+        // 20 A through a 12 A box), and the velocity autocorrelation is
+        // <|V|^2> at every lag.
+        let mut store = cubic_gas(2, 12.0, 300.0, 4);
+        let forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+        let mut free = |_: &MoleculeStore, _: &mut SiteForces| 0.0;
+        store.compute_site_forces(&mut free);
+        let n = store.len();
+        let mut d = Diffusion::of_species(vec![0; n], vec!["NO2".into()], 3, 10, 5.0);
+        let mut vacf =
+            VelocityAutocorrelation::of_species(vec![0; n], vec!["NO2".into()], 20, 5, 5.0);
+        let v2 = (0..n)
+            .map(|i| norm2(store.centre_of_mass_velocity(i)))
+            .sum::<f64>()
+            / n as f64;
+        for _ in 0..1000 {
+            d.add_sites(&MoleculeCores::new(&store, &forces));
+            vacf.add((0..n).map(|i| store.centre_of_mass_velocity(i)));
+            store.rattle_step(5.0, &mut free);
+        }
+        let table = d.table();
+        assert_eq!(*table.columns[0].last().unwrap(), 4500.0);
+        for r in 0..table.rows() {
+            let t = table.columns[0][r];
+            assert_close(table.columns[2][r], v2 * t * t, 1e-9, "MSD");
+        }
+        let table = vacf.table();
+        for r in 0..table.rows() {
+            assert_close(table.columns[2][r], v2, 1e-9, "VACF");
         }
     }
 }

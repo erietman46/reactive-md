@@ -33,8 +33,8 @@
 //!   box<k>                  a state (below): the boxes the run starts from
 //! equilibration
 //!   samples                 one 1-D dataset per column, one value per row
-//!   averages widom radial radial_long density_histogram diffusion viscosity
-//!   kick_states kick_lifetime kick_diffusion clusters cluster_bond_lengths
+//!   averages widom radial radial_long density_histogram diffusion
+//!   velocity_autocorrelation viscosity thermal_conductivity kick_states kick_lifetime kick_diffusion clusters cluster_bond_lengths
 //!   cluster_lifetime cluster_events cluster_diffusion
 //!   cluster_fraction_correlation nemd_profile nemd
 //!                           one 1-D dataset per column

@@ -17,7 +17,7 @@ use crate::system::{Fixed, norm2};
 /// The unwrapped lattice point of a lattice point and its image counts:
 /// the image count above the `Fixed::BITS` bits of the lattice point, so
 /// the difference of two is exact over any number of box crossings.
-fn unwrapped((q, image): LatticeImage) -> [i128; 3] {
+pub(crate) fn unwrapped((q, image): LatticeImage) -> [i128; 3] {
     std::array::from_fn(|k| ((image[k] as i128) << Fixed::BITS) + q[k] as i128)
 }
 

@@ -318,6 +318,30 @@ fn every_check_names_its_key() {
             "Error Viscosity.OrderNBlockElements !!!",
         ),
         (
+            r#"{ "Sampling": { "ThermalConductivity": {} } }"#,
+            "Error ThermalConductivity !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "ThermalConductivity": { "OrderNBlockElements": 1 } } }"#,
+            "Error ThermalConductivity.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Sampling": { "VelocityAutocorrelation": {} } }"#,
+            "Error VelocityAutocorrelation !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "Sampling": { "VelocityAutocorrelation": { "Frequency": 0 } } }"#,
+            "Error VelocityAutocorrelation.Frequency !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "VelocityAutocorrelation": { "MaxLag": 0 } } }"#,
+            "Error VelocityAutocorrelation.MaxLag !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "VelocityAutocorrelation": { "OriginInterval": 0 } } }"#,
+            "Error VelocityAutocorrelation.OriginInterval !!!",
+        ),
+        (
             r#"{ "Output": { "EquilibrationSamples": { "Frequency": 0 } } }"#,
             "Error EquilibrationSamples.Frequency !!!",
         ),
@@ -1155,6 +1179,75 @@ fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
 }
 
 #[test]
+fn the_transport_samplers_take_rigid_molecules() {
+    // Self-diffusion, the velocity autocorrelation and the thermal
+    // conductivity of the centres of mass, with their defaults.
+    let transport = r#"{ "Sampling": { "Diffusion": {}, "VelocityAutocorrelation": {}, "ThermalConductivity": {} } }"#;
+    let sampling = settings(&no2_with(MD, NO2_SITES, transport)).input.sampling;
+    assert!(sampling.diffusion.is_some());
+    assert_eq!(
+        sampling.velocity_autocorrelation,
+        Some(VelocityAutocorrelationInput {
+            frequency: 1,
+            max_lag: 1000,
+            origin_interval: 10
+        })
+    );
+    assert_eq!(
+        sampling.thermal_conductivity,
+        Some(OrderNInput {
+            frequency: 1,
+            order_n_blocks: 10,
+            order_n_block_elements: 10
+        })
+    );
+}
+
+#[test]
+fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
+    // NEMD drives the heat current; a Kick potential has no pair split of
+    // its energy; a mixture needs the partial enthalpies. The velocity
+    // autocorrelation is refused with NEMD as well.
+    let conductivity = r#"{ "Sampling": { "ThermalConductivity": {} } }"#;
+    settings(&md_with(conductivity));
+    let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
+    expect_error(
+        &with(&md_with(nemd), conductivity),
+        "Error ThermalConductivity !!! Not with Nemd",
+    );
+    expect_error(
+        &with(
+            &md_with(nemd),
+            r#"{ "Sampling": { "VelocityAutocorrelation": {} } }"#,
+        ),
+        "Error VelocityAutocorrelation !!! Not with Nemd",
+    );
+    let mut mixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/nemd-tconductivity.json")).unwrap();
+    mixture["Systems"][0] = serde_json::json!({ "BoxLengths": [30.0, 30.0, 90.0] });
+    mixture["Sampling"] = serde_json::json!({ "ThermalConductivity": {} });
+    expect_error(
+        &mixture.to_string(),
+        "Error ThermalConductivity !!! A single component only",
+    );
+    let mut kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let patch = serde_json::json!({
+        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+        "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
+        "Sampling": { "ThermalConductivity": {} }
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        kick[key] = value.clone();
+    }
+    expect_error(
+        &kick.to_string(),
+        "Error ThermalConductivity !!! Not with a Kick potential",
+    );
+}
+
+#[test]
 fn kick_states_are_checked() {
     let kick = include_str!("../../examples/kick-morse.json");
     let s = settings(&with(kick, r#"{ "Sampling": { "KickStates": {} } }"#));
@@ -1354,10 +1447,6 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
         (
             no2_with(MD, NO2_SITES, r#"{ "Sampling": { "Radial": {} } }"#),
             format!("{not} the Radial samplers"),
-        ),
-        (
-            no2_with(MD, NO2_SITES, r#"{ "Sampling": { "Diffusion": {} } }"#),
-            format!("{not} the Diffusion sampler"),
         ),
         (
             no2_with(MD, NO2_SITES, r#"{ "TailCorrections": true }"#),

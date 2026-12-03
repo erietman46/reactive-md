@@ -17,10 +17,10 @@
 //! (1994)). The trace and the isotropic tail virial drop out.
 //!
 //! The moments are integrated with the trapezoidal rule over the
-//! samples, one every `Frequency` time steps: the interval must stay
-//! well below the decay time of the stress correlation (some 100 fs in
-//! a simple liquid), unlike the positions of [`super::Diffusion`],
-//! which are sampled exactly. The table holds the running `eta(t)` per
+//! samples, one every `Frequency` time steps ([`super::helfand`]): the
+//! interval must stay well below the decay time of the stress
+//! correlation (some 100 fs in a simple liquid), unlike the positions
+//! of [`super::Diffusion`], which are sampled exactly. The table holds the running `eta(t)` per
 //! lag; it rises to a plateau once `t` passes the decay of the
 //! correlation. The slope of `V / (2 kB T) <dG^2>` between two lags of
 //! the linear regime is the better estimate: `eta(t)` approaches the
@@ -38,7 +38,7 @@
 //! symmetric part enters, the antisymmetric one belongs to the
 //! rotational viscosity.
 
-use super::order_n::OrderN;
+use super::helfand::HelfandMoments;
 use crate::io::table::Table;
 use crate::md::Tensor;
 use crate::sampling::Sampler;
@@ -66,20 +66,9 @@ pub fn shear_stresses(p: &Tensor) -> [f64; SHEARS] {
 
 /// The order-n correlations of the Helfand moments of box 1.
 pub struct Viscosity {
-    order: OrderN<[f64; SHEARS]>,
+    moments: HelfandMoments<SHEARS>,
     /// The volume of the box in Angstrom^3 (NVE or NVT: fixed).
     volume: f64,
-    /// The time between two samples in fs.
-    interval: f64,
-    /// The Helfand moments in Kelvin fs / Angstrom^3.
-    moments: [f64; SHEARS],
-    /// The shear stresses of the last sample (none before the first).
-    last: Option<[f64; SHEARS]>,
-    /// The instantaneous temperatures of the samples, summed.
-    temperatures: f64,
-    samples: usize,
-    /// Per block and element: the summed `|dG|^2` of the five moments.
-    sums: Vec<Vec<f64>>,
 }
 
 impl Viscosity {
@@ -87,20 +76,14 @@ impl Viscosity {
     /// blocks of `elements` elements, one sample every `interval` fs.
     pub fn new(volume: f64, blocks: usize, elements: usize, interval: f64) -> Viscosity {
         Viscosity {
-            order: OrderN::new(blocks, elements),
+            moments: HelfandMoments::new(blocks, elements, interval),
             volume,
-            interval,
-            moments: [0.0; SHEARS],
-            last: None,
-            temperatures: 0.0,
-            samples: 0,
-            sums: vec![vec![0.0; elements]; blocks],
         }
     }
 
     /// The samples taken.
     pub fn samples(&self) -> usize {
-        self.samples
+        self.moments.samples()
     }
 
     /// Take the sample of the pressure tensor `pressure` (Kelvin /
@@ -108,28 +91,7 @@ impl Viscosity {
     /// (Kelvin): advance the moments by the trapezoid since the last
     /// sample and correlate them.
     pub fn add(&mut self, pressure: &Tensor, temperature: f64) {
-        let stresses = shear_stresses(pressure);
-        if let Some(last) = self.last {
-            for ((g, p0), p1) in self.moments.iter_mut().zip(last).zip(stresses) {
-                *g += 0.5 * self.interval * (p0 + p1);
-            }
-        }
-        self.last = Some(stresses);
-        self.temperatures += temperature;
-        self.samples += 1;
-        let Viscosity {
-            order,
-            moments,
-            sums,
-            ..
-        } = self;
-        order.sample(moments, |i, j, origin| {
-            sums[i][j] += moments
-                .iter()
-                .zip(origin)
-                .map(|(g, g0)| (g - g0).powi(2))
-                .sum::<f64>();
-        });
+        self.moments.add(shear_stresses(pressure), temperature);
     }
 
     /// One row per lag: `time_fs`, the `correlations` behind it,
@@ -144,15 +106,13 @@ impl Viscosity {
             "einstein_mPa_s_fs",
             "viscosity_mPa_s",
         ];
-        let temperature = self.temperatures / self.samples.max(1) as f64;
         // V <dG^2> / (2 T) is in Kelvin fs^2 / Angstrom^3: a pressure
         // times fs^2, in mPa s fs.
         let to_mpa_s_fs = units::kelvin_per_a3_to_pressure_pa(1.0) * units::FS * 1e3;
-        let scale = self.volume / (2.0 * temperature) * to_mpa_s_fs / SHEARS as f64;
+        let scale = self.volume / (2.0 * self.moments.mean_temperature()) * to_mpa_s_fs;
         let mut table = Table::new(&names, &["correlations"]);
-        for (i, j, lag, n) in self.order.lags() {
-            let time = lag as f64 * self.interval;
-            let einstein = scale * self.sums[i][j] / n;
+        for (time, n, msd) in self.moments.mean_squared_moments() {
+            let einstein = scale * msd;
             table.push_row(&[time, n, einstein, einstein / time]);
         }
         table

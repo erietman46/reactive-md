@@ -1,14 +1,15 @@
 //! The fixtures of the rigid-molecule tests: the NO2 site model, a
 //! lattice of molecules and a soft site-site force field that stands in
 //! for the real pair potential; a fluid of NO2 molecules under the
-//! anchor potential, as a run starts it.
+//! anchor potential, as a run starts it; argon as rigid molecules under
+//! the Lennard-Jones limit of the anchor potential.
 
 use super::anchor_forces::AnchorForces;
 use super::molecules::{MoleculeStore, SiteForces, SiteModel, add_scaled, random_orientation};
 use crate::input::RandomGenerator;
-use crate::potentials::{Anchor, NO2_SIGMA};
+use crate::potentials::{Anchor, AnchorParams, AnchorTail, NO2_SIGMA};
 use crate::random::Generator;
-use crate::system::{dot, norm2};
+use crate::system::{Ensemble, dot, norm2};
 
 /// The edge in Angstrom of the box of `count` NO2 molecules at the
 /// reduced density `density` (`rho* = N sigma^3 / V`).
@@ -190,4 +191,45 @@ pub fn bond_residuals(store: &MoleculeStore) -> (f64, f64) {
             f64::max(velocity, dot(d, relative).abs()),
         )
     })
+}
+
+/// The anchor potential in its Lennard-Jones limit with the parameters of
+/// [`crate::system::testing::argon`] (epsilon 119.8 K, sigma 3.405 A, cut
+/// at 8.5 A and shifted there): the size and the depth of the meeting
+/// patches those of the separated ones (`k0 = sigma`, `delta =
+/// epsilon`), so the pair is plain Lennard-Jones of the cores and the
+/// patches feel no force.
+pub fn lennard_jones_anchor() -> Anchor {
+    let mut params = AnchorParams::no2_reduced().scaled(3.405, 119.8);
+    params.k0 = params.sigma;
+    params.delta = params.epsilon;
+    params.cutoff = 8.5;
+    params.tail = AnchorTail::Shifted;
+    Anchor::new(params).expect("the Lennard-Jones limit is a valid anchor potential")
+}
+
+/// The point particles of box 1 of `ens` as rigid molecules of the
+/// argon mass with a light patch (0.01 of the 39.948 amu, 0.325 sigma
+/// from the core, random orientations): every core at its particle, both
+/// sites at its velocity (no rotation), under [`lennard_jones_anchor`]
+/// with the forces of their positions. The centre of mass lies 2.5e-4
+/// sigma from the core, so the molecules follow the particles up to that
+/// offset and the small torque the core force exerts about it.
+pub fn argon_molecules(ens: &Ensemble, seed: u32) -> (MoleculeStore, AnchorForces) {
+    let sys = &ens.systems[0];
+    let model = SiteModel {
+        core_mass: 39.938,
+        patch_mass: 0.01,
+        bond_length: 0.325 * 3.405,
+    };
+    let mut rng = random(seed);
+    let mut store = MoleculeStore::new(sys.box_.length(), vec![model]);
+    for (i, p) in sys.particles.iter().enumerate() {
+        let bond = random_orientation(&mut rng).map(|x| model.bond_length * x);
+        store.push(p.position(), bond, 0);
+        store.set_velocities(i, p.velocity(), p.velocity());
+    }
+    let mut forces = AnchorForces::new(lennard_jones_anchor(), 2.0);
+    store.compute_site_forces(&mut forces.force_field());
+    (store, forces)
 }

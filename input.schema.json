@@ -823,11 +823,11 @@
       "additionalProperties": false
     },
     "OrderNInput": {
-      "description": "An order-n sampler of time correlations: `Diffusion` or\n`Viscosity`.",
+      "description": "An order-n sampler of time correlations: `Diffusion`, `Viscosity`\nor `ThermalConductivity`.",
       "type": "object",
       "properties": {
         "Frequency": {
-          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag (`Viscosity`: also the step of the time\nintegral of the pressure tensor). Default 1.",
+          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag (`Viscosity`, `ThermalConductivity`: also the\nstep of the time integral of the pressure tensor or the heat\ncurrent). Default 1.",
           "type": "integer",
           "format": "uint",
           "default": 1,
@@ -1205,7 +1205,7 @@
           ]
         },
         "Diffusion": {
-          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only.",
+          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only. Rigid\nmolecules: their centres of mass.",
           "anyOf": [
             {
               "$ref": "#/$defs/OrderNInput"
@@ -1242,6 +1242,28 @@
           "anyOf": [
             {
               "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ThermalConductivity": {
+          "description": "The thermal conductivity of box 1 from the Helfand moments of the\nheat current with the order-n algorithm (the\n`thermal_conductivity` table); molecular dynamics of a single\ncomponent without `Nemd` and without a Kick potential only. Every\nsample takes a pass over the pairs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderNInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "VelocityAutocorrelation": {
+          "description": "The velocity autocorrelation of box 1 and its Green-Kubo\nself-diffusion coefficient (the `velocity_autocorrelation`\ntable); molecular dynamics without `Nemd` only. Rigid molecules:\ntheir centre-of-mass velocities.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VelocityAutocorrelationInput"
             },
             {
               "type": "null"
@@ -1493,6 +1515,34 @@
       "required": [
         "MaximumDisplacement"
       ]
+    },
+    "VelocityAutocorrelationInput": {
+      "description": "The velocity autocorrelation sampler: linear time origins.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag and the step of the time integral. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "MaxLag": {
+          "description": "The longest lag in samples. Default 1000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1000,
+          "minimum": 0
+        },
+        "OriginInterval": {
+          "description": "A time origin every this many samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "VolumeChangeInput": {
       "description": "A volume change (of one box, or between the two Gibbs boxes).",

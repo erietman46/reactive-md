@@ -1,0 +1,69 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "The self-diffusion of rigid NO2 molecules (the anchor dimerisation potential of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 0.5 fs",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 300.0,
+  "NumberOfCycles": 400000,
+  "NumberOfEquilibrationCycles": 20000,
+  "MolecularDynamics": {
+    "TimeStep": 0.5,
+    "EquilibrationThermostat": {
+      "TimeConstant": 100.0
+    }
+  },
+  "Output": {
+    "PrintFrequency": 20000,
+    "EquilibrationSamples": {
+      "Frequency": 100
+    },
+    "ProductionSamples": {
+      "Frequency": 100
+    }
+  },
+  "Sampling": {
+    "Diffusion": {
+      "Frequency": 20,
+      "OrderNBlocks": 5,
+      "OrderNBlockElements": 10
+    },
+    "VelocityAutocorrelation": {
+      "Frequency": 4,
+      "MaxLag": 5000,
+      "OriginInterval": 50
+    }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [
+        32.118312,
+        32.118312,
+        32.118312
+      ]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "N",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 256,
+      "Sites": {
+        "CorePatchDistance": 1.211275
+      },
+      "ForceField": {
+        "Potential": "Anchor",
+        "Tail": "ShiftedForce",
+        "Parameters": {
+          "Sigma": 3.727,
+          "Epsilon": 262.17,
+          "BondedSize": 2.2011662,
+          "BondDepth": 7072.03575,
+          "SizeSwitchLower": 0.020114619,
+          "SizeSwitchUpper": 2.04985,
+          "DepthSwitchLower": 0.020114619,
+          "DepthSwitchUpper": 0.270434847,
+          "Cutoff": 9.3175
+        }
+      }
+    }
+  ]
+}

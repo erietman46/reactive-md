@@ -338,15 +338,29 @@ pub struct SamplingInput {
     pub density_histogram: Option<FrequencyInput>,
     /// The mean squared displacements of self-diffusion and of the
     /// Onsager coefficients of box 1 with the order-n algorithm (the
-    /// `diffusion` table); molecular dynamics without `Nemd` only.
+    /// `diffusion` table); molecular dynamics without `Nemd` only. Rigid
+    /// molecules: their centres of mass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffusion: Option<OrderNInput>,
+    /// The velocity autocorrelation of box 1 and its Green-Kubo
+    /// self-diffusion coefficient (the `velocity_autocorrelation`
+    /// table); molecular dynamics without `Nemd` only. Rigid molecules:
+    /// their centre-of-mass velocities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub velocity_autocorrelation: Option<VelocityAutocorrelationInput>,
     /// The shear viscosity of box 1 from the Helfand moments of the
     /// pressure tensor with the order-n algorithm (the `viscosity`
     /// table); molecular dynamics without `Nemd` and without a Kick
     /// potential only. Every sample takes a pass over the pairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viscosity: Option<OrderNInput>,
+    /// The thermal conductivity of box 1 from the Helfand moments of the
+    /// heat current with the order-n algorithm (the
+    /// `thermal_conductivity` table); molecular dynamics of a single
+    /// component without `Nemd` and without a Kick potential only. Every
+    /// sample takes a pass over the pairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_conductivity: Option<OrderNInput>,
     /// The monomers and dimers of a Kick potential in every box (the
     /// `kick_states` table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -644,14 +658,15 @@ impl KickStatesInput {
     }
 }
 
-/// An order-n sampler of time correlations: `Diffusion` or
-/// `Viscosity`.
+/// An order-n sampler of time correlations: `Diffusion`, `Viscosity`
+/// or `ThermalConductivity`.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct OrderNInput {
     /// One sample every this many cycles (time steps) of each stage:
-    /// the shortest lag (`Viscosity`: also the step of the time
-    /// integral of the pressure tensor). Default 1.
+    /// the shortest lag (`Viscosity`, `ThermalConductivity`: also the
+    /// step of the time integral of the pressure tensor or the heat
+    /// current). Default 1.
     #[serde(default = "one")]
     pub frequency: usize,
     /// The blocks of the order-n algorithm: the longest lag is
@@ -661,6 +676,22 @@ pub struct OrderNInput {
     /// The elements of every order-n block (at least 2). Default 10.
     #[serde(default = "ten")]
     pub order_n_block_elements: usize,
+}
+
+/// The velocity autocorrelation sampler: linear time origins.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct VelocityAutocorrelationInput {
+    /// One sample every this many cycles (time steps) of each stage:
+    /// the shortest lag and the step of the time integral. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+    /// The longest lag in samples. Default 1000.
+    #[serde(default = "thousand")]
+    pub max_lag: usize,
+    /// A time origin every this many samples. Default 10.
+    #[serde(default = "ten")]
+    pub origin_interval: usize,
 }
 
 /// The trajectory of a run.
@@ -1458,8 +1489,6 @@ impl SimulationInput {
             Some("Widom insertions".to_string())
         } else if sampling.radial.is_some() || sampling.radial_long.is_some() {
             Some("the Radial samplers".to_string())
-        } else if sampling.diffusion.is_some() {
-            Some("the Diffusion sampler".to_string())
         } else if self.tail_corrections {
             Some("TailCorrections (the Anchor potential takes its Tail)".to_string())
         } else {
@@ -1546,6 +1575,14 @@ impl SimulationInput {
             ("Diffusion", sampling.diffusion.map(|d| d.frequency)),
             ("Viscosity", sampling.viscosity.map(|v| v.frequency)),
             (
+                "ThermalConductivity",
+                sampling.thermal_conductivity.map(|t| t.frequency),
+            ),
+            (
+                "VelocityAutocorrelation",
+                sampling.velocity_autocorrelation.map(|v| v.frequency),
+            ),
+            (
                 "KickStates",
                 sampling.kick_states.as_ref().map(|k| k.frequency),
             ),
@@ -1572,22 +1609,59 @@ impl SimulationInput {
             if sampling.diffusion.is_some() {
                 return Err(format!("Error Diffusion !!! {why}"));
             }
+            if sampling.velocity_autocorrelation.is_some() {
+                return Err(format!("Error VelocityAutocorrelation !!! {why}"));
+            }
             if sampling.kick_states.as_ref().is_some_and(|k| k.diffusion) {
                 return Err(format!("Error KickStates.Diffusion !!! {why}"));
             }
             if sampling.clusters.as_ref().is_some_and(|c| c.diffusion) {
                 return Err(format!("Error Clusters.Diffusion !!! {why}"));
             }
+            let why = "Not with Nemd: the Einstein relation needs the equilibrium fluctuations, which the imposed flux drives away";
             if sampling.viscosity.is_some() {
+                return Err(format!("Error Viscosity !!! {why}"));
+            }
+            if sampling.thermal_conductivity.is_some() {
+                return Err(format!("Error ThermalConductivity !!! {why}"));
+            }
+        }
+        self.validate_transport()?;
+        if sampling.radial_long.is_some() && kind.has_volume_moves() {
+            return Err(format!(
+                "Error RadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
+            ));
+        }
+        if sampling.density_histogram.is_some() && !kind.has_volume_moves() {
+            return Err(format!(
+                "Error DensityHistogram !!! Needs volume changes (NPT or Gibbs), not {kind}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Check the samplers of the transport coefficients (time
+    /// correlations of molecular dynamics): their keys, and that the
+    /// thermal conductivity has a pair heat current of one component.
+    fn validate_transport(&self) -> Result<(), String> {
+        let sampling = &self.sampling;
+        if let Some(vacf) = sampling.velocity_autocorrelation {
+            if !self.is_md() {
                 return Err(
-                    "Error Viscosity !!! Not with Nemd: the Einstein relation needs the equilibrium fluctuations of the stress, which the imposed flux drives away"
-                        .to_string(),
+                    "Error VelocityAutocorrelation !!! Needs molecular dynamics".to_string()
                 );
             }
+            at_least("VelocityAutocorrelation.MaxLag", vacf.max_lag, 1)?;
+            at_least(
+                "VelocityAutocorrelation.OriginInterval",
+                vacf.origin_interval,
+                1,
+            )?;
         }
         for (key, order_n) in [
             ("Diffusion", sampling.diffusion),
             ("Viscosity", sampling.viscosity),
+            ("ThermalConductivity", sampling.thermal_conductivity),
         ] {
             let Some(order_n) = order_n else {
                 continue;
@@ -1608,15 +1682,19 @@ impl SimulationInput {
                     .to_string(),
             );
         }
-        if sampling.radial_long.is_some() && kind.has_volume_moves() {
-            return Err(format!(
-                "Error RadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
-            ));
-        }
-        if sampling.density_histogram.is_some() && !kind.has_volume_moves() {
-            return Err(format!(
-                "Error DensityHistogram !!! Needs volume changes (NPT or Gibbs), not {kind}"
-            ));
+        if sampling.thermal_conductivity.is_some() {
+            if self.components.iter().any(|c| c.force_field.is_kick()) {
+                return Err(
+                    "Error ThermalConductivity !!! Not with a Kick potential: its coordination penalty is a many-body energy with no pair heat current"
+                        .to_string(),
+                );
+            }
+            if self.components.len() > 1 {
+                return Err(
+                    "Error ThermalConductivity !!! A single component only: the heat current of a mixture needs the partial enthalpies of its components and the conductivity at zero diffusion flux"
+                        .to_string(),
+                );
+            }
         }
         Ok(())
     }

@@ -208,3 +208,124 @@ fn a_blown_up_molecular_run_closes_at_its_restart_point() {
     let diff = r.report_row("potential_energy_diff_percent")[0];
     assert!(diff < 1e-6, "{diff}");
 }
+
+/// The Monte Carlo example (256 NO2 molecules at rho* = 0.4 and 300 K)
+/// shortened to 100 equilibration and 200 production cycles, with
+/// `patch` merged in.
+fn no2_mc(patch: &Value) -> Value {
+    let mut value = example(
+        "mc-nvt-anchor-no2.json",
+        &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 4,
+            "Output": { "PrintFrequency": 50, "Trajectory": { "Frequency": 100 } } }),
+    );
+    merge(&mut value, patch);
+    value
+}
+
+#[test]
+fn rigid_molecules_run_monte_carlo_and_report_the_dimer_fraction() {
+    let r = run("molecules_mc", &no2_mc(&json!({})));
+    // Every move ran in both stages: a row in each move table.
+    for name in [
+        "translation",
+        "rotation",
+        "reorientation",
+        "avbmc_in",
+        "avbmc_out",
+    ] {
+        let rows = r.report_rows(name);
+        assert_eq!(rows.len(), 2, "{name}");
+        assert!(rows.iter().all(|row| row[1] > 0.0), "{name}: {rows:?}");
+    }
+    // The random start has no dimers; AVBMC makes them within the
+    // equilibration.
+    let fraction = r.column("samples.equilibration.csv", "dimer_fraction_box1");
+    assert_eq!(fraction[0], 0.0);
+    let averages = r.column("averages.production.csv", "dimer_fraction");
+    assert!(averages[0] > 0.2 && averages[0] <= 1.0, "{averages:?}");
+    let (header, _) = r.csv("samples.production.csv");
+    assert!(header.iter().any(|h| h == "pressure_box1_Pa"), "{header:?}");
+    for name in ["potential_energy_diff_percent", "virial_diff_percent"] {
+        let diff = r.report_row(name)[0];
+        assert!(diff.abs() < 1e-6, "{name}: {diff}");
+    }
+    // Two sites per molecule in the frames: cycle 100 of the
+    // equilibration, 100 and 200 of the production.
+    assert_eq!(r.frames("traject.xyz"), 3);
+    assert_eq!(final_sites(&r).len(), 512);
+    // The final state holds the cores and the bonds, no velocities.
+    let h5 = r.h5();
+    assert!(h5.dataset("final_state/box1/bond_x_A").is_ok());
+    assert!(h5.dataset("final_state/box1/vx_A_per_fs").is_err());
+}
+
+#[test]
+fn molecular_dynamics_continues_a_monte_carlo_equilibration() {
+    // The final state of the Monte Carlo run starts an NVE run: its
+    // cores and bonds, its random stream and velocities drawn at
+    // ExternalTemperature.
+    let mc = run("molecules_mc_then_md_mc", &no2_mc(&json!({})));
+    let dir = workdir("molecules_mc_then_md_md");
+    std::fs::copy(mc.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let md = run_in(
+        dir,
+        &no2(&json!({ "RestartFile": "old.h5", "RandomSeed": 6,
+            "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 0 })),
+    );
+    for line in [
+        "The molecules continue from old.h5, a state without velocities (Monte Carlo): the velocities are drawn at ExternalTemperature",
+        "The random stream continues from old.h5",
+    ] {
+        assert!(md.stdout.contains(line), "{}", md.stdout);
+    }
+    // The molecular dynamics starts from the final state of the Monte
+    // Carlo: the same energy, the temperature drawn.
+    let start = |r: &Run, name: &str| r.report_rows(name)[0][0];
+    let mc_end = mc.report_row("potential_energy_per_particle_K")[0];
+    let md_start = start(&md, "potential_energy_per_particle_K");
+    assert!(
+        (md_start - mc_end).abs() < 1e-9 * mc_end.abs(),
+        "{md_start} vs {mc_end}"
+    );
+    let temperature = start(&md, "temperature_K");
+    assert!((temperature - 300.0).abs() < 30.0, "{temperature}");
+}
+
+#[test]
+fn a_monte_carlo_run_continues_its_steps_and_random_stream() {
+    // 300 production cycles in one run, or 150 and 150 more from its
+    // output.h5: the same final coordinates up to rounding (the running
+    // energy restarts from a full sum), as the second part continues the
+    // random stream with the steps of the first.
+    let cycles = |n: usize| {
+        no2_mc(
+            &json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0,
+            "Output": { "Trajectory": null } }),
+        )
+    };
+    let long = run("molecules_mc_chain_long", &cycles(300));
+    let first = run("molecules_mc_chain_first", &cycles(150));
+    let dir = workdir("molecules_mc_chain_second");
+    std::fs::copy(first.dir.join("output.h5"), dir.join("old.h5")).unwrap();
+    let mut second = cycles(150);
+    merge(&mut second, &json!({ "RestartFile": "old.h5" }));
+    let second = run_in(dir, &second);
+    for line in [
+        "The molecules continue from old.h5",
+        "The move steps continue from old.h5",
+        "The random stream continues from old.h5",
+    ] {
+        assert!(second.stdout.contains(line), "{}", second.stdout);
+    }
+    let positions =
+        |r: &Run| -> Vec<f64> { final_sites(r).into_iter().flat_map(|(_, x)| x).collect() };
+    let (l, f, s) = (positions(&long), positions(&first), positions(&second));
+    let largest = |a: &[f64], b: &[f64]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    };
+    assert!(largest(&s, &l) < 1e-8, "{}", largest(&s, &l));
+    assert!(largest(&f, &l) > 0.01, "{}", largest(&f, &l));
+}

@@ -19,12 +19,14 @@
 //! `mc.f` samples after every trial move; the cycle convention is
 //! RASPA's.
 //!
-//! Rigid molecules (`Sites`) run the same cycles on their own path,
-//! [`molecular`]; both share the cycle loop with its stop requests and
+//! Rigid molecules (`Sites`) run the same cycles on their own paths,
+//! [`molecular`] (molecular dynamics) and [`molecular_mc`] (Monte Carlo);
+//! all share the cycle loop with its stop requests and
 //! its roll-back of a failed cycle (`run_cycles`).
 
 pub mod init;
 pub mod molecular;
+pub mod molecular_mc;
 pub mod report;
 pub mod status;
 
@@ -997,7 +999,11 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     report::header("Input");
     println!("{json}");
     if let Some(molecules) = &settings.molecules {
-        return molecular::run(input, molecules, seed, json, stop);
+        return if input.is_md() {
+            molecular::run(input, molecules, seed, json, stop)
+        } else {
+            molecular_mc::run(input, molecules, seed, json, stop)
+        };
     }
 
     let mut ens = initial_ensemble(settings, seed);

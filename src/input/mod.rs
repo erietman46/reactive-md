@@ -21,6 +21,7 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::md::SiteModel;
+use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
 use crate::potentials::{Anchor, ForceField, Kick};
 use crate::sampling::kick::KickMethod;
@@ -723,10 +724,24 @@ pub struct SystemInput {
     /// the `VolumeChange` of this box). Default 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub external_pressure: f64,
-    /// The translation of a random particle by up to
-    /// `MaximumDisplacement` per axis (MonteCarlo).
+    /// The translation of a random particle (rigid molecule: core and
+    /// patch together) by up to `MaximumDisplacement` per axis
+    /// (MonteCarlo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<TranslationInput>,
+    /// The rotation of a random rigid molecule about a random lab axis
+    /// through its centre of mass by up to `MaximumAngle` (MonteCarlo,
+    /// `Sites` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<RotationInput>,
+    /// A random rigid molecule given a uniformly random orientation about
+    /// its centre of mass (MonteCarlo, `Sites` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reorientation: Option<WeightInput>,
+    /// The aggregation-volume-bias moves of rigid molecules, which make
+    /// and break a dimer bond in one step (MonteCarlo, `Sites` only).
+    #[serde(default, rename = "AVBMC", skip_serializing_if = "Option::is_none")]
+    pub avbmc: Option<AvbmcInput>,
     /// The regrow: a random particle moved to a uniformly random
     /// position anywhere in its box (MonteCarlo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -749,6 +764,19 @@ pub struct SystemInput {
     pub nemd: Option<NemdInput>,
 }
 
+impl SystemInput {
+    /// The key of the first move of rigid molecules in this box, if any.
+    fn molecule_move(&self) -> Option<&'static str> {
+        [
+            ("Rotation", self.rotation.is_some()),
+            ("Reorientation", self.reorientation.is_some()),
+            ("AVBMC", self.avbmc.is_some()),
+        ]
+        .into_iter()
+        .find_map(|(key, present)| present.then_some(key))
+    }
+}
+
 /// A move without a step: its weight.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
@@ -768,6 +796,61 @@ pub struct TranslationInput {
     /// The maximum displacement per axis in Angstrom: positive (with a
     /// positive `Probability`) and at most the largest cut-off.
     pub maximum_displacement: f64,
+}
+
+/// The rotation of a rigid molecule about a lab axis.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct RotationInput {
+    /// The relative weight. Default 1.
+    #[serde(default = "unit_weight")]
+    pub probability: f64,
+    /// The (initial) maximum angle in radians: positive (with a positive
+    /// `Probability`) and at most pi. `AdjustMoveSizes` adjusts it by the
+    /// steps of Cassandra (times 0.95 or 1.05 towards 50% acceptance)
+    /// within 0.01 to pi.
+    pub maximum_angle: f64,
+}
+
+/// The aggregation-volume-bias moves (AVBMC-2, Chen and Siepmann) of the
+/// rigid molecules: a molecule moved into the bonded region of a random
+/// target (the core within `BondedRadius` of the target's core, the
+/// direction and the orientation biased towards facing patches), or out
+/// of it to a uniform place in the rest of the box. The bias probability
+/// of Chen and Siepmann is `InProbability / (InProbability +
+/// OutProbability)`.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct AvbmcInput {
+    /// The relative weight of the in-move. Default 1.
+    #[serde(default = "unit_weight")]
+    pub in_probability: f64,
+    /// The relative weight of the out-move. Default 1.
+    #[serde(default = "unit_weight")]
+    pub out_probability: f64,
+    /// The radius `R_in` of the bonded region in Angstrom, a core-core
+    /// distance: also the bond criterion of the reported dimer fraction.
+    /// Absent: 0.70 `Sigma` of the Anchor potential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bonded_radius: Option<f64>,
+    /// The concentration `kappa` of the von Mises-Fisher bias of the
+    /// in-move (0: uniform directions). Absent: 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concentration: Option<f64>,
+}
+
+impl AvbmcInput {
+    /// The radius `R_in` in Angstrom with the anchor `potential`:
+    /// `BondedRadius`, or 0.70 sigma.
+    pub fn bonded_radius(&self, potential: &Anchor) -> f64 {
+        self.bonded_radius
+            .unwrap_or(molecule_mc::BONDED_RADIUS_SIGMA * potential.sigma())
+    }
+
+    /// The concentration `kappa`: `Concentration`, or 100.
+    pub fn concentration(&self) -> f64 {
+        self.concentration.unwrap_or(molecule_mc::CONCENTRATION)
+    }
 }
 
 /// The hybrid Monte Carlo/molecular dynamics move of a box.
@@ -822,9 +905,9 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
-    /// Rigid two-site molecules (molecular dynamics with the Anchor
-    /// potential only): a core and a patch at a fixed distance, sharing
-    /// `Mass`. Absent: point particles.
+    /// Rigid two-site molecules (NVT Monte Carlo or molecular dynamics
+    /// with the Anchor potential only): a core and a patch at a fixed
+    /// distance, sharing `Mass`. Absent: point particles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sites: Option<SitesInput>,
 }
@@ -1266,14 +1349,18 @@ impl SimulationInput {
         self.components.iter().any(|c| c.sites.is_some())
     }
 
-    /// Check the `Sites` of the components: rigid molecules run NVE or
-    /// NVT molecular dynamics of a single component with the Anchor
-    /// potential, without the parts of the run that move or count point
-    /// particles only, and restart from the `output.h5` of a molecular
-    /// run (a coordinate file holds no bonds).
+    /// Check the `Sites` of the components: rigid molecules run NVT
+    /// Monte Carlo or NVE and NVT molecular dynamics of a single component
+    /// with the Anchor potential, without the parts of the run that move
+    /// or count point particles only, and restart from the `output.h5` of
+    /// a molecular run (a coordinate file holds no bonds). The moves of
+    /// rigid molecules need them.
     fn validate_sites(&self) -> Result<(), String> {
         if !self.has_sites() {
-            return Ok(());
+            return match self.systems.iter().find_map(SystemInput::molecule_move) {
+                Some(key) => Err(format!("Error {key} !!! Needs rigid molecules (Sites)")),
+                None => Ok(()),
+            };
         }
         let sampling = &self.sampling;
         let restart = self.restart_file.as_deref().filter(|file| {
@@ -1284,8 +1371,8 @@ impl SimulationInput {
             Some(format!("the {} ensemble", self.ensemble))
         } else if self.systems.iter().any(|s| s.hybrid_mc.is_some()) {
             Some("the HybridMC move".to_string())
-        } else if !self.is_md() {
-            Some("MonteCarlo moves".to_string())
+        } else if self.systems.iter().any(|s| s.regrow.is_some()) {
+            Some("the Regrow move".to_string())
         } else if self.systems.iter().any(|s| s.nemd.is_some()) {
             Some("Nemd".to_string())
         } else if sampling.widom.is_some() {
@@ -1303,7 +1390,7 @@ impl SimulationInput {
         };
         if let Some(what) = unsupported {
             return Err(format!(
-                "Error Sites !!! Rigid molecules run NVE or NVT molecular dynamics only, not {what}"
+                "Error Sites !!! Rigid molecules run NVT Monte Carlo or NVE and NVT molecular dynamics only, not {what}"
             ));
         }
         if self.components.len() > 1 {
@@ -1504,6 +1591,31 @@ impl SimulationInput {
         if let Some(r) = sys.regrow {
             non_negative(&[("Regrow.Probability", r.probability)])?;
         }
+        if let Some(r) = sys.rotation {
+            non_negative(&[
+                ("Rotation.Probability", r.probability),
+                ("Rotation.MaximumAngle", r.maximum_angle),
+            ])?;
+            if r.probability > 0.0 {
+                positive("Rotation.MaximumAngle", r.maximum_angle)?;
+            }
+            if r.maximum_angle > std::f64::consts::PI {
+                return Err("Error Rotation.MaximumAngle !!! At most pi".to_string());
+            }
+        }
+        if let Some(r) = sys.reorientation {
+            non_negative(&[("Reorientation.Probability", r.probability)])?;
+        }
+        if let Some(a) = sys.avbmc {
+            non_negative(&[
+                ("AVBMC.InProbability", a.in_probability),
+                ("AVBMC.OutProbability", a.out_probability),
+                ("AVBMC.Concentration", a.concentration.unwrap_or(0.0)),
+            ])?;
+            if let Some(radius) = a.bonded_radius {
+                positive("AVBMC.BondedRadius", radius)?;
+            }
+        }
         if let Some(h) = sys.hybrid_mc {
             non_negative(&[("HybridMC.Probability", h.probability)])?;
             positive("HybridMC.TimeStep", h.time_step)?;
@@ -1561,6 +1673,12 @@ impl SimulationInput {
             .flat_map(|s| {
                 [
                     ("Translation", s.translation.map(|m| m.probability)),
+                    ("Rotation", s.rotation.map(|m| m.probability)),
+                    ("Reorientation", s.reorientation.map(|m| m.probability)),
+                    (
+                        "AVBMC",
+                        s.avbmc.map(|m| m.in_probability + m.out_probability),
+                    ),
                     ("Regrow", s.regrow.map(|m| m.probability)),
                     ("HybridMC", s.hybrid_mc.map(|m| m.probability)),
                     ("VolumeChange", s.volume_change.map(|m| m.probability)),
@@ -1628,6 +1746,13 @@ impl SimulationInput {
                 mass: comp.mass,
                 force_field,
             });
+        }
+        if let Some(molecules) = &molecules {
+            // The record names the AVBMC settings the run uses.
+            for avbmc in input.systems.iter_mut().filter_map(|s| s.avbmc.as_mut()) {
+                avbmc.bonded_radius = Some(avbmc.bonded_radius(&molecules.potential));
+                avbmc.concentration = Some(avbmc.concentration());
+            }
         }
         Ok(Settings {
             input,

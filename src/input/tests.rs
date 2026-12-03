@@ -1256,11 +1256,11 @@ fn rigid_molecules_take_their_sites_and_split_the_mass() {
 #[test]
 fn rigid_molecules_refuse_what_they_cannot_run_yet() {
     let nvt_md = MD.replace("NVE", "NVT");
-    let not = "Error Sites !!! Rigid molecules run NVE or NVT molecular dynamics only, not";
+    let not = "Error Sites !!! Rigid molecules run NVT Monte Carlo or NVE and NVT molecular dynamics only, not";
     for (text, needle) in [
         (
-            no2_with(NVT, NO2_SITES, "{}"),
-            format!("{not} MonteCarlo moves"),
+            no2_with(NVT, NO2_SITES, r#"{ "Systems": [ { "Regrow": {} } ] }"#),
+            format!("{not} the Regrow move"),
         ),
         (
             no2_with(
@@ -1345,6 +1345,79 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
         ),
     ] {
         expect_error(&text, &needle);
+    }
+}
+
+#[test]
+fn rigid_molecules_run_monte_carlo_with_their_moves() {
+    let moves = r#"{ "Systems": [ { "Rotation": { "MaximumAngle": 0.3 },
+        "Reorientation": { "Probability": 0.25 }, "AVBMC": { "InProbability": 0.5 } } ] }"#;
+    let s = settings(&no2_with(NVT, NO2_SITES, moves));
+    assert!(s.molecules.is_some());
+    let system = &s.input.systems[0];
+    assert_eq!(system.translation.unwrap().maximum_displacement, 0.5);
+    let rotation = system.rotation.unwrap();
+    assert_eq!((rotation.probability, rotation.maximum_angle), (1.0, 0.3));
+    assert_eq!(system.reorientation.unwrap().probability, 0.25);
+    // The record names the bonded radius (0.70 sigma) and the
+    // concentration the run uses.
+    let avbmc = system.avbmc.unwrap();
+    assert_eq!((avbmc.in_probability, avbmc.out_probability), (0.5, 1.0));
+    assert!((avbmc.bonded_radius.unwrap() - 0.7 * 3.727).abs() < 1e-12);
+    assert_eq!(avbmc.concentration, Some(100.0));
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert_eq!(record["Systems"][0]["AVBMC"]["Concentration"], 100.0);
+}
+
+#[test]
+fn the_moves_of_rigid_molecules_are_checked() {
+    let mc = |system: &str| no2_with(NVT, NO2_SITES, &format!(r#"{{ "Systems": [ {system} ] }}"#));
+    for (text, needle) in [
+        (
+            with(
+                NVT,
+                r#"{ "Systems": [ { "Rotation": { "MaximumAngle": 0.3 } } ] }"#,
+            ),
+            "Error Rotation !!! Needs rigid molecules (Sites)",
+        ),
+        (
+            with(NVT, r#"{ "Systems": [ { "AVBMC": {} } ] }"#),
+            "Error AVBMC !!! Needs rigid molecules (Sites)",
+        ),
+        (
+            no2_with(
+                MD,
+                NO2_SITES,
+                r#"{ "Systems": [ { "Reorientation": {} } ] }"#,
+            ),
+            "Error Reorientation !!! Molecular dynamics runs no trial moves",
+        ),
+        (
+            mc(r#"{ "Rotation": { "MaximumAngle": 4.0 } }"#),
+            "Error Rotation.MaximumAngle !!! At most pi",
+        ),
+        (
+            mc(r#"{ "Rotation": { "MaximumAngle": 0.0 } }"#),
+            "Error Rotation.MaximumAngle !!! Must be positive",
+        ),
+        (
+            mc(r#"{ "AVBMC": { "OutProbability": -1.0 } }"#),
+            "Error AVBMC.OutProbability !!! Must not be negative",
+        ),
+        (
+            mc(r#"{ "AVBMC": { "BondedRadius": 0.0 } }"#),
+            "Error AVBMC.BondedRadius !!! Must be positive",
+        ),
+        (
+            mc(r#"{ "AVBMC": { "Concentration": -1.0 } }"#),
+            "Error AVBMC.Concentration !!! Must not be negative",
+        ),
+        (
+            mc(r#"{ "Translation": { "Probability": 0.0 } }"#),
+            "Error Moves !!! No trial move has a positive probability",
+        ),
+    ] {
+        expect_error(&text, needle);
     }
 }
 

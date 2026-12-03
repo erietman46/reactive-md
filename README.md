@@ -216,6 +216,9 @@ entry; the moves between the two Gibbs boxes are blocks of the run:
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also when adjusted; with a `RestartFile` of the box read) |
 | `GibbsVolumeChange` | run | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also when adjusted) |
 | `GibbsSwap` | run | a particle moves to the other box (Gibbs; a box with 1 or fewer particles before or after a swap stops the run) |
+| `Rotation` | system | rigid molecules (`Sites`) only: a random molecule turned about a random lab axis through its centre of mass by up to `MaximumAngle` radians (required; positive and at most pi; adjusted by the steps of Cassandra, times 0.95 or 1.05, within 0.01 to pi) |
+| `Reorientation` | system | rigid molecules only: a random molecule given a uniformly random orientation about its centre of mass (no step) |
+| `AVBMC` | system | rigid molecules only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a core-core distance; default 0.70 `Sigma`) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [rigid molecules](#rigid-molecules) |
 
 A `Systems` entry also holds `BoxLengths` (the x, y and z edges of a
 cuboid box; the shortest edge at least twice the cut-off; the volume
@@ -234,7 +237,7 @@ equilibration too; see [NEMD](#nemd)).
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box); a Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `InitialDimerFraction` | equilibrium | Kick only: the fraction of the initial particles in dimers |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }`; a Kick potential also takes `"PenaltyGate"` (`Tanh`, `Smoothstep`, `CubicHinge`; default `Tanh`) and `"SwitchVariable"` (`R`, `R2`; default `R`) |
-| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion, restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
+| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`); a single component with the `Anchor` potential in NVT Monte Carlo or NVE or NVT molecular dynamics, without NEMD, Widom, Radial or Diffusion, restarting only from the `output.h5` of a run of rigid molecules (see [rigid molecules](#rigid-molecules)) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
@@ -377,6 +380,28 @@ are per molecule. The trajectory and the final coordinates hold the
 cores (the component name), then the patches (`X`); `output.h5` holds
 the cores with the bond vectors and the patch velocities, which a
 restart reads back.
+
+NVT Monte Carlo of rigid molecules (`SimulationType` `MonteCarlo`,
+[examples/mc-nvt-anchor-no2.json](examples/mc-nvt-anchor-no2.json))
+runs the `Translation` (core and patch together), `Rotation`,
+`Reorientation` and `AVBMC` moves of its box, a cycle being $N$ trial
+moves; the moves are documented in `src/moves/molecule_mc/mod.rs`. The
+NO2 bond is about 23 $kT$ deep at 300 K, so the local moves practically
+never make or break one: the AVBMC moves do, moving a molecule into the
+bonded region of a target (the core within `BondedRadius`, the
+direction and the orientation biased towards facing patches) or out of
+it. The partners of a molecule come from a cell list of the cores
+(cells of at least the cut-off, used once the 27 cells around a
+molecule cover at most half the box). The `samples` and `averages`
+tables hold the density, the potential energy (the running energy of
+the moves), the molecular virial, the pressure $P = NkT/V +
+\operatorname{tr} W_\text{mol}/3V$ and the dimer fraction: the
+fraction of the molecules with another core within `BondedRadius`;
+the stdout report adds the acceptance of every move. Its `output.h5`
+holds the cores and the bonds without velocities, and the adjusted
+steps; a molecular dynamics run restarting from it draws the
+velocities at `ExternalTemperature`, so molecular dynamics can follow
+a Monte Carlo equilibration.
 
 ### NEMD
 
@@ -801,7 +826,7 @@ README as its front page.
 src/
 ├── lib.rs             the crate root: the module table, the lints, this README as the cargo doc front page
 ├── main.rs            the binary: input.json -> simulation::run
-├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), molecular.rs the run of rigid molecules, report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
+├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f), molecular.rs the molecular dynamics of rigid molecules, molecular_mc.rs their Monte Carlo, report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
 ├── potentials/        one module per potential: parameters + precomputed kernel
@@ -809,7 +834,7 @@ src/
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT); kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3), the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch); rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves); anchor_forces.rs their force pass (anchor potential, half list of the cores, virials); pressure.rs their molecular and site pressures
-├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow); accept.rs the Metropolis test (accept.f)
+├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow; molecule_mc/ the moves of the rigid molecules with AVBMC and the cell list of their cores); accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks: the block averages); mc/ the Monte Carlo only ones: density_histogram; emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator, diffusion.rs the self-diffusion and Onsager MSDs; kick/ the Kick monomers and dimers: states.rs the classification, correlator.rs order-n or linear origins, lifetime.rs the lifetime correlation functions, diffusion.rs the state-gated displacements; nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum and the kinetic-energy exchange, the shadow-energy change of a swap and its correction), ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)

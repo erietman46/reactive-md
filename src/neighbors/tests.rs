@@ -838,7 +838,7 @@ fn hybrid_moves_and_regrows_keep_the_lists_exact() {
             if k == 0 {
                 let sys = &mut ens.systems[0];
                 sys.hybrid_mc = crate::moves::TrialMove::new(1.0, 2.0);
-                sys.hybrid_mc_steps = 5;
+                sys.hybrid_mc_length = crate::moves::hybrid_mc::TrajectoryLength::UpTo(5);
             }
             if k % 2 == 0 {
                 ens.translation();

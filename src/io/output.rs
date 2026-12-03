@@ -62,7 +62,10 @@
 //! positions, images and velocities) with the bond vectors `bond_x_A
 //! bond_y_A bond_z_A` and the patch velocities `patch_vx_A_per_fs
 //! patch_vy_A_per_fs patch_vz_A_per_fs` beside them, and on
-//! `final_state/box1` the `thermostat_removed_K` alone. Its trajectory
+//! `final_state/box1` the `thermostat_removed_K` alone. Its Monte Carlo
+//! run (`crate::simulation::molecular_mc`) writes neither velocities nor
+//! the thermostat energy, and on `final_state/box1` the
+//! `translation_max_step_A` and `rotation_max_step_rad`. Its trajectory
 //! frames and final coordinates hold two sites per molecule, the cores
 //! and then the patches (named `X`), each at its own image.
 //!
@@ -89,6 +92,7 @@ pub const H5_FILE: &str = "output.h5";
 /// `box<k>` groups (the rest) that a restart continues with.
 pub const GIBBS_VOLUME_STEP: &str = "gibbs_volume_change_max_step_A3";
 pub const TRANSLATION_STEP: &str = "translation_max_step_A";
+pub const ROTATION_STEP: &str = "rotation_max_step_rad";
 pub const VOLUME_STEP: &str = "volume_change_max_step_A3";
 pub const HYBRID_MC_STEP: &str = "hybrid_mc_time_step_fs";
 pub const THERMOSTAT_REMOVED: &str = "thermostat_removed_K";

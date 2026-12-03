@@ -14,6 +14,11 @@
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
 //!
+//! The rigid two-site molecules of `crate::md::MoleculeStore` have their
+//! own moves in `molecule_mc/` (translation, rotation, reorientation and
+//! AVBMC with the anchor kernel, NVT), outside the [`Ensemble`] of the
+//! point particles.
+//!
 //! Every move keeps its settings and acceptance counts in a
 //! [`TrialMove`]: the moves within a box in its `System`, the Gibbs moves
 //! in the `Ensemble`. The step adjustment towards 50% acceptance is
@@ -29,6 +34,7 @@ pub mod accept;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
 pub mod hybrid_mc;
+pub mod molecule_mc;
 pub mod regrow;
 pub mod translation;
 pub mod volume_change;
@@ -117,6 +123,21 @@ impl TrialMove {
             let acceptance = self.window_accepted as f64 / self.window_attempted as f64;
             let factor = (acceptance / target).clamp(0.5, 2.0);
             self.max_step = (factor * self.max_step).min(cap);
+            (self.window_accepted, self.window_attempted) = (0, 0);
+            self.adjustments += 1;
+        }
+    }
+
+    /// Scale the step towards the acceptance `target` by fixed factors,
+    /// as Cassandra adjusts its maximum rotation: times 0.95 when the
+    /// window's acceptance is below `target`, times 1.05 otherwise, kept
+    /// in `[lo, hi]`, once the window holds more than `min_trials`
+    /// trials.
+    pub fn adjust_by_steps(&mut self, target: f64, min_trials: u64, (lo, hi): (f64, f64)) {
+        if self.window_attempted > min_trials {
+            let acceptance = self.window_accepted as f64 / self.window_attempted as f64;
+            let factor = if acceptance < target { 0.95 } else { 1.05 };
+            self.max_step = (factor * self.max_step).clamp(lo, hi);
             (self.window_accepted, self.window_attempted) = (0, 0);
             self.adjustments += 1;
         }
@@ -251,6 +272,26 @@ mod tests {
         m.set_window(6000, 6000);
         m.adjust(0.7);
         assert_eq!(m.max_step, 0.7);
+    }
+
+    #[test]
+    fn the_stepwise_adjustment_scales_by_fixed_factors_within_bounds() {
+        let mut m = TrialMove::new(1.0, 0.5);
+        m.set_window(100, 1000);
+        m.adjust_by_steps(0.5, 500, (0.01, 3.0));
+        assert!((m.max_step - 0.475).abs() < 1e-15);
+        m.set_window(900, 1000);
+        m.adjust_by_steps(0.5, 500, (0.01, 3.0));
+        assert!((m.max_step - 0.475 * 1.05).abs() < 1e-15);
+        assert_eq!((m.window_attempted, m.adjustments), (0, 2));
+        // Not before the window is full; kept within the bounds.
+        m.set_window(0, 500);
+        m.adjust_by_steps(0.5, 500, (0.01, 3.0));
+        assert!((m.max_step - 0.475 * 1.05).abs() < 1e-15);
+        let mut m = TrialMove::new(1.0, 0.0101);
+        m.set_window(0, 1000);
+        m.adjust_by_steps(0.5, 500, (0.01, 3.0));
+        assert_eq!(m.max_step, 0.01);
     }
 
     #[test]

@@ -184,6 +184,41 @@
         }
       ]
     },
+    "AvbmcInput": {
+      "description": "The aggregation-volume-bias moves (AVBMC-2, Chen and Siepmann) of the\nrigid molecules: a molecule moved into the bonded region of a random\ntarget (the core within `BondedRadius` of the target's core, the\ndirection and the orientation biased towards facing patches), or out\nof it to a uniform place in the rest of the box. The bias probability\nof Chen and Siepmann is `InProbability / (InProbability +\nOutProbability)`.",
+      "type": "object",
+      "properties": {
+        "BondedRadius": {
+          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: 0.70 `Sigma` of the Anchor potential.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "Concentration": {
+          "description": "The concentration `kappa` of the von Mises-Fisher bias of the\nin-move (0: uniform directions). Absent: 100.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "InProbability": {
+          "description": "The relative weight of the in-move. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "OutProbability": {
+          "description": "The relative weight of the out-move. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
     "Axis": {
       "description": "A box axis: the gradient direction of NEMD (`Nemd.GradientAxis`)\nor the momentum component Müller-Plathe exchanges\n(`MullerPlathe.MomentumComponent`).",
       "oneOf": [
@@ -339,7 +374,7 @@
           "type": "string"
         },
         "Sites": {
-          "description": "Rigid two-site molecules (molecular dynamics with the Anchor\npotential only): a core and a patch at a fixed distance, sharing\n`Mass`. Absent: point particles.",
+          "description": "Rigid two-site molecules (NVT Monte Carlo or molecular dynamics\nwith the Anchor potential only): a core and a patch at a fixed\ndistance, sharing `Mass`. Absent: point particles.",
           "anyOf": [
             {
               "$ref": "#/$defs/SitesInput"
@@ -481,9 +516,21 @@
       "description": "The hybrid Monte Carlo/molecular dynamics move of a box.",
       "type": "object",
       "properties": {
+        "FixedSteps": {
+          "description": "The number of time steps of every trial. Absent (and without\n`MaximumSteps`): 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "MaximumSteps": {
-          "description": "The maximum number of time steps: the move draws its length\nuniformly from 1..=this.",
-          "type": "integer",
+          "description": "The maximum number of time steps: the move draws its length\nuniformly from 1..=this (the original mode). Not with\n`FixedSteps`.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint",
           "minimum": 0
         },
@@ -501,8 +548,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "TimeStep",
-        "MaximumSteps"
+        "TimeStep"
       ]
     },
     "KickMethod": {
@@ -1171,6 +1217,27 @@
         }
       ]
     },
+    "RotationInput": {
+      "description": "The rotation of a rigid molecule about a lab axis.",
+      "type": "object",
+      "properties": {
+        "MaximumAngle": {
+          "description": "The (initial) maximum angle in radians: positive (with a positive\n`Probability`) and at most pi. `AdjustMoveSizes` adjusts it by the\nsteps of Cassandra (times 0.95 or 1.05 towards 50% acceptance)\nwithin 0.01 to pi.",
+          "type": "number",
+          "format": "double"
+        },
+        "Probability": {
+          "description": "The relative weight. Default 1.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "MaximumAngle"
+      ]
+    },
     "SamplingInput": {
       "description": "The samplers of each stage (`crate::sampling`). A sampler runs when\nits block is present; `{}` takes its defaults.",
       "type": "object",
@@ -1380,6 +1447,17 @@
       "description": "One box and the trial moves within it. A move runs when its block\nis present; the `Probability` of every move (all boxes and the Gibbs\nmoves) is a relative weight, normalized by their sum.",
       "type": "object",
       "properties": {
+        "AVBMC": {
+          "description": "The aggregation-volume-bias moves of rigid molecules, which make\nand break a dimer bond in one step (MonteCarlo, `Sites` only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AvbmcInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "BoxLengths": {
           "description": "The edges of the box along x, y and z in Angstrom (a cuboid).",
           "type": "array",
@@ -1396,7 +1474,7 @@
           "format": "double"
         },
         "HybridMC": {
-          "description": "The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,\nevery ensemble): Boltzmann velocities for the whole box, then\n1..=`MaximumSteps` NVE time steps of `TimeStep` fs, accepted on\nthe total energy.",
+          "description": "The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,\nevery ensemble; rigid molecules: NVT): Boltzmann velocities for\nthe whole box, then `FixedSteps` (default 100) or 1..=`MaximumSteps`\nNVE time steps of `TimeStep` fs, accepted on the total energy.",
           "anyOf": [
             {
               "$ref": "#/$defs/HybridMcInput"
@@ -1428,8 +1506,30 @@
             }
           ]
         },
+        "Reorientation": {
+          "description": "A random rigid molecule given a uniformly random orientation about\nits centre of mass (MonteCarlo, `Sites` only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeightInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Rotation": {
+          "description": "The rotation of a random rigid molecule about a random lab axis\nthrough its centre of mass by up to `MaximumAngle` (MonteCarlo,\n`Sites` only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RotationInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "Translation": {
-          "description": "The translation of a random particle by up to\n`MaximumDisplacement` per axis (MonteCarlo).",
+          "description": "The translation of a random particle (rigid molecule: core and\npatch together) by up to `MaximumDisplacement` per axis\n(MonteCarlo).",
           "anyOf": [
             {
               "$ref": "#/$defs/TranslationInput"

@@ -19,12 +19,14 @@
 //! `mc.f` samples after every trial move; the cycle convention is
 //! RASPA's.
 //!
-//! Rigid molecules (`Sites`) run the same cycles on their own path,
-//! [`molecular`]; both share the cycle loop with its stop requests and
+//! Rigid molecules (`Sites`) run the same cycles on their own paths,
+//! [`molecular`] (molecular dynamics) and [`molecular_mc`] (Monte Carlo);
+//! all share the cycle loop with its stop requests and
 //! its roll-back of a failed cycle (`run_cycles`).
 
 pub mod init;
 pub mod molecular;
+pub mod molecular_mc;
 pub mod report;
 pub mod status;
 
@@ -33,6 +35,7 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, check_final_coordinates, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
+use crate::moves::hybrid_mc::TrajectoryLength;
 use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::Samplers;
@@ -71,7 +74,7 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             s.hybrid_mc.map_or(0.0, |h| h.probability),
             s.hybrid_mc.map_or(0.0, |h| h.time_step),
         );
-        sys.hybrid_mc_steps = s.hybrid_mc.map_or(0, |h| h.maximum_steps);
+        sys.hybrid_mc_length = s.hybrid_mc.map_or(TrajectoryLength::NONE, |h| h.length());
         sys.volume_change = TrialMove::new(
             s.volume_change.map_or(0.0, |v| v.probability),
             s.volume_change.map_or(0.0, |v| v.maximum_change),
@@ -1006,7 +1009,11 @@ pub fn run(settings: &Settings, stop: &Stop) -> RunEnd {
     report::header("Input");
     println!("{json}");
     if let Some(molecules) = &settings.molecules {
-        return molecular::run(input, molecules, seed, json, stop);
+        return if input.is_md() {
+            molecular::run(input, molecules, seed, json, stop)
+        } else {
+            molecular_mc::run(input, molecules, seed, json, stop)
+        };
     }
 
     let mut ens = initial_ensemble(settings, seed);

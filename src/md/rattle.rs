@@ -116,20 +116,43 @@ impl MoleculeStore {
     where
         F: FnMut(&MoleculeStore, &mut SiteForces) -> f64,
     {
+        self.try_rattle_step(dt, force_field).unwrap_or_else(|i| {
+            panic!(
+                "Error TimeStep !!! Molecule {i} turns too far in {dt} fs: the bond constraint has no solution"
+            )
+        })
+    }
+
+    /// [`MoleculeStore::rattle_step`] that reports a molecule turning too
+    /// far instead of panicking (a hybrid Monte Carlo trial rejects then).
+    ///
+    /// # Errors
+    ///
+    /// `Err(i)` for the first molecule `i` whose position constraint has
+    /// no root; the store is left part-way through the step, so the
+    /// caller puts back a saved state.
+    ///
+    /// # Panics
+    ///
+    /// Without the forces of the current positions.
+    pub fn try_rattle_step<F>(&mut self, dt: f64, force_field: &mut F) -> Result<RattleStep, usize>
+    where
+        F: FnMut(&MoleculeStore, &mut SiteForces) -> f64,
+    {
         assert_eq!(
             self.forces.core.len(),
             self.len(),
             "the time step needs the forces of the current positions"
         );
         self.half_kick(dt);
-        let max_core_drift = self.drift_with_position_constraint(dt);
+        let max_core_drift = self.drift_with_position_constraint(dt)?;
         let potential_energy = self.compute_site_forces(force_field);
         self.half_kick(dt);
         self.constrain_velocities(dt);
-        RattleStep {
+        Ok(RattleStep {
             potential_energy,
             max_core_drift,
-        }
+        })
     }
 
     /// The constraint virial tensor in Kelvin at the end of the last
@@ -208,8 +231,10 @@ impl MoleculeStore {
     /// closed form; the cores drift on the lattice, wrapped with the
     /// crossings in their images. Returns the largest per-axis core
     /// drift, also added up for the force pass that follows
-    /// ([`MoleculeStore::core_drift_since_forces`]).
-    fn drift_with_position_constraint(&mut self, dt: f64) -> f64 {
+    /// ([`MoleculeStore::core_drift_since_forces`]), or `Err(i)` when
+    /// the constraint of molecule `i` has no root (the molecules before
+    /// it drifted, those after it did not).
+    fn drift_with_position_constraint(&mut self, dt: f64) -> Result<f64, usize> {
         let inv_dt = 1.0 / dt;
         let inv_length = self.length.map(|l| 1.0 / l);
         let inv_spacing = self.spacing.map(|s| 1.0 / s);
@@ -219,11 +244,7 @@ impl MoleculeStore {
             let d = self.bonds[i];
             let relative = add_scaled(self.patch_velocities[i], -1.0, self.core_velocities[i]);
             let free = add_scaled(d, dt, relative);
-            let s = position_constraint_shift(d, free, c.bond_length2).unwrap_or_else(|| {
-                panic!(
-                    "Error TimeStep !!! Molecule {i} turns too far in {dt} fs: the bond constraint has no solution"
-                )
-            });
+            let s = position_constraint_shift(d, free, c.bond_length2).ok_or(i)?;
             self.bonds[i] = add_scaled(free, -s, d);
             self.core_velocities[i] =
                 add_scaled(self.core_velocities[i], s * c.core_share * inv_dt, d);
@@ -244,7 +265,7 @@ impl MoleculeStore {
             }
         }
         self.core_drift += max_drift;
-        max_drift
+        Ok(max_drift)
     }
 
     /// Step 6: every relative velocity made perpendicular to its bond.

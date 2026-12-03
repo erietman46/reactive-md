@@ -203,25 +203,10 @@ pub fn print_list_rebuilds(rebuilds: impl IntoIterator<Item = usize>) {
     }
 }
 
-/// The trial moves of a stage of `cycles` cycles that took `seconds`:
-/// one row per move and box with trials. `adjusted` (the equilibration
-/// with `AdjustMoveSizes`) adds the column `adjustments`: how often the
-/// move's maximum step was updated (`-`: a move without a step).
+/// The trial moves of the ensemble in a stage of `cycles` cycles that
+/// took `seconds` (see [`print_move_table`]).
 fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
-    let mut head = vec![
-        "move",
-        "box",
-        "attempted",
-        "accepted",
-        "acceptance_percent",
-        "max_step",
-    ];
-    if adjusted {
-        head.push("adjustments");
-    }
-    let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
-    // Every move of the run with its name and place: the rows and the
-    // total below come from this one list.
+    // Every move of the run with its name and place.
     let mut moves: Vec<(String, String, &TrialMove)> = Vec::new();
     for sys in &ens.systems {
         let b = (sys.id + 1).to_string();
@@ -236,6 +221,32 @@ fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
         &ens.gibbs_volume_change,
     ));
     moves.push(("gibbs_swap".into(), "all".into(), &ens.gibbs_swap));
+    print_move_table(&moves, seconds, cycles, adjusted);
+}
+
+/// The trial moves `moves` (name, box and move) of a stage of `cycles`
+/// cycles that took `seconds`: one row per move with trials, then the
+/// rates. `adjusted` (the equilibration with `AdjustMoveSizes`) adds the
+/// column `adjustments`: how often the move's maximum step was updated
+/// (`-`: a move without a step).
+pub fn print_move_table(
+    moves: &[(String, String, &TrialMove)],
+    seconds: f64,
+    cycles: usize,
+    adjusted: bool,
+) {
+    let mut head = vec![
+        "move",
+        "box",
+        "attempted",
+        "accepted",
+        "acceptance_percent",
+        "max_step",
+    ];
+    if adjusted {
+        head.push("adjustments");
+    }
+    let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
     for (name, place, m) in moves.iter().filter(|(_, _, m)| m.attempted > 0) {
         let has_step = m.max_step > 0.0;
         let mut row = vec![

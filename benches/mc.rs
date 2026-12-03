@@ -130,7 +130,8 @@ fn moves(c: &mut Criterion) {
     let lj = workloads().into_iter().filter(|w| w.0 == "lj").collect();
     bench_on(c, "hybrid_mc", lj, 1, |ens, _| {
         let sys = &mut ens.systems[0];
-        (sys.hybrid_mc.max_step, sys.hybrid_mc_steps) = (5.0, 5);
+        sys.hybrid_mc.max_step = 5.0;
+        sys.hybrid_mc_length = mc::moves::hybrid_mc::TrajectoryLength::UpTo(5);
         ens.hybrid_mc(0);
     });
 }

@@ -20,8 +20,8 @@
 
 use crate::random::{standard_normal, uniform};
 use crate::system::{
-    Fixed, fixed_displacement, fixed_distance2, from_lattice, lattice_spacing, to_lattice,
-    unwrap_position,
+    Fixed, drift_lattice, fixed_displacement, fixed_distance2, from_lattice, lattice_spacing,
+    to_lattice, unwrap_position,
 };
 use crate::units;
 use rand::RngExt;
@@ -377,6 +377,53 @@ impl MoleculeStore {
         fixed_displacement(self.cores[i], self.cores[j], self.spacing)
     }
 
+    /// The lattice point of the Cartesian position `position` wrapped
+    /// into the box: where a Monte Carlo jump puts a core.
+    pub fn lattice_point(&self, position: [f64; 3]) -> [Fixed; 3] {
+        std::array::from_fn(|k| to_lattice(position[k], self.length[k]).0)
+    }
+
+    /// The core of molecule `i` moved by `d` Angstrom per axis, wrapped
+    /// by the integer overflow, and the box crossings of the move: a
+    /// trial displacement. The lattice rounding is ties to even, so `-d`
+    /// undoes `d` exactly and the proposal stays symmetric.
+    pub fn displaced_core(&self, i: usize, d: [f64; 3]) -> ([Fixed; 3], [isize; 3]) {
+        let mut core = self.cores[i];
+        let mut crossings = [0; 3];
+        for k in 0..3 {
+            let l = self.length[k];
+            drift_lattice(
+                &mut core[k],
+                &mut crossings[k],
+                d[k],
+                l,
+                1.0 / l,
+                1.0 / self.spacing[k],
+            );
+        }
+        (core, crossings)
+    }
+
+    /// Put molecule `i` at the lattice point `core`, adding `crossings`
+    /// to its image counts, with the bond vector `bond`: an accepted
+    /// Monte Carlo move. The velocities and multipliers are left alone
+    /// (a molecular dynamics run after Monte Carlo draws new
+    /// velocities); the forces are dropped, as by [`MoleculeStore::push`].
+    pub fn move_molecule(
+        &mut self,
+        i: usize,
+        core: [Fixed; 3],
+        crossings: [isize; 3],
+        bond: [f64; 3],
+    ) {
+        self.cores[i] = core;
+        for (image, k) in self.images[i].iter_mut().zip(crossings) {
+            *image += k;
+        }
+        self.bonds[i] = bond;
+        self.forces = SiteForces::default();
+    }
+
     /// The core velocity of molecule `i` in Angstrom/fs.
     pub fn core_velocity(&self, i: usize) -> [f64; 3] {
         self.core_velocities[i]
@@ -436,6 +483,24 @@ impl MoleculeStore {
     /// `(5 N - 3) T / 2`, the temperature of
     /// [`MoleculeStore::kinetic_dof`].
     pub fn init_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
+        self.draw_velocities(temperature, rng);
+        let kinetic = self.kinetic_energy();
+        if kinetic > 0.0 {
+            let target = 0.5 * self.kinetic_dof() as f64 * temperature;
+            self.scale_velocities((target / kinetic).sqrt());
+        }
+    }
+
+    /// The velocities of [`MoleculeStore::init_velocities`] without the
+    /// rescaling: every site velocity Maxwell-Boltzmann at `temperature`
+    /// Kelvin (core then patch, x, y, z), the bond component removed by
+    /// the mass-weighted projection and then the total momentum. Both
+    /// projections are orthogonal in the mass metric and commute (the
+    /// bond directions they remove carry no momentum, and a common shift
+    /// of every site keeps the bonds), so the velocities are exactly
+    /// Boltzmann on the `5 N - 3` constrained degrees of freedom: the
+    /// momenta of a hybrid Monte Carlo trial.
+    pub fn draw_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
         for i in 0..self.len() {
             let model = *self.model(i);
             let core = units::thermal_velocity(temperature, model.core_mass);
@@ -445,11 +510,6 @@ impl MoleculeStore {
             self.project_velocities(i);
         }
         self.remove_momentum();
-        let kinetic = self.kinetic_energy();
-        if kinetic > 0.0 {
-            let target = 0.5 * self.kinetic_dof() as f64 * temperature;
-            self.scale_velocities((target / kinetic).sqrt());
-        }
     }
 
     /// Subtract the COM velocity of the box from every site: the same

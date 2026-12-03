@@ -32,6 +32,7 @@ final coordinates and the stdout report (see the
 | [md-nve-morse.json](md-nve-morse.json) | MD NVE | a Morse fluid with the Lennard-Jones well of argon, `EquilibrationThermostat` |
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
 | [md-nve-anchor-no2.json](md-nve-anchor-no2.json) | MD NVE | rigid NO2 molecules (`Sites`: a core and a patch, RATTLE) with the `Anchor` dimerisation potential at rho* = 0.4 and 300 K: the molecular and the site pressure, the translational and the rotational temperature |
+| [mc-nvt-anchor-no2.json](mc-nvt-anchor-no2.json) | MC NVT | the same NO2 molecules by Monte Carlo: translations, axis rotations, reorientations and the AVBMC moves that make and break the dimer bonds; the dimer fraction and the acceptance of every move |
 | [md-nvt-diffusion.json](md-nvt-diffusion.json) | MD NVT | self-diffusion and Onsager coefficients of an argon-xenon mixture (`Sampling.Diffusion`) |
 | [emd-viscosity-argon.json](emd-viscosity-argon.json) | MD NVE | the shear viscosity of the Lennard-Jones fluid near its triple point from the Helfand moments of the pressure tensor (`Sampling.Viscosity`) |
 | [emd-viscosity-anchor-no2.json](emd-viscosity-anchor-no2.json) | MD NVE | the same for rigid NO2 molecules, from the molecular (centre-of-mass) pressure tensor |
@@ -70,6 +71,7 @@ row gives the mean over the seeds of its comparison with Brick in the
 | md-nve-morse | T = 84.6(2) K, P = 68(7) bar, U/N = -527.9 K |
 | md-nvt | T = 87.7(8) K, P = 67(24) bar, U/N = -583.5 K |
 | md-nve-anchor-no2 | T = 293.9(15) K (translations 294(3) K, rotations 293(2) K), P = 142(8) bar (site pressure 142(8) bar), U/N = -579.5 K; the total energy steady to 0.0015 K per molecule |
+| mc-nvt-anchor-no2 | (2026-12-03) dimer fraction 0.977(5), U/N = -3669(14) K, P = -87(12) bar; from no dimers at the random start to 0.93 at the end of the equilibration (129 AVBMC in-moves accepted there) and 0.98 at the end; in the production 48% of the translations, 47% of the rotations and 1.7% of the reorientations accepted, AVBMC in 6 and out 0 of 2.3e5 each |
 | md-nvt-diffusion | T = 99.9(4) K; D(Ar) = 2.9e-9 and D(Xe) = 2.1e-9 m^2/s from the slope of the MSDs |
 | nemd-viscosity | shear viscosity 0.242 mPa s (T = 99.5 K) |
 | nemd-viscosity-corrected | shear viscosity 0.230 mPa s (T = 100.5 K); the swaps logged -0.014 K per particle, given back |

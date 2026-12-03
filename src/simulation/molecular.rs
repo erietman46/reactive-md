@@ -35,7 +35,10 @@
 //! reads the `final_state` of the `output.h5` of a run of rigid
 //! molecules: the cores with their images and velocities, the bond
 //! vectors and the patch velocities (`crate::io::output`), the random
-//! stream and the energy the thermostat removed. Either way the first
+//! stream and the energy the thermostat removed. The state of a Monte
+//! Carlo run (`super::molecular_mc`) holds no velocities: they are drawn
+//! at `ExternalTemperature`, so molecular dynamics can follow a Monte
+//! Carlo equilibration. Either way the first
 //! force pass takes the multipliers of the velocity constraint from the
 //! continuous dynamics (`MoleculeStore::set_continuous_multipliers`), so
 //! the site pressure of the start is defined.
@@ -117,13 +120,13 @@ const CONSERVED_ENERGY: usize = 4;
 const VIRIAL: usize = 5;
 
 /// The quantity `name` of [`QUANTITIES`] in box 1.
-fn box1(name: &str) -> String {
+pub(super) fn box1(name: &str) -> String {
     name.replace("{}", "1")
 }
 
 /// The quantity `name` of [`QUANTITIES`] without the box (the report
 /// rows and the `averages` columns).
-fn boxless(name: &str) -> String {
+pub(super) fn boxless(name: &str) -> String {
     name.replace("_box{}", "")
 }
 
@@ -167,10 +170,15 @@ impl Molecular {
             thermostat_removed: 0.0,
         };
         if let Some(file) = &input.restart_file {
-            state
+            let has_velocities = state
                 .read_restart(file, molecules)
                 .unwrap_or_else(|e| panic!("{e}"));
             resume_random_stream(&mut state.rng, input, file);
+            if !has_velocities {
+                state
+                    .store
+                    .init_velocities(state.temperature, &mut state.rng);
+            }
         } else {
             let count = input.components[0].create_number_of_molecules;
             let closest = MIN_CORE_DISTANCE * potential.sigma();
@@ -188,61 +196,23 @@ impl Molecular {
     }
 
     /// Replace the molecules by the `final_state` of the `output.h5` at
-    /// `file` and take the energy the thermostat removed from it.
+    /// `file` and take the energy the thermostat removed from it; returns
+    /// whether the file held the velocities (not the state of a Monte
+    /// Carlo run, whose velocities the caller draws).
     ///
     /// # Errors
     ///
-    /// `Error RestartFile !!! ...` for a file that is no state of rigid
-    /// molecules (no bond vectors or site velocities), a name other than
-    /// the component's, fewer than two molecules, bonds of another
-    /// length than `CorePatchDistance` and a box edge below twice the
-    /// cut-off; the errors of the reader.
-    fn read_restart(&mut self, file: &str, molecules: &Molecules) -> Result<(), String> {
-        use crate::io::h5::{read_box_vectors, read_f64_attr, read_final_state};
-        let read = read_final_state(file, 1)?.remove(0);
-        let npart = read.names.len();
-        if npart < 2 {
-            return Err(format!(
-                "Error RestartFile !!! {file} holds {npart} molecule(s): the box needs at least 2"
-            ));
-        }
-        if let Some(name) = read.names.iter().find(|&n| *n != self.name) {
-            return Err(format!(
-                "Error RestartFile !!! Atom '{name}' in {file} is not the component {}",
-                self.name
-            ));
-        }
-        let missing = |what: &str| {
-            format!(
-                "Error RestartFile !!! {file} holds no {what}: it is no state of rigid molecules"
-            )
-        };
-        let bonds = read_box_vectors(file, 1, BONDS, npart, "bonds")?
-            .ok_or_else(|| missing("bond vectors"))?;
-        let patch_velocities =
-            read_box_vectors(file, 1, PATCH_VELOCITIES, npart, "patch velocities")?
-                .ok_or_else(|| missing("patch velocities"))?;
-        let core_velocities = read.velocities.ok_or_else(|| missing("core velocities"))?;
-        check_restart_box(file, read.length, &molecules.potential)?;
-        let model: SiteModel = molecules.sites;
-        let mut store = MoleculeStore::new(read.length, vec![model]);
-        let images = read.images.unwrap_or_default();
-        for (i, (&core, &bond)) in read.positions.iter().zip(&bonds).enumerate() {
-            let length = bond.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if (length / model.bond_length - 1.0).abs() > BOND_TOLERANCE {
-                return Err(format!(
-                    "Error RestartFile !!! Molecule {} of {file} has a bond of {length} A, not the CorePatchDistance {} A",
-                    i + 1,
-                    model.bond_length
-                ));
-            }
-            store.push(core, bond, 0);
-            if let Some(&image) = images.get(i) {
-                store.set_core_image(i, image);
-            }
-            store.set_velocities(i, core_velocities[i], patch_velocities[i]);
-        }
+    /// The errors of [`read_restart_molecules`] and of the reader.
+    fn read_restart(&mut self, file: &str, molecules: &Molecules) -> Result<bool, String> {
+        use crate::io::h5::read_f64_attr;
+        let (store, has_velocities) = read_restart_molecules(file, molecules)?;
         self.store = store;
+        if !has_velocities {
+            println!(
+                "The molecules continue from {file}, a state without velocities (Monte Carlo): the velocities are drawn at ExternalTemperature"
+            );
+            return Ok(false);
+        }
         self.thermostat_removed = read_f64_attr(file, "final_state/box1", THERMOSTAT_REMOVED)?
             .unwrap_or_else(|| {
                 println!(
@@ -251,7 +221,7 @@ impl Molecular {
                 0.0
             });
         println!("The molecules and the thermostat energy continue from {file}");
-        Ok(())
+        Ok(true)
     }
 
     /// A force pass of the current positions (a fresh start, a state
@@ -383,6 +353,73 @@ impl Molecular {
     }
 }
 
+/// The molecules of the `final_state` of the `output.h5` at `file`: the
+/// cores with their images, the bonds and, when the file holds them,
+/// the site velocities (a molecular dynamics run; a Monte Carlo run
+/// writes none); returns whether it did.
+///
+/// # Errors
+///
+/// `Error RestartFile !!! ...` for a file that is no state of rigid
+/// molecules (no bond vectors, a core velocity without the patch
+/// velocity), a name other than the component's, fewer than two
+/// molecules, bonds of another length than `CorePatchDistance` and a box
+/// edge below twice the cut-off; the errors of the reader.
+pub(super) fn read_restart_molecules(
+    file: &str,
+    molecules: &Molecules,
+) -> Result<(MoleculeStore, bool), String> {
+    use crate::io::h5::{read_box_vectors, read_final_state};
+    let read = read_final_state(file, 1)?.remove(0);
+    let npart = read.names.len();
+    if npart < 2 {
+        return Err(format!(
+            "Error RestartFile !!! {file} holds {npart} molecule(s): the box needs at least 2"
+        ));
+    }
+    if let Some(name) = read.names.iter().find(|&n| *n != molecules.name) {
+        return Err(format!(
+            "Error RestartFile !!! Atom '{name}' in {file} is not the component {}",
+            molecules.name
+        ));
+    }
+    let missing = |what: &str| {
+        format!("Error RestartFile !!! {file} holds no {what}: it is no state of rigid molecules")
+    };
+    let bonds =
+        read_box_vectors(file, 1, BONDS, npart, "bonds")?.ok_or_else(|| missing("bond vectors"))?;
+    let velocities = match read.velocities {
+        Some(core) => {
+            let patch = read_box_vectors(file, 1, PATCH_VELOCITIES, npart, "patch velocities")?
+                .ok_or_else(|| missing("patch velocities"))?;
+            Some((core, patch))
+        }
+        None => None,
+    };
+    check_restart_box(file, read.length, &molecules.potential)?;
+    let model: SiteModel = molecules.sites;
+    let mut store = MoleculeStore::new(read.length, vec![model]);
+    let images = read.images.unwrap_or_default();
+    for (i, (&core, &bond)) in read.positions.iter().zip(&bonds).enumerate() {
+        let length = bond.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if (length / model.bond_length - 1.0).abs() > BOND_TOLERANCE {
+            return Err(format!(
+                "Error RestartFile !!! Molecule {} of {file} has a bond of {length} A, not the CorePatchDistance {} A",
+                i + 1,
+                model.bond_length
+            ));
+        }
+        store.push(core, bond, 0);
+        if let Some(&image) = images.get(i) {
+            store.set_core_image(i, image);
+        }
+        if let Some((core, patch)) = &velocities {
+            store.set_velocities(i, core[i], patch[i]);
+        }
+    }
+    Ok((store, velocities.is_some()))
+}
+
 /// The edges `length` of the box of the restart file `file` must hold
 /// twice the cut-off of `potential`, as the input's do.
 fn check_restart_box(file: &str, length: [f64; 3], potential: &Anchor) -> Result<(), String> {
@@ -398,7 +435,7 @@ fn check_restart_box(file: &str, length: [f64; 3], potential: &Anchor) -> Result
 
 /// The point `x` (unwrapped) as its position in the box `[0, L)` and
 /// its box crossings.
-fn wrap(x: [f64; 3], length: [f64; 3]) -> ([f64; 3], [isize; 3]) {
+pub(super) fn wrap(x: [f64; 3], length: [f64; 3]) -> ([f64; 3], [isize; 3]) {
     let image: [f64; 3] = std::array::from_fn(|k| (x[k] / length[k]).floor());
     (
         std::array::from_fn(|k| (x[k] - image[k] * length[k]).clamp(0.0, length[k].next_down())),
@@ -645,7 +682,7 @@ fn print_timesteps(stage: &str, seconds: f64, cycles: usize, molecules: &Molecul
 }
 
 /// The position of `stage` in the arrays of both stages.
-fn stage_index(stage: Stage) -> usize {
+pub(super) fn stage_index(stage: Stage) -> usize {
     match stage {
         Stage::Equilibration => 0,
         Stage::Production => 1,

@@ -13,9 +13,12 @@ samples
 2. the bond-length distribution of box 1, table `cluster_bond_lengths`;
 3. in molecular dynamics, for box 1: the dimer lifetime correlation
    functions (`cluster_lifetime`), the committed association and
-   dissociation events (`cluster_events`), the state-gated mean squared
-   displacements of monomers and dimers (`cluster_diffusion`) and the
-   relaxation of the dimer fraction (`cluster_fraction_correlation`).
+   dissociation events with their rate constants (`cluster_events`), the
+   distributions of the dimer lifetimes and monomer waiting times
+   (`cluster_waiting_times`), the state-gated mean squared displacements
+   of monomers and dimers (`cluster_diffusion`) and the relaxation of the
+   dimer fraction (`cluster_fraction_correlation`, summarized with a
+   check of the run length in `cluster_relaxation`).
 
 The code lives in `src/sampling/clusters/`. The time correlations follow
 lionanalysis (M. Hellström, `TResidenceTime`, `TResidenceTimeSSP`, `TMSD`
@@ -83,9 +86,9 @@ centre of a dimer is the midpoint of the two COMs, the dimer's COM.
 | `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
 | `DimerCutoff` | `BondCutoff` | stable states: a bond shorter than this is a stable dimer |
 | `MonomerCutoff` | 1.2 `BondCutoff` | stable states: no neighbor within this is a stable monomer |
-| `Lifetime` | false | `cluster_lifetime` and `cluster_events` (molecular dynamics) |
+| `Lifetime` | false | `cluster_lifetime`, `cluster_events` and `cluster_waiting_times` (molecular dynamics) |
 | `Diffusion` | false | `cluster_diffusion` (molecular dynamics without `Nemd`) |
-| `FractionCorrelation` | false | `cluster_fraction_correlation` (molecular dynamics) |
+| `FractionCorrelation` | false | `cluster_fraction_correlation` and `cluster_relaxation` (molecular dynamics) |
 | `Correlator` | `OrderN` | the time origins and lags of the time correlations: `OrderN` or `Linear` |
 | `OrderNBlocks`, `OrderNBlockElements` | 10, 10 | `OrderN`: lags from 1 to `OrderNBlockElements^OrderNBlocks` samples, spaced logarithmically |
 | `MaxLag`, `OriginInterval` | 1000, 10 | `Linear`: every lag from 1 to `MaxLag` samples, a time origin every `OriginInterval` samples |
@@ -174,13 +177,70 @@ of the two leaves (for a stable monomer or another partner) dissociates.
 Each event is counted once per pair, and a molecule's first commitment,
 where the run starts observing it, is no event. The table holds one row:
 
+The rates follow the rate law of `2 M <-> D` with number densities,
+
+    d[D]/dt = k_a [M]^2 - k_d [D],
+
+`[M]` the free molecules (those in no committed pair: `N - 2 N_pairs`,
+monomers and the molecules of larger clusters alike) and `[D]` the
+committed pairs per volume. With this convention `k_a / k_d = [D] /
+[M]^2` at equilibrium, the dilute association constant `K_n` of the
+roadmap (Eq. 6: `2 pi int R^2 g0 dR`, half the spherical integral for
+identical monomers). The estimators are ratios of event counts to time
+integrals over the stage (left-point rule over the sample intervals):
+
+    k_d = dissociations / int N_pairs dt
+    k_a = associations / int N_free^2 / V dt
+
+so neither assumes equilibrium. Near equilibrium the dimer fraction
+relaxes with `1 / tau_r = k_d + 4 k_a [M]` (linearize the rate law with
+`[M] + 2 [D]` fixed), a cross-check of `cluster_relaxation`; the two
+need not agree exactly, as `C_f` follows the hard dimer fraction and the
+events the stable states. The table holds one row:
+
 | Column | Meaning |
 |--------|---------|
 | `time_fs` | the time from the first sample to the last |
 | `associations`, `dissociations` | the events |
 | `association_rate_per_ps`, `dissociation_rate_per_ps` | the events per ps in box 1 |
+| `association_rate_per_molecule_per_ps`, `dissociation_rate_per_molecule_per_ps` | the same per molecule of the box |
 | `committed_dimers` | the mean number of committed pairs |
+| `free_molecule_density_per_A3` | the mean `[M]` |
 | `dimer_lifetime_fs` | the time spent in committed pairs per dissociation: the mean lifetime of a stable dimer, `1 / k_d` |
+| `dissociation_rate_constant_per_ps` | `k_d` |
+| `association_rate_constant_A3_per_ps` | `k_a`, a volume per time |
+| `association_rate_constant_L_per_mol_s` | `k_a` in L mol^-1 s^-1 (1 A^3/ps = 6.02214076e8 L/(mol s)); in reduced units divide `k_a` by `sigma^3 / tau` |
+| `kinetic_equilibrium_constant_A3` | `k_a / k_d`, to compare with `K_n sigma^3` |
+| `rate_relaxation_time_fs` | `1 / (k_d + 4 k_a [M])` with the mean `[M]` |
+| `completed_lifetimes`, `open_pairs` | the dimer lifetimes seen whole (formed and broken in the stage), and the pairs still committed at the end (censored) |
+| `mean_completed_lifetime_fs` | the mean of the completed lifetimes |
+| `completed_waits`, `open_waits` | the monomer waiting times seen whole (freed by a dissociation and taken by an association in the stage), and the molecules still waiting at the end |
+| `mean_monomer_wait_fs` | the mean of the completed waits; for free molecules it estimates `1 / (2 k_a [M])` |
+
+### Lifetime and waiting-time distributions: `cluster_waiting_times`
+
+A dimer lifetime runs from the association of a committed pair to its
+dissociation; a monomer waiting time from the dissociation that frees a
+molecule to the association that takes it (a molecule that changes
+partner between two samples has no wait). Only durations seen whole are
+kept: the pairs committed at the first sample, and the molecules first
+seen free, began before the run could time them, and those open at the
+end are not over. Those censored durations are counted in
+`cluster_events`; when the run is not much longer than the lifetimes,
+the long durations are missing from the distribution and its mean is
+biased short, while `dimer_lifetime_fs` (pair time per dissociation)
+counts the censored pair time too.
+
+The bins are in whole samples, `[lower, upper)`, one sample wide for
+the shortest durations and then widening by 20% per bin, so a
+distribution that spans decades has a few dozen bins. One row per bin:
+`lower_fs`, `upper_fs`, and per kind the completed durations in the bin
+(`dimer_lifetimes`, `monomer_waits`), their probability density
+(`..._density_per_fs`, normalized to 1 over the completed durations)
+and the survival function at the lower edge (`dimer_survival`,
+`monomer_survival`: the fraction of the completed durations at least
+`lower_fs` long, exact at those times). A first-order reaction has an
+exponential survival, `exp(-k_d t)` for the dimers.
 
 ### State-gated diffusion: `cluster_diffusion`
 
@@ -217,3 +277,18 @@ product of the deviations with the final mean. One row per lag:
 time. Near equilibrium, with `d[N2O4]/dt = k_a [NO2]^2 - k_d [N2O4]`, the
 fraction relaxes as `exp(-t / tau_r)` with `1 / tau_r = k_d + 4 k_a
 [NO2]_eq`.
+
+### Run length against the relaxation: `cluster_relaxation`
+
+The noise of the tail of `C_f` makes the running integral wander once
+`C_f` has decayed, so the summary takes `tau_r` where `C_f` first
+reaches zero. One row: `time_fs` (the stage), `relaxation_time_fs`
+(`tau_r`), `integration_cutoff_fs` (the lag it stops at), `decayed` (1
+when `C_f` reached zero; 0: it did not within the longest lag, and
+`tau_r` is a lower bound) and `stage_over_relaxation_time`. The run
+prints a warning to stderr when `C_f` did not decay, or when the stage
+lasted fewer than 20 relaxation times: below that `C_f`, the mean dimer
+fraction and the event rates of a slow reaction are not converged. The
+logarithmic lags of `OrderN` are coarse at long times, where a noisy lag
+weighs as much as its spacing; for a precise `tau_r` fit `C_f` (one
+exponential, or two) rather than rely on the cut-off.

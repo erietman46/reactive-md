@@ -885,6 +885,11 @@ impl Cycles<'_> {
         let ens = &self.ens;
         self.output.finish(ens, &tables, end);
         write_final_coordinates(ens, &input.output.final_coordinate_file);
+        for samplers in [&self.equilibration_samplers, &self.samplers] {
+            for warning in samplers.warnings() {
+                eprintln!("{warning}");
+            }
+        }
 
         if let Some(line) = self.block.finish(stage_cycle) {
             println!("{line}");

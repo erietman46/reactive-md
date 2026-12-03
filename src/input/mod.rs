@@ -402,8 +402,10 @@ pub struct ClustersInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monomer_cutoff: Option<f64>,
     /// The dimer lifetime correlation functions of box 1 (the
-    /// `cluster_lifetime` table) and its association and dissociation
-    /// events (the `cluster_events` table); molecular dynamics only.
+    /// `cluster_lifetime` table), its association and dissociation
+    /// events and rate constants (the `cluster_events` table) and the
+    /// distributions of the dimer lifetimes and monomer waiting times
+    /// (the `cluster_waiting_times` table); molecular dynamics only.
     /// Default false.
     #[serde(default)]
     pub lifetime: bool,
@@ -414,7 +416,9 @@ pub struct ClustersInput {
     pub diffusion: bool,
     /// The autocorrelation of the dimer fraction of box 1 and its
     /// integral, the relaxation time (the `cluster_fraction_correlation`
-    /// table); molecular dynamics only. Default false.
+    /// table, summarized with the run length in `cluster_relaxation`; a
+    /// warning when the run lasts under 20 relaxation times); molecular
+    /// dynamics only. Default false.
     #[serde(default)]
     pub fraction_correlation: bool,
     /// The time origins and lags of the time correlations: `OrderN`

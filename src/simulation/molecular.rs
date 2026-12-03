@@ -733,6 +733,20 @@ impl MolecularRun<'_> {
         tables
     }
 
+    /// The warnings of the clusters sampler of each stage that sampled,
+    /// each after its stage name.
+    fn warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for stage in [Stage::Equilibration, Stage::Production] {
+            let clusters = self.clusters[stage_index(stage)].as_ref();
+            if let Some(clusters) = clusters.and_then(Every::sampled) {
+                let named = clusters.warnings().into_iter();
+                warnings.extend(named.map(|w| format!("{}: {w}", stage.name())));
+            }
+        }
+        warnings
+    }
+
     /// Close the run that ended as `end` after cycle `completed`, as
     /// `super::Cycles::close`: the files first, then the reports.
     fn close(mut self, end: &RunEnd, completed: usize) {
@@ -741,9 +755,13 @@ impl MolecularRun<'_> {
         let (_, stage_cycle) = stage(input, completed);
         let seconds = self.clock.elapsed().as_secs_f64();
         let tables = self.end_tables();
+        let warnings = self.warnings();
         let state = &self.state;
         self.output.finish(state, &tables, end);
         write_final_coordinates(state, &input.output.final_coordinate_file);
+        for warning in &warnings {
+            eprintln!("{warning}");
+        }
 
         if let Some(line) = self.block.finish(stage_cycle) {
             println!("{line}");

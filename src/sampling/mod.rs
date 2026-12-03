@@ -56,6 +56,11 @@ pub trait Sampler {
     fn sample(&mut self, ens: &mut Ensemble);
     /// The tables `(name, table)` at the end of the stage.
     fn tables(&self, ens: &Ensemble) -> Vec<(&'static str, Table)>;
+    /// The warnings about the stage's results, printed at the end of the
+    /// run (none by default).
+    fn warnings(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A sampler, its frequency in the cycles of its stage and the number
@@ -182,6 +187,17 @@ impl Samplers {
                 s.sample(ens);
             }
         }
+    }
+
+    /// The warnings of the samplers that sampled, each after its stage
+    /// path.
+    pub fn warnings(&self) -> Vec<String> {
+        self.samplers
+            .iter()
+            .filter_map(Every::sampled)
+            .flat_map(|s| s.warnings())
+            .map(|w| format!("{}: {w}", self.stage.name()))
+            .collect()
     }
 
     /// The tables of the samplers that sampled, by path `<stage>/<name>`.

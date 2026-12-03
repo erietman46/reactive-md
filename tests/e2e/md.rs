@@ -1,5 +1,5 @@
-//! Molecular dynamics runs: NVT and NVE, the diffusion MSD, the Morse
-//! potential and the errors.
+//! Molecular dynamics runs: NVT and NVE, the diffusion MSD, the shear
+//! viscosity, the Morse potential and the errors.
 
 use super::*;
 
@@ -106,6 +106,110 @@ fn molecular_dynamics_samples_the_diffusion_msd() {
         "{rows:?}"
     );
     assert!(r.exists("diffusion.equilibration.csv"));
+}
+
+/// The least-squares slope of `y` against `x`.
+fn slope(points: &[(f64, f64)]) -> f64 {
+    let n = points.len() as f64;
+    let (mx, my) = points
+        .iter()
+        .fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+    let sxy: f64 = points.iter().map(|(x, y)| (x - mx) * (y - my)).sum();
+    let sxx: f64 = points.iter().map(|(x, _)| (x - mx).powi(2)).sum();
+    sxy / sxx
+}
+
+#[test]
+#[ignore = "about a minute: cargo test --test e2e -- --ignored"]
+fn the_lennard_jones_viscosity_near_the_triple_point_matches_the_literature() {
+    // The example at T* = 0.722, rho* = 0.8442 with 256 atoms (a 22.872
+    // A box), 10 fs steps (dt* = 0.0046), 1 ns of NVE production: the
+    // slope of the Einstein-Helfand moment between 4 and 20 ps against
+    // eta* = 3.24 +/- 0.04 (Ferrario, Ciccotti, Holian and Ryckaert,
+    // Phys. Rev. A 44, 6936 (1991), Green-Kubo and NEMD), in units of
+    // sqrt(m epsilon) / sigma^2 = 0.0903 mPa s for argon. A run of this
+    // length scatters by some 7%: eta* = 2.97, 3.42 and 3.14 for the
+    // seeds 3, 4 and 5 (mean 3.18). The running viscosity of the
+    // longest lag of the fit agrees with the slope.
+    let md = example(
+        "emd-viscosity-argon.json",
+        &json!({ "RandomSeed": 3, "NumberOfCycles": 100_000, "NumberOfEquilibrationCycles": 5000,
+            "MolecularDynamics": { "TimeStep": 10.0 },
+            "Output": { "PrintFrequency": 10_000, "EquilibrationSamples": null, "ProductionSamples": null },
+            "Sampling": { "Viscosity": { "Frequency": 2, "OrderNBlocks": 4, "OrderNBlockElements": 10 } },
+            "Systems": [ { "BoxLengths": [22.872, 22.872, 22.872] } ],
+            "Components": [ { "CreateNumberOfMolecules": 256 } ] }),
+    );
+    let r = run("md_viscosity_lj", &md);
+    let (header, rows) = r.csv("viscosity.production.csv");
+    assert_eq!(
+        header,
+        [
+            "time_fs",
+            "correlations",
+            "einstein_mPa_s_fs",
+            "viscosity_mPa_s"
+        ]
+    );
+    let linear: Vec<(f64, f64)> = rows
+        .iter()
+        .filter(|row| (4000.0..=20_000.0).contains(&row[0]))
+        .map(|row| (row[0], row[2]))
+        .collect();
+    assert_eq!(linear.len(), 9, "{rows:?}");
+    let eta = slope(&linear);
+    let (amu, kb, angstrom) = (1.660_539_066_60e-27_f64, 1.380_649e-23, 1e-10_f64);
+    let unit = (39.948 * amu * 119.8 * kb).sqrt() / (3.405 * angstrom).powi(2) * 1e3;
+    let reduced = eta / unit;
+    eprintln!("eta = {eta:.4} mPa s, eta* = {reduced:.3}");
+    assert!((reduced / 3.24 - 1.0).abs() < 0.25, "eta* = {reduced}");
+    let running = rows.iter().find(|row| row[0] == 20_000.0).unwrap()[3];
+    assert!((running / eta - 1.0).abs() < 0.25, "{running} vs {eta}");
+}
+
+#[test]
+#[ignore = "about a minute: cargo test --test e2e -- --ignored"]
+fn the_lennard_jones_thermal_conductivity_near_the_triple_point_matches_the_literature() {
+    // The viscosity state point above (T* = 0.722, rho* = 0.8442, 256
+    // atoms, 10 fs steps, 1 ns of NVE production): the slope of the
+    // Einstein-Helfand moment of the heat current between 2 and 10 ps
+    // against lambda* = 7.1 (Evans, Phys. Rev. A 34, 1449 (1986),
+    // homogeneous NEMD; Green-Kubo and Helfand-moment values of the
+    // literature lie between about 6.6 and 7.3), in units of kB / (sigma
+    // tau) = 0.0188 W/(m K) for argon, within a generous 25%.
+    let md = example(
+        "emd-thermal-conductivity-argon.json",
+        &json!({ "RandomSeed": 3, "NumberOfCycles": 100_000, "NumberOfEquilibrationCycles": 5000,
+            "MolecularDynamics": { "TimeStep": 10.0 },
+            "Output": { "PrintFrequency": 10_000, "EquilibrationSamples": null, "ProductionSamples": null },
+            "Sampling": { "ThermalConductivity": { "Frequency": 2, "OrderNBlocks": 4, "OrderNBlockElements": 10 },
+                "Diffusion": null, "VelocityAutocorrelation": null },
+            "Systems": [ { "BoxLengths": [22.872, 22.872, 22.872] } ],
+            "Components": [ { "CreateNumberOfMolecules": 256 } ] }),
+    );
+    let r = run("md_thermal_conductivity_lj", &md);
+    let (header, rows) = r.csv("thermal_conductivity.production.csv");
+    assert_eq!(
+        header,
+        [
+            "time_fs",
+            "correlations",
+            "einstein_W_per_m_K_fs",
+            "thermal_conductivity_W_per_m_K"
+        ]
+    );
+    let linear: Vec<(f64, f64)> = rows
+        .iter()
+        .filter(|row| (2000.0..=10_000.0).contains(&row[0]))
+        .map(|row| (row[0], row[2]))
+        .collect();
+    let lambda = slope(&linear);
+    let (amu, kb, angstrom) = (1.660_539_066_60e-27_f64, 1.380_649e-23, 1e-10_f64);
+    let sigma = 3.405 * angstrom;
+    let tau = sigma * (39.948 * amu / (119.8 * kb)).sqrt();
+    let reduced = lambda / (kb / (sigma * tau));
+    eprintln!("lambda = {lambda:.4} W/(m K), lambda* = {reduced:.3}");
+    assert!((reduced / 7.1 - 1.0).abs() < 0.25, "lambda* = {reduced}");
 }
 
 #[test]
@@ -288,6 +392,47 @@ fn kick_states_writes_counts_lifetimes_and_diffusion() {
         ("kick_states", "statistic"),
         ("kick_lifetime", "time_fs"),
         ("kick_diffusion", "time_fs"),
+    ] {
+        let (header, rows) = r.csv(&format!("{table}.production.csv"));
+        assert_eq!(header[0], first, "{table}");
+        assert!(!rows.is_empty(), "{table}");
+        assert!(
+            h5.dataset(&format!("production/{table}/{first}")).is_ok(),
+            "{table}"
+        );
+    }
+}
+
+#[test]
+fn clusters_write_counts_lengths_and_correlations() {
+    // Liquid argon with its first neighbors bonded: clusters of every
+    // size, and bonds that form and break.
+    let patch = json!({
+        "NumberOfCycles": 100,
+        "NumberOfEquilibrationCycles": 20,
+        "Output": { "Trajectory": null },
+        "Sampling": {
+            "Radial": null,
+            "Clusters": {
+                "Frequency": 5,
+                "BondCutoff": 3.6,
+                "DimerCutoff": 3.4,
+                "MonomerCutoff": 4.0,
+                "Lifetime": true,
+                "Diffusion": true,
+                "FractionCorrelation": true
+            }
+        }
+    });
+    let r = run("md_clusters", &example("md-nvt.json", &patch));
+    let h5 = r.h5();
+    for (table, first) in [
+        ("clusters", "statistic"),
+        ("cluster_bond_lengths", "r_A"),
+        ("cluster_lifetime", "time_fs"),
+        ("cluster_events", "time_fs"),
+        ("cluster_diffusion", "time_fs"),
+        ("cluster_fraction_correlation", "time_fs"),
     ] {
         let (header, rows) = r.csv(&format!("{table}.production.csv"));
         assert_eq!(header[0], first, "{table}");

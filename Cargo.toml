@@ -57,6 +57,16 @@ must_use_candidate = "allow"
 name = "mc"
 harness = false
 
+# The anchor pair kernel alone.
+[[bench]]
+name = "anchor"
+harness = false
+
+# The force pass and the RATTLE step of rigid NO2 molecules.
+[[bench]]
+name = "anchor_md"
+harness = false
+
 # One codegen unit keeps the hot loops' code placement, and so the
 # timings, reproducible; line tables let the profiler name functions.
 [profile.release]

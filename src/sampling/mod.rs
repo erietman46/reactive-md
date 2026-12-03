@@ -2,13 +2,14 @@
 //! Monte Carlo and molecular dynamics alike, since they only look at the
 //! configuration; [`mc`] holds those of Monte Carlo runs only, [`nemd`]
 //! and [`emd`] the non-equilibrium and equilibrium molecular dynamics
-//! methods, [`kick`] the monomer and dimer samplers of the Kick
-//! potentials. Every sampler is built at the start of its stage and is a
+//! methods, [`clusters`] the bonded clusters of any potential, [`kick`]
+//! the monomer and dimer samplers of the Kick potentials. Every sampler is built at the start of its stage and is a
 //! [`Sampler`]: `sample` once every `Frequency` cycles of its stage (its
 //! block of `Sampling`, default every cycle), `tables` at the end - a
 //! `mean` and a `std` row per box (averages, Widom: the block averages
 //! of [`blocks`]), one row per bin (histograms) or one per time lag
-//! (diffusion). The equilibration and the production
+//! (diffusion, velocity autocorrelation, viscosity, thermal
+//! conductivity). The equilibration and the production
 //! each sample on their own, written as `<name>.equilibration.csv` and
 //! `<name>.production.csv` (the `<stage>/<name>` groups of `output.h5`).
 //!
@@ -19,7 +20,11 @@
 //! | [`Radial`]         | `Radial`, `RadialLong` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`DensityHistogram`] | `DensityHistogram` | `density_histogram` | `sample.f` |
 //! | [`Diffusion`]      | `Diffusion` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
+//! | [`VelocityAutocorrelation`] | `VelocityAutocorrelation` (`MaxLag`, `OriginInterval`) | `velocity_autocorrelation` | |
+//! | [`Viscosity`]      | `Viscosity` (`OrderNBlocks`, `OrderNBlockElements`) | `viscosity` | RASPA |
+//! | [`ThermalConductivity`] | `ThermalConductivity` (`OrderNBlocks`, `OrderNBlockElements`) | `thermal_conductivity` | |
 //! | [`KickStates`]     | `KickStates` (Kick potentials) | `kick_states` | lionanalysis |
+//! | [`Clusters`]       | `Clusters`       | `clusters`, `cluster_bond_lengths` | lionanalysis |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
 //! drives a flux through the box in every time step and samples the
@@ -28,6 +33,7 @@
 
 pub mod averages;
 pub mod blocks;
+pub mod clusters;
 pub mod emd;
 pub mod kick;
 pub mod mc;
@@ -36,7 +42,8 @@ pub mod radial;
 pub mod widom;
 
 pub use averages::Averages;
-pub use emd::Diffusion;
+pub use clusters::Clusters;
+pub use emd::{Diffusion, ThermalConductivity, VelocityAutocorrelation, Viscosity};
 pub use kick::KickStates;
 pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
@@ -56,15 +63,16 @@ pub trait Sampler {
 }
 
 /// A sampler, its frequency in the cycles of its stage and the number
-/// of times it sampled.
-struct Every<T> {
+/// of times it sampled (the samplers of [`Samplers`], and the clusters
+/// sampler of a run of rigid molecules).
+pub(crate) struct Every<T> {
     sampler: T,
     frequency: usize,
     samples: usize,
 }
 
 impl<T> Every<T> {
-    fn new(sampler: T, frequency: usize) -> Every<T> {
+    pub(crate) fn new(sampler: T, frequency: usize) -> Every<T> {
         Every {
             sampler,
             frequency,
@@ -72,10 +80,15 @@ impl<T> Every<T> {
         }
     }
 
+    /// Whether the sampler samples at cycle `cycle` of its stage.
+    pub(crate) fn is_due(&self, cycle: usize) -> bool {
+        cycle.is_multiple_of(self.frequency)
+    }
+
     /// The sampler when it samples at cycle `cycle` of its stage,
     /// counting the sample.
-    fn due(&mut self, cycle: usize) -> Option<&mut T> {
-        cycle.is_multiple_of(self.frequency).then(|| {
+    pub(crate) fn due(&mut self, cycle: usize) -> Option<&mut T> {
+        self.is_due(cycle).then(|| {
             self.samples += 1;
             &mut self.sampler
         })
@@ -83,7 +96,7 @@ impl<T> Every<T> {
 
     /// The sampler when it sampled at least once (a run stopped early
     /// can end a stage before a sampler's first sample).
-    fn sampled(&self) -> Option<&T> {
+    pub(crate) fn sampled(&self) -> Option<&T> {
         (self.samples > 0).then_some(&self.sampler)
     }
 }
@@ -103,20 +116,14 @@ impl Samplers {
     ///
     /// # Panics
     ///
-    /// On a diffusion sampler without the `MolecularDynamics` block
-    /// (validation rejects it).
+    /// On a sampler of time correlations without the
+    /// `MolecularDynamics` block (validation rejects it).
     pub fn new(input: &SimulationInput, ens: &Ensemble, stage: Stage, cycles: usize) -> Samplers {
         let mut samplers: Vec<Every<Box<dyn Sampler>>> = Vec::new();
         let sampling = &input.sampling;
         // The time step of the stage; validation keeps the time
         // correlations to molecular dynamics.
-        let dt = || {
-            let md = input.md();
-            match stage {
-                Stage::Equilibration => md.equilibration_dt(),
-                Stage::Production => md.time_step,
-            }
-        };
+        let dt = || stage.time_step(input.md());
         let mut add = |frequency: Option<usize>, make: &dyn Fn() -> Box<dyn Sampler>| {
             if let Some(frequency) = frequency.filter(|&f| f <= cycles) {
                 samplers.push(Every::new(make(), frequency));
@@ -147,6 +154,36 @@ impl Samplers {
                 ))
             });
         }
+        if let Some(vacf) = sampling.velocity_autocorrelation {
+            add(Some(vacf.frequency), &|| {
+                Box::new(VelocityAutocorrelation::new(
+                    ens,
+                    vacf.max_lag,
+                    vacf.origin_interval,
+                    dt() * vacf.frequency as f64,
+                ))
+            });
+        }
+        if let Some(viscosity) = sampling.viscosity {
+            add(Some(viscosity.frequency), &|| {
+                Box::new(Viscosity::new(
+                    ens.systems[0].box_.volume(),
+                    viscosity.order_n_blocks,
+                    viscosity.order_n_block_elements,
+                    dt() * viscosity.frequency as f64,
+                ))
+            });
+        }
+        if let Some(conductivity) = sampling.thermal_conductivity {
+            add(Some(conductivity.frequency), &|| {
+                Box::new(ThermalConductivity::new(
+                    ens.systems[0].box_.volume(),
+                    conductivity.order_n_blocks,
+                    conductivity.order_n_block_elements,
+                    dt() * conductivity.frequency as f64,
+                ))
+            });
+        }
         if let Some(states) = &sampling.kick_states {
             add(Some(states.frequency), &|| {
                 let interval = states
@@ -155,14 +192,20 @@ impl Samplers {
                 Box::new(KickStates::new(ens, states, interval))
             });
         }
+        if let Some(clusters) = &sampling.clusters {
+            add(Some(clusters.frequency), &|| {
+                let interval = clusters
+                    .time_correlations()
+                    .then(|| dt() * clusters.frequency as f64);
+                Box::new(Clusters::new(ens, clusters, interval))
+            });
+        }
         Samplers { stage, samplers }
     }
 
     /// Whether a sampler samples at cycle `cycle` (1-based) of the stage.
     pub fn due(&self, cycle: usize) -> bool {
-        self.samplers
-            .iter()
-            .any(|every| cycle.is_multiple_of(every.frequency))
+        self.samplers.iter().any(|every| every.is_due(cycle))
     }
 
     /// Sample with every sampler due at cycle `cycle` (1-based) of the

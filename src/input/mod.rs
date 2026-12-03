@@ -20,11 +20,12 @@ pub use enums::{
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
+use crate::md::SiteModel;
 use crate::neighbors::WalkLevel;
-use crate::potentials::{ForceField, Kick};
+use crate::potentials::{Anchor, ForceField, Kick};
+use crate::sampling::clusters::correlator::CorrelatorKind;
+use crate::sampling::clusters::states::Cutoffs;
 use crate::sampling::kick::KickMethod;
-use crate::sampling::kick::correlator::KickCorrelator;
-use crate::sampling::kick::states::Cutoffs;
 use crate::sampling::nemd::NemdDrive;
 use crate::system::Component;
 use serde::{Deserialize, Serialize};
@@ -337,17 +338,189 @@ pub struct SamplingInput {
     pub density_histogram: Option<FrequencyInput>,
     /// The mean squared displacements of self-diffusion and of the
     /// Onsager coefficients of box 1 with the order-n algorithm (the
-    /// `diffusion` table); molecular dynamics without `Nemd` only.
+    /// `diffusion` table); molecular dynamics without `Nemd` only. Rigid
+    /// molecules: their centres of mass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diffusion: Option<DiffusionInput>,
+    pub diffusion: Option<OrderNInput>,
+    /// The velocity autocorrelation of box 1 and its Green-Kubo
+    /// self-diffusion coefficient (the `velocity_autocorrelation`
+    /// table); molecular dynamics without `Nemd` only. Rigid molecules:
+    /// their centre-of-mass velocities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub velocity_autocorrelation: Option<VelocityAutocorrelationInput>,
+    /// The shear viscosity of box 1 from the Helfand moments of the
+    /// pressure tensor with the order-n algorithm (the `viscosity`
+    /// table); molecular dynamics without `Nemd` and without a Kick
+    /// potential only. Every sample takes a pass over the pairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viscosity: Option<OrderNInput>,
+    /// The thermal conductivity of box 1 from the Helfand moments of the
+    /// heat current with the order-n algorithm (the
+    /// `thermal_conductivity` table); molecular dynamics of a single
+    /// component without `Nemd` and without a Kick potential only. Every
+    /// sample takes a pass over the pairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_conductivity: Option<OrderNInput>,
     /// The monomers and dimers of a Kick potential in every box (the
     /// `kick_states` table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kick_states: Option<KickStatesInput>,
+    /// The bonded clusters of every box (the `clusters` and
+    /// `cluster_bond_lengths` tables), whatever the potential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clusters: Option<ClustersInput>,
 }
 
 fn thousand() -> usize {
     1000
+}
+
+fn four() -> usize {
+    4
+}
+
+fn hundred() -> usize {
+    100
+}
+
+/// The bond cut-off of NO2 in Angstrom: 0.70 sigma of its core.
+fn no2_bond_cutoff() -> f64 {
+    2.6089
+}
+
+/// The default `MonomerCutoff` over the `BondCutoff`: a bond has to
+/// stretch 20% past the cut-off before its molecules count as stable
+/// monomers.
+const MONOMER_CUTOFF_RATIO: f64 = 1.2;
+
+/// The clusters sampler (`cluster-sampling.md`).
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct ClustersInput {
+    /// One sample every this many cycles of each stage. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+    /// Two molecules whose cores lie closer than this (Angstrom) are
+    /// bonded. At most the largest pair cut-off. Default 2.6089 (0.70
+    /// sigma of NO2).
+    #[serde(default = "no2_bond_cutoff")]
+    pub bond_cutoff: f64,
+    /// The largest cluster size counted on its own; larger clusters count
+    /// with it (at least 3, so that the dimers stay apart). Default 4.
+    #[serde(default = "four")]
+    pub max_cluster_size: usize,
+    /// The bins of the bond-length histogram of box 1 over `[0,
+    /// BondCutoff)`. Default 100.
+    #[serde(default = "hundred")]
+    pub bond_length_bins: usize,
+    /// Stable states: a bond shorter than this (Angstrom) is a stable
+    /// dimer. Default `BondCutoff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimer_cutoff: Option<f64>,
+    /// Stable states: a molecule without a neighbor within this
+    /// (Angstrom) is a stable monomer. Default 1.2 `BondCutoff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monomer_cutoff: Option<f64>,
+    /// The dimer lifetime correlation functions of box 1 (the
+    /// `cluster_lifetime` table) and its association and dissociation
+    /// events (the `cluster_events` table); molecular dynamics only.
+    /// Default false.
+    #[serde(default)]
+    pub lifetime: bool,
+    /// The state-gated mean squared displacements of the monomers and
+    /// dimers of box 1 (the `cluster_diffusion` table); molecular dynamics
+    /// without `Nemd` only. Default false.
+    #[serde(default)]
+    pub diffusion: bool,
+    /// The autocorrelation of the dimer fraction of box 1 and its
+    /// integral, the relaxation time (the `cluster_fraction_correlation`
+    /// table); molecular dynamics only. Default false.
+    #[serde(default)]
+    pub fraction_correlation: bool,
+    /// The time origins and lags of the time correlations: `OrderN`
+    /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
+    /// Default `OrderN`.
+    #[serde(default)]
+    pub correlator: CorrelatorKind,
+    /// `OrderN`: the blocks; the longest lag is
+    /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
+    #[serde(default = "ten")]
+    pub order_n_blocks: usize,
+    /// `OrderN`: the elements of every block (at least 2). Default 10.
+    #[serde(default = "ten")]
+    pub order_n_block_elements: usize,
+    /// `Linear`: the longest lag in samples. Default 1000.
+    #[serde(default = "thousand")]
+    pub max_lag: usize,
+    /// `Linear`: a time origin every this many samples. Default 10.
+    #[serde(default = "ten")]
+    pub origin_interval: usize,
+}
+
+impl ClustersInput {
+    /// The cut-offs, the defaults filled in.
+    pub fn cutoffs(&self) -> Cutoffs {
+        Cutoffs {
+            bond: self.bond_cutoff,
+            dimer: self.dimer_cutoff.unwrap_or(self.bond_cutoff),
+            monomer: self
+                .monomer_cutoff
+                .unwrap_or(MONOMER_CUTOFF_RATIO * self.bond_cutoff),
+        }
+    }
+
+    /// Whether the sampler correlates box 1 in time.
+    pub fn time_correlations(&self) -> bool {
+        self.lifetime || self.diffusion || self.fraction_correlation
+    }
+
+    /// Check the settings; `md` whether the run is molecular dynamics,
+    /// `pair_cutoff` the largest pair cut-off, the reach of the pair list
+    /// the bonds are searched in.
+    fn validate(&self, md: bool, pair_cutoff: f64) -> Result<(), String> {
+        let c = self.cutoffs();
+        positive("Clusters.BondCutoff", c.bond)?;
+        let mut reach = vec![("Clusters.BondCutoff", c.bond)];
+        at_least("Clusters.MaxClusterSize", self.max_cluster_size, 3)?;
+        at_least("Clusters.BondLengthBins", self.bond_length_bins, 1)?;
+        for (key, on) in [
+            ("Lifetime", self.lifetime),
+            ("Diffusion", self.diffusion),
+            ("FractionCorrelation", self.fraction_correlation),
+        ] {
+            if on && !md {
+                return Err(format!("Error Clusters.{key} !!! Needs molecular dynamics"));
+            }
+        }
+        if self.time_correlations() {
+            at_least("Clusters.OrderNBlocks", self.order_n_blocks, 1)?;
+            at_least(
+                "Clusters.OrderNBlockElements",
+                self.order_n_block_elements,
+                2,
+            )?;
+            at_least("Clusters.MaxLag", self.max_lag, 1)?;
+            at_least("Clusters.OriginInterval", self.origin_interval, 1)?;
+        }
+        if self.lifetime || self.diffusion {
+            positive("Clusters.DimerCutoff", c.dimer)?;
+            if c.dimer >= c.monomer {
+                return Err(format!(
+                    "Error Clusters.DimerCutoff !!! {} A is not below the MonomerCutoff {} A",
+                    c.dimer, c.monomer
+                ));
+            }
+            reach.push(("Clusters.MonomerCutoff", c.monomer));
+        }
+        for (key, r) in reach {
+            if r > pair_cutoff {
+                return Err(format!(
+                    "Error {key} !!! {r} A lies beyond the largest pair cut-off {pair_cutoff} A (the bonds are searched in the pair list)"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn all_kick_methods() -> Vec<KickMethod> {
@@ -390,7 +563,7 @@ pub struct KickStatesInput {
     /// (logarithmic lags) or `Linear` (every lag up to `MaxLag`).
     /// Default `OrderN`.
     #[serde(default)]
-    pub correlator: KickCorrelator,
+    pub correlator: CorrelatorKind,
     /// `OrderN`: the blocks; the longest lag is
     /// `OrderNBlockElements^OrderNBlocks` samples. Default 10.
     #[serde(default = "ten")]
@@ -485,12 +658,15 @@ impl KickStatesInput {
     }
 }
 
-/// The order-n diffusion sampler.
+/// An order-n sampler of time correlations: `Diffusion`, `Viscosity`
+/// or `ThermalConductivity`.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct DiffusionInput {
+pub struct OrderNInput {
     /// One sample every this many cycles (time steps) of each stage:
-    /// the shortest lag. Default 1.
+    /// the shortest lag (`Viscosity`, `ThermalConductivity`: also the
+    /// step of the time integral of the pressure tensor or the heat
+    /// current). Default 1.
     #[serde(default = "one")]
     pub frequency: usize,
     /// The blocks of the order-n algorithm: the longest lag is
@@ -500,6 +676,22 @@ pub struct DiffusionInput {
     /// The elements of every order-n block (at least 2). Default 10.
     #[serde(default = "ten")]
     pub order_n_block_elements: usize,
+}
+
+/// The velocity autocorrelation sampler: linear time origins.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct VelocityAutocorrelationInput {
+    /// One sample every this many cycles (time steps) of each stage:
+    /// the shortest lag and the step of the time integral. Default 1.
+    #[serde(default = "one")]
+    pub frequency: usize,
+    /// The longest lag in samples. Default 1000.
+    #[serde(default = "thousand")]
+    pub max_lag: usize,
+    /// A time origin every this many samples. Default 10.
+    #[serde(default = "ten")]
+    pub origin_interval: usize,
 }
 
 /// The trajectory of a run.
@@ -821,6 +1013,81 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
+    /// Rigid two-site molecules (molecular dynamics with the Anchor
+    /// potential only): a core and a patch at a fixed distance, sharing
+    /// `Mass`. Absent: point particles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sites: Option<SitesInput>,
+}
+
+impl ComponentInput {
+    /// The cut-off radius in Angstrom of the pair potential: of the
+    /// cores of rigid molecules (`Sites`), else of the particles.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`ForceFieldInput::to_anchor`] and
+    /// [`ForceFieldInput::to_force_field`].
+    fn cutoff(&self) -> Result<f64, String> {
+        match self.sites {
+            Some(sites) => self
+                .force_field
+                .to_anchor(sites.core_patch_distance)
+                .map(|anchor| anchor.cutoff()),
+            None => self.force_field.to_force_field().map(|ff| ff.cutoff()),
+        }
+    }
+}
+
+/// The two sites of a rigid linear molecule: a core and a patch at the
+/// fixed `CorePatchDistance`, integrated with RATTLE
+/// (`crate::md::rattle`). The site masses add up to the `Mass` of the
+/// component.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct SitesInput {
+    /// The core-patch distance in Angstrom: also the patch distance `a`
+    /// of the Anchor potential, which takes it from here.
+    pub core_patch_distance: f64,
+    /// The core mass in amu; absent: `Mass` less the `PatchMass`, or
+    /// half the `Mass` without either (the split of the largest moment
+    /// of inertia).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_mass: Option<f64>,
+    /// The patch mass in amu; absent: `Mass` less the `CoreMass`, or
+    /// half the `Mass`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_mass: Option<f64>,
+}
+
+impl SitesInput {
+    /// The site model of a molecule of `mass` amu.
+    ///
+    /// # Errors
+    ///
+    /// `Error Sites.<key> !!! ...` for a distance or a site mass that is
+    /// not positive, or site masses that do not add up to `mass`.
+    pub fn site_model(&self, mass: f64) -> Result<SiteModel, String> {
+        positive("Sites.CorePatchDistance", self.core_patch_distance)?;
+        let (core_mass, patch_mass) = match (self.core_mass, self.patch_mass) {
+            (None, None) => (0.5 * mass, 0.5 * mass),
+            (Some(core), None) => (core, mass - core),
+            (None, Some(patch)) => (mass - patch, patch),
+            (Some(core), Some(patch)) => (core, patch),
+        };
+        positive("Sites.CoreMass", core_mass)?;
+        positive("Sites.PatchMass", patch_mass)?;
+        if (core_mass + patch_mass - mass).abs() > 1e-9 * mass {
+            return Err(format!(
+                "Error Sites !!! CoreMass {core_mass} + PatchMass {patch_mass} amu is not the Mass {mass} amu"
+            ));
+        }
+        Ok(SiteModel {
+            core_mass,
+            patch_mass,
+            bond_length: self.core_patch_distance,
+        })
+    }
 }
 
 /// The format of a coordinate file from its extension: `.xyz`,
@@ -966,6 +1233,7 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
+        self.validate_sites()?;
         self.validate_dynamics()?;
         if let Some(skin) = self.neighbor_list.skin {
             positive("NeighborList.Skin", skin)?;
@@ -987,7 +1255,7 @@ impl SimulationInput {
         let max_cutoff = self
             .components
             .iter()
-            .map(|c| c.force_field.to_force_field().map(|ff| ff.cutoff()))
+            .map(ComponentInput::cutoff)
             .collect::<Result<Vec<f64>, String>>()?
             .into_iter()
             .fold(0.0, f64::max);
@@ -1021,6 +1289,9 @@ impl SimulationInput {
                 return Err("Error KickStates !!! Needs a Kick potential".to_string());
             };
             states.validate(&kick, md)?;
+        }
+        if let Some(clusters) = &self.sampling.clusters {
+            clusters.validate(md, max_cutoff)?;
         }
         Ok(())
     }
@@ -1184,6 +1455,64 @@ impl SimulationInput {
         Ok(())
     }
 
+    /// Whether the components are rigid two-site molecules (`Sites`).
+    pub fn has_sites(&self) -> bool {
+        self.components.iter().any(|c| c.sites.is_some())
+    }
+
+    /// Check the `Sites` of the components: rigid molecules run NVE or
+    /// NVT molecular dynamics of a single component with the Anchor
+    /// potential, without the parts of the run that move or count point
+    /// particles only, and restart from the `output.h5` of a molecular
+    /// run (a coordinate file holds no bonds). `Sampling.Clusters` reads
+    /// the cores, so it runs, its cut-offs checked as for the point
+    /// particles against the cut-off of the anchor potential: the reach
+    /// of the neighbor list of the cores.
+    fn validate_sites(&self) -> Result<(), String> {
+        if !self.has_sites() {
+            return Ok(());
+        }
+        let sampling = &self.sampling;
+        let restart = self.restart_file.as_deref().filter(|file| {
+            crate::io::coords::FileFormat::from_path(file)
+                != Some(crate::io::coords::FileFormat::Hdf5)
+        });
+        let unsupported = if matches!(self.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
+            Some(format!("the {} ensemble", self.ensemble))
+        } else if self.systems.iter().any(|s| s.hybrid_mc.is_some()) {
+            Some("the HybridMC move".to_string())
+        } else if !self.is_md() {
+            Some("MonteCarlo moves".to_string())
+        } else if self.systems.iter().any(|s| s.nemd.is_some()) {
+            Some("Nemd".to_string())
+        } else if sampling.widom.is_some() {
+            Some("Widom insertions".to_string())
+        } else if sampling.radial.is_some() || sampling.radial_long.is_some() {
+            Some("the Radial samplers".to_string())
+        } else if self.tail_corrections {
+            Some("TailCorrections (the Anchor potential takes its Tail)".to_string())
+        } else {
+            restart.map(|file| {
+                format!("a RestartFile other than an output.h5 ('{file}' holds no bonds)")
+            })
+        };
+        if let Some(what) = unsupported {
+            return Err(format!(
+                "Error Sites !!! Rigid molecules run NVE or NVT molecular dynamics only, not {what}"
+            ));
+        }
+        if self.components.len() > 1 {
+            return Err("Error Sites !!! Rigid molecules need a single component".to_string());
+        }
+        for comp in &self.components {
+            if let Some(sites) = comp.sites {
+                sites.site_model(comp.mass)?;
+                comp.force_field.to_anchor(sites.core_patch_distance)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Check the `MolecularDynamics` and `MonteCarlo` blocks.
     fn validate_dynamics(&self) -> Result<(), String> {
         if !self.is_md() {
@@ -1244,10 +1573,20 @@ impl SimulationInput {
                 sampling.density_histogram.map(|w| w.frequency),
             ),
             ("Diffusion", sampling.diffusion.map(|d| d.frequency)),
+            ("Viscosity", sampling.viscosity.map(|v| v.frequency)),
+            (
+                "ThermalConductivity",
+                sampling.thermal_conductivity.map(|t| t.frequency),
+            ),
+            (
+                "VelocityAutocorrelation",
+                sampling.velocity_autocorrelation.map(|v| v.frequency),
+            ),
             (
                 "KickStates",
                 sampling.kick_states.as_ref().map(|k| k.frequency),
             ),
+            ("Clusters", sampling.clusters.as_ref().map(|c| c.frequency)),
         ] {
             let Some(frequency) = frequency else {
                 continue;
@@ -1270,21 +1609,24 @@ impl SimulationInput {
             if sampling.diffusion.is_some() {
                 return Err(format!("Error Diffusion !!! {why}"));
             }
+            if sampling.velocity_autocorrelation.is_some() {
+                return Err(format!("Error VelocityAutocorrelation !!! {why}"));
+            }
             if sampling.kick_states.as_ref().is_some_and(|k| k.diffusion) {
                 return Err(format!("Error KickStates.Diffusion !!! {why}"));
             }
-        }
-        if let Some(diffusion) = sampling.diffusion {
-            if !self.is_md() {
-                return Err("Error Diffusion !!! Needs molecular dynamics".to_string());
+            if sampling.clusters.as_ref().is_some_and(|c| c.diffusion) {
+                return Err(format!("Error Clusters.Diffusion !!! {why}"));
             }
-            at_least("Diffusion.OrderNBlocks", diffusion.order_n_blocks, 1)?;
-            at_least(
-                "Diffusion.OrderNBlockElements",
-                diffusion.order_n_block_elements,
-                2,
-            )?;
+            let why = "Not with Nemd: the Einstein relation needs the equilibrium fluctuations, which the imposed flux drives away";
+            if sampling.viscosity.is_some() {
+                return Err(format!("Error Viscosity !!! {why}"));
+            }
+            if sampling.thermal_conductivity.is_some() {
+                return Err(format!("Error ThermalConductivity !!! {why}"));
+            }
         }
+        self.validate_transport()?;
         if sampling.radial_long.is_some() && kind.has_volume_moves() {
             return Err(format!(
                 "Error RadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
@@ -1294,6 +1636,65 @@ impl SimulationInput {
             return Err(format!(
                 "Error DensityHistogram !!! Needs volume changes (NPT or Gibbs), not {kind}"
             ));
+        }
+        Ok(())
+    }
+
+    /// Check the samplers of the transport coefficients (time
+    /// correlations of molecular dynamics): their keys, and that the
+    /// thermal conductivity has a pair heat current of one component.
+    fn validate_transport(&self) -> Result<(), String> {
+        let sampling = &self.sampling;
+        if let Some(vacf) = sampling.velocity_autocorrelation {
+            if !self.is_md() {
+                return Err(
+                    "Error VelocityAutocorrelation !!! Needs molecular dynamics".to_string()
+                );
+            }
+            at_least("VelocityAutocorrelation.MaxLag", vacf.max_lag, 1)?;
+            at_least(
+                "VelocityAutocorrelation.OriginInterval",
+                vacf.origin_interval,
+                1,
+            )?;
+        }
+        for (key, order_n) in [
+            ("Diffusion", sampling.diffusion),
+            ("Viscosity", sampling.viscosity),
+            ("ThermalConductivity", sampling.thermal_conductivity),
+        ] {
+            let Some(order_n) = order_n else {
+                continue;
+            };
+            if !self.is_md() {
+                return Err(format!("Error {key} !!! Needs molecular dynamics"));
+            }
+            at_least(&format!("{key}.OrderNBlocks"), order_n.order_n_blocks, 1)?;
+            at_least(
+                &format!("{key}.OrderNBlockElements"),
+                order_n.order_n_block_elements,
+                2,
+            )?;
+        }
+        if sampling.viscosity.is_some() && self.components.iter().any(|c| c.force_field.is_kick()) {
+            return Err(
+                "Error Viscosity !!! Not with a Kick potential: its coordination penalty has no virial tensor"
+                    .to_string(),
+            );
+        }
+        if sampling.thermal_conductivity.is_some() {
+            if self.components.iter().any(|c| c.force_field.is_kick()) {
+                return Err(
+                    "Error ThermalConductivity !!! Not with a Kick potential: its coordination penalty is a many-body energy with no pair heat current"
+                        .to_string(),
+                );
+            }
+            if self.components.len() > 1 {
+                return Err(
+                    "Error ThermalConductivity !!! A single component only: the heat current of a mixture needs the partial enthalpies of its components and the conductivity at zero diffusion flux"
+                        .to_string(),
+                );
+            }
         }
         Ok(())
     }
@@ -1470,7 +1871,19 @@ impl SimulationInput {
         let mut input = self.normalized();
         let mut components = Vec::new();
         let mut warnings = Vec::new();
+        let mut molecules = None;
         for comp in &mut input.components {
+            if let Some(sites) = comp.sites {
+                let potential = comp.force_field.to_anchor(sites.core_patch_distance)?;
+                // The record names the tail the run uses.
+                comp.force_field.tail = Some(potential.tail());
+                molecules = Some(Molecules {
+                    name: comp.name.clone(),
+                    sites: sites.site_model(comp.mass)?,
+                    potential,
+                });
+                continue;
+            }
             let mut force_field = comp.force_field.to_force_field()?;
             warnings.extend(ForceFieldInput::warnings(&force_field));
             comp.force_field = comp.force_field.completed(&force_field);
@@ -1486,9 +1899,23 @@ impl SimulationInput {
         Ok(Settings {
             input,
             components,
+            molecules,
             warnings,
         })
     }
+}
+
+/// The rigid molecules of a run (the component with `Sites`): their
+/// name, their two sites and their pair potential.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Molecules {
+    /// The component name.
+    pub name: String,
+    /// The masses and the core-patch distance.
+    pub sites: SiteModel,
+    /// The anchor pair potential, of patch distance
+    /// `sites.bond_length`.
+    pub potential: Anchor,
 }
 
 /// The settings of a run.
@@ -1497,8 +1924,12 @@ pub struct Settings {
     /// The validated input, every force-field parameter and thermostat
     /// filled in.
     pub input: SimulationInput,
-    /// The components, force fields built.
+    /// The components of point particles, force fields built (none in a
+    /// run of rigid molecules).
     pub components: Vec<Component>,
+    /// The rigid molecules (`Sites`), which run on their own path
+    /// (`crate::simulation::molecular`); `None`: point particles.
+    pub molecules: Option<Molecules>,
     /// The warnings of legal force fields that may not be what was meant
     /// (a Kick potential with extra extrema, ...); the run goes ahead.
     pub warnings: Vec<String>,

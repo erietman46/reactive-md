@@ -122,6 +122,31 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
     Ok(boxes)
 }
 
+/// The per-particle vectors `names` (one dataset per axis) of box `b`
+/// (1-based) of the `final_state` of the `output.h5` at `path`, one per
+/// particle of the `npart` the box holds; `None` when the first dataset
+/// is absent (a file of point particles, for the bond vectors of the
+/// rigid molecules). `what` names the vectors in the errors.
+///
+/// # Errors
+///
+/// `Error ... !!!` for an unreadable file, unreadable datasets and
+/// datasets of another length than `npart`.
+pub fn read_box_vectors(
+    path: &str,
+    b: usize,
+    names: [&str; 3],
+    npart: usize,
+    what: &str,
+) -> Result<Option<Vec<[f64; 3]>>, String> {
+    let file = File::open(path).map_err(|e| format!("Error Opening {path} !!! {e}"))?;
+    let group = format!("final_state/box{b}");
+    if file.dataset(&format!("{group}/{}", names[0])).is_err() {
+        return Ok(None);
+    }
+    triple(&file, &group, names, npart, what, Dataset::read_f64).map(Some)
+}
+
 /// The generator state of the `final_state` of the `output.h5` at
 /// `path` (its `random_state` attribute, see `Generator::state`); `None`
 /// in a file written before the state was saved.

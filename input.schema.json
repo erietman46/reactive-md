@@ -164,6 +164,26 @@
     "Components"
   ],
   "$defs": {
+    "AnchorTail": {
+      "description": "The treatment of the Lennard-Jones tail at the cut-off `r_c` (the\ninput's `ForceField.Tail`).",
+      "oneOf": [
+        {
+          "description": "Cut at `r_c`: the energy jumps there.",
+          "type": "string",
+          "const": "Truncated"
+        },
+        {
+          "description": "Shifted by `U_LJ(r_c)`: the energy is continuous, the force\njumps.",
+          "type": "string",
+          "const": "Shifted"
+        },
+        {
+          "description": "Shifted by `U_LJ(r_c) + (R - r_c) U_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
+          "type": "string",
+          "const": "ShiftedForce"
+        }
+      ]
+    },
     "Axis": {
       "description": "A box axis: the gradient direction of NEMD (`Nemd.GradientAxis`)\nor the momentum component Müller-Plathe exchanges\n(`MullerPlathe.MomentumComponent`).",
       "oneOf": [
@@ -183,6 +203,104 @@
           "const": "z"
         }
       ]
+    },
+    "ClustersInput": {
+      "description": "The clusters sampler (`cluster-sampling.md`).",
+      "type": "object",
+      "properties": {
+        "BondCutoff": {
+          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 2.6089 (0.70\nsigma of NO2).",
+          "type": "number",
+          "format": "double",
+          "default": 2.6089
+        },
+        "BondLengthBins": {
+          "description": "The bins of the bond-length histogram of box 1 over `[0,\nBondCutoff)`. Default 100.",
+          "type": "integer",
+          "format": "uint",
+          "default": 100,
+          "minimum": 0
+        },
+        "Correlator": {
+          "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
+          "$ref": "#/$defs/CorrelatorKind",
+          "default": "OrderN"
+        },
+        "Diffusion": {
+          "description": "The state-gated mean squared displacements of the monomers and\ndimers of box 1 (the `cluster_diffusion` table); molecular dynamics\nwithout `Nemd` only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "DimerCutoff": {
+          "description": "Stable states: a bond shorter than this (Angstrom) is a stable\ndimer. Default `BondCutoff`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "FractionCorrelation": {
+          "description": "The autocorrelation of the dimer fraction of box 1 and its\nintegral, the relaxation time (the `cluster_fraction_correlation`\ntable); molecular dynamics only. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "Frequency": {
+          "description": "One sample every this many cycles of each stage. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "Lifetime": {
+          "description": "The dimer lifetime correlation functions of box 1 (the\n`cluster_lifetime` table) and its association and dissociation\nevents (the `cluster_events` table); molecular dynamics only.\nDefault false.",
+          "type": "boolean",
+          "default": false
+        },
+        "MaxClusterSize": {
+          "description": "The largest cluster size counted on its own; larger clusters count\nwith it (at least 3, so that the dimers stay apart). Default 4.",
+          "type": "integer",
+          "format": "uint",
+          "default": 4,
+          "minimum": 0
+        },
+        "MaxLag": {
+          "description": "`Linear`: the longest lag in samples. Default 1000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1000,
+          "minimum": 0
+        },
+        "MonomerCutoff": {
+          "description": "Stable states: a molecule without a neighbor within this\n(Angstrom) is a stable monomer. Default 1.2 `BondCutoff`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "OrderNBlockElements": {
+          "description": "`OrderN`: the elements of every block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "`OrderN`: the blocks; the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OriginInterval": {
+          "description": "`Linear`: a time origin every this many samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "ComponentInput": {
       "description": "One particle species.",
@@ -219,6 +337,17 @@
         "Name": {
           "description": "The name: the atom name in the coordinate files and part of the\ntable column names, so only letters, digits, `_` and `-`; at most\n4 characters with a `.pdb` file (its atom-name columns).",
           "type": "string"
+        },
+        "Sites": {
+          "description": "Rigid two-site molecules (molecular dynamics with the Anchor\npotential only): a core and a patch at a fixed distance, sharing\n`Mass`. Absent: point particles.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SitesInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -227,33 +356,20 @@
         "CreateNumberOfMolecules"
       ]
     },
-    "DiffusionInput": {
-      "description": "The order-n diffusion sampler.",
-      "type": "object",
-      "properties": {
-        "Frequency": {
-          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag. Default 1.",
-          "type": "integer",
-          "format": "uint",
-          "default": 1,
-          "minimum": 0
+    "CorrelatorKind": {
+      "description": "The time origins and lags of the time correlations of `Clusters`.",
+      "oneOf": [
+        {
+          "description": "The order-n algorithm: logarithmic lags.",
+          "type": "string",
+          "const": "OrderN"
         },
-        "OrderNBlockElements": {
-          "description": "The elements of every order-n block (at least 2). Default 10.",
-          "type": "integer",
-          "format": "uint",
-          "default": 10,
-          "minimum": 0
-        },
-        "OrderNBlocks": {
-          "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
-          "type": "integer",
-          "format": "uint",
-          "default": 10,
-          "minimum": 0
+        {
+          "description": "Linear origins: every lag up to `MaxLag`.",
+          "type": "string",
+          "const": "Linear"
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "EhexInput": {
       "description": "The eHEX heat exchange.",
@@ -329,6 +445,17 @@
               "type": "null"
             }
           ]
+        },
+        "Tail": {
+          "description": "Anchor: the treatment of the pair at the cut-off (default\n`ShiftedForce`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnchorTail"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -378,21 +505,6 @@
         "MaximumSteps"
       ]
     },
-    "KickCorrelator": {
-      "description": "The time origins and lags of `KickStates.Lifetime` and\n`KickStates.Diffusion`.",
-      "oneOf": [
-        {
-          "description": "The order-n algorithm: logarithmic lags.",
-          "type": "string",
-          "const": "OrderN"
-        },
-        {
-          "description": "Linear origins: every lag up to `MaxLag`.",
-          "type": "string",
-          "const": "Linear"
-        }
-      ]
-    },
     "KickMethod": {
       "description": "How a particle is classified as a monomer or a dimer.",
       "oneOf": [
@@ -427,7 +539,7 @@
         },
         "Correlator": {
           "description": "The time origins and lags of the time correlations: `OrderN`\n(logarithmic lags) or `Linear` (every lag up to `MaxLag`).\nDefault `OrderN`.",
-          "$ref": "#/$defs/KickCorrelator",
+          "$ref": "#/$defs/CorrelatorKind",
           "default": "OrderN"
         },
         "Diffusion": {
@@ -710,6 +822,34 @@
       },
       "additionalProperties": false
     },
+    "OrderNInput": {
+      "description": "An order-n sampler of time correlations: `Diffusion`, `Viscosity`\nor `ThermalConductivity`.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag (`Viscosity`, `ThermalConductivity`: also the\nstep of the time integral of the pressure tensor or the heat\ncurrent). Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "OrderNBlockElements": {
+          "description": "The elements of every order-n block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "OutputFormat": {
       "description": "Where the tabular outputs go: CSV files, `output.h5`, or both.",
       "oneOf": [
@@ -832,7 +972,7 @@
           "format": "double"
         },
         "BondDepth": {
-          "description": "Kick: the bond-well depth in Kelvin.",
+          "description": "Kick: the bond-well depth in Kelvin; Anchor: the depth `delta` of\nthe pair when the patches meet.",
           "type": [
             "number",
             "null"
@@ -841,6 +981,14 @@
         },
         "BondDistance": {
           "description": "Kick: the bond length in Angstrom; Morse: the position of the\nminimum.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "BondedSize": {
+          "description": "Anchor: the size `k0` in Angstrom of the pair when the patches\nmeet.",
           "type": [
             "number",
             "null"
@@ -857,6 +1005,22 @@
         },
         "Cutoff": {
           "description": "Cut-off radius in Angstrom.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "DepthSwitchLower": {
+          "description": "Anchor: the patch distance in Angstrom where the depth switch from\n`BondDepth` to `Epsilon` starts.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "DepthSwitchUpper": {
+          "description": "Anchor: the patch distance in Angstrom where the depth switch ends.",
           "type": [
             "number",
             "null"
@@ -881,6 +1045,22 @@
         },
         "Sigma": {
           "description": "Size in Angstrom: where the pair energy crosses zero.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "SizeSwitchLower": {
+          "description": "Anchor: the patch distance in Angstrom where the size switch from\n`BondedSize` to `Sigma` starts.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "SizeSwitchUpper": {
+          "description": "Anchor: the patch distance in Angstrom where the size switch ends.",
           "type": [
             "number",
             "null"
@@ -958,6 +1138,11 @@
           "description": "Kick with an r^-12 core and quintic segments in r^2.",
           "type": "string",
           "const": "KickQuintic"
+        },
+        {
+          "description": "The core + patch pair of the rigid molecules (`Sites`).",
+          "type": "string",
+          "const": "Anchor"
         }
       ]
     },
@@ -997,6 +1182,17 @@
             "Frequency": 1
           }
         },
+        "Clusters": {
+          "description": "The bonded clusters of every box (the `clusters` and\n`cluster_bond_lengths` tables), whatever the potential.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClustersInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "DensityHistogram": {
           "description": "The density histogram of every box (the `density_histogram`\ntable); changing boxes only (NPT, Gibbs).",
           "anyOf": [
@@ -1009,10 +1205,10 @@
           ]
         },
         "Diffusion": {
-          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only.",
+          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only. Rigid\nmolecules: their centres of mass.",
           "anyOf": [
             {
-              "$ref": "#/$defs/DiffusionInput"
+              "$ref": "#/$defs/OrderNInput"
             },
             {
               "type": "null"
@@ -1052,6 +1248,39 @@
             }
           ]
         },
+        "ThermalConductivity": {
+          "description": "The thermal conductivity of box 1 from the Helfand moments of the\nheat current with the order-n algorithm (the\n`thermal_conductivity` table); molecular dynamics of a single\ncomponent without `Nemd` and without a Kick potential only. Every\nsample takes a pass over the pairs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderNInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "VelocityAutocorrelation": {
+          "description": "The velocity autocorrelation of box 1 and its Green-Kubo\nself-diffusion coefficient (the `velocity_autocorrelation`\ntable); molecular dynamics without `Nemd` only. Rigid molecules:\ntheir centre-of-mass velocities.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VelocityAutocorrelationInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Viscosity": {
+          "description": "The shear viscosity of box 1 from the Helfand moments of the\npressure tensor with the order-n algorithm (the `viscosity`\ntable); molecular dynamics without `Nemd` and without a Kick\npotential only. Every sample takes a pass over the pairs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderNInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "Widom": {
           "description": "The Widom chemical potential of every component (the `widom`\ntable). MonteCarlo or NVT molecular dynamics only.",
           "anyOf": [
@@ -1079,6 +1308,37 @@
           "type": "string",
           "const": "MolecularDynamics"
         }
+      ]
+    },
+    "SitesInput": {
+      "description": "The two sites of a rigid linear molecule: a core and a patch at the\nfixed `CorePatchDistance`, integrated with RATTLE\n(`crate::md::rattle`). The site masses add up to the `Mass` of the\ncomponent.",
+      "type": "object",
+      "properties": {
+        "CoreMass": {
+          "description": "The core mass in amu; absent: `Mass` less the `PatchMass`, or\nhalf the `Mass` without either (the split of the largest moment\nof inertia).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "CorePatchDistance": {
+          "description": "The core-patch distance in Angstrom: also the patch distance `a`\nof the Anchor potential, which takes it from here.",
+          "type": "number",
+          "format": "double"
+        },
+        "PatchMass": {
+          "description": "The patch mass in amu; absent: `Mass` less the `CoreMass`, or\nhalf the `Mass`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "CorePatchDistance"
       ]
     },
     "SwapPlacement": {
@@ -1255,6 +1515,34 @@
       "required": [
         "MaximumDisplacement"
       ]
+    },
+    "VelocityAutocorrelationInput": {
+      "description": "The velocity autocorrelation sampler: linear time origins.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag and the step of the time integral. Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "MaxLag": {
+          "description": "The longest lag in samples. Default 1000.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1000,
+          "minimum": 0
+        },
+        "OriginInterval": {
+          "description": "A time origin every this many samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "VolumeChangeInput": {
       "description": "A volume change (of one box, or between the two Gibbs boxes).",

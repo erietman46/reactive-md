@@ -6,16 +6,16 @@
 //!
 //! | Module         | Concern                                                    |
 //! |----------------|------------------------------------------------------------|
-//! | `simulation`   | the run: setup, cycles, report; the initial configuration  |
+//! | `simulation`   | the run: setup, cycles, report; the initial configuration; the run of rigid molecules |
 //! | `input`        | `input.json`: the keys, the validation, the settings       |
 //! | `system`       | the state: Ensemble, System, Particle; the test fixtures   |
 //! | `potentials`   | the pair potentials and their kernels                      |
 //! | `coordination` | the coordination penalty of the Kick potentials            |
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
 //! | `energy`       | the energies of one particle and of a box, the forces (MD) |
-//! | `md`           | molecular dynamics: the NVE velocity-Verlet step, the SVR thermostat (NVT), the kinetic quantities |
+//! | `md`           | molecular dynamics: the NVE velocity-Verlet step, the SVR thermostat (NVT), the kinetic quantities; the rigid two-site molecules, their RATTLE step, their anchor force pass and their pressures |
 //! | `moves`        | the trial moves (with the hybrid MC/MD move), the Metropolis test |
-//! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms; `emd`: the order-n diffusion MSDs; `nemd`: reverse NEMD (Müller-Plathe viscosity and thermal conductivity, eHEX and eHEX/a); `kick`: the Kick monomer and dimer samplers |
+//! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms; `emd`: the order-n diffusion MSDs and shear viscosity; `nemd`: reverse NEMD (Müller-Plathe viscosity and thermal conductivity, eHEX and eHEX/a); `kick`: the Kick monomer and dimer samplers |
 //! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |
 //! | `random`       | random integers, uniform and Gaussian draws                |
 //! | `units`        | the unit system and its conversions                        |

@@ -1,5 +1,5 @@
 use super::*;
-use crate::potentials::ForceField;
+use crate::potentials::{AnchorTail, ForceField};
 
 /// A minimal NVT input.
 const NVT: &str = r#"{
@@ -112,6 +112,7 @@ fn a_minimal_input_takes_every_default() {
             && sampling.radial_long.is_none()
             && sampling.density_histogram.is_none()
             && sampling.diffusion.is_none()
+            && sampling.viscosity.is_none()
     );
     assert_eq!(input.output.final_coordinate_file, "coordnew.xyz");
     // An empty block switches an output on with its defaults.
@@ -299,6 +300,46 @@ fn every_check_names_its_key() {
         (
             r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Diffusion": { "OrderNBlockElements": 1 } } }"#,
             "Error Diffusion.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Sampling": { "Viscosity": {} } }"#,
+            "Error Viscosity !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "Sampling": { "Viscosity": { "Frequency": 0 } } }"#,
+            "Error Viscosity.Frequency !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Viscosity": { "OrderNBlocks": 0 } } }"#,
+            "Error Viscosity.OrderNBlocks !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Viscosity": { "OrderNBlockElements": 1 } } }"#,
+            "Error Viscosity.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Sampling": { "ThermalConductivity": {} } }"#,
+            "Error ThermalConductivity !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "ThermalConductivity": { "OrderNBlockElements": 1 } } }"#,
+            "Error ThermalConductivity.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Sampling": { "VelocityAutocorrelation": {} } }"#,
+            "Error VelocityAutocorrelation !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "Sampling": { "VelocityAutocorrelation": { "Frequency": 0 } } }"#,
+            "Error VelocityAutocorrelation.Frequency !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "VelocityAutocorrelation": { "MaxLag": 0 } } }"#,
+            "Error VelocityAutocorrelation.MaxLag !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "VelocityAutocorrelation": { "OriginInterval": 0 } } }"#,
+            "Error VelocityAutocorrelation.OriginInterval !!!",
         ),
         (
             r#"{ "Output": { "EquilibrationSamples": { "Frequency": 0 } } }"#,
@@ -1102,6 +1143,111 @@ fn diffusion_is_refused_with_nemd() {
 }
 
 #[test]
+fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
+    // Point particles of a pair potential and rigid molecules take it,
+    // with its defaults; NEMD and the Kick potentials do not.
+    let viscosity = r#"{ "Sampling": { "Viscosity": {} } }"#;
+    assert_eq!(
+        settings(&md_with(viscosity)).input.sampling.viscosity,
+        Some(OrderNInput {
+            frequency: 1,
+            order_n_blocks: 10,
+            order_n_block_elements: 10
+        })
+    );
+    settings(&no2_with(MD, NO2_SITES, viscosity));
+    let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
+    expect_error(
+        &with(&md_with(nemd), viscosity),
+        "Error Viscosity !!! Not with Nemd",
+    );
+    let mut kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let patch = serde_json::json!({
+        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+        "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
+        "Sampling": { "Viscosity": {} }
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        kick[key] = value.clone();
+    }
+    expect_error(
+        &kick.to_string(),
+        "Error Viscosity !!! Not with a Kick potential",
+    );
+}
+
+#[test]
+fn the_transport_samplers_take_rigid_molecules() {
+    // Self-diffusion, the velocity autocorrelation and the thermal
+    // conductivity of the centres of mass, with their defaults.
+    let transport = r#"{ "Sampling": { "Diffusion": {}, "VelocityAutocorrelation": {}, "ThermalConductivity": {} } }"#;
+    let sampling = settings(&no2_with(MD, NO2_SITES, transport)).input.sampling;
+    assert!(sampling.diffusion.is_some());
+    assert_eq!(
+        sampling.velocity_autocorrelation,
+        Some(VelocityAutocorrelationInput {
+            frequency: 1,
+            max_lag: 1000,
+            origin_interval: 10
+        })
+    );
+    assert_eq!(
+        sampling.thermal_conductivity,
+        Some(OrderNInput {
+            frequency: 1,
+            order_n_blocks: 10,
+            order_n_block_elements: 10
+        })
+    );
+}
+
+#[test]
+fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
+    // NEMD drives the heat current; a Kick potential has no pair split of
+    // its energy; a mixture needs the partial enthalpies. The velocity
+    // autocorrelation is refused with NEMD as well.
+    let conductivity = r#"{ "Sampling": { "ThermalConductivity": {} } }"#;
+    settings(&md_with(conductivity));
+    let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
+    expect_error(
+        &with(&md_with(nemd), conductivity),
+        "Error ThermalConductivity !!! Not with Nemd",
+    );
+    expect_error(
+        &with(
+            &md_with(nemd),
+            r#"{ "Sampling": { "VelocityAutocorrelation": {} } }"#,
+        ),
+        "Error VelocityAutocorrelation !!! Not with Nemd",
+    );
+    let mut mixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/nemd-tconductivity.json")).unwrap();
+    mixture["Systems"][0] = serde_json::json!({ "BoxLengths": [30.0, 30.0, 90.0] });
+    mixture["Sampling"] = serde_json::json!({ "ThermalConductivity": {} });
+    expect_error(
+        &mixture.to_string(),
+        "Error ThermalConductivity !!! A single component only",
+    );
+    let mut kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let patch = serde_json::json!({
+        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+        "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
+        "Sampling": { "ThermalConductivity": {} }
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        kick[key] = value.clone();
+    }
+    expect_error(
+        &kick.to_string(),
+        "Error ThermalConductivity !!! Not with a Kick potential",
+    );
+}
+
+#[test]
 fn kick_states_are_checked() {
     let kick = include_str!("../../examples/kick-morse.json");
     let s = settings(&with(kick, r#"{ "Sampling": { "KickStates": {} } }"#));
@@ -1200,5 +1346,331 @@ fn kick_time_correlations_need_their_lags() {
         ),
     ] {
         expect_error(&md(states), needle);
+    }
+}
+
+/// The rigid NO2 molecule: `CorePatchDistance` 0.325 x 3.727 A.
+const NO2_SITES: &str = r#"{ "CorePatchDistance": 1.211275 }"#;
+
+/// The NO2 baseline of the Anchor potential in Angstrom and Kelvin
+/// (`AnchorParams::no2_baseline`), its `a` the `CorePatchDistance` of
+/// [`NO2_SITES`].
+const NO2_ANCHOR: &str = r#"{ "Potential": "Anchor", "Parameters": {
+    "Sigma": 3.727, "Epsilon": 262.17, "BondedSize": 2.2011662, "BondDepth": 7072.03575,
+    "SizeSwitchLower": 0.020114619, "SizeSwitchUpper": 2.04985,
+    "DepthSwitchLower": 0.020114619, "DepthSwitchUpper": 0.270434847, "Cutoff": 9.3175 } }"#;
+
+/// `base` with its component made a rigid NO2 molecule of 46.0055 amu
+/// with `sites` (a JSON object) and the [`NO2_ANCHOR`] potential in a
+/// box of 20 A, and the top-level keys of `extra` merged in.
+fn no2_with(base: &str, sites: &str, extra: &str) -> String {
+    let component = format!(
+        r#"{{ "Systems": [ {{ "BoxLengths": [20.0, 20.0, 20.0] }} ],
+            "Components": [ {{ "Mass": 46.0055, "Sites": {sites}, "ForceField": {NO2_ANCHOR} }} ] }}"#
+    );
+    with(&with(base, &component), extra)
+}
+
+#[test]
+fn rigid_molecules_take_their_sites_and_split_the_mass() {
+    let s = settings(&no2_with(MD, NO2_SITES, "{}"));
+    let molecules = s.molecules.expect("rigid molecules");
+    assert!(s.components.is_empty(), "no point particles");
+    let model = molecules.sites;
+    assert_eq!(molecules.name, "LJ");
+    assert_eq!(model.bond_length, 1.211_275);
+    // The patch distance of the potential is the CorePatchDistance.
+    assert_eq!(molecules.potential.a(), 1.211_275);
+    assert_eq!(molecules.potential.cutoff(), 9.3175);
+    assert_eq!((model.core_mass, model.patch_mass), (23.00275, 23.00275));
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert_eq!(
+        record["Components"][0]["Sites"]["CorePatchDistance"],
+        1.211_275
+    );
+    // One site mass given: the other is the rest of the Mass.
+    let uneven = r#"{ "CorePatchDistance": 1.211275, "CoreMass": 14.0067 }"#;
+    let model = settings(&no2_with(MD, uneven, "{}"))
+        .molecules
+        .unwrap()
+        .sites;
+    assert!((model.patch_mass - 31.9988).abs() < 1e-9);
+    // Point particles have none.
+    assert_eq!(settings(MD).molecules, None);
+}
+
+#[test]
+fn rigid_molecules_refuse_what_they_cannot_run_yet() {
+    let nvt_md = MD.replace("NVE", "NVT");
+    let not = "Error Sites !!! Rigid molecules run NVE or NVT molecular dynamics only, not";
+    for (text, needle) in [
+        (
+            no2_with(NVT, NO2_SITES, "{}"),
+            format!("{not} MonteCarlo moves"),
+        ),
+        (
+            no2_with(
+                NVT,
+                NO2_SITES,
+                r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 10 } } ] }"#,
+            ),
+            format!("{not} the HybridMC move"),
+        ),
+        (
+            no2_with(
+                NVT,
+                NO2_SITES,
+                r#"{ "Ensemble": "NPT", "Systems": [ { "VolumeChange": { "MaximumChange": 10.0 } } ] }"#,
+            ),
+            format!("{not} the NPT ensemble"),
+        ),
+        (
+            no2_with(
+                NVT,
+                NO2_SITES,
+                r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [20.0, 20.0, 20.0] } ] }"#,
+            ),
+            format!("{not} the Gibbs ensemble"),
+        ),
+        (
+            no2_with(
+                MD,
+                NO2_SITES,
+                r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#,
+            ),
+            format!("{not} Nemd"),
+        ),
+        (
+            no2_with(&nvt_md, NO2_SITES, r#"{ "Sampling": { "Widom": {} } }"#),
+            format!("{not} Widom insertions"),
+        ),
+        (
+            no2_with(MD, NO2_SITES, r#"{ "Sampling": { "Radial": {} } }"#),
+            format!("{not} the Radial samplers"),
+        ),
+        (
+            no2_with(MD, NO2_SITES, r#"{ "TailCorrections": true }"#),
+            format!("{not} TailCorrections"),
+        ),
+        (
+            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
+            format!("{not} a RestartFile"),
+        ),
+        (
+            no2_with(
+                MD,
+                NO2_SITES,
+                r#"{ "Components": [ {}, { "Name": "Ar", "CreateNumberOfMolecules": 10 } ] }"#,
+            ),
+            "Error Sites !!! Rigid molecules need a single component".to_string(),
+        ),
+        (
+            no2_with(MD, r#"{ "CorePatchDistance": 0.0 }"#, "{}"),
+            "Error Sites.CorePatchDistance !!! Must be positive".to_string(),
+        ),
+        (
+            no2_with(
+                MD,
+                r#"{ "CorePatchDistance": 1.2, "CoreMass": 50.0 }"#,
+                "{}",
+            ),
+            "Error Sites.PatchMass !!! Must be positive".to_string(),
+        ),
+        (
+            no2_with(
+                MD,
+                r#"{ "CorePatchDistance": 1.2, "CoreMass": 20.0, "PatchMass": 20.0 }"#,
+                "{}",
+            ),
+            "Error Sites !!! CoreMass 20 + PatchMass 20 amu is not the Mass 46.0055 amu"
+                .to_string(),
+        ),
+    ] {
+        expect_error(&text, &needle);
+    }
+}
+
+#[test]
+fn rigid_molecules_need_a_valid_anchor_potential() {
+    let anchor = |parameters: &str| {
+        no2_with(
+            MD,
+            NO2_SITES,
+            &format!(r#"{{ "Components": [ {{ "ForceField": {parameters} }} ] }}"#),
+        )
+    };
+    for (text, needle) in [
+        (
+            anchor(r#"{ "Potential": "LennardJones" }"#),
+            "Error ForceField !!! Rigid molecules (Sites) need the Anchor potential, not LennardJones",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "BondDepth": null } }"#),
+            "BondDepth",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "BondedSize": -1.0 } }"#),
+            "BondedSize",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "SizeSwitchLower": 3.0 } }"#),
+            "Error ForceField !!! Need 0 <= SizeSwitchLower < SizeSwitchUpper",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "Cutoff": 4.0 } }"#),
+            "Error ForceField !!! The Anchor Cutoff 4 A must lie beyond",
+        ),
+        (anchor(r#"{ "PenaltyGate": "Tanh" }"#), "PenaltyGate"),
+        (anchor(r#"{ "Parameters": { "Cutoff": 12.0 } }"#), "twice"),
+    ] {
+        expect_error(&text, needle);
+    }
+    // The tail is the Anchor's alone, and point particles cannot take
+    // the Anchor potential.
+    expect_error(
+        &md_with(
+            r#"{ "Components": [ { "ForceField": { "Potential": "LennardJones", "Tail": "Shifted" } } ] }"#,
+        ),
+        "Tail",
+    );
+    expect_error(
+        &with(
+            MD,
+            &format!(r#"{{ "Components": [ {{ "ForceField": {NO2_ANCHOR} }} ] }}"#),
+        ),
+        "Error ForceField !!! Anchor is the pair potential of rigid molecules: its component needs Sites",
+    );
+    // The tail is recorded, its default filled in.
+    let s = settings(&anchor(r#"{ "Tail": "Truncated" }"#));
+    assert_eq!(s.molecules.unwrap().potential.tail(), AnchorTail::Truncated);
+    let record: serde_json::Value =
+        serde_json::from_str(&settings(&anchor("{}")).input.record(1)).unwrap();
+    assert_eq!(
+        record["Components"][0]["ForceField"]["Tail"],
+        "ShiftedForce"
+    );
+}
+
+/// `base` with the `Clusters` sampler `clusters` (a JSON object, the
+/// bond cut-off 0.7 sigma of the reduced Lennard-Jones fluid unless it
+/// sets one).
+fn with_clusters(base: &str, clusters: &str) -> String {
+    let base = with(
+        base,
+        r#"{ "Sampling": { "Clusters": { "BondCutoff": 0.7 } } }"#,
+    );
+    with(
+        &base,
+        &format!(r#"{{ "Sampling": {{ "Clusters": {clusters} }} }}"#),
+    )
+}
+
+#[test]
+fn clusters_take_their_defaults() {
+    let s = settings(&with_clusters(NVT, "{}"));
+    let clusters = s.input.sampling.clusters.unwrap();
+    assert_eq!(
+        (clusters.max_cluster_size, clusters.bond_length_bins),
+        (4, 100)
+    );
+    let c = clusters.cutoffs();
+    assert_eq!((c.bond, c.dimer), (0.7, 0.7));
+    assert!((c.monomer - 0.84).abs() < 1e-15);
+    assert!(!clusters.time_correlations());
+    // The NO2 bond cut-off lies beyond the reduced pair cut-off 2.5.
+    let default: ClustersInput = serde_json::from_str("{}").unwrap();
+    assert_eq!(default.bond_cutoff, 2.6089);
+    expect_error(
+        &nvt_with(r#"{ "Sampling": { "Clusters": {} } }"#),
+        "Error Clusters.BondCutoff !!! 2.6089 A lies beyond the largest pair cut-off 2.5 A",
+    );
+}
+
+#[test]
+fn clusters_are_checked() {
+    for (clusters, needle) in [
+        (r#"{ "BondCutoff": 0 }"#, "Error Clusters.BondCutoff !!!"),
+        (
+            r#"{ "MaxClusterSize": 2 }"#,
+            "Error Clusters.MaxClusterSize !!! Must be at least 3",
+        ),
+        (
+            r#"{ "BondLengthBins": 0 }"#,
+            "Error Clusters.BondLengthBins !!!",
+        ),
+        (r#"{ "Frequency": 0 }"#, "Error Clusters.Frequency !!!"),
+        (
+            r#"{ "Lifetime": true }"#,
+            "Error Clusters.Lifetime !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "FractionCorrelation": true }"#,
+            "Error Clusters.FractionCorrelation !!! Needs molecular dynamics",
+        ),
+    ] {
+        expect_error(&with_clusters(NVT, clusters), needle);
+    }
+    // A stable-state cut-off is only checked when a correlation uses it.
+    settings(&with_clusters(MD, r#"{ "MonomerCutoff": 99 }"#));
+    settings(&with_clusters(
+        MD,
+        r#"{ "Lifetime": true, "Diffusion": true, "FractionCorrelation": true }"#,
+    ));
+    for (clusters, needle) in [
+        (
+            r#"{ "Lifetime": true, "DimerCutoff": 1.0, "MonomerCutoff": 0.9 }"#,
+            "Error Clusters.DimerCutoff !!! 1 A is not below the MonomerCutoff 0.9 A",
+        ),
+        (
+            r#"{ "Diffusion": true, "MonomerCutoff": 3 }"#,
+            "Error Clusters.MonomerCutoff !!! 3 A lies beyond the largest pair cut-off 2.5 A",
+        ),
+        (
+            r#"{ "Lifetime": true, "DimerCutoff": 0 }"#,
+            "Error Clusters.DimerCutoff !!! Must be positive",
+        ),
+        (
+            r#"{ "FractionCorrelation": true, "OrderNBlockElements": 1 }"#,
+            "Error Clusters.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Lifetime": true, "Correlator": "Linear", "MaxLag": 0 }"#,
+            "Error Clusters.MaxLag !!!",
+        ),
+    ] {
+        expect_error(&with_clusters(MD, clusters), needle);
+    }
+    let nemd = r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#;
+    expect_error(
+        &with_clusters(&md_with(nemd), r#"{ "Diffusion": true }"#),
+        "Error Clusters.Diffusion !!! Not with Nemd",
+    );
+    settings(&with_clusters(&md_with(nemd), r#"{ "Lifetime": true }"#));
+}
+
+#[test]
+fn rigid_molecules_sample_clusters_within_the_reach_of_the_core_list() {
+    let nvt_md = MD.replace("NVE", "NVT");
+    let every_table = r#"{ "Sampling": { "Clusters":
+        { "Lifetime": true, "Diffusion": true, "FractionCorrelation": true } } }"#;
+    for base in [MD, &nvt_md] {
+        let s = settings(&no2_with(base, NO2_SITES, every_table));
+        assert!(s.molecules.is_some());
+        assert!(s.input.sampling.clusters.unwrap().time_correlations());
+    }
+    // The bonds are searched in the neighbor list of the cores, which
+    // reaches the cut-off 9.3175 A of the anchor potential.
+    for (clusters, needle) in [
+        (
+            r#"{ "BondCutoff": 9.5 }"#,
+            "Error Clusters.BondCutoff !!! 9.5 A lies beyond the largest pair cut-off 9.3175 A",
+        ),
+        (
+            r#"{ "Lifetime": true, "MonomerCutoff": 9.4 }"#,
+            "Error Clusters.MonomerCutoff !!! 9.4 A lies beyond the largest pair cut-off 9.3175 A",
+        ),
+    ] {
+        let sampling = format!(r#"{{ "Sampling": {{ "Clusters": {clusters} }} }}"#);
+        expect_error(&no2_with(MD, NO2_SITES, &sampling), needle);
     }
 }

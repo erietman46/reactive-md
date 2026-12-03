@@ -1,0 +1,64 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "The thermal conductivity of rigid NO2 molecules (the anchor dimerisation potential of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K from the Helfand moments of the molecular heat current (centre-of-mass separations, site powers, no constraint term: see src/md/heat_current.rs): NVE molecular dynamics after an SVR equilibration, sampled every 4 time steps of 0.5 fs (order-n, 5 blocks of 10 elements: lags from 2 fs to 0.2 ns)",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 300.0,
+  "NumberOfCycles": 400000,
+  "NumberOfEquilibrationCycles": 20000,
+  "MolecularDynamics": {
+    "TimeStep": 0.5,
+    "EquilibrationThermostat": {
+      "TimeConstant": 100.0
+    }
+  },
+  "Output": {
+    "PrintFrequency": 20000,
+    "EquilibrationSamples": {
+      "Frequency": 100
+    },
+    "ProductionSamples": {
+      "Frequency": 100
+    }
+  },
+  "Sampling": {
+    "ThermalConductivity": {
+      "Frequency": 4,
+      "OrderNBlocks": 5,
+      "OrderNBlockElements": 10
+    }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [
+        32.118312,
+        32.118312,
+        32.118312
+      ]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "N",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 256,
+      "Sites": {
+        "CorePatchDistance": 1.211275
+      },
+      "ForceField": {
+        "Potential": "Anchor",
+        "Tail": "ShiftedForce",
+        "Parameters": {
+          "Sigma": 3.727,
+          "Epsilon": 262.17,
+          "BondedSize": 2.2011662,
+          "BondDepth": 7072.03575,
+          "SizeSwitchLower": 0.020114619,
+          "SizeSwitchUpper": 2.04985,
+          "DepthSwitchLower": 0.020114619,
+          "DepthSwitchUpper": 0.270434847,
+          "Cutoff": 9.3175
+        }
+      }
+    }
+  ]
+}

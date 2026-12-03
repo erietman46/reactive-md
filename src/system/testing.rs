@@ -414,6 +414,7 @@ pub fn check_running_state(ens: &Ensemble, tol: f64, what: &str) {
                 "{what}, box {b}: particle {i} n {} vs {n}",
                 p.cn_old()
             );
+            // The trial count must be an exact copy, so compare the bits.
             assert_eq!(
                 p.cn_new().to_bits(),
                 p.cn_old().to_bits(),

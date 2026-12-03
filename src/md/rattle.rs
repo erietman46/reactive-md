@@ -43,17 +43,32 @@
 //!
 //! **The constraint virial.** The constraint forces of a molecule are a
 //! pair, so its contribution to the virial tensor is `(p - r) ⊗ f_patch
-//! = -lambda d ⊗ d`. Each multiplier carries half the constraint impulse
-//! of a step, as each half kick carries half the force impulse:
-//! `lambda_position` acts at the time level `t` of the step's start (on
-//! `d(t)`), `lambda_velocity` at its end `t + dt` (on `d(t + dt)`,
-//! consistent with the velocities there). The pressure at the end of a
-//! step therefore takes `-sum lambda_velocity d ⊗ d`
-//! ([`MoleculeStore::constraint_virial`]); the mean of that
-//! `lambda_velocity` and the `lambda_position` of the next step is the
-//! time-centred alternative. For a free rotor both equal `m_red w^2` in
-//! the limit of small steps (the centripetal force, `w` the angular
-//! velocity).
+//! = -lambda d ⊗ d`. Each multiplier of the step carries half the
+//! constraint impulse of a step, as each half kick carries half the
+//! force impulse: `lambda_position` acts at the time level `t` of the
+//! step's start (on `d(t)`), `lambda_velocity` at its end `t + dt` (on
+//! `d(t + dt)`). Neither is the multiplier of the stored state: the
+//! drift of step 2 enters `lambda_velocity` through the bond `d(t +
+//! dt) - d(t)`, not through the velocities at `t + dt`, an `O(dt)`
+//! difference. For a free rotor both equal `m_red w^2` in the limit of
+//! small steps (the centripetal force, `w` the angular velocity).
+//!
+//! The constraint virial of the pressure
+//! ([`MoleculeStore::constraint_virial`]) takes the multipliers of the
+//! continuous dynamics at the stored positions, velocities and forces
+//! instead ([`MoleculeStore::continuous_multiplier`]): the bond length
+//! is constant, so `d . u = 0` and its time derivative `|u|^2 + d .
+//! du/dt` vanish (`u = v_p - v_c`), and with `m_red du/dt = (m_c f_p -
+//! m_p f_c) / m - lambda d` (the potential forces and the bond force
+//! `-lambda d` on the patch, `+lambda d` on the core)
+//!
+//! ```text
+//! lambda |d|^2 = m_red |u|^2 + d . (m_c f_p - m_p f_c) / m.
+//! ```
+//!
+//! It is defined in every stored state, after a time step as after a
+//! velocity rescaling of the thermostat or a fresh start, and makes the
+//! site and the molecular pressure equal (`crate::md::pressure`).
 
 use super::molecules::{MoleculeStore, SiteForces, add_scaled};
 use crate::system::{dot, drift_lattice, norm2};
@@ -155,17 +170,46 @@ impl MoleculeStore {
         })
     }
 
-    /// The constraint virial tensor in Kelvin at the end of the last
-    /// step, `-sum lambda_velocity d ⊗ d` (see the module
-    /// documentation); its trace is the scalar virial.
+    /// The constraint virial tensor in Kelvin of the stored state, `-sum
+    /// lambda d ⊗ d` with the multipliers of the continuous dynamics
+    /// ([`MoleculeStore::continuous_multiplier`]); its trace is the
+    /// scalar virial.
+    ///
+    /// # Panics
+    ///
+    /// Without the forces of the current positions.
     pub fn constraint_virial(&self) -> [[f64; 3]; 3] {
+        assert_eq!(
+            self.forces.core.len(),
+            self.len(),
+            "the constraint virial needs the forces of the current positions"
+        );
         let mut virial = [[0.0; 3]; 3];
-        for (d, &lambda) in self.bonds.iter().zip(&self.lambda_velocity) {
+        for (i, d) in self.bonds.iter().enumerate() {
+            let lambda = self.continuous_multiplier(i);
             for (row, &x) in virial.iter_mut().zip(d) {
                 *row = add_scaled(*row, -lambda * x, *d);
             }
         }
         virial
+    }
+
+    /// The multiplier in Kelvin/Angstrom^2 of the bond constraint of
+    /// molecule `i` in the continuous dynamics of the stored state,
+    /// `lambda |d|^2 = m_red |u|^2 + d . (m_c f_p - m_p f_c) / m` (`u =
+    /// v_p - v_c`, see the module documentation), with the forces of
+    /// the last force pass.
+    pub fn continuous_multiplier(&self, i: usize) -> f64 {
+        let model = self.model(i);
+        let d = self.bonds[i];
+        let relative = add_scaled(self.patch_velocities[i], -1.0, self.core_velocities[i]);
+        let rotation = model.reduced_mass() * norm2(relative) * units::AMU_A2_PER_FS2_IN_K;
+        let forces = add_scaled(
+            self.forces.patch[i].map(|f| f * model.core_mass / model.mass()),
+            -model.patch_mass / model.mass(),
+            self.forces.core[i],
+        );
+        (rotation + dot(d, forces)) / norm2(d)
     }
 
     /// The multipliers in Kelvin/Angstrom^2 of the position constraint
@@ -178,35 +222,6 @@ impl MoleculeStore {
     /// of the last step, at the time level of its end.
     pub fn lambda_velocity(&self) -> &[f64] {
         &self.lambda_velocity
-    }
-
-    /// Set the multipliers of the velocity constraint to those of the
-    /// continuous dynamics in the current state, `lambda a^2 = m_red
-    /// |u|^2 + d . (m_c f_p - m_p f_c) / m` (`u = v_p - v_c`, see
-    /// `crate::md::pressure`): the constraint virial of a state no time
-    /// step has led to (the start of a run).
-    ///
-    /// # Panics
-    ///
-    /// Without the forces of the current positions.
-    pub fn set_continuous_multipliers(&mut self) {
-        assert_eq!(
-            self.forces.core.len(),
-            self.len(),
-            "the multipliers need the forces of the current positions"
-        );
-        for i in 0..self.len() {
-            let model = *self.model(i);
-            let d = self.bonds[i];
-            let relative = add_scaled(self.patch_velocities[i], -1.0, self.core_velocities[i]);
-            let rotation = model.reduced_mass() * norm2(relative) * units::AMU_A2_PER_FS2_IN_K;
-            let forces = add_scaled(
-                self.forces.patch[i].map(|f| f * model.core_mass / model.mass()),
-                -model.patch_mass / model.mass(),
-                self.forces.core[i],
-            );
-            self.lambda_velocity[i] = (rotation + dot(d, forces)) / norm2(d);
-        }
     }
 
     /// Steps 1 and 5: `v += dt/2 f / m` on every site.
@@ -385,8 +400,10 @@ mod tests {
 
     #[test]
     fn the_multipliers_of_a_free_rotor_are_its_centripetal_force() {
-        // lambda = m_red omega^2 (Kelvin/Angstrom^2) to O(dt^2), and the
-        // constraint virial is -I omega^2 = -2 Ekin(rotation).
+        // The multipliers of the step are m_red omega^2 (Kelvin/Angstrom^2)
+        // to O(dt^2); the constraint virial of the stored state, that of
+        // the continuous dynamics, is -I omega^2 = -2 Ekin(rotation) to
+        // rounding.
         let omega = thermal_omega();
         let mut store = rotor(omega, [0.0; 3]);
         store.compute_site_forces(&mut free);
@@ -403,7 +420,7 @@ mod tests {
         let trace = virial[0][0] + virial[1][1] + virial[2][2];
         let rotation = store.rotational_kinetic_energy();
         assert!(
-            (trace + 2.0 * rotation).abs() < 1e-5 * rotation,
+            (trace + 2.0 * rotation).abs() < 1e-14 * rotation,
             "{trace} vs {rotation}"
         );
     }

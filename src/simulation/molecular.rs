@@ -19,7 +19,7 @@
 //! `P_site` (`crate::md::pressure`), the temperature of the `5 N - 3`
 //! degrees of freedom and its translational (`3 N - 3`) and rotational
 //! (`2 N`) parts. `pressure_Pa` is the molecular pressure, the
-//! Green-Kubo one; `site_pressure_Pa` agrees with it on average.
+//! Green-Kubo one; `site_pressure_Pa` equals it to rounding.
 //! The time correlations of the transport coefficients
 //! ([`TransportSampler`]) follow the molecules: `Sampling.Diffusion`
 //! the unwrapped centres of mass (those of the clusters sampler),
@@ -38,10 +38,11 @@
 //! stream and the energy the thermostat removed. The state of a Monte
 //! Carlo run (`super::molecular_mc`) holds no velocities: they are drawn
 //! at `ExternalTemperature`, so molecular dynamics can follow a Monte
-//! Carlo equilibration. Either way the first
-//! force pass takes the multipliers of the velocity constraint from the
-//! continuous dynamics (`MoleculeStore::set_continuous_multipliers`), so
-//! the site pressure of the start is defined.
+//! Carlo equilibration. The site pressure of every state, the start
+//! included, takes the constraint virial of the continuous dynamics at
+//! the stored positions and velocities
+//! (`MoleculeStore::constraint_virial`), after the thermostat when there
+//! is one: it equals the molecular pressure.
 //!
 //! **Sampling.** Besides the `averages` of each stage, the run samples
 //! the bonded clusters of `Sampling.Clusters` (`cluster-sampling.md`)
@@ -192,7 +193,6 @@ impl Molecular {
                 .init_velocities(state.temperature, &mut state.rng);
         }
         state.refresh_forces();
-        state.store.set_continuous_multipliers();
         state
     }
 

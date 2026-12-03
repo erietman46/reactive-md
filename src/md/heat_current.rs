@@ -519,9 +519,10 @@ mod tests {
             store.rattle_step(0.5, &mut forces.force_field());
         }
         store.compute_site_forces(&mut forces.force_field());
-        store.set_continuous_multipliers();
         let kernel = *forces.kernel();
-        let lambda = store.lambda_velocity().to_vec();
+        let lambda: Vec<f64> = (0..store.len())
+            .map(|i| store.continuous_multiplier(i))
+            .collect();
         let with = site_current(&store, &kernel, Some(&lambda));
         let without = site_current(&store, &kernel, None);
         let h = 0.1;

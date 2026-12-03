@@ -8,8 +8,9 @@
 #include <iostream>
 #include <limits>
 #include <omp.h>
-#include <random>
 #include <vector>
+
+#include "histogram.hpp"
 
 // constants
 const double P0 = 1e5;            // standard pressure (Pa)
@@ -34,30 +35,7 @@ const double BinSize = 0.0001;            // bin width for s
 const double Isize = 1.0/BinSize;
 int n_anchor_sample = 100000000;    // random patch pairs per r
 
-// Each radial point has its own generator, seeded from (42, i), so the
-// histogram is the same for any number of threads.
-
-// Histogram[i][bin]: how often s fell in this bin at centre distance number i
-std::vector<std::vector<int>> Histogram(Nr+1,std::vector<int>(Maxbin,0));
-
 std::vector<std::vector<std::pair<double,double>>> bins(Nr+1);
-
-struct Vec3 {
-	double Bx, By, Bz;
-};
-
-// random point on the unit sphere
-Vec3 random_unit_vector(std::mt19937& rng) {
-	std::uniform_real_distribution<double> uniform(-1.0,1.0);
-	double a, b, q;
-	do {
-		a = uniform(rng);
-		b = uniform(rng);
-		q = a*a+b*b;
-	} while (q >= 1);
-	double ranh = 2.0*std::sqrt(1-q);
-	return Vec3{a*ranh, b*ranh, 1.0-2.0*q};
-}
 
 double centre_distance(int i) {
 	return i*Size;
@@ -77,28 +55,15 @@ double potential(double r,double s,double Delta){
     double q6=std::pow(k/r,6);
     return 4.0*eps*q6*(q6-1.0);
 }
-// The radial points are independent, so they are shared out over threads.
-// Each one samples with its own generator; the counts are statistically the
-// same as with one global generator, but not the identical random stream.
+// bins[i]: (s at the bin centre, log of the count) of every non-empty bin
+// at radial point i. The counts come from the saved histogram of this
+// geometry and sample count, or are sampled and saved on the first run.
 void generate_histogram() {
-	#pragma omp parallel for schedule(dynamic,1)
-	for (int i=1; i<=Nr; i++) {
-		std::seed_seq seed{42, i};
-		std::mt19937 rng(seed);
-		double r = centre_distance(i);
-		for (int j=0; j<n_anchor_sample; j++) {
-			// patch 1 at anchor*n1, patch 2 at (r,0,0) + anchor*n2
-			Vec3 n1 = random_unit_vector(rng);
-			Vec3 n2 = random_unit_vector(rng);
-			double dx = anchor*n1.Bx - (anchor*n2.Bx + r);
-			double dy = anchor*n1.By - anchor*n2.By;
-			double dz = anchor*n1.Bz - anchor*n2.Bz;
-			double s = std::sqrt(dx*dx+dy*dy+dz*dz);
-			int Ibin = static_cast<int>(s*Isize);
-			if (Ibin < Maxbin) Histogram[i][Ibin]++;
-		}
-        for(int b=0;b<Maxbin;b++) if(Histogram[i][b]>0) bins[i].emplace_back((b+0.5)*BinSize,std::log(double(Histogram[i][b])));
-	}
+	HistogramSpec spec{anchor, Nr, Size, Maxbin, BinSize, n_anchor_sample};
+	SparseCounts counts = load_or_sample(spec);
+	for (int i = 1; i <= Nr; i++)
+		for (const auto& [bin, count] : counts[i])
+			bins[i].emplace_back((bin + 0.5) * BinSize, std::log(double(count)));
 }
 
 struct JANAF {
@@ -257,7 +222,7 @@ int main(int argc,char** argv){
         std::cerr<<"Invalid parameters\n";
         return 1;
     }
-    std::cout<<"Sampling "<<n_anchor_sample<<" pairs per radial point on "<<omp_get_max_threads()<<" threads..."<<std::endl;
+    std::cout<<"Using "<<omp_get_max_threads()<<" threads"<<std::endl;
     generate_histogram();
     if(Rb>0){
         Vertex best{};

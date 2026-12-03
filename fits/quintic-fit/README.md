@@ -1,20 +1,24 @@
-# Quintic fit (parallel histogram)
+# Quintic fit and the patch-distance histogram
 
-`fit_radial.cpp` from Fit 7 with two changes:
+`fit_radial.cpp` is the Fit 7 fitting program with three changes:
 
 1. The size and depth switches use the quintic smoothstep
    `S(y) = 6y^5 - 15y^4 + 10y^3` (roadmap Eq. 3) instead of the cubic `y^2 (3 - 2y)`.
-2. The Monte Carlo histogram of the patch distance `s` runs in parallel with OpenMP.
-   The sampling method is unchanged. Each radial point now has its own
+2. The Monte Carlo histogram of the patch distance `s` is sampled in parallel
+   with OpenMP. The sampling method is unchanged. Each radial point has its own
    `std::mt19937` seeded from `(42, i)`, so the histogram is identical for any
    thread count. It is statistically the same as the old single global
    generator, but not the same random stream.
+3. The histogram is saved and reused (`histogram.hpp`). It depends only on the
+   geometry (anchor, radial grid, `s` bins) and the sample count, not on the
+   potential, so it is sampled once and every later fit or model with the same
+   anchor loads it. The file name records the geometry and the sample count,
+   for example `histogram_a0.325_dr0.005_nr1160_ds0.0001_n100000000.bin`.
+   A saved file gives exactly the same results as sampling again.
 
 Set the thread count with `OMP_NUM_THREADS`. On 4 cores the histogram builds
-4.2x faster than on one. At the default 1e8 samples per radial point this
-should take about 45 min on 4 cores.
-
-The thermodynamic fit after the histogram is still single-threaded and unchanged.
+4.2x faster than on one. The thermodynamic fit after it is unchanged and
+single-threaded.
 
 The starting values hard-coded in `fit_radial.cpp` are still the cubic Fit 7
 ones. For the quintic model, start from the roadmap Table 1 values:
@@ -24,3 +28,33 @@ ones. For the quintic model, start from the roadmap Table 1 values:
 ```
 
 (`s_lo`, `z_hi` and `k0` are set in the source, not on the command line.)
+
+## Toy models with the histogram
+
+`toy_eval.cpp` re-evaluates the 12,764 toy models of `Toy_model_generator_2.html`
+(exported to `toy_models.tsv`) with the Monte Carlo histogram instead of the page's
+Gauss-Legendre quadrature. The observables follow the page's `observables()`
+exactly: `R_b`, `D`, `R_h`, `B` (relative to the outer minimum, `W(R_h) + 1`) and
+`K_n = 2 pi int_0^{R_h} R^2 g0 dR`. Reduced units, `T* = 1`, `a = 0.2`, radial grid
+0.005 up to `R = 1.3`.
+
+```bash
+./toy_eval toy_models.tsv 100000000 toy_histogram.tsv
+```
+
+It writes both methods' values side by side and prints the median and largest
+differences.
+
+The Monte Carlo histogram cannot resolve the highest barriers. At the barrier top
+`g0 ~ exp(-B)`, which comes from rare orientations whose `s` bins stay empty when
+the sample count is too low. `W` is then infinite there and no barrier is found.
+With 1e6 samples this happens for 561 of the 12,764 models (all with `D = 1` and
+`B >= 13.5`). The quadrature integrates those tails exactly.
+
+`toy_models.tsv` was exported from the page's embedded database with:
+
+```bash
+sed -n 255p Toy_model_generator_2.html | sed 's/^<script[^>]*>//; s/<\/script>$//' |
+  jq -r '["switching","D_target","B_target","k0","delta","s_lo","s_hi","z_lo","z_hi","D","B","R_h","K_n","source"],
+         (.[] | [.switching_bounds,.D_target,.B_target,.k0,.delta,.s_lo,.s_hi,.z_lo,.z_hi,.D,.B,.R_h,.K_n,.source]) | @tsv'
+```

@@ -1,2 +1,5 @@
 fit_radial
+toy_eval
 *.png
+histogram_*.bin
+toy_histogram.tsv

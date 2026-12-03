@@ -1,5 +1,5 @@
 //! The dimer lifetime correlation functions of box 1 (the
-//! `cluster_lifetime` table, `cluster-sampling.md`): the dimers of a
+//! `cluster_lifetime` table, `docs/cluster-sampling.md`): the dimers of a
 //! time origin that are still dimers a lag later.
 
 use super::commitment::Commitment;

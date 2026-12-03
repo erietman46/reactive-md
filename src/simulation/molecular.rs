@@ -47,7 +47,7 @@
 //! is one: it equals the molecular pressure.
 //!
 //! **Sampling.** Besides the `averages` of each stage, the run samples
-//! the bonded clusters of `Sampling.Clusters` (`cluster-sampling.md`)
+//! the bonded clusters of `Sampling.Clusters` (`docs/cluster-sampling.md`)
 //! with every table the point particles write: the molecules are the
 //! nodes, bonded by the distance of their cores, whose pairs come from
 //! the neighbor list of the force pass; the state-gated displacements

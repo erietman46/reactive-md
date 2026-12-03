@@ -1,5 +1,5 @@
 //! The monomers and dimers of a configuration by the two criteria of
-//! [`Criterion`] (`cluster-sampling.md`): every molecule gets a label,
+//! [`Criterion`] (`docs/cluster-sampling.md`): every molecule gets a label,
 //! its partner when it is in a dimer, else [`MONOMER`] or [`NEITHER`].
 
 use super::sites::LatticeImage;

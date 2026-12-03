@@ -40,7 +40,7 @@ cd /tmp/$USER-t12 && for d in $(cat tasks.txt); do (cd $d && "$MC" input.json > 
 python3 collect.py /tmp/$USER-t12      # numbers meaningless, runs too short
 ```
 
-What the code measures (13.1) is defined in `cluster-sampling.md`
+What the code measures (13.1) is defined in `docs/cluster-sampling.md`
 (tables `cluster_events`, `cluster_waiting_times`,
 `cluster_fraction_correlation`, `cluster_relaxation`). Every run must
 last at least 20 relaxation times of the dimer fraction: the run warns

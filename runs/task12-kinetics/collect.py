@@ -18,7 +18,7 @@ error over the completed replicas (std / sqrt(n)). Writes
 
 Per run (production stage; reduced units sigma, epsilon, tau = sigma
 sqrt(m / epsilon); the rates are those of cluster_events, whose
-definitions are in cluster-sampling.md):
+definitions are in docs/cluster-sampling.md):
   T_K               mean temperature
   f_d               dimer fraction 2 N_2 / N (hard cut-off)
   assoc, dissoc     committed association and dissociation events

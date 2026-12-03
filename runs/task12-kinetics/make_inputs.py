@@ -11,7 +11,7 @@ OUT_DIR/<model>/r<NN>/input.json, each with its own seed: a random start,
 target temperature, then 1000 tau (--production-tau) of NVE production (physical dynamics, as
 roadmap 13.1 asks; no thermostat perturbs the kinetics) with the clusters
 sampler: the events, rate constants, lifetime and waiting-time
-distributions and the dimer-fraction relaxation (cluster-sampling.md).
+distributions and the dimer-fraction relaxation (docs/cluster-sampling.md).
 OUT_DIR/<model>/model.json keeps the model's parameters and targets for
 collect.py. OUT_DIR/tasks.txt lists the run directories, line k for Slurm array index
 k (run.slurm); submit.sh submits it.

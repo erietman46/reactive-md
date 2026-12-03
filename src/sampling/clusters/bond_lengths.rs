@@ -1,5 +1,5 @@
 //! The distribution of the bond lengths of box 1 (the
-//! `cluster_bond_lengths` table, `cluster-sampling.md`): a histogram of
+//! `cluster_bond_lengths` table, `docs/cluster-sampling.md`): a histogram of
 //! the core-core distances of the bonded pairs over `[0, BondCutoff)`.
 
 use crate::io::table::Table;

@@ -1,5 +1,5 @@
 //! The autocorrelation of the dimer fraction of box 1 (the
-//! `cluster_fraction_correlation` table, `cluster-sampling.md`):
+//! `cluster_fraction_correlation` table, `docs/cluster-sampling.md`):
 //! `C_f(t) = <df(0) df(t)> / <df^2>`, `df = f_d - <f_d>` with the mean
 //! over the stage, and its running integral, the relaxation time
 //! `tau_r(t) = int_0^t C_f`. Near equilibrium `C_f` decays as the

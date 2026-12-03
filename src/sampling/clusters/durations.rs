@@ -1,6 +1,6 @@
 //! The distributions of the dimer lifetimes and of the monomer waiting
 //! times of box 1 (the `cluster_waiting_times` table,
-//! `cluster-sampling.md`), from the committed events of the stable
+//! `docs/cluster-sampling.md`), from the committed events of the stable
 //! states ([`super::commitment::Events`]).
 //!
 //! A dimer lifetime runs from the association of a committed pair to its

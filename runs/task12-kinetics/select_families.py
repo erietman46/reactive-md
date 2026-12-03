@@ -53,7 +53,7 @@ SPEEDS = ["fast", "intermediate", "slow"]
 # The stable-state window of the cluster sampler about the barrier top
 # R_h: stable dimers below R_h - DIMER_MARGIN, stable monomers beyond
 # R_h + MONOMER_MARGIN (sigma). Starting points: check them against the
-# bond-length histogram of the runs, as for NO2 (cluster-sampling.md).
+# bond-length histogram of the runs, as for NO2 (docs/cluster-sampling.md).
 DIMER_MARGIN = 0.15
 MONOMER_MARGIN = 0.10
 

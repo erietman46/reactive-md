@@ -1,6 +1,6 @@
 //! The bond graph of one configuration: molecules whose cores lie closer
 //! than `BondCutoff` (minimum image) are bonded, and the connected
-//! components of the bonds are the clusters (`cluster-sampling.md`). One
+//! components of the bonds are the clusters (`docs/cluster-sampling.md`). One
 //! walk over the pairs of cores near enough ([`ClusterSites`]) finds
 //! the bonds, a [`UnionFind`] the clusters; the buffers are kept from
 //! sample to sample.

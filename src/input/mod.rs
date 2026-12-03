@@ -390,7 +390,7 @@ fn no2_bond_cutoff() -> f64 {
 /// monomers.
 const MONOMER_CUTOFF_RATIO: f64 = 1.2;
 
-/// The clusters sampler (`cluster-sampling.md`).
+/// The clusters sampler (`docs/cluster-sampling.md`).
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 // The parts of the sampler are switched on by plain flags.

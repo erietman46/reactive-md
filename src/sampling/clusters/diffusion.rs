@@ -1,6 +1,6 @@
 //! The mean squared displacements of the monomers and of the dimer
 //! centres of mass of box 1, counted only while they stay in their state
-//! (the `cluster_diffusion` table, `cluster-sampling.md`; lionanalysis
+//! (the `cluster_diffusion` table, `docs/cluster-sampling.md`; lionanalysis
 //! `TMSD` with `OldMemberEscape1 0 0 0 UR` and `NewMemberEscape1 -1 0 -1
 //! UR`). A molecule in its state at the time origin contributes to a lag
 //! while its committed state has not changed since; afterwards it drops

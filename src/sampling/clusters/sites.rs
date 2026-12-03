@@ -1,5 +1,5 @@
 //! What the clusters sampler reads of a configuration
-//! (`cluster-sampling.md`): the molecules, the nodes of the bond graph;
+//! (`docs/cluster-sampling.md`): the molecules, the nodes of the bond graph;
 //! the pairs of their cores near enough to bond; and the points whose
 //! displacements are their diffusion. [`ClusterSites`] hands these over,
 //! so one sampler serves both kinds of run:

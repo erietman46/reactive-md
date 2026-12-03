@@ -1,6 +1,6 @@
 //! The committed states of the molecules of box 1 over time, and the
 //! association and dissociation events of the stable states (the
-//! `cluster_events` table, `cluster-sampling.md`).
+//! `cluster_events` table, `docs/cluster-sampling.md`).
 //!
 //! A molecule commits to a state when it enters one. By the stable
 //! states it keeps its last stable state while it passes through the
@@ -185,7 +185,7 @@ impl Events {
     }
 
     /// One row, `interval` fs per sample (the rates per ps, the times in
-    /// fs; `cluster-sampling.md` defines every column): the stage length,
+    /// fs; `docs/cluster-sampling.md` defines every column): the stage length,
     /// the events and their rates in the box and per molecule, the mean
     /// committed pairs and free molecules, the rate constants `k_d` and
     /// `k_a` of `d[D]/dt = k_a [M]^2 - k_d [D]` with their ratio and the

@@ -88,7 +88,11 @@ cargo bench -- --test                       # one smoke iteration each
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`. The
 systems are argon at liquid density (1024 and 2048 particles; 256 in a
-40 A box, where the Verlet list is on).
+40 A box, where the Verlet list is on). `benches/anchor.rs` times the
+anchor pair kernel alone, `benches/anchor_md.rs` (`cargo bench --bench
+anchor_md`) one force pass and one RATTLE step of 256 and 2048 rigid NO2
+molecules at $\rho^* = 0.4$, per element one pair of cores within the
+cut-off.
 
 | Group | Benchmarks |
 |-------|------------|
@@ -126,33 +130,48 @@ src/
 ├── lib.rs             the crate root: the module table, the lints, the README as the cargo doc front page
 ├── main.rs            the binary: input.json -> simulation::run
 ├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f),
+│                      molecular.rs the molecular dynamics of rigid molecules, molecular_mc.rs their Monte Carlo,
 │                      report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
-├── potentials/        one module per potential: parameters + precomputed kernel
+├── potentials/        one module per potential: parameters + precomputed kernel (anchor.rs the Anchor potential)
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step
 │                      (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT);
-│                      kinetic.rs the kinetic energy, its degrees of freedom, the temperature and the pressure
-├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow);
+│                      kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3),
+│                      the temperature and the pressure; molecules.rs the rigid two-site molecules (core and patch);
+│                      rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves);
+│                      anchor_forces.rs their force pass (anchor potential, half list of the cores, virials);
+│                      pressure.rs their molecular and site pressures; heat_current.rs the heat current of both
+├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow;
+│                      molecule_mc/ the moves of the rigid molecules with AVBMC, the hybrid move and the cell list);
 │                      accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks.rs: the block averages);
 │                      mc/ Monte Carlo only: density_histogram;
 │                      emd/ equilibrium MD: order_n.rs the multiple-window order-n correlator,
-│                           diffusion.rs the self-diffusion and Onsager MSDs;
-│                      clusters/ the dimers and clusters of rigid molecules: their fractions, bond lengths,
-│                           lifetimes, events and the state-gated diffusion;
+│                           diffusion.rs the self-diffusion and Onsager MSDs (particles or centres of mass),
+│                           vacf.rs the velocity autocorrelation, helfand.rs the Helfand moments of a current,
+│                           viscosity.rs those of the shear stresses, thermal_conductivity.rs those of the heat current;
+│                      clusters/ the bonded clusters of any potential (docs/cluster-sampling.md): graph.rs, union_find.rs,
+│                           sites.rs (point particles or the cores), states.rs, contacts.rs the patch contacts,
+│                           commitment.rs the committed states and events, correlator.rs, lifetime.rs, durations.rs,
+│                           diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation;
 │                      nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum
 │                           and the kinetic-energy exchange, the shadow-energy change of a swap and its correction),
 │                           ehex.rs (the heat exchange)
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
-tests/                 e2e/ (main.rs and one module per topic), memory.rs
-benches/               mc.rs
+tests/                 e2e/ (main.rs and one module per topic), memory.rs, anchor_reference.rs (the anchor kernel against reference/)
+reference/             anchor_reference.py: an independent NumPy reference of the anchor potential and its fixtures
+benches/               mc.rs, anchor.rs, anchor_md.rs
+fits/                  the fits of the anchor model (quintic-fit/: fit_radial.cpp and the toy models; fit7-optimization/: the NO2 fit)
+runs/                  the Slurm campaigns (runs/README.md)
 examples/              example inputs and their README
 docs/                  the detailed documentation (this file, the input reference, outputs, NEMD, ...)
+docs/molecules.md      rigid molecules: the Anchor potential, their MD and MC, restarts, the heat current
+docs/cluster-sampling.md  the clusters sampler: every table and its definition
 docs/BUGGS.md          open scientific and statistical-mechanical issues
 scripts/               build-portable.sh and mc-launcher: one binary per x86-64 level and the `mc` that picks it
 input.schema.json      the JSON Schema of input.json (generated)

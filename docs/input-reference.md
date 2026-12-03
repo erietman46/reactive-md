@@ -162,10 +162,13 @@ moves between the two Gibbs boxes are blocks at the top level:
 |-------|-------|------|
 | `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; positive and at most the cut-off, also after adjustment) |
 | `Regrow` | system | a random particle moved to a uniformly random position anywhere in its box, accepted as a translation. No step size. The unwrapped trajectory of a regrown particle jumps |
-| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then `1..=MaximumSteps` NVE time steps of `TimeStep` fs (both required; the time step is adjusted towards 65% acceptance in the equilibration), accepted on the total energy. Works in every ensemble and with every potential |
+| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then NVE time steps of `TimeStep` fs (required; adjusted towards 65% acceptance in the equilibration), accepted on the total energy. The length is exactly `FixedSteps` steps, or drawn uniformly from `1..=MaximumSteps` (not both; 100 fixed steps without either). Prefer `MaximumSteps`: a fixed length can resonate with a fast motion and mix poorly ([rigid molecules](molecules.md#monte-carlo)). Works in every ensemble and with every potential, and with rigid molecules (`Sites`, RATTLE steps). The trajectories are a proposal, not physical time: take no rates, diffusion or transport from a hybrid chain |
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also after adjustment; with a `RestartFile`, of the box read) |
 | `GibbsVolumeChange` | top level | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also after adjustment) |
 | `GibbsSwap` | top level | a particle moves to the other box (Gibbs; a box with 1 or fewer particles before or after a swap stops the run) |
+| `Rotation` | system | rigid molecules (`Sites`) only: a random molecule turned about a random lab axis through its centre of mass by up to `MaximumAngle` radians (required; positive and at most pi; adjusted by the steps of Cassandra, times 0.95 or 1.05, within 0.01 to pi) |
+| `Reorientation` | system | rigid molecules only: a random molecule given a uniformly random orientation about its centre of mass (no step) |
+| `AVBMC` | system | rigid molecules only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a core-core distance; default 0.70 `Sigma`) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [rigid molecules](molecules.md#monte-carlo) |
 
 ## Systems (boxes)
 
@@ -185,12 +188,14 @@ Besides its moves, a `Systems` entry holds:
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box). A Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
+| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`). A single component with the `Anchor` potential in NVT Monte Carlo or NVE or NVT molecular dynamics, without NPT, Gibbs, `Regrow`, NEMD, Widom, the radial samplers or `TailCorrections`. `Diffusion` and `VelocityAutocorrelation` follow the centres of mass, `Viscosity` takes the molecular pressure tensor, `ThermalConductivity` the molecular heat current, `Clusters` samples the cores. Restarts from the `output.h5` of a run of rigid molecules, or (molecular dynamics) from an extended XYZ of the sites with velocities. See [molecules.md](molecules.md) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
 | `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`. $\epsilon \left(e^{-2\beta (r - r_\text{min})} - 2 e^{-\beta (r - r_\text{min})}\right)$, shifted to zero at the cut-off. Mixtures take the geometric mean of the depths and the arithmetic means of `BondDistance` and `BondBeta` |
+| `Anchor` | rigid molecules (`Sites`) only: `Sigma`, `Epsilon`, `BondedSize` ($k_0$), `BondDepth` ($\delta$), `SizeSwitchLower`, `SizeSwitchUpper`, `DepthSwitchLower`, `DepthSwitchUpper`, `Cutoff` > 2 `CorePatchDistance` + max(`SizeSwitchUpper`, `DepthSwitchUpper`); the patch distance $a$ is `Sites.CorePatchDistance`. The ForceField key `"Tail"`: `ShiftedForce` (default), `Shifted` or `Truncated`. See [the Anchor potential](molecules.md#the-anchor-potential) |
 
 **Mixtures** combine with the Lorentz-Berthelot rules and need one
 potential type. The cut-off of an unlike pair is the mean of the two, so
@@ -311,7 +316,11 @@ averages always run.
   "Radial": { "Frequency": 1 },
   "RadialLong": { "Frequency": 1 },
   "DensityHistogram": { "Frequency": 1 },
-  "Diffusion": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 }
+  "Diffusion": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
+  "VelocityAutocorrelation": { "Frequency": 1, "MaxLag": 1000, "OriginInterval": 10 },
+  "Viscosity": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
+  "ThermalConductivity": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
+  "Clusters": { "Frequency": 1, "BondCutoff": 2.6089, "MaxClusterSize": 4, "Lifetime": false, "Diffusion": false, "FractionCorrelation": false, "Correlator": "OrderN" }
 }
 ```
 
@@ -323,6 +332,10 @@ averages always run.
 | `RadialLong` | off; 1 | `radial_long`: g(r) of box 1 up to half the box (fixed boxes: NVT, NVE) |
 | `DensityHistogram` | off; 1 | `density_histogram` of every box (NPT, Gibbs) |
 | `Diffusion` | off; 1 | `diffusion`: the order-n mean squared displacements of self-diffusion and the Onsager coefficients of box 1 (see below) |
+| `VelocityAutocorrelation` | off; 1 | `velocity_autocorrelation`: the velocity autocorrelation of box 1 per component and its running Green-Kubo integral (see below) |
+| `Viscosity` | off; 1 | `viscosity`: the shear viscosity of box 1 from the Einstein-Helfand relation (see below) |
+| `ThermalConductivity` | off; 1 | `thermal_conductivity`: the thermal conductivity of box 1 from the Helfand moments of the heat current (see below) |
+| `Clusters` | off; 1 | `clusters` and more: the bonded clusters of every box, their lifetimes and kinetics (see below) |
 
 The number after "off;" is the default `Frequency`: a sample every N
 cycles.
@@ -355,6 +368,59 @@ every N time steps, which is the shortest lag. `OrderNBlocks` and
 `OrderNBlockElements` (10 and 10; at least 2 elements) give lags from 1
 to `OrderNBlockElements^OrderNBlocks` samples, with
 `OrderNBlocks x OrderNBlockElements` stored positions per particle.
+
+**`VelocityAutocorrelation`.** The velocity autocorrelation of box 1
+per component and its running Green-Kubo integral
+`D(t) = 1/3 int_0^t C dt'`, the independent check of the Einstein slope
+of `Diffusion`. Molecular dynamics without `Nemd`; rigid molecules
+correlate the centre-of-mass velocities. One sample every N time steps,
+the shortest lag and the step of the integral; `MaxLag` (1000) samples,
+an origin every `OriginInterval` (10) samples.
+
+**`Viscosity`.** The shear viscosity of box 1 from the Einstein-Helfand
+relation: the order-n mean squared Helfand moments (time integrals) of
+the five shear stresses `Pxy, Pxz, Pyz, (Pxx - Pyy) / 2,
+(Pyy - Pzz) / 2`, as RASPA. Molecular dynamics without `Nemd`; rigid
+molecules take the molecular pressure tensor. One sample every N time
+steps, the shortest lag and the step of the trapezoidal time integral,
+so keep it well below the decay of the stress correlation (some 100 fs
+in a simple liquid). `OrderNBlocks` and `OrderNBlockElements` as for
+`Diffusion`. Every sample of point particles takes a pass over the pairs
+for the pressure tensor.
+
+**`ThermalConductivity`.** The thermal conductivity of box 1 from the
+order-n mean squared Helfand moments of the three components of the heat
+current. Molecular dynamics of one component (a mixture would need the
+partial enthalpies) without `Nemd`; rigid molecules take the molecular
+heat current ([molecules.md](molecules.md#the-heat-current-of-rigid-molecules)).
+Sampling as `Viscosity` (the heat current decorrelates within some
+100 fs to 1 ps in a liquid); every sample takes a pass over the pairs.
+Prefer NVE production: the thermostat acts on the energy.
+
+**`Clusters`.** The bonded clusters of every box, whatever the potential
+([cluster-sampling.md](cluster-sampling.md) defines every table). Two
+molecules whose cores lie closer than `BondCutoff` (2.6089 A, 0.70 sigma
+of NO2; within the largest pair cut-off) are bonded; the connected
+components are the clusters, counted by size up to `MaxClusterSize` (4,
+the larger ones with it): `clusters`. `cluster_bond_lengths`: the
+bond-length histogram of box 1 (`BondLengthBins`, 100).
+
+- Molecular dynamics, box 1: `Lifetime` (off): `cluster_lifetime`,
+  `cluster_events` (with the rate constants) and `cluster_waiting_times`
+  (lifetime and waiting-time distributions), by the hard cut-off and by
+  stable states (`DimerCutoff`, default `BondCutoff`; `MonomerCutoff`,
+  default 1.2 `BondCutoff`). `Diffusion` (off, not with `Nemd`):
+  `cluster_diffusion`. `FractionCorrelation` (off):
+  `cluster_fraction_correlation` and `cluster_relaxation` (a warning
+  when the run is shorter than 20 relaxation times).
+- These use `Correlator`: `OrderN` (lags from 1 to
+  `OrderNBlockElements^OrderNBlocks` samples, 10 and 10) or `Linear`
+  (every lag up to `MaxLag` samples, 1000, with an origin every
+  `OriginInterval` samples, 10).
+- Rigid molecules, box 1: `PatchContacts` (off): `cluster_contacts`,
+  `cluster_chemical_bonds`, `cluster_patch_distances`,
+  `cluster_bond_energies`; with it `ClusterSnapshots` (0):
+  `cluster_snapshots.<stage>.xyz`, the first clusters of 3 or more.
 
 ## Stages and frequencies
 

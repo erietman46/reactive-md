@@ -1,5 +1,5 @@
 //! The bonded clusters of every box (`Sampling.Clusters`,
-//! `cluster-sampling.md`). Two molecules are bonded when their cores lie
+//! `docs/cluster-sampling.md`). Two molecules are bonded when their cores lie
 //! closer than `BondCutoff`; the connected components of the bonds are
 //! the clusters. Every sample builds the bond graph of every box
 //! ([`graph`]) and adds the cluster sizes, the dimer fraction and the
@@ -380,7 +380,7 @@ impl Clusters {
     /// The warnings of the stage (box 1, molecular dynamics): a run
     /// shorter than [`fraction::MIN_RUNS_OVER_TAU`] relaxation times of
     /// the dimer fraction, or one whose dimer-fraction correlation never
-    /// decays (`cluster-sampling.md`).
+    /// decays (`docs/cluster-sampling.md`).
     pub fn warnings(&self) -> Vec<String> {
         self.dynamics
             .as_ref()

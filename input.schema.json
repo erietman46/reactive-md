@@ -240,7 +240,7 @@
       ]
     },
     "ClustersInput": {
-      "description": "The clusters sampler (`cluster-sampling.md`).",
+      "description": "The clusters sampler (`docs/cluster-sampling.md`).",
       "type": "object",
       "properties": {
         "BondCutoff": {

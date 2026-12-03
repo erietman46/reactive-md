@@ -44,11 +44,13 @@ the working directory). Start from an example and see the
 | Feature | Options | Details |
 |---------|---------|---------|
 | Monte Carlo ensembles | NVT, NPT, Gibbs (two boxes) | [input reference](docs/input-reference.md#the-run) |
-| Monte Carlo moves | translation, regrow, volume change, Gibbs volume change, Gibbs swap, hybrid MC/MD | [moves](docs/input-reference.md#moves) |
+| Monte Carlo moves | translation, regrow, volume change, Gibbs volume change, Gibbs swap, hybrid MC/MD; for rigid molecules rotation, reorientation and AVBMC | [moves](docs/input-reference.md#moves) |
 | Molecular dynamics | velocity Verlet in NVE; NVT with the stochastic velocity rescaling (SVR) thermostat | [MD block](docs/input-reference.md#molecular-dynamics-and-monte-carlo-blocks) |
 | Potentials | Lennard-Jones (shifted, or truncated with tail corrections), Wang-Frenkel, Morse; mixtures by Lorentz-Berthelot | [potentials](docs/input-reference.md#components-and-potentials) |
+| Rigid molecules | two-site NO2 (core and patch, RATTLE) with the Anchor dimerisation potential, in NVE and NVT MD and NVT MC | [molecules.md](docs/molecules.md) |
 | Reverse NEMD | shear viscosity (Müller-Plathe); thermal conductivity (Müller-Plathe, eHEX, eHEX/a) | [nemd.md](docs/nemd.md) |
-| Samplers | block averages, Widom chemical potential, g(r), density histogram, order-n MSDs for self-diffusion and Onsager coefficients | [sampling](docs/input-reference.md#sampling) |
+| Samplers | block averages, Widom chemical potential, g(r), density histogram, order-n MSDs for self-diffusion and Onsager coefficients, velocity autocorrelation, Einstein-Helfand viscosity and thermal conductivity | [sampling](docs/input-reference.md#sampling) |
+| Clusters | bonded clusters, dimer fraction, bond lengths, dimer lifetimes, association and dissociation rates, the trimer check | [cluster-sampling.md](docs/cluster-sampling.md) |
 | Restarts | continue from `output.h5`, random stream included; clean stop on SIGTERM, SIGINT, SIGUSR1, SIGHUP | [running.md](docs/running.md) |
 
 Positions are stored as 64-bit fixed-point fractions of the box edges,
@@ -78,6 +80,9 @@ One input per use case in [examples/](examples/). Its
 | `nemd-viscosity-corrected.json` | the same, with the per-swap energy correction |
 | `nemd-viscosity-staggered.json` | the same, with staggered swaps |
 | `nemd-tconductivity.json` | thermal conductivity by eHEX/a |
+| `emd-viscosity-argon.json`, `emd-thermal-conductivity-argon.json` | Einstein-Helfand viscosity and thermal conductivity of the LJ fluid |
+| `md-nve-anchor-no2.json`, `mc-nvt-anchor-no2.json` | rigid NO2 by MD and by MC with AVBMC |
+| `emd-viscosity-anchor-no2.json`, `emd-thermal-conductivity-anchor-no2.json`, `emd-diffusion-anchor-no2.json` | the transport of rigid NO2 |
 
 ## Tests
 
@@ -106,6 +111,8 @@ theorem, virial expansion, ideal-gas limits, energy conservation). See
 | `src/io/` | coordinate files, tables, `output.h5` |
 | `tests/`, `benches/` | end-to-end and memory tests; criterion benchmarks |
 | `examples/` | example inputs |
+| `runs/` | the Slurm campaigns of the NO2 tasks ([runs/README.md](runs/README.md)) |
+| `fits/`, `reference/` | the fits of the anchor model; an independent NumPy reference of it |
 | `docs/` | the detailed documentation |
 | `scripts/` | the portable build for clusters with mixed CPUs |
 
@@ -118,6 +125,8 @@ The full layout is in [development.md](docs/development.md#code-layout).
 | [docs/running.md](docs/running.md) | building (native and portable), running, stopping early, restarting |
 | [docs/input-reference.md](docs/input-reference.md) | every input key, units and conventions |
 | [docs/outputs.md](docs/outputs.md) | every output file and column, `output.h5`, the stdout report |
+| [docs/molecules.md](docs/molecules.md) | rigid molecules: the Anchor potential, their MD and MC, restarts, the heat current |
+| [docs/cluster-sampling.md](docs/cluster-sampling.md) | the clusters sampler: every table and its definition |
 | [docs/nemd.md](docs/nemd.md) | the reverse NEMD methods, their energy drift and their validation |
 | [docs/development.md](docs/development.md) | origins, testing, benchmarks, lints and hooks, code layout, design notes, TODO |
 | [docs/BUGGS.md](docs/BUGGS.md) | known scientific and implementation issues |

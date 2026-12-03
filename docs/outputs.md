@@ -28,6 +28,10 @@ tables.
 | `radial.<stage>.csv`, `radial_long.<stage>.csv` | `r_A` (bin centre), `g`; not written when box 1 never held two particles |
 | `density_histogram.<stage>.csv` | `density_kg_per_m3` (bin centre; bins of 2.5 kg/m^3 up to 5000), `probability_box<k>` |
 | `diffusion.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations` (the time origins averaged over), per component `msd_<name>_A2` (`<sum over its particles of abs(dr)^2> / N_name`), per component pair `onsager_<a>_<b>_A2` (`<(sum_a dr) . (sum_b dr)> / N`). In the diffusive regime `D_name = slope / 6` and `Lambda_ab = slope / 6` (OCTP, Jamali et al. 2018/2019) |
+| `viscosity.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations`, `einstein_mPa_s_fs` (`V <(G(t) - G(0))^2> / (2 kB T)` averaged over the five shear stresses, `G` the time integral of a stress, `T` the mean temperature of the samples) and the running viscosity `viscosity_mPa_s` (`einstein_mPa_s_fs / time_fs`); the viscosity is the slope of `einstein_mPa_s_fs` in its linear regime, which `viscosity_mPa_s` approaches as `1 / t` (Dubbeldam et al., Mol. Simul. 35, 1084 (2009), as RASPA) |
+| `velocity_autocorrelation.<stage>.csv` | one row per lag from 0: `time_fs`, `correlations` (the origins; lag 0: every sample), per component `vacf_<name>_A2_per_fs2` (`<v(t) . v(0)>`) and `diffusion_<name>_A2_per_fs` (the running Green-Kubo integral over 3; 1 A^2/fs = 1e-5 m^2/s), up to the first lag without a correlation |
+| `thermal_conductivity.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations`, `einstein_W_per_m_K_fs` (`kB <(G(t) - G(0))^2> / (2 V T^2)` averaged over x, y and z, `G` the time integral of the heat current, `T` the mean temperature of the samples) and the running conductivity `thermal_conductivity_W_per_m_K` (that over `time_fs`); the conductivity is the slope of `einstein_W_per_m_K_fs` in its linear regime |
+| `clusters.<stage>.csv`, `cluster_bond_lengths.<stage>.csv`, `cluster_lifetime.<stage>.csv`, `cluster_events.<stage>.csv`, `cluster_waiting_times.<stage>.csv`, `cluster_diffusion.<stage>.csv`, `cluster_fraction_correlation.<stage>.csv`, `cluster_relaxation.<stage>.csv`, `cluster_contacts.<stage>.csv`, `cluster_chemical_bonds.<stage>.csv`, `cluster_patch_distances.<stage>.csv`, `cluster_bond_energies.<stage>.csv`, `cluster_snapshots.<stage>.xyz` | the `Clusters` sampler: see [cluster-sampling.md](cluster-sampling.md) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab: `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (`MullerPlathe`) or `temperature_K` (`MullerPlatheThermal`, eHEX, eHEX/a), over the time steps of the stage. The equilibration's profile shows the steady state building |
 | `nemd.<stage>.csv` | NEMD: one row: the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`). `MullerPlathe` and `MullerPlatheThermal` add `swap_shadow_energy_change_K_per_particle`, the summed shadow-energy change of the swaps: the energy drift they predict, or with `ShadowEnergyCorrection` the energy given back |
 | `traject.xyz` | the movie of the whole run (every `Trajectory.Frequency`-th cycle of each stage). A Gibbs run writes one per box, `traject_1.xyz` and `traject_2.xyz`, each frame with its own box |
@@ -74,7 +78,11 @@ initial_state             attrs: json (the input record), code_version
   box<k>                  a state: the boxes the run starts from
 equilibration
   samples/<column>        the rows of the equilibration, from cycle 0
-  averages, widom, radial, radial_long, density_histogram, diffusion, nemd_profile, nemd
+  averages, widom, radial, radial_long, density_histogram, diffusion, velocity_autocorrelation,
+  viscosity, thermal_conductivity, clusters, cluster_bond_lengths, cluster_lifetime, cluster_events,
+  cluster_waiting_times, cluster_diffusion, cluster_fraction_correlation, cluster_relaxation,
+  cluster_contacts, cluster_chemical_bonds, cluster_patch_distances, cluster_bond_energies,
+  nemd_profile, nemd
                           the end-of-stage tables, one dataset per column
   trajectory/box<k>       per frame: cycle (of the stage), box_x_A box_y_A box_z_A, particles;
                           per particle of every frame: x_A y_A z_A image_x image_y image_z species
@@ -87,6 +95,16 @@ a state:                  attrs: box_length_A [x, y, z], particles; per particle
                           x_A y_A z_A, image_x image_y image_z, species
                           (and vx_A_per_fs vy_A_per_fs vz_A_per_fs in MD)
 ```
+
+Rigid molecules ([molecules.md](molecules.md)) report per molecule. The
+`samples` and `averages` tables of molecular dynamics add
+`site_pressure` (Pa) and the `translational_temperature` and
+`rotational_temperature` (K) columns;
+those of Monte Carlo add `dimer_fraction`, and its stdout report the
+acceptance of every move. Their trajectory and final coordinates hold
+the cores (named after the component), then the patches (`X`). Their
+states in `output.h5` hold the cores with the bond vectors (and, in
+molecular dynamics, the patch velocities), which a restart reads back.
 
 ## The input record
 

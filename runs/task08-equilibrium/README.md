@@ -45,7 +45,7 @@ Every run samples `Sampling.Clusters` every 10 cycles (MD: 100 steps,
 21 fs) with `PatchContacts` and 5 `ClusterSnapshots`: the cluster-size
 distribution, the bond lengths, the patch contacts of every bond (the
 false-positive table) and the first clusters of 3 or more as
-`cluster_snapshots.<stage>.xyz` (see `cluster-sampling.md`, section 3).
+`cluster_snapshots.<stage>.xyz` (see `docs/cluster-sampling.md`, section 3).
 
 ## What collect.py reports
 

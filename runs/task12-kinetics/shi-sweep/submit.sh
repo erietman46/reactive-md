@@ -19,17 +19,18 @@ export FIT_RADIAL="$RUNS_ROOT/bin/fit_radial"
 python3 make_inputs.py "$out"
 mkdir -p "$out/logs"
 
-# fit_radial (C++17, OpenMP): built on the partition it runs on. The GCC
-# module name is not verified for DelftBlue (`module spider gcc`).
+# fit_radial (C++17, OpenMP): built on the partition it runs on, with the
+# 2026 GCC module where it loads, else the system compiler. DelftBlue
+# refuses a job without a memory request, so every sbatch here gives one.
 build=$(sbatch --parsable --account="$ACCOUNT" --partition="$PARTITION" --time=00:15:00 \
-    --ntasks=1 --cpus-per-task=1 --chdir="$out/logs" --job-name=fit-radial-build \
-    --wrap="module load 2024r1 gcc 2> /dev/null || true; make -C '$PWD/../../../fits/quintic-fit' fit_radial \
+    --ntasks=1 --cpus-per-task=1 --mem-per-cpu=2G --chdir="$out/logs" --job-name=fit-radial-build \
+    --wrap="module load 2026 cpu gcc 2> /dev/null || true; make -C '$PWD/../../../fits/quintic-fit' fit_radial \
         && mkdir -p '$(dirname "$FIT_RADIAL")' && cp '$PWD/../../../fits/quintic-fit/fit_radial' '$FIT_RADIAL'")
 
 # The histogram: once, 4 threads (the sampling scales; the 117 MB file
 # is reused by every fit and every later submission).
 hist=$(sbatch --parsable --account="$ACCOUNT" --partition="$PARTITION" --time=03:00:00 \
-    --cpus-per-task=4 --chdir="$out/logs" --job-name=shi-histogram \
+    --cpus-per-task=4 --mem-per-cpu=1G --chdir="$out/logs" --job-name=shi-histogram \
     --dependency="afterok:$build" "$PWD/fit.slurm" "$out/histogram")
 
 # The fits: single-threaded after the histogram is loaded.

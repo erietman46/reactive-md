@@ -1588,11 +1588,12 @@ impl SimulationInput {
     /// Monte Carlo or NVE and NVT molecular dynamics of a single component
     /// with the Anchor potential, without the parts of the run that move
     /// or count point particles only, and restart from the `output.h5` of
-    /// a molecular run (a coordinate file holds no bonds). The moves of
-    /// rigid molecules need them. `Sampling.Clusters` reads the cores, so
-    /// it runs, its cut-offs checked as for the point particles against
-    /// the cut-off of the anchor potential: the reach of the neighbor list
-    /// of the cores.
+    /// a molecular run or, in molecular dynamics, an extended XYZ of its
+    /// sites (a PDB holds no bonds or velocities). The moves of rigid
+    /// molecules need them. `Sampling.Clusters` reads the cores, so it
+    /// runs, its cut-offs checked as for the point particles against the
+    /// cut-off of the anchor potential: the reach of the neighbor list of
+    /// the cores.
     fn validate_sites(&self) -> Result<(), String> {
         if !self.has_sites() {
             if self
@@ -1614,8 +1615,18 @@ impl SimulationInput {
         let sampling = &self.sampling;
         let restart = self.restart_file.as_deref().filter(|file| {
             crate::io::coords::FileFormat::from_path(file)
-                != Some(crate::io::coords::FileFormat::Hdf5)
+                == Some(crate::io::coords::FileFormat::Pdb)
         });
+        let xyz_restart = self.restart_file.as_deref().filter(|file| {
+            !self.is_md()
+                && crate::io::coords::FileFormat::from_path(file)
+                    == Some(crate::io::coords::FileFormat::Xyz)
+        });
+        if let Some(file) = xyz_restart {
+            return Err(format!(
+                "Error RestartFile !!! Monte Carlo of rigid molecules restarts from an output.h5, not the extended XYZ '{file}' (molecular dynamics only)"
+            ));
+        }
         let unsupported = if matches!(self.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
             Some(format!("the {} ensemble", self.ensemble))
         } else if self.systems.iter().any(|s| s.regrow.is_some()) {
@@ -1630,7 +1641,7 @@ impl SimulationInput {
             Some("TailCorrections (the Anchor potential takes its Tail)".to_string())
         } else {
             restart.map(|file| {
-                format!("a RestartFile other than an output.h5 ('{file}' holds no bonds)")
+                format!("a PDB RestartFile ('{file}' holds no velocities): an output.h5 or an extended XYZ")
             })
         };
         if let Some(what) = unsupported {

@@ -32,8 +32,10 @@
 //! **The start.** A fresh run places the cores uniformly in the box, at
 //! least [`MIN_CORE_DISTANCE`] sigma apart, with uniform orientations,
 //! and draws the site velocities at `ExternalTemperature`. A restart
-//! reads the `final_state` of the `output.h5` of a run of rigid
-//! molecules: the cores with their images and velocities, the bond
+//! from an extended XYZ (the final coordinates of a run, or a state set
+//! by hand) reads the cores, the patches and their velocities. A restart
+//! from the `output.h5` of a run of rigid molecules reads its
+//! `final_state`: the cores with their images and velocities, the bond
 //! vectors and the patch velocities (`crate::io::output`), the random
 //! stream and the energy the thermostat removed. The state of a Monte
 //! Carlo run (`super::molecular_mc`) holds no velocities: they are drawn
@@ -197,15 +199,22 @@ impl Molecular {
     }
 
     /// Replace the molecules by the `final_state` of the `output.h5` at
-    /// `file` and take the energy the thermostat removed from it; returns
-    /// whether the file held the velocities (not the state of a Monte
-    /// Carlo run, whose velocities the caller draws).
+    /// `file` and take the energy the thermostat removed from it, or by
+    /// the sites of an extended XYZ ([`Molecular::read_xyz_restart`]);
+    /// returns whether the file held the velocities (not the state of a
+    /// Monte Carlo run, whose velocities the caller draws).
     ///
     /// # Errors
     ///
-    /// The errors of [`read_restart_molecules`] and of the reader.
+    /// The errors of [`read_restart_molecules`], of
+    /// [`Molecular::read_xyz_restart`] and of the reader.
     fn read_restart(&mut self, file: &str, molecules: &Molecules) -> Result<bool, String> {
         use crate::io::h5::read_f64_attr;
+        if crate::io::coords::FileFormat::from_path(file)
+            == Some(crate::io::coords::FileFormat::Xyz)
+        {
+            return self.read_xyz_restart(file, molecules).map(|()| true);
+        }
         let (store, has_velocities) = read_restart_molecules(file, molecules)?;
         self.store = store;
         if !has_velocities {
@@ -223,6 +232,82 @@ impl Molecular {
             });
         println!("The molecules and the thermostat energy continue from {file}");
         Ok(true)
+    }
+
+    /// Replace the molecules by the sites of the extended XYZ at `file`,
+    /// laid out as the final coordinates write them: the `N` cores
+    /// (named after the component), then the `N` patches (named
+    /// [`PATCH_NAME`]), every line with its velocity. The bond of a
+    /// molecule is the minimum image of its patch from its core; the
+    /// cores start without box crossings and the thermostat energy at 0.
+    /// This is how a start state is set by hand (a pair, a dimer, an
+    /// encounter) or the velocities of a final state are changed.
+    ///
+    /// # Errors
+    ///
+    /// `Error RestartFile !!! ...` for an odd number of sites, fewer
+    /// than two molecules, wrong names, no velocities, bonds of another
+    /// length than `CorePatchDistance`, site velocities that stretch a
+    /// bond and a box edge below twice the cut-off; the errors of the
+    /// reader.
+    fn read_xyz_restart(&mut self, file: &str, molecules: &Molecules) -> Result<(), String> {
+        let read = crate::io::coords::read_box(file)?;
+        let sites = read.names.len();
+        let n = sites / 2;
+        if sites % 2 != 0 || n < 2 {
+            return Err(format!(
+                "Error RestartFile !!! {file} holds {sites} sites: a core and a patch per molecule, at least 2 molecules"
+            ));
+        }
+        for (i, name) in read.names.iter().enumerate() {
+            let expected = if i < n {
+                self.name.as_str()
+            } else {
+                PATCH_NAME
+            };
+            if name != expected {
+                return Err(format!(
+                    "Error RestartFile !!! Site {} of {file} is '{name}', not '{expected}': the cores (named after the component) come first, then the patches ('{PATCH_NAME}')",
+                    i + 1
+                ));
+            }
+        }
+        let velocities = read.velocities.ok_or_else(|| {
+            format!("Error RestartFile !!! {file} holds no velocities (the velocities:R:3 column)")
+        })?;
+        check_restart_box(file, read.length, &molecules.potential)?;
+        let model: SiteModel = molecules.sites;
+        let mut store = MoleculeStore::new(read.length, vec![model]);
+        for i in 0..n {
+            let (core, patch) = (read.positions[i], read.positions[n + i]);
+            let bond: [f64; 3] = std::array::from_fn(|k| {
+                let d = patch[k] - core[k];
+                d - read.length[k] * (d / read.length[k]).round()
+            });
+            let length = bond.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if (length / model.bond_length - 1.0).abs() > BOND_TOLERANCE {
+                return Err(format!(
+                    "Error RestartFile !!! Molecule {} of {file} has a bond of {length} A, not the CorePatchDistance {} A",
+                    i + 1,
+                    model.bond_length
+                ));
+            }
+            let (vc, vp) = (velocities[i], velocities[n + i]);
+            let stretch: f64 = (0..3).map(|k| bond[k] * (vp[k] - vc[k])).sum::<f64>() / length;
+            let speed = (0..3).map(|k| (vp[k] - vc[k]).powi(2)).sum::<f64>().sqrt();
+            if stretch.abs() > BOND_TOLERANCE * speed.max(f64::MIN_POSITIVE) {
+                return Err(format!(
+                    "Error RestartFile !!! The site velocities of molecule {} of {file} stretch its bond at {stretch} A/fs: the relative velocity must be perpendicular to the bond",
+                    i + 1
+                ));
+            }
+            store.push(core, bond, 0);
+            store.set_velocities(i, vc, vp);
+        }
+        self.store = store;
+        self.thermostat_removed = 0.0;
+        println!("The molecules start from the sites and velocities of {file}");
+        Ok(())
     }
 
     /// A force pass of the current positions (a fresh start, a state

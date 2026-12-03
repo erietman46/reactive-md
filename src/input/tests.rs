@@ -1488,8 +1488,13 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
             format!("{not} TailCorrections"),
         ),
         (
-            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
-            format!("{not} a RestartFile"),
+            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "coordold.pdb" }"#),
+            format!("{not} a PDB RestartFile"),
+        ),
+        (
+            no2_with(NVT, NO2_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
+            "Error RestartFile !!! Monte Carlo of rigid molecules restarts from an output.h5"
+                .to_string(),
         ),
         (
             no2_with(

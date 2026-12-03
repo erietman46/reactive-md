@@ -1311,8 +1311,8 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
             format!("{not} TailCorrections"),
         ),
         (
-            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
-            format!("{not} a RestartFile"),
+            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "coordold.pdb" }"#),
+            format!("{not} a PDB RestartFile"),
         ),
         (
             no2_with(

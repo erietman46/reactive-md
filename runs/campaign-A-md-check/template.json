@@ -1,0 +1,57 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "Campaign A (MD check): rigid NO2, anchor potential, rho* = 0.4, 300 K. make_inputs.py fills in the ensemble, the time step, the size, the seed and the lengths.",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 300.0,
+  "RandomSeed": 1,
+  "NumberOfCycles": 0,
+  "NumberOfEquilibrationCycles": 0,
+  "MolecularDynamics": {
+    "TimeStep": 0.5,
+    "EquilibrationTimeStep": 0.5
+  },
+  "Output": {
+    "PrintFrequency": 0,
+    "EquilibrationSamples": { "Frequency": 0 },
+    "ProductionSamples": { "Frequency": 0 },
+    "Trajectory": { "Frequency": 0 }
+  },
+  "Sampling": {
+    "Clusters": {
+      "Frequency": 0,
+      "BondCutoff": 2.6089,
+      "DimerCutoff": 2.6089,
+      "MonomerCutoff": 3.2798,
+      "Lifetime": true,
+      "FractionCorrelation": true
+    }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [0.0, 0.0, 0.0]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "N",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 0,
+      "Sites": { "CorePatchDistance": 1.211275 },
+      "ForceField": {
+        "Potential": "Anchor",
+        "Tail": "ShiftedForce",
+        "Parameters": {
+          "Sigma": 3.727,
+          "Epsilon": 262.17,
+          "BondedSize": 2.2011662,
+          "BondDepth": 7072.03575,
+          "SizeSwitchLower": 0.020114619,
+          "SizeSwitchUpper": 2.04985,
+          "DepthSwitchLower": 0.020114619,
+          "DepthSwitchUpper": 0.270434847,
+          "Cutoff": 9.3175
+        }
+      }
+    }
+  ]
+}

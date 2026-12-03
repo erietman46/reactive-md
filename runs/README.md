@@ -11,10 +11,10 @@ runs/
 ├── setup.sh, build.slurm     install Rust, build the binary on a compute node
 ├── md/                       the NO2 input template (+ masses, template.py) and the array job
 ├── task07-nve-validation/    task 7: NVE validation, the time-step sweep (ready)
-├── task08-nvt-clusters/      task 8: equilibrium and clusters in NVT (ready; needs task 7's step)
+├── task08-nvt-clusters/      task 8: equilibrium and clusters in NVT, with a time-step control (ready)
 ├── task11-viscosity/         task 11: viscosity (placeholder)
 ├── campaign-B-mc-then-md/    Monte Carlo equilibration, then MD (placeholder)
-├── collect.py                task 8: replicas -> one summary table
+├── collect.py                task 8: replicas -> summary tables and the time-step control
 └── plot_energy.gp            task 8: energy error against time
 ```
 
@@ -64,7 +64,7 @@ record it as `Sites.PatchMass`.
 cd ~/reactive_wf_test/runs/task07-nve-validation
 ./submit.sh prepare      # the start states of the two fluids, under a minute each
 squeue --me              # wait until they are done
-./submit.sh sweep        # 42 runs, the longest about 7 minutes
+./submit.sh sweep        # 42 runs, the longest about 7 minutes; under 1 core-hour in all
 squeue --me
 python3 analyse.py /scratch/$USER/no2-runs/task07-nve-validation
 gnuplot -e "root='/scratch/$USER/no2-runs/task07-nve-validation'" plot.gp
@@ -125,14 +125,40 @@ Our pass tolerances:
 | position residual | 1e-10 (relative to a) | RATTLE solves the bond in closed form: round-off level, 1e-15 |
 | velocity residual | 1e-10 a v0 | as above, for the velocity constraint |
 
-Set `PRODUCTION_TIME_STEP_FS` in `config.sh` from the DelftBlue result:
-the largest step that passes `small` and `dense` (the fluids; an
-isolated encounter puts its whole error on two molecules, while in a
-fluid it is shared by N). It is a placeholder, 0.5 fs, until then.
+### The result, and the production step
+
+The local sweep (NO2, the task 5 masses, after the NVT preparation),
+largest passing step per test (all smaller steps passing too):
+
+| test | largest passing dt* | max \|e_E\| there | drift there (per tau) | observed order | unstable (blow-up) |
+|------|---------------------|-------------------|-----------------------|----------------|--------------------|
+| `free` | 0.005 | 0 | 0 | - (no interaction) | none |
+| `pair` | 0.005 | 1.1e-4 | 5.7e-7 | 2.0 | none |
+| `dimer` | 0.00025 | 4.5e-4 | -6.4e-7 | 1.7 - 2.4 | 0.005, 0.0025 |
+| `encounter` | 0.0000625 | 6.1e-4 | 3.8e-6 | 1.8 - 2.2 | 0.005, 0.0025 |
+| `small` | 0.000125 | 7.1e-4 | 3.7e-6 | 1.0 - 3.3 | 0.005, 0.0025 |
+| `dense` | 0.0000625 | 2.8e-4 | -1.2e-6 | 1.8 - 2.2 | 0.005, 0.0025, 0.001 |
+
+Momentum, angular momentum and both constraint residuals stayed at
+round-off (at most 1e-13) in every run, the blow-ups included: the
+energy error alone decides.
+
+The production step of tasks 8 and 11 is dt* = 1.25e-4 = 0.21402559 fs
+(`PRODUCTION_TIME_STEP_REDUCED` in `config.sh`; the scripts convert it
+with tau of the model). At that step the small box passes, and the dense
+box drifts by 3.1e-6 epsilon per tau and molecule, 30 times below our
+drift tolerance of 1e-4 (3e-3 epsilon per molecule over a 1000-tau
+production);
+only the dense box's largest excursion, max |e_E| = 1.22e-3, is just
+above our 1e-3 limit (a bounded fluctuation, not a drift). The isolated
+encounter needs dt* = 6.25e-5, but there the whole error of one bond
+formation sits on two molecules, while in a fluid it is shared. The
+cost of halving the step everywhere is twice the campaign, so instead
+task 8 runs a control at dt* = 6.25e-5 = 0.10701279 fs
+(`CONTROL_TIME_STEP_REDUCED`), the step that passes every test, and
+checks that the observables do not depend on the step (section 3).
 
 ## 3. Task 8: equilibrium and clusters (NVT)
-
-After setting `PRODUCTION_TIME_STEP_FS` in `config.sh`:
 
 ```sh
 cd ~/reactive_wf_test/runs/task08-nvt-clusters
@@ -143,8 +169,20 @@ squeue --me
 256 and 2048 molecules at rho* = 0.4 and 300 K, 8 replicas each (each
 its own seed): 51 ps (30 tau) of SVR equilibration at 0.5 fs from a
 random start, then 2.05 ns (1200 tau) of NVT production (SVR, time
-constant 100 fs) at the production step, with the cluster sampler
-(`md/template.json`):
+constant 100 fs) at the production step, dt* = 1.25e-4. Per replica:
+
+| series | production | step | what |
+|--------|------------|------|------|
+| `mainA_rNN` | 0 - 300 tau (0.51 ns) | dt* = 1.25e-4 (0.214 fs) | the first quarter of the main run |
+| `mainB_rNN` | 300 - 1200 tau (1.54 ns) | dt* = 1.25e-4 | the rest, from the final state of `mainA_rNN` (a job array that waits for it, task by task) |
+| `control_rNN` | 0 - 300 tau | dt* = 6.25e-5 (0.107 fs) | the time-step control |
+
+The control has the seed of `mainA_rNN` and the same equilibration, so
+it starts from the same state (checked: the first production samples
+agree to every digit) and differs only in the step. The main run is cut
+at 300 tau because the dimer fraction still drifts (below): the control
+can only be compared with the same window of the main run. The cluster
+sampler (`md/template.json`):
 
 - `BondCutoff` = `DimerCutoff` = 2.6089 A = 0.70 sigma: the model's bond
   criterion R_c (roadmap, Table 1).
@@ -156,18 +194,33 @@ constant 100 fs) at the production step, with the cluster sampler
   with the top (4.37 kT) at 0.875 sigma. A bond that stretches into the
   plateau and comes back is no event.
 
-Cost at the placeholder 0.5 fs (4.1 million steps; about 8000 steps per
-second for 256 molecules, 700 for 2048 on a 2.1 GHz Xeon): 10 minutes
-per run of 256, 1.7 hours per run of 2048, about 15 core-hours in all;
-a smaller step costs proportionally more. `submit.sh` sets the time
-limit from the step (2.5 times the estimate); the account is charged
-for the time used.
+It also writes the state-gated centre-of-mass displacements of the
+monomers and dimers (`Clusters.Diffusion`), for their self-diffusion
+coefficients (the order-n self-diffusion sampler does not run rigid
+molecules).
+
+Cost (about 8000 steps per second for 256 molecules, 700 for 2048 on a
+2.1 GHz Xeon; the equilibration 102,720 steps at 0.5 fs):
+
+| | steps per run | 256: per run | 2048: per run | 8 + 8 replicas |
+|---|---|---|---|---|
+| `mainA` | 2.5 million | 5 min | 1.0 h | 8.6 core-hours |
+| `mainB` | 7.2 million | 15 min | 2.9 h | 24.9 core-hours |
+| `control` | 4.9 million | 10 min | 1.9 h | 16.9 core-hours |
+| all | | | | about 50 core-hours (33.5 main, 16.9 control) |
+
+The longest chain, `mainA` then `mainB` of 2048, takes about 4 hours.
+`submit.sh` sets each array's time limit from its inputs (2.5 times the
+estimate); the account is charged for the time used. If a `mainA` task
+does not complete, its `mainB` task stays pending
+(`DependencyNeverSatisfied`): cancel it, resubmit (completed runs are
+skipped).
 
 ```sh
 module load 2024r1 python py-numpy      # or any Python 3 with numpy
 cd ~/reactive_wf_test/runs
 python3 collect.py /scratch/$USER/no2-runs/task08-nvt-clusters
-gnuplot -e "root='/scratch/$USER/no2-runs/task08-nvt-clusters'; n=256; dt='0.5'" plot_energy.gp
+gnuplot -e "root='/scratch/$USER/no2-runs/task08-nvt-clusters'; n=256" plot_energy.gp
 ```
 
 `collect.py` prints per size the mean +- standard error over the
@@ -175,8 +228,15 @@ replicas of the integration checks (e_E, drift, the Allen-Tildesley
 ratio, momentum, constraint) and of the clusters (T, P, dimer fraction,
 bond length from the bond-length histogram, association events, the
 dimer lifetime, the relaxation time of the dimer fraction), and writes
-`runs.csv`, `summary.csv` and `energy/`. Its docstring defines every
-column.
+`runs.csv`, `summary.csv` and `energy/`, per series. Then the
+time-step control per size (`control.csv`): `control` against `mainA`
+(the same window) for the dimer fraction, the mean bond length, the
+bond-length histogram (its largest absolute difference over the bins),
+the monomer and dimer self-diffusion coefficients and the integrated
+relaxation time of the dimer fraction (`FractionCorrelation`), each as
+mean +- standard error over the replicas, the difference, and
+z = difference / combined standard error; the step passes the control
+when every |z| <= 2. Its docstring defines every column.
 
 What to expect: the runs start from monomers, and the model dimerises
 slowly in MD. In a local test (256 molecules, NVT, 1 fs) the dimer
@@ -200,8 +260,10 @@ each, fine on a login node), e.g.
 
 ```sh
 cd runs/task08-nvt-clusters
-python3 make_inputs.py 0.5 /tmp/$USER-t8 --test
-for d in /tmp/$USER-t8/N*/*/; do (cd "$d" && "$MC" input.json > stdout.txt) || echo "FAILED: $d"; done
+python3 make_inputs.py 1.25e-4 6.25e-5 /tmp/$USER-t8 --test
+for d in /tmp/$USER-t8/N*/mainA_* /tmp/$USER-t8/N*/control_* /tmp/$USER-t8/N*/mainB_*; do
+    (cd "$d" && "$MC" input.json > stdout.txt) || echo "FAILED: $d"
+done
 python3 ../collect.py /tmp/$USER-t8      # numbers meaningless, runs too short
 ```
 

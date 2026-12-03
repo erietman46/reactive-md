@@ -3,20 +3,24 @@
 
     python3 collect.py /scratch/$USER/no2-runs/task08-nvt-clusters
 
-Reads every run directory <root>/N<size>/<ensemble>_r<replica>/
+Reads every run directory <root>/N<size>/<series>_r<replica>/
 (input.json, stdout.txt, the production CSV tables, traject.xyz and
 coordnew.xyz), reduces each run to one row of numbers, groups the runs
-by (size, ensemble, time step) and prints the mean and the standard
+by (size, series, time step) and prints the mean and the standard
 error over the completed replicas (std / sqrt(n)): one table for the
-integration checks, one for the clusters. A run that blew up (status
+integration checks, one for the clusters. Task 8's series are mainA
+(production 0-300 tau), mainB (300-1200 tau, continuing mainA) and
+control (0-300 tau at half the step); then a time-step control table per
+size compares control with mainA, the same window. A run that blew up (status
 "failed": the conserved energy left its start by more than kT per
 molecule) counts as unstable, with the time it reached. Writes
 
   <root>/runs.csv      one row per run
   <root>/summary.csv   one row per group: <column>_mean, <column>_sem
-  <root>/energy/energy_N<size>_dt<dt>fs.dat
-                       e_E against time: time_ps, time_tau, then per
-                       ensemble the replica mean and standard error
+  <root>/control.csv  the time-step control, one row per (size, observable)
+  <root>/energy/energy_N<size>_<series>.dat
+                       e_E against time: time_ps, time_tau, the replica
+                       mean and its standard error
 
 Per run, the integration (reduced units: epsilon, tau, m, v0 = sigma / tau):
   t_tau            production time reached, in tau
@@ -41,6 +45,23 @@ The clusters:
   tau_stable_fs    the same for the stable-states correlation
   tau_relax_fs     relaxation time of the dimer fraction: the running
                    integral of C_f where C_f first reaches zero
+  D_mono, D_dimer  centre-of-mass self-diffusion coefficients (1e-9 m^2/s)
+                   of the monomers and of the dimers, from the
+                   state-gated mean squared displacements (stable states,
+                   cluster_diffusion): slope / 6 of a straight-line fit
+                   from 2 ps to the last lag that still has 10 time
+                   origins and half the molecules of the first lag (a
+                   molecule counts at a lag while it stays in its state;
+                   the order-n self-diffusion sampler does not run rigid
+                   molecules)
+
+The time-step control (per size, control against mainA): per observable
+the two means and standard errors, the difference d = control - mainA and
+z = d / sqrt(sem_A^2 + sem_control^2); they agree when |z| <= 2. The
+bond-length histogram enters as its largest absolute difference over
+the bins (each replica's probability density, averaged over the
+replicas), with z at that bin, and the number of bins over 2 combined
+standard errors among the bins either series populates.
 """
 
 import csv
@@ -65,9 +86,15 @@ CLUSTERS = [
     "tau_hard_fs",
     "tau_stable_fs",
     "tau_relax_fs",
+    "D_mono",
+    "D_dimer",
 ]
 COLUMNS = INTEGRATION + CLUSTERS
-PRINTED_CLUSTERS = ["T_K", "P_bar", "dimer_fraction", "bond_A", "assoc", "tau_events_fs", "tau_relax_fs"]
+PRINTED_CLUSTERS = ["T_K", "P_bar", "dimer_fraction", "bond_A", "assoc", "tau_events_fs", "tau_relax_fs", "D_mono", "D_dimer"]
+# The observables of the time-step control, and the series it compares.
+CONTROL = ["dimer_fraction", "bond_A", "tau_relax_fs", "D_mono", "D_dimer"]
+CONTROL_PAIR = ("mainA", "control")
+DIFFUSION_FIT_FROM_FS = 2000.0
 
 
 def read_table(path):
@@ -125,6 +152,20 @@ def rms_about_line(t, y):
     return float(np.std(y - np.polyval(np.polyfit(t, y, 1), t)))
 
 
+def diffusion_coefficient(t, msd, origins, molecules):
+    """D in 1e-9 m^2/s from the slope of msd(t) (A^2), fitted from
+    DIFFUSION_FIT_FROM_FS to the last lag with at least 10 origins and
+    half the molecules of the first lag; NaN if fewer than 3 lags."""
+    ok = np.isfinite(msd) & (origins >= 10) & (molecules >= 0.5 * molecules[0])
+    last = np.nonzero(~ok)[0]
+    end = last[0] if len(last) else len(t)
+    use = np.arange(end)[t[:end] >= DIFFUSION_FIT_FROM_FS]
+    if len(use) < 3:
+        return float("nan")
+    slope = np.polyfit(t[use], msd[use], 1)[0]  # A^2 / fs = 1e-5 m^2/s
+    return float(slope / 6 * 1e4)
+
+
 def bond_residual(box, r, a):
     """max | |r_patch - r_core| / a - 1 |: the first half of the sites are the cores."""
     n = len(r) // 2
@@ -135,8 +176,10 @@ def bond_residual(box, r, a):
 
 def run_row(d):
     """One run directory reduced to its numbers (NaN where an output is
-    missing), and e_E against time (ps)."""
+    missing; the bond-length histogram as (r_A, density) under "histogram"),
+    and e_E against time (ps)."""
     row = dict.fromkeys(COLUMNS, float("nan"))
+    row["histogram"] = None
     stdout = (d / "stdout.txt").read_text() if (d / "stdout.txt").exists() else ""
     m = re.search(r"^status\s*:\s*(\w+)", stdout, re.MULTILINE)
     row["status"] = m.group(1) if m else "missing"
@@ -182,6 +225,7 @@ def run_row(d):
         h = read_table(d / "cluster_bond_lengths.production.csv")
         if h["bonds"].sum() > 0:
             row["bond_A"] = float((h["r_A"] * h["bonds"]).sum() / h["bonds"].sum())
+            row["histogram"] = (h["r_A"], h["probability_density_per_A"])
         ev = read_table(d / "cluster_events.production.csv")
         row["assoc"] = ev["associations"][0]
         row["dissoc"] = ev["dissociations"][0]
@@ -193,6 +237,12 @@ def run_row(d):
         fc = read_table(d / "cluster_fraction_correlation.production.csv")
         zero = np.nonzero(fc["dimer_fraction_correlation"] <= 0.0)[0]
         row["tau_relax_fs"] = fc["relaxation_time_fs"][zero[0] if len(zero) else -1]
+        if (d / "cluster_diffusion.production.csv").exists():
+            df = read_table(d / "cluster_diffusion.production.csv")
+            for col, state in (("D_mono", "monomer"), ("D_dimer", "dimer")):
+                row[col] = diffusion_coefficient(
+                    df["time_fs"], df[f"stable_msd_{state}_A2"], df["correlations"], df[f"stable_{state}s"]
+                )
     return row, (t_ps, t_ps * 1e3 / tau, e_rel)
 
 
@@ -213,33 +263,31 @@ def fmt(mean, sem):
 
 
 def write_energy_files(root, series):
-    """energy/energy_N<n>_dt<dt>fs.dat: per ensemble the replica mean and
-    standard error of e_E, on the times all completed replicas share."""
+    """energy/energy_N<n>_<series>.dat: the replica mean and standard error
+    of e_E, on the times all completed replicas of the series share."""
     out = root / "energy"
     out.mkdir(exist_ok=True)
-    for n, dt in sorted({(k[0], k[2]) for k in series}):
-        ensembles = sorted(e for (nn, e, dd) in series if (nn, dd) == (n, dt))
-        length = min(len(c[0]) for e in ensembles for c in series[(n, e, dt)])
-        first = series[(n, ensembles[0], dt)][0]
-        cols, head = [first[0][:length], first[1][:length]], ["time_ps", "time_tau"]
-        for e in ensembles:
-            y = np.array([c[2][:length] for c in series[(n, e, dt)]])
-            sem = y.std(axis=0, ddof=1) / np.sqrt(len(y)) if len(y) > 1 else np.zeros(length)
-            cols += [y.mean(axis=0), sem]
-            head += [f"{e}_eE", f"{e}_eE_sem"]
-        header = f"N = {n}, dt = {dt} fs: e_E = (E(t) - E(0)) / (N epsilon), mean over the completed replicas\n" + " ".join(head)
-        np.savetxt(out / f"energy_N{n}_dt{dt}fs.dat", np.column_stack(cols), fmt="%.6g", header=header)
+    for (n, name, dt), curves in sorted(series.items()):
+        length = min(len(c[0]) for c in curves)
+        y = np.array([c[2][:length] for c in curves])
+        sem = y.std(axis=0, ddof=1) / np.sqrt(len(y)) if len(y) > 1 else np.zeros(length)
+        cols = [curves[0][0][:length], curves[0][1][:length], y.mean(axis=0), sem]
+        header = (
+            f"N = {n}, {name}, dt = {dt} fs: e_E = (E(t) - E(0)) / (N epsilon), mean over the "
+            f"{len(curves)} completed replicas\ntime_ps time_tau eE eE_sem"
+        )
+        np.savetxt(out / f"energy_N{n}_{name}.dat", np.column_stack(cols), fmt="%.6g", header=header)
 
 
 def print_table(summary, columns):
-    head = ["N", "ens", "dt_fs", "dt*", "done", *columns]
+    head = ["N", "series", "dt_fs", "dt*", "done", *columns]
     lines = [head]
     for s in summary:
         done = f"{s['completed']}/{s['runs']}"
         if s["unstable"]:
             done += f", {s['unstable']} unstable (t* {s['unstable_t_tau']:.3g})"
         lines.append(
-            [str(s["N"]), s["ensemble"], f"{s['dt_fs']:g}", f"{s['dt_star']:.3g}", done]
+            [str(s["N"]), s["series"], f"{s['dt_fs']:.6g}", f"{s['dt_star']:.3g}", done]
             + [fmt(s[f"{c}_mean"], s[f"{c}_sem"]) for c in columns]
         )
     widths = [max(len(line[i]) for line in lines) for i in range(len(head))]
@@ -247,11 +295,95 @@ def print_table(summary, columns):
         print("  ".join(x.rjust(w) for x, w in zip(line, widths)))
 
 
+def compare(n, name, a, sa, c, sc, note=""):
+    """One row of the time-step control: mainA (a +- sa) against control (c +- sc)."""
+    d = c - a
+    se = math.sqrt(sa**2 + sc**2) if np.isfinite(sa) and np.isfinite(sc) else float("nan")
+    z = d / se if se > 0 else float("nan")
+    agree = ("yes" if abs(z) <= 2 else "no") if np.isfinite(z) else "-"
+    return {
+        "N": n,
+        "observable": name,
+        "main": a,
+        "main_sem": sa,
+        "control": c,
+        "control_sem": sc,
+        "difference": d,
+        "combined_sem": se,
+        "z": z,
+        "agree": agree,
+        "note": note,
+    }
+
+
+def histogram_stats(rows):
+    """Bins, and per bin the replica mean and standard error of the bond-length density."""
+    hs = [r["histogram"] for r in rows if r["histogram"] is not None]
+    if not hs:
+        return None
+    y = np.array([h[1] for h in hs])
+    sem = y.std(axis=0, ddof=1) / np.sqrt(len(y)) if len(y) > 1 else np.full(y.shape[1], np.nan)
+    return hs[0][0], y.mean(axis=0), sem
+
+
+def control_table(runs):
+    """The time-step control per size: the completed control runs against
+    the completed mainA runs, the same window of production."""
+    out = []
+    main_series, control_series = CONTROL_PAIR
+    for n in sorted({r["N"] for r in runs}):
+        done = {s: [r for r in runs if r["N"] == n and r["series"] == s and r["status"] == "completed"] for s in CONTROL_PAIR}
+        if not done[main_series] or not done[control_series]:
+            continue
+        for col in CONTROL:
+            (a, sa), (c, sc) = (mean_sem([r[col] for r in done[s]]) for s in CONTROL_PAIR)
+            out.append(compare(n, col, a, sa, c, sc))
+        ha, hc = histogram_stats(done[main_series]), histogram_stats(done[control_series])
+        if ha is not None and hc is not None and len(ha[0]) == len(hc[0]):
+            r, (ma, sa), (mc, sc) = ha[0], ha[1:], hc[1:]
+            diff = np.abs(mc - ma)
+            se = np.sqrt(sa**2 + sc**2)
+            k = int(np.argmax(diff))
+            populated = (ma > 0) | (mc > 0)
+            over = int(np.sum(populated & (diff > 2 * se)))
+            note = f"density (1/A) at r = {r[k]:.3f} A; {over} of {int(populated.sum())} populated bins over 2 combined SE"
+            row = compare(n, "bond_histogram_max_abs_diff", ma[k], sa[k], mc[k], sc[k], note)
+            row["difference"], row["z"] = abs(row["difference"]), abs(row["z"])
+            out.append(row)
+    return out
+
+
+def print_control(rows):
+    print(
+        "\nTime-step control: control (half the step) against mainA, production 0-300 tau;"
+        " z = difference / combined standard error, agree = |z| <= 2"
+    )
+    head = ["N", "observable", "mainA", "control", "difference", "z", "agree", "note"]
+    lines = [head]
+    for r in rows:
+        z = f"{r['z']:.2f}" if np.isfinite(r["z"]) else "-"
+        lines.append(
+            [
+                str(r["N"]),
+                r["observable"],
+                fmt(r["main"], r["main_sem"]),
+                fmt(r["control"], r["control_sem"]),
+                fmt(r["difference"], r["combined_sem"]),
+                z,
+                r["agree"],
+                r["note"],
+            ]
+        )
+    widths = [max(len(line[i]) for line in lines) for i in range(len(head))]
+    for line in lines:
+        print("  ".join(x.rjust(w) for x, w in zip(line, widths)).rstrip())
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     root = Path(sys.argv[1])
-    pattern = re.compile(r"(nve|nvt)\w*_r(\d+)")
+    pattern = re.compile(r"(\w+?)_r(\d+)")
 
     runs, series = [], {}
     for d in sorted(root.glob("N*/*/")):
@@ -260,34 +392,34 @@ def main():
             continue
         inp = json.loads((d / "input.json").read_text())
         dt = inp["MolecularDynamics"]["TimeStep"]
-        key = (int(d.parent.name[1:]), m.group(1).upper(), dt)
-        row = {"N": key[0], "ensemble": key[1], "dt_fs": dt, "dt_star": dt / units(inp)[-1], "replica": int(m.group(2))}
+        key = (int(d.parent.name[1:]), m.group(1), dt)
+        row = {"N": key[0], "series": key[1], "dt_fs": dt, "dt_star": dt / units(inp)[-1], "replica": int(m.group(2))}
         try:
             numbers, energy = run_row(d)
             row.update(numbers)
             if row["status"] == "completed":
                 series.setdefault(key, []).append(energy)
         except (OSError, ValueError, KeyError, IndexError, StopIteration) as err:
-            row.update(dict.fromkeys(COLUMNS, float("nan")), status=f"unreadable ({err})")
+            row.update(dict.fromkeys(COLUMNS, float("nan")), histogram=None, status=f"unreadable ({err})")
         runs.append(row)
     if not runs:
         sys.exit(f"collect.py: no run directories under {root}")
 
-    keys = ["N", "ensemble", "dt_fs", "dt_star", "replica", "status", *COLUMNS]
+    keys = ["N", "series", "dt_fs", "dt_star", "replica", "status", *COLUMNS]
     with open(root / "runs.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=keys)
+        w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
         w.writeheader()
         w.writerows(runs)
 
     # Groups: the completed replicas; the failed ones are unstable.
     groups = {}
     for r in runs:
-        groups.setdefault((r["N"], r["ensemble"], r["dt_fs"]), []).append(r)
+        groups.setdefault((r["N"], r["series"], r["dt_fs"]), []).append(r)
     summary = []
     for (n, ens, dt), rs in sorted(groups.items()):
         done = [r for r in rs if r["status"] == "completed"]
         failed = [r for r in rs if r["status"] == "failed"]
-        out = {"N": n, "ensemble": ens, "dt_fs": dt, "dt_star": rs[0]["dt_star"]}
+        out = {"N": n, "series": ens, "dt_fs": dt, "dt_star": rs[0]["dt_star"]}
         out.update(completed=len(done), runs=len(rs), unstable=len(failed))
         out["unstable_t_tau"] = float(np.mean([r["t_tau"] for r in failed])) if failed else float("nan")
         for col in COLUMNS:
@@ -304,10 +436,18 @@ def main():
     print_table(summary, INTEGRATION[1:])
     print("\nClusters")
     print_table(summary, PRINTED_CLUSTERS)
-    print(f"\nwritten: {root / 'runs.csv'}, {root / 'summary.csv'}, {root / 'energy'}/")
+    control = control_table(runs)
+    if control:
+        with open(root / "control.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(control[0]))
+            w.writeheader()
+            w.writerows(control)
+        print_control(control)
+    written = f"{root / 'runs.csv'}, {root / 'summary.csv'}, {root / 'energy'}/"
+    print("\nwritten: " + written + (f", {root / 'control.csv'}" if control else ""))
     for r in runs:
         if r["status"] not in ("completed", "failed"):
-            print(f"not finished: N{r['N']}/{r['ensemble'].lower()}_r{r['replica']:02d}: {r['status']}")
+            print(f"not finished: N{r['N']}/{r['series']}_r{r['replica']:02d}: {r['status']}")
 
 
 if __name__ == "__main__":

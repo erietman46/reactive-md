@@ -25,7 +25,11 @@ MC_BIN="$RUNS_ROOT/bin/mc"
 # Empty = the code's own default, half the mass on each site.
 PATCH_MASS_AMU="2.913844"
 
-# The production time step in fs of tasks 8 and 11.
-# PLACEHOLDER: set it from the result of task 7 (the largest step that
-# passes the dense-fluid test, see runs/README.md), then submit task 8.
-PRODUCTION_TIME_STEP_FS=0.5
+# The production time step of tasks 8 and 11 in reduced units,
+# dt* = dt / tau, tau = sigma sqrt(m / epsilon) = 1712.2047 fs for NO2.
+# The generators convert it to fs from the model in md/template.json.
+# Chosen from task 7 (runs/README.md, section 2): dt* = 1.25e-4 =
+# 0.21402558 fs. The control of task 8 runs at half of it, 6.25e-5 =
+# 0.10701279 fs.
+PRODUCTION_TIME_STEP_REDUCED=1.25e-4
+CONTROL_TIME_STEP_REDUCED=6.25e-5

@@ -2,9 +2,10 @@
 # One MD run per array task, on one core. The binary is serial (no
 # threads), so Slurm packs 48 of these tasks on a node.
 #
-#     sbatch --array=0-39 run.slurm <size dir>     (submit.sh does this)
+#     sbatch --array=0-39 run.slurm <size dir> [tasks file]   (submit.sh does this)
 #
-# Array task k runs the run directory on line k+1 of <size dir>/tasks.txt.
+# Array task k runs the run directory on line k+1 of the tasks file in
+# <size dir> (default tasks.txt).
 # A run whose time step blows up ends with status "failed" (exit code 1,
 # Slurm state FAILED) and all its tables; the other tasks carry on.
 #SBATCH --job-name=no2-md
@@ -19,7 +20,8 @@ set -euo pipefail
 
 size_dir=$1
 mc=${MC_BIN:?submit with submit.sh, which exports MC_BIN}
-name=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$size_dir/tasks.txt")
+tasks=${2:-tasks.txt}
+name=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$size_dir/$tasks")
 cd "$size_dir/$name"
 
 if grep -qs "status *: completed" stdout.txt; then

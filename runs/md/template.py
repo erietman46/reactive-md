@@ -10,6 +10,7 @@ half of the mass on each site.
 """
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -27,6 +28,13 @@ def load_template():
         comp["Sites"]["PatchMass"] = float(patch)
         comp["Sites"].pop("CoreMass", None)
     return d
+
+
+def tau_fs(d):
+    """tau = sigma sqrt(m / epsilon) in fs of the (first) component of an input."""
+    comp = d["Components"][0]
+    p = comp["ForceField"]["Parameters"]
+    return p["Sigma"] * 1e-10 * math.sqrt(comp["Mass"] * 1.66053906660e-27 / (p["Epsilon"] * 1.380649e-23)) * 1e15
 
 
 def site_masses(d):

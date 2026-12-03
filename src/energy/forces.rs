@@ -14,6 +14,7 @@
 //! coordination list), its energy to `etotal` and its virial as
 //! `vcoord`.
 
+use crate::md::Tensor;
 use crate::neighbors::{ListKind, VerletList, WalkLevel, WalkMode, walk_pairs};
 use crate::potentials::{Kernels, dispatch_kernels};
 use crate::system::{Fixed, System, fixed_displacement, norm2};
@@ -135,6 +136,39 @@ impl System {
             });
         });
         (vir, upot)
+    }
+
+    /// The virial tensor of the pairs, `W = sum_{i<j} r_ij ⊗ f_ij` in
+    /// Kelvin, over the pair walk ([`WalkMode::Auto`]: fresh lists, as
+    /// after a force pass). With `f_ij = c r_ij` it is symmetric and its
+    /// trace is the pair virial (`c r^2`) of [`System::etot`], without
+    /// the tail; the force pass keeps the scalar only, so this is a
+    /// second pass over the pairs. Pair potentials only: the
+    /// coordination penalty of a Kick potential is a many-body term with
+    /// no pair decomposition here.
+    pub fn pair_virial_tensor(&self) -> Tensor {
+        let mut virial = Tensor::default();
+        let s = self.particles.spacing();
+        dispatch_kernels!(&self.pair_potentials, |kernel_of| {
+            walk_pairs!(
+                self,
+                WalkMode::Auto,
+                ListKind::Pair,
+                1.0,
+                |_i, _j, pi, pj| {
+                    let r_vec = fixed_displacement(pi.fixed(), pj.fixed(), s);
+                    // Each kernel tests its own cut-off (c = 0 beyond it).
+                    let (c, _, _) =
+                        kernel_of(pi.species(), pj.species()).forces_virial_energy(norm2(r_vec));
+                    for (row, &ra) in virial.iter_mut().zip(&r_vec) {
+                        for (w, &rb) in row.iter_mut().zip(&r_vec) {
+                            *w += c * ra * rb;
+                        }
+                    }
+                }
+            );
+        });
+        virial
     }
 }
 

@@ -340,7 +340,13 @@ pub struct SamplingInput {
     /// Onsager coefficients of box 1 with the order-n algorithm (the
     /// `diffusion` table); molecular dynamics without `Nemd` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diffusion: Option<DiffusionInput>,
+    pub diffusion: Option<OrderNInput>,
+    /// The shear viscosity of box 1 from the Helfand moments of the
+    /// pressure tensor with the order-n algorithm (the `viscosity`
+    /// table); molecular dynamics without `Nemd` and without a Kick
+    /// potential only. Every sample takes a pass over the pairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viscosity: Option<OrderNInput>,
     /// The monomers and dimers of a Kick potential in every box (the
     /// `kick_states` table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,12 +492,14 @@ impl KickStatesInput {
     }
 }
 
-/// The order-n diffusion sampler.
+/// An order-n sampler of time correlations: `Diffusion` or
+/// `Viscosity`.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct DiffusionInput {
+pub struct OrderNInput {
     /// One sample every this many cycles (time steps) of each stage:
-    /// the shortest lag. Default 1.
+    /// the shortest lag (`Viscosity`: also the step of the time
+    /// integral of the pressure tensor). Default 1.
     #[serde(default = "one")]
     pub frequency: usize,
     /// The blocks of the order-n algorithm: the longest lag is
@@ -1378,6 +1386,7 @@ impl SimulationInput {
                 sampling.density_histogram.map(|w| w.frequency),
             ),
             ("Diffusion", sampling.diffusion.map(|d| d.frequency)),
+            ("Viscosity", sampling.viscosity.map(|v| v.frequency)),
             (
                 "KickStates",
                 sampling.kick_states.as_ref().map(|k| k.frequency),
@@ -1407,17 +1416,35 @@ impl SimulationInput {
             if sampling.kick_states.as_ref().is_some_and(|k| k.diffusion) {
                 return Err(format!("Error KickStates.Diffusion !!! {why}"));
             }
-        }
-        if let Some(diffusion) = sampling.diffusion {
-            if !self.is_md() {
-                return Err("Error Diffusion !!! Needs molecular dynamics".to_string());
+            if sampling.viscosity.is_some() {
+                return Err(
+                    "Error Viscosity !!! Not with Nemd: the Einstein relation needs the equilibrium fluctuations of the stress, which the imposed flux drives away"
+                        .to_string(),
+                );
             }
-            at_least("Diffusion.OrderNBlocks", diffusion.order_n_blocks, 1)?;
+        }
+        for (key, order_n) in [
+            ("Diffusion", sampling.diffusion),
+            ("Viscosity", sampling.viscosity),
+        ] {
+            let Some(order_n) = order_n else {
+                continue;
+            };
+            if !self.is_md() {
+                return Err(format!("Error {key} !!! Needs molecular dynamics"));
+            }
+            at_least(&format!("{key}.OrderNBlocks"), order_n.order_n_blocks, 1)?;
             at_least(
-                "Diffusion.OrderNBlockElements",
-                diffusion.order_n_block_elements,
+                &format!("{key}.OrderNBlockElements"),
+                order_n.order_n_block_elements,
                 2,
             )?;
+        }
+        if sampling.viscosity.is_some() && self.components.iter().any(|c| c.force_field.is_kick()) {
+            return Err(
+                "Error Viscosity !!! Not with a Kick potential: its coordination penalty has no virial tensor"
+                    .to_string(),
+            );
         }
         if sampling.radial_long.is_some() && kind.has_volume_moves() {
             return Err(format!(

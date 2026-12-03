@@ -1,8 +1,10 @@
 //! The kinetic quantities of a box in molecular dynamics: the kinetic
 //! energy, its degrees of freedom, the instantaneous temperature and
-//! the pressure of the velocities; for the point particles of a
-//! [`System`] and for the rigid molecules of a [`MoleculeStore`].
+//! the pressure of the velocities and its tensor; for the point
+//! particles of a [`System`] and for the rigid molecules of a
+//! [`MoleculeStore`].
 
+use super::anchor_forces::{Tensor, add_outer};
 use super::molecules::MoleculeStore;
 use crate::system::System;
 use crate::units;
@@ -50,6 +52,46 @@ impl System {
     /// virial term `W / (3 V)`.
     pub fn md_pressure(&self) -> f64 {
         (2.0 * self.kinetic_energy() + self.virial()) / (3.0 * self.box_.volume())
+    }
+
+    /// The kinetic tensor `sum_i m v_i ⊗ v_i` in Kelvin (twice the
+    /// kinetic energy in its trace).
+    pub fn kinetic_tensor(&self) -> Tensor {
+        let mut tensor = Tensor::default();
+        for p in self.particles.iter() {
+            let v = p.velocity();
+            let momentum = v.map(|x| x * p.mass() * units::AMU_A2_PER_FS2_IN_K);
+            add_outer(&mut tensor, momentum, v);
+        }
+        tensor
+    }
+
+    /// The pressure tensor in Kelvin / Angstrom^3 of the velocities,
+    /// `(sum_i m v_i ⊗ v_i + W) / V` with `W` the virial tensor of the
+    /// pairs ([`System::pair_virial_tensor`]) and the tail virial, which
+    /// is isotropic, on the diagonal: a third of its trace is
+    /// [`System::md_pressure`]. It takes a pass over the pairs.
+    ///
+    /// # Panics
+    ///
+    /// With the coordination penalty of a Kick potential, whose virial
+    /// has no tensor (validation keeps the samplers of the tensor away
+    /// from Kick runs).
+    pub fn md_pressure_tensor(&self) -> Tensor {
+        assert!(
+            self.coordination.is_none(),
+            "the coordination penalty has no virial tensor"
+        );
+        let kinetic = self.kinetic_tensor();
+        let pairs = self.pair_virial_tensor();
+        let (tail, _) = self.tail_total();
+        let volume = self.box_.volume();
+        std::array::from_fn(|a| {
+            std::array::from_fn(|b| {
+                let isotropic = if a == b { tail / 3.0 } else { 0.0 };
+                (kinetic[a][b] + pairs[a][b] + isotropic) / volume
+            })
+        })
     }
 }
 
@@ -118,9 +160,10 @@ impl MoleculeStore {
 
 #[cfg(test)]
 mod tests {
+    use crate::md::anchor_forces::{Tensor, add_outer, trace};
     use crate::md::molecule_testing::lattice_gas;
     use crate::md::molecules::add_scaled;
-    use crate::system::testing::{ensemble, lj};
+    use crate::system::testing::{argon, assert_close, ensemble, lj, with_tail};
     use crate::units;
 
     #[test]
@@ -133,6 +176,58 @@ mod tests {
         // The kinetic term of the pressure is 2 Ekin / (3 V).
         let kinetic = sys.md_pressure() - sys.virial() / (3.0 * sys.box_.volume());
         assert!((kinetic - 2.0 * sys.kinetic_energy() / (3.0 * 512.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_pair_virial_tensor_of_a_cluster_is_the_sum_of_position_times_force() {
+        // Five argon atoms well inside a 30 A box: no pair crosses a
+        // face, so `sum_{i<j} r_ij ⊗ f_ij = sum_i x_i ⊗ f_i`, the
+        // off-diagonal terms included; its trace is the scalar virial.
+        let mut s = ensemble(&[argon()], &[&[5]], 30.0, 87.3, 1);
+        let sys = &mut s.systems[0];
+        let cluster = [
+            [15.0, 15.0, 15.0],
+            [18.6, 15.4, 14.1],
+            [14.2, 18.9, 15.8],
+            [16.1, 14.3, 18.7],
+            [12.4, 13.1, 13.6],
+        ];
+        for (i, x) in cluster.into_iter().enumerate() {
+            sys.particles.get_mut(i).set_position(x);
+        }
+        sys.compute_forces();
+        let mut expected = Tensor::default();
+        for (x, f) in cluster.iter().zip(sys.particles.forces()) {
+            add_outer(&mut expected, *x, *f);
+        }
+        let virial = sys.pair_virial_tensor();
+        for a in 0..3 {
+            for b in 0..3 {
+                assert_close(virial[a][b], expected[a][b], 1e-9, &format!("W[{a}][{b}]"));
+                assert_close(virial[a][b], virial[b][a], 1e-12, "symmetric");
+            }
+        }
+        assert!(virial[0][1].abs() > 1.0, "a shear virial to test");
+        assert_close(trace(&virial), sys.vtotal, 1e-9, "trace");
+    }
+
+    #[test]
+    fn a_third_of_the_trace_of_the_pressure_tensor_is_the_pressure() {
+        // Liquid argon with tail corrections and Boltzmann velocities.
+        let mut s = ensemble(&[with_tail(argon())], &[&[108]], 17.6, 87.3, 7);
+        s.init_velocities();
+        let sys = &mut s.systems[0];
+        assert!(sys.has_tail());
+        sys.compute_forces();
+        let tensor = sys.md_pressure_tensor();
+        assert_close(trace(&tensor) / 3.0, sys.md_pressure(), 1e-10, "pressure");
+        let kinetic = sys.kinetic_tensor();
+        assert_close(
+            trace(&kinetic),
+            2.0 * sys.kinetic_energy(),
+            1e-10,
+            "kinetic",
+        );
     }
 
     #[test]

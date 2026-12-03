@@ -20,6 +20,9 @@
 //! degrees of freedom and its translational (`3 N - 3`) and rotational
 //! (`2 N`) parts. `pressure_Pa` is the molecular pressure, the
 //! Green-Kubo one; `site_pressure_Pa` agrees with it on average.
+//! `Sampling.Viscosity` correlates the Helfand moments of the molecular
+//! pressure tensor (`crate::sampling::emd::viscosity`), the `viscosity`
+//! table of each stage.
 //!
 //! **The start.** A fresh run places the cores uniformly in the box, at
 //! least [`MIN_CORE_DISTANCE`] sigma apart, with uniform orientations,
@@ -51,6 +54,7 @@ use crate::md::{AnchorForces, MolecularPressure, MoleculeStore, SiteModel};
 use crate::neighbors::MD_SKIN;
 use crate::potentials::Anchor;
 use crate::random::Generator;
+use crate::sampling::Viscosity;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::units;
 use hdf5_pure::AttrValue;
@@ -262,6 +266,11 @@ impl Molecular {
         self.potential_energy + self.store.kinetic_energy() + self.thermostat_removed
     }
 
+    /// The pressure tensors of the current state.
+    fn pressure(&self) -> MolecularPressure {
+        MolecularPressure::of(&self.store, &self.forces.virials(&self.store))
+    }
+
     /// The values of [`QUANTITIES`] of the current state.
     pub fn quantities(&self) -> [f64; QUANTITIES.len()] {
         let store = &self.store;
@@ -462,6 +471,46 @@ impl StageAverages {
     }
 }
 
+/// The `viscosity` table of a stage (`Sampling.Viscosity`): the
+/// Helfand moments of the molecular pressure tensor `P_mol`, taken every
+/// `Frequency`-th cycle of the stage.
+struct StageViscosity {
+    frequency: usize,
+    sampler: Viscosity,
+}
+
+impl StageViscosity {
+    /// The sampler of a stage of `cycles` time steps of `dt` fs in the
+    /// box of `store`; none without `Sampling.Viscosity` or when the
+    /// stage is shorter than its frequency.
+    fn new(input: &SimulationInput, store: &MoleculeStore, dt: f64, cycles: usize) -> Option<Self> {
+        let order_n = input.sampling.viscosity.filter(|v| v.frequency <= cycles)?;
+        let volume = store.length().iter().product();
+        Some(StageViscosity {
+            frequency: order_n.frequency,
+            sampler: Viscosity::new(
+                volume,
+                order_n.order_n_blocks,
+                order_n.order_n_block_elements,
+                dt * order_n.frequency as f64,
+            ),
+        })
+    }
+
+    /// Sample `state` if cycle `cycle` of the stage is due.
+    fn sample(&mut self, cycle: usize, state: &Molecular) {
+        if cycle.is_multiple_of(self.frequency) {
+            self.sampler
+                .add(&state.pressure().molecular, state.store.temperature());
+        }
+    }
+
+    /// The table, once the stage sampled.
+    fn table(&self) -> Option<Table> {
+        (self.sampler.samples() > 0).then(|| self.sampler.table())
+    }
+}
+
 /// The restart point of a failed run: the molecules and the thermostat
 /// energy after the last trajectory cycle (every observed cycle without
 /// a trajectory), the start before the first.
@@ -480,6 +529,7 @@ struct MolecularRun<'a> {
     /// The conserved energy of the start, for the blow-up check.
     conserved: f64,
     averages: [StageAverages; 2],
+    viscosity: [Option<StageViscosity>; 2],
     block: report::BlockAverages,
     clock: std::time::Instant,
     checkpoint: Checkpoint,
@@ -559,6 +609,9 @@ impl MolecularRun<'_> {
         let (dt, thermostat) = self.stage_settings(stage);
         self.state.step(dt, thermostat);
         self.state.check_finite(cycle);
+        if let Some(viscosity) = &mut self.viscosity[stage_index(stage)] {
+            viscosity.sample(stage_cycle, &self.state);
+        }
         let (samples_output, samples_path) = match stage {
             Stage::Equilibration => (
                 input.output.equilibration_samples.as_ref(),
@@ -675,13 +728,16 @@ impl MolecularRun<'_> {
         let equilibration_cycles = input.number_of_equilibration_cycles;
         let (_, stage_cycle) = stage(input, completed);
         let seconds = self.clock.elapsed().as_secs_f64();
-        let tables: Vec<(String, Table)> = [Stage::Equilibration, Stage::Production]
-            .into_iter()
-            .filter_map(|s| {
-                let table = self.averages[stage_index(s)].table()?;
-                Some((s.path("averages"), table))
-            })
-            .collect();
+        let mut tables: Vec<(String, Table)> = Vec::new();
+        for s in [Stage::Equilibration, Stage::Production] {
+            let k = stage_index(s);
+            if let Some(table) = self.averages[k].table() {
+                tables.push((s.path("averages"), table));
+            }
+            if let Some(table) = self.viscosity[k].as_ref().and_then(StageViscosity::table) {
+                tables.push((s.path("viscosity"), table));
+            }
+        }
         let state = &self.state;
         self.output.finish(state, &tables, end);
         write_final_coordinates(state, &input.output.final_coordinate_file);
@@ -803,6 +859,20 @@ pub fn run(
         averages: [
             StageAverages::new(frequency, equilibration_cycles),
             StageAverages::new(frequency, input.number_of_cycles),
+        ],
+        viscosity: [
+            StageViscosity::new(
+                input,
+                &state.store,
+                input.md().equilibration_dt(),
+                equilibration_cycles,
+            ),
+            StageViscosity::new(
+                input,
+                &state.store,
+                input.md().time_step,
+                input.number_of_cycles,
+            ),
         ],
         block: report::BlockAverages::of_names(
             BLOCK_QUANTITIES

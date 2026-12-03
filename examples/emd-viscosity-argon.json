@@ -1,0 +1,40 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "The shear viscosity of the Lennard-Jones fluid near its triple point (T* = 0.722, rho* = 0.8442: argon at 86.5 K) from the equilibrium fluctuations of the pressure tensor: NVE molecular dynamics after an SVR equilibration, the Helfand moments of the five shear stresses sampled every 2 time steps of 5 fs (order-n, 6 blocks of 10 elements: lags from 10 fs to the 2 ns of the production)",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 86.5,
+  "NumberOfCycles": 400000,
+  "NumberOfEquilibrationCycles": 20000,
+  "MolecularDynamics": {
+    "TimeStep": 5.0,
+    "EquilibrationThermostat": { "TimeConstant": 500.0 }
+  },
+  "Output": {
+    "PrintFrequency": 20000,
+    "EquilibrationSamples": { "Frequency": 100 },
+    "ProductionSamples": { "Frequency": 100 }
+  },
+  "Sampling": {
+    "Viscosity": { "Frequency": 2, "OrderNBlocks": 6, "OrderNBlockElements": 10 }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [28.598, 28.598, 28.598]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "Ar",
+      "Mass": 39.948,
+      "CreateNumberOfMolecules": 500,
+      "ForceField": {
+        "Potential": "LennardJones",
+        "Parameters": {
+          "Epsilon": 119.8,
+          "Sigma": 3.405,
+          "Cutoff": 8.5
+        }
+      }
+    }
+  ]
+}

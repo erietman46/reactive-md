@@ -258,34 +258,6 @@
         "CreateNumberOfMolecules"
       ]
     },
-    "DiffusionInput": {
-      "description": "The order-n diffusion sampler.",
-      "type": "object",
-      "properties": {
-        "Frequency": {
-          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag. Default 1.",
-          "type": "integer",
-          "format": "uint",
-          "default": 1,
-          "minimum": 0
-        },
-        "OrderNBlockElements": {
-          "description": "The elements of every order-n block (at least 2). Default 10.",
-          "type": "integer",
-          "format": "uint",
-          "default": 10,
-          "minimum": 0
-        },
-        "OrderNBlocks": {
-          "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
-          "type": "integer",
-          "format": "uint",
-          "default": 10,
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
     "EhexInput": {
       "description": "The eHEX heat exchange.",
       "type": "object",
@@ -752,6 +724,34 @@
       },
       "additionalProperties": false
     },
+    "OrderNInput": {
+      "description": "An order-n sampler of time correlations: `Diffusion` or\n`Viscosity`.",
+      "type": "object",
+      "properties": {
+        "Frequency": {
+          "description": "One sample every this many cycles (time steps) of each stage:\nthe shortest lag (`Viscosity`: also the step of the time\nintegral of the pressure tensor). Default 1.",
+          "type": "integer",
+          "format": "uint",
+          "default": 1,
+          "minimum": 0
+        },
+        "OrderNBlockElements": {
+          "description": "The elements of every order-n block (at least 2). Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        },
+        "OrderNBlocks": {
+          "description": "The blocks of the order-n algorithm: the longest lag is\n`OrderNBlockElements^OrderNBlocks` samples. Default 10.",
+          "type": "integer",
+          "format": "uint",
+          "default": 10,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "OutputFormat": {
       "description": "Where the tabular outputs go: CSV files, `output.h5`, or both.",
       "oneOf": [
@@ -1099,7 +1099,7 @@
           "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only.",
           "anyOf": [
             {
-              "$ref": "#/$defs/DiffusionInput"
+              "$ref": "#/$defs/OrderNInput"
             },
             {
               "type": "null"
@@ -1133,6 +1133,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Viscosity": {
+          "description": "The shear viscosity of box 1 from the Helfand moments of the\npressure tensor with the order-n algorithm (the `viscosity`\ntable); molecular dynamics without `Nemd` and without a Kick\npotential only. Every sample takes a pass over the pairs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderNInput"
             },
             {
               "type": "null"

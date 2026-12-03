@@ -8,7 +8,7 @@
 //! block of `Sampling`, default every cycle), `tables` at the end - a
 //! `mean` and a `std` row per box (averages, Widom: the block averages
 //! of [`blocks`]), one row per bin (histograms) or one per time lag
-//! (diffusion). The equilibration and the production
+//! (diffusion, viscosity). The equilibration and the production
 //! each sample on their own, written as `<name>.equilibration.csv` and
 //! `<name>.production.csv` (the `<stage>/<name>` groups of `output.h5`).
 //!
@@ -19,6 +19,7 @@
 //! | [`Radial`]         | `Radial`, `RadialLong` | `radial`, `radial_long` | `sample_radial.f` |
 //! | [`DensityHistogram`] | `DensityHistogram` | `density_histogram` | `sample.f` |
 //! | [`Diffusion`]      | `Diffusion` (`OrderNBlocks`, `OrderNBlockElements`) | `diffusion` | OCTP `fix ordern` |
+//! | [`Viscosity`]      | `Viscosity` (`OrderNBlocks`, `OrderNBlockElements`) | `viscosity` | RASPA |
 //! | [`KickStates`]     | `KickStates` (Kick potentials) | `kick_states` | lionanalysis |
 //!
 //! [`nemd`] is reverse non-equilibrium molecular dynamics (`Nemd`): it
@@ -36,7 +37,7 @@ pub mod radial;
 pub mod widom;
 
 pub use averages::Averages;
-pub use emd::Diffusion;
+pub use emd::{Diffusion, Viscosity};
 pub use kick::KickStates;
 pub use mc::DensityHistogram;
 pub use radial::{Radial, RadialRange};
@@ -103,8 +104,8 @@ impl Samplers {
     ///
     /// # Panics
     ///
-    /// On a diffusion sampler without the `MolecularDynamics` block
-    /// (validation rejects it).
+    /// On a diffusion or viscosity sampler without the
+    /// `MolecularDynamics` block (validation rejects it).
     pub fn new(input: &SimulationInput, ens: &Ensemble, stage: Stage, cycles: usize) -> Samplers {
         let mut samplers: Vec<Every<Box<dyn Sampler>>> = Vec::new();
         let sampling = &input.sampling;
@@ -144,6 +145,16 @@ impl Samplers {
                     diffusion.order_n_blocks,
                     diffusion.order_n_block_elements,
                     dt() * diffusion.frequency as f64,
+                ))
+            });
+        }
+        if let Some(viscosity) = sampling.viscosity {
+            add(Some(viscosity.frequency), &|| {
+                Box::new(Viscosity::new(
+                    ens.systems[0].box_.volume(),
+                    viscosity.order_n_blocks,
+                    viscosity.order_n_block_elements,
+                    dt() * viscosity.frequency as f64,
                 ))
             });
         }

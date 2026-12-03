@@ -112,6 +112,7 @@ fn a_minimal_input_takes_every_default() {
             && sampling.radial_long.is_none()
             && sampling.density_histogram.is_none()
             && sampling.diffusion.is_none()
+            && sampling.viscosity.is_none()
     );
     assert_eq!(input.output.final_coordinate_file, "coordnew.xyz");
     // An empty block switches an output on with its defaults.
@@ -299,6 +300,22 @@ fn every_check_names_its_key() {
         (
             r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Diffusion": { "OrderNBlockElements": 1 } } }"#,
             "Error Diffusion.OrderNBlockElements !!!",
+        ),
+        (
+            r#"{ "Sampling": { "Viscosity": {} } }"#,
+            "Error Viscosity !!! Needs molecular dynamics",
+        ),
+        (
+            r#"{ "Sampling": { "Viscosity": { "Frequency": 0 } } }"#,
+            "Error Viscosity.Frequency !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Viscosity": { "OrderNBlocks": 0 } } }"#,
+            "Error Viscosity.OrderNBlocks !!!",
+        ),
+        (
+            r#"{ "SimulationType": "MolecularDynamics", "MolecularDynamics": { "TimeStep": 1.0 }, "Sampling": { "Viscosity": { "OrderNBlockElements": 1 } } }"#,
+            "Error Viscosity.OrderNBlockElements !!!",
         ),
         (
             r#"{ "Output": { "EquilibrationSamples": { "Frequency": 0 } } }"#,
@@ -1098,6 +1115,42 @@ fn diffusion_is_refused_with_nemd() {
     expect_error(
         &input.to_string(),
         "Error KickStates.Diffusion !!! Not with Nemd",
+    );
+}
+
+#[test]
+fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
+    // Point particles of a pair potential and rigid molecules take it,
+    // with its defaults; NEMD and the Kick potentials do not.
+    let viscosity = r#"{ "Sampling": { "Viscosity": {} } }"#;
+    assert_eq!(
+        settings(&md_with(viscosity)).input.sampling.viscosity,
+        Some(OrderNInput {
+            frequency: 1,
+            order_n_blocks: 10,
+            order_n_block_elements: 10
+        })
+    );
+    settings(&no2_with(MD, NO2_SITES, viscosity));
+    let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
+    expect_error(
+        &with(&md_with(nemd), viscosity),
+        "Error Viscosity !!! Not with Nemd",
+    );
+    let mut kick: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/kick-morse.json")).unwrap();
+    let patch = serde_json::json!({
+        "SimulationType": "MolecularDynamics", "Ensemble": "NVE",
+        "MolecularDynamics": { "TimeStep": 1.0 },
+        "Systems": [ { "BoxLengths": kick["Systems"][0]["BoxLengths"] } ],
+        "Sampling": { "Viscosity": {} }
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        kick[key] = value.clone();
+    }
+    expect_error(
+        &kick.to_string(),
+        "Error Viscosity !!! Not with a Kick potential",
     );
 }
 

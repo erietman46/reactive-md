@@ -109,6 +109,39 @@ fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
 }
 
 #[test]
+fn rigid_molecules_sample_the_viscosity_of_their_molecular_pressure() {
+    // A short NVT run with the viscosity every 2 steps of 1 fs: the
+    // table of each stage, its lags (2 fs to 200 fs and 400 fs) and a
+    // Helfand moment that grows with the lag, a positive running
+    // viscosity of a plausible size for a dense gas.
+    let mut md = nvt(400);
+    merge(
+        &mut md,
+        &json!({ "NumberOfEquilibrationCycles": 40,
+            "Sampling": { "Viscosity": { "Frequency": 2, "OrderNBlocks": 2, "OrderNBlockElements": 10 } } }),
+    );
+    let r = run("molecules_viscosity", &md);
+    let (header, rows) = r.csv("viscosity.production.csv");
+    assert_eq!(
+        header,
+        [
+            "time_fs",
+            "correlations",
+            "einstein_mPa_s_fs",
+            "viscosity_mPa_s"
+        ]
+    );
+    let times: Vec<f64> = rows.iter().map(|row| row[0]).collect();
+    let mut expected: Vec<f64> = (1..=10).map(|k| 2.0 * f64::from(k)).collect();
+    expected.extend((2..=10).map(|k| 20.0 * f64::from(k)));
+    assert_eq!(times, expected);
+    assert!(rows.windows(2).all(|w| w[1][2] > w[0][2]), "{rows:?}");
+    let eta = rows.last().unwrap()[3];
+    assert!(eta > 1e-4 && eta < 1.0, "running viscosity {eta} mPa s");
+    assert!(r.exists("viscosity.equilibration.csv"));
+}
+
+#[test]
 fn a_chained_molecular_run_continues_one_long_run() {
     // NVT: 200 time steps in one run, or 100 and 100 more from its
     // output.h5. The restart carries the cores with their images, the

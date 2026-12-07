@@ -50,9 +50,9 @@ def clusters(run_dir, meta):
     n = meta["n"]
     volume = n / meta["rho"]  # sigma^3
     nm, nd = f["clusters_of_1"], f["clusters_of_2"]
-    big = f["clusters_of_3"] + f["clusters_of_4"] + f["clusters_of_5_or_more"]
+    big = sum(v for k, v in f.items() if k.startswith("clusters_of_") and k not in ("clusters_of_1", "clusters_of_2"))
     kn = nd * volume / nm ** 2 if nm > 0 else float("nan")
-    out = {"fd": 2 * nd / n, "nm": nm, "nd": nd, "n3": f["clusters_of_3"], "n3plus": big, "kn": kn,
+    out = {"fd": 2 * nd / n, "nm": nm, "nd": nd, "n3": f.get("clusters_of_3", float("nan")), "n3plus": big, "kn": kn,
            "lnkp": ln_kp(kn, meta["temperature_K"]) if math.isfinite(kn) else float("nan"),
            "bond_A": f.get("mean_bond_length_A", float("nan"))}
     chem = a.text_table(run_dir / "cluster_chemical_bonds.production.csv")

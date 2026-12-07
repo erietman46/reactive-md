@@ -248,3 +248,40 @@ def steps_for(ps, dt):
 
 def isclose(a, b):
     return math.isclose(a, b, rel_tol=1e-12)
+
+
+# The equilibrated start states of the MD campaigns (tasks 11-13): NVT
+# Monte Carlo with AVBMC brings the composition (the dimer fraction) to
+# equilibrium far faster than MD from a random start, whose NO2 bonds
+# form only over nanoseconds. The MD of a task restarts from the final
+# state (`output.h5`, velocities drawn at the temperature), equilibrates
+# with SVR (NVT) and then runs NVE.
+
+
+def state_run(model, rho, n, seed):
+    return f"{model['name']}/rho{rho:g}/n{n}/s{seed}"
+
+
+def write_states(name, points, root=None, test=False, cycles=100_000, eq_cycles=100_000):
+    """Campaign `name` of the Monte Carlo start states: `points` is a list
+    of (model, rho, n, seed)."""
+    camp = Campaign(name, root, test)
+    for model, rho, n, seed in points:
+        cyc, eq = shrink(cycles, test, 200), shrink(eq_cycles, test, 100)
+        inp = mc_input(model, n, rho, cyc, eq, seed=1000 + seed, sample_every=10)
+        add_clusters(inp, model, 10)
+        inp["Description"] += " (the equilibrated start state of the MD of " + name.split("-")[0] + ")"
+        camp.add(state_run(model, rho, n, seed), inp,
+                 {**model_meta(model), "rho": rho, "n": n, "seed": seed, "method": "mc",
+                  "temperature_K": temperature_k(model)},
+                 mc_hours(n, cyc + eq, rho))
+    camp.write()
+    return camp
+
+
+def state_file(name, model, rho, n, seed, root=None, test=False):
+    """The output.h5 of a start state; exits when it is missing (not --test)."""
+    path = Path(root or runs_root()) / name / state_run(model, rho, n, seed) / "output.h5"
+    if not test and not path.exists():
+        sys.exit(f"{path} is missing: run the states stage first ({name})")
+    return str(path)

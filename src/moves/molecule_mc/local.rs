@@ -62,7 +62,7 @@ impl MoleculeMc {
         let mut axis = [0.0; 3];
         axis[select_int(rng, 3)] = 1.0;
         let angle = (2.0 * uniform(rng) - 1.0) * self.rotation.max_step;
-        let a = store.model(i).bond_length;
+        let a = store.model(i).rod_length;
         let bond = rotated(store.bonds()[i], axis, angle, a);
         let trial = turned_about_centre_of_mass(store, i, bond);
         let accepted = self.try_move(store, rng, i, trial, 1.0);
@@ -77,7 +77,7 @@ impl MoleculeMc {
             return;
         }
         let i = select_int(rng, store.len());
-        let a = store.model(i).bond_length;
+        let a = store.model(i).rod_length;
         let bond = random_orientation(rng).map(|x| a * x);
         let trial = turned_about_centre_of_mass(store, i, bond);
         let accepted = self.try_move(store, rng, i, trial, 1.0);
@@ -85,18 +85,12 @@ impl MoleculeMc {
     }
 }
 
-/// Molecule `i` of `store` with the bond vector `bond` in place of its
-/// own `d`, its centre of mass kept: the core moves by `(m_p / m) (d -
-/// bond)`.
+/// Molecule `i` of `store` with the rod vector `bond` in place of its
+/// own, its centre of mass kept: the centre (the COM) stays where it is.
 fn turned_about_centre_of_mass(store: &MoleculeStore, i: usize, bond: [f64; 3]) -> Trial {
-    let model = store.model(i);
-    let patch_fraction = model.patch_mass / model.mass();
-    let old = store.bonds()[i];
-    let shift = std::array::from_fn(|k| patch_fraction * (old[k] - bond[k]));
-    let (core, crossings) = store.displaced_core(i, shift);
     Trial {
-        core,
-        crossings,
+        core: store.cores()[i],
+        crossings: [0; 3],
         bond,
     }
 }
@@ -143,7 +137,7 @@ mod tests {
         let mut store = random_store(30, 15.0, 9);
         let mut mc = no2_mc(&store, 300.0);
         let mut rng = random(4);
-        let a = store.model(0).bond_length;
+        let a = store.model(0).rod_length;
         let centres: Vec<_> = (0..store.len())
             .map(|i| store.centre_of_mass_unwrapped(i))
             .collect();
@@ -197,7 +191,7 @@ mod tests {
         let bins = 20;
         for (turn, stride, what) in moves {
             let mut store = MoleculeStore::new([12.0; 3], vec![no2()]);
-            let a = no2().bond_length;
+            let a = no2().rod_length;
             store.push([6.0; 3], [a, 0.0, 0.0], 0);
             let mut mc = no2_mc(&store, 300.0);
             mc.rotation.max_step = 1.0;

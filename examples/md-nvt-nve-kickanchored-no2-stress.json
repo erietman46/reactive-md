@@ -1,0 +1,91 @@
+{
+  "SimulationType": "MolecularDynamics",
+  "Description": "KickAnchored rods, model no2 (NO2 baseline (KickAnchored KickQuintic double well, Table 1)): 256 molecules at rho* = 0.4, T = 300.0 K; 20.0 ps of SVR (NVT) equilibration, then 20.0 ps of NVE, dt = 1.0 fs (dt* = 0.000584)",
+  "Ensemble": "NVE",
+  "ExternalTemperature": 300.0,
+  "NumberOfEquilibrationCycles": 20000,
+  "NumberOfCycles": 20000,
+  "MolecularDynamics": {
+    "TimeStep": 1.0,
+    "EquilibrationThermostat": {
+      "TimeConstant": 100.0
+    }
+  },
+  "Output": {
+    "PrintFrequency": 1000,
+    "EquilibrationSamples": {
+      "Frequency": 10
+    },
+    "ProductionSamples": {
+      "Frequency": 10
+    }
+  },
+  "Sampling": {
+    "Averages": {
+      "Frequency": 10
+    },
+    "Clusters": {
+      "Frequency": 10,
+      "BondCutoff": 2.72071,
+      "Lifetime": true,
+      "FractionCorrelation": true
+    },
+    "Diffusion": {
+      "Frequency": 10,
+      "OrderNBlocks": 5,
+      "OrderNBlockElements": 10
+    },
+    "VelocityAutocorrelation": {
+      "Frequency": 2,
+      "MaxLag": 5000,
+      "OriginInterval": 50
+    },
+    "Viscosity": {
+      "Frequency": 2,
+      "OrderNBlocks": 5,
+      "OrderNBlockElements": 10
+    },
+    "ThermalConductivity": {
+      "Frequency": 2,
+      "OrderNBlocks": 5,
+      "OrderNBlockElements": 10
+    },
+    "StressTensor": {
+      "Frequency": 10
+    }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [
+        32.118312,
+        32.118312,
+        32.118312
+      ]
+    }
+  ],
+  "Components": [
+    {
+      "Name": "N",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 256,
+      "Sites": {
+        "HalfLength": 0.93175
+      },
+      "ForceField": {
+        "Potential": "KickAnchored",
+        "Tail": "ShiftedForce",
+        "Parameters": {
+          "Sigma": 3.727,
+          "Epsilon": 262.17,
+          "AnchorOffset": 0.10651766,
+          "BondDepth": 7388.160336,
+          "BondLength": 2.40339322,
+          "BarrierLength": 2.77609322,
+          "BarrierEnergy": -194.897178,
+          "Cutoff": 9.3175
+        }
+      }
+    }
+  ],
+  "RandomSeed": 7
+}

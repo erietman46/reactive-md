@@ -55,17 +55,19 @@
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
 //! ```
 //!
-//! A run of rigid molecules (`crate::simulation::molecular`) writes the
-//! molecules of its box as the particles of a state (the cores: their
-//! positions, images and velocities) with the bond vectors `bond_x_A
-//! bond_y_A bond_z_A` and the patch velocities `patch_vx_A_per_fs
-//! patch_vy_A_per_fs patch_vz_A_per_fs` beside them, and on
+//! A run of rigid two-bead rods (`crate::simulation::molecular`) writes
+//! the molecules of its box as the particles of a state (the centres =
+//! COMs: their positions, images and COM velocities) with the rod
+//! vectors `D = A - B` (`bond_x_A bond_y_A bond_z_A`) and the relative
+//! bead velocities `u = v_A - v_B` (`relative_vx_A_per_fs
+//! relative_vy_A_per_fs relative_vz_A_per_fs`) beside them, and on
 //! `final_state/box1` the `thermostat_removed_K` alone. Its Monte Carlo
 //! run (`crate::simulation::molecular_mc`) writes neither velocities nor
 //! the thermostat energy, and on `final_state/box1` the
 //! `translation_max_step_A` and `rotation_max_step_rad`. Its trajectory
-//! frames and final coordinates hold two sites per molecule, the cores
-//! and then the patches (named `X`), each at its own image.
+//! frames and final coordinates hold two sites per molecule, the beads
+//! `B` (named after the component) and then the beads `A` (named `X`),
+//! each at its own image.
 //!
 //! The final state is the state a restart reads back (`RestartFile`:
 //! `output.h5`).
@@ -105,13 +107,14 @@ const STAGES: [Stage; 2] = [Stage::Equilibration, Stage::Production];
 pub(crate) const POSITIONS: [&str; 3] = ["x_A", "y_A", "z_A"];
 pub(crate) const IMAGES: [&str; 3] = ["image_x", "image_y", "image_z"];
 pub(crate) const VELOCITIES: [&str; 3] = ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"];
-/// The per-molecule datasets a state of rigid molecules adds to those
-/// of its cores: the bond vectors `d = p - r` and the patch velocities.
+/// The per-molecule datasets a state of rigid rods adds to those of its
+/// centres (positions, images, COM velocities): the rod vectors
+/// `D = A - B` and the relative bead velocities `u = v_A - v_B`.
 pub(crate) const BONDS: [&str; 3] = ["bond_x_A", "bond_y_A", "bond_z_A"];
-pub(crate) const PATCH_VELOCITIES: [&str; 3] = [
-    "patch_vx_A_per_fs",
-    "patch_vy_A_per_fs",
-    "patch_vz_A_per_fs",
+pub(crate) const RELATIVE_VELOCITIES: [&str; 3] = [
+    "relative_vx_A_per_fs",
+    "relative_vy_A_per_fs",
+    "relative_vz_A_per_fs",
 ];
 
 /// A new buffered file at `path`.

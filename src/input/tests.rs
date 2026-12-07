@@ -1163,16 +1163,15 @@ fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
     );
 }
 
-/// The rigid NO2 molecule: `CorePatchDistance` 0.325 x 3.727 A.
-const NO2_SITES: &str = r#"{ "CorePatchDistance": 1.211275 }"#;
+/// The rigid NO2 rod: `HalfLength` 0.25 x 3.727 A.
+const NO2_SITES: &str = r#"{ "HalfLength": 0.93175 }"#;
 
-/// The NO2 baseline of the Anchor potential in Angstrom and Kelvin
-/// (`AnchorParams::no2_baseline`), its `a` the `CorePatchDistance` of
-/// [`NO2_SITES`].
-const NO2_ANCHOR: &str = r#"{ "Potential": "Anchor", "Parameters": {
-    "Sigma": 3.727, "Epsilon": 262.17, "BondedSize": 2.2011662, "BondDepth": 7072.03575,
-    "SizeSwitchLower": 0.020114619, "SizeSwitchUpper": 2.04985,
-    "DepthSwitchLower": 0.020114619, "DepthSwitchUpper": 0.270434847, "Cutoff": 9.3175 } }"#;
+/// The NO2 baseline of the KickAnchored potential in Angstrom and Kelvin
+/// (`KickAnchoredParams::no2_baseline`).
+const NO2_ANCHOR: &str = r#"{ "Potential": "KickAnchored", "Parameters": {
+    "Sigma": 3.727, "Epsilon": 262.17, "AnchorOffset": 0.10651766, "BondDepth": 7388.160336,
+    "BondLength": 2.40339322, "BarrierLength": 2.77609322, "BarrierEnergy": -194.897178,
+    "Cutoff": 9.3175 } }"#;
 
 /// `base` with its component made a rigid NO2 molecule of 46.0055 amu
 /// with `sites` (a JSON object) and the [`NO2_ANCHOR`] potential in a
@@ -1192,23 +1191,13 @@ fn rigid_molecules_take_their_sites_and_split_the_mass() {
     assert!(s.components.is_empty(), "no point particles");
     let model = molecules.sites;
     assert_eq!(molecules.name, "LJ");
-    assert_eq!(model.bond_length, 1.211_275);
-    // The patch distance of the potential is the CorePatchDistance.
-    assert_eq!(molecules.potential.a(), 1.211_275);
+    // Half the Mass on each bead, 2 HalfLength apart.
+    assert_eq!(model.rod_length, 2.0 * 0.93175);
+    assert_eq!(model.bead_mass, 23.00275);
+    assert_eq!(molecules.potential.anchor_offset(), 0.106_517_66);
     assert_eq!(molecules.potential.cutoff(), 9.3175);
-    assert_eq!((model.core_mass, model.patch_mass), (23.00275, 23.00275));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert_eq!(
-        record["Components"][0]["Sites"]["CorePatchDistance"],
-        1.211_275
-    );
-    // One site mass given: the other is the rest of the Mass.
-    let uneven = r#"{ "CorePatchDistance": 1.211275, "CoreMass": 14.0067 }"#;
-    let model = settings(&no2_with(MD, uneven, "{}"))
-        .molecules
-        .unwrap()
-        .sites;
-    assert!((model.patch_mass - 31.9988).abs() < 1e-9);
+    assert_eq!(record["Components"][0]["Sites"]["HalfLength"], 0.93175);
     // Point particles have none.
     assert_eq!(settings(MD).molecules, None);
 }
@@ -1288,24 +1277,12 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
             "Error Sites !!! Rigid molecules need a single component".to_string(),
         ),
         (
-            no2_with(MD, r#"{ "CorePatchDistance": 0.0 }"#, "{}"),
-            "Error Sites.CorePatchDistance !!! Must be positive".to_string(),
+            no2_with(MD, r#"{ "HalfLength": 0.0 }"#, "{}"),
+            "Error Sites.HalfLength !!! Must be positive".to_string(),
         ),
         (
-            no2_with(
-                MD,
-                r#"{ "CorePatchDistance": 1.2, "CoreMass": 50.0 }"#,
-                "{}",
-            ),
-            "Error Sites.PatchMass !!! Must be positive".to_string(),
-        ),
-        (
-            no2_with(
-                MD,
-                r#"{ "CorePatchDistance": 1.2, "CoreMass": 20.0, "PatchMass": 20.0 }"#,
-                "{}",
-            ),
-            "Error Sites !!! CoreMass 20 + PatchMass 20 amu is not the Mass 46.0055 amu"
+            no2_with(MD, r#"{ "HalfLength": 0.1 }"#, "{}"),
+            "Error Sites.HalfLength !!! The AnchorOffset 0.10651766 A must lie inside the rod"
                 .to_string(),
         ),
     ] {
@@ -1328,7 +1305,7 @@ fn rigid_molecules_run_monte_carlo_with_their_moves() {
     // concentration the run uses.
     let avbmc = system.avbmc.unwrap();
     assert_eq!((avbmc.in_probability, avbmc.out_probability), (0.5, 1.0));
-    assert!((avbmc.bonded_radius.unwrap() - 0.7 * 3.727).abs() < 1e-12);
+    assert!((avbmc.bonded_radius.unwrap() - 0.73 * 3.727).abs() < 1e-12);
     assert_eq!(avbmc.concentration, Some(100.0));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(record["Systems"][0]["AVBMC"]["Concentration"], 100.0);
@@ -1398,30 +1375,34 @@ fn rigid_molecules_need_a_valid_anchor_potential() {
     for (text, needle) in [
         (
             anchor(r#"{ "Potential": "LennardJones" }"#),
-            "Error ForceField !!! Rigid molecules (Sites) need the Anchor potential, not LennardJones",
+            "Error ForceField !!! Rigid molecules (Sites) need the KickAnchored potential, not LennardJones",
         ),
         (
             anchor(r#"{ "Parameters": { "BondDepth": null } }"#),
             "BondDepth",
         ),
         (
-            anchor(r#"{ "Parameters": { "BondedSize": -1.0 } }"#),
-            "BondedSize",
+            anchor(r#"{ "Parameters": { "BondLength": -1.0 } }"#),
+            "BondLength",
         ),
         (
-            anchor(r#"{ "Parameters": { "SizeSwitchLower": 3.0 } }"#),
-            "Error ForceField !!! Need 0 <= SizeSwitchLower < SizeSwitchUpper",
+            anchor(r#"{ "Parameters": { "BarrierLength": 2.0 } }"#),
+            "Error KickAnchored !!! Need bond_length < barrier_length",
+        ),
+        (
+            anchor(r#"{ "Parameters": { "BarrierEnergy": -1000.0 } }"#),
+            "Error KickAnchored !!! The barrier_energy -1000 must exceed the KickQuintic bound",
         ),
         (
             anchor(r#"{ "Parameters": { "Cutoff": 4.0 } }"#),
-            "Error ForceField !!! The Anchor Cutoff 4 A must lie beyond",
+            "Error KickAnchored !!! The cutoff 4 must lie beyond",
         ),
         (anchor(r#"{ "Parameters": { "Cutoff": 12.0 } }"#), "twice"),
     ] {
         expect_error(&text, needle);
     }
-    // The tail is the Anchor's alone, and point particles cannot take
-    // the Anchor potential.
+    // The tail is the KickAnchored's alone, and point particles cannot take
+    // the KickAnchored potential.
     expect_error(
         &md_with(
             r#"{ "Components": [ { "ForceField": { "Potential": "LennardJones", "Tail": "Shifted" } } ] }"#,
@@ -1433,7 +1414,7 @@ fn rigid_molecules_need_a_valid_anchor_potential() {
             MD,
             &format!(r#"{{ "Components": [ {{ "ForceField": {NO2_ANCHOR} }} ] }}"#),
         ),
-        "Error ForceField !!! Anchor is the pair potential of rigid molecules: its component needs Sites",
+        "Error ForceField !!! KickAnchored is the pair potential of rigid molecules: its component needs Sites",
     );
     // The tail is recorded, its default filled in.
     let s = settings(&anchor(r#"{ "Tail": "Truncated" }"#));

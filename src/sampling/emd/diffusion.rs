@@ -192,7 +192,7 @@ mod tests {
     use crate::md::molecule_testing::cubic_gas;
     use crate::md::{AnchorForces, MoleculeStore, SiteForces};
     use crate::neighbors::MD_SKIN;
-    use crate::potentials::Anchor;
+    use crate::potentials::KickAnchored;
     use crate::sampling::VelocityAutocorrelation;
     use crate::sampling::clusters::sites::MoleculeCores;
     use crate::system::testing::{argon, assert_close, ensemble, xenon};
@@ -297,7 +297,7 @@ mod tests {
         // 20 A through a 12 A box), and the velocity autocorrelation is
         // <|V|^2> at every lag.
         let mut store = cubic_gas(2, 12.0, 300.0, 4);
-        let forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+        let forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
         let mut free = |_: &MoleculeStore, _: &mut SiteForces| 0.0;
         store.compute_site_forces(&mut free);
         let n = store.len();

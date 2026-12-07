@@ -145,7 +145,7 @@ input_enum! {
         /// Morse.
         Morse = "Morse",
         /// The core + patch pair of the rigid molecules (`Sites`).
-        Anchor = "Anchor",
+        KickAnchored = "KickAnchored",
     }
 }
 

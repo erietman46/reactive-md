@@ -12,25 +12,27 @@
 //! | `LennardJones` | `Epsilon`, `Sigma`, `Cutoff` (optional: 1 K, 1 A, 2.5 A) |
 //! | `WangFrenkel`  | `Epsilon`, `Sigma`, `Cutoff` (as above; `Cutoff` > `Sigma`) |
 //! | `Morse`        | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta`, `Cutoff` (> `BondDistance`) |
-//! | `Anchor`       | `Sigma`, `Epsilon`, `BondedSize`, `BondDepth`, `SizeSwitchLower`, `SizeSwitchUpper`, `DepthSwitchLower`, `DepthSwitchUpper`, `Cutoff` (beyond `2 a + max(SizeSwitchUpper, DepthSwitchUpper)`) |
+//! | `KickAnchored` | `Sigma`, `Epsilon`, `AnchorOffset`, `BondDepth`, `BondLength`, `BarrierLength`, `BarrierEnergy`, `Cutoff` (beyond `2^(1/6) Sigma`) |
 //!
 //! A parameter the potential does not take is an error. Units: energies
 //! in Kelvin, distances in Angstrom, `BondBeta` in 1/Angstrom.
 //!
-//! `Anchor` is the pair potential of the rigid two-site molecules
-//! (`crate::potentials::anchor`), and only theirs: its component needs
-//! `Sites`, and `Sites` need it. Its patch distance `a` is the
-//! `Sites.CorePatchDistance` of the component, the one source of the
-//! molecule's geometry ([`ForceFieldInput::to_anchor`]); `Sigma` and
-//! `Epsilon` are the Lennard-Jones pair of separated patches,
-//! `BondedSize` and `BondDepth` (`k0` and `delta`) the pair of met
-//! patches, and the size and the depth switch from one to the other
-//! between their `Lower` and `Upper` patch distances. Next to
-//! `Parameters`, the optional `Tail` (`ShiftedForce`, the default,
-//! `Shifted` or `Truncated`) treats the cut-off.
+//! `KickAnchored` is the pair potential of the rigid two-bead rods
+//! (`crate::potentials::kick_anchored`), and only theirs: its component
+//! needs `Sites`, and `Sites` need it ([`ForceFieldInput::to_anchor`]).
+//! `Sigma` and `Epsilon` are the Lennard-Jones pair of the rod centres,
+//! `AnchorOffset` the distance `d` of the anchor from the centre, and
+//! `BondDepth`, `BondLength`, `BarrierLength`, `BarrierEnergy` the
+//! on-axis KickQuintic double well (`delta`, `r_b`, `r_h`, `E_h`; `E_h`
+//! must exceed the bound `E_h^min`). The rod's half length `l` is
+//! `Sites.HalfLength` (mechanics only). Next to `Parameters`, the
+//! optional `Tail` (`ShiftedForce`, the default, `Shifted` or
+//! `Truncated`) treats the cut-off of the centre distance.
 
 use super::enums::PotentialKind;
-use crate::potentials::{Anchor, AnchorParams, AnchorTail, ForceField, Morse, WangFrenkel};
+use crate::potentials::{
+    AnchorTail, ForceField, KickAnchored, KickAnchoredParams, Morse, WangFrenkel,
+};
 use serde::{Deserialize, Serialize};
 
 /// The pair potential of a component and its parameters.
@@ -42,7 +44,7 @@ pub struct ForceFieldInput {
     /// Its parameters (see the table of the module docs).
     #[serde(default)]
     pub parameters: Parameters,
-    /// Anchor: the treatment of the pair at the cut-off (default
+    /// KickAnchored: the treatment of the pair at the cut-off (default
     /// `ShiftedForce`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<AnchorTail>,
@@ -76,36 +78,31 @@ pub struct Parameters {
     /// Morse: the position of the minimum in Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_distance: Option<f64>,
-    /// Anchor: the depth `delta` in Kelvin of the pair when the patches
-    /// meet.
+    /// KickAnchored: the depth `delta` in Kelvin of the on-axis bond
+    /// minimum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_depth: Option<f64>,
     /// Morse: the width in 1/Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_beta: Option<f64>,
-    /// Anchor: the size `k0` in Angstrom of the pair when the patches
-    /// meet.
+    /// KickAnchored: the anchor offset `d` in Angstrom of the anchor from
+    /// the rod centre.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bonded_size: Option<f64>,
-    /// Anchor: the patch distance in Angstrom where the size switch from
-    /// `BondedSize` to `Sigma` starts.
+    pub anchor_offset: Option<f64>,
+    /// KickAnchored: the on-axis bond minimum `r_b` in Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size_switch_lower: Option<f64>,
-    /// Anchor: the patch distance in Angstrom where the size switch ends.
+    pub bond_length: Option<f64>,
+    /// KickAnchored: the on-axis barrier node `r_h` in Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size_switch_upper: Option<f64>,
-    /// Anchor: the patch distance in Angstrom where the depth switch from
-    /// `BondDepth` to `Epsilon` starts.
+    pub barrier_length: Option<f64>,
+    /// KickAnchored: the energy `E_h` in Kelvin of the barrier node.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub depth_switch_lower: Option<f64>,
-    /// Anchor: the patch distance in Angstrom where the depth switch ends.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub depth_switch_upper: Option<f64>,
+    pub barrier_energy: Option<f64>,
 }
 
 impl Parameters {
     /// The parameters by input name.
-    fn named(&self) -> [(&'static str, Option<f64>); 11] {
+    fn named(&self) -> [(&'static str, Option<f64>); 10] {
         [
             ("Epsilon", self.epsilon),
             ("Sigma", self.sigma),
@@ -113,11 +110,10 @@ impl Parameters {
             ("BondDistance", self.bond_distance),
             ("BondDepth", self.bond_depth),
             ("BondBeta", self.bond_beta),
-            ("BondedSize", self.bonded_size),
-            ("SizeSwitchLower", self.size_switch_lower),
-            ("SizeSwitchUpper", self.size_switch_upper),
-            ("DepthSwitchLower", self.depth_switch_lower),
-            ("DepthSwitchUpper", self.depth_switch_upper),
+            ("AnchorOffset", self.anchor_offset),
+            ("BondLength", self.bond_length),
+            ("BarrierLength", self.barrier_length),
+            ("BarrierEnergy", self.barrier_energy),
         ]
     }
 }
@@ -158,27 +154,26 @@ impl ForceFieldInput {
                 &["Epsilon", "Sigma", "Cutoff"]
             }
             PotentialKind::Morse => &["Epsilon", "BondDistance", "BondBeta", "Cutoff"],
-            PotentialKind::Anchor => &[
+            PotentialKind::KickAnchored => &[
                 "Sigma",
                 "Epsilon",
-                "BondedSize",
+                "AnchorOffset",
                 "BondDepth",
-                "SizeSwitchLower",
-                "SizeSwitchUpper",
-                "DepthSwitchLower",
-                "DepthSwitchUpper",
+                "BondLength",
+                "BarrierLength",
+                "BarrierEnergy",
                 "Cutoff",
             ],
         }
     }
 
     /// Check what the input gives against what the potential takes: a
-    /// `Tail` only for Anchor, only the parameters of the potential, each
+    /// `Tail` only for KickAnchored, only the parameters of the potential, each
     /// a finite number.
     fn check_given(&self) -> Result<(), String> {
-        if self.tail.is_some() && self.potential != PotentialKind::Anchor {
+        if self.tail.is_some() && self.potential != PotentialKind::KickAnchored {
             return Err(format!(
-                "Error ForceField !!! {} is no Anchor potential and does not take Tail",
+                "Error ForceField !!! {} is no KickAnchored potential and does not take Tail",
                 self.potential
             ));
         }
@@ -217,7 +212,7 @@ impl ForceFieldInput {
     ///
     /// `Error ForceField !!! ...`: a parameter the potential does not
     /// take, a missing one, a non-finite or non-positive value, or the
-    /// Anchor potential, which is not one of point particles
+    /// KickAnchored potential, which is not one of point particles
     /// ([`ForceFieldInput::to_anchor`]).
     pub fn to_force_field(&self) -> Result<ForceField, String> {
         let p = &self.parameters;
@@ -249,73 +244,52 @@ impl ForceFieldInput {
                 check_morse(&morse)?;
                 Ok(ForceField::Morse(morse))
             }
-            PotentialKind::Anchor => Err(
-                "Error ForceField !!! Anchor is the pair potential of rigid molecules: its component needs Sites"
+            PotentialKind::KickAnchored => Err(
+                "Error ForceField !!! KickAnchored is the pair potential of rigid molecules: its component needs Sites"
                     .to_string(),
             ),
         }
     }
 
-    /// The anchor kernel of rigid molecules whose patch sits
-    /// `patch_distance` Angstrom from the core: the
-    /// `Sites.CorePatchDistance` of the component, the one source of the
-    /// patch distance `a`. The `Tail` is `ShiftedForce` unless given.
+    /// The KickAnchored kernel of the rigid rods. The `Tail` is
+    /// `ShiftedForce` unless given.
     ///
     /// # Errors
     ///
-    /// `Error ForceField !!! ...`: another potential, a parameter Anchor
-    /// does not take, a missing one, a non-finite or non-positive value,
-    /// a switch whose `Lower` end is negative or not below its `Upper`
-    /// end, or a `Cutoff` not beyond `2 a + max(SizeSwitchUpper,
-    /// DepthSwitchUpper)`, where the patches stop acting; `Error Anchor
-    /// !!! ...` for a patch distance that is not positive (see
-    /// `Anchor::new`).
-    pub fn to_anchor(&self, patch_distance: f64) -> Result<Anchor, String> {
-        if self.potential != PotentialKind::Anchor {
+    /// `Error ForceField !!! ...`: another potential, a parameter
+    /// KickAnchored does not take, a missing one, a non-finite value or a
+    /// non-positive `Sigma`, `Epsilon`, `AnchorOffset`, `BondDepth` or
+    /// `BondLength`; `Error KickAnchored !!! ...` for the checks of
+    /// `KickAnchored::new` (the order of the nodes, the KickQuintic bound
+    /// of `BarrierEnergy`, a `Cutoff` beyond `2^(1/6) Sigma`).
+    pub fn to_anchor(&self) -> Result<KickAnchored, String> {
+        if self.potential != PotentialKind::KickAnchored {
             return Err(format!(
-                "Error ForceField !!! Rigid molecules (Sites) need the Anchor potential, not {}",
+                "Error ForceField !!! Rigid molecules (Sites) need the KickAnchored potential, not {}",
                 self.potential
             ));
         }
         self.check_given()?;
         let p = &self.parameters;
-        let params = AnchorParams {
+        let params = KickAnchoredParams {
             sigma: self.required("Sigma", p.sigma)?,
             epsilon: self.required("Epsilon", p.epsilon)?,
-            a: patch_distance,
-            k0: self.required("BondedSize", p.bonded_size)?,
-            delta: self.required("BondDepth", p.bond_depth)?,
-            s_lo: self.required("SizeSwitchLower", p.size_switch_lower)?,
-            s_hi: self.required("SizeSwitchUpper", p.size_switch_upper)?,
-            z_lo: self.required("DepthSwitchLower", p.depth_switch_lower)?,
-            z_hi: self.required("DepthSwitchUpper", p.depth_switch_upper)?,
+            anchor_offset: self.required("AnchorOffset", p.anchor_offset)?,
+            bond_depth: self.required("BondDepth", p.bond_depth)?,
+            bond_length: self.required("BondLength", p.bond_length)?,
+            barrier_length: self.required("BarrierLength", p.barrier_length)?,
+            barrier_energy: self.required("BarrierEnergy", p.barrier_energy)?,
             cutoff: self.required("Cutoff", p.cutoff)?,
             tail: self.tail.unwrap_or_default(),
         };
         check_positive(&[
             ("Sigma", params.sigma),
             ("Epsilon", params.epsilon),
-            ("BondedSize", params.k0),
-            ("BondDepth", params.delta),
+            ("AnchorOffset", params.anchor_offset),
+            ("BondDepth", params.bond_depth),
+            ("BondLength", params.bond_length),
         ])?;
-        for (switch, lower, upper) in [
-            ("Size", params.s_lo, params.s_hi),
-            ("Depth", params.z_lo, params.z_hi),
-        ] {
-            if lower < 0.0 || lower >= upper {
-                return Err(format!(
-                    "Error ForceField !!! Need 0 <= {switch}SwitchLower < {switch}SwitchUpper, not {lower} and {upper}"
-                ));
-            }
-        }
-        let plain = params.plain_lj_distance();
-        if params.cutoff <= plain {
-            return Err(format!(
-                "Error ForceField !!! The Anchor Cutoff {} A must lie beyond 2 CorePatchDistance + max(SizeSwitchUpper, DepthSwitchUpper) = {plain} A, where the patches stop acting",
-                params.cutoff
-            ));
-        }
-        Anchor::new(params)
+        KickAnchored::new(params)
     }
 
     /// This input with every optional parameter filled in from `ff` (its
@@ -393,7 +367,7 @@ mod tests {
         assert!(error(r#"{ "Potential": "Morse", "Parameters": { "Epsilon": 1.0, "BondDistance": 3.8, "BondBeta": 1.6, "Cutoff": 3.0 } }"#).contains("Cutoff must be larger than BondDistance"));
         assert!(
             error(r#"{ "Potential": "LennardJones", "Tail": "Shifted" }"#)
-                .contains("LennardJones is no Anchor potential and does not take Tail")
+                .contains("LennardJones is no KickAnchored potential and does not take Tail")
         );
         // Unknown names and potentials fail when the file is read.
         assert!(

@@ -1,5 +1,5 @@
 //! The run of rigid molecules: one component with `Sites` and the
-//! `Anchor` potential (`Settings::molecules`) in NVE or NVT molecular
+//! `KickAnchored` potential (`Settings::molecules`) in NVE or NVT molecular
 //! dynamics. Every molecule is two massive sites, its core and its
 //! patch, moved by Newton's law under the site forces of the anchor
 //! potential (`crate::md::AnchorForces`) and held at the bond length by
@@ -64,14 +64,14 @@ use super::status::{RunEnd, RunStatus, Stop};
 use super::{CycleRun, Stage, resume_random_stream, run_cycles, stage};
 use crate::input::{Molecules, SimulationInput};
 use crate::io::output::{
-    BONDS, BoxSites, Output, OutputSpec, PATCH_VELOCITIES, RunState, THERMOSTAT_REMOVED,
+    BONDS, BoxSites, Output, OutputSpec, RELATIVE_VELOCITIES, RunState, THERMOSTAT_REMOVED,
     check_final_coordinates, write_final_coordinates, write_particles, write_triples,
 };
 use crate::io::table::Table;
 use crate::md::anchor_forces::trace;
 use crate::md::{AnchorForces, MolecularPressure, MoleculeStore, SiteModel};
 use crate::neighbors::MD_SKIN;
-use crate::potentials::Anchor;
+use crate::potentials::KickAnchored;
 use crate::random::Generator;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::sampling::clusters::contacts::ContactSpec;
@@ -130,12 +130,12 @@ pub fn insert_fresh<R: rand::RngExt + ?Sized>(
     }
 }
 
-/// The name of the patch sites in the trajectory and the final
-/// coordinates (the cores carry the component name).
-pub const PATCH_NAME: &str = "X";
+/// The name of the beads `A` in the trajectory and the final
+/// coordinates (the beads `B` carry the component name).
+pub const BEAD_A_NAME: &str = "X";
 
-/// The relative deviation of a bond length read from a restart file
-/// from `CorePatchDistance` beyond which the file does not fit the
+/// The relative deviation of a rod length read from a restart file
+/// from `2 HalfLength` beyond which the file does not fit the
 /// input: far above the rounding of RATTLE, far below another model.
 const BOND_TOLERANCE: f64 = 1e-6;
 
@@ -276,39 +276,38 @@ impl Molecular {
     }
 
     /// Replace the molecules by the sites of the extended XYZ at `file`,
-    /// laid out as the final coordinates write them: the `N` cores
-    /// (named after the component), then the `N` patches (named
-    /// [`PATCH_NAME`]), every line with its velocity. The bond of a
-    /// molecule is the minimum image of its patch from its core; the
-    /// cores start without box crossings and the thermostat energy at 0.
-    /// This is how a start state is set by hand (a pair, a dimer, an
-    /// encounter) or the velocities of a final state are changed.
+    /// laid out as the final coordinates write them: the `N` beads `B`
+    /// (named after the component), then the `N` beads `A` (named
+    /// [`BEAD_A_NAME`]), every line with its velocity. The rod of a
+    /// molecule is the minimum image `D = A - B`, its centre `B + D/2`;
+    /// the centres start without box crossings and the thermostat energy
+    /// at 0. This is how a start state is set by hand (a pair, a dimer,
+    /// an encounter) or the velocities of a final state are changed.
     ///
     /// # Errors
     ///
     /// `Error RestartFile !!! ...` for an odd number of sites, fewer
-    /// than two molecules, wrong names, no velocities, bonds of another
-    /// length than `CorePatchDistance`, site velocities that stretch a
-    /// bond and a box edge below twice the cut-off; the errors of the
-    /// reader.
+    /// than two molecules, wrong names, no velocities, rods of another
+    /// length than `2 HalfLength`, bead velocities that stretch a rod
+    /// and a box edge below twice the cut-off; the errors of the reader.
     fn read_xyz_restart(&mut self, file: &str, molecules: &Molecules) -> Result<(), String> {
         let read = crate::io::coords::read_box(file)?;
         let sites = read.names.len();
         let n = sites / 2;
         if sites % 2 != 0 || n < 2 {
             return Err(format!(
-                "Error RestartFile !!! {file} holds {sites} sites: a core and a patch per molecule, at least 2 molecules"
+                "Error RestartFile !!! {file} holds {sites} sites: two beads per molecule, at least 2 molecules"
             ));
         }
         for (i, name) in read.names.iter().enumerate() {
             let expected = if i < n {
                 self.name.as_str()
             } else {
-                PATCH_NAME
+                BEAD_A_NAME
             };
             if name != expected {
                 return Err(format!(
-                    "Error RestartFile !!! Site {} of {file} is '{name}', not '{expected}': the cores (named after the component) come first, then the patches ('{PATCH_NAME}')",
+                    "Error RestartFile !!! Site {} of {file} is '{name}', not '{expected}': the beads B (named after the component) come first, then the beads A ('{BEAD_A_NAME}')",
                     i + 1
                 ));
             }
@@ -320,30 +319,31 @@ impl Molecular {
         let model: SiteModel = molecules.sites;
         let mut store = MoleculeStore::new(read.length, vec![model]);
         for i in 0..n {
-            let (core, patch) = (read.positions[i], read.positions[n + i]);
+            let (b, a) = (read.positions[i], read.positions[n + i]);
             let bond: [f64; 3] = std::array::from_fn(|k| {
-                let d = patch[k] - core[k];
+                let d = a[k] - b[k];
                 d - read.length[k] * (d / read.length[k]).round()
             });
             let length = bond.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if (length / model.bond_length - 1.0).abs() > BOND_TOLERANCE {
+            if (length / model.rod_length - 1.0).abs() > BOND_TOLERANCE {
                 return Err(format!(
-                    "Error RestartFile !!! Molecule {} of {file} has a bond of {length} A, not the CorePatchDistance {} A",
+                    "Error RestartFile !!! Molecule {} of {file} has a rod of {length} A, not 2 HalfLength = {} A",
                     i + 1,
-                    model.bond_length
+                    model.rod_length
                 ));
             }
-            let (vc, vp) = (velocities[i], velocities[n + i]);
-            let stretch: f64 = (0..3).map(|k| bond[k] * (vp[k] - vc[k])).sum::<f64>() / length;
-            let speed = (0..3).map(|k| (vp[k] - vc[k]).powi(2)).sum::<f64>().sqrt();
+            let (vb, va) = (velocities[i], velocities[n + i]);
+            let stretch: f64 = (0..3).map(|k| bond[k] * (va[k] - vb[k])).sum::<f64>() / length;
+            let speed = (0..3).map(|k| (va[k] - vb[k]).powi(2)).sum::<f64>().sqrt();
             if stretch.abs() > BOND_TOLERANCE * speed.max(f64::MIN_POSITIVE) {
                 return Err(format!(
-                    "Error RestartFile !!! The site velocities of molecule {} of {file} stretch its bond at {stretch} A/fs: the relative velocity must be perpendicular to the bond",
+                    "Error RestartFile !!! The bead velocities of molecule {} of {file} stretch its rod at {stretch} A/fs: the relative velocity must be perpendicular to the rod",
                     i + 1
                 ));
             }
-            store.push(core, bond, 0);
-            store.set_velocities(i, vc, vp);
+            let centre: [f64; 3] = std::array::from_fn(|k| b[k] + 0.5 * bond[k]);
+            store.push(centre, bond, 0);
+            store.set_velocities(i, va, vb);
         }
         self.store = store;
         self.thermostat_removed = 0.0;
@@ -458,8 +458,8 @@ impl Molecular {
         t.print();
     }
 
-    /// The cores as the particles of a state: positions, images and
-    /// velocities.
+    /// The centres (COMs) as the particles of a state: positions, images
+    /// and COM velocities.
     fn cores(&self) -> BoxSites {
         let store = &self.store;
         let n = store.len();
@@ -469,7 +469,7 @@ impl Molecular {
             positions: (0..n).map(|i| store.core_position(i)).collect(),
             images: (0..n).map(|i| store.core_image(i)).collect(),
             species: vec![0; n],
-            velocities: Some((0..n).map(|i| store.core_velocity(i)).collect()),
+            velocities: Some((0..n).map(|i| store.centre_of_mass_velocity(i)).collect()),
         }
     }
 
@@ -481,17 +481,17 @@ impl Molecular {
 }
 
 /// The molecules of the `final_state` of the `output.h5` at `file`: the
-/// cores with their images, the bonds and, when the file holds them,
-/// the site velocities (a molecular dynamics run; a Monte Carlo run
-/// writes none); returns whether it did.
+/// centres with their images, the rod vectors and, when the file holds
+/// them, the COM and relative bead velocities (a molecular dynamics run;
+/// a Monte Carlo run writes none); returns whether it did.
 ///
 /// # Errors
 ///
 /// `Error RestartFile !!! ...` for a file that is no state of rigid
-/// molecules (no bond vectors, a core velocity without the patch
+/// rods (no rod vectors, a COM velocity without the relative
 /// velocity), a name other than the component's, fewer than two
-/// molecules, bonds of another length than `CorePatchDistance` and a box
-/// edge below twice the cut-off; the errors of the reader.
+/// molecules, rods of another length than `2 HalfLength` and a box edge
+/// below twice the cut-off; the errors of the reader.
 pub(super) fn read_restart_molecules(
     file: &str,
     molecules: &Molecules,
@@ -516,10 +516,11 @@ pub(super) fn read_restart_molecules(
     let bonds =
         read_box_vectors(file, 1, BONDS, npart, "bonds")?.ok_or_else(|| missing("bond vectors"))?;
     let velocities = match read.velocities {
-        Some(core) => {
-            let patch = read_box_vectors(file, 1, PATCH_VELOCITIES, npart, "patch velocities")?
-                .ok_or_else(|| missing("patch velocities"))?;
-            Some((core, patch))
+        Some(centre) => {
+            let relative =
+                read_box_vectors(file, 1, RELATIVE_VELOCITIES, npart, "relative velocities")?
+                    .ok_or_else(|| missing("relative bead velocities"))?;
+            Some((centre, relative))
         }
         None => None,
     };
@@ -529,19 +530,24 @@ pub(super) fn read_restart_molecules(
     let images = read.images.unwrap_or_default();
     for (i, (&core, &bond)) in read.positions.iter().zip(&bonds).enumerate() {
         let length = bond.iter().map(|x| x * x).sum::<f64>().sqrt();
-        if (length / model.bond_length - 1.0).abs() > BOND_TOLERANCE {
+        if (length / model.rod_length - 1.0).abs() > BOND_TOLERANCE {
             return Err(format!(
-                "Error RestartFile !!! Molecule {} of {file} has a bond of {length} A, not the CorePatchDistance {} A",
+                "Error RestartFile !!! Molecule {} of {file} has a rod of {length} A, not 2 HalfLength = {} A",
                 i + 1,
-                model.bond_length
+                model.rod_length
             ));
         }
         store.push(core, bond, 0);
         if let Some(&image) = images.get(i) {
             store.set_core_image(i, image);
         }
-        if let Some((core, patch)) = &velocities {
-            store.set_velocities(i, core[i], patch[i]);
+        if let Some((centre, relative)) = &velocities {
+            let (v, u) = (centre[i], relative[i]);
+            store.set_velocities(
+                i,
+                std::array::from_fn(|k| v[k] + 0.5 * u[k]),
+                std::array::from_fn(|k| v[k] - 0.5 * u[k]),
+            );
         }
     }
     Ok((store, velocities.is_some()))
@@ -549,7 +555,7 @@ pub(super) fn read_restart_molecules(
 
 /// The edges `length` of the box of the restart file `file` must hold
 /// twice the cut-off of `potential`, as the input's do.
-fn check_restart_box(file: &str, length: [f64; 3], potential: &Anchor) -> Result<(), String> {
+fn check_restart_box(file: &str, length: [f64; 3], potential: &KickAnchored) -> Result<(), String> {
     let shortest = length.into_iter().fold(f64::INFINITY, f64::min);
     let cutoff = potential.cutoff();
     if shortest < 2.0 * cutoff {
@@ -558,6 +564,42 @@ fn check_restart_box(file: &str, length: [f64; 3], potential: &Anchor) -> Result
         ));
     }
     Ok(())
+}
+
+/// The beads `B` (named `name`), then the beads `A` (named
+/// [`BEAD_A_NAME`]) of `store`, each wrapped into the box with its own
+/// image, with the bead velocities when `velocities`.
+pub(super) fn bead_sites(store: &MoleculeStore, name: &str, velocities: bool) -> BoxSites {
+    let n = store.len();
+    let mut sites = BoxSites {
+        length: store.length(),
+        names: Vec::with_capacity(2 * n),
+        positions: Vec::with_capacity(2 * n),
+        images: Vec::with_capacity(2 * n),
+        species: vec![0; 2 * n],
+        velocities: velocities.then(|| Vec::with_capacity(2 * n)),
+    };
+    for (bead, label) in [(false, name), (true, BEAD_A_NAME)] {
+        for i in 0..n {
+            let x = if bead {
+                store.bead_a_unwrapped(i)
+            } else {
+                store.bead_b_unwrapped(i)
+            };
+            let (position, image) = wrap(x, store.length());
+            sites.names.push(label.to_string());
+            sites.positions.push(position);
+            sites.images.push(image);
+            if let Some(v) = &mut sites.velocities {
+                v.push(if bead {
+                    store.velocity_a(i)
+                } else {
+                    store.velocity_b(i)
+                });
+            }
+        }
+    }
+    sites
 }
 
 /// The point `x` (unwrapped) as its position in the box `[0, L)` and
@@ -575,35 +617,26 @@ impl RunState for Molecular {
         1
     }
 
-    /// The cores, then the patches, each wrapped into the box with its
-    /// own image.
+    /// The beads `B`, then the beads `A`, each wrapped into the box with
+    /// its own image and with its velocity.
     fn sites(&self, _b: usize) -> BoxSites {
-        let store = &self.store;
-        let mut sites = self.cores();
-        for i in 0..store.len() {
-            let (position, image) = wrap(store.patch_unwrapped(i), store.length());
-            sites.names.push(PATCH_NAME.to_string());
-            sites.positions.push(position);
-            sites.images.push(image);
-            sites.species.push(0);
-        }
-        if let Some(velocities) = &mut sites.velocities {
-            velocities.extend((0..store.len()).map(|i| store.patch_velocity(i)));
-        }
-        sites
+        bead_sites(&self.store, &self.name, true)
     }
 
-    /// The cores as the particles of `box1`, with the bond vectors and
-    /// the patch velocities beside them.
+    /// The centres as the particles of `box1`, with the rod vectors and
+    /// the relative bead velocities beside them.
     fn write_state(&self, root: &hdf5_pure::Group, group: &str) -> Result<(), hdf5_pure::Error> {
         root.create_group(group)?;
         let path = format!("{group}/box1");
         write_particles(root, &path, &self.cores())?;
         write_triples(root, &path, BONDS, self.store.bonds())?;
-        let patch_velocities: Vec<[f64; 3]> = (0..self.store.len())
-            .map(|i| self.store.patch_velocity(i))
+        let relative: Vec<[f64; 3]> = (0..self.store.len())
+            .map(|i| {
+                let (a, b) = (self.store.velocity_a(i), self.store.velocity_b(i));
+                std::array::from_fn(|k| a[k] - b[k])
+            })
             .collect();
-        write_triples(root, &path, PATCH_VELOCITIES, &patch_velocities)
+        write_triples(root, &path, RELATIVE_VELOCITIES, &relative)
     }
 
     /// The random state on `final_state`, the energy the thermostat
@@ -712,6 +745,89 @@ impl TransportSampler for ThermalConductivity {
     }
 }
 
+/// The terms of the stress table (`Sampling.StressTensor`), in the order
+/// of its columns.
+const STRESS_TERMS: [&str; 6] = [
+    "kinetic",
+    "kinetic_com",
+    "core",
+    "patch",
+    "constraint",
+    "molecular_virial",
+];
+
+/// The components of a tensor, row by row.
+const TENSOR_COMPONENTS: [&str; 9] = ["xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz"];
+
+/// The time series of the full pressure tensor of the rigid rods split
+/// into its terms (roadmap task 10), one row per sample, every
+/// component in Pa (positive compression: the Cauchy stress is the
+/// negative):
+///
+/// ```text
+/// kinetic           sum_beads m v ⊗ v / V              (bead kinetic tensor)
+/// kinetic_com       sum_i M v_i ⊗ v_i / V              (COM kinetic tensor)
+/// core              -sum_pairs R ⊗ f_c / V             (Lennard-Jones, centres)
+/// patch             -sum_pairs s ⊗ f_a / V             (bond correction w, anchors)
+/// constraint        -sum_i lambda_i D_i ⊗ D_i / V      (rod constraint, continuous multiplier)
+/// molecular_virial  sum_pairs R ⊗ F_j / V              (COM virial)
+/// ```
+///
+/// The site pressure is `kinetic + core + patch + constraint`, the
+/// molecular one `kinetic_com + molecular_virial` (`crate::md::pressure`);
+/// both have the same mean and the same Green-Kubo integrals.
+struct StressTensor {
+    table: Table,
+    /// The time between samples in fs.
+    interval: f64,
+}
+
+impl StressTensor {
+    fn new(interval: f64) -> StressTensor {
+        let mut names = vec!["time_fs".to_string()];
+        for term in STRESS_TERMS {
+            for component in TENSOR_COMPONENTS {
+                names.push(format!("{term}_{component}_Pa"));
+            }
+        }
+        StressTensor {
+            table: Table::new(&names, &[]),
+            interval,
+        }
+    }
+}
+
+impl TransportSampler for StressTensor {
+    fn sample(&mut self, state: &Molecular) {
+        let store = &state.store;
+        let virials = state.forces.virials(store);
+        let volume: f64 = store.length().iter().product();
+        let terms = [
+            store.site_kinetic_tensor(),
+            store.translational_kinetic_tensor(),
+            virials.lennard_jones,
+            virials.anchor,
+            store.constraint_virial(),
+            virials.molecular,
+        ];
+        let mut row = Vec::with_capacity(1 + 9 * terms.len());
+        row.push(self.table.rows() as f64 * self.interval);
+        for tensor in &terms {
+            for line in tensor {
+                row.extend(
+                    line.iter()
+                        .map(|&x| units::kelvin_per_a3_to_pressure_pa(x / volume)),
+                );
+            }
+        }
+        self.table.push_row(&row);
+    }
+
+    fn tables(&self) -> Vec<(&'static str, Table)> {
+        vec![("stress_tensor", self.table.clone())]
+    }
+}
+
 /// The transport samplers of a stage of `cycles` time steps of `dt` fs
 /// on the molecules of `store`: every one of `Sampling` the stage
 /// reaches the frequency of.
@@ -764,6 +880,12 @@ fn stage_transport(
             interval(t.frequency),
         );
         samplers.push((t.frequency, Box::new(sampler)));
+    }
+    if let Some(s) = sampling.stress_tensor {
+        samplers.push((
+            s.frequency,
+            Box::new(StressTensor::new(interval(s.frequency))),
+        ));
     }
     samplers
         .into_iter()
@@ -825,7 +947,7 @@ pub(super) fn stage_clusters(
     input: &SimulationInput,
     stage: Stage,
     molecules: usize,
-    potential: &Anchor,
+    potential: &KickAnchored,
 ) -> Option<Every<Clusters>> {
     let cycles = match stage {
         Stage::Equilibration => input.number_of_equilibration_cycles,
@@ -1288,16 +1410,15 @@ mod fresh_start_tests {
         let (sigma, n, rho) = (3.727, 256, 1.03);
         let edge = (n as f64 / rho).cbrt() * sigma;
         let mut rng = rand::rngs::StdRng::seed_from_u64(7);
-        let mut store = MoleculeStore::new([edge; 3], vec![SiteModel::equal_split(46.0, 1.2)]);
+        let mut store = MoleculeStore::new([edge; 3], vec![SiteModel::rod(46.0, 0.6)]);
         insert_fresh(&mut store, n, sigma, &mut rng).unwrap();
         assert_eq!(store.len(), n);
         // A dilute box keeps the usual distance and its first attempt.
-        let mut dilute =
-            MoleculeStore::new([4.0 * edge; 3], vec![SiteModel::equal_split(46.0, 1.2)]);
+        let mut dilute = MoleculeStore::new([4.0 * edge; 3], vec![SiteModel::rod(46.0, 0.6)]);
         insert_fresh(&mut dilute, n, sigma, &mut rng).unwrap();
         assert_eq!(dilute.len(), n);
         // A box with no room even at the closest fallback is an error.
-        let mut full = MoleculeStore::new([edge / 2.0; 3], vec![SiteModel::equal_split(46.0, 1.2)]);
+        let mut full = MoleculeStore::new([edge / 2.0; 3], vec![SiteModel::rod(46.0, 0.6)]);
         assert!(insert_fresh(&mut full, n, sigma, &mut rng).is_err());
     }
 }

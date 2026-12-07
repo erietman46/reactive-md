@@ -1,63 +1,61 @@
-//! The pressure of the rigid molecules at the end of a time step, in two
+//! The pressure of the rigid rods at the end of a time step, in two
 //! formulations ([`MolecularPressure`]):
 //!
 //! ```text
 //! molecular: P_mol  V = sum_i M v_i ⊗ v_i       + W_mol                    (v_i the COM velocities)
-//! site:      P_site V = sum_sites m v ⊗ v       + W_site + W_constraint
+//! site:      P_site V = sum_beads m v ⊗ v       + W_site + W_constraint
 //! ```
 //!
 //! with the virials `W_mol` and `W_site` of the force pass
 //! (`crate::md::anchor_forces`) and the constraint virial `W_constraint
-//! = -sum_i lambda_i d_i ⊗ d_i` of the bond forces (`crate::md::rattle`).
-//! The scalar pressure is a third of the trace: `P_mol = (2 K_trans + tr
-//! W_mol) / 3V` with `3N - 3` translational degrees of freedom, `P_site =
-//! (2 K + tr W_site + tr W_constraint) / 3V` with all `5N - 3`.
+//! = -sum_i lambda_i D_i ⊗ D_i` of the rod forces (`crate::md::rattle`).
+//! `W_site` is the site-based intermolecular virial of the virtual sites
+//! (the Lennard-Jones centres and the anchors), equal to that of the
+//! beads; `crate::md::anchor_forces` also keeps its Lennard-Jones
+//! ("core") and anchor ("patch") parts apart. The scalar pressure is a
+//! third of the trace: `P_mol = (2 K_trans + tr W_mol) / 3V` with `3N - 3`
+//! translational degrees of freedom, `P_site = (2 K + tr W_site + tr
+//! W_constraint) / 3V` with all `5N - 3`. The pressure tensors here are
+//! those of the positive-compression convention: the Cauchy stress is
+//! their negative.
 //!
-//! **Why they agree.** With `u = v_p - v_c`, `m_red = m_c m_p / m` and
-//! the COM `e = (m_p / m) d` from the core, the kinetic tensors differ
-//! by the rotation, `sum_i m_red u ⊗ u` (`2 K_rot` in the trace), and
-//! the virials by `W_site - W_mol = sum_i d ⊗ (m_c f_p - m_p f_c) / m`
-//! (`crate::md::anchor_forces`), so
+//! **Why they agree.** With `u = v_A - v_B` and `m_red = m/4`, the
+//! kinetic tensors differ by the rotation, `sum_i m_red u ⊗ u` (`2 K_rot`
+//! in the trace), and the virials by `W_site - W_mol = sum_i D ⊗ (f_A -
+//! f_B) / 2` (`crate::md::anchor_forces`), so
 //!
 //! ```text
-//! (P_site - P_mol) V = sum_i [ m_red u ⊗ u + d ⊗ (m_c f_p - m_p f_c) / m - lambda d ⊗ d ]
-//!                    = d/dt sum_i m_red d ⊗ u,
+//! (P_site - P_mol) V = sum_i [ m_red u ⊗ u + D ⊗ (f_A - f_B) / 2 - lambda D ⊗ D ]
+//!                    = d/dt sum_i m_red D ⊗ u,
 //! ```
 //!
-//! since `m_red du/dt = (m_c f_p - m_p f_c) / m - lambda d` (the site
-//! forces of the potential and the bond force `-lambda d` on the
-//! patch). The difference is a total time derivative of a bounded
-//! quantity, so the two tensors have the same mean and the same
-//! Green-Kubo integrals. Its trace vanishes at every instant: `d . u =
-//! 0` holds at all times, so its derivative `|u|^2 + d . du/dt` does, and
-//! that is the trace over `m_red`. In the virials,
+//! since `m_red du/dt = (f_A - f_B)/2 - lambda D`. The difference is a
+//! total time derivative of a bounded quantity, so the two tensors have
+//! the same mean and the same Green-Kubo integrals. Its trace vanishes at
+//! every instant: `D . u = 0` holds at all times, so its derivative
+//! `|u|^2 + D . du/dt` does. In the virials,
 //!
 //! ```text
 //! tr W_mol = tr W_site + tr W_constraint + 2 K_rot,
 //! ```
 //!
-//! which is the bond-length constraint solved for its multiplier,
-//! `lambda |d|^2 = m_red |u|^2 + d . (m_c f_p - m_p f_c) / m`.
+//! which is the rod-length constraint solved for its multiplier.
 //!
 //! **The time level.** The identity holds for the multiplier of the
-//! state the pressure is sampled in: its positions, velocities and
-//! forces. [`MoleculeStore::constraint_virial`] takes exactly that
-//! multiplier ([`MoleculeStore::continuous_multiplier`]), so the two
-//! scalar pressures are equal to rounding at every sample: at the end
-//! of a time step, after a velocity rescaling of the thermostat (which
-//! changes `|u|^2` but no force) and at the start of a run. The
-//! multiplier of a step's own velocity constraint, `lambda_velocity`,
-//! would not do: it is the multiplier above with the drift velocity
-//! `(d(t + dt) - d(t)) / dt` in place of `u(t + dt)` (see
-//! `crate::md::rattle`), an `O(dt)` difference of the rotational
-//! kinetic energy at each step (whose mean vanishes to `O(dt^2)`), and
-//! it is stale after a rescaling.
+//! state the pressure is sampled in. [`MoleculeStore::constraint_virial`]
+//! takes exactly that multiplier
+//! ([`MoleculeStore::continuous_multiplier`]), so the two scalar
+//! pressures are equal to rounding at every sample. The multiplier of a
+//! step's own velocity constraint, `lambda_velocity`, would be `O(dt)`
+//! off (see `crate::md::rattle`) and stale after a rescaling.
 //!
 //! **Which one.** The molecular pressure has no constraint force in it,
 //! and it is the conventional molecular stress of the Green-Kubo
-//! viscosity; the off-diagonal elements of the site pressure differ
-//! from it by the time derivative above. The site pressure checks it. Units: Kelvin /
-//! Angstrom^3.
+//! viscosity; the off-diagonal elements of the site pressure differ from
+//! it by the time derivative above. Both are sampled; the site one,
+//! split into its kinetic, Lennard-Jones, anchor and constraint terms,
+//! is the full site-based tensor of the roadmap (task 10). Units: Kelvin
+//! / Angstrom^3.
 
 use super::anchor_forces::{Tensor, Virials, add_outer, trace};
 use super::molecules::MoleculeStore;
@@ -76,15 +74,15 @@ impl MoleculeStore {
         tensor
     }
 
-    /// The kinetic tensor of the sites, `sum_sites m v ⊗ v` in Kelvin
+    /// The kinetic tensor of the beads, `sum_beads m v ⊗ v` in Kelvin
     /// (twice the kinetic energy in its trace).
     pub fn site_kinetic_tensor(&self) -> Tensor {
         let mut tensor = Tensor::default();
         for i in 0..self.len() {
             let model = self.model(i);
             for (mass, v) in [
-                (model.core_mass, self.core_velocity(i)),
-                (model.patch_mass, self.patch_velocity(i)),
+                (model.bead_mass, self.velocity_a(i)),
+                (model.bead_mass, self.velocity_b(i)),
             ] {
                 let p = v.map(|x| x * mass * units::AMU_A2_PER_FS2_IN_K);
                 add_outer(&mut tensor, p, v);

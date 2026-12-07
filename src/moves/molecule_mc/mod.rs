@@ -1,5 +1,5 @@
 //! Monte Carlo of the rigid two-site molecules of [`MoleculeStore`]
-//! with the anchor pair kernel [`Anchor`] (NVT, one box, one kernel for
+//! with the anchor pair kernel [`KickAnchored`] (NVT, one box, one kernel for
 //! every pair): the translation, the rotation and the reorientation of
 //! one molecule, and the aggregation-volume-bias moves (AVBMC) that
 //! make and break a dimer bond in one step. The NO2 bond is about `27
@@ -189,7 +189,7 @@ use crate::md::MoleculeStore;
 use crate::moves::accept::{accept, boltzmann_factor};
 use crate::moves::hybrid_mc::{DEFAULT_FIXED_STEPS, TrajectoryLength};
 use crate::moves::{MIN_TRIALS, TrialMove};
-use crate::potentials::{Anchor, NO2_SIGMA};
+use crate::potentials::{KickAnchored, NO2_SIGMA};
 use crate::random::uniform;
 use crate::system::{Fixed, fixed_distance2, min_edge};
 use avbmc::DirectionBias;
@@ -198,9 +198,10 @@ use hybrid::HybridState;
 pub use hybrid::MAX_THERMAL_TURN;
 use rand::RngExt;
 
-/// The default radius of the bonded region in units of the anchor
-/// `sigma`: the NO2 bond criterion `R < 0.70 sigma`.
-pub const BONDED_RADIUS_SIGMA: f64 = 0.70;
+/// The default radius of the bonded region in units of the potential's
+/// `sigma`: the NO2 bond criterion of the KickAnchored model, `R < 0.73
+/// sigma` (the top of the barrier of the radial free energy).
+pub const BONDED_RADIUS_SIGMA: f64 = 0.73;
 
 /// The default concentration `kappa` of the orientation bias of the
 /// AVBMC in-move (see [`MoleculeMcSettings::no2`]).
@@ -226,12 +227,11 @@ pub struct MoleculeMcSettings {
 }
 
 impl MoleculeMcSettings {
-    /// NO2 at `temperature`: the bond criterion `R < 0.70 sigma`
-    /// (2.6089 Angstrom), the orientation bias `kappa = 100` (a cone of
-    /// about `1 / sqrt(kappa) = 0.1` rad: the patches bond within `s <
-    /// 0.07 sigma`, an angle of about `s / a = 0.2` rad; at 300 K and
-    /// `rho sigma^3 = 0.4` it equilibrates the dimer fraction several
-    /// times faster than `kappa = 10`) and 50% acceptance.
+    /// NO2 at `temperature`: the bond criterion `R < 0.73 sigma`
+    /// (2.7207 Angstrom), the orientation bias `kappa = 100` (a cone of
+    /// about `1 / sqrt(kappa) = 0.1` rad; a bonded KickAnchored pair is
+    /// aligned within some 0.05 rad, the misalignment penalty growing
+    /// like `|u_LJ'(R)| d theta^2`) and 50% acceptance.
     pub fn no2(temperature: f64) -> MoleculeMcSettings {
         MoleculeMcSettings {
             temperature,
@@ -266,7 +266,10 @@ pub enum MoleculeMove {
 /// running potential energy of the store the moves act on.
 #[derive(Debug, Clone)]
 pub struct MoleculeMc {
-    kernel: Anchor,
+    kernel: KickAnchored,
+    /// `d / 2l`: the anchor displacement is `s = R + (d / 2l) (D_j -
+    /// D_i)` with the rod vectors `D`.
+    anchor_scale: f64,
     beta: f64,
     /// `R_in` and `R_in^2` in Angstrom and Angstrom^2.
     bonded_radius: f64,
@@ -330,15 +333,21 @@ impl MoleculeMc {
     /// the cut-off (the minimum image must hold every interacting pair)
     /// or the bonded region not inside half the box.
     pub fn new(
-        kernel: Anchor,
+        kernel: KickAnchored,
         settings: MoleculeMcSettings,
         store: &MoleculeStore,
     ) -> Result<MoleculeMc, String> {
         validate(&kernel, &settings, store).map_err(|e| format!("Error MoleculeMc !!! {e}"))?;
         let v_in = 4.0 / 3.0 * std::f64::consts::PI * settings.bonded_radius.powi(3);
         let volume: f64 = store.length().iter().product();
+        let anchor_scale = if store.is_empty() {
+            0.0
+        } else {
+            kernel.anchor_offset() / store.model(0).rod_length
+        };
         let mut mc = MoleculeMc {
             kernel,
+            anchor_scale,
             beta: 1.0 / settings.temperature,
             bonded_radius: settings.bonded_radius,
             bonded_radius2: settings.bonded_radius * settings.bonded_radius,
@@ -356,14 +365,14 @@ impl MoleculeMc {
             hybrid: TrialMove::new(0.0, 1.0),
             hybrid_length: TrajectoryLength::Fixed(DEFAULT_FIXED_STEPS),
             hybrid_cap: hybrid::step_cap(store, settings.temperature),
-            hybrid_state: HybridState::new(kernel),
+            hybrid_state: HybridState::new(&kernel),
         };
         mc.refresh(store);
         Ok(mc)
     }
 
     /// The pair kernel.
-    pub fn kernel(&self) -> &Anchor {
+    pub fn kernel(&self) -> &KickAnchored {
         &self.kernel
     }
 
@@ -543,7 +552,7 @@ impl MoleculeMc {
 
 /// The checks of [`MoleculeMc::new`]; the message without its prefix.
 fn validate(
-    kernel: &Anchor,
+    kernel: &KickAnchored,
     settings: &MoleculeMcSettings,
     store: &MoleculeStore,
 ) -> Result<(), String> {
@@ -569,12 +578,11 @@ fn validate(
             "The target acceptance must lie in (0, 1), not {target}"
         ));
     }
-    let a = kernel.a();
-    if let Some(i) = (0..store.len()).find(|&i| (store.model(i).bond_length - a).abs() > 1e-12 * a)
-    {
+    if let Some(i) = (1..store.len()).find(|&i| store.model(i) != store.model(0)) {
         return Err(format!(
-            "Molecule {i} has the bond length {}, the kernel a = {a}",
-            store.model(i).bond_length
+            "Molecule {i} is a rod of another species: one species only (rod length {} vs {})",
+            store.model(i).rod_length,
+            store.model(0).rod_length
         ));
     }
     let edge = min_edge(store.length());

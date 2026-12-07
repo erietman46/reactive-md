@@ -1,5 +1,5 @@
 //! The Monte Carlo run of rigid molecules: one component with `Sites`
-//! and the `Anchor` potential (`Settings::molecules`) in the NVT
+//! and the `KickAnchored` potential (`Settings::molecules`) in the NVT
 //! ensemble. The moves are those of [`MoleculeMc`]: the translation
 //! (`Translation`), the axis rotation (`Rotation`), the reorientation
 //! (`Reorientation`), the AVBMC in- and out-moves (`AVBMC`) and the
@@ -49,8 +49,8 @@
 //! equilibration.
 
 use super::molecular::{
-    PATCH_NAME, box1, boxless, cluster_tables, insert_fresh, read_restart_molecules,
-    stage_clusters, stage_index, wrap, write_cluster_snapshots,
+    bead_sites, box1, boxless, cluster_tables, insert_fresh, read_restart_molecules,
+    stage_clusters, stage_index, write_cluster_snapshots,
 };
 use super::report::{self, BoxTable};
 use super::status::{RunEnd, RunStatus, Stop};
@@ -331,19 +331,10 @@ impl RunState for MolecularMc {
         1
     }
 
-    /// The cores, then the patches, each wrapped into the box with its
-    /// own image.
+    /// The beads `B`, then the beads `A`, each wrapped into the box with
+    /// its own image.
     fn sites(&self, _b: usize) -> BoxSites {
-        let store = &self.store;
-        let mut sites = self.cores();
-        for i in 0..store.len() {
-            let (position, image) = wrap(store.patch_unwrapped(i), store.length());
-            sites.names.push(PATCH_NAME.to_string());
-            sites.positions.push(position);
-            sites.images.push(image);
-            sites.species.push(0);
-        }
-        sites
+        bead_sites(&self.store, &self.name, false)
     }
 
     /// The cores as the particles of `box1`, with the bond vectors

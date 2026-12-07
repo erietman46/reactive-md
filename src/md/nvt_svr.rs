@@ -250,16 +250,17 @@ mod tests {
 
     #[test]
     fn a_thermostatted_molecular_gas_shares_its_energy_by_equipartition() {
-        // 64 NO2 molecules in a dilute gas (one per 125 A^3), started
-        // without rotation and thermostatted to 300 K: the collisions of
-        // the soft sites (the patches off the COM exert torques) heat the
-        // rotations until the temperature of the 5N - 3 degrees of
-        // freedom sits at the target, the translations holding (3N - 3)
-        // / (5N - 3) of the kinetic energy and the rotations 2N / (5N -
-        // 3).
+        // 64 NO2 rods in a dilute gas (one per 125 A^3), started without
+        // rotation and thermostatted to 300 K: the collisions of the soft
+        // beads (bead B much stickier than bead A, so the forces are off
+        // the COM and exert torques) heat the rotations until the
+        // temperature of the 5N - 3 degrees of freedom sits at the
+        // target, the translations holding (3N - 3) / (5N - 3) of the
+        // kinetic energy and the rotations 2N / (5N - 3).
         let soft = SoftSites {
+            core_epsilon: 600.0,
+            patch_epsilon: 30.0,
             cutoff: 3.0,
-            ..SoftSites::default()
         };
         let mut store = cubic_gas(4, 20.0, 300.0, 14);
         for i in 0..store.len() {

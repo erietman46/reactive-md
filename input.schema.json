@@ -173,12 +173,12 @@
           "const": "Truncated"
         },
         {
-          "description": "Shifted by `U_LJ(r_c)`: the energy is continuous, the force\njumps.",
+          "description": "Shifted by `u_LJ(r_c)`: the energy is continuous, the force\njumps.",
           "type": "string",
           "const": "Shifted"
         },
         {
-          "description": "Shifted by `U_LJ(r_c) + (R - r_c) U_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
+          "description": "Shifted by `u_LJ(r_c) + (R - r_c) u_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
           "type": "string",
           "const": "ShiftedForce"
         }
@@ -189,7 +189,7 @@
       "type": "object",
       "properties": {
         "BondedRadius": {
-          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: 0.70 `Sigma` of the Anchor potential.",
+          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: 0.70 `Sigma` of the KickAnchored potential.",
           "type": [
             "number",
             "null"
@@ -378,7 +378,7 @@
           "type": "string"
         },
         "Sites": {
-          "description": "Rigid two-site molecules (NVT Monte Carlo or molecular dynamics\nwith the Anchor potential only): a core and a patch at a fixed\ndistance, sharing `Mass`. Absent: point particles.",
+          "description": "Rigid two-bead rods (NVT Monte Carlo or molecular dynamics with\nthe KickAnchored potential only): beads `A` and `B` of `Mass/2`\neach, `2 HalfLength` apart. Absent: point particles.",
           "anyOf": [
             {
               "$ref": "#/$defs/SitesInput"
@@ -464,7 +464,7 @@
           "$ref": "#/$defs/PotentialKind"
         },
         "Tail": {
-          "description": "Anchor: the treatment of the pair at the cut-off (default\n`ShiftedForce`).",
+          "description": "KickAnchored: the treatment of the pair at the cut-off (default\n`ShiftedForce`).",
           "anyOf": [
             {
               "$ref": "#/$defs/AnchorTail"
@@ -846,6 +846,30 @@
       "description": "The parameters of every potential; each potential takes its own\nsubset.",
       "type": "object",
       "properties": {
+        "AnchorOffset": {
+          "description": "KickAnchored: the anchor offset `d` in Angstrom of the anchor from\nthe rod centre.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "BarrierEnergy": {
+          "description": "KickAnchored: the energy `E_h` in Kelvin of the barrier node.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "BarrierLength": {
+          "description": "KickAnchored: the on-axis barrier node `r_h` in Angstrom.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "BondBeta": {
           "description": "Morse: the width in 1/Angstrom.",
           "type": [
@@ -855,7 +879,7 @@
           "format": "double"
         },
         "BondDepth": {
-          "description": "Anchor: the depth `delta` in Kelvin of the pair when the patches\nmeet.",
+          "description": "KickAnchored: the depth `delta` in Kelvin of the on-axis bond\nminimum.",
           "type": [
             "number",
             "null"
@@ -870,8 +894,8 @@
           ],
           "format": "double"
         },
-        "BondedSize": {
-          "description": "Anchor: the size `k0` in Angstrom of the pair when the patches\nmeet.",
+        "BondLength": {
+          "description": "KickAnchored: the on-axis bond minimum `r_b` in Angstrom.",
           "type": [
             "number",
             "null"
@@ -880,22 +904,6 @@
         },
         "Cutoff": {
           "description": "Cut-off radius in Angstrom.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "DepthSwitchLower": {
-          "description": "Anchor: the patch distance in Angstrom where the depth switch from\n`BondDepth` to `Epsilon` starts.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "DepthSwitchUpper": {
-          "description": "Anchor: the patch distance in Angstrom where the depth switch ends.",
           "type": [
             "number",
             "null"
@@ -912,22 +920,6 @@
         },
         "Sigma": {
           "description": "Size in Angstrom: where the pair energy crosses zero.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "SizeSwitchLower": {
-          "description": "Anchor: the patch distance in Angstrom where the size switch from\n`BondedSize` to `Sigma` starts.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "SizeSwitchUpper": {
-          "description": "Anchor: the patch distance in Angstrom where the size switch ends.",
           "type": [
             "number",
             "null"
@@ -958,7 +950,7 @@
         {
           "description": "The core + patch pair of the rigid molecules (`Sites`).",
           "type": "string",
-          "const": "Anchor"
+          "const": "KickAnchored"
         }
       ]
     },
@@ -1074,6 +1066,17 @@
             }
           ]
         },
+        "StressTensor": {
+          "description": "The full pressure tensor of the rigid rods of box 1, every\n`Frequency` time steps, split into its kinetic (beads and COM),\nLennard-Jones (core), anchor (patch), constraint and molecular\nvirial terms (the `stress_tensor` table, 9 components each, in\nPa): the time series of roadmap tasks 10 and 11 (Green-Kubo).\nMolecular dynamics of rigid molecules only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "ThermalConductivity": {
           "description": "The thermal conductivity of box 1 from the Helfand moments of the\nheat current with the order-n algorithm (the\n`thermal_conductivity` table); molecular dynamics of a single\ncomponent without `Nemd` only. Every sample takes a pass over the\npairs.",
           "anyOf": [
@@ -1137,34 +1140,18 @@
       ]
     },
     "SitesInput": {
-      "description": "The two sites of a rigid linear molecule: a core and a patch at the\nfixed `CorePatchDistance`, integrated with RATTLE\n(`crate::md::rattle`). The site masses add up to the `Mass` of the\ncomponent.",
+      "description": "The two beads of a rigid rod of the KickAnchored model: `A` and `B`,\neach of half the `Mass` of the component, `2 HalfLength` apart, held\nby RATTLE (`crate::md::rattle`). The Lennard-Jones centre is their\nmidpoint (the centre of mass), the anchor sits `AnchorOffset` (a\nparameter of the potential) from it towards `A`; neither carries mass.\nThe half length only changes the dynamics (the moment of inertia `m\nl^2`), not the equilibrium distribution.",
       "type": "object",
       "properties": {
-        "CoreMass": {
-          "description": "The core mass in amu; absent: `Mass` less the `PatchMass`, or\nhalf the `Mass` without either (the split of the largest moment\nof inertia).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "CorePatchDistance": {
-          "description": "The core-patch distance in Angstrom: also the patch distance `a`\nof the Anchor potential, which takes it from here.",
+        "HalfLength": {
+          "description": "The half rod length `l` in Angstrom (NO2: 0.25 sigma = 0.93175 A).",
           "type": "number",
-          "format": "double"
-        },
-        "PatchMass": {
-          "description": "The patch mass in amu; absent: `Mass` less the `CoreMass`, or\nhalf the `Mass`.",
-          "type": [
-            "number",
-            "null"
-          ],
           "format": "double"
         }
       },
       "additionalProperties": false,
       "required": [
-        "CorePatchDistance"
+        "HalfLength"
       ]
     },
     "SwapPlacement": {

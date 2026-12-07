@@ -1,21 +1,22 @@
-//! Criterion benchmarks of the anchor pair kernel (`cargo bench --bench
-//! anchor`): the forces with the virial and the energy alone, over a
-//! fixed set of random NO2 pairs in the switch region (`s < s_hi`) and
-//! in the plain Lennard-Jones region (`2a + s_hi <= R < r_c`). The
+//! Criterion benchmarks of the KickAnchored pair kernel (`cargo bench
+//! --bench anchor`): the forces with the virial and the energy alone,
+//! over a fixed set of random NO2 pairs where the bond correction acts
+//! (`s < s_c`) and in the plain Lennard-Jones region (`2^(1/6) sigma <=
+//! R < r_c`). The
 //! throughput is one element per pair, so the time per element is the
 //! time per pair.
 
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use mc::potentials::{Anchor, AnchorParams, NO2_SIGMA};
+use mc::potentials::{KickAnchored, KickAnchoredParams, NO2_SIGMA};
 use rand::RngExt;
 use rand_mt::Mt;
 
 /// The pairs per region.
 const PAIRS: usize = 4096;
 
-/// One pair: the core displacement and the two orientations.
+/// One pair: the centre displacement and the two orientations.
 type Pair = ([f64; 3], [f64; 3], [f64; 3]);
 
 fn random_unit(rng: &mut Mt) -> [f64; 3] {
@@ -28,10 +29,10 @@ fn random_unit(rng: &mut Mt) -> [f64; 3] {
     }
 }
 
-/// `PAIRS` random pairs at core distances in `[lo, hi)` Angstrom whose
-/// patch distance `s` passes `keep`.
+/// `PAIRS` random pairs at centre distances in `[lo, hi)` Angstrom whose
+/// anchor distance `s` passes `keep`.
 fn pairs(rng: &mut Mt, lo: f64, hi: f64, keep: impl Fn(f64) -> bool) -> Vec<Pair> {
-    let a = AnchorParams::no2_baseline().a;
+    let a = KickAnchoredParams::no2_baseline().anchor_offset;
     let mut out = Vec::with_capacity(PAIRS);
     while out.len() < PAIRS {
         let r = lo + rng.random::<f64>() * (hi - lo);
@@ -48,13 +49,15 @@ fn pairs(rng: &mut Mt, lo: f64, hi: f64, keep: impl Fn(f64) -> bool) -> Vec<Pair
 }
 
 fn anchor(c: &mut Criterion) {
-    let kernel = Anchor::no2_baseline();
-    let p = AnchorParams::no2_baseline();
+    let kernel = KickAnchored::no2_baseline();
+    let p = KickAnchoredParams::no2_baseline();
     let mut rng = Mt::new(42);
     let regions = [
         (
-            "switch",
-            pairs(&mut rng, 0.6 * NO2_SIGMA, 1.2 * NO2_SIGMA, |s| s < p.s_hi),
+            "bond_correction",
+            pairs(&mut rng, 0.6 * NO2_SIGMA, 1.2 * NO2_SIGMA, |s| {
+                s < p.anchor_reach()
+            }),
         ),
         (
             "plain_lj",

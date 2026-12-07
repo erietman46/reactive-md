@@ -24,7 +24,7 @@ use crate::md::SiteModel;
 use crate::moves::hybrid_mc::{DEFAULT_FIXED_STEPS, TrajectoryLength};
 use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
-use crate::potentials::{Anchor, ForceField};
+use crate::potentials::{ForceField, KickAnchored};
 use crate::sampling::clusters::correlator::CorrelatorKind;
 use crate::sampling::clusters::states::Cutoffs;
 use crate::sampling::nemd::NemdDrive;
@@ -362,6 +362,14 @@ pub struct SamplingInput {
     /// pairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thermal_conductivity: Option<OrderNInput>,
+    /// The full pressure tensor of the rigid rods of box 1, every
+    /// `Frequency` time steps, split into its kinetic (beads and COM),
+    /// Lennard-Jones (core), anchor (patch), constraint and molecular
+    /// virial terms (the `stress_tensor` table, 9 components each, in
+    /// Pa): the time series of roadmap tasks 10 and 11 (Green-Kubo).
+    /// Molecular dynamics of rigid molecules only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stress_tensor: Option<FrequencyInput>,
     /// The bonded clusters of every box (the `clusters` and
     /// `cluster_bond_lengths` tables), whatever the potential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -904,7 +912,7 @@ pub struct AvbmcInput {
     pub out_probability: f64,
     /// The radius `R_in` of the bonded region in Angstrom, a core-core
     /// distance: also the bond criterion of the reported dimer fraction.
-    /// Absent: 0.70 `Sigma` of the Anchor potential.
+    /// Absent: 0.70 `Sigma` of the KickAnchored potential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bonded_radius: Option<f64>,
     /// The concentration `kappa` of the von Mises-Fisher bias of the
@@ -916,7 +924,7 @@ pub struct AvbmcInput {
 impl AvbmcInput {
     /// The radius `R_in` in Angstrom with the anchor `potential`:
     /// `BondedRadius`, or 0.70 sigma.
-    pub fn bonded_radius(&self, potential: &Anchor) -> f64 {
+    pub fn bonded_radius(&self, potential: &KickAnchored) -> f64 {
         self.bonded_radius
             .unwrap_or(molecule_mc::BONDED_RADIUS_SIGMA * potential.sigma())
     }
@@ -993,9 +1001,9 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
-    /// Rigid two-site molecules (NVT Monte Carlo or molecular dynamics
-    /// with the Anchor potential only): a core and a patch at a fixed
-    /// distance, sharing `Mass`. Absent: point particles.
+    /// Rigid two-bead rods (NVT Monte Carlo or molecular dynamics with
+    /// the KickAnchored potential only): beads `A` and `B` of `Mass/2`
+    /// each, `2 HalfLength` apart. Absent: point particles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sites: Option<SitesInput>,
 }
@@ -1010,63 +1018,36 @@ impl ComponentInput {
     /// [`ForceFieldInput::to_force_field`].
     fn cutoff(&self) -> Result<f64, String> {
         match self.sites {
-            Some(sites) => self
-                .force_field
-                .to_anchor(sites.core_patch_distance)
-                .map(|anchor| anchor.cutoff()),
+            Some(_) => self.force_field.to_anchor().map(|anchor| anchor.cutoff()),
             None => self.force_field.to_force_field().map(|ff| ff.cutoff()),
         }
     }
 }
 
-/// The two sites of a rigid linear molecule: a core and a patch at the
-/// fixed `CorePatchDistance`, integrated with RATTLE
-/// (`crate::md::rattle`). The site masses add up to the `Mass` of the
-/// component.
+/// The two beads of a rigid rod of the KickAnchored model: `A` and `B`,
+/// each of half the `Mass` of the component, `2 HalfLength` apart, held
+/// by RATTLE (`crate::md::rattle`). The Lennard-Jones centre is their
+/// midpoint (the centre of mass), the anchor sits `AnchorOffset` (a
+/// parameter of the potential) from it towards `A`; neither carries mass.
+/// The half length only changes the dynamics (the moment of inertia `m
+/// l^2`), not the equilibrium distribution.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SitesInput {
-    /// The core-patch distance in Angstrom: also the patch distance `a`
-    /// of the Anchor potential, which takes it from here.
-    pub core_patch_distance: f64,
-    /// The core mass in amu; absent: `Mass` less the `PatchMass`, or
-    /// half the `Mass` without either (the split of the largest moment
-    /// of inertia).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub core_mass: Option<f64>,
-    /// The patch mass in amu; absent: `Mass` less the `CoreMass`, or
-    /// half the `Mass`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub patch_mass: Option<f64>,
+    /// The half rod length `l` in Angstrom (NO2: 0.25 sigma = 0.93175 A).
+    pub half_length: f64,
 }
 
 impl SitesInput {
-    /// The site model of a molecule of `mass` amu.
+    /// The rod of a molecule of `mass` amu.
     ///
     /// # Errors
     ///
-    /// `Error Sites.<key> !!! ...` for a distance or a site mass that is
-    /// not positive, or site masses that do not add up to `mass`.
+    /// `Error Sites.HalfLength !!! ...` for a half length that is not
+    /// positive.
     pub fn site_model(&self, mass: f64) -> Result<SiteModel, String> {
-        positive("Sites.CorePatchDistance", self.core_patch_distance)?;
-        let (core_mass, patch_mass) = match (self.core_mass, self.patch_mass) {
-            (None, None) => (0.5 * mass, 0.5 * mass),
-            (Some(core), None) => (core, mass - core),
-            (None, Some(patch)) => (mass - patch, patch),
-            (Some(core), Some(patch)) => (core, patch),
-        };
-        positive("Sites.CoreMass", core_mass)?;
-        positive("Sites.PatchMass", patch_mass)?;
-        if (core_mass + patch_mass - mass).abs() > 1e-9 * mass {
-            return Err(format!(
-                "Error Sites !!! CoreMass {core_mass} + PatchMass {patch_mass} amu is not the Mass {mass} amu"
-            ));
-        }
-        Ok(SiteModel {
-            core_mass,
-            patch_mass,
-            bond_length: self.core_patch_distance,
-        })
+        positive("Sites.HalfLength", self.half_length)?;
+        Ok(SiteModel::rod(mass, self.half_length))
     }
 }
 
@@ -1418,7 +1399,7 @@ impl SimulationInput {
 
     /// Check the `Sites` of the components: rigid molecules run NVT
     /// Monte Carlo or NVE and NVT molecular dynamics of a single component
-    /// with the Anchor potential, without the parts of the run that move
+    /// with the KickAnchored potential, without the parts of the run that move
     /// or count point particles only, and restart from the `output.h5` of
     /// a molecular run or, in molecular dynamics, an extended XYZ of its
     /// sites (a PDB holds no bonds or velocities). The moves of rigid
@@ -1470,7 +1451,7 @@ impl SimulationInput {
         } else if sampling.radial.is_some() || sampling.radial_long.is_some() {
             Some("the Radial samplers".to_string())
         } else if self.tail_corrections {
-            Some("TailCorrections (the Anchor potential takes its Tail)".to_string())
+            Some("TailCorrections (the KickAnchored potential takes its Tail)".to_string())
         } else {
             restart.map(|file| {
                 format!("a PDB RestartFile ('{file}' holds no velocities): an output.h5 or an extended XYZ")
@@ -1486,8 +1467,15 @@ impl SimulationInput {
         }
         for comp in &self.components {
             if let Some(sites) = comp.sites {
-                sites.site_model(comp.mass)?;
-                comp.force_field.to_anchor(sites.core_patch_distance)?;
+                let model = sites.site_model(comp.mass)?;
+                let anchor = comp.force_field.to_anchor()?;
+                if anchor.anchor_offset() >= model.half_length() {
+                    return Err(format!(
+                        "Error Sites.HalfLength !!! The AnchorOffset {} A must lie inside the rod, below its HalfLength {} A",
+                        anchor.anchor_offset(),
+                        model.half_length()
+                    ));
+                }
             }
         }
         Ok(())
@@ -1563,6 +1551,7 @@ impl SimulationInput {
                 sampling.velocity_autocorrelation.map(|v| v.frequency),
             ),
             ("Clusters", sampling.clusters.as_ref().map(|c| c.frequency)),
+            ("StressTensor", sampling.stress_tensor.map(|s| s.frequency)),
         ] {
             let Some(frequency) = frequency else {
                 continue;
@@ -1600,6 +1589,12 @@ impl SimulationInput {
             }
         }
         self.validate_transport()?;
+        if sampling.stress_tensor.is_some() && !(self.is_md() && self.has_sites()) {
+            return Err(
+                "Error StressTensor !!! Needs molecular dynamics of rigid molecules (Sites)"
+                    .to_string(),
+            );
+        }
         if sampling.radial_long.is_some() && kind.has_volume_moves() {
             return Err(format!(
                 "Error RadialLong !!! Needs a fixed box (NVT or NVE), not {kind}"
@@ -1871,7 +1866,7 @@ impl SimulationInput {
         let mut molecules = None;
         for comp in &mut input.components {
             if let Some(sites) = comp.sites {
-                let potential = comp.force_field.to_anchor(sites.core_patch_distance)?;
+                let potential = comp.force_field.to_anchor()?;
                 // The record names the tail the run uses.
                 comp.force_field.tail = Some(potential.tail());
                 molecules = Some(Molecules {
@@ -1913,11 +1908,10 @@ impl SimulationInput {
 pub struct Molecules {
     /// The component name.
     pub name: String,
-    /// The masses and the core-patch distance.
+    /// The bead masses and the rod length.
     pub sites: SiteModel,
-    /// The anchor pair potential, of patch distance
-    /// `sites.bond_length`.
-    pub potential: Anchor,
+    /// The KickAnchored pair potential.
+    pub potential: KickAnchored,
 }
 
 /// The settings of a run.

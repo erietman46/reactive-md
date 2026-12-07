@@ -1,33 +1,33 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The self-diffusion of rigid NO2 molecules (the anchor dimerisation potential of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 0.21402559 fs, the production step of runs/; the NO2 site masses (PatchMass 2.913844 amu)",
+  "Description": "The self-diffusion of rigid NO2 molecules (the KickAnchored NO2 baseline of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 1 fs (dt* = 5.8e-4; runs/task07 validates the step)",
   "Ensemble": "NVE",
   "ExternalTemperature": 300.0,
-  "NumberOfCycles": 934000,
-  "NumberOfEquilibrationCycles": 46700,
+  "NumberOfCycles": 200000,
+  "NumberOfEquilibrationCycles": 10000,
   "MolecularDynamics": {
-    "TimeStep": 0.21402559,
+    "TimeStep": 1.0,
     "EquilibrationThermostat": {
       "TimeConstant": 100.0
     }
   },
   "Output": {
-    "PrintFrequency": 46700,
+    "PrintFrequency": 10000,
     "EquilibrationSamples": {
-      "Frequency": 234
+      "Frequency": 50
     },
     "ProductionSamples": {
-      "Frequency": 234
+      "Frequency": 50
     }
   },
   "Sampling": {
     "Diffusion": {
-      "Frequency": 47,
+      "Frequency": 10,
       "OrderNBlocks": 5,
       "OrderNBlockElements": 10
     },
     "VelocityAutocorrelation": {
-      "Frequency": 9,
+      "Frequency": 2,
       "MaxLag": 5000,
       "OriginInterval": 50
     }
@@ -47,21 +47,19 @@
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
       "Sites": {
-        "CorePatchDistance": 1.211275,
-        "PatchMass": 2.913844
+        "HalfLength": 0.93175
       },
       "ForceField": {
-        "Potential": "Anchor",
+        "Potential": "KickAnchored",
         "Tail": "ShiftedForce",
         "Parameters": {
           "Sigma": 3.727,
           "Epsilon": 262.17,
-          "BondedSize": 2.2011662,
-          "BondDepth": 7072.03575,
-          "SizeSwitchLower": 0.020114619,
-          "SizeSwitchUpper": 2.04985,
-          "DepthSwitchLower": 0.020114619,
-          "DepthSwitchUpper": 0.270434847,
+          "AnchorOffset": 0.10651766,
+          "BondDepth": 7388.160336,
+          "BondLength": 2.40339322,
+          "BarrierLength": 2.77609322,
+          "BarrierEnergy": -194.897178,
           "Cutoff": 9.3175
         }
       }

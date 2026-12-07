@@ -1,4 +1,4 @@
-//! Runs of rigid molecules (`Sites` with the `Anchor` potential): the
+//! Runs of rigid molecules (`Sites` with the `KickAnchored` potential): the
 //! NO2 example in NVE and NVT, its files and its restart.
 
 use super::*;
@@ -67,22 +67,22 @@ fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
     }
     let averages = r.column("averages.production.csv", "temperature_K");
     assert!(averages[0] > 200.0 && averages[0] < 500.0, "{averages:?}");
-    // Two sites per molecule: the cores (N), then the patches (X), each
-    // patch a bond length from its core (minimum image).
+    // Two beads per molecule: the beads B (N), then the beads A (X), each
+    // A the rod length 2 l = 0.5 sigma from its B (minimum image).
     let sites = final_sites(&r);
     assert_eq!(sites.len(), 512);
     let length = 32.118_312;
     for i in 0..256 {
-        let ((core_name, core), (patch_name, patch)) = (&sites[i], &sites[256 + i]);
-        assert_eq!((core_name.as_str(), patch_name.as_str()), ("N", "X"));
+        let ((b_name, b), (a_name, a)) = (&sites[i], &sites[256 + i]);
+        assert_eq!((b_name.as_str(), a_name.as_str()), ("N", "X"));
         let d2: f64 = (0..3)
             .map(|k| {
-                let d = patch[k] - core[k];
+                let d = a[k] - b[k];
                 (d - length * (d / length).round()).powi(2)
             })
             .sum();
         assert!(
-            (d2.sqrt() - 1.211_275).abs() < 1e-5,
+            (d2.sqrt() - 1.8635).abs() < 1e-5,
             "molecule {i}: {}",
             d2.sqrt()
         );
@@ -450,11 +450,20 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
     }
     let molecules = r.column("clusters.production.csv", "molecules");
     assert_eq!(molecules[0], 256.0);
-    // 200 samples, one per time step of the example (0.21402559 fs),
-    // from the first to the last.
+    // 200 samples, one per time step of the example (1 fs), from the
+    // first to the last.
     let time = r.column("cluster_events.production.csv", "time_fs");
     assert_eq!(time.len(), 1);
-    assert!((time[0] - 199.0 * 0.214_025_59).abs() < 1e-6, "{time:?}");
+    assert!((time[0] - 199.0).abs() < 1e-6, "{time:?}");
+}
+
+/// The centre of a rod from its beads `b` and `a` in a cubic box of edge
+/// `length`: `B + D/2` with the minimum image `D = A - B`.
+fn centre(b: [f64; 3], a: [f64; 3], length: f64) -> [f64; 3] {
+    std::array::from_fn(|k| {
+        let d = a[k] - b[k];
+        b[k] + 0.5 * (d - length * (d / length).round())
+    })
 }
 
 /// The clusters of 1, 2, 3 and 4 or more of the cores `cores` in a
@@ -516,11 +525,18 @@ fn nvt_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
     };
     let (x, y, z, length) = (read("x_A"), read("y_A"), read("z_A"), read("box_x_A"));
     assert_eq!(length.len(), 10, "frames");
-    // Per frame the 256 cores, then the 256 patches.
+    // Per frame the 256 beads B, then the 256 beads A: the centres are
+    // their midpoints.
     let mut mean = [0.0; 4];
     for (frame, &length) in length.iter().enumerate() {
         let cores: Vec<[f64; 3]> = (frame * 512..frame * 512 + 256)
-            .map(|i| [x[i], y[i], z[i]])
+            .map(|i| {
+                centre(
+                    [x[i], y[i], z[i]],
+                    [x[i + 256], y[i + 256], z[i + 256]],
+                    length,
+                )
+            })
             .collect();
         let sizes = brute_force_sizes(&cores, length, cutoff);
         for (m, s) in mean.iter_mut().zip(sizes) {
@@ -621,7 +637,13 @@ fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
     let mut mean = [0.0; 4];
     for (frame, &length) in length.iter().enumerate() {
         let cores: Vec<[f64; 3]> = (frame * 512..frame * 512 + 256)
-            .map(|i| [x[i], y[i], z[i]])
+            .map(|i| {
+                centre(
+                    [x[i], y[i], z[i]],
+                    [x[i + 256], y[i + 256], z[i + 256]],
+                    length,
+                )
+            })
             .collect();
         let sizes = brute_force_sizes(&cores, length, cutoff);
         for (m, s) in mean.iter_mut().zip(sizes) {

@@ -1,13 +1,13 @@
-//! The fixtures of the rigid-molecule tests: the NO2 site model, a
-//! lattice of molecules and a soft site-site force field that stands in
-//! for the real pair potential; a fluid of NO2 molecules under the
-//! anchor potential, as a run starts it; argon as rigid molecules under
-//! the Lennard-Jones limit of the anchor potential.
+//! The fixtures of the rigid-rod tests: the NO2 rod, a lattice of
+//! molecules and a soft bead-bead force field that stands in for the
+//! real pair potential; a fluid of NO2 rods under the KickAnchored
+//! potential, as a run starts it; argon as rigid rods under the
+//! Lennard-Jones limit of the KickAnchored potential.
 
 use super::anchor_forces::AnchorForces;
 use super::molecules::{MoleculeStore, SiteForces, SiteModel, add_scaled, random_orientation};
 use crate::input::RandomGenerator;
-use crate::potentials::{Anchor, AnchorParams, AnchorTail, NO2_SIGMA};
+use crate::potentials::{AnchorTail, KickAnchored, NO2_SIGMA};
 use crate::random::Generator;
 use crate::system::{Ensemble, dot, norm2};
 
@@ -34,7 +34,7 @@ pub fn no2_fluid(
         .insert_random_apart(count, 0, 0.9 * NO2_SIGMA, &mut rng)
         .expect("room for the molecules");
     store.init_velocities(temperature, &mut rng);
-    let mut forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+    let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
     store.compute_site_forces(&mut forces.force_field());
     (store, forces)
 }
@@ -44,21 +44,10 @@ pub fn no2_fluid(
 /// every site pair within the cut-off.
 pub const BOX: f64 = 14.0;
 
-/// NO2: 46.0055 amu split equally over a core and a patch 0.325 sigma
-/// apart (sigma = 3.727 A).
+/// NO2: 46.0055 amu on two beads `2l = 0.5 sigma` apart (sigma = 3.727
+/// A), the rod of the model description.
 pub fn no2() -> SiteModel {
-    SiteModel::equal_split(46.0055, 0.325 * 3.727)
-}
-
-/// NO2 with the production site masses (core 43.091656 u, patch
-/// 2.913844 u: the rotational speed of the C2 axis, as the runs use
-/// them), the patch 0.325 sigma from the core.
-pub fn no2_production_masses() -> SiteModel {
-    SiteModel {
-        core_mass: 43.091_656,
-        patch_mass: 2.913_844,
-        bond_length: 0.325 * 3.727,
-    }
+    SiteModel::rod(46.0055, 0.25 * 3.727)
 }
 
 /// The MT19937 generator seeded with `seed`.
@@ -86,22 +75,22 @@ pub fn cubic_gas(per_edge: usize, box_len: f64, temperature: f64, seed: u32) -> 
             at(n / per_edge % per_edge),
             at(n % per_edge),
         ];
-        let bond = random_orientation(&mut rng).map(|x| model.bond_length * x);
+        let bond = random_orientation(&mut rng).map(|x| model.rod_length * x);
         store.push(core, bond, 0);
     }
     store.init_velocities(temperature, &mut rng);
     store
 }
 
-/// A smooth site-site pair potential between the sites of different
+/// A smooth bead-bead pair potential between the beads of different
 /// molecules, `U = epsilon (3 x^6 - 2 x^3)` with `x = 1 - r^2 / rc^2`:
 /// repulsive at short range, a well of `-epsilon / 3`, and its force
 /// and the derivative of that vanishing at the cut-off `rc`.
 #[derive(Debug, Clone, Copy)]
 pub struct SoftSites {
-    /// The `epsilon` of the core-core pairs in Kelvin.
+    /// The `epsilon` of the `B-B` pairs in Kelvin.
     pub core_epsilon: f64,
-    /// The `epsilon` of the pairs with a patch in Kelvin.
+    /// The `epsilon` of the pairs with an `A` bead in Kelvin.
     pub patch_epsilon: f64,
     /// The cut-off in Angstrom.
     pub cutoff: f64,
@@ -117,12 +106,12 @@ impl Default for SoftSites {
     }
 }
 
-/// The force of `site` (0 the core, 1 the patch) of molecule `i`.
+/// The force of `site` (0 bead `B`, 1 bead `A`) of molecule `i`.
 fn site_force(forces: &mut SiteForces, site: usize, i: usize) -> &mut [f64; 3] {
     if site == 0 {
-        &mut forces.core[i]
+        &mut forces.b[i]
     } else {
-        &mut forces.patch[i]
+        &mut forces.a[i]
     }
 }
 
@@ -139,8 +128,9 @@ impl SoftSites {
         for i in 0..store.len() {
             for j in i + 1..store.len() {
                 let rij = store.core_displacement(i, j);
-                let offsets_i = [[0.0; 3], store.bonds()[i]];
-                let offsets_j = [[0.0; 3], store.bonds()[j]];
+                let (d_i, d_j) = (store.bonds()[i], store.bonds()[j]);
+                let offsets_i = [d_i.map(|x| -0.5 * x), d_i.map(|x| 0.5 * x)];
+                let offsets_j = [d_j.map(|x| -0.5 * x), d_j.map(|x| 0.5 * x)];
                 for (a, offset_i) in offsets_i.into_iter().enumerate() {
                     for (b, offset_j) in offsets_j.into_iter().enumerate() {
                         let r = add_scaled(add_scaled(rij, 1.0, offset_i), -1.0, offset_j);
@@ -181,22 +171,22 @@ pub fn angular_momentum(store: &MoleculeStore) -> [f64; 3] {
     };
     let mut total = [0.0; 3];
     for i in 0..store.len() {
-        let model = store.model(i);
-        let core = cross(store.core_unwrapped(i), store.core_velocity(i));
-        let patch = cross(store.patch_unwrapped(i), store.patch_velocity(i));
-        total = add_scaled(total, model.core_mass, core);
-        total = add_scaled(total, model.patch_mass, patch);
+        let m = store.model(i).bead_mass;
+        let a = cross(store.bead_a_unwrapped(i), store.velocity_a(i));
+        let b = cross(store.bead_b_unwrapped(i), store.velocity_b(i));
+        total = add_scaled(total, m, a);
+        total = add_scaled(total, m, b);
     }
     total
 }
 
-/// The largest residuals of the position constraint, `||d|^2 - a^2|`,
-/// and of the velocity constraint, `|d . (v_p - v_c)|`.
+/// The largest residuals of the position constraint, `||D|^2 - (2l)^2|`,
+/// and of the velocity constraint, `|D . (v_A - v_B)|`.
 pub fn bond_residuals(store: &MoleculeStore) -> (f64, f64) {
     (0..store.len()).fold((0.0, 0.0), |(position, velocity), i| {
         let d = store.bonds()[i];
-        let a = store.model(i).bond_length;
-        let relative = add_scaled(store.patch_velocity(i), -1.0, store.core_velocity(i));
+        let a = store.model(i).rod_length;
+        let relative = add_scaled(store.velocity_a(i), -1.0, store.velocity_b(i));
         (
             f64::max(position, (norm2(d) - a * a).abs()),
             f64::max(velocity, dot(d, relative).abs()),
@@ -204,39 +194,27 @@ pub fn bond_residuals(store: &MoleculeStore) -> (f64, f64) {
     })
 }
 
-/// The anchor potential in its Lennard-Jones limit with the parameters of
-/// [`crate::system::testing::argon`] (epsilon 119.8 K, sigma 3.405 A, cut
-/// at 8.5 A and shifted there): the size and the depth of the meeting
-/// patches those of the separated ones (`k0 = sigma`, `delta =
-/// epsilon`), so the pair is plain Lennard-Jones of the cores and the
-/// patches feel no force.
-pub fn lennard_jones_anchor() -> Anchor {
-    let mut params = AnchorParams::no2_reduced().scaled(3.405, 119.8);
-    params.k0 = params.sigma;
-    params.delta = params.epsilon;
-    params.cutoff = 8.5;
-    params.tail = AnchorTail::Shifted;
-    Anchor::new(params).expect("the Lennard-Jones limit is a valid anchor potential")
+/// The KickAnchored potential in its Lennard-Jones limit with the
+/// parameters of [`crate::system::testing::argon`] (epsilon 119.8 K,
+/// sigma 3.405 A, cut at 8.5 A and shifted there): plain Lennard-Jones of
+/// the centres, the anchors feel no force.
+pub fn lennard_jones_anchor() -> KickAnchored {
+    KickAnchored::lennard_jones(3.405, 119.8, 8.5, AnchorTail::Shifted)
 }
 
-/// The point particles of box 1 of `ens` as rigid molecules of the
-/// argon mass with a light patch (0.01 of the 39.948 amu, 0.325 sigma
-/// from the core, random orientations): every core at its particle, both
-/// sites at its velocity (no rotation), under [`lennard_jones_anchor`]
-/// with the forces of their positions. The centre of mass lies 2.5e-4
-/// sigma from the core, so the molecules follow the particles up to that
-/// offset and the small torque the core force exerts about it.
+/// The point particles of box 1 of `ens` as rigid rods of the argon
+/// mass (random orientations, `2l = 0.5 sigma`): every centre at its
+/// particle, both beads at its velocity (no rotation), under
+/// [`lennard_jones_anchor`] with the forces of their positions. The
+/// centre is the COM and the Lennard-Jones centre, so the rods follow the
+/// particles exactly.
 pub fn argon_molecules(ens: &Ensemble, seed: u32) -> (MoleculeStore, AnchorForces) {
     let sys = &ens.systems[0];
-    let model = SiteModel {
-        core_mass: 39.938,
-        patch_mass: 0.01,
-        bond_length: 0.325 * 3.405,
-    };
+    let model = SiteModel::rod(39.948, 0.25 * 3.405);
     let mut rng = random(seed);
     let mut store = MoleculeStore::new(sys.box_.length(), vec![model]);
     for (i, p) in sys.particles.iter().enumerate() {
-        let bond = random_orientation(&mut rng).map(|x| model.bond_length * x);
+        let bond = random_orientation(&mut rng).map(|x| model.rod_length * x);
         store.push(p.position(), bond, 0);
         store.set_velocities(i, p.velocity(), p.velocity());
     }

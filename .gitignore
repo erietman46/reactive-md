@@ -26,3 +26,4 @@ lionanalysis*
 !/verification/lammps/
 /verification/lammps/work/
 /verification/lammps/rust_state/target/
+__pycache__/

@@ -4,11 +4,12 @@
 //! close together. Rigid molecules only, read through
 //! [`ClusterSites::patch_pair`].
 //!
-//! Every bond of box 1 is classed by its patch distance `s` with the
-//! switches of the anchor potential ([`Contact`]): below `z_hi` the depth
-//! of the pair has switched towards the bond depth `delta` (a chemical
-//! bond); between `z_hi` and `max(s_hi, z_hi)` only the size has
-//! switched; beyond, the pair is plain Lennard-Jones. A trimer is then a
+//! Every bond of box 1 is classed by its anchor distance `s` with the
+//! on-axis double well of the KickAnchored potential ([`Contact`]): below
+//! `r_h - 2d` (the barrier node, on axis) the anchors sit in the bonded
+//! basin (a chemical bond); between `r_h - 2d` and `s_c = 2^(1/6) sigma -
+//! 2d` the bond correction acts but the anchors are outside the barrier;
+//! beyond, the pair is plain Lennard-Jones. A trimer is then a
 //! doubly bonded unit when two of its bonds are chemical, and a dimer
 //! with a third molecule merely inside the cut-off when one is. The
 //! sampler writes, over the stage:
@@ -27,7 +28,7 @@
 use super::graph::BondGraph;
 use super::sites::ClusterSites;
 use crate::io::table::Table;
-use crate::potentials::Anchor;
+use crate::potentials::KickAnchored;
 use std::fmt::Write;
 
 /// The patch distance and the pair energy of two molecules.
@@ -39,29 +40,29 @@ pub struct PatchPair {
     pub energy: f64,
 }
 
-/// What the patches of a bond do, by the switches of the anchor
-/// potential.
+/// What the anchors of a bond do, by the on-axis double well of the
+/// KickAnchored potential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contact {
-    /// `s < z_hi`: the depth has switched towards `delta`, a chemical
+    /// `s < r_h - 2d`: the anchors inside the bonded basin, a chemical
     /// bond.
     Chemical,
-    /// `z_hi <= s < max(s_hi, z_hi)`: only the size of the pair has
-    /// switched; the depth is `epsilon`.
-    SizeOnly,
-    /// `s >= max(s_hi, z_hi)`: plain Lennard-Jones, the patches apart.
+    /// `r_h - 2d <= s < s_c`: the bond correction acts, the anchors are
+    /// beyond the barrier node.
+    Outer,
+    /// `s >= s_c`: plain Lennard-Jones, the anchors apart.
     Apart,
 }
 
 impl Contact {
     /// Every class, in the order of the rows.
-    pub const ALL: [Contact; 3] = [Contact::Chemical, Contact::SizeOnly, Contact::Apart];
+    pub const ALL: [Contact; 3] = [Contact::Chemical, Contact::Outer, Contact::Apart];
 
     /// The row label.
     pub fn name(self) -> &'static str {
         match self {
             Contact::Chemical => "chemical",
-            Contact::SizeOnly => "size_only",
+            Contact::Outer => "outer",
             Contact::Apart => "apart",
         }
     }
@@ -75,12 +76,12 @@ impl Contact {
 /// the anchor potential.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactSpec {
-    /// `z_hi` in Angstrom.
+    /// `r_h - 2d` in Angstrom.
     pub depth_switch_end: f64,
-    /// `max(s_hi, z_hi)` in Angstrom.
+    /// `s_c` in Angstrom.
     pub patch_reach: f64,
-    /// The top of the `s` histogram in Angstrom: `BondCutoff + 2a`, the
-    /// largest patch distance of a bond.
+    /// The top of the `s` histogram in Angstrom: `BondCutoff + 2d`, the
+    /// largest anchor distance of a bond.
     pub max_patch_distance: f64,
     /// The range of the energy histogram in Kelvin: from 5% below the
     /// bonded minimum to a quarter of its depth above zero; the end bins
@@ -91,12 +92,12 @@ pub struct ContactSpec {
 impl ContactSpec {
     /// The classes and ranges of `anchor` for bonds shorter than
     /// `bond_cutoff` Angstrom.
-    pub fn of(anchor: &Anchor, bond_cutoff: f64) -> ContactSpec {
+    pub fn of(anchor: &KickAnchored, bond_cutoff: f64) -> ContactSpec {
         let minimum = anchor.bond_minimum();
         ContactSpec {
-            depth_switch_end: anchor.depth_switch_end(),
-            patch_reach: anchor.patch_reach(),
-            max_patch_distance: bond_cutoff + 2.0 * anchor.a(),
+            depth_switch_end: anchor.barrier_anchor_distance(),
+            patch_reach: anchor.anchor_reach(),
+            max_patch_distance: bond_cutoff + 2.0 * anchor.anchor_offset(),
             energy_range: (1.05 * minimum, -0.25 * minimum),
         }
     }
@@ -106,7 +107,7 @@ impl ContactSpec {
         if s < self.depth_switch_end {
             Contact::Chemical
         } else if s < self.patch_reach {
-            Contact::SizeOnly
+            Contact::Outer
         } else {
             Contact::Apart
         }
@@ -441,7 +442,7 @@ mod tests {
     /// The contacts of `store` sampled once with the bond cut-off
     /// `cutoff`, keeping up to 5 snapshots.
     fn sampled(store: &mut MoleculeStore, cutoff: f64) -> PatchContacts {
-        let mut forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+        let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
         store.compute_site_forces(&mut forces.force_field());
         let spec = ContactSpec::of(forces.kernel(), cutoff);
         let mut contacts = PatchContacts::new(spec, 4, 50, 5);
@@ -474,26 +475,30 @@ mod tests {
 
     #[test]
     fn the_classes_follow_the_switches_of_the_potential() {
-        let spec = ContactSpec::of(&Anchor::no2_baseline(), RC);
+        let spec = ContactSpec::of(&KickAnchored::no2_baseline(), RC);
         let (z_hi, reach) = (spec.depth_switch_end, spec.patch_reach);
         assert_eq!(spec.contact(0.0), Contact::Chemical);
         assert_eq!(spec.contact(z_hi.next_down()), Contact::Chemical);
-        assert_eq!(spec.contact(z_hi), Contact::SizeOnly);
+        assert_eq!(spec.contact(z_hi), Contact::Outer);
         assert_eq!(spec.contact(reach), Contact::Apart);
-        let top = RC + 2.0 * no2().bond_length;
+        let top = RC + 2.0 * KickAnchored::no2_baseline().anchor_offset();
         assert!((spec.max_patch_distance - top).abs() < 1e-12);
     }
 
     #[test]
     fn a_third_molecule_without_patch_contact_is_a_false_positive_trimer() {
-        let a = no2().bond_length;
+        let a = no2().rod_length;
+        let d = KickAnchored::no2_baseline().anchor_offset();
         let r = 2.41;
         let mut store = MoleculeStore::new([BOX; 3], vec![no2()]);
-        // A chemical dimer, the patches facing along x.
+        // A chemical dimer, the anchors facing along x at the bond
+        // minimum `R = r_b` (U = U_axis(R) = -delta).
         store.push([5.0, 5.0, 5.0], [a, 0.0, 0.0], 0);
         store.push([5.0 + r, 5.0, 5.0], [-a, 0.0, 0.0], 0);
-        // A third molecule within the cut-off of both cores, its patch
-        // turned away: a radial trimer of one chemical bond.
+        // A third molecule within the cut-off of both centres, its anchor
+        // turned away: a radial trimer of one chemical bond and two
+        // outer contacts (the anchors beyond the barrier `r_h - 2d`, but
+        // within the reach `s_c` of the bond correction).
         store.push([5.0 + r / 2.0, 7.3, 5.0], [0.0, a, 0.0], 0);
         // A chemical dimer across the x face.
         store.push([31.0, 20.0, 20.0], [a, 0.0, 0.0], 0);
@@ -506,14 +511,14 @@ mod tests {
         let dimer = row(&table, "chemical", 2);
         assert_eq!(dimer[1], 1.0);
         assert!((dimer[3] - r).abs() < 1e-6, "{dimer:?}");
-        assert!((dimer[4] - (r - 2.0 * a).abs()).abs() < 1e-6, "{dimer:?}");
+        assert!((dimer[4] - (r - 2.0 * d)).abs() < 1e-6, "{dimer:?}");
         assert!(dimer[5] < -6000.0, "a bond about delta deep: {dimer:?}");
         assert_eq!(row(&table, "chemical", 3)[1], 1.0);
-        let apart = row(&table, "apart", 3);
-        assert_eq!(apart[1], 2.0);
-        assert!(apart[5] > 0.0, "cores pressed together: {apart:?}");
-        assert_eq!(row(&table, "size_only", 3)[1], 0.0);
-        assert!(row(&table, "size_only", 3)[3].is_nan());
+        let outer = row(&table, "outer", 3);
+        assert_eq!(outer[1], 2.0);
+        assert!(outer[5] > 0.0, "centres pressed together: {outer:?}");
+        assert_eq!(row(&table, "apart", 3)[1], 0.0);
+        assert!(row(&table, "apart", 3)[3].is_nan());
         let chemical = contacts.chemical_table();
         assert_eq!(chemical.columns[0], [3.0, 4.0]);
         assert_eq!(chemical.columns[1], [1.0, 0.0]);
@@ -531,7 +536,7 @@ mod tests {
         assert_eq!((lines[0], lines.len()), ("6", 8));
         assert!(lines[1].contains("molecules=\"0,1,2\""), "{}", lines[1]);
         assert_eq!(lines[1].matches("chemical").count(), 1, "{}", lines[1]);
-        assert_eq!(lines[1].matches("apart").count(), 2, "{}", lines[1]);
+        assert_eq!(lines[1].matches("outer").count(), 2, "{}", lines[1]);
         assert!(lines[4].starts_with("N 7.410000 5.000000"), "{}", lines[4]);
     }
 
@@ -545,7 +550,7 @@ mod tests {
             store.rattle_step(0.5, &mut forces.force_field());
         }
         let contacts = sampled(&mut store, cutoff);
-        let kernel = Anchor::no2_baseline();
+        let kernel = KickAnchored::no2_baseline();
         let spec = ContactSpec::of(&kernel, cutoff);
         // The clusters by relabelling until no bond joins two labels.
         let n = store.len();
@@ -573,8 +578,7 @@ mod tests {
                     continue;
                 }
                 let r = r_of(i, j);
-                let (bi, bj) = (store.bonds()[i], store.bonds()[j]);
-                let s: [f64; 3] = std::array::from_fn(|k| r[k] + bj[k] - bi[k]);
+                let s = kernel.anchor_displacement(r, store.orientation(i), store.orientation(j));
                 let cell = &mut want[size(i).min(4) - 2][spec.contact(norm(s)).index()];
                 cell.0 += 1.0;
                 cell.1 += kernel.energy_sites(r, s);

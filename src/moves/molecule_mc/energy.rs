@@ -1,8 +1,9 @@
 //! The potential energies of the molecules: one molecule with all the
 //! others (the energy change of a one-molecule move) and the box. The
-//! kernel is the energy-only [`Anchor::energy_sites`](crate::potentials::Anchor::energy_sites)
-//! of the core displacement `r = r_j - r_i` (minimum image) and the
-//! patch displacement `s = r + d_j - d_i`, so the patches need no wrap.
+//! kernel is the energy-only [`KickAnchored::energy_sites`](crate::potentials::KickAnchored::energy_sites)
+//! of the centre displacement `r = c_j - c_i` (minimum image) and the
+//! anchor displacement `s = r + (d / 2l) (D_j - D_i)` (`D` the rod
+//! vectors), so the anchors need no wrap.
 
 use super::MoleculeMc;
 use crate::md::MoleculeStore;
@@ -19,7 +20,7 @@ impl MoleculeMc {
         spacing: [f64; 3],
     ) -> f64 {
         let r = fixed_displacement(core_j, core_i, spacing);
-        let s = std::array::from_fn(|k| r[k] + bond_j[k] - bond_i[k]);
+        let s = std::array::from_fn(|k| r[k] + self.anchor_scale * (bond_j[k] - bond_i[k]));
         self.kernel.energy_sites(r, s)
     }
 
@@ -89,7 +90,9 @@ mod tests {
         let store = random_store(2, 15.0, 5);
         let mc = no2_mc(&store, 300.0);
         let r = store.core_displacement(1, 0);
-        let s: [f64; 3] = std::array::from_fn(|k| r[k] + store.bonds()[1][k] - store.bonds()[0][k]);
+        let d = mc.kernel().anchor_offset();
+        let (e0, e1) = (store.orientation(0), store.orientation(1));
+        let s: [f64; 3] = std::array::from_fn(|k| r[k] + d * (e1[k] - e0[k]));
         let want = mc.kernel().energy_rs(norm2(r).sqrt(), norm2(s).sqrt());
         assert!((mc.total_energy(&store) - want).abs() <= 1e-12 * want.abs().max(1.0));
         assert_eq!(mc.molecule_energy(&store, 0), mc.molecule_energy(&store, 1));

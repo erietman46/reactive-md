@@ -18,7 +18,7 @@
 use super::contacts::PatchPair;
 use crate::md::{AnchorForces, MoleculeStore};
 use crate::neighbors::{WalkMode, walk_pairs};
-use crate::system::{Fixed, System, drift_lattice, fixed_distance2, norm2};
+use crate::system::{Fixed, System, fixed_distance2, norm2};
 
 /// The lattice point and image counts of one point.
 pub type LatticeImage = ([Fixed; 3], [isize; 3]);
@@ -146,13 +146,11 @@ impl ClusterSites for MoleculeCores<'_> {
         points.extend((0..self.store.len()).map(|i| centre_of_mass_point(self.store, i)));
     }
 
-    /// The patch distance `|r_j + d_j - r_i - d_i|` (minimum image of the
-    /// cores) and the pair energy of the anchor potential of the force
-    /// pass.
+    /// The anchor distance `|c_j + d e_j - c_i - d e_i|` (minimum image of
+    /// the centres) and the pair energy of the KickAnchored potential of
+    /// the force pass.
     fn patch_pair(&self, i: usize, j: usize) -> Option<PatchPair> {
-        let r = self.store.core_displacement(j, i);
-        let bonds = self.store.bonds();
-        let s = std::array::from_fn(|k| r[k] + bonds[j][k] - bonds[i][k]);
+        let (r, s) = self.forces.pair_displacements(self.store, i, j);
         Some(PatchPair {
             s: norm2(s).sqrt(),
             energy: self.forces.kernel().energy_sites(r, s),
@@ -165,33 +163,18 @@ impl ClusterSites for MoleculeCores<'_> {
             self.store.core_displacement(i, origin),
         );
         let core: [f64; 3] = std::array::from_fn(|k| centre[k] + r[k]);
-        let bond = self.store.bonds()[i];
-        Some([core, std::array::from_fn(|k| core[k] + bond[k])])
+        let anchor = self
+            .store
+            .orientation(i)
+            .map(|x| x * self.forces.kernel().anchor_offset());
+        Some([core, std::array::from_fn(|k| core[k] + anchor[k])])
     }
 }
 
 /// The COM of molecule `i` of `store` as a lattice point and image
-/// counts: its core moved by `(m_p / m) d` along the lattice, so the COM
-/// keeps the exact unwrapped core and adds only the rounding of that
-/// offset to the lattice.
+/// counts: its centre, exactly (the beads have equal masses).
 fn centre_of_mass_point(store: &MoleculeStore, i: usize) -> LatticeImage {
-    let model = store.model(i);
-    let patch_fraction = model.patch_mass / model.mass();
-    let (length, spacing) = (store.length(), store.spacing());
-    let bond = store.bonds()[i];
-    let mut q = store.cores()[i];
-    let mut image = store.core_image(i);
-    for k in 0..3 {
-        drift_lattice(
-            &mut q[k],
-            &mut image[k],
-            patch_fraction * bond[k],
-            length[k],
-            1.0 / length[k],
-            1.0 / spacing[k],
-        );
-    }
-    (q, image)
+    (store.cores()[i], store.core_image(i))
 }
 
 #[cfg(test)]
@@ -199,7 +182,7 @@ mod tests {
     use super::*;
     use crate::md::SiteModel;
     use crate::md::molecule_testing::{no2, no2_fluid};
-    use crate::potentials::Anchor;
+    use crate::potentials::KickAnchored;
     use crate::sampling::clusters::graph::BondGraph;
     use crate::sampling::clusters::states::Cutoffs;
     use crate::system::{from_lattice, unwrap_position};
@@ -222,7 +205,7 @@ mod tests {
     fn store_of(cores: &[[f64; 3]]) -> MoleculeStore {
         let mut store = MoleculeStore::new([BOX; 3], vec![no2()]);
         for &core in cores {
-            store.push(core, [0.0, 0.0, no2().bond_length], 0);
+            store.push(core, [0.0, 0.0, no2().rod_length], 0);
         }
         store
     }
@@ -230,7 +213,7 @@ mod tests {
     /// The force pass of the NO2 anchor potential after its pass over
     /// `store`: its list covers the cores.
     fn listed(store: &mut MoleculeStore) -> AnchorForces {
-        let mut forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+        let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
         store.compute_site_forces(&mut forces.force_field());
         forces
     }
@@ -271,7 +254,7 @@ mod tests {
         let expected = ([3.0, 2.0, 1.0, 0.0], 4);
         assert_eq!(counts(&store, &forces), expected, "the list");
         // A pass that never ran has no list: every pair, the same graph.
-        let unlisted = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+        let unlisted = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
         assert_eq!(unlisted.list_reach(&store), 0.0);
         assert_eq!(counts(&store, &unlisted), expected, "every pair");
     }
@@ -365,18 +348,13 @@ mod tests {
 
     #[test]
     fn the_diffusion_points_are_the_unwrapped_centres_of_mass() {
-        // Uneven sites: the COM a quarter of the bond from the core.  The
-        // COM of the first molecule lies across the x face, the second
-        // molecule was pushed from two boxes away.
-        let model = SiteModel {
-            core_mass: 30.0,
-            patch_mass: 10.0,
-            bond_length: 2.0,
-        };
+        // The COM is the centre of the rod. The first molecule was pushed
+        // across the x face, the second from two boxes away.
+        let model = SiteModel::rod(40.0, 1.0);
         let mut store = MoleculeStore::new([BOX; 3], vec![model]);
-        store.push([31.75, 4.0, 4.0], [2.0, 0.0, 0.0], 0);
+        store.push([32.25, 4.0, 4.0], [2.0, 0.0, 0.0], 0);
         store.push([-2.5, 8.0, 40.0], [0.0, -2.0, 0.0], 0);
-        let forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+        let forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
         let mut points = Vec::new();
         MoleculeCores::new(&store, &forces).diffusion_points(&mut points);
         let spacing = store.spacing();

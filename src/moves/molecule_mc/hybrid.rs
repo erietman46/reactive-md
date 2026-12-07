@@ -8,7 +8,7 @@ use crate::md::{AnchorForces, MoleculeStore};
 use crate::moves::accept::{accept, boltzmann_factor};
 use crate::moves::hybrid_mc::{HYBRID_MIN_TRIALS, HYBRID_TARGET_ACCEPTANCE};
 use crate::neighbors::MD_SKIN;
-use crate::potentials::Anchor;
+use crate::potentials::KickAnchored;
 use crate::units;
 use rand::RngExt;
 
@@ -30,9 +30,9 @@ pub(super) struct HybridState {
 }
 
 impl HybridState {
-    pub(super) fn new(kernel: Anchor) -> HybridState {
+    pub(super) fn new(kernel: &KickAnchored) -> HybridState {
         HybridState {
-            forces: AnchorForces::new(kernel, MD_SKIN),
+            forces: AnchorForces::new(*kernel, MD_SKIN),
             saved: None,
         }
     }
@@ -40,9 +40,9 @@ impl HybridState {
 
 /// The largest hybrid time step in fs the adjustment allows for the
 /// molecules of `store` at `temperature` Kelvin: the step in which the
-/// fastest thermal rotor (the angular speed `sqrt(2 T / m_red) / a`, the
-/// relative site velocity of its two perpendicular degrees of freedom
-/// over the bond length) turns by [`MAX_THERMAL_TURN`]; infinite for an
+/// fastest thermal rotor (the angular speed `sqrt(2 T / m_red) / 2l`, the
+/// relative bead velocity of its two perpendicular degrees of freedom
+/// over the rod length) turns by [`MAX_THERMAL_TURN`]; infinite for an
 /// empty store.
 pub(super) fn step_cap(store: &MoleculeStore, temperature: f64) -> f64 {
     (0..store.len())
@@ -50,7 +50,7 @@ pub(super) fn step_cap(store: &MoleculeStore, temperature: f64) -> f64 {
             let model = store.model(i);
             let omega = std::f64::consts::SQRT_2
                 * units::thermal_velocity(temperature, model.reduced_mass())
-                / model.bond_length;
+                / model.rod_length;
             MAX_THERMAL_TURN / omega
         })
         .fold(f64::INFINITY, f64::min)

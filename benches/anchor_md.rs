@@ -1,10 +1,10 @@
 //! Criterion benchmarks of the molecular dynamics of rigid NO2
 //! molecules (`cargo bench --bench anchor_md`): one force pass of the
-//! anchor potential over the half list of the cores, and one RATTLE
+//! anchor potential over the half list of the centres, and one RATTLE
 //! time step (two half kicks, the drift with the position constraint,
 //! the force pass with its share of the list rebuilds, the velocity
 //! constraint), for 256 and 2048 molecules at rho* = 0.4 and 300 K.
-//! The throughput is one element per pair of cores within the cut-off,
+//! The throughput is one element per pair of centres within the cut-off,
 //! so the time per element is the time per molecule pair; the time of
 //! an iteration is the time per step.
 
@@ -14,7 +14,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use mc::input::RandomGenerator;
 use mc::md::{AnchorForces, MoleculeStore, SiteModel};
 use mc::neighbors::MD_SKIN;
-use mc::potentials::{Anchor, NO2_SIGMA};
+use mc::potentials::{KickAnchored, NO2_SIGMA};
 use mc::random::Generator;
 
 /// The reduced density `N sigma^3 / V` of the example.
@@ -26,9 +26,9 @@ const DT: f64 = 0.5;
 /// places them and relaxed by 0.5 ps of SVR dynamics, with the forces
 /// of their positions.
 fn fluid(count: usize) -> (MoleculeStore, AnchorForces) {
-    let kernel = Anchor::no2_baseline();
+    let kernel = KickAnchored::no2_baseline();
     let edge = (count as f64 / DENSITY).cbrt() * NO2_SIGMA;
-    let model = SiteModel::equal_split(46.0055, kernel.a());
+    let model = SiteModel::rod(46.0055, 0.25 * mc::potentials::NO2_SIGMA);
     let mut store = MoleculeStore::new([edge; 3], vec![model]);
     let mut rng = Generator::new(RandomGenerator::Mt19937, 42);
     store

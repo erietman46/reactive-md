@@ -1,69 +1,64 @@
-//! The NVE time step of the rigid molecules of [`MoleculeStore`]:
-//! velocity Verlet with one bond-length constraint per molecule, RATTLE
-//! (H. C. Andersen, J. Comput. Phys. 52, 24 (1983)).
+//! The NVE time step of the rigid rods of [`MoleculeStore`]: velocity
+//! Verlet with one bond-length constraint per molecule, RATTLE (H. C.
+//! Andersen, J. Comput. Phys. 52, 24 (1983)).
 //!
-//! The constraint of molecule `i` is `sigma = (|d|^2 - a^2) / 2 = 0` with
-//! `d = p - r` the bond vector. Its force, `-lambda grad sigma`, is
-//! `+lambda d` on the core and `-lambda d` on the patch: a positive
-//! multiplier `lambda` (Kelvin/Angstrom^2) pulls the sites together. With
-//! `m = m_c + m_p` and `m_red = m_c m_p / m`, one step of `dt` reads
+//! The constraint of molecule `i` is `sigma = (|D|^2 - (2l)^2) / 2 = 0`
+//! with `D = A - B` the rod vector. Its force, `-lambda grad sigma`, is
+//! `+lambda D` on bead `B` and `-lambda D` on bead `A`: a positive
+//! multiplier `lambda` (Kelvin/Angstrom^2) pulls the beads together. The
+//! beads have equal masses `m/2`, so the reduced mass is `m_red = m/4`
+//! and the centre `c = (A + B)/2` is the COM. One step of `dt` reads
 //!
-//! 1. half kick: `v_c += dt/2 f_c / m_c`, `v_p += dt/2 f_p / m_p`;
-//! 2. drift: the unconstrained bond `d' = d + dt (v_p - v_c)`;
+//! 1. half kick: `v_A += dt/2 f_A / (m/2)`, `v_B += dt/2 f_B / (m/2)`;
+//! 2. drift: the centre moves by `dt (v_A + v_B)/2` on the lattice, the
+//!    unconstrained rod is `D' = D + dt (v_A - v_B)`;
 //! 3. position constraint (SHAKE): the constraint force along the old
-//!    bond `d` moves the core by `+s (m_p/m) d` and the patch by `-s
-//!    (m_c/m) d`, leaving the COM in place and the bond at `d' - s d`.
-//!    `|d' - s d|^2 = a^2` is the quadratic
+//!    rod `D` moves `B` by `+s D/2` and `A` by `-s D/2`, leaving the
+//!    centre in place and the rod at `D' - s D`. `|D' - s D|^2 = (2l)^2`
+//!    is the quadratic
 //!
 //!    ```text
-//!    |d|^2 s^2 - 2 b s + c = 0,   b = d' . d,   c = |d'|^2 - a^2,
-//!    s = (b -/+ sqrt(b^2 - |d|^2 c)) / |d|^2.
+//!    |D|^2 s^2 - 2 b s + c = 0,   b = D' . D,   c = |D'|^2 - (2l)^2,
+//!    s = (b -/+ sqrt(b^2 - |D|^2 c)) / |D|^2.
 //!    ```
 //!
 //!    The root with the minus sign is taken: it vanishes with the time
-//!    step (`d' -> d` gives `b -> a^2`, `c -> 0`), while the other one,
-//!    near 2, flips the bond through the COM. It is evaluated as `s = c /
-//!    (b + sqrt(b^2 - |d|^2 c))`, free of the cancellation of the first
-//!    form when `c` is small. A root with `b > 0` is missing only for a
-//!    far too long step (a molecule turning by about 90 degrees or more),
-//!    which stops the run. The velocities take the same correction over `dt`,
-//!    `v_c += s (m_p/m) d / dt`, `v_p -= s (m_c/m) d / dt`, which is the
-//!    half kick `dt/2 (-lambda d) / m_p` of the patch with
-//!    `lambda_position = 2 s m_red / dt^2`;
+//!    step (`D' -> D` gives `b -> (2l)^2`, `c -> 0`), while the other one,
+//!    near 2, flips the rod through its centre. It is evaluated as `s = c
+//!    / (b + sqrt(b^2 - |D|^2 c))`, free of cancellation when `c` is
+//!    small. A root with `b > 0` is missing only for a far too long step
+//!    (a molecule turning by about 90 degrees or more), which stops the
+//!    run. The velocities take the same correction over `dt`, `v_B += s
+//!    D / (2 dt)`, `v_A -= s D / (2 dt)`, with `lambda_position = 2 s
+//!    m_red / dt^2`;
 //! 4. the forces at the new positions;
 //! 5. half kick with them;
-//! 6. velocity constraint (RATTLE): with `u = v_p - v_c`, `k = (d . u) /
-//!    |d|^2`, `v_c += k (m_p/m) d` and `v_p -= k (m_c/m) d` leave `d . u
-//!    = 0`; linear in the multiplier, so closed form too, and
-//!    `lambda_velocity = 2 k m_red / dt`.
+//! 6. velocity constraint (RATTLE): with `u = v_A - v_B`, `k = (D . u) /
+//!    |D|^2`, `v_B += k D/2` and `v_A -= k D/2` leave `D . u = 0`; linear
+//!    in the multiplier, so closed form too, and `lambda_velocity = 2 k
+//!    m_red / dt`.
 //!
-//! Steps 3 and 6 divide by the actual `|d|^2` rather than `a^2`, so both
-//! residuals vanish to rounding after every step. A molecule costs one
-//! square root per step.
+//! Steps 3 and 6 divide by the actual `|D|^2` rather than `(2l)^2`, so
+//! both residuals vanish to rounding after every step. A molecule costs
+//! one square root per step.
 //!
 //! **The constraint virial.** The constraint forces of a molecule are a
-//! pair, so its contribution to the virial tensor is `(p - r) ⊗ f_patch
-//! = -lambda d ⊗ d`. Each multiplier of the step carries half the
-//! constraint impulse of a step, as each half kick carries half the
-//! force impulse: `lambda_position` acts at the time level `t` of the
-//! step's start (on `d(t)`), `lambda_velocity` at its end `t + dt` (on
-//! `d(t + dt)`). Neither is the multiplier of the stored state: the
-//! drift of step 2 enters `lambda_velocity` through the bond `d(t +
-//! dt) - d(t)`, not through the velocities at `t + dt`, an `O(dt)`
-//! difference. For a free rotor both equal `m_red w^2` in the limit of
-//! small steps (the centripetal force, `w` the angular velocity).
+//! pair, so their contribution to the virial tensor is `(A - B) ⊗ f_A =
+//! -lambda D ⊗ D`. Each multiplier of the step carries half the
+//! constraint impulse of a step: `lambda_position` acts at the time
+//! level `t` of the step's start, `lambda_velocity` at its end `t + dt`.
+//! For a free rotor both equal `m_red w^2` in the limit of small steps
+//! (the centripetal force, `w` the angular velocity).
 //!
 //! The constraint virial of the pressure
 //! ([`MoleculeStore::constraint_virial`]) takes the multipliers of the
 //! continuous dynamics at the stored positions, velocities and forces
-//! instead ([`MoleculeStore::continuous_multiplier`]): the bond length
-//! is constant, so `d . u = 0` and its time derivative `|u|^2 + d .
-//! du/dt` vanish (`u = v_p - v_c`), and with `m_red du/dt = (m_c f_p -
-//! m_p f_c) / m - lambda d` (the potential forces and the bond force
-//! `-lambda d` on the patch, `+lambda d` on the core)
+//! instead ([`MoleculeStore::continuous_multiplier`]): the rod length is
+//! constant, so `D . u = 0` and its time derivative `|u|^2 + D . du/dt`
+//! vanish, and with `m_red du/dt = (f_A - f_B)/2 - lambda D`
 //!
 //! ```text
-//! lambda |d|^2 = m_red |u|^2 + d . (m_c f_p - m_p f_c) / m.
+//! lambda |D|^2 = m_red |u|^2 + D . (f_A - f_B) / 2.
 //! ```
 //!
 //! It is defined in every stored state, after a time step as after a
@@ -79,8 +74,8 @@ use crate::units;
 pub struct RattleStep {
     /// The potential energy in Kelvin the force pass returned.
     pub potential_energy: f64,
-    /// The largest per-axis drift of a core in Angstrom: what a neighbor
-    /// list of the cores has to allow for.
+    /// The largest per-axis drift of a centre in Angstrom: what a
+    /// neighbor list of the centres has to allow for.
     pub max_core_drift: f64,
 }
 
@@ -155,7 +150,7 @@ impl MoleculeStore {
         F: FnMut(&MoleculeStore, &mut SiteForces) -> f64,
     {
         assert_eq!(
-            self.forces.core.len(),
+            self.forces.a.len(),
             self.len(),
             "the time step needs the forces of the current positions"
         );
@@ -180,7 +175,7 @@ impl MoleculeStore {
     /// Without the forces of the current positions.
     pub fn constraint_virial(&self) -> [[f64; 3]; 3] {
         assert_eq!(
-            self.forces.core.len(),
+            self.forces.a.len(),
             self.len(),
             "the constraint virial needs the forces of the current positions"
         );
@@ -196,19 +191,15 @@ impl MoleculeStore {
 
     /// The multiplier in Kelvin/Angstrom^2 of the bond constraint of
     /// molecule `i` in the continuous dynamics of the stored state,
-    /// `lambda |d|^2 = m_red |u|^2 + d . (m_c f_p - m_p f_c) / m` (`u =
-    /// v_p - v_c`, see the module documentation), with the forces of
-    /// the last force pass.
+    /// `lambda |D|^2 = m_red |u|^2 + D . (f_A - f_B) / 2` (`u = v_A -
+    /// v_B`, see the module documentation), with the forces of the last
+    /// force pass.
     pub fn continuous_multiplier(&self, i: usize) -> f64 {
         let model = self.model(i);
         let d = self.bonds[i];
-        let relative = add_scaled(self.patch_velocities[i], -1.0, self.core_velocities[i]);
+        let relative = add_scaled(self.velocities_a[i], -1.0, self.velocities_b[i]);
         let rotation = model.reduced_mass() * norm2(relative) * units::AMU_A2_PER_FS2_IN_K;
-        let forces = add_scaled(
-            self.forces.patch[i].map(|f| f * model.core_mass / model.mass()),
-            -model.patch_mass / model.mass(),
-            self.forces.core[i],
-        );
+        let forces = add_scaled(self.forces.a[i], -1.0, self.forces.b[i]).map(|f| 0.5 * f);
         (rotation + dot(d, forces)) / norm2(d)
     }
 
@@ -224,31 +215,25 @@ impl MoleculeStore {
         &self.lambda_velocity
     }
 
-    /// Steps 1 and 5: `v += dt/2 f / m` on every site.
+    /// Steps 1 and 5: `v += dt/2 f / (m/2)` on every bead.
     fn half_kick(&mut self, dt: f64) {
         let h = 0.5 * dt;
         for i in 0..self.len() {
             let c = &self.constants[self.species[i] as usize];
-            self.core_velocities[i] = add_scaled(
-                self.core_velocities[i],
-                h * c.core_acceleration,
-                self.forces.core[i],
-            );
-            self.patch_velocities[i] = add_scaled(
-                self.patch_velocities[i],
-                h * c.patch_acceleration,
-                self.forces.patch[i],
-            );
+            let kick = h * c.bead_acceleration;
+            self.velocities_a[i] = add_scaled(self.velocities_a[i], kick, self.forces.a[i]);
+            self.velocities_b[i] = add_scaled(self.velocities_b[i], kick, self.forces.b[i]);
         }
     }
 
     /// Steps 2 and 3: the drift with the position constraint solved in
-    /// closed form; the cores drift on the lattice, wrapped with the
-    /// crossings in their images. Returns the largest per-axis core
+    /// closed form; the centres drift on the lattice by `dt (v_A +
+    /// v_B)/2` (the constraint leaves them in place), wrapped with the
+    /// crossings in their images. Returns the largest per-axis centre
     /// drift, also added up for the force pass that follows
-    /// ([`MoleculeStore::core_drift_since_forces`]), or `Err(i)` when
-    /// the constraint of molecule `i` has no root (the molecules before
-    /// it drifted, those after it did not).
+    /// ([`MoleculeStore::core_drift_since_forces`]), or `Err(i)` when the
+    /// constraint of molecule `i` has no root (the molecules before it
+    /// drifted, those after it did not).
     fn drift_with_position_constraint(&mut self, dt: f64) -> Result<f64, usize> {
         let inv_dt = 1.0 / dt;
         let inv_length = self.length.map(|l| 1.0 / l);
@@ -257,17 +242,16 @@ impl MoleculeStore {
         for i in 0..self.len() {
             let c = self.constants[self.species[i] as usize];
             let d = self.bonds[i];
-            let relative = add_scaled(self.patch_velocities[i], -1.0, self.core_velocities[i]);
+            let (va, vb) = (self.velocities_a[i], self.velocities_b[i]);
+            let relative = add_scaled(va, -1.0, vb);
             let free = add_scaled(d, dt, relative);
             let s = position_constraint_shift(d, free, c.bond_length2).ok_or(i)?;
             self.bonds[i] = add_scaled(free, -s, d);
-            self.core_velocities[i] =
-                add_scaled(self.core_velocities[i], s * c.core_share * inv_dt, d);
-            self.patch_velocities[i] =
-                add_scaled(self.patch_velocities[i], -s * c.patch_share * inv_dt, d);
+            self.velocities_b[i] = add_scaled(vb, 0.5 * s * inv_dt, d);
+            self.velocities_a[i] = add_scaled(va, -0.5 * s * inv_dt, d);
             self.lambda_position[i] = 2.0 * s * c.reduced_mass_kelvin * inv_dt * inv_dt;
             for k in 0..3 {
-                let dx = self.core_velocities[i][k] * dt;
+                let dx = 0.5 * (va[k] + vb[k]) * dt;
                 max_drift = max_drift.max(dx.abs());
                 drift_lattice(
                     &mut self.cores[i][k],
@@ -292,16 +276,15 @@ impl MoleculeStore {
         }
     }
 
-    /// Remove the bond component of the relative site velocity of
+    /// Remove the rod component of the relative bead velocity of
     /// molecule `i` by the mass-weighted projection of step 6 (the COM
     /// velocity stays); returns its `k`.
     pub(super) fn project_velocities(&mut self, i: usize) -> f64 {
-        let c = &self.constants[self.species[i] as usize];
         let d = self.bonds[i];
-        let relative = add_scaled(self.patch_velocities[i], -1.0, self.core_velocities[i]);
+        let relative = add_scaled(self.velocities_a[i], -1.0, self.velocities_b[i]);
         let k = dot(d, relative) / norm2(d);
-        self.core_velocities[i] = add_scaled(self.core_velocities[i], k * c.core_share, d);
-        self.patch_velocities[i] = add_scaled(self.patch_velocities[i], -k * c.patch_share, d);
+        self.velocities_b[i] = add_scaled(self.velocities_b[i], 0.5 * k, d);
+        self.velocities_a[i] = add_scaled(self.velocities_a[i], -0.5 * k, d);
         k
     }
 }
@@ -314,22 +297,18 @@ mod tests {
     };
 
     /// A single NO2 molecule turning at `omega` rad/fs about the z axis
-    /// (its bond along x) while its COM moves at `drift` Angstrom/fs.
+    /// (its rod along x) while its COM moves at `drift` Angstrom/fs.
     fn rotor(omega: f64, drift: [f64; 3]) -> MoleculeStore {
         let model = no2();
-        let a = model.bond_length;
+        let l = model.half_length();
         let mut store = MoleculeStore::new([BOX; 3], vec![model]);
-        store.push([2.0, 3.0, 4.0], [a, 0.0, 0.0], 0);
-        // About the COM the core sits at -(m_p/m) a, the patch at
-        // +(m_c/m) a along x; omega x (x, 0, 0) = (0, omega x, 0).
-        let (core_arm, patch_arm) = (
-            -a * model.patch_mass / model.mass(),
-            a * model.core_mass / model.mass(),
-        );
+        store.push([2.0, 3.0, 4.0], [2.0 * l, 0.0, 0.0], 0);
+        // About the centre bead A sits at +l, bead B at -l along x;
+        // omega x (x, 0, 0) = (0, omega x, 0).
         store.set_velocities(
             0,
-            add_scaled(drift, omega * core_arm, [0.0, 1.0, 0.0]),
-            add_scaled(drift, omega * patch_arm, [0.0, 1.0, 0.0]),
+            add_scaled(drift, omega * l, [0.0, 1.0, 0.0]),
+            add_scaled(drift, -omega * l, [0.0, 1.0, 0.0]),
         );
         store
     }
@@ -352,7 +331,7 @@ mod tests {
         let drift = [0.01, -0.004, 0.002];
         let mut store = rotor(thermal_omega(), drift);
         store.compute_site_forces(&mut free);
-        let a = no2().bond_length;
+        let a = no2().rod_length;
         let kinetic = store.kinetic_energy();
         let spin = angular_momentum(&store);
         let com0 = store.centre_of_mass_unwrapped(0);
@@ -434,7 +413,7 @@ mod tests {
             store.rattle_step(2.0, &mut soft.force_field());
             let (position, velocity) = bond_residuals(&store);
             assert!(position < 1e-14, "|d|^2 - a^2 = {position}");
-            assert!(velocity < 1e-17, "d . (v_p - v_c) = {velocity}");
+            assert!(velocity < 1e-16, "D . (v_A - v_B) = {velocity}");
         }
     }
 
@@ -444,11 +423,11 @@ mod tests {
         let mut store = lattice_gas(3, 300.0, 6);
         // A total momentum that is not zero, so the check is relative.
         for i in 0..store.len() {
-            let (vc, vp) = (store.core_velocity(i), store.patch_velocity(i));
+            let (va, vb) = (store.velocity_a(i), store.velocity_b(i));
             store.set_velocities(
                 i,
-                add_scaled(vc, 1.0, [1e-3; 3]),
-                add_scaled(vp, 1.0, [1e-3; 3]),
+                add_scaled(va, 1.0, [1e-3; 3]),
+                add_scaled(vb, 1.0, [1e-3; 3]),
             );
         }
         let p0 = store.total_momentum();

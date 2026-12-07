@@ -1,62 +1,64 @@
-//! The force pass of the rigid anchor molecules: the site forces, the
+//! The force pass of the rigid KickAnchored rods: the bead forces, the
 //! potential energy and the virials of a [`MoleculeStore`] under the
-//! anchor pair potential (`crate::potentials::anchor`), in the form the
-//! RATTLE step takes (`FnMut(&MoleculeStore, &mut SiteForces) -> f64`,
-//! see [`AnchorForces::force_field`]).
+//! KickAnchored pair potential (`crate::potentials::kick_anchored`), in
+//! the form the RATTLE step takes (`FnMut(&MoleculeStore, &mut
+//! SiteForces) -> f64`, see [`AnchorForces::force_field`]).
 //!
-//! **Pairs.** The kernel takes the minimum-image core displacement `R =
-//! r_j - r_i` and the patch displacement `s = R + d_j - d_i`, built from
-//! that same core image and the unwrapped bond vectors: the patches need
-//! no image of their own. The kernel is zero for every pair at a core
-//! distance `R >= r_c` (the patches act only below `2a + max(s_hi,
-//! z_hi)`, which the kernel keeps inside `r_c`), so the pair search runs
-//! over the cores alone with the cut-off `r_c`: no `2a` is added. A box
-//! of at least twice `r_c` makes the minimum image of the cores the
-//! image of the whole pair. The search is a half Verlet list of the
-//! cores (`crate::neighbors`: every pair once) of radius `r_c + skin`,
-//! and without a list (a box too small for it) a pass over all pairs.
-//!
-//! **Freshness.** The list holds every pair within `r_c` while no core
-//! is half the skin from its position at the rebuild
-//! (`VerletList::md_policy`). Every pass takes the sum of the largest
-//! per-axis core drifts of the time steps since the pass before
-//! ([`MoleculeStore::core_drift_since_forces`]); `sqrt(3)` times their
-//! sum since the rebuild bounds the net displacement of every core, so
-//! the pass measures the net displacements (one pass over the cores)
-//! and rebuilds only once that bound reaches half the skin. A pass
-//! without a step in between (the energy of a state put back) adds
-//! nothing. Right after a pass the list holds every pair within its
-//! radius less twice that bound, at least `r_c`: the clusters sampler
-//! searches its bonds there ([`AnchorForces::list_reach`],
-//! [`AnchorForces::for_each_listed_pair`]) rather than keeping a list
-//! of its own.
-//!
-//! **Virials.** With `F_j = f_j,core + f_j,patch = -(f_core + f_patch)`
-//! the force of the pair on molecule `j`, the pass accumulates the core
-//! virial `W_core = sum_pairs R ⊗ F_j`: the derivative `-dU/de` of the
-//! energy under the affine deformation `x -> (1 + e) x` of the cores, the
-//! bonds fixed. The other two follow per molecule from the site forces
-//! (`F_i` the force on molecule `i`, `f_p,i` on its patch, `e_i = (m_p /
-//! m) d_i` the COM relative to the core):
+//! **Virtual sites.** The kernel takes the minimum-image centre
+//! displacement `R = c_j - c_i` and the anchor displacement `s = R + d
+//! (e_j - e_i)`, built from that same centre image and the unwrapped rod
+//! vectors (`e = D / 2l`): the anchors need no image of their own. It
+//! returns the forces on the centre (`f_c`) and the anchor (`f_a`) of
+//! `i`. Both virtual sites are fixed linear combinations of the beads,
+//! `c = (A + B)/2` and `a = lambda_A A + lambda_B B` with `lambda_{A,B} =
+//! (1 +- d/l)/2`, so their forces spread exactly onto the beads:
 //!
 //! ```text
-//! W_mol  = sum_pairs R_com ⊗ F_j                   = W_core + sum_i e_i ⊗ F_i
-//! W_site = sum_pairs (R ⊗ f_j,core + s ⊗ f_j,patch) = W_core + sum_i d_i ⊗ f_p,i
+//! f_A = f_c / 2 + lambda_A f_a,      f_B = f_c / 2 + lambda_B f_a.
 //! ```
 //!
-//! with `R_com = R + e_j - e_i`: the pair terms `(e_j - e_i) ⊗ F_j` and
-//! `(d_j - d_i) ⊗ f_j,patch` collect per molecule, as the force of `j`
-//! on `i` is the negative of that of `i` on `j`. `W_mol` deforms the COMs
-//! with the bonds fixed (the molecular pressure), `W_site` every site,
-//! the bonds included (the site pressure, which adds the constraint
-//! virial); both are the virials of `crate::md::pressure`. Neither is
-//! symmetric: the patch forces exert torques. Their traces follow the
-//! convention of `crate::energy::forces` (`-R dU/dR` per pair, positive
-//! for repulsion). Units: Kelvin.
+//! **Pairs.** The kernel is zero for every pair at a centre distance
+//! `R >= r_c`, so the pair search runs over the centres alone with the
+//! cut-off `r_c`. A box of at least twice `r_c` makes the minimum image
+//! of the centres the image of the whole pair. The search is a half
+//! Verlet list of the centres (`crate::neighbors`: every pair once) of
+//! radius `r_c + skin`, and without a list (a box too small for it) a
+//! pass over all pairs.
+//!
+//! **Freshness.** The list holds every pair within `r_c` while no centre
+//! is half the skin from its position at the rebuild
+//! (`VerletList::md_policy`). Every pass takes the sum of the largest
+//! per-axis centre drifts of the time steps since the pass before
+//! ([`MoleculeStore::core_drift_since_forces`]); `sqrt(3)` times their
+//! sum since the rebuild bounds the net displacement of every centre, so
+//! the pass rebuilds only once that bound reaches half the skin. Right
+//! after a pass the list holds every pair within its radius less twice
+//! that bound, at least `r_c`: the clusters sampler searches its bonds
+//! there ([`AnchorForces::list_reach`],
+//! [`AnchorForces::for_each_listed_pair`]).
+//!
+//! **Virials.** With `F_j = -(f_c + f_a)` the force of the pair on
+//! molecule `j`, the pass accumulates three tensors:
+//!
+//! ```text
+//! W_mol    = sum_pairs R ⊗ F_j              (the centres are the COMs)
+//! W_LJ     = -sum_pairs R ⊗ f_c = -sum (u_R / R) R ⊗ R      ("core" term)
+//! W_anchor = -sum_pairs s ⊗ f_a = -sum (u_s / s) s ⊗ s      ("patch" term)
+//! ```
+//!
+//! `W_mol` deforms the COMs with the rods fixed (the molecular pressure);
+//! `W_site = W_LJ + W_anchor` is the site-based intermolecular virial of
+//! the virtual sites (eq. 24-25 of the roadmap), equal to that of the
+//! beads, `W_site - W_mol = sum_i D_i ⊗ (f_A - f_B)/2 = sum_i d e_i ⊗
+//! f_a,i`. Both are the virials of `crate::md::pressure`. `W_LJ` and
+//! `W_anchor` are symmetric; `W_mol` is not (the anchor forces exert
+//! torques). Their traces follow the convention of
+//! `crate::energy::forces` (`-R dU/dR` per pair, positive for
+//! repulsion). Units: Kelvin.
 
 use super::molecules::{MoleculeStore, SiteForces, add_scaled};
 use crate::neighbors::{Lattice, SQRT_3, VerletList};
-use crate::potentials::Anchor;
+use crate::potentials::{AnchorPair, KickAnchored};
 use crate::system::{fixed_displacement, norm2};
 
 /// A 3 x 3 tensor, row by row.
@@ -79,40 +81,62 @@ pub fn trace(t: &Tensor) -> f64 {
 /// documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Virials {
-    /// `W_mol`: the COMs deformed, the bonds fixed.
+    /// `W_mol`: the COMs deformed, the rods fixed.
     pub molecular: Tensor,
-    /// `W_site`: every site deformed, the bonds included.
+    /// `W_site = W_LJ + W_anchor`: every virtual site deformed.
     pub site: Tensor,
+    /// `W_LJ`: the Lennard-Jones term of the centres ("core").
+    pub lennard_jones: Tensor,
+    /// `W_anchor`: the bond-correction term of the anchors ("patch").
+    pub anchor: Tensor,
 }
 
 impl Virials {
-    /// The virials of the core virial `core` of a pass and its site
-    /// forces `forces` on the molecules of `store`.
-    fn of(core: Tensor, store: &MoleculeStore, forces: &SiteForces) -> Virials {
-        let (mut molecular, mut site) = (core, core);
-        for (i, &d) in store.bonds().iter().enumerate() {
-            let model = store.model(i);
-            let com = d.map(|x| x * model.patch_mass / model.mass());
-            let total = add_scaled(forces.core[i], 1.0, forces.patch[i]);
-            add_outer(&mut molecular, com, total);
-            add_outer(&mut site, d, forces.patch[i]);
+    /// The virials of the sums of a pass.
+    fn of(sums: &Sums) -> Virials {
+        Virials {
+            molecular: sums.molecular,
+            site: std::array::from_fn(|a| {
+                std::array::from_fn(|b| sums.lennard_jones[a][b] + sums.anchor[a][b])
+            }),
+            lennard_jones: sums.lennard_jones,
+            anchor: sums.anchor,
         }
-        Virials { molecular, site }
     }
 }
 
 /// What a pass sums besides the forces.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Sums {
     energy: f64,
-    core_virial: Tensor,
+    molecular: Tensor,
+    lennard_jones: Tensor,
+    anchor: Tensor,
 }
 
-/// The force pass of the anchor potential with its neighbor list of the
-/// cores and the core virial of its last pass.
+/// The weight `lambda_A = (1 + d/l)/2` of bead `A` in the anchor of a rod
+/// of bead distance `rod_length` at the anchor offset `d`.
+#[inline]
+fn anchor_weight(d: f64, rod_length: f64) -> f64 {
+    0.5 + d / rod_length
+}
+
+/// The forces on beads `A` and `B` of the centre force `f_c` and the
+/// anchor force `f_a`, `lambda_A` the anchor weight of bead `A`.
+#[inline]
+pub fn spread_onto_beads(f_c: [f64; 3], f_a: [f64; 3], lambda_a: f64) -> ([f64; 3], [f64; 3]) {
+    let lambda_b = 1.0 - lambda_a;
+    (
+        std::array::from_fn(|k| 0.5 * f_c[k] + lambda_a * f_a[k]),
+        std::array::from_fn(|k| 0.5 * f_c[k] + lambda_b * f_a[k]),
+    )
+}
+
+/// The force pass of the KickAnchored potential with its neighbor list of
+/// the centres and the virials of its last pass.
 #[derive(Debug, Clone)]
 pub struct AnchorForces {
-    kernel: Anchor,
+    kernel: KickAnchored,
     /// `r_c^2`: the pairs a pass hands to the kernel.
     cutoff2: f64,
     /// The list skin in Angstrom.
@@ -123,14 +147,14 @@ pub struct AnchorForces {
     /// An upper bound of the net displacement of every core since the
     /// list was built (see the module documentation).
     drift_bound: f64,
-    /// `W_core` of the last pass.
-    core_virial: Tensor,
+    /// The sums of the last pass.
+    sums: Sums,
 }
 
 impl AnchorForces {
     /// The force pass of `kernel` with a neighbor list of skin `skin`
     /// Angstrom.
-    pub fn new(kernel: Anchor, skin: f64) -> AnchorForces {
+    pub fn new(kernel: KickAnchored, skin: f64) -> AnchorForces {
         AnchorForces {
             kernel,
             cutoff2: kernel.cutoff() * kernel.cutoff(),
@@ -138,12 +162,12 @@ impl AnchorForces {
             list: VerletList::default(),
             listed: 0,
             drift_bound: 0.0,
-            core_virial: Tensor::default(),
+            sums: Sums::default(),
         }
     }
 
     /// The pair kernel.
-    pub fn kernel(&self) -> &Anchor {
+    pub fn kernel(&self) -> &KickAnchored {
         &self.kernel
     }
 
@@ -170,9 +194,9 @@ impl AnchorForces {
         |store, forces| self.add_forces(store, forces)
     }
 
-    /// Add the site forces of the molecules of `store` to `forces` (one
+    /// Add the bead forces of the molecules of `store` to `forces` (one
     /// per molecule, zero on entry) and return the potential energy in
-    /// Kelvin; keeps the core virial for [`AnchorForces::virials`].
+    /// Kelvin; keeps the virials for [`AnchorForces::virials`].
     pub fn add_forces(&mut self, store: &MoleculeStore, forces: &mut SiteForces) -> f64 {
         self.refresh_list(store);
         let sums = if self.list.valid {
@@ -180,13 +204,13 @@ impl AnchorForces {
         } else {
             self.all_pairs_pass(store, forces)
         };
-        self.core_virial = sums.core_virial;
+        self.sums = sums;
         sums.energy
     }
 
     /// The virials of the last pass, which filled the forces of `store`.
-    pub fn virials(&self, store: &MoleculeStore) -> Virials {
-        Virials::of(self.core_virial, store, store.forces())
+    pub fn virials(&self, _store: &MoleculeStore) -> Virials {
+        Virials::of(&self.sums)
     }
 
     /// The distance within which the half list holds every pair of the
@@ -224,7 +248,7 @@ impl AnchorForces {
         let mut forces = SiteForces::default();
         forces.reset(store.len());
         let sums = self.all_pairs_pass(store, &mut forces);
-        (sums.energy, Virials::of(sums.core_virial, store, &forces))
+        (sums.energy, Virials::of(&sums))
     }
 
     /// Rebuild the list when the cores may have left its skin (see the
@@ -250,67 +274,117 @@ impl AnchorForces {
 
     /// The pairs of the half list.
     fn list_pass(&self, store: &MoleculeStore, forces: &mut SiteForces) -> Sums {
-        let (cores, bonds, spacing) = (store.cores(), store.bonds(), store.spacing());
         let mut sums = Sums::default();
-        for (i, (&q_i, &d_i)) in cores.iter().zip(bonds).enumerate() {
-            let (mut core, mut patch) = ([0.0; 3], [0.0; 3]);
+        for i in 0..store.len() {
+            let mut on_i = Accumulated::default();
             for &j in self.list.neighbors_of(i) {
-                let j = j as usize;
-                let r = fixed_displacement(cores[j], q_i, spacing);
-                let (f_core, f_patch) = self.pair(r, d_i, j, bonds[j], forces, &mut sums);
-                core = add_scaled(core, 1.0, f_core);
-                patch = add_scaled(patch, 1.0, f_patch);
+                self.pair(store, i, j as usize, forces, &mut sums, &mut on_i);
             }
-            forces.core[i] = add_scaled(forces.core[i], 1.0, core);
-            forces.patch[i] = add_scaled(forces.patch[i], 1.0, patch);
+            on_i.add_to(store, i, self.kernel.anchor_offset(), forces);
         }
         sums
     }
 
     /// Every pair `i < j`.
     fn all_pairs_pass(&self, store: &MoleculeStore, forces: &mut SiteForces) -> Sums {
-        let (cores, bonds, spacing) = (store.cores(), store.bonds(), store.spacing());
         let mut sums = Sums::default();
-        for (i, (&q_i, &d_i)) in cores.iter().zip(bonds).enumerate() {
-            let (mut core, mut patch) = ([0.0; 3], [0.0; 3]);
-            for j in i + 1..cores.len() {
-                let r = fixed_displacement(cores[j], q_i, spacing);
-                let (f_core, f_patch) = self.pair(r, d_i, j, bonds[j], forces, &mut sums);
-                core = add_scaled(core, 1.0, f_core);
-                patch = add_scaled(patch, 1.0, f_patch);
+        for i in 0..store.len() {
+            let mut on_i = Accumulated::default();
+            for j in i + 1..store.len() {
+                self.pair(store, i, j, forces, &mut sums, &mut on_i);
             }
-            forces.core[i] = add_scaled(forces.core[i], 1.0, core);
-            forces.patch[i] = add_scaled(forces.patch[i], 1.0, patch);
+            on_i.add_to(store, i, self.kernel.anchor_offset(), forces);
         }
         sums
     }
 
-    /// The pair of molecule `i` (bond `d_i`) and molecule `j` (bond
-    /// `d_j`) at the core displacement `r = r_j - r_i`: its forces on
-    /// the core and the patch of `i` are returned, their negatives added
-    /// to the sites of `j` in `forces`, its energy and core virial to
-    /// `sums`. Zero at and beyond the cut-off.
+    /// The centre displacement `R = c_j - c_i` (minimum image) and the
+    /// anchor displacement `s = R + d (e_j - e_i)` of molecules `i` and
+    /// `j` of `store`.
+    #[inline]
+    pub fn pair_displacements(
+        &self,
+        store: &MoleculeStore,
+        i: usize,
+        j: usize,
+    ) -> ([f64; 3], [f64; 3]) {
+        let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
+        let d = self.kernel.anchor_offset();
+        let (e_i, e_j) = (store.orientation(i), store.orientation(j));
+        (r, std::array::from_fn(|k| r[k] + d * (e_j[k] - e_i[k])))
+    }
+
+    /// The energy and virtual-site forces of the pair `i`, `j` of `store`
+    /// (zero at and beyond the cut-off), with its displacements.
+    #[inline]
+    pub fn pair_terms(
+        &self,
+        store: &MoleculeStore,
+        i: usize,
+        j: usize,
+    ) -> (AnchorPair, [f64; 3], [f64; 3]) {
+        let (r, s) = self.pair_displacements(store, i, j);
+        if norm2(r) >= self.cutoff2 {
+            return (AnchorPair::default(), r, s);
+        }
+        (self.kernel.forces_virial_energy_sites(r, s), r, s)
+    }
+
+    /// The velocity `v_c + d (v_A - v_B) / 2l` of the anchor of molecule
+    /// `i` of `store`.
+    pub fn anchor_velocity(&self, store: &MoleculeStore, i: usize) -> [f64; 3] {
+        let factor = self.kernel.anchor_offset() / store.model(i).rod_length;
+        let (va, vb) = (store.velocity_a(i), store.velocity_b(i));
+        std::array::from_fn(|k| 0.5 * (va[k] + vb[k]) + factor * (va[k] - vb[k]))
+    }
+
+    /// The pair of molecules `i` and `j`: its virtual-site forces on `i`
+    /// are added to `on_i`, those on `j` spread onto the beads of `j` in
+    /// `forces`, its energy and virials to `sums`.
     #[inline]
     fn pair(
         &self,
-        r: [f64; 3],
-        d_i: [f64; 3],
+        store: &MoleculeStore,
+        i: usize,
         j: usize,
-        d_j: [f64; 3],
         forces: &mut SiteForces,
         sums: &mut Sums,
-    ) -> ([f64; 3], [f64; 3]) {
+        on_i: &mut Accumulated,
+    ) {
+        let (r, s) = self.pair_displacements(store, i, j);
         if norm2(r) >= self.cutoff2 {
-            return ([0.0; 3], [0.0; 3]);
+            return;
         }
-        let s = add_scaled(add_scaled(r, 1.0, d_j), -1.0, d_i);
         let pair = self.kernel.forces_virial_energy_sites(r, s);
         let on_j = add_scaled(pair.f_core, 1.0, pair.f_patch).map(|f| -f);
         sums.energy += pair.upot;
-        add_outer(&mut sums.core_virial, r, on_j);
-        forces.core[j] = add_scaled(forces.core[j], -1.0, pair.f_core);
-        forces.patch[j] = add_scaled(forces.patch[j], -1.0, pair.f_patch);
-        (pair.f_core, pair.f_patch)
+        add_outer(&mut sums.molecular, r, on_j);
+        add_outer(&mut sums.lennard_jones, r, pair.f_core.map(|f| -f));
+        add_outer(&mut sums.anchor, s, pair.f_patch.map(|f| -f));
+        on_i.centre = add_scaled(on_i.centre, 1.0, pair.f_core);
+        on_i.anchor = add_scaled(on_i.anchor, 1.0, pair.f_patch);
+        let lambda = anchor_weight(self.kernel.anchor_offset(), store.model(j).rod_length);
+        let (f_a, f_b) = spread_onto_beads(pair.f_core, pair.f_patch, lambda);
+        forces.a[j] = add_scaled(forces.a[j], -1.0, f_a);
+        forces.b[j] = add_scaled(forces.b[j], -1.0, f_b);
+    }
+}
+
+/// The virtual-site forces on one molecule summed over its pairs.
+#[derive(Debug, Default, Clone, Copy)]
+struct Accumulated {
+    centre: [f64; 3],
+    anchor: [f64; 3],
+}
+
+impl Accumulated {
+    /// Spread onto the beads of molecule `i` and add to `forces`.
+    #[inline]
+    fn add_to(&self, store: &MoleculeStore, i: usize, d: f64, forces: &mut SiteForces) {
+        let lambda = anchor_weight(d, store.model(i).rod_length);
+        let (f_a, f_b) = spread_onto_beads(self.centre, self.anchor, lambda);
+        forces.a[i] = add_scaled(forces.a[i], 1.0, f_a);
+        forces.b[i] = add_scaled(forces.b[i], 1.0, f_b);
     }
 }
 

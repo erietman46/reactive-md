@@ -86,13 +86,13 @@ impl System {
 }
 
 impl MoleculeStore {
-    /// The kinetic energy of the sites in Kelvin.
+    /// The kinetic energy of the beads in Kelvin.
     pub fn kinetic_energy(&self) -> f64 {
         (0..self.len())
             .map(|i| {
-                let model = self.model(i);
-                units::kinetic_kelvin(model.core_mass, self.core_velocity(i))
-                    + units::kinetic_kelvin(model.patch_mass, self.patch_velocity(i))
+                let m = self.model(i).bead_mass;
+                units::kinetic_kelvin(m, self.velocity_a(i))
+                    + units::kinetic_kelvin(m, self.velocity_b(i))
             })
             .sum()
     }
@@ -105,7 +105,7 @@ impl MoleculeStore {
     }
 
     /// The kinetic energy of the rotations in Kelvin: the rest of the
-    /// kinetic energy, `m_red |v_p - v_c|^2 / 2` per molecule while the
+    /// kinetic energy, `m_red |v_A - v_B|^2 / 2` per molecule while the
     /// velocity constraint holds.
     pub fn rotational_kinetic_energy(&self) -> f64 {
         self.kinetic_energy() - self.translational_kinetic_energy()
@@ -229,7 +229,7 @@ mod tests {
         assert!((store.temperature() - 2.0 * store.kinetic_energy() / 132.0).abs() < 1e-9);
         let rotation: f64 = (0..store.len())
             .map(|i| {
-                let relative = add_scaled(store.patch_velocity(i), -1.0, store.core_velocity(i));
+                let relative = add_scaled(store.velocity_a(i), -1.0, store.velocity_b(i));
                 units::kinetic_kelvin(store.model(i).reduced_mass(), relative)
             })
             .sum();

@@ -1,26 +1,29 @@
 //! The microscopic heat current of a box, extensive (`J = V j_q`, the
 //! heat flux times the volume) in Kelvin Angstrom / fs, for the point
-//! particles of a [`System`] and the rigid two-site molecules of a
-//! [`MoleculeStore`] under the anchor potential: what the thermal
+//! particles of a [`System`] and the rigid two-bead rods of a
+//! [`MoleculeStore`] under the KickAnchored potential: what the thermal
 //! conductivity correlates (`crate::sampling::emd::thermal_conductivity`).
 //!
-//! **The energy of a molecule.** Molecule `i` has a core `c` and a patch
-//! `p` (masses `m_c`, `m_p`, `M = m_c + m_p`), its centre of mass (COM)
-//! `x_i` with the velocity `V_i`, and the energy
+//! **The energy of a molecule.** Molecule `i` has two beads `A`, `B`
+//! (mass `M/2` each) whose midpoint is its centre of mass (COM) `x_i`
+//! (also its Lennard-Jones centre) with the velocity `V_i`, and the
+//! energy
 //!
 //! ```text
-//! e_i = k_i + 1/2 sum_{j != i} U_ij,      k_i = m_c |v_c|^2 / 2 + m_p |v_p|^2 / 2,
+//! e_i = k_i + 1/2 sum_{j != i} U_ij,      k_i = M |v_A|^2 / 4 + M |v_B|^2 / 4,
 //! ```
 //!
-//! the kinetic energy of its two sites (translation and rotation) and
-//! half the energy of each of its pairs. The anchor energy `U(R, s)`
-//! depends on the core distance and the patch distance together, so it
-//! has no split into site-site terms; the half-and-half split between
+//! the kinetic energy of its beads (translation and rotation) and half
+//! the energy of each of its pairs. The KickAnchored energy `U(R, s)`
+//! depends on the centre distance and the anchor distance together, so
+//! it has no split into site-site terms; the half-and-half split between
 //! the two molecules is the natural one. `f_a^(ij) = -dU_ij/dx_a` is the
-//! force of the pair on site `a` (the four site forces of a pair:
-//! `f_c`, `f_p` on the sites of `i`, their negatives on those of `j`),
-//! and `g_a` the constraint force (`+lambda d` on the core, `-lambda d`
-//! on the patch, `d = x_p - x_c`, see `crate::md::rattle`).
+//! force of the pair on site `a` (on the virtual sites: `f_c` on the
+//! centre and `f_p` on the anchor of `i`, their negatives on those of
+//! `j`; the same power as their spread onto the beads, the virtual sites
+//! being linear in the beads), and `g_a` the constraint force (`+lambda
+//! D` on bead `B`, `-lambda D` on bead `A`, `D = A - B`, see
+//! `crate::md::rattle`).
 //!
 //! **The current.** The energy current is the time derivative of the
 //! energy-weighted positions, `J = d/dt sum_i x_i e_i = sum_i V_i e_i +
@@ -34,8 +37,8 @@
 //! ```
 //!
 //! since `dU_ij/dt = -(P_ij + P_ji)` and the constraint forces do no
-//! work on their molecule: `v_c . (lambda d) - v_p . (lambda d) =
-//! -lambda d . (v_p - v_c) = 0` by the velocity constraint. Summed with
+//! work on their molecule: `v_B . (lambda D) - v_A . (lambda D) =
+//! -lambda D . (v_A - v_B) = 0` by the velocity constraint. Summed with
 //! the positions, every pair appears twice:
 //!
 //! ```text
@@ -43,9 +46,11 @@
 //!   = sum_i V_i e_i - 1/2 sum_{i<j} X_ij [f_c . (v_c,i + v_c,j) + f_p . (v_p,i + v_p,j)],
 //! ```
 //!
-//! with `X_ij = x_j - x_i` the COM separation and `f_c`, `f_p` the
-//! forces of the pair on the sites of `i` (`P_ij - P_ji = f_c . (v_c,i +
-//! v_c,j) + f_p . (v_p,i + v_p,j)`). This is the molecular form, which
+//! with `X_ij = x_j - x_i` the COM separation (the centre displacement),
+//! `f_c`, `f_p` the forces of the pair on the centre and the anchor of
+//! `i`, and `v_c = V`, `v_p = V + d (v_A - v_B)/2l` the velocities of
+//! those virtual sites (`P_ij - P_ji = f_c . (v_c,i + v_c,j) + f_p .
+//! (v_p,i + v_p,j)`). This is the molecular form, which
 //! [`AnchorForces::heat_current`] evaluates. It is exact: `J` is the time
 //! derivative of `sum_i x_i e_i` along the continuous dynamics, and that
 //! of the RATTLE trajectory to `O(dt^2)` (the finite-difference test
@@ -66,12 +71,12 @@
 //! energies to the sites instead (`sum_a x_a e_a`, e.g. each kinetic
 //! energy at its site and the potential share at the core) changes
 //! `sum x e` by `sum_i sum_{a in i} (x_a - x_i) e_a`, which stays
-//! bounded (`|x_a - x_i| < a`): `J` changes by the time derivative of a
+//! bounded (`|x_a - x_i| <= l`): `J` changes by the time derivative of a
 //! bounded quantity, so its Helfand moment by a bounded amount, and the
 //! Green-Kubo integral is the same (the argument of `P_site` and `P_mol`
 //! in `crate::md::pressure`). That site form, however, carries the
-//! constraint forces, `sum_a x_a g_a . v_a = lambda (d . v_c) (x_c - x_p)
-//! = -lambda (d . v_c) d` per molecule (`d . v_c = d . v_p`), with the
+//! constraint forces, `sum_a x_a g_a . v_a = lambda (D . v_B) (x_B - x_A)
+//! = -lambda (D . v_B) D` per molecule (`D . v_A = D . v_B`), with the
 //! stiff multiplier `lambda`: the molecular form needs none, so it is
 //! the one used (the test below checks both).
 //!
@@ -180,37 +185,23 @@ impl AnchorForces {
     pub fn heat_current(&self, store: &MoleculeStore) -> [f64; 3] {
         let n = store.len();
         let velocities: Vec<[f64; 3]> = (0..n).map(|i| store.centre_of_mass_velocity(i)).collect();
+        let anchors: Vec<[f64; 3]> = (0..n).map(|i| self.anchor_velocity(store, i)).collect();
         let mut sums = CurrentSums::default();
         for (i, &v) in velocities.iter().enumerate() {
-            let model = store.model(i);
-            let kinetic = units::kinetic_kelvin(model.core_mass, store.core_velocity(i))
-                + units::kinetic_kelvin(model.patch_mass, store.patch_velocity(i));
-            sums.add_molecule(kinetic, v);
+            sums.add_molecule(bead_kinetic_energy(store, i), v);
         }
-        let kernel = self.kernel();
-        let cutoff2 = kernel.cutoff().powi(2);
-        let bonds = store.bonds();
-        // The COM relative to the core, `(m_p / m) d`.
-        let com_offset = |i: usize| {
-            let model = store.model(i);
-            bonds[i].map(|x| x * model.patch_mass / model.mass())
-        };
         let mut pair = |i: usize, j: usize| {
-            // R = r_j - r_i and s = p_j - p_i, as the force pass takes them.
-            let r = store.core_displacement(j, i);
-            if norm2(r) >= cutoff2 {
+            let (forces, r, _) = self.pair_terms(store, i, j);
+            if forces == crate::potentials::AnchorPair::default() {
                 return;
             }
-            let s = add_scaled(add_scaled(r, 1.0, bonds[j]), -1.0, bonds[i]);
-            let forces = kernel.forces_virial_energy_sites(r, s);
-            let cores = add_scaled(store.core_velocity(i), 1.0, store.core_velocity(j));
-            let patches = add_scaled(store.patch_velocity(i), 1.0, store.patch_velocity(j));
-            let power = dot(forces.f_core, cores) + dot(forces.f_patch, patches);
-            let separation = add_scaled(add_scaled(r, 1.0, com_offset(j)), -1.0, com_offset(i));
-            let term = separation.map(|x| -0.5 * power * x);
+            let centres = add_scaled(velocities[i], 1.0, velocities[j]);
+            let patches = add_scaled(anchors[i], 1.0, anchors[j]);
+            let power = dot(forces.f_core, centres) + dot(forces.f_patch, patches);
+            let term = r.map(|x| -0.5 * power * x);
             sums.add_pair(forces.upot, velocities[i], velocities[j], term);
         };
-        if self.list_reach(store) >= kernel.cutoff() {
+        if self.list_reach(store) >= self.kernel().cutoff() {
             self.for_each_listed_pair(pair);
         } else {
             for i in 0..n {
@@ -223,13 +214,19 @@ impl AnchorForces {
     }
 }
 
+/// The kinetic energy of the beads of molecule `i` in Kelvin.
+fn bead_kinetic_energy(store: &MoleculeStore, i: usize) -> f64 {
+    let m = store.model(i).bead_mass;
+    units::kinetic_kelvin(m, store.velocity_a(i)) + units::kinetic_kelvin(m, store.velocity_b(i))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::md::molecule_testing::{argon_molecules, no2, random};
     use crate::md::molecules::random_orientation;
     use crate::neighbors::MD_SKIN;
-    use crate::potentials::Anchor;
+    use crate::potentials::KickAnchored;
     use crate::system::Ensemble;
     use crate::system::testing::{argon, ensemble};
 
@@ -339,11 +336,11 @@ mod tests {
         for n in 0..27 {
             let at = |k: usize| 30.0 + 4.2 * (k as f64 - 1.0);
             let core = [at(n / 9), at(n / 3 % 3), at(n % 3)];
-            let bond = random_orientation(&mut rng).map(|x| model.bond_length * x);
+            let bond = random_orientation(&mut rng).map(|x| model.rod_length * x);
             store.push(core, bond, 0);
         }
         store.init_velocities(300.0, &mut rng);
-        let mut forces = AnchorForces::new(Anchor::no2_baseline(), 2.0);
+        let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
         store.compute_site_forces(&mut forces.force_field());
         (store, forces)
     }
@@ -351,51 +348,50 @@ mod tests {
     /// The pair energies of `store` per molecule, half of each pair to
     /// either molecule, and the pair powers `P[i][j]` (the forces of `j`
     /// on the sites of `i` dotted into their velocities), over all pairs.
-    fn energies_and_powers(store: &MoleculeStore, kernel: &Anchor) -> (Vec<f64>, Vec<Vec<f64>>) {
+    fn energies_and_powers(
+        store: &MoleculeStore,
+        kernel: &KickAnchored,
+    ) -> (Vec<f64>, Vec<Vec<f64>>) {
         let n = store.len();
+        let forces = AnchorForces::new(*kernel, 2.0);
         let mut potential = vec![0.0; n];
         let mut power = vec![vec![0.0; n]; n];
         for i in 0..n {
             for j in i + 1..n {
-                let r = store.core_displacement(j, i);
-                let s = add_scaled(add_scaled(r, 1.0, store.bonds()[j]), -1.0, store.bonds()[i]);
-                let pair = kernel.forces_virial_energy_sites(r, s);
+                let (pair, _, _) = forces.pair_terms(store, i, j);
                 potential[i] += 0.5 * pair.upot;
                 potential[j] += 0.5 * pair.upot;
-                power[i][j] = dot(pair.f_core, store.core_velocity(i))
-                    + dot(pair.f_patch, store.patch_velocity(i));
-                power[j][i] = -dot(pair.f_core, store.core_velocity(j))
-                    - dot(pair.f_patch, store.patch_velocity(j));
+                power[i][j] = dot(pair.f_core, store.centre_of_mass_velocity(i))
+                    + dot(pair.f_patch, forces.anchor_velocity(store, i));
+                power[j][i] = -dot(pair.f_core, store.centre_of_mass_velocity(j))
+                    - dot(pair.f_patch, forces.anchor_velocity(store, j));
             }
         }
         (potential, power)
     }
 
     /// `sum_i x_i e_i` with the unwrapped COMs (the molecular form).
-    fn molecular_moment(store: &MoleculeStore, kernel: &Anchor) -> [f64; 3] {
+    fn molecular_moment(store: &MoleculeStore, kernel: &KickAnchored) -> [f64; 3] {
         let (potential, _) = energies_and_powers(store, kernel);
         let mut moment = [0.0; 3];
         for (i, u) in potential.iter().enumerate() {
-            let model = store.model(i);
-            let e = u
-                + units::kinetic_kelvin(model.core_mass, store.core_velocity(i))
-                + units::kinetic_kelvin(model.patch_mass, store.patch_velocity(i));
+            let e = u + bead_kinetic_energy(store, i);
             moment = add_scaled(moment, e, store.centre_of_mass_unwrapped(i));
         }
         moment
     }
 
-    /// The site form: `sum_a x_a e_a` with each kinetic energy at its site
-    /// and the potential share of a molecule at its core.
-    fn site_moment(store: &MoleculeStore, kernel: &Anchor) -> [f64; 3] {
+    /// The site form: `sum_a x_a e_a` with each kinetic energy at its bead
+    /// and the potential share of a molecule at its bead `B`.
+    fn site_moment(store: &MoleculeStore, kernel: &KickAnchored) -> [f64; 3] {
         let (potential, _) = energies_and_powers(store, kernel);
         let mut moment = [0.0; 3];
         for (i, u) in potential.iter().enumerate() {
-            let model = store.model(i);
-            let core = u + units::kinetic_kelvin(model.core_mass, store.core_velocity(i));
-            let patch = units::kinetic_kelvin(model.patch_mass, store.patch_velocity(i));
-            moment = add_scaled(moment, core, store.core_unwrapped(i));
-            moment = add_scaled(moment, patch, store.patch_unwrapped(i));
+            let m = store.model(i).bead_mass;
+            let b = u + units::kinetic_kelvin(m, store.velocity_b(i));
+            let a = units::kinetic_kelvin(m, store.velocity_a(i));
+            moment = add_scaled(moment, b, store.bead_b_unwrapped(i));
+            moment = add_scaled(moment, a, store.bead_a_unwrapped(i));
         }
         moment
     }
@@ -403,17 +399,21 @@ mod tests {
     /// The current of the site form, `sum_a v_a e_a + sum_a x_a de_a/dt`,
     /// written out per site from the powers (not the pair form), with
     /// the constraint forces of the multipliers `lambda` or without them.
-    fn site_current(store: &MoleculeStore, kernel: &Anchor, lambda: Option<&[f64]>) -> [f64; 3] {
+    fn site_current(
+        store: &MoleculeStore,
+        kernel: &KickAnchored,
+        lambda: Option<&[f64]>,
+    ) -> [f64; 3] {
         let (potential, power) = energies_and_powers(store, kernel);
         let forces = store.forces();
         let mut current = [0.0; 3];
         for (i, u) in potential.iter().enumerate() {
-            let model = store.model(i);
-            let (v_c, v_p) = (store.core_velocity(i), store.patch_velocity(i));
-            let (x_c, x_p) = (store.core_unwrapped(i), store.patch_unwrapped(i));
-            let core = u + units::kinetic_kelvin(model.core_mass, v_c);
-            let patch = units::kinetic_kelvin(model.patch_mass, v_p);
-            current = add_scaled(add_scaled(current, core, v_c), patch, v_p);
+            let m = store.model(i).bead_mass;
+            let (v_b, v_a) = (store.velocity_b(i), store.velocity_a(i));
+            let (x_b, x_a) = (store.bead_b_unwrapped(i), store.bead_a_unwrapped(i));
+            let b = u + units::kinetic_kelvin(m, v_b);
+            let a = units::kinetic_kelvin(m, v_a);
+            current = add_scaled(add_scaled(current, b, v_b), a, v_a);
             // de/dt of the sites: the work of the forces, and the change
             // of the potential share, -1/2 sum_j (P_ij + P_ji).
             let d = store.bonds()[i];
@@ -421,21 +421,21 @@ mod tests {
             let du: f64 = (0..store.len())
                 .map(|j| -0.5 * (power[i][j] + power[j][i]))
                 .sum();
-            let core_rate = dot(v_c, add_scaled(forces.core[i], constraint, d)) + du;
-            let patch_rate = dot(v_p, add_scaled(forces.patch[i], -constraint, d));
-            current = add_scaled(add_scaled(current, core_rate, x_c), patch_rate, x_p);
+            let b_rate = dot(v_b, add_scaled(forces.b[i], constraint, d)) + du;
+            let a_rate = dot(v_a, add_scaled(forces.a[i], -constraint, d));
+            current = add_scaled(add_scaled(current, b_rate, x_b), a_rate, x_a);
         }
         current
     }
 
     /// The state of `store` advanced by one RATTLE step of `dt` fs
     /// (negative: backwards, by the reversed velocities) under `kernel`.
-    fn advanced(store: &MoleculeStore, kernel: Anchor, dt: f64) -> MoleculeStore {
+    fn advanced(store: &MoleculeStore, kernel: &KickAnchored, dt: f64) -> MoleculeStore {
         let mut moved = store.clone();
         if dt < 0.0 {
             moved.scale_velocities(-1.0);
         }
-        let mut forces = AnchorForces::new(kernel, 2.0);
+        let mut forces = AnchorForces::new(*kernel, 2.0);
         moved.rattle_step(dt.abs(), &mut forces.force_field());
         if dt < 0.0 {
             moved.scale_velocities(-1.0);
@@ -467,8 +467,8 @@ mod tests {
         let current = forces.heat_current(&store);
         let mut errors = Vec::new();
         for h in [0.4, 0.2, 0.1] {
-            let ahead = molecular_moment(&advanced(&store, kernel, h), &kernel);
-            let behind = molecular_moment(&advanced(&store, kernel, -h), &kernel);
+            let ahead = molecular_moment(&advanced(&store, &kernel, h), &kernel);
+            let behind = molecular_moment(&advanced(&store, &kernel, -h), &kernel);
             let rate = std::array::from_fn(|k| (ahead[k] - behind[k]) / (2.0 * h));
             errors.push(relative_error(current, rate));
         }
@@ -482,10 +482,7 @@ mod tests {
         let (potential, _) = energies_and_powers(&store, &kernel);
         let mean = (store.kinetic_energy() + potential.iter().sum::<f64>()) / store.len() as f64;
         for (i, u) in potential.iter().enumerate() {
-            let model = store.model(i);
-            let e = u
-                + units::kinetic_kelvin(model.core_mass, store.core_velocity(i))
-                + units::kinetic_kelvin(model.patch_mass, store.patch_velocity(i));
+            let e = u + bead_kinetic_energy(&store, i);
             convective = add_scaled(convective, e - mean, store.centre_of_mass_velocity(i));
         }
         assert!(relative_error(convective, current) > 1e-2);
@@ -510,8 +507,8 @@ mod tests {
         let with = site_current(&store, &kernel, Some(&lambda));
         let without = site_current(&store, &kernel, None);
         let h = 0.1;
-        let ahead = site_moment(&advanced(&store, kernel, h), &kernel);
-        let behind = site_moment(&advanced(&store, kernel, -h), &kernel);
+        let ahead = site_moment(&advanced(&store, &kernel, h), &kernel);
+        let behind = site_moment(&advanced(&store, &kernel, -h), &kernel);
         let rate = std::array::from_fn(|k| (ahead[k] - behind[k]) / (2.0 * h));
         assert!(relative_error(with, rate) < 1e-4, "{with:?} vs {rate:?}");
         assert!(

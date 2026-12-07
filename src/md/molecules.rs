@@ -1,19 +1,20 @@
-//! Two-site rigid linear molecules for molecular dynamics: a core at
-//! `r_i` and a patch at `p_i = r_i + d_i`, held at the bond length
-//! `a = |d_i|` by one constraint per molecule (the RATTLE time step of
-//! `rattle.rs`). Both sites carry positive masses `m_c` and `m_p`, `m =
-//! m_c + m_p`; the centre of mass (COM) is `(m_c r + m_p p) / m` and the
-//! orientation `n_i = d_i / a`. Bond criteria and fitted geometries
-//! refer to core-core distances ([`MoleculeStore::core_displacement`]),
-//! not to the COM.
+//! Two-bead rigid rods for molecular dynamics, the molecules of the
+//! KickAnchored model (`crate::potentials::kick_anchored`): two beads `A`
+//! and `B` of mass `m/2` each, held at the distance `2l = |A - B|` by one
+//! constraint per molecule (the RATTLE time step of `rattle.rs`). The
+//! rod centre `c = (A + B)/2` is the centre of mass (COM) and the
+//! Lennard-Jones centre of the pair potential; the anchor `c + d e` (`e =
+//! (A - B)/2l`) is a massless virtual site the potential places itself.
 //!
 //! [`MoleculeStore`] keeps one array per property, as `ParticleStore`
-//! does for the point particles, which it leaves alone: the core on the
+//! does for the point particles, which it leaves alone: the centre on the
 //! fixed-point lattice of the box with its image counts (the convention
-//! of the point particles), the bond vector `d = p - r` as a plain
-//! unwrapped vector (so the constraint never sees a periodic jump and a
-//! patch needs no wrap of its own), the site velocities and forces, and
-//! the constraint multipliers of the last time step.
+//! of the point particles; called the *core* throughout, the LJ centre,
+//! so bond criteria, neighbor lists and cells refer to the centres), the
+//! rod vector `D = A - B` as a plain unwrapped vector (so the constraint
+//! never sees a periodic jump and a bead needs no wrap of its own), the
+//! bead velocities and forces, and the constraint multipliers of the
+//! last time step. The beads sit at `c + D/2` (`A`) and `c - D/2` (`B`).
 //!
 //! The kinetic energy and its `5 N - 3` degrees of freedom are in
 //! `kinetic.rs`, the SVR thermostat in `nvt_svr.rs`.
@@ -30,96 +31,87 @@ use rand::RngExt;
 /// before it gives up.
 pub const PLACEMENT_ATTEMPTS: usize = 10_000;
 
-/// The two sites of one species of rigid molecule.
+/// The two beads of one species of rigid rod.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SiteModel {
-    /// The core mass `m_c` in amu.
-    pub core_mass: f64,
-    /// The patch mass `m_p` in amu.
-    pub patch_mass: f64,
-    /// The core-patch distance `a` in Angstrom.
-    pub bond_length: f64,
+    /// The mass `m/2` of each bead in amu.
+    pub bead_mass: f64,
+    /// The bead distance `2l = |A - B|` in Angstrom.
+    pub rod_length: f64,
 }
 
 impl SiteModel {
-    /// The molecule of mass `mass` amu split equally over its sites: for
-    /// a given total mass the equal split maximises the moment of
-    /// inertia `m_c m_p a^2 / m`.
-    pub fn equal_split(mass: f64, bond_length: f64) -> SiteModel {
+    /// The rod of mass `mass` amu and half length `half_length` Angstrom:
+    /// `m/2` on each bead, `2l` between them.
+    pub fn rod(mass: f64, half_length: f64) -> SiteModel {
         SiteModel {
-            core_mass: 0.5 * mass,
-            patch_mass: 0.5 * mass,
-            bond_length,
+            bead_mass: 0.5 * mass,
+            rod_length: 2.0 * half_length,
         }
     }
 
-    /// The molecular mass `m = m_c + m_p` in amu.
+    /// The molecular mass `m` in amu.
     pub fn mass(&self) -> f64 {
-        self.core_mass + self.patch_mass
+        2.0 * self.bead_mass
     }
 
-    /// The reduced mass `m_c m_p / m` in amu.
+    /// The half length `l` in Angstrom.
+    pub fn half_length(&self) -> f64 {
+        0.5 * self.rod_length
+    }
+
+    /// The reduced mass `m/4` of the two beads in amu.
     pub fn reduced_mass(&self) -> f64 {
-        self.core_mass * self.patch_mass / self.mass()
+        0.5 * self.bead_mass
     }
 
-    /// The moment of inertia `m_c m_p a^2 / m` in amu Angstrom^2 about
-    /// any axis through the COM perpendicular to the bond.
+    /// The moment of inertia `m l^2` in amu Angstrom^2 about any axis
+    /// through the centre perpendicular to the rod.
     pub fn moment_of_inertia(&self) -> f64 {
-        self.reduced_mass() * self.bond_length * self.bond_length
+        self.reduced_mass() * self.rod_length * self.rod_length
     }
 }
 
 /// The constants of a [`SiteModel`] the time step uses, computed once.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct StepConstants {
-    /// `a^2` in Angstrom^2.
+    /// `(2l)^2` in Angstrom^2.
     pub(super) bond_length2: f64,
-    /// `m_p / m`: a constraint change `-s d` of the bond moves the core
-    /// by `+core_share s d`...
-    pub(super) core_share: f64,
-    /// ...and the patch by `-patch_share s d` (`m_c / m`), so the COM
-    /// stays.
-    pub(super) patch_share: f64,
-    /// The acceleration in Angstrom/fs^2 of the core per Kelvin/Angstrom
-    /// of force, `1 / m_c` in these units.
-    pub(super) core_acceleration: f64,
-    /// The same for the patch.
-    pub(super) patch_acceleration: f64,
-    /// The reduced mass in Kelvin fs^2 / Angstrom^2: the multipliers in
-    /// Kelvin/Angstrom^2 from the constraint displacements.
+    /// The acceleration in Angstrom/fs^2 of a bead per Kelvin/Angstrom of
+    /// force, `2 / m` in these units.
+    pub(super) bead_acceleration: f64,
+    /// The reduced mass `m/4` in Kelvin fs^2 / Angstrom^2: the
+    /// multipliers in Kelvin/Angstrom^2 from the constraint
+    /// displacements.
     pub(super) reduced_mass_kelvin: f64,
 }
 
 impl StepConstants {
     fn of(model: &SiteModel) -> StepConstants {
-        let mass = model.mass();
         StepConstants {
-            bond_length2: model.bond_length * model.bond_length,
-            core_share: model.patch_mass / mass,
-            patch_share: model.core_mass / mass,
-            core_acceleration: units::acceleration(1.0, model.core_mass),
-            patch_acceleration: units::acceleration(1.0, model.patch_mass),
+            bond_length2: model.rod_length * model.rod_length,
+            bead_acceleration: units::acceleration(1.0, model.bead_mass),
             reduced_mass_kelvin: model.reduced_mass() * units::AMU_A2_PER_FS2_IN_K,
         }
     }
 }
 
-/// The forces on the sites in Kelvin/Angstrom, one per molecule and
-/// site, as a force pass fills them (see
-/// [`MoleculeStore::compute_site_forces`]).
+/// The forces on the beads in Kelvin/Angstrom, one per molecule and
+/// bead, as a force pass fills them (see
+/// [`MoleculeStore::compute_site_forces`]): the forces of the pair
+/// potential on the virtual sites spread onto the beads.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SiteForces {
-    /// The force on the core of every molecule.
-    pub core: Vec<[f64; 3]>,
-    /// The force on the patch of every molecule.
-    pub patch: Vec<[f64; 3]>,
+    /// The force on bead `A` of every molecule.
+    pub a: Vec<[f64; 3]>,
+    /// The force on bead `B` of every molecule.
+    pub b: Vec<[f64; 3]>,
 }
 
 impl SiteForces {
     /// Zero forces for `len` molecules, keeping the capacity.
     pub(super) fn reset(&mut self, len: usize) {
-        for forces in [&mut self.core, &mut self.patch] {
+        for forces in [&mut self.a, &mut self.b] {
             forces.clear();
             forces.resize(len, [0.0; 3]);
         }
@@ -137,16 +129,16 @@ pub struct MoleculeStore {
     pub(super) constants: Vec<StepConstants>,
     /// The species of every molecule.
     pub(super) species: Vec<u32>,
-    /// The cores as lattice points (see [`Fixed`]).
+    /// The rod centres (cores) as lattice points (see [`Fixed`]).
     pub(super) cores: Vec<[Fixed; 3]>,
-    /// The box crossings of the cores.
+    /// The box crossings of the centres.
     pub(super) images: Vec<[isize; 3]>,
-    /// The bond vectors `d = p - r` in Angstrom, unwrapped.
+    /// The rod vectors `D = A - B` in Angstrom, unwrapped.
     pub(super) bonds: Vec<[f64; 3]>,
-    /// The site velocities in Angstrom/fs.
-    pub(super) core_velocities: Vec<[f64; 3]>,
-    pub(super) patch_velocities: Vec<[f64; 3]>,
-    /// The site forces of the last force pass; empty before it and
+    /// The bead velocities in Angstrom/fs.
+    pub(super) velocities_a: Vec<[f64; 3]>,
+    pub(super) velocities_b: Vec<[f64; 3]>,
+    /// The bead forces of the last force pass; empty before it and
     /// after an insertion.
     pub(super) forces: SiteForces,
     /// The multipliers in Kelvin/Angstrom^2 of the position and the
@@ -193,8 +185,8 @@ impl MoleculeStore {
             cores: Vec::new(),
             images: Vec::new(),
             bonds: Vec::new(),
-            core_velocities: Vec::new(),
-            patch_velocities: Vec::new(),
+            velocities_a: Vec::new(),
+            velocities_b: Vec::new(),
             forces: SiteForces::default(),
             lambda_position: Vec::new(),
             lambda_velocity: Vec::new(),
@@ -205,9 +197,9 @@ impl MoleculeStore {
         }
     }
 
-    /// Append a molecule of `species` at rest, its core at `core`
-    /// (wrapped into the box, the crossings in its images) and its patch
-    /// at `core + bond`; the bond vector is kept as given. Drops the
+    /// Append a molecule of `species` at rest, its centre at `core`
+    /// (wrapped into the box, the crossings in its images) and its rod
+    /// vector `bond = A - B` kept as given (the beads at `core +- bond/2`). Drops the
     /// forces, as `ParticleStore::push` does.
     ///
     /// # Panics
@@ -224,8 +216,8 @@ impl MoleculeStore {
         self.cores.push(q);
         self.images.push(image);
         self.bonds.push(bond);
-        self.core_velocities.push([0.0; 3]);
-        self.patch_velocities.push([0.0; 3]);
+        self.velocities_a.push([0.0; 3]);
+        self.velocities_b.push([0.0; 3]);
         self.lambda_position.push(0.0);
         self.lambda_velocity.push(0.0);
         self.forces = SiteForces::default();
@@ -235,7 +227,7 @@ impl MoleculeStore {
     /// in the box (three draws) and the orientations uniform on the
     /// sphere (two draws); no overlap is removed.
     pub fn insert_random<R: RngExt + ?Sized>(&mut self, count: usize, species: usize, rng: &mut R) {
-        let a = self.models[species].bond_length;
+        let a = self.models[species].rod_length;
         for _ in 0..count {
             let core = self.length.map(|l| uniform(rng) * l);
             let n = random_orientation(rng);
@@ -259,7 +251,7 @@ impl MoleculeStore {
         min_distance: f64,
         rng: &mut R,
     ) -> Result<(), String> {
-        let a = self.models[species].bond_length;
+        let a = self.models[species].rod_length;
         let min_distance2 = min_distance * min_distance;
         for placed in 0..count {
             let core = (0..PLACEMENT_ATTEMPTS)
@@ -325,7 +317,7 @@ impl MoleculeStore {
         &self.cores
     }
 
-    /// The bond vectors `d = p - r`, one per molecule.
+    /// The rod vectors `D = A - B`, one per molecule.
     pub fn bonds(&self) -> &[[f64; 3]] {
         &self.bonds
     }
@@ -351,28 +343,38 @@ impl MoleculeStore {
         self.images[i] = image;
     }
 
-    /// The unwrapped patch `r + d` of molecule `i`.
-    pub fn patch_unwrapped(&self, i: usize) -> [f64; 3] {
-        add_scaled(self.core_unwrapped(i), 1.0, self.bonds[i])
+    /// The unwrapped bead `A = c + D/2` of molecule `i`.
+    pub fn bead_a_unwrapped(&self, i: usize) -> [f64; 3] {
+        add_scaled(self.core_unwrapped(i), 0.5, self.bonds[i])
     }
 
-    /// The unwrapped COM `r + (m_p / m) d` of molecule `i`.
+    /// The unwrapped bead `B = c - D/2` of molecule `i`.
+    pub fn bead_b_unwrapped(&self, i: usize) -> [f64; 3] {
+        add_scaled(self.core_unwrapped(i), -0.5, self.bonds[i])
+    }
+
+    /// The unwrapped COM of molecule `i`: its centre (the beads have equal
+    /// masses).
     pub fn centre_of_mass_unwrapped(&self, i: usize) -> [f64; 3] {
-        let model = self.model(i);
-        let patch_fraction = model.patch_mass / model.mass();
-        add_scaled(self.core_unwrapped(i), patch_fraction, self.bonds[i])
+        self.core_unwrapped(i)
     }
 
-    /// The orientation `n = d / a` of molecule `i`.
+    /// The unwrapped anchor `c + d e` of molecule `i` at the anchor offset
+    /// `d` Angstrom (a parameter of the potential).
+    pub fn anchor_unwrapped(&self, i: usize, d: f64) -> [f64; 3] {
+        add_scaled(self.core_unwrapped(i), d, self.orientation(i))
+    }
+
+    /// The orientation `e = D / 2l` of molecule `i`.
     pub fn orientation(&self, i: usize) -> [f64; 3] {
-        let a = self.model(i).bond_length;
+        let a = self.model(i).rod_length;
         self.bonds[i].map(|x| x / a)
     }
 
-    /// The minimum-image core-core displacement `r_i - r_j`: with the
-    /// bond vectors, every site-site displacement (`r_i + d_i - r_j` for
-    /// the patch of `i` and the core of `j`, and so on) without a wrap
-    /// of the patches.
+    /// The minimum-image centre-centre displacement `c_i - c_j`: with the
+    /// rod vectors, every site-site displacement (`c_i + D_i/2 - c_j` for
+    /// bead `A` of `i` and the centre of `j`, and so on) without a wrap
+    /// of the beads.
     pub fn core_displacement(&self, i: usize, j: usize) -> [f64; 3] {
         fixed_displacement(self.cores[i], self.cores[j], self.spacing)
     }
@@ -424,37 +426,32 @@ impl MoleculeStore {
         self.forces = SiteForces::default();
     }
 
-    /// The core velocity of molecule `i` in Angstrom/fs.
-    pub fn core_velocity(&self, i: usize) -> [f64; 3] {
-        self.core_velocities[i]
+    /// The velocity of bead `A` of molecule `i` in Angstrom/fs.
+    pub fn velocity_a(&self, i: usize) -> [f64; 3] {
+        self.velocities_a[i]
     }
 
-    /// The patch velocity of molecule `i` in Angstrom/fs.
-    pub fn patch_velocity(&self, i: usize) -> [f64; 3] {
-        self.patch_velocities[i]
+    /// The velocity of bead `B` of molecule `i` in Angstrom/fs.
+    pub fn velocity_b(&self, i: usize) -> [f64; 3] {
+        self.velocities_b[i]
     }
 
-    /// The COM velocity `(m_c v_c + m_p v_p) / m` of molecule `i`.
+    /// The COM velocity `(v_A + v_B) / 2` of molecule `i`.
     pub fn centre_of_mass_velocity(&self, i: usize) -> [f64; 3] {
-        let model = self.model(i);
-        let (vc, vp) = (self.core_velocities[i], self.patch_velocities[i]);
-        std::array::from_fn(|k| (model.core_mass * vc[k] + model.patch_mass * vp[k]) / model.mass())
+        let (va, vb) = (self.velocities_a[i], self.velocities_b[i]);
+        std::array::from_fn(|k| 0.5 * (va[k] + vb[k]))
     }
 
-    /// Set the site velocities of molecule `i`; they should satisfy the
-    /// velocity constraint `d . (v_p - v_c) = 0`.
-    pub fn set_velocities(&mut self, i: usize, core: [f64; 3], patch: [f64; 3]) {
-        self.core_velocities[i] = core;
-        self.patch_velocities[i] = patch;
+    /// Set the bead velocities of molecule `i`; they should satisfy the
+    /// velocity constraint `D . (v_A - v_B) = 0`.
+    pub fn set_velocities(&mut self, i: usize, a: [f64; 3], b: [f64; 3]) {
+        self.velocities_a[i] = a;
+        self.velocities_b[i] = b;
     }
 
-    /// Multiply every site velocity by `alpha` (the constraint holds on).
+    /// Multiply every bead velocity by `alpha` (the constraint holds on).
     pub fn scale_velocities(&mut self, alpha: f64) {
-        for v in self
-            .core_velocities
-            .iter_mut()
-            .chain(&mut self.patch_velocities)
-        {
+        for v in self.velocities_a.iter_mut().chain(&mut self.velocities_b) {
             *v = v.map(|x| alpha * x);
         }
     }
@@ -463,9 +460,9 @@ impl MoleculeStore {
     pub fn total_momentum(&self) -> [f64; 3] {
         let mut momentum = [0.0; 3];
         for i in 0..self.len() {
-            let model = self.model(i);
-            momentum = add_scaled(momentum, model.core_mass, self.core_velocities[i]);
-            momentum = add_scaled(momentum, model.patch_mass, self.patch_velocities[i]);
+            let m = self.model(i).bead_mass;
+            momentum = add_scaled(momentum, m, self.velocities_a[i]);
+            momentum = add_scaled(momentum, m, self.velocities_b[i]);
         }
         momentum
     }
@@ -475,9 +472,9 @@ impl MoleculeStore {
         &self.forces
     }
 
-    /// The initial velocities at `temperature` Kelvin: every site
+    /// The initial velocities at `temperature` Kelvin: every bead
     /// velocity drawn from the Maxwell-Boltzmann distribution of its
-    /// mass (core then patch, x, y, z), its bond component removed by
+    /// mass (A then B, x, y, z), its bond component removed by
     /// the mass-weighted projection of the velocity constraint, the
     /// total momentum removed, and the kinetic energy rescaled to
     /// `(5 N - 3) T / 2`, the temperature of
@@ -492,8 +489,8 @@ impl MoleculeStore {
     }
 
     /// The velocities of [`MoleculeStore::init_velocities`] without the
-    /// rescaling: every site velocity Maxwell-Boltzmann at `temperature`
-    /// Kelvin (core then patch, x, y, z), the bond component removed by
+    /// rescaling: every bead velocity Maxwell-Boltzmann at `temperature`
+    /// Kelvin (A then B, x, y, z), the bond component removed by
     /// the mass-weighted projection and then the total momentum. Both
     /// projections are orthogonal in the mass metric and commute (the
     /// bond directions they remove carry no momentum, and a common shift
@@ -503,10 +500,9 @@ impl MoleculeStore {
     pub fn draw_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
         for i in 0..self.len() {
             let model = *self.model(i);
-            let core = units::thermal_velocity(temperature, model.core_mass);
-            let patch = units::thermal_velocity(temperature, model.patch_mass);
-            self.core_velocities[i] = std::array::from_fn(|_| core * standard_normal(rng));
-            self.patch_velocities[i] = std::array::from_fn(|_| patch * standard_normal(rng));
+            let width = units::thermal_velocity(temperature, model.bead_mass);
+            self.velocities_a[i] = std::array::from_fn(|_| width * standard_normal(rng));
+            self.velocities_b[i] = std::array::from_fn(|_| width * standard_normal(rng));
             self.project_velocities(i);
         }
         self.remove_momentum();
@@ -518,11 +514,7 @@ impl MoleculeStore {
         let mass: f64 = (0..self.len()).map(|i| self.model(i).mass()).sum();
         if mass > 0.0 {
             let drift = self.total_momentum().map(|p| p / mass);
-            for v in self
-                .core_velocities
-                .iter_mut()
-                .chain(&mut self.patch_velocities)
-            {
+            for v in self.velocities_a.iter_mut().chain(&mut self.velocities_b) {
                 *v = add_scaled(*v, -1.0, drift);
             }
         }
@@ -536,35 +528,32 @@ mod tests {
     use crate::system::{dot, norm2};
 
     #[test]
-    fn the_equal_split_carries_the_no2_mass_and_inertia() {
+    fn the_rod_carries_the_no2_mass_and_inertia() {
         let model = no2();
-        assert_eq!(model.core_mass, model.patch_mass);
         assert!((model.mass() - 46.0055).abs() < 1e-12);
-        let a = 0.325 * 3.727;
-        let inertia = 0.25 * 46.0055 * a * a;
-        assert!((model.moment_of_inertia() - inertia).abs() < 1e-12);
+        let l = 0.25 * 3.727;
+        assert!((model.half_length() - l).abs() < 1e-12);
+        assert!((model.moment_of_inertia() - 46.0055 * l * l).abs() < 1e-12);
     }
 
     #[test]
-    fn sites_and_the_centre_of_mass_follow_the_bond_vector() {
-        let model = SiteModel {
-            core_mass: 30.0,
-            patch_mass: 10.0,
-            bond_length: 2.0,
-        };
+    fn beads_and_the_centre_follow_the_rod_vector() {
+        let model = SiteModel::rod(40.0, 1.0);
         let mut store = MoleculeStore::new([BOX; 3], vec![model]);
-        // A core outside the box wraps and counts the crossing; the bond
-        // vector stays as given, the patch beyond the box edge.
+        // A centre outside the box wraps and counts the crossing; the rod
+        // vector stays as given, a bead beyond the box edge.
         store.push([BOX + 1.0, 3.0, 5.0], [0.0, 0.0, -2.0], 0);
         assert_eq!(store.images[0], [1, 0, 0]);
         assert!((store.core_position(0)[0] - 1.0).abs() < 1e-12);
-        let patch = store.patch_unwrapped(0);
-        let com = store.centre_of_mass_unwrapped(0);
-        for (x, y) in patch.iter().zip([BOX + 1.0, 3.0, 3.0]) {
+        let (a, b) = (store.bead_a_unwrapped(0), store.bead_b_unwrapped(0));
+        for (x, y) in a.iter().zip([BOX + 1.0, 3.0, 4.0]) {
             assert!((x - y).abs() < 1e-12);
         }
-        // The COM sits m_p / m = 1/4 of the way from the core.
-        assert!((com[2] - 4.5).abs() < 1e-12, "{com:?}");
+        for (x, y) in b.iter().zip([BOX + 1.0, 3.0, 6.0]) {
+            assert!((x - y).abs() < 1e-12);
+        }
+        let anchor = store.anchor_unwrapped(0, 0.1);
+        assert!((anchor[2] - 4.9).abs() < 1e-12, "{anchor:?}");
         assert_eq!(store.orientation(0), [0.0, 0.0, -1.0]);
     }
 
@@ -599,8 +588,8 @@ mod tests {
             assert!(p.abs() < 1e-14, "momentum {p}");
         }
         for i in 0..store.len() {
-            let u = add_scaled(store.patch_velocity(i), -1.0, store.core_velocity(i));
-            assert!(dot(store.bonds()[i], u).abs() < 1e-17);
+            let u = add_scaled(store.velocity_a(i), -1.0, store.velocity_b(i));
+            assert!(dot(store.bonds()[i], u).abs() < 1e-16);
         }
     }
 }

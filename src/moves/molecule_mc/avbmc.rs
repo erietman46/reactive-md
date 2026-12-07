@@ -161,7 +161,7 @@ impl MoleculeMc {
         let core_j = store.core_position(j);
         let core = store.lattice_point(std::array::from_fn(|k| core_j[k] + distance * u[k]));
         let n_i = self.bias.sample(u.map(|x| -x), rng);
-        let a = store.model(i).bond_length;
+        let a = store.model(i).rod_length;
         let trial = Trial {
             core,
             crossings: [0; 3],
@@ -189,7 +189,7 @@ impl MoleculeMc {
         let r = store.core_displacement(i, j);
         let u = r.map(|x| x / norm2(r).sqrt());
         let bias = self.bias_factor(store.orientation(j), u, store.orientation(i));
-        let a = store.model(i).bond_length;
+        let a = store.model(i).rod_length;
         let trial = Trial {
             core: self.outside_point(store, j, rng),
             crossings: [0; 3],

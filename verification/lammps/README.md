@@ -1,5 +1,16 @@
 # Cross-check against LAMMPS
 
+> **Status (KickAnchored).** The scripts and results below were made for
+> the retired core + patch model (`Anchor` potential, `CorePatchDistance`,
+> `PatchMass`), whose Lennard-Jones limit LAMMPS runs with stock styles.
+> The rods of the KickAnchored model carry their Lennard-Jones centre and
+> anchor as massless virtual sites between two beads of m/2, which stock
+> LAMMPS styles do not offer; `rust_state/` is updated to the rods (bead
+> forces, LJ/anchor/constraint virials), `common.py`, `h5_to_data.py` and
+> `run_lammps.py` are not. The independent check of the KickAnchored
+> kernel and force pass is `reference/kick_anchored_reference.py` with
+> `tests/kick_anchored_reference.rs` (agreement to 1e-14).
+
 `mc` and LAMMPS run the same rigid two-site NO2 molecules from the same
 state, and the numbers are compared. The model is the Lennard-Jones
 limit of the anchor potential (`BondedSize = Sigma`, `BondDepth =

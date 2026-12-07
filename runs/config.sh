@@ -1,43 +1,45 @@
-# The settings of every DelftBlue script in runs/: edit them once, here.
-# setup.sh, build.slurm, every submit.sh and the generators (through the
-# variables submit.sh exports) read this file. A generator run by hand
-# without it takes the same values as its defaults.
+# The settings of every Snellius script in runs/: edit them once, here.
+# setup.sh, build.slurm, submit.sh and pack.slurm read this file; the
+# Python generators read the variables it exports (and fall back to the
+# same defaults when run by hand without it).
+#
+# NOT VERIFIED against the Snellius documentation (it was not reachable
+# when these scripts were written): the partition names and core counts,
+# the minimum allocation, the scratch path and the module names. Check
+# them once with `sinfo -s`, `accinfo`, `module avail` / `module spider`
+# and the SURF user documentation before the first submission.
 
-# Your project account (sbatch --account). Find yours with
-#     sacctmgr show associations user=$USER format=account
-# It looks like research-<faculty>-<department> or education-<faculty>-<course>.
-ACCOUNT="research-FACULTY-DEPARTMENT" # <-- FILL IN
+# The budget (sbatch --account). `accinfo` lists yours; leave it empty to
+# use your default budget.
+ACCOUNT=""
 
-# compute-p1: Phase 1 nodes, 48 cores (Intel Xeon). compute-p2: Phase 2
-# nodes, 64 cores (AMD). Not checked against the DelftBlue documentation:
-# confirm with `sinfo -s`. The binary is built for the CPU of the
-# partition it was built on (-C target-cpu=native): build and run on the
-# same one.
-PARTITION="compute-p1"
+# rome: AMD EPYC 7H12 nodes, 128 cores; genoa: AMD EPYC 9654 nodes, 192
+# cores. The smallest allocation of a thin partition is 1/8 node (16
+# cores on rome, 24 on genoa), billed whether used or not: pack.slurm
+# runs CORES_PER_JOB serial runs side by side in one allocation. The
+# binary is built for the CPU of PARTITION (-C target-cpu=native): build
+# and run on the same partition.
+PARTITION="rome"
+CORES_PER_JOB=16
 
 # Everything large lives on scratch (the home quota is small): the cargo
-# build directory, the binary and the run directories.
-RUNS_ROOT="/scratch/$USER/no2-runs"
+# build directory, the binary and the run directories. Scratch is not
+# backed up and is cleaned after some weeks: copy the collected results
+# (collect.py writes them into runs/taskNN/) back to the repository.
+RUNS_ROOT="/scratch-shared/$USER/kickanchored"
 MC_BIN="$RUNS_ROOT/bin/mc"
 
-# The NO2 molecule (46.0055 amu): the core-patch distance a = 0.325 sigma
-# and the patch mass that gives the moment of inertia of the C2 axis of
-# NO2 (docs/molecules.md, "Site masses and inertia"): 2.913844 amu on the
-# patch, 43.091656 amu on the core, I = 4.004 amu A^2, I* = 0.006266. The
-# stable time step depends on the masses, so every campaign uses these.
-CORE_PATCH_DISTANCE_A="1.211275"
-PATCH_MASS_AMU="2.913844"
-# The toy models (a = 0.2 sigma, md/toy_models.json): 8.947 amu keeps
-# the I* of NO2.
-TOY_PATCH_MASS_AMU="8.947"
+# Python 3 with numpy for the generators and collect.py (the generators
+# need only the standard library). `module spider SciPy-bundle` lists
+# the versions; a toolchain year has to be loaded first.
+PYTHON_MODULES="2023 Python/3.11.3-GCCcore-12.3.0 SciPy-bundle/2023.07-gfbf-2023a"
 
-# The NO2 molecular-dynamics time step of every campaign (fs): dt* =
-# 1.25e-4 of tau = sigma sqrt(m / epsilon) = 1712.2047 fs, from the task 7
-# validation (README.md, Task 7). The control runs of a campaign that has
-# them use half of it, dt* = 6.25e-5. Task 7 itself sweeps the step.
-PRODUCTION_TIME_STEP_FS="0.21402559"
-CONTROL_TIME_STEP_FS="0.10701279"
+# The production time steps in fs, per model family: task 7 fixes them
+# (runs/task07-nve-validation/RESULTS.md); the generators of tasks 8-13
+# read them. Until task 7 has run they are conservative guesses: dt* =
+# 5.84e-4 (1 fs) for NO2 and dt* = 2.9e-4 (0.5 fs) for the stiff toys.
+NO2_TIME_STEP_FS="1.0"
+TOY_TIME_STEP_FS="0.5"
 
-# What the generators and run scripts read from the environment.
-export MC_BIN CORE_PATCH_DISTANCE_A PATCH_MASS_AMU TOY_PATCH_MASS_AMU
-export PRODUCTION_TIME_STEP_FS CONTROL_TIME_STEP_FS
+export ACCOUNT PARTITION CORES_PER_JOB RUNS_ROOT MC_BIN
+export NO2_TIME_STEP_FS TOY_TIME_STEP_FS

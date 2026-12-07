@@ -1,13 +1,12 @@
 #!/bin/bash
 # Build the release binary on a compute node, for its CPU. Submitted by
-# setup.sh, which first downloads the crates on the login node (the
-# compute nodes have no internet). The account and partition come from
-# setup.sh's sbatch command line (config.sh).
+# setup.sh, which first downloads the crates on the login node. The
+# account and partition come from setup.sh's sbatch command line
+# (config.sh).
 #SBATCH --job-name=mc-build
 #SBATCH --time=00:30:00
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem-per-cpu=2G
+#SBATCH --cpus-per-task=16
 #SBATCH --output=build-%j.out
 set -euo pipefail
 
@@ -24,4 +23,5 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release --offline \
 mkdir -p "$(dirname "$MC_BIN")"
 cp "$CARGO_TARGET_DIR/release/mc" "$MC_BIN"
 echo "built on $(hostname): $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+echo "commit: $(git -C .. rev-parse --short HEAD)"
 echo "binary: $MC_BIN"

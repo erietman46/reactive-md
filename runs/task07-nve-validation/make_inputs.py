@@ -1,358 +1,117 @@
 #!/usr/bin/env python3
-"""Write the inputs of roadmap task 7, the NVE validation (its Table 3 tests).
+"""Task 7: NVE simulations and conservation checks, the time-step sweep.
 
-    python3 make_inputs.py prepare OUT_DIR        # 1. the start states of the two fluids
-    python3 make_inputs.py sweep OUT_DIR          # 2. every test at every time step
-    options: --model NAME   no2 (default) or a toy model of ../md/toy_models.json
-             --linked       sweep: the fluids restart from the preparation's
-                            final state by path, so the sweep can be written
-                            (and submitted) before the preparation has run
-             --test         runs of a few hundred steps
+Two stages, each a campaign under RUNS_ROOT:
 
-`prepare` writes OUT_DIR/prepare/{small,dense}/input.json: NVT runs (SVR)
-from a random start that equilibrate the fluids. `sweep` writes
-OUT_DIR/<test>/dt<dt*>/ with input.json and start.xyz for every test and
-time step; the fluids start from the final coordinates of `prepare`
-(copied to start.xyz, or with --linked named as the RestartFile), the
-two-molecule tests from states set here. Every time step of a test
-starts from the same state, runs the same physical time and samples at
-the same times, without any thermostat; the total momentum is set once,
-in the start state. Each OUT_DIR/<stage>/tasks.txt lists the run
-directories, one per Slurm array task (../md/run.slurm).
+    make_inputs.py prepare   task07-prepare: per model the fluid start states,
+                             SVR (NVT) at a small step (0.25 fs) for 100 ps
+    make_inputs.py sweep     task07-sweep: per model, system and time step one
+                             NVE run of the same physical duration, without
+                             thermostat or momentum removal (the start states
+                             of the fluids are the final coordinates of prepare)
 
-The models: NO2 (../md/template.json, the masses of PATCH_MASS_AMU) at
-300 K, or a toy (../md/template.py: load_model; sigma, epsilon and m of
-NO2, a = 0.2 sigma, the patch mass of TOY_PATCH_MASS_AMU) at T* = 1.
-The tests (roadmap Table 3), with the model's masses, cut-off and
-temperature T:
+The systems (Table 3 of the roadmap):
 
-  free      two molecules 5 sigma apart (no interaction), each drifting
-            and spinning (K_rot = kT and 2 kT): constant K, fixed bonds
-  pair      two molecules 1.3 sigma apart, axes perpendicular and patches
-            turned away (s > the size switch), a slow orbit: the
-            Lennard-Jones branch, with torques; E, P and L conserved
-  dimer     the patches bonded, facing inwards, at the minimum of the
-            model's bonded energy (bond_geometry), a bond vibration
-            (kT/2) and the dimer spinning (kT): a stable bound state
-  encounter head-on, patches facing, 2 sigma apart, each molecule moving
-            in at sqrt(3 kT / m): the pair passes through the bonded well
-            and, with no third body, separates again
-  small     N = 64 at rho* = 0.4 (the smallest N at this density whose box,
-            5.4 sigma, holds twice the 2.5 sigma cut-off), 10 tau
-  dense     N = 256 at rho* = 0.8, 100 tau: long-time stability
+    free       two rods beyond the cut-off that only rotate (20 ps)
+    pair       an isolated interacting pair in a 12 sigma box (20 ps)
+    dimer      a bound dimer, facing anchors at the PMF minimum R_b (20 ps)
+    encounter  two facing monomers approaching at 3 kT (20 ps)
+    small      a small periodic box: 64 rods at rho* = 0.4 (100 ps)
+    dense      256 rods at rho* = 0.6 (100 ps)
+
+and the time steps dt* = dt / tau (tau = 1712.2 fs): 0.005, 0.0025,
+0.001, 0.0005, 0.00025, 0.000125 (8.56 ... 0.214 fs). Every run writes
+the samples (kinetic, potential, total energy per molecule) and the
+conservation table (momentum, angular momentum, rod residuals) at a
+common time grid of 1/2000 of its duration. collect.py then gives the
+report and the time step per model.
+
+    python3 make_inputs.py prepare [--models ...] [--test]
+    ../submit.sh $RUNS_ROOT/task07-prepare          # wait for it, then:
+    python3 make_inputs.py sweep [--models ...] [--test]
+    ../submit.sh $RUNS_ROOT/task07-sweep
 """
 
-import json
-import math
-import shutil
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # no __pycache__ in runs/
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "md"))
-from template import load_model, production_time_step_fs, site_masses, tau_fs  # noqa: E402  (runs/md/template.py)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import common as c  # noqa: E402
+import states  # noqa: E402
 
-# The trial sweep of the roadmap, dt* = dt / tau, and two halvings below
-# it: in a first local run (half the mass on each site) the encounter
-# failed the energy tolerance at every trial step. Add further halvings
-# here if needed.
-TIME_STEPS_REDUCED = [0.005, 0.0025, 0.001, 0.0005, 0.00025, 0.000125, 0.0000625]
-
-# Lengths in tau: run, samples, trajectory frames. The sample interval is
-# the largest step, so every step samples at the same times.
-TESTS = {
-    "free": {"run": 2.0, "frames": 0.01},
-    "pair": {"run": 2.0, "frames": 0.01},
-    "dimer": {"run": 2.0, "frames": 0.01},
-    "encounter": {"run": 2.0, "frames": 0.01},
-    "small": {"run": 10.0, "frames": 0.5},
-    "dense": {"run": 100.0, "frames": 1.0},
-}
-SAMPLES_TAU = max(TIME_STEPS_REDUCED)
-FLUIDS = {"small": (64, 0.4), "dense": (256, 0.8)}  # N, rho*
-PAIR_BOX = 12.0  # sigma: the two-molecule tests never see an image
-# The preparation of the fluids: NVT (SVR, 100 fs) from a random start at
-# the production step of every campaign (PRODUCTION_TIME_STEP_FS of
-# ../config.sh, 0.21402559 fs; the toys too).
-PREPARE = {"time_step_fs": production_time_step_fs(), "length_ps": 50.0, "thermostat_fs": 100.0}
-# --test: the preparation 100 steps, every test 100 of its largest steps (the
-# fewest the code runs): a check that the inputs run, not a result.
-TEST_RUN_TAU = 100 * SAMPLES_TAU
+MODELS = ["no2", "seed:T=1,D=4,B=1.5", "seed:T=1,D=4,B=7", "seed:T=0.5,D=4,B=4", "seed:T=2,D=4,B=4"]
+DT_STAR = [0.005, 0.0025, 0.001, 0.0005, 0.00025, 0.000125]
+PAIRS = {"free": 20.0, "pair": 20.0, "dimer": 20.0, "encounter": 20.0}
+FLUIDS = {"small": (64, 0.4, 100.0), "dense": (256, 0.6, 100.0)}
+PREPARE_DT = 0.25
+PREPARE_PS = 100.0
+SAMPLES_PER_RUN = 2000
 
 
-# ------------------------------------------------------------------ model
-class Model:
-    """The model's template and the numbers the start states need."""
-
-    def __init__(self, name):
-        self.name = name
-        self.template = load_model(name)
-        comp = self.template["Components"][0]
-        self.component = comp
-        self.params = comp["ForceField"]["Parameters"]
-        self.sigma = self.params["Sigma"]  # A
-        self.epsilon = self.params["Epsilon"]  # K
-        self.mass = comp["Mass"]  # amu
-        self.a = comp["Sites"]["CorePatchDistance"]  # A
-        self.core_mass, self.patch_mass = site_masses(self.template)
-        self.tau = tau_fs(self.template)  # fs
-        self.v0 = self.sigma / self.tau  # A/fs, sqrt(epsilon / m)
-        self.t_k = self.template["ExternalTemperature"]
-        self.kt = self.t_k / self.epsilon  # kT in epsilon
+def prepare(args):
+    camp = c.Campaign("task07-prepare", args.root, args.test)
+    for spec in args.models:
+        model = c.load_model(spec)
+        for system, (n, rho, _) in FLUIDS.items():
+            steps = c.shrink(c.steps_for(PREPARE_PS, PREPARE_DT), args.test, 400)
+            inp = c.md_input(model, n, rho, PREPARE_DT, steps, 0, seed=11)
+            # Then 100 NVE steps (the shortest run) write the start state.
+            inp["NumberOfCycles"] = 100
+            inp["Description"] += " (task 7: the start state of the NVE sweep)"
+            run = f"{model['name']}/{system}"
+            camp.add(run, inp, {**c.model_meta(model), "system": system, "n": n, "rho": rho},
+                     c.md_hours(n, steps, rho))
+    camp.write()
 
 
-M = None  # the Model of this run of the script (main)
-
-
-# ---------------------------------------------------------------- vectors
-def add(*vs):
-    return [sum(c) for c in zip(*vs)]
-
-
-def scale(s, v):
-    return [s * x for x in v]
-
-
-def cross(u, v):
-    return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-
-
-def unit(v):
-    n = math.sqrt(sum(x * x for x in v))
-    return [x / n for x in v]
-
-
-# -------------------------------------------------------------- molecules
-def molecule(com, axis, velocity, spin):
-    """Core and patch (position, velocity) of a molecule with its COM at
-    `com` (sigma), its axis `axis` (core to patch), the COM velocity
-    `velocity` (v0) and the angular velocity `spin` (1/tau, normal to the
-    axis). Returns positions in A and velocities in A/fs."""
-    n = unit(axis)
-    d = scale(M.a, n)  # A
-    rc = add(scale(M.sigma, com), scale(-M.patch_mass / M.mass, d))
-    rp = add(scale(M.sigma, com), scale(M.core_mass / M.mass, d))
-    w = scale(1.0 / M.tau, spin)  # 1/fs
-    v = scale(M.v0, velocity)
-    vc = add(v, cross(w, scale(-M.patch_mass / M.mass, d)))
-    vp = add(v, cross(w, scale(M.core_mass / M.mass, d)))
-    return (rc, vc), (rp, vp)
-
-
-def spin_for(k_rot, normal):
-    """The angular velocity (1/tau) about `normal` with the rotational
-    kinetic energy k_rot (epsilon)."""
-    inertia = M.core_mass * M.patch_mass / M.mass * M.a**2 / (M.mass * M.sigma**2)  # I* = I / (m sigma^2)
-    return scale(math.sqrt(2.0 * k_rot / inertia), unit(normal))
-
-
-def switch(y):
-    y = min(max(y, 0.0), 1.0)
-    return 6 * y**5 - 15 * y**4 + 10 * y**3
-
-
-def pair_energy(r, s):
-    """The anchor energy (epsilon) of cores r and patches s apart (sigma)."""
-    p, sig, eps = M.params, M.sigma, M.epsilon
-    k = p["BondedSize"] / sig
-    k += (1 - k) * switch((s - p["SizeSwitchLower"] / sig) / ((p["SizeSwitchUpper"] - p["SizeSwitchLower"]) / sig))
-    e = p["BondDepth"] / eps
-    e += (1 - e) * switch((s - p["DepthSwitchLower"] / sig) / ((p["DepthSwitchUpper"] - p["DepthSwitchLower"]) / sig))
-    q = (k / r) ** 6
-    return 4 * e * (q * q - q)
-
-
-def bond_geometry():
-    """(R, s) in sigma of the bound minimum with the patches facing inwards:
-    the cores R apart, the patches s apart, s as small as the geometry
-    allows (max(0, R - 2a): the size grows and the depth falls with s),
-    R minimising the energy on that line. Collinear for R >= 2a (NO2), a
-    symmetric V with coincident patches for R < 2a (the toys, a = 0.2 sigma)."""
-    a = M.a / M.sigma
-    s_max = max(M.params["SizeSwitchUpper"], M.params["DepthSwitchUpper"]) / M.sigma
-
-    def energy(r):
-        return pair_energy(r, max(0.0, r - 2 * a))
-
-    lo, hi = 0.2, 2 * a + s_max
-    grid = [lo + (hi - lo) * i / 4000 for i in range(4001)]
-    r = min(grid, key=energy)
-    h = (hi - lo) / 4000
-    lo, hi = r - h, r + h
-    for _ in range(100):  # golden section on the bracketing cell
-        c, d = hi - 0.618033988749895 * (hi - lo), lo + 0.618033988749895 * (hi - lo)
-        if energy(c) < energy(d):
-            hi = d
-        else:
-            lo = c
-    r = (lo + hi) / 2
-    return r, max(0.0, r - 2 * a)
-
-
-def two_molecule_state(test):
-    """The two molecules of a two-molecule test, COMs about the origin."""
-    kt = M.kt
-    if test == "free":
-        v = math.sqrt(3.0 * kt)  # a thermal speed, along y and z only:
-        return [  # the x distance (5 sigma, beyond the cut-off) never shrinks
-            molecule([-2.5, 0, 0], [0, 1, 0], [0, v * 0.6, v * 0.8], spin_for(kt, [1, 0, 1])),
-            molecule([2.5, 0, 0], [1, 1, 1], [0, -v * 0.8, v * 0.6], spin_for(2 * kt, [1, -1, 0])),
-        ]
-    if test == "pair":
-        u = 0.3  # the orbit: +-u v0 along y
-        return [
-            molecule([-0.65, 0, 0], [0, 1, 0], [0, u, 0], [0, 0, 0]),
-            molecule([0.65, 0, 0], [0, 0, 1], [0, -u, 0], [0, 0, 0]),
-        ]
-    if test == "dimer":
-        # Cores at (-+R/2, 0, 0), patches at (-+s/2, h, 0), |patch - core| = a.
-        r, s = bond_geometry()
-        a = M.a / M.sigma
-        h = math.sqrt(max(0.0, a * a - ((r - s) / 2) ** 2))
-        mc, mp = M.core_mass / M.mass, M.patch_mass / M.mass
-        cores = [[side * r / 2, 0, 0] for side in (-1, 1)]
-        patches = [[side * s / 2, h, 0] for side in (-1, 1)]
-        axes = [add(p, scale(-1, c)) for c, p in zip(cores, patches)]
-        coms = [add(scale(mc, c), scale(mp, p)) for c, p in zip(cores, patches)]
-        centre = scale(0.5, add(*coms))
-        # The bond vibration, K = kT / 2: relative speed sqrt(2 kT / (m/2) / 2)
-        # = sqrt(2 kT) v0, the molecules moving towards each other along x.
-        u = math.sqrt(2.0 * kt) / 2
-        # The dimer spinning about z through its centre with K = kT.
-        inertia = sum(w * ((x[0] - centre[0]) ** 2 + (x[1] - centre[1]) ** 2) for x, w in
-                      [(c, mc) for c in cores] + [(p, mp) for p in patches])
-        omega = [0, 0, math.sqrt(2.0 * kt / inertia)]
-        return [
-            molecule(com, axis, add([-side * u, 0, 0], cross(omega, add(com, scale(-1, centre)))), omega)
-            for side, com, axis in zip((-1, 1), coms, axes)
-        ]
-    if test == "encounter":
-        v = math.sqrt(3.0 * kt)
-        return [
-            molecule([-1.0, 0, 0], [1, 0, 0], [v, 0, 0], [0, 0, 0]),
-            molecule([1.0, 0, 0], [-1, 0, 0], [-v, 0, 0], [0, 0, 0]),
-        ]
-    raise ValueError(test)
-
-
-def write_xyz(path, length, cores, patches):
-    """An extended XYZ of the sites: the cores, then the patches, with velocities."""
-    lines = [
-        str(len(cores) + len(patches)),
-        'Properties=species:S:1:pos:R:3:velocities:R:3 Lattice="{0} 0.0 0.0 0.0 {0} 0.0 0.0 0.0 {0}"'.format(length),
-    ]
-    for name, sites in ((M.component["Name"], cores), ("X", patches)):
-        for r, v in sites:
-            lines.append(" ".join([name] + [repr(x) for x in r + v]))
-    Path(path).write_text("\n".join(lines) + "\n")
-
-
-# ----------------------------------------------------------------- inputs
-def base_input(description, box, n):
-    d = json.loads(json.dumps(M.template))
-    d["Description"] = f"[{M.name}] {description}"
-    d.pop("Sampling", None)
-    d["Systems"][0]["BoxLengths"] = [round(box, 9)] * 3
-    d["Components"][0]["CreateNumberOfMolecules"] = n
-    d["RandomSeed"] = 7
-    return d
-
-
-def steps(time_fs, dt_fs):
-    return max(1, round(time_fs / dt_fs))
-
-
-def prepare_input(name, test_mode):
-    n, rho = FLUIDS[name]
-    box = (n / rho) ** (1 / 3) * M.sigma
-    p = PREPARE
-    d = base_input(f"Task 7 preparation of '{name}': {n} molecules at rho* = {rho}, NVT {M.t_k:g} K from a random start", box, n)
-    d["Ensemble"] = "NVT"
-    d["NumberOfEquilibrationCycles"] = 0
-    d["NumberOfCycles"] = 100 if test_mode else steps(p["length_ps"] * 1000, p["time_step_fs"])
-    d["MolecularDynamics"] = {"TimeStep": p["time_step_fs"], "Thermostat": {"TimeConstant": p["thermostat_fs"]}}
-    d["Output"] = {"PrintFrequency": d["NumberOfCycles"], "ProductionSamples": {"Frequency": 100}}
-    return d
-
-
-def sweep_input(test, dt_star, box, n, test_mode, restart):
-    dt = dt_star * M.tau
-    run = TEST_RUN_TAU if test_mode else TESTS[test]["run"]
-    frames = min(TESTS[test]["frames"], run)
-    d = base_input(f"Task 7 '{test}': NVE from {restart}, dt* = {dt_star} (dt = {dt:.6f} fs, tau = {M.tau:.4f} fs)", box, n)
-    d["Ensemble"] = "NVE"
-    d["RestartFile"] = restart
-    d["NumberOfEquilibrationCycles"] = 0
-    d["NumberOfCycles"] = steps(run * M.tau, dt)
-    d["MolecularDynamics"] = {"TimeStep": round(dt, 12)}
-    d["Output"] = {
-        "PrintFrequency": d["NumberOfCycles"],
-        "ProductionSamples": {"Frequency": steps(SAMPLES_TAU * M.tau, dt)},
-        "Trajectory": {"Frequency": steps(max(frames, SAMPLES_TAU) * M.tau, dt)},
-    }
-    return d
-
-
-def write_run(run_dir, d):
-    run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "input.json").write_text(json.dumps(d, indent=2) + "\n")
+def sweep(args):
+    camp = c.Campaign("task07-sweep", args.root, args.test)
+    prepared = Path(args.root or c.runs_root()) / "task07-prepare"
+    for spec in args.models:
+        model = c.load_model(spec)
+        temperature = c.temperature_k(model)
+        for dt_star in args.dt_star:
+            dt = round(dt_star * c.tau_fs(), 6)
+            runs = [(s, 2, None, ps) for s, ps in PAIRS.items()]
+            runs += [(s, n, rho, ps) for s, (n, rho, ps) in FLUIDS.items()]
+            for system, n, rho, ps in runs:
+                if args.test:
+                    ps = ps / 100
+                steps = max(100, c.steps_for(ps, dt))
+                every = max(1, steps // SAMPLES_PER_RUN)
+                files = {}
+                if system in PAIRS:
+                    rods = states.two_rods(system, model, temperature, seed=7)
+                    files["start.xyz"] = rods.xyz(f"task 7 {system} {model['name']}")
+                    inp = c.md_input(model, 2, 0.01, dt, 0, steps, seed=7, sample_every=every)
+                    inp["Systems"][0]["BoxLengths"] = [rods.box] * 3
+                    inp["RestartFile"] = "start.xyz"
+                else:
+                    inp = c.md_input(model, n, rho, dt, 0, steps, seed=7, sample_every=every)
+                    start = prepared / model["name"] / system / "coordnew.xyz"
+                    if not args.test and not start.exists():
+                        sys.exit(f"{start} is missing: run the prepare stage first")
+                    inp["RestartFile"] = str(start)
+                inp["Ensemble"] = "NVE"
+                inp["Sampling"]["Conservation"] = {"Frequency": every}
+                inp["Output"]["PrintFrequency"] = max(1, steps // 10)
+                inp["Description"] = (
+                    f"Task 7 NVE validation: {system}, model {model['name']}, dt* = {dt_star} ({dt} fs), "
+                    f"{ps} ps without thermostat or momentum removal"
+                )
+                run = f"{model['name']}/{system}/dt{dt_star:g}"
+                meta = {**c.model_meta(model), "system": system, "n": n, "rho": rho, "dt_star": dt_star,
+                        "dt_fs": dt, "duration_ps": ps, "temperature_K": temperature}
+                camp.add(run, inp, meta, c.md_hours(max(n, 2), steps, rho or 0.4), files)
+    camp.write({"dt_star": args.dt_star})
 
 
 def main():
-    global M
-    argv = sys.argv[1:]
-    model = "no2"
-    if "--model" in argv:
-        i = argv.index("--model")
-        model = argv[i + 1] if i + 1 < len(argv) else ""
-        del argv[i : i + 2]
-    flags = {a for a in argv if a.startswith("--")}
-    args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 2 or args[0] not in ("prepare", "sweep") or flags - {"--test", "--linked"}:
-        sys.exit(__doc__)
-    stage, root = args[0], Path(args[1])
-    test_mode, linked = "--test" in flags, "--linked" in flags
-    M = Model(model)
-
-    if stage == "prepare":
-        tasks = []
-        for name in FLUIDS:
-            write_run(root / "prepare" / name, prepare_input(name, test_mode))
-            tasks.append(name)
-        (root / "prepare" / "tasks.txt").write_text("\n".join(tasks) + "\n")
-        print(f"{root / 'prepare'}: {len(tasks)} runs ({model}, {M.t_k:g} K); then: make_inputs.py sweep {root}")
-        return
-
-    tasks = []
-    for test in TESTS:
-        if test in FLUIDS:
-            n, rho = FLUIDS[test]
-            box = (n / rho) ** (1 / 3) * M.sigma
-            start = root / "prepare" / test / "coordnew.xyz"
-            if not linked and not start.exists():
-                sys.exit(f"make_inputs.py: {start} is missing: run the preparation first (or use --linked)")
-        else:
-            n, box, start = 2, PAIR_BOX * M.sigma, None
-        for dt_star in TIME_STEPS_REDUCED:
-            name = f"{test}/dt{dt_star:.7f}".rstrip("0")  # dt0.0000625, not dt6.25e-05
-            run_dir = root / name
-            restart = f"../../prepare/{test}/coordnew.xyz" if start is not None and linked else "start.xyz"
-            write_run(run_dir, sweep_input(test, dt_star, box, n, test_mode, restart))
-            if start is None:
-                mols = two_molecule_state(test)
-                centre = [box / 2] * 3
-                cores = [(add(c[0], centre), c[1]) for c, _ in mols]
-                patches = [(add(p[0], centre), p[1]) for _, p in mols]
-                write_xyz(run_dir / "start.xyz", box, cores, patches)
-            elif not linked:
-                shutil.copy(start, run_dir / "start.xyz")
-            tasks.append(name)
-    (root / "tasks.txt").write_text("\n".join(tasks) + "\n")
-    r, s = bond_geometry()
-    print(
-        f"{root}: {len(tasks)} runs (tasks.txt), {model} at {M.t_k:g} K, tau = {M.tau:.4f} fs, "
-        f"core/patch {M.core_mass:g}/{M.patch_mass:g} amu, a = {M.a:g} A; dimer start R = {r:.6f}, s = {s:.6f} sigma"
-    )
+    ap = c.parser(__doc__, MODELS)
+    ap.add_argument("stage", choices=["prepare", "sweep"])
+    ap.add_argument("--dt-star", type=float, nargs="+", default=DT_STAR)
+    args = ap.parse_args()
+    prepare(args) if args.stage == "prepare" else sweep(args)
 
 
 if __name__ == "__main__":

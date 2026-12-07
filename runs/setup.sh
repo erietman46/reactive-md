@@ -1,19 +1,15 @@
 #!/bin/bash
-# One-time setup on a DelftBlue login node, from runs/:
+# One-time setup on a Snellius login node, from runs/:
 #     ./setup.sh
 # 1. installs Rust with rustup into $HOME if cargo is missing,
-# 2. downloads the crates (the compute nodes have no internet),
-# 3. builds the binary on a compute node (build.slurm) and waits for it,
+# 2. downloads the crates on the login node,
+# 3. builds the binary on a compute node of PARTITION (build.slurm) and
+#    waits for it,
 # 4. prints the path of the binary.
-# Run it again after pulling new code: it rebuilds.
+# Run it again after every `git pull` that changes the code: it rebuilds.
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./config.sh
-
-if [[ "$ACCOUNT" == *FACULTY* ]]; then
-    echo "setup.sh: set ACCOUNT in runs/config.sh first" >&2
-    exit 1
-fi
 
 # 1. Rust; the minimal profile (no docs) keeps ~/.rustup small.
 if [ -f "$HOME/.cargo/env" ]; then source "$HOME/.cargo/env"; fi
@@ -29,7 +25,9 @@ cargo fetch --manifest-path ../Cargo.toml
 
 # 3. The build, on the partition the runs use (prints the job's output).
 mkdir -p "$RUNS_ROOT"
-sbatch --wait --account="$ACCOUNT" --partition="$PARTITION" build.slurm
+account=()
+if [ -n "$ACCOUNT" ]; then account=(--account="$ACCOUNT"); fi
+sbatch --wait "${account[@]}" --partition="$PARTITION" build.slurm
 cat "$(ls -t build-*.out | head -1)"
 
 # 4.

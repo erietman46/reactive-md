@@ -1,328 +1,245 @@
 #!/usr/bin/env python3
-"""Gather the task 8 equilibrium campaign into tables: mean +- standard error.
+"""Task 8: the equilibrium constant, the cluster populations and trimers.
 
-    python3 collect.py ROOT          # ROOT: the OUT_DIR of make_inputs.py
+    python3 collect.py $RUNS_ROOT/task08-equilibrium [--update-results] [--plots]
 
-Reads every completed run ROOT/<series>/<run>/ (input.json, the
-production tables clusters, averages, cluster_contacts,
-cluster_chemical_bonds and samples), reduces each to one row, groups the
-replicas of a state point (series, T, rho*) and gives per quantity the
-mean over the replicas and its standard error (std / sqrt(n); with a
-single replica the run's own block error). Prints the tables and writes
+From the production `clusters` table of every run (the mean counts of
+clusters of 1, 2, 3, 4, 5+ molecules with R < R_c):
 
-  ROOT/runs.csv       one row per run
-  ROOT/summary.csv    one row per (series, T, rho*): <q>_mean, <q>_sem
-  ROOT/contacts.csv   the false-positive table: per state point, cluster
-                      size and contact class the bonds per sample, mean R,
-                      s and pair energy (replica means)
-  ROOT/dilute.csv     the dilute check (series dilute)
+    f_d = 2 <N_D> / N,  K_n = <N_D> V / <N_M>^2 (sigma^3, the ratio of the
+    mean concentrations), K_p = K_n p0 / (k_B T) with p0 = 1 bar,
 
-Per run (production; fractions of the molecules N):
-  x_monomer    N_1 / N, the monomers
-  f_dimer      2 N_2 / N (roadmap 9.1), the dimer fraction
-  f_trimer     3 N_3 / N, the molecules in trimers
-  f_larger     the molecules in clusters of 4 or more (1 - the others)
-  bond_A       the mean core-core bond length
-  fp_bonds     the bonds of clusters of 3 or more without a chemical patch
-               contact (s >= z_hi), per bond of those clusters: the
-               false-positive share of the radial criterion
-  trimer_2chem the trimers with two chemical bonds (doubly bonded
-               units), per trimer
-  dimer_chem   the dimer bonds with a chemical contact, per dimer bond
-  U_kJmol      the potential energy per molecule, kJ/mol
-  P_bar        the pressure (N kT / V + the molecular virial), bar
-  avbmc_accepted
-               the accepted AVBMC moves of the production (in and out):
-               each makes or breaks a bond (or moves one), so in a liquid,
-               where they are rare, they count the independent changes of
-               the composition (NaN for MD)
-  drift_fd     the dimer fraction of AVBMC (a molecule with a neighbor
-               within the bonded radius, the samples table) in the last
-               fifth of the production less the first fifth: an
-               equilibrated run scatters about 0
-  Kn_A3        fd / (2 rho (1 - fd)^2), roadmap eq. (19); the
-               thermodynamic K_n only in the dilute limit
-
-The dilute check (dilute.csv), per temperature: the sampled f_d and
-K_n (eq. 19, replicas), the exact K_n of kn_exact.py, the f_d an ideal
-monomer-dimer mixture of the same N and V has in the canonical ensemble
-with the exact K_n (exact for any N: P(N_d + 1) / P(N_d) = (K_n / V)
-N_m (N_m - 1) / (N_d + 1)), z = (sampled - ideal) / sem, ln K_p of the
-sample, of the model and of JANAF (p0 = 1 bar), and the trimer fraction.
-
-The start check: grid (all-monomer start) against dimers (all-dimer
-start) at the same state point; the MD check: md against grid at 300 K
-and rho* 0.4. Each as the two means, the difference and z; they agree
-when |z| <= 2.
+averaged over the seeds (mean +- standard error). The van 't Hoff enthalpy
+Delta H = k_B T^2 d ln K_p / dT (a quadratic fit of ln K_p in 1/T, per mole),
+Delta C_p from its derivative. NO2 is compared with JANAF and with the MC
+table of the model note (reference.json); a toy with the K_n of its
+generator record. Trimers: the clusters of 3 or more and, from the patch
+contacts, how many of their bonds are chemical (anchors in the bonded
+basin). Writes task08_*.csv to the campaign directory.
 """
 
-import csv
+import argparse
 import json
 import math
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-import numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import analysis as a  # noqa: E402
+import results  # noqa: E402
+from common import SIGMA_A  # noqa: E402
 
-sys.dont_write_bytecode = True  # no __pycache__ in runs/
-from kn_exact import Model, janaf, kn, ln_kp  # noqa: E402  (this directory)
+import numpy as np  # noqa: E402
 
-KB = 1.380649e-23
-AVOGADRO = 6.02214076e23
-QUANTITIES = [
-    "x_monomer",
-    "f_dimer",
-    "f_trimer",
-    "f_larger",
-    "bond_A",
-    "fp_bonds",
-    "trimer_2chem",
-    "dimer_chem",
-    "U_kJmol",
-    "P_bar",
-    "drift_fd",
-    "avbmc_accepted",
-    "Kn_A3",
-]
+HERE = Path(__file__).resolve().parent
+P0 = 1e5
+R_GAS = 8.314462618
 
 
-def read_table(path):
-    """{column: [values]} of a CSV table, the label column as text."""
-    with open(path) as f:
-        rows = list(csv.reader(f))
-    columns = defaultdict(list)
-    for row in rows[1:]:
-        for name, value in zip(rows[0], row):
-            try:
-                columns[name].append(float(value))
-            except ValueError:
-                columns[name].append(value)
-    return columns
+def ln_kp(kn_sigma3, temperature):
+    return math.log(kn_sigma3 * (SIGMA_A * 1e-10) ** 3 * P0 / (a.KB * temperature)) if kn_sigma3 > 0 else float("nan")
 
 
-def mean_row(table, column):
-    """The `mean` row of a block-averages table, and its `std` (block error)."""
-    stats = table["statistic"]
-    return table[column][stats.index("mean")], table[column][stats.index("std")]
-
-
-def ratio(num, den):
-    return num / den if den > 0 else math.nan
-
-
-def reduce_run(run):
-    """One row of numbers per completed run, None otherwise."""
-    stdout = run / "stdout.txt"
-    if not stdout.exists() or "completed" not in stdout.read_text().split("Status")[-1]:
+def clusters(run_dir, meta):
+    rows = a.text_table(run_dir / "clusters.production.csv")
+    mean = next((r for r in rows if r.get("statistic") == "mean"), None)
+    if mean is None:
         return None
-    d = json.loads((run / "input.json").read_text())
-    n = d["Components"][0]["CreateNumberOfMolecules"]
-    volume = math.prod(d["Systems"][0]["BoxLengths"])  # A^3
-    t = d["ExternalTemperature"]
-    clusters = read_table(run / "clusters.production.csv")
-    averages = read_table(run / "averages.production.csv")
-    row = {"T": t, "N": n, "volume_A3": volume}
-    counts = [mean_row(clusters, f"clusters_of_{k}")[0] for k in (1, 2, 3)]
-    row["x_monomer"] = counts[0] / n
-    row["f_dimer"] = 2 * counts[1] / n
-    row["f_trimer"] = 3 * counts[2] / n
-    row["f_larger"] = 1 - row["x_monomer"] - row["f_dimer"] - row["f_trimer"]
-    row["f_dimer_block_err"] = 2 * mean_row(clusters, "clusters_of_2")[1] / n
-    row["bond_A"] = mean_row(clusters, "mean_bond_length_A")[0]
-
-    contacts = read_table(run / "cluster_contacts.production.csv")
-    bonds = defaultdict(float)
-    for label, size, count in zip(contacts["contact"], contacts["cluster_size"], contacts["bonds"]):
-        bonds[(int(size) == 2, label)] += count
-    larger = sum(v for (dimer, _), v in bonds.items() if not dimer)
-    row["fp_bonds"] = ratio(larger - bonds[(False, "chemical")], larger)
-    dimers = sum(v for (dimer, _), v in bonds.items() if dimer)
-    row["dimer_chem"] = ratio(bonds[(True, "chemical")], dimers)
-    chemical = read_table(run / "cluster_chemical_bonds.production.csv")
-    k = chemical["cluster_size"].index(3.0)
-    row["trimer_2chem"] = ratio(chemical["chemical_bonds_2"][k], chemical["clusters"][k])
-
-    u = mean_row(averages, "potential_energy_per_particle_K")[0]
-    row["U_kJmol"] = u * KB * AVOGADRO / 1000
-    row["P_bar"] = mean_row(averages, "pressure_Pa")[0] / 1e5
-    samples = read_table(run / "samples.production.csv")["dimer_fraction_box1"]
-    fifth = max(1, len(samples) // 5)
-    row["drift_fd"] = float(np.mean(samples[-fifth:]) - np.mean(samples[:fifth]))
-    row["avbmc_accepted"] = avbmc_accepted(stdout.read_text())
-    rho = n / volume
-    fd = row["f_dimer"]
-    row["Kn_A3"] = ratio(fd, 2 * rho * (1 - fd) ** 2)
-    row["contacts"] = contacts
-    return row
+    f = {k: float(v) for k, v in mean.items() if k not in ("statistic",)}
+    n = meta["n"]
+    volume = n / meta["rho"]  # sigma^3
+    nm, nd = f["clusters_of_1"], f["clusters_of_2"]
+    big = f["clusters_of_3"] + f["clusters_of_4"] + f["clusters_of_5_or_more"]
+    kn = nd * volume / nm ** 2 if nm > 0 else float("nan")
+    out = {"fd": 2 * nd / n, "nm": nm, "nd": nd, "n3": f["clusters_of_3"], "n3plus": big, "kn": kn,
+           "lnkp": ln_kp(kn, meta["temperature_K"]) if math.isfinite(kn) else float("nan"),
+           "bond_A": f.get("mean_bond_length_A", float("nan"))}
+    chem = a.text_table(run_dir / "cluster_chemical_bonds.production.csv")
+    if chem:
+        out["chemical"] = chem
+    return out
 
 
-def avbmc_accepted(stdout):
-    """The accepted AVBMC moves of the last (production) move table."""
-    moves = stdout.split("= Moves =")
-    if len(moves) < 2:
-        return math.nan
-    accepted = 0
-    for line in moves[-1].splitlines():
-        cells = line.split()
-        if cells and cells[0] in ("avbmc_in", "avbmc_out"):
-            accepted += int(cells[3])
-    return accepted
+def combine(values):
+    return a.mean_sem([v for v in values if v is not None and math.isfinite(v)])
 
 
-def state_of(series, name):
-    """(T, rho*) of a run directory name T<T>_rho<rho>_r<k> or T<T>_r<k>."""
-    parts = name.split("_")
-    t = float(parts[0][1:])
-    rho = float(parts[1][3:]) if parts[1].startswith("rho") else math.nan
-    return t, rho
-
-
-def mean_sem(values, own_errors=None):
-    values = np.array([v for v in values if not math.isnan(v)])
-    if len(values) == 0:
-        return math.nan, math.nan
-    if len(values) == 1:
-        return values[0], own_errors[0] if own_errors else math.nan
-    return values.mean(), values.std(ddof=1) / math.sqrt(len(values))
-
-
-def canonical_dimer_fraction(k_a3, volume, n):
-    """<2 N_d / N> of an ideal monomer-dimer mixture of n molecules in volume."""
-    log_w = [0.0]
-    for nd in range(n // 2):
-        nm = n - 2 * nd
-        log_w.append(log_w[-1] + math.log(k_a3 / volume * nm * (nm - 1) / (nd + 1)))
-    log_w = np.array(log_w)
-    w = np.exp(log_w - log_w.max())
-    return float(2 * (np.arange(len(w)) * w).sum() / w.sum() / n)
-
-
-def z_score(a, b):
-    (ma, sa), (mb, sb) = a, b
-    return (mb - ma) / math.hypot(sa, sb) if math.hypot(sa, sb) > 0 else math.nan
+def vant_hoff(temps, lnk):
+    """Delta H (kJ/mol) and Delta Cp (J/mol/K) at each T from a quadratic
+    fit of ln K_p in 1/T: d ln K / d(1/T) = -Delta H / R."""
+    x = 1.0 / np.asarray(temps)
+    y = np.asarray(lnk)
+    ok = np.isfinite(y)
+    if np.count_nonzero(ok) < 3:
+        return [float("nan")] * len(temps), [float("nan")] * len(temps)
+    p = np.polyfit(x[ok], y[ok], 2)
+    dh = -R_GAS * (2 * p[0] * x + p[1])  # J/mol
+    # dDeltaH/dT = -R * 2 p0 * dx/dT = 2 R p0 / T^2
+    dcp = 2 * R_GAS * p[0] * x ** 2
+    return list(dh / 1000.0), list(dcp)
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    root = Path(sys.argv[1])
-    runs = []
-    for series_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        if series_dir.name == "prepare":
-            continue
-        for run in sorted(p for p in series_dir.iterdir() if p.is_dir()):
-            row = reduce_run(run)
-            if row is None:
-                print(f"incomplete: {run}", file=sys.stderr)
-                continue
-            t, rho = state_of(series_dir.name, run.name)
-            row.update(series=series_dir.name, run=run.name, rho_star=rho)
-            runs.append(row)
-    if not runs:
-        sys.exit(f"collect.py: no completed run under {root}")
-
-    columns = ["series", "run", "T", "rho_star", "N", *QUANTITIES]
-    with open(root / "runs.csv", "w") as f:
-        out = csv.writer(f)
-        out.writerow(columns)
-        for r in runs:
-            out.writerow([r[c] for c in columns])
-
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("campaign")
+    ap.add_argument("--update-results", action="store_true")
+    ap.add_argument("--plots", action="store_true")
+    args = ap.parse_args()
+    camp = Path(args.campaign)
+    m = a.manifest(camp)
+    sibling = camp.parent / "task08-md-from-mc"
+    if (sibling / "manifest.json").exists():
+        for run, meta in a.manifest(sibling)["runs"].items():
+            m["runs"][f"../task08-md-from-mc/{run}"] = meta
+    ref = json.loads((HERE / "reference.json").read_text())
     groups = defaultdict(list)
-    for r in runs:
-        groups[(r["series"], r["T"], r["N"], r["volume_A3"])].append(r)
-    summary = {}
-    for key, members in sorted(groups.items()):
-        stats = {}
-        for q in QUANTITIES:
-            own = [m["f_dimer_block_err"] for m in members] if q == "f_dimer" else None
-            stats[q] = mean_sem([m[q] for m in members], own)
-        stats["replicas"] = len(members)
-        stats["rho_star"] = members[0]["rho_star"]
-        summary[key] = stats
-
-    model = Model()
-    sigma3 = model.sigma**3
-    with open(root / "summary.csv", "w") as f:
-        out = csv.writer(f)
-        out.writerow(
-            ["series", "T", "N", "rho_star", "replicas"] + [f"{q}_{s}" for q in QUANTITIES for s in ("mean", "sem")]
-        )
-        for (series, t, n, volume), s in summary.items():
-            rho = n / volume * sigma3
-            out.writerow([series, t, n, f"{rho:.6g}", s["replicas"]] + [v for q in QUANTITIES for v in s[q]])
-
-    print("Equilibrium composition, mean +- sem over the replicas (production)")
-    header = f"{'series':8} {'T_K':>7} {'rho*':>8} {'n':>2}"
-    for q in ["x_monomer", "f_dimer", "f_trimer", "f_larger", "bond_A", "fp_bonds", "trimer_2chem", "U_kJmol", "P_bar", "drift_fd", "avbmc_accepted"]:
-        header += f" {q:>21}"
-    print(header)
-    for (series, t, n, volume), s in summary.items():
-        line = f"{series:8} {t:7.2f} {n / volume * sigma3:8.3g} {s['replicas']:2d}"
-        for q in ["x_monomer", "f_dimer", "f_trimer", "f_larger", "bond_A", "fp_bonds", "trimer_2chem", "U_kJmol", "P_bar", "drift_fd", "avbmc_accepted"]:
-            m, e = s[q]
-            line += f" {m:10.4g} +- {e:8.2g}"
-        print(line)
-
-    # The false-positive table: replica means of the contacts rows.
-    with open(root / "contacts.csv", "w") as f:
-        out = csv.writer(f)
-        out.writerow(["series", "T", "rho_star", "cluster_size", "contact", "bonds_per_sample", "mean_r_A", "mean_s_A", "mean_energy_K"])
-        for (series, t, n, volume), members in sorted(groups.items()):
-            table = members[0]["contacts"]
-            for k, (label, size) in enumerate(zip(table["contact"], table["cluster_size"])):
-                per_sample = np.mean([m["contacts"]["bonds_per_sample"][k] for m in members])
-                weights = np.array([m["contacts"]["bonds"][k] for m in members])
-                means = []
-                for col in ["mean_r_A", "mean_s_A", "mean_energy_K"]:
-                    values = np.array([m["contacts"][col][k] for m in members], dtype=float)
-                    ok = weights > 0
-                    means.append(np.average(values[ok], weights=weights[ok]) if ok.any() else math.nan)
-                out.writerow([series, t, f"{n / volume * sigma3:.6g}", int(size), label, per_sample, *means])
-
-    dilute = {key: s for key, s in summary.items() if key[0] == "dilute"}
-    if dilute:
-        reference = janaf()
-        print("\nDilute check: sampled against the exact orientational integral (K_n in A^3)")
-        print(
-            f"{'T_K':>7} {'rho*':>9} {'f_d sampled':>20} {'f_d ideal':>9} {'z':>6} "
-            f"{'Kn sampled':>22} {'Kn exact':>11} {'lnKp samp':>10} {'lnKp model':>10} {'lnKp JANAF':>10} {'f_trimer':>18}"
-        )
-        with open(root / "dilute.csv", "w") as f:
-            out = csv.writer(f)
-            out.writerow(
-                ["T", "N", "rho_star", "f_dimer", "f_dimer_sem", "f_dimer_ideal", "z", "Kn_sampled_A3",
-                 "Kn_sampled_sem_A3", "Kn_exact_A3", "lnKp_sampled", "lnKp_model", "lnKp_janaf", "f_trimer", "f_trimer_sem"]
-            )
-            for (_, t, n, volume), s in sorted(dilute.items()):
-                k_exact = kn(t, model)[0]
-                ideal = canonical_dimer_fraction(k_exact, volume, n)
-                fd, fd_sem = s["f_dimer"]
-                k_mean, k_sem = s["Kn_A3"]
-                z = (fd - ideal) / fd_sem if fd_sem > 0 else math.nan
-                ln_s = ln_kp(k_mean, t) if k_mean > 0 else math.nan
-                row = [t, n, n / volume * sigma3, fd, fd_sem, ideal, z, k_mean, k_sem, k_exact,
-                       ln_s, ln_kp(k_exact, t), reference.get(t, math.nan), *s["f_trimer"]]
-                out.writerow(row)
-                print(
-                    f"{t:7.2f} {n / volume * sigma3:9.3g} {fd:9.5f} +- {fd_sem:7.5f} {ideal:9.5f} {z:6.2f} "
-                    f"{k_mean:10.4g} +- {k_sem:8.2g} {k_exact:11.4g} {ln_s:10.4f} {ln_kp(k_exact, t):10.4f} "
-                    f"{reference.get(t, math.nan):10.4f} {s['f_trimer'][0]:8.2g} +- {s['f_trimer'][1]:7.2g}"
-                )
-
-    print("\nChecks: z = (second - first) / combined sem; |z| <= 2 agrees")
-    for (series, t, n, volume), s in summary.items():
-        partner = {"dimers": "grid", "md": "grid"}.get(series)
-        key = (partner, t, n, volume)
-        if partner is None or key not in summary:
+    missing = 0
+    for run, meta in m["runs"].items():
+        meta = dict(meta, run=run)
+        r = clusters(camp / run, meta)
+        if r is None:
+            missing += 1
             continue
-        for q in ["f_dimer", "f_trimer", "x_monomer", "U_kJmol"]:
-            a, b = summary[key][q], s[q]
-            print(
-                f"{partner} -> {series} T {t:g} rho* {n / volume * sigma3:.3g} {q:9}: "
-                f"{a[0]:.5g} +- {a[1]:.2g} vs {b[0]:.5g} +- {b[1]:.2g}, z = {z_score(a, b):.2f}"
-            )
+        key = (meta["series"], meta["model"], meta.get("method", "mc"), meta["rho"], meta["temperature_K"],
+               meta.get("rc_sigma"))
+        groups[key].append((meta, r))
+    if missing:
+        print(f"{missing} runs without a clusters table (not run, or not finished)")
+
+    def agg(items, k):
+        return combine([r[k] for _, r in items])
+
+    # 1. Dilute: K_n, ln K_p, Delta H against the references.
+    janaf = {row[0]: row for row in ref["no2_janaf"]["rows"]}
+    mcref = {row[0]: row for row in ref["no2_mc"]["rows"]}
+    dilute_rows, by_model = [], defaultdict(list)
+    for key, items in sorted(groups.items()):
+        series, model, _, rho, temp, _ = key
+        if series != "dilute":
+            continue
+        lnkp, lnkp_e = agg(items, "lnkp")
+        kn, kn_e = agg(items, "kn")
+        by_model[model].append((temp, lnkp, lnkp_e, kn, kn_e, items))
+    for model, pts in by_model.items():
+        pts.sort()
+        dh, dcp = vant_hoff([p[0] for p in pts], [p[1] for p in pts])
+        for (temp, lnkp, lnkp_e, kn, kn_e, items), h, cp in zip(pts, dh, dcp):
+            meta0 = items[0][0]
+            fd, fd_e = agg(items, "fd")
+            nm, _ = agg(items, "nm")
+            nd, _ = agg(items, "nd")
+            n3, _ = agg(items, "n3plus")
+            bond, _ = agg(items, "bond_A")
+            if model == "no2":
+                j = janaf.get(temp)
+                mc = mcref.get(temp)
+                refs = (f"{j[1]:.3f}" if j else "", f"{mc[3]:.3f}" if mc else "", f"{j[4]:.2f}" if j else "")
+            else:
+                obs = meta0.get("observables", {})
+                fit_t = meta0["T_star"] * 262.17
+                refs = (f"K_n = {obs.get('K_n', float('nan')):.4g} at T*_fit" if abs(temp - fit_t) < 1e-6 else "", "", "")
+            dilute_rows.append([model, temp, len(items), a.pm(nm, None), a.pm(nd, None), a.pm(fd, fd_e),
+                                a.pm(kn, kn_e, 4), a.pm(lnkp, lnkp_e, 4), refs[0], refs[1], f"{h:.2f}", refs[2],
+                                f"{cp:.1f}", a.pm(n3, None), f"{bond:.4f}"])
+    dilute_header = ["model", "T (K)", "seeds", "<N_M>", "<N_D>", "f_d", "K_n (sigma^3)", "ln K_p",
+                     "ln K_p JANAF / toy ref", "ln K_p MC (note)", "dH (kJ/mol)", "dH model (note)",
+                     "dCp (J/mol/K)", "clusters >= 3", "<R>_b (A)"]
+    a.write_csv(camp / "task08_dilute.csv", dilute_header, dilute_rows)
+
+    # 2. Finite densities: MC against MD.
+    dens = defaultdict(dict)
+    for key, items in groups.items():
+        series, model, method, rho, temp, _ = key
+        if series == "density":
+            dens[(model, rho, temp)][method] = items
+    density_rows = []
+    for (model, rho, temp), by_method in sorted(dens.items()):
+        line = [model, rho, temp]
+        vals = {}
+        for method in ("mc", "md", "md-from-mc"):
+            items = by_method.get(method, [])
+            fd, fd_e = agg(items, "fd") if items else (float("nan"), float("nan"))
+            n3, n3_e = agg(items, "n3plus") if items else (float("nan"), float("nan"))
+            vals[method] = (fd, fd_e)
+            line += [a.pm(fd, fd_e), a.pm(n3, n3_e)]
+        (f1, e1), (f2, e2) = vals["mc"], vals["md-from-mc"]
+        z = (f1 - f2) / math.hypot(e1, e2) if all(map(math.isfinite, (f1, f2, e1, e2))) and math.hypot(e1, e2) > 0 else float("nan")
+        bond = combine([r["bond_A"] for items in by_method.values() for _, r in items])[0]
+        line += [f"{z:.2f}", f"{bond:.4f}"]
+        density_rows.append(line)
+    density_header = ["model", "rho*", "T (K)", "f_d MC", "clusters>=3 MC", "f_d MD", "clusters>=3 MD",
+                      "f_d MD from MC", "clusters>=3 MD from MC", "z (MC - MD from MC)", "<R>_b (A)"]
+    a.write_csv(camp / "task08_density.csv", density_header, density_rows)
+
+    # 3. Trimers: chemical bonds per cluster of 3+ (patch contacts).
+    trimer_rows = []
+    for key, items in sorted(groups.items()):
+        series, model, method, rho, temp, rc = key
+        tot = defaultdict(float)
+        for _, r in items:
+            for row in r.get("chemical", []):
+                if row.get("cluster_size") in ("3", "3.000000"):
+                    for k, v in row.items():
+                        if k != "cluster_size":
+                            tot[k] += float(v)
+        if tot:
+            trimer_rows.append([series, model, method, rho, temp] + [f"{tot[k]:.0f}" for k in sorted(tot)])
+            trimer_header_tail = sorted(tot)
+    if trimer_rows:
+        a.write_csv(camp / "task08_trimers.csv", ["series", "model", "method", "rho*", "T (K)"] + trimer_header_tail,
+                    trimer_rows)
+
+    # 4. The bond criterion.
+    rc_rows = []
+    for key, items in sorted(groups.items()):
+        series, model, _, rho, temp, rc = key
+        if series == "rc":
+            fd, fd_e = agg(items, "fd")
+            lnkp, lnkp_e = agg(items, "lnkp")
+            rc_rows.append([model, rc, temp, a.pm(fd, fd_e), a.pm(lnkp, lnkp_e, 4)])
+    rc_header = ["model", "R_c (sigma)", "T (K)", "f_d", "ln K_p"]
+    a.write_csv(camp / "task08_rc.csv", rc_header, rc_rows)
+
+    for title, header, rows in (("dilute", dilute_header, dilute_rows), ("density", density_header, density_rows),
+                                ("rc", rc_header, rc_rows)):
+        print(f"\n## {title}\n" + results.md_table(header, rows))
+    if args.plots:
+        plot(camp, groups)
+    if args.update_results:
+        md = HERE / "RESULTS.md"
+        results.update(md, "dilute", results.md_table(dilute_header, dilute_rows), camp)
+        results.update(md, "density", results.md_table(density_header, density_rows), camp)
+        trimer_text = (results.md_table(["series", "model", "method", "rho*", "T (K)"] + trimer_header_tail, trimer_rows)
+                       if trimer_rows else "No cluster of 3 or more molecules was sampled.")
+        results.update(md, "trimers", trimer_text, camp)
+        results.update(md, "rc", results.md_table(rc_header, rc_rows), camp)
+
+
+def plot(camp, groups):
+    plt = a.maybe_pyplot()
+    if plt is None:
+        print("no matplotlib: no plots")
+        return
+    out = camp / "plots"
+    out.mkdir(exist_ok=True)
+    # The bond-length distributions of the first seed of every group.
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for key, items in sorted(groups.items()):
+        meta = items[0][0]
+        series, model, method, rho, temp, rc = key
+        if series == "rc":
+            continue
+        run_dir = camp / meta["run"]
+        t = a.table(run_dir / "cluster_bond_lengths.production.csv")
+        if t is not None and len(t["r_A"]):
+            ax.plot(t["r_A"], t["probability_density_per_A"], label=f"{model} {method} rho*={rho:g} T={temp:g}")
+    ax.set_xlabel("R (A)")
+    ax.set_ylabel("p(R) of the bonds (1/A)")
+    ax.legend(fontsize=5)
+    fig.tight_layout()
+    fig.savefig(out / "bond_lengths.png", dpi=130)
+    print(f"plots in {out}")
 
 
 if __name__ == "__main__":

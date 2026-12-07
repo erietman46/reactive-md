@@ -370,6 +370,13 @@ pub struct SamplingInput {
     /// Molecular dynamics of rigid molecules only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stress_tensor: Option<FrequencyInput>,
+    /// The conservation checks of the NVE validation of the rigid rods of
+    /// box 1, every `Frequency` time steps: the total momentum, the
+    /// angular momentum about the centre of mass (unwrapped), and the
+    /// largest rod-length and rod-velocity residuals (the `conservation`
+    /// table; roadmap task 7). Molecular dynamics of rigid molecules only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conservation: Option<FrequencyInput>,
     /// The bonded clusters of every box (the `clusters` and
     /// `cluster_bond_lengths` tables), whatever the potential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1553,6 +1560,7 @@ impl SimulationInput {
             ),
             ("Clusters", sampling.clusters.as_ref().map(|c| c.frequency)),
             ("StressTensor", sampling.stress_tensor.map(|s| s.frequency)),
+            ("Conservation", sampling.conservation.map(|s| s.frequency)),
         ] {
             let Some(frequency) = frequency else {
                 continue;
@@ -1593,6 +1601,12 @@ impl SimulationInput {
         if sampling.stress_tensor.is_some() && !(self.is_md() && self.has_sites()) {
             return Err(
                 "Error StressTensor !!! Needs molecular dynamics of rigid molecules (Sites)"
+                    .to_string(),
+            );
+        }
+        if sampling.conservation.is_some() && !(self.is_md() && self.has_sites()) {
+            return Err(
+                "Error Conservation !!! Needs molecular dynamics of rigid molecules (Sites)"
                     .to_string(),
             );
         }

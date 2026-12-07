@@ -337,6 +337,7 @@ averages always run.
 | `Viscosity` | off; 1 | `viscosity`: the shear viscosity of box 1 from the Einstein-Helfand relation (see below) |
 | `ThermalConductivity` | off; 1 | `thermal_conductivity`: the thermal conductivity of box 1 from the Helfand moments of the heat current (see below) |
 | `StressTensor` | off; 1 | `stress_tensor`: molecular dynamics of rigid molecules: the full stress tensor of box 1 by term (kinetic, centre-of-mass kinetic, core LJ, patch (anchor), constraint, molecular virial), in Pa, every sample ([molecules.md](molecules.md#the-stress-tensor)) |
+| `Conservation` | off; 1 | `conservation`: molecular dynamics of rigid molecules: the total momentum, the angular momentum about the centre of mass (unwrapped beads; conserved only for an isolated pair or cluster) and the largest rod-length and rod-velocity residuals, every sample (the NVE validation, roadmap task 7) |
 | `Clusters` | off; 1 | `clusters` and more: the bonded clusters of every box, their lifetimes and kinetics (see below) |
 
 The number after "off;" is the default `Frequency`: a sample every N

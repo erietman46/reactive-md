@@ -699,3 +699,90 @@ fn monte_carlo_refuses_the_time_correlations_of_the_clusters() {
         "{stderr}"
     );
 }
+
+/// The trace of `term` in row `row` of the stress table.
+fn trace(header: &[String], row: &[f64], term: &str) -> f64 {
+    ["xx", "yy", "zz"]
+        .iter()
+        .map(|c| {
+            let name = format!("{term}_{c}_Pa");
+            row[header.iter().position(|h| *h == name).unwrap()]
+        })
+        .sum()
+}
+
+#[test]
+fn rigid_molecules_write_the_stress_tensor_by_term_and_the_conservation_checks() {
+    let r = run(
+        "molecules_stress",
+        &no2(
+            &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 50,
+            "RandomSeed": 9, "Output": { "Trajectory": null },
+            "Sampling": { "StressTensor": { "Frequency": 1 },
+                "Conservation": { "Frequency": 2 } } }),
+        ),
+    );
+    let (header, rows) = r.csv("stress_tensor.production.csv");
+    assert_eq!(header.len(), 1 + 6 * 9, "{header:?}");
+    assert_eq!(rows.len(), 100);
+    let column = |name: &str| header.iter().position(|h| h == name).unwrap();
+    for row in &rows {
+        // The site and the molecular pressure tensors have the same
+        // trace at every instant.
+        let site: f64 = ["kinetic", "core", "patch", "constraint"]
+            .iter()
+            .map(|t| trace(&header, row, t))
+            .sum();
+        let molecular =
+            trace(&header, row, "kinetic_com") + trace(&header, row, "molecular_virial");
+        assert!(
+            (site - molecular).abs() < 1e-6 * site.abs().max(1e5),
+            "{site} vs {molecular}"
+        );
+        // Central forces: the site terms are symmetric.
+        for term in ["kinetic", "core", "patch", "constraint"] {
+            for (ab, ba) in [("xy", "yx"), ("xz", "zx"), ("yz", "zy")] {
+                let (x, y) = (
+                    row[column(&format!("{term}_{ab}_Pa"))],
+                    row[column(&format!("{term}_{ba}_Pa"))],
+                );
+                assert!(
+                    (x - y).abs() <= 1e-6 * x.abs().max(1.0) + 2e-6,
+                    "{term} {ab}"
+                );
+            }
+        }
+    }
+    let times = r.column("stress_tensor.production.csv", "time_fs");
+    assert_eq!((times[0], times[1]), (0.0, 1.0));
+    // The NVE production conserves the momentum (zero from the start) and
+    // keeps every rod at its length.
+    let (header, rows) = r.csv("conservation.production.csv");
+    assert_eq!(header.len(), 9, "{header:?}");
+    assert_eq!(rows.len(), 50);
+    for row in &rows {
+        for p in &row[1..4] {
+            assert!(p.abs() < 1e-9, "momentum {p}");
+        }
+        assert!(row[7] < 1e-10, "rod length residual {}", row[7]);
+        assert!(row[8] < 1e-10, "rod velocity residual {}", row[8]);
+    }
+}
+
+#[test]
+fn monte_carlo_refuses_the_stress_tensor_and_the_conservation_checks() {
+    for (key, name) in [("StressTensor", "stress"), ("Conservation", "conservation")] {
+        let mut input = no2_mc(&json!({}));
+        merge(
+            &mut input,
+            &json!({ "Sampling": { key: { "Frequency": 1 } } }),
+        );
+        let stderr = run_failing(&format!("molecules_mc_{name}"), &input.to_string(), &[]);
+        assert!(
+            stderr.contains(&format!(
+                "Error {key} !!! Needs molecular dynamics of rigid molecules (Sites)"
+            )),
+            "{stderr}"
+        );
+    }
+}

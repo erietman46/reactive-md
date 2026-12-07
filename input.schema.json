@@ -1022,6 +1022,17 @@
             }
           ]
         },
+        "Conservation": {
+          "description": "The conservation checks of the NVE validation of the rigid rods of\nbox 1, every `Frequency` time steps: the total momentum, the\nangular momentum about the centre of mass (unwrapped), and the\nlargest rod-length and rod-velocity residuals (the `conservation`\ntable; roadmap task 7). Molecular dynamics of rigid molecules only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrequencyInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "DensityHistogram": {
           "description": "The density histogram of every box (the `density_histogram`\ntable); changing boxes only (NPT, Gibbs).",
           "anyOf": [

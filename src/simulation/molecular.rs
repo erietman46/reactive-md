@@ -828,6 +828,108 @@ impl TransportSampler for StressTensor {
     }
 }
 
+/// The conservation checks of the NVE validation (roadmap task 7,
+/// `Sampling.Conservation`), one row per sample:
+///
+/// ```text
+/// time_fs
+/// momentum_{x,y,z}_amu_A_per_fs          P = sum_beads m v
+/// angular_momentum_{x,y,z}_amu_A2_per_fs L = sum_beads m (x - X) x (v - V) of the
+///                                        unwrapped beads about the COM X of the box
+/// rod_length_residual_max                max_i | |D_i| / 2l - 1 |
+/// rod_velocity_residual_max_A_per_fs     max_i | D_i . u_i | / |D_i|, u = v_A - v_B
+/// ```
+///
+/// The total momentum is conserved by the pair forces and RATTLE (zero
+/// after the start); the angular momentum only without periodic images
+/// in play (an isolated pair or cluster in a large box). The residuals
+/// show the constraint solve: rounding for RATTLE.
+struct Conservation {
+    table: Table,
+    /// The time between samples in fs.
+    interval: f64,
+}
+
+impl Conservation {
+    fn new(interval: f64) -> Conservation {
+        let names = [
+            "time_fs",
+            "momentum_x_amu_A_per_fs",
+            "momentum_y_amu_A_per_fs",
+            "momentum_z_amu_A_per_fs",
+            "angular_momentum_x_amu_A2_per_fs",
+            "angular_momentum_y_amu_A2_per_fs",
+            "angular_momentum_z_amu_A2_per_fs",
+            "rod_length_residual_max",
+            "rod_velocity_residual_max_A_per_fs",
+        ];
+        Conservation {
+            table: Table::new(&names, &[]),
+            interval,
+        }
+    }
+}
+
+/// The total angular momentum of the beads of `store` about their
+/// centre of mass, from the unwrapped positions.
+fn angular_momentum(store: &MoleculeStore) -> [f64; 3] {
+    let n = store.len();
+    let (mut mass, mut x0, mut v0) = (0.0, [0.0; 3], [0.0; 3]);
+    for i in 0..n {
+        let m = store.model(i).mass();
+        let (x, v) = (
+            store.centre_of_mass_unwrapped(i),
+            store.centre_of_mass_velocity(i),
+        );
+        mass += m;
+        for k in 0..3 {
+            x0[k] += m * x[k];
+            v0[k] += m * v[k];
+        }
+    }
+    let x0 = x0.map(|x| x / mass);
+    let v0 = v0.map(|v| v / mass);
+    let mut l = [0.0; 3];
+    for i in 0..n {
+        let m = 0.5 * store.model(i).mass();
+        for (x, v) in [
+            (store.bead_a_unwrapped(i), store.velocity_a(i)),
+            (store.bead_b_unwrapped(i), store.velocity_b(i)),
+        ] {
+            let r: [f64; 3] = std::array::from_fn(|k| x[k] - x0[k]);
+            let u: [f64; 3] = std::array::from_fn(|k| v[k] - v0[k]);
+            l[0] += m * (r[1] * u[2] - r[2] * u[1]);
+            l[1] += m * (r[2] * u[0] - r[0] * u[2]);
+            l[2] += m * (r[0] * u[1] - r[1] * u[0]);
+        }
+    }
+    l
+}
+
+impl TransportSampler for Conservation {
+    fn sample(&mut self, state: &Molecular) {
+        let store = &state.store;
+        let (mut length, mut velocity) = (0.0_f64, 0.0_f64);
+        for (i, d) in store.bonds().iter().enumerate() {
+            let norm = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let rod = 2.0 * store.model(i).half_length();
+            let (va, vb) = (store.velocity_a(i), store.velocity_b(i));
+            let rate: f64 = (0..3).map(|k| d[k] * (va[k] - vb[k])).sum();
+            length = length.max((norm / rod - 1.0).abs());
+            velocity = velocity.max(rate.abs() / norm);
+        }
+        let mut row = vec![self.table.rows() as f64 * self.interval];
+        row.extend(store.total_momentum());
+        row.extend(angular_momentum(store));
+        row.extend([length, velocity]);
+        self.table.push_row(&row);
+    }
+
+    fn tables(&self) -> Vec<(&'static str, Table)> {
+        vec![("conservation", self.table.clone())]
+    }
+}
+
 /// The transport samplers of a stage of `cycles` time steps of `dt` fs
 /// on the molecules of `store`: every one of `Sampling` the stage
 /// reaches the frequency of.
@@ -885,6 +987,12 @@ fn stage_transport(
         samplers.push((
             s.frequency,
             Box::new(StressTensor::new(interval(s.frequency))),
+        ));
+    }
+    if let Some(c) = sampling.conservation {
+        samplers.push((
+            c.frequency,
+            Box::new(Conservation::new(interval(c.frequency))),
         ));
     }
     samplers

@@ -192,7 +192,7 @@ mod tests {
     /// list of the anchor potential (cut-off 9.3175 A, skin 2 A).
     const BOX: f64 = 32.0;
 
-    /// The bond cut-off of the tests: 0.7 sigma of NO2, the stable states
+    /// The bond cut-off of the tests: 0.70 sigma of NO2 (near R_c = 0.73 sigma), the stable states
     /// around it.
     const CUTOFFS: Cutoffs = Cutoffs {
         bond: 2.6089,

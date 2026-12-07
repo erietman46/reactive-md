@@ -1301,7 +1301,7 @@ fn rigid_molecules_run_monte_carlo_with_their_moves() {
     let rotation = system.rotation.unwrap();
     assert_eq!((rotation.probability, rotation.maximum_angle), (1.0, 0.3));
     assert_eq!(system.reorientation.unwrap().probability, 0.25);
-    // The record names the bonded radius (0.70 sigma) and the
+    // The record names the bonded radius (0.73 sigma) and the
     // concentration the run uses.
     let avbmc = system.avbmc.unwrap();
     assert_eq!((avbmc.in_probability, avbmc.out_probability), (0.5, 1.0));
@@ -1455,10 +1455,10 @@ fn clusters_take_their_defaults() {
     assert!(!clusters.time_correlations());
     // The NO2 bond cut-off lies beyond the reduced pair cut-off 2.5.
     let default: ClustersInput = serde_json::from_str("{}").unwrap();
-    assert_eq!(default.bond_cutoff, 2.6089);
+    assert_eq!(default.bond_cutoff, 2.72071);
     expect_error(
         &nvt_with(r#"{ "Sampling": { "Clusters": {} } }"#),
-        "Error Clusters.BondCutoff !!! 2.6089 A lies beyond the largest pair cut-off 2.5 A",
+        "Error Clusters.BondCutoff !!! 2.72071 A lies beyond the largest pair cut-off 2.5 A",
     );
 }
 

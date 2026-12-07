@@ -436,7 +436,7 @@ mod tests {
     /// The edge of the test box in Angstrom.
     const BOX: f64 = 32.0;
 
-    /// The bond cut-off of NO2, 0.70 sigma.
+    /// A bond cut-off near the NO2 R_c (0.70 sigma here; R_c is 0.73 sigma).
     const RC: f64 = 2.6089;
 
     /// The contacts of `store` sampled once with the bond cut-off

@@ -388,9 +388,10 @@ fn hundred() -> usize {
     100
 }
 
-/// The bond cut-off of NO2 in Angstrom: 0.70 sigma of its core.
+/// The bond cut-off of NO2 in Angstrom: `R_c = 0.73 sigma` of the
+/// KickAnchored model, the top of the barrier of the free energy `F(R)`.
 fn no2_bond_cutoff() -> f64 {
-    2.6089
+    2.72071
 }
 
 /// The default `MonomerCutoff` over the `BondCutoff`: a bond has to
@@ -408,8 +409,8 @@ pub struct ClustersInput {
     #[serde(default = "one")]
     pub frequency: usize,
     /// Two molecules whose cores lie closer than this (Angstrom) are
-    /// bonded. At most the largest pair cut-off. Default 2.6089 (0.70
-    /// sigma of NO2).
+    /// bonded. At most the largest pair cut-off. Default 2.72071 (0.73
+    /// sigma of NO2, the KickAnchored `R_c`).
     #[serde(default = "no2_bond_cutoff")]
     pub bond_cutoff: f64,
     /// The largest cluster size counted on its own; larger clusters count
@@ -912,7 +913,7 @@ pub struct AvbmcInput {
     pub out_probability: f64,
     /// The radius `R_in` of the bonded region in Angstrom, a core-core
     /// distance: also the bond criterion of the reported dimer fraction.
-    /// Absent: 0.70 `Sigma` of the KickAnchored potential.
+    /// Absent: 0.73 `Sigma` of the KickAnchored potential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bonded_radius: Option<f64>,
     /// The concentration `kappa` of the von Mises-Fisher bias of the
@@ -923,7 +924,7 @@ pub struct AvbmcInput {
 
 impl AvbmcInput {
     /// The radius `R_in` in Angstrom with the anchor `potential`:
-    /// `BondedRadius`, or 0.70 sigma.
+    /// `BondedRadius`, or 0.73 sigma.
     pub fn bonded_radius(&self, potential: &KickAnchored) -> f64 {
         self.bonded_radius
             .unwrap_or(molecule_mc::BONDED_RADIUS_SIGMA * potential.sigma())

@@ -189,7 +189,7 @@
       "type": "object",
       "properties": {
         "BondedRadius": {
-          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: 0.70 `Sigma` of the KickAnchored potential.",
+          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: 0.73 `Sigma` of the KickAnchored potential.",
           "type": [
             "number",
             "null"
@@ -244,10 +244,10 @@
       "type": "object",
       "properties": {
         "BondCutoff": {
-          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 2.6089 (0.70\nsigma of NO2).",
+          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 2.72071 (0.73\nsigma of NO2, the KickAnchored `R_c`).",
           "type": "number",
           "format": "double",
-          "default": 2.6089
+          "default": 2.72071
         },
         "BondLengthBins": {
           "description": "The bins of the bond-length histogram of box 1 over `[0,\nBondCutoff)`. Default 100.",

@@ -28,8 +28,10 @@ final coordinates and the stdout report (see the
 | [md-nve-wf.json](md-nve-wf.json) | MD NVE | the Wang-Frenkel potential, a separate equilibration time step |
 | [md-nve-morse.json](md-nve-morse.json) | MD NVE | a Morse fluid with the Lennard-Jones well of argon, `EquilibrationThermostat` |
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
-| [md-nve-anchor-no2.json](md-nve-anchor-no2.json) | MD NVE | rigid NO2 molecules (`Sites`: a core and a patch, RATTLE, the NO2 site masses) with the `Anchor` dimerisation potential at rho* = 0.4 and 300 K, at the production time step of `runs/`, 0.21402559 fs (the NO2 MD examples all use it): the molecular and the site pressure, the translational and the rotational temperature |
-| [mc-nvt-anchor-no2.json](mc-nvt-anchor-no2.json) | MC NVT | the same NO2 molecules by Monte Carlo: translations, axis rotations, reorientations and the AVBMC moves that make and break the dimer bonds; the dimer fraction and the acceptance of every move |
+| [md-nve-anchor-no2.json](md-nve-anchor-no2.json) | MD NVT -> NVE | rigid NO2 rods (`Sites`: two beads, `HalfLength` 0.25 sigma, RATTLE) with the `KickAnchored` dimerisation potential (the NO2 baseline) at rho* = 0.4 and 300 K, dt = 1 fs (task 7 fixes the production step): SVR equilibration, then NVE; the molecular and the site pressure, the translational and the rotational temperature |
+| [mc-nvt-anchor-no2.json](mc-nvt-anchor-no2.json) | MC NVT | the same NO2 rods by Monte Carlo: translations, axis rotations, reorientations and the AVBMC moves that make and break the dimer bonds; the dimer fraction and the acceptance of every move |
+| [md-nvt-nve-kickanchored-no2-stress.json](md-nvt-nve-kickanchored-no2-stress.json) | MD NVT -> NVE | NO2 rods written by `scripts/kickanchored_model.py input no2 ... --transport --stress`: clusters, transport and the `stress_tensor` table |
+| [md-nvt-nve-kickanchored-toy.json](md-nvt-nve-kickanchored-toy.json) | MD NVT -> NVE | a toy model of the generator (seed T=1, D=4, B=4) at T* = 1, dt = 0.5 fs, with clusters and the stress tensor |
 | [md-nvt-diffusion.json](md-nvt-diffusion.json) | MD NVT | self-diffusion and Onsager coefficients of an argon-xenon mixture (`Sampling.Diffusion`) |
 | [emd-viscosity-argon.json](emd-viscosity-argon.json) | MD NVE | the shear viscosity of the Lennard-Jones fluid near its triple point from the Helfand moments of the pressure tensor (`Sampling.Viscosity`) |
 | [emd-viscosity-anchor-no2.json](emd-viscosity-anchor-no2.json) | MD NVE | the same for rigid NO2 molecules, from the molecular (centre-of-mass) pressure tensor |
@@ -64,8 +66,8 @@ row gives the mean over the seeds of its comparison with Brick in the
 | md-nve-wf | T = 94.7(2) K, P = 56(5) bar, U/N = -684.1 K (83.6 to 94.7 K over four seeds) |
 | md-nve-morse | T = 84.6(2) K, P = 68(7) bar, U/N = -527.9 K |
 | md-nvt | T = 87.7(8) K, P = 67(24) bar, U/N = -583.5 K |
-| md-nve-anchor-no2 | (at the former step of 0.5 fs) T = 293.9(15) K (translations 294(3) K, rotations 293(2) K), P = 142(8) bar (site pressure 142(8) bar), U/N = -579.5 K; the total energy steady to 0.0015 K per molecule |
-| mc-nvt-anchor-no2 | (2026-12-03) dimer fraction 0.977(5), U/N = -3669(14) K, P = -87(12) bar; from no dimers at the random start to 0.93 at the end of the equilibration (129 AVBMC in-moves accepted there) and 0.98 at the end; in the production 48% of the translations, 47% of the rotations and 1.7% of the reorientations accepted, AVBMC in 6 and out 0 of 2.3e5 each |
+| md-nve-anchor-no2 | to be rerun with KickAnchored (the former result was of the retired Anchor potential) |
+| mc-nvt-anchor-no2 | to be rerun with KickAnchored (the former result was of the retired Anchor potential) |
 | md-nvt-diffusion | T = 99.9(4) K; D(Ar) = 2.9e-9 and D(Xe) = 2.1e-9 m^2/s from the slope of the MSDs |
 | nemd-viscosity | shear viscosity 0.242 mPa s (T = 99.5 K) |
 | nemd-viscosity-corrected | shear viscosity 0.230 mPa s (T = 100.5 K); the swaps logged -0.014 K per particle, given back |

@@ -168,7 +168,7 @@ moves between the two Gibbs boxes are blocks at the top level:
 | `GibbsSwap` | top level | a particle moves to the other box (Gibbs; a box with 1 or fewer particles before or after a swap stops the run) |
 | `Rotation` | system | rigid molecules (`Sites`) only: a random molecule turned about a random lab axis through its centre of mass by up to `MaximumAngle` radians (required; positive and at most pi; adjusted by the steps of Cassandra, times 0.95 or 1.05, within 0.01 to pi) |
 | `Reorientation` | system | rigid molecules only: a random molecule given a uniformly random orientation about its centre of mass (no step) |
-| `AVBMC` | system | rigid molecules only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a core-core distance; default 0.70 `Sigma`) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [rigid molecules](molecules.md#monte-carlo) |
+| `AVBMC` | system | rigid molecules only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a centre-centre distance; default 0.73 `Sigma`, the $R_c$ of NO2) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [rigid molecules](molecules.md#monte-carlo) |
 
 ## Systems (boxes)
 
@@ -188,14 +188,14 @@ Besides its moves, a `Systems` entry holds:
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box). A Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
-| `Sites` | none (point particles) | rigid two-site molecules: `{ "CorePatchDistance": a, "CoreMass": ..., "PatchMass": ... }` (A, amu), a core and a patch at the fixed distance `a`, the site masses adding up to `Mass` (absent: half each, or the rest of `Mass`). A single component with the `Anchor` potential in NVT Monte Carlo or NVE or NVT molecular dynamics, without NPT, Gibbs, `Regrow`, NEMD, Widom, the radial samplers or `TailCorrections`. `Diffusion` and `VelocityAutocorrelation` follow the centres of mass, `Viscosity` takes the molecular pressure tensor, `ThermalConductivity` the molecular heat current, `Clusters` samples the cores. Restarts from the `output.h5` of a run of rigid molecules, or (molecular dynamics) from an extended XYZ of the sites with velocities. See [molecules.md](molecules.md) |
+| `Sites` | none (point particles) | rigid two-bead rods: `{ "HalfLength": l }` (A), two beads of half the `Mass` each at the fixed distance `2 l`, their midpoint the Lennard-Jones centre and the centre of mass. A single component with the `KickAnchored` potential (`AnchorOffset` < `HalfLength`) in NVT Monte Carlo or NVE or NVT molecular dynamics, without NPT, Gibbs, `Regrow`, NEMD, Widom, the radial samplers or `TailCorrections`. `Diffusion` and `VelocityAutocorrelation` follow the centres, `Viscosity` takes the molecular pressure tensor, `ThermalConductivity` the molecular heat current, `Clusters` samples the centres, `StressTensor` writes every term of the stress tensor. Restarts from the `output.h5` of a run of rigid molecules, or (molecular dynamics) from an extended XYZ of the beads with velocities. See [molecules.md](molecules.md) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
 | `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`. $\epsilon \left(e^{-2\beta (r - r_\text{min})} - 2 e^{-\beta (r - r_\text{min})}\right)$, shifted to zero at the cut-off. Mixtures take the geometric mean of the depths and the arithmetic means of `BondDistance` and `BondBeta` |
-| `Anchor` | rigid molecules (`Sites`) only: `Sigma`, `Epsilon`, `BondedSize` ($k_0$), `BondDepth` ($\delta$), `SizeSwitchLower`, `SizeSwitchUpper`, `DepthSwitchLower`, `DepthSwitchUpper`, `Cutoff` > 2 `CorePatchDistance` + max(`SizeSwitchUpper`, `DepthSwitchUpper`); the patch distance $a$ is `Sites.CorePatchDistance`. The ForceField key `"Tail"`: `ShiftedForce` (default), `Shifted` or `Truncated`. See [the Anchor potential](molecules.md#the-anchor-potential) |
+| `KickAnchored` | rigid molecules (`Sites`) only: `Sigma`, `Epsilon`, `AnchorOffset` ($d$), `BondDepth` ($\delta$), `BondLength` ($r_b$), `BarrierLength` ($r_h > r_b$), `BarrierEnergy` ($E_h$, above the bound $E_h^\text{min}$ of the KickQuintic well), `Cutoff` > $2^{1/6}$ `Sigma` (of the centre distance). $U = u_\text{LJ}(R) + w(s)$ of the centre distance $R$ and the anchor distance $s$. The ForceField key `"Tail"`: `ShiftedForce` (default), `Shifted` or `Truncated`. `scripts/kickanchored_model.py` writes it for NO2 and for the toy models of the generator. See [the KickAnchored potential](molecules.md#the-kickanchored-potential) |
 
 **Mixtures** combine with the Lorentz-Berthelot rules and need one
 potential type. The cut-off of an unlike pair is the mean of the two, so
@@ -320,7 +320,8 @@ averages always run.
   "VelocityAutocorrelation": { "Frequency": 1, "MaxLag": 1000, "OriginInterval": 10 },
   "Viscosity": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
   "ThermalConductivity": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
-  "Clusters": { "Frequency": 1, "BondCutoff": 2.6089, "MaxClusterSize": 4, "Lifetime": false, "Diffusion": false, "FractionCorrelation": false, "Correlator": "OrderN" }
+  "StressTensor": { "Frequency": 10 },
+  "Clusters": { "Frequency": 1, "BondCutoff": 2.72071, "MaxClusterSize": 4, "Lifetime": false, "Diffusion": false, "FractionCorrelation": false, "Correlator": "OrderN" }
 }
 ```
 
@@ -335,6 +336,7 @@ averages always run.
 | `VelocityAutocorrelation` | off; 1 | `velocity_autocorrelation`: the velocity autocorrelation of box 1 per component and its running Green-Kubo integral (see below) |
 | `Viscosity` | off; 1 | `viscosity`: the shear viscosity of box 1 from the Einstein-Helfand relation (see below) |
 | `ThermalConductivity` | off; 1 | `thermal_conductivity`: the thermal conductivity of box 1 from the Helfand moments of the heat current (see below) |
+| `StressTensor` | off; 1 | `stress_tensor`: molecular dynamics of rigid molecules: the full stress tensor of box 1 by term (kinetic, centre-of-mass kinetic, core LJ, patch (anchor), constraint, molecular virial), in Pa, every sample ([molecules.md](molecules.md#the-stress-tensor)) |
 | `Clusters` | off; 1 | `clusters` and more: the bonded clusters of every box, their lifetimes and kinetics (see below) |
 
 The number after "off;" is the default `Frequency`: a sample every N
@@ -399,8 +401,8 @@ Prefer NVE production: the thermostat acts on the energy.
 
 **`Clusters`.** The bonded clusters of every box, whatever the potential
 ([cluster-sampling.md](cluster-sampling.md) defines every table). Two
-molecules whose cores lie closer than `BondCutoff` (2.6089 A, 0.70 sigma
-of NO2; within the largest pair cut-off) are bonded; the connected
+molecules whose centres lie closer than `BondCutoff` (2.72071 A, the
+KickAnchored $R_c$ = 0.73 sigma of NO2; within the largest pair cut-off) are bonded; the connected
 components are the clusters, counted by size up to `MaxClusterSize` (4,
 the larger ones with it): `clusters`. `cluster_bond_lengths`: the
 bond-length histogram of box 1 (`BondLengthBins`, 100).

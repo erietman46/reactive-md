@@ -31,6 +31,7 @@ tables.
 | `viscosity.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations`, `einstein_mPa_s_fs` (`V <(G(t) - G(0))^2> / (2 kB T)` averaged over the five shear stresses, `G` the time integral of a stress, `T` the mean temperature of the samples) and the running viscosity `viscosity_mPa_s` (`einstein_mPa_s_fs / time_fs`); the viscosity is the slope of `einstein_mPa_s_fs` in its linear regime, which `viscosity_mPa_s` approaches as `1 / t` (Dubbeldam et al., Mol. Simul. 35, 1084 (2009), as RASPA) |
 | `velocity_autocorrelation.<stage>.csv` | one row per lag from 0: `time_fs`, `correlations` (the origins; lag 0: every sample), per component `vacf_<name>_A2_per_fs2` (`<v(t) . v(0)>`) and `diffusion_<name>_A2_per_fs` (the running Green-Kubo integral over 3; 1 A^2/fs = 1e-5 m^2/s), up to the first lag without a correlation |
 | `thermal_conductivity.<stage>.csv` | one row per lag, shortest first: `time_fs`, `correlations`, `einstein_W_per_m_K_fs` (`kB <(G(t) - G(0))^2> / (2 V T^2)` averaged over x, y and z, `G` the time integral of the heat current, `T` the mean temperature of the samples) and the running conductivity `thermal_conductivity_W_per_m_K` (that over `time_fs`); the conductivity is the slope of `einstein_W_per_m_K_fs` in its linear regime |
+| `stress_tensor.<stage>.csv` | `StressTensor` (MD of rigid molecules): one row per sample: `time_fs`, then `<term>_<ab>_Pa` for the terms `kinetic`, `kinetic_com`, `core`, `patch`, `constraint`, `molecular_virial` and the components `xx` ... `zz`: each a tensor over the volume in Pa ([molecules.md](molecules.md#the-stress-tensor)) |
 | `clusters.<stage>.csv`, `cluster_bond_lengths.<stage>.csv`, `cluster_lifetime.<stage>.csv`, `cluster_events.<stage>.csv`, `cluster_waiting_times.<stage>.csv`, `cluster_diffusion.<stage>.csv`, `cluster_fraction_correlation.<stage>.csv`, `cluster_relaxation.<stage>.csv`, `cluster_contacts.<stage>.csv`, `cluster_chemical_bonds.<stage>.csv`, `cluster_patch_distances.<stage>.csv`, `cluster_bond_energies.<stage>.csv`, `cluster_snapshots.<stage>.xyz` | the `Clusters` sampler: see [cluster-sampling.md](cluster-sampling.md) |
 | `nemd_profile.<stage>.csv` | NEMD: one row per slab: `slab`, `z_A` (centre), `particles` (mean), then the method's profile: `velocity_x_A_per_fs` (`MullerPlathe`) or `temperature_K` (`MullerPlatheThermal`, eHEX, eHEX/a), over the time steps of the stage. The equilibration's profile shows the steady state building |
 | `nemd.<stage>.csv` | NEMD: one row: the flux, the gradients of the two halves and `viscosity_mPa_s` or `thermal_conductivity_W_per_m_K` (the production's also in the stdout section `NEMD`). `MullerPlathe` and `MullerPlatheThermal` add `swap_shadow_energy_change_K_per_particle`, the summed shadow-energy change of the swaps: the energy drift they predict, or with `ShadowEnergyCorrection` the energy given back |
@@ -79,7 +80,7 @@ initial_state             attrs: json (the input record), code_version
 equilibration
   samples/<column>        the rows of the equilibration, from cycle 0
   averages, widom, radial, radial_long, density_histogram, diffusion, velocity_autocorrelation,
-  viscosity, thermal_conductivity, clusters, cluster_bond_lengths, cluster_lifetime, cluster_events,
+  viscosity, thermal_conductivity, stress_tensor, clusters, cluster_bond_lengths, cluster_lifetime, cluster_events,
   cluster_waiting_times, cluster_diffusion, cluster_fraction_correlation, cluster_relaxation,
   cluster_contacts, cluster_chemical_bonds, cluster_patch_distances, cluster_bond_energies,
   nemd_profile, nemd
@@ -102,9 +103,12 @@ Rigid molecules ([molecules.md](molecules.md)) report per molecule. The
 `rotational_temperature` (K) columns;
 those of Monte Carlo add `dimer_fraction`, and its stdout report the
 acceptance of every move. Their trajectory and final coordinates hold
-the cores (named after the component), then the patches (`X`). Their
-states in `output.h5` hold the cores with the bond vectors (and, in
-molecular dynamics, the patch velocities), which a restart reads back.
+the beads: the `N` beads `B` (named after the component), then the `N`
+beads `A` (`X`), each wrapped into the box. Their states in `output.h5`
+hold the rod centres (the centres of mass, with their velocities in
+molecular dynamics) with the rod vectors `A - B` (`bond_x_A`, ...) and, in molecular
+dynamics, the relative velocities `relative_v*_A_per_fs` (`v_A - v_B`),
+which a restart reads back.
 
 ## The input record
 

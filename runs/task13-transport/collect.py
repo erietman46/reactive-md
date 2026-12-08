@@ -2,6 +2,7 @@
 """Task 13: diffusion, thermal conductivity and viscosity.
 
     python3 collect.py $RUNS_ROOT/task13-transport [--msd 20000 200000]
+    python3 collect.py $RUNS_ROOT/task13-toys ...     (the toy-table map)
         [--vacf 5000 20000] [--helfand 2000 20000] [--heat 2000 20000]
         [--species 1000 10000] [--update-results] [--plots]
 
@@ -21,7 +22,9 @@ Per run (windows in fs; look at the plots before trusting them):
 Per point, mean +- standard error over the replicas; reduced units with
 sigma = 3.727 A, epsilon/k_B = 262.17 K, m = 46.0055 u. The size series
 adds the Yeh-Hummer correction D_inf = D + 2.837297 k_B T / (6 pi eta L)
-and the extrapolation of D against 1/L.
+and the extrapolation of D against 1/L. The toys series gives the
+transport map of the toy table (task13_toys.csv: D, B, rho*, f_d, tau_r*,
+D*, eta*, lambda* in reduced units; --plots draws them over D and B).
 """
 
 import argparse
@@ -89,6 +92,7 @@ def main():
     ap.add_argument("--plots", action="store_true")
     args = ap.parse_args()
     camp = Path(args.campaign)
+    toy_map = camp.name.startswith("task13-toys")
     groups = defaultdict(list)
     for run, meta in a.manifest(camp)["runs"].items():
         r = one(camp / run, args)
@@ -99,7 +103,7 @@ def main():
         m, e = a.mean_sem([r.get(k, float("nan")) for _, r in items])
         return m * scale, e * scale
 
-    rows, fam_rows, sp_rows, size_pts = [], [], [], defaultdict(list)
+    rows, fam_rows, sp_rows, toy_rows, size_pts = [], [], [], [], defaultdict(list)
     for key, items in sorted(groups.items()):
         series, model, rho, n, temp = key
         meta = items[0][0]
@@ -115,6 +119,12 @@ def main():
                              a.pm(*ms(items, "D_E", a.D_STAR_PER_M2_S), 3),
                              a.pm(*ms(items, "eta", a.ETA_STAR_PER_PA_S), 3),
                              a.pm(*ms(items, "lambda", a.LAMBDA_STAR_PER_W_M_K), 3)])
+        if series == "toys":
+            toy_rows.append([meta.get("D"), meta.get("B"), rho, len(items), a.pm(*ms(items, "fd"), 3),
+                             a.pm(*ms(items, "tau_r", 1 / a.tau_fs()), 3),
+                             a.pm(*ms(items, "D_E", a.D_STAR_PER_M2_S), 3),
+                             a.pm(*ms(items, "eta", a.ETA_STAR_PER_PA_S), 3),
+                             a.pm(*ms(items, "lambda", a.LAMBDA_STAR_PER_W_M_K), 3)])
         sp_rows.append([series, model, rho, n, temp, a.pm(*ms(items, "D_monomer", 1e9), 4),
                         a.pm(*ms(items, "D_dimer", 1e9), 4), a.pm(*ms(items, "D_E", 1e9), 4)])
         if series in ("size", "density") and rho == 0.4:
@@ -125,6 +135,8 @@ def main():
     header = ["series", "model", "rho*", "N", "T set (K)", "runs", "T (K)", "p (bar)", "f_d", "tau_r (fs)",
               "D Einstein (1e-9 m^2/s)", "D VACF (1e-9 m^2/s)", "Onsager / D", "eta (mPa s)", "lambda (mW/m/K)"]
     fam_header = ["model", "B", "rho*", "runs", "f_d", "tau_r*", "D*", "eta*", "lambda*"]
+    toy_header = ["D", "B", "rho*", "runs", "f_d", "tau_r*", "D*", "eta*", "lambda*"]
+    toy_rows.sort(key=lambda r: (r[2], r[0] or 0, r[1] or 0))
     sp_header = ["series", "model", "rho*", "N", "T set (K)", "D monomer (1e-9 m^2/s)", "D dimer (1e-9 m^2/s)",
                  "D all (1e-9 m^2/s)"]
     size_rows = []
@@ -141,18 +153,53 @@ def main():
                    "D extrapolated"]
 
     for name, h, r in (("transport", header, rows), ("family", fam_header, fam_rows),
-                       ("species", sp_header, sp_rows), ("size", size_header, size_rows)):
+                       ("species", sp_header, sp_rows), ("size", size_header, size_rows),
+                       ("toys", toy_header, toy_rows)):
+        if name == "toys" and not r:
+            continue
         a.write_csv(camp / f"task13_{name}.csv", h, r)
         print(f"\n## {name}\n" + results.md_table(h, r))
-        if args.update_results:
+        # The toy-table campaign writes its map only.
+        if args.update_results and (name == "toys" or not toy_map):
             results.update(HERE / "RESULTS.md", name, results.md_table(h, r), camp)
-    if args.update_results:
+    if args.update_results and not toy_map:
         results.update(HERE / "RESULTS.md", "windows",
                        f"MSD {args.msd[0]:g}-{args.msd[1]:g} fs, VACF plateau {args.vacf[0]:g}-{args.vacf[1]:g} fs, "
                        f"Helfand eta {args.helfand[0]:g}-{args.helfand[1]:g} fs, lambda {args.heat[0]:g}-{args.heat[1]:g} fs, "
                        f"species {args.species[0]:g}-{args.species[1]:g} fs.", camp)
     if args.plots:
         plot(camp, groups)
+        if toy_rows:
+            plot_toys(camp, groups)
+
+
+def plot_toys(camp, groups):
+    """The transport coefficients of the toys over the (D, B) table, one
+    panel per coefficient and density."""
+    plt = a.maybe_pyplot()
+    if plt is None:
+        return
+    out = camp / "plots"
+    out.mkdir(exist_ok=True)
+    scales = {"D_E": a.D_STAR_PER_M2_S, "eta": a.ETA_STAR_PER_PA_S, "lambda": a.LAMBDA_STAR_PER_W_M_K,
+              "tau_r": 1 / a.tau_fs()}
+    densities = sorted({k[2] for k in groups if k[0] == "toys"})
+    for rho in densities:
+        fig, axes = plt.subplots(1, len(scales), figsize=(4.5 * len(scales), 4))
+        for ax, (key, scale) in zip(axes, scales.items()):
+            pts = [(items[0][0]["D"], items[0][0]["B"],
+                    a.mean_sem([r.get(key, float("nan")) for _, r in items])[0] * scale)
+                   for k, items in groups.items() if k[0] == "toys" and k[2] == rho]
+            if not pts:
+                continue
+            sc = ax.scatter([p[0] for p in pts], [p[1] for p in pts], c=[p[2] for p in pts], s=60, marker="s")
+            fig.colorbar(sc, ax=ax)
+            ax.set_xlabel("D (k_B T*)")
+            ax.set_ylabel("B (k_B T*)")
+            ax.set_title(f"{key}* at rho* = {rho:g}")
+        fig.tight_layout()
+        fig.savefig(out / f"toys_rho{rho:g}.png", dpi=130)
+    print(f"toy maps in {out}")
 
 
 def plot(camp, groups):

@@ -26,13 +26,15 @@ the symmetry in the written table.
 | series | runs |
 |---|---|
 | fluid | each model at rho* = 0.1, 0.4, 0.6, N = 256: SVR 100 ps, NVE 50 ps, the tensor every step |
-| ideal | NO2 rods with all energies x 1e-8, rho* = 0.1, 300 K |
+| ideal | NO2 rods with all energies x 1e-8 (Epsilon scaled), rho* = 0.1, 300 K |
 | lj | argon at T* = 0.722, rho* = 0.8442 by NVE MD and NVT MC |
 
 ## Run
 
 ```bash
 cd runs/task10-stress
+python3 make_inputs.py --pilot && ../submit.sh $RUNS_ROOT/task10-stress-pilot   # N <= 128, one seed
+python3 collect.py $RUNS_ROOT/task10-stress-pilot
 python3 make_inputs.py
 ../submit.sh $RUNS_ROOT/task10-stress
 python3 collect.py $RUNS_ROOT/task10-stress --update-results

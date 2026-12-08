@@ -12,8 +12,9 @@ clusters of 1, 2, 3, 4, 5+ molecules with R < R_c):
 averaged over the seeds (mean +- standard error). The van 't Hoff enthalpy
 Delta H = k_B T^2 d ln K_p / dT (a quadratic fit of ln K_p in 1/T, per mole),
 Delta C_p from its derivative. NO2 is compared with JANAF and with the MC
-table of the model note (reference.json); a toy with the K_n of its
-generator record. Trimers: the clusters of 3 or more and, from the patch
+table of the model description (reference.json); a toy with the K of the
+generator (toy_observables.json, at its design temperature T* = 1; the
+toy-table series does this for every toy of the table). Trimers: the clusters of 3 or more and, from the patch
 contacts, how many of their bonds are chemical (anchors in the bonded
 basin). Writes task08_*.csv to the campaign directory.
 """
@@ -88,10 +89,11 @@ def main():
     args = ap.parse_args()
     camp = Path(args.campaign)
     m = a.manifest(camp)
-    sibling = camp.parent / "task08-md-from-mc"
+    sibling_name = "task08-md-from-mc" + ("-pilot" if camp.name.endswith("-pilot") else "")
+    sibling = camp.parent / sibling_name
     if (sibling / "manifest.json").exists():
         for run, meta in a.manifest(sibling)["runs"].items():
-            m["runs"][f"../task08-md-from-mc/{run}"] = meta
+            m["runs"][f"../{sibling_name}/{run}"] = meta
     ref = json.loads((HERE / "reference.json").read_text())
     groups = defaultdict(list)
     missing = 0
@@ -137,8 +139,8 @@ def main():
                 refs = (f"{j[1]:.3f}" if j else "", f"{mc[3]:.3f}" if mc else "", f"{j[4]:.2f}" if j else "")
             else:
                 obs = meta0.get("observables", {})
-                fit_t = meta0["T_star"] * 262.17
-                refs = (f"K_n = {obs.get('K_n', float('nan')):.4g} at T*_fit" if abs(temp - fit_t) < 1e-6 else "", "", "")
+                design = abs(temp - 262.17) < 1e-6
+                refs = (f"K = {obs.get('K', float('nan')):.4g} (generator)" if design else "", "", "")
             dilute_rows.append([model, temp, len(items), a.pm(nm, None), a.pm(nd, None), a.pm(fd, fd_e),
                                 a.pm(kn, kn_e, 4), a.pm(lnkp, lnkp_e, 4), refs[0], refs[1], f"{h:.2f}", refs[2],
                                 f"{cp:.1f}", a.pm(n3, None), f"{bond:.4f}"])
@@ -190,7 +192,24 @@ def main():
         a.write_csv(camp / "task08_trimers.csv", ["series", "model", "method", "rho*", "T (K)"] + trimer_header_tail,
                     trimer_rows)
 
-    # 4. The bond criterion.
+    # 4. Every toy of the table against the generator's K.
+    toy_rows = []
+    for key, items in sorted(groups.items(), key=lambda kv: (kv[1][0][0].get("D") or 0, kv[1][0][0].get("B") or 0)):
+        series, model, _, rho, temp, _ = key
+        if series != "toy-table":
+            continue
+        meta0 = items[0][0]
+        kn, kn_e = agg(items, "kn")
+        fd, fd_e = agg(items, "fd")
+        want = float(meta0.get("observables", {}).get("K", float("nan")))
+        z = (kn - want) / kn_e if kn_e and math.isfinite(kn_e) and kn_e > 0 else float("nan")
+        toy_rows.append([model, meta0.get("D"), meta0.get("B"), len(items), a.pm(fd, fd_e), a.pm(kn, kn_e, 4),
+                         f"{want:.4g}", f"{z:.2f}"])
+    toy_header = ["model", "D", "B", "seeds", "f_d", "K_n MC (sigma^3)", "K generator", "z"]
+    if toy_rows:
+        a.write_csv(camp / "task08_toy_table.csv", toy_header, toy_rows)
+
+    # 5. The bond criterion.
     rc_rows = []
     for key, items in sorted(groups.items()):
         series, model, _, rho, temp, rc = key
@@ -202,7 +221,7 @@ def main():
     a.write_csv(camp / "task08_rc.csv", rc_header, rc_rows)
 
     for title, header, rows in (("dilute", dilute_header, dilute_rows), ("density", density_header, density_rows),
-                                ("rc", rc_header, rc_rows)):
+                                ("toy table", toy_header, toy_rows), ("rc", rc_header, rc_rows)):
         print(f"\n## {title}\n" + results.md_table(header, rows))
     if args.plots:
         plot(camp, groups)
@@ -214,6 +233,8 @@ def main():
                        if trimer_rows else "No cluster of 3 or more molecules was sampled.")
         results.update(md, "trimers", trimer_text, camp)
         results.update(md, "rc", results.md_table(rc_header, rc_rows), camp)
+        if toy_rows:
+            results.update(md, "toy-table", results.md_table(toy_header, toy_rows), camp)
 
 
 def plot(camp, groups):

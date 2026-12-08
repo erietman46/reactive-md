@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Task 12: independently adjustable reaction kinetics.
 
-Matched-equilibrium families come straight from the toy model generator:
-at fixed T* and dimer class D its records share (nearly) the same K_n
-while the barrier class B (the PMF barrier in k_BT) varies, so
+Matched-equilibrium families come straight from the controlled-barrier
+toy table: at fixed well depth D the toys share exactly the same
+equilibrium constant K (the PMF well, R < R_h = 0.78 sigma, is the same)
+while the barrier B (the PMF barrier in k_B T* at T* = 1) varies, so
 
     T, rho, f_d fixed  ->  tau_r variable.
 
-The default families are T* = 1, D = 4 with B = 1.5, 3, 5, 7 (fast to slow)
-and T* = 1, D = 2 with B = 3.5, 5, 7; --families changes them
-("T=1,D=4:1.5,3,5,7"). The NO2 baseline is too slow at 300 K (its bond is
-~25 kT deep) and runs as a temperature series (450-700 K) for an
-Arrhenius extrapolation.
+The default families are D = 4 and D = 2, each with B = 1, 3, 5, 7, 10
+(fast to slow); --families changes them ("D=4:1,2,3", "D=6:all"). NO2
+runs as a temperature series over the JANAF range (298.15-500 K) for the
+Arrhenius parameters of k_d.
 
 Stages (campaigns under RUNS_ROOT):
 
@@ -22,8 +22,12 @@ Stages (campaigns under RUNS_ROOT):
                             times, the dimer-fraction autocorrelation C_f(t)
                             and tau_r = int C_f dt
 
-    python3 make_inputs.py states [--test]; ../submit.sh $RUNS_ROOT/task12-states
-    python3 make_inputs.py md [--test];     ../submit.sh $RUNS_ROOT/task12-kinetics
+    python3 make_inputs.py states [--pilot | --test]; ../submit.sh $RUNS_ROOT/task12-states
+    python3 make_inputs.py md [--pilot | --test];     ../submit.sh $RUNS_ROOT/task12-kinetics
+
+--pilot writes task12-states-pilot and task12-kinetics-pilot: N = 128,
+one replica, a tenth of the NVE time (0.5 ns): the event counts and
+tau_r tell how long the production must be (at least 20 tau_r).
 """
 
 import sys
@@ -32,20 +36,23 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import common as c  # noqa: E402
 
-FAMILIES = ["T=1,D=4:1.5,3,5,7", "T=1,D=2:3.5,5,7"]
+FAMILIES = ["D=4:1,3,5,7,10", "D=2:1,3,5,7,10"]
 DENSITIES = [0.1, 0.4]
-NO2_TEMPERATURES = [450.0, 500.0, 550.0, 600.0, 700.0]
+NO2_TEMPERATURES = [298.15, 350.0, 400.0, 450.0, 500.0]
 STATES = "task12-states"
 
 
 def family_models(spec):
     base, _, barriers = spec.partition(":")
-    return [(base, b, c.load_model(f"seed:{base},B={b}")) for b in barriers.split(",")]
+    base = base[4:] if base.startswith("toy:") else base
+    if barriers in ("", "all"):
+        barriers = ",".join(f"{b:g}" for b in c.km.TOY_BARRIERS)
+    return [(base, b, c.load_model(f"toy:{base},B={b}")) for b in barriers.split(",")]
 
 
 def points(args):
     """(series, family, model, rho, temperature, seed)."""
-    reps = args.replicas or 3
+    reps = args.replicas or (1 if args.pilot else 3)
     out = []
     for fam in args.families:
         for base, _, model in family_models(fam):
@@ -66,13 +73,14 @@ def main():
     ap.add_argument("--ns", type=float, default=5.0, help="NVE production per run (ns; default 5)")
     ap.add_argument("--no-no2", action="store_true", help="leave out the NO2 temperature series")
     args = ap.parse_args()
-    t = args.test
+    t, pilot = args.test, args.pilot
     pts = points(args)
-    n = 256
+    n = c.pilot_n(256, pilot)
+    states = c.campaign_name(STATES, args)
     if args.stage == "states":
-        camp = c.Campaign(STATES, args.root, t)
+        camp = c.Campaign(states, args.root, t)
         for series, fam, model, rho, temperature, seed in pts:
-            cyc, eq = c.shrink(100_000, t, 200), c.shrink(100_000, t, 100)
+            cyc, eq = c.shrink(100_000, t, 200, pilot), c.shrink(100_000, t, 100, pilot)
             inp = c.mc_input(model, n, rho, cyc, eq, temperature=temperature, seed=1000 + seed, sample_every=10)
             c.add_clusters(inp, model, 10)
             camp.add(f"{model['name']}/rho{rho:g}/T{temperature:g}/s{seed}", inp,
@@ -80,13 +88,16 @@ def main():
                      c.mc_hours(n, cyc + eq, rho))
         camp.write()
         return
-    camp = c.Campaign("task12-kinetics", args.root, t)
+    camp = c.Campaign(c.campaign_name("task12-kinetics", args), args.root, t)
     for series, fam, model, rho, temperature, seed in pts:
         dt = c.production_dt(model)
-        nvt, nve = c.shrink(c.steps_for(100.0, dt), t), c.shrink(c.steps_for(args.ns * 1000.0, dt), t)
+        # The pilot: a tenth of the NVE time, not capped at PILOT_STEPS
+        # (the events need it).
+        nvt = c.shrink(c.steps_for(100.0, dt), t, 200, pilot)
+        nve = c.steps_for(args.ns * 100.0, dt) if pilot else c.shrink(c.steps_for(args.ns * 1000.0, dt), t)
         every = max(1, round(10.0 / dt))
         inp = c.md_input(model, n, rho, dt, nvt, nve, temperature=temperature, seed=seed, sample_every=every * 10)
-        start = Path(args.root or c.runs_root()) / STATES / model["name"] / f"rho{rho:g}" / f"T{temperature:g}" / f"s{seed}" / "output.h5"
+        start = Path(args.root or c.runs_root()) / states / model["name"] / f"rho{rho:g}" / f"T{temperature:g}" / f"s{seed}" / "output.h5"
         if not t and not start.exists():
             sys.exit(f"{start} is missing: run the states stage first")
         inp["RestartFile"] = str(start)
@@ -96,7 +107,7 @@ def main():
         camp.add(f"{series}/{model['name']}/rho{rho:g}/T{temperature:g}/s{seed}", inp,
                  {**c.model_meta(model), "series": series, "family": fam, "n": n, "rho": rho, "seed": seed,
                   "temperature_K": temperature, "dt_fs": dt,
-                  "B_target": model["name"].split("-B")[-1].split("-")[0] if series == "family" else None},
+                  "B_target": model.get("B") if series == "family" else None},
                  c.md_hours(n, nvt + nve, rho))
     camp.write()
 

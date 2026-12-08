@@ -4,18 +4,23 @@ The NO2 model of this code: rigid two-bead rods with the
 `KickAnchored` pair potential (2 NO2 <-> N2O4), run by molecular
 dynamics or by Monte Carlo. The input keys are in the
 [input reference](input-reference.md) (`Sites`, the `KickAnchored`
-potential, the moves `Rotation`, `Reorientation`, `AVBMC` and
-`HybridMC`, and the samplers); this page explains what they do. The
-model and its fit are described in the model note (KickAnchored
-two-bead NO2 model with a KickQuintic double well). Toy models come from
-the toy model generator: `scripts/kickanchored_model.py` turns any of its
-records into a `KickAnchored` input ([below](#models-from-the-toy-model-generator)).
+potential, the moves `Rotation`, `Reorientation` and `AVBMC`, and the samplers);
+this page explains what they do. The model is described in the
+controlled-barrier model note (KickAnchored two-bead NO2 with a
+controlled-barrier axis profile); its 190 toy models (well depth $D$,
+barrier $B$) are built in. `scripts/kickanchored_model.py` writes the
+inputs of any of them ([below](#models-no2-the-toys-and-your-own)).
+
+The three simulation methods are NVT Monte Carlo with AVBMC, NVT
+molecular dynamics (SVR thermostat) and NVE molecular dynamics (after an
+SVR equilibration); they sample the same distribution (task 9 of
+[runs/](../runs/README.md) checks that).
 
 Contents:
 
 - [The rod](#the-rod)
 - [The KickAnchored potential](#the-kickanchored-potential)
-- [Models from the toy model generator](#models-from-the-toy-model-generator)
+- [Models: NO2, the toys and your own](#models-no2-the-toys-and-your-own)
 - [Molecular dynamics](#molecular-dynamics)
 - [The stress tensor](#the-stress-tensor)
 - [Monte Carlo](#monte-carlo)
@@ -76,64 +81,88 @@ $$
 with $s_c = 2^{1/6}\sigma - 2d$. When the anchors face each other
 ($s = R - 2d$) the Lennard-Jones terms cancel and $U = U_\text{axis}(R)$;
 any other orientation has $s + 2d > R$ and pays a misalignment
-penalty. $U_\text{axis}$ is the KickQuintic double well: an $r^{-12}$
-inner wall below the bond minimum $(r_b, -\delta)$, a quintic in $r^2$ up
-to the barrier node $(r_h, E_h)$, a second quintic down to the
-Lennard-Jones minimum $(2^{1/6}\sigma, -\epsilon)$, and plain LJ beyond;
-$U_\text{axis}$ and $w$ are $C^2$, and $w$ vanishes with zero slope at
-$s_c$. The barrier energy must exceed the bound $E_h^\text{min}$ (the
-quintics monotone); the input refuses a lower one.
+penalty. $U_\text{axis}$, the energy along the axis of two facing rods,
+has three parts:
+
+- a core $E_0 + A[(r_0/r)^p - 1]$ for $r < 0.15\sigma$, matched to the
+  first knot in value, slope and curvature;
+- a $C^2$ quintic Hermite spline through 97 knots
+  $r_k = (0.15 + 0.01k)\sigma$, $k = 0 \dots 96$, each with
+  $(U, U', U'')$, closed at the Lennard-Jones minimum
+  $r_m = 2^{1/6}\sigma$ with $(-\epsilon, 0, 72 \cdot 2^{-1/3}\epsilon/\sigma^2)$;
+- plain Lennard-Jones beyond $r_m$.
+
+So $U_\text{axis}$ and $w$ are $C^2$, and $w$ vanishes with zero slope
+at $s_c$. The spline segments are stored as 64-byte coefficient blocks
+indexed directly from $r$ (no search), and the force pass applies the
+cut-off as a mask, without branches.
 
 | Input key | Symbol | NO2 (reduced) | NO2 (input units) |
 |-----------|--------|---------------|-------------------|
 | `Sigma` | $\sigma$ | 1 | 3.727 A |
 | `Epsilon` | $\epsilon$ | 1 | 262.17 K |
-| `AnchorOffset` | $d$ | 0.02858 | 0.10651766 A |
-| `BondDepth` | $\delta$ | 28.1808 | 7388.160336 K |
-| `BondLength` | $r_b$ | 0.64486 | 2.40339322 A |
-| `BarrierLength` | $r_h$ | 0.74486 | 2.77609322 A |
-| `BarrierEnergy` | $E_h$ | -0.7434 | -194.897178 K |
+| `AnchorOffset` | $d$ | 0.05589 | 0.20830 A (taken from `AxisModel` when omitted) |
 | `Cutoff` | $r_c$ | 2.5 | 9.3175 A |
 | `Sites.HalfLength` | $\ell$ | 0.25 | 0.93175 A |
+
+Next to `Parameters` the `ForceField` holds the profile, exactly one of
+
+- `"AxisModel": "NO2"`: the knots of Table A1 of the model note,
+  $d = 0.05589\sigma$; the axis minimum is $-29.0868\epsilon$ at
+  $0.61043\sigma$;
+- `"AxisModel": "D=4,B=3"`: one of the 190 toys ($D = 1, 1.5, \dots 10$,
+  $B = 1, \dots 10$), $d = 10^{-4}\sigma$;
+- `"AxisKnots": [[U, U', U''], ...]`: your own 97 knots in reduced units
+  (`AnchorOffset` then required).
 
 The `Cutoff` is that of the centre distance; it must lie beyond
 $2^{1/6}\sigma$, so that the bond correction is whole inside it.
 `Tail` treats the Lennard-Jones term at the cut-off (`ShiftedForce`,
-the default, `Shifted` or `Truncated`). The bond criterion of the model
-is $R < R_c = 0.73\,\sigma = 2.72071$ A (the top of the barrier of the
-free energy $F(R)$), the default `BondCutoff` of `Clusters` and
-`BondedRadius` of `AVBMC`. Examples:
+the default, `Shifted` or `Truncated`). The bond criterion is
+$R < R_c$: $0.86\,\sigma = 3.20522$ A for NO2, $0.78\,\sigma = 2.90706$ A
+(the barrier top) for the toys. Set it as `BondCutoff` of `Clusters` and
+`BondedRadius` of `AVBMC` (the script does). Examples:
 [examples/md-nve-anchor-no2.json](../examples/md-nve-anchor-no2.json),
 [examples/md-nvt-nve-kickanchored-no2-stress.json](../examples/md-nvt-nve-kickanchored-no2-stress.json).
 
 The kernel (`src/potentials/kick_anchored.rs`) is checked against an
-independent NumPy implementation written from the formulas of the
-generator (`reference/kick_anchored_reference.py`,
-`tests/kick_anchored_reference.rs`), to rounding.
+independent NumPy implementation of the same formulas
+(`reference/kick_anchored_reference.py`,
+`tests/kick_anchored_reference.rs`), to rounding, for NO2 and a toy.
 
-## Models from the toy model generator
+## Models: NO2, the toys and your own
 
-`models/generator/seeds.json` is the database of the toy model
-generator (one record per seed: target $T^*$, the dimer-fraction class
-$D$ and the barrier class $B$, with $d$, $\delta$, $r_b$, $r_h$, $E_h$ in
-reduced units). `scripts/kickanchored_model.py` (Python 3, standard
-library only) lists and shows the records and writes the inputs:
+`models/controlled_barrier/` holds the model data: the NO2 knots
+(`NO2_Uaxis_knots.csv`), the 190 toys (`toy_models_D1-10_B1-10.csv`),
+their target observables (`toy_observables.json`) and the generator
+page. The knots are compiled into the code. `scripts/kickanchored_model.py`
+(Python 3, standard library only) lists and shows the models and writes
+the inputs of the three methods:
 
 ```bash
-python3 scripts/kickanchored_model.py list --T 1
-python3 scripts/kickanchored_model.py show seed:T=1,D=4,B=4
-python3 scripts/kickanchored_model.py input seed:T=1,D=4,B=4 input.json \
-    --rho 0.4 --n 256 --dt-fs 0.5 --nvt-ps 100 --nve-ps 100 --stress
+python3 scripts/kickanchored_model.py list
+python3 scripts/kickanchored_model.py show toy:D=4,B=3
+# NVT (SVR) equilibration -> NVE production
+python3 scripts/kickanchored_model.py input no2 nve.json --method md \
+    --rho 0.4 --n 256 --dt-fs 2 --nvt-ps 100 --nve-ps 100 --stress
+# NVT molecular dynamics
+python3 scripts/kickanchored_model.py input toy:D=4,B=3 nvt.json --method nvt-md
+# NVT Monte Carlo with AVBMC
+python3 scripts/kickanchored_model.py input toy:D=4,B=3 mc.json --method mc
+# any of them as a pilot: small box, short run
+python3 scripts/kickanchored_model.py input no2 pilot.json --method md --pilot
 ```
 
-A model is `no2`, `seed:T=..,D=..,B=..`, `seed:<record>`, a JSON export
-of the generator page or `db.csv:<row>`. A toy keeps the NO2 $\sigma$,
-$\epsilon$ and mass, so its temperature is $T^*\epsilon$ and its bond
-criterion $R_c = r_h$. The input runs SVR NVT for the equilibration and
-NVE for the production (`Ensemble` `NVE` with an
-`EquilibrationThermostat`). Toys bind much more stiffly than NO2 (bond
-lengths down to $0.05\sigma$): take the time step from the task 7 sweep;
-0.5 fs is a start.
+A model is `no2`, `toy:D=4,B=3` (or `D=4,B=3`), `knots:FILE.csv` (your
+own 97 knots in the format of `NO2_Uaxis_knots.csv`, with
+`:d=..`, `:rc=..`, `:T=..` options; the input then carries `AxisKnots`)
+or a model file written by `save`. Every model keeps the NO2 $\sigma$,
+$\epsilon$ and mass. The toys are designed at $T^* = 1$ (262.17 K),
+where $D$ and $B$ are the well depth and the barrier of the PMF in
+$k_BT^*$; the equilibrium constant depends on $D$ only, $B$ sets the
+kinetics. NO2 runs at 298.15 K by default. Changing only the axis
+profile needs no rebuild with `AxisKnots`. Take the time step from the
+task 7 sweep.
 
 ## Molecular dynamics
 
@@ -207,33 +236,19 @@ traceless normal differences) for the shear viscosity.
 
 NVT Monte Carlo of rigid molecules (`SimulationType` `MonteCarlo`,
 [examples/mc-nvt-anchor-no2.json](../examples/mc-nvt-anchor-no2.json))
-runs the `Translation`, `Rotation`, `Reorientation`, `AVBMC` and
-`HybridMC` moves of its box, a cycle being $N$ trial moves; the moves
+runs the `Translation`, `Rotation`, `Reorientation` and `AVBMC`
+moves of its box, a cycle being $N$ trial moves; the moves
 are documented in `src/moves/molecule_mc/mod.rs`. The NO2 bond is some
 25 $kT$ deep at 300 K and stiff in orientation (a misalignment at the
 bond distance costs some 200 $\epsilon$), so the local moves
 practically never make or break one: the AVBMC moves do, moving a
 molecule into the bonded region of a target (the centre within
-`BondedRadius`, default $R_c$, the direction and the orientation biased
+`BondedRadius`, default the NO2 $R_c = 0.86\sigma$; give $0.78\sigma$ for the toys; the direction and the orientation biased
 towards facing anchors) or out of it. Even so the acceptance of an
 AVBMC move of NO2 is low (of order $10^{-3}$); give it the weight to
 match.
 
-A `HybridMC` block adds the hybrid move of the whole box: bead
-velocities drawn Maxwell-Boltzmann and projected onto the bond
-constraints with zero total momentum, `FixedSteps` (or up to
-`MaximumSteps`) RATTLE time steps of `TimeStep` fs, accepted on the
-change of potential plus kinetic energy; a step whose bond constraint
-has no solution rejects the trial. RATTLE is symplectic and exactly
-reversible with its root choice, so the move samples the same
-distribution as the others and mixes with them in any weights (the
-argument is in `src/moves/molecule_mc/mod.rs`). Its time step adjusts
-towards 65% acceptance in the equilibration, capped where a thermal
-rotor turns 0.25 rad per step, and continues on a restart. A hybrid
-trajectory follows the dynamics, so it cannot break a bond any faster
-than molecular dynamics: use it with AVBMC. The trajectories are a
-proposal: take no rates or transport from them, but use the
-configurations to start molecular dynamics. The partners of a molecule
+The partners of a molecule
 come from a cell list of the centres (cells of at least the cut-off,
 used once the 27 cells around a molecule cover at most half the box).
 The `samples` and `averages` tables hold the density, the potential
@@ -241,14 +256,6 @@ energy (the running energy of the moves), the molecular virial, the
 pressure $P = NkT/V + \operatorname{tr} W_\text{mol}/3V$ and the dimer
 fraction: the fraction of the molecules with another centre within
 `BondedRadius`; the stdout report adds the acceptance of every move.
-
-**`HybridMC` trajectory length.** The roadmap (task 9) runs the hybrid
-move with `FixedSteps` 100, the default. A fixed length can fall on a
-near-period of a fast motion (the vibration of a bonded dimer) and
-bring the box back close to where it started: the chain stays correct
-but mixes poorly. `MaximumSteps` draws the length uniformly from
-`1..=MaximumSteps` instead; compare both when the acceptance or the
-autocorrelation times look odd.
 
 ## Restarts
 
@@ -274,7 +281,7 @@ restart, and no run of rigid molecules takes a PDB.
 `Sampling.Clusters` samples the molecules by their centres, in Monte
 Carlo and molecular dynamics, with every table it writes for point
 particles: two molecules are bonded when their centres lie closer than
-`BondCutoff` (default $R_c = 0.73\,\sigma = 2.72071$ A; `Lifetime` and
+`BondCutoff` (set it to the $R_c$ of the model; `Lifetime` and
 `FractionCorrelation` only run in molecular dynamics). `PatchContacts`
 adds the trimer check: every bond classed by its anchor distance and
 pair energy, and with `ClusterSnapshots` the geometries of the first

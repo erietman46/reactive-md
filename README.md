@@ -12,10 +12,12 @@ works in physical units (Angstrom, amu, Kelvin).
 The research goal is to develop and test a cheap anisotropic model of
 reactive NO2 (2 NO2 <-> N2O4): the KickAnchored model, rigid two-bead
 rods with a Lennard-Jones centre and a bond anchor on the axis, bound by
-an on-axis KickQuintic double well. A toy model generator spans a family
-of such models; the campaign picks a model, equilibrates it with NVT
-molecular dynamics and then runs NVE molecular dynamics for its
-equilibrium, kinetics and transport (tasks 7-13 in
+a controlled-barrier axis profile (a C2 quintic Hermite spline through
+97 knots between a repulsive core and Lennard-Jones). The 190 toy models
+of the controlled-barrier generator (well depth D, barrier B) are built
+in next to NO2. The campaign picks a model, samples it with AVBMC Monte
+Carlo, NVT molecular dynamics and NVE molecular dynamics, and measures
+its equilibrium, kinetics and transport, pilots first (tasks 7-13 in
 [runs/README.md](runs/README.md)). This branch holds that model and the
 engine it builds on.
 
@@ -49,7 +51,7 @@ the working directory). Start from an example and see the
 | Feature | Options | Details |
 |---------|---------|---------|
 | Monte Carlo ensembles | NVT, NPT, Gibbs (two boxes) | [input reference](docs/input-reference.md#the-run) |
-| Monte Carlo moves | translation, regrow, volume change, Gibbs volume change, Gibbs swap, hybrid MC/MD; for rigid molecules rotation, reorientation and AVBMC | [moves](docs/input-reference.md#moves) |
+| Monte Carlo moves | translation, regrow, volume change, Gibbs volume change, Gibbs swap; for rigid molecules rotation, reorientation and AVBMC | [moves](docs/input-reference.md#moves) |
 | Molecular dynamics | velocity Verlet in NVE; NVT with the stochastic velocity rescaling (SVR) thermostat | [MD block](docs/input-reference.md#molecular-dynamics-and-monte-carlo-blocks) |
 | Potentials | Lennard-Jones (shifted, or truncated with tail corrections), Wang-Frenkel, Morse; mixtures by Lorentz-Berthelot | [potentials](docs/input-reference.md#components-and-potentials) |
 | Rigid molecules | two-bead NO2 rods (RATTLE) with the KickAnchored dimerisation potential, in NVE and NVT MD and NVT MC, the stress tensor by term | [molecules.md](docs/molecules.md) |
@@ -73,7 +75,6 @@ One input per use case in [examples/](examples/). Its
 | `npt.json` | MC NPT liquid argon at 1 bar, the density histogram |
 | `gibbs.json` | MC Gibbs vapour-liquid coexistence of argon at 110 K |
 | `mixture.json` | MC NVT argon-xenon mixture |
-| `hybrid-mixture.json` | the hybrid MC/MD move on the same mixture |
 | `nvt-gas-regrow.json` | supercritical argon gas: regrow moves, neighbor-list settings, g(r) |
 | `npt-methane.json` | Brick's liquid methane with tail corrections |
 | `md-nve.json` | MD NVE liquid argon |

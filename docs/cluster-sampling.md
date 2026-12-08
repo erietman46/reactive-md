@@ -70,11 +70,11 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 ```json
 "Clusters": {
   "Frequency": 1,
-  "BondCutoff": 2.72071,
+  "BondCutoff": 3.20522,
   "MaxClusterSize": 4,
   "BondLengthBins": 100,
-  "DimerCutoff": 2.72071,
-  "MonomerCutoff": 3.264852,
+  "DimerCutoff": 3.20522,
+  "MonomerCutoff": 3.846264,
   "PatchContacts": true,
   "ClusterSnapshots": 5,
   "Lifetime": true,
@@ -91,7 +91,7 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `Frequency` | 1 | sample every N cycles (time steps); the shortest lag |
-| `BondCutoff` | 2.72071 | a centre-centre distance below this (Angstrom) is a bond: $R_c$ = 0.73 sigma of NO2 (KickAnchored); for a toy model take its $R_c = r_h$ |
+| `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond: $R_c$ = 0.86 sigma of NO2 (KickAnchored); for a toy model take its $R_c$ = 0.78 sigma = 2.90706 |
 | `MaxClusterSize` | 4 | the largest size counted on its own, the larger clusters with it (at least 3) |
 | `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
 | `DimerCutoff` | `BondCutoff` | stable states: a bond shorter than this is a stable dimer |

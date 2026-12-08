@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "Rigid NO2 molecules (two-bead rods, the KickAnchored potential with the KickQuintic double well, NO2 baseline) in molecular dynamics at rho* = 0.4: 256 molecules in a box of (256 / 0.4)^(1/3) sigma, the initial velocities drawn at 300 K, 10 ps of SVR (NVT) equilibration at 300 K, then 10 ps of NVE; the clusters of the centres (bonded below Rc = 0.73 sigma) with the dimer lifetimes, the association and dissociation events and the relaxation of the dimer fraction; 1 fs steps (dt* = 5.8e-4; runs/task07 validates the step)",
+  "Description": "Rigid NO2 molecules (two-bead rods, the KickAnchored potential with the controlled-barrier NO2 axis profile) in molecular dynamics at rho* = 0.4: 256 molecules in a box of (256 / 0.4)^(1/3) sigma, the initial velocities drawn at 300 K, 10 ps of SVR (NVT) equilibration at 300 K, then 10 ps of NVE; the clusters of the centres (bonded below Rc = 0.86 sigma) with the dimer lifetimes, the association and dissociation events and the relaxation of the dimer fraction; 1 fs steps (dt* = 5.8e-4; runs/task07 validates the step)",
   "Ensemble": "NVE",
   "ExternalTemperature": 300.0,
   "NumberOfCycles": 10000,

@@ -42,6 +42,17 @@ the lifetime.
 (pending)
 <!-- auto:size:end -->
 
+## The toy table: transport over D and B
+
+Every toy of the selection at T* = 1 (`make_inputs.py ... --series toys
+--toys all`, campaign task13-toys), reduced units as above. At fixed D the
+equilibrium (K, f_d) is the same for every B: the columns of a fixed D
+show the effect of the reaction time alone.
+
+<!-- auto:toys:begin -->
+(pending: `python3 collect.py $RUNS_ROOT/task13-toys --update-results --plots`)
+<!-- auto:toys:end -->
+
 ## Conclusions
 
 (to be written: eta, D, lambda against T, rho, f_d and tau_r; whether

@@ -103,8 +103,8 @@ def two_rods(kind, model, temperature, box_sigma=12.0, seed=1):
     pair       two rods 1.2 sigma apart (the Lennard-Jones well), random
                orientations, thermal velocities: equal and opposite forces,
                energy, momentum and angular momentum conserved;
-    dimer      a bound dimer: facing anchors at the PMF minimum R_b (NO2:
-               r_b), thermal velocities
+    dimer      a bound dimer: facing anchors at the on-axis minimum (NO2:
+               0.6104 sigma), thermal velocities
                (stable vibration and rotation);
     encounter  two facing monomers 2 sigma apart that approach with a
                relative kinetic energy of 3 kT: they fall into the bond
@@ -124,11 +124,9 @@ def two_rods(kind, model, temperature, box_sigma=12.0, seed=1):
         rods.add([mid + r / 2, mid, mid], random_unit(rng))
         rods.thermal(rng, temperature)
     elif kind == "dimer":
-        # At the PMF minimum R_b of the generator (a toy's on-axis minimum
-        # r_b ~ 0.05 sigma is orientationally locked: there the cancelling
-        # Lennard-Jones terms are ~1e13 epsilon, and any thermal tilt costs
-        # more than the bond); NO2: r_b, close to its R_b = 2.4136 A.
-        r = float(model.get("observables", {}).get("R_b", model["reduced"]["rb"])) * SIGMA_A
+        # At the on-axis minimum of U_axis (NO2: 0.6104 sigma; a toy: its
+        # r_min, close to the PMF minimum R_b = 0.4 sigma of the design).
+        r = float(model["axis_minimum"][0]) * SIGMA_A
         rods.add([mid - r / 2, mid, mid], [1, 0, 0])
         rods.add([mid + r / 2, mid, mid], [-1, 0, 0])
         rods.thermal(rng, temperature)

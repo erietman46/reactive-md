@@ -8,9 +8,15 @@ submit.sh and run_local.sh), `jobs.json` (the estimated wall time of the
 longest run) and `manifest.json` (what every run is: the model, the
 state point, the parameters collect.py groups by).
 
-The models come from scripts/kickanchored_model.py: `no2` or any record
-of the toy model generator (`seed:T=1,D=4,B=4`, ...). Everything here
-uses the standard library only.
+The models come from scripts/kickanchored_model.py: `no2`, a toy model
+of the controlled-barrier table (`toy:D=4,B=3`, ...) or your own knots
+(`knots:FILE.csv`). Everything here uses the standard library only.
+
+Every generator takes --pilot: the same runs, small (N <= 128) and short
+(a tenth or less of the production), with real numbers: a check of the
+model, the time step, the costs and the analysis before the full
+campaign, written to <campaign>-pilot. --test is smaller still (a few
+hundred steps: a check of the inputs only).
 """
 
 import argparse
@@ -43,12 +49,12 @@ def runs_root():
 
 
 def load_model(spec):
-    """A model of scripts/kickanchored_model.py (no2, seed:..., a file)."""
+    """A model of scripts/kickanchored_model.py (no2, toy:D=..,B=.., knots:..)."""
     return km.load(spec)
 
 
 def is_no2(model):
-    return model["name"] == "no2"
+    return model["kind"] == "no2"
 
 
 def production_dt(model):
@@ -59,12 +65,12 @@ def production_dt(model):
 
 
 def temperature_k(model):
-    """The temperature of the model: 300 K for NO2, T* epsilon for a toy."""
+    """The temperature of the model: 298.15 K for NO2, T* epsilon = 262.17 K for a toy."""
     return km.physical(model)["TemperatureK"]
 
 
 def bond_cutoff_a(model):
-    """The bond criterion R_c in Angstrom (0.73 sigma for NO2, R_h for a toy)."""
+    """The bond criterion R_c in Angstrom (0.86 sigma for NO2, 0.78 sigma for a toy)."""
     return km.physical(model)["BondCutoffA"]
 
 
@@ -78,18 +84,19 @@ def cutoff_a(model, cutoff_sigma=2.5):
 
 
 def md_input(model, n, rho, dt, nvt_steps, nve_steps, temperature=None, seed=1,
-             sample_every=None, clusters=False, tail="ShiftedForce", thermostat_fs=100.0):
-    """An NVE run of `model` after `nvt_steps` SVR (NVT) steps of dt fs.
+             sample_every=None, clusters=False, tail="ShiftedForce", thermostat_fs=100.0, ensemble="NVE"):
+    """A production of `nve_steps` steps of dt fs in `ensemble` (NVE, or
+    NVT with the SVR thermostat) of `model` after `nvt_steps` SVR (NVT)
+    steps.
 
     The samples and averages every `sample_every` steps (default: every
     10 fs); the samplers are added by the caller. No trajectory.
     """
     d = km.md_input(model, n=n, rho=rho, temperature=temperature, dt_fs=dt, nvt_ps=1.0, nve_ps=1.0,
-                    tail=tail, seed=seed, clusters=False)
+                    tail=tail, seed=seed, clusters=False, ensemble=ensemble, thermostat_fs=thermostat_fs)
     every = sample_every or max(1, round(10.0 / dt))
     d["NumberOfEquilibrationCycles"] = int(nvt_steps)
     d["NumberOfCycles"] = int(nve_steps)
-    d["MolecularDynamics"]["EquilibrationThermostat"] = {"TimeConstant": thermostat_fs}
     d["Output"] = {
         "PrintFrequency": max(1, int(nve_steps) // 10),
         "EquilibrationSamples": {"Frequency": every},
@@ -97,12 +104,12 @@ def md_input(model, n, rho, dt, nvt_steps, nve_steps, temperature=None, seed=1,
     }
     d["Sampling"] = {"Averages": {"Frequency": every}}
     if nvt_steps == 0:
-        del d["MolecularDynamics"]["EquilibrationThermostat"]
+        d["MolecularDynamics"].pop("EquilibrationThermostat", None)
     if clusters:
         add_clusters(d, model, every)
     d["Description"] = (
         f"KickAnchored rods, model {model['name']}: {n} molecules at rho* = {rho}, T = {d['ExternalTemperature']} K; "
-        f"{nvt_steps} SVR (NVT) steps, then {nve_steps} NVE steps of {dt} fs (dt* = {dt / tau_fs():.3g})"
+        f"{nvt_steps} SVR (NVT) steps, then {nve_steps} {ensemble} steps of {dt} fs (dt* = {dt / tau_fs():.3g})"
     )
     return d
 
@@ -124,44 +131,15 @@ def add_clusters(d, model, every, lifetime=False, fraction=False, contacts=False
 
 
 def mc_input(model, n, rho, cycles, eq_cycles, temperature=None, seed=1, sample_every=10,
-             bonded_radius=None, avbmc=0.25, hybrid=None, tail="ShiftedForce"):
-    """NVT Monte Carlo of `model`: translations, rotations, reorientations,
-    AVBMC (weights `avbmc`, 0 for none) and optionally a HybridMC block
-    (`hybrid`: a dict of the input, e.g. {"Probability": .., "TimeStep": .., "FixedSteps": 100})."""
-    p = km.physical(model, tail)
-    temperature = p["TemperatureK"] if temperature is None else temperature
-    system = {
-        "BoxLengths": [box_edge(n, rho)] * 3,
-        "Translation": {"Probability": 1.0, "MaximumDisplacement": 0.5},
-        "Rotation": {"Probability": 1.0, "MaximumAngle": 0.5},
-        "Reorientation": {"Probability": 0.25},
-    }
-    if avbmc:
-        system["AVBMC"] = {"InProbability": avbmc, "OutProbability": avbmc,
-                           "BondedRadius": bonded_radius or p["BondCutoffA"], "Concentration": 100.0}
-    if hybrid:
-        system["HybridMC"] = dict(hybrid)
-    return {
-        "SimulationType": "MonteCarlo",
-        "Description": f"KickAnchored rods, model {model['name']}: NVT Monte Carlo of {n} molecules at rho* = {rho}, "
-                       f"T = {temperature} K",
-        "Ensemble": "NVT",
-        "ExternalTemperature": temperature,
-        "NumberOfCycles": int(cycles),
-        "NumberOfEquilibrationCycles": int(eq_cycles),
-        "RandomSeed": seed,
-        "Output": {
-            "PrintFrequency": max(1, int(cycles) // 10),
-            "EquilibrationSamples": {"Frequency": sample_every},
-            "ProductionSamples": {"Frequency": sample_every},
-        },
-        "Sampling": {"Averages": {"Frequency": sample_every}},
-        "Systems": [system],
-        "Components": [{
-            "Name": "N", "Mass": p["Mass"], "CreateNumberOfMolecules": n,
-            "Sites": p["Sites"], "ForceField": p["ForceField"],
-        }],
-    }
+             bonded_radius=None, avbmc=0.25, tail="ShiftedForce"):
+    """NVT Monte Carlo of `model`: translations, rotations, reorientations
+    and AVBMC (weights `avbmc`, 0 for none). No samplers but the averages."""
+    d = km.mc_input(model, n, rho, cycles, eq_cycles, temperature, seed, sample_every, bonded_radius, avbmc,
+                    tail, clusters=False)
+    d["Description"] = (f"KickAnchored rods, model {model['name']}: NVT Monte Carlo"
+                        f"{' with AVBMC' if avbmc else ''} of {n} molecules at rho* = {rho}, "
+                        f"T = {d['ExternalTemperature']} K")
+    return d
 
 
 # Cost model: seconds per molecule and time step (MD) or per trial move
@@ -221,14 +199,58 @@ def parser(doc, models_default):
     ap.add_argument("--models", nargs="+", default=models_default,
                     help=f"models of scripts/kickanchored_model.py (default: {' '.join(models_default)})")
     ap.add_argument("--replicas", type=int, default=None, help="independent replicas per point")
+    ap.add_argument("--pilot", action="store_true",
+                    help="the pilot campaign <name>-pilot: every run small (N <= 128) and a tenth as long (at most "
+                         "PILOT_STEPS steps or cycles); real numbers, a check before the full campaign")
     ap.add_argument("--test", action="store_true",
                     help="every run a few hundred steps or cycles and small: a check of the inputs, numbers meaningless")
     return ap
 
 
-def shrink(steps, test, minimum=200):
-    """`steps`, or at most `minimum` of them for --test."""
-    return min(int(steps), minimum) if test else int(steps)
+#: The longest stage of a pilot run in steps or cycles.
+PILOT_STEPS = 20_000
+#: The largest box of a pilot run.
+PILOT_N = 128
+
+
+def shrink(steps, test, minimum=200, pilot=False):
+    """`steps`; at most `minimum` of them for --test; for --pilot a tenth
+    of them, at most PILOT_STEPS and at least `minimum`."""
+    if test:
+        return min(int(steps), minimum)
+    if pilot:
+        return max(min(int(steps), minimum), min(int(steps) // 10, PILOT_STEPS))
+    return int(steps)
+
+
+def pilot_n(n, pilot):
+    """The box size of a pilot run: at most PILOT_N molecules."""
+    return min(int(n), PILOT_N) if pilot else int(n)
+
+
+def campaign_name(name, args):
+    """The campaign directory: `name`, `name`-pilot for --pilot."""
+    return f"{name}-pilot" if getattr(args, "pilot", False) else name
+
+
+def toy_specs(selection):
+    """The toy models of `selection` (a list): `all` (the 190 of the
+    table), `D=<D>` (every B of that depth), `B=<B>` (every D of that
+    barrier) or single models `D=<D>,B=<B>` / `toy:D=..,B=..`."""
+    specs = []
+    for item in selection:
+        item = item[4:] if item.startswith("toy:") else item
+        if item == "all":
+            specs += [f"toy:D={d:g},B={b:g}" for d in km.TOY_DEPTHS for b in km.TOY_BARRIERS]
+        elif "," in item:
+            specs.append(f"toy:{item}")
+        elif item.startswith("D="):
+            specs += [f"toy:{item},B={b:g}" for b in km.TOY_BARRIERS]
+        elif item.startswith("B="):
+            specs += [f"toy:D={d:g},{item}" for d in km.TOY_DEPTHS]
+        else:
+            raise SystemExit(f"unknown toy selection {item!r}: all, D=<D>, B=<B> or D=<D>,B=<B>")
+    return list(dict.fromkeys(specs))
 
 
 def deep(d):
@@ -236,10 +258,10 @@ def deep(d):
 
 
 def model_meta(model):
-    r = model["reduced"]
-    return {"model": model["name"], "T_star": model["T_star"], "d": r["d"], "delta": r["delta"], "rb": r["rb"],
-            "rh": r["rh"], "Eh": r["Eh"], "bond_cutoff_A": bond_cutoff_a(model),
-            "observables": model.get("observables", {})}
+    return {"model": model["name"], "kind": model["kind"], "axis_model": model.get("axis_model"),
+            "D": model.get("D"), "B": model.get("B"), "T_star": model["T_star"], "d": model["d_sigma"],
+            "axis_minimum": model["axis_minimum"], "axis_maximum": model["axis_maximum"],
+            "bond_cutoff_A": bond_cutoff_a(model), "observables": model.get("observables", {})}
 
 
 def steps_for(ps, dt):
@@ -262,12 +284,12 @@ def state_run(model, rho, n, seed):
     return f"{model['name']}/rho{rho:g}/n{n}/s{seed}"
 
 
-def write_states(name, points, root=None, test=False, cycles=100_000, eq_cycles=100_000):
+def write_states(name, points, root=None, test=False, cycles=100_000, eq_cycles=100_000, pilot=False):
     """Campaign `name` of the Monte Carlo start states: `points` is a list
     of (model, rho, n, seed)."""
     camp = Campaign(name, root, test)
     for model, rho, n, seed in points:
-        cyc, eq = shrink(cycles, test, 200), shrink(eq_cycles, test, 100)
+        cyc, eq = shrink(cycles, test, 200, pilot), shrink(eq_cycles, test, 100, pilot)
         inp = mc_input(model, n, rho, cyc, eq, seed=1000 + seed, sample_every=10)
         add_clusters(inp, model, 10)
         inp["Description"] += " (the equilibrated start state of the MD of " + name.split("-")[0] + ")"

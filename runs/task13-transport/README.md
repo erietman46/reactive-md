@@ -45,19 +45,25 @@ biased towards long-lived members once the lag exceeds the lifetime
 
 | series | runs |
 |---|---|
-| family | T* = 1, D = 4, B = 1.5, 3, 5, 7 at rho* = 0.1 and 0.4: eta*, D*, lambda* against tau_r at matched f_d |
-| density | NO2 (300 K) and the toy T* = 1, D = 4, B = 4 at rho* = 0.1, 0.2, 0.4, 0.6 |
-| temperature | NO2 at 350, 400, 500 K and the toys T* = 0.5, 2 (D = 4, B = 4) at rho* = 0.4 |
-| size | NO2 and the toy B = 4 at rho* = 0.4 with N = 512, 1024 |
+| family | the toys D = 4, B = 1, 3, 5, 7, 10 (T* = 1, the same K) at rho* = 0.1 and 0.4: eta*, D*, lambda* against tau_r at matched f_d |
+| density | NO2 (298.15 K) and the toy D = 4, B = 3 (T* = 1) at rho* = 0.1, 0.2, 0.4, 0.6 |
+| temperature | NO2 at 350, 400, 500 K and the toy D = 4, B = 3 at T/T* = 0.8, 1.25, rho* = 0.4 |
+| size | NO2 and the toy D = 4, B = 3 at rho* = 0.4 with N = 512, 1024 |
+| toys (with `--toys`) | the transport map of the toy table: every toy of the selection (`all`, `D=4`, `B=3`, `D=4,B=3`) at T* = 1, `--toy-densities` (0.4), `--toy-replicas` (2); campaign task13-toys |
 
 ## Run
 
 ```bash
 cd runs/task13-transport
+# the pilot: N = 128, one replica, 0.2 ns (an hour or two in all)
+python3 make_inputs.py states --pilot && ../submit.sh $RUNS_ROOT/task13-states-pilot
+python3 make_inputs.py md --pilot && ../submit.sh $RUNS_ROOT/task13-transport-pilot
+python3 collect.py $RUNS_ROOT/task13-transport-pilot --plots --update-results
+# the campaign
 python3 make_inputs.py states
 ../submit.sh $RUNS_ROOT/task13-states
 # when it has finished:
-python3 make_inputs.py md            # --ns 2 (default), --family "T=1,D=4:1.5,3,5,7", --replicas
+python3 make_inputs.py md            # --ns 2 (default), --family "D=4:1,3,5,7,10", --replicas
 ../submit.sh $RUNS_ROOT/task13-transport
 python3 collect.py $RUNS_ROOT/task13-transport --plots
 # look at plots/diffusion.png, then with fitted windows:
@@ -65,8 +71,19 @@ python3 collect.py $RUNS_ROOT/task13-transport --msd 20000 200000 --vacf 5000 20
     --helfand 2000 20000 --heat 2000 20000 --update-results --plots
 ```
 
-About 75 core-hours (75 runs of 2 ns; the 1024-molecule runs are the longest,
-some 4-5 h each).
+About 90 core-hours (the 1024-molecule runs are the longest, some 4-5 h
+each).
+
+### The toy table
+
+```bash
+# pilot of a row of the table first, then all 190 (about 350 core-hours)
+python3 make_inputs.py states --series toys --toys D=4 --pilot && ../submit.sh $RUNS_ROOT/task13-states-pilot
+python3 make_inputs.py md --series toys --toys D=4 --pilot && ../submit.sh $RUNS_ROOT/task13-toys-pilot
+python3 make_inputs.py states --series toys --toys all && ../submit.sh $RUNS_ROOT/task13-states
+python3 make_inputs.py md --series toys --toys all && ../submit.sh $RUNS_ROOT/task13-toys
+python3 collect.py $RUNS_ROOT/task13-toys --update-results --plots   # plots/toys_rho0.4.png
+```
 
 ## Check without the cluster
 

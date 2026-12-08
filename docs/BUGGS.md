@@ -7,7 +7,7 @@ This document records the open scientific and statistical-mechanical issues that
 | ID | Severity | Subsystem & Location | Summary |
 |---|---|---|---|
 | **2.1** | **Medium** | Widom Chemical Potential in `NPT` & `Gibbs`<br>`src/sampling/widom.rs:13-21, 59-103` | Uses the Brick-CFCMC factored estimator $\mu_{\text{id}} = k_\text{B}T\ln\langle N_s/V\rangle$, $\mu_{\text{ex}} = -k_\text{B}T\ln\langle e^{-\beta\Delta U^+}\rangle$, which omits the ensemble covariance between volume $V$, particle count $N_s$, and insertion factor $e^{-\beta\Delta U^+}$. |
-| **2.2** | **Medium** | `HybridMC` Center-of-Mass Momentum Projection<br>`src/moves/hybrid_mc.rs:102`<br>`src/simulation/init.rs:142-165` | `hybrid_mc` initializes trial velocities via `init_velocity_box`, which subtracts the box center-of-mass velocity $\mathbf{v}_{\text{COM}}$ and restricts HMC displacements to the $(3N-3)$-dimensional zero-momentum hyperplane $\sum_i m_i \Delta\mathbf{r}_i = \mathbf{0}$. |
+| **2.2** | **Closed** | `HybridMC` Center-of-Mass Momentum Projection | Obsolete: the hybrid MC/MD move was removed from the code. |
 | **2.3** | **Medium** | Checkpoint Rollback vs. Streaming Outputs on Cycle Failure<br>`src/simulation/mod.rs:748-819, 944-975` | When a cycle panics mid-stage, `checkpoint.restore()` rewinds `final_state` to the last trajectory checkpoint cycle, while `samples`, `BlockAverages`, and `stage_samplers` retain samples recorded between the checkpoint and the failed cycle. |
 | **2.4** | **Low-Medium** | Mixture Radial Distribution Function $g(r)$<br>`src/sampling/radial.rs:72-99` | `Radial` and `RadialLong` accumulate a single number-weighted total $g(r)$ across all pairs rather than species-resolved partial $g_{\alpha\beta}(r)$ tables. |
 
@@ -44,16 +44,9 @@ This document records the open scientific and statistical-mechanical issues that
 
 ---
 
-### 2.2 [Medium] `HybridMC` Center-of-Mass Momentum Projection
+### 2.2 [Closed] `HybridMC` Center-of-Mass Momentum Projection
 
-- **Locations:**
-  - `src/moves/hybrid_mc.rs:102`
-  - `src/simulation/init.rs:142-165` (`Ensemble::init_velocity_box`)
-
-- **Issue:**
-  At the start of each `HybridMC` trial trajectory, `Ensemble::hybrid_mc` calls `self.init_velocity_box(isys)`. That method draws independent Maxwell–Boltzmann velocities $\mathbf{v}_i \sim \mathcal{N}(\mathbf{0}, \frac{k_\text{B}T}{m_i}\mathbf{I})$ and then subtracts the box center-of-mass velocity $\mathbf{v}_{\text{COM}} = \frac{\sum_i m_i \mathbf{v}_i}{\sum_i m_i}$ from every particle.
-  - Because internal pair and three-body forces sum to zero ($\sum_i \mathbf{F}_i = \mathbf{0}$), the zero-momentum condition $\sum_i m_i \mathbf{v}_i(t) = \mathbf{0}$ is preserved throughout the Velocity-Verlet trajectory, and the quadratic form $\frac{1}{2}\sum_i m_i |\mathbf{v}_i|^2$ remains an exact Gaussian on the $(3N-3)$-dimensional zero-momentum subspace, so detailed balance within fixed-COM configurations holds.
-  - However, projecting out $\mathbf{v}_{\text{COM}}$ means a pure `HybridMC` run (`Translation: null`, `Regrow: null`) **never displaces the center of mass of the box** ($\sum_i m_i \Delta\mathbf{r}_i = \mathbf{0}$). While potential energy is translationally invariant in periodic boundary conditions, single-particle displacements in lab coordinates acquire a $-\frac{1}{N}$ correlation across particles unless `Translation` or `Regrow` moves are also active, or unless `HybridMC` draws unprojected $3N$-DOF Maxwell–Boltzmann velocities.
+- **Status:** obsolete. The hybrid MC/MD move (`src/moves/hybrid_mc.rs`) was removed; Monte Carlo of rigid molecules samples with translation, rotation, reorientation and AVBMC, and the dynamics is run as NVT or NVE molecular dynamics.
 
 ---
 

@@ -186,7 +186,7 @@ pub struct MoleculeMcSettings {
 }
 
 impl MoleculeMcSettings {
-    /// NO2 at `temperature`: the bond criterion `R < 0.73 sigma`
+    /// NO2 at `temperature`: the bond criterion `R < 0.86 sigma`
     /// (2.7207 Angstrom), the orientation bias `kappa = 100` (a cone of
     /// about `1 / sqrt(kappa) = 0.1` rad; a bonded KickAnchored pair is
     /// aligned within some 0.05 rad, the misalignment penalty growing

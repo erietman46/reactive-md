@@ -1,25 +1,23 @@
 # Task 12: reaction kinetics at fixed equilibrium
 
 The question: can the kinetics (tau_r) of the 2 NO2 = N2O4 model be changed
-at a fixed equilibrium (T, rho, f_d)? The toy model generator answers it by
-construction: at a fixed T* and dimer class D its records share nearly the
-same K_n (the dimer well and its entropy) while the barrier class B (the
-height of the PMF barrier between the bonded and the free state, in k_BT)
-varies. A family is
+at a fixed equilibrium (T, rho, f_d)? The controlled-barrier toy table
+answers it by construction: at a fixed well depth D its toys share
+exactly the same K (the PMF well inside R_h = 0.78 sigma is the same)
+while the barrier B (the height of the PMF barrier between the bonded and
+the free state, in k_B T* at T* = 1) varies from 1 to 10. A family is
 
-    T*, D fixed;  B = 1.5, 3, 5, 7  ->  f_d (nearly) fixed, tau_r variable.
+    T* = 1, D fixed;  B = 1, 3, 5, 7, 10  ->  f_d fixed, tau_r variable.
 
-Default families: `T=1,D=4:1.5,3,5,7` and `T=1,D=2:3.5,5,7` (the B values a
-generator record exists for; `-rec` names are the recommended record of a
-class), each at rho* = 0.1 and 0.4, 3 replicas. NO2 itself is too slow at
-300 K (its bond is some 25 k_BT deep: no dissociation in any affordable
-run), so it runs as a temperature series 450-700 K at rho* = 0.1 for an
-Arrhenius extrapolation of k_d.
+Default families: `D=4:1,3,5,7,10` and `D=2:1,3,5,7,10` (`D=6:all` takes
+every B), each at rho* = 0.1 and 0.4, 3 replicas. NO2 runs as a
+temperature series over the JANAF range, 298.15-500 K at rho* = 0.1, for
+the Arrhenius parameters of k_d.
 
 ## Observables
 
 The `clusters` sampler with the bond indicator h_ij = 1[R_ij < R_c],
-R_c = R_h of the model (0.73 sigma for NO2):
+R_c of the model (0.86 sigma for NO2, 0.78 sigma = R_h for the toys):
 
 | quantity | table | meaning |
 |---|---|---|
@@ -37,6 +35,11 @@ tau_r` of the results); otherwise rerun with a larger `--ns`.
 
 ```bash
 cd runs/task12-kinetics
+# the pilot: N = 128, one replica, 0.5 ns of NVE: event counts and tau_r
+python3 make_inputs.py states --pilot && ../submit.sh $RUNS_ROOT/task12-states-pilot
+python3 make_inputs.py md --pilot && ../submit.sh $RUNS_ROOT/task12-kinetics-pilot
+python3 collect.py $RUNS_ROOT/task12-kinetics-pilot --update-results
+# the campaign (--ns from the pilot: at least 20 tau_r)
 python3 make_inputs.py states
 ../submit.sh $RUNS_ROOT/task12-states
 # when it has finished:

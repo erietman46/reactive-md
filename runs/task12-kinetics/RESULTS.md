@@ -25,7 +25,7 @@ while tau_r spans a large ratio (independent kinetics).
 
 ## NO2: Arrhenius extrapolation
 
-ln k_d against 1/T over the temperature series, extrapolated to 300 K.
+ln k_d against 1/T over the temperature series, extrapolated to 300 K (the NO2 series now spans 298.15-500 K).
 
 <!-- auto:arrhenius:begin -->
 (pending)

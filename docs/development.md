@@ -97,7 +97,7 @@ cut-off.
 | Group | Benchmarks |
 |-------|------------|
 | energies | `epart` (full scan and on the walks), `epart_old_new` (the fused old and trial probe of a translation), `etot` (full scan and on the walks), `rebuild` |
-| moves | `translation_sweep`, `regrow_sweep`, `hybrid_mc` (Lennard-Jones only), `volume_change`, `gibbs_volume_change`, `gibbs_swap` |
+| moves | `translation_sweep`, `regrow_sweep`, `volume_change`, `gibbs_volume_change`, `gibbs_swap` |
 | samplers | `averages`, `widom`, `radial`, `radial_long`, `density_histogram` |
 | molecular dynamics | `forces` (one force pass), `nve_verlet_step` (one 1 fs step), `nvt_svr_step` (the step and the SVR thermostat); on Lennard-Jones, Wang-Frenkel and Morse argon and an argon-xenon mixture |
 
@@ -134,7 +134,7 @@ src/
 │                      report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
-├── potentials/        one module per potential: parameters + precomputed kernel (kick_anchored.rs the KickAnchored potential of the NO2 rods)
+├── potentials/        one module per potential: parameters + precomputed kernel (kick_anchored.rs the KickAnchored potential of the NO2 rods: the controlled-barrier axis spline, NO2 and the 190 toys)
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step
@@ -144,8 +144,8 @@ src/
 │                      rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves);
 │                      anchor_forces.rs their force pass (KickAnchored, half list of the centres, virials by term);
 │                      pressure.rs their molecular and site pressures; heat_current.rs the heat current of both
-├── moves/             one file per move (hybrid_mc.rs the hybrid MC/MD move, regrow.rs the regrow;
-│                      molecule_mc/ the moves of the rigid molecules with AVBMC, the hybrid move and the cell list);
+├── moves/             one file per move (regrow.rs the regrow;
+│                      molecule_mc/ the moves of the rigid molecules: local.rs, avbmc.rs AVBMC, cells.rs the cell list);
 │                      accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks.rs: the block averages);
 │                      mc/ Monte Carlo only: density_histogram;
@@ -167,7 +167,7 @@ tests/                 e2e/ (main.rs and one module per topic), memory.rs, kick_
 reference/             kick_anchored_reference.py: an independent NumPy reference of the KickAnchored potential and its fixtures
 benches/               mc.rs, anchor.rs, anchor_md.rs
 fits/                  the fits of the retired Anchor model (kept for the record; not used by KickAnchored)
-models/                generator/seeds.json: the database of the KickAnchored toy model generator
+models/                controlled_barrier/: the NO2 axis knots, the 190 toy models and their observables (compiled in)
 runs/                  the Snellius campaigns of tasks 7-13 (runs/README.md)
 examples/              example inputs and their README
 docs/                  the detailed documentation (this file, the input reference, outputs, NEMD, ...)
@@ -211,13 +211,6 @@ input.schema.json      the JSON Schema of input.json (generated)
     per particle has blown up (far too large a time step) and stops with
     `Error TimeStep !!!`. The check runs at the observed cycles.
 - **NEMD.** See [nemd.md](nemd.md#implementation-and-validation).
-- **Hybrid move.** Fresh Boltzmann velocities in every trial make the
-  proposal symmetric, so the rule is plain Metropolis on the total
-  energy, $e^{-\beta (H_\text{new} - H_\text{old})}$. RASPA3's
-  `hybridmc.cpp` uses $e^{-\beta \lvert H_\text{new} - H_\text{old}
-  \rvert}$ instead, which is biased: it rejects energy-lowering
-  trajectories as if they raised the energy (a pair distribution off by
-  10-20 sigma at large time steps, against 1.5 sigma with this rule).
 - **Neighbor walks.** Every computation over the neighbors of a position
   or over all pairs is a kernel handed to the walks of
   `src/neighbors/walk.rs`: the Verlet list, the cell-grid stencil or the

@@ -10,14 +10,30 @@ task with
 | `README.md` | the physics, the series, the commands |
 | `RESULTS.md` | the results file: generated tables between `<!-- auto:...-->` markers, written conclusions around them |
 
-Every MD run follows the same protocol: a model (NO2 or a record of the
-toy model generator, `models/generator/seeds.json`), a start state (for
-the fluids an AVBMC Monte Carlo state with the equilibrium composition),
-SVR (NVT) equilibration, then NVE production without thermostat.
+Every MD run follows the same protocol: a model (the controlled-barrier
+NO2 model or one of the 190 toys of `models/controlled_barrier/`), a
+start state (for the fluids an AVBMC Monte Carlo state with the
+equilibrium composition), SVR (NVT) equilibration, then NVE (or NVT)
+production. The three simulation methods are AVBMC Monte Carlo (NVT),
+NVT MD (SVR) and NVE MD; task 9 checks that they agree.
 
-Models are named as in `scripts/kickanchored_model.py`: `no2`, or
-`seed:T=1,D=4,B=4` (the generator record of T* = 1, dimer class D = 4,
-barrier class B = 4; `rec` marks the recommended record of a class).
+Models are named as in `scripts/kickanchored_model.py`: `no2`,
+`toy:D=4,B=3` (well depth D = 1, 1.5, ... 10 and barrier B = 1, ... 10 in
+k_B T* at the design temperature T* = 1 = 262.17 K), or your own axis
+profile `knots:FILE.csv` (97 knots in the format of
+`models/controlled_barrier/NO2_Uaxis_knots.csv`). Toy selections for the
+table-wide series: `all`, `D=4` (a row), `B=3` (a column).
+
+## Pilots first
+
+Every generator takes `--pilot`: the same runs with at most 128 molecules,
+one replica and a tenth of the length (at most 20000 steps or cycles per
+stage; the kinetics and transport pilots a tenth of the NVE time), written
+to `<campaign>-pilot`. The pilot numbers are real but rough: they check
+the model, the time step, the samplers, the fit windows and the cost per
+run before the production. `collect.py --update-results` on a pilot
+campaign writes separate `*-pilot` blocks into `RESULTS.md`, never the
+production ones.
 
 ## Snellius: once
 
@@ -55,13 +71,18 @@ and leaves `stderr.txt` in its directory.
 |---|---|---|---|---|
 | 7 NVE validation, dt sweep | task07-nve-validation | task07-prepare, task07-sweep | 10 + 180 | ~2 |
 | 8 Kn, Kp, dH, dCp, trimers, R_c | task08-equilibrium | task08-equilibrium, task08-md-from-mc | 102 + 30 | ~45 |
-| 9 HMC, ESS against MC and MD | task09-hmc | task09-hmc, task09-hmc-md | 48 + 12 | ~10 |
+| 9 AVBMC MC, NVT MD, NVE MD: agreement and ESS | task09-sampling | task09-sampling, task09-sampling-md | 24 + 24 | ~8 |
 | 10 stress tensor checks | task10-stress | task10-stress | 27 | ~2 |
 | 11 pressure, viscosity | task11-viscosity | task11-states, task11-viscosity | 42 + 53 | ~50 |
-| 12 kinetics, matched families | task12-kinetics | task12-states, task12-kinetics | 57 + 57 | ~80 |
-| 13 D, lambda, eta | task13-transport | task13-states, task13-transport | 75 + 75 | ~80 |
+| 12 kinetics, matched families | task12-kinetics | task12-states, task12-kinetics | 75 + 75 | ~110 |
+| 13 D, lambda, eta | task13-transport | task13-states, task13-transport | 75 + 75 | ~90 |
+| 13 the toy table: transport over (D, B) | task13-transport | task13-states, task13-toys (`--series toys --toys all`) | 380 + 380 | ~350 |
+| 8 the toy table: K against the generator | task08-equilibrium | task08-equilibrium (`--series toy-table`) | 570 | ~50 |
 
-About 270 core-hours in all with the default series (the estimates come
+The pilots: 10 to 190 runs per campaign, minutes each (one to a few
+core-hours per campaign).
+
+About 300 core-hours in all with the default series (the toy-table series on top) (the estimates come
 from the generators' cost model: some 2 us per molecule and MD step on
 one rome core, 4 us per MC move); the 1/8-node allocations bill 16 cores
 whether used or not, which the packing fills. Longer production
@@ -71,8 +92,9 @@ whether used or not, which the packing fills. Longer production
 ## Check without the cluster
 
 Every generator has `--test` (tiny runs with the same samplers and the
-same directory layout), and `run_local.sh MC JOBS CAMPAIGN` runs a
-campaign without Slurm, exactly as `pack.slurm` does:
+same directory layout: numbers meaningless, unlike `--pilot`), and
+`run_local.sh MC JOBS CAMPAIGN` runs a campaign without Slurm, exactly as
+`pack.slurm` does:
 
 ```bash
 cargo build --release
@@ -86,8 +108,10 @@ python3 collect.py $T/task12-kinetics
 ```
 
 All seven tasks passed this check end to end (generation, runs,
-collection) before the campaign. The numbers of `--test` runs mean
-nothing.
+collection) with the controlled-barrier potential. In the task-7 check
+the energy drift scaled as dt^2 for NO2 and the four toys, and only the
+largest step (dt* = 0.005, 8.6 fs) blew up. Apart from that, the numbers
+of `--test` runs mean nothing.
 
 ## Shared code
 
@@ -97,7 +121,7 @@ nothing.
 | `setup.sh`, `build.slurm` | Rust and the optimised build on a compute node |
 | `submit.sh`, `pack.slurm`, `run_one.sh` | packing serial runs into array jobs; skip completed runs; SIGUSR1 to `mc` 10 minutes before the limit |
 | `run_local.sh` | the same without Slurm |
-| `lib/common.py` | models, unit constants, MD and MC input builders, the cost model, `Campaign` |
+| `lib/common.py` | models and toy selections, unit constants, MD and MC input builders, the cost model, `--pilot` / `--test` sizing, `Campaign` |
 | `lib/states.py` | hand-built two-rod start states (task 7) |
 | `lib/analysis.py` | readers, block averages, autocorrelations, Green-Kubo, fits, reduced units |
 | `lib/results.py` | Markdown tables and the update of the `RESULTS.md` blocks |

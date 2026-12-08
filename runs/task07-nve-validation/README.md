@@ -13,7 +13,7 @@ and 7; B = 4 at T* = 0.5 and 2).
 |---|---|---|---|
 | free | two rods beyond the cut-off, rotating only | 20 ps | constant kinetic energy, fixed rod length |
 | pair | an isolated interacting pair, 1.2 sigma apart | 20 ps | E, P and L conserved |
-| dimer | a bound dimer at the PMF minimum R_b | 20 ps | stable vibration and rotation |
+| dimer | a bound dimer at the on-axis minimum of U_axis | 20 ps | stable vibration and rotation |
 | encounter | facing monomers approaching at 3 kT | 20 ps | potential and kinetic energy exchanged |
 | small | 64 rods, rho* = 0.4, periodic | 100 ps | stable constraints, no momentum drift |
 | dense | 256 rods, rho* = 0.6 | 100 ps | long-time energy stability, convergence |
@@ -34,6 +34,11 @@ failed run (status `failed`, "the integration blew up") is a result.
 
 ```bash
 cd runs/task07-nve-validation
+# pilot: N <= 128, a tenth of every run (the drift order and the costs)
+python3 make_inputs.py prepare --pilot && ../submit.sh $RUNS_ROOT/task07-prepare-pilot
+python3 make_inputs.py sweep --pilot && ../submit.sh $RUNS_ROOT/task07-sweep-pilot
+python3 collect.py $RUNS_ROOT/task07-sweep-pilot
+# the campaign
 python3 make_inputs.py prepare
 ../submit.sh $RUNS_ROOT/task07-prepare
 ```
@@ -53,7 +58,7 @@ python3 collect.py $RUNS_ROOT/task07-sweep --update-results --plots
 
 Set `NO2_TIME_STEP_FS` and `TOY_TIME_STEP_FS` in `runs/config.sh` from
 the justified steps (RESULTS.md) before generating tasks 8-13. Other
-models: `--models no2 seed:T=1,D=4,B=4 ...`; other steps: `--dt-star`.
+models: `--models no2 toy:D=4,B=3 ...`; a pilot first: `--pilot`; other steps: `--dt-star`.
 About 1 core-hour for the default set (5 models x 6 steps x 6 systems =
 180 runs, 10 prepare runs).
 

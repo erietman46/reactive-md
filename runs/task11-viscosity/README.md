@@ -30,6 +30,11 @@ without thermostat.
 
 ```bash
 cd runs/task11-viscosity
+# pilot: the main series with N = 128, one replica, 200 ps; and the short series
+python3 make_inputs.py states --pilot && ../submit.sh $RUNS_ROOT/task11-states-pilot
+python3 make_inputs.py md --pilot && ../submit.sh $RUNS_ROOT/task11-viscosity-pilot
+python3 collect.py $RUNS_ROOT/task11-viscosity-pilot --update-results
+# the campaign
 python3 make_inputs.py states
 ../submit.sh $RUNS_ROOT/task11-states
 # when it has finished:

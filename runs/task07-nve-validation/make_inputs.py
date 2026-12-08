@@ -14,7 +14,7 @@ The systems (Table 3 of the roadmap):
 
     free       two rods beyond the cut-off that only rotate (20 ps)
     pair       an isolated interacting pair in a 12 sigma box (20 ps)
-    dimer      a bound dimer, facing anchors at the PMF minimum R_b (20 ps)
+    dimer      a bound dimer, facing anchors at the on-axis minimum (20 ps)
     encounter  two facing monomers approaching at 3 kT (20 ps)
     small      a small periodic box: 64 rods at rho* = 0.4 (100 ps)
     dense      256 rods at rho* = 0.6 (100 ps)
@@ -26,10 +26,20 @@ conservation table (momentum, angular momentum, rod residuals) at a
 common time grid of 1/2000 of its duration. collect.py then gives the
 report and the time step per model.
 
-    python3 make_inputs.py prepare [--models ...] [--test]
+The models: NO2 and four toys spanning the table: D = 1, B = 1 (the
+softest well), D = 4, B = 3 (the reference toy), D = 10, B = 10 (the
+stiffest wall and barrier curvature) and D = 1, B = 10 (the stiffest
+angular well).
+
+    python3 make_inputs.py prepare [--models ...] [--pilot | --test]
     ../submit.sh $RUNS_ROOT/task07-prepare          # wait for it, then:
-    python3 make_inputs.py sweep [--models ...] [--test]
+    python3 make_inputs.py sweep [--models ...] [--pilot | --test]
     ../submit.sh $RUNS_ROOT/task07-sweep
+
+--pilot writes task07-prepare-pilot and task07-sweep-pilot: the fluids
+with at most 128 rods and every run a tenth as long (2 ps for the pairs,
+10 ps for the fluids): enough to see the drift order with dt and to
+check the costs.
 """
 
 import sys
@@ -39,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import common as c  # noqa: E402
 import states  # noqa: E402
 
-MODELS = ["no2", "seed:T=1,D=4,B=1.5", "seed:T=1,D=4,B=7", "seed:T=0.5,D=4,B=4", "seed:T=2,D=4,B=4"]
+MODELS = ["no2", "toy:D=1,B=1", "toy:D=4,B=3", "toy:D=10,B=10", "toy:D=1,B=10"]
 DT_STAR = [0.005, 0.0025, 0.001, 0.0005, 0.00025, 0.000125]
 PAIRS = {"free": 20.0, "pair": 20.0, "dimer": 20.0, "encounter": 20.0}
 FLUIDS = {"small": (64, 0.4, 100.0), "dense": (256, 0.6, 100.0)}
@@ -49,11 +59,12 @@ SAMPLES_PER_RUN = 2000
 
 
 def prepare(args):
-    camp = c.Campaign("task07-prepare", args.root, args.test)
+    camp = c.Campaign(c.campaign_name("task07-prepare", args), args.root, args.test)
     for spec in args.models:
         model = c.load_model(spec)
         for system, (n, rho, _) in FLUIDS.items():
-            steps = c.shrink(c.steps_for(PREPARE_PS, PREPARE_DT), args.test, 400)
+            n = c.pilot_n(n, args.pilot)
+            steps = c.shrink(c.steps_for(PREPARE_PS, PREPARE_DT), args.test, 400, args.pilot)
             inp = c.md_input(model, n, rho, PREPARE_DT, steps, 0, seed=11)
             # Then 100 NVE steps (the shortest run) write the start state.
             inp["NumberOfCycles"] = 100
@@ -65,18 +76,20 @@ def prepare(args):
 
 
 def sweep(args):
-    camp = c.Campaign("task07-sweep", args.root, args.test)
-    prepared = Path(args.root or c.runs_root()) / "task07-prepare"
+    camp = c.Campaign(c.campaign_name("task07-sweep", args), args.root, args.test)
+    prepared = Path(args.root or c.runs_root()) / c.campaign_name("task07-prepare", args)
     for spec in args.models:
         model = c.load_model(spec)
         temperature = c.temperature_k(model)
         for dt_star in args.dt_star:
             dt = round(dt_star * c.tau_fs(), 6)
             runs = [(s, 2, None, ps) for s, ps in PAIRS.items()]
-            runs += [(s, n, rho, ps) for s, (n, rho, ps) in FLUIDS.items()]
+            runs += [(s, c.pilot_n(n, args.pilot), rho, ps) for s, (n, rho, ps) in FLUIDS.items()]
             for system, n, rho, ps in runs:
                 if args.test:
                     ps = ps / 100
+                elif args.pilot:
+                    ps = ps / 10
                 steps = max(100, c.steps_for(ps, dt))
                 every = max(1, steps // SAMPLES_PER_RUN)
                 files = {}

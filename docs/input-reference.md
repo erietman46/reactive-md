@@ -126,7 +126,7 @@ in a MonteCarlo run). A MonteCarlo run may set the `MonteCarlo` block
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles |
 | `Thermostat.TimeConstant` | 100 x `TimeStep` | NVT only: the time constant `tau` in fs of the SVR thermostat applied after every time step, the relaxation time of the kinetic energy towards `ExternalTemperature`. An NVT run uses the defaults when the block is absent |
 | `EquilibrationThermostat.TimeConstant` | 100 x `TimeStep` | NVE only: an SVR thermostat at `ExternalTemperature` after every equilibration time step, never in the production. NVE conserves the energy, so this sets the temperature of the production. A NEMD run needs it |
-| `AdjustMoveSizes` | `true` | MonteCarlo, equilibration only: scale every maximum step towards 50% acceptance (factor 2 x acceptance per window of 5000 trials, clamped to 0.5..2). The hybrid time step goes towards 65% (factor acceptance / 0.65 per window of 100 trials), capped where the lightest component at its thermal speed would cross half the shortest box edge in one step |
+| `AdjustMoveSizes` | `true` | MonteCarlo, equilibration only: scale every maximum step towards 50% acceptance (factor 2 x acceptance per window of 5000 trials, clamped to 0.5..2). |
 
 Molecular dynamics runs one velocity-Verlet time step per cycle. In NVT
 the stochastic velocity rescaling (SVR) thermostat of Bussi, Donadio and
@@ -134,8 +134,7 @@ Parrinello acts after every step, as LAMMPS `fix temp/csvr`. Unless a
 restart file supplies them, the initial velocities are drawn from the
 Boltzmann distribution at `ExternalTemperature` with the centre-of-mass
 drift removed (zero total momentum, mixtures included). Molecular
-dynamics uses the same neighbor lists as the Monte Carlo moves, and the
-same integrator drives the `HybridMC` move.
+dynamics uses the same neighbor lists as the Monte Carlo moves.
 
 ## Moves
 
@@ -151,7 +150,6 @@ moves between the two Gibbs boxes are blocks at the top level:
   "ExternalPressure": 1.0e5,
   "Translation": { "Probability": 1.0, "MaximumDisplacement": 0.5 },
   "Regrow": { "Probability": 0.1 },
-  "HybridMC": { "Probability": 0.1, "TimeStep": 2.0, "MaximumSteps": 10 },
   "VolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 }
 } ],
 "GibbsVolumeChange": { "Probability": 0.01, "MaximumChange": 500.0 },
@@ -162,13 +160,12 @@ moves between the two Gibbs boxes are blocks at the top level:
 |-------|-------|------|
 | `Translation` | system | translation, up to `MaximumDisplacement` per axis (required; positive and at most the cut-off, also after adjustment) |
 | `Regrow` | system | a random particle moved to a uniformly random position anywhere in its box, accepted as a translation. No step size. The unwrapped trajectory of a regrown particle jumps |
-| `HybridMC` | system | hybrid Monte Carlo/molecular dynamics: Boltzmann velocities for the whole box, then NVE time steps of `TimeStep` fs (required; adjusted towards 65% acceptance in the equilibration), accepted on the total energy. The length is exactly `FixedSteps` steps, or drawn uniformly from `1..=MaximumSteps` (not both; 100 fixed steps without either). Prefer `MaximumSteps`: a fixed length can resonate with a fast motion and mix poorly ([rigid molecules](molecules.md#monte-carlo)). Works in every ensemble and with every potential, and with rigid molecules (`Sites`, RATTLE steps). The trajectories are a proposal, not physical time: take no rates, diffusion or transport from a hybrid chain |
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also after adjustment; with a `RestartFile`, of the box read) |
 | `GibbsVolumeChange` | top level | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also after adjustment) |
 | `GibbsSwap` | top level | a particle moves to the other box (Gibbs; a box with 1 or fewer particles before or after a swap stops the run) |
 | `Rotation` | system | rigid molecules (`Sites`) only: a random molecule turned about a random lab axis through its centre of mass by up to `MaximumAngle` radians (required; positive and at most pi; adjusted by the steps of Cassandra, times 0.95 or 1.05, within 0.01 to pi) |
 | `Reorientation` | system | rigid molecules only: a random molecule given a uniformly random orientation about its centre of mass (no step) |
-| `AVBMC` | system | rigid molecules only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a centre-centre distance; default 0.73 `Sigma`, the $R_c$ of NO2) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [rigid molecules](molecules.md#monte-carlo) |
+| `AVBMC` | system | rigid molecules only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a centre-centre distance; default 0.86 `Sigma`, the $R_c$ of NO2; give 0.78 `Sigma` for a toy) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [rigid molecules](molecules.md#monte-carlo) |
 
 ## Systems (boxes)
 
@@ -195,8 +192,7 @@ Besides its moves, a `Systems` entry holds:
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
 | `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`. $\epsilon \left(e^{-2\beta (r - r_\text{min})} - 2 e^{-\beta (r - r_\text{min})}\right)$, shifted to zero at the cut-off. Mixtures take the geometric mean of the depths and the arithmetic means of `BondDistance` and `BondBeta` |
-| `KickAnchored` | rigid molecules (`Sites`) only: `Sigma`, `Epsilon`, `AnchorOffset` ($d$), `BondDepth` ($\delta$), `BondLength` ($r_b$), `BarrierLength` ($r_h > r_b$), `BarrierEnergy` ($E_h$, above the bound $E_h^\text{min}$ of the KickQuintic well), `Cutoff` > $2^{1/6}$ `Sigma` (of the centre distance). $U = u_\text{LJ}(R) + w(s)$ of the centre distance $R$ and the anchor distance $s$. The ForceField key `"Tail"`: `ShiftedForce` (default), `Shifted` or `Truncated`. `scripts/kickanchored_model.py` writes it for NO2 and for the toy models of the generator. See [the KickAnchored potential](molecules.md#the-kickanchored-potential) |
-
+| `KickAnchored` | rigid molecules (`Sites`) only: `Sigma`, `Epsilon`, `Cutoff` > $2^{1/6}$ `Sigma` (of the centre distance), `AnchorOffset` ($d$ in A; optional with `AxisModel`, which supplies 0.05589 `Sigma` for NO2 and 1e-4 `Sigma` for the toys). Next to `Parameters` the axis profile, exactly one of `\"AxisModel\": \"NO2\"`, `\"AxisModel\": \"D=4,B=3\"` (one of the 190 toys: D = 1, 1.5, ... 10, B = 1, ... 10) or `\"AxisKnots\": [[U, U', U''], ...]` (97 knots at r = (0.15 + 0.01 k) `Sigma`, reduced units). $U = u_\text{LJ}(R) + w(s)$ of the centre distance $R$ and the anchor distance $s$, with $U_\text{axis}$ a core, a $C^2$ quintic Hermite spline through the knots and Lennard-Jones beyond $2^{1/6}\sigma$. The ForceField key `\"Tail\"`: `ShiftedForce` (default), `Shifted` or `Truncated`. `scripts/kickanchored_model.py` writes it for NO2, the toys and your own knots. See [the KickAnchored potential](molecules.md#the-kickanchored-potential) |\n
 **Mixtures** combine with the Lorentz-Berthelot rules and need one
 potential type. The cut-off of an unlike pair is the mean of the two, so
 cut-offs of `k Sigma` combine to `k Sigma_ij`.
@@ -321,7 +317,7 @@ averages always run.
   "Viscosity": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
   "ThermalConductivity": { "Frequency": 1, "OrderNBlocks": 10, "OrderNBlockElements": 10 },
   "StressTensor": { "Frequency": 10 },
-  "Clusters": { "Frequency": 1, "BondCutoff": 2.72071, "MaxClusterSize": 4, "Lifetime": false, "Diffusion": false, "FractionCorrelation": false, "Correlator": "OrderN" }
+  "Clusters": { "Frequency": 1, "BondCutoff": 3.20522, "MaxClusterSize": 4, "Lifetime": false, "Diffusion": false, "FractionCorrelation": false, "Correlator": "OrderN" }
 }
 ```
 
@@ -402,8 +398,8 @@ Prefer NVE production: the thermostat acts on the energy.
 
 **`Clusters`.** The bonded clusters of every box, whatever the potential
 ([cluster-sampling.md](cluster-sampling.md) defines every table). Two
-molecules whose centres lie closer than `BondCutoff` (2.72071 A, the
-KickAnchored $R_c$ = 0.73 sigma of NO2; within the largest pair cut-off) are bonded; the connected
+molecules whose centres lie closer than `BondCutoff` (3.20522 A, the
+KickAnchored $R_c$ = 0.86 sigma of NO2, 0.78 sigma for the toys; within the largest pair cut-off) are bonded; the connected
 components are the clusters, counted by size up to `MaxClusterSize` (4,
 the larger ones with it): `clusters`. `cluster_bond_lengths`: the
 bond-length histogram of box 1 (`BondLengthBins`, 100).

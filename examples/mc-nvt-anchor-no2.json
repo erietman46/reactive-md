@@ -1,6 +1,6 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "Rigid NO2 molecules (two-bead rods, the KickAnchored potential with the KickQuintic double well, NO2 baseline) in NVT Monte Carlo at rho* = 0.4 and 300 K: 256 molecules in a box of (256 / 0.4)^(1/3) sigma; translations, axis rotations and reorientations, and the AVBMC moves that make and break the dimer bonds, which the local moves practically never do (the bond is about 25 kT deep and narrow in the orientations of both molecules)",
+  "Description": "Rigid NO2 molecules (two-bead rods, the KickAnchored potential with the controlled-barrier NO2 axis profile) in NVT Monte Carlo at rho* = 0.4 and 300 K: 256 molecules in a box of (256 / 0.4)^(1/3) sigma; translations, axis rotations and reorientations, and the AVBMC moves that make and break the dimer bonds, which the local moves practically never do (the bond is about 25 kT deep and narrow in the orientations of both molecules)",
   "Ensemble": "NVT",
   "ExternalTemperature": 300.0,
   "NumberOfCycles": 10000,

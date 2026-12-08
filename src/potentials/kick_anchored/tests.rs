@@ -50,30 +50,28 @@ const TAILS: [AnchorTail; 3] = [
     AnchorTail::ShiftedForce,
 ];
 
-/// A toy model of the generator (`k_BT = epsilon`, D = 4 kT, B = 4 kT),
-/// reduced units: the anchor offset is tiny and the on-axis bond
-/// minimum sits at 0.05 sigma.
+/// The toy model of the tests (D = 4, B = 3 k_BT*).
 pub(crate) fn toy_reduced() -> KickAnchoredParams {
-    KickAnchoredParams {
-        sigma: 1.0,
-        epsilon: 1.0,
-        anchor_offset: 0.000_118_794_947_067_765_28,
-        bond_depth: 26.644_910_958_747_445,
-        bond_length: 0.050_005_291_627_380_835,
-        barrier_length: 0.765_878_765_415_982,
-        barrier_energy: 2.501_911_483_306_222_4,
-        cutoff: 2.5,
-        tail: AnchorTail::ShiftedForce,
-    }
+    KickAnchoredParams::toy_reduced(4.0, 3.0).unwrap()
 }
 
-fn models() -> [(&'static str, KickAnchoredParams); 2] {
+/// NO2 and three toys: the middle, the weakest and the deepest well.
+fn models() -> [(&'static str, KickAnchoredParams); 4] {
     [
         ("NO2", KickAnchoredParams::no2_reduced()),
-        ("toy", toy_reduced()),
+        ("toy D=4,B=3", toy_reduced()),
+        (
+            "toy D=1,B=1",
+            KickAnchoredParams::toy_reduced(1.0, 1.0).unwrap(),
+        ),
+        (
+            "toy D=10,B=10",
+            KickAnchoredParams::toy_reduced(10.0, 10.0).unwrap(),
+        ),
     ]
 }
 
+#[allow(clippy::large_types_passed_by_value)]
 fn kernel(p: KickAnchoredParams, tail: AnchorTail) -> KickAnchored {
     KickAnchored::new(KickAnchoredParams { tail, ..p }).unwrap()
 }
@@ -135,16 +133,21 @@ fn tilted(k: &KickAnchored, r: f64, angle: f64) -> Sites {
 fn configurations(k: &KickAnchored) -> Vec<(String, Sites)> {
     let p = k.params();
     let mut out = Vec::new();
-    // The on-axis branches of a strongly bonded, a barrier and an outer
-    // pair, facing and a little tilted (the misalignment penalty grows
-    // like u_LJ' d theta^2, so the tilts are small).
-    let rb = p.bond_length.max(0.4);
+    // On-axis pairs across the profile: the core, the first interval,
+    // the minimum, between knots, on a knot, the rise, the closing
+    // interval; facing and a little tilted (the misalignment penalty
+    // grows like u_LJ' d theta^2, so the tilts are small).
+    let (r_min, _) = k.axis_minimum();
+    let sigma = p.sigma;
     for (name, r) in [
-        ("bonded", rb),
-        ("between minimum and barrier", 0.5 * (rb + p.barrier_length)),
-        ("at the barrier node", p.barrier_length),
-        ("outer quintic", 0.5 * (p.barrier_length + LJ_MINIMUM)),
-        ("just inside s_c", LJ_MINIMUM - 1e-4),
+        ("core", 0.149 * sigma),
+        ("first interval", 0.155 * sigma),
+        ("at the minimum", r_min),
+        ("between knots", r_min + 0.0037 * sigma),
+        ("on a knot", 0.7 * sigma),
+        ("rise", 0.85 * sigma),
+        ("closing interval", 1.115 * sigma),
+        ("just inside s_c", (LJ_MINIMUM - 1e-4) * sigma),
     ] {
         out.push((format!("facing, {name}"), facing(k, r)));
         for angle in [1e-3, 0.02, 0.3] {
@@ -191,104 +194,163 @@ fn assert_forces_match_finite_differences(k: &KickAnchored, what: &str, x: &Site
 fn the_no2_constants_are_those_of_the_model_description() {
     let p = KickAnchoredParams::no2_reduced();
     let k = KickAnchored::new(p).unwrap();
-    let [kb, kh, kf] = k.curvatures();
-    assert!((kb - 14_206.5).abs() < 1.0, "kappa_b {kb}");
-    assert!((kh - 5.040).abs() < 1e-3, "kappa_h {kh}");
-    assert!((kf - 11.339_289).abs() < 1e-5, "kappa_f {kf}");
-    assert!((k.wall_prefactor() - 136.48).abs() < 0.01);
-    // E_h = E_h^min + 0.1 epsilon (Table 1 gives 4 digits).
-    let eh_min = p.barrier_energy_min();
-    assert!((eh_min + 0.8434).abs() < 1e-4, "E_h^min {eh_min}");
-    assert!((p.barrier_energy - eh_min - 0.1).abs() < 1e-4);
-    assert!((p.anchor_reach() - 1.065_30).abs() < 1e-5);
-    // U_axis''(r_b) = 4 r_b^2 kappa_b = 2.36e4 epsilon / sigma^2.
+    // Table 1: the core, the minimum, s_c.
+    let [e0, a, power] = k.core();
+    assert!((e0 / 1.5644e8 - 1.0).abs() < 1e-4, "E0 {e0}");
+    assert!((a / 1.5645e8 - 1.0).abs() < 1e-3, "A {a}");
+    assert!((power - 12.001).abs() < 1e-3, "p {power}");
+    let (r_min, u_min) = k.axis_minimum();
+    assert!((r_min - 0.6104).abs() < 5e-4, "r_min {r_min}");
+    assert!((u_min + 29.087).abs() < 2e-3, "U_min {u_min}");
+    assert!(k.axis_maximum().is_none(), "NO2 rises monotonically");
+    assert!((p.anchor_reach() - 1.010_68).abs() < 1e-5);
+    // U_axis'' at the minimum: 1.89e3 epsilon / sigma^2.
     let h = 1e-5;
-    let curvature = (k.axis(p.bond_length + h).0 - 2.0 * k.axis(p.bond_length).0
-        + k.axis(p.bond_length - h).0)
-        / (h * h);
-    assert!((curvature / 2.363e4 - 1.0).abs() < 1e-3, "{curvature}");
-    // In Kelvin: 61.43 kJ/mol bond depth, -1.62 kJ/mol barrier node.
-    let si = KickAnchoredParams::no2_baseline();
+    let curvature = (k.axis(r_min + h).0 - 2.0 * k.axis(r_min).0 + k.axis(r_min - h).0) / (h * h);
+    assert!((curvature / 1.89e3 - 1.0).abs() < 1e-2, "{curvature}");
+    // In SI: the minimum -63.40 kJ/mol, d = 0.2083 A, s_c = 3.7668 A.
+    let si = KickAnchored::no2_baseline();
     let kj_per_mol = 8.314_462_618e-3;
-    assert!((si.bond_depth * kj_per_mol - 61.43).abs() < 0.01);
-    assert!((si.barrier_energy * kj_per_mol + 1.62).abs() < 0.01);
-    assert!((si.anchor_offset - 0.1065).abs() < 1e-4);
+    assert!((si.axis_minimum().1 * kj_per_mol + 63.40).abs() < 0.01);
+    assert!((si.anchor_offset() - 0.2083).abs() < 1e-4);
+    assert!((si.anchor_reach() - 3.7668).abs() < 1e-4);
+}
+
+/// The one-sided second derivative of `U_axis` at `r` from the analytic
+/// slopes, second order.
+fn side_curvature(k: &KickAnchored, r: f64, sign: f64, h: f64) -> f64 {
+    let du = k.axis(r).1;
+    let g1 = k.axis(r + sign * h).1;
+    let g2 = k.axis(r + sign * 2.0 * h).1;
+    sign * (4.0 * g1 - g2 - 3.0 * du) / (2.0 * h)
 }
 
 #[test]
-fn the_axis_profile_passes_its_nodes_flat_and_is_c2() {
+fn the_axis_profile_passes_its_knots_and_is_c2() {
     for (name, p) in models() {
         let k = KickAnchored::new(p).unwrap();
-        let rm = LJ_MINIMUM;
-        let nodes = [
-            (p.bond_length, -p.bond_depth),
-            (p.barrier_length, p.barrier_energy),
-            (rm, -1.0),
-        ];
-        for (r, e) in nodes {
-            let (u, du) = k.axis(r);
-            assert!((u - e).abs() < 1e-9 * (1.0 + e.abs()), "{name}: U({r}) {u}");
-            assert!(du.abs() < 1e-7 * k.curvatures()[0], "{name}: U'({r}) {du}");
-            // Value, slope and curvature continuous across the node: the
-            // one-sided second derivative at the node, second order, from
-            // the analytic slopes (the curvature jumps by 1e4 across the
-            // H1 interval, so a first-order difference is far too coarse).
-            let h = 5e-6 * r;
-            let side = |sign: f64| {
-                let g1 = k.axis(r + sign * h).1;
-                let g2 = k.axis(r + sign * 2.0 * h).1;
-                sign * (4.0 * g1 - g2 - 3.0 * du) / (2.0 * h)
+        for i in 0..=AXIS_KNOTS {
+            let r = AxisProfile::knot_position(i);
+            let [u, du, d2u] = if i < AXIS_KNOTS {
+                p.axis.knots[i]
+            } else {
+                AxisProfile::closing_knot()
             };
-            let (left, right) = (side(-1.0), side(1.0));
+            let (got, slope) = k.axis(r);
             assert!(
-                (left - right).abs() < 0.01 * left.abs().max(right.abs()).max(1.0),
-                "{name}: U'' at {r}: {left} vs {right}"
+                (got - u).abs() <= 1e-9 * (1.0 + u.abs()),
+                "{name}: U(r_{i}) {got} vs {u}"
             );
-        }
-        // Monotone between the nodes: no extremum but the three.
-        let samples = 20_000;
-        let lo = 0.6 * p.bond_length;
-        let mut previous = k.axis(lo).1;
-        for n in 1..=samples {
-            let r = lo + (1.6 - lo) * f64::from(n) / f64::from(samples);
-            let slope = k.axis(r).1;
-            let is_node = nodes.iter().any(|&(x, _)| (r - x).abs() < 2e-4);
-            if !is_node {
-                assert!(
-                    previous * slope >= 0.0 || previous.abs() < 1e-6 || slope.abs() < 1e-6,
-                    "{name}: extra extremum near {r}"
-                );
-            }
-            previous = slope;
+            assert!(
+                (slope - du).abs() <= 1e-8 * (1.0 + du.abs()),
+                "{name}: U'(r_{i}) {slope} vs {du}"
+            );
+            // The curvature continuous across the knot (the core below
+            // r_0, plain LJ beyond r_m).
+            let h = 1e-6 * r;
+            let (left, right) = (
+                side_curvature(&k, r, -1.0, h),
+                side_curvature(&k, r, 1.0, h),
+            );
+            let scale = d2u.abs().max(1.0);
+            assert!(
+                (left - d2u).abs() < 1e-3 * scale && (right - d2u).abs() < 1e-3 * scale,
+                "{name}: U''(r_{i}) {left} | {right} vs {d2u}"
+            );
         }
         // Beyond the LJ minimum: plain LJ.
         for r in [1.13_f64, 1.5, 2.2] {
             let x = r.powi(-6);
             assert!((k.axis(r).0 - 4.0 * (x * x - x)).abs() < 1e-14);
         }
+        // The core rises steeply below r0.
+        assert!(k.axis(0.1).0 > k.axis(0.15).0 && k.axis(0.1).1 < 0.0);
     }
+}
+
+#[test]
+fn the_toy_table_holds_190_models_with_the_tabulated_extrema() {
+    let toys = AxisProfile::toy_models();
+    assert_eq!(toys.len(), 190);
+    let text = include_str!("../../../models/controlled_barrier/toy_observables.json");
+    let json: serde_json::Value = serde_json::from_str(text).unwrap();
+    let observed = json["models"].as_array().unwrap();
+    assert_eq!(observed.len(), 190);
+    let mut worst = [0.0; 4];
+    for m in observed {
+        let (d, b) = (m["D"].as_f64().unwrap(), m["B"].as_f64().unwrap());
+        let k = KickAnchored::new(KickAnchoredParams::toy_reduced(d, b).unwrap()).unwrap();
+        let (r_min, u_min) = k.axis_minimum();
+        let what = format!("D = {d}, B = {b}");
+        let (r_max, u_max) = k.axis_maximum().expect("every toy has an on-axis maximum");
+        let deviations = [
+            (r_min - m["Umin_r"].as_f64().unwrap()).abs(),
+            (u_min - m["Umin_E"].as_f64().unwrap()).abs(),
+            (r_max - m["Umax_r"].as_f64().unwrap()).abs(),
+            (u_max - m["Umax_E"].as_f64().unwrap()).abs(),
+        ];
+        for (w, x) in worst.iter_mut().zip(deviations) {
+            *w = f64::max(*w, x);
+        }
+        // The generator locates the extrema on a grid of about 1e-4
+        // sigma: the positions agree to it, the energies (flat there)
+        // much better.
+        let tolerances = [2e-4, 5e-5, 2e-4, 5e-5];
+        assert!(
+            deviations.iter().zip(tolerances).all(|(x, t)| *x < t),
+            "{what}: {deviations:?}"
+        );
+    }
+    eprintln!("worst |r_min|, |U_min|, |r_max|, |U_max| deviations: {worst:?}");
+    assert!(AxisProfile::toy(4.5, 3.0).is_ok());
+    assert!(
+        AxisProfile::toy(4.25, 3.0)
+            .unwrap_err()
+            .contains("No tabulated toy model")
+    );
+    let (no2, d, rc) = AxisProfile::named("NO2").unwrap();
+    assert_eq!(
+        (no2, d, rc),
+        (AxisProfile::no2(), NO2_ANCHOR_OFFSET, NO2_BOND_CUTOFF)
+    );
+    let (toy, d, rc) = AxisProfile::named(" D=4, B=3 ").unwrap();
+    assert_eq!(
+        (toy, d, rc),
+        (
+            AxisProfile::toy(4.0, 3.0).unwrap(),
+            TOY_ANCHOR_OFFSET,
+            TOY_BOND_CUTOFF
+        )
+    );
+    assert!(
+        AxisProfile::named("D=4")
+            .unwrap_err()
+            .contains("Unknown AxisModel")
+    );
 }
 
 #[test]
 fn facing_anchors_feel_the_axis_profile_and_w_ends_at_s_c() {
     for (name, p) in models() {
         let k = kernel(p, AnchorTail::Truncated);
-        for r in [0.45, p.barrier_length, 0.9, 1.1, 1.3, 2.0] {
+        for r in [0.3, 0.45, 0.61, 0.78, 0.9, 1.1, 1.3, 2.0] {
             let u = energy_of(&k, &facing(&k, r));
             let want = k.axis(r).0;
-            assert!((u - want).abs() < 1e-9 * (1.0 + want.abs()), "{name}: {r}");
+            // u_LJ(R) + w(s) loses the rounding of the cancelling LJ terms.
+            let rounding = 1e-14 * 4.0 * r.powi(-12);
+            assert!(
+                (u - want).abs() < 1e-10 * (1.0 + want.abs()) + rounding,
+                "{name}: {r}"
+            );
         }
         let sc = k.anchor_reach();
         assert_eq!(k.bond_correction(sc), (0.0, 0.0));
         let (w, dw) = k.bond_correction(sc * (1.0 - 1e-9));
         assert!(w.abs() < 1e-12 && dw.abs() < 1e-6, "{name}: {w} {dw}");
-        // The bond minimum is -delta up to the tail shifts, and up to the
-        // rounding of u_LJ(r_b) - u_LJ(r_b) in U = u_LJ(R) + w(s): 2e16 at
-        // the toy's r_b = 0.05 sigma, a pair distance no state reaches.
         let shifted = kernel(p, AnchorTail::ShiftedForce);
-        let rounding = 1e-15 * 4.0 * p.epsilon * (p.sigma / p.bond_length).powi(12);
+        let depth = k.axis_minimum().1;
         assert!(
-            (shifted.bond_minimum() + p.bond_depth).abs() < 0.02 * p.bond_depth + rounding,
+            (shifted.bond_minimum() - depth).abs() < 0.02 * depth.abs(),
             "{name}: {}",
             shifted.bond_minimum()
         );
@@ -301,9 +363,7 @@ fn site_forces_are_minus_the_energy_gradient() {
         for tail in TAILS {
             let k = kernel(p, tail);
             for (what, x) in configurations(&k) {
-                // The toy model's misalignment force is ~1e6: a smaller
-                // step for it.
-                let h = if name == "toy" { 1e-8 } else { 1e-6 };
+                let h = 1e-6;
                 assert_forces_match_finite_differences(
                     &k,
                     &format!("{name} {tail:?}, {what}"),
@@ -446,32 +506,17 @@ fn the_kernel_rejects_what_cannot_be_built() {
     );
     rejected(
         KickAnchoredParams {
-            bond_depth: -1.0,
+            anchor_offset: -0.1,
             ..base
         },
-        "bond_depth must be positive",
+        "must not be negative",
     );
-    rejected(
-        KickAnchoredParams {
-            barrier_length: 0.6,
-            ..base
-        },
-        "bond_length < barrier_length",
-    );
-    rejected(
-        KickAnchoredParams {
-            barrier_length: 1.2,
-            ..base
-        },
-        "bond_length < barrier_length",
-    );
-    rejected(
-        KickAnchoredParams {
-            barrier_energy: -0.9,
-            ..base
-        },
-        "KickQuintic bound",
-    );
+    let mut bad = base;
+    bad.axis.knots[40][2] = f64::INFINITY;
+    rejected(bad, "knot 40");
+    let mut flat = base;
+    flat.axis.knots[0][1] = 1.0;
+    rejected(flat, "core");
     rejected(
         KickAnchoredParams {
             anchor_offset: 0.6,
@@ -503,67 +548,63 @@ fn random_unit(rng: &mut Mt) -> [f64; 3] {
 }
 
 /// A deliberately naive reference in reduced units: the formulas of the
-/// model description term by term (the Hermite form of `H_i`, square
-/// roots everywhere, no fast path).
+/// model description term by term (a linear search for the interval, the
+/// Bernstein form of eq. 4, square roots everywhere, no fast path).
 mod reference {
-    use super::super::{KickAnchoredParams, LJ_MINIMUM};
+    use super::super::{AXIS_KNOTS, AxisProfile, KickAnchoredParams, LJ_MINIMUM};
 
     fn u_lj(r: f64) -> f64 {
         4.0 * (r.powi(-12) - r.powi(-6))
     }
 
-    fn smooth(t: f64) -> f64 {
-        t.powi(3) * (10.0 - 15.0 * t + 6.0 * t * t)
-    }
-
-    pub fn u_axis(p: &KickAnchoredParams, eh_min: f64, r: f64) -> f64 {
-        let rm = LJ_MINIMUM;
-        let _ = eh_min;
-        let kf = (156.0 * rm.powi(-14) - 42.0 * rm.powi(-8)) * 4.0 / (4.0 * rm * rm);
-        let (x1, x2, x3) = (p.bond_length.powi(2), p.barrier_length.powi(2), rm * rm);
-        let (l1, l2) = (x2 - x1, x3 - x2);
-        let kb = 10.0 * (p.barrier_energy + p.bond_depth) / (l1 * l1);
-        let kh = (4.0 / 9.0 * kf).min(kb);
-        let a = kb * p.bond_length.powi(4) / 18.0;
-        let hermite = |x: f64, xi: f64, l: f64, ei: f64, ej: f64, q0: f64, q1: f64| {
-            let t = (x - xi) / l;
-            ei + (ej - ei) * smooth(t)
-                + 0.5 * q0 * t * t * (1.0 - t).powi(3)
-                + 0.5 * q1 * t.powi(3) * (1.0 - t).powi(2)
-        };
-        let x = r * r;
-        if r <= p.bond_length {
-            -p.bond_depth + a * ((p.bond_length / r).powi(6) - 1.0).powi(2)
-        } else if r < p.barrier_length {
-            hermite(
-                x,
-                x1,
-                l1,
-                -p.bond_depth,
-                p.barrier_energy,
-                kb * l1 * l1,
-                -kh * l1 * l1,
-            )
-        } else if r < rm {
-            hermite(
-                x,
-                x2,
-                l2,
-                p.barrier_energy,
-                -1.0,
-                -kh * l2 * l2,
-                kf * l2 * l2,
-            )
-        } else {
-            u_lj(r)
+    pub fn u_axis(p: &KickAnchoredParams, r: f64) -> f64 {
+        if r >= LJ_MINIMUM {
+            return u_lj(r);
         }
+        let r0 = AxisProfile::knot_position(0);
+        if r < r0 {
+            let [e0, slope, curvature] = p.axis.knots[0];
+            let power = -r0 * curvature / slope - 1.0;
+            let a = -r0 * slope / power;
+            return e0 + a * ((r0 / r).powf(power) - 1.0);
+        }
+        let knot = |k: usize| {
+            if k < AXIS_KNOTS {
+                p.axis.knots[k]
+            } else {
+                AxisProfile::closing_knot()
+            }
+        };
+        let mut i = 0;
+        while i + 1 < AXIS_KNOTS && AxisProfile::knot_position(i + 1) <= r {
+            i += 1;
+        }
+        let (ri, rj) = (
+            AxisProfile::knot_position(i),
+            AxisProfile::knot_position(i + 1),
+        );
+        let h = rj - ri;
+        let t = (r - ri) / h;
+        let ([u0, d0, c0], [u1, d1, c1]) = (knot(i), knot(i + 1));
+        let c = [
+            u0,
+            u0 + h * d0 / 5.0,
+            u0 + 2.0 * h * d0 / 5.0 + h * h * c0 / 20.0,
+            u1 - 2.0 * h * d1 / 5.0 + h * h * c1 / 20.0,
+            u1 - h * d1 / 5.0,
+            u1,
+        ];
+        let binomial = [1.0, 5.0, 10.0, 10.0, 5.0, 1.0];
+        (0..6)
+            .map(|j| binomial[j] * t.powi(j as i32) * (1.0 - t).powi(5 - j as i32) * c[j])
+            .sum()
     }
 
     /// `U(R, s)`, no tail.
     pub fn energy(p: &KickAnchoredParams, r: f64, s: f64) -> f64 {
         let d = p.anchor_offset;
         let w = if s + 2.0 * d < LJ_MINIMUM {
-            u_axis(p, 0.0, s + 2.0 * d) - u_lj(s + 2.0 * d)
+            u_axis(p, s + 2.0 * d) - u_lj(s + 2.0 * d)
         } else {
             0.0
         };
@@ -579,7 +620,7 @@ fn the_kernel_matches_a_naive_reference_everywhere() {
         let mut bonded = 0;
         for n in 0..4000 {
             let axis = random_unit(&mut rng);
-            let r = 0.4 + rng.random::<f64>() * 1.2;
+            let r = 0.3 + rng.random::<f64>() * 1.3;
             let (e_i, e_j) = if n % 2 == 0 {
                 (random_unit(&mut rng), random_unit(&mut rng))
             } else {
@@ -592,19 +633,34 @@ fn the_kernel_matches_a_naive_reference_everywhere() {
             let r_vec = scale(r, axis);
             let s_vec = k.anchor_displacement(r_vec, e_i, e_j);
             let s = norm2(s_vec).sqrt();
-            if s + 2.0 * p.anchor_offset < p.barrier_length {
+            if s + 2.0 * p.anchor_offset < 0.78 {
                 bonded += 1;
             }
             let want = reference::energy(&p, r, s);
             let got = k.energy(r_vec, e_i, e_j);
             // The misalignment penalty is a difference of LJ terms of up
-            // to ~1e5: an absolute tolerance relative to them.
-            let tol = 1e-11 * (1.0 + 4.0 * r.powi(-12));
+            // to ~1e7: an absolute tolerance relative to them.
+            let tol = 1e-11 * (1.0 + 4.0 * r.powi(-12) + want.abs());
             assert!(
                 (got - want).abs() < tol,
                 "{name} R = {r}, s = {s}: {got} vs {want}"
             );
         }
         assert!(bonded > 100, "{name}: {bonded}");
+    }
+}
+
+#[test]
+fn the_axis_profile_of_the_kernel_matches_the_reference_on_a_fine_grid() {
+    for (name, p) in models() {
+        let k = KickAnchored::new(p).unwrap();
+        for n in 0..=20_000 {
+            let r = 0.1 + 1.1 * f64::from(n) / 20_000.0;
+            let (got, want) = (k.axis(r).0, reference::u_axis(&p, r));
+            assert!(
+                (got - want).abs() < 1e-9 * (1.0 + want.abs()),
+                "{name}: U_axis({r}) {got} vs {want}"
+            );
+        }
     }
 }

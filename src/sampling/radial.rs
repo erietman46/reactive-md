@@ -121,13 +121,12 @@ mod tests {
 
     #[test]
     fn a_sample_walks_the_list_of_the_moves() {
-        // Hybrid moves and no translations: the moves' list radius
-        // follows the hybrid drift, and the sample walks that list
-        // without a rebuild of its own.
+        // Translations of step 0.3: the moves' list radius follows the
+        // step, and the sample walks that list without a rebuild of its
+        // own.
         let mut ens = ensemble(&[argon()], &[&[256]], 40.0, 87.3, 42);
         let sys = &mut ens.systems[0];
-        sys.translation.weight = 0.0;
-        sys.hybrid_drift = 0.3;
+        sys.translation.max_step = 0.3;
         sys.ensure_neighbor_list(sys.list_delta());
         let rebuilds = sys.verlet.rebuilds;
         let mut radial = Radial::new(&ens, RadialRange::Cutoff);

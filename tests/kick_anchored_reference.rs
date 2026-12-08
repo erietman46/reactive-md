@@ -1,15 +1,18 @@
 //! The KickAnchored pair kernel (`mc::potentials::KickAnchored`) and its
 //! force pass (`mc::md::AnchorForces`) against the independent NumPy
 //! reference of `reference/kick_anchored_reference.py`, written from the
-//! formulas of the toy model generator. The script wrote the fixtures
-//! this test reads, so `cargo test` needs no Python:
+//! formulas of the controlled-barrier model description (the axis
+//! profile in its Bernstein form, the interval found by bisection). The
+//! script wrote the fixtures this test reads, so `cargo test` needs no
+//! Python:
 //!
-//! - `reference/kick_anchored_models.json`: the NO2 baseline and one toy
-//!   model of the generator in Angstrom and Kelvin, shifted-force tail
-//!   at 2.5 sigma;
-//! - `reference/kick_anchored_pairs.csv`: 880 random pairs in the wall
-//!   and bond well, the barrier, the outer well, plain LJ and the
-//!   cut-off tail, with the energy and the forces on the four beads;
+//! - `reference/kick_anchored_models.json`: the NO2 model and the toy
+//!   model D = 4, B = 3 in Angstrom and Kelvin, shifted-force tail at
+//!   2.5 sigma;
+//! - `reference/kick_anchored_pairs.csv`: 960 random pairs in the core,
+//!   the bond well, the rise (the barrier of the toy), the outer spline,
+//!   plain LJ and the cut-off tail, with the energy and the forces on
+//!   the four beads;
 //! - `reference/kick_anchored_systems.json`: periodic boxes of 64-125
 //!   rods, some of them bonded dimers and some across a box face, with
 //!   the brute-force energy, bead forces and virials.
@@ -22,7 +25,7 @@
 
 use mc::md::anchor_forces::spread_onto_beads;
 use mc::md::{AnchorForces, MoleculeStore, SiteModel, Tensor};
-use mc::potentials::{AnchorTail, KickAnchored, KickAnchoredParams};
+use mc::potentials::{AnchorTail, AxisProfile, KickAnchored, KickAnchoredParams};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -64,14 +67,14 @@ fn models() -> (BTreeMap<String, KickAnchored>, f64, f64) {
         .expect("the models")
         .iter()
         .map(|(name, p)| {
+            let (axis, _, rc) = AxisProfile::named(p["axis_model"].as_str().unwrap()).unwrap();
+            let sigma = number(&p["sigma"]);
             let params = KickAnchoredParams {
-                sigma: number(&p["sigma"]),
+                sigma,
                 epsilon: number(&p["epsilon"]),
                 anchor_offset: number(&p["anchor_offset"]),
-                bond_depth: number(&p["bond_depth"]),
-                bond_length: number(&p["bond_length"]),
-                barrier_length: number(&p["barrier_length"]),
-                barrier_energy: number(&p["barrier_energy"]),
+                axis,
+                bond_cutoff: rc * sigma,
                 cutoff: number(&p["cutoff"]),
                 tail: AnchorTail::ShiftedForce,
             };
@@ -172,8 +175,8 @@ fn the_fixture_spans_every_region_of_the_kernel() {
             .map(|p| p.region.as_str())
             .collect();
         regions.dedup();
-        assert!(regions.len() >= 5, "{name}: {regions:?}");
-        for region in ["well", "barrier", "outer", "lj", "tail"] {
+        assert!(regions.len() >= 6, "{name}: {regions:?}");
+        for region in ["core", "well", "rise", "outer", "lj", "tail"] {
             assert!(regions.contains(&region), "{name}: no {region}");
         }
     }

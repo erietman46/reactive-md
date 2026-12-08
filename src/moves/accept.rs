@@ -5,7 +5,7 @@ use rand::RngExt;
 
 /// The Boltzmann factor `exp(-beta (E_new - E_old))` of an energy change:
 /// the acceptance rule of the moves with a symmetric proposal
-/// (translation, regrow, hybrid MC with `E` the total energy).
+/// (translation, regrow and the rigid-molecule moves).
 #[inline]
 pub fn boltzmann_factor(beta: f64, e_old: f64, e_new: f64) -> f64 {
     (-beta * (e_new - e_old)).exp()

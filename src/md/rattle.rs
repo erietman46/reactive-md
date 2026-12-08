@@ -134,7 +134,7 @@ impl MoleculeStore {
     }
 
     /// [`MoleculeStore::rattle_step`] that reports a molecule turning too
-    /// far instead of panicking (a hybrid Monte Carlo trial rejects then).
+    /// far instead of panicking.
     ///
     /// # Errors
     ///

@@ -48,7 +48,7 @@
 //!                           gibbs_volume_change_max_step_A3
 //!   box<k>                  a state: the boxes the run ends in; attrs
 //!                           translation_max_step_A, volume_change_max_step_A3,
-//!                           hybrid_mc_time_step_fs, thermostat_removed_K
+//!                           thermostat_removed_K
 //!
 //! a state: attrs box_length_A [x, y, z], particles; per particle name, x_A
 //! y_A z_A, image_x image_y image_z, species (and vx_A_per_fs
@@ -94,7 +94,6 @@ pub const GIBBS_VOLUME_STEP: &str = "gibbs_volume_change_max_step_A3";
 pub const TRANSLATION_STEP: &str = "translation_max_step_A";
 pub const ROTATION_STEP: &str = "rotation_max_step_rad";
 pub const VOLUME_STEP: &str = "volume_change_max_step_A3";
-pub const HYBRID_MC_STEP: &str = "hybrid_mc_time_step_fs";
 pub const THERMOSTAT_REMOVED: &str = "thermostat_removed_K";
 
 /// The stages of a run, each a group of `output.h5`, in the order of
@@ -679,7 +678,6 @@ impl RunState for Ensemble {
             for (key, value) in [
                 (TRANSLATION_STEP, sys.translation.max_step),
                 (VOLUME_STEP, sys.volume_change.max_step),
-                (HYBRID_MC_STEP, sys.hybrid_mc.max_step),
                 (THERMOSTAT_REMOVED, sys.thermostat_removed),
             ] {
                 group.set_attr(key, AttrValue::F64(value))?;

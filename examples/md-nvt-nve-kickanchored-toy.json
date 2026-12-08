@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "KickAnchored rods, model toy-T1-D4-B4 (models/generator/seeds.json record 184): 256 molecules at rho* = 0.4, T = 262.17 K; 20.0 ps of SVR (NVT) equilibration, then 20.0 ps of NVE, dt = 0.5 fs (dt* = 0.000292)",
+  "Description": "KickAnchored rods, toy model D = 4, B = 3 of the controlled-barrier table (models/controlled_barrier): 256 molecules at rho* = 0.4, T* = 1 (262.17 K); 20.0 ps of SVR (NVT) equilibration, then 20.0 ps of NVE, dt = 0.5 fs",
   "Ensemble": "NVE",
   "ExternalTemperature": 262.17,
   "NumberOfEquilibrationCycles": 40000,
@@ -26,7 +26,7 @@
     },
     "Clusters": {
       "Frequency": 20,
-      "BondCutoff": 2.687403,
+      "BondCutoff": 2.90706,
       "Lifetime": true,
       "FractionCorrelation": true
     },
@@ -54,14 +54,10 @@
       "ForceField": {
         "Potential": "KickAnchored",
         "Tail": "ShiftedForce",
+        "AxisModel": "D=4,B=3",
         "Parameters": {
           "Sigma": 3.727,
           "Epsilon": 262.17,
-          "AnchorOffset": 0.000442748768,
-          "BondDepth": 6985.496306055,
-          "BondLength": 0.186369721895,
-          "BarrierLength": 2.854430158705,
-          "BarrierEnergy": 655.926133578,
           "Cutoff": 9.3175
         }
       }

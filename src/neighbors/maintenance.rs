@@ -42,18 +42,14 @@ impl System {
     }
 
     /// The per-axis displacement the lists of this box are built for:
-    /// the larger of the translation step (when translations run) and
-    /// the largest hybrid time step drift seen ([`System::hybrid_drift`]).
-    /// The translations and the hybrid moves of a box share this one
-    /// list radius, so switching between them does not force a rebuild;
-    /// a molecular dynamics run uses its skin instead.
+    /// the translation step (when translations run); a molecular
+    /// dynamics run uses its skin instead.
     pub fn list_delta(&self) -> f64 {
-        let translation = if self.translation.weight > 0.0 {
+        if self.translation.weight > 0.0 {
             self.translation.max_step
         } else {
             0.0
-        };
-        translation.max(self.hybrid_drift)
+        }
     }
 
     /// Ensure fresh lists for trial displacements of at most `delta` per
@@ -88,7 +84,7 @@ impl System {
     }
 
     /// Set the largest drift to the largest net displacement since the
-    /// rebuild (a time step, or the positions a rejected hybrid move put
+    /// rebuild (a time step, or positions a rejected collective trial put
     /// back; see `VerletList::note_net_drift`).
     pub fn note_net_drift(&mut self) {
         self.with_list(VerletList::note_net_drift);
@@ -214,7 +210,7 @@ impl VerletList {
     /// position at the rebuild, or at its insertion or relocation since;
     /// at the current spacing, as a volume move keeps the lattice
     /// points). Every particle is measured, also once the list is stale:
-    /// a rejected hybrid move does not rebuild, and the pair walks after
+    /// a rejected collective trial does not rebuild, and the pair walks after
     /// it (`VerletList::covers`) trust the largest drift.
     pub(crate) fn note_net_drift(&mut self, lattice: Lattice<'_>) {
         if !self.grid_valid {

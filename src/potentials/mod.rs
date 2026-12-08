@@ -23,7 +23,9 @@ pub mod morse;
 pub mod wangfrenkel;
 
 pub use kick_anchored::{
-    AnchorPair, AnchorTail, KickAnchored, KickAnchoredParams, LJ_MINIMUM, NO2_EPSILON, NO2_SIGMA,
+    AXIS_KNOTS, AnchorPair, AnchorTail, AxisProfile, KickAnchored, KickAnchoredParams, LJ_MINIMUM,
+    NO2_ANCHOR_OFFSET, NO2_BOND_CUTOFF, NO2_EPSILON, NO2_SIGMA, PairTerms, TOY_ANCHOR_OFFSET,
+    TOY_BOND_CUTOFF, ToyModel,
 };
 pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};

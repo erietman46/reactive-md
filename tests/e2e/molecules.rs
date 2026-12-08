@@ -325,27 +325,6 @@ fn rigid_molecules_run_monte_carlo_and_report_the_dimer_fraction() {
 }
 
 #[test]
-fn rigid_molecules_run_the_hybrid_move_with_the_others() {
-    // About 100 hybrid trials of 10 RATTLE steps among the local and
-    // AVBMC moves: a row in each move table, the running energy exact.
-    let r = run(
-        "molecules_mc_hybrid",
-        &no2_mc(&json!({ "Systems": [ { "HybridMC":
-            { "Probability": 0.004, "TimeStep": 2.0, "FixedSteps": 10 } } ] })),
-    );
-    let rows = r.report_rows("hybrid_mc");
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    // [box, attempted, accepted, acceptance %, time step fs, ...]
-    for row in &rows {
-        assert!(row[1] > 10.0 && row[2] > 0.0, "{rows:?}");
-    }
-    for name in ["potential_energy_diff_percent", "virial_diff_percent"] {
-        let diff = r.report_row(name)[0];
-        assert!(diff.abs() < 1e-6, "{name}: {diff}");
-    }
-}
-
-#[test]
 fn molecular_dynamics_continues_a_monte_carlo_equilibration() {
     // The final state of the Monte Carlo run starts an NVE run: its
     // cores and bonds, its random stream and velocities drawn at

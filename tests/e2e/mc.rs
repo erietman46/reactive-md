@@ -1,4 +1,4 @@
-//! Monte Carlo runs: every potential and ensemble, the hybrid move,
+//! Monte Carlo runs: every potential and ensemble,
 //! the step adjustment and the input errors.
 
 use super::*;
@@ -114,48 +114,6 @@ fn the_steps_adapt_only_in_the_equilibration_and_are_reported_after_it() {
     // The production counts start at zero; the step stays.
     assert_eq!((production.len(), production[2]), (6, "10800"));
     assert_eq!(production[5], equilibration[5]);
-}
-
-#[test]
-fn the_hybrid_mc_md_move_runs_alongside_every_ensemble() {
-    let hybrid = json!({ "Systems": [ { "HybridMC": { "Probability": 0.5, "TimeStep": 1.0, "MaximumSteps": 3 } } ] });
-    // NVT: alongside the translations, one hybrid_mc row per stage of
-    // the moves report, attempted and accepted, the time step as its
-    // maximum step: adjusted in the equilibration (about 700 hybrid
-    // trials, windows of 100), kept in the production.
-    let r = run("hybrid_nvt", &input(BASE, &hybrid));
-    let rows = r.report_lines("hybrid_mc");
-    assert_eq!(rows.len(), 2, "one row per stage\n{}", r.stdout);
-    for row in &rows {
-        assert!(row[2].parse::<u64>().unwrap() > 0, "attempted: {row:?}");
-        assert!(row[3].parse::<u64>().unwrap() > 0, "accepted: {row:?}");
-    }
-    // move, box, attempted, accepted, acceptance_percent, max_step,
-    // adjustments
-    assert!(rows[0][6].parse::<u64>().unwrap() > 0, "{:?}", rows[0]);
-    assert_ne!(rows[0][5], "1", "the time step was adjusted");
-    assert_eq!(rows[1][5], rows[0][5], "the production keeps it");
-    // Without AdjustMoveSizes the time step stays.
-    let mut fixed = hybrid.clone();
-    merge(
-        &mut fixed,
-        &json!({ "MonteCarlo": { "AdjustMoveSizes": false } }),
-    );
-    let fixed = run("hybrid_nvt_fixed", &input(BASE, &fixed));
-    let rows = fixed.report_lines("hybrid_mc");
-    assert!(rows.iter().all(|row| row[5] == "1"), "{rows:?}");
-    assert_eq!(
-        r.recorded_input()["Systems"][0]["HybridMC"]["Probability"],
-        json!(0.5)
-    );
-    // NPT and Gibbs: the volume changes and the swaps run alongside.
-    let short = short();
-    let mut patch = hybrid.clone();
-    merge(&mut patch, &short);
-    for (name, example_name) in [("hybrid_npt", "npt.json"), ("hybrid_gibbs", "gibbs.json")] {
-        let r = run(name, &example(example_name, &patch));
-        assert!(r.stdout.contains("hybrid_mc"), "{name}: {}", r.stdout);
-    }
 }
 
 #[test]

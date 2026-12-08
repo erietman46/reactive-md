@@ -4,24 +4,18 @@
  "mass": 46.0055,
  "half_length": 0.93175,
  "models": {
-  "no2_baseline": {
+  "no2": {
+   "axis_model": "NO2",
    "sigma": 3.727,
    "epsilon": 262.17,
-   "anchor_offset": 0.10651766,
-   "bond_depth": 7388.160336000001,
-   "bond_length": 2.40339322,
-   "barrier_length": 2.77609322,
-   "barrier_energy": -194.897178,
+   "anchor_offset": 0.20830203,
    "cutoff": 9.317499999999999
   },
-  "toy_T1_D4_B4": {
+  "toy_D4_B3": {
+   "axis_model": "D=4,B=3",
    "sigma": 3.727,
    "epsilon": 262.17,
-   "anchor_offset": 0.00044274876772156115,
-   "bond_depth": 6985.496306054818,
-   "bond_length": 0.18636972189524836,
-   "barrier_length": 2.8544301587053647,
-   "barrier_energy": 655.9261335783924,
+   "anchor_offset": 0.0003727,
    "cutoff": 9.317499999999999
   }
  }

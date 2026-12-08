@@ -2,17 +2,12 @@
 //! and the `KickAnchored` potential (`Settings::molecules`) in the NVT
 //! ensemble. The moves are those of [`MoleculeMc`]: the translation
 //! (`Translation`), the axis rotation (`Rotation`), the reorientation
-//! (`Reorientation`), the AVBMC in- and out-moves (`AVBMC`) and the
-//! hybrid Monte Carlo/molecular dynamics move of the whole box
-//! (`HybridMC`: RATTLE trajectories, `FixedSteps` or `MaximumSteps` long),
-//! with the weights and first steps of their blocks (a move without its
+//! (`Reorientation`) and the AVBMC in- and out-moves (`AVBMC`), with
+//! the weights and first steps of their blocks (a move without its
 //! block does not run). A cycle is N trial moves, N the number of
-//! molecules; a hybrid trial costs about as many force passes as it has
-//! time steps, so its weight is usually far below the others. In the
-//! equilibration the maximum displacement and angle adjust towards 50%
-//! acceptance and the hybrid time step towards 65% after every cycle
-//! (`AdjustMoveSizes`); the production starts with fresh move counts and
-//! frozen steps.
+//! molecules. In the equilibration the maximum displacement and angle
+//! adjust towards 50% acceptance after every cycle (`AdjustMoveSizes`);
+//! the production starts with fresh move counts and frozen steps.
 //!
 //! The run follows that of the molecular dynamics (`super::molecular`):
 //! the equilibration and production stages, the `samples` rows, the
@@ -57,7 +52,7 @@ use super::status::{RunEnd, RunStatus, Stop};
 use super::{CycleRun, Stage, resume_random_stream, run_cycles, stage};
 use crate::input::{Molecules, SimulationInput, SystemInput};
 use crate::io::output::{
-    BONDS, BoxSites, HYBRID_MC_STEP, Output, OutputSpec, ROTATION_STEP, RunState, TRANSLATION_STEP,
+    BONDS, BoxSites, Output, OutputSpec, ROTATION_STEP, RunState, TRANSLATION_STEP,
     check_final_coordinates, write_final_coordinates, write_particles, write_triples,
 };
 use crate::io::table::Table;
@@ -141,12 +136,6 @@ fn set_moves(moves: &mut MoleculeMc, system: &SystemInput) {
     moves.reorientation = TrialMove::new(weight(system.reorientation.map(|r| r.probability)), 0.0);
     moves.avbmc_in = TrialMove::new(weight(system.avbmc.map(|a| a.in_probability)), 0.0);
     moves.avbmc_out = TrialMove::new(weight(system.avbmc.map(|a| a.out_probability)), 0.0);
-    if let Some(h) = system.hybrid_mc {
-        moves.hybrid = TrialMove::new(h.probability, h.time_step);
-        moves.hybrid_length = h.length();
-    } else {
-        moves.hybrid.weight = 0.0;
-    }
 }
 
 /// Continue the adjusted steps of the Monte Carlo run that wrote the
@@ -165,7 +154,6 @@ fn resume_steps(moves: &mut MoleculeMc, file: &str) {
     for (m, key) in [
         (&mut moves.translation, TRANSLATION_STEP),
         (&mut moves.rotation, ROTATION_STEP),
-        (&mut moves.hybrid, HYBRID_MC_STEP),
     ] {
         if let Some(step) = read(key).filter(|&s| m.weight > 0.0 && s > 0.0) {
             m.max_step = step;
@@ -303,7 +291,6 @@ impl MolecularMc {
             ("reorientation", &m.reorientation),
             ("avbmc_in", &m.avbmc_in),
             ("avbmc_out", &m.avbmc_out),
-            ("hybrid_mc", &m.hybrid),
         ]
         .into_iter()
         .map(|(name, m)| (name.to_string(), "1".to_string(), m))
@@ -346,8 +333,8 @@ impl RunState for MolecularMc {
         write_triples(root, &path, BONDS, self.store.bonds())
     }
 
-    /// The random state on `final_state`, the steps of the translation,
-    /// the rotation and the hybrid move on its box.
+    /// The random state on `final_state`, the steps of the translation
+    /// and the rotation on its box.
     fn write_restart_attributes(&self, root: &hdf5_pure::Group) -> Result<(), hdf5_pure::Error> {
         root.group("final_state")?
             .set_attr("random_state", AttrValue::String(self.rng.state()))?;
@@ -356,8 +343,7 @@ impl RunState for MolecularMc {
             TRANSLATION_STEP,
             AttrValue::F64(self.moves.translation.max_step),
         )?;
-        group.set_attr(ROTATION_STEP, AttrValue::F64(self.moves.rotation.max_step))?;
-        group.set_attr(HYBRID_MC_STEP, AttrValue::F64(self.moves.hybrid.max_step))
+        group.set_attr(ROTATION_STEP, AttrValue::F64(self.moves.rotation.max_step))
     }
 }
 

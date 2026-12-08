@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
 """Independent NumPy reference of the KickAnchored pair potential of rigid
-two-bead rods, for `tests/kick_anchored_reference.rs`.
+two-bead rods with the controlled-barrier axis profile, for
+`tests/kick_anchored_reference.rs`.
 
-The pair energy follows the toy model generator
-(`KickAnchored_KickQuintic_toy_model_generator_*.html`, its `KA.Uaxis`,
-`KA.w` and `KA.U`), written here from the formulas, not from the Rust
-kernel:
+The pair energy follows the model description (controlled-barrier NO2
+potential and its toy models), written here from the formulas, not from
+the Rust kernel:
 
     U(R, s) = u_LJ(R) + w(s),   w(s) = U_axis(s + 2d) - u_LJ(s + 2d)  (s + 2d < 2^(1/6) sigma, else 0)
 
 with R = |c_j - c_i| the centre distance, s = |a_j - a_i| the anchor
-distance, a = c + d e, e = (A - B) / 2l, and the KickQuintic U_axis: the
-inner wall -delta + A ((r_b/r)^6 - 1)^2 (A = kappa_b r_b^4 / 18), two
-quintics in x = r^2 through (r_b^2, -delta), (r_h^2, E_h), (2^(1/3), -1)
-with zero slopes and the end curvatures kappa_b, -kappa_h, kappa_f, plain
-LJ beyond 2^(1/6) sigma. The tail is a shifted force on u_LJ(R) at the
+distance, a = c + d e, e = (A - B) / 2l. The axis profile U_axis(r), in
+reduced units:
+
+- r < r0 = 0.15: the core E0 + A [(r0/r)^p - 1], the C2 continuation of
+  the first knot (E0 = U0, p = -r0 U0''/U0' - 1, A = -r0 U0'/p);
+- r0 <= r < 2^(1/6): the quintic Hermite spline through the knots
+  r_k = 0.15 + 0.01 k (k = 0..96) and the closing knot 2^(1/6) with
+  (U, U', U'') = (-1, 0, 72 2^(-1/3)), evaluated here in its Bernstein
+  form (the control values c0..c5 of the description), the interval
+  found by bisection;
+- beyond: plain Lennard-Jones.
+
+The knots are read from models/controlled_barrier/ (NO2_Uaxis_knots.csv
+and the toy table, whose own core columns are checked against the
+continuation above). The tail is a shifted force on u_LJ(R) at the
 cut-off 2.5 sigma (w vanishes long before it).
 
 The bead forces are the derivatives of U with respect to the bead
@@ -24,11 +34,12 @@ differences of the energy before anything is written.
 
 Writes into this folder:
 
-- kick_anchored_models.json: the NO2 baseline and one toy model of the
-  generator (T = 1, D = 4, B = 4 seed) in Angstrom and Kelvin;
+- kick_anchored_models.json: the NO2 model (d = 0.05589 sigma) and the
+  toy model D = 4, B = 3 (d = 1e-4 sigma) in Angstrom and Kelvin;
 - kick_anchored_pairs.csv: random pairs in every region of the kernel
-  (wall and bond well, barrier, outer well, plain LJ, the cut-off tail),
-  their energy and the forces on the four beads;
+  (the core, the bond well, the rise or barrier, the outer part of the
+  spline, plain LJ, the cut-off tail), their energy and the forces on
+  the four beads;
 - kick_anchored_systems.json: periodic boxes of rods, some of them
   bonded dimers and some across a box face, with the brute-force energy,
   bead forces and the molecular, Lennard-Jones ("core") and anchor
@@ -37,27 +48,20 @@ Writes into this folder:
 Run: python3 reference/kick_anchored_reference.py (NumPy only).
 """
 
+import bisect
+import csv
 import json
 import os
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+MODELS = os.path.join(HERE, "..", "models", "controlled_barrier")
 TW = 2.0 ** (1.0 / 6.0)
 SIGMA, EPSILON = 3.727, 262.17  # NO2, Angstrom and Kelvin
 MASS, HALF_LENGTH = 46.0055, 0.25 * SIGMA  # amu, Angstrom
 CUTOFF = 2.5  # sigma
-
-REDUCED = {
-    "no2_baseline": dict(d=0.02858, delta=28.1808, rb=0.64486, rh=0.74486, Eh=-0.7434),
-    "toy_T1_D4_B4": dict(
-        d=0.00011879494706776528,
-        delta=26.644910958747445,
-        rb=0.050005291627380835,
-        rh=0.765878765415982,
-        Eh=2.5019114833062224,
-    ),
-}
+R0, H, KNOTS = 0.15, 0.01, 97
 
 
 def u_lj(r):
@@ -70,72 +74,66 @@ def du_lj(r):
     return -24.0 * (2.0 * x * x - x) / r
 
 
-KAPPA_F = 4.0 * (156.0 * TW ** -14 - 42.0 * TW ** -8) / (4.0 * TW * TW)
+def no2_knots():
+    with open(os.path.join(MODELS, "NO2_Uaxis_knots.csv")) as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == KNOTS
+    return [(float(r["U"]), float(r["dU_dr"]), float(r["d2U_dr2"])) for r in rows]
 
 
-def quintic(x1, e1, c1, x2, e2, c2):
-    """Coefficients (ascending) in t = (x - x1)/(x2 - x1)."""
-    length = x2 - x1
-    de = e2 - e1
-    h1, h2 = 0.5 * c1 * length ** 2, 0.5 * c2 * length ** 2
-    return np.array([e1, 0.0, h1, 10 * de - 3 * h1 + h2, -15 * de + 3 * h1 - 2 * h2, 6 * de - h1 + h2])
-
-
-def eh_min(delta, rb, rh):
-    l1, l2 = rh * rh - rb * rb, TW * TW - rh * rh
-
-    def bound(eh):
-        kb = 10 * abs(eh + delta) / l1 ** 2
-        kh = min(4 / 9 * KAPPA_F, kb)
-        q0, q2 = kh * l2 * l2, KAPPA_F * l2 * l2
-        return (0.75 * (q0 + q2) - np.sqrt(q0 * q2)) / 15 - 1
-
-    e = bound(0.0)
-    if 10 * abs(e + delta) / l1 ** 2 >= 4 / 9 * KAPPA_F:
-        return e
-    lo, hi = -1.0, 50.0
-    for _ in range(200):
-        m = 0.5 * (lo + hi)
-        if m - bound(m) > 0:
-            hi = m
-        else:
-            lo = m
-    return hi
+def toy_knots(depth, barrier):
+    with open(os.path.join(MODELS, "toy_models_D1-10_B1-10.csv")) as f:
+        for row in csv.reader(f):
+            if row[0] == "D":
+                continue
+            x = [float(v) for v in row]
+            if x[0] == depth and x[1] == barrier:
+                knots = [tuple(x[5 + 3 * k: 8 + 3 * k]) for k in range(KNOTS)]
+                return knots, tuple(x[2:5])
+    raise KeyError((depth, barrier))
 
 
 class Axis:
     """U_axis in reduced units with its derivative in r."""
 
-    def __init__(self, delta, rb, rh, Eh, **_):
-        assert Eh > eh_min(delta, rb, rh), "E_h below the KickQuintic bound"
-        self.x1, self.x2, self.x3 = rb * rb, rh * rh, TW * TW
-        l1 = self.x2 - self.x1
-        self.kb = 10 * abs(Eh + delta) / l1 ** 2
-        self.kh = min(4 / 9 * KAPPA_F, self.kb)
-        self.wall = self.kb * self.x1 ** 2 / 18
-        self.delta = delta
-        self.q1 = np.polynomial.Polynomial(quintic(self.x1, -delta, self.kb, self.x2, Eh, -self.kh))
-        self.q2 = np.polynomial.Polynomial(quintic(self.x2, Eh, -self.kh, self.x3, -1.0, KAPPA_F))
+    def __init__(self, knots, core=None):
+        closing = (-1.0, 0.0, 72.0 * 2.0 ** (-1.0 / 3.0))
+        self.r = [R0 + H * k for k in range(KNOTS)] + [TW]
+        self.k = list(knots) + [closing]
+        u0, d0, c0 = knots[0]
+        self.p = -R0 * c0 / d0 - 1.0
+        self.a = -R0 * d0 / self.p
+        self.e0 = u0
+        assert d0 < 0 and self.p > 0
+        if core is not None:  # the table's own core columns
+            assert np.allclose(core, (self.e0, self.a, self.p), rtol=1e-9), (core, self.e0, self.a, self.p)
 
     def __call__(self, r):
-        x = r * r
-        if x >= self.x3:
+        if r >= TW:
             return u_lj(r), du_lj(r)
-        if x <= self.x1:
-            y = (self.x1 / x) ** 3
-            return -self.delta + self.wall * (y - 1) ** 2, -12 * self.wall * (y - 1) * y / r
-        q, x0, x_end = (self.q1, self.x1, self.x2) if x < self.x2 else (self.q2, self.x2, self.x3)
-        t = (x - x0) / (x_end - x0)
-        return q(t), q.deriv()(t) * 2 * r / (x_end - x0)
+        if r < R0:
+            y = (R0 / r) ** self.p
+            return self.e0 + self.a * (y - 1.0), -self.a * self.p * y / r
+        i = bisect.bisect_right(self.r, r) - 1
+        r_lo, r_hi = self.r[i], self.r[i + 1]
+        h = r_hi - r_lo
+        (u0, d0, s0), (u1, d1, s1) = self.k[i], self.k[i + 1]
+        c = [u0, u0 + h * d0 / 5, u0 + 2 * h * d0 / 5 + h * h * s0 / 20,
+             u1 - 2 * h * d1 / 5 + h * h * s1 / 20, u1 - h * d1 / 5, u1]
+        t = (r - r_lo) / h
+        binom5, binom4 = [1, 5, 10, 10, 5, 1], [1, 4, 6, 4, 1]
+        u = sum(binom5[j] * t ** j * (1 - t) ** (5 - j) * c[j] for j in range(6))
+        du = 5 * sum(binom4[j] * t ** j * (1 - t) ** (4 - j) * (c[j + 1] - c[j]) for j in range(5))
+        return u, du / h
 
 
 class Model:
     """The pair energy and bead forces of one model in Angstrom and Kelvin."""
 
-    def __init__(self, reduced):
-        self.axis = Axis(**reduced)
-        self.d = reduced["d"]  # sigma
-        self.lam_a = 0.5 * (1 + reduced["d"] * SIGMA / HALF_LENGTH)
+    def __init__(self, axis, d):
+        self.axis = axis
+        self.d = d  # sigma
+        self.lam_a = 0.5 * (1 + d * SIGMA / HALF_LENGTH)
         self.u_c, self.du_c = u_lj(CUTOFF), du_lj(CUTOFF)
 
     def w(self, s):
@@ -216,12 +214,18 @@ def beads(c, e):
     return c + HALF_LENGTH * e, c - HALF_LENGTH * e
 
 
+# (region, R_lo, R_hi in sigma, the spread of the orientations about
+# facing anchors or None for random ones)
 REGIONS = {
-    "no2_baseline": [("wall", 0.55, 0.64, 0.05), ("well", 0.62, 0.70, 0.08), ("barrier", 0.70, 0.80, 0.3),
-                     ("outer", 0.80, 1.12, None), ("lj", 1.13, 2.0, None), ("tail", 2.0, 2.5, None)],
-    "toy_T1_D4_B4": [("well", 0.30, 0.55, 0.01), ("barrier", 0.55, 0.85, 0.02), ("outer", 0.85, 1.12, None),
-                     ("lj", 1.13, 2.0, None), ("tail", 2.0, 2.5, None)],
+    "no2": [("core", 0.11, 0.14, 0.01), ("well", 0.56, 0.68, 0.05), ("rise", 0.68, 0.95, 0.3),
+            ("outer", 0.95, 1.12, None), ("lj", 1.13, 2.0, None), ("tail", 2.0, 2.5, None)],
+    "toy_D4_B3": [("core", 0.11, 0.14, 0.01), ("well", 0.25, 0.55, 0.01), ("rise", 0.55, 0.95, 0.02),
+                  ("outer", 0.95, 1.12, None), ("lj", 1.13, 2.0, None), ("tail", 2.0, 2.5, None)],
 }
+
+# The on-axis bond minimum (sigma) of each model, for the dimers of the
+# boxes.
+BOND = {"no2": 0.6104, "toy_D4_B3": 0.36577}
 
 
 def write_pairs(models, rng):
@@ -262,14 +266,13 @@ def system(name, model, n, density, dimers, rng):
     step = edge / per
     sites = [(np.array([i, j, k]) + 0.5) * step for i in range(per) for j in range(per) for k in range(per)]
     rng.shuffle(sites)
-    reduced = REDUCED[name]
     centres, rods = [], []
-    spread = 0.03 if name == "no2_baseline" else 0.005
+    spread = 0.03 if name == "no2" else 0.005
     for m in range(n - dimers):
         c = sites[m] + rng.uniform(-0.1, 0.1, size=3) * step
         if m < dimers:  # a bonded pair about this lattice point
             u = random_unit(rng)
-            r_bond = SIGMA * max(reduced["rb"], 0.4)
+            r_bond = SIGMA * BOND[name]
             for sign in (-1, 1):
                 centres.append(c + sign * 0.5 * r_bond * u)
                 rods.append(2 * HALF_LENGTH * near(-sign * u, spread, rng))
@@ -313,8 +316,13 @@ def system(name, model, n, density, dimers, rng):
 
 
 def main():
-    rng = np.random.default_rng(20261207)
-    models = {name: Model(p) for name, p in REDUCED.items()}
+    rng = np.random.default_rng(20261208)
+    toy, core = toy_knots(4.0, 3.0)
+    spec = {
+        "no2": ("NO2", Axis(no2_knots()), 0.05589),
+        "toy_D4_B3": ("D=4,B=3", Axis(toy, core), 1e-4),
+    }
+    models = {name: Model(axis, d) for name, (_, axis, d) in spec.items()}
     out = {
         "units": "Angstrom, Kelvin, amu",
         "tail": "ShiftedForce",
@@ -322,25 +330,22 @@ def main():
         "half_length": HALF_LENGTH,
         "models": {
             name: {
+                "axis_model": axis_model,
                 "sigma": SIGMA,
                 "epsilon": EPSILON,
-                "anchor_offset": p["d"] * SIGMA,
-                "bond_depth": p["delta"] * EPSILON,
-                "bond_length": p["rb"] * SIGMA,
-                "barrier_length": p["rh"] * SIGMA,
-                "barrier_energy": p["Eh"] * EPSILON,
+                "anchor_offset": d * SIGMA,
                 "cutoff": CUTOFF * SIGMA,
             }
-            for name, p in REDUCED.items()
+            for name, (axis_model, _, d) in spec.items()
         },
     }
     with open(os.path.join(HERE, "kick_anchored_models.json"), "w") as f:
         json.dump(out, f, indent=1)
     count = write_pairs(models, rng)
     systems = [
-        system("no2_baseline", models["no2_baseline"], 64, 0.4, 10, rng),
-        system("no2_baseline", models["no2_baseline"], 125, 0.6, 20, rng),
-        system("toy_T1_D4_B4", models["toy_T1_D4_B4"], 64, 0.4, 10, rng),
+        system("no2", models["no2"], 64, 0.4, 10, rng),
+        system("no2", models["no2"], 125, 0.6, 20, rng),
+        system("toy_D4_B3", models["toy_D4_B3"], 64, 0.4, 10, rng),
     ]
     with open(os.path.join(HERE, "kick_anchored_systems.json"), "w") as f:
         json.dump({"systems": systems}, f)

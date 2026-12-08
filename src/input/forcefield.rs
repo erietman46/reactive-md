@@ -12,7 +12,7 @@
 //! | `LennardJones` | `Epsilon`, `Sigma`, `Cutoff` (optional: 1 K, 1 A, 2.5 A) |
 //! | `WangFrenkel`  | `Epsilon`, `Sigma`, `Cutoff` (as above; `Cutoff` > `Sigma`) |
 //! | `Morse`        | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta`, `Cutoff` (> `BondDistance`) |
-//! | `KickAnchored` | `Sigma`, `Epsilon`, `AnchorOffset`, `BondDepth`, `BondLength`, `BarrierLength`, `BarrierEnergy`, `Cutoff` (beyond `2^(1/6) Sigma`) |
+//! | `KickAnchored` | `Sigma`, `Epsilon`, `Cutoff` (beyond `2^(1/6) Sigma`), `AnchorOffset` (optional with `AxisModel`); next to `Parameters` the profile: `AxisModel` or `AxisKnots` |
 //!
 //! A parameter the potential does not take is an error. Units: energies
 //! in Kelvin, distances in Angstrom, `BondBeta` in 1/Angstrom.
@@ -21,17 +21,29 @@
 //! (`crate::potentials::kick_anchored`), and only theirs: its component
 //! needs `Sites`, and `Sites` need it ([`ForceFieldInput::to_anchor`]).
 //! `Sigma` and `Epsilon` are the Lennard-Jones pair of the rod centres,
-//! `AnchorOffset` the distance `d` of the anchor from the centre, and
-//! `BondDepth`, `BondLength`, `BarrierLength`, `BarrierEnergy` the
-//! on-axis KickQuintic double well (`delta`, `r_b`, `r_h`, `E_h`; `E_h`
-//! must exceed the bound `E_h^min`). The rod's half length `l` is
-//! `Sites.HalfLength` (mechanics only). Next to `Parameters`, the
+//! `AnchorOffset` the distance `d` in Angstrom of the anchor from the
+//! centre. The on-axis controlled-barrier double well `U_axis` is given
+//! next to `Parameters`, in reduced units (scaled by `Sigma` and
+//! `Epsilon`):
+//!
+//! - `"AxisModel": "NO2"` (Table A1 of the model description, `d =
+//!   0.05589 Sigma`) or `"AxisModel": "D=4,B=3"`, one of the 190 toy
+//!   models of the controlled-barrier generator (`D = 1, 1.5, ... 10`,
+//!   `B = 1 ... 10`, `d = 1e-4 Sigma`); `AnchorOffset` defaults to the
+//!   model's `d`;
+//! - `"AxisKnots": [[U, U', U''], ...]`: the 97 knots `r_k = (0.15 +
+//!   0.01 k) Sigma` of any other model (e.g. a generator export), with
+//!   `AnchorOffset` (and the generator's bond criterion `R_c = 0.78
+//!   Sigma`).
+//!
+//! The rod's half length `l` is `Sites.HalfLength` (mechanics only). The
 //! optional `Tail` (`ShiftedForce`, the default, `Shifted` or
 //! `Truncated`) treats the cut-off of the centre distance.
 
 use super::enums::PotentialKind;
 use crate::potentials::{
-    AnchorTail, ForceField, KickAnchored, KickAnchoredParams, Morse, WangFrenkel,
+    AXIS_KNOTS, AnchorTail, AxisProfile, ForceField, KickAnchored, KickAnchoredParams, Morse,
+    TOY_BOND_CUTOFF, WangFrenkel,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +60,14 @@ pub struct ForceFieldInput {
     /// `ShiftedForce`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<AnchorTail>,
+    /// KickAnchored: the tabulated on-axis profile, `NO2` or
+    /// `D=<D>,B=<B>` (a toy model of the controlled-barrier generator).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_model: Option<String>,
+    /// KickAnchored: the 97 knots `[U, U', U'']` (reduced units) of
+    /// another on-axis profile at `r_k = (0.15 + 0.01 k) Sigma`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_knots: Option<Vec<[f64; 3]>>,
 }
 
 impl Default for ForceFieldInput {
@@ -57,6 +77,8 @@ impl Default for ForceFieldInput {
             potential: PotentialKind::LennardJones,
             parameters: Parameters::default(),
             tail: None,
+            axis_model: None,
+            axis_knots: None,
         }
     }
 }
@@ -78,10 +100,6 @@ pub struct Parameters {
     /// Morse: the position of the minimum in Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_distance: Option<f64>,
-    /// KickAnchored: the depth `delta` in Kelvin of the on-axis bond
-    /// minimum.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bond_depth: Option<f64>,
     /// Morse: the width in 1/Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_beta: Option<f64>,
@@ -89,31 +107,18 @@ pub struct Parameters {
     /// the rod centre.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_offset: Option<f64>,
-    /// KickAnchored: the on-axis bond minimum `r_b` in Angstrom.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bond_length: Option<f64>,
-    /// KickAnchored: the on-axis barrier node `r_h` in Angstrom.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub barrier_length: Option<f64>,
-    /// KickAnchored: the energy `E_h` in Kelvin of the barrier node.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub barrier_energy: Option<f64>,
 }
 
 impl Parameters {
     /// The parameters by input name.
-    fn named(&self) -> [(&'static str, Option<f64>); 10] {
+    fn named(&self) -> [(&'static str, Option<f64>); 6] {
         [
             ("Epsilon", self.epsilon),
             ("Sigma", self.sigma),
             ("Cutoff", self.cutoff),
             ("BondDistance", self.bond_distance),
-            ("BondDepth", self.bond_depth),
             ("BondBeta", self.bond_beta),
             ("AnchorOffset", self.anchor_offset),
-            ("BondLength", self.bond_length),
-            ("BarrierLength", self.barrier_length),
-            ("BarrierEnergy", self.barrier_energy),
         ]
     }
 }
@@ -154,16 +159,7 @@ impl ForceFieldInput {
                 &["Epsilon", "Sigma", "Cutoff"]
             }
             PotentialKind::Morse => &["Epsilon", "BondDistance", "BondBeta", "Cutoff"],
-            PotentialKind::KickAnchored => &[
-                "Sigma",
-                "Epsilon",
-                "AnchorOffset",
-                "BondDepth",
-                "BondLength",
-                "BarrierLength",
-                "BarrierEnergy",
-                "Cutoff",
-            ],
+            PotentialKind::KickAnchored => &["Sigma", "Epsilon", "AnchorOffset", "Cutoff"],
         }
     }
 
@@ -171,11 +167,18 @@ impl ForceFieldInput {
     /// `Tail` only for KickAnchored, only the parameters of the potential, each
     /// a finite number.
     fn check_given(&self) -> Result<(), String> {
-        if self.tail.is_some() && self.potential != PotentialKind::KickAnchored {
-            return Err(format!(
-                "Error ForceField !!! {} is no KickAnchored potential and does not take Tail",
-                self.potential
-            ));
+        let anchored = self.potential == PotentialKind::KickAnchored;
+        for (name, given) in [
+            ("Tail", self.tail.is_some()),
+            ("AxisModel", self.axis_model.is_some()),
+            ("AxisKnots", self.axis_knots.is_some()),
+        ] {
+            if given && !anchored {
+                return Err(format!(
+                    "Error ForceField !!! {} is no KickAnchored potential and does not take {name}",
+                    self.potential
+                ));
+            }
         }
         for (name, value) in self.parameters.named() {
             if value.is_some() && !self.accepted().contains(&name) {
@@ -257,11 +260,11 @@ impl ForceFieldInput {
     /// # Errors
     ///
     /// `Error ForceField !!! ...`: another potential, a parameter
-    /// KickAnchored does not take, a missing one, a non-finite value or a
-    /// non-positive `Sigma`, `Epsilon`, `AnchorOffset`, `BondDepth` or
-    /// `BondLength`; `Error KickAnchored !!! ...` for the checks of
-    /// `KickAnchored::new` (the order of the nodes, the KickQuintic bound
-    /// of `BarrierEnergy`, a `Cutoff` beyond `2^(1/6) Sigma`).
+    /// KickAnchored does not take, a missing one, a non-finite value, a
+    /// non-positive `Sigma` or `Epsilon`; neither or both of `AxisModel`
+    /// and `AxisKnots`, an unknown `AxisModel`, `AxisKnots` without 97
+    /// knots or without `AnchorOffset`; `Error KickAnchored !!! ...` for
+    /// the checks of `KickAnchored::new`.
     pub fn to_anchor(&self) -> Result<KickAnchored, String> {
         if self.potential != PotentialKind::KickAnchored {
             return Err(format!(
@@ -271,25 +274,44 @@ impl ForceFieldInput {
         }
         self.check_given()?;
         let p = &self.parameters;
-        let params = KickAnchoredParams {
-            sigma: self.required("Sigma", p.sigma)?,
-            epsilon: self.required("Epsilon", p.epsilon)?,
-            anchor_offset: self.required("AnchorOffset", p.anchor_offset)?,
-            bond_depth: self.required("BondDepth", p.bond_depth)?,
-            bond_length: self.required("BondLength", p.bond_length)?,
-            barrier_length: self.required("BarrierLength", p.barrier_length)?,
-            barrier_energy: self.required("BarrierEnergy", p.barrier_energy)?,
-            cutoff: self.required("Cutoff", p.cutoff)?,
-            tail: self.tail.unwrap_or_default(),
+        let sigma = self.required("Sigma", p.sigma)?;
+        let epsilon = self.required("Epsilon", p.epsilon)?;
+        let cutoff = self.required("Cutoff", p.cutoff)?;
+        check_positive(&[("Sigma", sigma), ("Epsilon", epsilon)])?;
+        let (axis, default_offset, bond_cutoff) = match (&self.axis_model, &self.axis_knots) {
+            (Some(name), None) => {
+                let (axis, d, rc) = AxisProfile::named(name)?;
+                (axis, Some(d * sigma), rc)
+            }
+            (None, Some(knots)) => {
+                let knots: [[f64; 3]; AXIS_KNOTS] = knots.as_slice().try_into().map_err(|_| {
+                    format!(
+                        "Error ForceField !!! AxisKnots needs {AXIS_KNOTS} knots [U, U', U''] at r = (0.15 + 0.01 k) Sigma, not {}",
+                        knots.len()
+                    )
+                })?;
+                (AxisProfile { knots }, None, TOY_BOND_CUTOFF)
+            }
+            _ => {
+                return Err(
+                    "Error ForceField !!! KickAnchored needs exactly one of AxisModel (NO2 or D=<D>,B=<B>) and AxisKnots"
+                        .to_string(),
+                );
+            }
         };
-        check_positive(&[
-            ("Sigma", params.sigma),
-            ("Epsilon", params.epsilon),
-            ("AnchorOffset", params.anchor_offset),
-            ("BondDepth", params.bond_depth),
-            ("BondLength", params.bond_length),
-        ])?;
-        KickAnchored::new(params)
+        let anchor_offset = match (p.anchor_offset, default_offset) {
+            (Some(d), _) | (None, Some(d)) => d,
+            (None, None) => self.required("AnchorOffset", None)?,
+        };
+        KickAnchored::new(KickAnchoredParams {
+            sigma,
+            epsilon,
+            anchor_offset,
+            axis,
+            bond_cutoff: bond_cutoff * sigma,
+            cutoff,
+            tail: self.tail.unwrap_or_default(),
+        })
     }
 
     /// This input with every optional parameter filled in from `ff` (its
@@ -348,8 +370,8 @@ mod tests {
     fn wrong_missing_and_bad_parameters_are_rejected() {
         let error = |json: &str| parse(json).to_force_field().unwrap_err();
         assert!(
-            error(r#"{ "Potential": "LennardJones", "Parameters": { "BondDepth": 1.0 } }"#)
-                .contains("does not take the parameter BondDepth")
+            error(r#"{ "Potential": "LennardJones", "Parameters": { "AnchorOffset": 1.0 } }"#)
+                .contains("does not take the parameter AnchorOffset")
         );
         assert!(
             error(r#"{ "Potential": "LennardJones", "Parameters": { "Sigma": -1.0 } }"#)
@@ -369,6 +391,10 @@ mod tests {
             error(r#"{ "Potential": "LennardJones", "Tail": "Shifted" }"#)
                 .contains("LennardJones is no KickAnchored potential and does not take Tail")
         );
+        assert!(
+            error(r#"{ "Potential": "LennardJones", "AxisModel": "NO2" }"#)
+                .contains("LennardJones is no KickAnchored potential and does not take AxisModel")
+        );
         // Unknown names and potentials fail when the file is read.
         assert!(
             serde_json::from_str::<ForceFieldInput>(
@@ -378,6 +404,53 @@ mod tests {
         );
         assert!(
             serde_json::from_str::<ForceFieldInput>(r#"{ "Potential": "Buckingham" }"#).is_err()
+        );
+    }
+
+    #[test]
+    fn kick_anchored_takes_a_tabulated_model_or_its_knots() {
+        let anchor = |json: &str| parse(json).to_anchor();
+        let no2 = anchor(
+            r#"{ "Potential": "KickAnchored", "AxisModel": "NO2", "Parameters": { "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 } }"#,
+        )
+        .unwrap();
+        assert_eq!(no2.params().axis, AxisProfile::no2());
+        assert!((no2.anchor_offset() - 0.05589 * 3.727).abs() < 1e-12);
+        let toy = anchor(
+            r#"{ "Potential": "KickAnchored", "AxisModel": "D=4,B=3", "Parameters": { "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175, "AnchorOffset": 0.001 } }"#,
+        )
+        .unwrap();
+        assert_eq!(toy.params().axis, AxisProfile::toy(4.0, 3.0).unwrap());
+        assert_eq!(toy.anchor_offset(), 0.001);
+        let knots = serde_json::to_string(&AxisProfile::no2().knots.to_vec()).unwrap();
+        let custom = anchor(&format!(
+            r#"{{ "Potential": "KickAnchored", "AxisKnots": {knots}, "Parameters": {{ "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175, "AnchorOffset": 0.2083 }} }}"#
+        ))
+        .unwrap();
+        assert_eq!(custom.params().axis, AxisProfile::no2());
+        let error = |json: &str| anchor(json).unwrap_err();
+        let base = r#""Parameters": { "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 }"#;
+        assert!(
+            error(&format!(r#"{{ "Potential": "KickAnchored", {base} }}"#))
+                .contains("exactly one of AxisModel")
+        );
+        assert!(
+            error(&format!(
+                r#"{{ "Potential": "KickAnchored", "AxisModel": "D=4.2,B=3", {base} }}"#
+            ))
+            .contains("No tabulated toy model")
+        );
+        assert!(
+            error(&format!(
+                r#"{{ "Potential": "KickAnchored", "AxisKnots": [[1.0, -1.0, 1.0]], {base} }}"#
+            ))
+            .contains("AxisKnots needs 97 knots")
+        );
+        assert!(
+            error(&format!(
+                r#"{{ "Potential": "KickAnchored", "AxisKnots": {knots}, {base} }}"#
+            ))
+            .contains("needs the parameter AnchorOffset")
         );
     }
 }

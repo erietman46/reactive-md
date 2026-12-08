@@ -36,7 +36,6 @@ pub use simulation_box::{displacement, distance, distance2};
 pub(crate) use simulation_box::{drift_lattice, from_lattice, lattice_spacing, to_lattice};
 
 use crate::moves::TrialMove;
-use crate::moves::hybrid_mc::TrajectoryLength;
 use crate::neighbors::{VerletList, WalkLevel};
 use crate::potentials::{PairRef, PairTable};
 
@@ -49,8 +48,7 @@ pub struct System {
     pub box_: SimulationBox,
     /// The particles, with their forces (refreshed by
     /// [`System::compute_forces`](crate::energy::forces) once per time
-    /// step of molecular dynamics and of the hybrid move; none in a
-    /// Monte Carlo run without hybrid moves).
+    /// step of molecular dynamics; none in a Monte Carlo run).
     pub particles: ParticleStore,
     /// The pair kernel of every pair of species.
     pub pair_potentials: PairTable,
@@ -68,20 +66,13 @@ pub struct System {
     /// total energy plus this is what the dynamics conserves
     /// ([`System::conserved_energy`]).
     pub thermostat_removed: f64,
-    /// The largest per-axis drift of one time step of the hybrid move
-    /// seen so far: part of the delta the neighbor-list skin is built
-    /// for ([`System::list_delta`]). It only grows between hybrid
-    /// time-step adjustments, so the skin policy stays put between
-    /// rebuilds. A molecular dynamics run keeps its fixed skin instead
-    /// ([`System::md_skin`]).
-    pub hybrid_drift: f64,
     /// The neighbor-list skin in Angstrom the input sets
     /// (`NeighborList.Skin`): the lower bound of the skin of a
     /// MonteCarlo run (see [`System::verlet_policy`]); `None`: the
     /// policy's own.
     pub neighbor_skin: Option<f64>,
     /// The neighbor-list skin in Angstrom of a molecular dynamics run
-    /// (`None`: MonteCarlo, the hybrid move included). It sets the list
+    /// (`None`: MonteCarlo). It sets the list
     /// policy ([`System::verlet_policy`]) and the time steps track the
     /// net displacements since the rebuild.
     pub md_skin: Option<f64>,
@@ -92,14 +83,6 @@ pub struct System {
     pub translation: TrialMove,
     /// The regrow of a particle anywhere in this box (no step).
     pub regrow: TrialMove,
-    /// The hybrid Monte Carlo/molecular dynamics move of this box: the
-    /// weight in the selection, the time step in fs in `max_step`
-    /// (adjusted towards 65% acceptance in the equilibration cycles),
-    /// and its acceptance counts.
-    pub hybrid_mc: TrialMove,
-    /// The number of time steps of a trial of the hybrid move (fixed,
-    /// or drawn uniformly from `1..=maximum`).
-    pub hybrid_mc_length: TrajectoryLength,
     /// The volume change of this box (NPT): the weight, the maximum
     /// change in Angstrom^3 and the acceptance counts.
     pub volume_change: TrialMove,
@@ -127,14 +110,11 @@ impl System {
             etotal: 0.0,
             vtotal: 0.0,
             thermostat_removed: 0.0,
-            hybrid_drift: 0.0,
             neighbor_skin: None,
             md_skin: None,
             external_pressure: 0.0,
             translation: TrialMove::new(1.0, 0.5),
             regrow: TrialMove::new(0.0, 0.0),
-            hybrid_mc: TrialMove::new(0.0, 0.0),
-            hybrid_mc_length: TrajectoryLength::NONE,
             volume_change: TrialMove::new(0.0, 0.0),
         }
     }

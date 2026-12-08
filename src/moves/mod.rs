@@ -9,7 +9,6 @@
 //! |---------------------|---------------|--------------------------|------------------|
 //! | translation         | one box       | `translation.rs`         | `move.f`         |
 //! | regrow              | one box       | `regrow.rs`              | -                |
-//! | hybrid MC           | one box       | `hybrid_mc.rs`            | - (RASPA3 `hybridmc`) |
 //! | volume change       | one box (NPT) | `volume_change.rs`       | `volume_npt.f`   |
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
@@ -24,16 +23,13 @@
 //! in the `Ensemble`. The step adjustment towards 50% acceptance is
 //! [`TrialMove::adjust`], driven by `Ensemble::adjust_steps`; the cap of
 //! each step (`adjust_<move>`) lives in the file of its move. The
-//! hybrid MC move adjusts its time step (its `TrialMove` `max_step`)
-//! towards 65% acceptance instead. The Metropolis test is `accept.rs`
-//! (`accept.f`).
+//! Metropolis test is `accept.rs` (`accept.f`).
 
 use crate::system::Ensemble;
 
 pub mod accept;
 pub mod gibbs_swap;
 pub mod gibbs_volume_change;
-pub mod hybrid_mc;
 pub mod molecule_mc;
 pub mod regrow;
 pub mod translation;
@@ -46,8 +42,8 @@ pub const MIN_TRIALS: u64 = 5000;
 /// One trial move: its weight in the move selection, its maximum step
 /// and its acceptance counts. The step depends on the move: the
 /// displacement per axis in Angstrom (translation), the volume change
-/// in Angstrom^3 (volume and Gibbs volume changes) and the time step in
-/// fs (hybrid MC). The regrow and the swaps have no step (0).
+/// in Angstrom^3 (volume and Gibbs volume changes). The regrow and the
+/// swaps have no step (0).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrialMove {
     /// The relative weight in the move selection (0: off).
@@ -152,8 +148,6 @@ pub enum Move {
     /// A particle of any box regrown anywhere in its box (weighted by
     /// the boxes' probabilities).
     Regrow,
-    /// The hybrid Monte Carlo/molecular dynamics move of one box.
-    HybridMc(usize),
     /// The volume change of one box (NPT).
     VolumeChange(usize),
     /// The volume exchange between the two boxes (Gibbs).
@@ -164,16 +158,14 @@ pub enum Move {
 
 impl Ensemble {
     /// Every move with its weight, in the selection order of `mc.f`:
-    /// the volume changes, the hybrid MC moves, the Gibbs volume change,
-    /// the Gibbs swap, the translations, the regrows.
+    /// the volume changes, the Gibbs volume change, the Gibbs swap, the
+    /// translations, the regrows.
     fn moves(&self) -> impl Iterator<Item = (Move, f64)> + '_ {
         let n = self.nbox();
         let volume = (0..n).map(|b| (Move::VolumeChange(b), self.systems[b].volume_change.weight));
-        let hybrid = (0..n).map(|b| (Move::HybridMc(b), self.systems[b].hybrid_mc.weight));
         let translation: f64 = self.systems.iter().map(|s| s.translation.weight).sum();
         let regrow: f64 = self.systems.iter().map(|s| s.regrow.weight).sum();
         volume
-            .chain(hybrid)
             .chain([
                 (Move::GibbsVolumeChange, self.gibbs_volume_change.weight),
                 (Move::GibbsSwap, self.gibbs_swap.weight),
@@ -205,7 +197,6 @@ impl Ensemble {
         match mv {
             Move::Translation => self.translation(),
             Move::Regrow => self.regrow(),
-            Move::HybridMc(b) => self.hybrid_mc(b),
             Move::VolumeChange(b) => self.volume_change(b),
             Move::GibbsVolumeChange => self.gibbs_volume_change(),
             Move::GibbsSwap => self.gibbs_swap(),
@@ -216,7 +207,6 @@ impl Ensemble {
     /// equilibration cycle), each move with the rule of its own file.
     pub fn adjust_steps(&mut self) {
         self.adjust_translation();
-        self.adjust_hybrid_mc();
         self.adjust_volume_change();
         self.adjust_gibbs_volume_change();
     }
@@ -226,7 +216,6 @@ impl Ensemble {
         for sys in &mut self.systems {
             sys.translation.reset_counts();
             sys.regrow.reset_counts();
-            sys.hybrid_mc.reset_counts();
             sys.volume_change.reset_counts();
         }
         self.gibbs_volume_change.reset_counts();
@@ -310,7 +299,7 @@ mod tests {
         let mut ens = ensemble(&[lj()], &[&[4], &[4]], 10.0, 1.0, 5);
         ens.systems[0].translation.weight = 1.0;
         ens.systems[1].translation.weight = 1.0;
-        ens.systems[0].hybrid_mc.weight = 0.5;
+        ens.systems[0].volume_change.weight = 0.5;
         ens.gibbs_volume_change.weight = 0.5;
         ens.gibbs_swap.weight = 0.5;
         ens.systems[1].regrow.weight = 0.5;
@@ -318,11 +307,11 @@ mod tests {
         for _ in 0..30_000 {
             match ens.select_move().unwrap() {
                 Move::GibbsVolumeChange => counts[0] += 1,
-                Move::HybridMc(0) => counts[3] += 1,
+                Move::VolumeChange(0) => counts[3] += 1,
                 Move::GibbsSwap => counts[1] += 1,
                 Move::Translation => counts[2] += 1,
                 Move::Regrow => counts[4] += 1,
-                other @ (Move::VolumeChange(_) | Move::HybridMc(1..)) => {
+                other @ Move::VolumeChange(1..) => {
                     panic!("{other:?} has no weight")
                 }
             }

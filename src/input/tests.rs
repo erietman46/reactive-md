@@ -487,26 +487,6 @@ fn every_check_names_its_key() {
             r#"{ "Output": { "Trajectory": { "File": "movie.h5" } } }"#,
             "is the HDF5 output of a run; only RestartFile reads one",
         ),
-        (
-            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 0.0, "MaximumSteps": 5 } } ] }"#,
-            "Error HybridMC.TimeStep !!! Must be positive",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "MaximumSteps": 0 } } ] }"#,
-            "Error HybridMC.MaximumSteps !!! Must be at least 1",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMC": { "Probability": -0.5, "TimeStep": 1.0, "MaximumSteps": 5 } } ] }"#,
-            "Error HybridMC.Probability !!!",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "FixedSteps": 0 } } ] }"#,
-            "Error HybridMC.FixedSteps !!! Must be at least 1",
-        ),
-        (
-            r#"{ "Systems": [ { "HybridMC": { "TimeStep": 1.0, "FixedSteps": 100, "MaximumSteps": 5 } } ] }"#,
-            "Error HybridMC !!! MaximumSteps or FixedSteps, not both",
-        ),
     ] {
         expect_error(&nvt_with(extra), needle);
     }
@@ -527,8 +507,7 @@ fn every_check_names_its_key() {
     settings(&nvt_with(
         r#"{ "Ensemble": "NPT", "Systems": [ { "Translation": { "MaximumDisplacement": 2.5 }, "VolumeChange": { "MaximumChange": 204.8 } } ] }"#,
     ));
-    // A block without its required step does not parse (a HybridMC
-    // block without a length runs the fixed 100 steps).
+    // A block without its required step does not parse.
     let missing = NVT.replace(r#"{ "MaximumDisplacement": 0.5 }"#, "{}");
     assert!(
         serde_json::from_str::<SimulationInput>(&missing).is_err(),
@@ -942,52 +921,12 @@ fn the_regrow_runs_when_its_block_is_present() {
 }
 
 #[test]
-fn the_hybrid_move_runs_when_its_block_is_present() {
-    let record: serde_json::Value = serde_json::from_str(&settings(NVT).input.record(1)).unwrap();
-    assert!(record["Systems"][0].get("HybridMC").is_none());
-    let hybrid = r#"{ "Systems": [ { "HybridMC": { "Probability": 0.5, "TimeStep": 2.0, "MaximumSteps": 5 } } ] }"#;
-    let s = settings(&nvt_with(hybrid));
-    let record: serde_json::Value = serde_json::from_str(&s.input.record(2)).unwrap();
-    assert_eq!(
-        record["Systems"][0]["HybridMC"],
-        serde_json::json!({ "Probability": 0.5, "TimeStep": 2.0, "MaximumSteps": 5 })
+fn the_hybrid_move_is_gone() {
+    // HybridMC was removed: its block no longer parses.
+    let hybrid = nvt_with(
+        r#"{ "Systems": [ { "HybridMC": { "Probability": 0.5, "TimeStep": 2.0, "MaximumSteps": 5 } } ] }"#,
     );
-    // The record is a valid input that reproduces the run.
-    serde_json::from_value::<SimulationInput>(record)
-        .unwrap()
-        .into_settings()
-        .unwrap();
-    // Molecular dynamics runs no hybrid move.
-    expect_error(
-        &md_with(hybrid),
-        "Error HybridMC !!! Molecular dynamics runs no trial moves",
-    );
-}
-
-#[test]
-fn the_hybrid_trajectory_is_fixed_or_drawn_up_to_a_maximum() {
-    use crate::moves::hybrid_mc::TrajectoryLength;
-    let length = |block: &str| {
-        let input = nvt_with(&format!(
-            r#"{{ "Systems": [ {{ "HybridMC": {block} }} ] }}"#
-        ));
-        settings(&input).input.systems[0]
-            .hybrid_mc
-            .unwrap()
-            .length()
-    };
-    assert_eq!(
-        length(r#"{ "TimeStep": 1.0, "MaximumSteps": 5 }"#),
-        TrajectoryLength::UpTo(5)
-    );
-    assert_eq!(
-        length(r#"{ "TimeStep": 1.0, "FixedSteps": 30 }"#),
-        TrajectoryLength::Fixed(30)
-    );
-    assert_eq!(
-        length(r#"{ "TimeStep": 1.0 }"#),
-        TrajectoryLength::Fixed(100)
-    );
+    assert!(serde_json::from_str::<SimulationInput>(&hybrid).is_err());
 }
 
 #[test]
@@ -1166,12 +1105,11 @@ fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
 /// The rigid NO2 rod: `HalfLength` 0.25 x 3.727 A.
 const NO2_SITES: &str = r#"{ "HalfLength": 0.93175 }"#;
 
-/// The NO2 baseline of the KickAnchored potential in Angstrom and Kelvin
-/// (`KickAnchoredParams::no2_baseline`).
-const NO2_ANCHOR: &str = r#"{ "Potential": "KickAnchored", "Parameters": {
-    "Sigma": 3.727, "Epsilon": 262.17, "AnchorOffset": 0.10651766, "BondDepth": 7388.160336,
-    "BondLength": 2.40339322, "BarrierLength": 2.77609322, "BarrierEnergy": -194.897178,
-    "Cutoff": 9.3175 } }"#;
+/// The NO2 controlled-barrier model of the KickAnchored potential in
+/// Angstrom and Kelvin (`KickAnchoredParams::no2_baseline`): the anchor
+/// offset defaults to 0.05589 sigma.
+const NO2_ANCHOR: &str = r#"{ "Potential": "KickAnchored", "AxisModel": "NO2", "Parameters": {
+    "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 } }"#;
 
 /// `base` with its component made a rigid NO2 molecule of 46.0055 amu
 /// with `sites` (a JSON object) and the [`NO2_ANCHOR`] potential in a
@@ -1194,24 +1132,13 @@ fn rigid_molecules_take_their_sites_and_split_the_mass() {
     // Half the Mass on each bead, 2 HalfLength apart.
     assert_eq!(model.rod_length, 2.0 * 0.93175);
     assert_eq!(model.bead_mass, 23.00275);
-    assert_eq!(molecules.potential.anchor_offset(), 0.106_517_66);
+    assert!((molecules.potential.anchor_offset() - 0.05589 * 3.727).abs() < 1e-12);
+    assert!((molecules.potential.bond_cutoff() - 0.86 * 3.727).abs() < 1e-12);
     assert_eq!(molecules.potential.cutoff(), 9.3175);
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(record["Components"][0]["Sites"]["HalfLength"], 0.93175);
     // Point particles have none.
     assert_eq!(settings(MD).molecules, None);
-}
-
-#[test]
-fn rigid_molecules_run_the_hybrid_move() {
-    let hybrid = r#"{ "Systems": [ { "HybridMC": { "Probability": 0.01, "TimeStep": 2.0, "FixedSteps": 50 } } ] }"#;
-    let s = settings(&no2_with(NVT, NO2_SITES, hybrid));
-    assert!(s.molecules.is_some());
-    let h = s.input.systems[0].hybrid_mc.unwrap();
-    assert_eq!(
-        h.length(),
-        crate::moves::hybrid_mc::TrajectoryLength::Fixed(50)
-    );
 }
 
 #[test]
@@ -1282,7 +1209,7 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
         ),
         (
             no2_with(MD, r#"{ "HalfLength": 0.1 }"#, "{}"),
-            "Error Sites.HalfLength !!! The AnchorOffset 0.10651766 A must lie inside the rod"
+            "Error Sites.HalfLength !!! The AnchorOffset 0.20830203 A must lie inside the rod"
                 .to_string(),
         ),
     ] {
@@ -1301,11 +1228,11 @@ fn rigid_molecules_run_monte_carlo_with_their_moves() {
     let rotation = system.rotation.unwrap();
     assert_eq!((rotation.probability, rotation.maximum_angle), (1.0, 0.3));
     assert_eq!(system.reorientation.unwrap().probability, 0.25);
-    // The record names the bonded radius (0.73 sigma) and the
+    // The record names the bonded radius (R_c = 0.86 sigma) and the
     // concentration the run uses.
     let avbmc = system.avbmc.unwrap();
     assert_eq!((avbmc.in_probability, avbmc.out_probability), (0.5, 1.0));
-    assert!((avbmc.bonded_radius.unwrap() - 0.73 * 3.727).abs() < 1e-12);
+    assert!((avbmc.bonded_radius.unwrap() - 0.86 * 3.727).abs() < 1e-12);
     assert_eq!(avbmc.concentration, Some(100.0));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(record["Systems"][0]["AVBMC"]["Concentration"], 100.0);
@@ -1377,21 +1304,18 @@ fn rigid_molecules_need_a_valid_anchor_potential() {
             anchor(r#"{ "Potential": "LennardJones" }"#),
             "Error ForceField !!! Rigid molecules (Sites) need the KickAnchored potential, not LennardJones",
         ),
+        (anchor(r#"{ "Parameters": { "Sigma": null } }"#), "Sigma"),
         (
-            anchor(r#"{ "Parameters": { "BondDepth": null } }"#),
-            "BondDepth",
+            anchor(r#"{ "AxisModel": "D=4,B=11" }"#),
+            "Error KickAnchored !!! No tabulated toy model D = 4, B = 11",
         ),
         (
-            anchor(r#"{ "Parameters": { "BondLength": -1.0 } }"#),
-            "BondLength",
+            anchor(r#"{ "AxisModel": "Argon" }"#),
+            "Error KickAnchored !!! Unknown AxisModel",
         ),
         (
-            anchor(r#"{ "Parameters": { "BarrierLength": 2.0 } }"#),
-            "Error KickAnchored !!! Need bond_length < barrier_length",
-        ),
-        (
-            anchor(r#"{ "Parameters": { "BarrierEnergy": -1000.0 } }"#),
-            "Error KickAnchored !!! The barrier_energy -1000 must exceed the KickQuintic bound",
+            anchor(r#"{ "Parameters": { "AnchorOffset": 2.5 } }"#),
+            "Error KickAnchored !!! Twice the anchor_offset 2.5 must lie below",
         ),
         (
             anchor(r#"{ "Parameters": { "Cutoff": 4.0 } }"#),
@@ -1455,10 +1379,10 @@ fn clusters_take_their_defaults() {
     assert!(!clusters.time_correlations());
     // The NO2 bond cut-off lies beyond the reduced pair cut-off 2.5.
     let default: ClustersInput = serde_json::from_str("{}").unwrap();
-    assert_eq!(default.bond_cutoff, 2.72071);
+    assert_eq!(default.bond_cutoff, 3.20522);
     expect_error(
         &nvt_with(r#"{ "Sampling": { "Clusters": {} } }"#),
-        "Error Clusters.BondCutoff !!! 2.72071 A lies beyond the largest pair cut-off 2.5 A",
+        "Error Clusters.BondCutoff !!! 3.20522 A lies beyond the largest pair cut-off 2.5 A",
     );
 }
 

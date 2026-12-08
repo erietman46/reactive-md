@@ -211,7 +211,6 @@ fn print_moves(ens: &Ensemble, seconds: f64, cycles: usize, adjusted: bool) {
         let b = (sys.id + 1).to_string();
         moves.push(("translation".into(), b.clone(), &sys.translation));
         moves.push(("regrow".into(), b.clone(), &sys.regrow));
-        moves.push(("hybrid_mc".into(), b.clone(), &sys.hybrid_mc));
         moves.push(("volume_change".into(), b, &sys.volume_change));
     }
     moves.push((

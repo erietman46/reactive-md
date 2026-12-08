@@ -43,7 +43,7 @@
       "AVBMC": {
         "InProbability": 0.25,
         "OutProbability": 0.25,
-        "BondedRadius": 2.72071,
+        "BondedRadius": 3.20522,
         "Concentration": 100.0
       }
     }
@@ -59,14 +59,10 @@
       "ForceField": {
         "Potential": "KickAnchored",
         "Tail": "ShiftedForce",
+        "AxisModel": "NO2",
         "Parameters": {
           "Sigma": 3.727,
           "Epsilon": 262.17,
-          "AnchorOffset": 0.10651766,
-          "BondDepth": 7388.160336,
-          "BondLength": 2.40339322,
-          "BarrierLength": 2.77609322,
-          "BarrierEnergy": -194.897178,
           "Cutoff": 9.3175
         }
       }

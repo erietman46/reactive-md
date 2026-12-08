@@ -94,24 +94,32 @@ pub struct Virials {
 impl Virials {
     /// The virials of the sums of a pass.
     fn of(sums: &Sums) -> Virials {
+        let [xx, yy, zz, xy, xz, yz] = sums.lennard_jones;
+        let lennard_jones = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
+        let plus = |a: &Tensor, b: &Tensor| -> Tensor {
+            std::array::from_fn(|k| std::array::from_fn(|l| a[k][l] + b[k][l]))
+        };
         Virials {
-            molecular: sums.molecular,
-            site: std::array::from_fn(|a| {
-                std::array::from_fn(|b| sums.lennard_jones[a][b] + sums.anchor[a][b])
-            }),
-            lennard_jones: sums.lennard_jones,
+            molecular: plus(&lennard_jones, &sums.cross),
+            site: plus(&lennard_jones, &sums.anchor),
+            lennard_jones,
             anchor: sums.anchor,
         }
     }
 }
 
-/// What a pass sums besides the forces.
+/// What a pass sums besides the forces. The Lennard-Jones virial
+/// `-u'(R)/R R ⊗ R` is symmetric: its six components (xx, yy, zz, xy, xz,
+/// yz). The anchor virial `s ⊗ (-f_patch)` and the cross term
+/// `R ⊗ (-f_patch)` of the molecular virial `W_mol = W_LJ + R ⊗
+/// (-f_patch)` are summed only over the bonded pairs, the few with
+/// `s < s_c`.
 #[derive(Debug, Default, Clone, Copy)]
 struct Sums {
     energy: f64,
-    molecular: Tensor,
-    lennard_jones: Tensor,
+    lennard_jones: [f64; 6],
     anchor: Tensor,
+    cross: Tensor,
 }
 
 /// The weight `lambda_A = (1 + d/l)/2` of bead `A` in the anchor of a rod
@@ -352,19 +360,36 @@ impl AnchorForces {
         on_i: &mut Accumulated,
     ) {
         let (r, s) = self.pair_displacements(store, i, j);
-        if norm2(r) >= self.cutoff2 {
-            return;
-        }
-        let pair = self.kernel.forces_virial_energy_sites(r, s);
-        let on_j = add_scaled(pair.f_core, 1.0, pair.f_patch).map(|f| -f);
-        sums.energy += pair.upot;
-        add_outer(&mut sums.molecular, r, on_j);
-        add_outer(&mut sums.lennard_jones, r, pair.f_core.map(|f| -f));
-        add_outer(&mut sums.anchor, s, pair.f_patch.map(|f| -f));
-        on_i.centre = add_scaled(on_i.centre, 1.0, pair.f_core);
-        on_i.anchor = add_scaled(on_i.anchor, 1.0, pair.f_patch);
-        let lambda = anchor_weight(self.kernel.anchor_offset(), store.model(j).rod_length);
-        let (f_a, f_b) = spread_onto_beads(pair.f_core, pair.f_patch, lambda);
+        // The cut-off is a mask in the kernel: a listed pair beyond it
+        // (in the skin) adds zeros, no data-dependent branch.
+        let t = self.kernel.pair_terms(norm2(r), norm2(s));
+        sums.energy += t.u;
+        let c = -t.u_r_over_r;
+        let lj = &mut sums.lennard_jones;
+        lj[0] += c * r[0] * r[0];
+        lj[1] += c * r[1] * r[1];
+        lj[2] += c * r[2] * r[2];
+        lj[3] += c * r[0] * r[1];
+        lj[4] += c * r[0] * r[2];
+        lj[5] += c * r[1] * r[2];
+        let f_core = r.map(|x| t.u_r_over_r * x);
+        on_i.centre = add_scaled(on_i.centre, 1.0, f_core);
+        // Half the centre force on each bead of j; the anchor force only
+        // for the bonded pairs (s < s_c), rare and so predicted.
+        #[allow(clippy::float_cmp)]
+        let plain = t.u_s_over_s == 0.0;
+        let (f_a, f_b) = if plain {
+            let half = f_core.map(|f| 0.5 * f);
+            (half, half)
+        } else {
+            let f_patch = s.map(|x| t.u_s_over_s * x);
+            let minus = f_patch.map(|f| -f);
+            add_outer(&mut sums.anchor, s, minus);
+            add_outer(&mut sums.cross, r, minus);
+            on_i.anchor = add_scaled(on_i.anchor, 1.0, f_patch);
+            let lambda = anchor_weight(self.kernel.anchor_offset(), store.model(j).rod_length);
+            spread_onto_beads(f_core, f_patch, lambda)
+        };
         forces.a[j] = add_scaled(forces.a[j], -1.0, f_a);
         forces.b[j] = add_scaled(forces.b[j], -1.0, f_b);
     }

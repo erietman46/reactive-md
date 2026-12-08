@@ -119,43 +119,6 @@
 //! present place of `i`. Only the region is biased; the target state is
 //! the same for every `kappa`.
 //!
-//! **Hybrid** (`hybrid.rs`; the rigid-molecule counterpart of
-//! `crate::moves::hybrid_mc`). One trial moves the whole box: site
-//! velocities drawn Maxwell-Boltzmann, the bond component of each
-//! relative velocity removed by the mass-weighted projection and then
-//! the total momentum ([`MoleculeStore::draw_velocities`], not
-//! rescaled), the number of RATTLE time steps the trajectory length
-//! gives (`FixedSteps`, or uniform in `1..=MaximumSteps`), and the
-//! acceptance `min(1, exp(-beta Delta H))` on `H = U + K`. Why this
-//! samples the target above:
-//!
-//! - The two projections are orthogonal in the mass metric and commute
-//!   (the removed bond directions carry no momentum; a common shift of
-//!   every site keeps the bonds), so the momenta are exactly Gaussian
-//!   on the cotangent space of the constraints with zero total momentum.
-//!   The total momentum stays zero under pair forces, so the trajectory
-//!   lives on that subspace, and the energy does not depend on the
-//!   position of the box as a whole.
-//! - RATTLE is symplectic on the constraint manifold, so it keeps the
-//!   Liouville measure, whose position marginal is `exp(-beta U)` times
-//!   the surface measure of the mass metric. With one fixed bond per
-//!   molecule that measure is a constant times `d^3 R d^2 n` (`R` the
-//!   COM): the uniform measure of the other moves, so the hybrid move
-//!   may be mixed with them in any weights.
-//! - Reversibility: the position constraint takes the smaller root `s`,
-//!   and the new bond then has `d . d' = sqrt(disc) > 0`; from `d'` with
-//!   the velocities reversed the free bond is `d` again and the smaller
-//!   root is 0, so the step retraces itself exactly whenever the forward
-//!   step had a root. A step without a root (a molecule turning by
-//!   about 90 degrees) rejects the trial; as the map is an involution on
-//!   the states where it is defined, the rejection keeps the balance.
-//!
-//! The time step adjusts towards 65% acceptance during the
-//! equilibration, capped where a thermal rotor would turn
-//! [`MAX_THERMAL_TURN`] rad per step. A rejection puts the saved store
-//! back; an acceptance recomputes the running energy and the cells. The
-//! trajectories are a proposal, not physical time.
-//!
 //! **Steps.** The maximum displacement (Angstrom per axis) and the
 //! maximum angle (radians) adjust towards a set acceptance by
 //! [`MoleculeMc::adjust_steps`]: the displacement by the rule of
@@ -180,28 +143,24 @@
 mod avbmc;
 mod cells;
 mod energy;
-mod hybrid;
 mod local;
 #[cfg(test)]
 mod tests;
 
 use crate::md::MoleculeStore;
 use crate::moves::accept::{accept, boltzmann_factor};
-use crate::moves::hybrid_mc::{DEFAULT_FIXED_STEPS, TrajectoryLength};
 use crate::moves::{MIN_TRIALS, TrialMove};
 use crate::potentials::{KickAnchored, NO2_SIGMA};
 use crate::random::uniform;
 use crate::system::{Fixed, fixed_distance2, min_edge};
 use avbmc::DirectionBias;
 use cells::CoreCells;
-use hybrid::HybridState;
-pub use hybrid::MAX_THERMAL_TURN;
 use rand::RngExt;
 
 /// The default radius of the bonded region in units of the potential's
-/// `sigma`: the NO2 bond criterion of the KickAnchored model, `R < 0.73
+/// `sigma`: the NO2 bond criterion of the KickAnchored model, `R < 0.86
 /// sigma` (the top of the barrier of the radial free energy).
-pub const BONDED_RADIUS_SIGMA: f64 = 0.73;
+pub const BONDED_RADIUS_SIGMA: f64 = crate::potentials::NO2_BOND_CUTOFF;
 
 /// The default concentration `kappa` of the orientation bias of the
 /// AVBMC in-move (see [`MoleculeMcSettings::no2`]).
@@ -256,9 +215,6 @@ pub enum MoleculeMove {
     AvbmcIn,
     /// A molecule moved out of the bonded region of a target.
     AvbmcOut,
-    /// The whole box moved by a hybrid Monte Carlo/molecular dynamics
-    /// trajectory.
-    Hybrid,
 }
 
 /// The Monte Carlo moves of the molecules of one box: the kernel, the
@@ -297,14 +253,6 @@ pub struct MoleculeMc {
     pub avbmc_in: TrialMove,
     /// The AVBMC out-move (no step).
     pub avbmc_out: TrialMove,
-    /// The hybrid move: its step is the time step in fs.
-    pub hybrid: TrialMove,
-    /// The number of time steps of a hybrid trial.
-    pub hybrid_length: TrajectoryLength,
-    /// The largest hybrid time step the adjustment allows in fs
-    /// (`hybrid::step_cap`).
-    hybrid_cap: f64,
-    hybrid_state: HybridState,
 }
 
 /// A trial place of one molecule: the core lattice point, the box
@@ -319,10 +267,9 @@ struct Trial {
 impl MoleculeMc {
     /// The moves of the molecules of `store` with the pair `kernel` and
     /// `settings`; the running energy is that of `store`. The moves
-    /// start with the weights 1 (translation, rotation), 1/4
-    /// (reorientation and each AVBMC move) and 0 (hybrid), the steps 0.5
-    /// Angstrom, 0.5 rad and 1 fs, and hybrid trials of
-    /// [`DEFAULT_FIXED_STEPS`] time steps.
+    /// start with the weights 1 (translation, rotation) and 1/4
+    /// (reorientation and each AVBMC move), the steps 0.5 Angstrom and
+    /// 0.5 rad.
     ///
     /// # Errors
     ///
@@ -362,10 +309,6 @@ impl MoleculeMc {
             reorientation: TrialMove::new(0.25, 0.0),
             avbmc_in: TrialMove::new(0.25, 0.0),
             avbmc_out: TrialMove::new(0.25, 0.0),
-            hybrid: TrialMove::new(0.0, 1.0),
-            hybrid_length: TrajectoryLength::Fixed(DEFAULT_FIXED_STEPS),
-            hybrid_cap: hybrid::step_cap(store, settings.temperature),
-            hybrid_state: HybridState::new(&kernel),
         };
         mc.refresh(store);
         Ok(mc)
@@ -409,14 +352,13 @@ impl MoleculeMc {
     }
 
     /// Every move with its weight.
-    fn moves(&self) -> [(MoleculeMove, f64); 6] {
+    fn moves(&self) -> [(MoleculeMove, f64); 5] {
         [
             (MoleculeMove::Translation, self.translation.weight),
             (MoleculeMove::Rotation, self.rotation.weight),
             (MoleculeMove::Reorientation, self.reorientation.weight),
             (MoleculeMove::AvbmcIn, self.avbmc_in.weight),
             (MoleculeMove::AvbmcOut, self.avbmc_out.weight),
-            (MoleculeMove::Hybrid, self.hybrid.weight),
         ]
     }
 
@@ -456,7 +398,6 @@ impl MoleculeMc {
             MoleculeMove::Reorientation => self.reorient(store, rng),
             MoleculeMove::AvbmcIn => self.move_in(store, rng),
             MoleculeMove::AvbmcOut => self.move_out(store, rng),
-            MoleculeMove::Hybrid => self.hybrid(store, rng),
         }
     }
 
@@ -472,15 +413,13 @@ impl MoleculeMc {
     /// acceptance (equilibration only; frozen for the production), once
     /// their windows hold more than [`MIN_TRIALS`] trials: the
     /// displacement capped at the cut-off, the angle by the steps of
-    /// Cassandra within `[0.01, pi]`; and the hybrid time step towards
-    /// 65% acceptance (see **Hybrid** above).
+    /// Cassandra within `[0.01, pi]`.
     pub fn adjust_steps(&mut self) {
         let target = self.target_acceptance;
         let cutoff = self.kernel.cutoff();
         self.translation.adjust_towards(target, MIN_TRIALS, cutoff);
         self.rotation
             .adjust_by_steps(target, MIN_TRIALS, (0.01, std::f64::consts::PI));
-        self.adjust_hybrid_step();
     }
 
     /// Clear the counts of every move, keeping the weights and steps
@@ -492,7 +431,6 @@ impl MoleculeMc {
             &mut self.reorientation,
             &mut self.avbmc_in,
             &mut self.avbmc_out,
-            &mut self.hybrid,
         ] {
             m.reset_counts();
         }

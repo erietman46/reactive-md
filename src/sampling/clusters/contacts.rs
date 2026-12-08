@@ -6,8 +6,8 @@
 //!
 //! Every bond of box 1 is classed by its anchor distance `s` with the
 //! on-axis double well of the KickAnchored potential ([`Contact`]): below
-//! `r_h - 2d` (the barrier node, on axis) the anchors sit in the bonded
-//! basin (a chemical bond); between `r_h - 2d` and `s_c = 2^(1/6) sigma -
+//! `R_c - 2d` (the bond criterion, on axis) the anchors sit in the bonded
+//! basin (a chemical bond); between `R_c - 2d` and `s_c = 2^(1/6) sigma -
 //! 2d` the bond correction acts but the anchors are outside the barrier;
 //! beyond, the pair is plain Lennard-Jones. A trimer is then a
 //! doubly bonded unit when two of its bonds are chemical, and a dimer
@@ -44,11 +44,11 @@ pub struct PatchPair {
 /// KickAnchored potential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contact {
-    /// `s < r_h - 2d`: the anchors inside the bonded basin, a chemical
+    /// `s < R_c - 2d`: the anchors inside the bonded basin, a chemical
     /// bond.
     Chemical,
-    /// `r_h - 2d <= s < s_c`: the bond correction acts, the anchors are
-    /// beyond the barrier node.
+    /// `R_c - 2d <= s < s_c`: the bond correction acts, the anchors are
+    /// beyond the bond criterion.
     Outer,
     /// `s >= s_c`: plain Lennard-Jones, the anchors apart.
     Apart,
@@ -76,7 +76,8 @@ impl Contact {
 /// the anchor potential.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactSpec {
-    /// `r_h - 2d` in Angstrom.
+    /// `R_c - 2d` in Angstrom: the facing anchors of a pair at the bond
+    /// criterion `R_c` (`BondCutoff`).
     pub depth_switch_end: f64,
     /// `s_c` in Angstrom.
     pub patch_reach: f64,
@@ -95,7 +96,7 @@ impl ContactSpec {
     pub fn of(anchor: &KickAnchored, bond_cutoff: f64) -> ContactSpec {
         let minimum = anchor.bond_minimum();
         ContactSpec {
-            depth_switch_end: anchor.barrier_anchor_distance(),
+            depth_switch_end: bond_cutoff - 2.0 * anchor.anchor_offset(),
             patch_reach: anchor.anchor_reach(),
             max_patch_distance: bond_cutoff + 2.0 * anchor.anchor_offset(),
             energy_range: (1.05 * minimum, -0.25 * minimum),
@@ -497,7 +498,7 @@ mod tests {
         store.push([5.0 + r, 5.0, 5.0], [-a, 0.0, 0.0], 0);
         // A third molecule within the cut-off of both centres, its anchor
         // turned away: a radial trimer of one chemical bond and two
-        // outer contacts (the anchors beyond the barrier `r_h - 2d`, but
+        // outer contacts (the anchors beyond `R_c - 2d`, but
         // within the reach `s_c` of the bond correction).
         store.push([5.0 + r / 2.0, 7.3, 5.0], [0.0, a, 0.0], 0);
         // A chemical dimer across the x face.

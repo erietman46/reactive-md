@@ -338,8 +338,8 @@ mod tests {
     #[test]
     fn the_list_pass_matches_the_full_scan() {
         // Every kernel type, one species and the argon-xenon mixture, on
-        // the half list of molecular dynamics and the full list of the
-        // hybrid move: the list pass gives the forces, the energy and the
+        // the half list of molecular dynamics and the full list: the list
+        // pass gives the forces, the energy and the
         // virial of the full scan.
         let morse = component("Mo", 39.948, ForceField::morse(119.8, 3.8, 1.5, 8.5));
         for (name, components, counts, box_len) in [

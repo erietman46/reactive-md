@@ -153,8 +153,8 @@ classes need no threshold of their own:
 
 | Class | Anchor distance | The pair |
 |-------|-----------------|----------|
-| `chemical` | `s < r_h - 2d` | the anchors inside the barrier node: a chemical bond |
-| `outer` | `r_h - 2d <= s < s_c` | the bond correction `w(s)` acts, the anchors beyond the barrier node |
+| `chemical` | `s < R_c - 2d` | the anchors closer than facing anchors at the bond criterion: a chemical bond |
+| `outer` | `R_c - 2d <= s < s_c` | the bond correction `w(s)` acts, the anchors beyond the bond criterion |
 | `apart` | `s >= s_c = 2^(1/6) sigma - 2d` | plain Lennard-Jones: the centres close, no anchor contact |
 
 A trimer of two chemical bonds is a doubly bonded unit; one of a single

@@ -1,11 +1,9 @@
 //! The NVE velocity-Verlet time step: the half kick with the forces of
 //! the last step, the drift, one force pass (which also refreshes the
 //! running potential energy and virial), the second half kick. The
-//! neighbor lists track the drift of every particle: in a molecular
-//! dynamics run ([`System::md_skin`]) the net displacement since the
-//! rebuild against the fixed skin; in the hybrid move the net
-//! displacement of every accepted step, with the skin following [`System::list_delta`], which holds the
-//! largest per-axis drift of a step seen so far.
+//! neighbor lists track the drift of every particle: the net
+//! displacement since the rebuild against the fixed skin of the
+//! molecular dynamics run ([`System::md_skin`]).
 
 use crate::system::System;
 
@@ -18,17 +16,11 @@ impl System {
     /// positions, the velocities, the forces (in [`System::particles`]), the running
     /// [`System::etotal`] and [`System::vtotal`].
     pub fn nve_verlet_step(&mut self, dt: f64) {
-        // The half kick and the drift; `step` is the largest per-axis
-        // drift of this time step.
-        let step = self.particles.kick_drift(dt);
+        // The half kick and the drift.
+        self.particles.kick_drift(dt);
         // Every particle moved: the lists take the largest net
         // displacement.
         self.note_net_drift();
-        if self.md_skin.is_none() {
-            // The hybrid move: the skin scale only grows, so the policy
-            // stays put between rebuilds.
-            self.hybrid_drift = self.hybrid_drift.max(step);
-        }
         self.ensure_neighbor_list(self.list_delta());
         self.compute_forces();
         // The second half kick with the new forces.
@@ -43,13 +35,10 @@ impl System {
     /// swap).
     pub fn nve_verlet_step_split(&mut self, dt: f64, mid: &mut dyn FnMut(&mut System)) {
         self.particles.kick(dt);
-        let first = self.particles.drift(0.5 * dt);
+        self.particles.drift(0.5 * dt);
         mid(self);
-        let second = self.particles.drift(0.5 * dt);
+        self.particles.drift(0.5 * dt);
         self.note_net_drift();
-        if self.md_skin.is_none() {
-            self.hybrid_drift = self.hybrid_drift.max(first + second);
-        }
         self.ensure_neighbor_list(self.list_delta());
         self.compute_forces();
         self.particles.kick(dt);
@@ -131,9 +120,8 @@ mod tests {
         // lattice (a box the Verlet list serves), thermal velocities
         // at T = 0.7 K: the time step of 1 fs is far below the natural
         // time ~1.1 ps of these units, so the conserved energy stays
-        // put. No translations and no molecular dynamics skin (the
-        // path of the hybrid move): the list skin follows the drift of
-        // the time steps alone.
+        // put. No translations and no molecular dynamics skin: the list
+        // skin follows the drift of the time steps alone.
         let mut s = ensemble(&[lj()], &[&[64]], 8.0, 0.7, 42);
         s.systems[0].translation.weight = 0.0;
         s.init_velocities();
@@ -196,7 +184,6 @@ mod tests {
             "total energy drifted from {e0} to {e1}"
         );
         assert!(sys.verlet.valid && sys.verlet.rebuilds > 1);
-        assert_eq!(sys.hybrid_drift, 0.0);
     }
 
     #[test]

@@ -189,7 +189,7 @@
       "type": "object",
       "properties": {
         "BondedRadius": {
-          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: 0.73 `Sigma` of the KickAnchored potential.",
+          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: the bond criterion `R_c` of the KickAnchored model (0.86\nsigma for NO2, 0.78 sigma for the toy models).",
           "type": [
             "number",
             "null"
@@ -244,10 +244,10 @@
       "type": "object",
       "properties": {
         "BondCutoff": {
-          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 2.72071 (0.73\nsigma of NO2, the KickAnchored `R_c`).",
+          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 3.20522 (0.86\nsigma of NO2, the KickAnchored `R_c`; 0.78 sigma for the toy\nmodels).",
           "type": "number",
           "format": "double",
-          "default": 2.72071
+          "default": 3.20522
         },
         "BondLengthBins": {
           "description": "The bins of the bond-length histogram of box 1 over `[0,\nBondCutoff)`. Default 100.",
@@ -454,6 +454,29 @@
       "description": "The pair potential of a component and its parameters.",
       "type": "object",
       "properties": {
+        "AxisKnots": {
+          "description": "KickAnchored: the 97 knots `[U, U', U'']` (reduced units) of\nanother on-axis profile at `r_k = (0.15 + 0.01 k) Sigma`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        },
+        "AxisModel": {
+          "description": "KickAnchored: the tabulated on-axis profile, `NO2` or\n`D=<D>,B=<B>` (a toy model of the controlled-barrier generator).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "Parameters": {
           "description": "Its parameters (see the table of the module docs).",
           "$ref": "#/$defs/Parameters",
@@ -493,45 +516,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "HybridMcInput": {
-      "description": "The hybrid Monte Carlo/molecular dynamics move of a box.",
-      "type": "object",
-      "properties": {
-        "FixedSteps": {
-          "description": "The number of time steps of every trial. Absent (and without\n`MaximumSteps`): 100.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "MaximumSteps": {
-          "description": "The maximum number of time steps: the move draws its length\nuniformly from 1..=this (the original mode). Not with\n`FixedSteps`.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "Probability": {
-          "description": "The relative weight. Default 1.",
-          "type": "number",
-          "format": "double",
-          "default": 1.0
-        },
-        "TimeStep": {
-          "description": "The (initial) time step in fs; `AdjustMoveSizes` adjusts it\ntowards 65% acceptance during the equilibration cycles.",
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "TimeStep"
-      ]
     },
     "MolecularDynamicsInput": {
       "description": "The settings of a molecular dynamics run.",
@@ -854,22 +838,6 @@
           ],
           "format": "double"
         },
-        "BarrierEnergy": {
-          "description": "KickAnchored: the energy `E_h` in Kelvin of the barrier node.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "BarrierLength": {
-          "description": "KickAnchored: the on-axis barrier node `r_h` in Angstrom.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
         "BondBeta": {
           "description": "Morse: the width in 1/Angstrom.",
           "type": [
@@ -878,24 +846,8 @@
           ],
           "format": "double"
         },
-        "BondDepth": {
-          "description": "KickAnchored: the depth `delta` in Kelvin of the on-axis bond\nminimum.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
         "BondDistance": {
           "description": "Morse: the position of the minimum in Angstrom.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "BondLength": {
-          "description": "KickAnchored: the on-axis bond minimum `r_b` in Angstrom.",
           "type": [
             "number",
             "null"
@@ -1214,17 +1166,6 @@
           "description": "The pressure of the volume changes in Pascal (an error without\nthe `VolumeChange` of this box). Default 0.",
           "type": "number",
           "format": "double"
-        },
-        "HybridMC": {
-          "description": "The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,\nevery ensemble; rigid molecules: NVT): Boltzmann velocities for\nthe whole box, then `FixedSteps` (default 100) or 1..=`MaximumSteps`\nNVE time steps of `TimeStep` fs, accepted on the total energy.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HybridMcInput"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "Nemd": {
           "description": "Reverse non-equilibrium molecular dynamics in this box\n(MolecularDynamics, NVE; driven in the equilibration too, which\nbuilds the steady state): the shear viscosity (`MullerPlathe`) or\nthe thermal conductivity (`MullerPlatheThermal`, `eHEX`, `eHEX/a`).\nAbsent: none.",

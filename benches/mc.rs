@@ -1,5 +1,5 @@
 //! Criterion benchmarks of the energies, the trial moves (translation,
-//! regrow, hybrid MC, volume and Gibbs moves), the configuration
+//! regrow, volume and Gibbs moves), the configuration
 //! samplers (averages, Widom, radial, density histogram; not the
 //! diffusion sampler) and the molecular dynamics time steps (NVE and
 //! NVT), named `<operation>/<potential>/<particles>` (`cargo bench
@@ -9,7 +9,7 @@
 //! The workloads: argon (Lennard-Jones, cut-off 8.5 A) at liquid density
 //! with 1024 and 2048 particles, and 256 particles in a 40 A box (where
 //! the Verlet list is on). A sweep is one
-//! trial per particle. The hybrid move and the molecular dynamics
+//! trial per particle. The molecular dynamics
 //! benchmarks (the force pass and the time steps) need forces: they run
 //! the argon geometry with Lennard-Jones, Wang-Frenkel and Morse, and an
 //! argon-xenon mixture (the kernel table of several species).
@@ -116,15 +116,6 @@ fn moves(c: &mut Criterion) {
         for _ in 0..n {
             ens.regrow();
         }
-    });
-    // One hybrid trial of 1 to 5 time steps of 5 fs (Lennard-Jones
-    // argon: the move needs forces).
-    let lj = workloads().into_iter().filter(|w| w.0 == "lj").collect();
-    bench_on(c, "hybrid_mc", lj, 1, |ens, _| {
-        let sys = &mut ens.systems[0];
-        sys.hybrid_mc.max_step = 5.0;
-        sys.hybrid_mc_length = mc::moves::hybrid_mc::TrajectoryLength::UpTo(5);
-        ens.hybrid_mc(0);
     });
 }
 

@@ -495,8 +495,7 @@ impl MoleculeStore {
     /// projections are orthogonal in the mass metric and commute (the
     /// bond directions they remove carry no momentum, and a common shift
     /// of every site keeps the bonds), so the velocities are exactly
-    /// Boltzmann on the `5 N - 3` constrained degrees of freedom: the
-    /// momenta of a hybrid Monte Carlo trial.
+    /// Boltzmann on the `5 N - 3` constrained degrees of freedom.
     pub fn draw_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
         for i in 0..self.len() {
             let model = *self.model(i);

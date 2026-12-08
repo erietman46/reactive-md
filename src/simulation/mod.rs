@@ -35,7 +35,6 @@ use crate::io::coords;
 use crate::io::output::{Output, OutputSpec, check_final_coordinates, write_final_coordinates};
 use crate::io::table::Table;
 use crate::moves::TrialMove;
-use crate::moves::hybrid_mc::TrajectoryLength;
 use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::Samplers;
@@ -70,11 +69,6 @@ pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
             s.translation.map_or(0.0, |t| t.maximum_displacement),
         );
         sys.regrow = TrialMove::new(s.regrow.map_or(0.0, |r| r.probability), 0.0);
-        sys.hybrid_mc = TrialMove::new(
-            s.hybrid_mc.map_or(0.0, |h| h.probability),
-            s.hybrid_mc.map_or(0.0, |h| h.time_step),
-        );
-        sys.hybrid_mc_length = s.hybrid_mc.map_or(TrajectoryLength::NONE, |h| h.length());
         sys.volume_change = TrialMove::new(
             s.volume_change.map_or(0.0, |v| v.probability),
             s.volume_change.map_or(0.0, |v| v.maximum_change),
@@ -132,9 +126,7 @@ fn resume_random_stream(rng: &mut Generator, input: &SimulationInput, file: &str
 ///
 /// On an unreadable `output.h5`.
 fn resume_steps(ens: &mut Ensemble, file: &str) {
-    use crate::io::output::{
-        GIBBS_VOLUME_STEP, HYBRID_MC_STEP, THERMOSTAT_REMOVED, TRANSLATION_STEP, VOLUME_STEP,
-    };
+    use crate::io::output::{GIBBS_VOLUME_STEP, THERMOSTAT_REMOVED, TRANSLATION_STEP, VOLUME_STEP};
     if coords::FileFormat::from_path(file) != Some(coords::FileFormat::Hdf5) {
         return;
     }
@@ -157,7 +149,6 @@ fn resume_steps(ens: &mut Ensemble, file: &str) {
         let group = format!("final_state/box{}", b + 1);
         resume(&mut sys.translation, read(&group, TRANSLATION_STEP));
         resume(&mut sys.volume_change, read(&group, VOLUME_STEP));
-        resume(&mut sys.hybrid_mc, read(&group, HYBRID_MC_STEP));
         sys.thermostat_removed = read(&group, THERMOSTAT_REMOVED).unwrap_or(0.0);
     }
     resume(

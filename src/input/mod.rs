@@ -21,7 +21,6 @@ pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
 use crate::md::SiteModel;
-use crate::moves::hybrid_mc::{DEFAULT_FIXED_STEPS, TrajectoryLength};
 use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
 use crate::potentials::{ForceField, KickAnchored};
@@ -395,10 +394,10 @@ fn hundred() -> usize {
     100
 }
 
-/// The bond cut-off of NO2 in Angstrom: `R_c = 0.73 sigma` of the
+/// The bond cut-off of NO2 in Angstrom: `R_c = 0.86 sigma` of the
 /// KickAnchored model, the top of the barrier of the free energy `F(R)`.
 fn no2_bond_cutoff() -> f64 {
-    2.72071
+    3.20522
 }
 
 /// The default `MonomerCutoff` over the `BondCutoff`: a bond has to
@@ -416,8 +415,9 @@ pub struct ClustersInput {
     #[serde(default = "one")]
     pub frequency: usize,
     /// Two molecules whose cores lie closer than this (Angstrom) are
-    /// bonded. At most the largest pair cut-off. Default 2.72071 (0.73
-    /// sigma of NO2, the KickAnchored `R_c`).
+    /// bonded. At most the largest pair cut-off. Default 3.20522 (0.86
+    /// sigma of NO2, the KickAnchored `R_c`; 0.78 sigma for the toy
+    /// models).
     #[serde(default = "no2_bond_cutoff")]
     pub bond_cutoff: f64,
     /// The largest cluster size counted on its own; larger clusters count
@@ -836,12 +836,6 @@ pub struct SystemInput {
     /// position anywhere in its box (MonteCarlo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regrow: Option<WeightInput>,
-    /// The hybrid Monte Carlo/molecular dynamics move (MonteCarlo,
-    /// every ensemble; rigid molecules: NVT): Boltzmann velocities for
-    /// the whole box, then `FixedSteps` (default 100) or 1..=`MaximumSteps`
-    /// NVE time steps of `TimeStep` fs, accepted on the total energy.
-    #[serde(default, rename = "HybridMC", skip_serializing_if = "Option::is_none")]
-    pub hybrid_mc: Option<HybridMcInput>,
     /// The volume change of this box (NPT only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_change: Option<VolumeChangeInput>,
@@ -920,7 +914,8 @@ pub struct AvbmcInput {
     pub out_probability: f64,
     /// The radius `R_in` of the bonded region in Angstrom, a core-core
     /// distance: also the bond criterion of the reported dimer fraction.
-    /// Absent: 0.73 `Sigma` of the KickAnchored potential.
+    /// Absent: the bond criterion `R_c` of the KickAnchored model (0.86
+    /// sigma for NO2, 0.78 sigma for the toy models).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bonded_radius: Option<f64>,
     /// The concentration `kappa` of the von Mises-Fisher bias of the
@@ -931,48 +926,14 @@ pub struct AvbmcInput {
 
 impl AvbmcInput {
     /// The radius `R_in` in Angstrom with the anchor `potential`:
-    /// `BondedRadius`, or 0.73 sigma.
+    /// `BondedRadius`, or the bond criterion of the model.
     pub fn bonded_radius(&self, potential: &KickAnchored) -> f64 {
-        self.bonded_radius
-            .unwrap_or(molecule_mc::BONDED_RADIUS_SIGMA * potential.sigma())
+        self.bonded_radius.unwrap_or(potential.bond_cutoff())
     }
 
     /// The concentration `kappa`: `Concentration`, or 100.
     pub fn concentration(&self) -> f64 {
         self.concentration.unwrap_or(molecule_mc::CONCENTRATION)
-    }
-}
-
-/// The hybrid Monte Carlo/molecular dynamics move of a box.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct HybridMcInput {
-    /// The relative weight. Default 1.
-    #[serde(default = "unit_weight")]
-    pub probability: f64,
-    /// The (initial) time step in fs; `AdjustMoveSizes` adjusts it
-    /// towards 65% acceptance during the equilibration cycles.
-    pub time_step: f64,
-    /// The maximum number of time steps: the move draws its length
-    /// uniformly from 1..=this (the original mode). Not with
-    /// `FixedSteps`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub maximum_steps: Option<usize>,
-    /// The number of time steps of every trial. Absent (and without
-    /// `MaximumSteps`): 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fixed_steps: Option<usize>,
-}
-
-impl HybridMcInput {
-    /// The trajectory length: `FixedSteps`, `MaximumSteps`, or the fixed
-    /// 100 steps.
-    pub fn length(&self) -> TrajectoryLength {
-        match (self.fixed_steps, self.maximum_steps) {
-            (Some(steps), _) => TrajectoryLength::Fixed(steps),
-            (None, Some(maximum)) => TrajectoryLength::UpTo(maximum),
-            (None, None) => TrajectoryLength::Fixed(DEFAULT_FIXED_STEPS),
-        }
     }
 }
 
@@ -1765,19 +1726,6 @@ impl SimulationInput {
                 positive("AVBMC.BondedRadius", radius)?;
             }
         }
-        if let Some(h) = sys.hybrid_mc {
-            non_negative(&[("HybridMC.Probability", h.probability)])?;
-            positive("HybridMC.TimeStep", h.time_step)?;
-            if h.maximum_steps.is_some() && h.fixed_steps.is_some() {
-                return Err("Error HybridMC !!! MaximumSteps or FixedSteps, not both".to_string());
-            }
-            if let Some(maximum) = h.maximum_steps {
-                at_least("HybridMC.MaximumSteps", maximum, 1)?;
-            }
-            if let Some(steps) = h.fixed_steps {
-                at_least("HybridMC.FixedSteps", steps, 1)?;
-            }
-        }
         if let Some(v) = sys.volume_change {
             if kind != EnsembleKind::Npt {
                 return Err(format!(
@@ -1837,7 +1785,6 @@ impl SimulationInput {
                         s.avbmc.map(|m| m.in_probability + m.out_probability),
                     ),
                     ("Regrow", s.regrow.map(|m| m.probability)),
-                    ("HybridMC", s.hybrid_mc.map(|m| m.probability)),
                     ("VolumeChange", s.volume_change.map(|m| m.probability)),
                 ]
             })

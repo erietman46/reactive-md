@@ -16,8 +16,8 @@
 //! - **Events.** An accepted translation raises the largest drift to the
 //!   particle's net displacement from its reference position: its
 //!   position at the rebuild, or at its insertion or relocation since.
-//!   A time step (molecular dynamics or the hybrid move) and a rejected
-//!   hybrid move set the largest drift at once, to the largest net
+//!   A time step of molecular dynamics (and positions put back
+//!   after one) sets the largest drift at once, to the largest net
 //!   displacement of all particles from their references. An
 //!   accepted volume move scales the budget by its linear scale and keeps
 //!   list and grid; an insertion, removal or relocation (a regrow)
@@ -94,7 +94,7 @@ pub struct VerletList {
     /// The largest drift since the rebuild: the largest net displacement
     /// of a particle from its reference position (see
     /// `rebuild_positions`) at an accepted move, never lowered between
-    /// rebuilds; a time step and a rejected hybrid move set it to the
+    /// rebuilds; a time step (or positions put back) sets it to the
     /// largest net displacement of the current positions.
     pub(crate) displacement_max: f64,
     /// The net linear scale of the accepted volume moves since the

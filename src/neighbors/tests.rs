@@ -816,29 +816,8 @@ fn the_maintained_lists_match_a_fresh_rebuild_after_every_move() {
 }
 
 #[test]
-fn hybrid_moves_and_regrows_keep_the_lists_exact() {
+fn regrows_keep_the_lists_exact() {
     for seed in [3u32, 17] {
-        // Translations and hybrid moves (every time step updates the
-        // counters of all particles): the list stays valid and rebuilds.
-        // The rejection of a hybrid move is
-        // `a_restore_without_notice_keeps_the_largest_counter_a_bound`.
-        let (hybrid, ens) = trajectory(&[32], seed, 3000, |ens, k| {
-            if k == 0 {
-                let sys = &mut ens.systems[0];
-                sys.hybrid_mc = crate::moves::TrialMove::new(1.0, 2.0);
-                sys.hybrid_mc_length = crate::moves::hybrid_mc::TrajectoryLength::UpTo(5);
-            }
-            if k % 2 == 0 {
-                ens.translation();
-            } else {
-                ens.hybrid_mc(0);
-            }
-        });
-        assert!(ens.systems[0].hybrid_mc.accepted > 0, "seed {seed}");
-        assert!(
-            hybrid.servable > 1000 && hybrid.rebuilds >= 1 && hybrid.dirty == 0,
-            "seed {seed}"
-        );
         // Translations and regrows (relocations): the list is dirty after
         // a regrow and the grid serves.
         let (regrow, ens) = trajectory(&[32], seed, 1500, |ens, k| {
@@ -858,8 +837,8 @@ fn hybrid_moves_and_regrows_keep_the_lists_exact() {
 
 #[test]
 fn positions_put_back_and_measured_anew_keep_the_list() {
-    // A rejected hybrid move: a particle moved past the threshold and
-    // was put back. Measured anew, the net drift is 0 again: no rebuild,
+    // A rejected trial of many particles: a particle moved past the
+    // threshold and was put back. Measured anew, the net drift is 0 again: no rebuild,
     // and the probes stay exact.
     let mut ens = ensemble(&[argon()], &[&[256]], 40.0, 87.3, 42);
     jitter(&mut ens, &mut Mt::new(9), 2.0);
@@ -898,7 +877,7 @@ fn a_restore_without_notice_keeps_the_largest_drift() {
 
 #[test]
 fn the_net_drift_takes_the_largest_displacement_past_a_stale_one() {
-    // A rejected hybrid move puts the positions back and measures the
+    // A rejected collective trial puts the positions back and measures the
     // drift anew without a rebuild; the volume moves and the pair walks
     // after it trust the largest drift. Particle 3 just past the
     // threshold (stale alone, but the list would still cover the

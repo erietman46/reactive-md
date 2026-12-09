@@ -16,6 +16,9 @@
 # end and does not stop the others.
 #
 # SUBMIT=echo ./pilots.sh a   prints the submissions instead of sending them.
+# QUEUE=FILE ./pilots.sh a     appends the campaign directories to FILE
+#                              instead of submitting them (pilots.slurm runs
+#                              them in its own allocation).
 # EXTRA="--test" adds flags to every generator (the local check: tiny runs).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -46,7 +49,11 @@ gen() {
         return
     fi
     for camp in "${camps[@]}"; do
-        "$SUBMIT" "$RUNS_ROOT/$camp-pilot" || failed+=("submit $camp-pilot")
+        if [ -n "${QUEUE:-}" ]; then
+            echo "$RUNS_ROOT/$camp-pilot" >> "$QUEUE"
+        else
+            "$SUBMIT" "$RUNS_ROOT/$camp-pilot" || failed+=("submit $camp-pilot")
+        fi
     done
 }
 
@@ -153,4 +160,8 @@ if [ ${#failed[@]} -gt 0 ]; then
     exit 1
 fi
 echo
-echo "pilots.sh: round $1 submitted; follow it with ./pilots.sh status"
+if [ -n "${QUEUE:-}" ]; then
+    echo "pilots.sh: round $1 generated, campaigns listed in $QUEUE"
+else
+    echo "pilots.sh: round $1 submitted; follow it with ./pilots.sh status"
+fi

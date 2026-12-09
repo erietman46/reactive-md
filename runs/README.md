@@ -44,6 +44,10 @@ rounds, each needing the round before it to have finished:
 `./pilots.sh status` (completed runs per pilot campaign, the queue) in
 between.
 
+Or all three rounds in one job, which needs no waiting in between:
+`sbatch pilots.slurm` (24 cores of compute-p1, about an hour for some
+10 core-hours of pilots; resubmit to finish what a time limit left).
+
 ## Snellius: once
 
 ```bash

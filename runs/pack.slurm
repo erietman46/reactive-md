@@ -28,12 +28,16 @@ first=$((SLURM_ARRAY_TASK_ID * per_job + 1))
 last=$(((SLURM_ARRAY_TASK_ID + 1) * per_job))
 
 echo "array element $SLURM_ARRAY_TASK_ID on $(hostname): runs $first-$last of $campaign/$tasks, $cores at a time, $(date)"
+# The stop file keeps xargs from starting further runs.
+export STOP_FILE="$campaign/.stop-$SLURM_JOB_ID-$SLURM_ARRAY_TASK_ID"
+rm -f "$STOP_FILE"
 # The runs in their own process group, so that the time-limit warning
 # reaches every mc of this job and nothing else.
 sed -n "${first},${last}p" "$campaign/$tasks" | sed "s|^|$campaign/|" |
     setsid xargs -P "$cores" -I{} "$here/run_one.sh" "$mc" {} &
 group=$!
-trap 'pkill -USR1 -g "$group" -x mc' USR1
+trap 'touch "$STOP_FILE"; pkill -USR1 -g "$group" -x mc' USR1
 # wait returns early on the signal: wait again for the runs to close.
 while kill -0 "$group" 2> /dev/null; do wait "$group"; done
+rm -f "$STOP_FILE"
 echo "done $(date)"

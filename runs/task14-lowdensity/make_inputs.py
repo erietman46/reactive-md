@@ -72,7 +72,7 @@ def md(args, pts):
     for model, rho, n, temperature, seed in pts:
         dt = c.production_dt(model)
         nvt = c.shrink(c.steps_for(200.0, dt), t_, 200, args.pilot)
-        nve = c.steps_for(args.ns * 100.0, dt) if args.pilot else c.shrink(c.steps_for(args.ns * 1000.0, dt), t_)
+        nve = c.steps_for(args.ns * 100.0, dt) if args.pilot and not t_ else c.shrink(c.steps_for(args.ns * 1000.0, dt), t_)
         every = max(1, round(10.0 / dt))
         fine = max(1, round(4.0 / dt))
         inp = c.md_input(model, n, rho, dt, nvt, nve, temperature=temperature, seed=seed, sample_every=every * 10)

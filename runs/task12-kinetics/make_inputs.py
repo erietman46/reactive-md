@@ -94,7 +94,7 @@ def main():
         # The pilot: a tenth of the NVE time, not capped at PILOT_STEPS
         # (the events need it).
         nvt = c.shrink(c.steps_for(100.0, dt), t, 200, pilot)
-        nve = c.steps_for(args.ns * 100.0, dt) if pilot else c.shrink(c.steps_for(args.ns * 1000.0, dt), t)
+        nve = c.steps_for(args.ns * 100.0, dt) if pilot and not t else c.shrink(c.steps_for(args.ns * 1000.0, dt), t)
         every = max(1, round(10.0 / dt))
         inp = c.md_input(model, n, rho, dt, nvt, nve, temperature=temperature, seed=seed, sample_every=every * 10)
         start = Path(args.root or c.runs_root()) / states / model["name"] / f"rho{rho:g}" / f"T{temperature:g}" / f"s{seed}" / "output.h5"

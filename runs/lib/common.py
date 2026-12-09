@@ -176,6 +176,7 @@ class Campaign:
         self.dir = Path(root or runs_root()) / name
         self.test = test
         self.runs = {}
+        self.run_hours = {}
         self.hours = 0.0
 
     def add(self, run, inp, meta, hours, files=None):
@@ -187,12 +188,16 @@ class Campaign:
         for name, text in (files or {}).items():
             (d / name).write_text(text)
         self.runs[run] = dict(meta)
+        self.run_hours[run] = round(hours, 4)
         self.hours = max(self.hours, hours)
 
     def write(self, extra=None):
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / "tasks.txt").write_text("".join(f"{r}\n" for r in self.runs))
-        (self.dir / "jobs.json").write_text(json.dumps({"hours": round(max(self.hours, 0.05), 3)}) + "\n")
+        # hours: the longest run (submit.sh's time limit); runs: every run's
+        # estimate (pilots.slurm starts the longest first).
+        (self.dir / "jobs.json").write_text(json.dumps({"hours": round(max(self.hours, 0.05), 3),
+                                                        "runs": self.run_hours}) + "\n")
         manifest = {"campaign": self.name, "test": self.test, "runs": self.runs}
         manifest.update(extra or {})
         (self.dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")

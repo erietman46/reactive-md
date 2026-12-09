@@ -10,7 +10,7 @@ density, with the cluster populations and the trimer check.
 | density | NVT MC (AVBMC) and MD (SVR 500 ps, NVE 2 ns) | rho* = 0.05, 0.1, 0.2, 0.4, 0.6 at the model temperature, N = 256 |
 | md-from-mc | NVE MD from the MC states of `density` | as density |
 | rc | NVT MC | NO2 at 298.15 K with R_c = 0.78, 0.82, 0.86, 0.90 sigma (the model: 0.86) |
-| toy-table (on request) | NVT MC, AVBMC | every toy of `--toys` (default all 190) at T* = 1, N = 200, rho* = 0.01: K_n against the generator's K |
+| toy-table (on request) | NVT MC, AVBMC | every toy of `--toys` (default all 171 with B >= 2) at T* = 1, N = 200, rho* = 0.01: K_n against the generator's K |
 
 Three seeds per point (`--replicas`). Every run samples the clusters
 with the patch contacts (chemical / outer / apart bonds) and keeps
@@ -32,7 +32,7 @@ python3 make_inputs.py                         # default models: no2 toy:D=4,B=3
 python3 make_inputs.py --series md-from-mc
 ../submit.sh $RUNS_ROOT/task08-md-from-mc
 python3 collect.py $RUNS_ROOT/task08-equilibrium --update-results --plots
-# all 190 toys against the generator (or --toys D=4 / B=3 / D=4,B=3 ...)
+# all 171 toys with B >= 2 against the generator (or --toys D=4 / B=3 / D=4,B=3 ...)
 python3 make_inputs.py --series toy-table --toys all
 ```
 

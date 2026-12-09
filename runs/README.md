@@ -11,18 +11,21 @@ task with
 | `RESULTS.md` | the results file: generated tables between `<!-- auto:...-->` markers, written conclusions around them |
 
 Every MD run follows the same protocol: a model (the controlled-barrier
-NO2 model or one of the 190 toys of `models/controlled_barrier/`), a
+NO2 model or one of the toys of `models/controlled_barrier/`), a
 start state (for the fluids an AVBMC Monte Carlo state with the
 equilibrium composition), SVR (NVT) equilibration, then NVE (or NVT)
 production. The three simulation methods are AVBMC Monte Carlo (NVT),
 NVT MD (SVR) and NVE MD; task 9 checks that they agree.
 
 Models are named as in `scripts/kickanchored_model.py`: `no2`,
-`toy:D=4,B=3` (well depth D = 1, 1.5, ... 10 and barrier B = 1, ... 10 in
+`toy:D=4,B=3` (well depth D = 1, 1.5, ... 10 and barrier B = 2, ... 10 in
 k_B T* at the design temperature T* = 1 = 262.17 K), or your own axis
 profile `knots:FILE.csv` (97 knots in the format of
 `models/controlled_barrier/NO2_Uaxis_knots.csv`). Toy selections for the
-table-wide series: `all`, `D=4` (a row), `B=3` (a column).
+table-wide series: `all` (171 toys), `D=4` (a row), `B=3` (a column).
+The toys with B = 1 are left out of every campaign: their shelf contacts
+are not chemical bonds, and the generators stop on one (`lib/common.py`).
+The model table itself still has them.
 
 ## Pilots first
 
@@ -75,15 +78,15 @@ and leaves `stderr.txt` in its directory.
 
 | task | folder | campaigns (in order) | runs | core-hours (estimate) |
 |---|---|---|---|---|
-| 7 NVE validation, dt sweep | task07-nve-validation | task07-prepare, task07-sweep | 10 + 180 | ~2 |
+| 7 NVE validation, dt sweep | task07-nve-validation | task07-prepare, task07-sweep | 8 + 144 | ~2 |
 | 8 Kn, Kp, dH, dCp, trimers, R_c | task08-equilibrium | task08-equilibrium, task08-md-from-mc | 102 + 30 | ~45 |
 | 9 AVBMC MC, NVT MD, NVE MD: agreement and ESS | task09-sampling | task09-sampling, task09-sampling-md | 24 + 24 | ~8 |
 | 10 stress tensor checks | task10-stress | task10-stress | 27 | ~2 |
 | 11 pressure, viscosity | task11-viscosity | task11-states, task11-viscosity | 42 + 53 | ~50 |
-| 12 kinetics, matched families | task12-kinetics | task12-states, task12-kinetics | 75 + 75 | ~110 |
-| 13 D, lambda, eta | task13-transport | task13-states, task13-transport | 75 + 75 | ~90 |
-| 13 the toy table: transport over (D, B) | task13-transport | task13-states, task13-toys (`--series toys --toys all`) | 380 + 380 | ~350 |
-| 8 the toy table: K against the generator | task08-equilibrium | task08-equilibrium (`--series toy-table`) | 570 | ~50 |
+| 12 kinetics, matched families | task12-kinetics | task12-states, task12-kinetics | 63 + 63 | ~95 |
+| 13 D, lambda, eta | task13-transport | task13-states, task13-transport | 69 + 69 | ~85 |
+| 13 the toy table: transport over (D, B) | task13-transport | task13-states, task13-toys (`--series toys --toys all`) | 342 + 342 | ~315 |
+| 8 the toy table: K against the generator | task08-equilibrium | task08-equilibrium (`--series toy-table`) | 513 | ~45 |
 
 ## Stages 1-3: controlled single-phase transport experiments
 
@@ -93,7 +96,7 @@ file:
 
 | stage | folder | campaigns (in order) | runs | core-hours (estimate) | writes |
 |---|---|---|---|---|---|
-| 1 MC phase and equilibrium screening | stage1-screening | stage1-grid; stage1-size, -distance, -hot, -minimum | 72; 36 + 36 + 72 + 24 | ~30 | `screening_database.json`: the homogeneous, matched-equilibrium densities |
+| 1 MC phase and equilibrium screening | stage1-screening | stage1-grid; stage1-size, -distance, -hot, -minimum | 72; 36 + 36 + 72 + 12 | ~30 | `screening_database.json`: the homogeneous, matched-equilibrium densities |
 | 2 MD validation (8 checks) | stage2-validation | stage2-states; stage2-md, -nvt, -dt, -size | 16; 12 + 8 + 12 + 6 | ~70 | `validation.json`: dt, N, replicas, ns, fit window |
 | 3 reactive transport production | stage3-production | stage3-states; stage3-md, -frozen, -size | 120; 75 + 15 + 30 | ~260 | `production.json`, plots vs B and tau_r |
 

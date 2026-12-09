@@ -43,7 +43,7 @@ One campaign each, `stage1-<series>` under `$RUNS_ROOT`:
 | size | the same points at N = 1024, 1 replica: the larger-system check |
 | distance | the same points with the distance-only criterion: how many "bonds" were shelf contacts |
 | hot | every (D, B) refitted to T* = 1.25 and 1.5, with K and the PMF barrier kept (`pair_integrals.py rescale`): the higher-temperature fallback |
-| minimum | B = 1 and 2 at every D and density: the lowest admissible barrier |
+| minimum | B = 2 at every D and density: the lowest admissible barrier (B = 1 is left out) |
 
 Each run has 50 000 equilibration and 200 000 production cycles, with 100
 trajectory frames.

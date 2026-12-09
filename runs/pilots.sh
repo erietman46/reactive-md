@@ -53,7 +53,7 @@ gen() {
 # The task 14 series of plan.sh.
 TASK14=(
     "slow --toys D=4,B=7 D=6,B=5 --ns 200"
-    "fam --toys D=4,B=1 D=4,B=2 D=4,B=3 D=4,B=5 --ns 100"
+    "fam --toys D=4,B=2 D=4,B=3 D=4,B=5 --ns 100"
     "depth --toys D=2,B=3 D=6,B=3 --ns 100"
     "dens --toys D=4,B=3 --densities 0.005 0.02 --ns 100"
     "vh --toys D=2,B=3 D=4,B=3 D=6,B=3 --tfactors 1.1 1.2 --ns 50"

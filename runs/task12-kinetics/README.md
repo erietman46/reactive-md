@@ -5,12 +5,13 @@ at a fixed equilibrium (T, rho, f_d)? The controlled-barrier toy table
 answers it by construction: at a fixed well depth D its toys share
 exactly the same K (the PMF well inside R_h = 0.78 sigma is the same)
 while the barrier B (the height of the PMF barrier between the bonded and
-the free state, in k_B T* at T* = 1) varies from 1 to 10. A family is
+the free state, in k_B T* at T* = 1) varies from 2 to 10 (B = 1 is left
+out of every campaign). A family is
 
-    T* = 1, D fixed;  B = 1, 3, 5, 7, 10  ->  f_d fixed, tau_r variable.
+    T* = 1, D fixed;  B = 3, 5, 7, 10  ->  f_d fixed, tau_r variable.
 
-Default families: `D=4:1,3,5,7,10` and `D=2:1,3,5,7,10` (`D=6:all` takes
-every B), each at rho* = 0.1 and 0.4, 3 replicas. NO2 runs as a
+Default families: `D=4:3,5,7,10` and `D=2:3,5,7,10` (`D=6:all` takes
+every B >= 2), each at rho* = 0.1 and 0.4, 3 replicas. NO2 runs as a
 temperature series over the JANAF range, 298.15-500 K at rho* = 0.1, for
 the Arrhenius parameters of k_d.
 

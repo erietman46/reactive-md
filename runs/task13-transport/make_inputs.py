@@ -18,8 +18,8 @@ One NVE trajectory per run gives every transport coefficient at once:
 
 Series (N = 256 unless stated, 3 replicas):
 
-    family       the matched-equilibrium family of task 12 (D = 4, B = 1, 3,
-                 5, 7, 10: the same K, barriers from 1 to 10 k_B T*) at rho* =
+    family       the matched-equilibrium family of task 12 (D = 4, B = 3, 5,
+                 7, 10: the same K, barriers from 3 to 10 k_B T*) at rho* =
                  0.1 and 0.4: eta, D, lambda against tau_r at fixed T, rho and f_d
     density      NO2 (298.15 K) and the toy D = 4, B = 3 (T* = 1) at rho* = 0.1,
                  0.2, 0.4, 0.6
@@ -28,7 +28,7 @@ Series (N = 256 unless stated, 3 replicas):
     size         NO2 and the toy D = 4, B = 3 at rho* = 0.4 with N = 512, 1024:
                  the finite-size (Yeh-Hummer) correction of D
     toys         (with --toys) the transport map of the toy table: every toy of
-                 the selection (`all` = the 190 models, `D=4` a row, `B=3` a
+                 the selection (`all` = the 171 models with B >= 2, `D=4` a row, `B=3` a
                  column, `D=4,B=3` one model) at T* = 1 and --toy-densities
                  (default 0.4), --toy-replicas (default 2) replicas each
 
@@ -40,7 +40,7 @@ Stages (campaigns under RUNS_ROOT):
     python3 make_inputs.py states [--pilot | --test]; ../submit.sh $RUNS_ROOT/task13-states
     python3 make_inputs.py md [--pilot | --test];     ../submit.sh $RUNS_ROOT/task13-transport
 
-The whole toy table (about 190 x 2 x 0.9 = 350 core-hours at 2 ns):
+The whole toy table without B = 1 (about 171 x 2 x 0.9 = 315 core-hours at 2 ns):
 
     python3 make_inputs.py states --series toys --toys all
     python3 make_inputs.py md --series toys --toys all
@@ -57,7 +57,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import common as c  # noqa: E402
 
-FAMILY = "D=4:1,3,5,7,10"
+FAMILY = "D=4:3,5,7,10"
 FAMILY_DENSITIES = [0.1, 0.4]
 REFERENCE_TOY = "toy:D=4,B=3"
 DENSITY_MODELS = ["no2", REFERENCE_TOY]
@@ -80,7 +80,7 @@ def points(args):
     if "family" in series:
         base, _, barriers = args.family.partition(":")
         if barriers in ("", "all"):
-            barriers = ",".join(f"{b:g}" for b in c.km.TOY_BARRIERS)
+            barriers = ",".join(f"{b:g}" for b in c.TOY_BARRIERS)
         for b in barriers.split(","):
             model = c.load_model(f"toy:{base},B={b}")
             out += [("family", model, rho, n0, c.temperature_k(model), s) for rho in FAMILY_DENSITIES for s in seeds]

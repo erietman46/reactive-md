@@ -48,9 +48,19 @@ def runs_root():
     return Path(os.environ.get("RUNS_ROOT", Path.home() / "kickanchored-runs"))
 
 
+#: The barriers of the campaigns: the toy table without B = 1, whose shelf
+#: contacts are not chemical bonds (stage 3 README). The table itself
+#: (scripts/kickanchored_model.py, the compiled models) keeps B = 1.
+TOY_BARRIERS = [b for b in km.TOY_BARRIERS if b != 1.0]
+
+
 def load_model(spec):
-    """A model of scripts/kickanchored_model.py (no2, toy:D=..,B=.., knots:..)."""
-    return km.load(spec)
+    """A model of scripts/kickanchored_model.py (no2, toy:D=..,B=.., knots:..);
+    a B = 1 toy stops the generator: no campaign runs one."""
+    model = km.load(spec)
+    if model["kind"] == "toy" and model.get("B") == 1.0:
+        raise SystemExit(f"{spec}: B = 1 is left out of every campaign (its shelf contacts are not chemical bonds)")
+    return model
 
 
 def is_no2(model):
@@ -234,18 +244,19 @@ def campaign_name(name, args):
 
 
 def toy_specs(selection):
-    """The toy models of `selection` (a list): `all` (the 190 of the
-    table), `D=<D>` (every B of that depth), `B=<B>` (every D of that
-    barrier) or single models `D=<D>,B=<B>` / `toy:D=..,B=..`."""
+    """The toy models of `selection` (a list): `all` (the 171 of the
+    table with B >= 2), `D=<D>` (every B >= 2 of that depth), `B=<B>`
+    (every D of that barrier) or single models `D=<D>,B=<B>` /
+    `toy:D=..,B=..`."""
     specs = []
     for item in selection:
         item = item[4:] if item.startswith("toy:") else item
         if item == "all":
-            specs += [f"toy:D={d:g},B={b:g}" for d in km.TOY_DEPTHS for b in km.TOY_BARRIERS]
+            specs += [f"toy:D={d:g},B={b:g}" for d in km.TOY_DEPTHS for b in TOY_BARRIERS]
         elif "," in item:
             specs.append(f"toy:{item}")
         elif item.startswith("D="):
-            specs += [f"toy:{item},B={b:g}" for b in km.TOY_BARRIERS]
+            specs += [f"toy:{item},B={b:g}" for b in TOY_BARRIERS]
         elif item.startswith("B="):
             specs += [f"toy:D={d:g},{item}" for d in km.TOY_DEPTHS]
         else:

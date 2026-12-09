@@ -5,9 +5,10 @@ microcanonical runs without thermostat, barostat or momentum removal
 (the momentum is removed once, when the start state is made), at the
 trial time steps dt* = dt/tau = 0.005, 0.0025, 0.001, 0.0005, 0.00025
 and a further halving 0.000125 (tau = sigma sqrt(m/epsilon) = 1712.2 fs:
-8.56 ... 0.214 fs), for the NO2 baseline and four representative toys of
-the generator (T* = 1, D = 4 with the fastest and slowest barrier B = 1.5
-and 7; B = 4 at T* = 0.5 and 2).
+8.56 ... 0.214 fs), for the NO2 baseline and three toys spanning the table (D = 4, B = 3,
+the reference toy; D = 10, B = 10, the stiffest wall and barrier
+curvature; D = 1, B = 10, the stiffest angular well; B = 1 is left out of
+every campaign).
 
 | system | what | duration | expected |
 |---|---|---|---|

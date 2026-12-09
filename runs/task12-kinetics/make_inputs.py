@@ -8,8 +8,8 @@ while the barrier B (the PMF barrier in k_B T* at T* = 1) varies, so
 
     T, rho, f_d fixed  ->  tau_r variable.
 
-The default families are D = 4 and D = 2, each with B = 1, 3, 5, 7, 10
-(fast to slow); --families changes them ("D=4:1,2,3", "D=6:all"). NO2
+The default families are D = 4 and D = 2, each with B = 3, 5, 7, 10
+(fast to slow; B = 1 is left out); --families changes them ("D=4:1,2,3", "D=6:all"). NO2
 runs as a temperature series over the JANAF range (298.15-500 K) for the
 Arrhenius parameters of k_d.
 
@@ -36,7 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import common as c  # noqa: E402
 
-FAMILIES = ["D=4:1,3,5,7,10", "D=2:1,3,5,7,10"]
+FAMILIES = ["D=4:3,5,7,10", "D=2:3,5,7,10"]
 DENSITIES = [0.1, 0.4]
 NO2_TEMPERATURES = [298.15, 350.0, 400.0, 450.0, 500.0]
 STATES = "task12-states"
@@ -46,7 +46,7 @@ def family_models(spec):
     base, _, barriers = spec.partition(":")
     base = base[4:] if base.startswith("toy:") else base
     if barriers in ("", "all"):
-        barriers = ",".join(f"{b:g}" for b in c.km.TOY_BARRIERS)
+        barriers = ",".join(f"{b:g}" for b in c.TOY_BARRIERS)
     return [(base, b, c.load_model(f"toy:{base},B={b}")) for b in barriers.split(",")]
 
 

@@ -45,7 +45,7 @@ biased towards long-lived members once the lag exceeds the lifetime
 
 | series | runs |
 |---|---|
-| family | the toys D = 4, B = 1, 3, 5, 7, 10 (T* = 1, the same K) at rho* = 0.1 and 0.4: eta*, D*, lambda* against tau_r at matched f_d |
+| family | the toys D = 4, B = 3, 5, 7, 10 (T* = 1, the same K) at rho* = 0.1 and 0.4: eta*, D*, lambda* against tau_r at matched f_d |
 | density | NO2 (298.15 K) and the toy D = 4, B = 3 (T* = 1) at rho* = 0.1, 0.2, 0.4, 0.6 |
 | temperature | NO2 at 350, 400, 500 K and the toy D = 4, B = 3 at T/T* = 0.8, 1.25, rho* = 0.4 |
 | size | NO2 and the toy D = 4, B = 3 at rho* = 0.4 with N = 512, 1024 |
@@ -63,7 +63,7 @@ python3 collect.py $RUNS_ROOT/task13-transport-pilot --plots --update-results
 python3 make_inputs.py states
 ../submit.sh $RUNS_ROOT/task13-states
 # when it has finished:
-python3 make_inputs.py md            # --ns 2 (default), --family "D=4:1,3,5,7,10", --replicas
+python3 make_inputs.py md            # --ns 2 (default), --family "D=4:3,5,7,10", --replicas
 ../submit.sh $RUNS_ROOT/task13-transport
 python3 collect.py $RUNS_ROOT/task13-transport --plots
 # look at plots/diffusion.png, then with fitted windows:
@@ -77,7 +77,7 @@ each).
 ### The toy table
 
 ```bash
-# pilot of a row of the table first, then all 190 (about 350 core-hours)
+# pilot of a row of the table first, then all 171 with B >= 2 (about 315 core-hours)
 python3 make_inputs.py states --series toys --toys D=4 --pilot && ../submit.sh $RUNS_ROOT/task13-states-pilot
 python3 make_inputs.py md --series toys --toys D=4 --pilot && ../submit.sh $RUNS_ROOT/task13-toys-pilot
 python3 make_inputs.py states --series toys --toys all && ../submit.sh $RUNS_ROOT/task13-states

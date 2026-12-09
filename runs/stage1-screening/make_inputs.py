@@ -19,7 +19,8 @@ Series (one campaign each, `stage1-<series>` under RUNS_ROOT):
                T* = 1.25 and 1.5 (--hot-temperatures) with K and the PMF
                barrier B kept (scripts/pair_integrals.py rescale
                --match-K --match-B), at the same densities, 1 replica
-    minimum    the lowest admissible barrier: B = 1 and 2 (--minimum-barriers)
+    minimum    the lowest admissible barrier: B = 2 (--minimum-barriers; B = 1
+               is left out of every campaign)
                at every D and density, 1 replica
 
 Every run: 50 000 equilibration and 200 000 production cycles (a cycle is
@@ -118,7 +119,7 @@ def main():
     ap.add_argument("--series", nargs="+", default=["grid"], choices=SERIES)
     ap.add_argument("--depths", type=float, nargs="+", default=[2.0, 4.0, 6.0])
     ap.add_argument("--barriers", type=float, nargs="+", default=[3.0, 5.0, 7.0])
-    ap.add_argument("--minimum-barriers", type=float, nargs="+", default=[1.0, 2.0])
+    ap.add_argument("--minimum-barriers", type=float, nargs="+", default=[2.0])
     ap.add_argument("--densities", type=float, nargs="+", default=[0.005, 0.01, 0.02, 0.05])
     ap.add_argument("--tfactors", type=float, nargs="+", default=[1.0], help="T / T* of the toys (default 1)")
     ap.add_argument("--hot-temperatures", type=float, nargs="+", default=[1.25, 1.5],

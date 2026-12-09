@@ -26,8 +26,8 @@ conservation table (momentum, angular momentum, rod residuals) at a
 common time grid of 1/2000 of its duration. collect.py then gives the
 report and the time step per model.
 
-The models: NO2 and four toys spanning the table: D = 1, B = 1 (the
-softest well), D = 4, B = 3 (the reference toy), D = 10, B = 10 (the
+The models: NO2 and three toys spanning the table (B = 1 is left out of
+every campaign): D = 4, B = 3 (the reference toy), D = 10, B = 10 (the
 stiffest wall and barrier curvature) and D = 1, B = 10 (the stiffest
 angular well).
 
@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import common as c  # noqa: E402
 import states  # noqa: E402
 
-MODELS = ["no2", "toy:D=1,B=1", "toy:D=4,B=3", "toy:D=10,B=10", "toy:D=1,B=10"]
+MODELS = ["no2", "toy:D=4,B=3", "toy:D=10,B=10", "toy:D=1,B=10"]
 DT_STAR = [0.005, 0.0025, 0.001, 0.0005, 0.00025, 0.000125]
 PAIRS = {"free": 20.0, "pair": 20.0, "dimer": 20.0, "encounter": 20.0}
 FLUIDS = {"small": (64, 0.4, 100.0), "dense": (256, 0.6, 100.0)}

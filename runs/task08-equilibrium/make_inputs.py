@@ -19,7 +19,7 @@ One campaign, task08-equilibrium, with three series:
              the AVBMC moves and of the clusters sampler alike; the model's
              R_c is 0.86 sigma, the top of the barrier in F(R)).
     toy-table (not by default) the equilibrium constant of every toy of
-             --toys (default all 190) at its design temperature T* = 1 by
+             --toys (default all 171 with B >= 2) at its design temperature T* = 1 by
              Monte Carlo at rho* = 0.01 (N = 200), against the K of the
              generator (toy_observables.json; K_n at R_c = 0.78 sigma).
 

@@ -35,6 +35,12 @@ run before the production. `collect.py --update-results` on a pilot
 campaign writes separate `*-pilot` blocks into `RESULTS.md`, never the
 production ones.
 
+`pilots.sh` runs every pilot campaign (tasks 7-14, stages 1-3) in three
+rounds, each needing the round before it to have finished:
+`./pilots.sh a`, then `./pilots.sh b`, then `./pilots.sh c`, with
+`./pilots.sh status` (completed runs per pilot campaign, the queue) in
+between.
+
 ## Snellius: once
 
 ```bash

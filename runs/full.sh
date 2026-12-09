@@ -111,16 +111,21 @@ collect_stage1() {
     collect_one stage1 stage1-screening "$p/stage1-grid" "$p/stage1-size" --update-results
 }
 
-collect() {
+# Round b: task 7 and stage 2 (stage 1 was collected after round a).
+collect_b() {
     local p=$RUNS_ROOT
     collect_one task07 task07-nve-validation "$p/task07-sweep" --update-results
-    collect_stage1
     collect_one stage2 stage2-validation "$p/stage2-md" --states "$p/stage2-states" --nvt "$p/stage2-nvt" \
         --dt "$p/stage2-dt" --size "$p/stage2-size" --mc-long "$p/stage2-mclong" --starts "$p/stage2-starts" \
         --relax "$p/stage2-relax" --update-results
     echo
     echo "Results: runs/task07-nve-validation/RESULTS.md, runs/stage1-screening/RESULTS.md and"
     echo "screening_database.json, runs/stage2-validation/RESULTS.md and validation.json"
+}
+
+collect() {
+    collect_stage1
+    collect_b
 }
 
 status() {
@@ -152,10 +157,10 @@ status() {
 # alongside the rest in about 12 h. The education limit is 24 h.
 submit() {
     local a b
-    a=$(sbatch --parsable --job-name=full-a --cpus-per-task=24 --time=06:00:00 full.slurm a) || exit 1
+    a=$(sbatch --parsable --job-name=full-a --cpus-per-task=24 --time=04:00:00 full.slurm a) || exit 1
     b=$(sbatch --parsable --job-name=full-b --cpus-per-task=8 --time=24:00:00 --dependency=afterany:"$a" \
         full.slurm b) || exit 1
-    echo "round a: job $a (24 cores, at most 6 h)"
+    echo "round a: job $a (24 cores, at most 4 h)"
     echo "round b: job $b (8 cores, at most 24 h), starts when $a has ended"
     echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
 }
@@ -167,7 +172,8 @@ case ${1:-} in
     status) status; exit 0 ;;
     collect) collect ;;
     collect-stage1) collect_stage1 ;;
-    *) echo "usage: $0 submit | a | b | status | collect | collect-stage1" >&2; exit 2 ;;
+    collect-b) collect_b ;;
+    *) echo "usage: $0 submit | a | b | status | collect | collect-stage1 | collect-b" >&2; exit 2 ;;
 esac
 if [ ${#failed[@]} -gt 0 ]; then
     echo

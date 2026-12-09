@@ -10,7 +10,7 @@
 #     squeue --me; tail -f full-<jobid>.out; ./full.sh status
 #
 # After round a it collects stage 1 (screening_database.json), after
-# round b every campaign (task 7, stage 1, stage 2). A run still going 10
+# round b task 7 and stage 2 (validation.json). A run still going 10
 # minutes before the limit stops cleanly; the same sbatch again finishes
 # what is left (completed runs are skipped).
 #
@@ -87,7 +87,7 @@ EOF
     echo "=== round $round: done, $(date)"
     if [ "$stop" = 1 ]; then break; fi
     echo "=== round $round: collecting, $(date)"
-    if [ "$round" = a ]; then ./full.sh collect-stage1; else ./full.sh collect; fi
+    if [ "$round" = a ]; then ./full.sh collect-stage1; else ./full.sh collect-b; fi
 done
 
 rm -f "$STOP_FILE"

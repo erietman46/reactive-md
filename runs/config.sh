@@ -21,6 +21,9 @@ ACCOUNT="education-eemcs-courses-tw3740tu"
 # and run on the same partition.
 PARTITION="compute-p1"
 CORES_PER_JOB=24
+# The longest job the account may run, hours (DelftBlue education: 24):
+# submit.sh caps its time limits at this.
+MAX_JOB_HOURS=24
 
 # Everything large lives on scratch (the home quota is small): the cargo
 # build directory, the binary and the run directories. Scratch is not
@@ -36,10 +39,12 @@ PYTHON_MODULES="2026 cpu python py-numpy"
 
 # The production time steps in fs, per model family: task 7 fixes them
 # (runs/task07-nve-validation/RESULTS.md); the generators of tasks 8-13
-# read them. Until task 7 has run they are conservative guesses: dt* =
-# 5.84e-4 (1 fs) for NO2 and dt* = 2.9e-4 (0.5 fs) for the stiff toys.
-NO2_TIME_STEP_FS="1.0"
+# read them. Until the full task 7 sweep has run, 0.5 fs (dt* = 2.9e-4)
+# for both families: the pilot sweep passed the rms criterion at 0.43 fs
+# for every system (the NO2 encounter and the stiffest toy dimer need it)
+# but could not judge the drift.
+NO2_TIME_STEP_FS="0.5"
 TOY_TIME_STEP_FS="0.5"
 
-export ACCOUNT PARTITION CORES_PER_JOB RUNS_ROOT MC_BIN
+export ACCOUNT PARTITION CORES_PER_JOB MAX_JOB_HOURS RUNS_ROOT MC_BIN
 export NO2_TIME_STEP_FS TOY_TIME_STEP_FS

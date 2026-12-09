@@ -47,8 +47,9 @@ def state_input(model, p, n, seed, cycles, test, bond_energy_eps=BOND_ENERGY_EPS
 
 
 def production_input(model, p, n, seed, ns, dt, start, test=False, pilot=False, ensemble="NVE", sampling=True,
-                     bond_energy_eps=BOND_ENERGY_EPS, vacf_ps=1000.0, frames=200, label="stage 2 validation"):
-    """SVR (NVT) 200 ps from the state `start` (output.h5), then `ns` ns of
+                     bond_energy_eps=BOND_ENERGY_EPS, vacf_ps=1000.0, frames=200, label="stage 2 validation",
+                     equil_ps=200.0):
+    """SVR (NVT) `equil_ps` (default 200) ps from the state `start` (output.h5), then `ns` ns of
     `ensemble` (NVT: SVR with tau = 1 ps) at dt fs; returns (input, meta,
     core-hours).
 
@@ -59,7 +60,7 @@ def production_input(model, p, n, seed, ns, dt, start, test=False, pilot=False, 
     trajectory frames. Without: only the samples (the time-step check).
     """
     temperature = round(p["T_star"] * c.EPSILON_K, 4)
-    nvt = c.shrink(c.steps_for(200.0, dt), test, 200, pilot)
+    nvt = c.shrink(c.steps_for(equil_ps, dt), test, 200, pilot)
     steps = c.steps_for(ns * 1000.0, dt)
     nve = min(steps, 400) if test else (max(c.steps_for(ns * 100.0, dt), 1) if pilot else steps)
     sample = max(1, round(1000.0 / dt))  # samples every ps

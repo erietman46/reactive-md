@@ -48,6 +48,29 @@ Or all three rounds in one job, which needs no waiting in between:
 `sbatch pilots.slurm` (24 cores of compute-p1, about an hour for some
 10 core-hours of pilots; resubmit to finish what a time limit left).
 
+## After the pilots: task 7, stage 1 and stage 2 in full
+
+`full.sh` runs the next full campaigns (no `--pilot`) in two rounds:
+- **Task 7:** the full time-step sweep (20 ps isolated systems, 100 ps
+  fluids).
+- **Stage 1:** the final toy screening, D = 4 and 6 × B = 3, 4, 5, 6, 7, 10
+  at N = 256, and the N = 1024 check.
+- **Stage 2:** the MD validation at the four points of the stage 1 pilot
+  (D = 4 at ρ* = 0.02, D = 6 at ρ* = 0.01, B = 5 and 7), with the
+  composition series `mclong`, `starts` and `relax`.
+
+`./full.sh submit` sends two jobs of `full.slurm`:
+
+| job | runs | when |
+|---|---|---|
+| round a | Monte Carlo: about 27 core-hours | 24 cores, about 1 h |
+| round b | MD: about 71 core-hours | 8 cores, about 12 h (the N = 4096 runs) |
+
+Round b starts when round a has ended. Each job collects at its end:
+`RESULTS.md`, `screening_database.json` and `validation.json`.
+`./full.sh status` shows the progress. The time steps in `config.sh` stay
+0.5 fs until task 7 has been read.
+
 ## Snellius: once
 
 ```bash

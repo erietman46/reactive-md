@@ -5,9 +5,10 @@
 # list and jobs.json the estimated wall time of the longest run
 # ("hours") written by the generator. Every array element takes
 # CORES_PER_JOB x WAVES runs (WAVES so that an element lasts at most
-# about 24 h), CORES_PER_JOB at a time; the time limit is 1.5 x the
-# estimate per wave, at least 30 minutes. Completed runs are skipped, so
-# resubmitting the same campaign finishes what is left.
+# about 24 h), CORES_PER_JOB at a time; the time limit is 2.5 x the
+# estimate per wave, at least 30 minutes and at most MAX_JOB_HOURS
+# (config.sh). Completed runs are skipped, so resubmitting the same
+# campaign finishes what is left.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/config.sh"
@@ -20,7 +21,7 @@ hours=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['hours']
 waves=$(python3 -c "import math,sys; h=2.5*float(sys.argv[1]); print(max(1, min(int(sys.argv[2]), int(24 // max(h, 0.5)))))" "$hours" "$(( (n + CORES_PER_JOB - 1) / CORES_PER_JOB ))")
 per_job=$((CORES_PER_JOB * waves))
 elements=$(( (n + per_job - 1) / per_job ))
-limit=$(python3 -c "import sys; m=max(30, round(60*2.5*float(sys.argv[1])*int(sys.argv[2]))); print(f'{m//60:02d}:{m%60:02d}:00')" "$hours" "$waves")
+limit=$(python3 -c "import sys; m=max(30, round(60*2.5*float(sys.argv[1])*int(sys.argv[2]))); m=min(m, 60*int(sys.argv[3])); print(f'{m//60:02d}:{m%60:02d}:00')" "$hours" "$waves" "${MAX_JOB_HOURS:-24}")
 account=()
 if [ -n "$ACCOUNT" ]; then account=(--account="$ACCOUNT"); fi
 echo "$n runs of $campaign: $elements array elements of $per_job runs ($CORES_PER_JOB cores, $waves waves), time limit $limit"

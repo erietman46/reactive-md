@@ -28,14 +28,29 @@ its final states):
              first point (--size-ns, default 20 ns), 2 replicas: finite-size
              effects of composition, kinetics and transport
 
+The composition checks (check 3: do MC and MD reach the same equilibrium?):
+
+    mclong   AVBMC Monte Carlo four times as long as the states (--mc-long-
+             cycles, default 400000 + 400000), with independent seeds
+             (11, 12, 13): is the MC composition converged?
+    starts   AVBMC start states of the --relax-barriers points (default B = 5)
+             at other temperatures (--start-temperatures, default T* = 0.9:
+             more dimers, 1.5: fewer dimers): MD starts away from the
+             equilibrium composition, on both sides
+    relax    NVT MD (SVR) at the target T* = 1 from the starts states: a long
+             SVR equilibration (--relax-equil-ns, default 10 ns), then
+             --relax-ns (default 20 ns) NVT production; both starts must reach
+             one composition, which then is the MD equilibrium
+
 collect.py evaluates the eight checks of the validation checklist and
 writes validation.json: the time step, N, replicas and production length
 stage 3 takes.
 
-    python3 make_inputs.py states [--pilot]
-    python3 make_inputs.py md nvt dt size [--pilot]
+    python3 make_inputs.py states mclong starts [--pilot]
+    python3 make_inputs.py md nvt dt size relax [--pilot]
     python3 collect.py $RUNS_ROOT/stage2-md --states $RUNS_ROOT/stage2-states --nvt $RUNS_ROOT/stage2-nvt \\
-        --dt $RUNS_ROOT/stage2-dt --size $RUNS_ROOT/stage2-size --update-results
+        --dt $RUNS_ROOT/stage2-dt --size $RUNS_ROOT/stage2-size --mc-long $RUNS_ROOT/stage2-mclong \\
+        --starts $RUNS_ROOT/stage2-starts --relax $RUNS_ROOT/stage2-relax --update-results
 """
 
 import json
@@ -117,6 +132,58 @@ def states(args):
     camp.write({"stage": 2, "series": "states"})
 
 
+def mclong(args):
+    main, _ = runs(args)
+    camp = c.Campaign(c.campaign_name("stage2-mclong", args), args.root, args.test)
+    reps = 1 if args.pilot else args.mc_long_replicas
+    points = {(p["D"], p["B"], p["rho"], p["T_star"], n): (p, model, n) for p, model, n, _ in main}
+    for p, model, n in points.values():
+        for seed in range(11, 11 + reps):
+            cyc = c.shrink(args.mc_long_cycles, args.test, 200, args.pilot)
+            inp, meta, h = rmd.state_input(model, p, n, seed, cyc, args.test, args.bond_energy_eps,
+                                           "stage 2 long Monte Carlo")
+            camp.add(state_name(model, p, n, seed), inp, {**meta, "series": "mclong"}, h)
+    camp.write({"stage": 2, "series": "mclong"})
+
+
+def relax_points(args):
+    """(point, model, n) of the starts and relax series: the main points
+    with a barrier of --relax-barriers."""
+    main, _ = runs(args)
+    out = {}
+    for p, model, n, _ in main:
+        if any(abs(p["B"] - b) < 1e-9 for b in args.relax_barriers):
+            out[(p["D"], p["B"], p["rho"], p["T_star"], n)] = (p, model, n)
+    return list(out.values())
+
+
+def starts(args):
+    camp = c.Campaign(c.campaign_name("stage2-starts", args), args.root, args.test)
+    for p, model, n in relax_points(args):
+        for t in args.start_temperatures:
+            q = {**p, "T_star": t}
+            cyc = c.shrink(100_000, args.test, 200, args.pilot)
+            inp, meta, h = rmd.state_input(model, q, n, 1, cyc, args.test, args.bond_energy_eps,
+                                           f"stage 2 start state at T* = {t:g} (composition away from T* = {p['T_star']:g})")
+            camp.add(state_name(model, q, n, 1), inp, {**meta, "series": "starts", "target_T_star": p["T_star"]}, h)
+    camp.write({"stage": 2, "series": "starts"})
+
+
+def relax(args):
+    camp = c.Campaign(c.campaign_name("stage2-relax", args), args.root, args.test)
+    states_dir = Path(args.root or c.runs_root()) / c.campaign_name("stage2-starts", args)
+    for p, model, n in relax_points(args):
+        for k, t in enumerate(args.start_temperatures):
+            start = states_dir / state_name(model, {**p, "T_star": t}, n, 1) / "output.h5"
+            inp, meta, h = rmd.production_input(
+                model, p, n, 21 + k, args.relax_ns, c.production_dt(model), start, args.test, args.pilot, "NVT",
+                True, args.bond_energy_eps, label=f"stage 2 relaxation from the T* = {t:g} composition",
+                equil_ps=1000.0 * args.relax_equil_ns)
+            camp.add(run_name(model, p, n, 1, f"/from-T{t:g}"), inp,
+                     {**meta, "series": "relax", "start_T_star": t, "equil_ns": args.relax_equil_ns}, h)
+    camp.write({"stage": 2, "series": "relax"})
+
+
 def md_run(args, p, model, n, seed, ns, ensemble="NVE", dt=None, sampling=True, extra=""):
     states_dir = Path(args.root or c.runs_root()) / c.campaign_name("stage2-states", args)
     start = states_dir / state_name(model, p, n, seed) / "output.h5"
@@ -157,7 +224,7 @@ def md(args, series):
 
 def main():
     ap = c.parser(__doc__, [])
-    ap.add_argument("series", nargs="+", choices=["states", "md", "nvt", "dt", "size"])
+    ap.add_argument("series", nargs="+", choices=["states", "md", "nvt", "dt", "size", "mclong", "starts", "relax"])
     ap.add_argument("--database", help=f"the stage 1 database (default {DATABASE})")
     ap.add_argument("--points", nargs="+", help="points by hand: D=4,B=5,rho=0.01[,T=1] ...")
     ap.add_argument("--barriers", type=float, nargs="+", default=[5.0, 7.0])
@@ -168,9 +235,19 @@ def main():
     ap.add_argument("--size-ns", type=float, default=20.0, help="production of the size series, ns (default 20)")
     ap.add_argument("--dts", type=float, nargs="+", default=[0.25, 0.5, 1.0])
     ap.add_argument("--bond-energy-eps", type=float, default=rmd.BOND_ENERGY_EPS)
+    ap.add_argument("--mc-long-cycles", type=int, default=400_000,
+                    help="equilibration and production cycles of the mclong series (default 400000 each)")
+    ap.add_argument("--mc-long-replicas", type=int, default=3)
+    ap.add_argument("--relax-barriers", type=float, nargs="+", default=[5.0],
+                    help="the barriers of the points of the starts and relax series (default 5)")
+    ap.add_argument("--start-temperatures", type=float, nargs="+", default=[0.9, 1.5],
+                    help="T* of the starts states (default 0.9: more dimers, 1.5: fewer)")
+    ap.add_argument("--relax-equil-ns", type=float, default=10.0, help="SVR equilibration of the relax series, ns")
+    ap.add_argument("--relax-ns", type=float, default=20.0, help="NVT production of the relax series, ns")
     args = ap.parse_args()
+    make = {"states": states, "mclong": mclong, "starts": starts, "relax": relax}
     for series in args.series:
-        states(args) if series == "states" else md(args, series)
+        make[series](args) if series in make else md(args, series)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ of the production (validation.json).
 
     python3 collect.py $RUNS_ROOT/stage2-md --states $RUNS_ROOT/stage2-states \\
         --nvt $RUNS_ROOT/stage2-nvt --dt $RUNS_ROOT/stage2-dt --size $RUNS_ROOT/stage2-size \\
+        [--mc-long $RUNS_ROOT/stage2-mclong --starts $RUNS_ROOT/stage2-starts --relax $RUNS_ROOT/stage2-relax] \\
         [--fit LO HI] [--production-replicas 5] [--update-results] [--plots]
 
 The checklist (each PASS, FAIL or n/a with its numbers):
@@ -174,6 +175,45 @@ def check_composition(md, nvt, states):
     return (ok if rows else None), results.md_table(["point", "f_d NVE", "f_d MC", "f_d NVT"], rows)
 
 
+def composition_convergence(md, nvt, states, mclong, starts, relax):
+    """Check 3 in depth: the MC composition of the states against the four
+    times longer mclong runs; MD (NVT) from starts away from equilibrium
+    (the starts states at other T*) on both sides. Two relax runs that
+    reach the same f_d (within 5 %) bound the MD equilibrium; MC that agrees
+    with them is the same equilibrium."""
+    if not (mclong or relax):
+        return ""
+    start_fd = {}
+    for key, runs in starts.items():
+        for r in runs:
+            m = r["_meta"]
+            target = (key[0], key[1], key[2], round(m.get("target_T_star", 1.0), 6), key[4])
+            start_fd[(target, round(m["T_star"], 6))] = r["f_d"]
+    rows = []
+    for key in sorted(set(md) | set(mclong) | set(relax), key=str):
+        cells = [label(key)]
+        for src in (states, mclong, md, nvt):
+            m = stats(src.get(key, []), "f_d")
+            cells.append(an.pm(m[0], m[1]) if m[2] else "-")
+        ends = []
+        for r in sorted(relax.get(key, []), key=lambda r: r["_meta"]["start_T_star"]):
+            t = r["_meta"]["start_T_star"]
+            f0 = start_fd.get((key, round(t, 6)), float("nan"))
+            ends.append(r["f_d"])
+            cells.append(f"T*={t:g}: {f0:.3g} -> {r['f_d']:.3g}")
+        while len(cells) < 7:
+            cells.append("-")
+        if len(ends) >= 2:
+            same = (max(ends) - min(ends)) <= 0.05 * float(np.mean(ends))
+            cells.append("one MD equilibrium" if same else "MD starts differ")
+        else:
+            cells.append("-")
+        rows.append(cells)
+    return ("\n\n#### Composition from independent MC and from MD starts on both sides\n\n"
+            + results.md_table(["point", "f_d MC states", "f_d MC long", "f_d NVE", "f_d NVT",
+                                "MD from start 1 (f_d start -> MD)", "MD from start 2", "MD starts"], rows))
+
+
 def check_kinetics(md, args):
     rows, ok = [], None
     for key, runs in md.items():
@@ -293,6 +333,9 @@ def main():
     ap.add_argument("--nvt")
     ap.add_argument("--dt")
     ap.add_argument("--size")
+    ap.add_argument("--mc-long", help="the mclong campaign: longer MC with independent seeds")
+    ap.add_argument("--starts", help="the starts campaign: MC states at other T* (start compositions)")
+    ap.add_argument("--relax", help="the relax campaign: NVT MD from the starts states")
     ap.add_argument("--fit", type=float, nargs=2, help="fit window of the Einstein slopes in ps (default 5-50 tau_v)")
     ap.add_argument("--drift-tol", type=float, default=0.01, help="largest |drift|, k_B T per molecule per ns")
     ap.add_argument("--production-replicas", type=int, default=5)
@@ -309,10 +352,14 @@ def main():
     states = runs_of(args.states, mc_values)
     dt_runs = runs_of(args.dt, lambda d, m: reacting.energy_conservation(d, m["temperature_K"]))
     size = runs_of(args.size, md_values(fit))
+    mclong = runs_of(args.mc_long, mc_values)
+    starts = runs_of(args.starts, mc_values)
+    relax = runs_of(args.relax, md_values(fit))
     checks, sections = {}, []
     c1 = check_homogeneity(md)
     c2 = check_energy(dt_runs, md, args)
     c3 = check_composition(md, nvt, states)
+    c3 = (c3[0], c3[1] + composition_convergence(md, nvt, states, mclong, starts, relax))
     c4 = check_kinetics(md, args)
     c5 = check_diffusion(md)
     c6 = check_integrals(md)
@@ -340,7 +387,8 @@ def main():
                          if all(isinstance(r.get(n, 0.0), (int, float, np.floating)) for r in rs)}
               for k, rs in md.items()}
     out = {"stage": 2, "campaigns": {"md": args.md, "states": args.states, "nvt": args.nvt, "dt": args.dt,
-                                     "size": args.size},
+                                     "size": args.size, "mclong": args.mc_long, "starts": args.starts,
+                                     "relax": args.relax},
            "checks": checks, "recommended": rec, "points": points}
     path = Path(args.md) / "validation.json"
     path.write_text(json.dumps(out, indent=1, default=float) + "\n")

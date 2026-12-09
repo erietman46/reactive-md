@@ -17,6 +17,9 @@ Campaigns `stage2-<series>`; `states` first:
 | nvt | the same production with the SVR thermostat (tau = 1 ps), 2 replicas |
 | dt | NVE at dt = 0.25, 0.5 and 1.0 fs, 200 ps each |
 | size | the first point at N = 256, 1024 and 4096, 20 ns, 2 replicas |
+| mclong | AVBMC four times as long as `states` (400 000 + 400 000 cycles), 3 independent seeds: is the MC composition converged? |
+| starts | AVBMC start states of the B = 5 points at T* = 0.9 (more dimers) and 1.5 (fewer) |
+| relax | NVT MD at T* = 1 from the `starts` states: 10 ns SVR, then 20 ns NVT; from both sides to one composition |
 
 What the md series samples:
 - the clusters every 10 fs: lifetimes, association and dissociation
@@ -81,6 +84,24 @@ and lambda_0 = lambda − lambda_R.
   whether the box is large enough for the reaction to keep local
   equilibrium. At k = 0 the Green–Kubo lambda depends on the reaction rate
   only through it.
+
+### Check 3 in depth: one equilibrium composition?
+
+The pilot MD left the MC composition within a few ns (D = 6, B = 5: f_d
+0.20 in NVE and NVT against 0.31 in MC), although it started from the MC
+state. The mclong, starts and relax series separate the explanations:
+
+- MC long agrees with the states, and the two relax runs reach one f_d
+  equal to it: the 50 ns md runs had not relaxed.
+- The relax runs reach one f_d, but MC (states and long) another: MC and
+  MD sample different equilibria. Look for the cause in AVBMC (detailed
+  balance), the bond criterion, or the potential of the two samplers.
+- The relax runs end apart: the MD composition relaxes slower than the
+  run (B = 7 at D = 6 dissociates about once per 45 ns per dimer, so its
+  points are left out of relax by default).
+
+collect.py prints the table below check 3 with `--mc-long`, `--starts`
+and `--relax`.
 
 ## Run
 

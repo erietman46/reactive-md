@@ -185,9 +185,11 @@ def md_run(run_dir, meta, fit_ps=None, dh_diss_kt=None):
                     "K_committed": (ev["committed_dimers"] / volume_a3) / free ** 2 / sigma ** 3 if free else float("nan"),
                     "tau_rate_ps": ev["rate_relaxation_time_fs"] / 1000.0,
                     "dimer_lifetime_ps": ev["dimer_lifetime_fs"] / 1000.0})
-        out["K_kin_over_K_committed"] = out["K_kin"] / out["K_committed"]
-        out["K_committed_over_K_hard"] = out["K_committed"] / out["K_hard"]
-        out["K_kin_over_K_hard"] = out["K_kin"] / out["K_hard"]
+        def ratio(x, y):  # nan when a run has no (committed) dimer
+            return x / y if y else float("nan")
+        out["K_kin_over_K_committed"] = ratio(out["K_kin"], out["K_committed"])
+        out["K_committed_over_K_hard"] = ratio(out["K_committed"], out["K_hard"])
+        out["K_kin_over_K_hard"] = ratio(out["K_kin"], out["K_hard"])
     rel = first_row(d / "cluster_relaxation.production.csv")
     if rel:
         out["tau_r_ps"] = rel["relaxation_time_fs"] / 1000.0

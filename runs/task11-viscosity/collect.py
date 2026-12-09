@@ -97,7 +97,7 @@ def main():
         comps = {k: a.mean_sem([r["gk"][k] for _, r in items if "gk" in r])[0] for k in ("xy", "xz", "yz", "xx-yy", "yy-zz")}
         ref = f"{ARGON_ETA_STAR}" if model == "argon" else ""
         rows.append([series, model, rho, n, dt, len(items), a.pm(*p, 4), a.pm(p[0] * p_star_per_bar(meta), p[1] * p_star_per_bar(meta), 4),
-                     a.pm(*gk, 3), a.pm(gk[0] / conv, gk[1] / conv, 3), a.pm(*hf, 3), a.pm(hf[0] / conv, hf[1] / conv, 3),
+                     a.pm(*gk, 3), a.pm(gk[0] * conv, gk[1] * conv, 3), a.pm(*hf, 3), a.pm(hf[0] * conv, hf[1] * conv, 3),
                      " / ".join(a.fmt(comps[k], 3) for k in ("xy", "xz", "yz")),
                      " / ".join(a.fmt(comps[k], 3) for k in ("xx-yy", "yy-zz")), ref])
     header = ["series", "model", "rho*", "N", "dt (fs)", "runs", "P (bar)", "p*", "eta GK (mPa s)", "eta* GK",

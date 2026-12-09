@@ -164,6 +164,33 @@ kinetics. NO2 runs at 298.15 K by default. Changing only the axis
 profile needs no rebuild with `AxisKnots`. Take the time step from the
 task 7 sweep.
 
+`scripts/pair_integrals.py` (needs numpy) computes the two-body quantities
+of a model without a simulation. It averages exactly over the rod
+orientations at a centre distance $R$, on a grid graded towards the
+steep facing edge. It gives:
+- the dilute association constant $K$, and $B_2$ with its bonded /
+  nonbonded split;
+- the association energy and the dissociation enthalpy;
+- the depth and barrier of the PMF.
+
+These are given for the tail treatments of the runs. It also refits a toy
+to another temperature with $K$ and the barrier kept, writing a knots
+file for `knots:FILE.csv`.
+
+```bash
+python3 scripts/pair_integrals.py show toy:D=4,B=3
+python3 scripts/pair_integrals.py table --toys D=2 D=4 D=6 --csv toys.csv
+python3 scripts/pair_integrals.py check      # the 190 toys against the generator's K (agreement 1.5e-4)
+python3 scripts/pair_integrals.py rescale toy:D=4,B=3 --T-star 1.5 --match-K --match-B --out D4B3_T1.5.csv
+```
+
+There are two consequences of the potential for the campaigns:
+- The shifted-force tail of the simulations lowers $K$ by about 9 %
+  relative to the generator's plain LJ.
+- At one $D$, $K$ is the same for every $B$, but the nonbonded $B_2$ is
+  not: −3.75 σ³ at $B = 3$ and −3.26 σ³ at $B = 7$. The shelf of a low
+  barrier adds attraction between molecules that are not bonded.
+
 ## Molecular dynamics
 
 The force pass runs over a half Verlet list of the centres with the

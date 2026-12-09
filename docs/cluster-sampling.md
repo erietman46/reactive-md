@@ -92,6 +92,7 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 |-----|---------|---------|
 | `Frequency` | 1 | sample every N cycles (time steps); the shortest lag |
 | `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond: $R_c$ = 0.86 sigma of NO2 (KickAnchored); for a toy model take its $R_c$ = 0.78 sigma = 2.90706 |
+| `BondEnergy` | none | rigid molecules (KickAnchored): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
 | `MaxClusterSize` | 4 | the largest size counted on its own, the larger clusters with it (at least 3) |
 | `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
 | `DimerCutoff` | `BondCutoff` | stable states: a bond shorter than this is a stable dimer |
@@ -113,6 +114,32 @@ in a liquid. `DimerCutoff` must lie below `MonomerCutoff`. The defaults
 of the stable states are starting points: set them from the bond-length
 histogram and the free energy along the bond, `DimerCutoff` where the
 dimer well ends and `MonomerCutoff` past the barrier.
+
+### The chemical bond criterion: `BondEnergy`
+
+The distance criterion counts every pair inside $R_c$. Around a
+low-barrier KickAnchored model, that includes loose contacts on the shelf
+of the potential near $R_c$. These pairs are not chemically bonded: for
+the toys with $B = 1$, their pair energies lie at or above
+$-2.5\,\epsilon$, while the wells lie below $-6\,\epsilon$. With
+`BondEnergy` (in K; for example $-3\,\epsilon$ = −786.51 K), a pair
+within `BondCutoff` is a bond only when its KickAnchored pair energy is
+below `BondEnergy`. The pair energy is read from the same patch-pair
+evaluation as `PatchContacts`.
+
+Everything built on the bonds follows the criterion:
+- the cluster counts;
+- the dimer fraction and the bond-length histogram;
+- the stable states: a stable dimer needs its one near neighbor to be its
+  chemical partner;
+- the lifetimes, events and rate constants;
+- the relaxation;
+- the stable-state diffusion;
+- the dimer current of `ThermalConductivity`.
+
+It needs rigid molecules (`Sites`). A value of `f64::MAX` reproduces the
+distance criterion. `scripts/pair_integrals.py` gives the pair energies
+and the bonded / nonbonded split of $B_2$ that motivate the threshold.
 
 ## 1. Clusters
 

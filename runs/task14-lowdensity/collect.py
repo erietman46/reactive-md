@@ -147,11 +147,14 @@ def derived(r):
         o["lam_R"] = lam_R
         o["lam_0"] = s_ee - lam_R
         o["h_eff_kT"] = -r["s_ed"] / r["s_dd"] / T  # enthalpy released on association, k_B T
-        # Lambda = (1/3V) int <J_D J_D> = s_dd / (2 V) (A^-1 fs^-1), D12 = Lambda (1+x_D)^2 / (n x_D x_M)
+        # Lambda = (1/3V) int <J_D J_D> = s_dd / (2 V) (A^-1 fs^-1), D12 = Lambda (1+x_D)^2 / (n_s x_D x_M)
+        # with n_s = nD + nM the species (not the molecule) density; the
+        # Butler-Brokaw product n_s D12 does not depend on that choice.
         Lam = r["s_dd"] / (2 * r["volume"])
         x_M = 1 - x_D
-        o["D12"] = Lam * (1 + x_D) ** 2 / (n * x_D * x_M) * 1e-5 if x_D > 0 else float("nan")  # m^2/s
-        o["bb_factor"] = KB * n * 1e30 * x_D * x_M / (1 + x_D) ** 2  # times D12 (h/kT)^2 -> W/m/K
+        n_s = nD + nM
+        o["D12"] = Lam * (1 + x_D) ** 2 / (n_s * x_D * x_M) * 1e-5 if x_D > 0 else float("nan")  # m^2/s
+        o["bb_factor"] = KB * n_s * 1e30 * x_D * x_M / (1 + x_D) ** 2  # times D12 (h/kT)^2 -> W/m/K
     return o
 
 

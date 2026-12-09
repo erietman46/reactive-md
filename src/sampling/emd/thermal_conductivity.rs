@@ -57,6 +57,8 @@ const CROSS_WEIGHT: f64 = 1.0e3;
 pub struct DimerFlux {
     /// The bond cut-off of the dimers in Angstrom (`Clusters.BondCutoff`).
     pub bond_cutoff: f64,
+    /// The chemical bond criterion in Kelvin (`Clusters.BondEnergy`).
+    pub bond_energy: Option<f64>,
     dimer: HelfandMoments<3>,
     combined: HelfandMoments<3>,
 }
@@ -65,6 +67,7 @@ impl DimerFlux {
     pub fn new(bond_cutoff: f64, blocks: usize, elements: usize, interval: f64) -> DimerFlux {
         DimerFlux {
             bond_cutoff,
+            bond_energy: None,
             dimer: HelfandMoments::new(blocks, elements, interval),
             combined: HelfandMoments::new(blocks, elements, interval),
         }

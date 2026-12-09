@@ -249,6 +249,14 @@
           "format": "double",
           "default": 3.20522
         },
+        "BondEnergy": {
+          "description": "Rigid molecules: the chemical bond criterion. A pair within\n`BondCutoff` is bonded only when its pair energy (Kelvin) lies\nbelow this, so that loose contacts on the attractive shelf of the\naxis profile, or misaligned cores pressed together, are no bonds.\nEvery table of the sampler (clusters, dimer fraction, lifetimes,\nevents, stable states) and the dimer current of\n`ThermalConductivity` follow it. Default none: distance only.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "BondLengthBins": {
           "description": "The bins of the bond-length histogram of box 1 over `[0,\nBondCutoff)`. Default 100.",
           "type": "integer",

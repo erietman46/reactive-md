@@ -1419,6 +1419,10 @@ fn clusters_are_checked() {
             r#"{ "PatchContacts": true }"#,
             "Error Clusters.PatchContacts !!! Needs rigid molecules (Sites)",
         ),
+        (
+            r#"{ "BondEnergy": -1000.0 }"#,
+            "Error Clusters.BondEnergy !!! Needs rigid molecules (Sites)",
+        ),
     ] {
         expect_error(&with_clusters(NVT, clusters), needle);
     }

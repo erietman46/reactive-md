@@ -3,7 +3,10 @@
 //! components of the bonds are the clusters (`docs/cluster-sampling.md`). One
 //! walk over the pairs of cores near enough ([`ClusterSites`]) finds
 //! the bonds, a [`UnionFind`] the clusters; the buffers are kept from
-//! sample to sample.
+//! sample to sample. With a bond energy ([`BondGraph::with_bond_energy`],
+//! `Clusters.BondEnergy`) a pair within the cut-off is bonded only when
+//! its pair energy lies below it: the chemical bond criterion of rigid
+//! molecules.
 
 use super::bond_lengths::BondLengths;
 use super::sites::ClusterSites;
@@ -26,6 +29,11 @@ pub struct BondGraph {
     bonds: Vec<(usize, usize, f64)>,
     /// The sum of the bond lengths in Angstrom.
     bond_length_sum: f64,
+    /// The chemical criterion: the largest pair energy of a bond in
+    /// Kelvin (`None`: the distance alone).
+    bond_energy: Option<f64>,
+    /// The pairs within the bond cut-off, awaiting the energy test.
+    candidates: Vec<(usize, usize, f64)>,
 }
 
 impl BondGraph {
@@ -41,7 +49,25 @@ impl BondGraph {
             near_r2: Vec::new(),
             bonds: Vec::new(),
             bond_length_sum: 0.0,
+            bond_energy: None,
+            candidates: Vec::new(),
         }
+    }
+
+    /// Bond only the pairs whose pair energy lies below `energy` Kelvin
+    /// (read through [`ClusterSites::patch_pair`]; sites without a pair
+    /// energy bond by the distance alone). `None` keeps the distance
+    /// criterion.
+    #[must_use]
+    pub fn with_bond_energy(mut self, energy: Option<f64>) -> Self {
+        self.bond_energy = energy;
+        self
+    }
+
+    /// The chemical criterion, if any: the largest pair energy of a bond
+    /// in Kelvin.
+    pub fn bond_energy(&self) -> Option<f64> {
+        self.bond_energy
     }
 
     /// Find the bonds and the clusters of `sites`, adding every bond
@@ -56,9 +82,14 @@ impl BondGraph {
         } else {
             self.cutoffs.bond
         };
+        let chemical = self.bond_energy.is_some();
         sites.for_each_pair(reach, |i, j, r2| {
             if r2 < bond2 {
-                self.add_bond(i, j, r2.sqrt(), lengths.as_deref_mut());
+                if chemical {
+                    self.candidates.push((i, j, r2));
+                } else {
+                    self.add_bond(i, j, r2.sqrt(), lengths.as_deref_mut());
+                }
             }
             if self.stable_states && r2 < monomer2 {
                 for (a, b) in [(i, j), (j, i)] {
@@ -67,6 +98,16 @@ impl BondGraph {
                 }
             }
         });
+        if let Some(limit) = self.bond_energy {
+            let candidates = std::mem::take(&mut self.candidates);
+            for &(i, j, r2) in &candidates {
+                if sites.patch_pair(i, j).is_none_or(|p| p.energy < limit) {
+                    self.add_bond(i, j, r2.sqrt(), lengths.as_deref_mut());
+                }
+            }
+            self.candidates = candidates;
+            self.candidates.clear();
+        }
     }
 
     /// Clear the graph for `n` molecules, reusing the buffers.
@@ -147,9 +188,16 @@ impl BondGraph {
     pub fn stable_labels(&self, labels: &mut Vec<u32>) {
         assert!(self.stable_states, "a BondGraph without the stable states");
         let dimer2 = self.cutoffs.dimer * self.cutoffs.dimer;
+        // With the chemical criterion a stable dimer is also a chemical
+        // bond: its one near neighbor is its one bonded neighbor.
+        let chemical = |i: usize| {
+            self.bond_energy.is_none()
+                || (self.bonded[i].count == 1 && self.bonded[i].last == self.near[i].last)
+        };
         labels.clear();
         labels.extend(
-            (0..self.near.len()).map(|i| pair_label(&self.near, i, self.near_r2[i] < dimer2)),
+            (0..self.near.len())
+                .map(|i| pair_label(&self.near, i, self.near_r2[i] < dimer2 && chemical(i))),
         );
     }
 

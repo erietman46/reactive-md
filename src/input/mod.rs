@@ -420,6 +420,15 @@ pub struct ClustersInput {
     /// models).
     #[serde(default = "no2_bond_cutoff")]
     pub bond_cutoff: f64,
+    /// Rigid molecules: the chemical bond criterion. A pair within
+    /// `BondCutoff` is bonded only when its pair energy (Kelvin) lies
+    /// below this, so that loose contacts on the attractive shelf of the
+    /// axis profile, or misaligned cores pressed together, are no bonds.
+    /// Every table of the sampler (clusters, dimer fraction, lifetimes,
+    /// events, stable states) and the dimer current of
+    /// `ThermalConductivity` follow it. Default none: distance only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bond_energy: Option<f64>,
     /// The largest cluster size counted on its own; larger clusters count
     /// with it (at least 3, so that the dimers stay apart). Default 4.
     #[serde(default = "four")]
@@ -510,6 +519,13 @@ impl ClustersInput {
     fn validate(&self, md: bool, pair_cutoff: f64) -> Result<(), String> {
         let c = self.cutoffs();
         positive("Clusters.BondCutoff", c.bond)?;
+        if let Some(e) = self.bond_energy
+            && !e.is_finite()
+        {
+            return Err(format!(
+                "Error Clusters.BondEnergy !!! {e} K is not a finite energy"
+            ));
+        }
         let mut reach = vec![("Clusters.BondCutoff", c.bond)];
         at_least("Clusters.MaxClusterSize", self.max_cluster_size, 3)?;
         at_least("Clusters.BondLengthBins", self.bond_length_bins, 1)?;
@@ -1386,6 +1402,17 @@ impl SimulationInput {
             {
                 return Err(
                     "Error Clusters.PatchContacts !!! Needs rigid molecules (Sites): point particles have no patches"
+                        .to_string(),
+                );
+            }
+            if self
+                .sampling
+                .clusters
+                .as_ref()
+                .is_some_and(|c| c.bond_energy.is_some())
+            {
+                return Err(
+                    "Error Clusters.BondEnergy !!! Needs rigid molecules (Sites): the criterion reads the KickAnchored pair energy"
                         .to_string(),
                 );
             }

@@ -737,11 +737,12 @@ impl TransportSampler for ThermalConductivity {
     /// The molecular heat current (a pass over the pairs).
     fn sample(&mut self, state: &Molecular) {
         let current = state.forces.heat_current(&state.store);
-        let Some(cutoff) = self.dimers.as_ref().map(|d| d.bond_cutoff) else {
+        let Some((cutoff, energy)) = self.dimers.as_ref().map(|d| (d.bond_cutoff, d.bond_energy))
+        else {
             self.add(current, state.store.temperature());
             return;
         };
-        let dimer_current = dimer_current(state, cutoff);
+        let dimer_current = dimer_current(state, cutoff, energy);
         self.add_coupled(current, dimer_current, state.store.temperature());
     }
 
@@ -751,10 +752,11 @@ impl TransportSampler for ThermalConductivity {
 }
 
 /// The number current of the hard dimers of `cutoff` Angstrom (clusters
-/// of exactly two cores closer than it): the sum over the dimers of their
-/// centre-of-mass velocities, Angstrom / fs, half the sum over the
-/// molecules in dimers.
-fn dimer_current(state: &Molecular, cutoff: f64) -> [f64; 3] {
+/// of exactly two cores closer than it, with a pair energy below
+/// `energy` Kelvin when given: the bond criterion of `Clusters`): the
+/// sum over the dimers of their centre-of-mass velocities, Angstrom /
+/// fs, half the sum over the molecules in dimers.
+fn dimer_current(state: &Molecular, cutoff: f64, energy: Option<f64>) -> [f64; 3] {
     use crate::sampling::clusters::graph::BondGraph;
     use crate::sampling::clusters::states::{Cutoffs, MONOMER, NEITHER};
     let mut graph = BondGraph::new(
@@ -764,7 +766,8 @@ fn dimer_current(state: &Molecular, cutoff: f64) -> [f64; 3] {
             monomer: cutoff,
         },
         false,
-    );
+    )
+    .with_bond_energy(energy);
     graph.build(&mut state.cluster_sites(), None);
     let mut labels = Vec::new();
     graph.hard_labels(&mut labels);
@@ -1023,6 +1026,9 @@ fn stage_transport(
                 t.order_n_block_elements,
                 interval(t.frequency),
             );
+            if let Some(d) = sampler.dimers.as_mut() {
+                d.bond_energy = c.bond_energy;
+            }
         }
         samplers.push((t.frequency, Box::new(sampler)));
     }

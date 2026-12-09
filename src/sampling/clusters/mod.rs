@@ -288,7 +288,7 @@ impl Clusters {
         });
         let stable_states = dynamics.as_ref().is_some_and(Dynamics::classifies);
         Clusters {
-            graph: BondGraph::new(cutoffs, stable_states),
+            graph: BondGraph::new(cutoffs, stable_states).with_bond_energy(input.bond_energy),
             max_size: input.max_cluster_size,
             blocks: (0..nbox).map(|_| Blocks::new(len)).collect(),
             values: vec![0.0; len],

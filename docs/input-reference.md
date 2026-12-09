@@ -399,7 +399,11 @@ Prefer NVE production: the thermostat acts on the energy.
 **`Clusters`.** The bonded clusters of every box, whatever the potential
 ([cluster-sampling.md](cluster-sampling.md) defines every table). Two
 molecules whose centres lie closer than `BondCutoff` (3.20522 A, the
-KickAnchored $R_c$ = 0.86 sigma of NO2, 0.78 sigma for the toys; within the largest pair cut-off) are bonded; the connected
+KickAnchored $R_c$ = 0.86 sigma of NO2, 0.78 sigma for the toys; within the largest pair cut-off) are bonded.
+`BondEnergy` (K, rigid molecules only; default none) adds the chemical
+criterion: a pair within `BondCutoff` is a bond only when its
+KickAnchored pair energy is below this value, so shelf contacts near
+$R_c$ are excluded (every derived table follows). The connected
 components are the clusters, counted by size up to `MaxClusterSize` (4,
 the larger ones with it): `clusters`. `cluster_bond_lengths`: the
 bond-length histogram of box 1 (`BondLengthBins`, 100).

@@ -347,6 +347,69 @@ mod tests {
     }
 
     #[test]
+    fn the_chemical_criterion_bonds_the_pairs_within_the_cutoff_below_the_bond_energy() {
+        // A dense NO2 fluid with a cut-off at the first shell. The median
+        // pair energy of the pairs within it as the bond energy: the
+        // criterion keeps exactly the pairs within the cut-off whose pair
+        // energy lies below it.
+        let (mut store, mut forces) = no2_fluid(256, 0.4, 300.0, 3);
+        for _ in 0..20 {
+            store.rattle_step(0.5, &mut forces.force_field());
+        }
+        let cutoffs = Cutoffs {
+            bond: 4.2,
+            ..CUTOFFS
+        };
+        let mut cores = MoleculeCores::new(&store, &forces);
+        let mut expected = Vec::new();
+        let mut within = 0;
+        cores.for_each_pair(f64::INFINITY, |i, j, r2| {
+            if r2 < 4.2 * 4.2 {
+                within += 1;
+                expected.push((i.min(j), i.max(j)));
+            }
+        });
+        let mut energies: Vec<f64> = expected
+            .iter()
+            .map(|&(i, j)| cores.patch_pair(i, j).unwrap().energy)
+            .collect();
+        energies.sort_by(f64::total_cmp);
+        let limit = energies[energies.len() / 2];
+        let mut chemical = BondGraph::new(cutoffs, true).with_bond_energy(Some(limit));
+        chemical.build(&mut cores, None);
+        expected.retain(|&(i, j)| cores.patch_pair(i, j).unwrap().energy < limit);
+        expected.sort_unstable();
+        let mut found: Vec<(usize, usize)> = chemical
+            .bond_list()
+            .iter()
+            .map(|&(i, j, _)| (i.min(j), i.max(j)))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, expected);
+        assert!(
+            !found.is_empty() && found.len() < within,
+            "{} of {within}",
+            found.len()
+        );
+        // A stable dimer of the chemical criterion is a chemical bond.
+        let mut labels = Vec::new();
+        chemical.stable_labels(&mut labels);
+        for (i, &label) in labels.iter().enumerate() {
+            if (label as usize) < labels.len() {
+                let pair = (i.min(label as usize), i.max(label as usize));
+                assert!(found.binary_search(&pair).is_ok(), "{pair:?}");
+            }
+        }
+        // An energy above every pair energy is the distance criterion.
+        let mut distance = BondGraph::new(cutoffs, false);
+        distance.build(&mut cores, None);
+        let mut loose = BondGraph::new(cutoffs, false).with_bond_energy(Some(f64::MAX));
+        loose.build(&mut cores, None);
+        assert_eq!(loose.bonds(), distance.bonds());
+        assert_eq!(distance.bonds(), within);
+    }
+
+    #[test]
     fn the_diffusion_points_are_the_unwrapped_centres_of_mass() {
         // The COM is the centre of the rod. The first molecule was pushed
         // across the x face, the second from two boxes away.

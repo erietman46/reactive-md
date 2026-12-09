@@ -79,6 +79,30 @@ and leaves `stderr.txt` in its directory.
 | 13 the toy table: transport over (D, B) | task13-transport | task13-states, task13-toys (`--series toys --toys all`) | 380 + 380 | ~350 |
 | 8 the toy table: K against the generator | task08-equilibrium | task08-equilibrium (`--series toy-table`) | 570 | ~50 |
 
+## Stages 1-3: controlled single-phase transport experiments
+
+The next campaign moves from potential development to controlled
+transport experiments. Each stage feeds the next through a committed
+file:
+
+| stage | folder | campaigns (in order) | runs | core-hours (estimate) | writes |
+|---|---|---|---|---|---|
+| 1 MC phase and equilibrium screening | stage1-screening | stage1-grid; stage1-size, -distance, -hot, -minimum | 72; 36 + 36 + 72 + 24 | ~30 | `screening_database.json`: the homogeneous, matched-equilibrium densities |
+| 2 MD validation (8 checks) | stage2-validation | stage2-states; stage2-md, -nvt, -dt, -size | 16; 12 + 8 + 12 + 6 | ~70 | `validation.json`: dt, N, replicas, ns, fit window |
+| 3 reactive transport production | stage3-production | stage3-states; stage3-md, -frozen, -size | 120; 75 + 15 + 30 | ~260 | `production.json`, plots vs B and tau_r |
+
+All three use the chemical bond criterion (`Clusters.BondEnergy`, a
+pair inside R_c whose KickAnchored energy is below −3 ε). They also use
+the two-body predictions of `scripts/pair_integrals.py`: K, B2_nb,
+dH_diss, and the higher-temperature refit. Every generator has
+`--pilot` and `--test`. The order:
+
+```bash
+cd runs/stage1-screening && python3 make_inputs.py --pilot      # then the full series, collect, commit
+cd ../stage2-validation && python3 make_inputs.py states --pilot # then md nvt dt size, collect, commit
+cd ../stage3-production && python3 make_inputs.py states --pilot # then md frozen size, collect
+```
+
 The pilots: 10 to 190 runs per campaign, minutes each (one to a few
 core-hours per campaign).
 
@@ -125,3 +149,6 @@ of `--test` runs mean nothing.
 | `lib/states.py` | hand-built two-rod start states (task 7) |
 | `lib/analysis.py` | readers, block averages, autocorrelations, Green-Kubo, fits, reduced units |
 | `lib/results.py` | Markdown tables and the update of the `RESULTS.md` blocks |
+| `lib/structure.py` | trajectory frames: g(R), S(k_min), cell dispersion, largest linked group, the homogeneity test (stages 1-3) |
+| `lib/reacting.py` | one reactive MD run: composition, K_hard / K_committed / K_kin, rates, recrossing, D (Einstein, VACF, Yeh-Hummer), eta, lambda and its split, D_MS, Butler-Brokaw, Damkohler; replica statistics and the required length (stages 2-3) |
+| `lib/reactive_md.py` | the MC start state and the MD production protocol of stages 2 and 3, the temperature refit |

@@ -38,6 +38,37 @@ pub struct ThermalConductivity {
     moments: HelfandMoments<3>,
     /// The volume of the box in Angstrom^3 (NVE or NVT: fixed).
     volume: f64,
+    /// The dimer current and its coupling to the heat current (rigid
+    /// molecules with `Sampling.Clusters`): the Onsager split of the
+    /// conductivity into its frozen and reactive parts.
+    pub dimers: Option<DimerFlux>,
+}
+
+/// The weight of the dimer moment in the combined moment
+/// `G_e + CROSS_WEIGHT G_d` (Kelvin), whose mean square less those of the
+/// two gives their cross correlation.
+const CROSS_WEIGHT: f64 = 1.0e3;
+
+/// The Helfand moments of the dimer current `J_d = sum over dimers of the
+/// centre-of-mass velocity of the dimer` (Angstrom / fs; the number
+/// current of the dimers in the frame of zero total momentum) and of
+/// `J_e + CROSS_WEIGHT J_d`, for the Onsager coefficients `L_dd` and
+/// `L_ed`.
+pub struct DimerFlux {
+    /// The bond cut-off of the dimers in Angstrom (`Clusters.BondCutoff`).
+    pub bond_cutoff: f64,
+    dimer: HelfandMoments<3>,
+    combined: HelfandMoments<3>,
+}
+
+impl DimerFlux {
+    pub fn new(bond_cutoff: f64, blocks: usize, elements: usize, interval: f64) -> DimerFlux {
+        DimerFlux {
+            bond_cutoff,
+            dimer: HelfandMoments::new(blocks, elements, interval),
+            combined: HelfandMoments::new(blocks, elements, interval),
+        }
+    }
 }
 
 impl ThermalConductivity {
@@ -47,6 +78,32 @@ impl ThermalConductivity {
         ThermalConductivity {
             moments: HelfandMoments::new(blocks, elements, interval),
             volume,
+            dimers: None,
+        }
+    }
+
+    /// Also sample the dimer current of the hard dimers of `bond_cutoff`
+    /// Angstrom (see [`ThermalConductivity::add_coupled`]).
+    #[must_use]
+    pub fn with_dimer_flux(
+        mut self,
+        bond_cutoff: f64,
+        blocks: usize,
+        elements: usize,
+        interval: f64,
+    ) -> Self {
+        self.dimers = Some(DimerFlux::new(bond_cutoff, blocks, elements, interval));
+        self
+    }
+
+    /// Take the sample of the heat current `current` and the dimer current
+    /// `dimer_current` (Angstrom / fs).
+    pub fn add_coupled(&mut self, current: [f64; 3], dimer_current: [f64; 3], temperature: f64) {
+        self.moments.add(current, temperature);
+        if let Some(d) = &mut self.dimers {
+            d.dimer.add(dimer_current, temperature);
+            let combined = std::array::from_fn(|a| current[a] + CROSS_WEIGHT * dimer_current[a]);
+            d.combined.add(combined, temperature);
         }
     }
 
@@ -80,10 +137,41 @@ impl ThermalConductivity {
         // per Angstrom, a conductivity times seconds: in W/(m K) fs.
         let to_w_per_m_k_fs = units::KB / (units::ANGSTROM * units::FS);
         let scale = to_w_per_m_k_fs / (2.0 * self.volume * temperature * temperature);
+        let Some(d) = &self.dimers else {
+            let mut table = Table::new(&names, &["correlations"]);
+            for (time, n, msd) in self.moments.mean_squared_moments() {
+                let einstein = scale * msd;
+                table.push_row(&[time, n, einstein, einstein / time]);
+            }
+            return table;
+        };
+        // With the dimer current: the mean squared dimer moment <dG_d^2>
+        // (Angstrom^2, per component) and the cross moment <dG_e dG_d>
+        // (Kelvin Angstrom^2), from which, with the slopes s_ee, s_ed and
+        // s_dd, the frozen conductivity is lambda (1 - s_ed^2 / (s_ee
+        // s_dd)) (Onsager: lambda_J=0 = (L_ee - L_ed^2 / L_dd) / T^2).
+        let names = [
+            "time_fs",
+            "correlations",
+            "einstein_W_per_m_K_fs",
+            "thermal_conductivity_W_per_m_K",
+            "dimer_moment_A2",
+            "cross_moment_K_A2",
+            "frozen_thermal_conductivity_W_per_m_K",
+        ];
         let mut table = Table::new(&names, &["correlations"]);
-        for (time, n, msd) in self.moments.mean_squared_moments() {
-            let einstein = scale * msd;
-            table.push_row(&[time, n, einstein, einstein / time]);
+        let ee = self.moments.mean_squared_moments();
+        let dd = d.dimer.mean_squared_moments();
+        let cc = d.combined.mean_squared_moments();
+        for ((&(time, n, e), &(_, _, dm)), &(_, _, c)) in ee.iter().zip(&dd).zip(&cc) {
+            let cross = (c - e - CROSS_WEIGHT * CROSS_WEIGHT * dm) / (2.0 * CROSS_WEIGHT);
+            let einstein = scale * e;
+            let frozen = if dm > 0.0 {
+                scale * (e - cross * cross / dm)
+            } else {
+                f64::NAN
+            };
+            table.push_row(&[time, n, einstein, einstein / time, dm, cross, frozen / time]);
         }
         table
     }

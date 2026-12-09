@@ -11,7 +11,7 @@
 
 # The budget (sbatch --account). `accinfo` lists yours; leave it empty to
 # use your default budget.
-ACCOUNT=""
+ACCOUNT="education-eemcs-courses-tw3740tu"
 
 # rome: AMD EPYC 7H12 nodes, 128 cores; genoa: AMD EPYC 9654 nodes, 192
 # cores. The smallest allocation of a thin partition is 1/8 node (16
@@ -19,20 +19,20 @@ ACCOUNT=""
 # runs CORES_PER_JOB serial runs side by side in one allocation. The
 # binary is built for the CPU of PARTITION (-C target-cpu=native): build
 # and run on the same partition.
-PARTITION="rome"
-CORES_PER_JOB=16
+PARTITION="compute-p1"
+CORES_PER_JOB=24
 
 # Everything large lives on scratch (the home quota is small): the cargo
 # build directory, the binary and the run directories. Scratch is not
 # backed up and is cleaned after some weeks: copy the collected results
 # (collect.py writes them into runs/taskNN/) back to the repository.
-RUNS_ROOT="/scratch-shared/$USER/kickanchored"
+RUNS_ROOT="/scratch/$USER/kickanchored"
 MC_BIN="$RUNS_ROOT/bin/mc"
 
 # Python 3 with numpy for the generators and collect.py (the generators
 # need only the standard library). `module spider SciPy-bundle` lists
 # the versions; a toolchain year has to be loaded first.
-PYTHON_MODULES="2023 Python/3.11.3-GCCcore-12.3.0 SciPy-bundle/2023.07-gfbf-2023a"
+PYTHON_MODULES="2026 cpu python py-numpy"
 
 # The production time steps in fs, per model family: task 7 fixes them
 # (runs/task07-nve-validation/RESULTS.md); the generators of tasks 8-13

@@ -737,12 +737,47 @@ impl TransportSampler for ThermalConductivity {
     /// The molecular heat current (a pass over the pairs).
     fn sample(&mut self, state: &Molecular) {
         let current = state.forces.heat_current(&state.store);
-        self.add(current, state.store.temperature());
+        let Some(cutoff) = self.dimers.as_ref().map(|d| d.bond_cutoff) else {
+            self.add(current, state.store.temperature());
+            return;
+        };
+        let dimer_current = dimer_current(state, cutoff);
+        self.add_coupled(current, dimer_current, state.store.temperature());
     }
 
     fn tables(&self) -> Vec<(&'static str, Table)> {
         vec![("thermal_conductivity", self.table())]
     }
+}
+
+/// The number current of the hard dimers of `cutoff` Angstrom (clusters
+/// of exactly two cores closer than it): the sum over the dimers of their
+/// centre-of-mass velocities, Angstrom / fs, half the sum over the
+/// molecules in dimers.
+fn dimer_current(state: &Molecular, cutoff: f64) -> [f64; 3] {
+    use crate::sampling::clusters::graph::BondGraph;
+    use crate::sampling::clusters::states::{Cutoffs, MONOMER, NEITHER};
+    let mut graph = BondGraph::new(
+        Cutoffs {
+            bond: cutoff,
+            dimer: cutoff,
+            monomer: cutoff,
+        },
+        false,
+    );
+    graph.build(&mut state.cluster_sites(), None);
+    let mut labels = Vec::new();
+    graph.hard_labels(&mut labels);
+    let mut j = [0.0; 3];
+    for (i, &label) in labels.iter().enumerate() {
+        if label != MONOMER && label != NEITHER {
+            let v = state.store.centre_of_mass_velocity(i);
+            for a in 0..3 {
+                j[a] += 0.5 * v[a];
+            }
+        }
+    }
+    j
 }
 
 /// The terms of the stress table (`Sampling.StressTensor`), in the order
@@ -975,12 +1010,20 @@ fn stage_transport(
         samplers.push((v.frequency, Box::new(sampler)));
     }
     if let Some(t) = sampling.thermal_conductivity {
-        let sampler = ThermalConductivity::new(
+        let mut sampler = ThermalConductivity::new(
             volume,
             t.order_n_blocks,
             t.order_n_block_elements,
             interval(t.frequency),
         );
+        if let Some(c) = sampling.clusters.as_ref() {
+            sampler = sampler.with_dimer_flux(
+                c.bond_cutoff,
+                t.order_n_blocks,
+                t.order_n_block_elements,
+                interval(t.frequency),
+            );
+        }
         samplers.push((t.frequency, Box::new(sampler)));
     }
     if let Some(s) = sampling.stress_tensor {

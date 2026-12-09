@@ -572,6 +572,9 @@ fn rigid_molecules_sample_their_diffusion_and_thermal_conductivity() {
     assert_eq!(rows.len(), 51);
     // <|V|^2> = 3 kB T / M: about 1.6e-5 A^2/fs^2 for NO2 at 300 K.
     assert!((1e-5..3e-5).contains(&rows[0][2]), "{:?}", rows[0]);
+    // With `Clusters` the table adds the dimer current: its moment, its
+    // cross moment with the heat current and the frozen conductivity
+    // (the Onsager part at zero dimer current), never above the whole.
     let (header, rows) = r.csv("thermal_conductivity.production.csv");
     assert_eq!(
         header,
@@ -579,7 +582,10 @@ fn rigid_molecules_sample_their_diffusion_and_thermal_conductivity() {
             "time_fs",
             "correlations",
             "einstein_W_per_m_K_fs",
-            "thermal_conductivity_W_per_m_K"
+            "thermal_conductivity_W_per_m_K",
+            "dimer_moment_A2",
+            "cross_moment_K_A2",
+            "frozen_thermal_conductivity_W_per_m_K"
         ]
     );
     let lambda = rows.last().unwrap()[3];
@@ -587,6 +593,13 @@ fn rigid_molecules_sample_their_diffusion_and_thermal_conductivity() {
         lambda > 1e-4 && lambda < 10.0,
         "running conductivity {lambda} W/m/K"
     );
+    for row in &rows {
+        assert!(row[4] >= 0.0, "{row:?}");
+        assert!(
+            row[6].is_nan() || row[6] <= row[3] * (1.0 + 1e-9) + 1e-12,
+            "{row:?}"
+        );
+    }
 }
 
 #[test]

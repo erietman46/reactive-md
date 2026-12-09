@@ -10,6 +10,7 @@
 # Snellius is at least 1/8 node, so the runs share it.
 #SBATCH --job-name=kickanchored
 #SBATCH --ntasks=1
+#SBATCH --mem-per-cpu=2G
 #SBATCH --output=%x-%A_%a.out
 # Ask every run to stop 10 minutes before the time limit: it then closes
 # like a finished one (all tables, output.h5) with status "interrupted"

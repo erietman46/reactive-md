@@ -6,6 +6,7 @@
 #SBATCH --job-name=mc-build
 #SBATCH --time=00:30:00
 #SBATCH --ntasks=1
+#SBATCH --mem-per-cpu=2G
 #SBATCH --cpus-per-task=16
 #SBATCH --output=build-%j.out
 set -euo pipefail

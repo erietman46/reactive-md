@@ -17,10 +17,10 @@ if [ ! -x "$MC_BIN" ]; then echo "submit.sh: no binary $MC_BIN (run setup.sh)" >
 n=$(grep -c . "$campaign/$tasks")
 hours=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['hours'])" "$campaign/jobs.json")
 # Waves per element: as many as fit in 24 h.
-waves=$(python3 -c "import math,sys; h=1.5*float(sys.argv[1]); print(max(1, min(int(sys.argv[2]), int(24 // max(h, 0.5)))))" "$hours" "$(( (n + CORES_PER_JOB - 1) / CORES_PER_JOB ))")
+waves=$(python3 -c "import math,sys; h=2.5*float(sys.argv[1]); print(max(1, min(int(sys.argv[2]), int(24 // max(h, 0.5)))))" "$hours" "$(( (n + CORES_PER_JOB - 1) / CORES_PER_JOB ))")
 per_job=$((CORES_PER_JOB * waves))
 elements=$(( (n + per_job - 1) / per_job ))
-limit=$(python3 -c "import sys; m=max(30, round(60*1.5*float(sys.argv[1])*int(sys.argv[2]))); print(f'{m//60:02d}:{m%60:02d}:00')" "$hours" "$waves")
+limit=$(python3 -c "import sys; m=max(30, round(60*2.5*float(sys.argv[1])*int(sys.argv[2]))); print(f'{m//60:02d}:{m%60:02d}:00')" "$hours" "$waves")
 account=()
 if [ -n "$ACCOUNT" ]; then account=(--account="$ACCOUNT"); fi
 echo "$n runs of $campaign: $elements array elements of $per_job runs ($CORES_PER_JOB cores, $waves waves), time limit $limit"

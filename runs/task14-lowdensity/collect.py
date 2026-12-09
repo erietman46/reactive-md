@@ -196,6 +196,8 @@ def main():
             "h_eff_kT", "lam_BB_heff", "ell_nm", "L_nm", "Da"]
     rows = []
     for key, runs in groups.items():
+        if not runs:  # every run of the point skipped (above)
+            continue
         def fn(r):
             o = derived(r)
             if "lam_R" in o:
@@ -212,6 +214,8 @@ def main():
         err["K_design"] = 0.0
         val["runs"], err["runs"] = len(runs), 0
         rows.append((key, val, err))
+    if not rows:
+        sys.exit("no run could be analysed (see the skip messages above)")
     fmt = lambda v, e: (f"{v:.4g}" if e != e or e == 0 else f"{v:.4g} ± {e:.2g}") if isinstance(v, float) else str(v)
     print("| point | " + " | ".join(cols) + " |")
     print("|---" * (len(cols) + 1) + "|")

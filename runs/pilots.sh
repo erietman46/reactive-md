@@ -9,6 +9,7 @@
 #     ./pilots.sh status
 #     ./pilots.sh c        # the stage 2 and stage 3 MD
 #     ./pilots.sh status
+#     ./pilots.sh collect  # every collect.py on the pilot campaigns: RESULTS.md *-pilot blocks
 #
 # Running a round again regenerates its inputs and resubmits; completed
 # runs are skipped, so this finishes what timed out or failed. A step that
@@ -124,6 +125,44 @@ round_c() {
     gen_db stage3-production stage3-md stage3-frozen stage3-size -- md frozen size
 }
 
+# Every collect.py on its pilot campaigns, with --update-results (the
+# *-pilot blocks of RESULTS.md, the stage *-pilot.json files); the output
+# of each in RUNS_ROOT/collect-pilot/<name>.log.
+collect() {
+    local logs="$RUNS_ROOT/collect-pilot" p="$RUNS_ROOT"
+    mkdir -p "$logs"
+    run() {
+        local name=$1 dir=$2
+        shift 2
+        echo "== $name: collect.py $*"
+        if (cd "$here/$dir" && python3 collect.py "$@" > "$logs/$name.log" 2>&1); then
+            echo "   ok: $logs/$name.log"
+        else
+            tail -5 "$logs/$name.log" | sed 's/^/   /'
+            failed+=("$name (see $logs/$name.log)")
+        fi
+    }
+    run task07 task07-nve-validation "$p/task07-sweep-pilot" --update-results
+    run task08 task08-equilibrium "$p/task08-equilibrium-pilot" --update-results
+    run task09 task09-sampling "$p/task09-sampling-pilot" --update-results
+    run task10 task10-stress "$p/task10-stress-pilot" --update-results
+    run task11 task11-viscosity "$p/task11-viscosity-pilot" --update-results
+    run task12 task12-kinetics "$p/task12-kinetics-pilot" --update-results
+    run task13 task13-transport "$p/task13-transport-pilot" --update-results
+    local t14=()
+    for s in "${TASK14[@]}"; do t14+=("$p/task14-${s%% *}-pilot"); done
+    run task14 task14-lowdensity "${t14[@]}" --csv "$logs/task14.csv"
+    local s1=()
+    for s in "${STAGE1[@]}"; do
+        if [ -d "$p/stage1-$s-pilot" ]; then s1+=("$p/stage1-$s-pilot"); fi
+    done
+    run stage1 stage1-screening "${s1[@]}" --update-results
+    run stage2 stage2-validation "$p/stage2-md-pilot" --states "$p/stage2-states-pilot" --nvt "$p/stage2-nvt-pilot" \
+        --dt "$p/stage2-dt-pilot" --size "$p/stage2-size-pilot" --update-results
+    run stage3 stage3-production "$p/stage3-md-pilot" --frozen "$p/stage3-frozen-pilot" --size "$p/stage3-size-pilot" \
+        --update-results
+}
+
 # Per pilot campaign: runs completed / listed, and the jobs still queued.
 status() {
     printf "%-34s %9s %7s\n" campaign completed failed
@@ -151,7 +190,8 @@ case ${1:-} in
     b) round_b ;;
     c) round_c ;;
     status) status; exit 0 ;;
-    *) echo "usage: $0 a | b | c | status" >&2; exit 2 ;;
+    collect) collect ;;
+    *) echo "usage: $0 a | b | c | status | collect" >&2; exit 2 ;;
 esac
 if [ ${#failed[@]} -gt 0 ]; then
     echo
@@ -160,7 +200,9 @@ if [ ${#failed[@]} -gt 0 ]; then
     exit 1
 fi
 echo
-if [ -n "${QUEUE:-}" ]; then
+if [ "$1" = collect ]; then
+    echo "pilots.sh: collected; the RESULTS.md files of runs/ have their *-pilot blocks (git diff)"
+elif [ -n "${QUEUE:-}" ]; then
     echo "pilots.sh: round $1 generated, campaigns listed in $QUEUE"
 else
     echo "pilots.sh: round $1 submitted; follow it with ./pilots.sh status"

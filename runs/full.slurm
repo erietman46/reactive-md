@@ -9,8 +9,9 @@
 #     sbatch --cpus-per-task=8 --time=24:00:00 --dependency=afterany:<job a> full.slurm b
 #     squeue --me; tail -f full-<jobid>.out; ./full.sh status
 #
-# After round a it collects stage 1 (screening_database.json), after
-# round b task 7 and stage 2 (validation.json). A run still going 10
+# After round a (and s1x) it collects stage 1 (screening_database.json),
+# after round b task 7 and stage 2, after round s2b the stage 2 follow-up
+# (validation.json). A run still going 10
 # minutes before the limit stops cleanly; the same sbatch again finishes
 # what is left (completed runs are skipped).
 #
@@ -87,7 +88,12 @@ EOF
     echo "=== round $round: done, $(date)"
     if [ "$stop" = 1 ]; then break; fi
     echo "=== round $round: collecting, $(date)"
-    if [ "$round" = b ]; then ./full.sh collect-b; else ./full.sh collect-stage1; fi
+    case $round in
+        b) ./full.sh collect-b ;;
+        s2a) ;;  # the start states only: nothing to collect yet
+        s2b) ./full.sh collect-s2 ;;
+        *) ./full.sh collect-stage1 ;;
+    esac
 done
 
 rm -f "$STOP_FILE"

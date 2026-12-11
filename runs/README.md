@@ -79,6 +79,15 @@ report/task7_stage1_report.py`). The stage 2 run of `full.sh` used the
 pilot points; the next stage 2 runs at the final densities, which the
 stage 2 generator reads from the database when no `--points` are given.
 
+**Stage 2 follow-up:** `./full.sh submit-s2` sends rounds s2a (Monte
+Carlo, 24 cores, at most 4 h) and s2b (MD, 24 cores, about 13 h), s2b
+after s2a. They run the MC-MD composition test from both sides at the
+four December points, and every stage 2 series at the final stage 1
+points; the end of s2b collects (`./full.sh collect-s2`):
+`stage2-validation/validation.json` (final points, for stage 3) and
+`validation-composition.json` (the December points). See
+`stage2-validation/RESULTS.md`, Conclusions, for why.
+
 ## Snellius: once
 
 ```bash

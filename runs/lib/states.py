@@ -144,3 +144,29 @@ def two_rods(kind, model, temperature, box_sigma=12.0, seed=1):
     else:
         raise ValueError(kind)
     return rods
+
+
+def dimer_gas(model, n, rho, temperature, seed=1):
+    """A homogeneous gas of n / 2 bound dimers (f_d = 1) at rho* = rho: the
+    dimer centres on random sites of a simple cubic lattice that fills the
+    box, each dimer two facing rods at the on-axis minimum (as `dimer` of
+    two_rods) along a random axis; thermal velocities, no total momentum.
+    The dimer-rich start of the stage 2 composition test: Monte Carlo at a
+    lower temperature gives more dimers but condenses near the boundary,
+    a lattice of dimers cannot."""
+    if n % 2:
+        raise ValueError("dimer_gas needs an even n")
+    rng = random.Random(seed)
+    box = (n / rho) ** (1.0 / 3.0) * SIGMA_A
+    rods = Rods(box)
+    k = math.ceil((n / 2) ** (1.0 / 3.0) - 1e-9)
+    sites = [(i, j, m) for i in range(k) for j in range(k) for m in range(k)]
+    r = float(model["axis_minimum"][0]) * SIGMA_A
+    spacing = box / k
+    for i, j, m in rng.sample(sites, n // 2):
+        c = [(x + 0.5) * spacing for x in (i, j, m)]
+        u = random_unit(rng)
+        rods.add([c[q] - 0.5 * r * u[q] for q in range(3)], u)
+        rods.add([c[q] + 0.5 * r * u[q] for q in range(3)], [-x for x in u])
+    rods.thermal(rng, temperature)
+    return rods

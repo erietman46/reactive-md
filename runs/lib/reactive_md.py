@@ -48,7 +48,7 @@ def state_input(model, p, n, seed, cycles, test, bond_energy_eps=BOND_ENERGY_EPS
 
 def production_input(model, p, n, seed, ns, dt, start, test=False, pilot=False, ensemble="NVE", sampling=True,
                      bond_energy_eps=BOND_ENERGY_EPS, vacf_ps=1000.0, frames=200, label="stage 2 validation",
-                     equil_ps=200.0):
+                     equil_ps=200.0, check_start=True):
     """SVR (NVT) `equil_ps` (default 200) ps from the state `start` (output.h5), then `ns` ns of
     `ensemble` (NVT: SVR with tau = 1 ps) at dt fs; returns (input, meta,
     core-hours).
@@ -58,6 +58,8 @@ def production_input(model, p, n, seed, ns, dt, start, test=False, pilot=False, 
     stable-state diffusion, chemical bond criterion); the VACF every 50 fs
     out to `vacf_ps`; viscosity and thermal conductivity every 4 fs; `frames`
     trajectory frames. Without: only the samples (the time-step check).
+    check_start=False for a start file the caller puts into the run
+    directory itself (`start` relative to it).
     """
     temperature = round(p["T_star"] * c.EPSILON_K, 4)
     nvt = c.shrink(c.steps_for(equil_ps, dt), test, 200, pilot)
@@ -66,7 +68,7 @@ def production_input(model, p, n, seed, ns, dt, start, test=False, pilot=False, 
     sample = max(1, round(1000.0 / dt))  # samples every ps
     inp = c.md_input(model, n, p["rho"], dt, nvt, nve, temperature=temperature, seed=seed,
                      sample_every=sample if not test else 10, ensemble=ensemble, thermostat_fs=1000.0)
-    if not test and not Path(start).exists():
+    if check_start and not test and not Path(start).exists():
         sys.exit(f"{start} is missing: run the states series first")
     inp["RestartFile"] = str(start)
     if sampling:

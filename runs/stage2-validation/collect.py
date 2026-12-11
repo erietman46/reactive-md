@@ -5,7 +5,8 @@ of the production (validation.json).
     python3 collect.py $RUNS_ROOT/stage2-md --states $RUNS_ROOT/stage2-states \\
         --nvt $RUNS_ROOT/stage2-nvt --dt $RUNS_ROOT/stage2-dt --size $RUNS_ROOT/stage2-size \\
         [--mc-long $RUNS_ROOT/stage2-mclong --starts $RUNS_ROOT/stage2-starts --relax $RUNS_ROOT/stage2-relax] \\
-        [--fit LO HI] [--production-replicas 5] [--update-results] [--plots]
+        [--fit LO HI] [--production-replicas 5] [--f-d-target 0.03] [--max-dt FS] [--tag NAME] \\
+        [--update-results] [--plots]
 
 The checklist (each PASS, FAIL or n/a with its numbers):
 
@@ -19,7 +20,12 @@ The checklist (each PASS, FAIL or n/a with its numbers):
                                          temperatures within 2 % of the target
  3 MC and MD equilibrium composition     f_d of the MC states, NVE and NVT
                                          agree within 3 combined standard
-                                         errors and 3 %
+                                         errors or 3 %; with --relax also
+                                         MD from both sides (MC at T* = 1.5
+                                         and a gas of dimers): each side
+                                         converged, the two sides together
+                                         and with MC (f_d(t) from the
+                                         potential energy every ps)
  4 detailed balance and recrossings      associations = dissociations (|z| <
                                          3), K_kin = K_committed within 5 % (or
                                          3 standard errors), from at least
@@ -38,11 +44,16 @@ The checklist (each PASS, FAIL or n/a with its numbers):
                                          at least 20 tau_r
  8 finite-size effects                   f_d, k_d, D_YH, eta, lambda of the
                                          size series against the largest N
-                                         (within 3 standard errors or 5 %)
+                                         (within 3 standard errors or 5 %);
+                                         runs that are not homogeneous are
+                                         left out; MC f_d at the same N
 
-validation.json: the checks, the per-point numbers and the recommended
-time step, N, replicas, production length and fit window for stage 3
-(with --update-results also runs/stage2-validation/validation.json).
+validation.json: the checks, the per-point numbers, the composition
+verdicts and the recommended time step (the largest that conserves the
+energy, at most the task 7 step of config.sh), N, replicas, production
+length and fit window for stage 3 (with --update-results also
+runs/stage2-validation/validation.json; with --tag NAME
+validation-NAME.json and the RESULTS.md block validation-NAME instead).
 """
 
 import argparse
@@ -58,6 +69,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 sys.path.insert(0, str(HERE.parents[1] / "scripts"))
 import analysis as an  # noqa: E402
+import common  # noqa: E402
 import reacting  # noqa: E402
 import results  # noqa: E402
 import structure  # noqa: E402
@@ -175,43 +187,153 @@ def check_composition(md, nvt, states):
     return (ok if rows else None), results.md_table(["point", "f_d NVE", "f_d MC", "f_d NVT"], rows)
 
 
+def relax_trace(r, slope_k):
+    """The composition against time of a relax run, from its potential
+    energy every ps (the SVR equilibration and the production): f_d(t) =
+    f_d + (U(t) - U) / slope_k, anchored at the production means f_d and U
+    of the run (the cluster count and the averages), with slope_k = dU/df_d
+    (K per molecule). Returns (t in ns, f_d(t)) in 40 bins over the run, or None."""
+    d = r["_dir"]
+    inp = json.loads((d / "input.json").read_text())
+    dt = inp["MolecularDynamics"]["TimeStep"]
+    equil_ns = inp.get("NumberOfEquilibrationCycles", 0) * dt * 1e-6
+    col = "potential_energy_per_particle_box1_K"
+    ts, us = [], []
+    for stage, offset in (("equilibration", 0.0), ("production", equil_ns)):
+        s = an.table(d / f"samples.{stage}.csv")
+        if s is not None and col in s and len(s["cycle"]):
+            ts.append(offset + s["cycle"] * dt * 1e-6)
+            us.append(s[col])
+    if not ts or not np.isfinite(r.get("u_eps", np.nan)) or not slope_k:
+        return None
+    t, u = np.concatenate(ts), np.concatenate(us)
+    prod = t >= equil_ns
+    u_mean = float(np.mean(u[prod])) if prod.any() else r["u_eps"] * an.EPSILON_K
+    f = r["f_d"] + (u - u_mean) / slope_k
+    idx = np.minimum((40 * (t - t[0]) / max(t[-1] - t[0], 1e-12)).astype(int), 39)
+    tb = np.array([t[idx == k].mean() for k in range(40) if (idx == k).any()])
+    fb = np.array([f[idx == k].mean() for k in range(40) if (idx == k).any()])
+    return tb, fb
+
+
+def trace_summary(tb, fb):
+    """f_d at the start (first bin) and at the end (last fifth, with the
+    standard error of its bins, which are correlated: a lower bound),
+    the drift (last quarter minus the quarter before) and the half time
+    (first bin halfway from the start to the end value), ns."""
+    n = len(fb)
+    if n < 8:
+        return None
+    end = fb[-max(2, n // 5):]
+    f_end, e_end = float(end.mean()), float(end.std(ddof=1) / math.sqrt(len(end)))
+    q = max(2, n // 4)
+    drift = float(fb[-q:].mean() - fb[-2 * q:-q].mean())
+    f0 = float(fb[0])
+    half = 0.5 * (f0 + f_end)
+    crossed = np.nonzero((fb - half) * np.sign(f0 - half) <= 0)[0]
+    t_half = float(tb[crossed[0]]) if crossed.size else float("nan")
+    return {"f_first_bin": f0, "f_end": f_end, "f_end_err": e_end, "drift": drift, "t_half_ns": t_half,
+            "length_ns": float(tb[-1])}
+
+
+def energy_slope(key, groups, model_spec):
+    """dU/df_d (K per molecule) of a point: the line through the run means
+    (f_d, U) of its md, nvt and relax runs when they span a range of f_d,
+    else half the on-axis bond energy of the model."""
+    pts = [(r["f_d"], r["u_eps"] * an.EPSILON_K) for g in groups for r in g.get(key, [])
+           if np.isfinite(r.get("f_d", np.nan)) and np.isfinite(r.get("u_eps", np.nan))]
+    if len(pts) >= 3 and np.ptp([p[0] for p in pts]) > 0.05:
+        return float(np.polyfit([p[0] for p in pts], [p[1] for p in pts], 1)[0]), "fit"
+    try:
+        import kickanchored_model as km
+        e_min = float(km.load(model_spec)["axis_minimum"][1])
+    except Exception:  # noqa: BLE001
+        return None, "none"
+    return 0.5 * e_min * an.EPSILON_K, "bond"
+
+
 def composition_convergence(md, nvt, states, mclong, starts, relax):
     """Check 3 in depth: the MC composition of the states against the four
-    times longer mclong runs; MD (NVT) from starts away from equilibrium
-    (the starts states at other T*) on both sides. Two relax runs that
-    reach the same f_d (within 5 %) bound the MD equilibrium; MC that agrees
-    with them is the same equilibrium."""
+    times longer mclong runs, and NVT MD from both sides (relax): from MC
+    states at a higher T* (few dimers) and from a gas of dimers (f_d = 1).
+    Each relax run's f_d(t) follows from its potential energy (relax_trace);
+    a side has converged when its last quarter is within 0.01 (or 5 %) of
+    the quarter before. Verdict per point: 'MD = MC' when both sides have
+    converged, agree with each other (3 standard errors or 5 %) and with
+    the MC f_d (3 standard errors or 3 %). Returns (ok or None, text,
+    per-point summaries)."""
     if not (mclong or relax):
-        return ""
+        return None, "", {}
     start_fd = {}
     for key, runs in starts.items():
         for r in runs:
             m = r["_meta"]
             target = (key[0], key[1], key[2], round(m.get("target_T_star", 1.0), 6), key[4])
-            start_fd[(target, round(m["T_star"], 6))] = r["f_d"]
-    rows = []
+            start_fd[(target, f"T*={m['T_star']:g}", m.get("seed", 1))] = r["f_d"]
+    rows, ok, summary, traces = [], None, {}, {}
     for key in sorted(set(md) | set(mclong) | set(relax), key=str):
+        mc = stats(states.get(key, []), "f_d")
         cells = [label(key)]
         for src in (states, mclong, md, nvt):
             m = stats(src.get(key, []), "f_d")
             cells.append(an.pm(m[0], m[1]) if m[2] else "-")
-        ends = []
-        for r in sorted(relax.get(key, []), key=lambda r: r["_meta"]["start_T_star"]):
-            t = r["_meta"]["start_T_star"]
-            f0 = start_fd.get((key, round(t, 6)), float("nan"))
-            ends.append(r["f_d"])
-            cells.append(f"T*={t:g}: {f0:.3g} -> {r['f_d']:.3g}")
-        while len(cells) < 7:
-            cells.append("-")
+        sides = defaultdict(list)
+        runs = relax.get(key, [])
+        slope, how = energy_slope(key, (md, nvt, relax), reacting.spec_of(runs[0]["_meta"])) if runs else (None, "")
+        for r in runs:
+            m = r["_meta"]
+            side = m.get("start") or f"T*={m.get('start_T_star', float('nan')):g}"
+            tr = relax_trace(r, slope)
+            s = trace_summary(*tr) if tr else None
+            if s is None:
+                continue
+            rep = m.get("replica", m.get("seed", 1))
+            s["f_start"] = m.get("start_f_d", start_fd.get((key, side, rep),
+                                                           start_fd.get((key, side, 1), float("nan"))))
+            s["homogeneous"] = r.get("homogeneous")
+            sides[side].append(s)
+            traces.setdefault(key, []).append((side, rep, tr))
+        side_cells, ends, verdict_txt = [], {}, "-"
+        for side in sorted(sides):
+            ss = sides[side]
+            fe = np.array([s["f_end"] for s in ss])
+            err = float(fe.std(ddof=1) / math.sqrt(len(fe))) if len(fe) > 1 else ss[0]["f_end_err"]
+            err = max(err, max(s["f_end_err"] for s in ss))
+            conv = all(abs(s["drift"]) <= max(0.01, 0.05 * abs(s["f_end"])) for s in ss)
+            hom = all(s["homogeneous"] is not False for s in ss)
+            ends[side] = (float(fe.mean()), err, conv, hom)
+            side_cells.append(
+                f"{side}: {np.nanmean([s['f_start'] for s in ss]):.3g} -> {fe.mean():.3g} +- {err:.2g} "
+                f"(t1/2 {np.nanmean([s['t_half_ns'] for s in ss]):.3g} ns, last-quarter drift "
+                f"{np.mean([s['drift'] for s in ss]):+.3f}{'' if hom else ', NOT homogeneous'})")
         if len(ends) >= 2:
-            same = (max(ends) - min(ends)) <= 0.05 * float(np.mean(ends))
-            cells.append("one MD equilibrium" if same else "MD starts differ")
-        else:
-            cells.append("-")
-        rows.append(cells)
-    return ("\n\n#### Composition from independent MC and from MD starts on both sides\n\n"
+            vals = list(ends.values())
+            if not all(v[3] for v in vals):
+                verdict_txt, good = "not homogeneous", False
+            elif not all(v[2] for v in vals):
+                verdict_txt, good = "not converged", False
+            else:
+                lo, hi = min(vals, key=lambda v: v[0]), max(vals, key=lambda v: v[0])
+                same = hi[0] - lo[0] <= max(3 * math.hypot(lo[1], hi[1]), 0.05 * np.mean([lo[0], hi[0]]))
+                f_md = float(np.mean([v[0] for v in vals]))
+                e_md = float(np.hypot(*[v[1] for v in vals[:2]]) / 2)
+                agrees = mc[2] > 0 and abs(f_md - mc[0]) <= max(
+                    3 * math.hypot(e_md, mc[1] if np.isfinite(mc[1]) else 0.0), 0.03 * mc[0])
+                good = bool(same and agrees)
+                verdict_txt = "MD = MC" if good else ("MD sides differ" if not same else "MD != MC")
+            ok = good if ok is None else ok and good
+            summary[label(key)] = {"verdict": verdict_txt, "dU_df_K": slope, "slope_from": how,
+                                   "sides": {s: dict(zip(("f_end", "err", "converged", "homogeneous"), v))
+                                             for s, v in ends.items()}}
+        while len(side_cells) < 2:
+            side_cells.append("-")
+        rows.append(cells + side_cells[:2] + [verdict_txt])
+    text = ("\n\n#### Composition from independent MC and from MD starts on both sides\n\n"
+            "f_d of the MD starts against time from the potential energy every ps (dU/df_d from the run means); "
+            "the end value is the mean of the last fifth.\n\n"
             + results.md_table(["point", "f_d MC states", "f_d MC long", "f_d NVE", "f_d NVT",
-                                "MD from start 1 (f_d start -> MD)", "MD from start 2", "MD starts"], rows))
+                                "MD side 1: start -> end", "MD side 2: start -> end", "verdict"], rows))
+    return ok, text, {"points": summary, "traces": traces}
 
 
 def check_kinetics(md, args):
@@ -293,10 +415,16 @@ def check_duration(md, args):
     return (rec is not None) or None, text, rec
 
 
-def check_size(size):
-    by_n = defaultdict(list)
+def check_size(size, states=None):
+    """The size series against the largest N. A run that is not homogeneous
+    (a condensed start, a droplet) is left out and counted in the table:
+    it measures another phase, not a finite-size effect."""
+    by_n, left_out = defaultdict(list), {}
     for key, runs in size.items():
-        by_n[key[:4]].append((key[4], runs))
+        good = [r for r in runs if r.get("homogeneous") is not False]
+        left_out[key] = len(runs) - len(good)
+        if good:
+            by_n[key[:4]].append((key[4], good))
     rows, ok, chosen = [], None, None
     names = ("f_d", "k_d_per_ps", "D_YH", "eta_mPa_s", "lambda_W_m_K")
     for point, items in by_n.items():
@@ -314,7 +442,11 @@ def check_size(size):
                 cells.append(an.pm(m, e))
             if good_all and smallest_ok is None:
                 smallest_ok = n
-            rows.append([f"D={point[0]:g} B={point[1]:g} rho*={point[2]:g}", n, *cells,
+            gone = left_out.get((*point, n), 0)
+            mc = stats((states or {}).get((*point, n), []), "f_d")
+            cells.append(an.pm(mc[0], mc[1]) if mc[2] else "-")
+            rows.append([f"D={point[0]:g} B={point[1]:g} rho*={point[2]:g}", n, f"{len(runs)}" +
+                         (f" ({gone} not homogeneous, left out)" if gone else ""), *cells,
                          "ok" if good_all else "differs"])
         if len(items) < 2:
             continue  # one size: nothing to compare
@@ -323,7 +455,7 @@ def check_size(size):
         good = smallest_ok == items[0][0]
         ok = good if ok is None else ok and good
         chosen = max(chosen or 0, smallest_ok or items[-1][0])
-    return ok, results.md_table(["point", "N", *names, "against the largest N"], rows), chosen
+    return ok, results.md_table(["point", "N", "runs", *names, "f_d MC (same N)", "against the largest N"], rows), chosen
 
 
 def main():
@@ -341,9 +473,16 @@ def main():
     ap.add_argument("--production-replicas", type=int, default=5)
     ap.add_argument("--min-events", type=float, default=200,
                     help="fewest associations (all replicas) for the detailed-balance check")
+    ap.add_argument("--max-dt", type=float, help="cap of the recommended time step, fs (default: the task 7 step, "
+                    "TOY_TIME_STEP_FS / NO2_TIME_STEP_FS of config.sh)")
+    ap.add_argument("--f-d-target", type=float, default=0.03,
+                    help="relative standard error of f_d for the duration estimate (default 0.03: the check 3 tolerance)")
+    ap.add_argument("--tag", help="write validation-TAG.json and the RESULTS.md block validation-TAG (another "
+                    "set of points than the production one; validation.json stays)")
     ap.add_argument("--update-results", action="store_true")
     ap.add_argument("--plots", action="store_true")
     args = ap.parse_args()
+    reacting.TARGETS["f_d"] = args.f_d_target
     fit = tuple(args.fit) if args.fit else None
     md = runs_of(args.md, md_values(fit))
     if not md:
@@ -359,12 +498,13 @@ def main():
     c1 = check_homogeneity(md)
     c2 = check_energy(dt_runs, md, args)
     c3 = check_composition(md, nvt, states)
-    c3 = (c3[0], c3[1] + composition_convergence(md, nvt, states, mclong, starts, relax))
+    conv_ok, conv_text, conv = composition_convergence(md, nvt, states, mclong, starts, relax)
+    c3 = (c3[0] if conv_ok is None or c3[0] is None else c3[0] and conv_ok, c3[1] + conv_text)
     c4 = check_kinetics(md, args)
     c5 = check_diffusion(md)
     c6 = check_integrals(md)
     c7 = check_duration(md, args)
-    c8 = check_size(size)
+    c8 = check_size(size, states)
     titles = ["1 Phase homogeneity throughout MD", "2 Energy conservation and temperature",
               "3 MC and MD equilibrium composition", "4 Detailed balance and recrossings",
               "5 Einstein and VACF diffusion", "6 Viscosity and heat-current integrals",
@@ -378,7 +518,9 @@ def main():
     md_meta = next(iter(md.values()))[0]["_meta"]
     windows = [r.get("fit_lo_ps") for rs in md.values() for r in rs if r.get("fit_lo_ps")]
     windows_hi = [r.get("fit_hi_ps") for rs in md.values() for r in rs if r.get("fit_hi_ps")]
-    rec = {"dt_fs": c2[2] if c2[2] else md_meta.get("dt_fs"), "n": c8[2] or md_meta["n"],
+    dt_cap = args.max_dt or common.production_dt(common.load_model(reacting.spec_of(md_meta)))
+    dt_rec = min(x for x in (c2[2], dt_cap, None) if x) if (c2[2] or dt_cap) else md_meta.get("dt_fs")
+    rec = {"dt_fs": dt_rec, "dt_conserving_fs": c2[2], "dt_task7_fs": dt_cap, "n": c8[2] or md_meta["n"],
            "replicas": args.production_replicas, "ns": c7[2],
            "fit_ps": [float(np.median(windows)), float(np.median(windows_hi))] if windows else None,
            "bond_energy_eps": md_meta.get("bond_energy_eps")}
@@ -389,17 +531,20 @@ def main():
     out = {"stage": 2, "campaigns": {"md": args.md, "states": args.states, "nvt": args.nvt, "dt": args.dt,
                                      "size": args.size, "mclong": args.mc_long, "starts": args.starts,
                                      "relax": args.relax},
-           "checks": checks, "recommended": rec, "points": points}
-    path = Path(args.md) / "validation.json"
+           "checks": checks, "recommended": rec, "points": points, "composition": conv.get("points", {})}
+    name = f"validation-{args.tag}.json" if args.tag else "validation.json"
+    path = Path(args.md) / name
     path.write_text(json.dumps(out, indent=1, default=float) + "\n")
     print(f"\n{path}\nrecommended for stage 3: {json.dumps(rec)}")
     if args.plots:
         plots(md, Path(args.md) / "plots")
+        trace_plots(conv.get("traces", {}), states, Path(args.md) / "plots")
     if args.update_results:
         pilot = Path(args.md).name.endswith("-pilot")
-        (HERE / ("validation-pilot.json" if pilot else "validation.json")).write_text(
-            json.dumps(out, indent=1, default=float) + "\n")
-        results.update(HERE / "RESULTS.md", "validation", text + f"\n\nRecommended for stage 3: `{json.dumps(rec)}`",
+        name = name if args.tag else ("validation-pilot.json" if pilot else "validation.json")
+        (HERE / name).write_text(json.dumps(out, indent=1, default=float) + "\n")
+        block = f"validation-{args.tag}" if args.tag else "validation"
+        results.update(HERE / "RESULTS.md", block, text + f"\n\nRecommended for stage 3: `{json.dumps(rec)}`",
                        args.md)
 
 
@@ -434,6 +579,28 @@ def plots(md, out_dir):
         fig.suptitle(label(key), fontsize=9)
         fig.tight_layout()
         fig.savefig(out_dir / f"convergence-{label(key).replace(' ', '_').replace('*', '')}.png", dpi=130)
+        plt.close(fig)
+
+
+def trace_plots(traces, states, out_dir):
+    """Per point: f_d(t) of every relax run (both sides) with the MC f_d."""
+    plt = an.maybe_pyplot()
+    if plt is None or not traces:
+        return
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for key, items in traces.items():
+        fig, ax = plt.subplots(figsize=(6, 3.6))
+        for side, seed, (tb, fb) in items:
+            ax.plot(tb, fb, lw=1, label=f"from {side}, s{seed}")
+        mc = stats(states.get(key, []), "f_d")
+        if mc[2]:
+            ax.axhline(mc[0], color="k", ls="--", lw=1, label="MC")
+        ax.set_xlabel("t / ns")
+        ax.set_ylabel("f_d (from the potential energy)")
+        ax.set_title(label(key), fontsize=9)
+        ax.legend(fontsize=7)
+        fig.tight_layout()
+        fig.savefig(out_dir / f"relax-{label(key).replace(' ', '_').replace('*', '')}.png", dpi=130)
         plt.close(fig)
 
 

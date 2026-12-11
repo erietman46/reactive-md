@@ -88,6 +88,37 @@ points; the end of s2b collects (`./full.sh collect-s2`):
 `validation-composition.json` (the December points). See
 `stage2-validation/RESULTS.md`, Conclusions, for why.
 
+## HAL (hal9000): once
+
+`config.sh` has a second profile for the HAL9000 cluster: Ubuntu 24.04,
+Slurm, no modules or account, jobs up to 168 h.
+- **Campaigns:** `submit.sh` sends each as job arrays to the `serial`
+  queue, one run per core and element.
+- **Rounds:** `full.sh` sends its rounds to one 28-core `parallel-28`
+  node, with three times DelftBlue's time limits.
+- **Build:** for AVX2 (`x86-64-v3`, the nodes differ), and every job asks
+  for AVX2 nodes (`--constraint=AVX2`).
+- **Data:** the runs go to `$HOME/kickanchored`.
+- **Python:** numpy (and matplotlib) come from a virtual environment that
+  `setup.sh` makes.
+
+```bash
+echo 'export CLUSTER=hal' >> ~/.bashrc && source ~/.bashrc   # the jobs inherit it
+git clone https://github.com/erietman46/reactive-md.git && cd reactive-md/runs
+sinf; df -h ~                                                 # partitions, AVX2 feature, space
+./setup.sh                                                    # Rust, the build, the Python environment
+```
+
+Not verified on HAL yet:
+- the feature name `AVX2` (see `sinf`);
+- whether `parallel-28` and `parallel-short` accept `--cpus-per-task`
+  and `--mem-per-cpu=2G`;
+- the space in `$HOME`.
+
+Edit the hal profile of `config.sh` if any of these differ. A campaign
+that needs Monte Carlo states made on DelftBlue needs them copied over:
+the stage 2 composition collect, for example, skips with a message.
+
 ## Snellius: once
 
 ```bash

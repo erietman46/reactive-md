@@ -89,12 +89,23 @@ CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage1-extra/stag
            stage2-final/stage2-md stage2-final/stage2-nvt stage2-final/stage2-dt stage2-final/stage2-size
            stage2-final/stage2-relax)
 
-if type module > /dev/null 2>&1; then
-    # shellcheck disable=SC2086
-    module load $PYTHON_MODULES > /dev/null 2>&1 || echo "full.sh: module load $PYTHON_MODULES failed" >&2
-fi
-
 failed=()
+
+# sb CORES HOURS ARGS...: sbatch --parsable of full.slurm with the account,
+# partition and node constraint of config.sh (FULL_PARTITION), CORES cores
+# (at most FULL_CORES) and a time limit of HOURS on DelftBlue; on HAL,
+# whose CPUs may be slower and whose limit is 168 h, three times HOURS.
+sb() {
+    local cores=$1 hours=$2
+    shift 2
+    if [ "$cores" -gt "$FULL_CORES" ]; then cores=$FULL_CORES; fi
+    if [ "$CLUSTER" = hal ]; then hours=$((hours * 3)); fi
+    if [ "$hours" -gt "$MAX_JOB_HOURS" ]; then hours=$MAX_JOB_HOURS; fi
+    local common
+    mapfile -t common < <(slurm_common)
+    sbatch --parsable "${common[@]}" --partition="$FULL_PARTITION" --cpus-per-task="$cores" \
+        --time="$(printf '%02d:00:00' "$hours")" "$@"
+}
 # gen DIR CAMPAIGN... -- ARGS: the generator of runs/DIR with ARGS, then
 # submit.sh (or the QUEUE file) for every CAMPAIGN.
 gen() {
@@ -190,7 +201,11 @@ collect_b() {
 # then the final points (validation.json, block validation).
 collect_s2() {
     local p=$RUNS_ROOT c=$RUNS_ROOT/stage2-composition f=$RUNS_ROOT/stage2-final
-    if [ -f "$c/stage2-relax/manifest.json" ]; then
+    if [ -f "$c/stage2-relax/manifest.json" ] && [ ! -f "$p/stage2-md/manifest.json" ]; then
+        echo "== stage2-composition: skipped, the December campaigns ($p/stage2-md, -states, -nvt, -dt,"
+        echo "   -size, -mclong) are not here (they are on DelftBlue): copy them into $p and run"
+        echo "   ./full.sh collect-s2 again"
+    elif [ -f "$c/stage2-relax/manifest.json" ]; then
         collect_one stage2-composition stage2-validation "$p/stage2-md" --states "$p/stage2-states" \
             --nvt "$p/stage2-nvt" --dt "$p/stage2-dt" --size "$p/stage2-size" --mc-long "$p/stage2-mclong" \
             --starts "$c/stage2-starts" --relax "$c/stage2-relax" --tag composition --update-results --plots
@@ -239,9 +254,8 @@ status() {
 # alongside the rest in about 12 h. The education limit is 24 h.
 submit() {
     local a b
-    a=$(sbatch --parsable --job-name=full-a --cpus-per-task=24 --time=04:00:00 full.slurm a) || exit 1
-    b=$(sbatch --parsable --job-name=full-b --cpus-per-task=8 --time=24:00:00 --dependency=afterany:"$a" \
-        full.slurm b) || exit 1
+    a=$(sb 24 4 --job-name=full-a full.slurm a) || exit 1
+    b=$(sb 8 24 --job-name=full-b --dependency=afterany:"$a" full.slurm b) || exit 1
     echo "round a: job $a (24 cores, at most 4 h)"
     echo "round b: job $b (8 cores, at most 24 h), starts when $a has ended"
     echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
@@ -251,7 +265,7 @@ submit() {
 # estimate; about 20 on compute-p1), the longest run about 0.5 h.
 submit_s1x() {
     local a
-    a=$(sbatch --parsable --job-name=stage1x --cpus-per-task=24 --time=03:00:00 full.slurm s1x) || exit 1
+    a=$(sb 24 3 --job-name=stage1x full.slurm s1x) || exit 1
     echo "stage 1 extra densities: job $a (24 cores, at most 3 h); then stage 1 is collected again"
     echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
 }
@@ -260,14 +274,14 @@ submit_s1x() {
 # 30 core-hours, the longest run (the N = 4096 start states) about 2 h.
 # s2b: MD, some 210 core-hours on compute-p1 (the measured speed, 1.7x
 # the estimates), the longest runs (N = 4096, 20 ns) about 12 h: 24 cores
-# finish in about 13 h.
+# finish in about 13 h. On HAL: one 28-core node of parallel-28, time
+# limits three times as long (its CPU speed is not measured yet).
 submit_s2() {
     local a b
-    a=$(sbatch --parsable --job-name=s2a --cpus-per-task=24 --time=04:00:00 full.slurm s2a) || exit 1
-    b=$(sbatch --parsable --job-name=s2b --cpus-per-task=24 --time=24:00:00 --dependency=afterok:"$a" \
-        full.slurm s2b) || exit 1
-    echo "round s2a: job $a (24 cores, at most 4 h)"
-    echo "round s2b: job $b (24 cores, at most 24 h), starts when $a has completed"
+    a=$(sb "$FULL_CORES" 4 --job-name=s2a full.slurm s2a) || exit 1
+    b=$(sb "$FULL_CORES" 24 --job-name=s2b --dependency=afterok:"$a" full.slurm s2b) || exit 1
+    echo "round s2a: job $a ($FULL_CORES cores of $FULL_PARTITION, $CLUSTER)"
+    echo "round s2b: job $b ($FULL_CORES cores), starts when $a has completed"
     echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
 }
 

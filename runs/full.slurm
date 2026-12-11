@@ -1,12 +1,11 @@
 #!/bin/bash -l
 # A round of full.sh in one allocation: generate its inputs (from the
 # results of the round before), run all its runs side by side on the
-# cores of this job, the longest first, then collect. `./full.sh submit`
-# sends both rounds (a, then b after it, with their own core counts and
-# time limits); by hand:
+# cores of this job, the longest first, then collect. Submit it with
+# full.sh (submit, submit-s1x, submit-s2): that passes the account,
+# partition, cores, node constraint and time limit of config.sh
+# (DelftBlue or HAL). Then:
 #
-#     sbatch full.slurm a
-#     sbatch --cpus-per-task=8 --time=24:00:00 --dependency=afterany:<job a> full.slurm b
 #     squeue --me; tail -f full-<jobid>.out; ./full.sh status
 #
 # After round a (and s1x) it collects stage 1 (screening_database.json),
@@ -16,14 +15,10 @@
 # what is left (completed runs are skipped).
 #
 # DelftBlue rejects a job without --partition, --time, --ntasks,
-# --cpus-per-task and --mem-per-cpu. --account: the education account of
-# config.sh (keep the two the same); education jobs run at most 24 h.
+# --cpus-per-task and --mem-per-cpu: full.sh gives the first, second and
+# fourth (and the account); the rest are here.
 #SBATCH --job-name=full
-#SBATCH --account=education-eemcs-courses-tw3740tu
-#SBATCH --partition=compute-p1
-#SBATCH --time=06:00:00
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=24
 #SBATCH --mem-per-cpu=2G
 #SBATCH --output=full-%j.out
 #SBATCH --signal=B:USR1@600

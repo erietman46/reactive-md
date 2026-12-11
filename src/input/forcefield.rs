@@ -18,10 +18,10 @@
 //! in Kelvin, distances in Angstrom, `BondBeta` in 1/Angstrom.
 //!
 //! `PatchyLJ` (`crate::potentials::patchy_lj`) is the pair potential of
-//! the rigid two-bead rods, and only theirs: its component needs `Sites`,
-//! and `Sites` need it ([`ForceFieldInput::to_rod`]). It is a
-//! Lennard-Jones core (`Sigma`, `Epsilon`, `Cutoff`) of the rod centres
-//! with one patch along the rod. Its bond is given by `"PatchModel":
+//! the patchy monomers, and only theirs: its component needs `Monomer`,
+//! and `Monomer` needs it ([`ForceFieldInput::to_patchy_lj`]). It is a
+//! Lennard-Jones core (`Sigma`, `Epsilon`, `Cutoff`) of the monomer
+//! centres with one angular patch about the orientation of each. Its bond is given by `"PatchModel":
 //! "D=4,B=3"`, one of the 190 toys of the patchy controlled-barrier
 //! generator (reduced, scaled by `Sigma` and `Epsilon`; the bond criterion
 //! its PMF barrier top), or by the parameters `BondEpsilon` (Kelvin),
@@ -30,13 +30,13 @@
 //! criterion `BondCutoff` (default `r_b + w_b`). Given parameters override
 //! those of the model.
 //!
-//! The rod's half length `l` is `Sites.HalfLength` (mechanics only). The
-//! optional `Tail` (`ShiftedForce`, the default, `Shifted` or
+//! The moment of inertia of a monomer is `Monomer.MomentOfInertia`
+//! (mechanics only). The optional `Tail` (`ShiftedForce`, the default, `Shifted` or
 //! `Truncated`) treats the cut-off of the centre distance.
 
 use super::enums::PotentialKind;
 use crate::potentials::{
-    ForceField, Morse, PatchyLj, PatchyLjParams, PatchyModel, RodTail, WangFrenkel,
+    CoreTail, ForceField, Morse, PatchyLj, PatchyLjParams, PatchyModel, WangFrenkel,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +52,7 @@ pub struct ForceFieldInput {
     /// PatchyLJ: the treatment of the core at the cut-off (default
     /// `ShiftedForce`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tail: Option<RodTail>,
+    pub tail: Option<CoreTail>,
     /// PatchyLJ: the tabulated patchy toy model `D=<D>,B=<B>` (the patchy
     /// controlled-barrier generator).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -230,7 +230,7 @@ impl ForceFieldInput {
     /// `Error ForceField !!! ...`: a parameter the potential does not
     /// take, a missing one, a non-finite or non-positive value, or the
     /// PatchyLJ potential, which is not one of point particles
-    /// ([`ForceFieldInput::to_rod`]).
+    /// ([`ForceFieldInput::to_patchy_lj`]).
     pub fn to_force_field(&self) -> Result<ForceField, String> {
         let p = &self.parameters;
         self.check_given()?;
@@ -262,13 +262,13 @@ impl ForceFieldInput {
                 Ok(ForceField::Morse(morse))
             }
             PotentialKind::PatchyLj => Err(format!(
-                "Error ForceField !!! {} is the pair potential of rigid molecules: its component needs Sites",
+                "Error ForceField !!! {} is the pair potential of patchy monomers: its component needs Monomer",
                 self.potential
             )),
         }
     }
 
-    /// The PatchyLJ kernel of the rigid rods. The `Tail` is
+    /// The PatchyLJ kernel of the patchy monomers. The `Tail` is
     /// `ShiftedForce` unless given.
     ///
     /// # Errors
@@ -279,10 +279,10 @@ impl ForceFieldInput {
     /// bond without `PatchModel`), a non-finite value, a non-positive
     /// `Sigma` or `Epsilon`; `Error PatchyLJ !!! ...` for an unknown
     /// `PatchModel` and the checks of `PatchyLj::new`.
-    pub fn to_rod(&self) -> Result<PatchyLj, String> {
+    pub fn to_patchy_lj(&self) -> Result<PatchyLj, String> {
         if self.potential != PotentialKind::PatchyLj {
             return Err(format!(
-                "Error ForceField !!! Rigid molecules (Sites) need the PatchyLJ potential, not {}",
+                "Error ForceField !!! Patchy monomers (Monomer) need the PatchyLJ potential, not {}",
                 self.potential
             ));
         }
@@ -415,8 +415,8 @@ mod tests {
     #[test]
     fn patchy_lj_takes_a_tabulated_model_or_its_parameters() {
         let base = r#""Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175"#;
-        let rod = |json: &str| parse(json).to_rod();
-        let toy = rod(&format!(
+        let patchy = |json: &str| parse(json).to_patchy_lj();
+        let toy = patchy(&format!(
             r#"{{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {{ {base} }} }}"#
         ))
         .unwrap();
@@ -428,21 +428,21 @@ mod tests {
         assert!((toy.bond_cutoff() - 0.9475 * 3.727).abs() < 1e-12);
         // The same by its parameters; a given one overrides the model.
         let m = want.params();
-        let explicit = rod(&format!(
+        let explicit = patchy(&format!(
             r#"{{ "Potential": "patchylj", "Tail": "Shifted", "Parameters": {{ {base}, "BondEpsilon": {}, "BondDistance": {}, "BondWidth": {}, "PatchAngle": 25, "PatchWidth": 8 }} }}"#,
             m.bond_epsilon, m.bond_distance, m.bond_width
         ))
         .unwrap();
         let p = *explicit.params();
-        assert_eq!(p.tail, RodTail::Shifted);
+        assert_eq!(p.tail, CoreTail::Shifted);
         assert_eq!(p.bond_epsilon, m.bond_epsilon);
         assert!((p.bond_cutoff - (m.bond_distance + m.bond_width)).abs() < 1e-12);
-        let wider = rod(&format!(
+        let wider = patchy(&format!(
             r#"{{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {{ {base}, "PatchAngle": 30 }} }}"#
         ))
         .unwrap();
         assert_eq!(wider.params().patch_angle, 30.0);
-        let error = |json: &str| rod(json).unwrap_err();
+        let error = |json: &str| patchy(json).unwrap_err();
         assert!(
             error(&format!(
                 r#"{{ "Potential": "PatchyLJ", "Parameters": {{ {base} }} }}"#
@@ -463,7 +463,7 @@ mod tests {
         );
         assert!(
             parse(r#"{ "Potential": "Morse" }"#)
-                .to_rod()
+                .to_patchy_lj()
                 .unwrap_err()
                 .contains("need the PatchyLJ potential, not Morse")
         );
@@ -473,7 +473,7 @@ mod tests {
             ))
             .to_force_field()
             .unwrap_err()
-            .contains("its component needs Sites")
+            .contains("its component needs Monomer")
         );
         assert!(
             parse(r#"{ "Potential": "LennardJones", "PatchModel": "D=4,B=3" }"#)

@@ -19,12 +19,9 @@
 //!
 //! The displaced points are those the clusters sampler follows
 //! ([`ClusterSites::diffusion_points`]): the point particles, or the
-//! centres of mass of rigid molecules (`MoleculeCores`), unwrapped from
-//! the lattice point of the core and its image counts. The diffusion of
-//! a rigid molecule is that of its centre of mass: any point fixed in
-//! the molecule (the core) adds a bounded wobble to the displacement
-//! and nothing to its slope, but only the centre of mass moves
-//! ballistically at the shortest lags. The velocity autocorrelation
+//! centres of the patchy monomers (`MoleculeCores`), unwrapped from the
+//! lattice point of the centre and its image counts. The velocity
+//! autocorrelation
 //! ([`super::VelocityAutocorrelation`]) is the independent Green-Kubo
 //! check of the slope.
 
@@ -190,7 +187,7 @@ impl Sampler for Diffusion {
 mod tests {
     use super::*;
     use crate::md::molecule_testing::cubic_gas;
-    use crate::md::{MoleculeStore, RodForces, SiteForces};
+    use crate::md::{MoleculeStore, MonomerForces, PatchyForces};
     use crate::neighbors::MD_SKIN;
     use crate::potentials::PatchyLj;
     use crate::sampling::VelocityAutocorrelation;
@@ -289,17 +286,17 @@ mod tests {
     }
 
     #[test]
-    fn free_rigid_molecules_move_ballistically() {
-        // An ideal gas of NO2 molecules (no forces: they only turn, held by
-        // the bond constraint): every centre of mass moves uniformly, so
+    fn free_monomers_move_ballistically() {
+        // An ideal gas of NO2 monomers (no forces: they only turn about
+        // their centres): every centre moves uniformly, so
         // the MSD of the centres of mass is <|V|^2> t^2 at every lag, also
         // across the faces of the box (lags to 900 steps of 5 fs carry them some
         // 20 A through a 12 A box), and the velocity autocorrelation is
         // <|V|^2> at every lag.
         let mut store = cubic_gas(2, 12.0, 300.0, 4);
-        let forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
-        let mut free = |_: &MoleculeStore, _: &mut SiteForces| 0.0;
-        store.compute_site_forces(&mut free);
+        let forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let mut free = |_: &MoleculeStore, _: &mut MonomerForces| 0.0;
+        store.compute_forces(&mut free);
         let n = store.len();
         let mut d = Diffusion::of_species(vec![0; n], vec!["NO2".into()], 3, 10, 5.0);
         let mut vacf =
@@ -311,7 +308,7 @@ mod tests {
         for _ in 0..1000 {
             d.add_sites(&MoleculeCores::new(&store, &forces));
             vacf.add((0..n).map(|i| store.centre_of_mass_velocity(i)));
-            store.rattle_step(5.0, &mut free);
+            store.md_step(5.0, &mut free);
         }
         let table = d.table();
         assert_eq!(*table.columns[0].last().unwrap(), 4500.0);

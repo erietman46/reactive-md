@@ -144,7 +144,7 @@ input_enum! {
         WangFrenkel = "WangFrenkel",
         /// Morse.
         Morse = "Morse",
-        /// The patchy Lennard-Jones pair of the rigid molecules (`Sites`).
+        /// The patchy Lennard-Jones pair of the patchy monomers (`Monomer`).
         PatchyLj = "PatchyLJ",
     }
 }

@@ -1,11 +1,11 @@
-//! The Monte Carlo run of rigid molecules: one component with `Sites`
+//! The Monte Carlo run of patchy monomers: one component with `Monomer`
 //! and the `PatchyLJ` potential (`Settings::molecules`) in the NVT
 //! ensemble. The moves are those of [`MoleculeMc`]: the translation
-//! (`Translation`), the axis rotation (`Rotation`), the reorientation
+//! (`Translation`), the patch rotation (`Rotation`), the reorientation
 //! (`Reorientation`) and the AVBMC in- and out-moves (`AVBMC`), with
 //! the weights and first steps of their blocks (a move without its
 //! block does not run). A cycle is N trial moves, N the number of
-//! molecules. In the equilibration the maximum displacement and angle
+//! monomers. In the equilibration the maximum displacement and angle
 //! adjust towards 50% acceptance after every cycle (`AdjustMoveSizes`);
 //! the production starts with fresh move counts and frozen steps.
 //!
@@ -15,36 +15,36 @@
 //! of each stage, the final state, the stop requests and the roll-back
 //! of a failed cycle to the last restart point; the stdout report adds
 //! the acceptance of every move, as the runs of point particles do. The
-//! quantities ([`QUANTITIES`]) are per molecule: the potential energy
+//! quantities ([`QUANTITIES`]) are per monomer: the potential energy
 //! (the running energy of the moves), the molecular virial, the pressure
 //! `P = N k T / V + tr W_mol / 3V` (the ideal term of the NVT ensemble,
 //! `W_mol` the virial of the molecular pressure, `crate::md::pressure`)
-//! and the dimer fraction: the fraction of the molecules with another
-//! core within the bonded radius of AVBMC. They are taken only at an
+//! and the dimer fraction: the fraction of the monomers with another
+//! centre within the bonded radius of AVBMC. They are taken only at an
 //! observed cycle (a samples row, the averages, a stdout line, a
 //! trajectory frame or the end of a stage): the virial costs a force
 //! pass with a fresh neighbor list and the dimer fraction a pass over
 //! the cell list of the moves, together about the cost of one cycle.
 //!
-//! `Sampling.Clusters` samples the cores as in the molecular dynamics
+//! `Sampling.Clusters` samples the centres as in the molecular dynamics
 //! (`super::molecular`): the cluster sizes, the bond lengths and, with
 //! `PatchContacts`, the patch contacts of the bonds, at its cycles; a
 //! clusters cycle is an observed one, so the bonds are searched in the
 //! list of the fresh force pass. The time correlations have no meaning
 //! here and validation refuses them.
 //!
-//! **The start.** A fresh run places the molecules as the molecular
-//! dynamics does. A restart reads the cores with their images and the
-//! bonds of the `final_state` of the `output.h5` of a run of rigid
-//! molecules (Monte Carlo or molecular dynamics, whose velocities it
-//! ignores), the random stream and, from a Monte Carlo file, the
+//! **The start.** A fresh run places the monomers as the molecular
+//! dynamics does. A restart reads the centres with their images and the
+//! orientations of the `final_state` of the `output.h5` of a run of
+//! patchy monomers (Monte Carlo or molecular dynamics, whose velocities
+//! it ignores), the random stream and, from a Monte Carlo file, the
 //! adjusted steps. The `final_state` of this run holds no velocities: a
 //! molecular dynamics run restarting from it draws them at
 //! `ExternalTemperature`, so molecular dynamics can follow a Monte Carlo
 //! equilibration.
 
 use super::molecular::{
-    bead_sites, box1, boxless, cluster_tables, insert_fresh, read_restart_molecules,
+    box1, boxless, cluster_tables, insert_fresh, monomer_sites, read_restart_molecules,
     stage_clusters, stage_index, write_cluster_snapshots,
 };
 use super::report::{self, BoxTable};
@@ -52,12 +52,12 @@ use super::status::{RunEnd, RunStatus, Stop};
 use super::{CycleRun, Stage, resume_random_stream, run_cycles, stage};
 use crate::input::{Molecules, SimulationInput, SystemInput};
 use crate::io::output::{
-    BONDS, BoxSites, Output, OutputSpec, ROTATION_STEP, RunState, TRANSLATION_STEP,
+    BoxSites, ORIENTATIONS, Output, OutputSpec, ROTATION_STEP, RunState, TRANSLATION_STEP,
     check_final_coordinates, write_final_coordinates, write_particles, write_triples,
 };
 use crate::io::table::Table;
-use crate::md::rod_forces::trace;
-use crate::md::{MoleculeStore, RodForces};
+use crate::md::patchy_forces::trace;
+use crate::md::{MoleculeStore, PatchyForces};
 use crate::moves::TrialMove;
 use crate::moves::molecule_mc::{CONCENTRATION, TARGET_ACCEPTANCE};
 use crate::moves::molecule_mc::{MoleculeMc, MoleculeMcSettings};
@@ -89,21 +89,21 @@ const BLOCK_QUANTITIES: [usize; 4] = [0, 1, 3, 4];
 const POTENTIAL_ENERGY: usize = 1;
 const VIRIAL: usize = 2;
 
-/// The rigid molecules of a Monte Carlo run with their moves, the force
+/// The patchy monomers of a Monte Carlo run with their moves, the force
 /// pass of the pressure and the random stream.
 pub struct MolecularMc {
-    /// The component name: the name of the cores.
+    /// The component name: the name of the monomers.
     name: String,
     store: MoleculeStore,
     moves: MoleculeMc,
     /// The force pass of the virial.
-    forces: RodForces,
+    forces: PatchyForces,
     rng: Generator,
     /// `ExternalTemperature` in Kelvin.
     temperature: f64,
 }
 
-/// The settings of the moves of `input` for the rigid molecules with the
+/// The settings of the moves of `input` for the patchy monomers with the
 /// pair potential of `molecules`: the defaults of [`MoleculeMc`] for an
 /// absent `AVBMC` block (whose bonded radius is also the bond criterion
 /// of the dimer fraction).
@@ -186,7 +186,7 @@ impl MolecularMc {
             resume_random_stream(&mut rng, input, file);
             store
         } else {
-            let mut store = MoleculeStore::new(input.systems[0].box_lengths, vec![molecules.sites]);
+            let mut store = MoleculeStore::new(input.systems[0].box_lengths, vec![molecules.model]);
             let count = input.components[0].create_number_of_molecules;
             insert_fresh(&mut store, count, potential.sigma(), &mut rng)
                 .unwrap_or_else(|e| panic!("{e}"));
@@ -202,7 +202,7 @@ impl MolecularMc {
             name: molecules.name.clone(),
             store,
             moves,
-            forces: RodForces::new(potential, MD_SKIN),
+            forces: PatchyForces::new(potential, MD_SKIN),
             rng,
             temperature: input.external_temperature,
         }
@@ -218,11 +218,11 @@ impl MolecularMc {
     /// The values of [`QUANTITIES`] of the current state, with a force
     /// pass for the virial.
     fn observe(&mut self) -> [f64; QUANTITIES.len()] {
-        // The moves do not track the drift of the cores the freshness of
+        // The moves do not track the drift of the centres the freshness of
         // the list needs: a fresh list for every pass.
         self.forces.invalidate();
         let store = &mut self.store;
-        store.compute_site_forces(&mut self.forces.force_field());
+        store.compute_forces(&mut self.forces.force_field());
         let virial = trace(&self.forces.virials(store).molecular);
         let n = store.len().max(1) as f64;
         let volume: f64 = store.length().iter().product();
@@ -236,7 +236,7 @@ impl MolecularMc {
         ]
     }
 
-    /// The molecules as the clusters sampler reads them: by their cores,
+    /// The monomers as the clusters sampler reads them: by their centres,
     /// through the list of the last force pass (that of
     /// [`MolecularMc::observe`]).
     fn cluster_sites(&self) -> MoleculeCores<'_> {
@@ -298,18 +298,10 @@ impl MolecularMc {
         report::print_move_table(&moves, seconds, cycles, adjusted);
     }
 
-    /// The cores as the particles of a state: positions and images.
+    /// The monomers as the particles of a state: centres, images and
+    /// orientations, no velocities.
     fn cores(&self) -> BoxSites {
-        let store = &self.store;
-        let n = store.len();
-        BoxSites {
-            length: store.length(),
-            names: vec![self.name.clone(); n],
-            positions: (0..n).map(|i| store.core_position(i)).collect(),
-            images: (0..n).map(|i| store.core_image(i)).collect(),
-            species: vec![0; n],
-            velocities: None,
-        }
+        monomer_sites(&self.store, &self.name, false)
     }
 }
 
@@ -318,19 +310,19 @@ impl RunState for MolecularMc {
         1
     }
 
-    /// The beads `B`, then the beads `A`, each wrapped into the box with
-    /// its own image.
+    /// The monomers: their centres in the box with their images and
+    /// orientations.
     fn sites(&self, _b: usize) -> BoxSites {
-        bead_sites(&self.store, &self.name, false)
+        self.cores()
     }
 
-    /// The cores as the particles of `box1`, with the bond vectors
+    /// The centres as the particles of `box1`, with the orientations
     /// beside them; no velocities.
     fn write_state(&self, root: &hdf5_pure::Group, group: &str) -> Result<(), hdf5_pure::Error> {
         root.create_group(group)?;
         let path = format!("{group}/box1");
         write_particles(root, &path, &self.cores())?;
-        write_triples(root, &path, BONDS, self.store.bonds())
+        write_triples(root, &path, ORIENTATIONS, self.store.orientations())
     }
 
     /// The random state on `final_state`, the steps of the translation
@@ -396,7 +388,7 @@ struct Checkpoint {
     moves: MoleculeMc,
 }
 
-/// A Monte Carlo run of rigid molecules between its setup and its close
+/// A Monte Carlo run of patchy monomers between its setup and its close
 /// (the counterpart of `super::molecular::MolecularRun`).
 struct MolecularMcRun<'a> {
     input: &'a SimulationInput,
@@ -628,7 +620,7 @@ impl CycleRun for MolecularMcRun<'_> {
     }
 }
 
-/// Run the Monte Carlo of the rigid molecules of `molecules` as `input`
+/// Run the Monte Carlo of the patchy monomers of `molecules` as `input`
 /// says (`seed` the seed of the run, `json` its input record) until the
 /// last cycle, a stop request of `stop` or an illegal state, and close
 /// the run (see `super::run`).

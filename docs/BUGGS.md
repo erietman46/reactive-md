@@ -46,7 +46,7 @@ This document records the open scientific and statistical-mechanical issues that
 
 ### 2.2 [Closed] `HybridMC` Center-of-Mass Momentum Projection
 
-- **Status:** obsolete. The hybrid MC/MD move (`src/moves/hybrid_mc.rs`) was removed; Monte Carlo of rigid molecules samples with translation, rotation, reorientation and AVBMC, and the dynamics is run as NVT or NVE molecular dynamics.
+- **Status:** obsolete. The hybrid MC/MD move (`src/moves/hybrid_mc.rs`) was removed; Monte Carlo of patchy monomers samples with translation, rotation, reorientation and AVBMC, and the dynamics is run as NVT or NVE molecular dynamics.
 
 ---
 

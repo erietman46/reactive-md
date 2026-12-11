@@ -159,7 +159,7 @@ status() {
 # Round a: some 40 core-hours of Monte Carlo by the generators' estimates
 # (the N = 1024 size runs the longest, about 0.3 h each): a whole node
 # (FULL_CORES: 24 on DelftBlue, 28 on HAL) for at most 4 h (12 h on HAL).
-# Round b: the task 7 sweep, some 5 core-hours, the longest run (256 rods
+# Round b: the task 7 sweep, some 5 core-hours, the longest run (256 monomers
 # at dt* = 1.25e-4, 100 ps) about 0.5 h.
 submit() {
     local a b

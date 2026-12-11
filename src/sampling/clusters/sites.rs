@@ -7,18 +7,15 @@
 //! - the point particles of a [`System`] are their own cores: the pairs
 //!   come from the pair list the moves keep, the displacements are those
 //!   of the particles;
-//! - the rigid molecules of a molecular run ([`MoleculeCores`]) bond by
-//!   their cores: the pairs come from the half list of the cores the
-//!   force pass keeps ([`RodForces`]), and the displacements are
-//!   those of the molecular centres of mass, as the diffusion of a
-//!   molecule is that of its COM (the core also turns with the
-//!   molecule, which adds a bounded wobble of up to `2 (m_p / m) a` to
-//!   its displacement but nothing to the slope).
+//! - the patchy monomers of a monomer run ([`MoleculeCores`]) bond by
+//!   their centres: the pairs come from the half list of the centres the
+//!   force pass keeps ([`PatchyForces`]), and the displacements are
+//!   those of the centres, the centres of mass of the monomers.
 
 use super::contacts::PatchPair;
-use crate::md::{MoleculeStore, RodForces};
+use crate::md::{MoleculeStore, PatchyForces};
 use crate::neighbors::{WalkMode, walk_pairs};
-use crate::system::{Fixed, System, fixed_distance2, norm2};
+use crate::system::{Fixed, System, dot, fixed_distance2, norm2};
 
 /// The lattice point and image counts of one point.
 pub type LatticeImage = ([Fixed; 3], [isize; 3]);
@@ -45,17 +42,17 @@ pub trait ClusterSites {
     /// the buffer.
     fn diffusion_points(&self, points: &mut Vec<LatticeImage>);
 
-    /// The patch distance and the pair energy of molecules `i` and `j`:
-    /// rigid molecules only, point particles have no patches (`None`, the
+    /// The patch angle and the pair energy of monomers `i` and `j`:
+    /// patchy monomers only, point particles have no patches (`None`, the
     /// default).
     fn patch_pair(&self, _i: usize, _j: usize) -> Option<PatchPair> {
         None
     }
 
-    /// The core and the patch of molecule `i` in Angstrom, placed by the
-    /// minimum image next to the core of molecule `origin` (inside the
-    /// box): rigid molecules only (`None`, the default).
-    fn sites_near(&self, _i: usize, _origin: usize) -> Option<[[f64; 3]; 2]> {
+    /// The centre of monomer `i` in Angstrom, placed by the minimum image
+    /// next to the centre of monomer `origin` (inside the box), and its
+    /// patch direction: patchy monomers only (`None`, the default).
+    fn monomer_near(&self, _i: usize, _origin: usize) -> Option<([f64; 3], [f64; 3])> {
         None
     }
 }
@@ -93,17 +90,17 @@ impl ClusterSites for System {
     }
 }
 
-/// The rigid molecules of a molecular run, read by their cores, with the
-/// force pass whose neighbor list of the cores finds the pairs.
+/// The patchy monomers of a monomer run, read by their centres, with the
+/// force pass whose neighbor list of the centres finds the pairs.
 pub struct MoleculeCores<'a> {
     store: &'a MoleculeStore,
-    forces: &'a RodForces,
+    forces: &'a PatchyForces,
 }
 
 impl<'a> MoleculeCores<'a> {
-    /// The molecules of `store` and the force pass `forces` that last
+    /// The monomers of `store` and the force pass `forces` that last
     /// computed their forces.
-    pub fn new(store: &'a MoleculeStore, forces: &'a RodForces) -> MoleculeCores<'a> {
+    pub fn new(store: &'a MoleculeStore, forces: &'a PatchyForces) -> MoleculeCores<'a> {
         MoleculeCores { store, forces }
     }
 }
@@ -140,50 +137,54 @@ impl ClusterSites for MoleculeCores<'_> {
         }
     }
 
-    /// The centres of mass.
+    /// The centres (the centres of mass).
     fn diffusion_points(&self, points: &mut Vec<LatticeImage>) {
         points.clear();
-        points.extend((0..self.store.len()).map(|i| centre_of_mass_point(self.store, i)));
+        points.extend(
+            (0..self.store.len()).map(|i| (self.store.cores()[i], self.store.core_image(i))),
+        );
     }
 
-    /// The patch-site distance `|c_j + p e_j - c_i - p e_i|` (minimum
-    /// image of the centres; `p` the patch offset, half the bond length),
-    /// the pair energy of the potential of the force pass and the bond
-    /// weight.
+    /// The patch angle `max(theta_i, theta_j)` in degrees (`cos theta_i =
+    /// n_i . R^`, `cos theta_j = -n_j . R^`, `R = c_j - c_i` the minimum
+    /// image), the pair energy of the potential of the force pass and the
+    /// bond weight.
     fn patch_pair(&self, i: usize, j: usize) -> Option<PatchPair> {
-        let (_, s) = self.forces.pair_displacements(self.store, i, j);
+        let r = self.store.core_displacement(j, i);
+        let d = norm2(r).sqrt();
+        let cosine = |c: f64| {
+            if d > 0.0 {
+                (c / d).clamp(-1.0, 1.0)
+            } else {
+                1.0
+            }
+        };
+        let c_i = cosine(dot(self.store.orientation(i), r));
+        let c_j = cosine(-dot(self.store.orientation(j), r));
         Some(PatchPair {
-            s: norm2(s).sqrt(),
+            angle: c_i.min(c_j).acos().to_degrees(),
             energy: self.forces.pair_energy(self.store, i, j),
             weight: self.forces.pair_bond_weight(self.store, i, j),
         })
     }
 
-    fn sites_near(&self, i: usize, origin: usize) -> Option<[[f64; 3]; 2]> {
+    fn monomer_near(&self, i: usize, origin: usize) -> Option<([f64; 3], [f64; 3])> {
         let (centre, r) = (
             self.store.core_position(origin),
             self.store.core_displacement(i, origin),
         );
-        let core: [f64; 3] = std::array::from_fn(|k| centre[k] + r[k]);
-        let patch = self
-            .store
-            .orientation(i)
-            .map(|x| x * self.forces.kernel().patch_offset());
-        Some([core, std::array::from_fn(|k| core[k] + patch[k])])
+        Some((
+            std::array::from_fn(|k| centre[k] + r[k]),
+            self.store.orientation(i),
+        ))
     }
-}
-
-/// The COM of molecule `i` of `store` as a lattice point and image
-/// counts: its centre, exactly (the beads have equal masses).
-fn centre_of_mass_point(store: &MoleculeStore, i: usize) -> LatticeImage {
-    (store.cores()[i], store.core_image(i))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::SiteModel;
-    use crate::md::molecule_testing::{rod, rod_fluid};
+    use crate::md::MonomerModel;
+    use crate::md::molecule_testing::{monomer, toy_fluid};
     use crate::potentials::PatchyLj;
     use crate::sampling::clusters::graph::BondGraph;
     use crate::sampling::clusters::states::Cutoffs;
@@ -202,27 +203,27 @@ mod tests {
         monomer: 3.2,
     };
 
-    /// Rods with their cores at `cores` (bonds along z) in the
+    /// Monomers with their centres at `cores` (patches along z) in the
     /// test box.
     fn store_of(cores: &[[f64; 3]]) -> MoleculeStore {
-        let mut store = MoleculeStore::new([BOX; 3], vec![rod()]);
+        let mut store = MoleculeStore::new([BOX; 3], vec![monomer()]);
         for &core in cores {
-            store.push(core, [0.0, 0.0, rod().rod_length], 0);
+            store.push(core, [0.0, 0.0, 1.0], 0);
         }
         store
     }
 
     /// The force pass of the PatchyLJ toy D = 4, B = 3 after its pass over
     /// `store`: its list covers the cores.
-    fn listed(store: &mut MoleculeStore) -> RodForces {
-        let mut forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
-        store.compute_site_forces(&mut forces.force_field());
+    fn listed(store: &mut MoleculeStore) -> PatchyForces {
+        let mut forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        store.compute_forces(&mut forces.force_field());
         forces
     }
 
     /// The clusters of 1, 2, 3 and 4 or more molecules of `store` read
     /// through `forces`, and the bonds.
-    fn counts(store: &MoleculeStore, forces: &RodForces) -> ([f64; 4], usize) {
+    fn counts(store: &MoleculeStore, forces: &PatchyForces) -> ([f64; 4], usize) {
         let mut graph = BondGraph::new(CUTOFFS, true);
         graph.build(&mut MoleculeCores::new(store, forces), None);
         let mut sizes = [0.0; 4];
@@ -249,14 +250,12 @@ mod tests {
             [22.75, 20.0, 10.0],
             [16.0, 10.0, 20.0],
         ]);
-        // The patches sit 1.2 A above their cores: a patch-core distance
-        // below the cut-off is no bond.
         let forces = listed(&mut store);
         assert!(forces.list_reach(&store) >= CUTOFFS.monomer);
         let expected = ([3.0, 2.0, 1.0, 0.0], 4);
         assert_eq!(counts(&store, &forces), expected, "the list");
         // A pass that never ran has no list: every pair, the same graph.
-        let unlisted = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let unlisted = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
         assert_eq!(unlisted.list_reach(&store), 0.0);
         assert_eq!(counts(&store, &unlisted), expected, "every pair");
     }
@@ -315,10 +314,10 @@ mod tests {
 
     #[test]
     fn the_clusters_of_a_molecular_run_match_a_brute_force_search_on_its_snapshots() {
-        // 256 rods at rho* = 0.4 and 300 K, 5 fs per snapshot;
+        // 256 monomers at rho* = 0.4 and 300 K, 5 fs per snapshot;
         // the bond cut-off of the first shell gives clusters of every
         // size.
-        let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 3);
+        let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 3);
         let mut graph = BondGraph::new(
             Cutoffs {
                 bond: 4.2,
@@ -328,7 +327,7 @@ mod tests {
         );
         for snapshot in 0..10 {
             for _ in 0..10 {
-                store.rattle_step(0.5, &mut forces.force_field());
+                store.md_step(0.5, &mut forces.force_field());
             }
             assert!(forces.list_reach(&store) >= 4.2, "the list serves");
             graph.build(&mut MoleculeCores::new(&store, &forces), None);
@@ -350,13 +349,13 @@ mod tests {
 
     #[test]
     fn the_chemical_criterion_bonds_the_pairs_within_the_cutoff_below_the_bond_energy() {
-        // A dense rod fluid with a cut-off at the first shell. The median
+        // A dense monomer fluid with a cut-off at the first shell. The median
         // pair energy of the pairs within it as the bond energy: the
         // criterion keeps exactly the pairs within the cut-off whose pair
         // energy lies below it.
-        let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 3);
+        let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 3);
         for _ in 0..20 {
-            store.rattle_step(0.5, &mut forces.force_field());
+            store.md_step(0.5, &mut forces.force_field());
         }
         let cutoffs = Cutoffs {
             bond: 4.2,
@@ -412,14 +411,14 @@ mod tests {
     }
 
     #[test]
-    fn the_diffusion_points_are_the_unwrapped_centres_of_mass() {
-        // The COM is the centre of the rod. The first molecule was pushed
-        // across the x face, the second from two boxes away.
-        let model = SiteModel::rod(40.0, 1.0);
+    fn the_diffusion_points_are_the_unwrapped_centres() {
+        // The first monomer was pushed across the x face, the second from
+        // two boxes away.
+        let model = MonomerModel::new(40.0, 10.0);
         let mut store = MoleculeStore::new([BOX; 3], vec![model]);
-        store.push([32.25, 4.0, 4.0], [2.0, 0.0, 0.0], 0);
-        store.push([-2.5, 8.0, 40.0], [0.0, -2.0, 0.0], 0);
-        let forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        store.push([32.25, 4.0, 4.0], [1.0, 0.0, 0.0], 0);
+        store.push([-2.5, 8.0, 40.0], [0.0, -1.0, 0.0], 0);
+        let forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
         let mut points = Vec::new();
         MoleculeCores::new(&store, &forces).diffusion_points(&mut points);
         let spacing = store.spacing();
@@ -431,7 +430,7 @@ mod tests {
                 assert!((com[k] - want[k]).abs() < 1e-12, "{i}: {com:?} {want:?}");
             }
         }
-        assert_eq!(points[0].1, [1, 0, 0], "the COM crossed the x face");
+        assert_eq!(points[0].1, [1, 0, 0], "the centre crossed the x face");
         assert_eq!(points[1].1, [-1, 0, 1]);
     }
 }

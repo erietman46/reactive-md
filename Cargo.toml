@@ -57,9 +57,9 @@ must_use_candidate = "allow"
 name = "mc"
 harness = false
 
-# The force pass and the RATTLE step of rigid PatchyLJ rods.
+# The force pass and the time step of PatchyLJ monomers.
 [[bench]]
-name = "rod_md"
+name = "patchy_md"
 harness = false
 
 # One codegen unit keeps the hot loops' code placement, and so the

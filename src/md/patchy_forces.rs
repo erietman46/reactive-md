@@ -1,27 +1,22 @@
-//! The force pass of the rigid rods: the bead forces, the potential
-//! energy and the virials of a [`MoleculeStore`] under the PatchyLJ pair
-//! potential ([`PatchyLj`], `crate::potentials::patchy_lj`), in the form
-//! the RATTLE step takes (`FnMut(&MoleculeStore, &mut SiteForces) ->
-//! f64`, see [`RodForces::force_field`]).
+//! The force pass of the patchy monomers: the centre forces, the
+//! generalized forces on the orientations, the potential energy and the
+//! virials of a [`MoleculeStore`] under the PatchyLJ pair potential
+//! ([`PatchyLj`], `crate::potentials::patchy_lj`), in the form the time
+//! step takes (`FnMut(&MoleculeStore, &mut MonomerForces) -> f64`, see
+//! [`PatchyForces::force_field`]).
 //!
 //! **Forces.** The kernel takes the minimum-image centre displacement
-//! `R = c_j - c_i` and the orientations `e = D / 2l` (from the unwrapped
-//! rod vectors) and returns the force `f` on centre `i` (`-f` on `j`)
-//! and the generalized forces `t_i`, `t_j` on the orientations. Both the
-//! centre `c = (A + B)/2` and the orientation are linear in the beads,
-//! so the forces spread exactly onto them:
-//!
-//! ```text
-//! f_A = f / 2 + t / 2l,      f_B = f / 2 - t / 2l.
-//! ```
+//! `R = c_j - c_i` and the orientations `n_i`, `n_j` and returns the
+//! force `f` on centre `i` (`-f` on `j`) and the generalized forces `t_i
+//! = -dU/dn_i`, `t_j = -dU/dn_j` on the orientations; the pass sums them
+//! per monomer into [`MonomerForces`] (the torque is `n x t`,
+//! [`MoleculeStore::torque`]).
 //!
 //! **Pairs.** The kernel is zero for every pair at a centre distance
-//! `R >= r_c`, so the pair search runs over the centres alone with the
-//! cut-off `r_c`. A box of at least twice `r_c` makes the minimum image
-//! of the centres the image of the whole pair. The search is a half
-//! Verlet list of the centres (`crate::neighbors`: every pair once) of
-//! radius `r_c + skin`, and without a list (a box too small for it) a
-//! pass over all pairs.
+//! `R >= r_c`, so the pair search runs over the centres with the cut-off
+//! `r_c`. The search is a half Verlet list of the centres
+//! (`crate::neighbors`: every pair once) of radius `r_c + skin`, and
+//! without a list (a box too small for it) a pass over all pairs.
 //!
 //! **Freshness.** The list holds every pair within `r_c` while no centre
 //! is half the skin from its position at the rebuild
@@ -32,28 +27,25 @@
 //! the pass rebuilds only once that bound reaches half the skin. Right
 //! after a pass the list holds every pair within its radius less twice
 //! that bound, at least `r_c`: the clusters sampler searches its bonds
-//! there ([`RodForces::list_reach`], [`RodForces::for_each_listed_pair`]).
+//! there ([`PatchyForces::list_reach`],
+//! [`PatchyForces::for_each_listed_pair`]).
 //!
 //! **Virials.** With `f = f_core + f_patch` the force of the pair on
 //! centre `i` (`f_core = (U_0'/R) R` the Lennard-Jones core, `f_patch`
-//! the bond term), the pass accumulates three tensors:
+//! the bond term), the pass accumulates
 //!
 //! ```text
-//! W_mol   = sum_pairs R ⊗ (-f)                                  (the centres are the COMs)
+//! W_mol   = sum_pairs R ⊗ (-f) = W_LJ + W_patch     (the centres are the COMs)
 //! W_LJ    = -sum_pairs R ⊗ f_core = -sum (U_0' / R) R ⊗ R       ("core" term)
-//! W_patch = sum_pairs [R ⊗ (-f_patch) + e_i ⊗ t_i + e_j ⊗ t_j]  ("patch" term)
+//! W_patch = sum_pairs R ⊗ (-f_patch)                            ("patch" term)
 //! ```
 //!
-//! `W_mol` deforms the COMs with the rods fixed (the molecular pressure);
-//! `W_site = W_LJ + W_patch` is the site-based intermolecular virial
-//! (eq. 24-25 of the roadmap), equal to that of the beads. Both are the
-//! virials of `crate::md::pressure`. `W_LJ` and `W_patch` are symmetric
-//! (the energy is invariant under rotations); `W_mol` is not (the bond
-//! term exerts torques). Their traces follow the convention of
-//! `crate::energy::forces` (`-R dU/dR` per pair, positive for
-//! repulsion). Units: Kelvin.
+//! `W_mol` is the virial of the pressure (`crate::md::pressure`). `W_LJ`
+//! is symmetric; `W_patch` is not (the bond term exerts torques). The
+//! traces follow the convention of `crate::energy::forces` (`-R dU/dR`
+//! per pair, positive for repulsion). Units: Kelvin.
 
-use super::molecules::{MoleculeStore, SiteForces, add_scaled};
+use super::molecules::{MoleculeStore, MonomerForces, add_scaled};
 use crate::neighbors::{Lattice, SQRT_3, VerletList};
 use crate::potentials::{GeneralizedPair, PatchyLj};
 use crate::system::{fixed_displacement, norm2};
@@ -78,10 +70,8 @@ pub fn trace(t: &Tensor) -> f64 {
 /// documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Virials {
-    /// `W_mol`: the COMs deformed, the rods fixed.
+    /// `W_mol = W_LJ + W_patch`: the virial of the pressure.
     pub molecular: Tensor,
-    /// `W_site = W_LJ + W_patch`: every site deformed.
-    pub site: Tensor,
     /// `W_LJ`: the Lennard-Jones term of the centres ("core").
     pub lennard_jones: Tensor,
     /// `W_patch`: the bond term ("patch").
@@ -93,12 +83,10 @@ impl Virials {
     fn of(sums: &Sums) -> Virials {
         let [xx, yy, zz, xy, xz, yz] = sums.lennard_jones;
         let lennard_jones = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
-        let plus = |a: &Tensor, b: &Tensor| -> Tensor {
-            std::array::from_fn(|k| std::array::from_fn(|l| a[k][l] + b[k][l]))
-        };
         Virials {
-            molecular: plus(&lennard_jones, &sums.cross),
-            site: plus(&lennard_jones, &sums.patch),
+            molecular: std::array::from_fn(|k| {
+                std::array::from_fn(|l| lennard_jones[k][l] + sums.patch[k][l])
+            }),
             lennard_jones,
             patch: sums.patch,
         }
@@ -107,22 +95,19 @@ impl Virials {
 
 /// What a pass sums besides the forces. The Lennard-Jones virial
 /// `-u'(R)/R R ⊗ R` is symmetric: its six components (xx, yy, zz, xy, xz,
-/// yz). The patch virial and the cross term `R ⊗ (-f_patch)` of the
-/// molecular virial `W_mol = W_LJ + R ⊗ (-f_patch)` are summed only over
-/// the pairs with a bond term, the few with facing patches within the
-/// bond reach.
+/// yz). The patch virial `R ⊗ (-f_patch)` is summed only over the pairs
+/// with a bond term, the few with facing patches within the bond reach.
 #[derive(Debug, Default, Clone, Copy)]
 struct Sums {
     energy: f64,
     lennard_jones: [f64; 6],
     patch: Tensor,
-    cross: Tensor,
 }
 
-/// The force pass of the rod potential with its neighbor list of the
-/// centres and the virials of its last pass.
+/// The force pass of the PatchyLJ potential with its neighbor list of
+/// the centres and the virials of its last pass.
 #[derive(Debug, Clone)]
-pub struct RodForces {
+pub struct PatchyForces {
     kernel: PatchyLj,
     /// `r_c^2`: the pairs a pass hands to the kernel.
     cutoff2: f64,
@@ -138,11 +123,11 @@ pub struct RodForces {
     sums: Sums,
 }
 
-impl RodForces {
+impl PatchyForces {
     /// The force pass of `kernel` with a neighbor list of skin `skin`
     /// Angstrom.
-    pub fn new(kernel: PatchyLj, skin: f64) -> RodForces {
-        RodForces {
+    pub fn new(kernel: PatchyLj, skin: f64) -> PatchyForces {
+        PatchyForces {
             kernel,
             cutoff2: kernel.cutoff() * kernel.cutoff(),
             skin,
@@ -158,7 +143,7 @@ impl RodForces {
         &self.kernel
     }
 
-    /// The list rebuilds since the last [`RodForces::reset_rebuilds`].
+    /// The list rebuilds since the last [`PatchyForces::reset_rebuilds`].
     pub fn rebuilds(&self) -> usize {
         self.list.rebuilds
     }
@@ -174,17 +159,16 @@ impl RodForces {
         self.list.invalidate();
     }
 
-    /// The force pass as the force field of
-    /// [`MoleculeStore::rattle_step`] and
-    /// [`MoleculeStore::compute_site_forces`].
-    pub fn force_field(&mut self) -> impl FnMut(&MoleculeStore, &mut SiteForces) -> f64 + '_ {
+    /// The force pass as the force field of [`MoleculeStore::md_step`]
+    /// and [`MoleculeStore::compute_forces`].
+    pub fn force_field(&mut self) -> impl FnMut(&MoleculeStore, &mut MonomerForces) -> f64 + '_ {
         |store, forces| self.add_forces(store, forces)
     }
 
-    /// Add the bead forces of the molecules of `store` to `forces` (one
-    /// per molecule, zero on entry) and return the potential energy in
-    /// Kelvin; keeps the virials for [`RodForces::virials`].
-    pub fn add_forces(&mut self, store: &MoleculeStore, forces: &mut SiteForces) -> f64 {
+    /// Add the centre and orientation forces of the monomers of `store`
+    /// to `forces` (one per monomer, zero on entry) and return the potential energy in
+    /// Kelvin; keeps the virials for [`PatchyForces::virials`].
+    pub fn add_forces(&mut self, store: &MoleculeStore, forces: &mut MonomerForces) -> f64 {
         self.refresh_list(store);
         let sums = if self.list.valid {
             self.list_pass(store, forces)
@@ -216,7 +200,7 @@ impl RodForces {
     }
 
     /// Call `pair(i, j)` once for every pair of molecules in the half
-    /// list (none without a list); [`RodForces::list_reach`] says how
+    /// list (none without a list); [`PatchyForces::list_reach`] says how
     /// far it reaches.
     pub fn for_each_listed_pair(&self, mut pair: impl FnMut(usize, usize)) {
         if !self.list.valid {
@@ -232,14 +216,14 @@ impl RodForces {
     /// The potential energy and the virials of `store` from a pass over
     /// all pairs, without the list: the reference of the running values.
     pub fn full_scan(&self, store: &MoleculeStore) -> (f64, Virials) {
-        let mut forces = SiteForces::default();
+        let mut forces = MonomerForces::default();
         forces.reset(store.len());
         let sums = self.all_pairs_pass(store, &mut forces);
         (sums.energy, Virials::of(&sums))
     }
 
-    /// Rebuild the list when the cores may have left its skin (see the
-    /// module documentation) or the molecules changed.
+    /// Rebuild the list when the centres may have left its skin (see the
+    /// module documentation) or the monomers changed.
     fn refresh_list(&mut self, store: &MoleculeStore) {
         self.drift_bound += SQRT_3 * store.core_drift_since_forces();
         if self.listed != store.len() {
@@ -260,56 +244,28 @@ impl RodForces {
     }
 
     /// The pairs of the half list.
-    fn list_pass(&self, store: &MoleculeStore, forces: &mut SiteForces) -> Sums {
+    fn list_pass(&self, store: &MoleculeStore, forces: &mut MonomerForces) -> Sums {
         let mut sums = Sums::default();
         for i in 0..store.len() {
-            let mut on_i = Accumulated::default();
             for &j in self.list.neighbors_of(i) {
-                rod_pair(
-                    &self.kernel,
-                    store,
-                    i,
-                    j as usize,
-                    forces,
-                    &mut sums,
-                    &mut on_i,
-                );
+                monomer_pair(&self.kernel, store, i, j as usize, forces, &mut sums);
             }
-            on_i.add_to(store, i, forces);
         }
         sums
     }
 
     /// Every pair `i < j`.
-    fn all_pairs_pass(&self, store: &MoleculeStore, forces: &mut SiteForces) -> Sums {
+    fn all_pairs_pass(&self, store: &MoleculeStore, forces: &mut MonomerForces) -> Sums {
         let mut sums = Sums::default();
         for i in 0..store.len() {
-            let mut on_i = Accumulated::default();
             for j in i + 1..store.len() {
-                rod_pair(&self.kernel, store, i, j, forces, &mut sums, &mut on_i);
+                monomer_pair(&self.kernel, store, i, j, forces, &mut sums);
             }
-            on_i.add_to(store, i, forces);
         }
         sums
     }
 
-    /// The centre displacement `R = c_j - c_i` (minimum image) and the
-    /// patch-site displacement `s = R + p (e_j - e_i)` of molecules `i`
-    /// and `j` of `store` (`p` the patch offset, half the bond length).
-    #[inline]
-    pub fn pair_displacements(
-        &self,
-        store: &MoleculeStore,
-        i: usize,
-        j: usize,
-    ) -> ([f64; 3], [f64; 3]) {
-        let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
-        let d = self.kernel.patch_offset();
-        let (e_i, e_j) = (store.orientation(i), store.orientation(j));
-        (r, std::array::from_fn(|k| r[k] + d * (e_j[k] - e_i[k])))
-    }
-
-    /// The pair energy in Kelvin of molecules `i` and `j` of `store`.
+    /// The pair energy in Kelvin of monomers `i` and `j` of `store`.
     pub fn pair_energy(&self, store: &MoleculeStore, i: usize, j: usize) -> f64 {
         let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
         self.kernel
@@ -346,19 +302,17 @@ impl RodForces {
     }
 }
 
-/// The PatchyLJ pair of molecules `i` and `j` of `store` with the kernel
-/// `kernel`: its forces on `i` are added to `on_i` (the centre force and
-/// the generalized force on the orientation), those on `j` spread onto
-/// the beads of `j` in `forces`, its energy and virials to `sums`.
+/// The PatchyLJ pair of monomers `i` and `j` of `store` with the kernel
+/// `kernel`: its forces on the centres and orientations are added to
+/// `forces`, its energy and virials to `sums`.
 #[inline]
-fn rod_pair(
+fn monomer_pair(
     kernel: &PatchyLj,
     store: &MoleculeStore,
     i: usize,
     j: usize,
-    forces: &mut SiteForces,
+    forces: &mut MonomerForces,
     sums: &mut Sums,
-    on_i: &mut Accumulated,
 ) {
     let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
     let t = kernel.pair(r, store.orientation(i), store.orientation(j));
@@ -371,45 +325,15 @@ fn rod_pair(
     lj[3] += c * r[0] * r[1];
     lj[4] += c * r[0] * r[2];
     lj[5] += c * r[1] * r[2];
-    let f_core = r.map(|x| t.u_r_over_r * x);
-    let (f_a, f_b) = if t.bonded {
-        let f = add_scaled(f_core, 1.0, t.f_patch);
-        on_i.centre = add_scaled(on_i.centre, 1.0, f);
-        on_i.orientation = add_scaled(on_i.orientation, 1.0, t.t_i);
-        for (row, w) in sums.patch.iter_mut().zip(&t.virial_patch) {
-            *row = add_scaled(*row, 1.0, *w);
-        }
-        add_outer(&mut sums.cross, r, t.f_patch.map(|x| -x));
-        let inv = 1.0 / store.model(j).rod_length;
-        let half = f.map(|x| 0.5 * x);
-        (add_scaled(half, -inv, t.t_j), add_scaled(half, inv, t.t_j))
-    } else {
-        on_i.centre = add_scaled(on_i.centre, 1.0, f_core);
-        let half = f_core.map(|f| 0.5 * f);
-        (half, half)
-    };
-    // The forces on the beads of j: -f/2 -+ ... and +t_j/L on A.
-    forces.a[j] = add_scaled(forces.a[j], -1.0, f_a);
-    forces.b[j] = add_scaled(forces.b[j], -1.0, f_b);
-}
-
-/// The forces on one molecule summed over its pairs: on the centre, and
-/// the generalized force on the orientation.
-#[derive(Debug, Default, Clone, Copy)]
-struct Accumulated {
-    centre: [f64; 3],
-    orientation: [f64; 3],
-}
-
-impl Accumulated {
-    /// Spread onto the beads of molecule `i` and add to `forces`.
-    #[inline]
-    fn add_to(&self, store: &MoleculeStore, i: usize, forces: &mut SiteForces) {
-        let inv = 1.0 / store.model(i).rod_length;
-        let half = self.centre.map(|x| 0.5 * x);
-        forces.a[i] = add_scaled(add_scaled(forces.a[i], 1.0, half), inv, self.orientation);
-        forces.b[i] = add_scaled(add_scaled(forces.b[i], 1.0, half), -inv, self.orientation);
+    let mut f = r.map(|x| t.u_r_over_r * x);
+    if t.bonded {
+        f = add_scaled(f, 1.0, t.f_patch);
+        forces.orientation[i] = add_scaled(forces.orientation[i], 1.0, t.t_i);
+        forces.orientation[j] = add_scaled(forces.orientation[j], 1.0, t.t_j);
+        add_outer(&mut sums.patch, r, t.f_patch.map(|x| -x));
     }
+    forces.centre[i] = add_scaled(forces.centre[i], 1.0, f);
+    forces.centre[j] = add_scaled(forces.centre[j], -1.0, f);
 }
 
 #[cfg(test)]

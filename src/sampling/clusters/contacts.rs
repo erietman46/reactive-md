@@ -1,27 +1,29 @@
 //! The patch contacts of the bonds (`Clusters.PatchContacts`, the trimer
 //! check of the roadmap, 9.2): whether a bond of the radial criterion
 //! `R < BondCutoff` is a chemical bond of the patches or only two cores
-//! close together. Rigid molecules only, read through
+//! close together. Patchy monomers only, read through
 //! [`ClusterSites::patch_pair`].
 //!
 //! Every bond of box 1 is classed by its PatchyLJ bond weight `phi = g_i
 //! g_j B(r)` ([`Contact`]): chemical for `phi >= 1/2` (the patches face
 //! each other within the bond range), outer for `0 < phi < 1/2` (the
 //! bond term acts in part), apart for `phi = 0` (plain Lennard-Jones).
-//! Its patch distance `s` is the distance of the patch sites half a bond
-//! length out on the axes, 0 for facing patches at `r_b`. A trimer is then a
+//! Its patch angle `theta = max(theta_i, theta_j)` is the larger of the
+//! angles between each patch and the direction to the partner
+//! (`cos theta_i = n_i . R^`, `cos theta_j = -n_j . R^`), 0 for patches
+//! facing each other along the centre line. A trimer is then a
 //! doubly bonded unit when two of its bonds are chemical, and a dimer
 //! with a third molecule merely inside the cut-off when one is. The
 //! sampler writes, over the stage:
 //!
 //! - `cluster_contacts`: per cluster size (2, 3, ..., `MaxClusterSize`
-//!   or more) and contact class the bonds and their mean `R`, `s` and
-//!   pair energy;
+//!   or more) and contact class the bonds and their mean `R`, `theta`
+//!   and pair energy;
 //! - `cluster_chemical_bonds`: per cluster size from 3 on the clusters
 //!   with 0, 1, 2 and 3 or more chemical bonds;
-//! - `cluster_patch_distances` and `cluster_bond_energies`: the
-//!   histograms of `s` and of the pair energy of the bonds in dimers and
-//!   in larger clusters;
+//! - `cluster_patch_angles` and `cluster_bond_energies`: the histograms
+//!   of `theta` and of the pair energy of the bonds in dimers and in
+//!   larger clusters;
 //! - with `ClusterSnapshots`, the first clusters of 3 or more molecules
 //!   as extended-XYZ frames ([`PatchContacts::snapshots`]).
 
@@ -31,11 +33,11 @@ use crate::io::table::Table;
 use crate::potentials::PatchyLj;
 use std::fmt::Write;
 
-/// The patch distance and the pair energy of two molecules.
+/// The patch angle and the pair energy of two monomers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PatchPair {
-    /// The patch distance `s` in Angstrom.
-    pub s: f64,
+    /// The patch angle `theta = max(theta_i, theta_j)` in degrees.
+    pub angle: f64,
     /// The pair energy in Kelvin.
     pub energy: f64,
     /// The PatchyLJ bond weight `phi` in `[0, 1]`.
@@ -73,14 +75,11 @@ impl Contact {
 }
 
 /// The thresholds of the classes and the ranges of the histograms, from
-/// the rod potential.
+/// the PatchyLJ potential.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactSpec {
     /// The bond reach `r_b + w_b` in Angstrom.
     pub patch_reach: f64,
-    /// The top of the `s` histogram in Angstrom: `BondCutoff + 2p`, the
-    /// largest patch distance of a bond (`p` the patch offset).
-    pub max_patch_distance: f64,
     /// The range of the energy histogram in Kelvin: from 5% below the
     /// bonded minimum to a quarter of its depth above zero; the end bins
     /// also count the energies beyond.
@@ -88,13 +87,11 @@ pub struct ContactSpec {
 }
 
 impl ContactSpec {
-    /// The classes and ranges of `potential` for bonds shorter than
-    /// `bond_cutoff` Angstrom.
-    pub fn of(potential: &PatchyLj, bond_cutoff: f64) -> ContactSpec {
+    /// The classes and ranges of `potential`.
+    pub fn of(potential: &PatchyLj) -> ContactSpec {
         let minimum = potential.bond_minimum();
         ContactSpec {
             patch_reach: potential.bond_reach(),
-            max_patch_distance: bond_cutoff + 2.0 * potential.patch_offset(),
             energy_range: (1.05 * minimum, -0.25 * minimum),
         }
     }
@@ -184,7 +181,7 @@ impl Histogram {
 struct BondSums {
     bonds: f64,
     r: f64,
-    s: f64,
+    angle: f64,
     energy: f64,
 }
 
@@ -198,7 +195,7 @@ pub struct PatchContacts {
     /// Per cluster size `3..=max_size`: the clusters with 0, 1, 2 and 3
     /// or more chemical bonds.
     chemical: Vec<[f64; 4]>,
-    patch_distances: Histogram,
+    patch_angles: Histogram,
     energies: Histogram,
     /// The extended-XYZ frames of the clusters of 3 or more and how many
     /// to keep.
@@ -225,7 +222,7 @@ impl PatchContacts {
             max_size,
             sums: vec![[BondSums::default(); 3]; max_size - 1],
             chemical: vec![[0.0; 4]; max_size - 2],
-            patch_distances: Histogram::new((0.0, spec.max_patch_distance), bins),
+            patch_angles: Histogram::new((0.0, 180.0), bins),
             energies: Histogram::new(spec.energy_range, bins),
             snapshots: Vec::new(),
             max_snapshots,
@@ -239,7 +236,7 @@ impl PatchContacts {
     /// # Panics
     ///
     /// If `sites` are point particles, which have no patches (validation
-    /// keeps `PatchContacts` to rigid molecules).
+    /// keeps `PatchContacts` to patchy monomers).
     pub fn sample(&mut self, sites: &impl ClusterSites, graph: &mut BondGraph) {
         self.chemical_of_root.clear();
         self.chemical_of_root.resize(sites.molecules(), 0);
@@ -247,16 +244,16 @@ impl PatchContacts {
             let (i, j, r) = graph.bond_list()[k];
             let pair = sites
                 .patch_pair(i, j)
-                .expect("validation: patch contacts need rigid molecules");
+                .expect("validation: patch contacts need patchy monomers");
             let size = graph.cluster_size(i);
             let contact = self.spec.classify(&pair);
             let sums = &mut self.sums[size.min(self.max_size) - 2][contact.index()];
             sums.bonds += 1.0;
             sums.r += r;
-            sums.s += pair.s;
+            sums.angle += pair.angle;
             sums.energy += pair.energy;
             let dimer = size == 2;
-            self.patch_distances.add(pair.s, dimer);
+            self.patch_angles.add(pair.angle, dimer);
             self.energies.add(pair.energy, dimer);
             if contact == Contact::Chemical {
                 self.chemical_of_root[graph.cluster_of(i)] += 1;
@@ -298,29 +295,29 @@ impl PatchContacts {
         }
     }
 
-    /// The extended-XYZ frame of the cluster of `members` (molecule
-    /// indices) with its `bonds`: per molecule its core (`N`) and patch
-    /// (`X`), placed around the core of the first; the comment holds the
-    /// sample and per bond the two members, `R`, `s`, the pair energy
-    /// and the contact class.
+    /// The extended-XYZ frame of the cluster of `members` (monomer
+    /// indices) with its `bonds`: per monomer its centre (`N`) and patch
+    /// direction, placed around the centre of the first; the comment
+    /// holds the sample and per bond the two members, `R`, `theta`, the
+    /// pair energy and the contact class.
     fn frame(
         &self,
         sites: &impl ClusterSites,
         members: &[usize],
         bonds: &[(usize, usize, f64)],
     ) -> String {
-        let mut frame = format!("{}\n", 2 * members.len());
+        let mut frame = format!("{}\n", members.len());
         let position = |i| members.iter().position(|&m| m == i).unwrap_or(usize::MAX);
         let described: Vec<String> = bonds
             .iter()
             .map(|&(i, j, r)| {
-                let pair = sites.patch_pair(i, j).expect("rigid molecules");
+                let pair = sites.patch_pair(i, j).expect("patchy monomers");
                 let contact = self.spec.classify(&pair);
                 format!(
-                    "{}-{}:R={r:.4},s={:.4},U_K={:.1},{}",
+                    "{}-{}:R={r:.4},theta={:.2},U_K={:.1},{}",
                     position(i),
                     position(j),
-                    pair.s,
+                    pair.angle,
                     pair.energy,
                     contact.name()
                 )
@@ -328,7 +325,7 @@ impl PatchContacts {
             .collect();
         let _ = writeln!(
             frame,
-            "Properties=species:S:1:pos:R:3 sample={} molecules=\"{}\" bonds=\"{}\"",
+            "Properties=species:S:1:pos:R:3:orientation:R:3 sample={} molecules=\"{}\" bonds=\"{}\"",
             self.samples,
             members
                 .iter()
@@ -338,10 +335,12 @@ impl PatchContacts {
             described.join(" ")
         );
         for &i in members {
-            let [core, patch] = sites.sites_near(i, members[0]).expect("rigid molecules");
-            for (name, x) in [("N", core), ("X", patch)] {
-                let _ = writeln!(frame, "{name} {:.6} {:.6} {:.6}", x[0], x[1], x[2]);
-            }
+            let (x, n) = sites.monomer_near(i, members[0]).expect("patchy monomers");
+            let _ = writeln!(
+                frame,
+                "N {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
+                x[0], x[1], x[2], n[0], n[1], n[2]
+            );
         }
         frame
     }
@@ -354,7 +353,7 @@ impl PatchContacts {
     /// One labelled row (the contact class) per cluster size and class:
     /// `cluster_size` (the last one also counts the larger clusters),
     /// `bonds` (over the stage), `bonds_per_sample`, `mean_r_A`,
-    /// `mean_s_A` and `mean_energy_K` (NaN without a bond).
+    /// `mean_patch_angle_deg` and `mean_energy_K` (NaN without a bond).
     pub fn contacts_table(&self) -> Table {
         let mut table = Table::new(
             &[
@@ -362,7 +361,7 @@ impl PatchContacts {
                 "bonds",
                 "bonds_per_sample",
                 "mean_r_A",
-                "mean_s_A",
+                "mean_patch_angle_deg",
                 "mean_energy_K",
             ],
             &["cluster_size", "bonds"],
@@ -386,7 +385,7 @@ impl PatchContacts {
                         sums.bonds,
                         sums.bonds / samples,
                         mean(sums.r),
-                        mean(sums.s),
+                        mean(sums.angle),
                         mean(sums.energy),
                     ],
                 );
@@ -417,12 +416,15 @@ impl PatchContacts {
     }
 
     /// Every table: `cluster_contacts`, `cluster_chemical_bonds`,
-    /// `cluster_patch_distances` and `cluster_bond_energies`.
+    /// `cluster_patch_angles` and `cluster_bond_energies`.
     pub fn tables(&self) -> Vec<(&'static str, Table)> {
         vec![
             ("cluster_contacts", self.contacts_table()),
             ("cluster_chemical_bonds", self.chemical_table()),
-            ("cluster_patch_distances", self.patch_distances.table("s_A")),
+            (
+                "cluster_patch_angles",
+                self.patch_angles.table("patch_angle_deg"),
+            ),
             ("cluster_bond_energies", self.energies.table("energy_K")),
         ]
     }
@@ -431,8 +433,8 @@ impl PatchContacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::molecule_testing::{rod, rod_fluid};
-    use crate::md::{MoleculeStore, RodForces};
+    use crate::md::molecule_testing::{monomer, toy_fluid};
+    use crate::md::{MoleculeStore, PatchyForces};
     use crate::potentials::PatchyLj;
     use crate::sampling::clusters::sites::MoleculeCores;
     use crate::sampling::clusters::states::Cutoffs;
@@ -448,9 +450,9 @@ mod tests {
     /// The contacts of `store` sampled once with the bond cut-off
     /// `cutoff`, keeping up to 5 snapshots.
     fn sampled(store: &mut MoleculeStore, cutoff: f64) -> PatchContacts {
-        let mut forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
-        store.compute_site_forces(&mut forces.force_field());
-        let spec = ContactSpec::of(forces.kernel(), cutoff);
+        let mut forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        store.compute_forces(&mut forces.force_field());
+        let spec = ContactSpec::of(forces.kernel());
         let mut contacts = PatchContacts::new(spec, 4, 50, 5);
         let mut sites = MoleculeCores::new(store, &forces);
         let mut graph = BondGraph::new(
@@ -482,43 +484,43 @@ mod tests {
     #[test]
     fn the_classes_follow_the_bond_weight() {
         let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
-        let spec = ContactSpec::of(&kernel, RC);
+        let spec = ContactSpec::of(&kernel);
         assert_eq!(Contact::of_weight(1.0), Contact::Chemical);
         assert_eq!(Contact::of_weight(0.5), Contact::Chemical);
         assert_eq!(Contact::of_weight(0.5_f64.next_down()), Contact::Outer);
         assert_eq!(Contact::of_weight(1e-12), Contact::Outer);
         assert_eq!(Contact::of_weight(0.0), Contact::Apart);
         assert_eq!(spec.patch_reach, kernel.bond_reach());
-        let top = RC + kernel.params().bond_distance;
-        assert!((spec.max_patch_distance - top).abs() < 1e-12);
         assert!(spec.energy_range.0 < kernel.bond_minimum());
     }
 
     #[test]
     fn a_third_molecule_without_patch_contact_is_a_false_positive_trimer() {
-        let a = rod().rod_length;
         let r = PatchyLj::toy(4.0, 3.0).unwrap().params().bond_distance;
-        let mut store = MoleculeStore::new([BOX; 3], vec![rod()]);
+        let mut store = MoleculeStore::new([BOX; 3], vec![monomer()]);
         // A chemical dimer, the patches facing along x at the bond length
         // `r_b` (U = U_b(r_b) = -epsilon_b).
-        store.push([5.0, 5.0, 5.0], [a, 0.0, 0.0], 0);
-        store.push([5.0 + r, 5.0, 5.0], [-a, 0.0, 0.0], 0);
-        // A third molecule within the cut-off of both centres, its patch
+        store.push([5.0, 5.0, 5.0], [1.0, 0.0, 0.0], 0);
+        store.push([5.0 + r, 5.0, 5.0], [-1.0, 0.0, 0.0], 0);
+        // A third monomer within the cut-off of both centres, its patch
         // turned away and outside the patches of the dimer: a radial
         // trimer of one chemical bond and two contacts apart.
-        store.push([5.0 + r / 2.0, 7.9, 5.0], [0.0, a, 0.0], 0);
+        store.push([5.0 + r / 2.0, 7.9, 5.0], [0.0, 1.0, 0.0], 0);
         // A chemical dimer across the x face.
-        store.push([31.0, 20.0, 20.0], [a, 0.0, 0.0], 0);
-        store.push([31.0 + r - BOX, 20.0, 20.0], [-a, 0.0, 0.0], 0);
+        store.push([31.0, 20.0, 20.0], [1.0, 0.0, 0.0], 0);
+        store.push([31.0 + r - BOX, 20.0, 20.0], [-1.0, 0.0, 0.0], 0);
         // A monomer.
-        store.push([20.0, 5.0, 25.0], [0.0, 0.0, a], 0);
+        store.push([20.0, 5.0, 25.0], [0.0, 0.0, 1.0], 0);
         let contacts = sampled(&mut store, RC);
         let table = contacts.contacts_table();
         assert_eq!(table.rows(), 9, "3 sizes, 3 classes");
         let dimer = row(&table, "chemical", 2);
         assert_eq!(dimer[1], 1.0);
         assert!((dimer[3] - r).abs() < 1e-6, "{dimer:?}");
-        assert!(dimer[4].abs() < 1e-6, "the patch sites meet: {dimer:?}");
+        assert!(
+            dimer[4].abs() < 1e-6,
+            "the patches face each other: {dimer:?}"
+        );
         assert!(dimer[5] < -6000.0, "a bond about epsilon_b deep: {dimer:?}");
         assert_eq!(row(&table, "chemical", 3)[1], 1.0);
         let apart = row(&table, "apart", 3);
@@ -536,16 +538,23 @@ mod tests {
             let sum = |c: usize| histogram.columns[c].iter().sum::<f64>();
             assert_eq!((sum(1), sum(2)), (1.0, 3.0), "{name}");
         }
-        // One snapshot: the trimer, its 6 sites around the first core.
+        // The third monomer: its patch at 90 degrees to the line to
+        // either member of the dimer, a patch of the dimer at 90 degrees
+        // too, so both bonds apart at more than 90 degrees.
+        assert!(apart[4] > 90.0, "{apart:?}");
+        // One snapshot: the trimer, its 3 monomers around the first centre.
         let frames = contacts.snapshots();
         assert_eq!(frames.len(), 1);
         let lines: Vec<&str> = frames[0].lines().collect();
-        assert_eq!((lines[0], lines.len()), ("6", 8));
+        assert_eq!((lines[0], lines.len()), ("3", 5));
         assert!(lines[1].contains("molecules=\"0,1,2\""), "{}", lines[1]);
         assert_eq!(lines[1].matches("chemical").count(), 1, "{}", lines[1]);
         assert_eq!(lines[1].matches("apart").count(), 2, "{}", lines[1]);
-        let core = format!("N {:.6} 5.000000", 5.0 + r);
-        assert!(lines[4].starts_with(&core), "{} vs {core}", lines[4]);
+        let core = format!(
+            "N {:.6} 5.000000 5.000000 -1.000000 0.000000 0.000000",
+            5.0 + r
+        );
+        assert_eq!(lines[3], core);
     }
 
     #[test]
@@ -553,9 +562,9 @@ mod tests {
         // A dense fluid and the cut-off of its first shell: clusters of
         // every size.
         let cutoff = 4.2;
-        let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 5);
+        let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 5);
         for _ in 0..20 {
-            store.rattle_step(0.5, &mut forces.force_field());
+            store.md_step(0.5, &mut forces.force_field());
         }
         let contacts = sampled(&mut store, cutoff);
         let kernel = PatchyLj::toy(4.0, 3.0).unwrap();

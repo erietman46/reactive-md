@@ -19,7 +19,7 @@
 //! `mc.f` samples after every trial move; the cycle convention is
 //! RASPA's.
 //!
-//! Rigid molecules (`Sites`) run the same cycles on their own paths,
+//! Patchy monomers (`Monomer`) run the same cycles on their own paths,
 //! [`molecular`] (molecular dynamics) and [`molecular_mc`] (Monte Carlo);
 //! all share the cycle loop with its stop requests and
 //! its roll-back of a failed cycle (`run_cycles`).
@@ -52,7 +52,7 @@ fn time_seed() -> u32 {
 }
 
 /// The ensemble of the settings: the boxes, the components of point
-/// particles, the moves (rigid molecules run on their own path,
+/// particles, the moves (patchy monomers run on their own path,
 /// [`molecular`]).
 pub fn build_ensemble(settings: &Settings, seed: u32) -> Ensemble {
     let input = &settings.input;
@@ -923,7 +923,7 @@ impl CycleRun for Cycles<'_> {
 }
 
 /// A run between its setup and its close as [`run_cycles`] drives it:
-/// the point particles of an [`Ensemble`] or the rigid molecules of
+/// the point particles of an [`Ensemble`] or the patchy monomers of
 /// [`molecular`].
 trait CycleRun {
     /// Run cycle `cycle` (counted over the whole run); returns whether
@@ -1152,7 +1152,7 @@ mod tests {
             ),
         ] {
             let path = crate::system::testing::TempPath::new("restart_empty.xyz");
-            crate::io::coords::write_box(&path, names, [8.0; 3], positions, None).unwrap();
+            crate::io::coords::write_box(&path, names, [8.0; 3], positions, &[]).unwrap();
             let mut ens = Ensemble::new(&[[8.0; 3]], 1.0, 1, &[lj()]);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 read_restart(&mut ens, &path);

@@ -1,29 +1,36 @@
-//! Two-bead rigid rods for molecular dynamics, the molecules of the
-//! PatchyLJ model (`crate::potentials::patchy_lj`): two beads `A`
-//! and `B` of mass `m/2` each, held at the distance `2l = |A - B|` by one
-//! constraint per molecule (the RATTLE time step of `rattle.rs`). The
-//! rod centre `c = (A + B)/2` is the centre of mass (COM) and the
-//! Lennard-Jones centre of the pair potential; the patch site `c + p e`
-//! (`e = (A - B)/2l`, `p = r_b/2`) is a massless virtual site the
-//! potential places itself.
+//! Patchy monomers for molecular dynamics, the molecules of the PatchyLJ
+//! model (`crate::potentials::patchy_lj`): one Lennard-Jones bead of mass
+//! `m` with a unit orientation vector `n`, the direction of its one patch.
+//! The patch is no site of its own: the pair energy depends on the
+//! centre distance and the two patch angles only.
+//!
+//! The configuration of a monomer is its centre and its orientation `n`
+//! on the unit sphere: five coordinates, the mechanics of a linear rotor
+//! with the moment of inertia `I` about every axis perpendicular to `n`.
+//! The angular velocity `w = n x dn/dt` is perpendicular to `n`, and the
+//! rotational kinetic energy is `I |dn/dt|^2 / 2 = I |w|^2 / 2`. A spin
+//! about the patch axis is no part of the model: the potential cannot
+//! turn the patch about itself, so such a spin would be a constant of
+//! the motion that never exchanges energy with the rest, and a global
+//! thermostat could never bring it to temperature.
 //!
 //! [`MoleculeStore`] keeps one array per property, as `ParticleStore`
 //! does for the point particles, which it leaves alone: the centre on the
 //! fixed-point lattice of the box with its image counts (the convention
-//! of the point particles; called the *core* throughout, the LJ centre,
-//! so bond criteria, neighbor lists and cells refer to the centres), the
-//! rod vector `D = A - B` as a plain unwrapped vector (so the constraint
-//! never sees a periodic jump and a bead needs no wrap of its own), the
-//! bead velocities and forces, and the constraint multipliers of the
-//! last time step. The beads sit at `c + D/2` (`A`) and `c - D/2` (`B`).
+//! of the point particles; called the *core* throughout, so bond
+//! criteria, neighbor lists and cells refer to the centres), the
+//! orientation `n`, the centre (COM) velocity `V`, the angular velocity
+//! `w` (rad/fs, kept perpendicular to `n`), and the force on the centre
+//! and the generalized force on the orientation of the last force pass.
 //!
-//! The kinetic energy and its `5 N - 3` degrees of freedom are in
-//! `kinetic.rs`, the SVR thermostat in `nvt_svr.rs`.
+//! The kinetic energy `sum m |V|^2 / 2 + I |w|^2 / 2` and its `5 N - 3`
+//! degrees of freedom are in `kinetic.rs`, the time step in
+//! `integrator.rs`, the SVR thermostat in `nvt_svr.rs`.
 
 use crate::random::{standard_normal, uniform};
 use crate::system::{
-    Fixed, drift_lattice, fixed_displacement, fixed_distance2, from_lattice, lattice_spacing,
-    to_lattice, unwrap_position,
+    Fixed, dot, drift_lattice, fixed_displacement, fixed_distance2, from_lattice, lattice_spacing,
+    norm2, to_lattice, unwrap_position,
 };
 use crate::units;
 use rand::RngExt;
@@ -32,120 +39,104 @@ use rand::RngExt;
 /// before it gives up.
 pub const PLACEMENT_ATTEMPTS: usize = 10_000;
 
-/// The two beads of one species of rigid rod.
+/// The moment of inertia of a uniform sphere of diameter `d` in units of
+/// `m d^2`: `(2/5) m (d/2)^2 = m d^2 / 10`.
+pub const SPHERE_INERTIA: f64 = 0.1;
+
+/// The mass and the moment of inertia of one species of patchy monomer.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SiteModel {
-    /// The mass `m/2` of each bead in amu.
-    pub bead_mass: f64,
-    /// The bead distance `2l = |A - B|` in Angstrom.
-    pub rod_length: f64,
+pub struct MonomerModel {
+    /// The mass `m` in amu.
+    pub mass: f64,
+    /// The moment of inertia `I` in amu Angstrom^2, the same about every
+    /// axis through the centre.
+    pub moment_of_inertia: f64,
 }
 
-impl SiteModel {
-    /// The rod of mass `mass` amu and half length `half_length` Angstrom:
-    /// `m/2` on each bead, `2l` between them.
-    pub fn rod(mass: f64, half_length: f64) -> SiteModel {
-        SiteModel {
-            bead_mass: 0.5 * mass,
-            rod_length: 2.0 * half_length,
+impl MonomerModel {
+    /// The monomer of mass `mass` amu and moment of inertia
+    /// `moment_of_inertia` amu Angstrom^2.
+    pub fn new(mass: f64, moment_of_inertia: f64) -> MonomerModel {
+        MonomerModel {
+            mass,
+            moment_of_inertia,
         }
     }
 
-    /// The molecular mass `m` in amu.
-    pub fn mass(&self) -> f64 {
-        2.0 * self.bead_mass
-    }
-
-    /// The half length `l` in Angstrom.
-    pub fn half_length(&self) -> f64 {
-        0.5 * self.rod_length
-    }
-
-    /// The reduced mass `m/4` of the two beads in amu.
-    pub fn reduced_mass(&self) -> f64 {
-        0.5 * self.bead_mass
-    }
-
-    /// The moment of inertia `m l^2` in amu Angstrom^2 about any axis
-    /// through the centre perpendicular to the rod.
-    pub fn moment_of_inertia(&self) -> f64 {
-        self.reduced_mass() * self.rod_length * self.rod_length
+    /// A uniform sphere of mass `mass` amu and diameter `diameter`
+    /// Angstrom: `I = m d^2 / 10`.
+    pub fn sphere(mass: f64, diameter: f64) -> MonomerModel {
+        MonomerModel::new(mass, SPHERE_INERTIA * mass * diameter * diameter)
     }
 }
 
-/// The constants of a [`SiteModel`] the time step uses, computed once.
+/// The constants of a [`MonomerModel`] the time step uses, computed once.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct StepConstants {
-    /// `(2l)^2` in Angstrom^2.
-    pub(super) bond_length2: f64,
-    /// The acceleration in Angstrom/fs^2 of a bead per Kelvin/Angstrom of
-    /// force, `2 / m` in these units.
-    pub(super) bead_acceleration: f64,
-    /// The reduced mass `m/4` in Kelvin fs^2 / Angstrom^2: the
-    /// multipliers in Kelvin/Angstrom^2 from the constraint
-    /// displacements.
-    pub(super) reduced_mass_kelvin: f64,
+    /// The acceleration in Angstrom/fs^2 of the centre per Kelvin/Angstrom
+    /// of force, `1 / m` in these units.
+    pub(super) acceleration: f64,
+    /// The angular acceleration in rad/fs^2 per Kelvin of torque, `1 / I`
+    /// in these units.
+    pub(super) angular_acceleration: f64,
 }
 
 impl StepConstants {
-    fn of(model: &SiteModel) -> StepConstants {
+    fn of(model: &MonomerModel) -> StepConstants {
         StepConstants {
-            bond_length2: model.rod_length * model.rod_length,
-            bead_acceleration: units::acceleration(1.0, model.bead_mass),
-            reduced_mass_kelvin: model.reduced_mass() * units::AMU_A2_PER_FS2_IN_K,
+            acceleration: units::acceleration(1.0, model.mass),
+            angular_acceleration: units::acceleration(1.0, model.moment_of_inertia),
         }
     }
 }
 
-/// The forces on the beads in Kelvin/Angstrom, one per molecule and
-/// bead, as a force pass fills them (see
-/// [`MoleculeStore::compute_site_forces`]): the forces of the pair
-/// potential on the virtual sites spread onto the beads.
+/// The forces of a force pass, one per molecule (see
+/// [`MoleculeStore::compute_forces`]): the force on the centre in
+/// Kelvin/Angstrom and the generalized force `t = -dU/dn` on the
+/// orientation in Kelvin, whose torque is `n x t`.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct SiteForces {
-    /// The force on bead `A` of every molecule.
-    pub a: Vec<[f64; 3]>,
-    /// The force on bead `B` of every molecule.
-    pub b: Vec<[f64; 3]>,
+pub struct MonomerForces {
+    /// The force on the centre of every molecule.
+    pub centre: Vec<[f64; 3]>,
+    /// The generalized force `-dU/dn` on the orientation of every
+    /// molecule (its part along `n` does nothing).
+    pub orientation: Vec<[f64; 3]>,
 }
 
-impl SiteForces {
+impl MonomerForces {
     /// Zero forces for `len` molecules, keeping the capacity.
     pub(super) fn reset(&mut self, len: usize) {
-        for forces in [&mut self.a, &mut self.b] {
+        for forces in [&mut self.centre, &mut self.orientation] {
             forces.clear();
             forces.resize(len, [0.0; 3]);
         }
     }
 }
 
-/// The rigid molecules of a box, one array per property (all of one
+/// The patchy monomers of a box, one array per property (all of one
 /// length, except the forces), with the box edges their cores are
 /// fractions of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MoleculeStore {
-    /// The site model of every species (index: the species).
-    models: Vec<SiteModel>,
+    /// The model of every species (index: the species).
+    models: Vec<MonomerModel>,
     /// The constants of the time step of every species.
     pub(super) constants: Vec<StepConstants>,
     /// The species of every molecule.
     pub(super) species: Vec<u32>,
-    /// The rod centres (cores) as lattice points (see [`Fixed`]).
+    /// The centres (cores) as lattice points (see [`Fixed`]).
     pub(super) cores: Vec<[Fixed; 3]>,
     /// The box crossings of the centres.
     pub(super) images: Vec<[isize; 3]>,
-    /// The rod vectors `D = A - B` in Angstrom, unwrapped.
-    pub(super) bonds: Vec<[f64; 3]>,
-    /// The bead velocities in Angstrom/fs.
-    pub(super) velocities_a: Vec<[f64; 3]>,
-    pub(super) velocities_b: Vec<[f64; 3]>,
-    /// The bead forces of the last force pass; empty before it and
-    /// after an insertion.
-    pub(super) forces: SiteForces,
-    /// The multipliers in Kelvin/Angstrom^2 of the position and the
-    /// velocity constraint of the last time step (see `rattle.rs`).
-    pub(super) lambda_position: Vec<f64>,
-    pub(super) lambda_velocity: Vec<f64>,
+    /// The unit orientations `n` (the patch directions).
+    pub(super) orientations: Vec<[f64; 3]>,
+    /// The centre (COM) velocities in Angstrom/fs.
+    pub(super) velocities: Vec<[f64; 3]>,
+    /// The angular velocities in rad/fs.
+    pub(super) angular_velocities: Vec<[f64; 3]>,
+    /// The forces of the last force pass; empty before it and after an
+    /// insertion.
+    pub(super) forces: MonomerForces,
     /// The sum of the largest per-axis drifts of a core in the time
     /// steps since the last force pass in Angstrom: the force pass reads
     /// it to tell whether its neighbor list of the cores is still fresh,
@@ -164,6 +155,28 @@ pub(super) fn add_scaled(y: [f64; 3], alpha: f64, x: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|k| y[k] + alpha * x[k])
 }
 
+/// `w` less its part along the unit vector `n`: `w - (w . n) n`.
+pub fn perpendicular(w: [f64; 3], n: [f64; 3]) -> [f64; 3] {
+    add_scaled(w, -dot(w, n), n)
+}
+
+/// The cross product `a x b`.
+#[inline]
+pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// `x / |x|`.
+#[inline]
+pub fn unit(x: [f64; 3]) -> [f64; 3] {
+    let inv = 1.0 / norm2(x).sqrt();
+    x.map(|v| v * inv)
+}
+
 /// A direction drawn uniformly on the unit sphere: `cos(theta)` uniform
 /// in (-1, 1) and `phi` in (0, 2 pi), two draws.
 pub fn random_orientation<R: RngExt + ?Sized>(rng: &mut R) -> [f64; 3] {
@@ -176,7 +189,7 @@ pub fn random_orientation<R: RngExt + ?Sized>(rng: &mut R) -> [f64; 3] {
 impl MoleculeStore {
     /// An empty store for a box of edges `length` in Angstrom with the
     /// species `models`.
-    pub fn new(length: [f64; 3], models: Vec<SiteModel>) -> MoleculeStore {
+    pub fn new(length: [f64; 3], models: Vec<MonomerModel>) -> MoleculeStore {
         let constants = models.iter().map(StepConstants::of).collect();
         let spacing = lattice_spacing(length);
         MoleculeStore {
@@ -185,12 +198,10 @@ impl MoleculeStore {
             species: Vec::new(),
             cores: Vec::new(),
             images: Vec::new(),
-            bonds: Vec::new(),
-            velocities_a: Vec::new(),
-            velocities_b: Vec::new(),
-            forces: SiteForces::default(),
-            lambda_position: Vec::new(),
-            lambda_velocity: Vec::new(),
+            orientations: Vec::new(),
+            velocities: Vec::new(),
+            angular_velocities: Vec::new(),
+            forces: MonomerForces::default(),
             core_drift: 0.0,
             length,
             spacing,
@@ -199,15 +210,15 @@ impl MoleculeStore {
     }
 
     /// Append a molecule of `species` at rest, its centre at `core`
-    /// (wrapped into the box, the crossings in its images) and its rod
-    /// vector `bond = A - B` kept as given (the beads at `core +- bond/2`). Drops the
-    /// forces, as `ParticleStore::push` does.
+    /// (wrapped into the box, the crossings in its images) and its
+    /// orientation along `orientation` (normalized). Drops the forces, as
+    /// `ParticleStore::push` does.
     ///
     /// # Panics
     ///
     /// For a species without a model.
-    pub fn push(&mut self, core: [f64; 3], bond: [f64; 3], species: usize) {
-        assert!(species < self.models.len(), "no site model for {species}");
+    pub fn push(&mut self, core: [f64; 3], orientation: [f64; 3], species: usize) {
+        assert!(species < self.models.len(), "no model for {species}");
         let mut q = [0; 3];
         let mut image = [0; 3];
         for k in 0..3 {
@@ -216,23 +227,20 @@ impl MoleculeStore {
         self.species.push(species as u32);
         self.cores.push(q);
         self.images.push(image);
-        self.bonds.push(bond);
-        self.velocities_a.push([0.0; 3]);
-        self.velocities_b.push([0.0; 3]);
-        self.lambda_position.push(0.0);
-        self.lambda_velocity.push(0.0);
-        self.forces = SiteForces::default();
+        self.orientations.push(unit(orientation));
+        self.velocities.push([0.0; 3]);
+        self.angular_velocities.push([0.0; 3]);
+        self.forces = MonomerForces::default();
     }
 
     /// Append `count` molecules of `species` at rest, the cores uniform
     /// in the box (three draws) and the orientations uniform on the
     /// sphere (two draws); no overlap is removed.
     pub fn insert_random<R: RngExt + ?Sized>(&mut self, count: usize, species: usize, rng: &mut R) {
-        let a = self.models[species].rod_length;
         for _ in 0..count {
             let core = self.length.map(|l| uniform(rng) * l);
             let n = random_orientation(rng);
-            self.push(core, n.map(|x| a * x), species);
+            self.push(core, n, species);
         }
     }
 
@@ -252,7 +260,6 @@ impl MoleculeStore {
         min_distance: f64,
         rng: &mut R,
     ) -> Result<(), String> {
-        let a = self.models[species].rod_length;
         let min_distance2 = min_distance * min_distance;
         for placed in 0..count {
             let core = (0..PLACEMENT_ATTEMPTS)
@@ -270,7 +277,7 @@ impl MoleculeStore {
                     )
                 })?;
             let n = random_orientation(rng);
-            self.push(core, n.map(|x| a * x), species);
+            self.push(core, n, species);
         }
         Ok(())
     }
@@ -303,8 +310,8 @@ impl MoleculeStore {
         self.spacing
     }
 
-    /// The site model of molecule `i`.
-    pub fn model(&self, i: usize) -> &SiteModel {
+    /// The model of molecule `i`.
+    pub fn model(&self, i: usize) -> &MonomerModel {
         &self.models[self.species[i] as usize]
     }
 
@@ -318,9 +325,14 @@ impl MoleculeStore {
         &self.cores
     }
 
-    /// The rod vectors `D = A - B`, one per molecule.
-    pub fn bonds(&self) -> &[[f64; 3]] {
-        &self.bonds
+    /// The unit orientations `n`, one per molecule.
+    pub fn orientations(&self) -> &[[f64; 3]] {
+        &self.orientations
+    }
+
+    /// The orientation `n` of molecule `i`.
+    pub fn orientation(&self, i: usize) -> [f64; 3] {
+        self.orientations[i]
     }
 
     /// The core of molecule `i` in Angstrom, inside the box `[0, L)`.
@@ -344,38 +356,12 @@ impl MoleculeStore {
         self.images[i] = image;
     }
 
-    /// The unwrapped bead `A = c + D/2` of molecule `i`.
-    pub fn bead_a_unwrapped(&self, i: usize) -> [f64; 3] {
-        add_scaled(self.core_unwrapped(i), 0.5, self.bonds[i])
-    }
-
-    /// The unwrapped bead `B = c - D/2` of molecule `i`.
-    pub fn bead_b_unwrapped(&self, i: usize) -> [f64; 3] {
-        add_scaled(self.core_unwrapped(i), -0.5, self.bonds[i])
-    }
-
-    /// The unwrapped COM of molecule `i`: its centre (the beads have equal
-    /// masses).
+    /// The unwrapped COM of molecule `i`: its centre.
     pub fn centre_of_mass_unwrapped(&self, i: usize) -> [f64; 3] {
         self.core_unwrapped(i)
     }
 
-    /// The unwrapped virtual site `c + d e` of molecule `i` at the offset
-    /// `d` Angstrom along its axis (the patch site at `d = r_b/2`).
-    pub fn site_unwrapped(&self, i: usize, d: f64) -> [f64; 3] {
-        add_scaled(self.core_unwrapped(i), d, self.orientation(i))
-    }
-
-    /// The orientation `e = D / 2l` of molecule `i`.
-    pub fn orientation(&self, i: usize) -> [f64; 3] {
-        let a = self.model(i).rod_length;
-        self.bonds[i].map(|x| x / a)
-    }
-
-    /// The minimum-image centre-centre displacement `c_i - c_j`: with the
-    /// rod vectors, every site-site displacement (`c_i + D_i/2 - c_j` for
-    /// bead `A` of `i` and the centre of `j`, and so on) without a wrap
-    /// of the beads.
+    /// The minimum-image centre-centre displacement `c_i - c_j`.
     pub fn core_displacement(&self, i: usize, j: usize) -> [f64; 3] {
         fixed_displacement(self.cores[i], self.cores[j], self.spacing)
     }
@@ -408,51 +394,58 @@ impl MoleculeStore {
     }
 
     /// Put molecule `i` at the lattice point `core`, adding `crossings`
-    /// to its image counts, with the bond vector `bond`: an accepted
-    /// Monte Carlo move. The velocities and multipliers are left alone
-    /// (a molecular dynamics run after Monte Carlo draws new
+    /// to its image counts, with the orientation `orientation` (a unit
+    /// vector): an accepted Monte Carlo move. The velocities are left
+    /// alone (a molecular dynamics run after Monte Carlo draws new
     /// velocities); the forces are dropped, as by [`MoleculeStore::push`].
     pub fn move_molecule(
         &mut self,
         i: usize,
         core: [Fixed; 3],
         crossings: [isize; 3],
-        bond: [f64; 3],
+        orientation: [f64; 3],
     ) {
         self.cores[i] = core;
         for (image, k) in self.images[i].iter_mut().zip(crossings) {
             *image += k;
         }
-        self.bonds[i] = bond;
-        self.forces = SiteForces::default();
+        self.orientations[i] = orientation;
+        self.angular_velocities[i] = perpendicular(self.angular_velocities[i], orientation);
+        self.forces = MonomerForces::default();
     }
 
-    /// The velocity of bead `A` of molecule `i` in Angstrom/fs.
-    pub fn velocity_a(&self, i: usize) -> [f64; 3] {
-        self.velocities_a[i]
-    }
-
-    /// The velocity of bead `B` of molecule `i` in Angstrom/fs.
-    pub fn velocity_b(&self, i: usize) -> [f64; 3] {
-        self.velocities_b[i]
-    }
-
-    /// The COM velocity `(v_A + v_B) / 2` of molecule `i`.
+    /// The COM velocity `V` of molecule `i` in Angstrom/fs.
     pub fn centre_of_mass_velocity(&self, i: usize) -> [f64; 3] {
-        let (va, vb) = (self.velocities_a[i], self.velocities_b[i]);
-        std::array::from_fn(|k| 0.5 * (va[k] + vb[k]))
+        self.velocities[i]
     }
 
-    /// Set the bead velocities of molecule `i`; they should satisfy the
-    /// velocity constraint `D . (v_A - v_B) = 0`.
-    pub fn set_velocities(&mut self, i: usize, a: [f64; 3], b: [f64; 3]) {
-        self.velocities_a[i] = a;
-        self.velocities_b[i] = b;
+    /// The angular velocity `w` of molecule `i` in rad/fs.
+    pub fn angular_velocity(&self, i: usize) -> [f64; 3] {
+        self.angular_velocities[i]
     }
 
-    /// Multiply every bead velocity by `alpha` (the constraint holds on).
+    /// The rate `dn/dt = w x n` of the orientation of molecule `i` in
+    /// 1/fs.
+    pub fn orientation_rate(&self, i: usize) -> [f64; 3] {
+        cross(self.angular_velocities[i], self.orientations[i])
+    }
+
+    /// Set the COM velocity `velocity` (Angstrom/fs) and the angular
+    /// velocity `angular` (rad/fs) of molecule `i`; the part of
+    /// `angular` along the orientation, a spin the model has not, is
+    /// dropped.
+    pub fn set_velocities(&mut self, i: usize, velocity: [f64; 3], angular: [f64; 3]) {
+        self.velocities[i] = velocity;
+        self.angular_velocities[i] = perpendicular(angular, self.orientations[i]);
+    }
+
+    /// Multiply every velocity and angular velocity by `alpha`.
     pub fn scale_velocities(&mut self, alpha: f64) {
-        for v in self.velocities_a.iter_mut().chain(&mut self.velocities_b) {
+        for v in self
+            .velocities
+            .iter_mut()
+            .chain(&mut self.angular_velocities)
+        {
             *v = v.map(|x| alpha * x);
         }
     }
@@ -461,25 +454,56 @@ impl MoleculeStore {
     pub fn total_momentum(&self) -> [f64; 3] {
         let mut momentum = [0.0; 3];
         for i in 0..self.len() {
-            let m = self.model(i).bead_mass;
-            momentum = add_scaled(momentum, m, self.velocities_a[i]);
-            momentum = add_scaled(momentum, m, self.velocities_b[i]);
+            momentum = add_scaled(momentum, self.model(i).mass, self.velocities[i]);
         }
         momentum
     }
 
+    /// The total angular momentum in amu Angstrom^2/fs about the COM of
+    /// the box, from the unwrapped centres: the orbital part `sum m (c -
+    /// X) x (V - V_box)` plus the rotations `sum I w`. Conserved without
+    /// periodic images in play (an isolated pair or cluster in a large
+    /// box).
+    pub fn total_angular_momentum(&self) -> [f64; 3] {
+        let n = self.len();
+        let (mut mass, mut x0) = (0.0, [0.0; 3]);
+        for i in 0..n {
+            let m = self.model(i).mass;
+            mass += m;
+            x0 = add_scaled(x0, m, self.core_unwrapped(i));
+        }
+        if mass <= 0.0 {
+            return [0.0; 3];
+        }
+        let x0 = x0.map(|x| x / mass);
+        let v0 = self.total_momentum().map(|p| p / mass);
+        let mut l = [0.0; 3];
+        for i in 0..n {
+            let model = self.model(i);
+            let r = add_scaled(self.core_unwrapped(i), -1.0, x0);
+            let u = add_scaled(self.velocities[i], -1.0, v0);
+            l = add_scaled(l, model.mass, cross(r, u));
+            l = add_scaled(l, model.moment_of_inertia, self.angular_velocities[i]);
+        }
+        l
+    }
+
     /// The forces of the last force pass (empty before it).
-    pub fn forces(&self) -> &SiteForces {
+    pub fn forces(&self) -> &MonomerForces {
         &self.forces
     }
 
-    /// The initial velocities at `temperature` Kelvin: every bead
-    /// velocity drawn from the Maxwell-Boltzmann distribution of its
-    /// mass (A then B, x, y, z), its bond component removed by
-    /// the mass-weighted projection of the velocity constraint, the
-    /// total momentum removed, and the kinetic energy rescaled to
-    /// `(5 N - 3) T / 2`, the temperature of
-    /// [`MoleculeStore::kinetic_dof`].
+    /// The torque `n x t` on molecule `i` in Kelvin of the last force
+    /// pass.
+    pub fn torque(&self, i: usize) -> [f64; 3] {
+        cross(self.orientations[i], self.forces.orientation[i])
+    }
+
+    /// The initial velocities at `temperature` Kelvin: every COM velocity
+    /// and angular velocity drawn from the Maxwell-Boltzmann distribution
+    /// of its mass and moment of inertia, the total momentum removed, and
+    /// the kinetic energy rescaled to `(5 N - 3) T / 2`, the temperature
+    /// of [`MoleculeStore::kinetic_dof`].
     pub fn init_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
         self.draw_velocities(temperature, rng);
         let kinetic = self.kinetic_energy();
@@ -490,70 +514,65 @@ impl MoleculeStore {
     }
 
     /// The velocities of [`MoleculeStore::init_velocities`] without the
-    /// rescaling: every bead velocity Maxwell-Boltzmann at `temperature`
-    /// Kelvin (A then B, x, y, z), the bond component removed by
-    /// the mass-weighted projection and then the total momentum. Both
-    /// projections are orthogonal in the mass metric and commute (the
-    /// bond directions they remove carry no momentum, and a common shift
-    /// of every site keeps the bonds), so the velocities are exactly
-    /// Boltzmann on the `5 N - 3` constrained degrees of freedom.
+    /// rescaling: every COM velocity and angular velocity Maxwell-Boltzmann
+    /// at `temperature` Kelvin (per molecule `V` then `w`, x, y, z; `w`
+    /// then projected perpendicular to `n`, which leaves the
+    /// Maxwell-Boltzmann distribution of its two components in the
+    /// plane), then the total momentum removed: Boltzmann on the `5 N -
+    /// 3` degrees of freedom.
     pub fn draw_velocities<R: RngExt + ?Sized>(&mut self, temperature: f64, rng: &mut R) {
         for i in 0..self.len() {
             let model = *self.model(i);
-            let width = units::thermal_velocity(temperature, model.bead_mass);
-            self.velocities_a[i] = std::array::from_fn(|_| width * standard_normal(rng));
-            self.velocities_b[i] = std::array::from_fn(|_| width * standard_normal(rng));
-            self.project_velocities(i);
+            let width = units::thermal_velocity(temperature, model.mass);
+            let turn = units::thermal_velocity(temperature, model.moment_of_inertia);
+            self.velocities[i] = std::array::from_fn(|_| width * standard_normal(rng));
+            let w = std::array::from_fn(|_| turn * standard_normal(rng));
+            self.angular_velocities[i] = perpendicular(w, self.orientations[i]);
         }
         self.remove_momentum();
     }
 
-    /// Subtract the COM velocity of the box from every site: the same
-    /// shift on both sites keeps the velocity constraint.
+    /// Subtract the COM velocity of the box from every centre.
     fn remove_momentum(&mut self) {
-        let mass: f64 = (0..self.len()).map(|i| self.model(i).mass()).sum();
+        let mass: f64 = (0..self.len()).map(|i| self.model(i).mass).sum();
         if mass > 0.0 {
             let drift = self.total_momentum().map(|p| p / mass);
-            for v in self.velocities_a.iter_mut().chain(&mut self.velocities_b) {
+            for v in &mut self.velocities {
                 *v = add_scaled(*v, -1.0, drift);
             }
         }
+    }
+
+    /// The largest `| |n_i| - 1 |`: the rounding the orientations carry.
+    pub fn orientation_residual(&self) -> f64 {
+        self.orientations
+            .iter()
+            .map(|&n| (dot(n, n).sqrt() - 1.0).abs())
+            .fold(0.0, f64::max)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::molecule_testing::{BOX, random, rod};
-    use crate::system::{dot, norm2};
+    use crate::md::molecule_testing::{BOX, monomer, random};
 
     #[test]
-    fn the_rod_carries_the_no2_mass_and_inertia() {
-        let model = rod();
-        assert!((model.mass() - 46.0055).abs() < 1e-12);
-        let l = 0.25 * 3.727;
-        assert!((model.half_length() - l).abs() < 1e-12);
-        assert!((model.moment_of_inertia() - 46.0055 * l * l).abs() < 1e-12);
+    fn the_toy_monomer_is_a_uniform_sphere_of_diameter_sigma() {
+        let model = monomer();
+        assert!((model.mass - 46.0055).abs() < 1e-12);
+        let sigma = 3.727;
+        assert!((model.moment_of_inertia - 0.1 * 46.0055 * sigma * sigma).abs() < 1e-9);
     }
 
     #[test]
-    fn beads_and_the_centre_follow_the_rod_vector() {
-        let model = SiteModel::rod(40.0, 1.0);
-        let mut store = MoleculeStore::new([BOX; 3], vec![model]);
-        // A centre outside the box wraps and counts the crossing; the rod
-        // vector stays as given, a bead beyond the box edge.
+    fn push_wraps_the_centre_and_normalizes_the_orientation() {
+        let mut store = MoleculeStore::new([BOX; 3], vec![MonomerModel::new(40.0, 10.0)]);
+        // A centre outside the box wraps and counts the crossing.
         store.push([BOX + 1.0, 3.0, 5.0], [0.0, 0.0, -2.0], 0);
         assert_eq!(store.images[0], [1, 0, 0]);
         assert!((store.core_position(0)[0] - 1.0).abs() < 1e-12);
-        let (a, b) = (store.bead_a_unwrapped(0), store.bead_b_unwrapped(0));
-        for (x, y) in a.iter().zip([BOX + 1.0, 3.0, 4.0]) {
-            assert!((x - y).abs() < 1e-12);
-        }
-        for (x, y) in b.iter().zip([BOX + 1.0, 3.0, 6.0]) {
-            assert!((x - y).abs() < 1e-12);
-        }
-        let site = store.site_unwrapped(0, 0.1);
-        assert!((site[2] - 4.9).abs() < 1e-12, "{site:?}");
+        assert!((store.core_unwrapped(0)[0] - (BOX + 1.0)).abs() < 1e-12);
         assert_eq!(store.orientation(0), [0.0, 0.0, -1.0]);
     }
 
@@ -578,18 +597,30 @@ mod tests {
     }
 
     #[test]
-    fn initial_velocities_obey_the_constraint_at_the_target_temperature() {
+    fn initial_velocities_have_no_momentum_and_the_target_temperature() {
         let mut rng = random(11);
-        let mut store = MoleculeStore::new([BOX; 3], vec![rod()]);
+        let mut store = MoleculeStore::new([BOX; 3], vec![monomer()]);
         store.insert_random(100, 0, &mut rng);
         store.init_velocities(300.0, &mut rng);
         assert!((store.temperature() - 300.0).abs() < 1e-9);
         for p in store.total_momentum() {
-            assert!(p.abs() < 1e-14, "momentum {p}");
+            assert!(p.abs() < 1e-13, "momentum {p}");
         }
-        for i in 0..store.len() {
-            let u = add_scaled(store.velocity_a(i), -1.0, store.velocity_b(i));
-            assert!(dot(store.bonds()[i], u).abs() < 1e-16);
-        }
+    }
+
+    #[test]
+    fn drawn_velocities_share_the_energy_over_translation_and_rotation() {
+        // 3 translational and 3 rotational degrees of freedom per
+        // monomer: the two temperatures agree within the sampling noise.
+        let mut rng = random(12);
+        let mut store = MoleculeStore::new([BOX; 3], vec![monomer()]);
+        store.insert_random(20_000, 0, &mut rng);
+        store.draw_velocities(300.0, &mut rng);
+        let (trans, rot) = (
+            store.translational_temperature(),
+            store.rotational_temperature(),
+        );
+        assert!((trans / 300.0 - 1.0).abs() < 0.02, "{trans}");
+        assert!((rot / 300.0 - 1.0).abs() < 0.02, "{rot}");
     }
 }

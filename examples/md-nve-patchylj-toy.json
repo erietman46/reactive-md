@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "Rigid rods (two-bead rods under the PatchyLJ potential, toy model D = 4, B = 3 of the patchy table in models/patchy_lj) in molecular dynamics at rho* = 0.4: 256 molecules in a box of (256 / 0.4)^(1/3) sigma, the initial velocities drawn at T* = 1 (262.17 K), 10 ps of SVR (NVT) equilibration, then 10 ps of NVE; the clusters of the centres (bonded below r_top = 0.9475 sigma) with the dimer lifetimes, the association and dissociation events and the relaxation of the dimer fraction; 0.5 fs steps (runs/patchylj/task07-nve-validation validates the step)",
+  "Description": "Patchy monomers (one Lennard-Jones sphere with one angular patch under the PatchyLJ potential, toy model D = 4, B = 3 of the patchy table in models/patchy_lj) in molecular dynamics at rho* = 0.4: 256 monomers in a box of (256 / 0.4)^(1/3) sigma, the initial velocities drawn at T* = 1 (262.17 K), 10 ps of SVR (NVT) equilibration, then 10 ps of NVE; the clusters of the centres (bonded below r_top = 0.9475 sigma) with the dimer lifetimes, the association and dissociation events and the relaxation of the dimer fraction; 0.5 fs steps (runs/patchylj/task07-nve-validation validates the step)",
   "Ensemble": "NVE",
   "ExternalTemperature": 262.17,
   "NumberOfCycles": 20000,
@@ -45,9 +45,7 @@
       "Name": "N",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "Sites": {
-        "HalfLength": 0.93175
-      },
+      "Monomer": {},
       "ForceField": {
         "Potential": "PatchyLJ",
         "Tail": "ShiftedForce",

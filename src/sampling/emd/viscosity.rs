@@ -27,15 +27,11 @@
 //! plateau as `1 / t`.
 //!
 //! **Point particles** take the pressure tensor of the pairs
-//! (`System::md_pressure_tensor`). **Rigid molecules** take
-//! the molecular (centre-of-mass) pressure tensor `P_mol` of
-//! `crate::md::pressure`, not the site one: the two differ by the time
-//! derivative of a bounded quantity, so their Helfand moments differ
-//! by a bounded amount and give the same viscosity, but `P_mol` holds
-//! no constraint forces and its moment is the smoother. Its virial is
-//! not symmetric (the site forces exert torques on the molecules); the
-//! symmetric part enters, the antisymmetric one belongs to the
-//! rotational viscosity.
+//! (`System::md_pressure_tensor`). **Patchy monomers** take the
+//! molecular pressure tensor `P_mol` of the centres
+//! (`crate::md::pressure`). Its virial is not symmetric (the patches
+//! exert torques on the monomers); the symmetric part enters, the
+//! antisymmetric one belongs to the rotational viscosity.
 
 use super::helfand::HelfandMoments;
 use crate::io::table::Table;

@@ -14,7 +14,7 @@
 //! rules ([`ForceField::combine`]; Morse: the geometric mean of the
 //! depths, the arithmetic means of `bond_distance` and `beta`); different
 //! potential types do not mix.
-//! The rigid rods have their own pair potential, which is not a
+//! The patchy monomers have their own pair potential, which is not a
 //! [`ForceField`]: [`PatchyLj`].
 //!
 //! Units are the RASPA3 unit system (see [`crate::units`]): energies in
@@ -28,7 +28,7 @@ pub mod wangfrenkel;
 pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};
 pub use patchy_lj::{
-    GeneralizedPair, LJ_MINIMUM, PatchyLj, PatchyLjParams, PatchyModel, PatchyPair, RodTail,
+    CoreTail, GeneralizedPair, LJ_MINIMUM, PatchyLj, PatchyLjParams, PatchyModel, PatchyPair,
     TOY_EPSILON, TOY_SIGMA,
 };
 pub use wangfrenkel::{WangFrenkel, WfKernel};

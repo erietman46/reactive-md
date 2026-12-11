@@ -15,7 +15,7 @@ in sigma^3, energies in epsilon and in k_B T.
 
 The pair energy depends on R and the two patch cosines c_i, c_j only (U
 = U0(R) + g(c_i) g(c_j) B(R) [Ub(R) - U0(R)]), and the cosines of
-independent, uniformly oriented rods are independent and uniform on [-1,
+independent, uniformly oriented monomers are independent and uniform on [-1,
 1]: <f>_R = 1/4 int int f dc_i dc_j, exactly, by Gauss-Legendre over the
 switch of g (g = 0 and g = 1 outside it). The tail treatment (`--tail`)
 acts on the core U0 alone, as in the code. Then

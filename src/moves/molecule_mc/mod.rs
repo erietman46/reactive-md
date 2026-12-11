@@ -1,46 +1,42 @@
-//! Monte Carlo of the rigid two-site molecules of [`MoleculeStore`]
-//! with the PatchyLJ pair kernel [`PatchyLj`] (NVT, one box, one kernel
-//! for every pair): the translation, the rotation and the reorientation
-//! of one molecule, and the aggregation-volume-bias moves (AVBMC) that
-//! make and break a dimer bond in one step. A deep bond (tens of `k_B
-//! T`) is practically never made or broken by the local moves; the
-//! equilibrium composition needs AVBMC.
+//! Monte Carlo of the patchy monomers of [`MoleculeStore`] with the
+//! PatchyLJ pair kernel [`PatchyLj`] (NVT, one box, one kernel for every
+//! pair): the translation, the patch rotation and the reorientation of
+//! one monomer, and the aggregation-volume-bias moves (AVBMC) that make
+//! and break a dimer bond in one step. A deep bond (tens of `k_B T`) is
+//! practically never made or broken by the local moves; the equilibrium
+//! composition needs AVBMC.
 //!
-//! **State and target.** A configuration is the cores `r_i` in the
-//! periodic box and the bond vectors `d_i = a n_i`, `n_i` a unit
-//! vector: the orientation is the bond vector, there are no rotational
-//! equations. The target density is `exp(-beta U)` with respect to the
-//! uniform measure `prod d^3 r_i d^2 n_i`, `beta = 1 / T` (energies in
-//! Kelvin). Every move changes one molecule `i`, so `Delta U` is the
-//! energy of `i` with all the others after the move minus before
-//! (`energy.rs`), and the move is accepted with probability `min(1,
-//! factor)` ([`accept`]). Detailed balance for a proposal density
-//! `alpha` asks
+//! **State and target.** A configuration is the centres `r_i` in the
+//! periodic box and the unit patch directions `n_i`. The target density
+//! is `exp(-beta U)` with respect to the uniform measure `prod d^3 r_i
+//! d^2 n_i`, `beta = 1 / T` (energies in Kelvin): the configurational
+//! part of the canonical distribution of the patchy monomers, whatever
+//! their mass and moment of inertia. Every move changes one monomer
+//! `i`, so `Delta U` is the energy of `i` with all the others after the
+//! move minus before (`energy.rs`), and the move is accepted with
+//! probability `min(1, factor)` ([`accept`]). Detailed balance for a
+//! proposal density `alpha` asks
 //!
 //! ```text
 //! factor(o -> n) = alpha(n -> o) / alpha(o -> n) exp(-beta Delta U).
 //! ```
 //!
-//! **Translation** (`local.rs`). The core moves by `delta` uniform in
-//! `[-D, D]^3` and the patch with it (the bond vector is kept). The
-//! reverse move is `-delta`, as likely, and the lattice rounding of the
-//! cores is ties-to-even, so it lands exactly on the old point: the
-//! factor is `exp(-beta Delta U)`.
+//! **Translation** (`local.rs`). The centre moves by `delta` uniform in
+//! `[-D, D]^3`, the patch direction is kept. The reverse move is
+//! `-delta`, as likely, and the lattice rounding of the centres is
+//! ties-to-even, so it lands exactly on the old point: the factor is
+//! `exp(-beta Delta U)`.
 //!
 //! **The rotations** (`local.rs`) follow Cassandra (MaginnGroup/Cassandra,
 //! `Src/move_rotate.f90` at e217e33: `Rotate_Molecule_Axis` and
-//! `Rotate_Molecule_Eulerian`), re-implemented here. Both turn the
-//! molecule about its centre of mass (COM): the bond vector goes from
-//! `d` to `d' = Q d` and the core moves by `(m_p / m) (d - d')`, so the
-//! COM `r + (m_p / m) d` stays and both sites move. Whatever `Q`, the
-//! map `(r, n) -> (r + (m_p / m) a (n - Q n), Q n)` keeps the uniform
-//! measure `d^3 r d^2 n` (a rotation of `n`, then a shift of `r` by a
-//! function of `n` alone: unit Jacobian), so a proposal that draws `Q`
-//! and `Q^-1` with the same probability is symmetric and the factor is
-//! `exp(-beta Delta U)`. The turned bond is rescaled to the length `a`,
-//! so rounding cannot make it drift; that rounding (`1e-16` Angstrom)
-//! leaves a reverse turn that far from the old place, far below every
-//! length of the potential.
+//! `Rotate_Molecule_Eulerian`), re-implemented here. Both turn the patch
+//! direction about the centre, which stays: `n -> Q n`. A rotation
+//! keeps the uniform measure `d^2 n`, so a proposal that draws `Q` and
+//! `Q^-1` with the same probability is symmetric and the factor is
+//! `exp(-beta Delta U)`. The turned direction is renormalized, so
+//! rounding cannot make it drift; that rounding (`1e-16`) leaves a
+//! reverse turn that far from the old direction, far below every angle
+//! of the potential.
 //!
 //! - *Axis rotation* (`Rotate_Molecule_Axis`, the scheme of RASPA3
 //!   `rotation.cpp`): one of the lab axes x, y, z with probability 1/3
@@ -54,7 +50,7 @@
 //! - *Reorientation* (`Rotate_Molecule_Eulerian`): Cassandra applies a
 //!   uniformly random rotation `A` (the Goldstein matrix of the Euler
 //!   angles with `cos theta = 1 - 2 u` and `phi`, `psi` uniform), about
-//!   the COM. For a linear molecule only `A n` matters, and for a
+//!   the centre. For a monomer only `A n` matters, and for a
 //!   rotation uniform on SO(3) (Haar measure) `A n` is uniform on the
 //!   sphere whatever `n`: the Haar measure is invariant under the
 //!   rotation taking `n` to any other unit vector. So drawing the new
@@ -132,9 +128,9 @@
 //! cores (`cells.rs`, cells of at least the cut-off and the bonded
 //! radius, updated at every accepted move): O(1) per move at a fixed
 //! density. A box where the 27 cells around a point would cover more
-//! than half of it (256 rods at `rho sigma^3 = 0.4`: 3 cells per axis)
+//! than half of it (256 monomers at `rho sigma^3 = 0.4`: 3 cells per axis)
 //! loops over all molecules instead, O(N) per move, which the cells
-//! reproduce up to the order of the energy sums (2048 rods there: 6
+//! reproduce up to the order of the energy sums (2048 monomers there: 6
 //! cells per axis, a local move about 3 times faster than the loop). An
 //! AVBMC move collects the bonded partners of its target, in index
 //! order, in a buffer kept between the moves; the local moves allocate
@@ -199,10 +195,9 @@ impl MoleculeMcSettings {
 pub enum MoleculeMove {
     /// A molecule translated.
     Translation,
-    /// A molecule rotated about a lab axis through its centre of mass.
+    /// The patch of a monomer rotated about a lab axis.
     Rotation,
-    /// A molecule given a uniformly random orientation about its centre
-    /// of mass.
+    /// A monomer given a uniformly random patch direction.
     Reorientation,
     /// A molecule moved into the bonded region of a target.
     AvbmcIn,
@@ -216,8 +211,6 @@ pub enum MoleculeMove {
 #[derive(Debug, Clone)]
 pub struct MoleculeMc {
     kernel: PatchyLj,
-    /// `1 / 2l`: the orientation `e = D / 2l` of a rod vector `D`.
-    orientation_scale: f64,
     beta: f64,
     /// `R_in` and `R_in^2` in Angstrom and Angstrom^2.
     bonded_radius: f64,
@@ -237,7 +230,8 @@ pub struct MoleculeMc {
     /// The translation: its step is the maximum displacement per axis
     /// in Angstrom.
     pub translation: TrialMove,
-    /// The axis rotation: its step is the maximum angle in radians.
+    /// The patch rotation about a lab axis: its step is the maximum
+    /// angle in radians.
     pub rotation: TrialMove,
     /// The reorientation (no step).
     pub reorientation: TrialMove,
@@ -247,13 +241,13 @@ pub struct MoleculeMc {
     pub avbmc_out: TrialMove,
 }
 
-/// A trial place of one molecule: the core lattice point, the box
-/// crossings of the move and the bond vector.
+/// A trial place of one monomer: the centre lattice point, the box
+/// crossings of the move and the patch direction.
 #[derive(Debug, Clone, Copy)]
 struct Trial {
     core: [Fixed; 3],
     crossings: [isize; 3],
-    bond: [f64; 3],
+    orientation: [f64; 3],
 }
 
 impl MoleculeMc {
@@ -267,8 +261,8 @@ impl MoleculeMc {
     ///
     /// `Error MoleculeMc !!! ...`: a temperature, bonded radius or
     /// concentration that is not a positive (concentration: non-negative)
-    /// number; a target acceptance outside (0, 1); a molecule whose bond
-    /// length is not the `a` of the kernel; a box edge not beyond twice
+    /// number; a target acceptance outside (0, 1); monomers of more
+    /// than one model; a box edge not beyond twice
     /// the cut-off (the minimum image must hold every interacting pair)
     /// or the bonded region not inside half the box.
     pub fn new(
@@ -279,14 +273,8 @@ impl MoleculeMc {
         validate(&kernel, &settings, store).map_err(|e| format!("Error MoleculeMc !!! {e}"))?;
         let v_in = 4.0 / 3.0 * std::f64::consts::PI * settings.bonded_radius.powi(3);
         let volume: f64 = store.length().iter().product();
-        let orientation_scale = if store.is_empty() {
-            0.0
-        } else {
-            1.0 / store.model(0).rod_length
-        };
         let mut mc = MoleculeMc {
             kernel,
-            orientation_scale,
             beta: 1.0 / settings.temperature,
             bonded_radius: settings.bonded_radius,
             bonded_radius2: settings.bonded_radius * settings.bonded_radius,
@@ -467,10 +455,10 @@ impl MoleculeMc {
         ratio: f64,
     ) -> bool {
         let old = self.molecule_energy(store, i);
-        let new = self.energy_at(store, i, trial.core, trial.bond);
+        let new = self.energy_at(store, i, trial.core, trial.orientation);
         let accepted = accept(rng, ratio * boltzmann_factor(self.beta, old, new));
         if accepted {
-            store.move_molecule(i, trial.core, trial.crossings, trial.bond);
+            store.move_molecule(i, trial.core, trial.crossings, trial.orientation);
             if let Some(cells) = &mut self.cells {
                 cells.moved(i, trial.core);
             }
@@ -510,9 +498,9 @@ fn validate(
     }
     if let Some(i) = (1..store.len()).find(|&i| store.model(i) != store.model(0)) {
         return Err(format!(
-            "Molecule {i} is a rod of another species: one species only (rod length {} vs {})",
-            store.model(i).rod_length,
-            store.model(0).rod_length
+            "Monomer {i} is of another species: one species only ({:?} vs {:?})",
+            store.model(i),
+            store.model(0)
         ));
     }
     let edge = min_edge(store.length());

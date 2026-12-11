@@ -7,12 +7,12 @@
 //! `cluster_bond_lengths` table ([`bond_lengths`]). The analysis only
 //! looks at the core positions, whatever the potential, and reads them
 //! through [`ClusterSites`] ([`sites`]): the point particles of the boxes
-//! of an [`Ensemble`] (the [`Sampler`]), or the cores of the rigid
-//! molecules of a molecular run ([`sites::MoleculeCores`], which
+//! of an [`Ensemble`] (the [`Sampler`]), or the centres of the patchy
+//! monomers of a monomer run ([`sites::MoleculeCores`], which
 //! `crate::simulation::molecular` hands to [`Clusters::sample_box`]).
 //!
-//! With `PatchContacts` (rigid molecules) every bond of box 1 is also
-//! classed by its patch distance and pair energy ([`contacts`]): the
+//! With `PatchContacts` (patchy monomers) every bond of box 1 is also
+//! classed by its bond weight, patch angle and pair energy ([`contacts`]): the
 //! trimer check of whether a cluster of 3 or more is chemically bonded or
 //! a radial false positive. These, the counts and the bond lengths are
 //! static and sample Monte Carlo and molecular dynamics alike.
@@ -251,7 +251,7 @@ pub struct Clusters {
     values: Vec<f64>,
     /// Box 1.
     bond_lengths: BondLengths,
-    /// Box 1, rigid molecules: the patch contacts of the bonds.
+    /// Box 1, patchy monomers: the patch contacts of the bonds.
     contacts: Option<PatchContacts>,
     dynamics: Option<Dynamics>,
 }
@@ -300,7 +300,7 @@ impl Clusters {
 
     /// This sampler with the patch contacts of the bonds of box 1 when
     /// `input` asks for them (`PatchContacts`), classed by `spec`; the
-    /// sites sampled must then be rigid molecules.
+    /// sites sampled must then be patchy monomers.
     #[must_use]
     pub fn with_patch_contacts(mut self, input: &ClustersInput, spec: ContactSpec) -> Clusters {
         if input.patch_contacts {

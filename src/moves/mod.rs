@@ -13,7 +13,7 @@
 //! | Gibbs volume change | both boxes    | `gibbs_volume_change.rs` | `volume_gibbs.f` |
 //! | Gibbs swap          | both boxes    | `gibbs_swap.rs`          | `swap_gibbs.f`   |
 //!
-//! The rigid two-site molecules of `crate::md::MoleculeStore` have their
+//! The patchy monomers of `crate::md::MoleculeStore` have their
 //! own moves in `molecule_mc/` (translation, rotation, reorientation and
 //! AVBMC with the PatchyLJ kernel, NVT), outside the [`Ensemble`] of the
 //! point particles.

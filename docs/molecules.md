@@ -1,10 +1,10 @@
-# Rigid molecules
+# Patchy monomers
 
-The reacting rods of this code: rigid two-bead rods with the `PatchyLJ`
-pair potential (a Lennard-Jones core with one switched bonding patch
-per rod; 2 M <-> D, at the size, energy and mass scales of NO2), run by
+The reacting molecules of this code: patchy monomers, each one
+Lennard-Jones sphere with one angular patch, under the `PatchyLJ` pair
+potential (2 M <-> D, at the size, energy and mass scales of NO2), run by
 molecular dynamics or by Monte Carlo. The input keys are in the
-[input reference](input-reference.md) (`Sites`, the `PatchyLJ`
+[input reference](input-reference.md) (`Monomer`, the `PatchyLJ`
 potential, the moves `Rotation`, `Reorientation` and `AVBMC`, and the
 samplers); this page explains what they do. A table of 190 toy models
 (well depth $D$, barrier $B$) is built in, and
@@ -17,7 +17,7 @@ SVR equilibration); they sample the same distribution.
 
 Contents:
 
-- [The rod](#the-rod)
+- [The monomer](#the-monomer)
 - [The PatchyLJ potential](#the-patchylj-potential)
 - [Models: the toys](#models-the-toys)
 - [Molecular dynamics](#molecular-dynamics)
@@ -25,44 +25,80 @@ Contents:
 - [Monte Carlo](#monte-carlo)
 - [Restarts](#restarts)
 - [Clusters](#clusters)
-- [The heat current of rigid molecules](#the-heat-current-of-rigid-molecules)
+- [The heat current of patchy monomers](#the-heat-current-of-patchy-monomers)
 
-## The rod
+## The monomer
 
-A component with `Sites` is a rigid rod of two beads, $A_i$ and $B_i$,
-each of mass $m/2$, at the fixed distance $|A_i - B_i| = 2\ell$
-(`Sites.HalfLength` $= \ell$), with the orientation $\hat{\mathbf e}_i =
-(\mathbf A_i - \mathbf B_i)/2\ell$. The centre $\mathbf c_i =
-\tfrac12(\mathbf A_i + \mathbf B_i)$ is the centre of mass and the
-Lennard-Jones centre of the pair potential. The potential acts through
-generalized forces: a force $\mathbf F$ on the centre and a force
-$\mathbf t$ on the orientation ($-\partial U/\partial\hat{\mathbf e}$),
-spread onto the beads as $\mathbf f_{A,B} = \mathbf F/2 \pm \mathbf
-t/2\ell$. Both beads move by Newton's law; the bond is a holonomic
-constraint solved by RATTLE (closed form, one square root per rod and
-step). There is no rotational equation of motion: the rotations are the
-relative motion of the beads. The kinetic energy counts $5N - 3$
-degrees of freedom; the SVR thermostat of NVT acts on all of them.
+A component with `Monomer` is a patchy monomer: one spherical bead of
+mass $m$ (the component's `Mass`) with
 
-The moment of inertia is $I = m\ell^2$. The half length only changes the
-dynamics: the configurational distribution, and so every equilibrium
-property, does not depend on it (one fixed-length constraint per rod
-has a constant metric determinant). The toys take $\ell =
-0.25\,\sigma = 0.93175$ A.
+- one centre $\mathbf c_i$, its position, its centre of mass and the
+  centre of its Lennard-Jones core;
+- one unit orientation vector $\mathbf n_i$, the direction of its patch;
+- one angular patch: the cone around $\mathbf n_i$ in which bonding is
+  possible.
 
-**Equilibrate long.** Only the patch term turns the rods, so rotation
-and translation can exchange energy slowly. A thermostat acts on the
-total kinetic energy; equilibrate with NVT for at least 100 ps before
-NVE, and check the `temperature_trans_K` and `temperature_rot_K`
-columns of the samples.
+The patch is no separate bead and no site: it exists only through the
+angular switching function $g(\cos\theta_i)$ of the potential, with
+$\theta_i$ the angle between $\mathbf n_i$ and the direction to the
+partner. A pair energy depends on the centre-to-centre distance $r$ and
+the two patch angles $\theta_i$, $\theta_j$ only; no distance between
+displaced sites enters. A dimer is two beads, two centres and two
+patches.
+
+The configuration of a monomer is its centre and its orientation on the
+unit sphere: five coordinates. It moves as a linear rotor: the centre
+by Newton's law under the force on it, the orientation with the angular
+velocity $\boldsymbol\omega_i \perp \mathbf n_i$ ($\dot{\mathbf n}_i =
+\boldsymbol\omega_i\times\mathbf n_i$) under the torque
+$\boldsymbol\tau_i = \mathbf n_i\times\mathbf t_i$, $\mathbf t_i =
+-\partial U/\partial\mathbf n_i$, with the moment of inertia $I$ about
+every axis perpendicular to $\mathbf n_i$. A spin about the patch axis
+is no part of the model: the potential cannot turn the patch about
+itself, so such a spin would be a constant of the motion that never
+exchanges energy with the rest. The kinetic energy $\sum_i m|\mathbf
+V_i|^2/2 + I|\boldsymbol\omega_i|^2/2$ counts $5N - 3$ degrees of
+freedom; the SVR thermostat of NVT acts on all of them.
+
+`Monomer.MomentOfInertia` sets $I$ in amu A$^2$; by default it is that of
+a uniform sphere of diameter `Sigma` of the core, $I = 0.1\,m\sigma^2$
+(63.905 amu A$^2$ for the toys). $I$ only changes the dynamics: the
+configurational distribution, and so every equilibrium property, does
+not depend on it.
+
+**The time step.** One step of $\Delta t$ is a half kick ($\mathbf V
+\mathrel{+}= \tfrac{\Delta t}{2}\mathbf F/m$, $\boldsymbol\omega
+\mathrel{+}= \tfrac{\Delta t}{2}\boldsymbol\tau/I$), the free flight
+(the centre drifts by $\Delta t\,\mathbf V$; $\mathbf n$ turns about
+$\boldsymbol\omega$ by the angle $|\boldsymbol\omega|\Delta t$,
+Rodrigues' rotation, exact for the free rotor), the forces of the new
+positions and a second half kick (`src/md/integrator.rs`). Each part is
+the exact flow of a part of the Hamiltonian, so the step is symplectic,
+time-reversible and of second order; it conserves the total momentum
+exactly, the angular momentum of an isolated cluster to rounding, and
+keeps $|\mathbf n| = 1$ and $\boldsymbol\omega\perp\mathbf n$ to
+rounding.
+
+**Equilibrate long.** Only the patch switch turns the monomers: a pair
+feels a torque only within the bond range $r_b + w_b$ and with a patch
+angle inside the switch of $g$ (17 to 33 degrees for the toys). Free
+monomers, and bonded ones inside the cone where $g = 1$, turn freely, so
+rotation and translation exchange energy over hundreds of picoseconds.
+A thermostat acts on the total kinetic energy: while a random start
+associates, its bond energy goes to the translations and the thermostat
+drains the rotations with them (at 450 K some 540 K translational and
+320 K rotational after 150 ps; the old two-bead rods behaved the same).
+Equilibrate with NVT for several hundred ps before NVE, and check that
+the `translational_temperature` and `rotational_temperature` columns of
+the samples agree.
 
 ## The PatchyLJ potential
 
 For a pair with centre separation $\mathbf R = \mathbf c_j - \mathbf
 c_i$, $r = |\mathbf R|$, $\hat{\mathbf R} = \mathbf R / r$ and the patch
-cosines $c_i = \mathbf e_i\cdot\hat{\mathbf R}$, $c_j = -\mathbf
-e_j\cdot\hat{\mathbf R}$ (the patch of a rod is its end $A$: two rods
-face when $\mathbf e_i$ points to $j$ and $\mathbf e_j$ to $i$),
+cosines $c_i = \cos\theta_i = \mathbf n_i\cdot\hat{\mathbf R}$, $c_j =
+\cos\theta_j = -\mathbf n_j\cdot\hat{\mathbf R}$ (two monomers face
+when $\mathbf n_i$ points to $j$ and $\mathbf n_j$ to $i$),
 
 $$
 U = U_0(r) + g(c_i)\,g(c_j)\,B(r)\,[U_b(r) - U_0(r)],
@@ -80,14 +116,15 @@ $$
 - $S(x) = x^3(10 - 15x + 6x^2)$ on $[0, 1]$ (smootherstep, $C^2$).
 
 Facing patches inside $r_b$ feel $U_b$ alone; the pair energy depends
-on $r$, $c_i$ and $c_j$ only. The forces are the generalized forces of
-the centre and the orientations ($\mathbf e = \mathbf D/2\ell$):
-$\mathbf F_i = U_r\hat{\mathbf R} + U_{c_i}(\mathbf e_i - c_i
-\hat{\mathbf R})/r + U_{c_j}(-\mathbf e_j - c_j\hat{\mathbf R})/r$ on
-the centre, $-\partial U/\partial\mathbf e$ on the orientation, spread
-onto the beads ($\mathbf F/2 \pm \mathbf t/2\ell$). The site virial
-is that of the beads; the molecular one that of the centres. The heat
-current takes the orientation power $\mathbf t\cdot\dot{\mathbf e}$.
+on $r$, $c_i$ and $c_j$ only. The force on centre $i$ is $-\partial
+U/\partial\mathbf c_i$, with $\partial U/\partial\mathbf R =
+U_r\hat{\mathbf R} + U_{c_i}(\mathbf n_i - c_i \hat{\mathbf R})/r +
+U_{c_j}(-\mathbf n_j - c_j\hat{\mathbf R})/r$ ($-\mathbf F$ on $j$);
+the orientations take the generalized forces $\mathbf t_i =
+-U_{c_i}\hat{\mathbf R}$, $\mathbf t_j = U_{c_j}\hat{\mathbf R}$ and the
+torques $\mathbf n\times\mathbf t$. The virial is that of the centres;
+the heat current takes the orientation power $\mathbf t\cdot\dot{\mathbf
+n}$.
 
 | Input key | Symbol | toy D = 4, B = 3 (reduced) | input units |
 |-----------|--------|---------------|-------------------|
@@ -122,9 +159,8 @@ outer ($0 < \phi < 1/2$) or apart. Examples:
 }
 ```
 
-The bond criterion is $R < R_c$; the patch site $\mathbf c + (r_b/2)\,
-\hat{\mathbf e}$ (`patch` of the stress tensor, the patch contacts) is
-where two facing patches meet at $r_b$.
+The bond criterion is $R < R_c$ of the centres; the patch contacts
+report the patch angle $\max(\theta_i, \theta_j)$ of a bond.
 
 The kernel (`src/potentials/patchy_lj.rs`) is tested against finite
 differences of the energy (forces, torques, the virials of the force
@@ -163,7 +199,7 @@ from task 7 ([runs/patchylj](../runs/patchylj/README.md)).
 `scripts/pair_integrals.py` (needs numpy) computes the two-body
 quantities of a model without a simulation. The pair energy depends on
 $r$, $c_i$ and $c_j$ only, and the cosines of independent, uniformly
-oriented rods are independent and uniform, so the orientational average
+oriented monomers are independent and uniform, so the orientational average
 at each $r$ is exact (Gauss-Legendre over the patch switch). It gives:
 - the dilute association constant $K$, and $B_2$ with its bonded /
   nonbonded split;
@@ -194,42 +230,32 @@ list is rebuilt once the drift of the centres may have reached half the
 skin. A fresh run places the centres at least $0.9\,\sigma$ apart with
 uniform orientations.
 
-Two pressures: the molecular one (`pressure_Pa`), $P V = 2K_\text{trans}/3 +
-\operatorname{tr} W_\text{mol}/3$ with the COM kinetic energy and the virial
-of the COMs (the bonds fixed), and the site one (`site_pressure_Pa`),
-$P V = 2K/3 + (\operatorname{tr} W_\text{site} + \operatorname{tr}
-W_\text{constraint})/3$ with the bead kinetic energy and the virials of the
-bead forces and of the constraint forces. Their tensors differ by the
-time derivative of $\sum_i m_\text{red}\, \mathbf D_i \otimes \mathbf
-u_i$ ($\mathbf D = \mathbf A - \mathbf B$, $\mathbf u$ its rate,
-$m_\text{red} = m/4$), so they have the same mean and the same
-Green-Kubo integral. Their traces are equal at every instant when the
-constraint virial is that of the stored positions and velocities: the
-site pressure takes the multiplier of the continuous dynamics,
-$\lambda|\mathbf D|^2 = m_\text{red}|\mathbf u|^2 + \mathbf D\cdot(\mathbf
-f_A - \mathbf f_B)/2$ (not the RATTLE multipliers of the step, which are
-$O(\Delta t)$ off), so the two scalar pressures agree to rounding at
-every sample, after the thermostat too. The molecular pressure is the
-one to use.
+The pressure (`pressure_Pa`) is that of the centres, $P V =
+2K_\text{trans}/3 + \operatorname{tr} W/3$ with the kinetic energy of the
+centres and the virial $W = -\sum_{i<j}\mathbf R_{ij}\otimes\mathbf F_{ij}$
+of the pair forces on the centres. There is no other pressure: a monomer
+has no internal sites and no constraint.
 
-The `samples` and `averages` tables add the translational ($3N - 3$)
-and the rotational ($2N$) temperature; every energy and the virial are
-per molecule. The trajectory and the final coordinates hold the beads:
-first the $N$ beads $B$ (named after the component), then the $N$ beads
-$A$ (`X`), each wrapped into the box.
+The `samples` and `averages` tables add the translational ($3N - 3$
+degrees of freedom) and the rotational ($2N$) temperature; every energy
+and the virial are per monomer. The trajectory and the final
+coordinates hold one line per monomer, named after the component: its
+centre wrapped into the box and its orientation (`orientation:R:3`),
+and in the final coordinates also its velocity (`velocities:R:3`) and
+angular velocity (`angular_velocity:R:3`, rad/fs).
 
 The transport samplers follow the molecules. `Sampling.Viscosity`
-correlates the molecular pressure tensor (the smoother of the two, with
-no constraint forces in it; the same viscosity). `Sampling.Diffusion`
+correlates the pressure tensor of the centres (its symmetric part: the
+patches exert torques, so the virial is not symmetric). `Sampling.Diffusion`
 follows the unwrapped centres, `Sampling.VelocityAutocorrelation` their
 velocities, and `Sampling.ThermalConductivity` the molecular heat
-current ([below](#the-heat-current-of-rigid-molecules)).
+current ([below](#the-heat-current-of-patchy-monomers)).
 `Sampling.StressTensor` writes the full stress tensor by term
 ([below](#the-stress-tensor)).
 
 ## The stress tensor
 
-`Sampling.StressTensor` (molecular dynamics of rods only) writes, every
+`Sampling.StressTensor` (molecular dynamics of monomers only) writes, every
 `Frequency` cycles of each stage, the full $3\times3$ tensors of the
 contributions to the pressure tensor, in Pa, to
 `stress_tensor.<stage>.csv`: a `time_fs` column, then
@@ -238,120 +264,117 @@ Each term is a tensor over the volume:
 
 | Term | Tensor |
 |------|--------|
-| `kinetic` | $\sum_\text{beads} m_b\,\mathbf v\otimes\mathbf v$ |
-| `kinetic_com` | $\sum_i m\,\mathbf V_i\otimes\mathbf V_i$ (the centres of mass) |
-| `core` | $W_\text{LJ} = -\sum_{i<j} \mathbf R_{ij}\otimes\mathbf f_c$, the Lennard-Jones forces on the centres |
-| `patch` | $W_\text{patch} = -\sum_{i<j} \mathbf s_{ij}\otimes\mathbf f_p$, the patch term on the patch sites |
-| `constraint` | $W_\text{constraint}$, the RATTLE forces with the continuous multipliers |
-| `molecular_virial` | $W_\text{mol} = \sum_i \mathbf R_i\otimes\mathbf F_i$ of the COMs |
+| `kinetic` | $\sum_i m\,\mathbf V_i\otimes\mathbf V_i$, the centres |
+| `core` | $-\sum_{i<j} \mathbf R_{ij}\otimes\mathbf f_c$, the Lennard-Jones core $U_0$ |
+| `patch` | $-\sum_{i<j} \mathbf R_{ij}\otimes\mathbf f_p$, the patch term $g_ig_jB(U_b - U_0)$ |
+| `molecular_virial` | $W = $ `core` + `patch`, the pair forces on the centres |
 
-The site (atomic) pressure tensor is `kinetic + core + patch +
-constraint`, the molecular one `kinetic_com + molecular_virial`; their
-traces agree at every sample, and their off-diagonal parts have the
-same Green-Kubo integral. `runs/lib/analysis.py` integrates the
+The pressure tensor is `kinetic + molecular_virial`. The `kinetic` and
+`core` terms are symmetric; the `patch` term is not (the patch forces
+are not central: the patches exert torques). `runs/lib/analysis.py` integrates the
 autocorrelation of the `xy`, `xz` and `yz` components (and of the
 traceless normal differences) for the shear viscosity.
 
 ## Monte Carlo
 
-NVT Monte Carlo of rigid molecules (`SimulationType` `MonteCarlo`,
+NVT Monte Carlo of patchy monomers (`SimulationType` `MonteCarlo`,
 [examples/mc-nvt-patchylj-toy.json](../examples/mc-nvt-patchylj-toy.json))
 runs the `Translation`, `Rotation`, `Reorientation` and `AVBMC`
 moves of its box, a cycle being $N$ trial moves; the moves
 are documented in `src/moves/molecule_mc/mod.rs`. A toy bond is some
 25 $\epsilon$ deep and narrow in orientation, so the local moves rarely
-make or break one: the AVBMC moves do, moving a molecule into the bonded
+make or break one: the AVBMC moves do, moving a monomer into the bonded
 region of a target (the centre within `BondedRadius`, default the bond
 criterion of the potential, $r_\text{top}$ for a toy; the direction and
 the orientation biased towards facing patches) or out of it. The
 acceptance of an AVBMC move is low; give it the weight to match.
 
-The partners of a molecule
+The partners of a monomer
 come from a cell list of the centres (cells of at least the cut-off,
 used once the 27 cells around a molecule cover at most half the box).
 The `samples` and `averages` tables hold the density, the potential
 energy (the running energy of the moves), the molecular virial, the
 pressure $P = NkT/V + \operatorname{tr} W_\text{mol}/3V$ and the dimer
-fraction: the fraction of the molecules with another centre within
+fraction: the fraction of the monomers with another centre within
 `BondedRadius`; the stdout report adds the acceptance of every move.
 
 ## Restarts
 
-A run of rigid molecules restarts from the `output.h5` of a run of rigid
-molecules: it holds the centres with the rod vectors $\mathbf D = \mathbf
-A - \mathbf B$, the centre-of-mass velocities and the relative
-velocities $\mathbf v_A - \mathbf v_B$, which a restart reads back. A
-Monte Carlo `output.h5` holds no velocities; a molecular dynamics run
-restarting from it draws them at `ExternalTemperature`, so molecular
-dynamics can follow a Monte Carlo equilibration.
+A run of patchy monomers restarts from the `output.h5` of a run of
+patchy monomers: its `final_state` holds the centres with their box
+crossings, the orientations (`orientation_x`, ...), the centre
+velocities and the angular velocities (`wx_rad_per_fs`, ...), which a
+restart reads back. A Monte Carlo `output.h5` holds no velocities; a
+molecular dynamics run restarting from it draws them at
+`ExternalTemperature`, so molecular dynamics can follow a Monte Carlo
+equilibration.
 
-Molecular dynamics also restarts from an extended XYZ of the beads with
-velocities, laid out as the final coordinates: the `N` beads $B$ named
-after the component, then the `N` beads $A$ named `X`. The rod is the
-minimum image of $A$ from $B$ and must have the length $2\ell$; the
-relative velocity must be perpendicular to it. The run starts without
-box crossings and without thermostat energy. This is how a start state
-is set by hand. Monte Carlo of rigid molecules does not take an XYZ
-restart, and no run of rigid molecules takes a PDB.
+Molecular dynamics also restarts from an extended XYZ laid out as the
+final coordinates: one line per monomer, named after the component,
+with the centre, `velocities:R:3`, `orientation:R:3` (normalized when
+within $10^{-3}$ of unit length, refused otherwise) and
+`angular_velocity:R:3` (optional: zero without it; a part along the
+orientation is dropped), the columns in any order the `Properties`
+entry gives. The run starts without box crossings and without
+thermostat energy. This is how a start state is set by hand
+(`runs/lib/states.py`). Monte Carlo of patchy monomers does not take an
+XYZ restart, and no run of patchy monomers takes a PDB.
 
 ## Clusters
 
-`Sampling.Clusters` samples the molecules by their centres, in Monte
+`Sampling.Clusters` samples the monomers by their centres, in Monte
 Carlo and molecular dynamics, with every table it writes for point
-particles: two molecules are bonded when their centres lie closer than
+particles: two monomers are bonded when their centres lie closer than
 `BondCutoff` (set it to the $R_c$ of the model; `Lifetime` and
 `FractionCorrelation` only run in molecular dynamics). `PatchContacts`
 adds the trimer check: every bond classed by its bond weight
-$\phi = g_i g_j B$ and pair energy, and with `ClusterSnapshots` the geometries of the first
+$\phi = g_i g_j B$, patch angle $\max(\theta_i, \theta_j)$ and pair
+energy, and with `ClusterSnapshots` the geometries of the first
 clusters of 3 or more. The bonds are searched in the half list of the
 centres of the force pass, so `BondCutoff` (and `MonomerCutoff` when
 used) must lie within the `Cutoff`; the state-gated displacements of
 `Diffusion` follow the centres ([cluster-sampling.md](cluster-sampling.md)).
 
-## The heat current of rigid molecules
+## The heat current of patchy monomers
 
 `Sampling.ThermalConductivity` correlates the extensive heat current
 `J` (`src/md/heat_current.rs`, which holds the full derivation). Each
-molecule carries the energy $e_i = k_i + \frac12\sum_{j\ne i} U_{ij}$:
-the kinetic energy of its two beads and half of each of its pair
-energies (the PatchyLJ energy $U(r, c_i, c_j)$ has no site-site
-split). With $\mathbf x_i$ the centre of mass (COM),
-$\mathbf V_i$ its velocity and $P_{ij} = \sum_{b\in i}
-\mathbf f_b^{(ij)}\cdot\mathbf v_b$ the power of the forces of pair
-$ij$ on the beads of $i$, $\dot e_i = \frac12\sum_j (P_{ij} - P_{ji})$:
-the constraint forces ($-\lambda\mathbf D$ on $A$, $+\lambda\mathbf D$
-on $B$) do no work on their molecule, since $\mathbf D\cdot(\mathbf v_A -
-\mathbf v_B) = 0$. So
+monomer carries the energy $e_i = k_i + \frac12\sum_{j\ne i} U_{ij}$:
+its kinetic energy $k_i = m|\mathbf V_i|^2/2 + I|\boldsymbol\omega_i|^2/2$
+and half of each of its pair energies (the PatchyLJ energy $U(r, c_i,
+c_j)$ has no site-site split). With $\mathbf x_i$ the centre and
+$P_{ij} = \mathbf F\cdot\mathbf V_i + \mathbf t_i\cdot\dot{\mathbf n}_i$
+the power of pair $ij$ on monomer $i$ (the force on its centre and the
+torque on its rotation, $\boldsymbol\tau_i\cdot\boldsymbol\omega_i =
+\mathbf t_i\cdot\dot{\mathbf n}_i$), $\dot e_i = \frac12\sum_j (P_{ij} -
+P_{ji})$, so
 
 $$
 \mathbf J = \frac{d}{dt}\sum_i \mathbf x_i e_i = \sum_i (e_i - \bar e)\,
 \mathbf V_i - \frac12 \sum_{i<j} \mathbf X_{ij}\left[\mathbf F\cdot
-(\mathbf V_i + \mathbf V_j) + \mathbf t_i\cdot\dot{\mathbf e}_i -
-\mathbf t_j\cdot\dot{\mathbf e}_j\right],
+(\mathbf V_i + \mathbf V_j) + \mathbf t_i\cdot\dot{\mathbf n}_i -
+\mathbf t_j\cdot\dot{\mathbf n}_j\right],
 $$
 
-with $\mathbf X_{ij} = \mathbf x_j - \mathbf x_i$ the minimum-image COM
-separation, $\mathbf F$ the force of the pair on centre $i$ ($-\mathbf F$
-on $j$) and $\mathbf t_i$, $\mathbf t_j$ the generalized forces on the
-orientations, whose rates are $\dot{\mathbf e} = (\mathbf v_A - \mathbf
-v_B)/2\ell$: $P_{ij} = \mathbf F\cdot\mathbf V_i + \mathbf t_i\cdot
-\dot{\mathbf e}_i$, $P_{ji} = -\mathbf F\cdot\mathbf V_j + \mathbf
-t_j\cdot\dot{\mathbf e}_j$. The bead powers are the translational power
-$\mathbf F\cdot\mathbf V$ plus the torque term $\boldsymbol\tau\cdot
-\boldsymbol\omega$ of the molecular heat flux, without an angular
-velocity. One component with zero total momentum has no mass current,
-$\sum_i\mathbf V_i = 0$, so the enthalpy correction vanishes and the heat
-current is the energy current; $\bar e$ (the mean energy per molecule)
-only makes it independent of the zero of the energy when rounding
-leaves a residual momentum. A mixture (refused) would need the partial
-enthalpies and the zero-mass-flux conductivity. Point particles reduce
-to the standard form $\sum_i e_i\mathbf v_i + \frac12\sum_{i<j}
-\mathbf r_{ij}(\mathbf f_{ij}\cdot(\mathbf v_i + \mathbf v_j))$.
+with $\mathbf X_{ij} = \mathbf x_j - \mathbf x_i$ the minimum-image
+centre separation, $\mathbf F$ the force of the pair on centre $i$
+($-\mathbf F$ on $j$), $\mathbf t_i$, $\mathbf t_j$ the generalized
+forces on the orientations and $\dot{\mathbf n} = \boldsymbol\omega\times
+\mathbf n$: the molecular heat flux with its torque term. One component
+with zero total momentum has no mass current, $\sum_i\mathbf V_i = 0$, so
+the enthalpy correction vanishes and the heat current is the energy
+current; $\bar e$ (the mean energy per monomer) only makes it
+independent of the zero of the energy when rounding leaves a residual
+momentum. A mixture (refused) would need the partial enthalpies and the
+zero-mass-flux conductivity. Point particles reduce to the standard form
+$\sum_i e_i\mathbf v_i + \frac12\sum_{i<j} \mathbf r_{ij}(\mathbf
+f_{ij}\cdot(\mathbf v_i + \mathbf v_j))$.
 
 The tests check the current against the textbook Lennard-Jones one and
-by the energy-conservation identity: along a RATTLE trajectory of an
-PatchyLJ droplet the central difference of $\sum_i \mathbf x_i e_i$ over
-$\pm h$ is $\mathbf J$ to $O(h^2)$. The conductivity is $\lambda =
-\frac{1}{3Vk_BT^2}\int_0^\infty\langle\mathbf J(t)\cdot \mathbf
-J(0)\rangle dt$, the slope of $k_B\langle(G_a(t) - G_a(0))^2\rangle/(2Vk_BT^2)$
-with $G_a$ the time integral of a component, averaged over $x, y, z$.
+by the energy-conservation identity: along a trajectory of a PatchyLJ
+droplet the central difference of $\sum_i \mathbf x_i e_i$ over $\pm h$
+is $\mathbf J$ to $O(h^2)$, and without the torque term it misses. The
+conductivity is $\lambda = \frac{1}{3Vk_BT^2}\int_0^\infty\langle\mathbf
+J(t)\cdot \mathbf J(0)\rangle dt$, the slope of $k_B\langle(G_a(t) -
+G_a(0))^2\rangle/(2Vk_BT^2)$ with $G_a$ the time integral of a component,
+averaged over $x, y, z$.

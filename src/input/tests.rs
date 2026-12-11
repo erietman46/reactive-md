@@ -1,5 +1,5 @@
 use super::*;
-use crate::potentials::{ForceField, RodTail};
+use crate::potentials::{CoreTail, ForceField};
 
 /// A minimal NVT input.
 const NVT: &str = r#"{
@@ -1029,7 +1029,7 @@ fn diffusion_is_refused_with_nemd() {
 
 #[test]
 fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
-    // Point particles of a pair potential and rigid molecules take it,
+    // Point particles of a pair potential and patchy monomers take it,
     // with its defaults; NEMD does not.
     let viscosity = r#"{ "Sampling": { "Viscosity": {} } }"#;
     assert_eq!(
@@ -1040,7 +1040,7 @@ fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
             order_n_block_elements: 10
         })
     );
-    settings(&rod_with(MD, ROD_SITES, viscosity));
+    settings(&monomer_with(MD, MONOMER, viscosity));
     let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     expect_error(
         &with(&md_with(nemd), viscosity),
@@ -1049,11 +1049,13 @@ fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
 }
 
 #[test]
-fn the_transport_samplers_take_rigid_molecules() {
+fn the_transport_samplers_take_patchy_monomers() {
     // Self-diffusion, the velocity autocorrelation and the thermal
-    // conductivity of the centres of mass, with their defaults.
+    // conductivity of the centres, with their defaults.
     let transport = r#"{ "Sampling": { "Diffusion": {}, "VelocityAutocorrelation": {}, "ThermalConductivity": {} } }"#;
-    let sampling = settings(&rod_with(MD, ROD_SITES, transport)).input.sampling;
+    let sampling = settings(&monomer_with(MD, MONOMER, transport))
+        .input
+        .sampling;
     assert!(sampling.diffusion.is_some());
     assert_eq!(
         sampling.velocity_autocorrelation,
@@ -1102,109 +1104,124 @@ fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
     );
 }
 
-/// The rigid toy rod: `HalfLength` 0.25 x 3.727 A.
-const ROD_SITES: &str = r#"{ "HalfLength": 0.93175 }"#;
+/// The toy monomer with the default moment of inertia, a uniform
+/// sphere of diameter `Sigma`.
+const MONOMER: &str = "{}";
 
 /// The PatchyLJ toy D = 4, B = 3 in Angstrom and Kelvin
 /// (`PatchyLj::toy`): the bond criterion defaults to its barrier top,
 /// 0.9475 sigma.
-const ROD_POTENTIAL: &str = r#"{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {
+const PATCHY_POTENTIAL: &str = r#"{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {
     "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 } }"#;
 
-/// `base` with its component made a rigid rod of 46.0055 amu with
-/// `sites` (a JSON object) and the [`ROD_POTENTIAL`] in a box of 20 A,
+/// `base` with its component made a patchy monomer of 46.0055 amu with
+/// `monomer` (a JSON object) and the [`PATCHY_POTENTIAL`] in a box of 20 A,
 /// and the top-level keys of `extra` merged in.
-fn rod_with(base: &str, sites: &str, extra: &str) -> String {
+fn monomer_with(base: &str, monomer: &str, extra: &str) -> String {
     let component = format!(
         r#"{{ "Systems": [ {{ "BoxLengths": [20.0, 20.0, 20.0] }} ],
-            "Components": [ {{ "Mass": 46.0055, "Sites": {sites}, "ForceField": {ROD_POTENTIAL} }} ] }}"#
+            "Components": [ {{ "Mass": 46.0055, "Monomer": {monomer}, "ForceField": {PATCHY_POTENTIAL} }} ] }}"#
     );
     with(&with(base, &component), extra)
 }
 
 #[test]
-fn rigid_molecules_take_their_sites_and_split_the_mass() {
-    let s = settings(&rod_with(MD, ROD_SITES, "{}"));
-    let molecules = s.molecules.expect("rigid molecules");
+fn patchy_monomers_take_the_mass_and_the_moment_of_inertia() {
+    let s = settings(&monomer_with(MD, MONOMER, "{}"));
+    let molecules = s.molecules.expect("patchy monomers");
     assert!(s.components.is_empty(), "no point particles");
-    let model = molecules.sites;
+    let model = molecules.model;
     assert_eq!(molecules.name, "LJ");
-    // Half the Mass on each bead, 2 HalfLength apart.
-    assert_eq!(model.rod_length, 2.0 * 0.93175);
-    assert_eq!(model.bead_mass, 23.00275);
+    // The whole Mass on the one bead, and by default the moment of
+    // inertia of a uniform sphere of diameter Sigma, 0.1 m sigma^2.
+    assert_eq!(model.mass, 46.0055);
+    let sphere = 0.1 * 46.0055 * 3.727 * 3.727;
+    assert!((model.moment_of_inertia - sphere).abs() < 1e-12);
+    assert!((sphere - 63.905).abs() < 1e-3);
     assert!((molecules.potential.bond_cutoff() - 0.9475 * 3.727).abs() < 1e-12);
     assert_eq!(molecules.potential.cutoff(), 9.3175);
+    // The record fills in the default.
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
-    assert_eq!(record["Components"][0]["Sites"]["HalfLength"], 0.93175);
+    assert!(
+        (record["Components"][0]["Monomer"]["MomentOfInertia"]
+            .as_f64()
+            .unwrap()
+            - sphere)
+            .abs()
+            < 1e-12
+    );
+    // A given moment of inertia is taken as it is.
+    let s = settings(&monomer_with(MD, r#"{ "MomentOfInertia": 25.0 }"#, "{}"));
+    assert_eq!(s.molecules.unwrap().model.moment_of_inertia, 25.0);
     // Point particles have none.
     assert_eq!(settings(MD).molecules, None);
 }
 
 #[test]
-fn rigid_molecules_refuse_what_they_cannot_run_yet() {
+fn patchy_monomers_refuse_what_they_cannot_run_yet() {
     let nvt_md = MD.replace("NVE", "NVT");
-    let not = "Error Sites !!! Rigid molecules run NVT Monte Carlo or NVE and NVT molecular dynamics only, not";
+    let not = "Error Monomer !!! Patchy monomers run NVT Monte Carlo or NVE and NVT molecular dynamics only, not";
     for (text, needle) in [
         (
-            rod_with(NVT, ROD_SITES, r#"{ "Systems": [ { "Regrow": {} } ] }"#),
+            monomer_with(NVT, MONOMER, r#"{ "Systems": [ { "Regrow": {} } ] }"#),
             format!("{not} the Regrow move"),
         ),
         (
-            rod_with(
+            monomer_with(
                 NVT,
-                ROD_SITES,
+                MONOMER,
                 r#"{ "Ensemble": "NPT", "Systems": [ { "VolumeChange": { "MaximumChange": 10.0 } } ] }"#,
             ),
             format!("{not} the NPT ensemble"),
         ),
         (
-            rod_with(
+            monomer_with(
                 NVT,
-                ROD_SITES,
+                MONOMER,
                 r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [20.0, 20.0, 20.0] } ] }"#,
             ),
             format!("{not} the Gibbs ensemble"),
         ),
         (
-            rod_with(
+            monomer_with(
                 MD,
-                ROD_SITES,
+                MONOMER,
                 r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#,
             ),
             format!("{not} Nemd"),
         ),
         (
-            rod_with(&nvt_md, ROD_SITES, r#"{ "Sampling": { "Widom": {} } }"#),
+            monomer_with(&nvt_md, MONOMER, r#"{ "Sampling": { "Widom": {} } }"#),
             format!("{not} Widom insertions"),
         ),
         (
-            rod_with(MD, ROD_SITES, r#"{ "Sampling": { "Radial": {} } }"#),
+            monomer_with(MD, MONOMER, r#"{ "Sampling": { "Radial": {} } }"#),
             format!("{not} the Radial samplers"),
         ),
         (
-            rod_with(MD, ROD_SITES, r#"{ "TailCorrections": true }"#),
+            monomer_with(MD, MONOMER, r#"{ "TailCorrections": true }"#),
             format!("{not} TailCorrections"),
         ),
         (
-            rod_with(MD, ROD_SITES, r#"{ "RestartFile": "coordold.pdb" }"#),
+            monomer_with(MD, MONOMER, r#"{ "RestartFile": "coordold.pdb" }"#),
             format!("{not} a PDB RestartFile"),
         ),
         (
-            rod_with(NVT, ROD_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
-            "Error RestartFile !!! Monte Carlo of rigid molecules restarts from an output.h5"
+            monomer_with(NVT, MONOMER, r#"{ "RestartFile": "coordold.xyz" }"#),
+            "Error RestartFile !!! Monte Carlo of patchy monomers restarts from an output.h5"
                 .to_string(),
         ),
         (
-            rod_with(
+            monomer_with(
                 MD,
-                ROD_SITES,
+                MONOMER,
                 r#"{ "Components": [ {}, { "Name": "Ar", "CreateNumberOfMolecules": 10 } ] }"#,
             ),
-            "Error Sites !!! Rigid molecules need a single component".to_string(),
+            "Error Monomer !!! Patchy monomers need a single component".to_string(),
         ),
         (
-            rod_with(MD, r#"{ "HalfLength": 0.0 }"#, "{}"),
-            "Error Sites.HalfLength !!! Must be positive".to_string(),
+            monomer_with(MD, r#"{ "MomentOfInertia": 0.0 }"#, "{}"),
+            "Error Monomer.MomentOfInertia !!! Must be positive".to_string(),
         ),
     ] {
         expect_error(&text, &needle);
@@ -1212,10 +1229,10 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
 }
 
 #[test]
-fn rigid_molecules_run_monte_carlo_with_their_moves() {
+fn patchy_monomers_run_monte_carlo_with_their_moves() {
     let moves = r#"{ "Systems": [ { "Rotation": { "MaximumAngle": 0.3 },
         "Reorientation": { "Probability": 0.25 }, "AVBMC": { "InProbability": 0.5 } } ] }"#;
-    let s = settings(&rod_with(NVT, ROD_SITES, moves));
+    let s = settings(&monomer_with(NVT, MONOMER, moves));
     assert!(s.molecules.is_some());
     let system = &s.input.systems[0];
     assert_eq!(system.translation.unwrap().maximum_displacement, 0.5);
@@ -1233,26 +1250,23 @@ fn rigid_molecules_run_monte_carlo_with_their_moves() {
 }
 
 #[test]
-fn the_moves_of_rigid_molecules_are_checked() {
-    let mc = |system: &str| rod_with(NVT, ROD_SITES, &format!(r#"{{ "Systems": [ {system} ] }}"#));
+fn the_moves_of_patchy_monomers_are_checked() {
+    let mc =
+        |system: &str| monomer_with(NVT, MONOMER, &format!(r#"{{ "Systems": [ {system} ] }}"#));
     for (text, needle) in [
         (
             with(
                 NVT,
                 r#"{ "Systems": [ { "Rotation": { "MaximumAngle": 0.3 } } ] }"#,
             ),
-            "Error Rotation !!! Needs rigid molecules (Sites)",
+            "Error Rotation !!! Needs patchy monomers (Monomer)",
         ),
         (
             with(NVT, r#"{ "Systems": [ { "AVBMC": {} } ] }"#),
-            "Error AVBMC !!! Needs rigid molecules (Sites)",
+            "Error AVBMC !!! Needs patchy monomers (Monomer)",
         ),
         (
-            rod_with(
-                MD,
-                ROD_SITES,
-                r#"{ "Systems": [ { "Reorientation": {} } ] }"#,
-            ),
+            monomer_with(MD, MONOMER, r#"{ "Systems": [ { "Reorientation": {} } ] }"#),
             "Error Reorientation !!! Molecular dynamics runs no trial moves",
         ),
         (
@@ -1285,18 +1299,18 @@ fn the_moves_of_rigid_molecules_are_checked() {
 }
 
 #[test]
-fn rigid_molecules_need_a_valid_rod_potential() {
+fn patchy_monomers_need_a_valid_patchy_potential() {
     let patchy = |parameters: &str| {
-        rod_with(
+        monomer_with(
             MD,
-            ROD_SITES,
+            MONOMER,
             &format!(r#"{{ "Components": [ {{ "ForceField": {parameters} }} ] }}"#),
         )
     };
     for (text, needle) in [
         (
             patchy(r#"{ "Potential": "LennardJones" }"#),
-            "Error ForceField !!! Rigid molecules (Sites) need the PatchyLJ potential, not LennardJones",
+            "Error ForceField !!! Patchy monomers (Monomer) need the PatchyLJ potential, not LennardJones",
         ),
         (patchy(r#"{ "Parameters": { "Sigma": null } }"#), "Sigma"),
         (
@@ -1322,13 +1336,13 @@ fn rigid_molecules_need_a_valid_rod_potential() {
     expect_error(
         &with(
             MD,
-            &format!(r#"{{ "Components": [ {{ "ForceField": {ROD_POTENTIAL} }} ] }}"#),
+            &format!(r#"{{ "Components": [ {{ "ForceField": {PATCHY_POTENTIAL} }} ] }}"#),
         ),
-        "Error ForceField !!! PatchyLJ is the pair potential of rigid molecules: its component needs Sites",
+        "Error ForceField !!! PatchyLJ is the pair potential of patchy monomers: its component needs Monomer",
     );
     // The tail is recorded, its default filled in.
     let s = settings(&patchy(r#"{ "Tail": "Truncated" }"#));
-    assert_eq!(s.molecules.unwrap().potential.tail(), RodTail::Truncated);
+    assert_eq!(s.molecules.unwrap().potential.tail(), CoreTail::Truncated);
     let record: serde_json::Value =
         serde_json::from_str(&settings(&patchy("{}")).input.record(1)).unwrap();
     assert_eq!(
@@ -1403,11 +1417,11 @@ fn clusters_are_checked() {
         ),
         (
             r#"{ "PatchContacts": true }"#,
-            "Error Clusters.PatchContacts !!! Needs rigid molecules (Sites)",
+            "Error Clusters.PatchContacts !!! Needs patchy monomers (Monomer)",
         ),
         (
             r#"{ "BondEnergy": -1000.0 }"#,
-            "Error Clusters.BondEnergy !!! Needs rigid molecules (Sites)",
+            "Error Clusters.BondEnergy !!! Needs patchy monomers (Monomer)",
         ),
     ] {
         expect_error(&with_clusters(NVT, clusters), needle);
@@ -1451,17 +1465,17 @@ fn clusters_are_checked() {
 }
 
 #[test]
-fn rigid_molecules_sample_clusters_within_the_reach_of_the_core_list() {
+fn patchy_monomers_sample_clusters_within_the_reach_of_the_core_list() {
     let nvt_md = MD.replace("NVE", "NVT");
     let every_table = r#"{ "Sampling": { "Clusters":
         { "Lifetime": true, "Diffusion": true, "FractionCorrelation": true } } }"#;
     for base in [MD, &nvt_md] {
-        let s = settings(&rod_with(base, ROD_SITES, every_table));
+        let s = settings(&monomer_with(base, MONOMER, every_table));
         assert!(s.molecules.is_some());
         assert!(s.input.sampling.clusters.unwrap().time_correlations());
     }
     // The bonds are searched in the neighbor list of the cores, which
-    // reaches the cut-off 9.3175 A of the rod potential.
+    // reaches the cut-off 9.3175 A of the PatchyLJ potential.
     for (clusters, needle) in [
         (
             r#"{ "BondCutoff": 9.5 }"#,
@@ -1473,6 +1487,6 @@ fn rigid_molecules_sample_clusters_within_the_reach_of_the_core_list() {
         ),
     ] {
         let sampling = format!(r#"{{ "Sampling": {{ "Clusters": {clusters} }} }}"#);
-        expect_error(&rod_with(MD, ROD_SITES, &sampling), needle);
+        expect_error(&monomer_with(MD, MONOMER, &sampling), needle);
     }
 }

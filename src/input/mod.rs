@@ -20,7 +20,7 @@ pub use enums::{
 pub use forcefield::{ForceFieldInput, Parameters};
 
 use crate::io::coords::FileFormat;
-use crate::md::SiteModel;
+use crate::md::MonomerModel;
 use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
 use crate::potentials::{ForceField, PatchyLj};
@@ -338,14 +338,14 @@ pub struct SamplingInput {
     pub density_histogram: Option<FrequencyInput>,
     /// The mean squared displacements of self-diffusion and of the
     /// Onsager coefficients of box 1 with the order-n algorithm (the
-    /// `diffusion` table); molecular dynamics without `Nemd` only. Rigid
-    /// molecules: their centres of mass.
+    /// `diffusion` table); molecular dynamics without `Nemd` only. Patchy
+    /// monomers: their centres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffusion: Option<OrderNInput>,
     /// The velocity autocorrelation of box 1 and its Green-Kubo
     /// self-diffusion coefficient (the `velocity_autocorrelation`
-    /// table); molecular dynamics without `Nemd` only. Rigid molecules:
-    /// their centre-of-mass velocities.
+    /// table); molecular dynamics without `Nemd` only. Patchy monomers:
+    /// their centre velocities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub velocity_autocorrelation: Option<VelocityAutocorrelationInput>,
     /// The shear viscosity of box 1 from the Helfand moments of the
@@ -361,19 +361,20 @@ pub struct SamplingInput {
     /// pairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thermal_conductivity: Option<OrderNInput>,
-    /// The full pressure tensor of the rigid rods of box 1, every
-    /// `Frequency` time steps, split into its kinetic (beads and COM),
-    /// Lennard-Jones (core), patch (bond), constraint and molecular
-    /// virial terms (the `stress_tensor` table, 9 components each, in
-    /// Pa): the time series of roadmap tasks 10 and 11 (Green-Kubo).
-    /// Molecular dynamics of rigid molecules only.
+    /// The full pressure tensor of the patchy monomers of box 1, every
+    /// `Frequency` time steps, split into its kinetic (centres),
+    /// Lennard-Jones (core), patch (bond) and molecular virial terms (the
+    /// `stress_tensor` table, 9 components each, in Pa): the time series
+    /// of roadmap tasks 10 and 11 (Green-Kubo). Molecular dynamics of
+    /// monomers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stress_tensor: Option<FrequencyInput>,
-    /// The conservation checks of the NVE validation of the rigid rods of
-    /// box 1, every `Frequency` time steps: the total momentum, the
-    /// angular momentum about the centre of mass (unwrapped), and the
-    /// largest rod-length and rod-velocity residuals (the `conservation`
-    /// table; roadmap task 7). Molecular dynamics of rigid molecules only.
+    /// The conservation checks of the NVE validation of the patchy
+    /// monomers of box 1, every `Frequency` time steps: the total
+    /// momentum, the total angular momentum (orbital about the centre of
+    /// mass, unwrapped, plus the rotations `I w`) and the largest deviation of an
+    /// orientation from unit length (the `conservation` table; roadmap
+    /// task 7). Molecular dynamics of monomers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conservation: Option<FrequencyInput>,
     /// The bonded clusters of every box (the `clusters` and
@@ -420,7 +421,7 @@ pub struct ClustersInput {
     /// criterion, the barrier top `r_top`.
     #[serde(default = "default_bond_cutoff")]
     pub bond_cutoff: f64,
-    /// Rigid molecules: the chemical bond criterion. A pair within
+    /// Patchy monomers: the chemical bond criterion. A pair within
     /// `BondCutoff` is bonded only when its pair energy (Kelvin) lies
     /// below this, so that loose contacts on the attractive shelf of the
     /// axis profile, or misaligned cores pressed together, are no bonds.
@@ -445,9 +446,9 @@ pub struct ClustersInput {
     /// (Angstrom) is a stable monomer. Default 1.2 `BondCutoff`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monomer_cutoff: Option<f64>,
-    /// Rigid molecules: class every bond of box 1 by its patch distance
+    /// Patchy monomers: class every bond of box 1 by its patch angle
     /// and pair energy (the trimer check: the `cluster_contacts`,
-    /// `cluster_chemical_bonds`, `cluster_patch_distances` and
+    /// `cluster_chemical_bonds`, `cluster_patch_angles` and
     /// `cluster_bond_energies` tables). Default false.
     #[serde(default)]
     pub patch_contacts: bool,
@@ -830,22 +831,21 @@ pub struct SystemInput {
     /// the `VolumeChange` of this box). Default 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub external_pressure: f64,
-    /// The translation of a random particle (rigid molecule: core and
-    /// patch together) by up to `MaximumDisplacement` per axis
+    /// The translation of a random particle (patchy monomer: its
+    /// centre, the patch along) by up to `MaximumDisplacement` per axis
     /// (MonteCarlo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<TranslationInput>,
-    /// The rotation of a random rigid molecule about a random lab axis
-    /// through its centre of mass by up to `MaximumAngle` (MonteCarlo,
-    /// `Sites` only).
+    /// The rotation of the patch of a random monomer about a random lab
+    /// axis by up to `MaximumAngle` (MonteCarlo, `Monomer` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<RotationInput>,
-    /// A random rigid molecule given a uniformly random orientation about
-    /// its centre of mass (MonteCarlo, `Sites` only).
+    /// A random monomer given a uniformly random patch orientation
+    /// (MonteCarlo, `Monomer` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reorientation: Option<WeightInput>,
-    /// The aggregation-volume-bias moves of rigid molecules, which make
-    /// and break a dimer bond in one step (MonteCarlo, `Sites` only).
+    /// The aggregation-volume-bias moves of patchy monomers, which make
+    /// and break a dimer bond in one step (MonteCarlo, `Monomer` only).
     #[serde(default, rename = "AVBMC", skip_serializing_if = "Option::is_none")]
     pub avbmc: Option<AvbmcInput>,
     /// The regrow: a random particle moved to a uniformly random
@@ -865,7 +865,7 @@ pub struct SystemInput {
 }
 
 impl SystemInput {
-    /// The key of the first move of rigid molecules in this box, if any.
+    /// The key of the first move of patchy monomers in this box, if any.
     fn molecule_move(&self) -> Option<&'static str> {
         [
             ("Rotation", self.rotation.is_some()),
@@ -898,7 +898,7 @@ pub struct TranslationInput {
     pub maximum_displacement: f64,
 }
 
-/// The rotation of a rigid molecule about a lab axis.
+/// The rotation of the patch of a monomer about a lab axis.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct RotationInput {
@@ -913,8 +913,8 @@ pub struct RotationInput {
 }
 
 /// The aggregation-volume-bias moves (AVBMC-2, Chen and Siepmann) of the
-/// rigid molecules: a molecule moved into the bonded region of a random
-/// target (the core within `BondedRadius` of the target's core, the
+/// patchy monomers: a monomer moved into the bonded region of a random
+/// target (the centre within `BondedRadius` of the target's centre, the
 /// direction and the orientation biased towards facing patches), or out
 /// of it to a uniform place in the rest of the box. The bias probability
 /// of Chen and Siepmann is `InProbability / (InProbability +
@@ -941,7 +941,7 @@ pub struct AvbmcInput {
 }
 
 impl AvbmcInput {
-    /// The radius `R_in` in Angstrom with the rod `potential`:
+    /// The radius `R_in` in Angstrom with the PatchyLJ `potential`:
     /// `BondedRadius`, or the bond criterion of the model.
     pub fn bonded_radius(&self, potential: &PatchyLj) -> f64 {
         self.bonded_radius.unwrap_or(potential.bond_cutoff())
@@ -986,51 +986,63 @@ pub struct ComponentInput {
     /// sigma 1 A and cut-off 2.5 A.
     #[serde(default)]
     pub force_field: ForceFieldInput,
-    /// Rigid two-bead rods (NVT Monte Carlo or molecular dynamics with
-    /// the PatchyLJ potential only): beads `A` and `B` of `Mass/2`
-    /// each, `2 HalfLength` apart. Absent: point particles.
+    /// Patchy monomers (NVT Monte Carlo or molecular dynamics with the
+    /// PatchyLJ potential only): one Lennard-Jones sphere with one
+    /// angular patch each, a centre and a patch direction, `{}` for the
+    /// default moment of inertia. Absent: point particles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sites: Option<SitesInput>,
+    pub monomer: Option<MonomerInput>,
 }
 
 impl ComponentInput {
     /// The cut-off radius in Angstrom of the pair potential: of the
-    /// cores of rigid molecules (`Sites`), else of the particles.
+    /// centres of patchy monomers (`Monomer`), else of the particles.
     ///
     /// # Errors
     ///
-    /// The errors of [`ForceFieldInput::to_rod`] and
+    /// The errors of [`ForceFieldInput::to_patchy_lj`] and
     /// [`ForceFieldInput::to_force_field`].
     fn cutoff(&self) -> Result<f64, String> {
-        match self.sites {
-            Some(_) => self.force_field.to_rod().map(|rod| rod.cutoff()),
+        match self.monomer {
+            Some(_) => self.force_field.to_patchy_lj().map(|p| p.cutoff()),
             None => self.force_field.to_force_field().map(|ff| ff.cutoff()),
         }
     }
 }
 
-/// The two beads of a rigid rod: `A` and `B`, each of half the `Mass` of
-/// the component, `2 HalfLength` apart, held by RATTLE
-/// (`crate::md::rattle`). The Lennard-Jones centre is their midpoint (the
-/// centre of mass); the patch points from it towards `A`. The half length only changes the dynamics (the moment of inertia `m
-/// l^2`), not the equilibrium distribution.
-#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
+/// A patchy monomer: one spherical bead of the component's `Mass` whose
+/// centre carries the Lennard-Jones core and whose unit orientation
+/// vector `n` the patch (`crate::md::molecules`). It translates and
+/// turns as a linear rotor, `n` on the unit sphere with five degrees of
+/// freedom per monomer (`crate::md::integrator`); the moment of inertia
+/// only changes the dynamics, not the equilibrium distribution.
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
-pub struct SitesInput {
-    /// The half rod length `l` in Angstrom (the toys: 0.25 sigma = 0.93175 A).
-    pub half_length: f64,
+pub struct MonomerInput {
+    /// The moment of inertia `I` in amu Angstrom^2 about every axis
+    /// through the centre perpendicular to the patch axis. Default: a uniform sphere of diameter `Sigma`
+    /// of the PatchyLJ core, `I = 0.1 Mass Sigma^2` (the toys: 63.905
+    /// amu A^2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment_of_inertia: Option<f64>,
 }
 
-impl SitesInput {
-    /// The rod of a molecule of `mass` amu.
+impl MonomerInput {
+    /// The monomer of `mass` amu with the core diameter `sigma`
+    /// Angstrom.
     ///
     /// # Errors
     ///
-    /// `Error Sites.HalfLength !!! ...` for a half length that is not
-    /// positive.
-    pub fn site_model(&self, mass: f64) -> Result<SiteModel, String> {
-        positive("Sites.HalfLength", self.half_length)?;
-        Ok(SiteModel::rod(mass, self.half_length))
+    /// `Error Monomer.MomentOfInertia !!! ...` for a moment of inertia
+    /// that is not positive.
+    pub fn monomer_model(&self, mass: f64, sigma: f64) -> Result<MonomerModel, String> {
+        match self.moment_of_inertia {
+            Some(inertia) => {
+                positive("Monomer.MomentOfInertia", inertia)?;
+                Ok(MonomerModel::new(mass, inertia))
+            }
+            None => Ok(MonomerModel::sphere(mass, sigma)),
+        }
     }
 }
 
@@ -1177,7 +1189,7 @@ impl SimulationInput {
         if self.number_of_cycles < 100 {
             return Err("Error NumberOfCycles !!! At least 100 cycles".to_string());
         }
-        self.validate_sites()?;
+        self.validate_monomers()?;
         self.validate_dynamics()?;
         if let Some(skin) = self.neighbor_list.skin {
             positive("NeighborList.Skin", skin)?;
@@ -1375,23 +1387,23 @@ impl SimulationInput {
         Ok(())
     }
 
-    /// Whether the components are rigid two-site molecules (`Sites`).
-    pub fn has_sites(&self) -> bool {
-        self.components.iter().any(|c| c.sites.is_some())
+    /// Whether the components are patchy monomers (`Monomer`).
+    pub fn has_monomers(&self) -> bool {
+        self.components.iter().any(|c| c.monomer.is_some())
     }
 
-    /// Check the `Sites` of the components: rigid molecules run NVT
+    /// Check the `Monomer` of the components: patchy monomers run NVT
     /// Monte Carlo or NVE and NVT molecular dynamics of a single component
     /// with the PatchyLJ potential, without the parts of the run that move
     /// or count point particles only, and restart from the `output.h5` of
-    /// a molecular run or, in molecular dynamics, an extended XYZ of its
-    /// sites (a PDB holds no bonds or velocities). The moves of rigid
-    /// molecules need them. `Sampling.Clusters` reads the cores, so it
+    /// a monomer run or, in molecular dynamics, an extended XYZ of its
+    /// monomers (a PDB holds no orientations or velocities). The moves of
+    /// monomers need them. `Sampling.Clusters` reads the centres, so it
     /// runs, its cut-offs checked as for the point particles against the
-    /// cut-off of the rod potential: the reach of the neighbor list of
-    /// the cores.
-    fn validate_sites(&self) -> Result<(), String> {
-        if !self.has_sites() {
+    /// cut-off of the PatchyLJ potential: the reach of the neighbor list
+    /// of the centres.
+    fn validate_monomers(&self) -> Result<(), String> {
+        if !self.has_monomers() {
             if self
                 .sampling
                 .clusters
@@ -1399,7 +1411,7 @@ impl SimulationInput {
                 .is_some_and(|c| c.patch_contacts)
             {
                 return Err(
-                    "Error Clusters.PatchContacts !!! Needs rigid molecules (Sites): point particles have no patches"
+                    "Error Clusters.PatchContacts !!! Needs patchy monomers (Monomer): point particles have no patches"
                         .to_string(),
                 );
             }
@@ -1410,12 +1422,12 @@ impl SimulationInput {
                 .is_some_and(|c| c.bond_energy.is_some())
             {
                 return Err(
-                    "Error Clusters.BondEnergy !!! Needs rigid molecules (Sites): the criterion reads the PatchyLJ pair energy"
+                    "Error Clusters.BondEnergy !!! Needs patchy monomers (Monomer): the criterion reads the PatchyLJ pair energy"
                         .to_string(),
                 );
             }
             return match self.systems.iter().find_map(SystemInput::molecule_move) {
-                Some(key) => Err(format!("Error {key} !!! Needs rigid molecules (Sites)")),
+                Some(key) => Err(format!("Error {key} !!! Needs patchy monomers (Monomer)")),
                 None => Ok(()),
             };
         }
@@ -1431,7 +1443,7 @@ impl SimulationInput {
         });
         if let Some(file) = xyz_restart {
             return Err(format!(
-                "Error RestartFile !!! Monte Carlo of rigid molecules restarts from an output.h5, not the extended XYZ '{file}' (molecular dynamics only)"
+                "Error RestartFile !!! Monte Carlo of patchy monomers restarts from an output.h5, not the extended XYZ '{file}' (molecular dynamics only)"
             ));
         }
         let unsupported = if matches!(self.ensemble, EnsembleKind::Npt | EnsembleKind::Gibbs) {
@@ -1453,16 +1465,16 @@ impl SimulationInput {
         };
         if let Some(what) = unsupported {
             return Err(format!(
-                "Error Sites !!! Rigid molecules run NVT Monte Carlo or NVE and NVT molecular dynamics only, not {what}"
+                "Error Monomer !!! Patchy monomers run NVT Monte Carlo or NVE and NVT molecular dynamics only, not {what}"
             ));
         }
         if self.components.len() > 1 {
-            return Err("Error Sites !!! Rigid molecules need a single component".to_string());
+            return Err("Error Monomer !!! Patchy monomers need a single component".to_string());
         }
         for comp in &self.components {
-            if let Some(sites) = comp.sites {
-                sites.site_model(comp.mass)?;
-                comp.force_field.to_rod()?;
+            if let Some(monomer) = comp.monomer {
+                let potential = comp.force_field.to_patchy_lj()?;
+                monomer.monomer_model(comp.mass, potential.sigma())?;
             }
         }
         Ok(())
@@ -1577,15 +1589,15 @@ impl SimulationInput {
             }
         }
         self.validate_transport()?;
-        if sampling.stress_tensor.is_some() && !(self.is_md() && self.has_sites()) {
+        if sampling.stress_tensor.is_some() && !(self.is_md() && self.has_monomers()) {
             return Err(
-                "Error StressTensor !!! Needs molecular dynamics of rigid molecules (Sites)"
+                "Error StressTensor !!! Needs molecular dynamics of patchy monomers (Monomer)"
                     .to_string(),
             );
         }
-        if sampling.conservation.is_some() && !(self.is_md() && self.has_sites()) {
+        if sampling.conservation.is_some() && !(self.is_md() && self.has_monomers()) {
             return Err(
-                "Error Conservation !!! Needs molecular dynamics of rigid molecules (Sites)"
+                "Error Conservation !!! Needs molecular dynamics of patchy monomers (Monomer)"
                     .to_string(),
             );
         }
@@ -1845,13 +1857,18 @@ impl SimulationInput {
         let mut components = Vec::new();
         let mut molecules = None;
         for comp in &mut input.components {
-            if let Some(sites) = comp.sites {
-                let potential = comp.force_field.to_rod()?;
-                // The record names the tail the run uses.
+            if let Some(monomer) = comp.monomer {
+                let potential = comp.force_field.to_patchy_lj()?;
+                let model = monomer.monomer_model(comp.mass, potential.sigma())?;
+                // The record names the tail and the moment of inertia the
+                // run uses.
                 comp.force_field.tail = Some(potential.tail());
+                comp.monomer = Some(MonomerInput {
+                    moment_of_inertia: Some(model.moment_of_inertia),
+                });
                 molecules = Some(Molecules {
                     name: comp.name.clone(),
-                    sites: sites.site_model(comp.mass)?,
+                    model,
                     potential,
                 });
                 continue;
@@ -1882,15 +1899,15 @@ impl SimulationInput {
     }
 }
 
-/// The rigid molecules of a run (the component with `Sites`): their
-/// name, their two sites and their pair potential.
+/// The patchy monomers of a run (the component with `Monomer`): their
+/// name, their mechanics and their pair potential.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Molecules {
     /// The component name.
     pub name: String,
-    /// The bead masses and the rod length.
-    pub sites: SiteModel,
-    /// The pair potential of the rods (PatchyLJ).
+    /// The mass and the moment of inertia of a monomer.
+    pub model: MonomerModel,
+    /// The pair potential of the monomers (PatchyLJ).
     pub potential: PatchyLj,
 }
 
@@ -1901,9 +1918,9 @@ pub struct Settings {
     /// filled in.
     pub input: SimulationInput,
     /// The components of point particles, force fields built (none in a
-    /// run of rigid molecules).
+    /// run of patchy monomers).
     pub components: Vec<Component>,
-    /// The rigid molecules (`Sites`), which run on their own path
+    /// The patchy monomers (`Monomer`), which run on their own path
     /// (`crate::simulation::molecular`); `None`: point particles.
     pub molecules: Option<Molecules>,
 }

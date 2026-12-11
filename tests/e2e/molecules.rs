@@ -1,18 +1,18 @@
-//! Runs of rigid molecules (`Sites` with the `PatchyLJ` potential): the
-//! rod example in NVE and NVT, its files and its restart.
+//! Runs of patchy monomers (`Monomer` with the `PatchyLJ` potential): the
+//! monomer example in NVE and NVT, its files and its restart.
 
 use super::*;
 
-/// The rod example (256 PatchyLJ rods at rho* = 0.4) with `patch`
-/// merged in.
-fn rods(patch: &Value) -> Value {
+/// The monomer example (256 PatchyLJ monomers at rho* = 0.4) with
+/// `patch` merged in.
+fn monomers(patch: &Value) -> Value {
     example("md-nve-patchylj-toy.json", patch)
 }
 
 /// The NVT run of the example over `cycles` production cycles of 1 fs
 /// without equilibration (time constant 50 fs).
 fn nvt(cycles: usize) -> Value {
-    rods(&json!({ "Ensemble": "NVT", "RandomSeed": 5,
+    monomers(&json!({ "Ensemble": "NVT", "RandomSeed": 5,
         "NumberOfCycles": cycles, "NumberOfEquilibrationCycles": 0,
         "MolecularDynamics": { "TimeStep": 1.0, "EquilibrationThermostat": null,
             "Thermostat": { "TimeConstant": 50.0 } },
@@ -34,11 +34,45 @@ fn final_sites(r: &Run) -> Vec<(String, [f64; 3])> {
         .collect()
 }
 
+/// The vector column `column` (e.g. `orientation`) of every line of the
+/// final coordinates, found by the `Properties` of the comment line.
+fn final_column(r: &Run, column: &str) -> Vec<[f64; 3]> {
+    let text = std::fs::read_to_string(r.dir.join("coordnew.xyz")).unwrap();
+    let comment = text.lines().nth(1).unwrap();
+    let properties = comment
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("Properties="))
+        .unwrap_or_else(|| panic!("no Properties in {comment}"));
+    let fields: Vec<&str> = properties.split(':').collect();
+    let mut at = 0;
+    let mut start = None;
+    for field in fields.chunks(3) {
+        let width: usize = field[2].parse().unwrap();
+        if field[0] == column {
+            start = Some(at);
+        }
+        at += width;
+    }
+    let start = start.unwrap_or_else(|| panic!("no {column} in {properties}"));
+    text.lines()
+        .skip(2)
+        .map(|l| {
+            let cells: Vec<f64> = l
+                .split_whitespace()
+                .skip(1)
+                .map(|x| x.parse().unwrap())
+                .collect();
+            // `start` counts the species column, which `skip(1)` dropped.
+            std::array::from_fn(|k| cells[start - 1 + k])
+        })
+        .collect()
+}
+
 #[test]
-fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
+fn patchy_monomers_run_nve_and_write_their_centres_and_orientations() {
     let r = run(
         "molecules_nve",
-        &rods(
+        &monomers(
             &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100,
             "RandomSeed": 3, "Output": { "Trajectory": { "Frequency": 100 } } }),
         ),
@@ -56,37 +90,32 @@ fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
         assert!((h - conserved[0]).abs() < 0.05, "{h} vs {}", conserved[0]);
         assert!((h - e - (conserved[0] - total[0])).abs() <= 2.0e-6);
     }
-    // Both pressures, both temperatures.
+    // The pressure, both temperatures; no site pressure.
     let (header, _) = r.csv("samples.production.csv");
     for name in [
         "pressure_box1_Pa",
-        "site_pressure_box1_Pa",
         "translational_temperature_box1_K",
         "rotational_temperature_box1_K",
     ] {
         assert!(header.iter().any(|h| h == name), "{header:?}");
     }
+    assert!(!header.iter().any(|h| h.contains("site")), "{header:?}");
     let averages = r.column("averages.production.csv", "temperature_K");
     assert!(averages[0] > 200.0 && averages[0] < 500.0, "{averages:?}");
-    // Two beads per molecule: the beads B (N), then the beads A (X), each
-    // A the rod length 2 l = 0.5 sigma from its B (minimum image).
+    // One line per monomer: its centre, velocity, unit orientation and
+    // angular velocity perpendicular to it.
     let sites = final_sites(&r);
-    assert_eq!(sites.len(), 512);
-    let length = 32.118_312;
-    for i in 0..256 {
-        let ((b_name, b), (a_name, a)) = (&sites[i], &sites[256 + i]);
-        assert_eq!((b_name.as_str(), a_name.as_str()), ("N", "X"));
-        let d2: f64 = (0..3)
-            .map(|k| {
-                let d = a[k] - b[k];
-                (d - length * (d / length).round()).powi(2)
-            })
-            .sum();
-        assert!(
-            (d2.sqrt() - 1.8635).abs() < 1e-5,
-            "molecule {i}: {}",
-            d2.sqrt()
-        );
+    assert_eq!(sites.len(), 256);
+    assert!(sites.iter().all(|(name, _)| name == "N"));
+    let orientations = final_column(&r, "orientation");
+    let angular = final_column(&r, "angular_velocity");
+    assert_eq!(final_column(&r, "velocities").len(), 256);
+    for (n, w) in orientations.iter().zip(&angular) {
+        let norm = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-5, "|n| = {norm}");
+        let along: f64 = (0..3).map(|k| n[k] * w[k]).sum();
+        let speed = w.iter().map(|x| x * x).sum::<f64>().sqrt();
+        assert!(along.abs() < 1e-5 * speed.max(1e-6), "w . n = {along}");
     }
     assert_eq!(
         r.frames("traject.xyz"),
@@ -94,15 +123,19 @@ fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
         "cycle 100 of the equilibration, 100 and 200 of the production"
     );
     let text = std::fs::read_to_string(r.dir.join("traject.xyz")).unwrap();
-    assert_eq!(text.lines().next().unwrap().trim(), "512");
-    // The final state of output.h5 holds the cores and the bonds.
+    assert_eq!(text.lines().next().unwrap().trim(), "256");
+    assert!(text.lines().nth(1).unwrap().contains("orientation:R:3"));
+    // The final state of output.h5 holds the centres, the orientations
+    // and the angular velocities.
     let h5 = r.h5();
-    let bonds = h5
-        .dataset("final_state/box1/bond_x_A")
-        .unwrap()
-        .read_f64()
-        .unwrap();
-    assert_eq!(bonds.len(), 256);
+    for name in ["orientation_x", "wx_rad_per_fs", "vx_A_per_fs"] {
+        let column = h5
+            .dataset(&format!("final_state/box1/{name}"))
+            .unwrap()
+            .read_f64()
+            .unwrap();
+        assert_eq!(column.len(), 256, "{name}");
+    }
     let names = h5
         .dataset("final_state/box1/name")
         .unwrap()
@@ -112,7 +145,7 @@ fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
 }
 
 #[test]
-fn rigid_molecules_sample_the_viscosity_of_their_molecular_pressure() {
+fn patchy_monomers_sample_the_viscosity_of_their_molecular_pressure() {
     // A short NVT run with the viscosity every 2 steps of 1 fs: the
     // table of each stage, its lags (2 fs to 200 fs and 400 fs) and a
     // Helfand moment that grows with the lag, a positive running
@@ -147,8 +180,8 @@ fn rigid_molecules_sample_the_viscosity_of_their_molecular_pressure() {
 #[test]
 fn a_chained_molecular_run_continues_one_long_run() {
     // NVT: 200 time steps in one run, or 100 and 100 more from its
-    // output.h5. The restart carries the cores with their images, the
-    // bonds, the site velocities, the random stream and the energy the
+    // output.h5. The restart carries the centres with their images, the
+    // orientations, the velocities, the random stream and the energy the
     // thermostat removed: the second part ends at the long run's final
     // coordinates up to rounding (the list is rebuilt at the restart)
     // and continues its conserved energy.
@@ -189,12 +222,12 @@ fn a_chained_molecular_run_continues_one_long_run() {
 }
 
 #[test]
-fn rigid_molecules_start_from_their_final_coordinates() {
-    // NVE: 100 time steps, then a run from its coordnew.xyz (the cores,
-    // the patches and their velocities). The second run starts where the
+fn patchy_monomers_start_from_their_final_coordinates() {
+    // NVE: 100 time steps, then a run from its coordnew.xyz (the centres,
+    // the orientations and their velocities). The second run starts where the
     // first ended: the same total energy up to the printed digits.
     let nve = |cycles: usize| {
-        rods(
+        monomers(
             &json!({ "RandomSeed": 4, "NumberOfCycles": cycles, "NumberOfEquilibrationCycles": 0,
             "MolecularDynamics": { "TimeStep": 0.5, "EquilibrationThermostat": null },
             "Output": { "Trajectory": null, "ProductionSamples": { "Frequency": 1 } } }),
@@ -207,9 +240,9 @@ fn rigid_molecules_start_from_their_final_coordinates() {
     merge(&mut second, &json!({ "RestartFile": "start.xyz" }));
     let second = run_in(dir, &second);
     assert!(
-        second
-            .stdout
-            .contains("The molecules start from the sites and velocities of start.xyz"),
+        second.stdout.contains(
+            "The monomers start from the centres, orientations and velocities of start.xyz"
+        ),
         "{}",
         second.stdout
     );
@@ -219,8 +252,8 @@ fn rigid_molecules_start_from_their_final_coordinates() {
 }
 
 #[test]
-fn rigid_molecules_refuse_a_restart_without_bonds() {
-    // The output.h5 of argon (point particles) holds no bond vectors.
+fn patchy_monomers_refuse_a_restart_without_orientations() {
+    // The output.h5 of argon (point particles) holds no orientations.
     let argon = run(
         "molecules_from_argon",
         &input(
@@ -232,14 +265,16 @@ fn rigid_molecules_refuse_a_restart_without_bonds() {
     );
     let dir = workdir("molecules_from_argon_restart");
     std::fs::copy(argon.dir.join("output.h5"), dir.join("old.h5")).unwrap();
-    let molecules = rods(&json!({ "RestartFile": "old.h5", "NumberOfCycles": 100,
+    let molecules = monomers(&json!({ "RestartFile": "old.h5", "NumberOfCycles": 100,
         "NumberOfEquilibrationCycles": 0, "Components": [ { "Name": "Ar" } ] }));
     std::fs::write(dir.join("input.json"), molecules.to_string()).unwrap();
     let out = mc(&dir, &[]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("Error RestartFile !!! old.h5 holds no bond vectors"),
+        stderr.contains(
+            "Error RestartFile !!! old.h5 holds no orientations: it is no state of patchy monomers"
+        ),
         "{stderr}"
     );
 }
@@ -251,7 +286,7 @@ fn a_blown_up_molecular_run_closes_at_its_restart_point() {
     // The run closes as a failed run of point particles does: exit code
     // 1, the status, and the final state of the last trajectory cycle
     // with an exact energy.
-    let text = rods(&json!({ "RandomSeed": 2, "NumberOfCycles": 100,
+    let text = monomers(&json!({ "RandomSeed": 2, "NumberOfCycles": 100,
         "NumberOfEquilibrationCycles": 2000,
         "MolecularDynamics": { "TimeStep": 20.0, "EquilibrationThermostat": null },
         "Output": { "Trajectory": { "Frequency": 10 } } }))
@@ -275,10 +310,10 @@ fn a_blown_up_molecular_run_closes_at_its_restart_point() {
     assert!(diff < 1e-6, "{diff}");
 }
 
-/// The Monte Carlo example (256 PatchyLJ rods at rho* = 0.4 and 262.17 K)
+/// The Monte Carlo example (256 PatchyLJ monomers at rho* = 0.4 and 262.17 K)
 /// shortened to 100 equilibration and 200 production cycles, with
 /// `patch` merged in.
-fn rods_mc(patch: &Value) -> Value {
+fn monomers_mc(patch: &Value) -> Value {
     let mut value = example(
         "mc-nvt-patchylj-toy.json",
         &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 4,
@@ -289,8 +324,8 @@ fn rods_mc(patch: &Value) -> Value {
 }
 
 #[test]
-fn rigid_molecules_run_monte_carlo_and_report_the_dimer_fraction() {
-    let r = run("molecules_mc", &rods_mc(&json!({})));
+fn patchy_monomers_run_monte_carlo_and_report_the_dimer_fraction() {
+    let r = run("molecules_mc", &monomers_mc(&json!({})));
     // Every move ran in both stages: a row in each move table.
     for name in [
         "translation",
@@ -315,27 +350,30 @@ fn rigid_molecules_run_monte_carlo_and_report_the_dimer_fraction() {
         let diff = r.report_row(name)[0];
         assert!(diff.abs() < 1e-6, "{name}: {diff}");
     }
-    // Two sites per molecule in the frames: cycle 100 of the
+    // One line per monomer in the frames: cycle 100 of the
     // equilibration, 100 and 200 of the production.
     assert_eq!(r.frames("traject.xyz"), 3);
-    assert_eq!(final_sites(&r).len(), 512);
-    // The final state holds the cores and the bonds, no velocities.
+    assert_eq!(final_sites(&r).len(), 256);
+    assert_eq!(final_column(&r, "orientation").len(), 256);
+    // The final state holds the centres and the orientations, no
+    // velocities.
     let h5 = r.h5();
-    assert!(h5.dataset("final_state/box1/bond_x_A").is_ok());
+    assert!(h5.dataset("final_state/box1/orientation_x").is_ok());
     assert!(h5.dataset("final_state/box1/vx_A_per_fs").is_err());
+    assert!(h5.dataset("final_state/box1/wx_rad_per_fs").is_err());
 }
 
 #[test]
 fn molecular_dynamics_continues_a_monte_carlo_equilibration() {
     // The final state of the Monte Carlo run starts an NVE run: its
-    // cores and bonds, its random stream and velocities drawn at
+    // centres and orientations, its random stream and velocities drawn at
     // ExternalTemperature.
-    let mc = run("molecules_mc_then_md_mc", &rods_mc(&json!({})));
+    let mc = run("molecules_mc_then_md_mc", &monomers_mc(&json!({})));
     let dir = workdir("molecules_mc_then_md_md");
     std::fs::copy(mc.dir.join("output.h5"), dir.join("old.h5")).unwrap();
     let md = run_in(
         dir,
-        &rods(&json!({ "RestartFile": "old.h5", "RandomSeed": 6,
+        &monomers(&json!({ "RestartFile": "old.h5", "RandomSeed": 6,
             "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 0 })),
     );
     for line in [
@@ -364,7 +402,7 @@ fn a_monte_carlo_run_continues_its_steps_and_random_stream() {
     // energy restarts from a full sum), as the second part continues the
     // random stream with the steps of the first.
     let cycles = |n: usize| {
-        rods_mc(
+        monomers_mc(
             &json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0,
             "Output": { "Trajectory": null } }),
         )
@@ -402,7 +440,7 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
     // stages, CSV and output.h5.
     let r = run(
         "molecules_clusters",
-        &rods(
+        &monomers(
             &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100,
             "RandomSeed": 4, "Output": { "Trajectory": null },
             "Sampling": { "Clusters": { "Diffusion": true } } }),
@@ -435,15 +473,6 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
     let time = r.column("cluster_events.production.csv", "time_fs");
     assert_eq!(time.len(), 1);
     assert!((time[0] - 99.5).abs() < 1e-6, "{time:?}");
-}
-
-/// The centre of a rod from its beads `b` and `a` in a cubic box of edge
-/// `length`: `B + D/2` with the minimum image `D = A - B`.
-fn centre(b: [f64; 3], a: [f64; 3], length: f64) -> [f64; 3] {
-    std::array::from_fn(|k| {
-        let d = a[k] - b[k];
-        b[k] + 0.5 * (d - length * (d / length).round())
-    })
 }
 
 /// The clusters of 1, 2, 3 and 4 or more of the cores `cores` in a
@@ -505,18 +534,11 @@ fn nvt_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
     };
     let (x, y, z, length) = (read("x_A"), read("y_A"), read("z_A"), read("box_x_A"));
     assert_eq!(length.len(), 10, "frames");
-    // Per frame the 256 beads B, then the 256 beads A: the centres are
-    // their midpoints.
+    // Per frame the 256 centres.
     let mut mean = [0.0; 4];
     for (frame, &length) in length.iter().enumerate() {
-        let cores: Vec<[f64; 3]> = (frame * 512..frame * 512 + 256)
-            .map(|i| {
-                centre(
-                    [x[i], y[i], z[i]],
-                    [x[i + 256], y[i + 256], z[i + 256]],
-                    length,
-                )
-            })
+        let cores: Vec<[f64; 3]> = (frame * 256..frame * 256 + 256)
+            .map(|i| [x[i], y[i], z[i]])
             .collect();
         let sizes = brute_force_sizes(&cores, length, cutoff);
         for (m, s) in mean.iter_mut().zip(sizes) {
@@ -538,9 +560,9 @@ fn nvt_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
 }
 
 #[test]
-fn rigid_molecules_sample_their_diffusion_and_thermal_conductivity() {
-    // A short NVT run with the transport samplers of the centres of
-    // mass: the tables and their lags, a mean squared displacement that
+fn patchy_monomers_sample_their_diffusion_and_thermal_conductivity() {
+    // A short NVT run with the transport samplers of the centres: the
+    // tables and their lags, a mean squared displacement that
     // grows with the lag, a velocity autocorrelation at lag 0 of the
     // size of 3 kB T / M, and a positive running thermal conductivity of
     // a plausible size.
@@ -611,7 +633,7 @@ fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
     let cutoff = 4.2;
     let r = run(
         "molecules_mc_clusters",
-        &rods_mc(
+        &monomers_mc(
             &json!({ "NumberOfEquilibrationCycles": 20, "NumberOfCycles": 100,
             "Output": { "Trajectory": { "Frequency": 10 } },
             "Sampling": { "Clusters": { "Frequency": 10, "BondCutoff": cutoff,
@@ -629,14 +651,8 @@ fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
     assert_eq!(length.len(), 10, "frames");
     let mut mean = [0.0; 4];
     for (frame, &length) in length.iter().enumerate() {
-        let cores: Vec<[f64; 3]> = (frame * 512..frame * 512 + 256)
-            .map(|i| {
-                centre(
-                    [x[i], y[i], z[i]],
-                    [x[i + 256], y[i + 256], z[i + 256]],
-                    length,
-                )
-            })
+        let cores: Vec<[f64; 3]> = (frame * 256..frame * 256 + 256)
+            .map(|i| [x[i], y[i], z[i]])
             .collect();
         let sizes = brute_force_sizes(&cores, length, cutoff);
         for (m, s) in mean.iter_mut().zip(sizes) {
@@ -663,12 +679,12 @@ fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
     assert!((classed - bonds).abs() < 1e-9, "{classed} vs {bonds}");
     for table in [
         "cluster_chemical_bonds",
-        "cluster_patch_distances",
+        "cluster_patch_angles",
         "cluster_bond_energies",
     ] {
         assert!(r.exists(&format!("{table}.production.csv")), "{table}");
     }
-    // Three clusters of 3 or more kept per stage, 6 or more sites each.
+    // Three clusters of 3 or more kept per stage, one line per monomer.
     let frames = std::fs::read_to_string(r.dir.join("cluster_snapshots.production.xyz")).unwrap();
     let counts: Vec<usize> = frames
         .lines()
@@ -676,12 +692,12 @@ fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
         .map(|l| l.parse().unwrap())
         .collect();
     assert_eq!(counts.len(), 3, "{frames}");
-    assert!(counts.iter().all(|&n| n >= 6), "{counts:?}");
+    assert!(counts.iter().all(|&n| n >= 3), "{counts:?}");
 }
 
 #[test]
 fn monte_carlo_refuses_the_time_correlations_of_the_clusters() {
-    let mut input = rods_mc(&json!({}));
+    let mut input = monomers_mc(&json!({}));
     merge(
         &mut input,
         &json!({ "Sampling": { "Clusters": { "Lifetime": true } } }),
@@ -692,6 +708,9 @@ fn monte_carlo_refuses_the_time_correlations_of_the_clusters() {
         "{stderr}"
     );
 }
+
+/// The diagonal and off-diagonal components of a tensor.
+const TENSOR: [&str; 9] = ["xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz"];
 
 /// The trace of `term` in row `row` of the stress table.
 fn trace(header: &[String], row: &[f64], term: &str) -> f64 {
@@ -705,35 +724,45 @@ fn trace(header: &[String], row: &[f64], term: &str) -> f64 {
 }
 
 #[test]
-fn rigid_molecules_write_the_stress_tensor_by_term_and_the_conservation_checks() {
+fn patchy_monomers_write_the_stress_tensor_by_term_and_the_conservation_checks() {
     let r = run(
         "molecules_stress",
-        &rods(
+        &monomers(
             &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 50,
-            "RandomSeed": 9, "Output": { "Trajectory": null },
+            "RandomSeed": 9, "Output": { "Trajectory": null, "ProductionSamples": { "Frequency": 1 } },
             "Sampling": { "StressTensor": { "Frequency": 1 },
                 "Conservation": { "Frequency": 2 } } }),
         ),
     );
     let (header, rows) = r.csv("stress_tensor.production.csv");
-    assert_eq!(header.len(), 1 + 6 * 9, "{header:?}");
+    assert_eq!(header.len(), 1 + 4 * 9, "{header:?}");
     assert_eq!(rows.len(), 100);
     let column = |name: &str| header.iter().position(|h| h == name).unwrap();
-    for row in &rows {
-        // The site and the molecular pressure tensors have the same
-        // trace at every instant.
-        let site: f64 = ["kinetic", "core", "patch", "constraint"]
-            .iter()
-            .map(|t| trace(&header, row, t))
-            .sum();
+    // The samples start with the state before the first step, the stress
+    // table after it.
+    let pressure = r.column("samples.production.csv", "pressure_box1_Pa");
+    assert_eq!(pressure.len(), rows.len() + 1);
+    for (row, p) in rows.iter().zip(&pressure[1..]) {
+        // The molecular virial is the core plus the patch term, and a
+        // third of the trace of kinetic plus molecular virial is the
+        // pressure of the samples.
+        for c in TENSOR {
+            let name = |term: &str| row[column(&format!("{term}_{c}_Pa"))];
+            let (core, patch, virial) = (name("core"), name("patch"), name("molecular_virial"));
+            assert!(
+                (core + patch - virial).abs() <= 1e-6 * virial.abs().max(1.0) + 2e-6,
+                "{c}: {core} + {patch} vs {virial}"
+            );
+        }
         let molecular =
-            trace(&header, row, "kinetic_com") + trace(&header, row, "molecular_virial");
+            (trace(&header, row, "kinetic") + trace(&header, row, "molecular_virial")) / 3.0;
         assert!(
-            (site - molecular).abs() < 1e-6 * site.abs().max(1e5),
-            "{site} vs {molecular}"
+            (molecular - p).abs() < 1e-6 * p.abs().max(1e5),
+            "{molecular} vs {p}"
         );
-        // Central forces: the site terms are symmetric.
-        for term in ["kinetic", "core", "patch", "constraint"] {
+        // Central forces: the kinetic and the core terms are symmetric
+        // (the patch term is not: the patches exert torques).
+        for term in ["kinetic", "core"] {
             for (ab, ba) in [("xy", "yx"), ("xz", "zx"), ("yz", "zy")] {
                 let (x, y) = (
                     row[column(&format!("{term}_{ab}_Pa"))],
@@ -749,23 +778,23 @@ fn rigid_molecules_write_the_stress_tensor_by_term_and_the_conservation_checks()
     let times = r.column("stress_tensor.production.csv", "time_fs");
     assert_eq!((times[0], times[1]), (0.0, 0.5));
     // The NVE production conserves the momentum (zero from the start) and
-    // keeps every rod at its length.
+    // keeps every orientation a unit vector.
     let (header, rows) = r.csv("conservation.production.csv");
-    assert_eq!(header.len(), 9, "{header:?}");
+    assert_eq!(header.len(), 8, "{header:?}");
+    assert_eq!(header[7], "orientation_residual_max");
     assert_eq!(rows.len(), 50);
     for row in &rows {
         for p in &row[1..4] {
             assert!(p.abs() < 1e-9, "momentum {p}");
         }
-        assert!(row[7] < 1e-10, "rod length residual {}", row[7]);
-        assert!(row[8] < 1e-10, "rod velocity residual {}", row[8]);
+        assert!(row[7] < 1e-12, "orientation residual {}", row[7]);
     }
 }
 
 #[test]
 fn monte_carlo_refuses_the_stress_tensor_and_the_conservation_checks() {
     for (key, name) in [("StressTensor", "stress"), ("Conservation", "conservation")] {
-        let mut input = rods_mc(&json!({}));
+        let mut input = monomers_mc(&json!({}));
         merge(
             &mut input,
             &json!({ "Sampling": { key: { "Frequency": 1 } } }),
@@ -773,7 +802,7 @@ fn monte_carlo_refuses_the_stress_tensor_and_the_conservation_checks() {
         let stderr = run_failing(&format!("molecules_mc_{name}"), &input.to_string(), &[]);
         assert!(
             stderr.contains(&format!(
-                "Error {key} !!! Needs molecular dynamics of rigid molecules (Sites)"
+                "Error {key} !!! Needs molecular dynamics of patchy monomers (Monomer)"
             )),
             "{stderr}"
         );

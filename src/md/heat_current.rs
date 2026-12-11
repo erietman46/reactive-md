@@ -1,111 +1,80 @@
 //! The microscopic heat current of a box, extensive (`J = V j_q`, the
 //! heat flux times the volume) in Kelvin Angstrom / fs, for the point
-//! particles of a [`System`] and the rigid two-bead rods of a
-//! [`MoleculeStore`] under the PatchyLJ rod potential: what the thermal
+//! particles of a [`System`] and the patchy monomers of a
+//! [`MoleculeStore`] under the PatchyLJ potential: what the thermal
 //! conductivity correlates (`crate::sampling::emd::thermal_conductivity`).
 //!
-//! **The energy of a molecule.** Molecule `i` has two beads `A`, `B`
-//! (mass `M/2` each) whose midpoint is its centre of mass (COM) `x_i`
-//! (also its Lennard-Jones centre) with the velocity `V_i`, and the
-//! energy
+//! **The energy of a monomer.** Monomer `i` is one sphere of mass `m`
+//! and moment of inertia `I` whose centre `x_i` is its centre of mass
+//! (and its Lennard-Jones centre), moving with the velocity `V_i` and
+//! turning with the angular velocity `w_i` perpendicular to its patch
+//! direction `n_i` (a linear rotor), which turns at `dn_i/dt = w_i x
+//! n_i`. Its energy is
 //!
 //! ```text
-//! e_i = k_i + 1/2 sum_{j != i} U_ij,      k_i = M |v_A|^2 / 4 + M |v_B|^2 / 4,
+//! e_i = k_i + 1/2 sum_{j != i} U_ij,      k_i = m |V_i|^2 / 2 + I |w_i|^2 / 2,
 //! ```
 //!
-//! the kinetic energy of its beads (translation and rotation) and half
-//! the energy of each of its pairs. The PatchyLJ energy `U(R, e_i,
-//! e_j)` depends on the centre displacement and both orientations
-//! together, so it has no split into site-site terms; the half-and-half
-//! split between the two molecules is the natural one. `f_a^(ij) =
-//! -dU_ij/dx_a` is the force of the pair on bead `a`, and `g_a` the
-//! constraint force (`+lambda D` on bead `B`, `-lambda D` on bead `A`,
-//! `D = A - B`, see `crate::md::rattle`).
+//! its kinetic energy (translation and rotation) and half the energy of
+//! each of its pairs. The PatchyLJ energy `U(R, n_i, n_j)` depends on
+//! the centre displacement and both orientations together; the
+//! half-and-half split between the two monomers is the natural one.
 //!
 //! **The current.** The energy current is the time derivative of the
 //! energy-weighted positions, `J = d/dt sum_i x_i e_i = sum_i V_i e_i +
-//! sum_i x_i de_i/dt`. With the power of the forces of `j` on the sites
-//! of `i`, `P_ij = sum_{a in i} f_a^(ij) . v_a`,
+//! sum_i x_i de_i/dt`. The pair `i, j` puts the force `f` on centre `i`
+//! (`-f` on `j`) and the generalized forces `t_i = -dU/dn_i`, `t_j =
+//! -dU/dn_j` on the orientations
+//! ([`crate::potentials::PatchyLj::generalized_forces`]), the torques
+//! `n x t`. Its power on `i`, the work of the force on the centre and of
+//! the torque on the rotation, is
 //!
 //! ```text
-//! de_i/dt = sum_{a in i} v_a . (f_a + g_a) + 1/2 sum_j dU_ij/dt
-//!         = sum_j P_ij + 0 - 1/2 sum_j (P_ij + P_ji)
-//!         = 1/2 sum_j (P_ij - P_ji),
+//! P_ij = f . V_i + (n_i x t_i) . w_i = f . V_i + t_i . dn_i/dt,
 //! ```
 //!
-//! since `dU_ij/dt = -(P_ij + P_ji)` and the constraint forces do no
-//! work on their molecule: `v_B . (lambda D) - v_A . (lambda D) =
-//! -lambda D . (v_A - v_B) = 0` by the velocity constraint. Summed with
-//! the positions, every pair appears twice:
+//! and `P_ji = -f . V_j + t_j . dn_j/dt`. Then `de_i/dt = sum_j P_ij -
+//! 1/2 sum_j (P_ij + P_ji) = 1/2 sum_j (P_ij - P_ji)`, since `dU_ij/dt =
+//! -(P_ij + P_ji)`; summed with the positions, every pair appears twice:
 //!
 //! ```text
 //! J = sum_i V_i e_i + 1/2 sum_{i<j} (x_i - x_j) (P_ij - P_ji)
-//!   = sum_i V_i e_i - 1/2 sum_{i<j} X_ij [f . (V_i + V_j) + t_i . de_i/dt - t_j . de_j/dt],
+//!   = sum_i V_i e_i - 1/2 sum_{i<j} X_ij [f . (V_i + V_j) + t_i . dn_i/dt - t_j . dn_j/dt],
 //! ```
 //!
-//! with `X_ij = x_j - x_i` the COM separation (the centre displacement)
-//! and the generalized forces of the pair
-//! ([`crate::potentials::PatchyLj::generalized_forces`]): the force `f`
-//! on centre `i` (`-f` on `j`) and `t_i`, `t_j` on the orientations `e =
-//! D / 2l`, whose rates are `de/dt = (v_A - v_B) / 2l` (the beads take
-//! `f/2 +- t/2l`, so `P_ij = f . V_i + t_i . de_i/dt` and `P_ji = -f .
-//! V_j + t_j . de_j/dt`). This is the molecular form, which
-//! [`RodForces::heat_current`] evaluates. It is exact: `J` is the time
-//! derivative of `sum_i x_i e_i` along the continuous dynamics, and that
-//! of the RATTLE trajectory to `O(dt^2)` (the finite-difference test
-//! below).
-//!
-//! **The rotational term.** A rigid molecule moves its sites with `v_a =
-//! V_i + w_i x (x_a - x_i)`, so `P_ij = F_ij . V_i + T_ij . w_i` with
-//! `F_ij` the force and `T_ij` the torque about the COM of the pair on
-//! `i`: the site powers are the translational power of the COM plus the
-//! rotational power of the torque, the molecular heat flux with its
-//! torque term (the form for rigid molecules of Evans and Murad, and of
-//! Marechal and Ryckaert). The code sums the site powers, which needs
-//! no angular velocity.
-//!
-//! **The constraint forces, and the site form.** In the molecular form
-//! the constraint forces drop out: they act within a molecule whose
-//! energy holds both sites, and they do no work on it. Attaching the
-//! energies to the sites instead (`sum_a x_a e_a`, e.g. each kinetic
-//! energy at its site and the potential share at the core) changes
-//! `sum x e` by `sum_i sum_{a in i} (x_a - x_i) e_a`, which stays
-//! bounded (`|x_a - x_i| <= l`): `J` changes by the time derivative of a
-//! bounded quantity, so its Helfand moment by a bounded amount, and the
-//! Green-Kubo integral is the same (the argument of `P_site` and `P_mol`
-//! in `crate::md::pressure`). That site form, however, carries the
-//! constraint forces, `sum_a x_a g_a . v_a = lambda (D . v_B) (x_B - x_A)
-//! = -lambda (D . v_B) D` per molecule (`D . v_A = D . v_B`), with the
-//! stiff multiplier `lambda`: the molecular form needs none, so it is
-//! the one used (the test below checks both).
+//! with `X_ij = x_j - x_i` the centre displacement. This is the
+//! molecular heat flux of rigid bodies with its torque term (Evans and
+//! Murad; Marechal and Ryckaert), which [`PatchyForces::heat_current`]
+//! evaluates. It is exact: `J` is the time derivative of `sum_i x_i e_i`
+//! along the continuous dynamics, and that of the time step to `O(dt^2)`
+//! (the finite-difference tests below).
 //!
 //! **The mass current.** The heat current is `J_q = J - h J_N` with `h`
-//! the enthalpy per molecule and `J_N = sum_i V_i` the molecular
-//! current (`1 / M` times the mass current) of the one component. The
-//! dynamics conserves the total momentum `M sum_i V_i`, which the
-//! initial velocities set to zero and the SVR thermostat (a scaling)
-//! keeps there, so `J_N = 0`: no correction remains for a single
-//! component, and `J_q = J`. Both currents take `e_i - e` in place of
-//! `e_i` (`e` the mean energy of a molecule), which changes nothing at
-//! zero momentum and keeps the current independent of the zero of the
-//! energy (the shift constants, the tail) where rounding leaves a
-//! residual momentum. A mixture would need the partial enthalpies of its
-//! components and the zero-mass-flux conductivity of the coupled heat
-//! and mass transport; the sampler takes one component.
+//! the enthalpy per monomer and `J_N = sum_i V_i` the molecular current
+//! (`1 / m` times the mass current) of the one component. The dynamics
+//! conserves the total momentum `m sum_i V_i`, which the initial
+//! velocities set to zero and the SVR thermostat (a scaling) keeps
+//! there, so `J_N = 0`: no correction remains for a single component,
+//! and `J_q = J`. Both currents take `e_i - e` in place of `e_i` (`e` the
+//! mean energy of a monomer), which changes nothing at zero momentum and
+//! keeps the current independent of the zero of the energy (the shift
+//! constants, the tail) where rounding leaves a residual momentum. A
+//! mixture would need the partial enthalpies of its components and the
+//! zero-mass-flux conductivity of the coupled heat and mass transport;
+//! the sampler takes one component.
 //!
 //! **The periodic box.** `sum_i x_i e_i` has no meaning in a periodic
 //! box, but `J` has: it takes the minimum-image separations, which are
 //! the unwrapped ones for every pair within the cut-off (the box holds
 //! twice the cut-off).
 //!
-//! **Point particles** are one-site molecules without a constraint:
-//! `J = sum_i v_i e_i + 1/2 sum_{i<j} r_ij (f_ij . (v_i + v_j))`, `r_ij =
-//! r_i - r_j` and `f_ij` the force of `j` on `i`, the standard
-//! (Irving-Kirkwood) heat current of a pair potential
-//! ([`System::md_heat_current`]).
+//! **Point particles** are monomers without rotation: `J = sum_i v_i e_i
+//! + 1/2 sum_{i<j} r_ij (f_ij . (v_i + v_j))`, `r_ij = r_i - r_j` and
+//! `f_ij` the force of `j` on `i`, the standard (Irving-Kirkwood) heat
+//! current of a pair potential ([`System::md_heat_current`]).
 
 use super::molecules::{MoleculeStore, add_scaled};
-use super::rod_forces::RodForces;
+use super::patchy_forces::PatchyForces;
 use crate::neighbors::{WalkMode, walk_pairs};
 use crate::potentials::dispatch_kernels;
 use crate::system::{System, dot, fixed_displacement, norm2};
@@ -175,8 +144,8 @@ impl System {
     }
 }
 
-impl RodForces {
-    /// The extensive heat current of the molecules of `store` in Kelvin
+impl PatchyForces {
+    /// The extensive heat current of the monomers of `store` in Kelvin
     /// Angstrom / fs, the molecular form of the module documentation: a
     /// pass over the pairs of the half list when it holds every pair
     /// within the cut-off (right after a force pass), else over all
@@ -184,17 +153,11 @@ impl RodForces {
     pub fn heat_current(&self, store: &MoleculeStore) -> [f64; 3] {
         let n = store.len();
         let velocities: Vec<[f64; 3]> = (0..n).map(|i| store.centre_of_mass_velocity(i)).collect();
-        // The rates de/dt = (v_A - v_B) / 2l of the orientations.
-        let turns: Vec<[f64; 3]> = (0..n)
-            .map(|i| {
-                let inv = 1.0 / store.model(i).rod_length;
-                let (va, vb) = (store.velocity_a(i), store.velocity_b(i));
-                std::array::from_fn(|k| inv * (va[k] - vb[k]))
-            })
-            .collect();
+        // The rates dn/dt = w x n of the orientations.
+        let turns: Vec<[f64; 3]> = (0..n).map(|i| store.orientation_rate(i)).collect();
         let mut sums = CurrentSums::default();
         for (i, &v) in velocities.iter().enumerate() {
-            sums.add_molecule(bead_kinetic_energy(store, i), v);
+            sums.add_molecule(monomer_kinetic_energy(store, i), v);
         }
         let mut pair = |i: usize, j: usize| {
             let (forces, r) = self.generalized_pair(store, i, j);
@@ -220,17 +183,19 @@ impl RodForces {
     }
 }
 
-/// The kinetic energy of the beads of molecule `i` in Kelvin.
-fn bead_kinetic_energy(store: &MoleculeStore, i: usize) -> f64 {
-    let m = store.model(i).bead_mass;
-    units::kinetic_kelvin(m, store.velocity_a(i)) + units::kinetic_kelvin(m, store.velocity_b(i))
+/// The kinetic energy of monomer `i` in Kelvin, translation and
+/// rotation.
+fn monomer_kinetic_energy(store: &MoleculeStore, i: usize) -> f64 {
+    let model = store.model(i);
+    units::kinetic_kelvin(model.mass, store.centre_of_mass_velocity(i))
+        + units::kinetic_kelvin(model.moment_of_inertia, store.angular_velocity(i))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::molecule_testing::{argon_molecules, random, rod};
-    use crate::md::molecules::random_orientation;
+    use crate::md::molecule_testing::{argon_molecules, monomer, random};
+    use crate::md::molecules::{cross, random_orientation, unit};
     use crate::neighbors::MD_SKIN;
     use crate::potentials::PatchyLj;
     use crate::system::Ensemble;
@@ -308,10 +273,10 @@ mod tests {
 
     #[test]
     fn the_molecular_current_reduces_to_the_point_one_in_the_lennard_jones_limit() {
-        // The liquid argon above as rigid molecules under the
-        // Lennard-Jones limit of the PatchyLJ potential (the bond is the
-        // core) and no rotation: the molecular current is the
-        // point-particle one up to rounding.
+        // The liquid argon above as monomers under the Lennard-Jones
+        // limit of the PatchyLJ potential (the bond is the core) and no
+        // rotation: the molecular current is the point-particle one up to
+        // rounding.
         let mut ens = ensemble(&[argon()], &[&[108]], 17.0, 100.0, 7);
         ens.md = true;
         ens.systems[0].md_skin = Some(MD_SKIN);
@@ -329,118 +294,41 @@ mod tests {
         );
     }
 
-    /// A droplet of 27 rods: the cores on a cubic lattice of
-    /// spacing `4.2` A (about 1.13 sigma) in the middle of a 60 A box,
-    /// random orientations and the velocities of 300 K, with the
-    /// forces of the PatchyLJ toy D = 4, B = 3. In a box that large
-    /// no pair within the cut-off straddles a face, so the unwrapped
-    /// positions and the minimum images agree for the time it takes.
-    fn droplet() -> (MoleculeStore, RodForces) {
-        let mut rng = random(17);
-        let model = rod();
-        let mut store = MoleculeStore::new([60.0; 3], vec![model]);
-        for n in 0..27 {
-            let at = |k: usize| 30.0 + 4.2 * (k as f64 - 1.0);
-            let core = [at(n / 9), at(n / 3 % 3), at(n % 3)];
-            let bond = random_orientation(&mut rng).map(|x| model.rod_length * x);
-            store.push(core, bond, 0);
-        }
-        store.init_velocities(300.0, &mut rng);
-        let mut forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
-        store.compute_site_forces(&mut forces.force_field());
-        (store, forces)
-    }
-
-    /// The pair energies of `store` per molecule, half of each pair to
-    /// either molecule, and the pair powers `P[i][j]` (the forces of `j`
-    /// on the beads of `i` dotted into their velocities: `f . V_i + t_i .
-    /// de_i/dt`), over all pairs.
-    fn energies_and_powers(store: &MoleculeStore, kernel: &PatchyLj) -> (Vec<f64>, Vec<Vec<f64>>) {
+    /// The pair energies of `store` per monomer, half of each pair to
+    /// either monomer, over all pairs under `kernel`.
+    fn pair_energies(store: &MoleculeStore, kernel: &PatchyLj) -> Vec<f64> {
         let n = store.len();
-        let forces = RodForces::new(*kernel, 2.0);
-        let turn = |i: usize| {
-            let inv = 1.0 / store.model(i).rod_length;
-            add_scaled(store.velocity_a(i), -1.0, store.velocity_b(i)).map(|x| inv * x)
-        };
+        let forces = PatchyForces::new(*kernel, 2.0);
         let mut potential = vec![0.0; n];
-        let mut power = vec![vec![0.0; n]; n];
         for i in 0..n {
             for j in i + 1..n {
-                let (pair, _) = forces.generalized_pair(store, i, j);
-                potential[i] += 0.5 * pair.upot;
-                potential[j] += 0.5 * pair.upot;
-                power[i][j] =
-                    dot(pair.f, store.centre_of_mass_velocity(i)) + dot(pair.t_i, turn(i));
-                power[j][i] =
-                    -dot(pair.f, store.centre_of_mass_velocity(j)) + dot(pair.t_j, turn(j));
+                let u = forces.pair_energy(store, i, j);
+                potential[i] += 0.5 * u;
+                potential[j] += 0.5 * u;
             }
         }
-        (potential, power)
+        potential
     }
 
-    /// `sum_i x_i e_i` with the unwrapped COMs (the molecular form).
-    fn molecular_moment(store: &MoleculeStore, kernel: &PatchyLj) -> [f64; 3] {
-        let (potential, _) = energies_and_powers(store, kernel);
+    /// `sum_i x_i e_i` with the unwrapped centres.
+    fn moment(store: &MoleculeStore, kernel: &PatchyLj) -> [f64; 3] {
         let mut moment = [0.0; 3];
-        for (i, u) in potential.iter().enumerate() {
-            let e = u + bead_kinetic_energy(store, i);
-            moment = add_scaled(moment, e, store.centre_of_mass_unwrapped(i));
+        for (i, u) in pair_energies(store, kernel).iter().enumerate() {
+            let e = u + monomer_kinetic_energy(store, i);
+            moment = add_scaled(moment, e, store.core_unwrapped(i));
         }
         moment
     }
 
-    /// The site form: `sum_a x_a e_a` with each kinetic energy at its bead
-    /// and the potential share of a molecule at its bead `B`.
-    fn site_moment(store: &MoleculeStore, kernel: &PatchyLj) -> [f64; 3] {
-        let (potential, _) = energies_and_powers(store, kernel);
-        let mut moment = [0.0; 3];
-        for (i, u) in potential.iter().enumerate() {
-            let m = store.model(i).bead_mass;
-            let b = u + units::kinetic_kelvin(m, store.velocity_b(i));
-            let a = units::kinetic_kelvin(m, store.velocity_a(i));
-            moment = add_scaled(moment, b, store.bead_b_unwrapped(i));
-            moment = add_scaled(moment, a, store.bead_a_unwrapped(i));
-        }
-        moment
-    }
-
-    /// The current of the site form, `sum_a v_a e_a + sum_a x_a de_a/dt`,
-    /// written out per site from the powers (not the pair form), with
-    /// the constraint forces of the multipliers `lambda` or without them.
-    fn site_current(store: &MoleculeStore, kernel: &PatchyLj, lambda: Option<&[f64]>) -> [f64; 3] {
-        let (potential, power) = energies_and_powers(store, kernel);
-        let forces = store.forces();
-        let mut current = [0.0; 3];
-        for (i, u) in potential.iter().enumerate() {
-            let m = store.model(i).bead_mass;
-            let (v_b, v_a) = (store.velocity_b(i), store.velocity_a(i));
-            let (x_b, x_a) = (store.bead_b_unwrapped(i), store.bead_a_unwrapped(i));
-            let b = u + units::kinetic_kelvin(m, v_b);
-            let a = units::kinetic_kelvin(m, v_a);
-            current = add_scaled(add_scaled(current, b, v_b), a, v_a);
-            // de/dt of the sites: the work of the forces, and the change
-            // of the potential share, -1/2 sum_j (P_ij + P_ji).
-            let d = store.bonds()[i];
-            let constraint = lambda.map_or(0.0, |l| l[i]);
-            let du: f64 = (0..store.len())
-                .map(|j| -0.5 * (power[i][j] + power[j][i]))
-                .sum();
-            let b_rate = dot(v_b, add_scaled(forces.b[i], constraint, d)) + du;
-            let a_rate = dot(v_a, add_scaled(forces.a[i], -constraint, d));
-            current = add_scaled(add_scaled(current, b_rate, x_b), a_rate, x_a);
-        }
-        current
-    }
-
-    /// The state of `store` advanced by one RATTLE step of `dt` fs
+    /// The state of `store` advanced by one time step of `dt` fs
     /// (negative: backwards, by the reversed velocities) under `kernel`.
     fn advanced(store: &MoleculeStore, kernel: &PatchyLj, dt: f64) -> MoleculeStore {
         let mut moved = store.clone();
         if dt < 0.0 {
             moved.scale_velocities(-1.0);
         }
-        let mut forces = RodForces::new(*kernel, 2.0);
-        moved.rattle_step(dt.abs(), &mut forces.force_field());
+        let mut forces = PatchyForces::new(*kernel, 2.0);
+        moved.md_step(dt.abs(), &mut forces.force_field());
         if dt < 0.0 {
             moved.scale_velocities(-1.0);
         }
@@ -453,27 +341,28 @@ mod tests {
         (0..3).fold(0.0_f64, |m, k| m.max((a[k] - b[k]).abs())) / scale
     }
 
-    #[test]
-    fn the_molecular_current_is_the_rate_of_the_energy_weighted_centres_of_mass() {
-        // The energy conservation identity: along the NVE dynamics, the
-        // central difference of sum_i x_i e_i over +-h is the current J
-        // of the state in between to O(h^2), the RATTLE steps being
-        // time-reversible and of second order. A droplet of rods after
-        // 200 steps of 0.5 fs, so the pairs interact; the error falls by
-        // about four per halving of h, to below 1e-4 of J. Without the
-        // pair term the current misses by far more.
-        let (mut store, mut forces) = droplet();
-        for _ in 0..200 {
-            store.rattle_step(0.5, &mut forces.force_field());
-        }
-        store.compute_site_forces(&mut forces.force_field());
+    /// Assert the energy conservation identity: along the NVE dynamics,
+    /// the central difference of `sum_i x_i e_i` over `+-h` is the
+    /// current `J` of the state in between to `O(h^2)`, the time steps
+    /// being time-reversible and of second order. The error falls by
+    /// about four per halving of `h`, to below 1e-4 of `J`; without the
+    /// torque term it misses. With `collisional`, a dense state, the
+    /// convective part alone must miss the current too. Returns the
+    /// rate at the smallest `h`.
+    #[track_caller]
+    fn assert_rate_of_the_moment(
+        store: &MoleculeStore,
+        forces: &PatchyForces,
+        steps: [f64; 3],
+        collisional: bool,
+    ) -> [f64; 3] {
         let kernel = *forces.kernel();
-        let current = forces.heat_current(&store);
-        let mut errors = Vec::new();
-        for h in [0.2, 0.1, 0.05] {
-            let ahead = molecular_moment(&advanced(&store, &kernel, h), &kernel);
-            let behind = molecular_moment(&advanced(&store, &kernel, -h), &kernel);
-            let rate = std::array::from_fn(|k| (ahead[k] - behind[k]) / (2.0 * h));
+        let current = forces.heat_current(store);
+        let (mut errors, mut rate) = (Vec::new(), [0.0; 3]);
+        for h in steps {
+            let ahead = moment(&advanced(store, &kernel, h), &kernel);
+            let behind = moment(&advanced(store, &kernel, -h), &kernel);
+            rate = std::array::from_fn(|k| (ahead[k] - behind[k]) / (2.0 * h));
             errors.push(relative_error(current, rate));
         }
         eprintln!("relative errors {errors:?}");
@@ -483,74 +372,83 @@ mod tests {
         }
         // The convective part alone is no match.
         let mut convective = [0.0; 3];
-        let (potential, _) = energies_and_powers(&store, &kernel);
+        let potential = pair_energies(store, &kernel);
         let mean = (store.kinetic_energy() + potential.iter().sum::<f64>()) / store.len() as f64;
         for (i, u) in potential.iter().enumerate() {
-            let e = u + bead_kinetic_energy(&store, i);
+            let e = u + monomer_kinetic_energy(store, i);
             convective = add_scaled(convective, e - mean, store.centre_of_mass_velocity(i));
         }
-        assert!(relative_error(convective, current) > 1e-2);
-    }
-
-    /// `sum_i x_i e_i` of the molecular form under any rod potential,
-    /// from the pair energies of the force pass.
-    fn rod_moment(store: &MoleculeStore, kernel: &PatchyLj) -> [f64; 3] {
-        let forces = RodForces::new(*kernel, 2.0);
-        let n = store.len();
-        let mut moment = [0.0; 3];
-        for i in 0..n {
-            let u: f64 = (0..n)
-                .filter(|&j| j != i)
-                .map(|j| 0.5 * forces.pair_energy(store, i, j))
-                .sum();
-            let e = u + bead_kinetic_energy(store, i);
-            moment = add_scaled(moment, e, store.centre_of_mass_unwrapped(i));
+        if collisional {
+            assert!(relative_error(convective, current) > 1e-2);
         }
-        moment
+        // The listed pairs and every pair give the same current.
+        let all = PatchyForces::new(kernel, 2.0).heat_current(store);
+        assert!(
+            relative_error(current, all) < 1e-12,
+            "{current:?} vs {all:?}"
+        );
+        rate
     }
 
     #[test]
-    fn the_patchy_lj_current_is_the_rate_of_the_energy_weighted_centres_of_mass() {
-        // The identity of the molecular current under the PatchyLJ toy
-        // D = 10, B = 10 (deep bonds, torques on the orientations): a
-        // droplet of rods packed closer, so the patches meet.
+    fn the_current_is_the_rate_of_the_energy_weighted_centres() {
+        // A droplet of 27 monomers: the centres on a cubic lattice of
+        // spacing 4.2 A (about 1.13 sigma) in the middle of a 60 A box,
+        // random orientations and the velocities of 300 K, under the
+        // PatchyLJ toy D = 4, B = 3, after 200 steps of 0.5 fs. In a box
+        // that large no pair within the cut-off straddles a face, so the
+        // unwrapped positions and the minimum images agree.
+        let mut rng = random(17);
+        let mut store = MoleculeStore::new([60.0; 3], vec![monomer()]);
+        for n in 0..27 {
+            let at = |k: usize| 30.0 + 4.2 * (k as f64 - 1.0);
+            let core = [at(n / 9), at(n / 3 % 3), at(n % 3)];
+            store.push(core, random_orientation(&mut rng), 0);
+        }
+        store.init_velocities(300.0, &mut rng);
+        let mut forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        store.compute_forces(&mut forces.force_field());
+        for _ in 0..200 {
+            store.md_step(0.5, &mut forces.force_field());
+        }
+        store.compute_forces(&mut forces.force_field());
+        assert_rate_of_the_moment(&store, &forces, [0.2, 0.1, 0.05], true);
+    }
+
+    #[test]
+    fn the_patchy_lj_current_holds_the_torque_term() {
+        // Deep bonds (the toy D = 10, B = 10) with torques on the
+        // orientations: 14 dimers at the bond length with their patches
+        // facing, each tilted 25 degrees in a random direction, on a
+        // loose lattice. Without the
+        // torque term `t . dn/dt` the current misses the rate.
         let mut rng = random(29);
-        let model = rod();
-        let mut store = MoleculeStore::new([60.0; 3], vec![model]);
-        let bond_length = PatchyLj::toy(10.0, 10.0).unwrap().params().bond_distance;
-        // 14 dimers with their patches facing (A of the first towards
-        // the second's A), on a loose lattice, tilted at random.
+        let mut store = MoleculeStore::new([60.0; 3], vec![monomer()]);
+        let kernel = PatchyLj::toy(10.0, 10.0).unwrap();
+        let bond_length = kernel.params().bond_distance;
         for n in 0..14 {
             let at = |k: usize| 30.0 + 4.4 * (k as f64 - 1.0);
             let base = [at(n / 9), at(n / 3 % 3), at(n % 3) + 0.4 * at(n / 9) - 12.0];
             let axis = random_orientation(&mut rng);
+            // Tilted by 25 degrees, inside the switching window 17 to 33
+            // degrees of the patch, where g has a slope (within 17
+            // degrees g = 1 and the torque vanishes).
             let mut tilt = |e: [f64; 3]| {
-                let t = random_orientation(&mut rng);
-                let e = add_scaled(e, 0.15, t);
-                e.map(|x| x / norm2(e).sqrt())
+                let side = unit(cross(e, random_orientation(&mut rng)));
+                add_scaled(e, 25f64.to_radians().tan(), side)
             };
             let half = 0.5 * bond_length;
-            store.push(
-                add_scaled(base, -half, axis),
-                tilt(axis).map(|x| model.rod_length * x),
-                0,
-            );
-            let back = axis.map(|x| -x);
-            store.push(
-                add_scaled(base, half, axis),
-                tilt(back).map(|x| model.rod_length * x),
-                0,
-            );
+            store.push(add_scaled(base, -half, axis), tilt(axis), 0);
+            store.push(add_scaled(base, half, axis), tilt(axis.map(|x| -x)), 0);
         }
         store.init_velocities(262.17, &mut rng);
-        let kernel = PatchyLj::toy(10.0, 10.0).unwrap();
-        let mut forces = RodForces::new(kernel, 2.0);
-        store.compute_site_forces(&mut forces.force_field());
-        let mut bonded = 0;
+        let mut forces = PatchyForces::new(kernel, 2.0);
+        store.compute_forces(&mut forces.force_field());
         for _ in 0..40 {
-            store.rattle_step(0.25, &mut forces.force_field());
+            store.md_step(0.25, &mut forces.force_field());
         }
-        store.compute_site_forces(&mut forces.force_field());
+        store.compute_forces(&mut forces.force_field());
+        let mut bonded = 0;
         for i in 0..store.len() {
             for j in i + 1..store.len() {
                 if forces.pair_bond_weight(&store, i, j) > 0.0 {
@@ -559,63 +457,39 @@ mod tests {
             }
         }
         assert!(bonded > 0, "the droplet holds bonds");
+        let rate = assert_rate_of_the_moment(&store, &forces, [0.05, 0.025, 0.0125], false);
+        // The torque term matters: the current without it misses the
+        // rate by far more than the current does.
         let current = forces.heat_current(&store);
-        let advanced = |dt: f64| {
-            let mut moved = store.clone();
-            if dt < 0.0 {
-                moved.scale_velocities(-1.0);
-            }
-            let mut forces = RodForces::new(kernel, 2.0);
-            moved.rattle_step(dt.abs(), &mut forces.force_field());
-            if dt < 0.0 {
-                moved.scale_velocities(-1.0);
-            }
-            moved
-        };
-        let mut errors = Vec::new();
-        for h in [0.1, 0.05, 0.025] {
-            let ahead = rod_moment(&advanced(h), &kernel);
-            let behind = rod_moment(&advanced(-h), &kernel);
-            let rate = std::array::from_fn(|k| (ahead[k] - behind[k]) / (2.0 * h));
-            errors.push(relative_error(current, rate));
+        let mut spinless = store.clone();
+        for i in 0..store.len() {
+            let v = store.centre_of_mass_velocity(i);
+            spinless.set_velocities(i, v, [0.0; 3]);
         }
-        eprintln!("PatchyLJ relative errors {errors:?}, {bonded} bonds");
-        assert!(errors[2] < 1e-4, "{errors:?}");
-        for w in errors.windows(2) {
-            assert!(w[0] / w[1] > 3.0, "not O(h^2): {errors:?}");
+        let kinetic: f64 = (0..store.len())
+            .map(|i| {
+                units::kinetic_kelvin(store.model(i).moment_of_inertia, store.angular_velocity(i))
+            })
+            .sum();
+        let without = forces.heat_current(&spinless);
+        // Taking the rotation away changes the energies too: put the
+        // convective part of the rotational energy back.
+        let mut convective = [0.0; 3];
+        let mean = kinetic / store.len() as f64;
+        for i in 0..store.len() {
+            let k =
+                units::kinetic_kelvin(store.model(i).moment_of_inertia, store.angular_velocity(i));
+            convective = add_scaled(convective, k - mean, store.centre_of_mass_velocity(i));
         }
-    }
-
-    #[test]
-    fn the_site_form_needs_the_constraint_forces() {
-        // The same identity for the site form, sum_a x_a e_a: its current
-        // holds the constraint forces, -lambda (d . v_c) d per molecule
-        // with the multiplier of the continuous dynamics; without them it
-        // misses. The list pass and the full pass agree on the molecular
-        // current.
-        let (mut store, mut forces) = droplet();
-        for _ in 0..200 {
-            store.rattle_step(0.5, &mut forces.force_field());
-        }
-        store.compute_site_forces(&mut forces.force_field());
-        let kernel = *forces.kernel();
-        let lambda: Vec<f64> = (0..store.len())
-            .map(|i| store.continuous_multiplier(i))
-            .collect();
-        let with = site_current(&store, &kernel, Some(&lambda));
-        let without = site_current(&store, &kernel, None);
-        let h = 0.1;
-        let ahead = site_moment(&advanced(&store, &kernel, h), &kernel);
-        let behind = site_moment(&advanced(&store, &kernel, -h), &kernel);
-        let rate = std::array::from_fn(|k| (ahead[k] - behind[k]) / (2.0 * h));
-        assert!(relative_error(with, rate) < 1e-4, "{with:?} vs {rate:?}");
-        assert!(
-            relative_error(without, rate) > 1e-2,
-            "{without:?} vs {rate:?}"
+        let without = add_scaled(without, 1.0, convective);
+        let (with_error, without_error) =
+            (relative_error(current, rate), relative_error(without, rate));
+        eprintln!(
+            "{bonded} bonds: error {with_error:e}, without the torque term {without_error:e}"
         );
-        // The listed pairs and every pair give the same molecular current.
-        let listed = forces.heat_current(&store);
-        let all = RodForces::new(kernel, 2.0).heat_current(&store);
-        assert!(relative_error(listed, all) < 1e-12, "{listed:?} vs {all:?}");
+        assert!(
+            without_error > 5.0 * with_error,
+            "{without_error} vs {with_error}"
+        );
     }
 }

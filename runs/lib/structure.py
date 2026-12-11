@@ -34,10 +34,9 @@ def frame_counts(run_dir):
 
 
 def read_frames(path):
-    """Every frame of an extended XYZ of rigid molecules: (box edges [3],
-    centres [N, 3]) in Angstrom. The frame lists the N beads B named
-    after the component, then the N beads A (named X); the centre is the
-    midpoint of the rod (minimum image of A from B)."""
+    """Every frame of an extended XYZ of patchy monomers: (box edges [3],
+    centres [N, 3]) in Angstrom, one line per monomer (its centre, then
+    its orientation)."""
     frames = []
     with open(path) as fh:
         while True:
@@ -49,11 +48,7 @@ def read_frames(path):
             lattice = comment.split('Lattice="')[1].split('"')[0].split()
             box = np.array([float(lattice[0]), float(lattice[4]), float(lattice[8])])
             xyz = np.array([[float(v) for v in fh.readline().split()[1:4]] for _ in range(count)])
-            n = count // 2
-            b, a = xyz[:n], xyz[n:]
-            rod = a - b
-            rod -= box * np.round(rod / box)
-            frames.append((box, np.mod(b + 0.5 * rod, box)))
+            frames.append((box, np.mod(xyz, box)))
     return frames
 
 

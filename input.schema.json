@@ -165,7 +165,7 @@
   ],
   "$defs": {
     "AvbmcInput": {
-      "description": "The aggregation-volume-bias moves (AVBMC-2, Chen and Siepmann) of the\nrigid molecules: a molecule moved into the bonded region of a random\ntarget (the core within `BondedRadius` of the target's core, the\ndirection and the orientation biased towards facing patches), or out\nof it to a uniform place in the rest of the box. The bias probability\nof Chen and Siepmann is `InProbability / (InProbability +\nOutProbability)`.",
+      "description": "The aggregation-volume-bias moves (AVBMC-2, Chen and Siepmann) of the\npatchy monomers: a monomer moved into the bonded region of a random\ntarget (the centre within `BondedRadius` of the target's centre, the\ndirection and the orientation biased towards facing patches), or out\nof it to a uniform place in the rest of the box. The bias probability\nof Chen and Siepmann is `InProbability / (InProbability +\nOutProbability)`.",
       "type": "object",
       "properties": {
         "BondedRadius": {
@@ -230,7 +230,7 @@
           "default": 3.20522
         },
         "BondEnergy": {
-          "description": "Rigid molecules: the chemical bond criterion. A pair within\n`BondCutoff` is bonded only when its pair energy (Kelvin) lies\nbelow this, so that loose contacts on the attractive shelf of the\naxis profile, or misaligned cores pressed together, are no bonds.\nEvery table of the sampler (clusters, dimer fraction, lifetimes,\nevents, stable states) and the dimer current of\n`ThermalConductivity` follow it. Default none: distance only.",
+          "description": "Patchy monomers: the chemical bond criterion. A pair within\n`BondCutoff` is bonded only when its pair energy (Kelvin) lies\nbelow this, so that loose contacts on the attractive shelf of the\naxis profile, or misaligned cores pressed together, are no bonds.\nEvery table of the sampler (clusters, dimer fraction, lifetimes,\nevents, stable states) and the dimer current of\n`ThermalConductivity` follow it. Default none: distance only.",
           "type": [
             "number",
             "null"
@@ -330,7 +330,7 @@
           "minimum": 0
         },
         "PatchContacts": {
-          "description": "Rigid molecules: class every bond of box 1 by its patch distance\nand pair energy (the trimer check: the `cluster_contacts`,\n`cluster_chemical_bonds`, `cluster_patch_distances` and\n`cluster_bond_energies` tables). Default false.",
+          "description": "Patchy monomers: class every bond of box 1 by its patch angle\nand pair energy (the trimer check: the `cluster_contacts`,\n`cluster_chemical_bonds`, `cluster_patch_angles` and\n`cluster_bond_energies` tables). Default false.",
           "type": "boolean",
           "default": false
         }
@@ -361,26 +361,46 @@
           "format": "double",
           "default": 1.0
         },
-        "Name": {
-          "description": "The name: the atom name in the coordinate files and part of the\ntable column names, so only letters, digits, `_` and `-`; at most\n4 characters with a `.pdb` file (its atom-name columns).",
-          "type": "string"
-        },
-        "Sites": {
-          "description": "Rigid two-bead rods (NVT Monte Carlo or molecular dynamics with\nthe PatchyLJ potential only): beads `A` and `B` of `Mass/2`\neach, `2 HalfLength` apart. Absent: point particles.",
+        "Monomer": {
+          "description": "Patchy monomers (NVT Monte Carlo or molecular dynamics with the\nPatchyLJ potential only): one Lennard-Jones sphere with one\nangular patch each, a centre and a patch direction, `{}` for the\ndefault moment of inertia. Absent: point particles.",
           "anyOf": [
             {
-              "$ref": "#/$defs/SitesInput"
+              "$ref": "#/$defs/MonomerInput"
             },
             {
               "type": "null"
             }
           ]
+        },
+        "Name": {
+          "description": "The name: the atom name in the coordinate files and part of the\ntable column names, so only letters, digits, `_` and `-`; at most\n4 characters with a `.pdb` file (its atom-name columns).",
+          "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
         "Name",
         "CreateNumberOfMolecules"
+      ]
+    },
+    "CoreTail": {
+      "description": "The treatment of the Lennard-Jones tail of the core at the cut-off\n`r_c` (the input's `ForceField.Tail`).",
+      "oneOf": [
+        {
+          "description": "Cut at `r_c`: the energy jumps there.",
+          "type": "string",
+          "const": "Truncated"
+        },
+        {
+          "description": "Shifted by `u_LJ(r_c)`: the energy is continuous, the force\njumps.",
+          "type": "string",
+          "const": "Shifted"
+        },
+        {
+          "description": "Shifted by `u_LJ(r_c) + (R - r_c) u_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
+          "type": "string",
+          "const": "ShiftedForce"
+        }
       ]
     },
     "CorrelatorKind": {
@@ -462,7 +482,7 @@
           "description": "PatchyLJ: the treatment of the core at the cut-off (default\n`ShiftedForce`).",
           "anyOf": [
             {
-              "$ref": "#/$defs/RodTail"
+              "$ref": "#/$defs/CoreTail"
             },
             {
               "type": "null"
@@ -533,6 +553,21 @@
       "required": [
         "TimeStep"
       ]
+    },
+    "MonomerInput": {
+      "description": "A patchy monomer: one spherical bead of the component's `Mass` whose\ncentre carries the Lennard-Jones core and whose unit orientation\nvector `n` the patch (`crate::md::molecules`). It translates and\nturns as a linear rotor, `n` on the unit sphere with five degrees of\nfreedom per monomer (`crate::md::integrator`); the moment of inertia\nonly changes the dynamics, not the equilibrium distribution.",
+      "type": "object",
+      "properties": {
+        "MomentOfInertia": {
+          "description": "The moment of inertia `I` in amu Angstrom^2 about every axis\nthrough the centre perpendicular to the patch axis. Default: a uniform sphere of diameter `Sigma`\nof the PatchyLJ core, `I = 0.1 Mass Sigma^2` (the toys: 63.905\namu A^2).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
     },
     "MonteCarloInput": {
       "description": "The settings of a MonteCarlo run.",
@@ -904,7 +939,7 @@
           "const": "Morse"
         },
         {
-          "description": "The patchy Lennard-Jones pair of the rigid molecules (`Sites`).",
+          "description": "The patchy Lennard-Jones pair of the patchy monomers (`Monomer`).",
           "type": "string",
           "const": "PatchyLJ"
         }
@@ -935,28 +970,8 @@
         }
       ]
     },
-    "RodTail": {
-      "description": "The treatment of the Lennard-Jones tail of the core at the cut-off\n`r_c` (the input's `ForceField.Tail`).",
-      "oneOf": [
-        {
-          "description": "Cut at `r_c`: the energy jumps there.",
-          "type": "string",
-          "const": "Truncated"
-        },
-        {
-          "description": "Shifted by `u_LJ(r_c)`: the energy is continuous, the force\njumps.",
-          "type": "string",
-          "const": "Shifted"
-        },
-        {
-          "description": "Shifted by `u_LJ(r_c) + (R - r_c) u_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
-          "type": "string",
-          "const": "ShiftedForce"
-        }
-      ]
-    },
     "RotationInput": {
-      "description": "The rotation of a rigid molecule about a lab axis.",
+      "description": "The rotation of the patch of a monomer about a lab axis.",
       "type": "object",
       "properties": {
         "MaximumAngle": {
@@ -999,7 +1014,7 @@
           ]
         },
         "Conservation": {
-          "description": "The conservation checks of the NVE validation of the rigid rods of\nbox 1, every `Frequency` time steps: the total momentum, the\nangular momentum about the centre of mass (unwrapped), and the\nlargest rod-length and rod-velocity residuals (the `conservation`\ntable; roadmap task 7). Molecular dynamics of rigid molecules only.",
+          "description": "The conservation checks of the NVE validation of the patchy\nmonomers of box 1, every `Frequency` time steps: the total\nmomentum, the total angular momentum (orbital about the centre of\nmass, unwrapped, plus the rotations `I w`) and the largest deviation of an\norientation from unit length (the `conservation` table; roadmap\ntask 7). Molecular dynamics of monomers only.",
           "anyOf": [
             {
               "$ref": "#/$defs/FrequencyInput"
@@ -1021,7 +1036,7 @@
           ]
         },
         "Diffusion": {
-          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only. Rigid\nmolecules: their centres of mass.",
+          "description": "The mean squared displacements of self-diffusion and of the\nOnsager coefficients of box 1 with the order-n algorithm (the\n`diffusion` table); molecular dynamics without `Nemd` only. Patchy\nmonomers: their centres.",
           "anyOf": [
             {
               "$ref": "#/$defs/OrderNInput"
@@ -1054,7 +1069,7 @@
           ]
         },
         "StressTensor": {
-          "description": "The full pressure tensor of the rigid rods of box 1, every\n`Frequency` time steps, split into its kinetic (beads and COM),\nLennard-Jones (core), patch (bond), constraint and molecular\nvirial terms (the `stress_tensor` table, 9 components each, in\nPa): the time series of roadmap tasks 10 and 11 (Green-Kubo).\nMolecular dynamics of rigid molecules only.",
+          "description": "The full pressure tensor of the patchy monomers of box 1, every\n`Frequency` time steps, split into its kinetic (centres),\nLennard-Jones (core), patch (bond) and molecular virial terms (the\n`stress_tensor` table, 9 components each, in Pa): the time series\nof roadmap tasks 10 and 11 (Green-Kubo). Molecular dynamics of\nmonomers only.",
           "anyOf": [
             {
               "$ref": "#/$defs/FrequencyInput"
@@ -1076,7 +1091,7 @@
           ]
         },
         "VelocityAutocorrelation": {
-          "description": "The velocity autocorrelation of box 1 and its Green-Kubo\nself-diffusion coefficient (the `velocity_autocorrelation`\ntable); molecular dynamics without `Nemd` only. Rigid molecules:\ntheir centre-of-mass velocities.",
+          "description": "The velocity autocorrelation of box 1 and its Green-Kubo\nself-diffusion coefficient (the `velocity_autocorrelation`\ntable); molecular dynamics without `Nemd` only. Patchy monomers:\ntheir centre velocities.",
           "anyOf": [
             {
               "$ref": "#/$defs/VelocityAutocorrelationInput"
@@ -1126,21 +1141,6 @@
         }
       ]
     },
-    "SitesInput": {
-      "description": "The two beads of a rigid rod: `A` and `B`, each of half the `Mass` of\nthe component, `2 HalfLength` apart, held by RATTLE\n(`crate::md::rattle`). The Lennard-Jones centre is their midpoint (the\ncentre of mass); the patch points from it towards `A`. The half length only changes the dynamics (the moment of inertia `m\nl^2`), not the equilibrium distribution.",
-      "type": "object",
-      "properties": {
-        "HalfLength": {
-          "description": "The half rod length `l` in Angstrom (the toys: 0.25 sigma = 0.93175 A).",
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "HalfLength"
-      ]
-    },
     "SwapPlacement": {
       "description": "Where in the velocity-Verlet step a Müller-Plathe swap acts\n(`SwapPlacement`).",
       "oneOf": [
@@ -1166,7 +1166,7 @@
       "type": "object",
       "properties": {
         "AVBMC": {
-          "description": "The aggregation-volume-bias moves of rigid molecules, which make\nand break a dimer bond in one step (MonteCarlo, `Sites` only).",
+          "description": "The aggregation-volume-bias moves of patchy monomers, which make\nand break a dimer bond in one step (MonteCarlo, `Monomer` only).",
           "anyOf": [
             {
               "$ref": "#/$defs/AvbmcInput"
@@ -1214,7 +1214,7 @@
           ]
         },
         "Reorientation": {
-          "description": "A random rigid molecule given a uniformly random orientation about\nits centre of mass (MonteCarlo, `Sites` only).",
+          "description": "A random monomer given a uniformly random patch orientation\n(MonteCarlo, `Monomer` only).",
           "anyOf": [
             {
               "$ref": "#/$defs/WeightInput"
@@ -1225,7 +1225,7 @@
           ]
         },
         "Rotation": {
-          "description": "The rotation of a random rigid molecule about a random lab axis\nthrough its centre of mass by up to `MaximumAngle` (MonteCarlo,\n`Sites` only).",
+          "description": "The rotation of the patch of a random monomer about a random lab\naxis by up to `MaximumAngle` (MonteCarlo, `Monomer` only).",
           "anyOf": [
             {
               "$ref": "#/$defs/RotationInput"
@@ -1236,7 +1236,7 @@
           ]
         },
         "Translation": {
-          "description": "The translation of a random particle (rigid molecule: core and\npatch together) by up to `MaximumDisplacement` per axis\n(MonteCarlo).",
+          "description": "The translation of a random particle (patchy monomer: its\ncentre, the patch along) by up to `MaximumDisplacement` per axis\n(MonteCarlo).",
           "anyOf": [
             {
               "$ref": "#/$defs/TranslationInput"

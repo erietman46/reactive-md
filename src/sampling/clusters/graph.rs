@@ -5,8 +5,8 @@
 //! the bonds, a [`UnionFind`] the clusters; the buffers are kept from
 //! sample to sample. With a bond energy ([`BondGraph::with_bond_energy`],
 //! `Clusters.BondEnergy`) a pair within the cut-off is bonded only when
-//! its pair energy lies below it: the chemical bond criterion of rigid
-//! molecules.
+//! its pair energy lies below it: the chemical bond criterion of patchy
+//! monomers.
 
 use super::bond_lengths::BondLengths;
 use super::sites::ClusterSites;

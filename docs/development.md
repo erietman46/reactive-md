@@ -88,9 +88,9 @@ cargo bench -- --test                       # one smoke iteration each
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`. The
 systems are argon at liquid density (1024 and 2048 particles; 256 in a
-40 A box, where the Verlet list is on). `benches/rod_md.rs` (`cargo
-bench --bench rod_md`) times one force pass and one RATTLE step of 256
-and 2048 rigid PatchyLJ rods (the toy D = 4, B = 3) at $\rho^* = 0.4$,
+40 A box, where the Verlet list is on). `benches/patchy_md.rs` (`cargo
+bench --bench patchy_md`) times one force pass and one time step of 256
+and 2048 PatchyLJ monomers (the toy D = 4, B = 3) at $\rho^* = 0.4$,
 per element one pair of centres within the cut-off.
 
 | Group | Benchmarks |
@@ -129,22 +129,22 @@ src/
 ├── lib.rs             the crate root: the module table, the lints, the README as the cargo doc front page
 ├── main.rs            the binary: input.json -> simulation::run
 ├── simulation/        the run (mc.f): mod.rs setup and cycles, init.rs initial configuration (init.f),
-│                      molecular.rs the molecular dynamics of rigid molecules, molecular_mc.rs their Monte Carlo,
+│                      molecular.rs the molecular dynamics of patchy monomers, molecular_mc.rs their Monte Carlo,
 │                      report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
-├── potentials/        one module per potential: parameters + precomputed kernel (patchy_lj.rs the PatchyLJ potential of the rods: the patchy Lennard-Jones kernel and its 190 toys)
+├── potentials/        one module per potential: parameters + precomputed kernel (patchy_lj.rs the PatchyLJ potential of the monomers: the patchy Lennard-Jones kernel and its 190 toys)
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step
 │                      (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT);
-│                      kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3),
-│                      the temperature and the pressure; molecules.rs the rigid two-bead rods (beads A, B; centre and patch site virtual);
-│                      rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves);
-│                      rod_forces.rs their force pass (PatchyLJ, half list of the centres, virials by term);
-│                      pressure.rs their molecular and site pressures; heat_current.rs the heat current of both
+│                      kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; patchy monomers 5N - 3),
+│                      the temperature and the pressure; molecules.rs the patchy monomers (a centre and a patch
+│                      orientation each, linear rotors); integrator.rs their NVE step (velocity Verlet and its
+│                      rotational twin); patchy_forces.rs their force pass (PatchyLJ, half list of the centres,
+│                      virials by term); pressure.rs their pressure; heat_current.rs the heat current of both
 ├── moves/             one file per move (regrow.rs the regrow;
-│                      molecule_mc/ the moves of the rigid molecules: local.rs, avbmc.rs AVBMC, cells.rs the cell list);
+│                      molecule_mc/ the moves of the patchy monomers: local.rs, avbmc.rs AVBMC, cells.rs the cell list);
 │                      accept.rs the Metropolis test (accept.f)
 ├── sampling/          the samplers of every run: averages, widom, radial (blocks.rs: the block averages);
 │                      mc/ Monte Carlo only: density_histogram;
@@ -153,7 +153,7 @@ src/
 │                           vacf.rs the velocity autocorrelation, helfand.rs the Helfand moments of a current,
 │                           viscosity.rs those of the shear stresses, thermal_conductivity.rs those of the heat current;
 │                      clusters/ the bonded clusters of any potential (docs/cluster-sampling.md): graph.rs, union_find.rs,
-│                           sites.rs (point particles or the rod centres), states.rs, contacts.rs the patch contacts,
+│                           sites.rs (point particles or the monomer centres), states.rs, contacts.rs the patch contacts,
 │                           commitment.rs the committed states and events, correlator.rs, lifetime.rs, durations.rs,
 │                           diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation;
 │                      nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum
@@ -163,13 +163,13 @@ src/
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
 tests/                 e2e/ (main.rs and one module per topic), memory.rs
-benches/               mc.rs, rod_md.rs
+benches/               mc.rs, patchy_md.rs
 fits/                  the fits of the retired Anchor model (kept for the record; not used by PatchyLJ)
 models/                patchy_lj/: the 190 PatchyLJ toy models and the page that solved them (compiled in)
 runs/                  the cluster campaigns (DelftBlue, HAL): runs/patchylj, task 7 and stage 1 (runs/README.md)
 examples/              example inputs and their README
 docs/                  the detailed documentation (this file, the input reference, outputs, NEMD, ...)
-docs/molecules.md      rigid molecules: the PatchyLJ rods, their MD and MC, the stress tensor, restarts, the heat current
+docs/molecules.md      patchy monomers: the PatchyLJ model, their MD and MC, the stress tensor, restarts, the heat current
 docs/cluster-sampling.md  the clusters sampler: every table and its definition
 docs/BUGGS.md          open scientific and statistical-mechanical issues
 scripts/               build-portable.sh and mc-launcher: one binary per x86-64 level and the `mc` that picks it;

@@ -1,20 +1,25 @@
-//! The patchy Lennard-Jones pair potential (PatchyLJ) of the rigid rods:
-//! an isotropic Lennard-Jones core with one bonding patch per molecule,
-//! the controlled-barrier patchy model of
+//! The patchy Lennard-Jones pair potential (PatchyLJ) of the patchy
+//! monomers: an isotropic Lennard-Jones core with one bonding patch per
+//! monomer, the controlled-barrier patchy model of
 //! `models/patchy_lj/patchy_K_barrier.html`.
 //!
-//! Each molecule is the rigid two-bead rod of `crate::md::molecules`
-//! (beads `A`, `B`, centre `c = (A + B)/2`, orientation `e = (A - B) /
-//! 2l`); its patch points along `e`. A pair `i, j` with the centre
-//! displacement `R = c_j - c_i`, `r = |R|`, `R^ = R / r`, interacts
-//! through
+//! Each monomer (`crate::md::molecules`) is one spherical bead: its
+//! centre `c` carries the Lennard-Jones core and its unit orientation
+//! vector `n` the patch. The patch is not a site of its own: it is the
+//! cone of half-angle `theta_max` about `n` within which bonding is
+//! possible, defined through the angular switch `g(cos theta)`. A pair
+//! `i, j` with the centre displacement `R = c_j - c_i`, `r = |R|`, `R^ =
+//! R / r`, interacts through
 //!
 //! ```text
-//! U = U_0(r) + g(c_i) g(c_j) B(r) [U_b(r) - U_0(r)],     c_i = e_i . R^,   c_j = -e_j . R^,
+//! U = U_0(r) + g(c_i) g(c_j) B(r) [U_b(r) - U_0(r)],     c_i = n_i . R^,   c_j = -n_j . R^,
 //! ```
 //!
+//! (`c_i = cos theta_i`, `theta_i` the angle between the patch of `i` and
+//! the direction to `j`):
+//!
 //! - `U_0`: Lennard-Jones of `sigma`, `epsilon` (the core; the tail
-//!   treatment acts on it, [`RodTail`]);
+//!   treatment acts on it, [`CoreTail`]);
 //! - `U_b`: Lennard-Jones of depth `epsilon_b` with its minimum at the
 //!   bond length `r_b` (`sigma_b = r_b / 2^(1/6)`), plain;
 //! - `B(r) = 1 - S((r - r_b) / w_b)`: 1 inside `r_b`, 0 beyond `r_b +
@@ -26,10 +31,12 @@
 //! - `S(x) = x^3 (10 - 15 x + 6 x^2)` on `[0, 1]` (0 below, 1 above): the
 //!   C2 smootherstep, so `U` is C2 everywhere.
 //!
-//! Since `0 <= g_i g_j B <= 1`, `U` interpolates between the core and the
-//! bond: two facing patches inside `r_b` feel `U_b` alone. Every pair at
-//! `r >= r_b + w_b` (the *bond reach*) or with a patch turned away
-//! (`c <= c_out`) is plain Lennard-Jones.
+//! Only the centre-to-centre distance `r` and the two angles enter: no
+//! distance between displaced sites. Since `0 <= g_i g_j B <= 1`, `U`
+//! interpolates between the core and the bond: two facing patches inside
+//! `r_b` feel `U_b` alone. Every pair at `r >= r_b + w_b` (the *bond
+//! reach*) or with a patch turned away (`c <= c_out`) is plain
+//! Lennard-Jones.
 //!
 //! **Forces.** With `phi = g_i g_j B`, `Delta = U_b - U_0` (plain) and the
 //! partial derivatives at fixed cosines `U_r = U_0' + g_i g_j (B' Delta + B
@@ -37,28 +44,20 @@
 //! gradient of `U` with respect to `R` is
 //!
 //! ```text
-//! G = U_r R^ + U_ci (e_i - c_i R^) / r + U_cj (-e_j - c_j R^) / r,
+//! G = U_r R^ + U_ci (n_i - c_i R^) / r + U_cj (-n_j - c_j R^) / r,
 //! ```
 //!
 //! the force on centre `i` (`-dU/dc_i = G`; `-G` on `j`), and the
-//! orientations take the generalized forces `t_i = -dU/de_i = -U_ci R^`
-//! and `t_j = -dU/de_j = U_cj R^`. With `e = (A - B) / 2l` linear in the
-//! beads, `t` puts `+t / 2l` on bead `A` and `-t / 2l` on bead `B`
-//! (`crate::md::rod_forces`); the part of `t` along the rod is taken
-//! up by the constraint.
+//! orientations take the generalized forces `t_i = -dU/dn_i = -U_ci R^`
+//! and `t_j = -dU/dn_j = U_cj R^`: the torques `n_i x t_i` and `n_j x
+//! t_j` (`crate::md::patchy_forces`).
 //!
-//! **Virial.** The site virial of the pair, `sum_sites x (x) f = R (x)
-//! (-G) + e_i (x) t_i + e_j (x) t_j`, is symmetric (the energy is
-//! invariant under rotations):
-//!
-//! ```text
-//! W = -r U_r R^R^ - U_ci (R^ e_i + e_i R^ - c_i R^R^) + U_cj (R^ e_j + e_j R^ + c_j R^R^)
-//! ```
-//!
-//! (`ab` the outer product). Its `U_0` part, `-r U_0' R^R^`, is the
-//! "core" term of the stress tensor; the rest, the patch term, vanishes
-//! for every pair without a bond contribution. The molecular virial of
-//! the pair is `R (x) (-G)`.
+//! **Virial.** The monomers are their own centres of mass: the virial of
+//! the pair is `R (x) (-G)`. Its `U_0` part, `-r U_0' R^R^`, is the
+//! "core" term of the stress tensor; the rest, `R (x) (-G_patch)`, the
+//! "patch" term, vanishes for every pair without a bond contribution. It
+//! is not symmetric: the bond exerts torques. `R (x) (-G) + n_i (x) t_i +
+//! n_j (x) t_j` is (the energy is invariant under rotations).
 //!
 //! **The models.** `PatchModel: "D=4,B=3"` takes `epsilon_b`, `w_b`,
 //! `r_b`, `theta_max` and `dtheta` of one of the 190 toys of the
@@ -69,10 +68,6 @@
 //! `D` and the barrier label `B`), in reduced units scaled by `sigma` and
 //! `epsilon`; the bond criterion of a model is its PMF barrier top
 //! `r_top`.
-//!
-//! **Patch site.** For the clusters sampler (the patch contacts and the
-//! snapshots) every rod has a *patch site* on its axis, `c + p e` with `p
-//! = r_b / 2`: the point where the patches of a bond at `r_b` meet.
 //!
 //! Units: lengths in Angstrom, energies in Kelvin, angles in degrees in
 //! the parameters.
@@ -95,7 +90,7 @@ crate::input::input_enum! {
     /// The treatment of the Lennard-Jones tail of the core at the cut-off
     /// `r_c` (the input's `ForceField.Tail`).
     #[derive(Default)]
-    pub enum RodTail {
+    pub enum CoreTail {
         /// Cut at `r_c`: the energy jumps there.
         Truncated = "Truncated",
         /// Shifted by `u_LJ(r_c)`: the energy is continuous, the force
@@ -277,7 +272,7 @@ impl PatchyModel {
             patch_width: self.patch_width,
             bond_cutoff: self.barrier_top.0,
             cutoff: 2.5,
-            tail: RodTail::ShiftedForce,
+            tail: CoreTail::ShiftedForce,
         }
     }
 }
@@ -305,7 +300,7 @@ pub struct PatchyLjParams {
     /// The cut-off `r_c` of the centre distance.
     pub cutoff: f64,
     /// The tail treatment of the core at the cut-off.
-    pub tail: RodTail,
+    pub tail: CoreTail,
 }
 
 impl PatchyLjParams {
@@ -366,13 +361,11 @@ pub struct PatchyPair {
     /// The patch part of the force on centre `i` (the bond term of `G`),
     /// Kelvin/Angstrom.
     pub f_patch: [f64; 3],
-    /// The generalized force `t_i = -dU/de_i` on the orientation of `i`,
-    /// Kelvin.
+    /// The generalized force `t_i = -dU/dn_i` on the orientation of `i`,
+    /// Kelvin: the torque on `i` is `n_i x t_i`.
     pub t_i: [f64; 3],
-    /// The generalized force `t_j = -dU/de_j` on the orientation of `j`.
+    /// The generalized force `t_j = -dU/dn_j` on the orientation of `j`.
     pub t_j: [f64; 3],
-    /// The patch part of the site virial (symmetric), Kelvin.
-    pub virial_patch: [[f64; 3]; 3],
     /// The bond weight `phi = g_i g_j B` in `[0, 1]`.
     pub weight: f64,
 }
@@ -468,10 +461,10 @@ impl PatchyLj {
             inv_dc: 1.0 / (c_in - c_out),
         };
         let (u_rc, du_rc) = kernel.core_plain(p.cutoff);
-        if p.tail != RodTail::Truncated {
+        if p.tail != CoreTail::Truncated {
             kernel.energy_shift = u_rc;
         }
-        if p.tail == RodTail::ShiftedForce {
+        if p.tail == CoreTail::ShiftedForce {
             kernel.force_shift = du_rc;
         }
         Ok(kernel)
@@ -502,7 +495,7 @@ impl PatchyLj {
     }
 
     /// The tail treatment.
-    pub fn tail(&self) -> RodTail {
+    pub fn tail(&self) -> CoreTail {
         self.params.tail
     }
 
@@ -609,9 +602,9 @@ impl PatchyLj {
         u
     }
 
-    /// The energy, the forces and the virial of the pair with centre
-    /// displacement `r = c_j - c_i` (minimum image) and orientations
-    /// `e_i`, `e_j` (the rod unit vectors).
+    /// The energy and the forces of the pair with centre displacement `r
+    /// = c_j - c_i` (minimum image) and orientations `e_i`, `e_j` (the
+    /// unit patch vectors `n_i`, `n_j` of the monomers).
     #[inline]
     #[allow(clippy::similar_names)] // u_ci and u_cj: dU/dc_i and dU/dc_j
     pub fn pair(&self, r: [f64; 3], e_i: [f64; 3], e_j: [f64; 3]) -> PatchyPair {
@@ -653,13 +646,6 @@ impl PatchyLj {
         });
         out.t_i = n.map(|x| -u_ci * x);
         out.t_j = n.map(|x| u_cj * x);
-        let radial = -d * u_r + u_ci * ci + u_cj * cj;
-        out.virial_patch = std::array::from_fn(|a| {
-            std::array::from_fn(|c| {
-                radial * n[a] * n[c] - u_ci * (n[a] * e_i[c] + e_i[a] * n[c])
-                    + u_cj * (n[a] * e_j[c] + e_j[a] * n[c])
-            })
-        });
         out
     }
 
@@ -668,17 +654,10 @@ impl PatchyLj {
         "PatchyLJ"
     }
 
-    /// The patch-site offset `p = r_b / 2` in Angstrom (see the module
-    /// documentation).
-    pub fn patch_offset(&self) -> f64 {
-        0.5 * self.params.bond_distance
-    }
-
     /// The energy and the generalized forces of the pair: the total force
     /// `f` on centre `i` (`-f` on centre `j`) and the generalized forces
-    /// `t_i = -dU/de_i`, `t_j = -dU/de_j` on the orientations, Kelvin and
-    /// Kelvin/Angstrom. The beads of rod `i` (length `L`) take `f/2 +
-    /// t_i/L` (`A`) and `f/2 - t_i/L` (`B`).
+    /// `t_i = -dU/dn_i`, `t_j = -dU/dn_j` on the orientations, Kelvin and
+    /// Kelvin/Angstrom; the torques are `n_i x t_i` and `n_j x t_j`.
     pub fn generalized_forces(&self, r: [f64; 3], e_i: [f64; 3], e_j: [f64; 3]) -> GeneralizedPair {
         let p = self.pair(r, e_i, e_j);
         GeneralizedPair {
@@ -690,7 +669,7 @@ impl PatchyLj {
     }
 }
 
-/// The energy and generalized forces of one pair of rods (see
+/// The energy and generalized forces of one pair of monomers (see
 /// [`PatchyLj::generalized_forces`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct GeneralizedPair {
@@ -698,9 +677,9 @@ pub struct GeneralizedPair {
     pub upot: f64,
     /// The force on centre `i` in Kelvin/Angstrom.
     pub f: [f64; 3],
-    /// `-dU/de_i` in Kelvin.
+    /// `-dU/dn_i` in Kelvin.
     pub t_i: [f64; 3],
-    /// `-dU/de_j` in Kelvin.
+    /// `-dU/dn_j` in Kelvin.
     pub t_j: [f64; 3],
 }
 
@@ -763,7 +742,7 @@ mod tests {
     #[test]
     fn facing_patches_inside_the_bond_length_feel_the_bond_alone() {
         let k = PatchyLj::new(PatchyLjParams {
-            tail: RodTail::Truncated,
+            tail: CoreTail::Truncated,
             ..PatchyLjParams::toy_reduced(4.0, 3.0).unwrap()
         })
         .unwrap();
@@ -834,18 +813,15 @@ mod tests {
                     assert!((p.t_j[axis] + grad(2)).abs() < 1e-5 * scale);
                 }
                 assert!((p.upot - k.energy(r, e_i, e_j)).abs() < 1e-12 * (1.0 + p.upot.abs()));
-                // The site virial: symmetric, and the sum of r (x) f over
-                // the sites.
+                // Rotational invariance: R (x) (-G) + n_i (x) t_i + n_j (x)
+                // t_j is symmetric, so the net torque of the pair on the
+                // two monomers and their orbit is zero.
                 let g = p.f_patch;
+                let w = |a: usize, b: usize| -r[a] * g[b] + e_i[a] * p.t_i[b] + e_j[a] * p.t_j[b];
                 for a in 0..3 {
                     for b in 0..3 {
-                        let want = -r[a] * g[b] + e_i[a] * p.t_i[b] + e_j[a] * p.t_j[b];
-                        let got = p.virial_patch[a][b];
-                        assert!(
-                            (got - want).abs() < 1e-8 * (1.0 + got.abs()),
-                            "{a}{b}: {got} vs {want}"
-                        );
-                        assert!((got - p.virial_patch[b][a]).abs() < 1e-9 * (1.0 + got.abs()));
+                        let scale = 1.0 + w(a, b).abs() + w(b, a).abs();
+                        assert!((w(a, b) - w(b, a)).abs() < 1e-9 * scale, "{a}{b}");
                     }
                 }
             }
@@ -915,7 +891,7 @@ mod tests {
         for (depth, barrier) in [(4.0, 3.0), (1.0, 10.0), (10.0, 1.0)] {
             let m = PatchyModel::toy(depth, barrier).unwrap();
             let k = PatchyLj::new(PatchyLjParams {
-                tail: RodTail::Truncated,
+                tail: CoreTail::Truncated,
                 cutoff: 50.0,
                 ..m.params()
             })

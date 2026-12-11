@@ -11,8 +11,8 @@ works in physical units (Angstrom, amu, Kelvin).
 
 The research goal is to develop and test a cheap anisotropic model of a
 reactive dimerising fluid (2 M <-> D, at the scales of NO2): the PatchyLJ
-model, rigid two-bead rods with a Lennard-Jones core and one switched
-bonding patch per rod. The 190 toy models of its controlled-barrier
+model, monomers of one Lennard-Jones sphere with one switched angular
+bonding patch each (a centre and a patch orientation). The 190 toy models of its controlled-barrier
 table (well depth D, barrier B, `models/patchy_lj`) are built in. The
 campaign picks a model, samples it with AVBMC Monte Carlo, NVT molecular
 dynamics and NVE molecular dynamics, and measures its equilibrium,
@@ -50,10 +50,10 @@ the working directory). Start from an example and see the
 | Feature | Options | Details |
 |---------|---------|---------|
 | Monte Carlo ensembles | NVT, NPT, Gibbs (two boxes) | [input reference](docs/input-reference.md#the-run) |
-| Monte Carlo moves | translation, regrow, volume change, Gibbs volume change, Gibbs swap; for rigid molecules rotation, reorientation and AVBMC | [moves](docs/input-reference.md#moves) |
+| Monte Carlo moves | translation, regrow, volume change, Gibbs volume change, Gibbs swap; for patchy monomers rotation, reorientation and AVBMC | [moves](docs/input-reference.md#moves) |
 | Molecular dynamics | velocity Verlet in NVE; NVT with the stochastic velocity rescaling (SVR) thermostat | [MD block](docs/input-reference.md#molecular-dynamics-and-monte-carlo-blocks) |
 | Potentials | Lennard-Jones (shifted, or truncated with tail corrections), Wang-Frenkel, Morse; mixtures by Lorentz-Berthelot | [potentials](docs/input-reference.md#components-and-potentials) |
-| Rigid molecules | two-bead rods (RATTLE) with the PatchyLJ patchy Lennard-Jones dimerisation potential, in NVE and NVT MD and NVT MC, the stress tensor by term | [molecules.md](docs/molecules.md) |
+| Patchy monomers | one sphere with one angular patch each (linear rotors) with the PatchyLJ patchy Lennard-Jones dimerisation potential, in NVE and NVT MD and NVT MC, the stress tensor by term | [molecules.md](docs/molecules.md) |
 | Reverse NEMD | shear viscosity (Müller-Plathe); thermal conductivity (Müller-Plathe, eHEX, eHEX/a) | [nemd.md](docs/nemd.md) |
 | Samplers | block averages, Widom chemical potential, g(r), density histogram, order-n MSDs for self-diffusion and Onsager coefficients, velocity autocorrelation, Einstein-Helfand viscosity and thermal conductivity | [sampling](docs/input-reference.md#sampling) |
 | Clusters | bonded clusters, dimer fraction, bond lengths, dimer lifetimes, association and dissociation rates, the trimer check | [cluster-sampling.md](docs/cluster-sampling.md) |
@@ -88,7 +88,7 @@ One input per use case in [examples/](examples/). Its
 | `emd-viscosity-argon.json`, `emd-thermal-conductivity-argon.json` | Einstein-Helfand viscosity and thermal conductivity of the LJ fluid |
 | `md-nvt-nve-patchylj-toy.json`, `mc-nvt-patchylj-toy.json` | the PatchyLJ toy D = 4, B = 3 by MD (NVT then NVE, with the stress tensor) and by MC with AVBMC |
 | `md-nve-patchylj-toy.json` | the PatchyLJ toy by MD with the clusters sampler |
-| `emd-viscosity-patchylj-toy.json`, `emd-thermal-conductivity-patchylj-toy.json`, `emd-diffusion-patchylj-toy.json` | the transport of the PatchyLJ rods |
+| `emd-viscosity-patchylj-toy.json`, `emd-thermal-conductivity-patchylj-toy.json`, `emd-diffusion-patchylj-toy.json` | the transport of the PatchyLJ monomers |
 
 ## Tests
 
@@ -109,10 +109,10 @@ theorem, virial expansion, ideal-gas limits, energy conservation). See
 | `src/main.rs`, `src/simulation/` | the binary and the run: setup, cycles, report, how a run ends |
 | `src/input/` | reading and validating `input.json` |
 | `src/system/` | the state: boxes, particles, components |
-| `src/potentials/` | pair potentials, the PatchyLJ potential of the rods |
+| `src/potentials/` | pair potentials, the PatchyLJ potential of the monomers |
 | `src/neighbors/`, `src/energy/` | Verlet lists, cell grid, pair walks; energies and forces |
 | `src/moves/` | Monte Carlo moves and the Metropolis test |
-| `src/md/` | velocity Verlet and the SVR thermostat; the rods, RATTLE and their force pass |
+| `src/md/` | velocity Verlet and the SVR thermostat; the patchy monomers, their time step and their force pass |
 | `src/sampling/` | the samplers, including NEMD |
 | `src/io/` | coordinate files, tables, `output.h5` |
 | `tests/`, `benches/` | end-to-end and memory tests; criterion benchmarks |
@@ -132,7 +132,7 @@ The full layout is in [development.md](docs/development.md#code-layout).
 | [docs/running.md](docs/running.md) | building (native and portable), running, stopping early, restarting |
 | [docs/input-reference.md](docs/input-reference.md) | every input key, units and conventions |
 | [docs/outputs.md](docs/outputs.md) | every output file and column, `output.h5`, the stdout report |
-| [docs/molecules.md](docs/molecules.md) | rigid molecules: the PatchyLJ rods, the toy models, their MD and MC, the stress tensor, restarts, the heat current |
+| [docs/molecules.md](docs/molecules.md) | patchy monomers: the PatchyLJ model, the toy models, their MD and MC, the stress tensor, restarts, the heat current |
 | [docs/cluster-sampling.md](docs/cluster-sampling.md) | the clusters sampler: every table and its definition |
 | [docs/nemd.md](docs/nemd.md) | the reverse NEMD methods, their energy drift and their validation |
 | [docs/development.md](docs/development.md) | origins, testing, benchmarks, lints and hooks, code layout, design notes, TODO |

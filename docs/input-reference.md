@@ -163,9 +163,9 @@ moves between the two Gibbs boxes are blocks at the top level:
 | `VolumeChange` | system | volume change at `ExternalPressure`, up to `MaximumChange` (required; NPT, where every box needs one; 0 to 40% of the box volume, also after adjustment; with a `RestartFile`, of the box read) |
 | `GibbsVolumeChange` | top level | volume exchange between the boxes, up to `MaximumChange` (required; Gibbs; 0 to 40% of the smaller box volume, also after adjustment) |
 | `GibbsSwap` | top level | a particle moves to the other box (Gibbs; a box with 1 or fewer particles before or after a swap stops the run) |
-| `Rotation` | system | rigid molecules (`Sites`) only: a random molecule turned about a random lab axis through its centre of mass by up to `MaximumAngle` radians (required; positive and at most pi; adjusted by the steps of Cassandra, times 0.95 or 1.05, within 0.01 to pi) |
-| `Reorientation` | system | rigid molecules only: a random molecule given a uniformly random orientation about its centre of mass (no step) |
-| `AVBMC` | system | rigid molecules only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a centre-centre distance; default the bond criterion of the potential, $r_\text{top}$ for a toy) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [rigid molecules](molecules.md#monte-carlo) |
+| `Rotation` | system | patchy monomers (`Monomer`) only: the orientation of a random monomer turned about a random lab axis by up to `MaximumAngle` radians (required; positive and at most pi; adjusted by the steps of Cassandra, times 0.95 or 1.05, within 0.01 to pi) |
+| `Reorientation` | system | patchy monomers only: a random monomer given a uniformly random orientation (no step) |
+| `AVBMC` | system | patchy monomers only: the aggregation-volume-bias moves (AVBMC-2) that make and break a dimer bond in one step, with the weights `InProbability` and `OutProbability` (default 1 each), the bonded region `BondedRadius` (A, a centre-centre distance; default the bond criterion of the potential, $r_\text{top}$ for a toy) and the concentration `Concentration` of the orientation bias (default 100; 0 is uniform); see [patchy monomers](molecules.md#monte-carlo) |
 
 ## Systems (boxes)
 
@@ -185,14 +185,14 @@ Besides its moves, a `Systems` entry holds:
 | `Mass` | 1 | amu |
 | `CreateNumberOfMolecules` | required | particles of the initial configuration (at least 2 per box). A Gibbs run puts half of each component in each box (box 1 takes an odd one), whatever the box volumes, or the share `InitialBox1Fraction` in box 1 |
 | `ForceField` | Lennard-Jones 1 K, 1 A, 2.5 A | `{ "Potential": ..., "Parameters": { ... } }` |
-| `Sites` | none (point particles) | rigid two-bead rods: `{ "HalfLength": l }` (A), two beads of half the `Mass` each at the fixed distance `2 l`, their midpoint the Lennard-Jones centre and the centre of mass. A single component with the `PatchyLJ` potential in NVT Monte Carlo or NVE or NVT molecular dynamics, without NPT, Gibbs, `Regrow`, NEMD, Widom, the radial samplers or `TailCorrections`. `Diffusion` and `VelocityAutocorrelation` follow the centres, `Viscosity` takes the molecular pressure tensor, `ThermalConductivity` the molecular heat current, `Clusters` samples the centres, `StressTensor` writes every term of the stress tensor. Restarts from the `output.h5` of a run of rigid molecules, or (molecular dynamics) from an extended XYZ of the beads with velocities. See [molecules.md](molecules.md) |
+| `Monomer` | none (point particles) | patchy monomers: one Lennard-Jones sphere of the `Mass` with one angular patch, a centre and a unit orientation vector (the patch direction) each, turning as a linear rotor; `{ "MomentOfInertia": I }` (amu A^2, about every axis perpendicular to the patch; default 0.1 `Mass` `Sigma`^2, a uniform sphere of the core's diameter), or `{}`. A single component with the `PatchyLJ` potential in NVT Monte Carlo or NVE or NVT molecular dynamics, without NPT, Gibbs, `Regrow`, NEMD, Widom, the radial samplers or `TailCorrections`. `Diffusion` and `VelocityAutocorrelation` follow the centres, `Viscosity` takes the molecular pressure tensor, `ThermalConductivity` the molecular heat current, `Clusters` samples the centres, `StressTensor` writes every term of the stress tensor. Restarts from the `output.h5` of a run of patchy monomers, or (molecular dynamics) from an extended XYZ of the monomers with their velocities, orientations and angular velocities. See [molecules.md](molecules.md) |
 
 | `Potential` | `Parameters` (* optional) |
 |-------------|---------------------------|
 | `LennardJones` | `Epsilon`\*, `Sigma`\*, `Cutoff`\* (1 K, 1 A, 2.5 A); shifted to zero at the cut-off, or truncated with `TailCorrections` |
 | `WangFrenkel` | as `LennardJones`; `Cutoff` > `Sigma` |
 | `Morse` | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta` (1/A), `Cutoff` > `BondDistance`. $\epsilon \left(e^{-2\beta (r - r_\text{min})} - 2 e^{-\beta (r - r_\text{min})}\right)$, shifted to zero at the cut-off. Mixtures take the geometric mean of the depths and the arithmetic means of `BondDistance` and `BondBeta` |
-| `PatchyLJ` | rigid molecules (`Sites`) only: `Sigma`, `Epsilon`, `Cutoff` > max($r_b + w_b$, $2^{1/6}$ `Sigma`) of the centre distance, `BondEpsilon` ($\epsilon_b$, K), `BondDistance` ($r_b$, A), `BondWidth` ($w_b$, A), `PatchAngle` ($\theta_\max$, degrees), `PatchWidth` ($\Delta\theta$, degrees), `BondCutoff`\* (the bond criterion $R_c$, A; default the model's $r_\text{top}$, else $r_b + w_b$). Next to `Parameters`, `\"PatchModel\": \"D=4,B=3\"` takes all but `Sigma`, `Epsilon` and `Cutoff` from one of the 190 toys of `models/patchy_lj` (a parameter given as well overrides it). $U = U_0(r) + g(c_i) g(c_j) B(r) [U_b(r) - U_0(r)]$: a Lennard-Jones core $U_0$, the bond Lennard-Jones $U_b$ (minimum $-\epsilon_b$ at $r_b$) switched on by the radial switch $B$ and the patch switches $g$ of the cosines $c_i = \mathbf e_i\cdot\hat{\mathbf R}$, $c_j = -\mathbf e_j\cdot\hat{\mathbf R}$. `Tail` (on $U_0$): `ShiftedForce` (default), `Shifted` or `Truncated`. `scripts/patchylj_model.py` writes it for the toys. See [the PatchyLJ potential](molecules.md#the-patchylj-potential) |
+| `PatchyLJ` | patchy monomers (`Monomer`) only: `Sigma`, `Epsilon`, `Cutoff` > max($r_b + w_b$, $2^{1/6}$ `Sigma`) of the centre distance, `BondEpsilon` ($\epsilon_b$, K), `BondDistance` ($r_b$, A), `BondWidth` ($w_b$, A), `PatchAngle` ($\theta_\max$, degrees), `PatchWidth` ($\Delta\theta$, degrees), `BondCutoff`\* (the bond criterion $R_c$, A; default the model's $r_\text{top}$, else $r_b + w_b$). Next to `Parameters`, `\"PatchModel\": \"D=4,B=3\"` takes all but `Sigma`, `Epsilon` and `Cutoff` from one of the 190 toys of `models/patchy_lj` (a parameter given as well overrides it). $U = U_0(r) + g(c_i) g(c_j) B(r) [U_b(r) - U_0(r)]$: a Lennard-Jones core $U_0$, the bond Lennard-Jones $U_b$ (minimum $-\epsilon_b$ at $r_b$) switched on by the radial switch $B$ and the patch switches $g$ of the cosines of the patch angles, $c_i = \mathbf n_i\cdot\hat{\mathbf R}$, $c_j = -\mathbf n_j\cdot\hat{\mathbf R}$ ($\mathbf n$ the orientations). `Tail` (on $U_0$): `ShiftedForce` (default), `Shifted` or `Truncated`. `scripts/patchylj_model.py` writes it for the toys. See [the PatchyLJ potential](molecules.md#the-patchylj-potential) |
 **Mixtures** combine with the Lorentz-Berthelot rules and need one
 potential type. The cut-off of an unlike pair is the mean of the two, so
 cut-offs of `k Sigma` combine to `k Sigma_ij`.
@@ -332,8 +332,8 @@ averages always run.
 | `VelocityAutocorrelation` | off; 1 | `velocity_autocorrelation`: the velocity autocorrelation of box 1 per component and its running Green-Kubo integral (see below) |
 | `Viscosity` | off; 1 | `viscosity`: the shear viscosity of box 1 from the Einstein-Helfand relation (see below) |
 | `ThermalConductivity` | off; 1 | `thermal_conductivity`: the thermal conductivity of box 1 from the Helfand moments of the heat current (see below) |
-| `StressTensor` | off; 1 | `stress_tensor`: molecular dynamics of rigid molecules: the full stress tensor of box 1 by term (kinetic, centre-of-mass kinetic, core LJ, patch, constraint, molecular virial), in Pa, every sample ([molecules.md](molecules.md#the-stress-tensor)) |
-| `Conservation` | off; 1 | `conservation`: molecular dynamics of rigid molecules: the total momentum, the angular momentum about the centre of mass (unwrapped beads; conserved only for an isolated pair or cluster) and the largest rod-length and rod-velocity residuals, every sample (the NVE validation, roadmap task 7) |
+| `StressTensor` | off; 1 | `stress_tensor`: molecular dynamics of patchy monomers: the full pressure tensor of box 1 by term (kinetic, core LJ, patch, molecular virial), in Pa, every sample ([molecules.md](molecules.md#the-stress-tensor)) |
+| `Conservation` | off; 1 | `conservation`: molecular dynamics of patchy monomers: the total momentum, the angular momentum about the centre of mass (unwrapped centres plus the rotations; conserved only for an isolated pair or cluster) and the largest deviation of an orientation from unit length, every sample (the NVE validation, roadmap task 7) |
 | `Clusters` | off; 1 | `clusters` and more: the bonded clusters of every box, their lifetimes and kinetics (see below) |
 
 The number after "off;" is the default `Frequency`: a sample every N
@@ -371,16 +371,16 @@ to `OrderNBlockElements^OrderNBlocks` samples, with
 **`VelocityAutocorrelation`.** The velocity autocorrelation of box 1
 per component and its running Green-Kubo integral
 `D(t) = 1/3 int_0^t C dt'`, the independent check of the Einstein slope
-of `Diffusion`. Molecular dynamics without `Nemd`; rigid molecules
-correlate the centre-of-mass velocities. One sample every N time steps,
+of `Diffusion`. Molecular dynamics without `Nemd`; patchy monomers
+correlate the velocities of their centres. One sample every N time steps,
 the shortest lag and the step of the integral; `MaxLag` (1000) samples,
 an origin every `OriginInterval` (10) samples.
 
 **`Viscosity`.** The shear viscosity of box 1 from the Einstein-Helfand
 relation: the order-n mean squared Helfand moments (time integrals) of
 the five shear stresses `Pxy, Pxz, Pyz, (Pxx - Pyy) / 2,
-(Pyy - Pzz) / 2`, as RASPA. Molecular dynamics without `Nemd`; rigid
-molecules take the molecular pressure tensor. One sample every N time
+(Pyy - Pzz) / 2`, as RASPA. Molecular dynamics without `Nemd`; patchy
+monomers take the pressure tensor of their centres. One sample every N time
 steps, the shortest lag and the step of the trapezoidal time integral,
 so keep it well below the decay of the stress correlation (some 100 fs
 in a simple liquid). `OrderNBlocks` and `OrderNBlockElements` as for
@@ -390,8 +390,8 @@ for the pressure tensor.
 **`ThermalConductivity`.** The thermal conductivity of box 1 from the
 order-n mean squared Helfand moments of the three components of the heat
 current. Molecular dynamics of one component (a mixture would need the
-partial enthalpies) without `Nemd`; rigid molecules take the molecular
-heat current ([molecules.md](molecules.md#the-heat-current-of-rigid-molecules)).
+partial enthalpies) without `Nemd`; patchy monomers take the molecular
+heat current ([molecules.md](molecules.md#the-heat-current-of-patchy-monomers)).
 Sampling as `Viscosity` (the heat current decorrelates within some
 100 fs to 1 ps in a liquid); every sample takes a pass over the pairs.
 Prefer NVE production: the thermostat acts on the energy.
@@ -400,7 +400,7 @@ Prefer NVE production: the thermostat acts on the energy.
 ([cluster-sampling.md](cluster-sampling.md) defines every table). Two
 molecules whose centres lie closer than `BondCutoff` (3.20522 A = 0.86 sigma;
 set it to the $R_c$ of the model, $r_\text{top}$ = 0.885 ... 0.997 sigma for a PatchyLJ toy; within the largest pair cut-off) are bonded.
-`BondEnergy` (K, rigid molecules only; default none) adds the chemical
+`BondEnergy` (K, patchy monomers only; default none) adds the chemical
 criterion: a pair within `BondCutoff` is a bond only when its
 PatchyLJ pair energy is below this value, so shelf contacts near
 $R_c$ are excluded (every derived table follows). The connected
@@ -420,8 +420,8 @@ bond-length histogram of box 1 (`BondLengthBins`, 100).
   `OrderNBlockElements^OrderNBlocks` samples, 10 and 10) or `Linear`
   (every lag up to `MaxLag` samples, 1000, with an origin every
   `OriginInterval` samples, 10).
-- Rigid molecules, box 1: `PatchContacts` (off): `cluster_contacts`,
-  `cluster_chemical_bonds`, `cluster_patch_distances`,
+- Patchy monomers, box 1: `PatchContacts` (off): `cluster_contacts`,
+  `cluster_chemical_bonds`, `cluster_patch_angles`,
   `cluster_bond_energies`; with it `ClusterSnapshots` (0):
   `cluster_snapshots.<stage>.xyz`, the first clusters of 3 or more.
 

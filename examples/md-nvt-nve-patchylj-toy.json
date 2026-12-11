@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "PatchyLJ rods, toy model D = 4, B = 3 of the patchy table (models/patchy_lj): 256 molecules at rho* = 0.4, T* = 1 (262.17 K); 20.0 ps of SVR (NVT) equilibration, then 20.0 ps of NVE, dt = 0.5 fs; clusters by the bond criterion R < r_top = 0.9475 sigma",
+  "Description": "PatchyLJ monomers (one sphere with one angular patch), toy model D = 4, B = 3 of the patchy table (models/patchy_lj): 256 monomers at rho* = 0.4, T* = 1 (262.17 K); 20.0 ps of SVR (NVT) equilibration, then 20.0 ps of NVE, dt = 0.5 fs; clusters by the bond criterion R < r_top = 0.9475 sigma",
   "Ensemble": "NVE",
   "ExternalTemperature": 262.17,
   "NumberOfEquilibrationCycles": 40000,
@@ -48,9 +48,7 @@
       "Name": "N",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "Sites": {
-        "HalfLength": 0.93175
-      },
+      "Monomer": {},
       "ForceField": {
         "Potential": "PatchyLJ",
         "Tail": "ShiftedForce",

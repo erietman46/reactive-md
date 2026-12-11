@@ -36,7 +36,7 @@ import patchylj_model as plm  # noqa: E402
 SIGMA_A = plm.SIGMA_A
 EPSILON_K = plm.EPSILON_K
 MASS_AMU = plm.MASS_AMU
-HALF_LENGTH_SIGMA = plm.HALF_LENGTH_SIGMA
+INERTIA_AMU_A2 = plm.INERTIA_AMU_A2
 #: Boltzmann's constant in amu A^2 fs^-2 K^-1.
 KB_AMU = 1.380649e-23 / (1.66053906660e-27 * 1e-20 / 1e-30)
 
@@ -130,7 +130,7 @@ def md_input(model, n, rho, dt, nvt_steps, nve_steps, temperature=None, seed=1,
     if clusters:
         add_clusters(d, model, every)
     d["Description"] = (
-        f"{potential_name(model)} rods, model {model['name']}: {n} molecules at rho* = {rho}, T = {d['ExternalTemperature']} K; "
+        f"{potential_name(model)} monomers, model {model['name']}: {n} monomers at rho* = {rho}, T = {d['ExternalTemperature']} K; "
         f"{nvt_steps} SVR (NVT) steps, then {nve_steps} {ensemble} steps of {dt} fs (dt* = {dt / tau_fs():.3g})"
     )
     return d
@@ -158,14 +158,14 @@ def mc_input(model, n, rho, cycles, eq_cycles, temperature=None, seed=1, sample_
     and AVBMC (weights `avbmc`, 0 for none). No samplers but the averages."""
     d = plm.mc_input(model, n, rho, cycles, eq_cycles, temperature, seed, sample_every, bonded_radius, avbmc,
                     tail, clusters=False)
-    d["Description"] = (f"{potential_name(model)} rods, model {model['name']}: NVT Monte Carlo"
+    d["Description"] = (f"{potential_name(model)} monomers, model {model['name']}: NVT Monte Carlo"
                         f"{' with AVBMC' if avbmc else ''} of {n} molecules at rho* = {rho}, "
                         f"T = {d['ExternalTemperature']} K")
     return d
 
 
 # Cost model: seconds per molecule and time step (MD) or per trial move
-# (MC) on one core, measured on a 2.3 GHz Xeon (256 rods at rho* 0.4:
+# (MC) on one core, measured on a 2.3 GHz Xeon (256 monomers at rho* 0.4:
 # 0.25 ms per step), times 2 for safety; denser boxes cost more per
 # molecule. Only the time limits depend on it.
 MD_SECONDS = 2.0e-6
@@ -289,7 +289,7 @@ def deep(d):
 def model_meta(model):
     return {"model": model["name"], "kind": model["kind"], "potential": potential_name(model),
             "patch_model": model.get("patch_model"),
-            "D": model.get("D"), "B": model.get("B"), "T_star": model["T_star"], "d": model["d_sigma"],
+            "D": model.get("D"), "B": model.get("B"), "T_star": model["T_star"],
             "axis_minimum": model["axis_minimum"], "axis_maximum": model["axis_maximum"],
             "bond_cutoff_A": bond_cutoff_a(model), "observables": model.get("observables", {})}
 

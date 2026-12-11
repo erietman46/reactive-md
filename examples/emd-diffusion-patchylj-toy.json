@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The self-diffusion of rigid rods (the PatchyLJ toy D = 4, B = 3 of md-nve-patchylj-toy.json) at rho* = 0.4 and T* = 1 (262.17 K): the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 5 ps); NVE molecular dynamics after an SVR equilibration with steps of 0.5 fs (runs/patchylj/task07-nve-validation validates the step)",
+  "Description": "The self-diffusion of patchy monomers (the PatchyLJ toy D = 4, B = 3 of md-nve-patchylj-toy.json) at rho* = 0.4 and T* = 1 (262.17 K): the order-n mean squared displacement of the unwrapped centres (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 5 ps); NVE molecular dynamics after an SVR equilibration with steps of 0.5 fs (runs/patchylj/task07-nve-validation validates the step)",
   "Ensemble": "NVE",
   "ExternalTemperature": 262.17,
   "NumberOfCycles": 200000,
@@ -46,9 +46,7 @@
       "Name": "N",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "Sites": {
-        "HalfLength": 0.93175
-      },
+      "Monomer": {},
       "ForceField": {
         "Potential": "PatchyLJ",
         "Tail": "ShiftedForce",

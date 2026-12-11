@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The thermal conductivity of rigid rods (the PatchyLJ toy D = 4, B = 3 of md-nve-patchylj-toy.json) at rho* = 0.4 and T* = 1 (262.17 K) from the Helfand moments of the molecular heat current (centre-of-mass separations, generalized forces, no constraint term: see src/md/heat_current.rs): NVE molecular dynamics after an SVR equilibration, sampled every 2 time steps of 0.5 fs (order-n, 5 blocks of 10 elements: lags from 1 fs to 0.1 ns)",
+  "Description": "The thermal conductivity of patchy monomers (the PatchyLJ toy D = 4, B = 3 of md-nve-patchylj-toy.json) at rho* = 0.4 and T* = 1 (262.17 K) from the Helfand moments of the molecular heat current (centre separations, centre forces and the torque term: see src/md/heat_current.rs): NVE molecular dynamics after an SVR equilibration, sampled every 2 time steps of 0.5 fs (order-n, 5 blocks of 10 elements: lags from 1 fs to 0.1 ns)",
   "Ensemble": "NVE",
   "ExternalTemperature": 262.17,
   "NumberOfCycles": 200000,
@@ -41,9 +41,7 @@
       "Name": "N",
       "Mass": 46.0055,
       "CreateNumberOfMolecules": 256,
-      "Sites": {
-        "HalfLength": 0.93175
-      },
+      "Monomer": {},
       "ForceField": {
         "Potential": "PatchyLJ",
         "Tail": "ShiftedForce",

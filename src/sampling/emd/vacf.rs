@@ -10,7 +10,7 @@
 //! C(t') dt'`, but the one is read off the long-time slope of the
 //! displacements, the other integrates the velocities over the decay of
 //! their correlation). The velocities are those of the point particles,
-//! or the centre-of-mass velocities of rigid molecules.
+//! or the centre velocities of the patchy monomers.
 //!
 //! The lags are linear (`MaxLag` samples, an origin every
 //! `OriginInterval` samples; the linear origins of
@@ -67,7 +67,7 @@ impl VelocityAutocorrelation {
 
     /// The correlation of velocities of the species `species` (indices
     /// into `names`), as [`VelocityAutocorrelation::new`]: the molecules
-    /// of a run of rigid molecules.
+    /// of a run of patchy monomers.
     pub fn of_species(
         species: Vec<usize>,
         names: Vec<String>,

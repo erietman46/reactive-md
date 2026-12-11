@@ -5,8 +5,11 @@ blocks of a run and to ready inputs (`load`, `physical`, `md_input`,
 `mc_input`): NVT -> NVE molecular dynamics, NVT molecular dynamics, or
 NVT Monte Carlo with AVBMC.
 
-The PatchyLJ pair energy of two rods (centres c_i, c_j, orientations e_i,
-e_j, R = c_j - c_i, r = |R|, c_i = e_i . R/r, c_j = -e_j . R/r) is
+A monomer is one Lennard-Jones sphere with one angular patch: a centre
+and a unit orientation vector (the patch direction); the patch is no
+site of its own. The PatchyLJ pair energy of two monomers (centres c_i,
+c_j, orientations e_i, e_j, R = c_j - c_i, r = |R|, c_i = e_i . R/r, c_j =
+-e_j . R/r: the cosines of the two patch angles) is
 
     U = U0(r) + g(c_i) g(c_j) B(r) [Ub(r) - U0(r)]
 
@@ -33,8 +36,10 @@ barrier top of the toy.
 
 Units: sigma = 3.727 A, eps/k_B = 262.17 K and m = 46.0055 amu (the
 NO2 scales), so tau = sigma sqrt(m/eps) = 1712.2 fs; the toys are
-designed at k_B T* = eps (262.17 K). The rods have half length l = 0.25
-sigma (mechanics only, no effect on the equilibrium).
+designed at k_B T* = eps (262.17 K). A monomer turns as a linear rotor
+with the moment of inertia of a uniform sphere of diameter sigma, I =
+0.1 m sigma^2 = 63.905 amu A^2 (`mc`'s default for `Monomer`; mechanics
+only, no effect on the equilibrium).
 
 Commands:
 
@@ -67,7 +72,9 @@ TABLE = MODELS / "toy_patchyLJ_controlled_barrier_D1-10_B1-10.csv"
 SIGMA_A = 3.727
 EPSILON_K = 262.17
 MASS_AMU = 46.0055
-HALF_LENGTH_SIGMA = 0.25
+#: The moment of inertia of a monomer, a uniform sphere of diameter
+#: sigma: 0.1 m sigma^2 in amu A^2 (the default of `Monomer`).
+INERTIA_AMU_A2 = 0.1 * MASS_AMU * SIGMA_A ** 2
 TW = 2.0 ** (1.0 / 6.0)
 TOY_DEPTHS = [1.0 + 0.5 * k for k in range(19)]
 TOY_BARRIERS = [float(b) for b in range(1, 11)]
@@ -138,10 +145,7 @@ def model_dict(row, temperature=EPSILON_K, name=None):
         "patch_model": f"D={d:g},B={b:g}",
         "D": d,
         "B": b,
-        "d_sigma": 0.0,
-        "patch_offset_sigma": row["r_b"] / 2.0,
         "bond_cutoff_sigma": row["toy_r_top"],
-        "half_length_sigma": HALF_LENGTH_SIGMA,
         "temperature_K": float(temperature),
         "T_star": float(temperature) / EPSILON_K,
         "patch": {"eps_b": row["eps_b"], "w_b": row["w_b"], "r_b": row["r_b"],
@@ -202,7 +206,9 @@ def potential_name(model):
 
 
 def physical(model, tail="ShiftedForce", cutoff_sigma=2.5):
-    """The ForceField and Sites blocks of an input in Angstrom and Kelvin."""
+    """The ForceField and Monomer blocks of an input in Angstrom and Kelvin
+    (the Monomer block empty: the default moment of inertia
+    INERTIA_AMU_A2)."""
     params = {"Sigma": SIGMA_A, "Epsilon": EPSILON_K, "Cutoff": round(cutoff_sigma * SIGMA_A, 9)}
     ff = {"Potential": "PatchyLJ", "Tail": tail}
     if model.get("patch_model"):
@@ -215,7 +221,7 @@ def physical(model, tail="ShiftedForce", cutoff_sigma=2.5):
     ff["Parameters"] = params
     return {
         "ForceField": ff,
-        "Sites": {"HalfLength": round(model["half_length_sigma"] * SIGMA_A, 9)},
+        "Monomer": {},
         "Mass": MASS_AMU,
         "TemperatureK": round(model["temperature_K"], 6),
         "BondCutoffA": round(model["bond_cutoff_sigma"] * SIGMA_A, 6),
@@ -232,7 +238,7 @@ def default_dt(model):
 
 def component(model, n, tail, name="N"):
     p = physical(model, tail)
-    return {"Name": name, "Mass": p["Mass"], "CreateNumberOfMolecules": n, "Sites": p["Sites"],
+    return {"Name": name, "Mass": p["Mass"], "CreateNumberOfMolecules": n, "Monomer": p["Monomer"],
             "ForceField": p["ForceField"]}
 
 
@@ -265,7 +271,7 @@ def md_input(model, n=256, rho=0.4, temperature=None, dt_fs=None, nvt_ps=100.0, 
     d = {
         "SimulationType": "MolecularDynamics",
         "Description": (
-            f"{potential_name(model)} rods, model {model['name']} ({model['source']}): {n} molecules at rho* = {rho}, "
+            f"{potential_name(model)} monomers, model {model['name']} ({model['source']}): {n} monomers at rho* = {rho}, "
             f"T = {temperature} K; {nvt_ps} ps of SVR (NVT) equilibration, then {nve_ps} ps of {ensemble}, "
             f"dt = {dt} fs (dt* = {dt / tau_fs():.3g})"
         ),
@@ -319,7 +325,7 @@ def mc_input(model, n=256, rho=0.4, cycles=20000, eq_cycles=10000, temperature=N
                            "BondedRadius": bonded_radius or p["BondCutoffA"], "Concentration": 100.0}
     d = {
         "SimulationType": "MonteCarlo",
-        "Description": f"{potential_name(model)} rods, model {model['name']} ({model['source']}): NVT Monte Carlo with AVBMC "
+        "Description": f"{potential_name(model)} monomers, model {model['name']} ({model['source']}): NVT Monte Carlo with AVBMC "
                        f"of {n} molecules at rho* = {rho}, T = {temperature} K",
         "Ensemble": "NVT",
         "ExternalTemperature": temperature,
@@ -351,7 +357,7 @@ def describe(model):
         f"r_b = {pt['r_b']:g} sigma, w_b = {pt['w_b']:.6g} sigma, theta_max = {pt['theta_max_deg']:g} deg, "
         f"dtheta = {pt['dtheta_deg']:g} deg",
         f"  R_c = r_top = {model['bond_cutoff_sigma']:g} sigma = {p['BondCutoffA']} A, "
-        f"l = {model['half_length_sigma']} sigma",
+        f"I = {INERTIA_AMU_A2:.6g} amu A^2 (0.1 m sigma^2)",
         f"  facing minimum {umin:.6g} eps at r = {rmin:.6g} sigma"
         + (f"; maximum {top[1]:.6g} eps at {top[0]:.6g} sigma" if top else "; no maximum beyond it"),
         f"  T = {p['TemperatureK']} K (T* = {model['T_star']:.6g}), tau = {tau_fs():.2f} fs",

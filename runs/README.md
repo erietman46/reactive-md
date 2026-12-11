@@ -1,4 +1,4 @@
-# Runs: the campaigns of the PatchyLJ rods
+# Runs: the campaigns of the PatchyLJ monomers
 
 Everything needed for the main simulations on a Slurm cluster (DelftBlue
 or HAL, the profiles of `config.sh`):
@@ -12,7 +12,7 @@ or HAL, the profiles of `config.sh`):
 | `run_local.sh` | the same without Slurm |
 | `check_phase.py` | one uniform fluid or a drop plus vapour, from the final configurations |
 | `lib/common.py` | the models and toy selections (`scripts/patchylj_model.py`), unit constants, MD and MC input builders, the cost model, `--pilot` / `--test` sizing, `Campaign` |
-| `lib/states.py` | hand-built two-rod start states (task 7) |
+| `lib/states.py` | hand-built two-monomer start states (task 7) |
 | `lib/analysis.py` | readers, block averages, autocorrelations, Green-Kubo, fits, reduced units |
 | `lib/results.py` | Markdown tables and the update of the `RESULTS.md` blocks |
 | `lib/structure.py` | trajectory frames: g(R), S(k_min), cell dispersion, largest linked group, the homogeneity test |

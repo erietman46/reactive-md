@@ -163,17 +163,17 @@ def linear_fit(t, y, start, end):
 SHEAR = ("xy", "xz", "yz")
 
 
-def stress_series(t, terms=("kinetic", "core", "patch", "constraint")):
-    """The site pressure tensor components (Pa) of a stress_tensor table
-    as {component: series}: the sum of `terms` (default the full site
-    tensor kinetic + core + patch + constraint; the molecular one is
-    ("kinetic_com", "molecular_virial"))."""
+def stress_series(t, terms=("kinetic", "molecular_virial")):
+    """The pressure tensor components (Pa) of a stress_tensor table as
+    {component: series}: the sum of `terms` (default the molecular
+    pressure tensor of the monomers, kinetic + molecular_virial; the
+    virial is core + patch)."""
     comps = ("xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz")
     return {c: sum(t[f"{term}_{c}_Pa"] for term in terms) for c in comps}
 
 
 def green_kubo_viscosity(stress, dt_fs, volume_a3, temperature_k, max_lag_fs, window_fs):
-    """The shear viscosity in Pa s from the site pressure tensor series:
+    """The shear viscosity in Pa s from the pressure tensor series:
     eta = V / kT int <dP_ab(0) dP_ab(t)> dt for ab = xy, xz, yz (the
     symmetrised off-diagonals) and the two traceless normal differences
     (xx - yy)/2, (yy - zz)/2 (weighted as in the isotropic average).

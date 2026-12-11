@@ -5,17 +5,18 @@
 
 Per model, system and time step (one run each):
 
-    e_E(t) = (E(t) - E(0)) / (N epsilon)   from the total energy per molecule
+    e_E(t) = (E(t) - E(0)) / (N epsilon)   from the total energy per monomer
     max |e_E|, rms e_E, drift (linear fit, per ns), the largest |P| over the
     thermal momentum scale sqrt(N m kT), the change of the angular momentum
-    over its thermal scale (two-molecule systems), the largest rod-length and
-    rod-velocity residuals, and whether the run blew up.
+    over its thermal scale (two-monomer systems), the largest deviation of
+    an orientation from unit length, and whether the run blew up.
 
 A time step passes a system when the run completed, rms e_E <= --rms-tol
 (1e-3), |drift| <= --drift-tol (1e-3 per ns), |P| / sqrt(N m kT) <= 1e-8 and
-the rod residuals <= 1e-8 (relative; A/fs). The justified step of a model is
-the largest dt that passes every system, with the convergence order of rms
-e_E from its halvings (2 for velocity Verlet / RATTLE). Writes
+the orientation residual <= 1e-8. The justified step of a model is the
+largest dt that passes every system, with the convergence order of rms e_E
+from its halvings (2 for the velocity-Verlet step of the centres and its
+rotational twin). Writes
 task07_sweep.csv and task07_timesteps.csv to the campaign directory, plots
 (with matplotlib) to <campaign>/plots/, and with --update-results the tables
 of RESULTS.md next to this script.
@@ -30,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 import analysis as a  # noqa: E402
 import results  # noqa: E402
-from common import EPSILON_K, HALF_LENGTH_SIGMA, KB_AMU, MASS_AMU, SIGMA_A, tau_fs  # noqa: E402
+from common import EPSILON_K, INERTIA_AMU_A2, KB_AMU, MASS_AMU, tau_fs  # noqa: E402
 
 TAU_FS = tau_fs()
 
@@ -62,13 +63,12 @@ def one(run_dir, meta, args):
         p = np.sqrt(sum(c[f"momentum_{x}_amu_A_per_fs"] ** 2 for x in "xyz"))
         lvec = np.stack([c[f"angular_momentum_{x}_amu_A2_per_fs"] for x in "xyz"], axis=1)
         dl = np.sqrt(np.sum((lvec - lvec[0]) ** 2, axis=1))
-        # The thermal angular momentum of a rod: sqrt(I kT), I = m l^2.
-        l_scale = math.sqrt(MASS_AMU * (HALF_LENGTH_SIGMA * SIGMA_A) ** 2 * KB_AMU * meta["temperature_K"])
+        # The thermal angular momentum of a monomer: sqrt(I kT), I = 0.1 m sigma^2.
+        l_scale = math.sqrt(INERTIA_AMU_A2 * KB_AMU * meta["temperature_K"])
         row.update(max_momentum=float(np.max(p) / scale), max_dL=float(np.max(dl) / l_scale),
-                   rod_length=float(np.max(c["rod_length_residual_max"])),
-                   rod_velocity=float(np.max(c["rod_velocity_residual_max_A_per_fs"])),
+                   orientation=float(np.max(c["orientation_residual_max"])),
                    tc=c["time_fs"], p=p / scale, dl=dl / l_scale,
-                   res_len=c["rod_length_residual_max"], res_vel=c["rod_velocity_residual_max_A_per_fs"])
+                   res_n=c["orientation_residual_max"])
     return row
 
 
@@ -76,7 +76,7 @@ def passes(row, args):
     return (row["status"] == "completed" and row.get("rms_err", math.inf) <= args.rms_tol
             and abs(row.get("drift_per_ns", math.inf)) <= args.drift_tol
             and row.get("max_momentum", math.inf) <= 1e-8
-            and row.get("rod_length", math.inf) <= 1e-8 and row.get("rod_velocity", math.inf) <= 1e-8)
+            and row.get("orientation", math.inf) <= 1e-8)
 
 
 def main():
@@ -94,13 +94,13 @@ def main():
         rows[run] = (meta, one(camp / run, meta, args))
 
     header = ["model", "system", "dt_star", "dt_fs", "status", "max_abs_eE", "rms_eE", "drift_eE_per_ns",
-              "max_P_rel", "max_dL_rel", "rod_length_res", "rod_velocity_res", "pass"]
+              "max_P_rel", "max_dL_rel", "orientation_res", "pass"]
     table = []
     for run, (meta, r) in rows.items():
         table.append([meta["model"], meta["system"], meta["dt_star"], meta["dt_fs"], r["status"],
                       r.get("max_err"), r.get("rms_err"), r.get("drift_per_ns"), r.get("max_momentum"),
                       r.get("max_dL") if meta["system"] in ("free", "pair", "dimer", "encounter") else None,
-                      r.get("rod_length"), r.get("rod_velocity"), "yes" if passes(r, args) else "no"])
+                      r.get("orientation"), "yes" if passes(r, args) else "no"])
     a.write_csv(camp / "task07_sweep.csv", header, table)
 
     # The justified step per model: the largest dt passing every system,
@@ -163,8 +163,7 @@ def plot(camp, rows, steps):
         if "tc" in r:
             tc = r["tc"] / 1000
             ax[2].semilogy(tc, np.maximum(r["p"], 1e-18), label="|P| / sqrt(NmkT)")
-            ax[2].semilogy(tc, np.maximum(r["res_len"], 1e-18), label="rod length")
-            ax[2].semilogy(tc, np.maximum(r["res_vel"], 1e-18), label="rod velocity (A/fs)")
+            ax[2].semilogy(tc, np.maximum(r["res_n"], 1e-18), label="| |n| - 1 |")
             if meta["system"] in ("free", "pair", "dimer", "encounter"):
                 ax[2].semilogy(tc, np.maximum(r["dl"], 1e-18), label="|L - L0| / sqrt(IkT)")
             ax[2].legend(fontsize=7)

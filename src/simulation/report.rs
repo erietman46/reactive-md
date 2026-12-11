@@ -383,7 +383,7 @@ impl BlockAverages {
 
     /// The running averages of the columns `names` over blocks of
     /// `every` cycles, their values handed in by
-    /// [`BlockAverages::add_values`] (the rigid molecules, which have no
+    /// [`BlockAverages::add_values`] (the patchy monomers, which have no
     /// [`Ensemble`]).
     pub fn of_names(names: Vec<String>, every: usize) -> BlockAverages {
         BlockAverages {

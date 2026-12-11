@@ -66,7 +66,7 @@ pub trait Sampler {
 
 /// A sampler, its frequency in the cycles of its stage and the number
 /// of times it sampled (the samplers of [`Samplers`], and the clusters
-/// sampler of a run of rigid molecules).
+/// sampler of a run of patchy monomers).
 pub(crate) struct Every<T> {
     sampler: T,
     frequency: usize,

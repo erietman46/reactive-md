@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task 7 for the PatchyLJ rods: NVE simulations and conservation checks,
+"""Task 7 for the PatchyLJ monomers: NVE simulations and conservation checks,
 the time-step sweep.
 
 Two stages, each a campaign under RUNS_ROOT/patchylj:
@@ -13,18 +13,18 @@ Two stages, each a campaign under RUNS_ROOT/patchylj:
 
 The systems (Table 3 of the roadmap):
 
-    free       two rods beyond the cut-off that only rotate (20 ps)
+    free       two monomers beyond the cut-off that only rotate (20 ps)
     pair       an isolated interacting pair in a 12 sigma box (20 ps)
     dimer      a bound dimer, facing patches at the bond length r_b = 0.85 sigma
                (the minimum of the facing pair energy, -eps_b) (20 ps)
     encounter  two facing monomers approaching at 3 kT (20 ps)
-    small      a small periodic box: 64 rods at rho* = 0.4 (100 ps)
-    dense      256 rods at rho* = 0.6 (100 ps)
+    small      a small periodic box: 64 monomers at rho* = 0.4 (100 ps)
+    dense      256 monomers at rho* = 0.6 (100 ps)
 
 and the time steps dt* = dt / tau (tau = 1712.2 fs): 0.005, 0.0025,
 0.001, 0.0005, 0.00025, 0.000125 (8.56 ... 0.214 fs). Every run writes
-the samples (kinetic, potential, total energy per molecule) and the
-conservation table (momentum, angular momentum, rod residuals) at a
+the samples (kinetic, potential, total energy per monomer) and the
+conservation table (momentum, angular momentum, orientation residual) at a
 common time grid of 1/2000 of its duration. collect.py then gives the
 report and the time step per model.
 
@@ -39,7 +39,7 @@ D = 1, B = 10.
     ../../submit.sh $RUNS_ROOT/patchylj/task07-sweep
 
 --pilot writes task07-prepare-pilot and task07-sweep-pilot: the fluids
-with at most 128 rods and every run a tenth as long (2 ps for the pairs,
+with at most 128 monomers and every run a tenth as long (2 ps for the pairs,
 10 ps for the fluids): enough to see the drift order with dt and to
 check the costs.
 """
@@ -99,10 +99,10 @@ def sweep(args):
                 every = max(1, steps // SAMPLES_PER_RUN)
                 files = {}
                 if system in PAIRS:
-                    rods = states.two_rods(system, model, temperature, seed=7)
-                    files["start.xyz"] = rods.xyz(f"task 7 {system} {model['name']}")
+                    pair = states.two_monomers(system, model, temperature, seed=7)
+                    files["start.xyz"] = pair.xyz(f"task 7 {system} {model['name']}")
                     inp = c.md_input(model, 2, 0.01, dt, 0, steps, seed=7, sample_every=every)
-                    inp["Systems"][0]["BoxLengths"] = [rods.box] * 3
+                    inp["Systems"][0]["BoxLengths"] = [pair.box] * 3
                     inp["RestartFile"] = "start.xyz"
                 else:
                     inp = c.md_input(model, n, rho, dt, 0, steps, seed=7, sample_every=every)

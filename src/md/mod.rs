@@ -5,28 +5,28 @@
 //! quantities of a box (`kinetic.rs`). A molecular dynamics run takes
 //! one time step per cycle.
 //!
-//! The rigid two-site molecules (a core and a patch at a fixed
-//! distance) have their own path beside the point particles: their
-//! state (`molecules.rs`), their constrained time step (RATTLE,
-//! `rattle.rs`), the force pass of the PatchyLJ potential with its
-//! neighbor list of the cores and its virials (`rod_forces.rs`) and
-//! their molecular and site pressures (`pressure.rs`); `kinetic.rs` and
-//! `nvt_svr.rs` serve them too, and `heat_current.rs` holds the heat
-//! current of both, with its derivation for the rigid molecules.
-//! `crate::simulation::molecular` runs them.
+//! The patchy monomers (one Lennard-Jones sphere with one angular
+//! patch: a centre and a unit orientation vector each) have their own
+//! path beside the point particles: their state (`molecules.rs`), their
+//! linear-rotor time step (`integrator.rs`), the force pass of the
+//! PatchyLJ potential with its neighbor list of the centres and its
+//! virials (`patchy_forces.rs`) and their molecular pressure
+//! (`pressure.rs`); `kinetic.rs` and `nvt_svr.rs` serve them too, and
+//! `heat_current.rs` holds the heat current of both, with its derivation
+//! for the monomers. `crate::simulation::molecular` runs them.
 
 pub mod heat_current;
+pub mod integrator;
 pub mod kinetic;
 #[cfg(test)]
 pub(crate) mod molecule_testing;
 pub mod molecules;
 pub mod nve_verlet;
 pub mod nvt_svr;
+pub mod patchy_forces;
 pub mod pressure;
-pub mod rattle;
-pub mod rod_forces;
 
-pub use molecules::{MoleculeStore, SiteForces, SiteModel};
+pub use integrator::MdStep;
+pub use molecules::{MoleculeStore, MonomerForces, MonomerModel};
+pub use patchy_forces::{PatchyForces, Tensor, Virials};
 pub use pressure::MolecularPressure;
-pub use rattle::RattleStep;
-pub use rod_forces::{RodForces, Tensor, Virials};

@@ -6,7 +6,7 @@
 //! while its committed state has not changed since; afterwards it drops
 //! out of that origin. A molecule moves with the point of
 //! [`ClusterSites::diffusion_points`](super::sites::ClusterSites::diffusion_points):
-//! a point particle itself, a rigid molecule its centre of mass.
+//! a point particle itself, a patchy monomer its centre.
 
 use super::commitment::Commitment;
 use super::sites::LatticeImage;

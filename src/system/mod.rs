@@ -31,8 +31,8 @@ pub use simulation_box::{
 };
 #[cfg(test)]
 pub use simulation_box::{displacement, distance, distance2};
-// The lattice arithmetic of the rigid molecules (`crate::md::molecules`),
-// which keep their cores on the lattice of the point particles.
+// The lattice arithmetic of the patchy monomers (`crate::md::molecules`),
+// which keep their centres on the lattice of the point particles.
 pub(crate) use simulation_box::{drift_lattice, from_lattice, lattice_spacing, to_lattice};
 
 use crate::moves::TrialMove;

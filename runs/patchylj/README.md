@@ -1,4 +1,4 @@
-# Runs: the PatchyLJ rods
+# Runs: the PatchyLJ monomers
 
 The reruns of **task 7** (the NVE validation and the production time
 step) and **stage 1** (the Monte Carlo phase and equilibrium screening)
@@ -8,7 +8,7 @@ with the PatchyLJ pair potential. They use the shared cluster scripts of
 
 | folder | does |
 |---|---|
-| `task07-nve-validation/` | NVE runs of 2 rods and of fluids at 6 time steps: the conservation checks and the justified time step |
+| `task07-nve-validation/` | NVE runs of 2 monomers and of fluids at 6 time steps: the conservation checks and the justified time step |
 | `stage1-screening/` | NVT Monte Carlo with AVBMC on the D × B × ρ* grid: homogeneity, composition, the screening database |
 | `full.sh`, `full.slurm` | both in two rounds on DelftBlue or HAL |
 
@@ -17,8 +17,11 @@ Every campaign goes to `$RUNS_ROOT/patchylj/<campaign>`.
 ## The model
 
 `models/patchy_lj/` holds the table of 190 toys (D = 1, 1.5, ... 10;
-B = 1, ... 10) and the page that solved it. The pair energy of two rods
-with centre distance r and patch cosines c_i = e_i·R̂, c_j = −e_j·R̂ is
+B = 1, ... 10) and the page that solved it. A monomer is one
+Lennard-Jones sphere with one angular patch: a centre and a unit
+orientation n (the patch direction); the patch is no site of its own.
+The pair energy of two monomers with centre distance r and patch cosines
+c_i = cos θ_i = n_i·R̂, c_j = cos θ_j = −n_j·R̂ is
 
 U = U0(r) + g(c_i) g(c_j) B(r) [Ub(r) − U0(r)],
 

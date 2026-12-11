@@ -1,38 +1,29 @@
-//! The local moves of one molecule: the translation of the whole
-//! molecule, its rotation about a lab axis and its reorientation, both
-//! about the centre of mass (the proposals and their symmetry are in the
-//! module documentation).
+//! The local moves of one monomer: the translation of its centre, the
+//! rotation of its patch about a lab axis and its reorientation, both
+//! about the centre (the proposals and their symmetry are in the module
+//! documentation).
 
 use super::{MoleculeMc, Trial};
 use crate::md::MoleculeStore;
-use crate::md::molecules::random_orientation;
+use crate::md::molecules::{cross, random_orientation};
 use crate::random::{select_int, uniform};
 use crate::system::{dot, norm2};
 use rand::RngExt;
 
-/// `a x b`.
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-/// The vector `d` turned by `angle` about the unit vector `axis`
-/// (Rodrigues' formula), rescaled to the length `length`.
-fn rotated(d: [f64; 3], axis: [f64; 3], angle: f64, length: f64) -> [f64; 3] {
+/// The unit vector `n` turned by `angle` about the unit vector `axis`
+/// (Rodrigues' formula), renormalized.
+fn rotated(n: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
     let (sin, cos) = angle.sin_cos();
-    let along = dot(axis, d) * (1.0 - cos);
-    let normal = cross(axis, d);
-    let turned: [f64; 3] = std::array::from_fn(|k| d[k] * cos + normal[k] * sin + axis[k] * along);
-    let scale = length / norm2(turned).sqrt();
+    let along = dot(axis, n) * (1.0 - cos);
+    let normal = cross(axis, n);
+    let turned: [f64; 3] = std::array::from_fn(|k| n[k] * cos + normal[k] * sin + axis[k] * along);
+    let scale = 1.0 / norm2(turned).sqrt();
     turned.map(|x| scale * x)
 }
 
 impl MoleculeMc {
-    /// Translate a random molecule by up to the maximum displacement per
-    /// axis (core and patch together).
+    /// Translate a random monomer by up to the maximum displacement per
+    /// axis (its patch direction kept).
     pub fn translate<R: RngExt + ?Sized>(&mut self, store: &mut MoleculeStore, rng: &mut R) {
         if store.is_empty() {
             return;
@@ -41,19 +32,18 @@ impl MoleculeMc {
         let max = self.translation.max_step;
         let d = [0; 3].map(|_| (2.0 * uniform(rng) - 1.0) * max);
         let (core, crossings) = store.displaced_core(i, d);
-        let bond = store.bonds()[i];
         let trial = Trial {
             core,
             crossings,
-            bond,
+            orientation: store.orientation(i),
         };
         let accepted = self.try_move(store, rng, i, trial, 1.0);
         self.translation.record(accepted);
     }
 
-    /// Rotate a random molecule about a random lab axis (x, y or z)
-    /// through its centre of mass by an angle up to the maximum angle
-    /// (Cassandra `Rotate_Molecule_Axis`).
+    /// Rotate the patch of a random monomer about a random lab axis (x,
+    /// y or z) by an angle up to the maximum angle (Cassandra
+    /// `Rotate_Molecule_Axis`); the centre stays.
     pub fn rotate<R: RngExt + ?Sized>(&mut self, store: &mut MoleculeStore, rng: &mut R) {
         if store.is_empty() {
             return;
@@ -62,58 +52,48 @@ impl MoleculeMc {
         let mut axis = [0.0; 3];
         axis[select_int(rng, 3)] = 1.0;
         let angle = (2.0 * uniform(rng) - 1.0) * self.rotation.max_step;
-        let a = store.model(i).rod_length;
-        let bond = rotated(store.bonds()[i], axis, angle, a);
-        let trial = turned_about_centre_of_mass(store, i, bond);
+        let trial = turned(store, i, rotated(store.orientation(i), axis, angle));
         let accepted = self.try_move(store, rng, i, trial, 1.0);
         self.rotation.record(accepted);
     }
 
-    /// Give a random molecule an orientation uniform on the sphere,
-    /// about its centre of mass (Cassandra `Rotate_Molecule_Eulerian`
-    /// for a linear molecule).
+    /// Give a random monomer a patch direction uniform on the sphere
+    /// (Cassandra `Rotate_Molecule_Eulerian` for a linear molecule); the
+    /// centre stays.
     pub fn reorient<R: RngExt + ?Sized>(&mut self, store: &mut MoleculeStore, rng: &mut R) {
         if store.is_empty() {
             return;
         }
         let i = select_int(rng, store.len());
-        let a = store.model(i).rod_length;
-        let bond = random_orientation(rng).map(|x| a * x);
-        let trial = turned_about_centre_of_mass(store, i, bond);
+        let trial = turned(store, i, random_orientation(rng));
         let accepted = self.try_move(store, rng, i, trial, 1.0);
         self.reorientation.record(accepted);
     }
 }
 
-/// Molecule `i` of `store` with the rod vector `bond` in place of its
-/// own, its centre of mass kept: the centre (the COM) stays where it is.
-fn turned_about_centre_of_mass(store: &MoleculeStore, i: usize, bond: [f64; 3]) -> Trial {
+/// Monomer `i` of `store` with the patch direction `orientation` in
+/// place of its own, its centre kept.
+fn turned(store: &MoleculeStore, i: usize, orientation: [f64; 3]) -> Trial {
     Trial {
         core: store.cores()[i],
         crossings: [0; 3],
-        bond,
+        orientation,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{random_store, rod_mc};
+    use super::super::tests::{monomer_mc, random_store};
     use super::*;
-    use crate::md::molecule_testing::{random, rod};
+    use crate::md::molecule_testing::{monomer, random};
     use crate::random::Generator;
     use std::f64::consts::PI;
 
     #[test]
     fn rodrigues_turns_about_the_axis_and_the_opposite_angle_undoes_it() {
-        let d = [0.3, -1.1, 0.4];
-        let length = norm2(d).sqrt();
+        let d = crate::md::molecules::unit([0.3, -1.1, 0.4]);
         // A quarter turn about z takes x to y.
-        let quarter = rotated(
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            0.5 * std::f64::consts::PI,
-            1.0,
-        );
+        let quarter = rotated([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.5 * std::f64::consts::PI);
         for (got, want) in quarter.iter().zip([0.0, 1.0, 0.0]) {
             assert!((got - want).abs() < 1e-15, "{quarter:?}");
         }
@@ -121,11 +101,11 @@ mod tests {
         for _ in 0..100 {
             let axis = random_orientation(&mut rng);
             let angle = 3.0 * uniform(&mut rng);
-            let there = rotated(d, axis, angle, length);
-            let back = rotated(there, axis, -angle, length);
-            // The angle to the axis is kept, the length is `length`.
+            let there = rotated(d, axis, angle);
+            let back = rotated(there, axis, -angle);
+            // The angle to the axis is kept, the length is 1.
             assert!((dot(there, axis) - dot(d, axis)).abs() < 1e-14);
-            assert!((norm2(there) - length * length).abs() < 1e-14);
+            assert!((norm2(there) - 1.0).abs() < 1e-14);
             for (b, x) in back.iter().zip(d) {
                 assert!((b - x).abs() < 1e-14, "{back:?} vs {d:?}");
             }
@@ -133,11 +113,10 @@ mod tests {
     }
 
     #[test]
-    fn local_moves_count_every_trial_and_keep_the_bond_length() {
+    fn local_moves_count_every_trial_and_keep_the_orientations_unit() {
         let mut store = random_store(30, 15.0, 9);
-        let mut mc = rod_mc(&store, 300.0);
+        let mut mc = monomer_mc(&store, 300.0);
         let mut rng = random(4);
-        let a = store.model(0).rod_length;
         let centres: Vec<_> = (0..store.len())
             .map(|i| store.centre_of_mass_unwrapped(i))
             .collect();
@@ -145,7 +124,7 @@ mod tests {
             mc.rotate(&mut store, &mut rng);
             mc.reorient(&mut store, &mut rng);
         }
-        // Both turns keep every centre of mass.
+        // Both turns keep every centre.
         for (i, centre) in centres.iter().enumerate() {
             let now = store.centre_of_mass_unwrapped(i);
             for (x, y) in now.iter().zip(centre) {
@@ -161,9 +140,7 @@ mod tests {
         for m in [mc.rotation, mc.reorientation, mc.translation] {
             assert!(m.accepted > 100, "{m:?}");
         }
-        for d in store.bonds() {
-            assert!((norm2(*d).sqrt() - a).abs() < 1e-13 * a);
-        }
+        assert!(store.orientation_residual() < 1e-13);
     }
 
     /// The chi-square statistic of `counts` against equal expected counts.
@@ -177,7 +154,7 @@ mod tests {
 
     #[test]
     fn each_turn_alone_samples_a_free_molecule_uniformly_on_the_sphere() {
-        // One molecule (no energy) starting along x, the move applied
+        // One monomer (no energy) starting along x, the move applied
         // `stride` times between samples: far enough for the axis
         // rotation of up to 1 rad to forget, one step for the
         // reorientation. The histograms of cos(theta) and phi have 20
@@ -190,10 +167,9 @@ mod tests {
         ];
         let bins = 20;
         for (turn, stride, what) in moves {
-            let mut store = MoleculeStore::new([12.0; 3], vec![rod()]);
-            let a = rod().rod_length;
-            store.push([6.0; 3], [a, 0.0, 0.0], 0);
-            let mut mc = rod_mc(&store, 300.0);
+            let mut store = MoleculeStore::new([12.0; 3], vec![monomer()]);
+            store.push([6.0; 3], [1.0, 0.0, 0.0], 0);
+            let mut mc = monomer_mc(&store, 300.0);
             mc.rotation.max_step = 1.0;
             let mut rng = random(13);
             let (mut cos_theta, mut phi) = (vec![0.0; bins], vec![0.0; bins]);

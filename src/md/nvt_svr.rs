@@ -13,12 +13,11 @@
 //!
 //! with `R1` a standard normal number, `S` the sum of `Nf - 1` squared
 //! ones and `Nf` the degrees of freedom: `3 N - 3` for the point
-//! particles ([`System::kinetic_dof`]), `5 N - 3` for the rigid
-//! molecules ([`MoleculeStore::kinetic_dof`]). `alpha` takes the sign
+//! particles ([`System::kinetic_dof`]), `5 N - 3` for the patchy
+//! monomers ([`MoleculeStore::kinetic_dof`]). `alpha` takes the sign
 //! of `R1 + sqrt(c / ((1 - c) k))`. One factor for all particles keeps
-//! a zero total momentum zero, and the velocity constraints of the
-//! molecules hold on. The kinetic energy the thermostat takes out, `K
-//! (1 - alpha2)`, is returned, so the potential plus kinetic energy
+//! a zero total momentum zero. The kinetic energy the thermostat takes
+//! out, `K (1 - alpha2)`, is returned, so the potential plus kinetic energy
 //! plus the summed removals is the conserved quantity of the run.
 
 use super::molecules::MoleculeStore;
@@ -84,7 +83,7 @@ impl System {
 }
 
 impl MoleculeStore {
-    /// [`System::svr_step`] for the rigid molecules, with their `5 N -
+    /// [`System::svr_step`] for the patchy monomers, with their `5 N -
     /// 3` degrees of freedom.
     pub fn svr_step<R: RngExt + ?Sized>(
         &mut self,
@@ -106,7 +105,7 @@ impl MoleculeStore {
 
 #[cfg(test)]
 mod tests {
-    use crate::md::molecule_testing::{SoftSites, bond_residuals, cubic_gas, lattice_gas, random};
+    use crate::md::molecule_testing::{SoftPatches, cubic_gas, lattice_gas, random};
     use crate::system::testing::{ensemble, lj};
 
     #[test]
@@ -221,11 +220,11 @@ mod tests {
     }
 
     #[test]
-    fn the_molecular_kinetic_energy_relaxes_to_5n_minus_3_degrees_of_freedom() {
-        // The thermostat alone on 27 rigid molecules started at twice
-        // the target: the canonical distribution of Nf = 5N - 3 = 132
-        // degrees of freedom, mean Nf T / 2 and variance Nf T^2 / 2; the
-        // velocity constraints hold on.
+    fn the_molecular_kinetic_energy_relaxes_to_6n_minus_3_degrees_of_freedom() {
+        // The thermostat alone on 27 monomers started at twice the
+        // target: the canonical distribution of Nf = 5N - 3 = 132 degrees
+        // of freedom, mean Nf T / 2 and variance Nf T^2 / 2; the total
+        // momentum stays zero.
         let mut store = lattice_gas(3, 600.0, 12);
         let mut rng = random(13);
         let (target, nf) = (300.0, 132.0);
@@ -244,35 +243,34 @@ mod tests {
             (var / var_ref - 1.0).abs() < 0.08,
             "variance {var} vs {var_ref}"
         );
-        let (_, velocity) = bond_residuals(&store);
-        assert!(velocity < 1e-15, "velocity constraint {velocity}");
+        let p = store.total_momentum();
+        assert!(p.iter().all(|x| x.abs() < 1e-12), "momentum {p:?}");
     }
 
     #[test]
     fn a_thermostatted_molecular_gas_shares_its_energy_by_equipartition() {
-        // 64 rods in a dilute gas (one per 125 A^3), started without
-        // rotation and thermostatted to 300 K: the collisions of the soft
-        // beads (bead B much stickier than bead A, so the forces are off
-        // the COM and exert torques) heat the rotations until the
-        // temperature of the 5N - 3 degrees of freedom sits at the
+        // 64 monomers in a gas (one per 43 A^3), started without
+        // rotation and thermostatted to 300 K: the torques of the
+        // orientational term of the collisions heat the rotations until
+        // the temperature of the 5N - 3 degrees of freedom sits at the
         // target, the translations holding (3N - 3) / (5N - 3) of the
         // kinetic energy and the rotations 2N / (5N - 3).
-        let soft = SoftSites {
+        let soft = SoftPatches {
             core_epsilon: 600.0,
-            patch_epsilon: 30.0,
-            cutoff: 3.0,
+            patch_epsilon: 600.0,
+            cutoff: 4.0,
         };
-        let mut store = cubic_gas(4, 20.0, 300.0, 14);
+        let mut store = cubic_gas(4, 14.0, 300.0, 14);
         for i in 0..store.len() {
             let v = store.centre_of_mass_velocity(i);
-            store.set_velocities(i, v, v);
+            store.set_velocities(i, v, [0.0; 3]);
         }
         let mut rng = random(15);
         let (target, dt) = (300.0, 2.0);
-        store.compute_site_forces(&mut soft.force_field());
+        store.compute_forces(&mut soft.force_field());
         let (mut temperatures, mut translation) = (Vec::new(), Vec::new());
         for step in 0..150_000 {
-            store.rattle_step(dt, &mut soft.force_field());
+            store.md_step(dt, &mut soft.force_field());
             store.svr_step(target, 500.0, dt, &mut rng);
             if step >= 50_000 && step % 10 == 0 {
                 temperatures.push(store.temperature());

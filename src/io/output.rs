@@ -55,24 +55,28 @@
 //! vy_A_per_fs vz_A_per_fs in molecular dynamics)
 //! ```
 //!
-//! A run of rigid two-bead rods (`crate::simulation::molecular`) writes
-//! the molecules of its box as the particles of a state (the centres =
-//! COMs: their positions, images and COM velocities) with the rod
-//! vectors `D = A - B` (`bond_x_A bond_y_A bond_z_A`) and the relative
-//! bead velocities `u = v_A - v_B` (`relative_vx_A_per_fs
-//! relative_vy_A_per_fs relative_vz_A_per_fs`) beside them, and on
-//! `final_state/box1` the `thermostat_removed_K` alone. Its Monte Carlo
-//! run (`crate::simulation::molecular_mc`) writes neither velocities nor
-//! the thermostat energy, and on `final_state/box1` the
-//! `translation_max_step_A` and `rotation_max_step_rad`. Its trajectory
-//! frames and final coordinates hold two sites per molecule, the beads
-//! `B` (named after the component) and then the beads `A` (named `X`),
-//! each at its own image.
+//! A run of patchy monomers (`crate::simulation::molecular`) writes the
+//! monomers of its box as the particles of a state (the centres: their
+//! positions, images and velocities) with the patch directions `n`
+//! (`orientation_x orientation_y orientation_z`) and the angular
+//! velocities `w` (`wx_rad_per_fs wy_rad_per_fs wz_rad_per_fs`) beside
+//! them, and on `final_state/box1` the `thermostat_removed_K` alone. Its
+//! Monte Carlo run (`crate::simulation::molecular_mc`) writes neither
+//! velocities, angular velocities nor the thermostat energy, and on
+//! `final_state/box1` the `translation_max_step_A` and
+//! `rotation_max_step_rad`. Its trajectory frames and final coordinates
+//! hold one site per monomer, its centre (named after the component),
+//! with the `orientation:R:3` column of the extended XYZ (the final
+//! coordinates of molecular dynamics add the `velocities:R:3` and
+//! `angular_velocity:R:3` columns).
 //!
 //! The final state is the state a restart reads back (`RestartFile`:
 //! `output.h5`).
 
-use crate::io::coords::{TrajectoryFile, coord_file};
+use crate::io::coords::{
+    ANGULAR_VELOCITY, ORIENTATION, TrajectoryFile, VELOCITIES as VELOCITY_COLUMN, VectorColumn,
+    coord_file,
+};
 use crate::io::table::Table;
 use crate::simulation::Stage;
 use crate::simulation::status::RunEnd;
@@ -106,15 +110,12 @@ const STAGES: [Stage; 2] = [Stage::Equilibration, Stage::Production];
 pub(crate) const POSITIONS: [&str; 3] = ["x_A", "y_A", "z_A"];
 pub(crate) const IMAGES: [&str; 3] = ["image_x", "image_y", "image_z"];
 pub(crate) const VELOCITIES: [&str; 3] = ["vx_A_per_fs", "vy_A_per_fs", "vz_A_per_fs"];
-/// The per-molecule datasets a state of rigid rods adds to those of its
-/// centres (positions, images, COM velocities): the rod vectors
-/// `D = A - B` and the relative bead velocities `u = v_A - v_B`.
-pub(crate) const BONDS: [&str; 3] = ["bond_x_A", "bond_y_A", "bond_z_A"];
-pub(crate) const RELATIVE_VELOCITIES: [&str; 3] = [
-    "relative_vx_A_per_fs",
-    "relative_vy_A_per_fs",
-    "relative_vz_A_per_fs",
-];
+/// The per-monomer datasets a state of patchy monomers adds to those of
+/// its centres (positions, images, velocities): the patch directions
+/// `n` and the angular velocities `w`.
+pub(crate) const ORIENTATIONS: [&str; 3] = ["orientation_x", "orientation_y", "orientation_z"];
+pub(crate) const ANGULAR_VELOCITIES: [&str; 3] =
+    ["wx_rad_per_fs", "wy_rad_per_fs", "wz_rad_per_fs"];
 
 /// A new buffered file at `path`.
 ///
@@ -453,13 +454,21 @@ impl Output {
         let boxes: Vec<BoxSites> = (0..run.nbox()).map(|b| run.sites(b)).collect();
         if let Some((movies, unwrapped)) = &mut self.movie {
             for (sites, movie) in boxes.iter().zip(movies) {
+                // The patch directions of monomers go along; the
+                // velocities stay in the final coordinates.
+                let orientation: Vec<VectorColumn> = sites
+                    .orientations
+                    .as_deref()
+                    .map(|n| (ORIENTATION, n))
+                    .into_iter()
+                    .collect();
                 let positions: Vec<[f64; 3]> = if *unwrapped {
                     sites.unwrapped().collect()
                 } else {
                     sites.positions.clone()
                 };
                 movie
-                    .write_frame(sites.length, &positions, &sites.names, None)
+                    .write_frame(sites.length, &positions, &sites.names, &orientation)
                     .unwrap_or_else(|e| panic!("{e}"));
             }
         }
@@ -573,8 +582,8 @@ impl Output {
 
 /// One box as the files write it: its edges and per site the name, the
 /// position in the box, the image, the species and, in molecular
-/// dynamics, the velocity. A point particle is one site, a rigid
-/// molecule two: its core, then its patch.
+/// dynamics, the velocity. A point particle is one site, and so is a
+/// patchy monomer (its centre, with its patch direction).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoxSites {
     /// The box edges in Angstrom.
@@ -589,9 +598,27 @@ pub struct BoxSites {
     pub species: Vec<usize>,
     /// The velocities in Angstrom/fs (molecular dynamics).
     pub velocities: Option<Vec<[f64; 3]>>,
+    /// The patch directions (patchy monomers).
+    pub orientations: Option<Vec<[f64; 3]>>,
+    /// The angular velocities in rad/fs (molecular dynamics of patchy
+    /// monomers).
+    pub angular_velocities: Option<Vec<[f64; 3]>>,
 }
 
 impl BoxSites {
+    /// The vector columns of the final coordinates: the velocities, the
+    /// orientations and the angular velocities, those present.
+    pub fn columns(&self) -> Vec<VectorColumn<'_>> {
+        [
+            (VELOCITY_COLUMN, &self.velocities),
+            (ORIENTATION, &self.orientations),
+            (ANGULAR_VELOCITY, &self.angular_velocities),
+        ]
+        .into_iter()
+        .filter_map(|(name, values)| values.as_deref().map(|v| (name, v)))
+        .collect()
+    }
+
     /// The unwrapped positions.
     pub fn unwrapped(&self) -> impl Iterator<Item = [f64; 3]> + '_ {
         self.positions
@@ -602,7 +629,7 @@ impl BoxSites {
 }
 
 /// The boxes of a run as its files write them: the point particles of
-/// an [`Ensemble`], or the rigid molecules of a molecular run
+/// an [`Ensemble`], or the patchy monomers of a monomer run
 /// (`crate::simulation::molecular`).
 pub trait RunState {
     /// The number of boxes.
@@ -648,6 +675,8 @@ impl RunState for Ensemble {
             velocities: self
                 .md
                 .then(|| particles.iter().map(|p| p.velocity()).collect()),
+            orientations: None,
+            angular_velocities: None,
         }
     }
 
@@ -808,8 +837,9 @@ pub fn check_final_coordinates(run: &dyn RunState, file: &str) {
 }
 
 /// Write the final coordinates: one file per box, named after `file`;
-/// a molecular dynamics run adds the velocities (an extended XYZ keeps
-/// them for a restart, a PDB cannot).
+/// a molecular dynamics run adds the velocities, a run of patchy
+/// monomers their orientations (and angular velocities) (an extended
+/// XYZ keeps them for a restart, a PDB cannot).
 ///
 /// # Panics
 ///
@@ -823,7 +853,7 @@ pub fn write_final_coordinates(run: &dyn RunState, file: &str) {
             &sites.names,
             sites.length,
             &sites.positions,
-            sites.velocities.as_deref(),
+            &sites.columns(),
         )
         .unwrap_or_else(|e| panic!("{e}"));
     }

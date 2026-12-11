@@ -117,6 +117,8 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
             positions,
             images: Some(images),
             velocities,
+            orientations: None,
+            angular_velocities: None,
         });
     }
     Ok(boxes)
@@ -125,8 +127,8 @@ pub fn read_final_state(path: &str, nbox: usize) -> Result<Vec<CoordinateBox>, S
 /// The per-particle vectors `names` (one dataset per axis) of box `b`
 /// (1-based) of the `final_state` of the `output.h5` at `path`, one per
 /// particle of the `npart` the box holds; `None` when the first dataset
-/// is absent (a file of point particles, for the bond vectors of the
-/// rigid molecules). `what` names the vectors in the errors.
+/// is absent (a file of point particles, for the orientations of the
+/// patchy monomers). `what` names the vectors in the errors.
 ///
 /// # Errors
 ///

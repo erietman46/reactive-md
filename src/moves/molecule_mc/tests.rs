@@ -3,8 +3,8 @@
 //! alone, and the running energy.
 
 use super::*;
-use crate::md::SiteModel;
-use crate::md::molecule_testing::{random, rod};
+use crate::md::MonomerModel;
+use crate::md::molecule_testing::{monomer, random};
 use crate::md::molecules::random_orientation;
 use crate::potentials::{PatchyLjParams, TOY_EPSILON, TOY_SIGMA};
 use crate::random::uniform;
@@ -39,15 +39,15 @@ fn weak_params() -> PatchyLjParams {
 /// The temperature of [`weak_params`] in K (`k_B T = 2.4 epsilon`).
 const WEAK_T: f64 = 2.4 * TOY_EPSILON;
 
-/// `n` toy rods uniform in a cubic box of edge `box_len`, random
+/// `n` toy monomers uniform in a cubic box of edge `box_len`, random
 /// orientations.
 pub(super) fn random_store(n: usize, box_len: f64, seed: u32) -> MoleculeStore {
-    random_store_of(rod(), n, box_len, seed)
+    random_store_of(monomer(), n, box_len, seed)
 }
 
-/// `n` molecules of `model` uniform in a cubic box of edge `box_len`,
+/// `n` monomers of `model` uniform in a cubic box of edge `box_len`,
 /// random orientations.
-fn random_store_of(model: SiteModel, n: usize, box_len: f64, seed: u32) -> MoleculeStore {
+fn random_store_of(model: MonomerModel, n: usize, box_len: f64, seed: u32) -> MoleculeStore {
     let mut store = MoleculeStore::new([box_len; 3], vec![model]);
     store.insert_random(n, 0, &mut random(seed));
     store
@@ -70,7 +70,7 @@ fn moves_with(
 }
 
 /// The moves of `store` at `temperature` with the short kernel.
-pub(super) fn rod_mc(store: &MoleculeStore, temperature: f64) -> MoleculeMc {
+pub(super) fn monomer_mc(store: &MoleculeStore, temperature: f64) -> MoleculeMc {
     moves_with(short_params(), temperature, 100.0, store)
 }
 
@@ -407,7 +407,7 @@ fn the_running_energy_stays_the_full_recomputation() {
 #[test]
 fn the_selection_follows_the_weights() {
     let store = random_store(4, 12.0, 1);
-    let mut mc = rod_mc(&store, 300.0);
+    let mut mc = monomer_mc(&store, 300.0);
     (mc.translation.weight, mc.rotation.weight) = (2.0, 1.0);
     mc.reorientation.weight = 0.5;
     (mc.avbmc_in.weight, mc.avbmc_out.weight) = (0.25, 0.25);
@@ -445,18 +445,17 @@ fn the_selection_follows_the_weights() {
 fn avbmc_needs_a_partner_and_counts_a_move_without_a_candidate() {
     // One molecule: no target with a partner, nothing counted.
     let mut store = random_store(1, 12.0, 1);
-    let mut mc = rod_mc(&store, 300.0);
+    let mut mc = monomer_mc(&store, 300.0);
     let mut rng = random(2);
     mc.move_in(&mut store, &mut rng);
     mc.move_out(&mut store, &mut rng);
     assert_eq!(mc.avbmc_in.attempted + mc.avbmc_out.attempted, 0);
     // Two molecules far apart: an out-move has no candidate and is
     // rejected; an in-move has one.
-    let mut store = MoleculeStore::new([12.0; 3], vec![rod()]);
-    let a = rod().rod_length;
-    store.push([1.0; 3], [a, 0.0, 0.0], 0);
-    store.push([7.0; 3], [0.0, a, 0.0], 0);
-    let mut mc = rod_mc(&store, 300.0);
+    let mut store = MoleculeStore::new([12.0; 3], vec![monomer()]);
+    store.push([1.0; 3], [1.0, 0.0, 0.0], 0);
+    store.push([7.0; 3], [0.0, 1.0, 0.0], 0);
+    let mut mc = monomer_mc(&store, 300.0);
     mc.move_out(&mut store, &mut rng);
     assert_eq!((mc.avbmc_out.attempted, mc.avbmc_out.accepted), (1, 0));
     assert_eq!(mc.bonded_fraction(&store), 0.0);
@@ -515,9 +514,9 @@ fn the_settings_are_checked() {
     }
     // The full cut-off of 2.5 sigma does not fit a 12 A box.
     assert!(rejected(good, &store, PatchyLj::toy(4.0, 3.0).unwrap()).contains("twice the cutoff"));
-    let mut mixed = MoleculeStore::new([12.0; 3], vec![rod(), SiteModel::rod(46.0, 0.65)]);
-    mixed.push([1.0; 3], [rod().rod_length, 0.0, 0.0], 0);
-    mixed.push([6.0; 3], [1.3, 0.0, 0.0], 1);
+    let mut mixed = MoleculeStore::new([12.0; 3], vec![monomer(), MonomerModel::new(46.0, 80.0)]);
+    mixed.push([1.0; 3], [1.0, 0.0, 0.0], 0);
+    mixed.push([6.0; 3], [1.0, 0.0, 0.0], 1);
     assert!(rejected(good, &mixed, kernel).contains("another species"));
 }
 
@@ -535,28 +534,27 @@ fn lattice(cells: usize, basis: &[[f64; 3]], box_len: f64) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// 256 rods at `rho sigma^3 = 0.4`: all monomers on an fcc lattice
+/// 256 monomers at `rho sigma^3 = 0.4`: all free on an fcc lattice
 /// (random orientations), or 128 dimers on a bcc lattice, their patches
 /// facing at the bond length `r_b` of the toy D = 4, B = 3 along a
 /// random axis.
 fn lattice_fluid(dimers: bool, seed: u32) -> MoleculeStore {
     let box_len = (256.0 / 0.4_f64).cbrt() * TOY_SIGMA;
-    let mut store = MoleculeStore::new([box_len; 3], vec![rod()]);
+    let mut store = MoleculeStore::new([box_len; 3], vec![monomer()]);
     let mut rng = random(seed);
-    let a = rod().rod_length;
     if dimers {
         let bond = PatchyLj::toy(4.0, 3.0).unwrap().params().bond_distance;
         for centre in lattice(4, &[[0.0; 3], [0.5; 3]], box_len) {
             let n = random_orientation(&mut rng);
             for sign in [-1.0, 1.0] {
                 let core = std::array::from_fn(|k| centre[k] + sign * 0.5 * bond * n[k]);
-                store.push(core, n.map(|x| -sign * a * x), 0);
+                store.push(core, n.map(|x| -sign * x), 0);
             }
         }
     } else {
         let fcc = [[0.0; 3], [0.5, 0.5, 0.0], [0.5, 0.0, 0.5], [0.0, 0.5, 0.5]];
         for core in lattice(4, &fcc, box_len) {
-            store.push(core, random_orientation(&mut rng).map(|x| a * x), 0);
+            store.push(core, random_orientation(&mut rng), 0);
         }
     }
     store
@@ -645,10 +643,10 @@ fn the_cells_and_the_loop_over_all_molecules_agree() {
     let mut rng = random(9);
     for i in 0..store.len() {
         let core = store.lattice_point(store.length().map(|l| uniform(&mut rng) * l));
-        let bond = store.bonds()[(i + 1) % store.len()];
+        let n = store.orientation((i + 1) % store.len());
         let (a, b) = (
-            cells.energy_at(&store, i, core, bond),
-            all.energy_at(&store, i, core, bond),
+            cells.energy_at(&store, i, core, n),
+            all.energy_at(&store, i, core, n),
         );
         assert!((a - b).abs() <= 1e-12 * a.abs().max(1.0), "{i}: {a} vs {b}");
         assert_eq!(cells.bonded_count(&store, i), all.bonded_count(&store, i));
@@ -660,7 +658,7 @@ fn the_cells_and_the_loop_over_all_molecules_agree() {
         all.step(&mut other, &mut rng_all);
     }
     assert_eq!(store.cores(), other.cores());
-    assert_eq!(store.bonds(), other.bonds());
+    assert_eq!(store.orientations(), other.orientations());
     // Some dozens of AVBMC moves accepted, with the partners from the
     // cells.
     for m in [
@@ -684,13 +682,13 @@ fn the_cells_and_the_loop_over_all_molecules_agree() {
 #[test]
 #[ignore = "timing (a minute in release): cargo test --release -- --ignored --nocapture per_move_cost"]
 fn per_move_cost() {
-    // The cost of each move on rods at rho* = 0.4 and 300 K after a short
+    // The cost of each move on monomers at rho* = 0.4 and 300 K after a short
     // warm-up from the random start, with the cell list and with the
     // loop over all molecules; rough on a busy machine.
-    use crate::md::molecule_testing::rod_fluid;
+    use crate::md::molecule_testing::toy_fluid;
     use std::time::Instant;
     for n in [256, 2048] {
-        let (mut store, _) = rod_fluid(n, 0.4, 300.0, 3);
+        let (mut store, _) = toy_fluid(n, 0.4, 300.0, 3);
         let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
         let settings = MoleculeMcSettings::of(&kernel, 300.0);
         let mut mc = MoleculeMc::new(kernel, settings, &store).unwrap();
@@ -766,7 +764,7 @@ fn patchy_lj_moves_keep_the_energy_of_the_force_pass() {
         "running {} full {full}",
         mc.energy()
     );
-    let forces = crate::md::RodForces::new(*mc.kernel(), 2.0);
+    let forces = crate::md::PatchyForces::new(*mc.kernel(), 2.0);
     let (md, _) = forces.full_scan(&store);
     assert!((md - full).abs() <= 1e-9 * full.abs(), "MD {md} MC {full}");
     // Bonds: some pairs sit in the patch well.

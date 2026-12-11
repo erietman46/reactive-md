@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 1 (phase III) for the PatchyLJ rods: Monte Carlo phase and
+"""Stage 1 (phase III) for the PatchyLJ monomers: Monte Carlo phase and
 equilibrium screening.
 
 Cheap NVT Monte Carlo with AVBMC, before any MD: which state points are

@@ -11,9 +11,9 @@ samples
 1. the cluster-size counts, the dimer fraction and the bonds of every box
    (every run: Monte Carlo, molecular dynamics, NEMD), table `clusters`;
 2. the bond-length distribution of box 1, table `cluster_bond_lengths`;
-3. for rigid molecules with `PatchContacts`, the patch contacts of the
+3. for patchy monomers with `PatchContacts`, the patch contacts of the
    bonds of box 1 (the trimer check): tables `cluster_contacts`,
-   `cluster_chemical_bonds`, `cluster_patch_distances` and
+   `cluster_chemical_bonds`, `cluster_patch_angles` and
    `cluster_bond_energies`, and with `ClusterSnapshots` the geometries
    of the first clusters of 3 or more;
 4. in molecular dynamics, for box 1: the dimer lifetime correlation
@@ -29,7 +29,7 @@ The code lives in `src/sampling/clusters/`. The time correlations follow
 lionanalysis (M. Hellström, `TResidenceTime`, `TResidenceTimeSSP`, `TMSD`
 with membership escapes), computed on the fly.
 
-## Point particles and rigid molecules
+## Point particles and patchy monomers
 
 The sampler reads a box through one interface (`ClusterSites`,
 `sites.rs`): the number of molecules, the pairs of centres within a reach
@@ -37,15 +37,15 @@ with their squared minimum-image distance, and the point whose
 displacement is a molecule's diffusion. It serves two kinds of run with
 the same tables:
 
-| | Point particles | Rigid molecules (`Sites`, NVT Monte Carlo, NVE or NVT MD) |
+| | Point particles | Patchy monomers (`Monomer`, NVT Monte Carlo, NVE or NVT MD) |
 |-|-----------------|-------------------------------------------|
-| node of the bond graph | a particle | a molecule |
-| centre | the particle | the rod centre (the Lennard-Jones site) |
-| pairs | the pair list the moves keep | the half list of the centres of the force pass (`RodForces`) |
+| node of the bond graph | a particle | a monomer |
+| centre | the particle | the monomer centre (its Lennard-Jones centre) |
+| pairs | the pair list the moves keep | the half list of the centres of the force pass (`PatchyForces`) |
 | reach of the pairs | the largest pair cut-off | the PatchyLJ `Cutoff` |
-| diffusion point | the particle | the rod centre (its centre of mass) |
+| diffusion point | the particle | the monomer centre (its centre of mass) |
 
-For rigid molecules the bonds are the centre-centre distances (the
+For patchy monomers the bonds are the centre-centre distances (the
 orientations play no part), and the sampler reuses the half Verlet list the force
 pass built at the end of the time step: right after a pass it holds
 every pair of centres within its radius less twice the drift bound of the
@@ -61,8 +61,8 @@ and molecular dynamics alike. The time correlations (`Lifetime`,
 `Diffusion`, `FractionCorrelation`) need time, and a Monte Carlo input
 with one of them is refused.
 
-The displacements follow the rod centres, which are the centres of mass
-(the two beads have equal masses), with their exact image counts. The
+The displacements follow the monomer centres, which are the centres of
+mass, with their exact image counts. The
 centre of a dimer is the midpoint of the two centres, the dimer's COM.
 
 ## Input
@@ -92,12 +92,12 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 |-----|---------|---------|
 | `Frequency` | 1 | sample every N cycles (time steps); the shortest lag |
 | `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond (0.86 sigma); for a PatchyLJ toy take its $R_c = r_\text{top}$ (0.885 ... 0.997 sigma) |
-| `BondEnergy` | none | rigid molecules (PatchyLJ): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
+| `BondEnergy` | none | patchy monomers (PatchyLJ): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
 | `MaxClusterSize` | 4 | the largest size counted on its own, the larger clusters with it (at least 3) |
 | `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
 | `DimerCutoff` | `BondCutoff` | stable states: a bond shorter than this is a stable dimer |
 | `MonomerCutoff` | 1.2 `BondCutoff` | stable states: no neighbor within this is a stable monomer |
-| `PatchContacts` | false | rigid molecules: the patch contacts of the bonds of box 1 (section 3) |
+| `PatchContacts` | false | patchy monomers: the patch contacts of the bonds of box 1 (section 3) |
 | `ClusterSnapshots` | 0 | with `PatchContacts`: the first this many clusters of 3 or more of box 1 per stage to `cluster_snapshots.<stage>.xyz` |
 | `Lifetime` | false | `cluster_lifetime`, `cluster_events` and `cluster_waiting_times` (molecular dynamics) |
 | `Diffusion` | false | `cluster_diffusion` (molecular dynamics without `Nemd`) |
@@ -107,7 +107,7 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 | `MaxLag`, `OriginInterval` | 1000, 10 | `Linear`: every lag from 1 to `MaxLag` samples, a time origin every `OriginInterval` samples |
 
 `BondCutoff` and, when a time correlation uses them, `MonomerCutoff` must
-lie within the largest pair cut-off (rigid molecules: the PatchyLJ
+lie within the largest pair cut-off (patchy monomers: the PatchyLJ
 `Cutoff`): the bonds are searched in the pair list the moves or the
 force pass keep (no list of its own), about ten neighbors per molecule
 in a liquid. `DimerCutoff` must lie below `MonomerCutoff`. The defaults
@@ -136,7 +136,7 @@ Everything built on the bonds follows the criterion:
 - the stable-state diffusion;
 - the dimer current of `ThermalConductivity`.
 
-It needs rigid molecules (`Sites`). A value of `f64::MAX` reproduces the
+It needs patchy monomers (`Monomer`). A value of `f64::MAX` reproduces the
 distance criterion. `scripts/pair_integrals.py` gives the pair energies
 and the bonded / nonbonded split of $B_2$ that motivate the threshold.
 
@@ -169,7 +169,7 @@ centre), `bonds` (counted over the stage) and `probability_density_per_A`
 toy sit near $r_b = 0.85\,\sigma$ = 3.168 A, to compare with
 `mean_bond_length_A`.
 
-## 3. Patch contacts: the trimer check (rigid molecules, box 1)
+## 3. Patch contacts: the trimer check (patchy monomers, box 1)
 
 The bond criterion is radial: a third molecule whose centre merely comes
 within `BondCutoff` of a dimer makes a "trimer", whether or not its
@@ -183,8 +183,12 @@ classes need no threshold of their own:
 | `outer` | $0 < \phi < 1/2$ | the bond acts in part: the patches at the edge of their switch, or the centres in the switch of $B$ |
 | `apart` | $\phi = 0$ | plain Lennard-Jones: the centres close, no patch contact |
 
-The "patch distance" `s` is that of the patch sites at $r_b/2$ along
-each axis, $s = |\mathbf R + (r_b/2)(\mathbf e_j - \mathbf e_i)|$.
+The patch angle of a bond is the larger of its two patch angles,
+$\theta = \max(\theta_i, \theta_j)$, with $\cos\theta_i = \mathbf
+n_i\cdot\hat{\mathbf R}$ and $\cos\theta_j = -\mathbf n_j\cdot\hat{\mathbf
+R}$: 0 for patches that point along the bond at each other, at most
+$\theta_\max - \Delta\theta$ (17° for the toys) where $g = 1$ on both
+sides, beyond $\theta_\max + \Delta\theta$ (33°) where a patch is off.
 
 A trimer of two chemical bonds is a doubly bonded unit; one of a single
 chemical bond is a dimer with a false-positive third molecule. The
@@ -192,22 +196,24 @@ sums run over the stage (box 1):
 
 - `cluster_contacts`: per `cluster_size` (2, 3, ..., `MaxClusterSize`,
   the last also counting the larger clusters) and `contact` class (the
-  row label): `bonds`, `bonds_per_sample`, `mean_r_A`, `mean_s_A`,
+  row label): `bonds`, `bonds_per_sample`, `mean_r_A`, `mean_patch_angle_deg`,
   `mean_energy_K` (the PatchyLJ pair energy of the bonded pair, NaN
   without a bond). The dimer rows are the reference.
 - `cluster_chemical_bonds`: per `cluster_size` from 3 on the `clusters`
   and those with 0, 1, 2 and 3 or more chemical bonds.
-- `cluster_patch_distances` (`s_A` over `[0, BondCutoff + r_b)`) and
+- `cluster_patch_angles` (`patch_angle_deg` over `[0, 180)`) and
   `cluster_bond_energies` (`energy_K` from 5% below the bonded minimum
   to a quarter of its depth above zero; the end bins also count the
   energies beyond), `BondLengthBins` bins each: the bonds of the dimers
   (`dimer_bonds`, `dimer_density`) and of the larger clusters
   (`cluster_bonds`, `cluster_density`), each density normalized to 1.
 - `ClusterSnapshots`: the first clusters of 3 or more as extended-XYZ
-  frames (per molecule its centre `N` and its patch site `X`, placed around
-  the centre of the first member by the minimum image); the comment line holds the sample, the
-  molecules and per bond `i-j:R=...,s=...,U_K=...,<class>` (members
-  numbered in the frame).
+  frames (one line `N x y z nx ny nz` per monomer: its centre, placed
+  around the centre of the first member by the minimum image, and its
+  orientation, `Properties=species:S:1:pos:R:3:orientation:R:3`); the
+  comment line holds the sample, the monomers and per bond
+  `i-j:R=...,theta=...,U_K=...,<class>` (members numbered in the frame,
+  `theta` in degrees).
 
 ## 4. Time correlations (molecular dynamics, box 1)
 
@@ -330,7 +336,7 @@ drops out of that origin (it is not counted as zero).
 
 - Monomers: `|r_i(t) - r_i(t0)|^2` of the unwrapped lattice points (the
   image count above the 64-bit lattice point, in `i128`) of the particles,
-  or of the COMs of rigid molecules: the displacement is exact until its
+  or of the centres of patchy monomers: the displacement is exact until its
   one conversion to Angstrom.
 - Dimers: the centre of mass `r_i + (r_p - r_i)/2` (minimum image of the
   bond, so a dimer across the boundary is whole), counted once per pair,

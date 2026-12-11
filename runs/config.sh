@@ -37,14 +37,16 @@ MC_BIN="$RUNS_ROOT/bin/mc"
 # the versions; a toolchain year has to be loaded first.
 PYTHON_MODULES="2026 cpu python py-numpy"
 
-# The production time steps in fs, per model family: task 7 fixes them
-# (runs/task07-nve-validation/RESULTS.md); the generators of tasks 8-13
-# read them. Until the full task 7 sweep has run, 0.5 fs (dt* = 2.9e-4)
-# for both families: the pilot sweep passed the rms criterion at 0.43 fs
-# for every system (the NO2 encounter and the stiffest toy dimer need it)
-# but could not judge the drift.
-NO2_TIME_STEP_FS="0.5"
-TOY_TIME_STEP_FS="0.5"
+# The production time steps in fs, per model family, from task 7
+# (runs/task07-nve-validation/RESULTS.md, the full sweep of 2026-12-11):
+# - NO2: 0.214 fs (dt* = 1.25e-4), the justified step by the task 7
+#   criterion; only the head-on encounter fails at 0.43 fs (on its drift).
+# - toys: 0.85 fs (dt* = 5e-4 is 0.856 fs), justified for D = 4, B = 3 and
+#   D = 10, B = 10 and confirmed for D = 4, 6 (B = 5, 7) at 1 fs by stage 2.
+#   Toys with D < 4 need 0.43 fs (D = 1, B = 10: the bound dimer); give
+#   those campaigns TOY_TIME_STEP_FS=0.43.
+NO2_TIME_STEP_FS="0.214"
+TOY_TIME_STEP_FS="0.85"
 
 export ACCOUNT PARTITION CORES_PER_JOB MAX_JOB_HOURS RUNS_ROOT MC_BIN
 export NO2_TIME_STEP_FS TOY_TIME_STEP_FS

@@ -7,6 +7,7 @@
 #     ./full.sh submit     # both rounds as two jobs, b after a (full.slurm)
 #     ./full.sh status     # completed runs per campaign, the queue
 #     ./full.sh collect    # every collect.py again (full.slurm does it at the end)
+#     ./full.sh submit-s1x # the extra stage 1 densities (round s1x), then stage 1 collected again
 #
 # or a round by hand: ./full.sh a, ./full.sh b (generate, then submit.sh
 # each campaign as job arrays).
@@ -30,6 +31,10 @@
 #   stage2-relax     NVT MD at T* = 1 from the T* = 0.9 and 1.5 starts:
 #                    10 ns SVR equilibration, 20 ns production
 #
+# Round s1x (no prerequisites): the stage 1 screening at the densities
+# between those of round a, rho* = 0.0075, 0.0125, 0.015 (STAGE1_EXTRA), in
+# RUNS_ROOT/stage1-extra; the stage 1 collect then takes both.
+#
 # The stage 2 points are given by hand (STAGE2_POINTS): the stage 1 pilot
 # selection, D = 4 at rho* = 0.02 and D = 6 at rho* = 0.01, B = 5 and 7;
 # stage 2 therefore does not wait for the full stage 1.
@@ -46,8 +51,10 @@ SUBMIT=${SUBMIT:-$here/submit.sh}
 read -r -a extra <<< "${EXTRA:-}"
 
 STAGE1_ARGS=(--depths 4 6 --barriers 3 4 5 6 7 10)
+STAGE1_EXTRA=(--densities 0.0075 0.0125 0.015)
 STAGE2_POINTS=(D=4,B=5,rho=0.02 D=4,B=7,rho=0.02 D=6,B=5,rho=0.01 D=6,B=7,rho=0.01)
-CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage2-states stage2-mclong stage2-starts
+CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage1-extra/stage1-grid stage1-extra/stage1-size
+           stage2-states stage2-mclong stage2-starts
            stage2-md stage2-nvt stage2-dt stage2-size stage2-relax)
 
 if type module > /dev/null 2>&1; then
@@ -84,6 +91,11 @@ round_a() {
         --points "${STAGE2_POINTS[@]}"
 }
 
+round_s1x() {
+    gen stage1-screening stage1-extra/stage1-grid stage1-extra/stage1-size -- --series grid size \
+        "${STAGE1_ARGS[@]}" "${STAGE1_EXTRA[@]}" --root "$RUNS_ROOT/stage1-extra"
+}
+
 round_b() {
     gen task07-nve-validation task07-sweep -- sweep
     gen stage2-validation stage2-md stage2-nvt stage2-dt stage2-size stage2-relax -- md nvt dt size relax \
@@ -107,8 +119,11 @@ collect_one() {
 }
 
 collect_stage1() {
-    local p=$RUNS_ROOT
-    collect_one stage1 stage1-screening "$p/stage1-grid" "$p/stage1-size" --update-results
+    local p=$RUNS_ROOT camps=()
+    for c in stage1-grid stage1-size stage1-extra/stage1-grid stage1-extra/stage1-size; do
+        if [ -f "$p/$c/manifest.json" ]; then camps+=("$p/$c"); fi
+    done
+    collect_one stage1 stage1-screening "${camps[@]}" --update-results
 }
 
 # Round b: task 7 and stage 2 (stage 1 was collected after round a).
@@ -129,7 +144,7 @@ collect() {
 }
 
 status() {
-    printf "%-20s %9s %7s\n" campaign completed failed
+    printf "%-26s %9s %7s\n" campaign completed failed
     for name in "${CAMPAIGNS[@]}"; do
         local camp="$RUNS_ROOT/$name"
         [ -f "$camp/tasks.txt" ] || continue
@@ -142,7 +157,7 @@ status() {
                 bad=$((bad + 1))
             fi
         done < "$camp/tasks.txt"
-        printf "%-20s %4d/%-4d %7d\n" "$name" "$done" "$n" "$bad"
+        printf "%-26s %4d/%-4d %7d\n" "$name" "$done" "$n" "$bad"
     done
     if command -v squeue > /dev/null; then
         echo
@@ -165,15 +180,27 @@ submit() {
     echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
 }
 
+# Round s1x as one job: some 13 core-hours of Monte Carlo (the generators'
+# estimate; about 20 on compute-p1), the longest run about 0.5 h.
+submit_s1x() {
+    local a
+    a=$(sbatch --parsable --job-name=stage1x --cpus-per-task=24 --time=03:00:00 full.slurm s1x) || exit 1
+    echo "stage 1 extra densities: job $a (24 cores, at most 3 h); then stage 1 is collected again"
+    echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
+}
+
 case ${1:-} in
     a) round_a ;;
+    s1x) round_s1x ;;
+    submit-s1x) submit_s1x; exit 0 ;;
     b) round_b ;;
     submit) submit; exit 0 ;;
     status) status; exit 0 ;;
     collect) collect ;;
     collect-stage1) collect_stage1 ;;
     collect-b) collect_b ;;
-    *) echo "usage: $0 submit | a | b | status | collect | collect-stage1 | collect-b" >&2; exit 2 ;;
+    *) echo "usage: $0 submit | submit-s1x | a | b | s1x | status | collect | collect-stage1 | collect-b" >&2
+       exit 2 ;;
 esac
 if [ ${#failed[@]} -gt 0 ]; then
     echo

@@ -87,7 +87,7 @@ EOF
     echo "=== round $round: done, $(date)"
     if [ "$stop" = 1 ]; then break; fi
     echo "=== round $round: collecting, $(date)"
-    if [ "$round" = a ]; then ./full.sh collect-stage1; else ./full.sh collect-b; fi
+    if [ "$round" = b ]; then ./full.sh collect-b; else ./full.sh collect-stage1; fi
 done
 
 rm -f "$STOP_FILE"

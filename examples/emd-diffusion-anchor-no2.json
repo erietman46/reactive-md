@@ -1,6 +1,6 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The self-diffusion of rigid NO2 molecules (the KickAnchored NO2 baseline of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 1 fs (dt* = 5.8e-4; runs/task07 validates the step)",
+  "Description": "The self-diffusion of rigid NO2 molecules (the KickAnchored NO2 baseline of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 1 fs (dt* = 5.8e-4; runs/kickanchored/task07 validates the step)",
   "Ensemble": "NVE",
   "ExternalTemperature": 300.0,
   "NumberOfCycles": 200000,

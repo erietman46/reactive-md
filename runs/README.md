@@ -1,7 +1,24 @@
-# Runs: tasks 7-13 of the KickAnchored campaign
+# Runs: the campaigns of the KickAnchored and the PatchyLJ rods
 
-Everything needed for the main simulations on Snellius: one folder per
-task with
+Everything needed for the main simulations on a Slurm cluster (DelftBlue
+or HAL, the profiles of `config.sh`), one folder per pair potential:
+
+| folder | potential | campaigns |
+|---|---|---|
+| `kickanchored/` | KickAnchored (the controlled-barrier anchor model, `models/controlled_barrier`) | tasks 7-14, stages 1-3, `full.sh`, `pilots.sh`, `report/`; campaigns in `$RUNS_ROOT` |
+| `patchylj/` | PatchyLJ (the patchy Lennard-Jones toys, `models/patchy_lj`) | task 7 and stage 1 again, `full.sh`; campaigns in `$RUNS_ROOT/patchylj` |
+
+Both use the shared scripts here: `config.sh`, `setup.sh`,
+`build.slurm`, `submit.sh`, `pack.slurm`, `run_one.sh`, `run_local.sh`,
+`check_phase.py` and `lib/` (the model and input builders take a
+`patchy:D=4,B=3` model as well as a KickAnchored one). The PatchyLJ
+reruns are described in `patchylj/README.md`, which starts with an
+important note on the K of its table. The rest of this file is about the
+KickAnchored campaigns (`kickanchored/`).
+
+## The KickAnchored campaigns
+
+One folder per task in `kickanchored/`, with
 
 | file | does |
 |---|---|
@@ -38,19 +55,19 @@ run before the production. `collect.py --update-results` on a pilot
 campaign writes separate `*-pilot` blocks into `RESULTS.md`, never the
 production ones.
 
-`pilots.sh` runs every pilot campaign (tasks 7-14, stages 1-3) in three
+`kickanchored/pilots.sh` runs every pilot campaign (tasks 7-14, stages 1-3) in three
 rounds, each needing the round before it to have finished:
 `./pilots.sh a`, then `./pilots.sh b`, then `./pilots.sh c`, with
 `./pilots.sh status` (completed runs per pilot campaign, the queue) in
 between.
 
 Or all three rounds in one job, which needs no waiting in between:
-`sbatch pilots.slurm` (24 cores of compute-p1, about an hour for some
+`cd kickanchored && sbatch pilots.slurm` (24 cores of compute-p1, about an hour for some
 10 core-hours of pilots; resubmit to finish what a time limit left).
 
 ## After the pilots: task 7, stage 1 and stage 2 in full
 
-`full.sh` runs the next full campaigns (no `--pilot`) in two rounds:
+`kickanchored/full.sh` runs the next full campaigns (no `--pilot`) in two rounds:
 - **Task 7:** the full time-step sweep (20 ps isolated systems, 100 ps
   fluids).
 - **Stage 1:** the final toy screening, D = 4 and 6 × B = 3, 4, 5, 6, 7, 10
@@ -59,7 +76,7 @@ Or all three rounds in one job, which needs no waiting in between:
   (D = 4 at ρ* = 0.02, D = 6 at ρ* = 0.01, B = 5 and 7), with the
   composition series `mclong`, `starts` and `relax`.
 
-`./full.sh submit` sends two jobs of `full.slurm`:
+`./full.sh submit` (from `runs/kickanchored`) sends two jobs of `full.slurm`:
 
 | job | runs | when |
 |---|---|---|
@@ -98,7 +115,8 @@ Slurm, no modules or account, jobs up to 168 h.
   node, with three times DelftBlue's time limits.
 - **Build:** for AVX2 (`x86-64-v3`, the nodes differ), and every job asks
   for AVX2 nodes (`--constraint=AVX2`).
-- **Data:** the runs go to `$HOME/kickanchored`.
+- **Data:** the runs go to `$HOME/kickanchored` (the PatchyLJ ones to
+  `$HOME/kickanchored/patchylj`).
 - **Python:** numpy (and matplotlib) come from a virtual environment that
   `setup.sh` makes.
 
@@ -183,7 +201,7 @@ dH_diss, and the higher-temperature refit. Every generator has
 `--pilot` and `--test`. The order:
 
 ```bash
-cd runs/stage1-screening && python3 make_inputs.py --pilot      # then the full series, collect, commit
+cd runs/kickanchored/stage1-screening && python3 make_inputs.py --pilot      # then the full series, collect, commit
 cd ../stage2-validation && python3 make_inputs.py states --pilot # then md nvt dt size, collect, commit
 cd ../stage3-production && python3 make_inputs.py states --pilot # then md frozen size, collect
 ```
@@ -208,11 +226,11 @@ same directory layout: numbers meaningless, unlike `--pilot`), and
 ```bash
 cargo build --release
 T=/tmp/$USER-test
-cd runs/task12-kinetics
+cd runs/kickanchored/task12-kinetics
 python3 make_inputs.py states --test --root $T --replicas 1
-../run_local.sh ../../target/release/mc 4 $T/task12-states
+../../run_local.sh ../../../target/release/mc 4 $T/task12-states
 python3 make_inputs.py md --test --root $T --replicas 1
-../run_local.sh ../../target/release/mc 4 $T/task12-kinetics
+../../run_local.sh ../../../target/release/mc 4 $T/task12-kinetics
 python3 collect.py $T/task12-kinetics
 ```
 
@@ -226,11 +244,11 @@ of `--test` runs mean nothing.
 
 | file | contents |
 |---|---|
-| `config.sh` | Snellius settings and the production time steps |
+| `config.sh` | the cluster profiles (DelftBlue, HAL) and the production time steps (NO2, KickAnchored toys, PatchyLJ toys) |
 | `setup.sh`, `build.slurm` | Rust and the optimised build on a compute node |
 | `submit.sh`, `pack.slurm`, `run_one.sh` | packing serial runs into array jobs; skip completed runs; SIGUSR1 to `mc` 10 minutes before the limit |
 | `run_local.sh` | the same without Slurm |
-| `lib/common.py` | models and toy selections, unit constants, MD and MC input builders, the cost model, `--pilot` / `--test` sizing, `Campaign` |
+| `lib/common.py` | models and toy selections of both potentials, unit constants, MD and MC input builders, the cost model, `--pilot` / `--test` sizing, `Campaign` |
 | `lib/states.py` | hand-built two-rod start states (task 7) |
 | `lib/analysis.py` | readers, block averages, autocorrelations, Green-Kubo, fits, reduced units |
 | `lib/results.py` | Markdown tables and the update of the `RESULTS.md` blocks |

@@ -17,6 +17,9 @@ A model is given as one of
                                anchor offset d and bond criterion R_c in sigma (default the
                                toy values); the input then carries AxisKnots
     path/to/model.json         a model file this script wrote (`save`)
+    patchy:D=4,B=3             a PatchyLJ toy of models/patchy_lj (scripts/patchylj_model.py):
+                               every function here takes it too, so the run generators
+                               build the inputs of either potential
 
 Units: sigma = 3.727 A, eps/k_B = 262.17 K and m = 46.0055 amu for every
 model, so tau = sigma sqrt(m/eps) = 1712.2 fs. The toys are designed at
@@ -48,7 +51,11 @@ import argparse
 import csv
 import json
 import math
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import patchylj_model as plm  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models" / "controlled_barrier"
@@ -233,6 +240,8 @@ def custom(spec):
 
 def load(spec):
     spec = spec.strip()
+    if plm.is_spec(spec):
+        return plm.load(spec)
     if spec.lower() == "no2":
         return no2()
     if spec.startswith("knots:"):
@@ -256,8 +265,20 @@ def all_toys():
 # --- the inputs ---
 
 
+def is_patchy(model):
+    """Whether `model` is a PatchyLJ model (scripts/patchylj_model.py)."""
+    return model.get("kind") == "patchy"
+
+
+def potential_name(model):
+    """The pair potential of `model`: KickAnchored or PatchyLJ."""
+    return "PatchyLJ" if is_patchy(model) else "KickAnchored"
+
+
 def physical(model, tail="ShiftedForce", cutoff_sigma=2.5):
     """The ForceField and Sites blocks of an input in Angstrom and Kelvin."""
+    if is_patchy(model):
+        return plm.physical(model, tail, cutoff_sigma)
     ff = {"Potential": "KickAnchored", "Tail": tail}
     params = {"Sigma": SIGMA_A, "Epsilon": EPSILON_K, "Cutoff": round(cutoff_sigma * SIGMA_A, 9)}
     if model.get("axis_model"):
@@ -280,7 +301,7 @@ def box_edge(n, rho):
 
 
 def default_dt(model):
-    return 1.0 if model["kind"] == "no2" else 0.5
+    return 1.0 if model["kind"] == "no2" else 0.5  # a KickAnchored or PatchyLJ toy: 0.5
 
 
 def component(model, n, tail, name="N"):
@@ -318,7 +339,7 @@ def md_input(model, n=256, rho=0.4, temperature=None, dt_fs=None, nvt_ps=100.0, 
     d = {
         "SimulationType": "MolecularDynamics",
         "Description": (
-            f"KickAnchored rods, model {model['name']} ({model['source']}): {n} molecules at rho* = {rho}, "
+            f"{potential_name(model)} rods, model {model['name']} ({model['source']}): {n} molecules at rho* = {rho}, "
             f"T = {temperature} K; {nvt_ps} ps of SVR (NVT) equilibration, then {nve_ps} ps of {ensemble}, "
             f"dt = {dt} fs (dt* = {dt / tau_fs():.3g})"
         ),
@@ -372,7 +393,7 @@ def mc_input(model, n=256, rho=0.4, cycles=20000, eq_cycles=10000, temperature=N
                            "BondedRadius": bonded_radius or p["BondCutoffA"], "Concentration": 100.0}
     d = {
         "SimulationType": "MonteCarlo",
-        "Description": f"KickAnchored rods, model {model['name']} ({model['source']}): NVT Monte Carlo with AVBMC "
+        "Description": f"{potential_name(model)} rods, model {model['name']} ({model['source']}): NVT Monte Carlo with AVBMC "
                        f"of {n} molecules at rho* = {rho}, T = {temperature} K",
         "Ensemble": "NVT",
         "ExternalTemperature": temperature,
@@ -395,6 +416,8 @@ def mc_input(model, n=256, rho=0.4, cycles=20000, eq_cycles=10000, temperature=N
 
 
 def describe(model):
+    if is_patchy(model):
+        return plm.describe(model)
     p = physical(model)
     rmin, umin = model["axis_minimum"]
     top = model["axis_maximum"]

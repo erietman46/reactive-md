@@ -91,8 +91,8 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `Frequency` | 1 | sample every N cycles (time steps); the shortest lag |
-| `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond: $R_c$ = 0.86 sigma of NO2 (KickAnchored); for a toy model take its $R_c$ = 0.78 sigma = 2.90706 |
-| `BondEnergy` | none | rigid molecules (KickAnchored): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
+| `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond: $R_c$ = 0.86 sigma of NO2 (KickAnchored); for a toy model take its $R_c$ = 0.78 sigma = 2.90706; for a PatchyLJ toy its $r_\text{top}$ (0.885 ... 0.997 sigma) |
+| `BondEnergy` | none | rigid molecules (KickAnchored or PatchyLJ): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
 | `MaxClusterSize` | 4 | the largest size counted on its own, the larger clusters with it (at least 3) |
 | `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
 | `DimerCutoff` | `BondCutoff` | stable states: a bond shorter than this is a stable dimer |
@@ -183,6 +183,12 @@ classes need no threshold of their own:
 | `chemical` | `s < R_c - 2d` | the anchors closer than facing anchors at the bond criterion: a chemical bond |
 | `outer` | `R_c - 2d <= s < s_c` | the bond correction `w(s)` acts, the anchors beyond the bond criterion |
 | `apart` | `s >= s_c = 2^(1/6) sigma - 2d` | plain Lennard-Jones: the centres close, no anchor contact |
+
+With the PatchyLJ potential there is no anchor: the classes come from
+the bond weight $\phi = g(c_i) g(c_j) B(r)$ of the pair, chemical for
+$\phi \ge 1/2$, outer for $0 < \phi < 1/2$ and apart for $\phi = 0$; the
+"patch distance" `s` is that of the patch sites at $r_b/2$ along each
+axis, $|\mathbf R + (r_b/2)(\mathbf e_j - \mathbf e_i)|$.
 
 A trimer of two chemical bonds is a doubly bonded unit; one of a single
 chemical bond is a dimer with a false-positive third molecule. The

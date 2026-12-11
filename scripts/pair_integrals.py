@@ -10,7 +10,8 @@ dissociation enthalpy, and the temperature refit of a toy model.
     python3 pair_integrals.py rescale toy:D=4,B=3 --T-star 1.5 --out D4B3_T1.5.csv [--match-K]
 
 A model is a spec of scripts/kickanchored_model.py (no2, toy:D=4,B=3,
-knots:FILE.csv[:d=..][:rc=..][:T=..]). Reduced units: sigma = epsilon =
+knots:FILE.csv[:d=..][:rc=..][:T=..]) or a PatchyLJ toy of
+scripts/patchylj_model.py (patchy:D=4,B=3). Reduced units: sigma = epsilon =
 k_B = 1; K and B2 in sigma^3, energies in epsilon and in k_B T.
 
 The pair energy of two rods with centre distance R and anchor distance
@@ -42,6 +43,14 @@ well zone below 0.5 sigma by a C2 step) tuned to keep the PMF barrier B
 in k_B T. The output is a knots CSV for
 `knots:FILE.csv:d=..:rc=..:T=<K>`.
 
+PatchyLJ: the pair energy depends on R and the two patch cosines c_i,
+c_j only (U = U0(R) + g(c_i) g(c_j) B(R) [Ub(R) - U0(R)]), and the
+cosines of independent, uniformly oriented rods are independent and
+uniform on [-1, 1]: <f>_R = 1/4 int int f dc_i dc_j, exactly, by
+Gauss-Legendre over the switch of g (g = 0 and g = 1 outside it). The
+tail acts on U0 alone, as in the code; `rescale` is for the KickAnchored
+knots only.
+
 Needs numpy.
 """
 
@@ -57,6 +66,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import kickanchored_model as km  # noqa: E402
+import patchylj_model as plm  # noqa: E402
 
 TW = 2.0 ** (1.0 / 6.0)
 R0, H, KNOTS = 0.15, 0.01, 97
@@ -145,6 +155,63 @@ class Pair:
         return np.where(s < self.sc, self.axis(x) - u_lj(x), 0.0)
 
 
+def smootherstep(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * x * (10.0 - 15.0 * x + 6.0 * x * x)
+
+
+class PatchyPair:
+    """The PatchyLJ pair energy of a model of scripts/patchylj_model.py
+    (reduced units) and its orientation average."""
+
+    def __init__(self, model, tail="shifted-force", cutoff=CUTOFF, nodes=32):
+        if tail not in TAILS:
+            raise SystemExit(f"--tail: one of {', '.join(TAILS)}")
+        p = model["patch"]
+        self.eps_b, self.r_b, self.w_b = p["eps_b"], p["r_b"], p["w_b"]
+        self.sigma_b = p["r_b"] / TW
+        self.cutoff = cutoff
+        self.shift = 0.0 if tail == "none" else u_lj(cutoff)
+        self.slope = du_lj(cutoff) if tail == "shifted-force" else 0.0
+        theta, dtheta = math.radians(p["theta_max_deg"]), math.radians(p["dtheta_deg"])
+        c_out, c_in = math.cos(theta + dtheta), math.cos(max(0.0, theta - dtheta))
+        # The distribution of g(c) for c uniform on [-1, 1]: 0 below c_out,
+        # 1 above c_in, the switch in between (Gauss-Legendre).
+        x, w = np.polynomial.legendre.leggauss(nodes)
+        c = c_out + (c_in - c_out) * (1.0 + x) / 2.0
+        self.g = np.concatenate([[0.0, 1.0], smootherstep((c - c_out) / (c_in - c_out))])
+        self.gw = np.concatenate([[(1.0 + c_out) / 2.0, (1.0 - c_in) / 2.0], (c_in - c_out) / 4.0 * w])
+        self.d = 0.0
+
+    def centre(self, r):
+        """U0 with the tail treatment, 0 beyond the cut-off."""
+        u = u_lj(r) - self.shift - (r - self.cutoff) * self.slope
+        return np.where(r < self.cutoff, u, 0.0)
+
+    def bond(self, r):
+        """B(r) [Ub(r) - U0(r)] (both plain Lennard-Jones)."""
+        b = 1.0 - smootherstep((r - self.r_b) / self.w_b)
+        x = (self.sigma_b / r) ** 6
+        return b * (4.0 * self.eps_b * (x * x - x) - u_lj(r))
+
+    def average(self, R, T):
+        """<exp(-U/T)>_R and <U exp(-U/T)>_R over the two cosines."""
+        R = np.asarray(R, dtype=float)
+        uc = self.centre(R)
+        bond = self.bond(R)
+        gg = np.outer(self.g, self.g).ravel()
+        ww = np.outer(self.gw, self.gw).ravel()
+        boltz = np.empty_like(R)
+        energy = np.empty_like(R)
+        for lo in range(0, len(R), 512):
+            u = uc[lo:lo + 512, None] + gg[None, :] * bond[lo:lo + 512, None]
+            with np.errstate(over="ignore"):
+                e = np.exp(-u / T)
+            boltz[lo:lo + 512] = e @ ww
+            energy[lo:lo + 512] = np.nan_to_num(u * e) @ ww
+        return boltz, energy
+
+
 def gauss(lo, hi, n):
     x, w = np.polynomial.legendre.leggauss(n)
     return 0.5 * (hi - lo) * x + 0.5 * (hi + lo), 0.5 * (hi - lo) * w
@@ -174,6 +241,8 @@ def orientation_average(pair, R, T, panels=48, nodes=8):
     some 1e7 epsilon/sigma in the well of a toy, d = 1e-4), so the nodes
     are Gauss-Legendre panels in ln(delta), from 1e-13 (4d) to 4d: any
     steepness is resolved."""
+    if isinstance(pair, PatchyPair):
+        return pair.average(R, T)
     d = pair.d
     uc = pair.centre(R)
     if d <= 0:
@@ -234,6 +303,16 @@ def pmf(pair, T, rc):
 
 
 def describe(spec, T_star, tail, rc=None):
+    if plm.is_spec(spec):
+        model = plm.load(spec)
+        pair = PatchyPair(model, tail)
+        rc = rc or model["bond_cutoff_sigma"]
+        T = T_star if T_star is not None else model["T_star"]
+        out = integrals(pair, T, rc)
+        out.update(pmf(pair, T, rc))
+        out.update({"model": model["name"], "T_star": T, "tail": tail, "R_c": rc, "d": 0.0, "D": model["D"],
+                    "B": model["B"], "Kn_generator": model["observables"]["K"]})
+        return out
     model, knots = knots_of(spec)
     pair = Pair(knots, model["d_sigma"], tail)
     rc = rc or model["bond_cutoff_sigma"]
@@ -335,6 +414,17 @@ def write_knots(path, knots):
 def toys(selection):
     out = []
     for item in selection:
+        if plm.is_spec(item):
+            body = item[len(plm.PREFIX):]
+            if body == "all":
+                out += [f"patchy:D={d:g},B={b:g}" for d in plm.TOY_DEPTHS for b in plm.TOY_BARRIERS]
+            elif "," in body or body.startswith("patchy-D"):
+                out.append(item)
+            elif body.startswith("D="):
+                out += [f"patchy:{body},B={b:g}" for b in plm.TOY_BARRIERS]
+            elif body.startswith("B="):
+                out += [f"patchy:D={d:g},{body}" for d in plm.TOY_DEPTHS]
+            continue
         item = item[4:] if item.startswith("toy:") else item
         if item == "all":
             out += [f"toy:D={d:g},B={b:g}" for d in km.TOY_DEPTHS for b in km.TOY_BARRIERS]
@@ -369,6 +459,8 @@ def main(argv=None):
         p.add_argument("--T-star", type=float, help="temperature in epsilon (default the model's)")
         if name in ("show", "rescale"):
             p.add_argument("model")
+        if name == "check":
+            p.add_argument("--patchy", action="store_true", help="the 190 PatchyLJ toys against their table K")
         if name == "table":
             p.add_argument("--toys", nargs="+", default=["D=2", "D=4", "D=6"])
             p.add_argument("--models", nargs="+", default=[])
@@ -395,6 +487,18 @@ def main(argv=None):
                 w.writerows(rows)
         if args.json:
             Path(args.json).write_text(json.dumps(rows, indent=1) + "\n")
+    elif args.cmd == "check" and args.patchy:
+        worst = 0.0
+        for spec in toys(["patchy:all"]):
+            r = describe(spec, 1.0, "none")
+            err = abs(math.log(r["K"] / r["Kn_generator"]))
+            worst = max(worst, err)
+            if err > 1e-2:
+                print(f"{r['model']}: K = {r['K']:.6g}, table K = {r['Kn_generator']:.6g} (ln ratio {err:.1e})")
+        print(f"190 PatchyLJ toys, plain LJ: the largest |ln K - ln K_table| is {worst:.2e}")
+        sf = describe("patchy:D=4,B=3", 1.0, "shifted-force")
+        print(f"with the shifted-force tail of the runs, patchy D=4,B=3: K = {sf['K']:.5g} "
+              f"(table {sf['Kn_generator']:.5g}, ratio {sf['K'] / sf['Kn_generator']:.4f})")
     elif args.cmd == "check":
         worst = 0.0
         for spec in toys(["all"]):
@@ -408,6 +512,8 @@ def main(argv=None):
         print(f"with the shifted-force tail of the runs, toy D=4,B=3: K = {sf['K']:.5g} "
               f"(generator {sf['Kn_generator']:.5g}, ratio {sf['K'] / sf['Kn_generator']:.4f})")
     elif args.cmd == "rescale":
+        if plm.is_spec(args.model):
+            raise SystemExit("rescale refits the KickAnchored axis knots: not available for PatchyLJ models")
         T_new = args.T_star
         if T_new is None:
             raise SystemExit("rescale needs --T-star (the new temperature in epsilon)")

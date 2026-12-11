@@ -2,7 +2,11 @@
 
 The NO2 model of this code: rigid two-bead rods with the
 `KickAnchored` pair potential (2 NO2 <-> N2O4), run by molecular
-dynamics or by Monte Carlo. The input keys are in the
+dynamics or by Monte Carlo. The same rods take a second pair potential,
+`PatchyLJ` ([below](#the-patchylj-potential)): a Lennard-Jones core with
+one switched bonding patch per rod, with its own table of 190 toys.
+Everything on this page (MD, MC, clusters, stress, heat current,
+restarts) works with either. The input keys are in the
 [input reference](input-reference.md) (`Sites`, the `KickAnchored`
 potential, the moves `Rotation`, `Reorientation` and `AVBMC`, and the samplers);
 this page explains what they do. The model is described in the
@@ -21,6 +25,7 @@ Contents:
 - [The rod](#the-rod)
 - [The KickAnchored potential](#the-kickanchored-potential)
 - [Models: NO2, the toys and your own](#models-no2-the-toys-and-your-own)
+- [The PatchyLJ potential](#the-patchylj-potential)
 - [Molecular dynamics](#molecular-dynamics)
 - [The stress tensor](#the-stress-tensor)
 - [Monte Carlo](#monte-carlo)
@@ -190,6 +195,91 @@ There are two consequences of the potential for the campaigns:
 - At one $D$, $K$ is the same for every $B$, but the nonbonded $B_2$ is
   not: −3.75 σ³ at $B = 3$ and −3.26 σ³ at $B = 7$. The shelf of a low
   barrier adds attraction between molecules that are not bonded.
+
+## The PatchyLJ potential
+
+For a pair with centre separation $\mathbf R = \mathbf c_j - \mathbf
+c_i$, $r = |\mathbf R|$, $\hat{\mathbf R} = \mathbf R / r$ and the patch
+cosines $c_i = \mathbf e_i\cdot\hat{\mathbf R}$, $c_j = -\mathbf
+e_j\cdot\hat{\mathbf R}$ (the patch of a rod is its end $A$: two rods
+face when $\mathbf e_i$ points to $j$ and $\mathbf e_j$ to $i$, as the
+KickAnchored anchors),
+
+$$
+U = U_0(r) + g(c_i)\,g(c_j)\,B(r)\,[U_b(r) - U_0(r)],
+$$
+
+- $U_0$: Lennard-Jones ($\sigma$, $\epsilon$), with the `Tail`
+  treatment at the cut-off (on $U_0$ only);
+- $U_b$: the bond Lennard-Jones, $\sigma_b = r_b/2^{1/6}$ and
+  $\epsilon_b$: its minimum $-\epsilon_b$ at $r_b$;
+- $B(r) = 1 - S((r - r_b)/w_b)$: the bond inside $r_b$, none beyond
+  $r_b + w_b$;
+- $g(c) = S((c - c_\text{out})/(c_\text{in} - c_\text{out}))$, $c_\text{out}
+  = \cos(\theta_\max + \Delta\theta)$, $c_\text{in} =
+  \cos(\max(0, \theta_\max - \Delta\theta))$;
+- $S(x) = x^3(10 - 15x + 6x^2)$ on $[0, 1]$ (smootherstep, $C^2$).
+
+Facing patches inside $r_b$ feel $U_b$ alone; the pair energy depends
+on $r$, $c_i$ and $c_j$ only. The forces are the generalized forces of
+the centre and the orientations ($\mathbf e = \mathbf D/2\ell$):
+$\mathbf F_i = U_r\hat{\mathbf R} + U_{c_i}(\mathbf e_i - c_i
+\hat{\mathbf R})/r + U_{c_j}(-\mathbf e_j - c_j\hat{\mathbf R})/r$ on
+the centre, $-\partial U/\partial\mathbf e$ on the orientation, spread
+onto the beads ($\mathbf F/2 \pm \mathbf t/2\ell$). The site virial
+is that of the beads; the molecular one that of the centres. The heat
+current takes the orientation power $\mathbf t\cdot\dot{\mathbf e}$.
+
+| Input key | Symbol | toy D = 4, B = 3 (reduced) | input units |
+|-----------|--------|---------------|-------------------|
+| `Sigma`, `Epsilon` | $\sigma$, $\epsilon$ | 1, 1 | 3.727 A, 262.17 K |
+| `BondEpsilon` | $\epsilon_b$ | 25.4469 | K |
+| `BondDistance` | $r_b$ | 0.85 | A |
+| `BondWidth` | $w_b$ | 0.1521 | A |
+| `PatchAngle` | $\theta_\max$ | 25 | degrees |
+| `PatchWidth` | $\Delta\theta$ | 8 | degrees |
+| `BondCutoff` | $R_c$ | 0.9475 ($r_\text{top}$) | A (default: $r_\text{top}$ of the model, else $r_b + w_b$) |
+| `Cutoff` | $r_c$ | 2.5 | A |
+
+`"PatchModel": "D=4,B=3"` takes every parameter but `Sigma`, `Epsilon`
+and `Cutoff` from the table of `models/patchy_lj/` (190 toys, $D = 1,
+1.5, \dots 10$, $B = 1, \dots 10$, solved by its page
+`patchy_K_barrier.html` for the association constant $K$ and the PMF
+barrier $\Delta W$ at $k_BT = \epsilon$, with $\theta_\max = 25°$,
+$\Delta\theta = 8°$, $r_b = 0.85\sigma$); any parameter given as well
+overrides the table, and without `PatchModel` the bond parameters are
+required. The bond criterion of the toys is $R < R_c = r_\text{top}$,
+the PMF barrier top ($0.885 \dots 0.997\sigma$): set it as `BondCutoff`
+of `Clusters` and `BondedRadius` of `AVBMC`. `PatchContacts` classes a
+bond by its bond weight $\phi = g_i g_j B$: chemical ($\phi \ge 1/2$),
+outer ($0 < \phi < 1/2$) or apart. Examples:
+[examples/md-nvt-nve-patchylj-toy.json](../examples/md-nvt-nve-patchylj-toy.json),
+[examples/mc-nvt-patchylj-toy.json](../examples/mc-nvt-patchylj-toy.json).
+
+```json
+"ForceField": {
+  "Potential": "PatchyLJ", "Tail": "ShiftedForce", "PatchModel": "D=4,B=3",
+  "Parameters": { "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 }
+}
+```
+
+`scripts/patchylj_model.py` lists and shows the toys (`patchy:D=4,B=3`),
+and every command of `scripts/kickanchored_model.py` (`show`, `save`,
+`input ... --method md | nvt-md | mc`) takes them too;
+`scripts/pair_integrals.py show patchy:D=4,B=3` gives $K$, $B_2$, its
+bonded/nonbonded split and the PMF with the tail of the runs, and
+`check --patchy` compares the 190 toys with the table ($|\Delta\ln K|
+\le 2\times10^{-4}$ with the plain core; the shifted-force tail lowers
+$K$ by about 8 %). The table matches $K$ to an isotropic reading of the
+KickAnchored axis profile, not to the $K$ of the KickAnchored rods: a
+PatchyLJ toy associates about $10^6$ times more strongly than the
+KickAnchored toy of the same $D$ ([runs/patchylj](../runs/patchylj/README.md)).
+
+The kernel (`src/potentials/patchy_lj.rs`, with `src/potentials/rod.rs`
+selecting either potential) is tested against finite differences of the
+energy (forces, torques, the virials of the force pass), for energy
+conservation in NVE, the heat-current identity, the Monte Carlo energy
+and the $K$ of the table.
 
 ## Molecular dynamics
 

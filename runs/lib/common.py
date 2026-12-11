@@ -10,7 +10,11 @@ state point, the parameters collect.py groups by).
 
 The models come from scripts/kickanchored_model.py: `no2`, a toy model
 of the controlled-barrier table (`toy:D=4,B=3`, ...) or your own knots
-(`knots:FILE.csv`). Everything here uses the standard library only.
+(`knots:FILE.csv`), all KickAnchored; or a PatchyLJ toy of the patchy
+table (`patchy:D=4,B=3`, scripts/patchylj_model.py). The generators of
+runs/kickanchored/ and runs/patchylj/ share everything here; the PatchyLJ
+campaigns live under RUNS_ROOT/patchylj (`family_root`). Everything here
+uses the standard library only.
 
 Every generator takes --pilot: the same runs, small (N <= 128) and short
 (a tenth or less of the production), with real numbers: a check of the
@@ -48,6 +52,17 @@ def runs_root():
     return Path(os.environ.get("RUNS_ROOT", Path.home() / "kickanchored-runs"))
 
 
+#: The model families: the KickAnchored toys (`toy:`) and the PatchyLJ
+#: toys (`patchy:`), each with its own campaign directory under RUNS_ROOT.
+FAMILIES = {"kickanchored": "toy", "patchylj": "patchy"}
+
+
+def family_root(family):
+    """The parent of a family's campaigns: RUNS_ROOT for KickAnchored (as
+    before the PatchyLJ campaigns), RUNS_ROOT/patchylj for PatchyLJ."""
+    return runs_root() / "patchylj" if family == "patchylj" else runs_root()
+
+
 #: The barriers of the campaigns: the toy table without B = 1, whose shelf
 #: contacts are not chemical bonds (stage 3 README). The table itself
 #: (scripts/kickanchored_model.py, the compiled models) keeps B = 1.
@@ -55,10 +70,11 @@ TOY_BARRIERS = [b for b in km.TOY_BARRIERS if b != 1.0]
 
 
 def load_model(spec):
-    """A model of scripts/kickanchored_model.py (no2, toy:D=..,B=.., knots:..);
-    a B = 1 toy stops the generator: no campaign runs one."""
+    """A model of scripts/kickanchored_model.py (no2, toy:D=..,B=.., knots:..,
+    patchy:D=..,B=..); a B = 1 toy stops the generator: no campaign runs
+    one (of either family, so that the two stay comparable)."""
     model = km.load(spec)
-    if model["kind"] == "toy" and model.get("B") == 1.0:
+    if model["kind"] in ("toy", "patchy") and model.get("B") == 1.0:
         raise SystemExit(f"{spec}: B = 1 is left out of every campaign (its shelf contacts are not chemical bonds)")
     return model
 
@@ -67,10 +83,22 @@ def is_no2(model):
     return model["kind"] == "no2"
 
 
+def is_patchy(model):
+    return model["kind"] == "patchy"
+
+
+def potential_name(model):
+    """KickAnchored or PatchyLJ."""
+    return km.potential_name(model)
+
+
 def production_dt(model):
-    """The production time step in fs of config.sh (task 7 fixes it)."""
+    """The production time step in fs of config.sh (task 7 fixes it, per
+    family: NO2_TIME_STEP_FS, TOY_TIME_STEP_FS, PATCHY_TIME_STEP_FS)."""
     if is_no2(model):
         return float(os.environ.get("NO2_TIME_STEP_FS", "1.0"))
+    if is_patchy(model):
+        return float(os.environ.get("PATCHY_TIME_STEP_FS", "0.5"))
     return float(os.environ.get("TOY_TIME_STEP_FS", "0.5"))
 
 
@@ -80,7 +108,8 @@ def temperature_k(model):
 
 
 def bond_cutoff_a(model):
-    """The bond criterion R_c in Angstrom (0.86 sigma for NO2, 0.78 sigma for a toy)."""
+    """The bond criterion R_c in Angstrom (0.86 sigma for NO2, 0.78 sigma for a
+    KickAnchored toy, r_top = 0.885 ... 0.997 sigma for a PatchyLJ toy)."""
     return km.physical(model)["BondCutoffA"]
 
 
@@ -118,7 +147,7 @@ def md_input(model, n, rho, dt, nvt_steps, nve_steps, temperature=None, seed=1,
     if clusters:
         add_clusters(d, model, every)
     d["Description"] = (
-        f"KickAnchored rods, model {model['name']}: {n} molecules at rho* = {rho}, T = {d['ExternalTemperature']} K; "
+        f"{potential_name(model)} rods, model {model['name']}: {n} molecules at rho* = {rho}, T = {d['ExternalTemperature']} K; "
         f"{nvt_steps} SVR (NVT) steps, then {nve_steps} {ensemble} steps of {dt} fs (dt* = {dt / tau_fs():.3g})"
     )
     return d
@@ -146,7 +175,7 @@ def mc_input(model, n, rho, cycles, eq_cycles, temperature=None, seed=1, sample_
     and AVBMC (weights `avbmc`, 0 for none). No samplers but the averages."""
     d = km.mc_input(model, n, rho, cycles, eq_cycles, temperature, seed, sample_every, bonded_radius, avbmc,
                     tail, clusters=False)
-    d["Description"] = (f"KickAnchored rods, model {model['name']}: NVT Monte Carlo"
+    d["Description"] = (f"{potential_name(model)} rods, model {model['name']}: NVT Monte Carlo"
                         f"{' with AVBMC' if avbmc else ''} of {n} molecules at rho* = {rho}, "
                         f"T = {d['ExternalTemperature']} K")
     return d
@@ -248,22 +277,25 @@ def campaign_name(name, args):
     return f"{name}-pilot" if getattr(args, "pilot", False) else name
 
 
-def toy_specs(selection):
+def toy_specs(selection, prefix="toy"):
     """The toy models of `selection` (a list): `all` (the 171 of the
     table with B >= 2), `D=<D>` (every B >= 2 of that depth), `B=<B>`
     (every D of that barrier) or single models `D=<D>,B=<B>` /
-    `toy:D=..,B=..`."""
+    `toy:D=..,B=..`; `prefix` "patchy" for the PatchyLJ table (the same
+    D and B grid)."""
     specs = []
     for item in selection:
-        item = item[4:] if item.startswith("toy:") else item
+        for p in ("toy:", "patchy:"):
+            if item.startswith(p):
+                prefix, item = p[:-1], item[len(p):]
         if item == "all":
-            specs += [f"toy:D={d:g},B={b:g}" for d in km.TOY_DEPTHS for b in TOY_BARRIERS]
+            specs += [f"{prefix}:D={d:g},B={b:g}" for d in km.TOY_DEPTHS for b in TOY_BARRIERS]
         elif "," in item:
-            specs.append(f"toy:{item}")
+            specs.append(f"{prefix}:{item}")
         elif item.startswith("D="):
-            specs += [f"toy:{item},B={b:g}" for b in TOY_BARRIERS]
+            specs += [f"{prefix}:{item},B={b:g}" for b in TOY_BARRIERS]
         elif item.startswith("B="):
-            specs += [f"toy:D={d:g},{item}" for d in km.TOY_DEPTHS]
+            specs += [f"{prefix}:D={d:g},{item}" for d in km.TOY_DEPTHS]
         else:
             raise SystemExit(f"unknown toy selection {item!r}: all, D=<D>, B=<B> or D=<D>,B=<B>")
     return list(dict.fromkeys(specs))
@@ -274,7 +306,8 @@ def deep(d):
 
 
 def model_meta(model):
-    return {"model": model["name"], "kind": model["kind"], "axis_model": model.get("axis_model"),
+    return {"model": model["name"], "kind": model["kind"], "potential": potential_name(model),
+            "axis_model": model.get("axis_model"), "patch_model": model.get("patch_model"),
             "D": model.get("D"), "B": model.get("B"), "T_star": model["T_star"], "d": model["d_sigma"],
             "axis_minimum": model["axis_minimum"], "axis_maximum": model["axis_maximum"],
             "bond_cutoff_A": bond_cutoff_a(model), "observables": model.get("observables", {})}

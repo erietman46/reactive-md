@@ -293,13 +293,13 @@ impl MoleculeStore {
 mod tests {
     use super::*;
     use crate::md::molecule_testing::{
-        BOX, SoftSites, angular_momentum, bond_residuals, lattice_gas, no2,
+        BOX, SoftSites, angular_momentum, bond_residuals, lattice_gas, rod,
     };
 
-    /// A single NO2 molecule turning at `omega` rad/fs about the z axis
+    /// A single rod turning at `omega` rad/fs about the z axis
     /// (its rod along x) while its COM moves at `drift` Angstrom/fs.
     fn rotor(omega: f64, drift: [f64; 3]) -> MoleculeStore {
-        let model = no2();
+        let model = rod();
         let l = model.half_length();
         let mut store = MoleculeStore::new([BOX; 3], vec![model]);
         store.push([2.0, 3.0, 4.0], [2.0 * l, 0.0, 0.0], 0);
@@ -318,10 +318,10 @@ mod tests {
         0.0
     }
 
-    /// The angular velocity of a thermal NO2 rotor at 300 K,
+    /// The angular velocity of a thermal rod rotor at 300 K,
     /// `sqrt(kB T / I)`, in rad/fs.
     fn thermal_omega() -> f64 {
-        (300.0 / (no2().moment_of_inertia() * crate::units::AMU_A2_PER_FS2_IN_K)).sqrt()
+        (300.0 / (rod().moment_of_inertia() * crate::units::AMU_A2_PER_FS2_IN_K)).sqrt()
     }
 
     #[test]
@@ -331,7 +331,7 @@ mod tests {
         let drift = [0.01, -0.004, 0.002];
         let mut store = rotor(thermal_omega(), drift);
         store.compute_site_forces(&mut free);
-        let a = no2().rod_length;
+        let a = rod().rod_length;
         let kinetic = store.kinetic_energy();
         let spin = angular_momentum(&store);
         let com0 = store.centre_of_mass_unwrapped(0);
@@ -387,7 +387,7 @@ mod tests {
         let mut store = rotor(omega, [0.0; 3]);
         store.compute_site_forces(&mut free);
         store.rattle_step(0.5, &mut free);
-        let model = no2();
+        let model = rod();
         let centripetal = model.reduced_mass() * omega * omega * crate::units::AMU_A2_PER_FS2_IN_K;
         for lambda in [store.lambda_position()[0], store.lambda_velocity()[0]] {
             assert!(

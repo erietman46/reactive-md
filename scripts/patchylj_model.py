@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """PatchyLJ models for `mc`: the 190 toy models of the patchy
 controlled-barrier table (models/patchy_lj/), converted to the input
-blocks of a run and to ready inputs, with the same interface as
-scripts/kickanchored_model.py (`load`, `physical`, `md_input`,
+blocks of a run and to ready inputs (`load`, `physical`, `md_input`,
 `mc_input`): NVT -> NVE molecular dynamics, NVT molecular dynamics, or
 NVT Monte Carlo with AVBMC.
 
@@ -16,8 +15,7 @@ only), Ub the bond Lennard-Jones (sigma_b = r_b / 2^(1/6), eps_b), B(r) =
 1 - S((r - r_b) / w_b) the radial switch and g(c) = S((c - c_out) / (c_in
 - c_out)) the patch switch between the cosines of theta_max + dtheta and
 theta_max - dtheta; S is the smootherstep x^3 (10 - 15 x + 6 x^2). The
-patches face when e_i points to j and e_j to i (as the anchors of the
-KickAnchored rods).
+patches face when e_i points to j and e_j to i.
 
 A model is given as one of
 
@@ -25,24 +23,35 @@ A model is given as one of
     patchy-D4-B3               its name
     path/to/model.json         a model file this script wrote (`save`)
 
-The table was solved so that each toy has the association constant K of
-the KickAnchored toy of the same D (models/patchy_lj/patchy_K_barrier.html)
+The table was solved so that each toy has the target association
+constant K of its depth label D (models/patchy_lj/patchy_K_barrier.html)
 and the barrier of the PMF in k_B T* of B (dW: W at the barrier top r_top
 less W at the outer Lennard-Jones contact): theta_max = 25 deg, dtheta =
 8 deg, r_b = 0.85 sigma for every toy; eps_b and w_b set K and dW. The
 bond criterion is R < R_c = r_top (0.885 ... 0.997 sigma), the PMF
 barrier top of the toy.
 
-Units: sigma = 3.727 A, eps/k_B = 262.17 K and m = 46.0055 amu (as the
-KickAnchored models), so tau = 1712.2 fs; the toys are designed at k_B T*
-= eps (262.17 K). The rods have half length l = 0.25 sigma.
+Units: sigma = 3.727 A, eps/k_B = 262.17 K and m = 46.0055 amu (the
+NO2 scales), so tau = sigma sqrt(m/eps) = 1712.2 fs; the toys are
+designed at k_B T* = eps (262.17 K). The rods have half length l = 0.25
+sigma (mechanics only, no effect on the equilibrium).
 
 Commands:
 
     list   [--D 4] [--B 3]                       the toy table
     show   MODEL                                  parameters, the facing extrema, tau
     save   MODEL OUT.json                         the model file (input blocks included)
-    input  MODEL OUT.json [options]               a ready input (options of kickanchored_model.py input)
+    input  MODEL OUT.json [options]               a ready input of the model
+
+`input` options: --method md (NVT -> NVE, default) | nvt-md (NVT MD
+production) | mc (NVT Monte Carlo with AVBMC); --n 256, --rho 0.4 (rho* =
+N sigma^3 / V), --temperature-K (default the model's), --dt-fs (default
+0.5; task 7 fixes it), --nvt-ps 100, --nve-ps 1000, --mc-cycles 20000,
+--mc-eq-cycles 10000, --tail ShiftedForce, --seed, --no-clusters,
+--transport (diffusion, VACF, viscosity, thermal conductivity), --stress
+(the stress_tensor table), --restart FILE, --pilot (N = 128, 10 ps NVT +
+20 ps NVE or 2000 + 2000 MC cycles: a check of a model and the costs
+before a production run).
 """
 
 import argparse
@@ -127,7 +136,6 @@ def model_dict(row, temperature=EPSILON_K, name=None):
         "potential": "PatchyLJ",
         "source": f"patchy controlled-barrier table D = {d:g}, B = {b:g}",
         "patch_model": f"D={d:g},B={b:g}",
-        "axis_model": None,
         "D": d,
         "B": b,
         "d_sigma": 0.0,
@@ -142,7 +150,6 @@ def model_dict(row, temperature=EPSILON_K, name=None):
             "K": row["K_sigma3"], "lnK": row["lnK"], "dW_kT": row["dW_kT"],
             "D_pmf": -row["toy_w1"], "B_pmf": row["dW_kT"], "Rb_pmf": row["toy_r1"], "Rh_pmf": row["toy_r_top"],
             "W_top_kT": row["toy_w_top"], "break_barrier_kT": row["toy_break_barrier"],
-            "KA_r1": row["KA_r1"], "KA_r_top": row["KA_r_top"], "KA_lnK": row["KA_lnK"],
         },
     }
     low, top = extrema(m)
@@ -161,8 +168,6 @@ def toy(depth, barrier):
 def load(spec):
     spec = str(spec).strip()
     body = spec[len(PREFIX):] if spec.startswith(PREFIX) else spec
-    if body.startswith("toy:"):
-        body = body[4:]
     if body.startswith("D="):
         want = dict(item.strip().split("=") for item in body.split(","))
         return toy(float(want["D"]), float(want["B"]))
@@ -186,6 +191,16 @@ def tau_fs():
     return SIGMA_A * 1e-10 * math.sqrt(MASS_AMU * amu / (EPSILON_K * kb)) * 1e15
 
 
+def is_patchy(model):
+    """Whether `model` is a PatchyLJ model of this script (every model is)."""
+    return model.get("kind") == "patchy"
+
+
+def potential_name(model):
+    """The pair potential of `model`."""
+    return "PatchyLJ"
+
+
 def physical(model, tail="ShiftedForce", cutoff_sigma=2.5):
     """The ForceField and Sites blocks of an input in Angstrom and Kelvin."""
     params = {"Sigma": SIGMA_A, "Epsilon": EPSILON_K, "Cutoff": round(cutoff_sigma * SIGMA_A, 9)}
@@ -205,6 +220,125 @@ def physical(model, tail="ShiftedForce", cutoff_sigma=2.5):
         "TemperatureK": round(model["temperature_K"], 6),
         "BondCutoffA": round(model["bond_cutoff_sigma"] * SIGMA_A, 6),
     }
+
+
+def box_edge(n, rho):
+    return round((n / rho) ** (1 / 3) * SIGMA_A, 6)
+
+
+def default_dt(model):
+    return 0.5  # the production step of the toys (runs/patchylj/task07-nve-validation)
+
+
+def component(model, n, tail, name="N"):
+    p = physical(model, tail)
+    return {"Name": name, "Mass": p["Mass"], "CreateNumberOfMolecules": n, "Sites": p["Sites"],
+            "ForceField": p["ForceField"]}
+
+
+def add_transport(d, dt, sample):
+    every = max(1, round(2.0 / dt))  # every 2 fs
+    d["Sampling"].update(
+        Diffusion={"Frequency": sample, "OrderNBlocks": 5, "OrderNBlockElements": 10},
+        VelocityAutocorrelation={"Frequency": every, "MaxLag": 5000, "OriginInterval": 50},
+        Viscosity={"Frequency": every, "OrderNBlocks": 5, "OrderNBlockElements": 10},
+        ThermalConductivity={"Frequency": every, "OrderNBlocks": 5, "OrderNBlockElements": 10},
+    )
+
+
+def md_input(model, n=256, rho=0.4, temperature=None, dt_fs=None, nvt_ps=100.0, nve_ps=1000.0,
+             tail="ShiftedForce", seed=None, clusters=True, transport=False, stress=False,
+             restart=None, name="N", ensemble="NVE", thermostat_fs=100.0):
+    """Molecular dynamics of `model`: `nvt_ps` of SVR (NVT) equilibration,
+    then `nve_ps` of production in `ensemble` (NVE, or NVT with the same
+    thermostat)."""
+    p = physical(model, tail)
+    temperature = p["TemperatureK"] if temperature is None else temperature
+    dt = dt_fs or default_dt(model)
+    nvt, prod = max(0, round(nvt_ps * 1000 / dt)), max(1, round(nve_ps * 1000 / dt))
+    sample = max(1, round(10.0 / dt))  # every 10 fs
+    md = {"TimeStep": dt}
+    if ensemble == "NVT":  # the thermostat in every cycle, equilibration included
+        md["Thermostat"] = {"TimeConstant": thermostat_fs}
+    elif nvt:
+        md["EquilibrationThermostat"] = {"TimeConstant": thermostat_fs}
+    d = {
+        "SimulationType": "MolecularDynamics",
+        "Description": (
+            f"{potential_name(model)} rods, model {model['name']} ({model['source']}): {n} molecules at rho* = {rho}, "
+            f"T = {temperature} K; {nvt_ps} ps of SVR (NVT) equilibration, then {nve_ps} ps of {ensemble}, "
+            f"dt = {dt} fs (dt* = {dt / tau_fs():.3g})"
+        ),
+        "Ensemble": ensemble,
+        "ExternalTemperature": temperature,
+        "NumberOfEquilibrationCycles": nvt,
+        "NumberOfCycles": prod,
+        "MolecularDynamics": md,
+        "Output": {
+            "PrintFrequency": max(1, prod // 20),
+            "EquilibrationSamples": {"Frequency": sample},
+            "ProductionSamples": {"Frequency": sample},
+        },
+        "Sampling": {"Averages": {"Frequency": sample}},
+        "Systems": [{"BoxLengths": [box_edge(n, rho)] * 3}],
+        "Components": [component(model, n, tail, name)],
+    }
+    if seed is not None:
+        d["RandomSeed"] = seed
+    if restart:
+        d["RestartFile"] = restart
+    if clusters:
+        d["Sampling"]["Clusters"] = {
+            "Frequency": sample,
+            "BondCutoff": p["BondCutoffA"],
+            "Lifetime": True,
+            "FractionCorrelation": True,
+        }
+    if transport:
+        add_transport(d, dt, sample)
+    if stress:
+        d["Sampling"]["StressTensor"] = {"Frequency": max(1, round(10.0 / dt))}
+    return d
+
+
+def mc_input(model, n=256, rho=0.4, cycles=20000, eq_cycles=10000, temperature=None, seed=None,
+             sample_every=10, bonded_radius=None, avbmc=0.25, tail="ShiftedForce", clusters=True):
+    """NVT Monte Carlo of `model`: translations, axis rotations,
+    reorientations and the AVBMC moves (weights `avbmc`, 0 for none) that
+    make and break the bonds in R < R_c."""
+    p = physical(model, tail)
+    temperature = p["TemperatureK"] if temperature is None else temperature
+    system = {
+        "BoxLengths": [box_edge(n, rho)] * 3,
+        "Translation": {"Probability": 1.0, "MaximumDisplacement": 0.5},
+        "Rotation": {"Probability": 1.0, "MaximumAngle": 0.5},
+        "Reorientation": {"Probability": 0.25},
+    }
+    if avbmc:
+        system["AVBMC"] = {"InProbability": avbmc, "OutProbability": avbmc,
+                           "BondedRadius": bonded_radius or p["BondCutoffA"], "Concentration": 100.0}
+    d = {
+        "SimulationType": "MonteCarlo",
+        "Description": f"{potential_name(model)} rods, model {model['name']} ({model['source']}): NVT Monte Carlo with AVBMC "
+                       f"of {n} molecules at rho* = {rho}, T = {temperature} K",
+        "Ensemble": "NVT",
+        "ExternalTemperature": temperature,
+        "NumberOfCycles": int(cycles),
+        "NumberOfEquilibrationCycles": int(eq_cycles),
+        "Output": {
+            "PrintFrequency": max(1, int(cycles) // 10),
+            "EquilibrationSamples": {"Frequency": sample_every},
+            "ProductionSamples": {"Frequency": sample_every},
+        },
+        "Sampling": {"Averages": {"Frequency": sample_every}},
+        "Systems": [system],
+        "Components": [component(model, n, tail)],
+    }
+    if seed is not None:
+        d["RandomSeed"] = seed
+    if clusters:
+        d["Sampling"]["Clusters"] = {"Frequency": sample_every, "BondCutoff": p["BondCutoffA"]}
+    return d
 
 
 def describe(model):
@@ -227,6 +361,9 @@ def describe(model):
     return "\n".join(lines)
 
 
+PILOT = {"n": 128, "nvt_ps": 10.0, "nve_ps": 20.0, "mc_cycles": 2000, "mc_eq_cycles": 2000}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -239,6 +376,25 @@ def main(argv=None):
     sv.add_argument("model")
     sv.add_argument("out")
     sv.add_argument("--tail", default="ShiftedForce")
+    ip = sub.add_parser("input")
+    ip.add_argument("model")
+    ip.add_argument("out")
+    ip.add_argument("--method", default="md", choices=["md", "nvt-md", "mc"])
+    ip.add_argument("--n", type=int)
+    ip.add_argument("--rho", type=float, default=0.4)
+    ip.add_argument("--temperature-K", type=float)
+    ip.add_argument("--dt-fs", type=float)
+    ip.add_argument("--nvt-ps", type=float)
+    ip.add_argument("--nve-ps", type=float)
+    ip.add_argument("--mc-cycles", type=int)
+    ip.add_argument("--mc-eq-cycles", type=int)
+    ip.add_argument("--tail", default="ShiftedForce", choices=["Truncated", "Shifted", "ShiftedForce"])
+    ip.add_argument("--seed", type=int)
+    ip.add_argument("--no-clusters", action="store_true")
+    ip.add_argument("--transport", action="store_true")
+    ip.add_argument("--stress", action="store_true")
+    ip.add_argument("--restart")
+    ip.add_argument("--pilot", action="store_true", help="a small, short run: " + json.dumps(PILOT))
     a = ap.parse_args(argv)
     if a.command == "list":
         print(f"{'model':18s} {'K (sigma^3)':>12s} {'dW (kT)':>8s} {'eps_b':>8s} {'w_b':>7s} {'r_top':>7s}")
@@ -254,15 +410,26 @@ def main(argv=None):
         m["input_blocks"] = physical(m, a.tail)
         Path(a.out).write_text(json.dumps(m, indent=2) + "\n")
         print(f"wrote {a.out}")
+    elif a.command == "input":
+        m = load(a.model)
+        size = PILOT if a.pilot else {"n": 256, "nvt_ps": 100.0, "nve_ps": 1000.0, "mc_cycles": 20000,
+                                      "mc_eq_cycles": 10000}
+        pick = lambda value, key: size[key] if value is None else value  # noqa: E731
+        n = pick(a.n, "n")
+        if a.method == "mc":
+            d = mc_input(m, n, a.rho, pick(a.mc_cycles, "mc_cycles"), pick(a.mc_eq_cycles, "mc_eq_cycles"),
+                         a.temperature_K, a.seed, tail=a.tail, clusters=not a.no_clusters)
+        else:
+            d = md_input(
+                m, n, a.rho, a.temperature_K, a.dt_fs, pick(a.nvt_ps, "nvt_ps"), pick(a.nve_ps, "nve_ps"),
+                a.tail, a.seed, not a.no_clusters, a.transport, a.stress, a.restart,
+                ensemble="NVT" if a.method == "nvt-md" else "NVE",
+            )
+        if a.pilot:
+            d["Description"] = "PILOT (a check, not a result): " + d["Description"]
+        Path(a.out).write_text(json.dumps(d, indent=2) + "\n")
+        print(f"wrote {a.out}")
 
 
 if __name__ == "__main__":
-    import sys
-
-    if len(sys.argv) > 1 and sys.argv[1] == "input":
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import kickanchored_model as km
-
-        km.main(sys.argv[1:])
-    else:
-        main()
+    main()

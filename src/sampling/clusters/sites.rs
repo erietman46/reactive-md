@@ -9,14 +9,14 @@
 //!   of the particles;
 //! - the rigid molecules of a molecular run ([`MoleculeCores`]) bond by
 //!   their cores: the pairs come from the half list of the cores the
-//!   force pass keeps ([`AnchorForces`]), and the displacements are
+//!   force pass keeps ([`RodForces`]), and the displacements are
 //!   those of the molecular centres of mass, as the diffusion of a
 //!   molecule is that of its COM (the core also turns with the
 //!   molecule, which adds a bounded wobble of up to `2 (m_p / m) a` to
 //!   its displacement but nothing to the slope).
 
 use super::contacts::PatchPair;
-use crate::md::{AnchorForces, MoleculeStore};
+use crate::md::{MoleculeStore, RodForces};
 use crate::neighbors::{WalkMode, walk_pairs};
 use crate::system::{Fixed, System, fixed_distance2, norm2};
 
@@ -97,13 +97,13 @@ impl ClusterSites for System {
 /// force pass whose neighbor list of the cores finds the pairs.
 pub struct MoleculeCores<'a> {
     store: &'a MoleculeStore,
-    forces: &'a AnchorForces,
+    forces: &'a RodForces,
 }
 
 impl<'a> MoleculeCores<'a> {
     /// The molecules of `store` and the force pass `forces` that last
     /// computed their forces.
-    pub fn new(store: &'a MoleculeStore, forces: &'a AnchorForces) -> MoleculeCores<'a> {
+    pub fn new(store: &'a MoleculeStore, forces: &'a RodForces) -> MoleculeCores<'a> {
         MoleculeCores { store, forces }
     }
 }
@@ -123,7 +123,7 @@ impl ClusterSites for MoleculeCores<'_> {
 
     /// The pairs of the half list of the force pass while it reaches
     /// `reach` (validation keeps the cut-offs of the sampler within the
-    /// cut-off of the anchor potential, which the list covers right after
+    /// cut-off of the PatchyLJ potential, which the list covers right after
     /// a pass), else every pair: O(N) per sample in a run, and correct
     /// whatever the state of the list.
     fn for_each_pair(&mut self, reach: f64, mut pair: impl FnMut(usize, usize, f64)) {
@@ -147,9 +147,9 @@ impl ClusterSites for MoleculeCores<'_> {
     }
 
     /// The patch-site distance `|c_j + p e_j - c_i - p e_i|` (minimum
-    /// image of the centres; `p` the patch offset: the KickAnchored anchor
-    /// offset, half the PatchyLJ bond length), the pair energy of the
-    /// potential of the force pass and the PatchyLJ bond weight.
+    /// image of the centres; `p` the patch offset, half the bond length),
+    /// the pair energy of the potential of the force pass and the bond
+    /// weight.
     fn patch_pair(&self, i: usize, j: usize) -> Option<PatchPair> {
         let (_, s) = self.forces.pair_displacements(self.store, i, j);
         Some(PatchPair {
@@ -165,11 +165,11 @@ impl ClusterSites for MoleculeCores<'_> {
             self.store.core_displacement(i, origin),
         );
         let core: [f64; 3] = std::array::from_fn(|k| centre[k] + r[k]);
-        let anchor = self
+        let patch = self
             .store
             .orientation(i)
             .map(|x| x * self.forces.kernel().patch_offset());
-        Some([core, std::array::from_fn(|k| core[k] + anchor[k])])
+        Some([core, std::array::from_fn(|k| core[k] + patch[k])])
     }
 }
 
@@ -183,18 +183,18 @@ fn centre_of_mass_point(store: &MoleculeStore, i: usize) -> LatticeImage {
 mod tests {
     use super::*;
     use crate::md::SiteModel;
-    use crate::md::molecule_testing::{no2, no2_fluid};
-    use crate::potentials::KickAnchored;
+    use crate::md::molecule_testing::{rod, rod_fluid};
+    use crate::potentials::PatchyLj;
     use crate::sampling::clusters::graph::BondGraph;
     use crate::sampling::clusters::states::Cutoffs;
     use crate::system::{from_lattice, unwrap_position};
 
     /// The edge of the test box in Angstrom: a power of two, so that the
     /// cores below are exact on the lattice, and large enough for the
-    /// list of the anchor potential (cut-off 9.3175 A, skin 2 A).
+    /// list of the PatchyLJ potential (cut-off 9.3175 A, skin 2 A).
     const BOX: f64 = 32.0;
 
-    /// The bond cut-off of the tests: 0.70 sigma of NO2 (below the model R_c = 0.86 sigma), the stable states
+    /// The bond cut-off of the tests: 0.70 sigma, the stable states
     /// around it.
     const CUTOFFS: Cutoffs = Cutoffs {
         bond: 2.6089,
@@ -202,27 +202,27 @@ mod tests {
         monomer: 3.2,
     };
 
-    /// NO2 molecules with their cores at `cores` (bonds along z) in the
+    /// Rods with their cores at `cores` (bonds along z) in the
     /// test box.
     fn store_of(cores: &[[f64; 3]]) -> MoleculeStore {
-        let mut store = MoleculeStore::new([BOX; 3], vec![no2()]);
+        let mut store = MoleculeStore::new([BOX; 3], vec![rod()]);
         for &core in cores {
-            store.push(core, [0.0, 0.0, no2().rod_length], 0);
+            store.push(core, [0.0, 0.0, rod().rod_length], 0);
         }
         store
     }
 
-    /// The force pass of the NO2 anchor potential after its pass over
+    /// The force pass of the PatchyLJ toy D = 4, B = 3 after its pass over
     /// `store`: its list covers the cores.
-    fn listed(store: &mut MoleculeStore) -> AnchorForces {
-        let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
+    fn listed(store: &mut MoleculeStore) -> RodForces {
+        let mut forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
         store.compute_site_forces(&mut forces.force_field());
         forces
     }
 
     /// The clusters of 1, 2, 3 and 4 or more molecules of `store` read
     /// through `forces`, and the bonds.
-    fn counts(store: &MoleculeStore, forces: &AnchorForces) -> ([f64; 4], usize) {
+    fn counts(store: &MoleculeStore, forces: &RodForces) -> ([f64; 4], usize) {
         let mut graph = BondGraph::new(CUTOFFS, true);
         graph.build(&mut MoleculeCores::new(store, forces), None);
         let mut sizes = [0.0; 4];
@@ -256,7 +256,7 @@ mod tests {
         let expected = ([3.0, 2.0, 1.0, 0.0], 4);
         assert_eq!(counts(&store, &forces), expected, "the list");
         // A pass that never ran has no list: every pair, the same graph.
-        let unlisted = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
+        let unlisted = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
         assert_eq!(unlisted.list_reach(&store), 0.0);
         assert_eq!(counts(&store, &unlisted), expected, "every pair");
     }
@@ -315,10 +315,10 @@ mod tests {
 
     #[test]
     fn the_clusters_of_a_molecular_run_match_a_brute_force_search_on_its_snapshots() {
-        // 256 NO2 molecules at rho* = 0.4 and 300 K, 5 fs per snapshot;
+        // 256 rods at rho* = 0.4 and 300 K, 5 fs per snapshot;
         // the bond cut-off of the first shell gives clusters of every
         // size.
-        let (mut store, mut forces) = no2_fluid(256, 0.4, 300.0, 3);
+        let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 3);
         let mut graph = BondGraph::new(
             Cutoffs {
                 bond: 4.2,
@@ -350,11 +350,11 @@ mod tests {
 
     #[test]
     fn the_chemical_criterion_bonds_the_pairs_within_the_cutoff_below_the_bond_energy() {
-        // A dense NO2 fluid with a cut-off at the first shell. The median
+        // A dense rod fluid with a cut-off at the first shell. The median
         // pair energy of the pairs within it as the bond energy: the
         // criterion keeps exactly the pairs within the cut-off whose pair
         // energy lies below it.
-        let (mut store, mut forces) = no2_fluid(256, 0.4, 300.0, 3);
+        let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 3);
         for _ in 0..20 {
             store.rattle_step(0.5, &mut forces.force_field());
         }
@@ -419,7 +419,7 @@ mod tests {
         let mut store = MoleculeStore::new([BOX; 3], vec![model]);
         store.push([32.25, 4.0, 4.0], [2.0, 0.0, 0.0], 0);
         store.push([-2.5, 8.0, 40.0], [0.0, -2.0, 0.0], 0);
-        let forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
+        let forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
         let mut points = Vec::new();
         MoleculeCores::new(&store, &forces).diffusion_points(&mut points);
         let spacing = store.spacing();

@@ -1,31 +1,25 @@
 # Rigid molecules
 
-The NO2 model of this code: rigid two-bead rods with the
-`KickAnchored` pair potential (2 NO2 <-> N2O4), run by molecular
-dynamics or by Monte Carlo. The same rods take a second pair potential,
-`PatchyLJ` ([below](#the-patchylj-potential)): a Lennard-Jones core with
-one switched bonding patch per rod, with its own table of 190 toys.
-Everything on this page (MD, MC, clusters, stress, heat current,
-restarts) works with either. The input keys are in the
-[input reference](input-reference.md) (`Sites`, the `KickAnchored`
-potential, the moves `Rotation`, `Reorientation` and `AVBMC`, and the samplers);
-this page explains what they do. The model is described in the
-controlled-barrier model note (KickAnchored two-bead NO2 with a
-controlled-barrier axis profile); its 190 toy models (well depth $D$,
-barrier $B$) are built in. `scripts/kickanchored_model.py` writes the
-inputs of any of them ([below](#models-no2-the-toys-and-your-own)).
+The reacting rods of this code: rigid two-bead rods with the `PatchyLJ`
+pair potential (a Lennard-Jones core with one switched bonding patch
+per rod; 2 M <-> D, at the size, energy and mass scales of NO2), run by
+molecular dynamics or by Monte Carlo. The input keys are in the
+[input reference](input-reference.md) (`Sites`, the `PatchyLJ`
+potential, the moves `Rotation`, `Reorientation` and `AVBMC`, and the
+samplers); this page explains what they do. A table of 190 toy models
+(well depth $D$, barrier $B$) is built in, and
+`scripts/patchylj_model.py` writes the inputs of any of them
+([below](#models-the-toys)).
 
 The three simulation methods are NVT Monte Carlo with AVBMC, NVT
 molecular dynamics (SVR thermostat) and NVE molecular dynamics (after an
-SVR equilibration); they sample the same distribution (task 9 of
-[runs/](../runs/README.md) checks that).
+SVR equilibration); they sample the same distribution.
 
 Contents:
 
 - [The rod](#the-rod)
-- [The KickAnchored potential](#the-kickanchored-potential)
-- [Models: NO2, the toys and your own](#models-no2-the-toys-and-your-own)
 - [The PatchyLJ potential](#the-patchylj-potential)
+- [Models: the toys](#models-the-toys)
 - [Molecular dynamics](#molecular-dynamics)
 - [The stress tensor](#the-stress-tensor)
 - [Monte Carlo](#monte-carlo)
@@ -37,164 +31,30 @@ Contents:
 
 A component with `Sites` is a rigid rod of two beads, $A_i$ and $B_i$,
 each of mass $m/2$, at the fixed distance $|A_i - B_i| = 2\ell$
-(`Sites.HalfLength` $= \ell$). The Lennard-Jones centre and the bond
-anchor are massless virtual sites on the axis,
-
-$$
-\mathbf c_i = \tfrac12(\mathbf A_i + \mathbf B_i), \qquad
-\mathbf a_i = \lambda_A \mathbf A_i + \lambda_B \mathbf B_i = \mathbf c_i
-+ d\,\hat{\mathbf e}_i, \qquad \lambda_{A,B} = \tfrac12\left(1 \pm
-\tfrac{d}{\ell}\right),
-$$
-
-with $\hat{\mathbf e}_i = (\mathbf A_i - \mathbf B_i)/2\ell$ and $d$ the
-`AnchorOffset` of the potential ($d < \ell$). The centre is the centre of
-mass. The force on a virtual site is spread onto the beads with the same
-weights: $\mathbf f_A = \tfrac12\mathbf f_c + \lambda_A\mathbf f_a$,
-$\mathbf f_B = \tfrac12\mathbf f_c + \lambda_B\mathbf f_a$. Both beads move
-by Newton's law; the bond is a holonomic constraint solved by RATTLE
-(closed form, one square root per rod and step). There is no rotational
-equation of motion: the rotations are the relative motion of the beads.
-The kinetic energy counts $5N - 3$ degrees of freedom; the SVR
-thermostat of NVT acts on all of them.
+(`Sites.HalfLength` $= \ell$), with the orientation $\hat{\mathbf e}_i =
+(\mathbf A_i - \mathbf B_i)/2\ell$. The centre $\mathbf c_i =
+\tfrac12(\mathbf A_i + \mathbf B_i)$ is the centre of mass and the
+Lennard-Jones centre of the pair potential. The potential acts through
+generalized forces: a force $\mathbf F$ on the centre and a force
+$\mathbf t$ on the orientation ($-\partial U/\partial\hat{\mathbf e}$),
+spread onto the beads as $\mathbf f_{A,B} = \mathbf F/2 \pm \mathbf
+t/2\ell$. Both beads move by Newton's law; the bond is a holonomic
+constraint solved by RATTLE (closed form, one square root per rod and
+step). There is no rotational equation of motion: the rotations are the
+relative motion of the beads. The kinetic energy counts $5N - 3$
+degrees of freedom; the SVR thermostat of NVT acts on all of them.
 
 The moment of inertia is $I = m\ell^2$. The half length only changes the
 dynamics: the configurational distribution, and so every equilibrium
 property, does not depend on it (one fixed-length constraint per rod
-has a constant metric determinant). The NO2 model takes $\ell =
+has a constant metric determinant). The toys take $\ell =
 0.25\,\sigma = 0.93175$ A.
 
-**Equilibrate long.** For $\ell = 0.25\sigma$ the rods are nearly
-spheres to each other's Lennard-Jones centres, so rotation and
-translation exchange energy slowly: in a fluid of NO2 at $\rho^* = 0.4$
-the translational and rotational temperatures meet within a few percent
-only after some 40 ps. A thermostat acts on the total kinetic energy;
-equilibrate with NVT for at least 100 ps before NVE, and check the
-`temperature_trans_K` and `temperature_rot_K` columns of the samples.
-
-## The KickAnchored potential
-
-For a pair with centre distance $R = |\mathbf c_j - \mathbf c_i|$ and
-anchor distance $s = |\mathbf a_j - \mathbf a_i|$,
-
-$$
-U(R, s) = u_\text{LJ}(R) + w(s), \qquad w(s) = \begin{cases}
-U_\text{axis}(s + 2d) - u_\text{LJ}(s + 2d), & s < s_c,\\
-0, & s \ge s_c, \end{cases}
-$$
-
-with $s_c = 2^{1/6}\sigma - 2d$. When the anchors face each other
-($s = R - 2d$) the Lennard-Jones terms cancel and $U = U_\text{axis}(R)$;
-any other orientation has $s + 2d > R$ and pays a misalignment
-penalty. $U_\text{axis}$, the energy along the axis of two facing rods,
-has three parts:
-
-- a core $E_0 + A[(r_0/r)^p - 1]$ for $r < 0.15\sigma$, matched to the
-  first knot in value, slope and curvature;
-- a $C^2$ quintic Hermite spline through 97 knots
-  $r_k = (0.15 + 0.01k)\sigma$, $k = 0 \dots 96$, each with
-  $(U, U', U'')$, closed at the Lennard-Jones minimum
-  $r_m = 2^{1/6}\sigma$ with $(-\epsilon, 0, 72 \cdot 2^{-1/3}\epsilon/\sigma^2)$;
-- plain Lennard-Jones beyond $r_m$.
-
-So $U_\text{axis}$ and $w$ are $C^2$, and $w$ vanishes with zero slope
-at $s_c$. The spline segments are stored as 64-byte coefficient blocks
-indexed directly from $r$ (no search), and the force pass applies the
-cut-off as a mask, without branches.
-
-| Input key | Symbol | NO2 (reduced) | NO2 (input units) |
-|-----------|--------|---------------|-------------------|
-| `Sigma` | $\sigma$ | 1 | 3.727 A |
-| `Epsilon` | $\epsilon$ | 1 | 262.17 K |
-| `AnchorOffset` | $d$ | 0.05589 | 0.20830 A (taken from `AxisModel` when omitted) |
-| `Cutoff` | $r_c$ | 2.5 | 9.3175 A |
-| `Sites.HalfLength` | $\ell$ | 0.25 | 0.93175 A |
-
-Next to `Parameters` the `ForceField` holds the profile, exactly one of
-
-- `"AxisModel": "NO2"`: the knots of Table A1 of the model note,
-  $d = 0.05589\sigma$; the axis minimum is $-29.0868\epsilon$ at
-  $0.61043\sigma$;
-- `"AxisModel": "D=4,B=3"`: one of the 190 toys ($D = 1, 1.5, \dots 10$,
-  $B = 1, \dots 10$), $d = 10^{-4}\sigma$;
-- `"AxisKnots": [[U, U', U''], ...]`: your own 97 knots in reduced units
-  (`AnchorOffset` then required).
-
-The `Cutoff` is that of the centre distance; it must lie beyond
-$2^{1/6}\sigma$, so that the bond correction is whole inside it.
-`Tail` treats the Lennard-Jones term at the cut-off (`ShiftedForce`,
-the default, `Shifted` or `Truncated`). The bond criterion is
-$R < R_c$: $0.86\,\sigma = 3.20522$ A for NO2, $0.78\,\sigma = 2.90706$ A
-(the barrier top) for the toys. Set it as `BondCutoff` of `Clusters` and
-`BondedRadius` of `AVBMC` (the script does). Examples:
-[examples/md-nve-anchor-no2.json](../examples/md-nve-anchor-no2.json),
-[examples/md-nvt-nve-kickanchored-no2-stress.json](../examples/md-nvt-nve-kickanchored-no2-stress.json).
-
-The kernel (`src/potentials/kick_anchored.rs`) is checked against an
-independent NumPy implementation of the same formulas
-(`reference/kick_anchored_reference.py`,
-`tests/kick_anchored_reference.rs`), to rounding, for NO2 and a toy.
-
-## Models: NO2, the toys and your own
-
-`models/controlled_barrier/` holds the model data: the NO2 knots
-(`NO2_Uaxis_knots.csv`), the 190 toys (`toy_models_D1-10_B1-10.csv`),
-their target observables (`toy_observables.json`) and the generator
-page. The knots are compiled into the code. `scripts/kickanchored_model.py`
-(Python 3, standard library only) lists and shows the models and writes
-the inputs of the three methods:
-
-```bash
-python3 scripts/kickanchored_model.py list
-python3 scripts/kickanchored_model.py show toy:D=4,B=3
-# NVT (SVR) equilibration -> NVE production
-python3 scripts/kickanchored_model.py input no2 nve.json --method md \
-    --rho 0.4 --n 256 --dt-fs 2 --nvt-ps 100 --nve-ps 100 --stress
-# NVT molecular dynamics
-python3 scripts/kickanchored_model.py input toy:D=4,B=3 nvt.json --method nvt-md
-# NVT Monte Carlo with AVBMC
-python3 scripts/kickanchored_model.py input toy:D=4,B=3 mc.json --method mc
-# any of them as a pilot: small box, short run
-python3 scripts/kickanchored_model.py input no2 pilot.json --method md --pilot
-```
-
-A model is `no2`, `toy:D=4,B=3` (or `D=4,B=3`), `knots:FILE.csv` (your
-own 97 knots in the format of `NO2_Uaxis_knots.csv`, with
-`:d=..`, `:rc=..`, `:T=..` options; the input then carries `AxisKnots`)
-or a model file written by `save`. Every model keeps the NO2 $\sigma$,
-$\epsilon$ and mass. The toys are designed at $T^* = 1$ (262.17 K),
-where $D$ and $B$ are the well depth and the barrier of the PMF in
-$k_BT^*$; the equilibrium constant depends on $D$ only, $B$ sets the
-kinetics. NO2 runs at 298.15 K by default. Changing only the axis
-profile needs no rebuild with `AxisKnots`. Take the time step from the
-task 7 sweep.
-
-`scripts/pair_integrals.py` (needs numpy) computes the two-body quantities
-of a model without a simulation. It averages exactly over the rod
-orientations at a centre distance $R$, on a grid graded towards the
-steep facing edge. It gives:
-- the dilute association constant $K$, and $B_2$ with its bonded /
-  nonbonded split;
-- the association energy and the dissociation enthalpy;
-- the depth and barrier of the PMF.
-
-These are given for the tail treatments of the runs. It also refits a toy
-to another temperature with $K$ and the barrier kept, writing a knots
-file for `knots:FILE.csv`.
-
-```bash
-python3 scripts/pair_integrals.py show toy:D=4,B=3
-python3 scripts/pair_integrals.py table --toys D=2 D=4 D=6 --csv toys.csv
-python3 scripts/pair_integrals.py check      # the 190 toys against the generator's K (agreement 1.5e-4)
-python3 scripts/pair_integrals.py rescale toy:D=4,B=3 --T-star 1.5 --match-K --match-B --out D4B3_T1.5.csv
-```
-
-There are two consequences of the potential for the campaigns:
-- The shifted-force tail of the simulations lowers $K$ by about 9 %
-  relative to the generator's plain LJ.
-- At one $D$, $K$ is the same for every $B$, but the nonbonded $B_2$ is
-  not: −3.75 σ³ at $B = 3$ and −3.26 σ³ at $B = 7$. The shelf of a low
-  barrier adds attraction between molecules that are not bonded.
+**Equilibrate long.** Only the patch term turns the rods, so rotation
+and translation can exchange energy slowly. A thermostat acts on the
+total kinetic energy; equilibrate with NVT for at least 100 ps before
+NVE, and check the `temperature_trans_K` and `temperature_rot_K`
+columns of the samples.
 
 ## The PatchyLJ potential
 
@@ -202,8 +62,7 @@ For a pair with centre separation $\mathbf R = \mathbf c_j - \mathbf
 c_i$, $r = |\mathbf R|$, $\hat{\mathbf R} = \mathbf R / r$ and the patch
 cosines $c_i = \mathbf e_i\cdot\hat{\mathbf R}$, $c_j = -\mathbf
 e_j\cdot\hat{\mathbf R}$ (the patch of a rod is its end $A$: two rods
-face when $\mathbf e_i$ points to $j$ and $\mathbf e_j$ to $i$, as the
-KickAnchored anchors),
+face when $\mathbf e_i$ points to $j$ and $\mathbf e_j$ to $i$),
 
 $$
 U = U_0(r) + g(c_i)\,g(c_j)\,B(r)\,[U_b(r) - U_0(r)],
@@ -263,30 +122,74 @@ outer ($0 < \phi < 1/2$) or apart. Examples:
 }
 ```
 
-`scripts/patchylj_model.py` lists and shows the toys (`patchy:D=4,B=3`),
-and every command of `scripts/kickanchored_model.py` (`show`, `save`,
-`input ... --method md | nvt-md | mc`) takes them too;
-`scripts/pair_integrals.py show patchy:D=4,B=3` gives $K$, $B_2$, its
-bonded/nonbonded split and the PMF with the tail of the runs, and
-`check --patchy` compares the 190 toys with the table ($|\Delta\ln K|
-\le 2\times10^{-4}$ with the plain core; the shifted-force tail lowers
-$K$ by about 8 %). The table matches $K$ to an isotropic reading of the
-KickAnchored axis profile, not to the $K$ of the KickAnchored rods: a
-PatchyLJ toy associates about $10^6$ times more strongly than the
-KickAnchored toy of the same $D$ ([runs/patchylj](../runs/patchylj/README.md)).
+The bond criterion is $R < R_c$; the patch site $\mathbf c + (r_b/2)\,
+\hat{\mathbf e}$ (`patch` of the stress tensor, the patch contacts) is
+where two facing patches meet at $r_b$.
 
-The kernel (`src/potentials/patchy_lj.rs`, with `src/potentials/rod.rs`
-selecting either potential) is tested against finite differences of the
-energy (forces, torques, the virials of the force pass), for energy
-conservation in NVE, the heat-current identity, the Monte Carlo energy
-and the $K$ of the table.
+The kernel (`src/potentials/patchy_lj.rs`) is tested against finite
+differences of the energy (forces, torques, the virials of the force
+pass), for energy conservation in NVE, the heat-current identity, the
+Monte Carlo energy (against the exact orientational average) and the
+$K$ of the table.
+
+## Models: the toys
+
+`models/patchy_lj/` holds the table of 190 toys and the page that
+solved it. `scripts/patchylj_model.py` (Python 3, standard library
+only) lists and shows the toys and writes the inputs of the three
+methods:
+
+```bash
+python3 scripts/patchylj_model.py list --D 4
+python3 scripts/patchylj_model.py show patchy:D=4,B=3
+# NVT (SVR) equilibration -> NVE production
+python3 scripts/patchylj_model.py input patchy:D=4,B=3 nve.json --method md \
+    --rho 0.4 --n 256 --nvt-ps 100 --nve-ps 100
+# NVT molecular dynamics
+python3 scripts/patchylj_model.py input patchy:D=4,B=3 nvt.json --method nvt-md
+# NVT Monte Carlo with AVBMC
+python3 scripts/patchylj_model.py input patchy:D=4,B=3 mc.json --method mc
+# any of them as a pilot: small box, short run
+python3 scripts/patchylj_model.py input patchy:D=4,B=3 pilot.json --method md --pilot
+```
+
+A model is `patchy:D=4,B=3` (or `D=4,B=3`, `patchy-D4-B3`) or a model
+file written by `save`. Every model has $\sigma$ = 3.727 A, $\epsilon/k_B$
+= 262.17 K and $m$ = 46.0055 amu (the NO2 scales). The toys are
+designed at $T^* = 1$ (262.17 K), where $D$ sets the association
+constant and $B$ the barrier of the PMF in $k_BT^*$. Take the time step
+from task 7 ([runs/patchylj](../runs/patchylj/README.md)).
+
+`scripts/pair_integrals.py` (needs numpy) computes the two-body
+quantities of a model without a simulation. The pair energy depends on
+$r$, $c_i$ and $c_j$ only, and the cosines of independent, uniformly
+oriented rods are independent and uniform, so the orientational average
+at each $r$ is exact (Gauss-Legendre over the patch switch). It gives:
+- the dilute association constant $K$, and $B_2$ with its bonded /
+  nonbonded split;
+- the association energy and the dissociation enthalpy;
+- the depth and barrier of the PMF;
+
+for the tail treatments of the runs.
+
+```bash
+python3 scripts/pair_integrals.py show patchy:D=4,B=3
+python3 scripts/pair_integrals.py table --toys D=2 D=4 D=6 --csv toys.csv
+python3 scripts/pair_integrals.py check      # the 190 toys against the table K
+```
+
+`check` agrees with the table to $|\Delta\ln K| \le 2\times10^{-4}$
+with the plain core; the shifted-force tail of the runs lowers $K$ by
+about 8 %. The $K$ of the table is large ($1.7\times10^7\,\sigma^3$ at
+$D = 4$), so the dimer fraction is close to 1 at the densities of stage 1
+([runs/patchylj](../runs/patchylj/README.md)).
 
 ## Molecular dynamics
 
 The force pass runs over a half Verlet list of the centres with the
 radius `Cutoff` + skin (`NeighborList.Skin`, default 2 A): the
-potential is zero beyond the centre cut-off, and the anchor displacement
-is built from the same image, so nothing is added for the anchors; the
+potential is zero beyond the centre cut-off, and the orientations need
+no image, so nothing is added for the patches; the
 list is rebuilt once the drift of the centres may have reached half the
 skin. A fresh run places the centres at least $0.9\,\sigma$ apart with
 uniform orientations.
@@ -338,7 +241,7 @@ Each term is a tensor over the volume:
 | `kinetic` | $\sum_\text{beads} m_b\,\mathbf v\otimes\mathbf v$ |
 | `kinetic_com` | $\sum_i m\,\mathbf V_i\otimes\mathbf V_i$ (the centres of mass) |
 | `core` | $W_\text{LJ} = -\sum_{i<j} \mathbf R_{ij}\otimes\mathbf f_c$, the Lennard-Jones forces on the centres |
-| `patch` | $W_\text{anchor} = -\sum_{i<j} \mathbf s_{ij}\otimes\mathbf f_a$, the bond correction on the anchors |
+| `patch` | $W_\text{patch} = -\sum_{i<j} \mathbf s_{ij}\otimes\mathbf f_p$, the patch term on the patch sites |
 | `constraint` | $W_\text{constraint}$, the RATTLE forces with the continuous multipliers |
 | `molecular_virial` | $W_\text{mol} = \sum_i \mathbf R_i\otimes\mathbf F_i$ of the COMs |
 
@@ -352,18 +255,16 @@ traceless normal differences) for the shear viscosity.
 ## Monte Carlo
 
 NVT Monte Carlo of rigid molecules (`SimulationType` `MonteCarlo`,
-[examples/mc-nvt-anchor-no2.json](../examples/mc-nvt-anchor-no2.json))
+[examples/mc-nvt-patchylj-toy.json](../examples/mc-nvt-patchylj-toy.json))
 runs the `Translation`, `Rotation`, `Reorientation` and `AVBMC`
 moves of its box, a cycle being $N$ trial moves; the moves
-are documented in `src/moves/molecule_mc/mod.rs`. The NO2 bond is some
-25 $kT$ deep at 300 K and stiff in orientation (a misalignment at the
-bond distance costs some 200 $\epsilon$), so the local moves
-practically never make or break one: the AVBMC moves do, moving a
-molecule into the bonded region of a target (the centre within
-`BondedRadius`, default the NO2 $R_c = 0.86\sigma$; give $0.78\sigma$ for the toys; the direction and the orientation biased
-towards facing anchors) or out of it. Even so the acceptance of an
-AVBMC move of NO2 is low (of order $10^{-3}$); give it the weight to
-match.
+are documented in `src/moves/molecule_mc/mod.rs`. A toy bond is some
+25 $\epsilon$ deep and narrow in orientation, so the local moves rarely
+make or break one: the AVBMC moves do, moving a molecule into the bonded
+region of a target (the centre within `BondedRadius`, default the bond
+criterion of the potential, $r_\text{top}$ for a toy; the direction and
+the orientation biased towards facing patches) or out of it. The
+acceptance of an AVBMC move is low; give it the weight to match.
 
 The partners of a molecule
 come from a cell list of the centres (cells of at least the cut-off,
@@ -400,8 +301,8 @@ Carlo and molecular dynamics, with every table it writes for point
 particles: two molecules are bonded when their centres lie closer than
 `BondCutoff` (set it to the $R_c$ of the model; `Lifetime` and
 `FractionCorrelation` only run in molecular dynamics). `PatchContacts`
-adds the trimer check: every bond classed by its anchor distance and
-pair energy, and with `ClusterSnapshots` the geometries of the first
+adds the trimer check: every bond classed by its bond weight
+$\phi = g_i g_j B$ and pair energy, and with `ClusterSnapshots` the geometries of the first
 clusters of 3 or more. The bonds are searched in the half list of the
 centres of the force pass, so `BondCutoff` (and `MonomerCutoff` when
 used) must lie within the `Cutoff`; the state-gated displacements of
@@ -413,8 +314,8 @@ used) must lie within the `Cutoff`; the state-gated displacements of
 `J` (`src/md/heat_current.rs`, which holds the full derivation). Each
 molecule carries the energy $e_i = k_i + \frac12\sum_{j\ne i} U_{ij}$:
 the kinetic energy of its two beads and half of each of its pair
-energies (the energy $U(R, s)$ of the centre and the anchor distance
-has no site-site split). With $\mathbf x_i$ the centre of mass (COM),
+energies (the PatchyLJ energy $U(r, c_i, c_j)$ has no site-site
+split). With $\mathbf x_i$ the centre of mass (COM),
 $\mathbf V_i$ its velocity and $P_{ij} = \sum_{b\in i}
 \mathbf f_b^{(ij)}\cdot\mathbf v_b$ the power of the forces of pair
 $ij$ on the beads of $i$, $\dot e_i = \frac12\sum_j (P_{ij} - P_{ji})$:
@@ -424,15 +325,18 @@ on $B$) do no work on their molecule, since $\mathbf D\cdot(\mathbf v_A -
 
 $$
 \mathbf J = \frac{d}{dt}\sum_i \mathbf x_i e_i = \sum_i (e_i - \bar e)\,
-\mathbf V_i - \frac12 \sum_{i<j} \mathbf X_{ij}\left[\mathbf f_A\cdot
-(\mathbf v_{A,i} + \mathbf v_{A,j}) + \mathbf f_B\cdot(\mathbf v_{B,i} +
-\mathbf v_{B,j})\right],
+\mathbf V_i - \frac12 \sum_{i<j} \mathbf X_{ij}\left[\mathbf F\cdot
+(\mathbf V_i + \mathbf V_j) + \mathbf t_i\cdot\dot{\mathbf e}_i -
+\mathbf t_j\cdot\dot{\mathbf e}_j\right],
 $$
 
 with $\mathbf X_{ij} = \mathbf x_j - \mathbf x_i$ the minimum-image COM
-separation and $\mathbf f_A$, $\mathbf f_B$ the forces of the pair on the
-beads of $i$ (their negatives act on the matching beads of $j$, by the
-symmetric spreading). The bead powers are the translational power
+separation, $\mathbf F$ the force of the pair on centre $i$ ($-\mathbf F$
+on $j$) and $\mathbf t_i$, $\mathbf t_j$ the generalized forces on the
+orientations, whose rates are $\dot{\mathbf e} = (\mathbf v_A - \mathbf
+v_B)/2\ell$: $P_{ij} = \mathbf F\cdot\mathbf V_i + \mathbf t_i\cdot
+\dot{\mathbf e}_i$, $P_{ji} = -\mathbf F\cdot\mathbf V_j + \mathbf
+t_j\cdot\dot{\mathbf e}_j$. The bead powers are the translational power
 $\mathbf F\cdot\mathbf V$ plus the torque term $\boldsymbol\tau\cdot
 \boldsymbol\omega$ of the molecular heat flux, without an angular
 velocity. One component with zero total momentum has no mass current,
@@ -446,7 +350,7 @@ to the standard form $\sum_i e_i\mathbf v_i + \frac12\sum_{i<j}
 
 The tests check the current against the textbook Lennard-Jones one and
 by the energy-conservation identity: along a RATTLE trajectory of an
-NO2 droplet the central difference of $\sum_i \mathbf x_i e_i$ over
+PatchyLJ droplet the central difference of $\sum_i \mathbf x_i e_i$ over
 $\pm h$ is $\mathbf J$ to $O(h^2)$. The conductivity is $\lambda =
 \frac{1}{3Vk_BT^2}\int_0^\infty\langle\mathbf J(t)\cdot \mathbf
 J(0)\rangle dt$, the slope of $k_B\langle(G_a(t) - G_a(0))^2\rangle/(2Vk_BT^2)$

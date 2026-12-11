@@ -6,14 +6,14 @@ every line `name x y z vx vy vz` in Angstrom and Angstrom/fs.
 A rod has its centre c, its orientation e (from B to A), its half length
 l, its centre velocity V and its angular velocity w (perpendicular to e):
 A = c + l e, B = c - l e, v_A = V + w x (l e), v_B = V - w x (l e). The
-anchor sits at c + d e, so two rods "face" when e_i points to j and e_j
-to i.
+PatchyLJ patch points along e, so two rods "face" when e_i points to j
+and e_j to i.
 """
 
 import math
 import random
 
-from common import KB_AMU, MASS_AMU, SIGMA_A, km
+from common import HALF_LENGTH_SIGMA, KB_AMU, MASS_AMU, SIGMA_A
 
 
 def _cross(a, b):
@@ -39,7 +39,7 @@ def perpendicular_gauss(rng, e, std):
 class Rods:
     """Rods of mass m (two beads of m/2) and half length l in a cubic box."""
 
-    def __init__(self, box, half_length=km.HALF_LENGTH_SIGMA * SIGMA_A, mass=MASS_AMU, name="N"):
+    def __init__(self, box, half_length=HALF_LENGTH_SIGMA * SIGMA_A, mass=MASS_AMU, name="N"):
         self.box = box
         self.l = half_length
         self.m = mass
@@ -103,8 +103,8 @@ def two_rods(kind, model, temperature, box_sigma=12.0, seed=1):
     pair       two rods 1.2 sigma apart (the Lennard-Jones well), random
                orientations, thermal velocities: equal and opposite forces,
                energy, momentum and angular momentum conserved;
-    dimer      a bound dimer: facing anchors at the on-axis minimum (NO2:
-               0.6104 sigma), thermal velocities
+    dimer      a bound dimer: facing patches at the on-axis minimum of
+               the pair energy, thermal velocities
                (stable vibration and rotation);
     encounter  two facing monomers 2 sigma apart that approach with a
                relative kinetic energy of 3 kT: they fall into the bond
@@ -124,8 +124,8 @@ def two_rods(kind, model, temperature, box_sigma=12.0, seed=1):
         rods.add([mid + r / 2, mid, mid], random_unit(rng))
         rods.thermal(rng, temperature)
     elif kind == "dimer":
-        # At the on-axis minimum of U_axis (NO2: 0.6104 sigma; a toy: its
-        # r_min, close to the PMF minimum R_b = 0.4 sigma of the design).
+        # At the minimum of the facing pair energy (scripts/patchylj_model.py,
+        # the axis_minimum of the model).
         r = float(model["axis_minimum"][0]) * SIGMA_A
         rods.add([mid - r / 2, mid, mid], [1, 0, 0])
         rods.add([mid + r / 2, mid, mid], [-1, 0, 0])
@@ -143,30 +143,4 @@ def two_rods(kind, model, temperature, box_sigma=12.0, seed=1):
         rods.remove_momentum()
     else:
         raise ValueError(kind)
-    return rods
-
-
-def dimer_gas(model, n, rho, temperature, seed=1):
-    """A homogeneous gas of n / 2 bound dimers (f_d = 1) at rho* = rho: the
-    dimer centres on random sites of a simple cubic lattice that fills the
-    box, each dimer two facing rods at the on-axis minimum (as `dimer` of
-    two_rods) along a random axis; thermal velocities, no total momentum.
-    The dimer-rich start of the stage 2 composition test: Monte Carlo at a
-    lower temperature gives more dimers but condenses near the boundary,
-    a lattice of dimers cannot."""
-    if n % 2:
-        raise ValueError("dimer_gas needs an even n")
-    rng = random.Random(seed)
-    box = (n / rho) ** (1.0 / 3.0) * SIGMA_A
-    rods = Rods(box)
-    k = math.ceil((n / 2) ** (1.0 / 3.0) - 1e-9)
-    sites = [(i, j, m) for i in range(k) for j in range(k) for m in range(k)]
-    r = float(model["axis_minimum"][0]) * SIGMA_A
-    spacing = box / k
-    for i, j, m in rng.sample(sites, n // 2):
-        c = [(x + 0.5) * spacing for x in (i, j, m)]
-        u = random_unit(rng)
-        rods.add([c[q] - 0.5 * r * u[q] for q in range(3)], u)
-        rods.add([c[q] + 0.5 * r * u[q] for q in range(3)], [-x for x in u])
-    rods.thermal(rng, temperature)
     return rods

@@ -1,5 +1,5 @@
 //! The Monte Carlo run of rigid molecules: one component with `Sites`
-//! and the `KickAnchored` potential (`Settings::molecules`) in the NVT
+//! and the `PatchyLJ` potential (`Settings::molecules`) in the NVT
 //! ensemble. The moves are those of [`MoleculeMc`]: the translation
 //! (`Translation`), the axis rotation (`Rotation`), the reorientation
 //! (`Reorientation`) and the AVBMC in- and out-moves (`AVBMC`), with
@@ -56,11 +56,11 @@ use crate::io::output::{
     check_final_coordinates, write_final_coordinates, write_particles, write_triples,
 };
 use crate::io::table::Table;
-use crate::md::anchor_forces::trace;
-use crate::md::{AnchorForces, MoleculeStore};
+use crate::md::rod_forces::trace;
+use crate::md::{MoleculeStore, RodForces};
 use crate::moves::TrialMove;
-use crate::moves::molecule_mc::{BONDED_RADIUS_SIGMA, MoleculeMc, MoleculeMcSettings};
 use crate::moves::molecule_mc::{CONCENTRATION, TARGET_ACCEPTANCE};
+use crate::moves::molecule_mc::{MoleculeMc, MoleculeMcSettings};
 use crate::neighbors::MD_SKIN;
 use crate::random::Generator;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
@@ -97,21 +97,21 @@ pub struct MolecularMc {
     store: MoleculeStore,
     moves: MoleculeMc,
     /// The force pass of the virial.
-    forces: AnchorForces,
+    forces: RodForces,
     rng: Generator,
     /// `ExternalTemperature` in Kelvin.
     temperature: f64,
 }
 
 /// The settings of the moves of `input` for the rigid molecules with the
-/// anchor potential of `molecules`: the defaults of [`MoleculeMc`] for an
+/// pair potential of `molecules`: the defaults of [`MoleculeMc`] for an
 /// absent `AVBMC` block (whose bonded radius is also the bond criterion
 /// of the dimer fraction).
 fn move_settings(input: &SimulationInput, molecules: &Molecules) -> MoleculeMcSettings {
     let avbmc = input.systems[0].avbmc;
     MoleculeMcSettings {
         temperature: input.external_temperature,
-        bonded_radius: avbmc.map_or(BONDED_RADIUS_SIGMA * molecules.potential.sigma(), |a| {
+        bonded_radius: avbmc.map_or(molecules.potential.bond_cutoff(), |a| {
             a.bonded_radius(&molecules.potential)
         }),
         concentration: avbmc.map_or(CONCENTRATION, |a| a.concentration()),
@@ -202,7 +202,7 @@ impl MolecularMc {
             name: molecules.name.clone(),
             store,
             moves,
-            forces: AnchorForces::new(potential, MD_SKIN),
+            forces: RodForces::new(potential, MD_SKIN),
             rng,
             temperature: input.external_temperature,
         }

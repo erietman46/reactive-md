@@ -12,7 +12,7 @@
 //! | `potentials`   | the pair potentials and their kernels                      |
 //! | `neighbors`    | the Verlet lists, the cell grid and every pair walk        |
 //! | `energy`       | the energies of one particle and of a box, the forces (MD) |
-//! | `md`           | molecular dynamics: the NVE velocity-Verlet step, the SVR thermostat (NVT), the kinetic quantities; the rigid two-site molecules, their RATTLE step, their anchor force pass and their pressures |
+//! | `md`           | molecular dynamics: the NVE velocity-Verlet step, the SVR thermostat (NVT), the kinetic quantities; the rigid two-site molecules, their RATTLE step, their PatchyLJ force pass and their pressures |
 //! | `moves`        | the trial moves (with AVBMC for rigid molecules), the Metropolis test |
 //! | `sampling`     | the averages, Widom and radial histograms; `mc`: density histograms; `emd`: the order-n diffusion MSDs and shear viscosity; `nemd`: reverse NEMD (Müller-Plathe viscosity and thermal conductivity, eHEX and eHEX/a); `clusters`: the bonded clusters, dimer lifetimes and kinetics of any potential |
 //! | `io`           | coordinate files, tables, the output files, the restart from `output.h5` |

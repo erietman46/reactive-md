@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stage 1 (phase III) for the PatchyLJ rods: Monte Carlo phase and
-equilibrium screening, the protocol of runs/kickanchored/stage1-screening.
+equilibrium screening.
 
 Cheap NVT Monte Carlo with AVBMC, before any MD: which state points are
 one homogeneous fluid with a useful dimer fraction, and at which do the
@@ -9,19 +9,15 @@ barriers of one well depth D keep the same equilibrium composition?
 Series (one campaign each, `stage1-<series>` under RUNS_ROOT/patchylj):
 
     grid       D = 4, 6 x B = 3, 4, 5, 6, 7, 10 x rho* = 0.005, 0.0075, 0.01,
-               0.0125, 0.015, 0.02, 0.05 at T* = 1, N = 256, 2 replicas (the
-               points of the full KickAnchored stage 1, its extra densities
-               included); the chemical bond criterion (BondCutoff R_c = r_top
-               and BondEnergy)
+               0.0125, 0.015, 0.02, 0.05 at T* = 1, N = 256, 2 replicas; the
+               chemical bond criterion (BondCutoff R_c = r_top and
+               BondEnergy)
     size       the same points at N = 1024 (--size-n), 1 replica: the
                larger-system check of homogeneity and composition
     distance   the same points with the distance-only criterion R < r_top,
                1 replica
     minimum    the lowest admissible barrier: B = 2 (--minimum-barriers; B = 1
                is left out of every campaign) at every D and density, 1 replica
-
-The KickAnchored "hot" series (toys refitted to a higher temperature) has
-no PatchyLJ counterpart yet: the refit is of the KickAnchored axis knots.
 
 Every run: 50 000 equilibration and 200 000 production cycles (a cycle is
 N trial moves), translations, rotations, reorientations and AVBMC within
@@ -31,10 +27,9 @@ bond-energy histograms) and 100 trajectory frames of the production,
 from which collect.py computes g(R), the structure factor at the smallest
 wavevectors, the cell-count statistics and their drift.
 
-NOTE: the PatchyLJ table matches the K of an isotropic reading of the
-KickAnchored axis profile (its KA_lnK column), not the K of the
-KickAnchored rods: K is 1e6 ... 1e9 sigma^3 (D = 4: 1.7e7), so f_d is
-close to 1 at every density of the grid (see README.md).
+NOTE: the K of the PatchyLJ table (its KA_lnK column, the design target
+of each depth D) is 1e6 ... 1e9 sigma^3 (D = 4: 1.7e7), so f_d is close
+to 1 at every density of the grid (see README.md).
 
     python3 make_inputs.py --pilot                 # grid only, N = 128, a tenth of the cycles
     python3 make_inputs.py                         # grid
@@ -53,8 +48,7 @@ import common as c  # noqa: E402
 SERIES = ("grid", "size", "distance", "minimum")
 FAMILY = "patchylj"
 #: The default chemical bond criterion: a pair within R_c is bonded when
-#: its pair energy lies below this (epsilon), as for the KickAnchored rods.
-#: A PatchyLJ pair inside R_c = r_top without its patches facing feels the
+#: its pair energy lies below this (epsilon). A PatchyLJ pair inside R_c = r_top without its patches facing feels the
 #: repulsive core (U > 0); a bonded one lies near -eps_b (-24 ... -31).
 BOND_ENERGY_EPS = -3.0
 
@@ -62,7 +56,7 @@ BOND_ENERGY_EPS = -3.0
 def screening_model(spec):
     model = c.load_model(spec)
     if not c.is_patchy(model):
-        sys.exit(f"{spec}: not a PatchyLJ model; the KickAnchored stage 1 is runs/kickanchored/stage1-screening")
+        sys.exit(f"{spec}: not a PatchyLJ model (patchy:D=..,B=..)")
     return model
 
 

@@ -15,7 +15,7 @@
 //!
 //! The rigid two-site molecules of `crate::md::MoleculeStore` have their
 //! own moves in `molecule_mc/` (translation, rotation, reorientation and
-//! AVBMC with the anchor kernel, NVT), outside the [`Ensemble`] of the
+//! AVBMC with the PatchyLJ kernel, NVT), outside the [`Ensemble`] of the
 //! point particles.
 //!
 //! Every move keeps its settings and acceptance counts in a

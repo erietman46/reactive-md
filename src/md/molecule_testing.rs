@@ -1,47 +1,38 @@
-//! The fixtures of the rigid-rod tests: the NO2 rod, a lattice of
+//! The fixtures of the rigid-rod tests: the toy rod, a lattice of
 //! molecules and a soft bead-bead force field that stands in for the
-//! real pair potential; a fluid of NO2 rods under the KickAnchored
-//! potential, as a run starts it; argon as rigid rods under the
-//! Lennard-Jones limit of the KickAnchored potential.
+//! real pair potential; a fluid of rods under a PatchyLJ toy, as a run
+//! starts it; argon as rigid rods under the Lennard-Jones limit of the
+//! PatchyLJ potential.
 
-use super::anchor_forces::AnchorForces;
 use super::molecules::{MoleculeStore, SiteForces, SiteModel, add_scaled, random_orientation};
+use super::rod_forces::RodForces;
 use crate::input::RandomGenerator;
-use crate::potentials::{AnchorTail, KickAnchored, NO2_SIGMA, PatchyLj};
+use crate::potentials::{LJ_MINIMUM, PatchyLj, PatchyLjParams, RodTail, TOY_SIGMA};
 use crate::random::Generator;
 use crate::system::{Ensemble, dot, norm2};
 
-/// The edge in Angstrom of the box of `count` NO2 molecules at the
-/// reduced density `density` (`rho* = N sigma^3 / V`).
-pub fn no2_box(count: usize, density: f64) -> f64 {
-    (count as f64 / density).cbrt() * NO2_SIGMA
+/// The edge in Angstrom of the box of `count` rods at the reduced
+/// density `density` (`rho* = N sigma^3 / V`, `sigma` of the toys).
+pub fn rod_box(count: usize, density: f64) -> f64 {
+    (count as f64 / density).cbrt() * TOY_SIGMA
 }
 
-/// `count` NO2 molecules at the reduced density `density`, placed as a
-/// run places them (cores at least 0.9 sigma apart, uniform
-/// orientations), with the initial velocities of `temperature`, and the
-/// force pass of the NO2 baseline anchor potential (skin 2 A) with the
-/// forces of their positions.
-pub fn no2_fluid(
+/// `count` toy rods at the reduced density `density`, placed as a run
+/// places them (cores at least 0.9 sigma apart, uniform orientations),
+/// with the initial velocities of `temperature`, and the force pass of
+/// the PatchyLJ toy D = 4, B = 3 (skin 2 A) with the forces of their
+/// positions.
+pub fn rod_fluid(
     count: usize,
     density: f64,
     temperature: f64,
     seed: u32,
-) -> (MoleculeStore, AnchorForces) {
-    let mut rng = random(seed);
-    let mut store = MoleculeStore::new([no2_box(count, density); 3], vec![no2()]);
-    store
-        .insert_random_apart(count, 0, 0.9 * NO2_SIGMA, &mut rng)
-        .expect("room for the molecules");
-    store.init_velocities(temperature, &mut rng);
-    let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
-    store.compute_site_forces(&mut forces.force_field());
-    (store, forces)
+) -> (MoleculeStore, RodForces) {
+    patchy_fluid(4.0, 3.0, count, density, temperature, seed)
 }
 
-/// [`no2_fluid`] under the PatchyLJ toy `(depth, barrier)` of the
-/// tabulated family (sigma and epsilon of NO2) in place of the
-/// KickAnchored baseline.
+/// [`rod_fluid`] under the PatchyLJ toy `(depth, barrier)` of the
+/// tabulated family (sigma and epsilon of the toys).
 pub fn patchy_fluid(
     depth: f64,
     barrier: f64,
@@ -49,15 +40,15 @@ pub fn patchy_fluid(
     density: f64,
     temperature: f64,
     seed: u32,
-) -> (MoleculeStore, AnchorForces) {
+) -> (MoleculeStore, RodForces) {
     let mut rng = random(seed);
-    let mut store = MoleculeStore::new([no2_box(count, density); 3], vec![no2()]);
+    let mut store = MoleculeStore::new([rod_box(count, density); 3], vec![rod()]);
     store
-        .insert_random_apart(count, 0, 0.9 * NO2_SIGMA, &mut rng)
+        .insert_random_apart(count, 0, 0.9 * TOY_SIGMA, &mut rng)
         .expect("room for the molecules");
     store.init_velocities(temperature, &mut rng);
     let kernel = PatchyLj::toy(depth, barrier).expect("a tabulated toy");
-    let mut forces = AnchorForces::new(kernel, 2.0);
+    let mut forces = RodForces::new(kernel, 2.0);
     store.compute_site_forces(&mut forces.force_field());
     (store, forces)
 }
@@ -67,9 +58,9 @@ pub fn patchy_fluid(
 /// every site pair within the cut-off.
 pub const BOX: f64 = 14.0;
 
-/// NO2: 46.0055 amu on two beads `2l = 0.5 sigma` apart (sigma = 3.727
-/// A), the rod of the model description.
-pub fn no2() -> SiteModel {
+/// The toy rod: 46.0055 amu (NO2) on two beads `2l = 0.5 sigma` apart
+/// (sigma = 3.727 A).
+pub fn rod() -> SiteModel {
     SiteModel::rod(46.0055, 0.25 * 3.727)
 }
 
@@ -78,7 +69,7 @@ pub fn random(seed: u32) -> Generator {
     Generator::new(RandomGenerator::Mt19937, seed)
 }
 
-/// `per_edge^3` NO2 molecules with their cores on a simple cubic lattice
+/// `per_edge^3` toy rods with their cores on a simple cubic lattice
 /// filling a box of edge [`BOX`], random orientations and the initial
 /// velocities of `temperature`.
 pub fn lattice_gas(per_edge: usize, temperature: f64, seed: u32) -> MoleculeStore {
@@ -88,7 +79,7 @@ pub fn lattice_gas(per_edge: usize, temperature: f64, seed: u32) -> MoleculeStor
 /// [`lattice_gas`] in a box of edge `box_len`.
 pub fn cubic_gas(per_edge: usize, box_len: f64, temperature: f64, seed: u32) -> MoleculeStore {
     let mut rng = random(seed);
-    let model = no2();
+    let model = rod();
     let mut store = MoleculeStore::new([box_len; 3], vec![model]);
     let step = box_len / per_edge as f64;
     let at = |i: usize| (i as f64 + 0.5) * step;
@@ -217,21 +208,36 @@ pub fn bond_residuals(store: &MoleculeStore) -> (f64, f64) {
     })
 }
 
-/// The KickAnchored potential in its Lennard-Jones limit with the
+/// The PatchyLJ potential in its Lennard-Jones limit with the
 /// parameters of [`crate::system::testing::argon`] (epsilon 119.8 K,
-/// sigma 3.405 A, cut at 8.5 A and shifted there): plain Lennard-Jones of
-/// the centres, the anchors feel no force.
-pub fn lennard_jones_anchor() -> KickAnchored {
-    KickAnchored::lennard_jones(3.405, 119.8, 8.5, AnchorTail::Shifted)
+/// sigma 3.405 A, cut at 8.5 A and shifted there): the bond is the core
+/// itself (`epsilon_b = epsilon`, `r_b = 2^(1/6) sigma`), so every pair
+/// is plain Lennard-Jones of the centres (up to rounding) and the
+/// orientations feel no force.
+pub fn lennard_jones_rods() -> PatchyLj {
+    let (sigma, epsilon) = (3.405, 119.8);
+    PatchyLj::new(PatchyLjParams {
+        sigma,
+        epsilon,
+        bond_epsilon: epsilon,
+        bond_distance: LJ_MINIMUM * sigma,
+        bond_width: 0.3 * sigma,
+        patch_angle: 30.0,
+        patch_width: 10.0,
+        bond_cutoff: LJ_MINIMUM * sigma,
+        cutoff: 8.5,
+        tail: RodTail::Shifted,
+    })
+    .expect("valid parameters")
 }
 
 /// The point particles of box 1 of `ens` as rigid rods of the argon
 /// mass (random orientations, `2l = 0.5 sigma`): every centre at its
 /// particle, both beads at its velocity (no rotation), under
-/// [`lennard_jones_anchor`] with the forces of their positions. The
+/// [`lennard_jones_rods`] with the forces of their positions. The
 /// centre is the COM and the Lennard-Jones centre, so the rods follow the
 /// particles exactly.
-pub fn argon_molecules(ens: &Ensemble, seed: u32) -> (MoleculeStore, AnchorForces) {
+pub fn argon_molecules(ens: &Ensemble, seed: u32) -> (MoleculeStore, RodForces) {
     let sys = &ens.systems[0];
     let model = SiteModel::rod(39.948, 0.25 * 3.405);
     let mut rng = random(seed);
@@ -241,7 +247,7 @@ pub fn argon_molecules(ens: &Ensemble, seed: u32) -> (MoleculeStore, AnchorForce
         store.push(p.position(), bond, 0);
         store.set_velocities(i, p.velocity(), p.velocity());
     }
-    let mut forces = AnchorForces::new(lennard_jones_anchor(), 2.0);
+    let mut forces = RodForces::new(lennard_jones_rods(), 2.0);
     store.compute_site_forces(&mut forces.force_field());
     (store, forces)
 }

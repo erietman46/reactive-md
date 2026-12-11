@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""PatchyLJ task 7: the NVE validation report from the sweep campaign
-(the analysis of runs/kickanchored/task07-nve-validation/collect.py).
+"""PatchyLJ task 7: the NVE validation report from the sweep campaign.
 
     python3 collect.py $RUNS_ROOT/patchylj/task07-sweep [--update-results] [--plots]
 
@@ -31,11 +30,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 import analysis as a  # noqa: E402
 import results  # noqa: E402
-from common import EPSILON_K, KB_AMU, MASS_AMU, SIGMA_A, km, tau_fs  # noqa: E402
+from common import EPSILON_K, HALF_LENGTH_SIGMA, KB_AMU, MASS_AMU, SIGMA_A, tau_fs  # noqa: E402
 
 TAU_FS = tau_fs()
-
-HALF_LENGTH_SIGMA = km.HALF_LENGTH_SIGMA
 
 import numpy as np  # noqa: E402
 

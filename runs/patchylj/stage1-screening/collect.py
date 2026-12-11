@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Collect the PatchyLJ stage 1: the screening database of homogeneous,
-matched-equilibrium PatchyLJ toy state points (the analysis of
-runs/kickanchored/stage1-screening/collect.py).
+matched-equilibrium PatchyLJ toy state points.
 
     python3 collect.py $RUNS_ROOT/patchylj/stage1-grid [$RUNS_ROOT/patchylj/stage1-size ...] \\
         [--database screening.json] [--update-results] [--plots]

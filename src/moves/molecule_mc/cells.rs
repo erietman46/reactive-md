@@ -122,7 +122,7 @@ impl CoreCells {
 mod tests {
     use super::*;
     use crate::md::MoleculeStore;
-    use crate::md::molecule_testing::{no2, random};
+    use crate::md::molecule_testing::{random, rod};
     use crate::random::{select_int, uniform};
     use crate::system::fixed_distance2;
 
@@ -130,7 +130,7 @@ mod tests {
     fn the_cells_hold_every_core_near_a_point_through_moves() {
         let length = [31.0, 25.0, 40.0];
         let reach = 7.5;
-        let mut store = MoleculeStore::new(length, vec![no2()]);
+        let mut store = MoleculeStore::new(length, vec![rod()]);
         let mut rng = random(3);
         store.insert_random(300, 0, &mut rng);
         let mut cells = CoreCells::new(length, reach, store.cores()).unwrap();

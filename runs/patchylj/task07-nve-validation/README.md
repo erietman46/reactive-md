@@ -1,7 +1,7 @@
 # Task 7 (PatchyLJ): NVE simulations and conservation checks
 
-The NVE validation of `runs/kickanchored/task07-nve-validation`, rerun
-with the PatchyLJ rods (`runs/patchylj/README.md`): microcanonical runs
+The NVE validation of the PatchyLJ rods (`runs/patchylj/README.md`):
+microcanonical runs
 without thermostat, barostat or momentum removal at the trial time steps
 dt* = dt/tau = 0.005, 0.0025, 0.001, 0.0005, 0.00025, 0.000125 (tau =
 1712.2 fs: 8.56 ... 0.214 fs), for three PatchyLJ toys:
@@ -11,8 +11,7 @@ dt* = dt/tau = 0.005, 0.0025, 0.001, 0.0005, 0.00025, 0.000125 (tau =
   highest barrier.
 - **D = 1, B = 10.**
 
-These are the (D, B) of the KickAnchored task 7. There is no PatchyLJ
-NO2 model. B = 1 is left out of every campaign.
+B = 1 is left out of every campaign.
 
 | system | what | duration | expected |
 |---|---|---|---|
@@ -50,7 +49,7 @@ A pilot first: `--pilot` on both stages writes `task07-prepare-pilot`
 and `task07-sweep-pilot`. Other steps: `--dt-star`. Other toys:
 `--models patchy:D=6,B=5 ...`.
 
-The criteria are those of the KickAnchored task 7 (collect.py):
+The criteria (collect.py):
 - rms e_E ≤ 1e-3;
 - |drift| ≤ 1e-3 per ns;
 - |P| ≤ 1e-8 of its thermal scale;

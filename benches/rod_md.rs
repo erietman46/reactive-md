@@ -1,6 +1,6 @@
-//! Criterion benchmarks of the molecular dynamics of rigid NO2
-//! molecules (`cargo bench --bench anchor_md`): one force pass of the
-//! anchor potential over the half list of the centres, and one RATTLE
+//! Criterion benchmarks of the molecular dynamics of rigid rods under
+//! the PatchyLJ toy D = 4, B = 3 (`cargo bench --bench rod_md`): one
+//! force pass over the half list of the centres, and one RATTLE
 //! time step (two half kicks, the drift with the position constraint,
 //! the force pass with its share of the list rebuilds, the velocity
 //! constraint), for 256 and 2048 molecules at rho* = 0.4 and 300 K.
@@ -12,9 +12,9 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use mc::input::RandomGenerator;
-use mc::md::{AnchorForces, MoleculeStore, SiteModel};
+use mc::md::{MoleculeStore, RodForces, SiteModel};
 use mc::neighbors::MD_SKIN;
-use mc::potentials::{KickAnchored, NO2_SIGMA};
+use mc::potentials::{PatchyLj, TOY_SIGMA};
 use mc::random::Generator;
 
 /// The reduced density `N sigma^3 / V` of the example.
@@ -22,20 +22,20 @@ const DENSITY: f64 = 0.4;
 /// The time step in fs.
 const DT: f64 = 0.5;
 
-/// `count` NO2 molecules at [`DENSITY`] and 300 K, placed as a run
+/// `count` rods at [`DENSITY`] and 300 K, placed as a run
 /// places them and relaxed by 0.5 ps of SVR dynamics, with the forces
 /// of their positions.
-fn fluid(count: usize) -> (MoleculeStore, AnchorForces) {
-    let kernel = KickAnchored::no2_baseline();
-    let edge = (count as f64 / DENSITY).cbrt() * NO2_SIGMA;
-    let model = SiteModel::rod(46.0055, 0.25 * mc::potentials::NO2_SIGMA);
+fn fluid(count: usize) -> (MoleculeStore, RodForces) {
+    let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+    let edge = (count as f64 / DENSITY).cbrt() * TOY_SIGMA;
+    let model = SiteModel::rod(46.0055, 0.25 * TOY_SIGMA);
     let mut store = MoleculeStore::new([edge; 3], vec![model]);
     let mut rng = Generator::new(RandomGenerator::Mt19937, 42);
     store
-        .insert_random_apart(count, 0, 0.9 * NO2_SIGMA, &mut rng)
+        .insert_random_apart(count, 0, 0.9 * TOY_SIGMA, &mut rng)
         .expect("room for the molecules");
     store.init_velocities(300.0, &mut rng);
-    let mut forces = AnchorForces::new(kernel, MD_SKIN);
+    let mut forces = RodForces::new(kernel, MD_SKIN);
     store.compute_site_forces(&mut forces.force_field());
     for _ in 0..1000 {
         store.rattle_step(DT, &mut forces.force_field());
@@ -58,8 +58,8 @@ fn pairs_within_cutoff(store: &MoleculeStore, cutoff: f64) -> u64 {
     pairs
 }
 
-fn anchor_md(c: &mut Criterion) {
-    let mut group = c.benchmark_group("anchor_md");
+fn rod_md(c: &mut Criterion) {
+    let mut group = c.benchmark_group("rod_md");
     for count in [256, 2048] {
         let (mut store, mut forces) = fluid(count);
         let pairs = pairs_within_cutoff(&store, forces.kernel().cutoff());
@@ -76,5 +76,5 @@ fn anchor_md(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, anchor_md);
+criterion_group!(benches, rod_md);
 criterion_main!(benches);

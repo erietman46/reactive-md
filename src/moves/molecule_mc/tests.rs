@@ -4,43 +4,45 @@
 
 use super::*;
 use crate::md::SiteModel;
-use crate::md::molecule_testing::{no2, random};
+use crate::md::molecule_testing::{random, rod};
 use crate::md::molecules::random_orientation;
-use crate::potentials::{KickAnchored, KickAnchoredParams};
+use crate::potentials::{PatchyLjParams, TOY_EPSILON, TOY_SIGMA};
 use crate::random::uniform;
 use crate::system::norm2;
 use std::f64::consts::PI;
 
-/// The NO2 baseline cut at 1.5 sigma (plain Lennard-Jones from 1.2
-/// sigma on), so that a box of 12 Angstrom holds every interacting
-/// pair in the minimum image.
-fn short_params() -> KickAnchoredParams {
-    KickAnchoredParams {
-        cutoff: 1.5 * NO2_SIGMA,
-        ..KickAnchoredParams::no2_baseline()
+/// The PatchyLJ toy D = 4, B = 3 cut at 1.5 sigma (plain Lennard-Jones
+/// from its bond reach, about 1 sigma, on), so that a box of 12 Angstrom
+/// holds every interacting pair in the minimum image.
+fn short_params() -> PatchyLjParams {
+    PatchyLjParams {
+        cutoff: 1.5 * TOY_SIGMA,
+        ..PatchyLjParams::toy(4.0, 3.0).unwrap()
     }
 }
 
-/// A weak bond: the toy model D = 5, B = 1 of the table (nearly
-/// isotropic: its anchors sit 1e-4 sigma off the centres) with the NO2
-/// sigma and epsilon, cut at 1.5 sigma like [`short_params`], at its
-/// design temperature [`WEAK_T`]: two molecules in a 12 A box are bonded
-/// about 30% of the time (K = 13.7 sigma^3), and the moves make and
+/// The temperature in K at which two molecules of [`short_params`] in a
+/// 12 A box are bonded about 40% of the time (`k_B T = 2.3 epsilon`).
+const SHORT_T: f64 = 2.3 * TOY_EPSILON;
+
+/// A weaker bond: the toy D = 1, B = 1 (the lowest barrier) cut at 1.5
+/// sigma like [`short_params`], at [`WEAK_T`]: two molecules in a 12 A
+/// box are bonded about 24% of the time, and the local moves make and
 /// break the bond.
-fn weak_params() -> KickAnchoredParams {
-    KickAnchoredParams {
-        cutoff: 1.5 * NO2_SIGMA,
-        ..KickAnchoredParams::toy(5.0, 1.0).unwrap()
+fn weak_params() -> PatchyLjParams {
+    PatchyLjParams {
+        cutoff: 1.5 * TOY_SIGMA,
+        ..PatchyLjParams::toy(1.0, 1.0).unwrap()
     }
 }
 
-/// The design temperature `k_B T* = epsilon` of the toy models in K.
-const WEAK_T: f64 = crate::potentials::NO2_EPSILON;
+/// The temperature of [`weak_params`] in K (`k_B T = 2.4 epsilon`).
+const WEAK_T: f64 = 2.4 * TOY_EPSILON;
 
-/// `n` NO2 molecules uniform in a cubic box of edge `box_len`, random
+/// `n` toy rods uniform in a cubic box of edge `box_len`, random
 /// orientations.
 pub(super) fn random_store(n: usize, box_len: f64, seed: u32) -> MoleculeStore {
-    random_store_of(no2(), n, box_len, seed)
+    random_store_of(rod(), n, box_len, seed)
 }
 
 /// `n` molecules of `model` uniform in a cubic box of edge `box_len`,
@@ -53,22 +55,22 @@ fn random_store_of(model: SiteModel, n: usize, box_len: f64, seed: u32) -> Molec
 
 /// The moves of `store` with the kernel `params` at `temperature`
 /// with the orientation bias `kappa`.
-#[allow(clippy::large_types_passed_by_value)]
 fn moves_with(
-    params: KickAnchoredParams,
+    params: PatchyLjParams,
     temperature: f64,
     kappa: f64,
     store: &MoleculeStore,
 ) -> MoleculeMc {
+    let kernel = PatchyLj::new(params).unwrap();
     let settings = MoleculeMcSettings {
         concentration: kappa,
-        ..MoleculeMcSettings::no2(temperature)
+        ..MoleculeMcSettings::of(&kernel, temperature)
     };
-    MoleculeMc::new(KickAnchored::new(params).unwrap(), settings, store).unwrap()
+    MoleculeMc::new(kernel, settings, store).unwrap()
 }
 
-/// The NO2 moves of `store` at `temperature` with the short kernel.
-pub(super) fn no2_mc(store: &MoleculeStore, temperature: f64) -> MoleculeMc {
+/// The moves of `store` at `temperature` with the short kernel.
+pub(super) fn rod_mc(store: &MoleculeStore, temperature: f64) -> MoleculeMc {
     moves_with(short_params(), temperature, 100.0, store)
 }
 
@@ -121,52 +123,39 @@ fn even_edges(lo: f64, hi: f64, n: usize) -> Vec<f64> {
 }
 
 /// The orientational average `g(R)` of `exp(-beta U)` of a pair at the
-/// core distance `r`: with `R` along z, `n_i` at the polar angle
-/// `theta_i` in the xz plane and `n_j` at `theta_j` and the azimuth
-/// `phi`, `g = 1/(4 pi) int sin theta_i sin theta_j exp(-beta U)` over
-/// `[0, pi]^3` (the azimuth of `n_i` and the mirror `phi -> -phi`
-/// integrated out). The panels crowd where the anchors face (`theta_i
-/// = 0`, `theta_j = pi`, `phi = 0`), where the bond is narrow.
+/// core distance `r`. The PatchyLJ energy depends on the orientations
+/// through the cosines `c_i = e_i . R^` and `c_j = -e_j . R^` alone, each
+/// uniform on `[-1, 1]` for uniform orientations: `g = 1/4 int int
+/// exp(-beta U) dc_i dc_j`. The panels split at the ends `c_out`, `c_in`
+/// of the angular switch, where the integrand has its kinks.
 struct OrientationalAverage {
-    theta_i: Vec<(f64, f64)>,
-    theta_j: Vec<(f64, f64)>,
-    phi: Vec<(f64, f64)>,
+    cosines: Vec<(f64, f64)>,
 }
 
 impl OrientationalAverage {
-    fn new() -> OrientationalAverage {
-        let near_zero = [
-            0.0, 0.025, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.45, 0.7, 1.1, 1.7, 2.4, PI,
-        ];
-        let rule = gauss_legendre(6);
-        let theta_i = composite(&near_zero, &rule);
-        // The same panels mirrored about pi / 2: crowded at pi.
-        let theta_j = theta_i.iter().map(|&(x, w)| (PI - x, w)).collect();
-        let phi = composite(&[0.0, 0.1, 0.2, 0.4, 0.7, 1.1, 1.7, 2.4, PI], &rule);
+    fn new(kernel: &PatchyLj) -> OrientationalAverage {
+        let p = kernel.params();
+        let deg = PI / 180.0;
+        let c_out = ((p.patch_angle + p.patch_width) * deg).cos();
+        let c_in = ((p.patch_angle - p.patch_width).max(0.0) * deg).cos();
+        let mut edges = vec![-1.0, c_out];
+        edges.extend(even_edges(c_out, c_in, 8).into_iter().skip(1));
+        edges.push(1.0);
         OrientationalAverage {
-            theta_i,
-            theta_j,
-            phi,
+            cosines: composite(&edges, &gauss_legendre(6)),
         }
     }
 
-    fn at(&self, kernel: &KickAnchored, beta: f64, r: f64) -> f64 {
-        let a = kernel.anchor_offset();
+    fn at(&self, kernel: &PatchyLj, beta: f64, r: f64) -> f64 {
         let mut sum = 0.0;
-        for &(ti, wi) in &self.theta_i {
-            let (si, ci) = ti.sin_cos();
-            for &(tj, wj) in &self.theta_j {
-                let (sj, cj) = tj.sin_cos();
-                let mut inner = 0.0;
-                for &(phi, wp) in &self.phi {
-                    let (sp, cp) = phi.sin_cos();
-                    let s = [a * (sj * cp - si), a * sj * sp, r + a * (cj - ci)];
-                    inner += wp * (-beta * kernel.energy_sites([0.0, 0.0, r], s)).exp();
-                }
-                sum += wi * si * wj * sj * inner;
+        for &(ci, wi) in &self.cosines {
+            let e_i = [(1.0 - ci * ci).sqrt(), 0.0, ci];
+            for &(cj, wj) in &self.cosines {
+                let e_j = [0.0, (1.0 - cj * cj).sqrt(), -cj];
+                sum += wi * wj * (-beta * kernel.energy([0.0, 0.0, r], e_i, e_j)).exp();
             }
         }
-        sum / (4.0 * PI)
+        sum / 4.0
     }
 }
 
@@ -174,23 +163,23 @@ impl OrientationalAverage {
 /// in a cubic box of edge `box_len` lies between neighbouring `edges`
 /// (from 0 to the cut-off), and beyond the cut-off (the last entry):
 /// `P(bin) = int_bin 4 pi R^2 g(R) dR / Z`, `Z = V - 4 pi r_c^3 / 3 +
-/// int_0^r_c 4 pi R^2 g(R) dR`. From `plain_lj` on `g` is the plain
+/// int_0^r_c 4 pi R^2 g(R) dR`. From the bond reach on `g` is the plain
 /// Lennard-Jones Boltzmann factor.
-#[allow(clippy::large_types_passed_by_value)]
 fn exact_distance_bins(
-    params: KickAnchoredParams,
+    params: PatchyLjParams,
     temperature: f64,
     box_len: f64,
     edges: &[f64],
 ) -> Vec<f64> {
-    let kernel = KickAnchored::new(params).unwrap();
+    let kernel = PatchyLj::new(params).unwrap();
     let beta = 1.0 / temperature;
-    let average = OrientationalAverage::new();
+    let average = OrientationalAverage::new(&kernel);
     let rule = gauss_legendre(8);
-    let plain_lj = params.plain_lj_distance();
+    let plain_lj = params.bond_reach();
     let g = |r: f64| {
         if r >= plain_lj {
-            (-beta * kernel.energy_rs(r, r)).exp()
+            // Patches turned away: the core alone.
+            (-beta * kernel.energy([0.0, 0.0, r], [0.0, 0.0, -1.0], [0.0, 0.0, 1.0])).exp()
         } else {
             average.at(&kernel, beta, r)
         }
@@ -199,7 +188,7 @@ fn exact_distance_bins(
         .windows(2)
         .map(|w| {
             // Panels of at most 0.02 sigma: the bonded well is narrow in R.
-            let panels = ((w[1] - w[0]) / (0.02 * NO2_SIGMA)).ceil() as usize;
+            let panels = ((w[1] - w[0]) / (0.02 * TOY_SIGMA)).ceil() as usize;
             composite(&even_edges(w[0], w[1], panels), &rule)
                 .into_iter()
                 .map(|(r, wt)| wt * 4.0 * PI * r * r * g(r))
@@ -285,21 +274,23 @@ fn assert_within_errors(sampled: &BlockMeans, expected: &[f64], slack: f64, what
 
 #[test]
 fn two_molecules_sample_the_exact_distance_distribution() {
-    // The bins of the centre-centre distance: bonded (below R_in = 0.86
-    // sigma), four shells up to the cut-off, and beyond it.
+    // The bins of the centre-centre distance: bonded (below R_in, the
+    // bond criterion), four shells up to the cut-off, and beyond it.
     let box_len = 12.0;
-    let edges = [0.0, BONDED_RADIUS_SIGMA, 0.9, 1.1, 1.3, 1.5].map(|x| x * NO2_SIGMA);
-    let bin = |_: &MoleculeMc, s: &MoleculeStore| {
-        let r = norm2(s.core_displacement(0, 1)).sqrt();
-        (edges.iter().take_while(|&&e| e <= r).count() - 1, 1.0)
-    };
-    // The NO2 bond with the biased in-move and the weak bond with the
-    // uniform one, each at a temperature where the pair is bonded a good
-    // part of the time; the AVBMC moves make and break the bond.
+    // The bond D = 4, B = 3 with the biased in-move and the weak bond
+    // with the uniform one, each at a temperature where the pair is
+    // bonded a good part of the time; the AVBMC moves make and break the
+    // bond.
     for (params, temperature, kappa, what) in [
-        (short_params(), 390.0, 100.0, "NO2, kappa 100"),
+        (short_params(), SHORT_T, 100.0, "D = 4, B = 3, kappa 100"),
         (weak_params(), WEAK_T, 0.0, "weak bond, kappa 0"),
     ] {
+        let edges = [params.bond_cutoff / TOY_SIGMA, 1.1, 1.2, 1.35, 1.5].map(|x| x * TOY_SIGMA);
+        let edges = [&[0.0][..], &edges].concat();
+        let bin = |_: &MoleculeMc, s: &MoleculeStore| {
+            let r = norm2(s.core_displacement(0, 1)).sqrt();
+            (edges.iter().take_while(|&&e| e <= r).count() - 1, 1.0)
+        };
         let exact = exact_distance_bins(params, temperature, box_len, &edges);
         assert!(
             (0.1..0.9).contains(&exact[0]),
@@ -368,7 +359,7 @@ fn avbmc_keeps_an_ideal_gas_uniform() {
     // AVBMC moves are as frequent as the local ones, which mix where the
     // biased in-moves are rarely accepted.
     let (n, box_len) = (12, 12.0_f64);
-    let v_in = 4.0 / 3.0 * PI * (BONDED_RADIUS_SIGMA * NO2_SIGMA).powi(3);
+    let v_in = 4.0 / 3.0 * PI * short_params().bond_cutoff.powi(3);
     let exact = (n - 1) as f64 * v_in / box_len.powi(3);
     for kappa in [0.0, 10.0, 100.0] {
         let mut store = random_store(n, box_len, 3);
@@ -416,7 +407,7 @@ fn the_running_energy_stays_the_full_recomputation() {
 #[test]
 fn the_selection_follows_the_weights() {
     let store = random_store(4, 12.0, 1);
-    let mut mc = no2_mc(&store, 300.0);
+    let mut mc = rod_mc(&store, 300.0);
     (mc.translation.weight, mc.rotation.weight) = (2.0, 1.0);
     mc.reorientation.weight = 0.5;
     (mc.avbmc_in.weight, mc.avbmc_out.weight) = (0.25, 0.25);
@@ -454,18 +445,18 @@ fn the_selection_follows_the_weights() {
 fn avbmc_needs_a_partner_and_counts_a_move_without_a_candidate() {
     // One molecule: no target with a partner, nothing counted.
     let mut store = random_store(1, 12.0, 1);
-    let mut mc = no2_mc(&store, 300.0);
+    let mut mc = rod_mc(&store, 300.0);
     let mut rng = random(2);
     mc.move_in(&mut store, &mut rng);
     mc.move_out(&mut store, &mut rng);
     assert_eq!(mc.avbmc_in.attempted + mc.avbmc_out.attempted, 0);
     // Two molecules far apart: an out-move has no candidate and is
     // rejected; an in-move has one.
-    let mut store = MoleculeStore::new([12.0; 3], vec![no2()]);
-    let a = no2().rod_length;
+    let mut store = MoleculeStore::new([12.0; 3], vec![rod()]);
+    let a = rod().rod_length;
     store.push([1.0; 3], [a, 0.0, 0.0], 0);
     store.push([7.0; 3], [0.0, a, 0.0], 0);
-    let mut mc = no2_mc(&store, 300.0);
+    let mut mc = rod_mc(&store, 300.0);
     mc.move_out(&mut store, &mut rng);
     assert_eq!((mc.avbmc_out.attempted, mc.avbmc_out.accepted), (1, 0));
     assert_eq!(mc.bonded_fraction(&store), 0.0);
@@ -474,9 +465,9 @@ fn avbmc_needs_a_partner_and_counts_a_move_without_a_candidate() {
 #[test]
 fn the_settings_are_checked() {
     let store = random_store(4, 12.0, 1);
-    let kernel = KickAnchored::new(short_params()).unwrap();
-    let good = MoleculeMcSettings::no2(300.0);
-    let rejected = |settings: MoleculeMcSettings, store: &MoleculeStore, kernel: KickAnchored| {
+    let kernel = PatchyLj::new(short_params()).unwrap();
+    let good = MoleculeMcSettings::of(&kernel, 300.0);
+    let rejected = |settings: MoleculeMcSettings, store: &MoleculeStore, kernel: PatchyLj| {
         MoleculeMc::new(kernel, settings, store).unwrap_err()
     };
     for (settings, what) in [
@@ -522,10 +513,10 @@ fn the_settings_are_checked() {
             "{message}"
         );
     }
-    // The full NO2 cut-off of 2.5 sigma does not fit a 12 A box.
-    assert!(rejected(good, &store, KickAnchored::no2_baseline()).contains("twice the cutoff"));
-    let mut mixed = MoleculeStore::new([12.0; 3], vec![no2(), SiteModel::rod(46.0, 0.65)]);
-    mixed.push([1.0; 3], [no2().rod_length, 0.0, 0.0], 0);
+    // The full cut-off of 2.5 sigma does not fit a 12 A box.
+    assert!(rejected(good, &store, PatchyLj::toy(4.0, 3.0).unwrap()).contains("twice the cutoff"));
+    let mut mixed = MoleculeStore::new([12.0; 3], vec![rod(), SiteModel::rod(46.0, 0.65)]);
+    mixed.push([1.0; 3], [rod().rod_length, 0.0, 0.0], 0);
     mixed.push([6.0; 3], [1.3, 0.0, 0.0], 1);
     assert!(rejected(good, &mixed, kernel).contains("another species"));
 }
@@ -544,16 +535,17 @@ fn lattice(cells: usize, basis: &[[f64; 3]], box_len: f64) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// 256 NO2 molecules at `rho sigma^3 = 0.4`: all monomers on an fcc
-/// lattice, or 128 dimers on a bcc lattice, their anchors facing at the
-/// on-axis bond minimum `r_b` along a random axis. Random orientations.
-fn no2_fluid(dimers: bool, seed: u32) -> MoleculeStore {
-    let box_len = (256.0 / 0.4_f64).cbrt() * NO2_SIGMA;
-    let mut store = MoleculeStore::new([box_len; 3], vec![no2()]);
+/// 256 rods at `rho sigma^3 = 0.4`: all monomers on an fcc lattice
+/// (random orientations), or 128 dimers on a bcc lattice, their patches
+/// facing at the bond length `r_b` of the toy D = 4, B = 3 along a
+/// random axis.
+fn lattice_fluid(dimers: bool, seed: u32) -> MoleculeStore {
+    let box_len = (256.0 / 0.4_f64).cbrt() * TOY_SIGMA;
+    let mut store = MoleculeStore::new([box_len; 3], vec![rod()]);
     let mut rng = random(seed);
-    let a = no2().rod_length;
+    let a = rod().rod_length;
     if dimers {
-        let bond = KickAnchored::no2_baseline().axis_minimum().0;
+        let bond = PatchyLj::toy(4.0, 3.0).unwrap().params().bond_distance;
         for centre in lattice(4, &[[0.0; 3], [0.5; 3]], box_len) {
             let n = random_orientation(&mut rng);
             for sign in [-1.0, 1.0] {
@@ -571,20 +563,18 @@ fn no2_fluid(dimers: bool, seed: u32) -> MoleculeStore {
 }
 
 #[test]
-#[ignore = "the NO2 study (a minute in release): cargo test --release -- --ignored --nocapture no2_dimer"]
-fn no2_dimer_fraction_converges_from_monomers_and_dimers() {
+#[ignore = "the dimer study (a minute in release): cargo test --release -- --ignored --nocapture dimer_fraction_converges"]
+fn dimer_fraction_converges_from_monomers_and_dimers() {
     use std::time::Instant;
-    let temperature = 300.0;
+    // Where the toy D = 4, B = 3 is partly bonded at rho* = 0.4.
+    let temperature = 2.6 * TOY_EPSILON;
     let (equilibration, production) = (5_000, 10_000);
     let mut finals = Vec::new();
     for (dimers, what) in [(false, "all monomers"), (true, "all dimers")] {
-        let mut store = no2_fluid(dimers, 3);
-        let mut mc = MoleculeMc::new(
-            KickAnchored::no2_baseline(),
-            MoleculeMcSettings::no2(temperature),
-            &store,
-        )
-        .unwrap();
+        let mut store = lattice_fluid(dimers, 3);
+        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+        let settings = MoleculeMcSettings::of(&kernel, temperature);
+        let mut mc = MoleculeMc::new(kernel, settings, &store).unwrap();
         let mut rng = random(17);
         let n = store.len();
         let started = Instant::now();
@@ -694,19 +684,16 @@ fn the_cells_and_the_loop_over_all_molecules_agree() {
 #[test]
 #[ignore = "timing (a minute in release): cargo test --release -- --ignored --nocapture per_move_cost"]
 fn per_move_cost() {
-    // The cost of each move on NO2 at rho* = 0.4 and 300 K after a short
+    // The cost of each move on rods at rho* = 0.4 and 300 K after a short
     // warm-up from the random start, with the cell list and with the
     // loop over all molecules; rough on a busy machine.
-    use crate::md::molecule_testing::no2_fluid;
+    use crate::md::molecule_testing::rod_fluid;
     use std::time::Instant;
     for n in [256, 2048] {
-        let (mut store, _) = no2_fluid(n, 0.4, 300.0, 3);
-        let mut mc = MoleculeMc::new(
-            KickAnchored::no2_baseline(),
-            MoleculeMcSettings::no2(300.0),
-            &store,
-        )
-        .unwrap();
+        let (mut store, _) = rod_fluid(n, 0.4, 300.0, 3);
+        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+        let settings = MoleculeMcSettings::of(&kernel, 300.0);
+        let mut mc = MoleculeMc::new(kernel, settings, &store).unwrap();
         let mut rng = random(5);
         for _ in 0..20 * n {
             mc.step(&mut store, &mut rng);
@@ -747,11 +734,8 @@ fn per_move_cost() {
 /// The moves of `store` under the PatchyLJ toy D = 4, B = 3 at its
 /// design temperature, the bonded radius at its bond criterion.
 fn patchy_mc(store: &MoleculeStore) -> MoleculeMc {
-    let kernel = crate::potentials::PatchyLj::toy(4.0, 3.0).unwrap();
-    let settings = MoleculeMcSettings {
-        bonded_radius: kernel.bond_cutoff(),
-        ..MoleculeMcSettings::no2(WEAK_T)
-    };
+    let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+    let settings = MoleculeMcSettings::of(&kernel, TOY_EPSILON);
     MoleculeMc::new(kernel, settings, store).unwrap()
 }
 
@@ -782,13 +766,13 @@ fn patchy_lj_moves_keep_the_energy_of_the_force_pass() {
         "running {} full {full}",
         mc.energy()
     );
-    let forces = crate::md::AnchorForces::new(*mc.kernel(), 2.0);
+    let forces = crate::md::RodForces::new(*mc.kernel(), 2.0);
     let (md, _) = forces.full_scan(&store);
     assert!((md - full).abs() <= 1e-9 * full.abs(), "MD {md} MC {full}");
     // Bonds: some pairs sit in the patch well.
     let bonded = (0..store.len())
         .flat_map(|i| (i + 1..store.len()).map(move |j| (i, j)))
-        .filter(|&(i, j)| forces.pair_bond_weight(&store, i, j).unwrap() >= 0.5)
+        .filter(|&(i, j)| forces.pair_bond_weight(&store, i, j) >= 0.5)
         .count();
     assert!(bonded > 0, "no bonds");
 }

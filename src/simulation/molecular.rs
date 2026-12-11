@@ -1,8 +1,8 @@
 //! The run of rigid molecules: one component with `Sites` and the
-//! `KickAnchored` potential (`Settings::molecules`) in NVE or NVT molecular
-//! dynamics. Every molecule is two massive sites, its core and its
-//! patch, moved by Newton's law under the site forces of the anchor
-//! potential (`crate::md::AnchorForces`) and held at the bond length by
+//! `PatchyLJ` potential (`Settings::molecules`) in NVE or NVT molecular
+//! dynamics. Every molecule is two beads of half its mass, moved by
+//! Newton's law under the bead forces of the PatchyLJ potential
+//! (`crate::md::RodForces`) and held at the bond length by
 //! the RATTLE constraint (`crate::md::rattle`): there is no rotational
 //! equation of motion. NVT adds the SVR thermostat after every time
 //! step, on the `5 N - 3` degrees of freedom of the sites.
@@ -68,10 +68,10 @@ use crate::io::output::{
     check_final_coordinates, write_final_coordinates, write_particles, write_triples,
 };
 use crate::io::table::Table;
-use crate::md::anchor_forces::trace;
-use crate::md::{AnchorForces, MolecularPressure, MoleculeStore, SiteModel};
+use crate::md::rod_forces::trace;
+use crate::md::{MolecularPressure, MoleculeStore, RodForces, SiteModel};
 use crate::neighbors::MD_SKIN;
-use crate::potentials::RodPotential;
+use crate::potentials::PatchyLj;
 use crate::random::Generator;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::sampling::clusters::contacts::ContactSpec;
@@ -83,7 +83,7 @@ use crate::units;
 use hdf5_pure::AttrValue;
 
 /// The closest two cores of a fresh start may come, in units of the
-/// anchor `sigma`: close enough to fill a dense liquid by random
+/// PatchyLJ `sigma`: close enough to fill a dense liquid by random
 /// insertion, far enough that the first force is moderate.
 pub const MIN_CORE_DISTANCE: f64 = 0.9;
 
@@ -184,7 +184,7 @@ pub struct Molecular {
     /// The component name: the name of the cores.
     name: String,
     store: MoleculeStore,
-    forces: AnchorForces,
+    forces: RodForces,
     rng: Generator,
     /// `ExternalTemperature` in Kelvin: of the initial velocities and the
     /// thermostat.
@@ -211,7 +211,7 @@ impl Molecular {
         let mut state = Molecular {
             name: molecules.name.clone(),
             store: MoleculeStore::new(input.systems[0].box_lengths, vec![molecules.sites]),
-            forces: AnchorForces::new(potential, skin),
+            forces: RodForces::new(potential, skin),
             rng: Generator::new(input.random_generator, seed),
             temperature: input.external_temperature,
             potential_energy: 0.0,
@@ -555,7 +555,7 @@ pub(super) fn read_restart_molecules(
 
 /// The edges `length` of the box of the restart file `file` must hold
 /// twice the cut-off of `potential`, as the input's do.
-fn check_restart_box(file: &str, length: [f64; 3], potential: &RodPotential) -> Result<(), String> {
+fn check_restart_box(file: &str, length: [f64; 3], potential: &PatchyLj) -> Result<(), String> {
     let shortest = length.into_iter().fold(f64::INFINITY, f64::min);
     let cutoff = potential.cutoff();
     if shortest < 2.0 * cutoff {
@@ -806,7 +806,7 @@ const TENSOR_COMPONENTS: [&str; 9] = ["xx", "xy", "xz", "yx", "yy", "yz", "zx", 
 /// kinetic           sum_beads m v ⊗ v / V              (bead kinetic tensor)
 /// kinetic_com       sum_i M v_i ⊗ v_i / V              (COM kinetic tensor)
 /// core              -sum_pairs R ⊗ f_c / V             (Lennard-Jones, centres)
-/// patch             -sum_pairs s ⊗ f_a / V             (bond correction w, anchors)
+/// patch             -sum_pairs s ⊗ f_p / V             (the patch term, patch sites)
 /// constraint        -sum_i lambda_i D_i ⊗ D_i / V      (rod constraint, continuous multiplier)
 /// molecular_virial  sum_pairs R ⊗ F_j / V              (COM virial)
 /// ```
@@ -844,7 +844,7 @@ impl TransportSampler for StressTensor {
             store.site_kinetic_tensor(),
             store.translational_kinetic_tensor(),
             virials.lennard_jones,
-            virials.anchor,
+            virials.patch,
             store.constraint_virial(),
             virials.molecular,
         ];
@@ -1096,7 +1096,7 @@ pub(super) fn stage_index(stage: Stage) -> usize {
 }
 
 /// The clusters sampler of `stage` on `molecules` molecules of the
-/// anchor potential `potential` (`Sampling.Clusters`, with the patch
+/// PatchyLJ potential `potential` (`Sampling.Clusters`, with the patch
 /// contacts when asked): none without the block, or when the stage is
 /// shorter than its frequency (as `crate::sampling::Samplers` decides).
 /// Monte Carlo runs it too, without time correlations (validation).
@@ -1104,7 +1104,7 @@ pub(super) fn stage_clusters(
     input: &SimulationInput,
     stage: Stage,
     molecules: usize,
-    potential: &RodPotential,
+    potential: &PatchyLj,
 ) -> Option<Every<Clusters>> {
     let cycles = match stage {
         Stage::Equilibration => input.number_of_equilibration_cycles,

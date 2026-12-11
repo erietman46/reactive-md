@@ -1,10 +1,11 @@
 //! Two-bead rigid rods for molecular dynamics, the molecules of the
-//! KickAnchored model (`crate::potentials::kick_anchored`): two beads `A`
+//! PatchyLJ model (`crate::potentials::patchy_lj`): two beads `A`
 //! and `B` of mass `m/2` each, held at the distance `2l = |A - B|` by one
 //! constraint per molecule (the RATTLE time step of `rattle.rs`). The
 //! rod centre `c = (A + B)/2` is the centre of mass (COM) and the
-//! Lennard-Jones centre of the pair potential; the anchor `c + d e` (`e =
-//! (A - B)/2l`) is a massless virtual site the potential places itself.
+//! Lennard-Jones centre of the pair potential; the patch site `c + p e`
+//! (`e = (A - B)/2l`, `p = r_b/2`) is a massless virtual site the
+//! potential places itself.
 //!
 //! [`MoleculeStore`] keeps one array per property, as `ParticleStore`
 //! does for the point particles, which it leaves alone: the centre on the
@@ -359,9 +360,9 @@ impl MoleculeStore {
         self.core_unwrapped(i)
     }
 
-    /// The unwrapped anchor `c + d e` of molecule `i` at the anchor offset
-    /// `d` Angstrom (a parameter of the potential).
-    pub fn anchor_unwrapped(&self, i: usize, d: f64) -> [f64; 3] {
+    /// The unwrapped virtual site `c + d e` of molecule `i` at the offset
+    /// `d` Angstrom along its axis (the patch site at `d = r_b/2`).
+    pub fn site_unwrapped(&self, i: usize, d: f64) -> [f64; 3] {
         add_scaled(self.core_unwrapped(i), d, self.orientation(i))
     }
 
@@ -523,12 +524,12 @@ impl MoleculeStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::molecule_testing::{BOX, no2, random};
+    use crate::md::molecule_testing::{BOX, random, rod};
     use crate::system::{dot, norm2};
 
     #[test]
     fn the_rod_carries_the_no2_mass_and_inertia() {
-        let model = no2();
+        let model = rod();
         assert!((model.mass() - 46.0055).abs() < 1e-12);
         let l = 0.25 * 3.727;
         assert!((model.half_length() - l).abs() < 1e-12);
@@ -551,8 +552,8 @@ mod tests {
         for (x, y) in b.iter().zip([BOX + 1.0, 3.0, 6.0]) {
             assert!((x - y).abs() < 1e-12);
         }
-        let anchor = store.anchor_unwrapped(0, 0.1);
-        assert!((anchor[2] - 4.9).abs() < 1e-12, "{anchor:?}");
+        let site = store.site_unwrapped(0, 0.1);
+        assert!((site[2] - 4.9).abs() < 1e-12, "{site:?}");
         assert_eq!(store.orientation(0), [0.0, 0.0, -1.0]);
     }
 
@@ -579,7 +580,7 @@ mod tests {
     #[test]
     fn initial_velocities_obey_the_constraint_at_the_target_temperature() {
         let mut rng = random(11);
-        let mut store = MoleculeStore::new([BOX; 3], vec![no2()]);
+        let mut store = MoleculeStore::new([BOX; 3], vec![rod()]);
         store.insert_random(100, 0, &mut rng);
         store.init_velocities(300.0, &mut rng);
         assert!((store.temperature() - 300.0).abs() < 1e-9);

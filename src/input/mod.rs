@@ -23,7 +23,7 @@ use crate::io::coords::FileFormat;
 use crate::md::SiteModel;
 use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
-use crate::potentials::{ForceField, RodPotential};
+use crate::potentials::{ForceField, PatchyLj};
 use crate::sampling::clusters::correlator::CorrelatorKind;
 use crate::sampling::clusters::states::Cutoffs;
 use crate::sampling::nemd::NemdDrive;
@@ -363,7 +363,7 @@ pub struct SamplingInput {
     pub thermal_conductivity: Option<OrderNInput>,
     /// The full pressure tensor of the rigid rods of box 1, every
     /// `Frequency` time steps, split into its kinetic (beads and COM),
-    /// Lennard-Jones (core), anchor (patch), constraint and molecular
+    /// Lennard-Jones (core), patch (bond), constraint and molecular
     /// virial terms (the `stress_tensor` table, 9 components each, in
     /// Pa): the time series of roadmap tasks 10 and 11 (Green-Kubo).
     /// Molecular dynamics of rigid molecules only.
@@ -394,9 +394,9 @@ fn hundred() -> usize {
     100
 }
 
-/// The bond cut-off of NO2 in Angstrom: `R_c = 0.86 sigma` of the
-/// KickAnchored model, the top of the barrier of the free energy `F(R)`.
-fn no2_bond_cutoff() -> f64 {
+/// The default bond cut-off in Angstrom: `0.86 sigma` of the toy scale
+/// (`sigma` = 3.727 A).
+fn default_bond_cutoff() -> f64 {
     3.20522
 }
 
@@ -416,9 +416,9 @@ pub struct ClustersInput {
     pub frequency: usize,
     /// Two molecules whose cores lie closer than this (Angstrom) are
     /// bonded. At most the largest pair cut-off. Default 3.20522 (0.86
-    /// sigma of NO2, the KickAnchored `R_c`; 0.78 sigma for the toy
-    /// models).
-    #[serde(default = "no2_bond_cutoff")]
+    /// sigma of the toy scale); for the PatchyLJ toys their bond
+    /// criterion, the barrier top `r_top`.
+    #[serde(default = "default_bond_cutoff")]
     pub bond_cutoff: f64,
     /// Rigid molecules: the chemical bond criterion. A pair within
     /// `BondCutoff` is bonded only when its pair energy (Kelvin) lies
@@ -930,8 +930,8 @@ pub struct AvbmcInput {
     pub out_probability: f64,
     /// The radius `R_in` of the bonded region in Angstrom, a core-core
     /// distance: also the bond criterion of the reported dimer fraction.
-    /// Absent: the bond criterion `R_c` of the KickAnchored model (0.86
-    /// sigma for NO2, 0.78 sigma for the toy models).
+    /// Absent: the bond criterion `R_c` of the PatchyLJ potential
+    /// (`BondCutoff`; a `PatchModel`: its barrier top `r_top`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bonded_radius: Option<f64>,
     /// The concentration `kappa` of the von Mises-Fisher bias of the
@@ -941,9 +941,9 @@ pub struct AvbmcInput {
 }
 
 impl AvbmcInput {
-    /// The radius `R_in` in Angstrom with the anchor `potential`:
+    /// The radius `R_in` in Angstrom with the rod `potential`:
     /// `BondedRadius`, or the bond criterion of the model.
-    pub fn bonded_radius(&self, potential: &RodPotential) -> f64 {
+    pub fn bonded_radius(&self, potential: &PatchyLj) -> f64 {
         self.bonded_radius.unwrap_or(potential.bond_cutoff())
     }
 
@@ -987,7 +987,7 @@ pub struct ComponentInput {
     #[serde(default)]
     pub force_field: ForceFieldInput,
     /// Rigid two-bead rods (NVT Monte Carlo or molecular dynamics with
-    /// the KickAnchored potential only): beads `A` and `B` of `Mass/2`
+    /// the PatchyLJ potential only): beads `A` and `B` of `Mass/2`
     /// each, `2 HalfLength` apart. Absent: point particles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sites: Option<SitesInput>,
@@ -999,7 +999,7 @@ impl ComponentInput {
     ///
     /// # Errors
     ///
-    /// The errors of [`ForceFieldInput::to_anchor`] and
+    /// The errors of [`ForceFieldInput::to_rod`] and
     /// [`ForceFieldInput::to_force_field`].
     fn cutoff(&self) -> Result<f64, String> {
         match self.sites {
@@ -1009,17 +1009,15 @@ impl ComponentInput {
     }
 }
 
-/// The two beads of a rigid rod of the KickAnchored model: `A` and `B`,
-/// each of half the `Mass` of the component, `2 HalfLength` apart, held
-/// by RATTLE (`crate::md::rattle`). The Lennard-Jones centre is their
-/// midpoint (the centre of mass), the anchor sits `AnchorOffset` (a
-/// parameter of the potential) from it towards `A`; neither carries mass.
-/// The half length only changes the dynamics (the moment of inertia `m
+/// The two beads of a rigid rod: `A` and `B`, each of half the `Mass` of
+/// the component, `2 HalfLength` apart, held by RATTLE
+/// (`crate::md::rattle`). The Lennard-Jones centre is their midpoint (the
+/// centre of mass); the patch points from it towards `A`. The half length only changes the dynamics (the moment of inertia `m
 /// l^2`), not the equilibrium distribution.
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SitesInput {
-    /// The half rod length `l` in Angstrom (NO2: 0.25 sigma = 0.93175 A).
+    /// The half rod length `l` in Angstrom (the toys: 0.25 sigma = 0.93175 A).
     pub half_length: f64,
 }
 
@@ -1384,13 +1382,13 @@ impl SimulationInput {
 
     /// Check the `Sites` of the components: rigid molecules run NVT
     /// Monte Carlo or NVE and NVT molecular dynamics of a single component
-    /// with the KickAnchored potential, without the parts of the run that move
+    /// with the PatchyLJ potential, without the parts of the run that move
     /// or count point particles only, and restart from the `output.h5` of
     /// a molecular run or, in molecular dynamics, an extended XYZ of its
     /// sites (a PDB holds no bonds or velocities). The moves of rigid
     /// molecules need them. `Sampling.Clusters` reads the cores, so it
     /// runs, its cut-offs checked as for the point particles against the
-    /// cut-off of the anchor potential: the reach of the neighbor list of
+    /// cut-off of the rod potential: the reach of the neighbor list of
     /// the cores.
     fn validate_sites(&self) -> Result<(), String> {
         if !self.has_sites() {
@@ -1412,7 +1410,7 @@ impl SimulationInput {
                 .is_some_and(|c| c.bond_energy.is_some())
             {
                 return Err(
-                    "Error Clusters.BondEnergy !!! Needs rigid molecules (Sites): the criterion reads the KickAnchored pair energy"
+                    "Error Clusters.BondEnergy !!! Needs rigid molecules (Sites): the criterion reads the PatchyLJ pair energy"
                         .to_string(),
                 );
             }
@@ -1447,7 +1445,7 @@ impl SimulationInput {
         } else if sampling.radial.is_some() || sampling.radial_long.is_some() {
             Some("the Radial samplers".to_string())
         } else if self.tail_corrections {
-            Some("TailCorrections (the KickAnchored potential takes its Tail)".to_string())
+            Some("TailCorrections (the PatchyLJ potential takes its Tail)".to_string())
         } else {
             restart.map(|file| {
                 format!("a PDB RestartFile ('{file}' holds no velocities): an output.h5 or an extended XYZ")
@@ -1463,15 +1461,8 @@ impl SimulationInput {
         }
         for comp in &self.components {
             if let Some(sites) = comp.sites {
-                let model = sites.site_model(comp.mass)?;
-                let anchor = comp.force_field.to_rod()?;
-                if anchor.anchor_offset() >= model.half_length() {
-                    return Err(format!(
-                        "Error Sites.HalfLength !!! The AnchorOffset {} A must lie inside the rod, below its HalfLength {} A",
-                        anchor.anchor_offset(),
-                        model.half_length()
-                    ));
-                }
+                sites.site_model(comp.mass)?;
+                comp.force_field.to_rod()?;
             }
         }
         Ok(())
@@ -1899,8 +1890,8 @@ pub struct Molecules {
     pub name: String,
     /// The bead masses and the rod length.
     pub sites: SiteModel,
-    /// The pair potential of the rods (KickAnchored or PatchyLJ).
-    pub potential: RodPotential,
+    /// The pair potential of the rods (PatchyLJ).
+    pub potential: PatchyLj,
 }
 
 /// The settings of a run.

@@ -14,7 +14,7 @@
 //! ```
 //!
 //! - `U_0`: Lennard-Jones of `sigma`, `epsilon` (the core; the tail
-//!   treatment acts on it, as on the centre term of KickAnchored);
+//!   treatment acts on it, [`RodTail`]);
 //! - `U_b`: Lennard-Jones of depth `epsilon_b` with its minimum at the
 //!   bond length `r_b` (`sigma_b = r_b / 2^(1/6)`), plain;
 //! - `B(r) = 1 - S((r - r_b) / w_b)`: 1 inside `r_b`, 0 beyond `r_b +
@@ -44,7 +44,7 @@
 //! orientations take the generalized forces `t_i = -dU/de_i = -U_ci R^`
 //! and `t_j = -dU/de_j = U_cj R^`. With `e = (A - B) / 2l` linear in the
 //! beads, `t` puts `+t / 2l` on bead `A` and `-t / 2l` on bead `B`
-//! (`crate::md::anchor_forces`); the part of `t` along the rod is taken
+//! (`crate::md::rod_forces`); the part of `t` along the rod is taken
 //! up by the constraint.
 //!
 //! **Virial.** The site virial of the pair, `sum_sites x (x) f = R (x)
@@ -65,16 +65,48 @@
 //! controlled-barrier patchy generator
 //! (`models/patchy_lj/toy_patchyLJ_controlled_barrier_D1-10_B1-10.csv`:
 //! `D = 1, 1.5, ... 10`, `B = 1 ... 10`, designed at `k_B T = epsilon`
-//! with the `K` of the KickAnchored toy of the same `D` and its barrier
-//! label `B`), in reduced units scaled by `sigma` and `epsilon`; the bond
-//! criterion of a model is its PMF barrier top `r_top`.
+//! with the tabulated association constant `K` of its well depth label
+//! `D` and the barrier label `B`), in reduced units scaled by `sigma` and
+//! `epsilon`; the bond criterion of a model is its PMF barrier top
+//! `r_top`.
+//!
+//! **Patch site.** For the clusters sampler (the patch contacts and the
+//! snapshots) every rod has a *patch site* on its axis, `c + p e` with `p
+//! = r_b / 2`: the point where the patches of a bond at `r_b` meet.
 //!
 //! Units: lengths in Angstrom, energies in Kelvin, angles in degrees in
 //! the parameters.
 
-use crate::potentials::kick_anchored::{AnchorTail, LJ_MINIMUM, NO2_EPSILON, NO2_SIGMA};
 use crate::system::{dot, norm2};
 use std::sync::OnceLock;
+
+/// The length scale `sigma` of the toys in Angstrom: the NO2 size of
+/// Polat et al. (2024).
+pub const TOY_SIGMA: f64 = 3.727;
+
+/// The energy scale `epsilon / k_B` of the toys in Kelvin: the NO2 well
+/// depth of Polat et al. (2024), the design temperature of the toys.
+pub const TOY_EPSILON: f64 = 262.17;
+
+/// `2^(1/6)`: the LJ minimum in units of `sigma`.
+pub const LJ_MINIMUM: f64 = 1.122_462_048_309_373;
+
+crate::input::input_enum! {
+    /// The treatment of the Lennard-Jones tail of the core at the cut-off
+    /// `r_c` (the input's `ForceField.Tail`).
+    #[derive(Default)]
+    pub enum RodTail {
+        /// Cut at `r_c`: the energy jumps there.
+        Truncated = "Truncated",
+        /// Shifted by `u_LJ(r_c)`: the energy is continuous, the force
+        /// jumps.
+        Shifted = "Shifted",
+        /// Shifted by `u_LJ(r_c) + (R - r_c) u_LJ'(r_c)`: energy and force
+        /// are continuous at `r_c`.
+        #[default]
+        ShiftedForce = "ShiftedForce",
+    }
+}
 
 /// The 190 toy models of the controlled-barrier patchy generator.
 const PATCHY_MODELS_CSV: &str =
@@ -101,7 +133,7 @@ fn smootherstep(x: f64) -> (f64, f64) {
 /// (`sigma = epsilon = 1`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PatchyModel {
-    /// The well depth label `D` (`K` as the KickAnchored toy of this `D`).
+    /// The well depth label `D` (it sets the design `K`).
     pub depth: f64,
     /// The barrier label `B`.
     pub barrier: f64,
@@ -245,7 +277,7 @@ impl PatchyModel {
             patch_width: self.patch_width,
             bond_cutoff: self.barrier_top.0,
             cutoff: 2.5,
-            tail: AnchorTail::ShiftedForce,
+            tail: RodTail::ShiftedForce,
         }
     }
 }
@@ -273,7 +305,7 @@ pub struct PatchyLjParams {
     /// The cut-off `r_c` of the centre distance.
     pub cutoff: f64,
     /// The tail treatment of the core at the cut-off.
-    pub tail: AnchorTail,
+    pub tail: RodTail,
 }
 
 impl PatchyLjParams {
@@ -286,14 +318,14 @@ impl PatchyLjParams {
         Ok(PatchyModel::toy(depth, barrier)?.params())
     }
 
-    /// The toy `D`, `B` with the NO2 `sigma` and `epsilon` (Angstrom and
-    /// Kelvin; the design temperature is `epsilon / k_B` = 262.17 K).
+    /// The toy `D`, `B` with [`TOY_SIGMA`] and [`TOY_EPSILON`] (Angstrom
+    /// and Kelvin; the design temperature is `epsilon / k_B` = 262.17 K).
     ///
     /// # Errors
     ///
     /// No such tabulated model.
     pub fn toy(depth: f64, barrier: f64) -> Result<PatchyLjParams, String> {
-        Ok(PatchyLjParams::toy_reduced(depth, barrier)?.scaled(NO2_SIGMA, NO2_EPSILON))
+        Ok(PatchyLjParams::toy_reduced(depth, barrier)?.scaled(TOY_SIGMA, TOY_EPSILON))
     }
 
     /// Every length times `length`, every energy times `energy` (the
@@ -357,7 +389,7 @@ pub struct PatchyLj {
     /// `4 epsilon_b sigma_b^12` and `4 epsilon_b sigma_b^6` of the bond.
     b12: f64,
     b6: f64,
-    /// The tail of the core (as in KickAnchored).
+    /// The tail of the core.
     energy_shift: f64,
     force_shift: f64,
     rb: f64,
@@ -436,10 +468,10 @@ impl PatchyLj {
             inv_dc: 1.0 / (c_in - c_out),
         };
         let (u_rc, du_rc) = kernel.core_plain(p.cutoff);
-        if p.tail != AnchorTail::Truncated {
+        if p.tail != RodTail::Truncated {
             kernel.energy_shift = u_rc;
         }
-        if p.tail == AnchorTail::ShiftedForce {
+        if p.tail == RodTail::ShiftedForce {
             kernel.force_shift = du_rc;
         }
         Ok(kernel)
@@ -470,7 +502,7 @@ impl PatchyLj {
     }
 
     /// The tail treatment.
-    pub fn tail(&self) -> AnchorTail {
+    pub fn tail(&self) -> RodTail {
         self.params.tail
     }
 
@@ -630,11 +662,79 @@ impl PatchyLj {
         });
         out
     }
+
+    /// The input name of the potential.
+    pub fn name(&self) -> &'static str {
+        "PatchyLJ"
+    }
+
+    /// The patch-site offset `p = r_b / 2` in Angstrom (see the module
+    /// documentation).
+    pub fn patch_offset(&self) -> f64 {
+        0.5 * self.params.bond_distance
+    }
+
+    /// The energy and the generalized forces of the pair: the total force
+    /// `f` on centre `i` (`-f` on centre `j`) and the generalized forces
+    /// `t_i = -dU/de_i`, `t_j = -dU/de_j` on the orientations, Kelvin and
+    /// Kelvin/Angstrom. The beads of rod `i` (length `L`) take `f/2 +
+    /// t_i/L` (`A`) and `f/2 - t_i/L` (`B`).
+    pub fn generalized_forces(&self, r: [f64; 3], e_i: [f64; 3], e_j: [f64; 3]) -> GeneralizedPair {
+        let p = self.pair(r, e_i, e_j);
+        GeneralizedPair {
+            upot: p.upot,
+            f: std::array::from_fn(|q| p.u_r_over_r * r[q] + p.f_patch[q]),
+            t_i: p.t_i,
+            t_j: p.t_j,
+        }
+    }
+}
+
+/// The energy and generalized forces of one pair of rods (see
+/// [`PatchyLj::generalized_forces`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GeneralizedPair {
+    /// The pair energy in Kelvin.
+    pub upot: f64,
+    /// The force on centre `i` in Kelvin/Angstrom.
+    pub f: [f64; 3],
+    /// `-dU/de_i` in Kelvin.
+    pub t_i: [f64; 3],
+    /// `-dU/de_j` in Kelvin.
+    pub t_j: [f64; 3],
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The generalized forces are the gradients of the energy with
+    /// respect to the centre displacement and the orientations.
+    #[test]
+    fn the_generalized_forces_are_gradients() {
+        let model = PatchyLj::toy(4.0, 3.0).unwrap();
+        let s = model.sigma();
+        let r = [0.84 * s, 0.05 * s, -0.03 * s];
+        let n = r.map(|x| x / norm2(r).sqrt());
+        // Tilted into the patch switch, where the orientations feel the pair.
+        let e_i = unit([n[0], n[1] + 0.45, n[2] + 0.1]);
+        let e_j = unit([-n[0] + 0.07, -n[1] - 0.1, -n[2] + 0.4]);
+        let g = model.generalized_forces(r, e_i, e_j);
+        assert!(norm2(g.t_i) > 0.0, "the orientations feel the pair");
+        let h = 1e-6 * s;
+        for axis in 0..3 {
+            let at = |which: usize, step: f64| {
+                let mut v = [r, e_i, e_j];
+                v[which][axis] += step;
+                model.energy(v[0], v[1], v[2])
+            };
+            let grad = |which| (at(which, h) - at(which, -h)) / (2.0 * h);
+            let scale = 1e-5 * (1.0 + g.upot.abs()) / s;
+            assert!((g.f[axis] - grad(0)).abs() < scale);
+            assert!((g.t_i[axis] + grad(1)).abs() < scale * s);
+            assert!((g.t_j[axis] + grad(2)).abs() < scale * s);
+        }
+    }
 
     fn unit(v: [f64; 3]) -> [f64; 3] {
         let n = norm2(v).sqrt();
@@ -663,7 +763,7 @@ mod tests {
     #[test]
     fn facing_patches_inside_the_bond_length_feel_the_bond_alone() {
         let k = PatchyLj::new(PatchyLjParams {
-            tail: AnchorTail::Truncated,
+            tail: RodTail::Truncated,
             ..PatchyLjParams::toy_reduced(4.0, 3.0).unwrap()
         })
         .unwrap();
@@ -815,7 +915,7 @@ mod tests {
         for (depth, barrier) in [(4.0, 3.0), (1.0, 10.0), (10.0, 1.0)] {
             let m = PatchyModel::toy(depth, barrier).unwrap();
             let k = PatchyLj::new(PatchyLjParams {
-                tail: AnchorTail::Truncated,
+                tail: RodTail::Truncated,
                 cutoff: 50.0,
                 ..m.params()
             })

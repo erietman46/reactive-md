@@ -1,22 +1,20 @@
 //! The force pass against its definitions: a brute-force double loop
-//! over the Cartesian sites, finite differences of the energy for the
-//! forces and for the virials. Then the dynamics it drives: the energy
-//! and the momentum of NVE RATTLE runs of the example's state, and the
-//! temperatures of an NVT run.
+//! over the pairs, finite differences of the energy for the forces and
+//! for the virials. Then the dynamics it drives: the energy and the
+//! momentum of NVE RATTLE runs, and the temperatures of an NVT run.
 
-use super::super::molecule_testing::{no2, no2_fluid, patchy_fluid, random};
+use super::super::molecule_testing::{patchy_fluid, random, rod, rod_fluid};
 use super::*;
 use crate::system::displacement;
 
 /// The energy, bead forces and virials of every pair by their
 /// definitions, from the Cartesian centres (their own minimum image),
-/// the anchors `c + d e` and the kernel of `forces`: `W_mol = sum R ⊗
-/// F_j`, `W_LJ = -sum R ⊗ f_c`, `W_anchor = -sum s ⊗ f_a` and `W_site`
-/// the sum of the site virials of the kernel; the virtual-site forces
-/// spread onto the beads with the weights `(1 +- d/l)/2`.
-fn brute_force(store: &MoleculeStore, forces: &AnchorForces) -> (f64, SiteForces, Virials) {
-    let kernel = forces.kernel().kick_anchored().unwrap();
-    let d = kernel.anchor_offset();
+/// the orientations and the kernel of `forces`: `W_mol = sum R ⊗ (-f)`,
+/// `W_LJ = -sum R ⊗ f_core`, `W_patch = sum [R ⊗ (-f_patch) +
+/// e_i ⊗ t_i + e_j ⊗ t_j]` and `W_site` their sum; the forces on the
+/// beads `f/2 +- t/2l`.
+fn brute_force(store: &MoleculeStore, forces: &RodForces) -> (f64, SiteForces, Virials) {
+    let kernel = forces.kernel();
     let n = store.len();
     let mut beads = SiteForces::default();
     beads.reset(n);
@@ -32,24 +30,30 @@ fn brute_force(store: &MoleculeStore, forces: &AnchorForces) -> (f64, SiteForces
                 continue;
             }
             let (e_i, e_j) = (store.orientation(i), store.orientation(j));
-            let s = add_scaled(add_scaled(r, d, e_j), -d, e_i);
-            let pair = kernel.forces_virial_energy_sites(r, s);
-            energy += pair.upot;
-            for (m, sign) in [(i, 1.0), (j, -1.0)] {
-                let lambda_a = 0.5 * (1.0 + d / store.model(m).half_length());
-                let (f_a, f_b) = spread_onto_beads(pair.f_core, pair.f_patch, lambda_a);
-                beads.a[m] = add_scaled(beads.a[m], sign, f_a);
-                beads.b[m] = add_scaled(beads.b[m], sign, f_b);
+            let g = kernel.generalized_forces(r, e_i, e_j);
+            energy += g.upot;
+            for (m, sign, t) in [(i, 1.0, g.t_i), (j, -1.0, g.t_j.map(|x| -x))] {
+                let inv = 1.0 / store.model(m).rod_length;
+                let half = g.f.map(|x| 0.5 * x);
+                beads.a[m] = add_scaled(beads.a[m], sign, add_scaled(half, inv, t));
+                beads.b[m] = add_scaled(beads.b[m], sign, add_scaled(half, -inv, t));
             }
-            let on_j = add_scaled(pair.f_core, 1.0, pair.f_patch).map(|f| -f);
-            add_outer(&mut virials.molecular, r, on_j);
-            add_outer(&mut virials.lennard_jones, r, pair.f_core.map(|f| -f));
-            add_outer(&mut virials.anchor, s, pair.f_patch.map(|f| -f));
-            for (row, pair_row) in virials.site.iter_mut().zip(pair.virial) {
-                *row = add_scaled(*row, 1.0, pair_row);
+            let u_r_over_r = kernel.pair(r, e_i, e_j).u_r_over_r;
+            let f_core = r.map(|x| u_r_over_r * x);
+            let f_patch = add_scaled(g.f, -1.0, f_core);
+            add_outer(&mut virials.molecular, r, g.f.map(|f| -f));
+            add_outer(&mut virials.lennard_jones, r, f_core.map(|f| -f));
+            let mut patch = Tensor::default();
+            add_outer(&mut patch, r, f_patch.map(|f| -f));
+            add_outer(&mut patch, e_i, g.t_i);
+            add_outer(&mut patch, e_j, g.t_j);
+            for (row, p) in virials.patch.iter_mut().zip(patch) {
+                *row = add_scaled(*row, 1.0, p);
             }
         }
     }
+    virials.site =
+        std::array::from_fn(|a| add_scaled(virials.lennard_jones[a], 1.0, virials.patch[a]));
     (energy, beads, virials)
 }
 
@@ -75,7 +79,7 @@ fn tensor_difference(a: &Tensor, b: &Tensor) -> (f64, f64) {
 /// Assert that the force pass of `store` (forces filled by `forces`)
 /// is the brute force of its pairs.
 #[track_caller]
-fn assert_brute_force(store: &MoleculeStore, forces: &AnchorForces, energy: f64) {
+fn assert_brute_force(store: &MoleculeStore, forces: &RodForces, energy: f64) {
     let (brute_energy, brute, brute_virials) = brute_force(store, forces);
     assert!(
         (energy - brute_energy).abs() < 1e-9 * brute_energy.abs(),
@@ -91,32 +95,32 @@ fn assert_brute_force(store: &MoleculeStore, forces: &AnchorForces, energy: f64)
         (&virials.molecular, &brute_virials.molecular),
         (&virials.site, &brute_virials.site),
         (&virials.lennard_jones, &brute_virials.lennard_jones),
-        (&virials.anchor, &brute_virials.anchor),
+        (&virials.patch, &brute_virials.patch),
     ] {
         let (diff, scale) = tensor_difference(brute, pass);
-        assert!(diff < 1e-9 * scale, "virial off by {diff} of {scale}");
+        assert!(diff <= 1e-9 * scale, "virial off by {diff} of {scale}");
     }
     // The pass over all pairs is the reference of the running values.
     let (full_energy, full_virials) = forces.full_scan(store);
     assert!((full_energy - brute_energy).abs() < 1e-9 * brute_energy.abs());
     let (diff, scale) = tensor_difference(&brute_virials.molecular, &full_virials.molecular);
     assert!(diff < 1e-9 * scale, "{diff} of {scale}");
-    // The site virial is the LJ (core) plus the anchor (patch) virial.
+    // The site virial is the LJ (core) plus the patch virial.
     let sum: Tensor =
-        std::array::from_fn(|a| add_scaled(virials.lennard_jones[a], 1.0, virials.anchor[a]));
+        std::array::from_fn(|a| add_scaled(virials.lennard_jones[a], 1.0, virials.patch[a]));
     let (diff, scale) = tensor_difference(&virials.site, &sum);
     assert!(
         diff < 1e-9 * scale,
-        "W_site - W_LJ - W_anchor: {diff} of {scale}"
+        "W_site - W_LJ - W_patch: {diff} of {scale}"
     );
 }
 
 #[test]
 fn the_list_pass_is_the_brute_force_of_its_pairs_along_a_trajectory() {
-    // 256 NO2 at rho* = 0.4, 300 K, the example's state: the list built
+    // 256 rods at rho* = 0.4, 300 K, the example's state: the list built
     // at the start, kept while the cores drift, rebuilt once they may
     // have left the skin.
-    let (mut store, mut forces) = no2_fluid(256, 0.4, 300.0, 3);
+    let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 3);
     assert!(forces.list.valid, "a box of 32 A takes the list");
     let energy = store.compute_site_forces(&mut forces.force_field());
     assert_brute_force(&store, &forces, energy);
@@ -134,9 +138,9 @@ fn the_list_pass_is_the_brute_force_of_its_pairs_along_a_trajectory() {
 fn pairs_across_the_box_faces_take_the_minimum_image_of_their_cores() {
     // Molecules in the corners and on the faces of a 20 A box, a bead
     // outside it: every pair meets across one, two or three faces, some
-    // with the anchors inside the bond reach.
-    let mut store = MoleculeStore::new([20.0; 3], vec![no2()]);
-    let a = no2().rod_length;
+    // with the patch sites inside the bond reach.
+    let mut store = MoleculeStore::new([20.0; 3], vec![rod()]);
+    let a = rod().rod_length;
     for (core, n) in [
         ([0.3, 0.2, 0.1], [-1.0, 0.0, 0.0]),
         ([19.6, 19.9, 19.8], [1.0, 0.0, 0.0]),
@@ -150,7 +154,7 @@ fn pairs_across_the_box_faces_take_the_minimum_image_of_their_cores() {
         store.push(core, n.map(|x| a * x), 0);
     }
     for skin in [2.0, 0.5] {
-        let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), skin);
+        let mut forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), skin);
         let energy = store.compute_site_forces(&mut forces.force_field());
         assert!(energy.abs() > 1.0, "the pairs interact: {energy}");
         assert_brute_force(&store, &forces, energy);
@@ -161,35 +165,30 @@ fn pairs_across_the_box_faces_take_the_minimum_image_of_their_cores() {
 /// `bonds` (taken as given, not normalised) in a box of edges `length`,
 /// from a pass over all pairs.
 fn energy_of(length: [f64; 3], cores: &[[f64; 3]], bonds: &[[f64; 3]]) -> f64 {
-    energy_under(
-        &RodPotential::from(KickAnchored::no2_baseline()),
-        length,
-        cores,
-        bonds,
-    )
+    energy_under(&PatchyLj::toy(4.0, 3.0).unwrap(), length, cores, bonds)
 }
 
 /// [`energy_of`] under the pair potential `kernel`.
 fn energy_under(
-    kernel: &RodPotential,
+    kernel: &PatchyLj,
     length: [f64; 3],
     cores: &[[f64; 3]],
     bonds: &[[f64; 3]],
 ) -> f64 {
-    let mut store = MoleculeStore::new(length, vec![no2()]);
+    let mut store = MoleculeStore::new(length, vec![rod()]);
     for (&core, &bond) in cores.iter().zip(bonds) {
         store.push(core, bond, 0);
     }
-    AnchorForces::new(*kernel, 2.0).full_scan(&store).0
+    RodForces::new(*kernel, 2.0).full_scan(&store).0
 }
 
 #[test]
 fn the_bead_forces_are_minus_the_gradient_of_the_energy() {
     // Central differences of the total energy in every Cartesian
     // direction of both beads of a few molecules (a bead moves alone:
-    // the centre by half of it, the rod vector by all of it), 128 NO2 at
+    // the centre by half of it, the rod vector by all of it), 128 rods at
     // rho* = 0.4 after a few steps.
-    let (mut store, mut forces) = no2_fluid(128, 0.4, 300.0, 5);
+    let (mut store, mut forces) = rod_fluid(128, 0.4, 300.0, 5);
     for _ in 0..20 {
         store.rattle_step(1.0, &mut forces.force_field());
     }
@@ -227,8 +226,8 @@ fn the_virials_are_minus_the_strain_derivatives_of_the_energy() {
     // Stretch the box and the centres (= COMs) along one axis by `1 + e`:
     // the rod vectors fixed, `-dU/de` is the diagonal of the molecular
     // virial; the rod vectors stretched too (every bead moves
-    // affinely), of the site virial `W_LJ + W_anchor`.
-    let (mut store, mut forces) = no2_fluid(128, 0.4, 300.0, 9);
+    // affinely), of the site virial `W_LJ + W_patch`.
+    let (mut store, mut forces) = rod_fluid(128, 0.4, 300.0, 9);
     for _ in 0..20 {
         store.rattle_step(1.0, &mut forces.force_field());
     }
@@ -274,8 +273,8 @@ fn the_virials_are_minus_the_strain_derivatives_of_the_energy() {
 fn a_box_too_small_for_the_list_takes_every_pair() {
     // 20 A is below the 2 (r_c + skin) of a 2 A skin: the pass falls
     // back to all pairs and still matches the brute force.
-    let (mut store, mut forces) = no2_fluid(60, 0.4, 300.0, 11);
-    assert!(store.length()[0] < 2.0 * (KickAnchored::no2_baseline().cutoff() + 2.0));
+    let (mut store, mut forces) = rod_fluid(60, 0.4, 300.0, 11);
+    assert!(store.length()[0] < 2.0 * (PatchyLj::toy(4.0, 3.0).unwrap().cutoff() + 2.0));
     let energy = store.compute_site_forces(&mut forces.force_field());
     assert!(!forces.list.valid);
     assert_brute_force(&store, &forces, energy);
@@ -302,11 +301,11 @@ fn slope(y: &[f64]) -> f64 {
     sxy / sxx
 }
 
-/// The example's state: 256 NO2 at rho* = 0.4 brought to 300 K by 0.5
+/// The example's state: 256 rods at rho* = 0.4 brought to 300 K by 0.5
 /// ps of SVR dynamics (0.5 fs steps, time constant 50 fs), with the
 /// forces of its positions.
-fn equilibrated_no2() -> (MoleculeStore, AnchorForces) {
-    let (mut store, mut forces) = no2_fluid(256, 0.4, 300.0, 21);
+fn equilibrated_rods() -> (MoleculeStore, RodForces) {
+    let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 21);
     let mut rng = random(22);
     for _ in 0..1000 {
         store.rattle_step(0.5, &mut forces.force_field());
@@ -320,7 +319,7 @@ fn nve_runs_of_the_example_conserve_energy_and_momentum() {
     // 2 ps of NVE from the same state at three time steps: the energy
     // per molecule scatters by O(dt^2) without a drift beyond that
     // scatter, and the momentum stays zero.
-    let (start, start_forces) = equilibrated_no2();
+    let (start, start_forces) = equilibrated_rods();
     let n = start.len() as f64;
     let mut spreads = Vec::new();
     for dt in [0.25, 0.5, 1.0] {
@@ -358,9 +357,9 @@ fn nvt_dynamics_brings_the_temperature_to_the_target() {
     // steps, time constant 50 fs): over the second picosecond the
     // temperature of all 5N - 3 degrees of freedom averages to the
     // target. The translations and the rotations share it only over
-    // tens of picoseconds (the rods are nearly spheres, d = 0.03 sigma:
-    // only the anchor term turns them), see the ignored test below.
-    let (mut store, mut forces) = equilibrated_no2();
+    // tens of picoseconds (the rods are nearly spheres:
+    // only the patch term turns them), see the ignored test below.
+    let (mut store, mut forces) = equilibrated_rods();
     let mut rng = random(23);
     let target = 450.0;
     let (mut total, mut translational, mut rotational) = (Vec::new(), Vec::new(), Vec::new());
@@ -388,7 +387,7 @@ fn translations_and_rotations_share_the_temperature_after_tens_of_picoseconds() 
     // The example's state at 450 K: 50 ps of NVT to let the rotations
     // catch up (they start some 100 K below the translations), then
     // 100 ps over which both average to the target.
-    let (mut store, mut forces) = equilibrated_no2();
+    let (mut store, mut forces) = equilibrated_rods();
     let mut rng = random(23);
     let target = 450.0;
     let (mut translational, mut rotational) = (Vec::new(), Vec::new());
@@ -410,7 +409,7 @@ fn translations_and_rotations_share_the_temperature_after_tens_of_picoseconds() 
 /// 128 rods at rho* = 0.4 under the PatchyLJ toy D = 4, B = 3 after a
 /// few steps at its temperature (kT = epsilon): the first state from
 /// the seeds `seed, seed + 1, ...` with a bonded pair.
-fn patchy_state(seed: u32) -> (MoleculeStore, AnchorForces) {
+fn patchy_state(seed: u32) -> (MoleculeStore, RodForces) {
     for seed in seed..seed + 50 {
         let (mut store, mut forces) = patchy_fluid(4.0, 3.0, 128, 0.4, 262.17, seed);
         for _ in 0..40 {
@@ -425,11 +424,11 @@ fn patchy_state(seed: u32) -> (MoleculeStore, AnchorForces) {
 }
 
 /// The pairs of `store` with a positive bond weight under `forces`.
-fn patchy_bonds(store: &MoleculeStore, forces: &AnchorForces) -> usize {
+fn patchy_bonds(store: &MoleculeStore, forces: &RodForces) -> usize {
     let mut bonds = 0;
     for i in 0..store.len() {
         for j in i + 1..store.len() {
-            if forces.pair_bond_weight(store, i, j).unwrap_or(0.0) > 0.0 {
+            if forces.pair_bond_weight(store, i, j) > 0.0 {
                 bonds += 1;
             }
         }
@@ -448,7 +447,7 @@ fn patchy_lj_bead_forces_are_minus_the_gradient_of_the_energy() {
     let mut checked_molecules: Vec<usize> = vec![0, 63, 127];
     for i in 0..store.len() {
         for j in 0..store.len() {
-            if i != j && forces.pair_bond_weight(&store, i, j).unwrap_or(0.0) > 0.0 {
+            if i != j && forces.pair_bond_weight(&store, i, j) > 0.0 {
                 checked_molecules.push(i);
             }
         }
@@ -524,7 +523,7 @@ fn patchy_lj_virials_are_minus_the_strain_derivatives_of_the_energy() {
     }
     // The site virial is the core plus the patch virial, and symmetric.
     let sum: Tensor =
-        std::array::from_fn(|a| add_scaled(virials.lennard_jones[a], 1.0, virials.anchor[a]));
+        std::array::from_fn(|a| add_scaled(virials.lennard_jones[a], 1.0, virials.patch[a]));
     let (diff, scale) = tensor_difference(&virials.site, &sum);
     assert!(diff < 1e-9 * scale, "{diff} of {scale}");
 }
@@ -552,10 +551,10 @@ fn patchy_lj_list_pass_is_the_pass_over_all_pairs() {
         (&virials.molecular, &full.molecular),
         (&virials.site, &full.site),
         (&virials.lennard_jones, &full.lennard_jones),
-        (&virials.anchor, &full.anchor),
+        (&virials.patch, &full.patch),
     ] {
         let (diff, scale) = tensor_difference(all, pass);
-        assert!(diff < 1e-9 * scale, "virial off by {diff} of {scale}");
+        assert!(diff <= 1e-9 * scale, "virial off by {diff} of {scale}");
     }
 }
 

@@ -4,17 +4,12 @@
 //! close together. Rigid molecules only, read through
 //! [`ClusterSites::patch_pair`].
 //!
-//! Every bond of box 1 is classed by its anchor distance `s` with the
-//! on-axis double well of the KickAnchored potential ([`Contact`]): below
-//! `R_c - 2d` (the bond criterion, on axis) the anchors sit in the bonded
-//! basin (a chemical bond); between `R_c - 2d` and `s_c = 2^(1/6) sigma -
-//! 2d` the bond correction acts but the anchors are outside the barrier;
-//! beyond, the pair is plain Lennard-Jones. A PatchyLJ bond is classed by
-//! its bond weight `phi = g_i g_j B(r)` instead: chemical for `phi >=
-//! 1/2` (the patches face each other within the bond range), outer for
-//! `0 < phi < 1/2` (the bond term acts in part), apart for `phi = 0`
-//! (plain Lennard-Jones); its `s` is the distance of the patch sites half
-//! a bond length out on the axes, 0 for facing patches at `r_b`. A trimer is then a
+//! Every bond of box 1 is classed by its PatchyLJ bond weight `phi = g_i
+//! g_j B(r)` ([`Contact`]): chemical for `phi >= 1/2` (the patches face
+//! each other within the bond range), outer for `0 < phi < 1/2` (the
+//! bond term acts in part), apart for `phi = 0` (plain Lennard-Jones).
+//! Its patch distance `s` is the distance of the patch sites half a bond
+//! length out on the axes, 0 for facing patches at `r_b`. A trimer is then a
 //! doubly bonded unit when two of its bonds are chemical, and a dimer
 //! with a third molecule merely inside the cut-off when one is. The
 //! sampler writes, over the stage:
@@ -33,7 +28,7 @@
 use super::graph::BondGraph;
 use super::sites::ClusterSites;
 use crate::io::table::Table;
-use crate::potentials::RodPotential;
+use crate::potentials::PatchyLj;
 use std::fmt::Write;
 
 /// The patch distance and the pair energy of two molecules.
@@ -43,22 +38,19 @@ pub struct PatchPair {
     pub s: f64,
     /// The pair energy in Kelvin.
     pub energy: f64,
-    /// The PatchyLJ bond weight `phi` in `[0, 1]`; `None` for
-    /// KickAnchored.
-    pub weight: Option<f64>,
+    /// The PatchyLJ bond weight `phi` in `[0, 1]`.
+    pub weight: f64,
 }
 
-/// What the anchors of a bond do, by the on-axis double well of the
-/// KickAnchored potential.
+/// What the patches of a bond do, by its bond weight `phi`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contact {
-    /// `s < R_c - 2d`: the anchors inside the bonded basin, a chemical
-    /// bond.
+    /// `phi >= 1/2`: the patches face each other within the bond range,
+    /// a chemical bond.
     Chemical,
-    /// `R_c - 2d <= s < s_c`: the bond correction acts, the anchors are
-    /// beyond the bond criterion.
+    /// `0 < phi < 1/2`: the bond term acts in part.
     Outer,
-    /// `s >= s_c`: plain Lennard-Jones, the anchors apart.
+    /// `phi = 0`: plain Lennard-Jones, the patches apart.
     Apart,
 }
 
@@ -84,15 +76,10 @@ impl Contact {
 /// the rod potential.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactSpec {
-    /// Class by the bond weight (PatchyLJ) rather than by `s`.
-    pub by_weight: bool,
-    /// `R_c - 2d` in Angstrom: the facing anchors of a pair at the bond
-    /// criterion `R_c` (`BondCutoff`).
-    pub depth_switch_end: f64,
-    /// `s_c` in Angstrom.
+    /// The bond reach `r_b + w_b` in Angstrom.
     pub patch_reach: f64,
-    /// The top of the `s` histogram in Angstrom: `BondCutoff + 2d`, the
-    /// largest anchor distance of a bond.
+    /// The top of the `s` histogram in Angstrom: `BondCutoff + 2p`, the
+    /// largest patch distance of a bond (`p` the patch offset).
     pub max_patch_distance: f64,
     /// The range of the energy histogram in Kelvin: from 5% below the
     /// bonded minimum to a quarter of its depth above zero; the end bins
@@ -103,50 +90,27 @@ pub struct ContactSpec {
 impl ContactSpec {
     /// The classes and ranges of `potential` for bonds shorter than
     /// `bond_cutoff` Angstrom.
-    pub fn of(potential: &RodPotential, bond_cutoff: f64) -> ContactSpec {
+    pub fn of(potential: &PatchyLj, bond_cutoff: f64) -> ContactSpec {
         let minimum = potential.bond_minimum();
-        let p = potential.patch_offset();
-        match potential {
-            RodPotential::KickAnchored(anchor) => ContactSpec {
-                by_weight: false,
-                depth_switch_end: bond_cutoff - 2.0 * p,
-                patch_reach: anchor.anchor_reach(),
-                max_patch_distance: bond_cutoff + 2.0 * p,
-                energy_range: (1.05 * minimum, -0.25 * minimum),
-            },
-            RodPotential::PatchyLj(patchy) => ContactSpec {
-                by_weight: true,
-                depth_switch_end: 0.0,
-                patch_reach: patchy.bond_reach(),
-                max_patch_distance: bond_cutoff + 2.0 * p,
-                energy_range: (1.05 * minimum, -0.25 * minimum),
-            },
+        ContactSpec {
+            patch_reach: potential.bond_reach(),
+            max_patch_distance: bond_cutoff + 2.0 * potential.patch_offset(),
+            energy_range: (1.05 * minimum, -0.25 * minimum),
         }
     }
 
-    /// The class of the bond `pair`: by its bond weight or by its patch
-    /// distance.
+    /// The class of the bond `pair`, by its bond weight.
     pub fn classify(&self, pair: &PatchPair) -> Contact {
-        match pair.weight {
-            Some(w) if self.by_weight => {
-                if w >= 0.5 {
-                    Contact::Chemical
-                } else if w > 0.0 {
-                    Contact::Outer
-                } else {
-                    Contact::Apart
-                }
-            }
-            _ => self.contact(pair.s),
-        }
+        Contact::of_weight(pair.weight)
     }
+}
 
-    /// The class of a bond whose patches are `s` Angstrom apart (by the
-    /// KickAnchored anchor distance).
-    pub fn contact(&self, s: f64) -> Contact {
-        if s < self.depth_switch_end {
+impl Contact {
+    /// The class of the bond weight `phi`.
+    pub fn of_weight(phi: f64) -> Contact {
+        if phi >= 0.5 {
             Contact::Chemical
-        } else if s < self.patch_reach {
+        } else if phi > 0.0 {
             Contact::Outer
         } else {
             Contact::Apart
@@ -467,9 +431,9 @@ impl PatchContacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::molecule_testing::{no2, no2_fluid};
-    use crate::md::{AnchorForces, MoleculeStore};
-    use crate::potentials::KickAnchored;
+    use crate::md::molecule_testing::{rod, rod_fluid};
+    use crate::md::{MoleculeStore, RodForces};
+    use crate::potentials::PatchyLj;
     use crate::sampling::clusters::sites::MoleculeCores;
     use crate::sampling::clusters::states::Cutoffs;
     use crate::system::norm2;
@@ -477,13 +441,14 @@ mod tests {
     /// The edge of the test box in Angstrom.
     const BOX: f64 = 32.0;
 
-    /// A bond cut-off near the NO2 R_c (0.70 sigma here; the model R_c is 0.86 sigma).
-    const RC: f64 = 2.6089;
+    /// The bond cut-off: the bond criterion of the toy D = 4, B = 3, its
+    /// barrier top 0.9475 sigma.
+    const RC: f64 = 3.531_332_5;
 
     /// The contacts of `store` sampled once with the bond cut-off
     /// `cutoff`, keeping up to 5 snapshots.
     fn sampled(store: &mut MoleculeStore, cutoff: f64) -> PatchContacts {
-        let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
+        let mut forces = RodForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
         store.compute_site_forces(&mut forces.force_field());
         let spec = ContactSpec::of(forces.kernel(), cutoff);
         let mut contacts = PatchContacts::new(spec, 4, 50, 5);
@@ -515,32 +480,33 @@ mod tests {
     }
 
     #[test]
-    fn the_classes_follow_the_switches_of_the_potential() {
-        let spec = ContactSpec::of(&KickAnchored::no2_baseline().into(), RC);
-        let (z_hi, reach) = (spec.depth_switch_end, spec.patch_reach);
-        assert_eq!(spec.contact(0.0), Contact::Chemical);
-        assert_eq!(spec.contact(z_hi.next_down()), Contact::Chemical);
-        assert_eq!(spec.contact(z_hi), Contact::Outer);
-        assert_eq!(spec.contact(reach), Contact::Apart);
-        let top = RC + 2.0 * KickAnchored::no2_baseline().anchor_offset();
+    fn the_classes_follow_the_bond_weight() {
+        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+        let spec = ContactSpec::of(&kernel, RC);
+        assert_eq!(Contact::of_weight(1.0), Contact::Chemical);
+        assert_eq!(Contact::of_weight(0.5), Contact::Chemical);
+        assert_eq!(Contact::of_weight(0.5_f64.next_down()), Contact::Outer);
+        assert_eq!(Contact::of_weight(1e-12), Contact::Outer);
+        assert_eq!(Contact::of_weight(0.0), Contact::Apart);
+        assert_eq!(spec.patch_reach, kernel.bond_reach());
+        let top = RC + kernel.params().bond_distance;
         assert!((spec.max_patch_distance - top).abs() < 1e-12);
+        assert!(spec.energy_range.0 < kernel.bond_minimum());
     }
 
     #[test]
     fn a_third_molecule_without_patch_contact_is_a_false_positive_trimer() {
-        let a = no2().rod_length;
-        let d = KickAnchored::no2_baseline().anchor_offset();
-        let r = 2.41;
-        let mut store = MoleculeStore::new([BOX; 3], vec![no2()]);
-        // A chemical dimer, the anchors facing along x at the bond
-        // minimum `R = r_b` (U = U_axis(R) = -delta).
+        let a = rod().rod_length;
+        let r = PatchyLj::toy(4.0, 3.0).unwrap().params().bond_distance;
+        let mut store = MoleculeStore::new([BOX; 3], vec![rod()]);
+        // A chemical dimer, the patches facing along x at the bond length
+        // `r_b` (U = U_b(r_b) = -epsilon_b).
         store.push([5.0, 5.0, 5.0], [a, 0.0, 0.0], 0);
         store.push([5.0 + r, 5.0, 5.0], [-a, 0.0, 0.0], 0);
-        // A third molecule within the cut-off of both centres, its anchor
-        // turned away: a radial trimer of one chemical bond and two
-        // outer contacts (the anchors beyond `R_c - 2d`, but
-        // within the reach `s_c` of the bond correction).
-        store.push([5.0 + r / 2.0, 7.3, 5.0], [0.0, a, 0.0], 0);
+        // A third molecule within the cut-off of both centres, its patch
+        // turned away and outside the patches of the dimer: a radial
+        // trimer of one chemical bond and two contacts apart.
+        store.push([5.0 + r / 2.0, 7.9, 5.0], [0.0, a, 0.0], 0);
         // A chemical dimer across the x face.
         store.push([31.0, 20.0, 20.0], [a, 0.0, 0.0], 0);
         store.push([31.0 + r - BOX, 20.0, 20.0], [-a, 0.0, 0.0], 0);
@@ -552,14 +518,14 @@ mod tests {
         let dimer = row(&table, "chemical", 2);
         assert_eq!(dimer[1], 1.0);
         assert!((dimer[3] - r).abs() < 1e-6, "{dimer:?}");
-        assert!((dimer[4] - (r - 2.0 * d)).abs() < 1e-6, "{dimer:?}");
-        assert!(dimer[5] < -6000.0, "a bond about delta deep: {dimer:?}");
+        assert!(dimer[4].abs() < 1e-6, "the patch sites meet: {dimer:?}");
+        assert!(dimer[5] < -6000.0, "a bond about epsilon_b deep: {dimer:?}");
         assert_eq!(row(&table, "chemical", 3)[1], 1.0);
-        let outer = row(&table, "outer", 3);
-        assert_eq!(outer[1], 2.0);
-        assert!(outer[5] > 0.0, "centres pressed together: {outer:?}");
-        assert_eq!(row(&table, "apart", 3)[1], 0.0);
-        assert!(row(&table, "apart", 3)[3].is_nan());
+        let apart = row(&table, "apart", 3);
+        assert_eq!(apart[1], 2.0);
+        assert!(apart[5] > 0.0, "centres pressed together: {apart:?}");
+        assert_eq!(row(&table, "outer", 3)[1], 0.0);
+        assert!(row(&table, "outer", 3)[3].is_nan());
         let chemical = contacts.chemical_table();
         assert_eq!(chemical.columns[0], [3.0, 4.0]);
         assert_eq!(chemical.columns[1], [1.0, 0.0]);
@@ -577,8 +543,9 @@ mod tests {
         assert_eq!((lines[0], lines.len()), ("6", 8));
         assert!(lines[1].contains("molecules=\"0,1,2\""), "{}", lines[1]);
         assert_eq!(lines[1].matches("chemical").count(), 1, "{}", lines[1]);
-        assert_eq!(lines[1].matches("outer").count(), 2, "{}", lines[1]);
-        assert!(lines[4].starts_with("N 7.410000 5.000000"), "{}", lines[4]);
+        assert_eq!(lines[1].matches("apart").count(), 2, "{}", lines[1]);
+        let core = format!("N {:.6} 5.000000", 5.0 + r);
+        assert!(lines[4].starts_with(&core), "{} vs {core}", lines[4]);
     }
 
     #[test]
@@ -586,13 +553,12 @@ mod tests {
         // A dense fluid and the cut-off of its first shell: clusters of
         // every size.
         let cutoff = 4.2;
-        let (mut store, mut forces) = no2_fluid(256, 0.4, 300.0, 5);
+        let (mut store, mut forces) = rod_fluid(256, 0.4, 300.0, 5);
         for _ in 0..20 {
             store.rattle_step(0.5, &mut forces.force_field());
         }
         let contacts = sampled(&mut store, cutoff);
-        let kernel = KickAnchored::no2_baseline();
-        let spec = ContactSpec::of(&kernel.into(), cutoff);
+        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
         // The clusters by relabelling until no bond joins two labels.
         let n = store.len();
         let r_of = |i: usize, j: usize| store.core_displacement(j, i);
@@ -619,10 +585,11 @@ mod tests {
                     continue;
                 }
                 let r = r_of(i, j);
-                let s = kernel.anchor_displacement(r, store.orientation(i), store.orientation(j));
-                let cell = &mut want[size(i).min(4) - 2][spec.contact(norm(s)).index()];
+                let (e_i, e_j) = (store.orientation(i), store.orientation(j));
+                let contact = Contact::of_weight(kernel.bond_weight(r, e_i, e_j));
+                let cell = &mut want[size(i).min(4) - 2][contact.index()];
                 cell.0 += 1.0;
-                cell.1 += kernel.energy_sites(r, s);
+                cell.1 += kernel.energy(r, e_i, e_j);
             }
         }
         assert!(want[2].iter().any(|c| c.0 > 0.0), "{want:?}");

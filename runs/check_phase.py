@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Is each final configuration one uniform fluid, or a liquid drop plus vapour?
 
-    python3 check_phase.py $RUNS_ROOT/task13-toys
+    python3 check_phase.py $RUNS_ROOT/patchylj/stage1-grid
 
 For every coordnew.xyz under the folder it prints:
   empty   the fraction of empty cells when the box is cut into 4x4x4 cells

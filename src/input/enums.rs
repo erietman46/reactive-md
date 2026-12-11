@@ -144,8 +144,6 @@ input_enum! {
         WangFrenkel = "WangFrenkel",
         /// Morse.
         Morse = "Morse",
-        /// The core + patch pair of the rigid molecules (`Sites`).
-        KickAnchored = "KickAnchored",
         /// The patchy Lennard-Jones pair of the rigid molecules (`Sites`).
         PatchyLj = "PatchyLJ",
     }

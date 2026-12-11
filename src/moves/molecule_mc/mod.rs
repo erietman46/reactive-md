@@ -1,10 +1,10 @@
 //! Monte Carlo of the rigid two-site molecules of [`MoleculeStore`]
-//! with the anchor pair kernel [`KickAnchored`] (NVT, one box, one kernel for
-//! every pair): the translation, the rotation and the reorientation of
-//! one molecule, and the aggregation-volume-bias moves (AVBMC) that
-//! make and break a dimer bond in one step. The NO2 bond is about `27
-//! epsilon` (23 `k_B T` at 298 K) deep, so the local moves practically
-//! never make or break one; the equilibrium composition needs AVBMC.
+//! with the PatchyLJ pair kernel [`PatchyLj`] (NVT, one box, one kernel
+//! for every pair): the translation, the rotation and the reorientation
+//! of one molecule, and the aggregation-volume-bias moves (AVBMC) that
+//! make and break a dimer bond in one step. A deep bond (tens of `k_B
+//! T`) is practically never made or broken by the local moves; the
+//! equilibrium composition needs AVBMC.
 //!
 //! **State and target.** A configuration is the cores `r_i` in the
 //! periodic box and the bond vectors `d_i = a n_i`, `n_i` a unit
@@ -132,9 +132,9 @@
 //! cores (`cells.rs`, cells of at least the cut-off and the bonded
 //! radius, updated at every accepted move): O(1) per move at a fixed
 //! density. A box where the 27 cells around a point would cover more
-//! than half of it (256 NO2 at `rho sigma^3 = 0.4`: 3 cells per axis)
+//! than half of it (256 rods at `rho sigma^3 = 0.4`: 3 cells per axis)
 //! loops over all molecules instead, O(N) per move, which the cells
-//! reproduce up to the order of the energy sums (2048 NO2 there: 6
+//! reproduce up to the order of the energy sums (2048 rods there: 6
 //! cells per axis, a local move about 3 times faster than the loop). An
 //! AVBMC move collects the bonded partners of its target, in index
 //! order, in a buffer kept between the moves; the local moves allocate
@@ -150,20 +150,15 @@ mod tests;
 use crate::md::MoleculeStore;
 use crate::moves::accept::{accept, boltzmann_factor};
 use crate::moves::{MIN_TRIALS, TrialMove};
-use crate::potentials::{NO2_SIGMA, RodPotential};
+use crate::potentials::PatchyLj;
 use crate::random::uniform;
 use crate::system::{Fixed, fixed_distance2, min_edge};
 use avbmc::DirectionBias;
 use cells::CoreCells;
 use rand::RngExt;
 
-/// The default radius of the bonded region in units of the potential's
-/// `sigma`: the NO2 bond criterion of the KickAnchored model, `R < 0.86
-/// sigma` (the top of the barrier of the radial free energy).
-pub const BONDED_RADIUS_SIGMA: f64 = crate::potentials::NO2_BOND_CUTOFF;
-
 /// The default concentration `kappa` of the orientation bias of the
-/// AVBMC in-move (see [`MoleculeMcSettings::no2`]).
+/// AVBMC in-move (see [`MoleculeMcSettings::of`]).
 pub const CONCENTRATION: f64 = 100.0;
 
 /// The default acceptance the maximum displacement and angle adjust
@@ -186,15 +181,13 @@ pub struct MoleculeMcSettings {
 }
 
 impl MoleculeMcSettings {
-    /// NO2 at `temperature`: the bond criterion `R < 0.86 sigma`
-    /// (2.7207 Angstrom), the orientation bias `kappa = 100` (a cone of
-    /// about `1 / sqrt(kappa) = 0.1` rad; a bonded KickAnchored pair is
-    /// aligned within some 0.05 rad, the misalignment penalty growing
-    /// like `|u_LJ'(R)| d theta^2`) and 50% acceptance.
-    pub fn no2(temperature: f64) -> MoleculeMcSettings {
+    /// The defaults of `kernel` at `temperature`: its bond criterion
+    /// `R_c` as the bonded radius, the orientation bias `kappa = 100` (a
+    /// cone of about `1 / sqrt(kappa) = 0.1` rad) and 50% acceptance.
+    pub fn of(kernel: &PatchyLj, temperature: f64) -> MoleculeMcSettings {
         MoleculeMcSettings {
             temperature,
-            bonded_radius: BONDED_RADIUS_SIGMA * NO2_SIGMA,
+            bonded_radius: kernel.bond_cutoff(),
             concentration: CONCENTRATION,
             target_acceptance: TARGET_ACCEPTANCE,
         }
@@ -222,10 +215,7 @@ pub enum MoleculeMove {
 /// running potential energy of the store the moves act on.
 #[derive(Debug, Clone)]
 pub struct MoleculeMc {
-    kernel: RodPotential,
-    /// KickAnchored: `d / 2l`, the anchor displacement is `s = R + (d /
-    /// 2l) (D_j - D_i)` with the rod vectors `D`.
-    anchor_scale: f64,
+    kernel: PatchyLj,
     /// `1 / 2l`: the orientation `e = D / 2l` of a rod vector `D`.
     orientation_scale: f64,
     beta: f64,
@@ -282,23 +272,20 @@ impl MoleculeMc {
     /// the cut-off (the minimum image must hold every interacting pair)
     /// or the bonded region not inside half the box.
     pub fn new(
-        kernel: impl Into<RodPotential>,
+        kernel: PatchyLj,
         settings: MoleculeMcSettings,
         store: &MoleculeStore,
     ) -> Result<MoleculeMc, String> {
-        let kernel = kernel.into();
         validate(&kernel, &settings, store).map_err(|e| format!("Error MoleculeMc !!! {e}"))?;
         let v_in = 4.0 / 3.0 * std::f64::consts::PI * settings.bonded_radius.powi(3);
         let volume: f64 = store.length().iter().product();
-        let (anchor_scale, orientation_scale) = if store.is_empty() {
-            (0.0, 0.0)
+        let orientation_scale = if store.is_empty() {
+            0.0
         } else {
-            let length = store.model(0).rod_length;
-            (kernel.anchor_offset() / length, 1.0 / length)
+            1.0 / store.model(0).rod_length
         };
         let mut mc = MoleculeMc {
             kernel,
-            anchor_scale,
             orientation_scale,
             beta: 1.0 / settings.temperature,
             bonded_radius: settings.bonded_radius,
@@ -320,7 +307,7 @@ impl MoleculeMc {
     }
 
     /// The pair potential.
-    pub fn kernel(&self) -> &RodPotential {
+    pub fn kernel(&self) -> &PatchyLj {
         &self.kernel
     }
 
@@ -495,7 +482,7 @@ impl MoleculeMc {
 
 /// The checks of [`MoleculeMc::new`]; the message without its prefix.
 fn validate(
-    kernel: &RodPotential,
+    kernel: &PatchyLj,
     settings: &MoleculeMcSettings,
     store: &MoleculeStore,
 ) -> Result<(), String> {

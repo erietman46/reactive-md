@@ -2,10 +2,9 @@
 
 The reruns of **task 7** (the NVE validation and the production time
 step) and **stage 1** (the Monte Carlo phase and equilibrium screening)
-with the PatchyLJ pair potential in place of KickAnchored. The
-KickAnchored campaigns are in `runs/kickanchored/`; both use the shared
-cluster scripts of `runs/` (`config.sh`, `setup.sh`, `submit.sh`,
-`pack.slurm`, `run_one.sh`, `run_local.sh`, `lib/`).
+with the PatchyLJ pair potential. They use the shared cluster scripts of
+`runs/` (`config.sh`, `setup.sh`, `submit.sh`, `pack.slurm`,
+`run_one.sh`, `run_local.sh`, `lib/`).
 
 | folder | does |
 |---|---|
@@ -13,8 +12,7 @@ cluster scripts of `runs/` (`config.sh`, `setup.sh`, `submit.sh`,
 | `stage1-screening/` | NVT Monte Carlo with AVBMC on the D × B × ρ* grid: homogeneity, composition, the screening database |
 | `full.sh`, `full.slurm` | both in two rounds on DelftBlue or HAL |
 
-Every PatchyLJ campaign goes to `$RUNS_ROOT/patchylj/<campaign>` (the
-KickAnchored ones stay in `$RUNS_ROOT`), so the two never mix.
+Every campaign goes to `$RUNS_ROOT/patchylj/<campaign>`.
 
 ## The model
 
@@ -34,43 +32,31 @@ where:
 R < R_c = r_top, the PMF barrier top, at 0.885–0.997σ. The input is
 `"Potential": "PatchyLJ", "PatchModel": "D=4,B=3"`
 (docs/molecules.md). The scripts name the models `patchy:D=4,B=3`
-(`scripts/patchylj_model.py`, the same interface as
-`scripts/kickanchored_model.py`):
+(`scripts/patchylj_model.py`):
 
 ```bash
 python3 ../scripts/patchylj_model.py show patchy:D=4,B=3
 python3 ../scripts/pair_integrals.py show patchy:D=4,B=3     # K, B2, B2_nb, PMF with the tail of the runs
-python3 ../scripts/pair_integrals.py check --patchy          # all 190 toys against the table K
+python3 ../scripts/pair_integrals.py check                   # all 190 toys against the table K
 ```
 
-### K is not the KickAnchored K
+### The K of the table is large
 
-The table matches the PatchyLJ K to its `KA_lnK` column. That column is
-the K of the KickAnchored axis profile read as an *isotropic* potential.
-It is not the K of the KickAnchored rods, whose anchors lock the
-orientations. For D = 4, B = 3:
-
-| | ln K | K (σ³) |
-|---|---|---|
-| PatchyLJ toy (the table, and `pair_integrals.py`) | 16.65 | 1.7 × 10⁷ |
-| `KA_lnK` of the table | 16.65 | 1.7 × 10⁷ |
-| the KickAnchored rods (`pair_integrals.py show toy:D=4,B=3`) | 1.67 | 5.3 |
-
-So the PatchyLJ toys associate about 10⁶ times more strongly than the
-KickAnchored toys of the same D. At every stage 1 density
-(ρ* ≥ 0.005), K ρ ≫ 1 and f_d is close to 1. Stage 1 will then find no
+The table matches the PatchyLJ K to its `KA_lnK` column, the design
+target of each depth D. For D = 4, B = 3: ln K = 16.65, K = 1.7 × 10⁷ σ³
+(the table, and `pair_integrals.py`). At every stage 1 density
+(ρ* ≥ 0.005), K ρ ≫ 1 and f_d is close to 1, so stage 1 may find no
 "useful" point (0.1 ≤ f_d ≤ 0.9).
 
 That is a property of the table, not of the code. The Rust kernel and
 `pair_integrals.py` both reproduce the table K: |Δ ln K| ≤ 2 × 10⁻⁴ for
 all 190 toys with the plain LJ core, and ≈ −8 % with the shifted-force
-tail of the runs. For a K comparable to KickAnchored's, solve the table
-again (`patchy_K_barrier.html`) for the K of
-`pair_integrals.py table --toys D=4`.
+tail of the runs. For a smaller K, solve the table again
+(`patchy_K_barrier.html`) for the target K.
 
 ## Run on HAL (or DelftBlue)
 
-Once per cluster, as for KickAnchored (`runs/README.md`): on HAL, set
+Once per cluster (`runs/README.md`): on HAL, set
 `export CLUSTER=hal` in `~/.bashrc`, then `cd runs && ./setup.sh`.
 Then:
 

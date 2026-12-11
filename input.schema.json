@@ -164,32 +164,12 @@
     "Components"
   ],
   "$defs": {
-    "AnchorTail": {
-      "description": "The treatment of the Lennard-Jones tail at the cut-off `r_c` (the\ninput's `ForceField.Tail`).",
-      "oneOf": [
-        {
-          "description": "Cut at `r_c`: the energy jumps there.",
-          "type": "string",
-          "const": "Truncated"
-        },
-        {
-          "description": "Shifted by `u_LJ(r_c)`: the energy is continuous, the force\njumps.",
-          "type": "string",
-          "const": "Shifted"
-        },
-        {
-          "description": "Shifted by `u_LJ(r_c) + (R - r_c) u_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
-          "type": "string",
-          "const": "ShiftedForce"
-        }
-      ]
-    },
     "AvbmcInput": {
       "description": "The aggregation-volume-bias moves (AVBMC-2, Chen and Siepmann) of the\nrigid molecules: a molecule moved into the bonded region of a random\ntarget (the core within `BondedRadius` of the target's core, the\ndirection and the orientation biased towards facing patches), or out\nof it to a uniform place in the rest of the box. The bias probability\nof Chen and Siepmann is `InProbability / (InProbability +\nOutProbability)`.",
       "type": "object",
       "properties": {
         "BondedRadius": {
-          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: the bond criterion `R_c` of the KickAnchored model (0.86\nsigma for NO2, 0.78 sigma for the toy models).",
+          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: the bond criterion `R_c` of the PatchyLJ potential\n(`BondCutoff`; a `PatchModel`: its barrier top `r_top`).",
           "type": [
             "number",
             "null"
@@ -244,7 +224,7 @@
       "type": "object",
       "properties": {
         "BondCutoff": {
-          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 3.20522 (0.86\nsigma of NO2, the KickAnchored `R_c`; 0.78 sigma for the toy\nmodels).",
+          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 3.20522 (0.86\nsigma of the toy scale); for the PatchyLJ toys their bond\ncriterion, the barrier top `r_top`.",
           "type": "number",
           "format": "double",
           "default": 3.20522
@@ -386,7 +366,7 @@
           "type": "string"
         },
         "Sites": {
-          "description": "Rigid two-bead rods (NVT Monte Carlo or molecular dynamics with\nthe KickAnchored potential only): beads `A` and `B` of `Mass/2`\neach, `2 HalfLength` apart. Absent: point particles.",
+          "description": "Rigid two-bead rods (NVT Monte Carlo or molecular dynamics with\nthe PatchyLJ potential only): beads `A` and `B` of `Mass/2`\neach, `2 HalfLength` apart. Absent: point particles.",
           "anyOf": [
             {
               "$ref": "#/$defs/SitesInput"
@@ -462,29 +442,6 @@
       "description": "The pair potential of a component and its parameters.",
       "type": "object",
       "properties": {
-        "AxisKnots": {
-          "description": "KickAnchored: the 97 knots `[U, U', U'']` (reduced units) of\nanother on-axis profile at `r_k = (0.15 + 0.01 k) Sigma`.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "double"
-            },
-            "maxItems": 3,
-            "minItems": 3
-          }
-        },
-        "AxisModel": {
-          "description": "KickAnchored: the tabulated on-axis profile, `NO2` or\n`D=<D>,B=<B>` (a toy model of the controlled-barrier generator).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "Parameters": {
           "description": "Its parameters (see the table of the module docs).",
           "$ref": "#/$defs/Parameters",
@@ -502,10 +459,10 @@
           "$ref": "#/$defs/PotentialKind"
         },
         "Tail": {
-          "description": "KickAnchored and PatchyLJ: the treatment of the pair at the\ncut-off (default `ShiftedForce`).",
+          "description": "PatchyLJ: the treatment of the core at the cut-off (default\n`ShiftedForce`).",
           "anyOf": [
             {
-              "$ref": "#/$defs/AnchorTail"
+              "$ref": "#/$defs/RodTail"
             },
             {
               "type": "null"
@@ -845,14 +802,6 @@
       "description": "The parameters of every potential; each potential takes its own\nsubset.",
       "type": "object",
       "properties": {
-        "AnchorOffset": {
-          "description": "KickAnchored: the anchor offset `d` in Angstrom of the anchor from\nthe rod centre.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
         "BondBeta": {
           "description": "Morse: the width in 1/Angstrom.",
           "type": [
@@ -955,11 +904,6 @@
           "const": "Morse"
         },
         {
-          "description": "The core + patch pair of the rigid molecules (`Sites`).",
-          "type": "string",
-          "const": "KickAnchored"
-        },
-        {
           "description": "The patchy Lennard-Jones pair of the rigid molecules (`Sites`).",
           "type": "string",
           "const": "PatchyLJ"
@@ -988,6 +932,26 @@
           "description": "PCG64 (O'Neill's XSL-RR 128/64 LCG).",
           "type": "string",
           "const": "PCG64"
+        }
+      ]
+    },
+    "RodTail": {
+      "description": "The treatment of the Lennard-Jones tail of the core at the cut-off\n`r_c` (the input's `ForceField.Tail`).",
+      "oneOf": [
+        {
+          "description": "Cut at `r_c`: the energy jumps there.",
+          "type": "string",
+          "const": "Truncated"
+        },
+        {
+          "description": "Shifted by `u_LJ(r_c)`: the energy is continuous, the force\njumps.",
+          "type": "string",
+          "const": "Shifted"
+        },
+        {
+          "description": "Shifted by `u_LJ(r_c) + (R - r_c) u_LJ'(r_c)`: energy and force\nare continuous at `r_c`.",
+          "type": "string",
+          "const": "ShiftedForce"
         }
       ]
     },
@@ -1090,7 +1054,7 @@
           ]
         },
         "StressTensor": {
-          "description": "The full pressure tensor of the rigid rods of box 1, every\n`Frequency` time steps, split into its kinetic (beads and COM),\nLennard-Jones (core), anchor (patch), constraint and molecular\nvirial terms (the `stress_tensor` table, 9 components each, in\nPa): the time series of roadmap tasks 10 and 11 (Green-Kubo).\nMolecular dynamics of rigid molecules only.",
+          "description": "The full pressure tensor of the rigid rods of box 1, every\n`Frequency` time steps, split into its kinetic (beads and COM),\nLennard-Jones (core), patch (bond), constraint and molecular\nvirial terms (the `stress_tensor` table, 9 components each, in\nPa): the time series of roadmap tasks 10 and 11 (Green-Kubo).\nMolecular dynamics of rigid molecules only.",
           "anyOf": [
             {
               "$ref": "#/$defs/FrequencyInput"
@@ -1163,11 +1127,11 @@
       ]
     },
     "SitesInput": {
-      "description": "The two beads of a rigid rod of the KickAnchored model: `A` and `B`,\neach of half the `Mass` of the component, `2 HalfLength` apart, held\nby RATTLE (`crate::md::rattle`). The Lennard-Jones centre is their\nmidpoint (the centre of mass), the anchor sits `AnchorOffset` (a\nparameter of the potential) from it towards `A`; neither carries mass.\nThe half length only changes the dynamics (the moment of inertia `m\nl^2`), not the equilibrium distribution.",
+      "description": "The two beads of a rigid rod: `A` and `B`, each of half the `Mass` of\nthe component, `2 HalfLength` apart, held by RATTLE\n(`crate::md::rattle`). The Lennard-Jones centre is their midpoint (the\ncentre of mass); the patch points from it towards `A`. The half length only changes the dynamics (the moment of inertia `m\nl^2`), not the equilibrium distribution.",
       "type": "object",
       "properties": {
         "HalfLength": {
-          "description": "The half rod length `l` in Angstrom (NO2: 0.25 sigma = 0.93175 A).",
+          "description": "The half rod length `l` in Angstrom (the toys: 0.25 sigma = 0.93175 A).",
           "type": "number",
           "format": "double"
         }

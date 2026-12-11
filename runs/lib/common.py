@@ -8,13 +8,11 @@ submit.sh and run_local.sh), `jobs.json` (the estimated wall time of the
 longest run) and `manifest.json` (what every run is: the model, the
 state point, the parameters collect.py groups by).
 
-The models come from scripts/kickanchored_model.py: `no2`, a toy model
-of the controlled-barrier table (`toy:D=4,B=3`, ...) or your own knots
-(`knots:FILE.csv`), all KickAnchored; or a PatchyLJ toy of the patchy
-table (`patchy:D=4,B=3`, scripts/patchylj_model.py). The generators of
-runs/kickanchored/ and runs/patchylj/ share everything here; the PatchyLJ
-campaigns live under RUNS_ROOT/patchylj (`family_root`). Everything here
-uses the standard library only.
+The models are the PatchyLJ toys of the controlled-barrier table
+(`patchy:D=4,B=3`, ...; scripts/patchylj_model.py). The generators of
+runs/patchylj/ share everything here; their campaigns live under
+RUNS_ROOT/patchylj (`family_root`). Everything here uses the standard
+library only.
 
 Every generator takes --pilot: the same runs, small (N <= 128) and short
 (a tenth or less of the production), with real numbers: a check of the
@@ -33,54 +31,44 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import kickanchored_model as km  # noqa: E402
+import patchylj_model as plm  # noqa: E402
 
-SIGMA_A = km.SIGMA_A
-EPSILON_K = km.EPSILON_K
-MASS_AMU = km.MASS_AMU
+SIGMA_A = plm.SIGMA_A
+EPSILON_K = plm.EPSILON_K
+MASS_AMU = plm.MASS_AMU
+HALF_LENGTH_SIGMA = plm.HALF_LENGTH_SIGMA
 #: Boltzmann's constant in amu A^2 fs^-2 K^-1.
 KB_AMU = 1.380649e-23 / (1.66053906660e-27 * 1e-20 / 1e-30)
 
 
 def tau_fs():
     """sigma sqrt(m / epsilon) in fs: 1712.2 fs for every model."""
-    return km.tau_fs()
+    return plm.tau_fs()
 
 
 def runs_root():
-    """RUNS_ROOT of config.sh, or ~/kickanchored-runs by hand."""
-    return Path(os.environ.get("RUNS_ROOT", Path.home() / "kickanchored-runs"))
+    """RUNS_ROOT of config.sh, or ~/reactive-md-runs by hand."""
+    return Path(os.environ.get("RUNS_ROOT", Path.home() / "reactive-md-runs"))
 
 
-#: The model families: the KickAnchored toys (`toy:`) and the PatchyLJ
-#: toys (`patchy:`), each with its own campaign directory under RUNS_ROOT.
-FAMILIES = {"kickanchored": "toy", "patchylj": "patchy"}
-
-
-def family_root(family):
-    """The parent of a family's campaigns: RUNS_ROOT for KickAnchored (as
-    before the PatchyLJ campaigns), RUNS_ROOT/patchylj for PatchyLJ."""
-    return runs_root() / "patchylj" if family == "patchylj" else runs_root()
+def family_root(family="patchylj"):
+    """The parent of the PatchyLJ campaigns: RUNS_ROOT/patchylj."""
+    return runs_root() / family
 
 
 #: The barriers of the campaigns: the toy table without B = 1, whose shelf
-#: contacts are not chemical bonds (stage 3 README). The table itself
-#: (scripts/kickanchored_model.py, the compiled models) keeps B = 1.
-TOY_BARRIERS = [b for b in km.TOY_BARRIERS if b != 1.0]
+#: contacts are not chemical bonds. The table itself
+#: (scripts/patchylj_model.py) keeps B = 1.
+TOY_BARRIERS = [b for b in plm.TOY_BARRIERS if b != 1.0]
 
 
 def load_model(spec):
-    """A model of scripts/kickanchored_model.py (no2, toy:D=..,B=.., knots:..,
-    patchy:D=..,B=..); a B = 1 toy stops the generator: no campaign runs
-    one (of either family, so that the two stay comparable)."""
-    model = km.load(spec)
-    if model["kind"] in ("toy", "patchy") and model.get("B") == 1.0:
+    """A model of scripts/patchylj_model.py (patchy:D=..,B=.. or a model
+    file); a B = 1 toy stops the generator: no campaign runs one."""
+    model = plm.load(spec)
+    if model.get("B") == 1.0:
         raise SystemExit(f"{spec}: B = 1 is left out of every campaign (its shelf contacts are not chemical bonds)")
     return model
-
-
-def is_no2(model):
-    return model["kind"] == "no2"
 
 
 def is_patchy(model):
@@ -88,34 +76,29 @@ def is_patchy(model):
 
 
 def potential_name(model):
-    """KickAnchored or PatchyLJ."""
-    return km.potential_name(model)
+    """PatchyLJ."""
+    return plm.potential_name(model)
 
 
 def production_dt(model):
-    """The production time step in fs of config.sh (task 7 fixes it, per
-    family: NO2_TIME_STEP_FS, TOY_TIME_STEP_FS, PATCHY_TIME_STEP_FS)."""
-    if is_no2(model):
-        return float(os.environ.get("NO2_TIME_STEP_FS", "1.0"))
-    if is_patchy(model):
-        return float(os.environ.get("PATCHY_TIME_STEP_FS", "0.5"))
-    return float(os.environ.get("TOY_TIME_STEP_FS", "0.5"))
+    """The production time step in fs of config.sh (task 7 fixes it:
+    PATCHY_TIME_STEP_FS)."""
+    return float(os.environ.get("PATCHY_TIME_STEP_FS", "0.5"))
 
 
 def temperature_k(model):
-    """The temperature of the model: 298.15 K for NO2, T* epsilon = 262.17 K for a toy."""
-    return km.physical(model)["TemperatureK"]
+    """The temperature of the model: T* epsilon = 262.17 K for a toy."""
+    return plm.physical(model)["TemperatureK"]
 
 
 def bond_cutoff_a(model):
-    """The bond criterion R_c in Angstrom (0.86 sigma for NO2, 0.78 sigma for a
-    KickAnchored toy, r_top = 0.885 ... 0.997 sigma for a PatchyLJ toy)."""
-    return km.physical(model)["BondCutoffA"]
+    """The bond criterion R_c in Angstrom (r_top = 0.885 ... 0.997 sigma)."""
+    return plm.physical(model)["BondCutoffA"]
 
 
 def box_edge(n, rho):
     """The cubic box edge in Angstrom of n molecules at rho* = n sigma^3 / V."""
-    return km.box_edge(n, rho)
+    return plm.box_edge(n, rho)
 
 
 def cutoff_a(model, cutoff_sigma=2.5):
@@ -131,7 +114,7 @@ def md_input(model, n, rho, dt, nvt_steps, nve_steps, temperature=None, seed=1,
     The samples and averages every `sample_every` steps (default: every
     10 fs); the samplers are added by the caller. No trajectory.
     """
-    d = km.md_input(model, n=n, rho=rho, temperature=temperature, dt_fs=dt, nvt_ps=1.0, nve_ps=1.0,
+    d = plm.md_input(model, n=n, rho=rho, temperature=temperature, dt_fs=dt, nvt_ps=1.0, nve_ps=1.0,
                     tail=tail, seed=seed, clusters=False, ensemble=ensemble, thermostat_fs=thermostat_fs)
     every = sample_every or max(1, round(10.0 / dt))
     d["NumberOfEquilibrationCycles"] = int(nvt_steps)
@@ -173,7 +156,7 @@ def mc_input(model, n, rho, cycles, eq_cycles, temperature=None, seed=1, sample_
              bonded_radius=None, avbmc=0.25, tail="ShiftedForce"):
     """NVT Monte Carlo of `model`: translations, rotations, reorientations
     and AVBMC (weights `avbmc`, 0 for none). No samplers but the averages."""
-    d = km.mc_input(model, n, rho, cycles, eq_cycles, temperature, seed, sample_every, bonded_radius, avbmc,
+    d = plm.mc_input(model, n, rho, cycles, eq_cycles, temperature, seed, sample_every, bonded_radius, avbmc,
                     tail, clusters=False)
     d["Description"] = (f"{potential_name(model)} rods, model {model['name']}: NVT Monte Carlo"
                         f"{' with AVBMC' if avbmc else ''} of {n} molecules at rho* = {rho}, "
@@ -182,7 +165,7 @@ def mc_input(model, n, rho, cycles, eq_cycles, temperature=None, seed=1, sample_
 
 
 # Cost model: seconds per molecule and time step (MD) or per trial move
-# (MC) on one core, measured on a 2.3 GHz Xeon (256 NO2 rods at rho* 0.4:
+# (MC) on one core, measured on a 2.3 GHz Xeon (256 rods at rho* 0.4:
 # 0.25 ms per step), times 2 for safety; denser boxes cost more per
 # molecule. Only the time limits depend on it.
 MD_SECONDS = 2.0e-6
@@ -241,7 +224,7 @@ def parser(doc, models_default):
     ap = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", help="the campaign parent directory (default RUNS_ROOT)")
     ap.add_argument("--models", nargs="+", default=models_default,
-                    help=f"models of scripts/kickanchored_model.py (default: {' '.join(models_default)})")
+                    help=f"models of scripts/patchylj_model.py (default: {' '.join(models_default)})")
     ap.add_argument("--replicas", type=int, default=None, help="independent replicas per point")
     ap.add_argument("--pilot", action="store_true",
                     help="the pilot campaign <name>-pilot: every run small (N <= 128) and a tenth as long (at most "
@@ -277,25 +260,23 @@ def campaign_name(name, args):
     return f"{name}-pilot" if getattr(args, "pilot", False) else name
 
 
-def toy_specs(selection, prefix="toy"):
+def toy_specs(selection, prefix="patchy"):
     """The toy models of `selection` (a list): `all` (the 171 of the
     table with B >= 2), `D=<D>` (every B >= 2 of that depth), `B=<B>`
     (every D of that barrier) or single models `D=<D>,B=<B>` /
-    `toy:D=..,B=..`; `prefix` "patchy" for the PatchyLJ table (the same
-    D and B grid)."""
+    `patchy:D=..,B=..`."""
     specs = []
     for item in selection:
-        for p in ("toy:", "patchy:"):
-            if item.startswith(p):
-                prefix, item = p[:-1], item[len(p):]
+        if item.startswith(plm.PREFIX):
+            item = item[len(plm.PREFIX):]
         if item == "all":
-            specs += [f"{prefix}:D={d:g},B={b:g}" for d in km.TOY_DEPTHS for b in TOY_BARRIERS]
+            specs += [f"{prefix}:D={d:g},B={b:g}" for d in plm.TOY_DEPTHS for b in TOY_BARRIERS]
         elif "," in item:
             specs.append(f"{prefix}:{item}")
         elif item.startswith("D="):
             specs += [f"{prefix}:{item},B={b:g}" for b in TOY_BARRIERS]
         elif item.startswith("B="):
-            specs += [f"{prefix}:D={d:g},{item}" for d in km.TOY_DEPTHS]
+            specs += [f"{prefix}:D={d:g},{item}" for d in plm.TOY_DEPTHS]
         else:
             raise SystemExit(f"unknown toy selection {item!r}: all, D=<D>, B=<B> or D=<D>,B=<B>")
     return list(dict.fromkeys(specs))
@@ -307,7 +288,7 @@ def deep(d):
 
 def model_meta(model):
     return {"model": model["name"], "kind": model["kind"], "potential": potential_name(model),
-            "axis_model": model.get("axis_model"), "patch_model": model.get("patch_model"),
+            "patch_model": model.get("patch_model"),
             "D": model.get("D"), "B": model.get("B"), "T_star": model["T_star"], "d": model["d_sigma"],
             "axis_minimum": model["axis_minimum"], "axis_maximum": model["axis_maximum"],
             "bond_cutoff_A": bond_cutoff_a(model), "observables": model.get("observables", {})}
@@ -321,10 +302,10 @@ def isclose(a, b):
     return math.isclose(a, b, rel_tol=1e-12)
 
 
-# The equilibrated start states of the MD campaigns (tasks 11-13): NVT
-# Monte Carlo with AVBMC brings the composition (the dimer fraction) to
-# equilibrium far faster than MD from a random start, whose NO2 bonds
-# form only over nanoseconds. The MD of a task restarts from the final
+# The equilibrated start states of MD campaigns: NVT Monte Carlo with
+# AVBMC brings the composition (the dimer fraction) to equilibrium far
+# faster than MD from a random start, whose bonds form only over
+# nanoseconds. The MD of a task restarts from the final
 # state (`output.h5`, velocities drawn at the temperature), equilibrates
 # with SVR (NVT) and then runs NVE.
 

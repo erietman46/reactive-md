@@ -1,17 +1,18 @@
-//! Runs of rigid molecules (`Sites` with the `KickAnchored` potential): the
-//! NO2 example in NVE and NVT, its files and its restart.
+//! Runs of rigid molecules (`Sites` with the `PatchyLJ` potential): the
+//! rod example in NVE and NVT, its files and its restart.
 
 use super::*;
 
-/// The NO2 example (256 molecules at rho* = 0.4) with `patch` merged in.
-fn no2(patch: &Value) -> Value {
-    example("md-nve-anchor-no2.json", patch)
+/// The rod example (256 PatchyLJ rods at rho* = 0.4) with `patch`
+/// merged in.
+fn rods(patch: &Value) -> Value {
+    example("md-nve-patchylj-toy.json", patch)
 }
 
 /// The NVT run of the example over `cycles` production cycles of 1 fs
 /// without equilibration (time constant 50 fs).
 fn nvt(cycles: usize) -> Value {
-    no2(&json!({ "Ensemble": "NVT", "RandomSeed": 5,
+    rods(&json!({ "Ensemble": "NVT", "RandomSeed": 5,
         "NumberOfCycles": cycles, "NumberOfEquilibrationCycles": 0,
         "MolecularDynamics": { "TimeStep": 1.0, "EquilibrationThermostat": null,
             "Thermostat": { "TimeConstant": 50.0 } },
@@ -37,7 +38,7 @@ fn final_sites(r: &Run) -> Vec<(String, [f64; 3])> {
 fn rigid_molecules_run_nve_and_write_their_cores_and_patches() {
     let r = run(
         "molecules_nve",
-        &no2(
+        &rods(
             &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100,
             "RandomSeed": 3, "Output": { "Trajectory": { "Frequency": 100 } } }),
         ),
@@ -193,7 +194,7 @@ fn rigid_molecules_start_from_their_final_coordinates() {
     // the patches and their velocities). The second run starts where the
     // first ended: the same total energy up to the printed digits.
     let nve = |cycles: usize| {
-        no2(
+        rods(
             &json!({ "RandomSeed": 4, "NumberOfCycles": cycles, "NumberOfEquilibrationCycles": 0,
             "MolecularDynamics": { "TimeStep": 0.5, "EquilibrationThermostat": null },
             "Output": { "Trajectory": null, "ProductionSamples": { "Frequency": 1 } } }),
@@ -231,7 +232,7 @@ fn rigid_molecules_refuse_a_restart_without_bonds() {
     );
     let dir = workdir("molecules_from_argon_restart");
     std::fs::copy(argon.dir.join("output.h5"), dir.join("old.h5")).unwrap();
-    let molecules = no2(&json!({ "RestartFile": "old.h5", "NumberOfCycles": 100,
+    let molecules = rods(&json!({ "RestartFile": "old.h5", "NumberOfCycles": 100,
         "NumberOfEquilibrationCycles": 0, "Components": [ { "Name": "Ar" } ] }));
     std::fs::write(dir.join("input.json"), molecules.to_string()).unwrap();
     let out = mc(&dir, &[]);
@@ -245,12 +246,12 @@ fn rigid_molecules_refuse_a_restart_without_bonds() {
 
 #[test]
 fn a_blown_up_molecular_run_closes_at_its_restart_point() {
-    // 20 fs steps: the bound pairs of the anchor potential, far stiffer
-    // than their Lennard-Jones tails, blow up within the equilibration.
+    // 20 fs steps: the bound pairs of the patch bonds, far stiffer than
+    // their Lennard-Jones tails, blow up within the equilibration.
     // The run closes as a failed run of point particles does: exit code
     // 1, the status, and the final state of the last trajectory cycle
     // with an exact energy.
-    let text = no2(&json!({ "RandomSeed": 2, "NumberOfCycles": 100,
+    let text = rods(&json!({ "RandomSeed": 2, "NumberOfCycles": 100,
         "NumberOfEquilibrationCycles": 2000,
         "MolecularDynamics": { "TimeStep": 20.0, "EquilibrationThermostat": null },
         "Output": { "Trajectory": { "Frequency": 10 } } }))
@@ -274,12 +275,12 @@ fn a_blown_up_molecular_run_closes_at_its_restart_point() {
     assert!(diff < 1e-6, "{diff}");
 }
 
-/// The Monte Carlo example (256 NO2 molecules at rho* = 0.4 and 300 K)
+/// The Monte Carlo example (256 PatchyLJ rods at rho* = 0.4 and 262.17 K)
 /// shortened to 100 equilibration and 200 production cycles, with
 /// `patch` merged in.
-fn no2_mc(patch: &Value) -> Value {
+fn rods_mc(patch: &Value) -> Value {
     let mut value = example(
-        "mc-nvt-anchor-no2.json",
+        "mc-nvt-patchylj-toy.json",
         &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 4,
             "Output": { "PrintFrequency": 50, "Trajectory": { "Frequency": 100 } } }),
     );
@@ -289,7 +290,7 @@ fn no2_mc(patch: &Value) -> Value {
 
 #[test]
 fn rigid_molecules_run_monte_carlo_and_report_the_dimer_fraction() {
-    let r = run("molecules_mc", &no2_mc(&json!({})));
+    let r = run("molecules_mc", &rods_mc(&json!({})));
     // Every move ran in both stages: a row in each move table.
     for name in [
         "translation",
@@ -302,12 +303,12 @@ fn rigid_molecules_run_monte_carlo_and_report_the_dimer_fraction() {
         assert_eq!(rows.len(), 2, "{name}");
         assert!(rows.iter().all(|row| row[1] > 0.0), "{name}: {rows:?}");
     }
-    // The random start has no dimers; AVBMC makes them within the
+    // The random start has few dimers; the moves make them within the
     // equilibration.
     let fraction = r.column("samples.equilibration.csv", "dimer_fraction_box1");
-    assert_eq!(fraction[0], 0.0);
     let averages = r.column("averages.production.csv", "dimer_fraction");
     assert!(averages[0] > 0.2 && averages[0] <= 1.0, "{averages:?}");
+    assert!(fraction[0] < averages[0], "{fraction:?} vs {averages:?}");
     let (header, _) = r.csv("samples.production.csv");
     assert!(header.iter().any(|h| h == "pressure_box1_Pa"), "{header:?}");
     for name in ["potential_energy_diff_percent", "virial_diff_percent"] {
@@ -329,12 +330,12 @@ fn molecular_dynamics_continues_a_monte_carlo_equilibration() {
     // The final state of the Monte Carlo run starts an NVE run: its
     // cores and bonds, its random stream and velocities drawn at
     // ExternalTemperature.
-    let mc = run("molecules_mc_then_md_mc", &no2_mc(&json!({})));
+    let mc = run("molecules_mc_then_md_mc", &rods_mc(&json!({})));
     let dir = workdir("molecules_mc_then_md_md");
     std::fs::copy(mc.dir.join("output.h5"), dir.join("old.h5")).unwrap();
     let md = run_in(
         dir,
-        &no2(&json!({ "RestartFile": "old.h5", "RandomSeed": 6,
+        &rods(&json!({ "RestartFile": "old.h5", "RandomSeed": 6,
             "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 0 })),
     );
     for line in [
@@ -353,7 +354,7 @@ fn molecular_dynamics_continues_a_monte_carlo_equilibration() {
         "{md_start} vs {mc_end}"
     );
     let temperature = start(&md, "temperature_K");
-    assert!((temperature - 300.0).abs() < 30.0, "{temperature}");
+    assert!((temperature - 262.17).abs() < 30.0, "{temperature}");
 }
 
 #[test]
@@ -363,7 +364,7 @@ fn a_monte_carlo_run_continues_its_steps_and_random_stream() {
     // energy restarts from a full sum), as the second part continues the
     // random stream with the steps of the first.
     let cycles = |n: usize| {
-        no2_mc(
+        rods_mc(
             &json!({ "NumberOfCycles": n, "NumberOfEquilibrationCycles": 0,
             "Output": { "Trajectory": null } }),
         )
@@ -401,7 +402,7 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
     // stages, CSV and output.h5.
     let r = run(
         "molecules_clusters",
-        &no2(
+        &rods(
             &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100,
             "RandomSeed": 4, "Output": { "Trajectory": null },
             "Sampling": { "Clusters": { "Diffusion": true } } }),
@@ -429,11 +430,11 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
     }
     let molecules = r.column("clusters.production.csv", "molecules");
     assert_eq!(molecules[0], 256.0);
-    // 200 samples, one per time step of the example (1 fs), from the
+    // 200 samples, one per time step of the example (0.5 fs), from the
     // first to the last.
     let time = r.column("cluster_events.production.csv", "time_fs");
     assert_eq!(time.len(), 1);
-    assert!((time[0] - 199.0).abs() < 1e-6, "{time:?}");
+    assert!((time[0] - 99.5).abs() < 1e-6, "{time:?}");
 }
 
 /// The centre of a rod from its beads `b` and `a` in a cubic box of edge
@@ -570,7 +571,7 @@ fn rigid_molecules_sample_their_diffusion_and_thermal_conductivity() {
         ]
     );
     assert_eq!(rows.len(), 51);
-    // <|V|^2> = 3 kB T / M: about 1.6e-5 A^2/fs^2 for NO2 at 300 K.
+    // <|V|^2> = 3 kB T / M: about 1.4e-5 A^2/fs^2 for 46 amu at 262 K.
     assert!((1e-5..3e-5).contains(&rows[0][2]), "{:?}", rows[0]);
     // With `Clusters` the table adds the dimer current: its moment, its
     // cross moment with the heat current and the frozen conductivity
@@ -610,7 +611,7 @@ fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
     let cutoff = 4.2;
     let r = run(
         "molecules_mc_clusters",
-        &no2_mc(
+        &rods_mc(
             &json!({ "NumberOfEquilibrationCycles": 20, "NumberOfCycles": 100,
             "Output": { "Trajectory": { "Frequency": 10 } },
             "Sampling": { "Clusters": { "Frequency": 10, "BondCutoff": cutoff,
@@ -680,7 +681,7 @@ fn monte_carlo_cluster_counts_equal_a_brute_force_count_on_the_saved_frames() {
 
 #[test]
 fn monte_carlo_refuses_the_time_correlations_of_the_clusters() {
-    let mut input = no2_mc(&json!({}));
+    let mut input = rods_mc(&json!({}));
     merge(
         &mut input,
         &json!({ "Sampling": { "Clusters": { "Lifetime": true } } }),
@@ -707,7 +708,7 @@ fn trace(header: &[String], row: &[f64], term: &str) -> f64 {
 fn rigid_molecules_write_the_stress_tensor_by_term_and_the_conservation_checks() {
     let r = run(
         "molecules_stress",
-        &no2(
+        &rods(
             &json!({ "NumberOfCycles": 100, "NumberOfEquilibrationCycles": 50,
             "RandomSeed": 9, "Output": { "Trajectory": null },
             "Sampling": { "StressTensor": { "Frequency": 1 },
@@ -746,7 +747,7 @@ fn rigid_molecules_write_the_stress_tensor_by_term_and_the_conservation_checks()
         }
     }
     let times = r.column("stress_tensor.production.csv", "time_fs");
-    assert_eq!((times[0], times[1]), (0.0, 1.0));
+    assert_eq!((times[0], times[1]), (0.0, 0.5));
     // The NVE production conserves the momentum (zero from the start) and
     // keeps every rod at its length.
     let (header, rows) = r.csv("conservation.production.csv");
@@ -764,7 +765,7 @@ fn rigid_molecules_write_the_stress_tensor_by_term_and_the_conservation_checks()
 #[test]
 fn monte_carlo_refuses_the_stress_tensor_and_the_conservation_checks() {
     for (key, name) in [("StressTensor", "stress"), ("Conservation", "conservation")] {
-        let mut input = no2_mc(&json!({}));
+        let mut input = rods_mc(&json!({}));
         merge(
             &mut input,
             &json!({ "Sampling": { key: { "Frequency": 1 } } }),

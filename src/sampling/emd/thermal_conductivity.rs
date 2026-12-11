@@ -21,7 +21,7 @@
 //! (`System::md_heat_current`, a pass over the pairs per sample); a
 //! mixture is refused, its heat current
 //! needs the partial enthalpies of its components. **Rigid molecules**
-//! take the molecular heat current of `AnchorForces::heat_current` (the
+//! take the molecular heat current of `RodForces::heat_current` (the
 //! derivation, with the constraint forces, is in
 //! `crate::md::heat_current`). The thermostat of an NVT run acts on the
 //! energy itself: prefer NVE production, as the examples do.

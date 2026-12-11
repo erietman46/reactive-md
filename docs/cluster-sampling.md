@@ -11,7 +11,7 @@ samples
 1. the cluster-size counts, the dimer fraction and the bonds of every box
    (every run: Monte Carlo, molecular dynamics, NEMD), table `clusters`;
 2. the bond-length distribution of box 1, table `cluster_bond_lengths`;
-3. for rigid molecules with `PatchContacts`, the anchor contacts of the
+3. for rigid molecules with `PatchContacts`, the patch contacts of the
    bonds of box 1 (the trimer check): tables `cluster_contacts`,
    `cluster_chemical_bonds`, `cluster_patch_distances` and
    `cluster_bond_energies`, and with `ClusterSnapshots` the geometries
@@ -41,12 +41,12 @@ the same tables:
 |-|-----------------|-------------------------------------------|
 | node of the bond graph | a particle | a molecule |
 | centre | the particle | the rod centre (the Lennard-Jones site) |
-| pairs | the pair list the moves keep | the half list of the centres of the force pass (`AnchorForces`) |
-| reach of the pairs | the largest pair cut-off | the KickAnchored `Cutoff` |
+| pairs | the pair list the moves keep | the half list of the centres of the force pass (`RodForces`) |
+| reach of the pairs | the largest pair cut-off | the PatchyLJ `Cutoff` |
 | diffusion point | the particle | the rod centre (its centre of mass) |
 
 For rigid molecules the bonds are the centre-centre distances (the
-anchors play no part), and the sampler reuses the half Verlet list the force
+orientations play no part), and the sampler reuses the half Verlet list the force
 pass built at the end of the time step: right after a pass it holds
 every pair of centres within its radius less twice the drift bound of the
 centres, at least the potential cut-off. When it does not reach (no list in a
@@ -56,7 +56,7 @@ see the sampler: it reads the list without refreshing it. In Monte
 Carlo a clusters cycle is an observed cycle, whose force pass (for the
 virial) builds a fresh list just before the sample.
 
-Parts 1, 2 and the anchor contacts are static: they sample Monte Carlo
+Parts 1, 2 and the patch contacts are static: they sample Monte Carlo
 and molecular dynamics alike. The time correlations (`Lifetime`,
 `Diffusion`, `FractionCorrelation`) need time, and a Monte Carlo input
 with one of them is refused.
@@ -91,13 +91,13 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `Frequency` | 1 | sample every N cycles (time steps); the shortest lag |
-| `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond: $R_c$ = 0.86 sigma of NO2 (KickAnchored); for a toy model take its $R_c$ = 0.78 sigma = 2.90706; for a PatchyLJ toy its $r_\text{top}$ (0.885 ... 0.997 sigma) |
-| `BondEnergy` | none | rigid molecules (KickAnchored or PatchyLJ): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
+| `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond (0.86 sigma); for a PatchyLJ toy take its $R_c = r_\text{top}$ (0.885 ... 0.997 sigma) |
+| `BondEnergy` | none | rigid molecules (PatchyLJ): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
 | `MaxClusterSize` | 4 | the largest size counted on its own, the larger clusters with it (at least 3) |
 | `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
 | `DimerCutoff` | `BondCutoff` | stable states: a bond shorter than this is a stable dimer |
 | `MonomerCutoff` | 1.2 `BondCutoff` | stable states: no neighbor within this is a stable monomer |
-| `PatchContacts` | false | rigid molecules: the anchor contacts of the bonds of box 1 (section 3) |
+| `PatchContacts` | false | rigid molecules: the patch contacts of the bonds of box 1 (section 3) |
 | `ClusterSnapshots` | 0 | with `PatchContacts`: the first this many clusters of 3 or more of box 1 per stage to `cluster_snapshots.<stage>.xyz` |
 | `Lifetime` | false | `cluster_lifetime`, `cluster_events` and `cluster_waiting_times` (molecular dynamics) |
 | `Diffusion` | false | `cluster_diffusion` (molecular dynamics without `Nemd`) |
@@ -107,7 +107,7 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 | `MaxLag`, `OriginInterval` | 1000, 10 | `Linear`: every lag from 1 to `MaxLag` samples, a time origin every `OriginInterval` samples |
 
 `BondCutoff` and, when a time correlation uses them, `MonomerCutoff` must
-lie within the largest pair cut-off (rigid molecules: the anchor
+lie within the largest pair cut-off (rigid molecules: the PatchyLJ
 `Cutoff`): the bonds are searched in the pair list the moves or the
 force pass keep (no list of its own), about ten neighbors per molecule
 in a liquid. `DimerCutoff` must lie below `MonomerCutoff`. The defaults
@@ -117,14 +117,13 @@ dimer well ends and `MonomerCutoff` past the barrier.
 
 ### The chemical bond criterion: `BondEnergy`
 
-The distance criterion counts every pair inside $R_c$. Around a
-low-barrier KickAnchored model, that includes loose contacts on the shelf
-of the potential near $R_c$. These pairs are not chemically bonded: for
-the toys with $B = 1$, their pair energies lie at or above
-$-2.5\,\epsilon$, while the wells lie below $-6\,\epsilon$. With
-`BondEnergy` (in K; for example $-3\,\epsilon$ = −786.51 K), a pair
-within `BondCutoff` is a bond only when its KickAnchored pair energy is
-below `BondEnergy`. The pair energy is read from the same patch-pair
+The distance criterion counts every pair inside $R_c$, whatever the
+orientations. A PatchyLJ pair inside $R_c = r_\text{top}$ without its
+patches facing feels the repulsive core ($U > 0$) and is not chemically
+bonded; a bonded pair lies near $-\epsilon_b$ ($-24 \dots -31\,\epsilon$
+for the toys). With `BondEnergy` (in K; for example $-3\,\epsilon$ =
+−786.51 K), a pair within `BondCutoff` is a bond only when its PatchyLJ
+pair energy is below `BondEnergy`. The pair energy is read from the same patch-pair
 evaluation as `PatchContacts`.
 
 Everything built on the bonds follows the criterion:
@@ -166,29 +165,26 @@ error (`src/sampling/blocks.rs`) of
 
 `cluster_bond_lengths` holds one row per bin of box 1: `r_A` (the bin
 centre), `bonds` (counted over the stage) and `probability_density_per_A`
-(normalized to 1 over `[0, BondCutoff)`). For NO2 at 298.15 K the target
-mean bond length is 2.4136 A, to compare with `mean_bond_length_A`.
+(normalized to 1 over `[0, BondCutoff)`). The bonded pairs of a PatchyLJ
+toy sit near $r_b = 0.85\,\sigma$ = 3.168 A, to compare with
+`mean_bond_length_A`.
 
-## 3. Anchor contacts: the trimer check (rigid molecules, box 1)
+## 3. Patch contacts: the trimer check (rigid molecules, box 1)
 
 The bond criterion is radial: a third molecule whose centre merely comes
 within `BondCutoff` of a dimer makes a "trimer", whether or not its
-anchor touches anything. `PatchContacts` classes every bond by its
-anchor distance `s = |a_j - a_i|` (`a = c + d e`) with the on-axis
-double well of the KickAnchored potential (`contacts.rs`), so the
+patch touches anything. `PatchContacts` classes every bond by the bond
+weight $\phi = g(c_i)\,g(c_j)\,B(r)$ of the pair (`contacts.rs`), so the
 classes need no threshold of their own:
 
-| Class | Anchor distance | The pair |
-|-------|-----------------|----------|
-| `chemical` | `s < R_c - 2d` | the anchors closer than facing anchors at the bond criterion: a chemical bond |
-| `outer` | `R_c - 2d <= s < s_c` | the bond correction `w(s)` acts, the anchors beyond the bond criterion |
-| `apart` | `s >= s_c = 2^(1/6) sigma - 2d` | plain Lennard-Jones: the centres close, no anchor contact |
+| Class | Bond weight | The pair |
+|-------|-------------|----------|
+| `chemical` | $\phi \ge 1/2$ | the patches face and the bond acts: a chemical bond |
+| `outer` | $0 < \phi < 1/2$ | the bond acts in part: the patches at the edge of their switch, or the centres in the switch of $B$ |
+| `apart` | $\phi = 0$ | plain Lennard-Jones: the centres close, no patch contact |
 
-With the PatchyLJ potential there is no anchor: the classes come from
-the bond weight $\phi = g(c_i) g(c_j) B(r)$ of the pair, chemical for
-$\phi \ge 1/2$, outer for $0 < \phi < 1/2$ and apart for $\phi = 0$; the
-"patch distance" `s` is that of the patch sites at $r_b/2$ along each
-axis, $|\mathbf R + (r_b/2)(\mathbf e_j - \mathbf e_i)|$.
+The "patch distance" `s` is that of the patch sites at $r_b/2$ along
+each axis, $s = |\mathbf R + (r_b/2)(\mathbf e_j - \mathbf e_i)|$.
 
 A trimer of two chemical bonds is a doubly bonded unit; one of a single
 chemical bond is a dimer with a false-positive third molecule. The
@@ -197,18 +193,18 @@ sums run over the stage (box 1):
 - `cluster_contacts`: per `cluster_size` (2, 3, ..., `MaxClusterSize`,
   the last also counting the larger clusters) and `contact` class (the
   row label): `bonds`, `bonds_per_sample`, `mean_r_A`, `mean_s_A`,
-  `mean_energy_K` (the KickAnchored pair energy of the bonded pair, NaN
+  `mean_energy_K` (the PatchyLJ pair energy of the bonded pair, NaN
   without a bond). The dimer rows are the reference.
 - `cluster_chemical_bonds`: per `cluster_size` from 3 on the `clusters`
   and those with 0, 1, 2 and 3 or more chemical bonds.
-- `cluster_patch_distances` (`s_A` over `[0, BondCutoff + 2d)`) and
+- `cluster_patch_distances` (`s_A` over `[0, BondCutoff + r_b)`) and
   `cluster_bond_energies` (`energy_K` from 5% below the bonded minimum
   to a quarter of its depth above zero; the end bins also count the
   energies beyond), `BondLengthBins` bins each: the bonds of the dimers
   (`dimer_bonds`, `dimer_density`) and of the larger clusters
   (`cluster_bonds`, `cluster_density`), each density normalized to 1.
 - `ClusterSnapshots`: the first clusters of 3 or more as extended-XYZ
-  frames (per molecule its centre `N` and its anchor `X`, placed around
+  frames (per molecule its centre `N` and its patch site `X`, placed around
   the centre of the first member by the minimum image); the comment line holds the sample, the
   molecules and per bond `i-j:R=...,s=...,U_K=...,<class>` (members
   numbered in the frame).

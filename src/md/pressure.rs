@@ -7,12 +7,12 @@
 //! ```
 //!
 //! with the virials `W_mol` and `W_site` of the force pass
-//! (`crate::md::anchor_forces`) and the constraint virial `W_constraint
+//! (`crate::md::rod_forces`) and the constraint virial `W_constraint
 //! = -sum_i lambda_i D_i ⊗ D_i` of the rod forces (`crate::md::rattle`).
 //! `W_site` is the site-based intermolecular virial of the virtual sites
-//! (the Lennard-Jones centres and the anchors), equal to that of the
-//! beads; `crate::md::anchor_forces` also keeps its Lennard-Jones
-//! ("core") and anchor ("patch") parts apart. The scalar pressure is a
+//! (the Lennard-Jones centres and the patch sites), equal to that of the
+//! beads; `crate::md::rod_forces` also keeps its Lennard-Jones
+//! ("core") and patch parts apart. The scalar pressure is a
 //! third of the trace: `P_mol = (2 K_trans + tr W_mol) / 3V` with `3N - 3`
 //! translational degrees of freedom, `P_site = (2 K + tr W_site + tr
 //! W_constraint) / 3V` with all `5N - 3`. The pressure tensors here are
@@ -22,7 +22,7 @@
 //! **Why they agree.** With `u = v_A - v_B` and `m_red = m/4`, the
 //! kinetic tensors differ by the rotation, `sum_i m_red u ⊗ u` (`2 K_rot`
 //! in the trace), and the virials by `W_site - W_mol = sum_i D ⊗ (f_A -
-//! f_B) / 2` (`crate::md::anchor_forces`), so
+//! f_B) / 2` (`crate::md::rod_forces`), so
 //!
 //! ```text
 //! (P_site - P_mol) V = sum_i [ m_red u ⊗ u + D ⊗ (f_A - f_B) / 2 - lambda D ⊗ D ]
@@ -53,12 +53,12 @@
 //! and it is the conventional molecular stress of the Green-Kubo
 //! viscosity; the off-diagonal elements of the site pressure differ from
 //! it by the time derivative above. Both are sampled; the site one,
-//! split into its kinetic, Lennard-Jones, anchor and constraint terms,
+//! split into its kinetic, Lennard-Jones, patch and constraint terms,
 //! is the full site-based tensor of the roadmap (task 10). Units: Kelvin
 //! / Angstrom^3.
 
-use super::anchor_forces::{Tensor, Virials, add_outer, trace};
 use super::molecules::MoleculeStore;
+use super::rod_forces::{Tensor, Virials, add_outer, trace};
 use crate::units;
 
 impl MoleculeStore {
@@ -139,8 +139,8 @@ impl MolecularPressure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::AnchorForces;
-    use crate::md::molecule_testing::{no2_fluid, random};
+    use crate::md::RodForces;
+    use crate::md::molecule_testing::{random, rod_fluid};
     use crate::system::norm2;
 
     fn volume(store: &MoleculeStore) -> f64 {
@@ -151,7 +151,7 @@ mod tests {
     /// P_mol` times `3V` and the defect `tr W_site + tr W_constraint + 2
     /// K_rot - tr W_mol` of the virial identity, both over the magnitude
     /// of the terms that cancel in them.
-    fn relative_deviations(store: &MoleculeStore, forces: &AnchorForces) -> (f64, f64) {
+    fn relative_deviations(store: &MoleculeStore, forces: &RodForces) -> (f64, f64) {
         let virials = forces.virials(store);
         let pressure = MolecularPressure::of(store, &virials);
         let (molecular, site) = (trace(&virials.molecular), trace(&virials.site));
@@ -166,11 +166,11 @@ mod tests {
 
     #[test]
     fn the_site_pressure_is_the_molecular_one_at_every_sample_of_nve_and_nvt() {
-        // 128 NO2 at rho* = 0.4: the fresh start, 300 NVE steps of 1 fs
+        // 128 rods at rho* = 0.4: the fresh start, 300 NVE steps of 1 fs
         // from 300 K, then 300 NVT steps towards 450 K with a short time
         // constant, so the thermostat rescales the velocities noticeably
         // after every step.
-        let (mut store, mut forces) = no2_fluid(128, 0.4, 300.0, 7);
+        let (mut store, mut forces) = rod_fluid(128, 0.4, 300.0, 7);
         let mut rng = random(11);
         let mut worst = relative_deviations(&store, &forces);
         let mut rescaled = 0.0_f64;
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_multipliers_of_the_time_step_are_order_dt_off_the_stored_state() {
-        // NVE of 128 NO2 at rho* = 0.4 over 1 ps: per step the scalar
+        // NVE of 128 rods at rho* = 0.4 over 1 ps: per step the scalar
         // pressure of the constraint virial `-sum lambda_velocity |d|^2`
         // of the step's own multipliers less that of the stored state
         // (the multipliers of the continuous dynamics). Its mean vanishes
@@ -209,7 +209,7 @@ mod tests {
         // scatter about the molecular one by O(dt).
         let mut spreads = Vec::new();
         for dt in [1.0, 0.5] {
-            let (mut store, mut forces) = no2_fluid(128, 0.4, 300.0, 13);
+            let (mut store, mut forces) = rod_fluid(128, 0.4, 300.0, 13);
             let steps = (1000.0 / dt) as usize;
             let (mut differences, mut pressures) = (Vec::new(), Vec::new());
             for _ in 0..steps {

@@ -8,7 +8,7 @@
 #
 # The binary is serial (one core per run); a thin-node allocation of
 # Snellius is at least 1/8 node, so the runs share it.
-#SBATCH --job-name=kickanchored
+#SBATCH --job-name=patchylj
 #SBATCH --ntasks=1
 #SBATCH --mem-per-cpu=2G
 #SBATCH --output=%x-%A_%a.out

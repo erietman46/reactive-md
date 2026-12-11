@@ -88,11 +88,10 @@ cargo bench -- --test                       # one smoke iteration each
 
 `benches/mc.rs` names every benchmark `<operation>/<potential>/<N>`. The
 systems are argon at liquid density (1024 and 2048 particles; 256 in a
-40 A box, where the Verlet list is on). `benches/anchor.rs` times the
-KickAnchored pair kernel alone, `benches/anchor_md.rs` (`cargo bench --bench
-anchor_md`) one force pass and one RATTLE step of 256 and 2048 rigid NO2
-rods at $\rho^* = 0.4$, per element one pair of centres within the
-cut-off.
+40 A box, where the Verlet list is on). `benches/rod_md.rs` (`cargo
+bench --bench rod_md`) times one force pass and one RATTLE step of 256
+and 2048 rigid PatchyLJ rods (the toy D = 4, B = 3) at $\rho^* = 0.4$,
+per element one pair of centres within the cut-off.
 
 | Group | Benchmarks |
 |-------|------------|
@@ -134,15 +133,15 @@ src/
 │                      report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
-├── potentials/        one module per potential: parameters + precomputed kernel (kick_anchored.rs the KickAnchored potential of the NO2 rods: the controlled-barrier axis spline, NO2 and the 190 toys)
+├── potentials/        one module per potential: parameters + precomputed kernel (patchy_lj.rs the PatchyLJ potential of the rods: the patchy Lennard-Jones kernel and its 190 toys)
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step
 │                      (a swap in the middle of the drift); nvt_svr.rs the SVR thermostat (NVT);
 │                      kinetic.rs the kinetic energy, its degrees of freedom (3N - 3; rigid molecules 5N - 3),
-│                      the temperature and the pressure; molecules.rs the rigid two-bead rods (beads A, B; centre and anchor virtual);
+│                      the temperature and the pressure; molecules.rs the rigid two-bead rods (beads A, B; centre and patch site virtual);
 │                      rattle.rs their constrained NVE step (RATTLE, closed-form constraint solves);
-│                      anchor_forces.rs their force pass (KickAnchored, half list of the centres, virials by term);
+│                      rod_forces.rs their force pass (PatchyLJ, half list of the centres, virials by term);
 │                      pressure.rs their molecular and site pressures; heat_current.rs the heat current of both
 ├── moves/             one file per move (regrow.rs the regrow;
 │                      molecule_mc/ the moves of the rigid molecules: local.rs, avbmc.rs AVBMC, cells.rs the cell list);
@@ -154,7 +153,7 @@ src/
 │                           vacf.rs the velocity autocorrelation, helfand.rs the Helfand moments of a current,
 │                           viscosity.rs those of the shear stresses, thermal_conductivity.rs those of the heat current;
 │                      clusters/ the bonded clusters of any potential (docs/cluster-sampling.md): graph.rs, union_find.rs,
-│                           sites.rs (point particles or the rod centres), states.rs, contacts.rs the anchor contacts,
+│                           sites.rs (point particles or the rod centres), states.rs, contacts.rs the patch contacts,
 │                           commitment.rs the committed states and events, correlator.rs, lifetime.rs, durations.rs,
 │                           diffusion.rs the state-gated displacements, fraction.rs the dimer-fraction relaxation;
 │                      nemd/ reverse NEMD: mod.rs slabs, profile and gradient fit, muller_plathe.rs (the momentum
@@ -163,19 +162,18 @@ src/
 ├── io/                coords.rs coordinate files, h5.rs the restart from output.h5, table.rs tables, output.rs the files of a run
 ├── random.rs          select_int (selectint.f), Ensemble::random, standard_normal (Box-Muller)
 └── units.rs           units and their conversions
-tests/                 e2e/ (main.rs and one module per topic), memory.rs, kick_anchored_reference.rs (the KickAnchored kernel and force pass against reference/)
-reference/             kick_anchored_reference.py: an independent NumPy reference of the KickAnchored potential and its fixtures
-benches/               mc.rs, anchor.rs, anchor_md.rs
-fits/                  the fits of the retired Anchor model (kept for the record; not used by KickAnchored)
-models/                controlled_barrier/: the NO2 axis knots, the 190 toy models and their observables (compiled in)
-runs/                  the Snellius campaigns of tasks 7-13 (runs/README.md)
+tests/                 e2e/ (main.rs and one module per topic), memory.rs
+benches/               mc.rs, rod_md.rs
+fits/                  the fits of the retired Anchor model (kept for the record; not used by PatchyLJ)
+models/                patchy_lj/: the 190 PatchyLJ toy models and the page that solved them (compiled in)
+runs/                  the cluster campaigns (DelftBlue, HAL): runs/patchylj, task 7 and stage 1 (runs/README.md)
 examples/              example inputs and their README
 docs/                  the detailed documentation (this file, the input reference, outputs, NEMD, ...)
-docs/molecules.md      rigid molecules: the KickAnchored rods, their MD and MC, the stress tensor, restarts, the heat current
+docs/molecules.md      rigid molecules: the PatchyLJ rods, their MD and MC, the stress tensor, restarts, the heat current
 docs/cluster-sampling.md  the clusters sampler: every table and its definition
 docs/BUGGS.md          open scientific and statistical-mechanical issues
 scripts/               build-portable.sh and mc-launcher: one binary per x86-64 level and the `mc` that picks it;
-                       kickanchored_model.py: the KickAnchored models (NO2 and generator toys) to inputs
+                       patchylj_model.py: the PatchyLJ toys to inputs; pair_integrals.py: their two-body K, B2 and PMF
 input.schema.json      the JSON Schema of input.json (generated)
 .vscode/settings.json  links input.schema.json to input.json and examples/*.json in the editor
 .cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build

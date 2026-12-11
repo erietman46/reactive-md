@@ -97,9 +97,9 @@ fn turned_about_centre_of_mass(store: &MoleculeStore, i: usize, bond: [f64; 3]) 
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{no2_mc, random_store};
+    use super::super::tests::{random_store, rod_mc};
     use super::*;
-    use crate::md::molecule_testing::{no2, random};
+    use crate::md::molecule_testing::{random, rod};
     use crate::random::Generator;
     use std::f64::consts::PI;
 
@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn local_moves_count_every_trial_and_keep_the_bond_length() {
         let mut store = random_store(30, 15.0, 9);
-        let mut mc = no2_mc(&store, 300.0);
+        let mut mc = rod_mc(&store, 300.0);
         let mut rng = random(4);
         let a = store.model(0).rod_length;
         let centres: Vec<_> = (0..store.len())
@@ -190,10 +190,10 @@ mod tests {
         ];
         let bins = 20;
         for (turn, stride, what) in moves {
-            let mut store = MoleculeStore::new([12.0; 3], vec![no2()]);
-            let a = no2().rod_length;
+            let mut store = MoleculeStore::new([12.0; 3], vec![rod()]);
+            let a = rod().rod_length;
             store.push([6.0; 3], [a, 0.0, 0.0], 0);
-            let mut mc = no2_mc(&store, 300.0);
+            let mut mc = rod_mc(&store, 300.0);
             mc.rotation.max_step = 1.0;
             let mut rng = random(13);
             let (mut cos_theta, mut phi) = (vec![0.0; bins], vec![0.0; bins]);

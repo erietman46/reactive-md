@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Task 7 for the PatchyLJ rods: NVE simulations and conservation checks,
-the time-step sweep (the protocol of runs/kickanchored/task07-nve-validation).
+the time-step sweep.
 
 Two stages, each a campaign under RUNS_ROOT/patchylj:
 
@@ -28,11 +28,10 @@ conservation table (momentum, angular momentum, rod residuals) at a
 common time grid of 1/2000 of its duration. collect.py then gives the
 report and the time step per model.
 
-The models: the three PatchyLJ toys of the same (D, B) as the
-KickAnchored task 7 (models/patchy_lj; B = 1 is left out of every
-campaign): D = 4, B = 3 (the reference toy), D = 10, B = 10 (the
+The models: three PatchyLJ toys (models/patchy_lj; B = 1 is left out of
+every campaign): D = 4, B = 3 (the reference toy), D = 10, B = 10 (the
 narrowest bond switch, w_b = 0.048 sigma, and the highest barrier) and
-D = 1, B = 10. There is no PatchyLJ NO2 model.
+D = 1, B = 10.
 
     python3 make_inputs.py prepare [--models ...] [--pilot | --test]
     ../../submit.sh $RUNS_ROOT/patchylj/task07-prepare          # wait for it, then:
@@ -128,8 +127,7 @@ def sweep(args):
 def check_models(args):
     for spec in args.models:
         if not c.is_patchy(c.load_model(spec)):
-            sys.exit(f"{spec}: not a PatchyLJ model (patchy:D=..,B=..); the KickAnchored task 7 is "
-                     "runs/kickanchored/task07-nve-validation")
+            sys.exit(f"{spec}: not a PatchyLJ model (patchy:D=..,B=..)")
 
 
 def main():

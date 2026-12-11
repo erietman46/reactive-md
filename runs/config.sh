@@ -1,6 +1,6 @@
 # The settings of every cluster script in runs/ (DelftBlue or HAL), for
-# the KickAnchored campaigns (runs/kickanchored) and the PatchyLJ ones
-# (runs/patchylj, under $RUNS_ROOT/patchylj): edit them once, here.
+# the PatchyLJ campaigns (runs/patchylj, under $RUNS_ROOT/patchylj): edit
+# them once, here.
 # setup.sh, build.slurm, submit.sh and pack.slurm read this file; the
 # Python generators read the variables it exports (and fall back to the
 # same defaults when run by hand without it).
@@ -40,11 +40,13 @@ hal)
     BUILD_CPUS=6
     BUILD_RUSTFLAGS="-C target-cpu=x86-64-v3"
     SLURM_CONSTRAINT="AVX2"
-    RUNS_ROOT="$HOME/kickanchored"
+    # The run directories and the binary; a RUNS_ROOT set before (in
+    # ~/.bashrc, or inherited by a job) wins.
+    RUNS_ROOT="${RUNS_ROOT:-$HOME/reactive-md-runs}"
     # Python with numpy (and matplotlib for --plots): a virtual
-    # environment that setup.sh makes.
+    # environment that setup.sh makes (a PYTHON_VENV set before wins).
     PYTHON_MODULES=""
-    PYTHON_VENV="$HOME/venv-kickanchored"
+    PYTHON_VENV="${PYTHON_VENV:-$HOME/venv-reactive-md}"
     ;;
 *)
     CLUSTER=delftblue
@@ -73,8 +75,8 @@ hal)
     # cargo build directory, the binary and the run directories. Scratch
     # is not backed up and is cleaned after some weeks: copy the collected
     # results (collect.py writes them into runs/taskNN/) back to the
-    # repository.
-    RUNS_ROOT="/scratch/$USER/kickanchored"
+    # repository. A RUNS_ROOT set before wins.
+    RUNS_ROOT="${RUNS_ROOT:-/scratch/$USER/reactive-md-runs}"
     # Python 3 with numpy for the generators and collect.py (the
     # generators need only the standard library).
     PYTHON_MODULES="2026 cpu python py-numpy"
@@ -101,21 +103,11 @@ slurm_common() {
     if [ ${#out[@]} -gt 0 ]; then printf '%s\n' "${out[@]}"; fi
 }
 
-# The production time steps in fs, per model family, from task 7
-# (runs/kickanchored/task07-nve-validation/RESULTS.md, the full sweep of 2026-12-11):
-# - NO2: 0.214 fs (dt* = 1.25e-4), the justified step by the task 7
-#   criterion; only the head-on encounter fails at 0.43 fs (on its drift).
-# - toys: 0.85 fs (dt* = 5e-4 is 0.856 fs), justified for D = 4, B = 3 and
-#   D = 10, B = 10 and confirmed for D = 4, 6 (B = 5, 7) at 1 fs by stage 2.
-#   Toys with D < 4 need 0.43 fs (D = 1, B = 10: the bound dimer); give
-#   those campaigns TOY_TIME_STEP_FS=0.43.
-NO2_TIME_STEP_FS="0.214"
-TOY_TIME_STEP_FS="0.85"
-# - PatchyLJ toys (runs/patchylj): 0.5 fs until the PatchyLJ task 7
-#   (runs/patchylj/task07-nve-validation/RESULTS.md) justifies a step.
+# The production time step in fs of the PatchyLJ toys: 0.5 fs until task 7
+# (runs/patchylj/task07-nve-validation/RESULTS.md) justifies a step.
 PATCHY_TIME_STEP_FS="0.5"
 
 export CLUSTER ACCOUNT PARTITION CORES_PER_JOB MAX_JOB_HOURS PACK_HOURS RUNS_ROOT MC_BIN
 export FULL_PARTITION FULL_CORES BUILD_PARTITION BUILD_CPUS BUILD_RUSTFLAGS SLURM_CONSTRAINT
 export PYTHON_MODULES PYTHON_VENV
-export NO2_TIME_STEP_FS TOY_TIME_STEP_FS PATCHY_TIME_STEP_FS
+export PATCHY_TIME_STEP_FS

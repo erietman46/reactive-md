@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_thermostatted_molecular_gas_shares_its_energy_by_equipartition() {
-        // 64 NO2 rods in a dilute gas (one per 125 A^3), started without
+        // 64 rods in a dilute gas (one per 125 A^3), started without
         // rotation and thermostatted to 300 K: the collisions of the soft
         // beads (bead B much stickier than bead A, so the forces are off
         // the COM and exert torques) heat the rotations until the

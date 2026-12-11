@@ -1,12 +1,12 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The self-diffusion of rigid NO2 molecules (the KickAnchored NO2 baseline of md-nve-anchor-no2.json) at rho* = 0.4 and 300 K: the order-n mean squared displacement of the unwrapped centres of mass (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 10 ps); NVE molecular dynamics after an SVR equilibration with steps of 1 fs (dt* = 5.8e-4; runs/kickanchored/task07 validates the step)",
+  "Description": "The thermal conductivity of rigid rods (the PatchyLJ toy D = 4, B = 3 of md-nve-patchylj-toy.json) at rho* = 0.4 and T* = 1 (262.17 K) from the Helfand moments of the molecular heat current (centre-of-mass separations, generalized forces, no constraint term: see src/md/heat_current.rs): NVE molecular dynamics after an SVR equilibration, sampled every 2 time steps of 0.5 fs (order-n, 5 blocks of 10 elements: lags from 1 fs to 0.1 ns)",
   "Ensemble": "NVE",
-  "ExternalTemperature": 300.0,
+  "ExternalTemperature": 262.17,
   "NumberOfCycles": 200000,
-  "NumberOfEquilibrationCycles": 10000,
+  "NumberOfEquilibrationCycles": 20000,
   "MolecularDynamics": {
-    "TimeStep": 1.0,
+    "TimeStep": 0.5,
     "EquilibrationThermostat": {
       "TimeConstant": 100.0
     }
@@ -21,15 +21,10 @@
     }
   },
   "Sampling": {
-    "Diffusion": {
-      "Frequency": 10,
+    "ThermalConductivity": {
+      "Frequency": 2,
       "OrderNBlocks": 5,
       "OrderNBlockElements": 10
-    },
-    "VelocityAutocorrelation": {
-      "Frequency": 2,
-      "MaxLag": 5000,
-      "OriginInterval": 50
     }
   },
   "Systems": [
@@ -50,9 +45,9 @@
         "HalfLength": 0.93175
       },
       "ForceField": {
-        "Potential": "KickAnchored",
+        "Potential": "PatchyLJ",
         "Tail": "ShiftedForce",
-        "AxisModel": "NO2",
+        "PatchModel": "D=4,B=3",
         "Parameters": {
           "Sigma": 3.727,
           "Epsilon": 262.17,

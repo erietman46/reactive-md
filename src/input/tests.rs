@@ -1,5 +1,5 @@
 use super::*;
-use crate::potentials::{AnchorTail, ForceField};
+use crate::potentials::{ForceField, RodTail};
 
 /// A minimal NVT input.
 const NVT: &str = r#"{
@@ -1040,7 +1040,7 @@ fn viscosity_needs_equilibrium_dynamics_of_pair_potentials() {
             order_n_block_elements: 10
         })
     );
-    settings(&no2_with(MD, NO2_SITES, viscosity));
+    settings(&rod_with(MD, ROD_SITES, viscosity));
     let nemd = r#"{ "Systems": [ { "Nemd": { "MullerPlathe": { "ExchangeFrequency": 20 } } } ] }"#;
     expect_error(
         &with(&md_with(nemd), viscosity),
@@ -1053,7 +1053,7 @@ fn the_transport_samplers_take_rigid_molecules() {
     // Self-diffusion, the velocity autocorrelation and the thermal
     // conductivity of the centres of mass, with their defaults.
     let transport = r#"{ "Sampling": { "Diffusion": {}, "VelocityAutocorrelation": {}, "ThermalConductivity": {} } }"#;
-    let sampling = settings(&no2_with(MD, NO2_SITES, transport)).input.sampling;
+    let sampling = settings(&rod_with(MD, ROD_SITES, transport)).input.sampling;
     assert!(sampling.diffusion.is_some());
     assert_eq!(
         sampling.velocity_autocorrelation,
@@ -1102,29 +1102,29 @@ fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
     );
 }
 
-/// The rigid NO2 rod: `HalfLength` 0.25 x 3.727 A.
-const NO2_SITES: &str = r#"{ "HalfLength": 0.93175 }"#;
+/// The rigid toy rod: `HalfLength` 0.25 x 3.727 A.
+const ROD_SITES: &str = r#"{ "HalfLength": 0.93175 }"#;
 
-/// The NO2 controlled-barrier model of the KickAnchored potential in
-/// Angstrom and Kelvin (`KickAnchoredParams::no2_baseline`): the anchor
-/// offset defaults to 0.05589 sigma.
-const NO2_ANCHOR: &str = r#"{ "Potential": "KickAnchored", "AxisModel": "NO2", "Parameters": {
+/// The PatchyLJ toy D = 4, B = 3 in Angstrom and Kelvin
+/// (`PatchyLj::toy`): the bond criterion defaults to its barrier top,
+/// 0.9475 sigma.
+const ROD_POTENTIAL: &str = r#"{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {
     "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 } }"#;
 
-/// `base` with its component made a rigid NO2 molecule of 46.0055 amu
-/// with `sites` (a JSON object) and the [`NO2_ANCHOR`] potential in a
-/// box of 20 A, and the top-level keys of `extra` merged in.
-fn no2_with(base: &str, sites: &str, extra: &str) -> String {
+/// `base` with its component made a rigid rod of 46.0055 amu with
+/// `sites` (a JSON object) and the [`ROD_POTENTIAL`] in a box of 20 A,
+/// and the top-level keys of `extra` merged in.
+fn rod_with(base: &str, sites: &str, extra: &str) -> String {
     let component = format!(
         r#"{{ "Systems": [ {{ "BoxLengths": [20.0, 20.0, 20.0] }} ],
-            "Components": [ {{ "Mass": 46.0055, "Sites": {sites}, "ForceField": {NO2_ANCHOR} }} ] }}"#
+            "Components": [ {{ "Mass": 46.0055, "Sites": {sites}, "ForceField": {ROD_POTENTIAL} }} ] }}"#
     );
     with(&with(base, &component), extra)
 }
 
 #[test]
 fn rigid_molecules_take_their_sites_and_split_the_mass() {
-    let s = settings(&no2_with(MD, NO2_SITES, "{}"));
+    let s = settings(&rod_with(MD, ROD_SITES, "{}"));
     let molecules = s.molecules.expect("rigid molecules");
     assert!(s.components.is_empty(), "no point particles");
     let model = molecules.sites;
@@ -1132,8 +1132,7 @@ fn rigid_molecules_take_their_sites_and_split_the_mass() {
     // Half the Mass on each bead, 2 HalfLength apart.
     assert_eq!(model.rod_length, 2.0 * 0.93175);
     assert_eq!(model.bead_mass, 23.00275);
-    assert!((molecules.potential.anchor_offset() - 0.05589 * 3.727).abs() < 1e-12);
-    assert!((molecules.potential.bond_cutoff() - 0.86 * 3.727).abs() < 1e-12);
+    assert!((molecules.potential.bond_cutoff() - 0.9475 * 3.727).abs() < 1e-12);
     assert_eq!(molecules.potential.cutoff(), 9.3175);
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(record["Components"][0]["Sites"]["HalfLength"], 0.93175);
@@ -1147,70 +1146,65 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
     let not = "Error Sites !!! Rigid molecules run NVT Monte Carlo or NVE and NVT molecular dynamics only, not";
     for (text, needle) in [
         (
-            no2_with(NVT, NO2_SITES, r#"{ "Systems": [ { "Regrow": {} } ] }"#),
+            rod_with(NVT, ROD_SITES, r#"{ "Systems": [ { "Regrow": {} } ] }"#),
             format!("{not} the Regrow move"),
         ),
         (
-            no2_with(
+            rod_with(
                 NVT,
-                NO2_SITES,
+                ROD_SITES,
                 r#"{ "Ensemble": "NPT", "Systems": [ { "VolumeChange": { "MaximumChange": 10.0 } } ] }"#,
             ),
             format!("{not} the NPT ensemble"),
         ),
         (
-            no2_with(
+            rod_with(
                 NVT,
-                NO2_SITES,
+                ROD_SITES,
                 r#"{ "Ensemble": "Gibbs", "Systems": [ {}, { "BoxLengths": [20.0, 20.0, 20.0] } ] }"#,
             ),
             format!("{not} the Gibbs ensemble"),
         ),
         (
-            no2_with(
+            rod_with(
                 MD,
-                NO2_SITES,
+                ROD_SITES,
                 r#"{ "Systems": [ { "Nemd": { "eHEX": { "HeatRate": 1.0 } } } ] }"#,
             ),
             format!("{not} Nemd"),
         ),
         (
-            no2_with(&nvt_md, NO2_SITES, r#"{ "Sampling": { "Widom": {} } }"#),
+            rod_with(&nvt_md, ROD_SITES, r#"{ "Sampling": { "Widom": {} } }"#),
             format!("{not} Widom insertions"),
         ),
         (
-            no2_with(MD, NO2_SITES, r#"{ "Sampling": { "Radial": {} } }"#),
+            rod_with(MD, ROD_SITES, r#"{ "Sampling": { "Radial": {} } }"#),
             format!("{not} the Radial samplers"),
         ),
         (
-            no2_with(MD, NO2_SITES, r#"{ "TailCorrections": true }"#),
+            rod_with(MD, ROD_SITES, r#"{ "TailCorrections": true }"#),
             format!("{not} TailCorrections"),
         ),
         (
-            no2_with(MD, NO2_SITES, r#"{ "RestartFile": "coordold.pdb" }"#),
+            rod_with(MD, ROD_SITES, r#"{ "RestartFile": "coordold.pdb" }"#),
             format!("{not} a PDB RestartFile"),
         ),
         (
-            no2_with(NVT, NO2_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
+            rod_with(NVT, ROD_SITES, r#"{ "RestartFile": "coordold.xyz" }"#),
             "Error RestartFile !!! Monte Carlo of rigid molecules restarts from an output.h5"
                 .to_string(),
         ),
         (
-            no2_with(
+            rod_with(
                 MD,
-                NO2_SITES,
+                ROD_SITES,
                 r#"{ "Components": [ {}, { "Name": "Ar", "CreateNumberOfMolecules": 10 } ] }"#,
             ),
             "Error Sites !!! Rigid molecules need a single component".to_string(),
         ),
         (
-            no2_with(MD, r#"{ "HalfLength": 0.0 }"#, "{}"),
+            rod_with(MD, r#"{ "HalfLength": 0.0 }"#, "{}"),
             "Error Sites.HalfLength !!! Must be positive".to_string(),
-        ),
-        (
-            no2_with(MD, r#"{ "HalfLength": 0.1 }"#, "{}"),
-            "Error Sites.HalfLength !!! The AnchorOffset 0.20830203 A must lie inside the rod"
-                .to_string(),
         ),
     ] {
         expect_error(&text, &needle);
@@ -1221,18 +1215,18 @@ fn rigid_molecules_refuse_what_they_cannot_run_yet() {
 fn rigid_molecules_run_monte_carlo_with_their_moves() {
     let moves = r#"{ "Systems": [ { "Rotation": { "MaximumAngle": 0.3 },
         "Reorientation": { "Probability": 0.25 }, "AVBMC": { "InProbability": 0.5 } } ] }"#;
-    let s = settings(&no2_with(NVT, NO2_SITES, moves));
+    let s = settings(&rod_with(NVT, ROD_SITES, moves));
     assert!(s.molecules.is_some());
     let system = &s.input.systems[0];
     assert_eq!(system.translation.unwrap().maximum_displacement, 0.5);
     let rotation = system.rotation.unwrap();
     assert_eq!((rotation.probability, rotation.maximum_angle), (1.0, 0.3));
     assert_eq!(system.reorientation.unwrap().probability, 0.25);
-    // The record names the bonded radius (R_c = 0.86 sigma) and the
+    // The record names the bonded radius (R_c = 0.9475 sigma) and the
     // concentration the run uses.
     let avbmc = system.avbmc.unwrap();
     assert_eq!((avbmc.in_probability, avbmc.out_probability), (0.5, 1.0));
-    assert!((avbmc.bonded_radius.unwrap() - 0.86 * 3.727).abs() < 1e-12);
+    assert!((avbmc.bonded_radius.unwrap() - 0.9475 * 3.727).abs() < 1e-12);
     assert_eq!(avbmc.concentration, Some(100.0));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(record["Systems"][0]["AVBMC"]["Concentration"], 100.0);
@@ -1240,7 +1234,7 @@ fn rigid_molecules_run_monte_carlo_with_their_moves() {
 
 #[test]
 fn the_moves_of_rigid_molecules_are_checked() {
-    let mc = |system: &str| no2_with(NVT, NO2_SITES, &format!(r#"{{ "Systems": [ {system} ] }}"#));
+    let mc = |system: &str| rod_with(NVT, ROD_SITES, &format!(r#"{{ "Systems": [ {system} ] }}"#));
     for (text, needle) in [
         (
             with(
@@ -1254,9 +1248,9 @@ fn the_moves_of_rigid_molecules_are_checked() {
             "Error AVBMC !!! Needs rigid molecules (Sites)",
         ),
         (
-            no2_with(
+            rod_with(
                 MD,
-                NO2_SITES,
+                ROD_SITES,
                 r#"{ "Systems": [ { "Reorientation": {} } ] }"#,
             ),
             "Error Reorientation !!! Molecular dynamics runs no trial moves",
@@ -1291,42 +1285,34 @@ fn the_moves_of_rigid_molecules_are_checked() {
 }
 
 #[test]
-fn rigid_molecules_need_a_valid_anchor_potential() {
-    let anchor = |parameters: &str| {
-        no2_with(
+fn rigid_molecules_need_a_valid_rod_potential() {
+    let patchy = |parameters: &str| {
+        rod_with(
             MD,
-            NO2_SITES,
+            ROD_SITES,
             &format!(r#"{{ "Components": [ {{ "ForceField": {parameters} }} ] }}"#),
         )
     };
     for (text, needle) in [
         (
-            anchor(r#"{ "Potential": "LennardJones" }"#),
-            "Error ForceField !!! Rigid molecules (Sites) need the KickAnchored or PatchyLJ potential, not LennardJones",
+            patchy(r#"{ "Potential": "LennardJones" }"#),
+            "Error ForceField !!! Rigid molecules (Sites) need the PatchyLJ potential, not LennardJones",
         ),
-        (anchor(r#"{ "Parameters": { "Sigma": null } }"#), "Sigma"),
+        (patchy(r#"{ "Parameters": { "Sigma": null } }"#), "Sigma"),
         (
-            anchor(r#"{ "AxisModel": "D=4,B=11" }"#),
-            "Error KickAnchored !!! No tabulated toy model D = 4, B = 11",
-        ),
-        (
-            anchor(r#"{ "AxisModel": "Argon" }"#),
-            "Error KickAnchored !!! Unknown AxisModel",
+            patchy(r#"{ "PatchModel": "D=4,B=11" }"#),
+            "No tabulated patchy model",
         ),
         (
-            anchor(r#"{ "Parameters": { "AnchorOffset": 2.5 } }"#),
-            "Error KickAnchored !!! Twice the anchor_offset 2.5 must lie below",
+            patchy(r#"{ "Parameters": { "Cutoff": 4.0 } }"#),
+            "Error PatchyLJ !!! The cutoff 4 must lie beyond",
         ),
-        (
-            anchor(r#"{ "Parameters": { "Cutoff": 4.0 } }"#),
-            "Error KickAnchored !!! The cutoff 4 must lie beyond",
-        ),
-        (anchor(r#"{ "Parameters": { "Cutoff": 12.0 } }"#), "twice"),
+        (patchy(r#"{ "Parameters": { "Cutoff": 12.0 } }"#), "twice"),
     ] {
         expect_error(&text, needle);
     }
-    // The tail is the KickAnchored's alone, and point particles cannot take
-    // the KickAnchored potential.
+    // The tail is PatchyLJ's alone, and point particles cannot take the
+    // PatchyLJ potential.
     expect_error(
         &md_with(
             r#"{ "Components": [ { "ForceField": { "Potential": "LennardJones", "Tail": "Shifted" } } ] }"#,
@@ -1336,15 +1322,15 @@ fn rigid_molecules_need_a_valid_anchor_potential() {
     expect_error(
         &with(
             MD,
-            &format!(r#"{{ "Components": [ {{ "ForceField": {NO2_ANCHOR} }} ] }}"#),
+            &format!(r#"{{ "Components": [ {{ "ForceField": {ROD_POTENTIAL} }} ] }}"#),
         ),
-        "Error ForceField !!! KickAnchored is the pair potential of rigid molecules: its component needs Sites",
+        "Error ForceField !!! PatchyLJ is the pair potential of rigid molecules: its component needs Sites",
     );
     // The tail is recorded, its default filled in.
-    let s = settings(&anchor(r#"{ "Tail": "Truncated" }"#));
-    assert_eq!(s.molecules.unwrap().potential.tail(), AnchorTail::Truncated);
+    let s = settings(&patchy(r#"{ "Tail": "Truncated" }"#));
+    assert_eq!(s.molecules.unwrap().potential.tail(), RodTail::Truncated);
     let record: serde_json::Value =
-        serde_json::from_str(&settings(&anchor("{}")).input.record(1)).unwrap();
+        serde_json::from_str(&settings(&patchy("{}")).input.record(1)).unwrap();
     assert_eq!(
         record["Components"][0]["ForceField"]["Tail"],
         "ShiftedForce"
@@ -1377,7 +1363,7 @@ fn clusters_take_their_defaults() {
     assert_eq!((c.bond, c.dimer), (0.7, 0.7));
     assert!((c.monomer - 0.84).abs() < 1e-15);
     assert!(!clusters.time_correlations());
-    // The NO2 bond cut-off lies beyond the reduced pair cut-off 2.5.
+    // The default bond cut-off lies beyond the reduced pair cut-off 2.5.
     let default: ClustersInput = serde_json::from_str("{}").unwrap();
     assert_eq!(default.bond_cutoff, 3.20522);
     expect_error(
@@ -1470,12 +1456,12 @@ fn rigid_molecules_sample_clusters_within_the_reach_of_the_core_list() {
     let every_table = r#"{ "Sampling": { "Clusters":
         { "Lifetime": true, "Diffusion": true, "FractionCorrelation": true } } }"#;
     for base in [MD, &nvt_md] {
-        let s = settings(&no2_with(base, NO2_SITES, every_table));
+        let s = settings(&rod_with(base, ROD_SITES, every_table));
         assert!(s.molecules.is_some());
         assert!(s.input.sampling.clusters.unwrap().time_correlations());
     }
     // The bonds are searched in the neighbor list of the cores, which
-    // reaches the cut-off 9.3175 A of the anchor potential.
+    // reaches the cut-off 9.3175 A of the rod potential.
     for (clusters, needle) in [
         (
             r#"{ "BondCutoff": 9.5 }"#,
@@ -1487,6 +1473,6 @@ fn rigid_molecules_sample_clusters_within_the_reach_of_the_core_list() {
         ),
     ] {
         let sampling = format!(r#"{{ "Sampling": {{ "Clusters": {clusters} }} }}"#);
-        expect_error(&no2_with(MD, NO2_SITES, &sampling), needle);
+        expect_error(&rod_with(MD, ROD_SITES, &sampling), needle);
     }
 }

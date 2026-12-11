@@ -13,15 +13,13 @@
 # each campaign as job arrays: on HAL one run per core of the serial
 # queue).
 #
-# Every campaign goes to $RUNS_ROOT/patchylj (the KickAnchored campaigns
-# stay in $RUNS_ROOT itself).
+# Every campaign goes to $RUNS_ROOT/patchylj.
 #
 # Round a (no prerequisites):
 #   task07-prepare   the SVR start states of the task 7 fluids
 #   stage1-grid      D = 4, 6 x B = 3, 4, 5, 6, 7, 10 x rho* = 0.005, 0.0075,
 #                    0.01, 0.0125, 0.015, 0.02, 0.05; N = 256, 2 replicas,
-#                    T* = 1 (168 runs): the points of the full KickAnchored
-#                    stage 1 (its rounds a and s1x)
+#                    T* = 1 (168 runs)
 #   stage1-size      the same points at N = 1024, 1 replica (84 runs)
 # Round b (needs round a):
 #   task07-sweep     6 time steps x 6 systems x 3 models: 20 ps isolated,

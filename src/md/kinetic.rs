@@ -4,8 +4,8 @@
 //! particles of a [`System`] and for the rigid molecules of a
 //! [`MoleculeStore`].
 
-use super::anchor_forces::{Tensor, add_outer};
 use super::molecules::MoleculeStore;
+use super::rod_forces::{Tensor, add_outer};
 use crate::system::System;
 use crate::units;
 
@@ -150,9 +150,9 @@ impl MoleculeStore {
 
 #[cfg(test)]
 mod tests {
-    use crate::md::anchor_forces::{Tensor, add_outer, trace};
     use crate::md::molecule_testing::lattice_gas;
     use crate::md::molecules::add_scaled;
+    use crate::md::rod_forces::{Tensor, add_outer, trace};
     use crate::system::testing::{argon, assert_close, ensemble, lj, with_tail};
     use crate::units;
 

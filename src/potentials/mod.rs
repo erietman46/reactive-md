@@ -14,12 +14,17 @@
 //! rules ([`ForceField::combine`]; Morse: the geometric mean of the
 //! depths, the arithmetic means of `bond_distance` and `beta`); different
 //! potential types do not mix.
+//! The rigid rods have their own pair potentials, which are not
+//! [`ForceField`]s: [`RodPotential`] (KickAnchored or PatchyLJ).
+//!
 //! Units are the RASPA3 unit system (see [`crate::units`]): energies in
 //! Kelvin, lengths in Angstrom.
 
 pub mod kick_anchored;
 pub mod lennardjones;
 pub mod morse;
+pub mod patchy_lj;
+pub mod rod;
 pub mod wangfrenkel;
 
 pub use kick_anchored::{
@@ -29,6 +34,8 @@ pub use kick_anchored::{
 };
 pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};
+pub use patchy_lj::{PatchyLj, PatchyLjParams, PatchyModel, PatchyPair};
+pub use rod::{GeneralizedPair, RodPotential};
 pub use wangfrenkel::{WangFrenkel, WfKernel};
 
 use crate::system::Component;

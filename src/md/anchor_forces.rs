@@ -1,8 +1,19 @@
-//! The force pass of the rigid KickAnchored rods: the bead forces, the
-//! potential energy and the virials of a [`MoleculeStore`] under the
-//! KickAnchored pair potential (`crate::potentials::kick_anchored`), in
-//! the form the RATTLE step takes (`FnMut(&MoleculeStore, &mut
-//! SiteForces) -> f64`, see [`AnchorForces::force_field`]).
+//! The force pass of the rigid rods: the bead forces, the potential
+//! energy and the virials of a [`MoleculeStore`] under its pair potential
+//! ([`RodPotential`]: KickAnchored, `crate::potentials::kick_anchored`,
+//! or PatchyLJ, `crate::potentials::patchy_lj`), in the form the RATTLE
+//! step takes (`FnMut(&MoleculeStore, &mut SiteForces) -> f64`, see
+//! [`AnchorForces::force_field`]). A pass picks the model once and runs
+//! its kernel in the loops over the pairs.
+//!
+//! The rest of this documentation is the KickAnchored pass; PatchyLJ
+//! differs in the forces only: the kernel returns the force `f` on
+//! centre `i` (`-f` on `j`) and the generalized forces `t_i`, `t_j` on
+//! the orientations `e = D / 2l`, which are linear in the beads, so
+//! bead `A` takes `f/2 + t/2l` and bead `B` `f/2 - t/2l`. Its "core"
+//! virial is that of the Lennard-Jones core `U_0` of the centres, its
+//! "patch" virial the site virial of the bond term (symmetric), and
+//! `W_mol - W_LJ` the centre forces of the bond term (`R ⊗ (-f_bond)`).
 //!
 //! **Virtual sites.** The kernel takes the minimum-image centre
 //! displacement `R = c_j - c_i` and the anchor displacement `s = R + d
@@ -58,7 +69,7 @@
 
 use super::molecules::{MoleculeStore, SiteForces, add_scaled};
 use crate::neighbors::{Lattice, SQRT_3, VerletList};
-use crate::potentials::{AnchorPair, KickAnchored};
+use crate::potentials::{AnchorPair, GeneralizedPair, KickAnchored, PatchyLj, RodPotential};
 use crate::system::{fixed_displacement, norm2};
 
 /// A 3 x 3 tensor, row by row.
@@ -140,11 +151,11 @@ pub fn spread_onto_beads(f_c: [f64; 3], f_a: [f64; 3], lambda_a: f64) -> ([f64; 
     )
 }
 
-/// The force pass of the KickAnchored potential with its neighbor list of
-/// the centres and the virials of its last pass.
+/// The force pass of a rod potential with its neighbor list of the
+/// centres and the virials of its last pass.
 #[derive(Debug, Clone)]
 pub struct AnchorForces {
-    kernel: KickAnchored,
+    kernel: RodPotential,
     /// `r_c^2`: the pairs a pass hands to the kernel.
     cutoff2: f64,
     /// The list skin in Angstrom.
@@ -162,7 +173,8 @@ pub struct AnchorForces {
 impl AnchorForces {
     /// The force pass of `kernel` with a neighbor list of skin `skin`
     /// Angstrom.
-    pub fn new(kernel: KickAnchored, skin: f64) -> AnchorForces {
+    pub fn new(kernel: impl Into<RodPotential>, skin: f64) -> AnchorForces {
+        let kernel = kernel.into();
         AnchorForces {
             kernel,
             cutoff2: kernel.cutoff() * kernel.cutoff(),
@@ -174,8 +186,8 @@ impl AnchorForces {
         }
     }
 
-    /// The pair kernel.
-    pub fn kernel(&self) -> &KickAnchored {
+    /// The pair potential.
+    pub fn kernel(&self) -> &RodPotential {
         &self.kernel
     }
 
@@ -282,33 +294,79 @@ impl AnchorForces {
 
     /// The pairs of the half list.
     fn list_pass(&self, store: &MoleculeStore, forces: &mut SiteForces) -> Sums {
+        match &self.kernel {
+            RodPotential::KickAnchored(k) => {
+                self.list_pass_with(store, forces, |i, j, f, sums, on_i| {
+                    self.pair(k, store, i, j, f, sums, on_i);
+                })
+            }
+            RodPotential::PatchyLj(k) => {
+                self.list_pass_with(store, forces, |i, j, f, sums, on_i| {
+                    patchy_pair(k, store, i, j, f, sums, on_i);
+                })
+            }
+        }
+    }
+
+    /// The pairs of the half list with the pair function `pair`.
+    #[inline]
+    fn list_pass_with(
+        &self,
+        store: &MoleculeStore,
+        forces: &mut SiteForces,
+        mut pair: impl FnMut(usize, usize, &mut SiteForces, &mut Sums, &mut Accumulated),
+    ) -> Sums {
         let mut sums = Sums::default();
+        let d = self.kernel.anchor_offset();
         for i in 0..store.len() {
             let mut on_i = Accumulated::default();
             for &j in self.list.neighbors_of(i) {
-                self.pair(store, i, j as usize, forces, &mut sums, &mut on_i);
+                pair(i, j as usize, forces, &mut sums, &mut on_i);
             }
-            on_i.add_to(store, i, self.kernel.anchor_offset(), forces);
+            on_i.add_to(store, i, d, forces);
         }
         sums
     }
 
     /// Every pair `i < j`.
     fn all_pairs_pass(&self, store: &MoleculeStore, forces: &mut SiteForces) -> Sums {
+        match &self.kernel {
+            RodPotential::KickAnchored(k) => {
+                self.all_pairs_pass_with(store, forces, |i, j, f, sums, on_i| {
+                    self.pair(k, store, i, j, f, sums, on_i);
+                })
+            }
+            RodPotential::PatchyLj(k) => {
+                self.all_pairs_pass_with(store, forces, |i, j, f, sums, on_i| {
+                    patchy_pair(k, store, i, j, f, sums, on_i);
+                })
+            }
+        }
+    }
+
+    /// Every pair `i < j` with the pair function `pair`.
+    fn all_pairs_pass_with(
+        &self,
+        store: &MoleculeStore,
+        forces: &mut SiteForces,
+        mut pair: impl FnMut(usize, usize, &mut SiteForces, &mut Sums, &mut Accumulated),
+    ) -> Sums {
         let mut sums = Sums::default();
+        let d = self.kernel.anchor_offset();
         for i in 0..store.len() {
             let mut on_i = Accumulated::default();
             for j in i + 1..store.len() {
-                self.pair(store, i, j, forces, &mut sums, &mut on_i);
+                pair(i, j, forces, &mut sums, &mut on_i);
             }
-            on_i.add_to(store, i, self.kernel.anchor_offset(), forces);
+            on_i.add_to(store, i, d, forces);
         }
         sums
     }
 
     /// The centre displacement `R = c_j - c_i` (minimum image) and the
-    /// anchor displacement `s = R + d (e_j - e_i)` of molecules `i` and
-    /// `j` of `store`.
+    /// patch-site displacement `s = R + p (e_j - e_i)` of molecules `i`
+    /// and `j` of `store` (`p` the patch offset of the potential: the
+    /// KickAnchored anchor offset `d`, half the PatchyLJ bond length).
     #[inline]
     pub fn pair_displacements(
         &self,
@@ -317,13 +375,33 @@ impl AnchorForces {
         j: usize,
     ) -> ([f64; 3], [f64; 3]) {
         let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
-        let d = self.kernel.anchor_offset();
+        let d = self.kernel.patch_offset();
         let (e_i, e_j) = (store.orientation(i), store.orientation(j));
         (r, std::array::from_fn(|k| r[k] + d * (e_j[k] - e_i[k])))
     }
 
-    /// The energy and virtual-site forces of the pair `i`, `j` of `store`
-    /// (zero at and beyond the cut-off), with its displacements.
+    /// The pair energy in Kelvin of molecules `i` and `j` of `store`.
+    pub fn pair_energy(&self, store: &MoleculeStore, i: usize, j: usize) -> f64 {
+        let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
+        self.kernel
+            .energy(r, store.orientation(i), store.orientation(j))
+    }
+
+    /// The bond weight of the pair `i`, `j` of `store` (see
+    /// [`RodPotential::bond_weight`]).
+    pub fn pair_bond_weight(&self, store: &MoleculeStore, i: usize, j: usize) -> Option<f64> {
+        let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
+        self.kernel
+            .bond_weight(r, store.orientation(i), store.orientation(j))
+    }
+
+    /// The energy and virtual-site forces of the KickAnchored pair `i`,
+    /// `j` of `store` (zero at and beyond the cut-off), with its
+    /// displacements.
+    ///
+    /// # Panics
+    ///
+    /// For a potential other than KickAnchored.
     #[inline]
     pub fn pair_terms(
         &self,
@@ -331,27 +409,55 @@ impl AnchorForces {
         i: usize,
         j: usize,
     ) -> (AnchorPair, [f64; 3], [f64; 3]) {
+        let kernel = self
+            .kernel
+            .kick_anchored()
+            .expect("pair_terms: the virtual-site forces of KickAnchored");
         let (r, s) = self.pair_displacements(store, i, j);
         if norm2(r) >= self.cutoff2 {
             return (AnchorPair::default(), r, s);
         }
-        (self.kernel.forces_virial_energy_sites(r, s), r, s)
+        (kernel.forces_virial_energy_sites(r, s), r, s)
+    }
+
+    /// The energy and generalized forces of the pair `i`, `j` of `store`
+    /// (zero at and beyond the cut-off, see
+    /// [`RodPotential::generalized_forces`]), with the centre
+    /// displacement `R = c_j - c_i`.
+    #[inline]
+    pub fn generalized_pair(
+        &self,
+        store: &MoleculeStore,
+        i: usize,
+        j: usize,
+    ) -> (GeneralizedPair, [f64; 3]) {
+        let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
+        if norm2(r) >= self.cutoff2 {
+            return (GeneralizedPair::default(), r);
+        }
+        let g = self
+            .kernel
+            .generalized_forces(r, store.orientation(i), store.orientation(j));
+        (g, r)
     }
 
     /// The velocity `v_c + d (v_A - v_B) / 2l` of the anchor of molecule
-    /// `i` of `store`.
+    /// `i` of `store` (KickAnchored; the centre velocity for a potential
+    /// without an anchor).
     pub fn anchor_velocity(&self, store: &MoleculeStore, i: usize) -> [f64; 3] {
         let factor = self.kernel.anchor_offset() / store.model(i).rod_length;
         let (va, vb) = (store.velocity_a(i), store.velocity_b(i));
         std::array::from_fn(|k| 0.5 * (va[k] + vb[k]) + factor * (va[k] - vb[k]))
     }
 
-    /// The pair of molecules `i` and `j`: its virtual-site forces on `i`
-    /// are added to `on_i`, those on `j` spread onto the beads of `j` in
-    /// `forces`, its energy and virials to `sums`.
+    /// The KickAnchored pair of molecules `i` and `j`: its virtual-site
+    /// forces on `i` are added to `on_i`, those on `j` spread onto the
+    /// beads of `j` in `forces`, its energy and virials to `sums`.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn pair(
         &self,
+        kernel: &KickAnchored,
         store: &MoleculeStore,
         i: usize,
         j: usize,
@@ -362,7 +468,7 @@ impl AnchorForces {
         let (r, s) = self.pair_displacements(store, i, j);
         // The cut-off is a mask in the kernel: a listed pair beyond it
         // (in the skin) adds zeros, no data-dependent branch.
-        let t = self.kernel.pair_terms(norm2(r), norm2(s));
+        let t = kernel.pair_terms(norm2(r), norm2(s));
         sums.energy += t.u;
         let c = -t.u_r_over_r;
         let lj = &mut sums.lennard_jones;
@@ -387,7 +493,7 @@ impl AnchorForces {
             add_outer(&mut sums.anchor, s, minus);
             add_outer(&mut sums.cross, r, minus);
             on_i.anchor = add_scaled(on_i.anchor, 1.0, f_patch);
-            let lambda = anchor_weight(self.kernel.anchor_offset(), store.model(j).rod_length);
+            let lambda = anchor_weight(kernel.anchor_offset(), store.model(j).rod_length);
             spread_onto_beads(f_core, f_patch, lambda)
         };
         forces.a[j] = add_scaled(forces.a[j], -1.0, f_a);
@@ -395,21 +501,73 @@ impl AnchorForces {
     }
 }
 
-/// The virtual-site forces on one molecule summed over its pairs.
+/// The PatchyLJ pair of molecules `i` and `j` of `store` with the kernel
+/// `kernel`: its forces on `i` are added to `on_i` (the centre force and
+/// the generalized force on the orientation), those on `j` spread onto
+/// the beads of `j` in `forces`, its energy and virials to `sums`.
+#[inline]
+fn patchy_pair(
+    kernel: &PatchyLj,
+    store: &MoleculeStore,
+    i: usize,
+    j: usize,
+    forces: &mut SiteForces,
+    sums: &mut Sums,
+    on_i: &mut Accumulated,
+) {
+    let r = fixed_displacement(store.cores()[j], store.cores()[i], store.spacing());
+    let t = kernel.pair(r, store.orientation(i), store.orientation(j));
+    sums.energy += t.upot;
+    let c = -t.u_r_over_r;
+    let lj = &mut sums.lennard_jones;
+    lj[0] += c * r[0] * r[0];
+    lj[1] += c * r[1] * r[1];
+    lj[2] += c * r[2] * r[2];
+    lj[3] += c * r[0] * r[1];
+    lj[4] += c * r[0] * r[2];
+    lj[5] += c * r[1] * r[2];
+    let f_core = r.map(|x| t.u_r_over_r * x);
+    let (f_a, f_b) = if t.bonded {
+        let f = add_scaled(f_core, 1.0, t.f_patch);
+        on_i.centre = add_scaled(on_i.centre, 1.0, f);
+        on_i.orientation = add_scaled(on_i.orientation, 1.0, t.t_i);
+        for (row, w) in sums.anchor.iter_mut().zip(&t.virial_patch) {
+            *row = add_scaled(*row, 1.0, *w);
+        }
+        add_outer(&mut sums.cross, r, t.f_patch.map(|x| -x));
+        let inv = 1.0 / store.model(j).rod_length;
+        let half = f.map(|x| 0.5 * x);
+        (add_scaled(half, -inv, t.t_j), add_scaled(half, inv, t.t_j))
+    } else {
+        on_i.centre = add_scaled(on_i.centre, 1.0, f_core);
+        let half = f_core.map(|f| 0.5 * f);
+        (half, half)
+    };
+    // The forces on the beads of j: -f/2 -+ ... and +t_j/L on A.
+    forces.a[j] = add_scaled(forces.a[j], -1.0, f_a);
+    forces.b[j] = add_scaled(forces.b[j], -1.0, f_b);
+}
+
+/// The forces on one molecule summed over its pairs: on the centre, on
+/// the KickAnchored anchor, and the generalized force on the orientation
+/// (PatchyLJ).
 #[derive(Debug, Default, Clone, Copy)]
 struct Accumulated {
     centre: [f64; 3],
     anchor: [f64; 3],
+    orientation: [f64; 3],
 }
 
 impl Accumulated {
     /// Spread onto the beads of molecule `i` and add to `forces`.
     #[inline]
     fn add_to(&self, store: &MoleculeStore, i: usize, d: f64, forces: &mut SiteForces) {
-        let lambda = anchor_weight(d, store.model(i).rod_length);
+        let length = store.model(i).rod_length;
+        let lambda = anchor_weight(d, length);
         let (f_a, f_b) = spread_onto_beads(self.centre, self.anchor, lambda);
-        forces.a[i] = add_scaled(forces.a[i], 1.0, f_a);
-        forces.b[i] = add_scaled(forces.b[i], 1.0, f_b);
+        let inv = 1.0 / length;
+        forces.a[i] = add_scaled(add_scaled(forces.a[i], 1.0, f_a), inv, self.orientation);
+        forces.b[i] = add_scaled(add_scaled(forces.b[i], 1.0, f_b), -inv, self.orientation);
     }
 }
 

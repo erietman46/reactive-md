@@ -7,7 +7,7 @@
 use super::anchor_forces::AnchorForces;
 use super::molecules::{MoleculeStore, SiteForces, SiteModel, add_scaled, random_orientation};
 use crate::input::RandomGenerator;
-use crate::potentials::{AnchorTail, KickAnchored, NO2_SIGMA};
+use crate::potentials::{AnchorTail, KickAnchored, NO2_SIGMA, PatchyLj};
 use crate::random::Generator;
 use crate::system::{Ensemble, dot, norm2};
 
@@ -35,6 +35,29 @@ pub fn no2_fluid(
         .expect("room for the molecules");
     store.init_velocities(temperature, &mut rng);
     let mut forces = AnchorForces::new(KickAnchored::no2_baseline(), 2.0);
+    store.compute_site_forces(&mut forces.force_field());
+    (store, forces)
+}
+
+/// [`no2_fluid`] under the PatchyLJ toy `(depth, barrier)` of the
+/// tabulated family (sigma and epsilon of NO2) in place of the
+/// KickAnchored baseline.
+pub fn patchy_fluid(
+    depth: f64,
+    barrier: f64,
+    count: usize,
+    density: f64,
+    temperature: f64,
+    seed: u32,
+) -> (MoleculeStore, AnchorForces) {
+    let mut rng = random(seed);
+    let mut store = MoleculeStore::new([no2_box(count, density); 3], vec![no2()]);
+    store
+        .insert_random_apart(count, 0, 0.9 * NO2_SIGMA, &mut rng)
+        .expect("room for the molecules");
+    store.init_velocities(temperature, &mut rng);
+    let kernel = PatchyLj::toy(depth, barrier).expect("a tabulated toy");
+    let mut forces = AnchorForces::new(kernel, 2.0);
     store.compute_site_forces(&mut forces.force_field());
     (store, forces)
 }

@@ -1,7 +1,7 @@
 //! The microscopic heat current of a box, extensive (`J = V j_q`, the
 //! heat flux times the volume) in Kelvin Angstrom / fs, for the point
 //! particles of a [`System`] and the rigid two-bead rods of a
-//! [`MoleculeStore`] under the KickAnchored potential: what the thermal
+//! [`MoleculeStore`] under a rod potential (KickAnchored or PatchyLJ): what the thermal
 //! conductivity correlates (`crate::sampling::emd::thermal_conductivity`).
 //!
 //! **The energy of a molecule.** Molecule `i` has two beads `A`, `B`
@@ -55,6 +55,15 @@
 //! derivative of `sum_i x_i e_i` along the continuous dynamics, and that
 //! of the RATTLE trajectory to `O(dt^2)` (the finite-difference test
 //! below).
+//!
+//! **Generalized forces.** The pass evaluates the same power from the
+//! generalized forces of the pair ([`crate::potentials::RodPotential::generalized_forces`]):
+//! the force `f` on centre `i` (`-f` on `j`) and `t_i`, `t_j` on the
+//! orientations `e = D / 2l`, whose rates are `(v_A - v_B) / 2l`:
+//! `P_ij - P_ji = f . (V_i + V_j) + t_i . de_i/dt - t_j . de_j/dt`. For
+//! KickAnchored (`f = f_c + f_p`, `t_i = d f_p = -t_j`) this is the
+//! form above; PatchyLJ, whose orientation forces are not opposite, takes
+//! it as it is.
 //!
 //! **The rotational term.** A rigid molecule moves its sites with `v_a =
 //! V_i + w_i x (x_a - x_i)`, so `P_ij = F_ij . V_i + T_ij . w_i` with
@@ -185,19 +194,26 @@ impl AnchorForces {
     pub fn heat_current(&self, store: &MoleculeStore) -> [f64; 3] {
         let n = store.len();
         let velocities: Vec<[f64; 3]> = (0..n).map(|i| store.centre_of_mass_velocity(i)).collect();
-        let anchors: Vec<[f64; 3]> = (0..n).map(|i| self.anchor_velocity(store, i)).collect();
+        // The rates de/dt = (v_A - v_B) / 2l of the orientations.
+        let turns: Vec<[f64; 3]> = (0..n)
+            .map(|i| {
+                let inv = 1.0 / store.model(i).rod_length;
+                let (va, vb) = (store.velocity_a(i), store.velocity_b(i));
+                std::array::from_fn(|k| inv * (va[k] - vb[k]))
+            })
+            .collect();
         let mut sums = CurrentSums::default();
         for (i, &v) in velocities.iter().enumerate() {
             sums.add_molecule(bead_kinetic_energy(store, i), v);
         }
         let mut pair = |i: usize, j: usize| {
-            let (forces, r, _) = self.pair_terms(store, i, j);
-            if forces == crate::potentials::AnchorPair::default() {
+            let (forces, r) = self.generalized_pair(store, i, j);
+            if forces == crate::potentials::GeneralizedPair::default() {
                 return;
             }
             let centres = add_scaled(velocities[i], 1.0, velocities[j]);
-            let patches = add_scaled(anchors[i], 1.0, anchors[j]);
-            let power = dot(forces.f_core, centres) + dot(forces.f_patch, patches);
+            let power =
+                dot(forces.f, centres) + dot(forces.t_i, turns[i]) - dot(forces.t_j, turns[j]);
             let term = r.map(|x| -0.5 * power * x);
             sums.add_pair(forces.upot, velocities[i], velocities[j], term);
         };
@@ -226,7 +242,7 @@ mod tests {
     use crate::md::molecule_testing::{argon_molecules, no2, random};
     use crate::md::molecules::random_orientation;
     use crate::neighbors::MD_SKIN;
-    use crate::potentials::KickAnchored;
+    use crate::potentials::{KickAnchored, PatchyLj, RodPotential};
     use crate::system::Ensemble;
     use crate::system::testing::{argon, ensemble};
 
@@ -463,7 +479,7 @@ mod tests {
             store.rattle_step(0.5, &mut forces.force_field());
         }
         store.compute_site_forces(&mut forces.force_field());
-        let kernel = *forces.kernel();
+        let kernel = *forces.kernel().kick_anchored().unwrap();
         let current = forces.heat_current(&store);
         let mut errors = Vec::new();
         for h in [0.4, 0.2, 0.1] {
@@ -488,6 +504,100 @@ mod tests {
         assert!(relative_error(convective, current) > 1e-2);
     }
 
+    /// `sum_i x_i e_i` of the molecular form under any rod potential,
+    /// from the pair energies of the force pass.
+    fn rod_moment(store: &MoleculeStore, kernel: &RodPotential) -> [f64; 3] {
+        let forces = AnchorForces::new(*kernel, 2.0);
+        let n = store.len();
+        let mut moment = [0.0; 3];
+        for i in 0..n {
+            let u: f64 = (0..n)
+                .filter(|&j| j != i)
+                .map(|j| 0.5 * forces.pair_energy(store, i, j))
+                .sum();
+            let e = u + bead_kinetic_energy(store, i);
+            moment = add_scaled(moment, e, store.centre_of_mass_unwrapped(i));
+        }
+        moment
+    }
+
+    #[test]
+    fn the_patchy_lj_current_is_the_rate_of_the_energy_weighted_centres_of_mass() {
+        // The identity of the molecular current under the PatchyLJ toy
+        // D = 10, B = 10 (deep bonds, torques on the orientations): a
+        // droplet of rods packed closer, so the patches meet.
+        let mut rng = random(29);
+        let model = no2();
+        let mut store = MoleculeStore::new([60.0; 3], vec![model]);
+        let bond_length = PatchyLj::toy(10.0, 10.0).unwrap().params().bond_distance;
+        // 14 dimers with their patches facing (A of the first towards
+        // the second's A), on a loose lattice, tilted at random.
+        for n in 0..14 {
+            let at = |k: usize| 30.0 + 4.4 * (k as f64 - 1.0);
+            let base = [at(n / 9), at(n / 3 % 3), at(n % 3) + 0.4 * at(n / 9) - 12.0];
+            let axis = random_orientation(&mut rng);
+            let mut tilt = |e: [f64; 3]| {
+                let t = random_orientation(&mut rng);
+                let e = add_scaled(e, 0.15, t);
+                e.map(|x| x / norm2(e).sqrt())
+            };
+            let half = 0.5 * bond_length;
+            store.push(
+                add_scaled(base, -half, axis),
+                tilt(axis).map(|x| model.rod_length * x),
+                0,
+            );
+            let back = axis.map(|x| -x);
+            store.push(
+                add_scaled(base, half, axis),
+                tilt(back).map(|x| model.rod_length * x),
+                0,
+            );
+        }
+        store.init_velocities(262.17, &mut rng);
+        let kernel = RodPotential::from(PatchyLj::toy(10.0, 10.0).unwrap());
+        let mut forces = AnchorForces::new(kernel, 2.0);
+        store.compute_site_forces(&mut forces.force_field());
+        let mut bonded = 0;
+        for _ in 0..40 {
+            store.rattle_step(0.25, &mut forces.force_field());
+        }
+        store.compute_site_forces(&mut forces.force_field());
+        for i in 0..store.len() {
+            for j in i + 1..store.len() {
+                if forces.pair_bond_weight(&store, i, j).unwrap() > 0.0 {
+                    bonded += 1;
+                }
+            }
+        }
+        assert!(bonded > 0, "the droplet holds bonds");
+        let current = forces.heat_current(&store);
+        let advanced = |dt: f64| {
+            let mut moved = store.clone();
+            if dt < 0.0 {
+                moved.scale_velocities(-1.0);
+            }
+            let mut forces = AnchorForces::new(kernel, 2.0);
+            moved.rattle_step(dt.abs(), &mut forces.force_field());
+            if dt < 0.0 {
+                moved.scale_velocities(-1.0);
+            }
+            moved
+        };
+        let mut errors = Vec::new();
+        for h in [0.1, 0.05, 0.025] {
+            let ahead = rod_moment(&advanced(h), &kernel);
+            let behind = rod_moment(&advanced(-h), &kernel);
+            let rate = std::array::from_fn(|k| (ahead[k] - behind[k]) / (2.0 * h));
+            errors.push(relative_error(current, rate));
+        }
+        eprintln!("PatchyLJ relative errors {errors:?}, {bonded} bonds");
+        assert!(errors[2] < 1e-4, "{errors:?}");
+        for w in errors.windows(2) {
+            assert!(w[0] / w[1] > 3.0, "not O(h^2): {errors:?}");
+        }
+    }
+
     #[test]
     fn the_site_form_needs_the_constraint_forces() {
         // The same identity for the site form, sum_a x_a e_a: its current
@@ -500,7 +610,7 @@ mod tests {
             store.rattle_step(0.5, &mut forces.force_field());
         }
         store.compute_site_forces(&mut forces.force_field());
-        let kernel = *forces.kernel();
+        let kernel = *forces.kernel().kick_anchored().unwrap();
         let lambda: Vec<f64> = (0..store.len())
             .map(|i| store.continuous_multiplier(i))
             .collect();

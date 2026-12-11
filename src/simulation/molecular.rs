@@ -71,7 +71,7 @@ use crate::io::table::Table;
 use crate::md::anchor_forces::trace;
 use crate::md::{AnchorForces, MolecularPressure, MoleculeStore, SiteModel};
 use crate::neighbors::MD_SKIN;
-use crate::potentials::KickAnchored;
+use crate::potentials::RodPotential;
 use crate::random::Generator;
 use crate::sampling::blocks::{Blocks, box_statistics_table};
 use crate::sampling::clusters::contacts::ContactSpec;
@@ -555,7 +555,7 @@ pub(super) fn read_restart_molecules(
 
 /// The edges `length` of the box of the restart file `file` must hold
 /// twice the cut-off of `potential`, as the input's do.
-fn check_restart_box(file: &str, length: [f64; 3], potential: &KickAnchored) -> Result<(), String> {
+fn check_restart_box(file: &str, length: [f64; 3], potential: &RodPotential) -> Result<(), String> {
     let shortest = length.into_iter().fold(f64::INFINITY, f64::min);
     let cutoff = potential.cutoff();
     if shortest < 2.0 * cutoff {
@@ -1104,7 +1104,7 @@ pub(super) fn stage_clusters(
     input: &SimulationInput,
     stage: Stage,
     molecules: usize,
-    potential: &KickAnchored,
+    potential: &RodPotential,
 ) -> Option<Every<Clusters>> {
     let cycles = match stage {
         Stage::Equilibration => input.number_of_equilibration_cycles,

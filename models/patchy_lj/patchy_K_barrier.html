@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Patchy LJ: PMF, K and barrier</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<style>
+body{font:14px/1.45 system-ui,sans-serif;max-width:980px;margin:16px auto;padding:0 12px;color:#1d1d1d;background:#f6f6f4}
+h1{font-size:19px;margin:0 0 4px}h2{font-size:15px;margin:0 0 4px}
+.card{background:#fff;border:1px solid #e2e2de;border-radius:10px;padding:12px 16px;margin:12px 0}
+.cap{color:#555;font-size:13px;margin:0 0 8px}
+.row{display:grid;grid-template-columns:170px 1fr 96px;gap:10px;align-items:center;margin:2px 0}
+.row label{color:#444}.row.off{opacity:.55}
+input[type=number]{width:96px;font:13px ui-monospace,monospace;padding:2px 4px;box-sizing:border-box}
+input[type=range]{width:100%;accent-color:#257de0}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.chip{border-radius:999px;padding:1px 10px;font-size:12.5px;background:#eef3fb;color:#1b4f9c}
+.chip.bad{background:#fbe9e9;color:#c62a2a}.chip.ok{background:#e5f4e8;color:#0a7d24}
+svg{width:100%;height:auto;display:block;font:12px system-ui,sans-serif}
+svg .katex{font-size:13px}
+button{font:inherit;font-size:13px;padding:3px 10px;cursor:pointer}
+.big{display:flex;gap:28px;flex-wrap:wrap;margin:10px 0}.big b{display:block;font-size:24px}.big span{color:#555;font-size:13px}
+.bar{display:flex;height:14px;border-radius:4px;overflow:hidden;margin:6px 0}
+table{border-collapse:collapse;font:12.5px ui-monospace,monospace}td,th{border:1px solid #e2e2de;padding:3px 7px;text-align:right}
+td.c{cursor:pointer}td.c:hover{background:#eef3fb}td.x{color:#999;font-family:system-ui;font-size:12px}
+</style></head><body>
+<h1>Patchy Lennard-Jones: potential of mean force, $K$ and barrier</h1>
+<p class="cap">$$U = U_0(r) + g(\cos\theta_i)\,g(\cos\theta_j)\,B(r)\,\big[U_b(r) - U_0(r)\big],\qquad \sigma_0=\varepsilon_0=1,\quad \sigma_b = r_b/2^{1/6}$$
+$w(r)$ is the pair potential of mean force, averaged over both patch directions. Pairs closer than the barrier top $r_\text{top}$ count as dimers:
+$$K = \frac{\rho_D}{\rho_M^2} = 2\pi\int_0^{r_\text{top}} r^2\, e^{-w(r)/k_BT}\,dr \;\;(\sigma_0^3),\qquad \Delta W = w(r_\text{top}) - w(r_\text{outer min}).$$</p>
+
+<div class="card"><h2>1 · Model</h2>
+<p class="cap">Inputs: <label><input type="radio" name="mode" value="target" checked> $K$ and $\Delta W$ ($\varepsilon_b$, $w_b$ are solved for)</label>
+&nbsp; <label><input type="radio" name="mode" value="direct"> $\varepsilon_b$ and $w_b$ directly</label></p>
+<div id="rows"></div>
+<div class="chips" id="chips"></div>
+<svg id="pmf" viewBox="0 0 900 380"></svg>
+<p class="cap">Blue: $w(r)/k_BT$. Grey dashed: plain LJ $U_0(r)/k_BT$. Shaded: dimer region $r &lt; r_\text{top}$. Hover for values.
+<button id="pin">Pin curve</button> <button id="unpin">Clear pins</button></p>
+</div>
+
+<div class="card"><h2>2 · Monomers and dimers at equilibrium</h2>
+<p class="cap">Each particle is either a free monomer (M) or one half of a dimer (D). Mass action for $2\mathrm{M} \rightleftharpoons \mathrm{D}$ gives
+$\rho_D = K\rho_M^2$. With $N = N_M + 2N_D$ and $\rho = N/V$ this is a quadratic in $N_M$:
+$$\frac{N_M}{N} = \frac{\sqrt{1 + 8K\rho} - 1}{4K\rho},\qquad f = \frac{2N_D}{N} = 1 - \frac{N_M}{N}.$$
+Valid for a dilute (ideal) system.</p>
+<div class="row"><label>$K$ $(\sigma_0^3)$</label><label><input type="checkbox" id="useModel" checked> take $K$ from the model above</label><input type="number" id="mK" value="10" step="any"></div>
+<div class="row"><label>$N$ particles</label><span></span><input type="number" id="mN" value="1000" step="1" min="2"></div>
+<div class="row"><label>density $\rho = N/V$</label><input type="range" id="mRs" min="-4" max="0" step="0.01" value="-2"><input type="number" id="mR" value="0.01" step="any"></div>
+<div class="big">
+<div><b id="oNM"></b><span>monomers $N_M$</span></div>
+<div><b id="oND"></b><span>dimers $N_D$</span></div>
+<div><b id="oF"></b><span>fraction bonded $f$</span></div>
+<div><b id="oL"></b><span>cubic box length $L = V^{1/3}$</span></div></div>
+<div class="bar"><div id="barM" style="background:#84b9f3"></div><div id="barD" style="background:#1b64be"></div></div>
+<p class="cap" id="oTxt"></p>
+<svg id="frho" viewBox="0 0 900 260"></svg>
+<p class="cap">Inverse: for a bonded fraction $f$ = <input type="number" id="mf" value="0.5" step="0.05" min="0.01" max="0.99" style="width:70px">
+use <span id="oInv"></span></p>
+</div>
+
+<div class="card"><h2>3 · Constant-$K$ table</h2>
+<p class="cap">$\varepsilon_b \,/\, w_b$ for each $K$ and $\Delta W$, at the $r_b$, $\theta_\text{max}$, $\Delta\theta$ and $k_BT$ set above. Click a cell to load it into section 1.</p>
+$K$ <input id="tK" value="1, 10, 100, 1000" style="width:180px"> &nbsp; $\Delta W$ <input id="tW" value="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12" style="width:260px">
+<button id="tGo">Compute</button> <span id="tSt" class="cap"></span>
+<div id="tab"></div>
+</div>
+
+<script>
+// ===================== model =====================
+const DEG = Math.PI / 180, RM = 2 ** (1 / 6);
+const S = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (6 * x - 15));
+const lj = (r, s, e) => { const q = (s / r) ** 6; return 4 * e * (q * q - q); };
+
+function gauleg(n) {                      // Gauss-Legendre nodes and weights on [-1, 1]
+  const x = [], w = [];
+  for (let i = 0; i < n; i++) {
+    let z = Math.cos(Math.PI * (i + 0.75) / (n + 0.5)), pp, dz;
+    do {
+      let p1 = 1, p2 = 0;
+      for (let j = 1; j <= n; j++) { const p3 = p2; p2 = p1; p1 = ((2 * j - 1) * z * p2 - (j - 1) * p3) / j; }
+      pp = n * (z * p1 - p2) / (z * z - 1); dz = p1 / pp; z -= dz;
+    } while (Math.abs(dz) > 1e-15);
+    x.push(z); w.push(2 / ((1 - z * z) * pp * pp));
+  }
+  return [x, w];
+}
+const [GX, GW] = gauleg(20);
+
+// ln F(x), F(x) = 1/4 ∫∫ exp(-g(ci) g(cj) x) dci dcj, tabulated with its slope (cubic Hermite lookup).
+// Depends only on the patch geometry; x = B (Ub - U0) / kT.
+const X0 = -300, DX = 0.1, NX = 6001, LF = new Float64Array(NX), LD = new Float64Array(NX);
+let fKey = '';
+function buildF(tmax, dt) {
+  if (fKey === tmax + '/' + dt) return; fKey = tmax + '/' + dt;
+  const ca = Math.cos((tmax + dt) * DEG), cb = Math.cos(Math.max(0, tmax - dt) * DEG);
+  const g = [0, 1], w = [1 + ca, 1 - cb];          // exact masses where g = 0 and g = 1
+  GX.forEach((x, i) => { g.push(S((1 + x) / 2)); w.push((cb - ca) / 2 * GW[i]); });
+  const phi = [], ww = [];
+  for (let i = 0; i < g.length; i++) for (let j = i; j < g.length; j++) { phi.push(g[i] * g[j]); ww.push((i === j ? 1 : 2) * w[i] * w[j] / 4); }
+  for (let k = 0; k < NX; k++) {
+    const x = X0 + k * DX; let s = 0, sp = 0;
+    for (let m = 0; m < phi.length; m++) { const e = ww[m] * Math.exp(-phi[m] * x); s += e; sp += phi[m] * e; }
+    LF[k] = Math.log(s); LD[k] = -sp / s;
+  }
+}
+function lnF(x) {
+  const t = (x - X0) / DX;
+  if (t <= 0) return LF[0] + (x - X0) * LD[0];
+  if (t >= NX - 1) return LF[NX - 1] + (t - NX + 1) * DX * LD[NX - 1];
+  const k = t | 0, u = t - k, u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * LF[k] + (u3 - 2 * u2 + u) * LD[k] * DX + (3 * u2 - 2 * u3) * LF[k + 1] + (u3 - u2) * LD[k + 1] * DX;
+}
+
+// w(r)/kT
+function bw(r, p) {
+  const u0 = lj(r, 1, 1);
+  return u0 / p.kT - lnF((1 - S((r - p.rb) / p.wb)) * (lj(r, p.rb / RM, p.eb) - u0) / p.kT);
+}
+
+// minima, barrier and K of w(r). fail = 'nowell' (no bonded well) or 'merged' (no barrier left).
+function analyse(p) {
+  const R0 = 0.8 * p.rb, H = 0.0005, n = Math.ceil((Math.max(1.2, p.rb + p.wb + 0.05) - R0) / H), w = new Float64Array(n + 1);
+  for (let i = 0; i <= n; i++) w[i] = bw(R0 + i * H, p);
+  const mins = [];
+  for (let i = 1; i < n; i++) if (w[i] < w[i - 1] && w[i] <= w[i + 1]) mins.push(i);
+  if (mins.length < 2) return { fail: mins.length && R0 + mins[0] * H < (p.rb + RM) / 2 ? 'merged' : 'nowell' };
+  const iIn = mins[0];
+  let iOut = mins[1]; for (const i of mins.slice(1)) if (w[i] < w[iOut]) iOut = i;
+  let iTop = iIn; for (let i = iIn; i <= iOut; i++) if (w[i] > w[iTop]) iTop = i;
+  const vx = i => {                       // parabola through i-1, i, i+1
+    const a = w[i - 1], b = w[i], c = w[i + 1], d = a - 2 * b + c, t = d ? (a - c) / (2 * d) : 0;
+    return [R0 + (i + t) * H, b - (a - c) * t / 4];
+  };
+  const [r1, w1] = vx(iIn), [rTop, wTop] = vx(iTop), [rOut, wOut] = vx(iOut);
+  const m = 600, h = (rTop - R0) / m; let s = 0;   // Simpson for K
+  for (let i = 0; i <= m; i++) { const r = R0 + i * h; s += (i === 0 || i === m ? 1 : i % 2 ? 4 : 2) * r * r * Math.exp(-bw(r, p)); }
+  return { r1, w1, rTop, wTop, rOut, wOut, dW: wTop - wOut, K: 2 * Math.PI * s * h / 3 };
+}
+
+// root of f on [lo, hi]: Illinois false position, bisection while an end value is infinite
+function root(f, lo, hi, flo = f(lo), fhi = f(hi), ftol = 1e-9) {
+  if (!(flo * fhi < 0)) return null;
+  let side = 0, m, fm;
+  for (let it = 0; it < 100; it++) {
+    m = isFinite(flo) && isFinite(fhi) ? (lo * fhi - hi * flo) / (fhi - flo) : (lo + hi) / 2;
+    fm = f(m);
+    if (Math.abs(fm) < ftol || hi - lo < 1e-12) break;
+    if ((fm < 0) === (flo < 0)) { lo = m; flo = fm; if (side < 0) fhi /= 2; side = -1; }
+    else { hi = m; fhi = fm; if (side > 0) flo /= 2; side = 1; }
+  }
+  return { x: m, f: fm };
+}
+
+// ε_b giving ln K at fixed w_b; brackets in steps of 1 from the guess
+function solveEb(p, lnK, guess) {
+  const f = eb => { const a = analyse({ ...p, eb }); return a.fail ? (a.fail === 'merged' ? Infinity : -Infinity) : Math.log(a.K) - lnK; };
+  let lo = Math.max(0, Math.round(guess)), flo = f(lo), hi, fhi;
+  if (flo > 0) { do { hi = lo; fhi = flo; lo = hi - 1; if (lo < 0) return null; flo = f(lo); } while (flo > 0); }
+  else { do { if (lo >= 100) return null; hi = lo + 1; fhi = f(hi); if (fhi > 0) break; lo = hi; flo = fhi; } while (true); }
+  const r = root(f, lo, hi, flo, fhi);
+  return r && Math.abs(r.f) < 1e-6 ? r.x : null;
+}
+
+// (ε_b, w_b) for target K and ΔW; w_b searched on a log scale
+const WB0 = 0.005, WB1 = 2;
+function solve(p, K, dW, guess = 10, wbGuess = 0) {
+  const lnK = Math.log(K);
+  const at = u => { const wb = Math.exp(u), eb = solveEb({ ...p, wb }, lnK, guess); if (eb === null) return null; guess = eb; return { eb, wb, ...analyse({ ...p, eb, wb }) }; };
+  const g = u => { const a = at(u); return a ? a.dW - dW : -Infinity; };
+  const u0 = Math.log(WB0), u1 = Math.log(WB1);
+  if (wbGuess) {                          // warm start: narrow bracket around the previous w_b
+    const a = Math.max(u0, Math.log(wbGuess) - 0.3), b = Math.min(u1, Math.log(wbGuess) + 0.3), fa = g(a), fb = g(b);
+    const r = fa > 0 && fb < 0 && root(g, a, b, fa, fb, 1e-7), s = r && at(r.x);
+    if (s) return s;
+  }
+  const lo = at(u0), hi = at(u1);
+  if (!lo) return { msg: `$K = ${K}$ not reachable` };
+  if (hi && hi.dW > dW) return { msg: `$\\Delta W < ${hi.dW.toFixed(2)}$ not reachable at this $K$` };
+  if (lo.dW < dW) return { msg: `$\\Delta W > ${lo.dW.toFixed(2)}$ not reachable at this $K$` };
+  const r = root(g, u0, u1, lo.dW - dW, hi ? hi.dW - dW : -Infinity, 1e-7);
+  return (r && at(r.x)) || { msg: 'no solution found' };
+}
+
+// ===================== page =====================
+const $ = id => document.getElementById(id), f4 = v => v.toFixed(4);
+const tx = t => typeof katex === 'undefined' ? t : katex.renderToString(t, { throwOnError: false });
+const num = v => v >= 1e4 ? String(Math.round(v)) : String(+v.toPrecision(5));
+const mt = s => s.replace(/\$([^$]+)\$/g, (_, t) => tx(t));      // render every $...$ in a string
+const fo = (x, y, w, h, html, anchor = 'middle', rot = false) =>     // HTML (KaTeX) label inside an SVG
+  `<foreignObject x="${anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x}" y="${y - h / 2}" width="${w}" height="${h}"${rot ? ` transform="rotate(-90 ${x} ${y})"` : ''}>`
+  + `<div xmlns="http://www.w3.org/1999/xhtml" style="text-align:${anchor === 'middle' ? 'center' : anchor === 'end' ? 'right' : 'left'};line-height:${h}px;white-space:nowrap;color:#333">${html}</div></foreignObject>`;
+const PAR = [                     // id, label, min, max, step, value, log-slider
+  ['rb', '$r_b$ (bond length)', 0.75, 1.0, 0.001, 0.85],
+  ['tmax', '$\\theta_\\text{max}$ (°)', 5, 45, 0.5, 25],
+  ['dt', '$\\Delta\\theta$ (°)', 0, 15, 0.5, 8],
+  ['kT', '$k_BT$', 0.3, 3, 0.01, 1],
+  ['K', '$K$ $(\\sigma_0^3)$', 0.01, 1e5, 0.01, 10, true],
+  ['dW', '$\\Delta W / k_BT$', 0.1, 15, 0.05, 4],
+  ['eb', '$\\varepsilon_b$', 0, 30, 0.01, 10],
+  ['wb', '$w_b$ (bond range)', 0.005, 1.5, 0.001, 0.3],
+];
+const P = {}, inp = {};
+$('rows').innerHTML = PAR.map(([id, lab, a, b, st, v, lg]) =>
+  `<div class="row" id="row_${id}"><label>${lab}</label>
+   <input type="range" id="s_${id}" min="${lg ? Math.log10(a) : a}" max="${lg ? Math.log10(b) : b}" step="${lg ? 0.01 : st}">
+   <input type="number" id="n_${id}" step="any"></div>`).join('');
+for (const [id, , , , , v, lg] of PAR) {
+  const s = $('s_' + id), n = $('n_' + id);
+  inp[id] = val => { P[id] = val; n.value = +val.toPrecision(6); s.value = lg ? Math.log10(val) : val; };
+  inp[id](v);
+  s.oninput = () => { inp[id](lg ? +(10 ** s.value).toPrecision(4) : +s.value); schedule(); };
+  n.onchange = () => { if (+n.value > 0 || (id === 'dt' || id === 'eb')) { inp[id](+n.value); schedule(); } };
+}
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+document.querySelectorAll('input[name=mode]').forEach(e => e.onchange = schedule);
+
+let res = null, msg = '', pins = [], queued = false;
+function schedule() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; update(); }); } }
+
+function update() {
+  const tgt = mode() === 'target';
+  for (const id of ['K', 'dW']) $('row_' + id).classList.toggle('off', !tgt);
+  for (const id of ['eb', 'wb']) $('row_' + id).classList.toggle('off', tgt);
+  buildF(P.tmax, P.dt);
+  msg = '';
+  if (tgt) {
+    const s = solve(P, P.K, P.dW, P.eb, P.wb);
+    if (s.msg) { msg = s.msg; res = null; } else { inp.eb(s.eb); inp.wb(s.wb); res = s; }
+  } else {
+    res = analyse(P);
+    if (res.fail) { msg = res.fail === 'merged' ? 'no barrier: bonded well merged with the LJ well' : 'no bonded well'; res = null; }
+    else { inp.K(res.K); inp.dW(res.dW); }
+  }
+  const tout = P.tmax + P.dt, one = 2 * P.rb * Math.sin(tout * DEG);
+  $('chips').innerHTML = (msg ? `<span class="chip bad">${mt(msg)}</span>` : '') + (res ? [
+    `$\\varepsilon_b = ${f4(P.eb)}$`, `$w_b = ${f4(P.wb)}$`, `$K = ${res.K.toPrecision(5)}\\,\\sigma_0^3$`,
+    `$\\Delta W = ${res.dW.toFixed(3)}\\,k_BT$`, `inner min $w_1 = ${res.w1.toFixed(3)}\\,k_BT$ at $r_1 = ${res.r1.toFixed(3)}$`,
+    `$r_\\text{top} = ${res.rTop.toFixed(3)}$`, `outer min $${res.wOut.toFixed(3)}\\,k_BT$ at $r = ${res.rOut.toFixed(3)}$`,
+    `break barrier $w_\\text{top} - w_1 = ${(res.wTop - res.w1).toFixed(3)}\\,k_BT$`, `$\\sigma_b = ${f4(P.rb / RM)}$`
+  ].map(t => `<span class="chip">${mt(t)}</span>`).join('') : '') +
+    `<span class="chip ${one <= 1 ? 'ok' : 'bad'}">one bond per particle: ${tx(`2r_b\\sin\\theta_\\text{out} = ${one.toFixed(3)} ${one <= 1 ? '\\le' : '>'} 1`)}</span>`;
+  drawPMF(); updateMD();
+}
+
+// ---------- charts ----------
+const W = 900, ML = 50, MR = 12, MT = 10, MB = 34;
+function nice(a, b, n) {
+  const s = 10 ** Math.floor(Math.log10((b - a) / n)), st = s * [1, 2, 5, 10].find(m => (b - a) / (s * m) <= n), t = [];
+  for (let v = Math.ceil(a / st) * st; v <= b + 1e-9; v += st) t.push(+v.toPrecision(10));
+  return t;
+}
+function frame(H, xa, xb, ya, yb, xl, yl, logx) {
+  const fx = logx ? Math.log10 : v => v, X = v => ML + (fx(v) - fx(xa)) / (fx(xb) - fx(xa)) * (W - ML - MR),
+    Y = v => H - MB - (v - ya) / (yb - ya) * (H - MT - MB);
+  const xt = logx ? nice(Math.log10(xa), Math.log10(xb), 6).filter(Number.isInteger).map(e => 10 ** e) : nice(xa, xb, 10);
+  let s = `<defs><clipPath id="c${H}"><rect x="${ML}" y="${MT}" width="${W - ML - MR}" height="${H - MT - MB}"/></clipPath></defs>`;
+  for (const v of xt) s += `<line x1="${X(v)}" x2="${X(v)}" y1="${MT}" y2="${H - MB}" stroke="#eee"/><text x="${X(v)}" y="${H - MB + 15}" text-anchor="middle" fill="#666">${v}</text>`;
+  for (const v of nice(ya, yb, 7)) s += `<line x1="${ML}" x2="${W - MR}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v ? '#eee' : '#ccc'}"/><text x="${ML - 6}" y="${Y(v) + 4}" text-anchor="end" fill="#666">${v}</text>`;
+  s += `<rect x="${ML}" y="${MT}" width="${W - ML - MR}" height="${H - MT - MB}" fill="none" stroke="#bbb"/>
+    ${fo((W + ML) / 2, H - 9, 300, 20, mt(xl))}${fo(14, (H - MB + MT) / 2, 300, 22, mt(yl), 'middle', true)}`;
+  const path = (f, a, b, col, extra = '', n = 500) => {
+    let d = '';
+    for (let i = 0; i <= n; i++) { const x = logx ? xa * (xb / xa) ** (i / n) : a + (b - a) * i / n; d += (i ? 'L' : 'M') + X(x).toFixed(1) + ',' + Y(Math.max(ya - 5, Math.min(yb + 5, f(x)))).toFixed(1); }
+    return `<path d="${d}" fill="none" stroke="${col}" ${extra} clip-path="url(#c${H})"/>`;
+  };
+  return { s, X, Y, path, xa, xb, ya, yb };
+}
+
+let view = null;
+function drawPMF() {
+  const xa = Math.max(0.6, P.rb - 0.12), xb = Math.min(3, Math.max(1.8, P.rb + P.wb + 0.3));
+  let ya = -2, yb = 4;
+  const all = (res ? [res] : []).concat(pins.map(q => q.res).filter(Boolean));
+  if (all.length) { ya = Math.floor(Math.min(...all.map(a => Math.min(a.w1, a.wOut))) - 1); yb = Math.ceil(Math.max(2, ...all.map(a => a.wTop + 1.5))); }
+  const c = frame(380, xa, xb, ya, yb, '$r/\\sigma_0$', '$w(r)/k_BT$');
+  let s = c.s;
+  if (res) s += `<rect x="${c.X(xa)}" y="${MT}" width="${c.X(res.rTop) - c.X(xa)}" height="${380 - MT - MB}" fill="#257de0" opacity=".07"/>`;
+  for (const q of pins) s += c.path(r => bw(r, q), xa, xb, '#bbb', 'stroke-width="1.5"');
+  s += c.path(r => lj(r, 1, 1) / P.kT, xa, xb, '#999', 'stroke-dasharray="5 4"');
+  s += c.path(r => bw(r, P), xa, xb, '#257de0', 'stroke-width="2.2"', 900);
+  if (res) for (const [r, v, t] of [[res.r1, res.w1, 'inner min'], [res.rTop, res.wTop, 'barrier top'], [res.rOut, res.wOut, 'outer min']])
+    s += `<circle cx="${c.X(r)}" cy="${c.Y(v)}" r="4" fill="#257de0"/><text x="${c.X(r) + 7}" y="${c.Y(v) - 7}" fill="#1b4f9c">${t}</text>`;
+  $('pmf').innerHTML = s + '<g id="hov"></g>';
+  view = c;
+}
+$('pmf').onmousemove = e => {
+  if (!view) return;
+  const b = $('pmf').getBoundingClientRect(), px = (e.clientX - b.left) * W / b.width;
+  const r = view.xa + (px - ML) / (W - ML - MR) * (view.xb - view.xa);
+  if (r < view.xa || r > view.xb) return ($('hov').innerHTML = '');
+  const v = bw(r, P);
+  $('hov').innerHTML = `<line x1="${px}" x2="${px}" y1="${MT}" y2="${380 - MB}" stroke="#999"/>
+    <circle cx="${px}" cy="${view.Y(v)}" r="3.5" fill="#000"/>${fo(W - MR - 8, MT + 14, 500, 22, tx(`r = ${r.toFixed(3)},\\quad w/k_BT = ${v.toFixed(3)},\\quad U_0/k_BT = ${(lj(r, 1, 1) / P.kT).toFixed(3)}`), 'end')}`;
+};
+$('pmf').onmouseleave = () => $('hov') && ($('hov').innerHTML = '');
+$('pin').onclick = () => { pins.push({ ...P, res }); drawPMF(); };
+$('unpin').onclick = () => { pins = []; drawPMF(); };
+
+// ---------- monomers / dimers ----------
+const bonded = (K, rho) => K * rho < 1e-12 ? 2 * K * rho : 1 - (Math.sqrt(1 + 8 * K * rho) - 1) / (4 * K * rho);
+$('mRs').oninput = () => { $('mR').value = +(10 ** $('mRs').value).toPrecision(3); updateMD(); };
+$('mR').onchange = () => { $('mRs').value = Math.log10(+$('mR').value); updateMD(); };
+for (const id of ['useModel', 'mK', 'mN', 'mf']) $(id).oninput = updateMD;
+function updateMD() {
+  if ($('useModel').checked && res) $('mK').value = +res.K.toPrecision(5);
+  $('mK').disabled = $('useModel').checked;
+  const K = +$('mK').value, N = Math.round(+$('mN').value), rho = +$('mR').value;
+  if (!(K > 0 && N > 1 && rho > 0)) return;
+  const f = bonded(K, rho), ND = N * f / 2, NM = N - 2 * ND, nd = Math.round(ND), V = N / rho;
+  $('oNM').textContent = N - 2 * nd; $('oND').textContent = nd; $('oF').textContent = (2 * nd / N).toFixed(3);
+  $('oL').textContent = Math.cbrt(V).toFixed(3);
+  $('barM').style.width = 100 * (1 - f) + '%'; $('barD').style.width = 100 * f + '%';
+  $('oTxt').innerHTML = mt(`Exact: $N_M = ${NM.toFixed(2)}$, $N_D = ${ND.toFixed(2)}$ (so ${(2 * ND).toFixed(1)} of the ${N} particles are bonded), $V = ${num(V)}\\,\\sigma_0^3$.
+    Check: $N_D/V = ${(ND / V).toPrecision(4)} = K(N_M/V)^2 = ${(K * (NM / V) ** 2).toPrecision(4)}$.
+    Bar: light = monomers, dark = particles in dimers.` + (rho > 0.1 ? ' <span class="chip bad">$\\rho > 0.1$: ideal mass action is only approximate</span>' : ''));
+  const ft = +$('mf').value;
+  if (ft > 0 && ft < 1) { const r = ft / (2 * K * (1 - ft) ** 2); $('oInv').innerHTML = mt(`$\\rho = f/[2K(1-f)^2] = ${r.toPrecision(4)}$, i.e. $V = ${num(N / r)}$ and $L = ${Math.cbrt(N / r).toFixed(3)}$ for $N = ${N}$.`); }
+  const c = frame(260, 1e-4, 1, 0, 1, '$\\rho = N/V\\;(\\sigma_0^{-3})$', 'fraction bonded $f$', true);
+  $('frho').innerHTML = c.s + c.path(r => bonded(K, r), 0, 0, '#1b64be', 'stroke-width="2"') +
+    `<circle cx="${c.X(rho)}" cy="${c.Y(f)}" r="5" fill="#1b64be"/>${fo(c.X(rho) + 8, c.Y(f) + 14, 300, 22, tx(`\\rho = ${rho},\\; f = ${f.toFixed(3)}`), 'start')}`;
+}
+
+// ---------- table ----------
+const nums = s => s.split(/[\s,;]+/).filter(Boolean).map(Number);
+$('tGo').onclick = async () => {
+  const Ks = nums($('tK').value), dWs = nums($('tW').value), p = { ...P };
+  $('tab').innerHTML = '<table><tr><th>' + tx('\\Delta W \\;\\backslash\\; K') + '</th>' + Ks.map(K => `<th>${K}</th>`).join('') + '</tr>' +
+    dWs.map((d, i) => `<tr><th>${d}</th>` + Ks.map((K, j) => `<td id="t${i}_${j}">…</td>`).join('') + '</tr>').join('') + '</table>';
+  for (let j = 0; j < Ks.length; j++) {
+    let guess = 10;
+    for (let i = 0; i < dWs.length; i++) {
+      $('tSt').innerHTML = tx(`K = ${Ks[j]},\\ \\Delta W = ${dWs[i]}`) + ' …';
+      await new Promise(r => setTimeout(r));
+      buildF(p.tmax, p.dt);
+      const s = solve(p, Ks[j], dWs[i], guess), td = $(`t${i}_${j}`);
+      if (s.msg) { td.className = 'x'; td.innerHTML = mt(s.msg.replace(' at this $K$', '')); continue; }
+      guess = s.eb; td.className = 'c'; td.textContent = `${f4(s.eb)} / ${f4(s.wb)}`;
+      td.title = `inner min ${s.w1.toFixed(3)} at ${s.r1.toFixed(3)}, r_top ${s.rTop.toFixed(3)}`;
+      td.onclick = () => { Object.assign(P, p); for (const k of ['rb', 'tmax', 'dt', 'kT']) inp[k](p[k]);
+        document.querySelector('input[value=target]').checked = true; inp.K(Ks[j]); inp.dW(dWs[i]); inp.eb(s.eb); schedule(); scrollTo(0, 0); };
+    }
+  }
+  $('tSt').textContent = 'done';
+};
+
+if (typeof renderMathInElement !== 'undefined') renderMathInElement(document.body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], ignoredTags: ['script', 'style', 'svg', 'textarea'] });
+update();
+</script>
+</body></html>

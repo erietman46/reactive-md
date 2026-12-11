@@ -6,7 +6,7 @@ use super::*;
 use crate::md::SiteModel;
 use crate::md::molecule_testing::{no2, random};
 use crate::md::molecules::random_orientation;
-use crate::potentials::KickAnchoredParams;
+use crate::potentials::{KickAnchored, KickAnchoredParams};
 use crate::random::uniform;
 use crate::system::norm2;
 use std::f64::consts::PI;
@@ -742,4 +742,53 @@ fn per_move_cost() {
             );
         }
     }
+}
+
+/// The moves of `store` under the PatchyLJ toy D = 4, B = 3 at its
+/// design temperature, the bonded radius at its bond criterion.
+fn patchy_mc(store: &MoleculeStore) -> MoleculeMc {
+    let kernel = crate::potentials::PatchyLj::toy(4.0, 3.0).unwrap();
+    let settings = MoleculeMcSettings {
+        bonded_radius: kernel.bond_cutoff(),
+        ..MoleculeMcSettings::no2(WEAK_T)
+    };
+    MoleculeMc::new(kernel, settings, store).unwrap()
+}
+
+#[test]
+fn patchy_lj_moves_keep_the_energy_of_the_force_pass() {
+    // The energy of the moves is the energy of the MD force pass, and
+    // the running sum stays the full recomputation over a run that
+    // makes and breaks bonds.
+    let mut store = random_store(64, 20.0, 4);
+    let mut mc = patchy_mc(&store);
+    let mut rng = random(6);
+    for _ in 0..50_000 {
+        mc.step(&mut store, &mut rng);
+    }
+    mc.refresh(&store);
+    mc.reset_move_counts();
+    for _ in 0..200_000 {
+        mc.step(&mut store, &mut rng);
+    }
+    for m in [mc.translation, mc.rotation] {
+        assert!(m.accepted > 20, "{m:?}");
+    }
+    // The narrow patches take few of the AVBMC insertions, but some.
+    assert!(mc.avbmc_in.accepted + mc.avbmc_out.accepted > 0);
+    let full = mc.total_energy(&store);
+    assert!(
+        (mc.energy() - full).abs() <= 1e-9 * full.abs(),
+        "running {} full {full}",
+        mc.energy()
+    );
+    let forces = crate::md::AnchorForces::new(*mc.kernel(), 2.0);
+    let (md, _) = forces.full_scan(&store);
+    assert!((md - full).abs() <= 1e-9 * full.abs(), "MD {md} MC {full}");
+    // Bonds: some pairs sit in the patch well.
+    let bonded = (0..store.len())
+        .flat_map(|i| (i + 1..store.len()).map(move |j| (i, j)))
+        .filter(|&(i, j)| forces.pair_bond_weight(&store, i, j).unwrap() >= 0.5)
+        .count();
+    assert!(bonded > 0, "no bonds");
 }

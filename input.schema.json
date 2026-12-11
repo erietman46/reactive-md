@@ -490,12 +490,19 @@
           "$ref": "#/$defs/Parameters",
           "default": {}
         },
+        "PatchModel": {
+          "description": "PatchyLJ: the tabulated patchy toy model `D=<D>,B=<B>` (the patchy\ncontrolled-barrier generator).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "Potential": {
           "description": "The pair potential.",
           "$ref": "#/$defs/PotentialKind"
         },
         "Tail": {
-          "description": "KickAnchored: the treatment of the pair at the cut-off (default\n`ShiftedForce`).",
+          "description": "KickAnchored and PatchyLJ: the treatment of the pair at the\ncut-off (default `ShiftedForce`).",
           "anyOf": [
             {
               "$ref": "#/$defs/AnchorTail"
@@ -854,8 +861,32 @@
           ],
           "format": "double"
         },
+        "BondCutoff": {
+          "description": "PatchyLJ: the bond criterion `R_c` in Angstrom (the default of the\nAVBMC bonded region).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "BondDistance": {
-          "description": "Morse: the position of the minimum in Angstrom.",
+          "description": "Morse: the position of the minimum in Angstrom; PatchyLJ: the bond\nlength `r_b` in Angstrom.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "BondEpsilon": {
+          "description": "PatchyLJ: the bond depth `epsilon_b` in Kelvin.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "BondWidth": {
+          "description": "PatchyLJ: the radial switching width `w_b` of the bond in Angstrom.",
           "type": [
             "number",
             "null"
@@ -872,6 +903,22 @@
         },
         "Epsilon": {
           "description": "Well depth in Kelvin.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "PatchAngle": {
+          "description": "PatchyLJ: the patch half-angle `theta_max` in degrees.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "PatchWidth": {
+          "description": "PatchyLJ: the half-width `dtheta` of the angular switch in degrees.",
           "type": [
             "number",
             "null"
@@ -911,6 +958,11 @@
           "description": "The core + patch pair of the rigid molecules (`Sites`).",
           "type": "string",
           "const": "KickAnchored"
+        },
+        {
+          "description": "The patchy Lennard-Jones pair of the rigid molecules (`Sites`).",
+          "type": "string",
+          "const": "PatchyLJ"
         }
       ]
     },

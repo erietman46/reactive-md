@@ -146,14 +146,16 @@ impl ClusterSites for MoleculeCores<'_> {
         points.extend((0..self.store.len()).map(|i| centre_of_mass_point(self.store, i)));
     }
 
-    /// The anchor distance `|c_j + d e_j - c_i - d e_i|` (minimum image of
-    /// the centres) and the pair energy of the KickAnchored potential of
-    /// the force pass.
+    /// The patch-site distance `|c_j + p e_j - c_i - p e_i|` (minimum
+    /// image of the centres; `p` the patch offset: the KickAnchored anchor
+    /// offset, half the PatchyLJ bond length), the pair energy of the
+    /// potential of the force pass and the PatchyLJ bond weight.
     fn patch_pair(&self, i: usize, j: usize) -> Option<PatchPair> {
-        let (r, s) = self.forces.pair_displacements(self.store, i, j);
+        let (_, s) = self.forces.pair_displacements(self.store, i, j);
         Some(PatchPair {
             s: norm2(s).sqrt(),
-            energy: self.forces.kernel().energy_sites(r, s),
+            energy: self.forces.pair_energy(self.store, i, j),
+            weight: self.forces.pair_bond_weight(self.store, i, j),
         })
     }
 
@@ -166,7 +168,7 @@ impl ClusterSites for MoleculeCores<'_> {
         let anchor = self
             .store
             .orientation(i)
-            .map(|x| x * self.forces.kernel().anchor_offset());
+            .map(|x| x * self.forces.kernel().patch_offset());
         Some([core, std::array::from_fn(|k| core[k] + anchor[k])])
     }
 }

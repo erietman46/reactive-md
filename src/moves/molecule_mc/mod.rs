@@ -150,7 +150,7 @@ mod tests;
 use crate::md::MoleculeStore;
 use crate::moves::accept::{accept, boltzmann_factor};
 use crate::moves::{MIN_TRIALS, TrialMove};
-use crate::potentials::{KickAnchored, NO2_SIGMA};
+use crate::potentials::{NO2_SIGMA, RodPotential};
 use crate::random::uniform;
 use crate::system::{Fixed, fixed_distance2, min_edge};
 use avbmc::DirectionBias;
@@ -222,10 +222,12 @@ pub enum MoleculeMove {
 /// running potential energy of the store the moves act on.
 #[derive(Debug, Clone)]
 pub struct MoleculeMc {
-    kernel: KickAnchored,
-    /// `d / 2l`: the anchor displacement is `s = R + (d / 2l) (D_j -
-    /// D_i)` with the rod vectors `D`.
+    kernel: RodPotential,
+    /// KickAnchored: `d / 2l`, the anchor displacement is `s = R + (d /
+    /// 2l) (D_j - D_i)` with the rod vectors `D`.
     anchor_scale: f64,
+    /// `1 / 2l`: the orientation `e = D / 2l` of a rod vector `D`.
+    orientation_scale: f64,
     beta: f64,
     /// `R_in` and `R_in^2` in Angstrom and Angstrom^2.
     bonded_radius: f64,
@@ -280,21 +282,24 @@ impl MoleculeMc {
     /// the cut-off (the minimum image must hold every interacting pair)
     /// or the bonded region not inside half the box.
     pub fn new(
-        kernel: KickAnchored,
+        kernel: impl Into<RodPotential>,
         settings: MoleculeMcSettings,
         store: &MoleculeStore,
     ) -> Result<MoleculeMc, String> {
+        let kernel = kernel.into();
         validate(&kernel, &settings, store).map_err(|e| format!("Error MoleculeMc !!! {e}"))?;
         let v_in = 4.0 / 3.0 * std::f64::consts::PI * settings.bonded_radius.powi(3);
         let volume: f64 = store.length().iter().product();
-        let anchor_scale = if store.is_empty() {
-            0.0
+        let (anchor_scale, orientation_scale) = if store.is_empty() {
+            (0.0, 0.0)
         } else {
-            kernel.anchor_offset() / store.model(0).rod_length
+            let length = store.model(0).rod_length;
+            (kernel.anchor_offset() / length, 1.0 / length)
         };
         let mut mc = MoleculeMc {
             kernel,
             anchor_scale,
+            orientation_scale,
             beta: 1.0 / settings.temperature,
             bonded_radius: settings.bonded_radius,
             bonded_radius2: settings.bonded_radius * settings.bonded_radius,
@@ -314,8 +319,8 @@ impl MoleculeMc {
         Ok(mc)
     }
 
-    /// The pair kernel.
-    pub fn kernel(&self) -> &KickAnchored {
+    /// The pair potential.
+    pub fn kernel(&self) -> &RodPotential {
         &self.kernel
     }
 
@@ -490,7 +495,7 @@ impl MoleculeMc {
 
 /// The checks of [`MoleculeMc::new`]; the message without its prefix.
 fn validate(
-    kernel: &KickAnchored,
+    kernel: &RodPotential,
     settings: &MoleculeMcSettings,
     store: &MoleculeStore,
 ) -> Result<(), String> {

@@ -23,7 +23,7 @@ use crate::io::coords::FileFormat;
 use crate::md::SiteModel;
 use crate::moves::molecule_mc;
 use crate::neighbors::WalkLevel;
-use crate::potentials::{ForceField, KickAnchored};
+use crate::potentials::{ForceField, RodPotential};
 use crate::sampling::clusters::correlator::CorrelatorKind;
 use crate::sampling::clusters::states::Cutoffs;
 use crate::sampling::nemd::NemdDrive;
@@ -943,7 +943,7 @@ pub struct AvbmcInput {
 impl AvbmcInput {
     /// The radius `R_in` in Angstrom with the anchor `potential`:
     /// `BondedRadius`, or the bond criterion of the model.
-    pub fn bonded_radius(&self, potential: &KickAnchored) -> f64 {
+    pub fn bonded_radius(&self, potential: &RodPotential) -> f64 {
         self.bonded_radius.unwrap_or(potential.bond_cutoff())
     }
 
@@ -1003,7 +1003,7 @@ impl ComponentInput {
     /// [`ForceFieldInput::to_force_field`].
     fn cutoff(&self) -> Result<f64, String> {
         match self.sites {
-            Some(_) => self.force_field.to_anchor().map(|anchor| anchor.cutoff()),
+            Some(_) => self.force_field.to_rod().map(|rod| rod.cutoff()),
             None => self.force_field.to_force_field().map(|ff| ff.cutoff()),
         }
     }
@@ -1464,7 +1464,7 @@ impl SimulationInput {
         for comp in &self.components {
             if let Some(sites) = comp.sites {
                 let model = sites.site_model(comp.mass)?;
-                let anchor = comp.force_field.to_anchor()?;
+                let anchor = comp.force_field.to_rod()?;
                 if anchor.anchor_offset() >= model.half_length() {
                     return Err(format!(
                         "Error Sites.HalfLength !!! The AnchorOffset {} A must lie inside the rod, below its HalfLength {} A",
@@ -1855,7 +1855,7 @@ impl SimulationInput {
         let mut molecules = None;
         for comp in &mut input.components {
             if let Some(sites) = comp.sites {
-                let potential = comp.force_field.to_anchor()?;
+                let potential = comp.force_field.to_rod()?;
                 // The record names the tail the run uses.
                 comp.force_field.tail = Some(potential.tail());
                 molecules = Some(Molecules {
@@ -1899,8 +1899,8 @@ pub struct Molecules {
     pub name: String,
     /// The bead masses and the rod length.
     pub sites: SiteModel,
-    /// The KickAnchored pair potential.
-    pub potential: KickAnchored,
+    /// The pair potential of the rods (KickAnchored or PatchyLJ).
+    pub potential: RodPotential,
 }
 
 /// The settings of a run.

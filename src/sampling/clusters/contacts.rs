@@ -9,7 +9,12 @@
 //! `R_c - 2d` (the bond criterion, on axis) the anchors sit in the bonded
 //! basin (a chemical bond); between `R_c - 2d` and `s_c = 2^(1/6) sigma -
 //! 2d` the bond correction acts but the anchors are outside the barrier;
-//! beyond, the pair is plain Lennard-Jones. A trimer is then a
+//! beyond, the pair is plain Lennard-Jones. A PatchyLJ bond is classed by
+//! its bond weight `phi = g_i g_j B(r)` instead: chemical for `phi >=
+//! 1/2` (the patches face each other within the bond range), outer for
+//! `0 < phi < 1/2` (the bond term acts in part), apart for `phi = 0`
+//! (plain Lennard-Jones); its `s` is the distance of the patch sites half
+//! a bond length out on the axes, 0 for facing patches at `r_b`. A trimer is then a
 //! doubly bonded unit when two of its bonds are chemical, and a dimer
 //! with a third molecule merely inside the cut-off when one is. The
 //! sampler writes, over the stage:
@@ -28,7 +33,7 @@
 use super::graph::BondGraph;
 use super::sites::ClusterSites;
 use crate::io::table::Table;
-use crate::potentials::KickAnchored;
+use crate::potentials::RodPotential;
 use std::fmt::Write;
 
 /// The patch distance and the pair energy of two molecules.
@@ -38,6 +43,9 @@ pub struct PatchPair {
     pub s: f64,
     /// The pair energy in Kelvin.
     pub energy: f64,
+    /// The PatchyLJ bond weight `phi` in `[0, 1]`; `None` for
+    /// KickAnchored.
+    pub weight: Option<f64>,
 }
 
 /// What the anchors of a bond do, by the on-axis double well of the
@@ -73,9 +81,11 @@ impl Contact {
 }
 
 /// The thresholds of the classes and the ranges of the histograms, from
-/// the anchor potential.
+/// the rod potential.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactSpec {
+    /// Class by the bond weight (PatchyLJ) rather than by `s`.
+    pub by_weight: bool,
     /// `R_c - 2d` in Angstrom: the facing anchors of a pair at the bond
     /// criterion `R_c` (`BondCutoff`).
     pub depth_switch_end: f64,
@@ -91,19 +101,48 @@ pub struct ContactSpec {
 }
 
 impl ContactSpec {
-    /// The classes and ranges of `anchor` for bonds shorter than
+    /// The classes and ranges of `potential` for bonds shorter than
     /// `bond_cutoff` Angstrom.
-    pub fn of(anchor: &KickAnchored, bond_cutoff: f64) -> ContactSpec {
-        let minimum = anchor.bond_minimum();
-        ContactSpec {
-            depth_switch_end: bond_cutoff - 2.0 * anchor.anchor_offset(),
-            patch_reach: anchor.anchor_reach(),
-            max_patch_distance: bond_cutoff + 2.0 * anchor.anchor_offset(),
-            energy_range: (1.05 * minimum, -0.25 * minimum),
+    pub fn of(potential: &RodPotential, bond_cutoff: f64) -> ContactSpec {
+        let minimum = potential.bond_minimum();
+        let p = potential.patch_offset();
+        match potential {
+            RodPotential::KickAnchored(anchor) => ContactSpec {
+                by_weight: false,
+                depth_switch_end: bond_cutoff - 2.0 * p,
+                patch_reach: anchor.anchor_reach(),
+                max_patch_distance: bond_cutoff + 2.0 * p,
+                energy_range: (1.05 * minimum, -0.25 * minimum),
+            },
+            RodPotential::PatchyLj(patchy) => ContactSpec {
+                by_weight: true,
+                depth_switch_end: 0.0,
+                patch_reach: patchy.bond_reach(),
+                max_patch_distance: bond_cutoff + 2.0 * p,
+                energy_range: (1.05 * minimum, -0.25 * minimum),
+            },
         }
     }
 
-    /// The class of a bond whose patches are `s` Angstrom apart.
+    /// The class of the bond `pair`: by its bond weight or by its patch
+    /// distance.
+    pub fn classify(&self, pair: &PatchPair) -> Contact {
+        match pair.weight {
+            Some(w) if self.by_weight => {
+                if w >= 0.5 {
+                    Contact::Chemical
+                } else if w > 0.0 {
+                    Contact::Outer
+                } else {
+                    Contact::Apart
+                }
+            }
+            _ => self.contact(pair.s),
+        }
+    }
+
+    /// The class of a bond whose patches are `s` Angstrom apart (by the
+    /// KickAnchored anchor distance).
     pub fn contact(&self, s: f64) -> Contact {
         if s < self.depth_switch_end {
             Contact::Chemical
@@ -246,7 +285,7 @@ impl PatchContacts {
                 .patch_pair(i, j)
                 .expect("validation: patch contacts need rigid molecules");
             let size = graph.cluster_size(i);
-            let contact = self.spec.contact(pair.s);
+            let contact = self.spec.classify(&pair);
             let sums = &mut self.sums[size.min(self.max_size) - 2][contact.index()];
             sums.bonds += 1.0;
             sums.r += r;
@@ -312,7 +351,7 @@ impl PatchContacts {
             .iter()
             .map(|&(i, j, r)| {
                 let pair = sites.patch_pair(i, j).expect("rigid molecules");
-                let contact = self.spec.contact(pair.s);
+                let contact = self.spec.classify(&pair);
                 format!(
                     "{}-{}:R={r:.4},s={:.4},U_K={:.1},{}",
                     position(i),
@@ -430,6 +469,7 @@ mod tests {
     use super::*;
     use crate::md::molecule_testing::{no2, no2_fluid};
     use crate::md::{AnchorForces, MoleculeStore};
+    use crate::potentials::KickAnchored;
     use crate::sampling::clusters::sites::MoleculeCores;
     use crate::sampling::clusters::states::Cutoffs;
     use crate::system::norm2;
@@ -476,7 +516,7 @@ mod tests {
 
     #[test]
     fn the_classes_follow_the_switches_of_the_potential() {
-        let spec = ContactSpec::of(&KickAnchored::no2_baseline(), RC);
+        let spec = ContactSpec::of(&KickAnchored::no2_baseline().into(), RC);
         let (z_hi, reach) = (spec.depth_switch_end, spec.patch_reach);
         assert_eq!(spec.contact(0.0), Contact::Chemical);
         assert_eq!(spec.contact(z_hi.next_down()), Contact::Chemical);
@@ -552,7 +592,7 @@ mod tests {
         }
         let contacts = sampled(&mut store, cutoff);
         let kernel = KickAnchored::no2_baseline();
-        let spec = ContactSpec::of(&kernel, cutoff);
+        let spec = ContactSpec::of(&kernel.into(), cutoff);
         // The clusters by relabelling until no bond joins two labels.
         let n = store.len();
         let r_of = |i: usize, j: usize| store.core_displacement(j, i);

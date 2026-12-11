@@ -4,7 +4,7 @@
 //! and the momentum of NVE RATTLE runs of the example's state, and the
 //! temperatures of an NVT run.
 
-use super::super::molecule_testing::{no2, no2_fluid, random};
+use super::super::molecule_testing::{no2, no2_fluid, patchy_fluid, random};
 use super::*;
 use crate::system::displacement;
 
@@ -15,7 +15,7 @@ use crate::system::displacement;
 /// the sum of the site virials of the kernel; the virtual-site forces
 /// spread onto the beads with the weights `(1 +- d/l)/2`.
 fn brute_force(store: &MoleculeStore, forces: &AnchorForces) -> (f64, SiteForces, Virials) {
-    let kernel = forces.kernel();
+    let kernel = forces.kernel().kick_anchored().unwrap();
     let d = kernel.anchor_offset();
     let n = store.len();
     let mut beads = SiteForces::default();
@@ -161,13 +161,26 @@ fn pairs_across_the_box_faces_take_the_minimum_image_of_their_cores() {
 /// `bonds` (taken as given, not normalised) in a box of edges `length`,
 /// from a pass over all pairs.
 fn energy_of(length: [f64; 3], cores: &[[f64; 3]], bonds: &[[f64; 3]]) -> f64 {
+    energy_under(
+        &RodPotential::from(KickAnchored::no2_baseline()),
+        length,
+        cores,
+        bonds,
+    )
+}
+
+/// [`energy_of`] under the pair potential `kernel`.
+fn energy_under(
+    kernel: &RodPotential,
+    length: [f64; 3],
+    cores: &[[f64; 3]],
+    bonds: &[[f64; 3]],
+) -> f64 {
     let mut store = MoleculeStore::new(length, vec![no2()]);
     for (&core, &bond) in cores.iter().zip(bonds) {
         store.push(core, bond, 0);
     }
-    AnchorForces::new(KickAnchored::no2_baseline(), 2.0)
-        .full_scan(&store)
-        .0
+    AnchorForces::new(*kernel, 2.0).full_scan(&store).0
 }
 
 #[test]
@@ -392,4 +405,186 @@ fn translations_and_rotations_share_the_temperature_after_tens_of_picoseconds() 
         eprintln!("NVT at {target} K, 50-150 ps: mean {what} {mean:.1} K");
         assert!((mean / target - 1.0).abs() < 0.04, "{what}: {mean}");
     }
+}
+
+/// 128 rods at rho* = 0.4 under the PatchyLJ toy D = 4, B = 3 after a
+/// few steps at its temperature (kT = epsilon): the first state from
+/// the seeds `seed, seed + 1, ...` with a bonded pair.
+fn patchy_state(seed: u32) -> (MoleculeStore, AnchorForces) {
+    for seed in seed..seed + 50 {
+        let (mut store, mut forces) = patchy_fluid(4.0, 3.0, 128, 0.4, 262.17, seed);
+        for _ in 0..40 {
+            store.rattle_step(0.5, &mut forces.force_field());
+        }
+        store.compute_site_forces(&mut forces.force_field());
+        if patchy_bonds(&store, &forces) > 0 {
+            return (store, forces);
+        }
+    }
+    panic!("no bonded pair from 50 seeds");
+}
+
+/// The pairs of `store` with a positive bond weight under `forces`.
+fn patchy_bonds(store: &MoleculeStore, forces: &AnchorForces) -> usize {
+    let mut bonds = 0;
+    for i in 0..store.len() {
+        for j in i + 1..store.len() {
+            if forces.pair_bond_weight(store, i, j).unwrap_or(0.0) > 0.0 {
+                bonds += 1;
+            }
+        }
+    }
+    bonds
+}
+
+#[test]
+fn patchy_lj_bead_forces_are_minus_the_gradient_of_the_energy() {
+    let (store, forces) = patchy_state(5);
+    let kernel = *forces.kernel();
+    let length = store.length();
+    let cores: Vec<[f64; 3]> = (0..store.len()).map(|i| store.core_unwrapped(i)).collect();
+    let bonds = store.bonds().to_vec();
+    // Every molecule with a bond partner, and a few others.
+    let mut checked_molecules: Vec<usize> = vec![0, 63, 127];
+    for i in 0..store.len() {
+        for j in 0..store.len() {
+            if i != j && forces.pair_bond_weight(&store, i, j).unwrap_or(0.0) > 0.0 {
+                checked_molecules.push(i);
+            }
+        }
+    }
+    checked_molecules.dedup();
+    checked_molecules.truncate(12);
+    let h = 1e-6;
+    let mut torque_like = 0.0;
+    for &i in &checked_molecules {
+        for (sign, analytic) in [(1.0, store.forces().a[i]), (-1.0, store.forces().b[i])] {
+            for k in 0..3 {
+                let energy = |x: f64| {
+                    let (mut cores, mut bonds) = (cores.clone(), bonds.clone());
+                    cores[i][k] += 0.5 * x;
+                    bonds[i][k] += sign * x;
+                    energy_under(&kernel, length, &cores, &bonds)
+                };
+                let numeric = -(energy(h) - energy(-h)) / (2.0 * h);
+                let scale = analytic[k].abs().max(10.0);
+                assert!(
+                    (numeric - analytic[k]).abs() < 1e-5 * scale,
+                    "molecule {i} bead {} axis {k}: {numeric} vs {}",
+                    if sign > 0.0 { "A" } else { "B" },
+                    analytic[k]
+                );
+            }
+        }
+        torque_like += norm2(add_scaled(store.forces().a[i], -1.0, store.forces().b[i]));
+    }
+    assert!(patchy_bonds(&store, &forces) > 0, "some rods are bonded");
+    assert!(torque_like > 0.0);
+}
+
+#[test]
+fn patchy_lj_virials_are_minus_the_strain_derivatives_of_the_energy() {
+    let (store, forces) = patchy_state(9);
+    assert!(patchy_bonds(&store, &forces) > 0, "some rods are bonded");
+    let kernel = *forces.kernel();
+    let virials = forces.virials(&store);
+    let bonds = store.bonds().to_vec();
+    let e = 1e-6;
+    for (beads, what) in [(false, "molecular"), (true, "site")] {
+        for axis in 0..3 {
+            let energy = |strain: f64| {
+                let mut length = store.length();
+                length[axis] *= 1.0 + strain;
+                let cores: Vec<[f64; 3]> = (0..store.len())
+                    .map(|i| {
+                        let mut point = store.core_unwrapped(i);
+                        point[axis] *= 1.0 + strain;
+                        point
+                    })
+                    .collect();
+                let mut bonds = bonds.clone();
+                if beads {
+                    for b in &mut bonds {
+                        b[axis] *= 1.0 + strain;
+                    }
+                }
+                energy_under(&kernel, length, &cores, &bonds)
+            };
+            let numeric = -(energy(e) - energy(-e)) / (2.0 * e);
+            let analytic = if beads {
+                virials.site[axis][axis]
+            } else {
+                virials.molecular[axis][axis]
+            };
+            assert!(
+                (numeric - analytic).abs() < 1e-5 * analytic.abs().max(100.0),
+                "{what} virial, axis {axis}: {numeric} vs {analytic}"
+            );
+        }
+    }
+    // The site virial is the core plus the patch virial, and symmetric.
+    let sum: Tensor =
+        std::array::from_fn(|a| add_scaled(virials.lennard_jones[a], 1.0, virials.anchor[a]));
+    let (diff, scale) = tensor_difference(&virials.site, &sum);
+    assert!(diff < 1e-9 * scale, "{diff} of {scale}");
+}
+
+#[test]
+fn patchy_lj_list_pass_is_the_pass_over_all_pairs() {
+    let (mut store, mut forces) = patchy_fluid(4.0, 3.0, 256, 0.4, 262.17, 3);
+    assert!(forces.list.valid, "a box of 32 A takes the list");
+    let mut energy = 0.0;
+    for _ in 0..200 {
+        energy = store
+            .rattle_step(1.0, &mut forces.force_field())
+            .potential_energy;
+    }
+    assert!(forces.rebuilds() >= 2, "{} rebuilds", forces.rebuilds());
+    let (full_energy, full) = forces.full_scan(&store);
+    assert!((energy - full_energy).abs() < 1e-9 * full_energy.abs());
+    let pairs: f64 = (0..store.len())
+        .flat_map(|i| (i + 1..store.len()).map(move |j| (i, j)))
+        .map(|(i, j)| forces.pair_energy(&store, i, j))
+        .sum();
+    assert!((pairs - full_energy).abs() < 1e-9 * full_energy.abs());
+    let virials = forces.virials(&store);
+    for (pass, all) in [
+        (&virials.molecular, &full.molecular),
+        (&virials.site, &full.site),
+        (&virials.lennard_jones, &full.lennard_jones),
+        (&virials.anchor, &full.anchor),
+    ] {
+        let (diff, scale) = tensor_difference(all, pass);
+        assert!(diff < 1e-9 * scale, "virial off by {diff} of {scale}");
+    }
+}
+
+#[test]
+fn patchy_lj_nve_runs_conserve_energy_and_momentum() {
+    // 1 ps of NVE of the bonding toy at two time steps: second-order
+    // scatter, no drift, zero momentum.
+    let (start, start_forces) = patchy_state(21);
+    let n = start.len() as f64;
+    let mut spreads = Vec::new();
+    for dt in [0.25, 0.5] {
+        let (mut store, mut forces) = (start.clone(), start_forces.clone());
+        let steps = (1000.0 / dt) as usize;
+        let mut energies = Vec::with_capacity(steps);
+        let mut momentum: f64 = 0.0;
+        for _ in 0..steps {
+            let step = store.rattle_step(dt, &mut forces.force_field());
+            energies.push((step.potential_energy + store.kinetic_energy()) / n);
+            let p = store.total_momentum();
+            momentum = momentum.max(p.iter().map(|x| x.abs()).fold(0.0, f64::max));
+        }
+        let (_, spread) = mean_and_spread(&energies);
+        let drift = slope(&energies) * steps as f64;
+        eprintln!("PatchyLJ dt {dt} fs: energy std {spread:.3e} K, drift {drift:.3e} K");
+        assert!(spread < 5e-2 * (dt / 0.25).powi(2), "dt {dt}: std {spread}");
+        assert!(drift.abs() < 3.0 * spread + 1e-3, "dt {dt}: drift {drift}");
+        assert!(momentum < 1e-9, "dt {dt}: momentum {momentum}");
+        spreads.push(spread);
+    }
+    let ratio = spreads[1] / spreads[0];
+    assert!((2.8..5.5).contains(&ratio), "{spreads:?}");
 }

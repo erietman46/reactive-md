@@ -1,0 +1,71 @@
+{
+  "SimulationType": "MonteCarlo",
+  "Description": "PatchyLJ rods, toy model D = 4, B = 3 of the patchy table (models/patchy_lj), in NVT Monte Carlo at rho* = 0.4 and T* = 1 (262.17 K): translations, axis rotations, reorientations and the AVBMC moves within the bond criterion R < r_top = 0.9475 sigma, which make and break the patch bonds",
+  "Ensemble": "NVT",
+  "ExternalTemperature": 262.17,
+  "NumberOfCycles": 10000,
+  "NumberOfEquilibrationCycles": 5000,
+  "Output": {
+    "PrintFrequency": 1000,
+    "EquilibrationSamples": {
+      "Frequency": 10
+    },
+    "ProductionSamples": {
+      "Frequency": 10
+    },
+    "Trajectory": {
+      "Frequency": 1000
+    }
+  },
+  "Sampling": {
+    "Averages": {
+      "Frequency": 10
+    }
+  },
+  "Systems": [
+    {
+      "BoxLengths": [
+        32.118312,
+        32.118312,
+        32.118312
+      ],
+      "Translation": {
+        "Probability": 1.0,
+        "MaximumDisplacement": 0.5
+      },
+      "Rotation": {
+        "Probability": 1.0,
+        "MaximumAngle": 0.5
+      },
+      "Reorientation": {
+        "Probability": 0.25
+      },
+      "AVBMC": {
+        "InProbability": 0.25,
+        "OutProbability": 0.25,
+        "BondedRadius": 3.531333,
+        "Concentration": 100.0
+      }
+    }
+  ],
+  "Components": [
+    {
+      "Name": "N",
+      "Mass": 46.0055,
+      "CreateNumberOfMolecules": 256,
+      "Sites": {
+        "HalfLength": 0.93175
+      },
+      "ForceField": {
+        "Potential": "PatchyLJ",
+        "Tail": "ShiftedForce",
+        "PatchModel": "D=4,B=3",
+        "Parameters": {
+          "Sigma": 3.727,
+          "Epsilon": 262.17,
+          "Cutoff": 9.3175
+        }
+      }
+    }
+  ]
+}

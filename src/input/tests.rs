@@ -1302,7 +1302,7 @@ fn rigid_molecules_need_a_valid_anchor_potential() {
     for (text, needle) in [
         (
             anchor(r#"{ "Potential": "LennardJones" }"#),
-            "Error ForceField !!! Rigid molecules (Sites) need the KickAnchored potential, not LennardJones",
+            "Error ForceField !!! Rigid molecules (Sites) need the KickAnchored or PatchyLJ potential, not LennardJones",
         ),
         (anchor(r#"{ "Parameters": { "Sigma": null } }"#), "Sigma"),
         (

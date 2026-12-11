@@ -37,7 +37,10 @@
 #
 # The stage 2 points are given by hand (STAGE2_POINTS): the stage 1 pilot
 # selection, D = 4 at rho* = 0.02 and D = 6 at rho* = 0.01, B = 5 and 7;
-# stage 2 therefore does not wait for the full stage 1.
+# stage 2 therefore did not wait for the full stage 1. This is the record of
+# the December 2026 run. The final stage 1 selection (D = 4 at rho* = 0.015,
+# D = 6 at 0.0075) is in screening_database.json; stage2-validation/
+# make_inputs.py uses it when --points is not given.
 #
 # SUBMIT=echo ./full.sh a   prints the submissions instead of sending them.
 # QUEUE=FILE ./full.sh a    appends the campaign directories to FILE

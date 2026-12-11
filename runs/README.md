@@ -68,8 +68,16 @@ Or all three rounds in one job, which needs no waiting in between:
 
 Round b starts when round a has ended. Each job collects at its end:
 `RESULTS.md`, `screening_database.json` and `validation.json`.
-`./full.sh status` shows the progress. The time steps in `config.sh` stay
-0.5 fs until task 7 has been read.
+`./full.sh status` shows the progress.
+
+**Done (December 2026):** task 7 fixed the production time steps (NO2
+0.214 fs, toys with D >= 4 0.85 fs, in `config.sh`), and stage 1 selected
+D = 4 at rho* = 0.015 and D = 6 at rho* = 0.0075 (T* = 1, B = 3-10; in
+`stage1-screening/screening_database.json`). The conclusions and figures
+are in `report/task7_stage1_report.pdf` (`python3
+report/task7_stage1_report.py`). The stage 2 run of `full.sh` used the
+pilot points; the next stage 2 runs at the final densities, which the
+stage 2 generator reads from the database when no `--points` are given.
 
 ## Snellius: once
 
@@ -97,6 +105,7 @@ and leaves `stderr.txt` in its directory.
 1. **Task 7** first: it fixes the production time steps. Write them into
    `NO2_TIME_STEP_FS` and `TOY_TIME_STEP_FS` of `config.sh` (and
    `source config.sh` again) before generating any later campaign.
+   (Done: NO2 0.214 fs, toys with D >= 4 0.85 fs.)
 2. Tasks 8-13 in any order; each MD campaign needs its Monte Carlo
    `states` (or `mc`) campaign to have finished first (the generator
    stops with a message otherwise).

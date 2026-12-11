@@ -34,6 +34,10 @@ What the md series samples:
 The points come from `../stage1-screening/screening_database.json`: for
 each D, the recommended density, at B = 5 and 7. Without the database,
 give them by hand with `--points D=4,B=5,rho=0.01 D=4,B=7,rho=0.01`.
+After the full stage 1 (December 2026) the database gives **D = 4 at
+rho* = 0.015 and D = 6 at rho* = 0.0075** (T* = 1). The first full stage 2
+run (`full.sh`, December 2026) used the pilot points instead (D = 4 at
+0.02, D = 6 at 0.01); its RESULTS.md and validation.json are from those.
 
 ## The eight checks
 

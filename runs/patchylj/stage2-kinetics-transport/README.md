@@ -117,7 +117,7 @@ MD run restarts from its own MC state.
 | starts | the same at T* = 0.9 and 1.15, rho* = 0.01, B = 1.5 and 3 (f_d about 0.19 and 0.03, against 0.085 at T* = 1; homogeneous gases) | the two sides of the composition check |
 | md | 250 ps SVR (tau = 1 ps, translation and rotation apart), then NVE with every sampler, N = 1024; per replica B = 1.5: 4 x 5 ns, B = 3: 4 x 10 ns, B = 5: 4 x 25 ns, B = 7 and 10: 8 x 25 ns | the pilot: kinetics, MD vs MC, transport, durations |
 | size | N = 256 (4 x 10 ns) and 4096 (2 x 10 ns) at B = 1.5 and 5 (rho* = 0.01) and B = 5 (0.005) | finite size; L / mean free path = 1.3, 2.1, 3.3 at rho* = 0.01 |
-| relax | NVT at T* = 1 from the starts: 20 ps thermal equilibration, then 6 estimated tau_chem (B = 1.5: 24 ns, B = 3: 80 ns, the cap) | MD reaches the MC composition from both sides; tau_relax from f_d(t) against tau_chem of the events |
+| relax | NVT at T* = 1 from the starts, 2 replicas per side: 20 ps thermal equilibration, then 6 estimated tau_chem (B = 1.5: 24 ns, B = 3: 80 ns, the cap) | MD reaches the MC composition from both sides; f_d(t) against the rate law integrated with the NVE k_a and k_d, and tau_relax against tau_chem |
 
 ### Sampling
 
@@ -201,10 +201,10 @@ than tau_chem. More replicas count as more events, exactly like longer
 replicas. collect.py prices the extension from the measured rates.
 
 **Cost.**
-- About 280 core-hours by the cost model (`reactive_md.MD_SECONDS` =
+- About 310 core-hours by the cost model (`reactive_md.MD_SECONDS` =
   2.5e-7 s per molecule and step, 2.5 times the 1.0e-7 measured locally
-  with every sampler): MD 186, size 46, relax 35, MC 9.
-- About 110–170 at the measured local speeds (0.067 core-h per ns at
+  with every sampler): MD 186, size 46, relax 70, MC 9.
+- About 125–190 at the measured local speeds (0.067 core-h per ns at
   N = 1024 alone, 0.10 with four jobs sharing the cores).
 - The longest run (relax, B = 3, 80 ns) is about 13 h by the model.
 
@@ -216,7 +216,7 @@ replicas. collect.py prices the extension from the measured rates.
 | temperatures | T, T_trans and T_rot within 1 % of the target, or within 3 errors: the canonical fluctuation (2/f)^(1/2) of a replica over sqrt(replicas), since a replica keeps its split for tau_rot |
 | homogeneity | S(k_min) < 4, cell dispersion < 4, drift < 1.5 over the frames; x_agg < 0.01 |
 | MD vs MC | f_d of NVE MD against MC at the same N: z < 3 or a relative difference below 2 % |
-| relax | f_d(t) of both sides relaxes to the MC f_d; tau_relax (exponential fit with f_eq = MC) against tau_chem of the events |
+| relax | f_d(t) of both sides relaxes to the MC f_d; the largest deviation from the integrated rate law (NVE k_a, k_d) over the initial excess; tau_relax (exponential fit with f_eq = MC) against tau_chem of the events |
 | reactions | the transient fraction; the plateau k_d(10 t_c) / k_d(t_c) within max(10 %, 3 errors); k_d t_c < 0.1 |
 | detailed balance | associations = dissociations (z < 3); K_kin = k_a / k_d against K_committed within max(5 %, 3 errors) |
 | recrossings | tau_stable / tau_hard,continuous |

@@ -411,7 +411,9 @@ def relax_rows(groups, states, thermo, md_rows=()):
     """The relax series per side: f_d at the start and over the last quarter
     against MC, and tau_relax, the exponential fit of the energy-based f_d(t)
     trace towards the MC f_d (rx.relaxation_fit), against tau_chem of the
-    reactive events of the NVE runs at the same point."""
+    reactive events of the NVE runs at the same point; and the largest
+    deviation of the trace from the rate law integrated with the NVE k_a
+    and k_d, over the initial excess (rx.rate_law_deviation)."""
     out = []
     for key, items in groups.items():
         series, b, rho, n, side = key
@@ -420,7 +422,9 @@ def relax_rows(groups, states, thermo, md_rows=()):
         fd = rx.replica_stats([v.get("f_d") for _, _, v in items])
         mc = states.get((b, rho, n), {}).get("f_d", (float("nan"), float("nan"), 0))
         u_bond = thermo.get(b, {}).get("T_U_bond", float("nan")) * an.EPSILON_K
-        drift, taus, start, last = [], [], [], []
+        ev = next((r for r in md_rows if (r["B"], r["rho"], r["n"]) == (b, rho, n)), None)
+        k_a, k_d = (ev["events"]["k_a_sigma3_per_ns"], ev["events"]["k_d_per_ns"]) if ev else (float("nan"),) * 2
+        drift, taus, start, last, law = [], [], [], [], []
         for d, meta, v in items:
             tr = rx.composition_trace(d, u_bond) if np.isfinite(u_bond) else None
             if tr is None:
@@ -432,8 +436,7 @@ def relax_rows(groups, states, thermo, md_rows=()):
             tau, y0, _ = rx.relaxation_fit(t, f, mc[0])
             taus.append(tau)
             start.append(y0 + mc[0] if np.isfinite(y0) else float("nan"))
-        # the chemical relaxation time of the NVE events at this point
-        ev = next((r for r in md_rows if (r["B"], r["rho"], r["n"]) == (b, rho, n)), None)
+            law.append(rx.rate_law_deviation(t, f, k_a, k_d, rho))
         out.append({"B": b, "rho": rho, "n": n, "side": side, "f_d": fd[0], "f_d_err": fd[1], "replicas": fd[2],
                     "mc_f_d": mc[0], "mc_f_d_err": mc[1],
                     "last_quarter_drift": float(np.nanmean(drift)) if drift else float("nan"),
@@ -441,7 +444,9 @@ def relax_rows(groups, states, thermo, md_rows=()):
                     "start_f_d": float(np.nanmean(start)) if start else float("nan"),
                     "tau_relax_ns": float(np.nanmean(taus)) if taus and np.isfinite(taus).any() else float("nan"),
                     "length_ns": float(np.mean([v.get("length_ns", float("nan")) for _, _, v in items])),
-                    "tau_chem_events_ns": ev["tau_rate_ns"] if ev else float("nan")})
+                    "tau_chem_events_ns": ev["tau_rate_ns"] if ev else float("nan"),
+                    "rate_law_deviation": float(np.nanmean(law)) if law and np.isfinite(law).any()
+                    else float("nan")})
     return out
 
 
@@ -476,11 +481,12 @@ def report(rows, rec, relax, args):
         for r in rows if r["series"] in ("md", "size")]))
     if relax:
         hdr = ["B", "rho*", "N", "start", "ns", "f_d at the start", "f_d, last quarter", "f_d MC (T* = 1)",
-               "drift of the last quarter", "tau_relax (ns)", "tau_chem, events (ns)"]
+               "drift of the last quarter", "tau_relax (ns)", "tau_chem, events (ns)",
+               "max deviation from the rate law / initial excess"]
         parts.append("### Relaxation from both sides (NVT)\n\n" + results.md_table(hdr, [
             [f"{x['B']:g}", f"{x['rho']:g}", str(x["n"]), x["side"], f(x["length_ns"]), f(x["start_f_d"], 4),
              f(x["last_quarter_f_d"], 4), pm(x["mc_f_d"], x["mc_f_d_err"], 4), f(x["last_quarter_drift"], 2),
-             f(x["tau_relax_ns"]), f(x["tau_chem_events_ns"])]
+             f(x["tau_relax_ns"]), f(x["tau_chem_events_ns"]), f(x["rate_law_deviation"], 2)]
             for x in sorted(relax, key=lambda x: (x["B"], x["side"]))]))
     tcs = [f"{t:g}" for t in rx.TC_SCAN_PS]
     hdr = ["B", "rho*", "crossings (assoc. / dissoc.)", "balance z", "k_d all crossings (1/ns)"] + \

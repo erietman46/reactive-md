@@ -259,7 +259,8 @@ def main():
                     help="barriers of the relax series (default 1.5 3; B = 5 needs about 300 ns)")
     ap.add_argument("--start-temperatures", type=float, nargs="+", default=[0.9, 1.15],
                     help="T* of the Monte Carlo starts of the relax series (default 0.9 1.15)")
-    ap.add_argument("--relax-replicas", type=int, default=1, help="replicas per side (default 1)")
+    ap.add_argument("--relax-replicas", type=int, default=2,
+                    help="replicas per side (default 2: one replica's f_d wanders by 2 sqrt(N_D) / N over tau_chem)")
     ap.add_argument("--relax-equil-ps", type=float, default=20.0,
                     help="relax: the thermal equilibration before the trace, ps (default 20, << tau_chem)")
     ap.add_argument("--relax-prod", type=float, default=6.0, help="relax production in tau_chem (default 6)")

@@ -313,6 +313,37 @@ def relaxation_fit(t, f, f_eq, blocks=100, floor=0.15):
     return (-1.0 / slope if slope < 0 else float("inf")), float(y0), int(end)
 
 
+def rate_law_trace(t, f0, k_a, k_d, rho, steps=20000):
+    """f_d(t) of the rate law d[D]/dt = k_a [M]^2 - k_d [D] from f_d = f0,
+    with number densities at the molecule density rho (sigma^-3):
+    df/dt = 2 k_a rho (1 - f)^2 - k_d f (t in ns, k_a in sigma^3/ns, k_d
+    in 1/ns); explicit Euler on a fine grid, interpolated at t."""
+    t = np.asarray(t, dtype=float)
+    grid = np.linspace(t.min(), t.max(), steps + 1)
+    h = grid[1] - grid[0]
+    y = np.empty_like(grid)
+    y[0] = f0
+    for i in range(steps):
+        y[i + 1] = y[i] + h * (2 * k_a * rho * (1 - y[i]) ** 2 - k_d * y[i])
+    return np.interp(t, grid, y)
+
+
+def rate_law_deviation(t, f, k_a, k_d, rho, blocks=60):
+    """The largest deviation of the block-averaged trace f(t) from the rate
+    law started at its first block, over the initial excess |f_0 - f_eq|
+    of the rate law (0: the trace is the rate law). nan without rates."""
+    if t is None or len(t) < 2 * blocks or not (np.isfinite(k_a) and np.isfinite(k_d)) or k_d <= 0:
+        return float("nan")
+    m = len(t) // blocks
+    tb = t[:m * blocks].reshape(blocks, m).mean(axis=1)
+    fb = f[:m * blocks].reshape(blocks, m).mean(axis=1)
+    law = rate_law_trace(tb, fb[0], k_a, k_d, rho)
+    a, b = 2 * k_a * rho, k_d     # f_eq of the rate law: a (1 - f)^2 = b f
+    f_eq = ((2 * a + b) - math.sqrt((2 * a + b) ** 2 - 4 * a * a)) / (2 * a)
+    excess = abs(fb[0] - f_eq)
+    return float(np.max(np.abs(fb - law)) / excess) if excess > 0 else float("nan")
+
+
 def composition_trace(run_dir, u_bond_k):
     """f_d(t) from the potential energy every sample: f_d + 2 (U(t) - <U>) /
     U_bond, anchored at the run's production f_d (a bond carries U_bond, the

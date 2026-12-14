@@ -88,14 +88,14 @@ What was missing or wrong, and was changed for stage 2:
 | series | what | runs | estimated core-h |
 |---|---|---|---|
 | states | stage 1 protocol MC at T* = 1, one independent configuration per replica | 74 | 8.5 |
-| starts | MC at T* = 0.9 and 1.15 for the relaxation runs (B = 1.5, 3) | 4 | 0.4 |
+| starts | MC at T* = 0.9 and 1.15 for the relaxation runs (B = 1.5, 3; 2 per side) | 8 | 0.8 |
 | md | N = 1024 at rho* 0.01 and 0.005; per replica B = 1.5: 4 x 5 ns, B = 3: 4 x 10 ns, B = 5: 4 x 25 ns, B = 7 and 10: 8 x 25 ns | 56 | 186 |
 | size | N = 256 (4 replicas) and 4096 (2 replicas), 10 ns, for B = 1.5 and 5 at 0.01 and B = 5 at 0.005 | 18 | 46 |
-| relax | NVT at T* = 1 from the T* = 0.9 and 1.15 states, B = 1.5 (24 ns) and 3 (80 ns) | 4 | 35 |
+| relax | NVT at T* = 1 from the T* = 0.9 and 1.15 states, 2 replicas per side, B = 1.5 (24 ns) and 3 (80 ns) | 8 | 70 |
 
-The estimates use 2.5 × 10⁻⁷ s per molecule-step (about 280 core-h in
+The estimates use 2.5 × 10⁻⁷ s per molecule-step (about 310 core-h in
 total). The measured local speed is 1.0–1.5 × 10⁻⁷, so the real cost
-should be 110–170 core-h. The longest run is about 13 h. The durations differ per barrier: the
+should be 125–190 core-h. The longest run is about 13 h. The durations differ per barrier: the
 reactions (not the crossings, section 3) set them. B = 1.5 gets about
 240 reactions; B = 3 and 5 get tens to a hundred or more; B = 7 and 10
 get Poisson bounds or first values (8 replicas each). Every replica
@@ -170,7 +170,21 @@ still local and short, so a check rather than a result):
 | η_V | 16 ± 7 µPa s, not converged (its chemical part needs many τ_chem) |
 | durations for the targets (total ns) | k_d 2 %: 280; D 2 %: 1.3; η 5 %: 14; λ 5 %: 78; λ_R 10 %: 5.4 |
 
-The relaxation runs from both sides (9 ns NVT) are being analysed; their τ_relax goes here.
+**Relaxation (NVT, one replica per side, 9 ns).** From T* = 0.9 (f_d 0.204)
+the energy-based f_d(t) follows the rate law integrated with the NVE
+reactive k_a and k_d: 0.194, 0.175, 0.139 and 0.104 at 1, 2, 4 and 8 ns,
+against 0.181, 0.161, 0.133 and 0.106. The largest deviation is 14 % of
+the initial excess, and the exponential fit gives τ_relax = 3.1–3.5 ns
+(by the choice of f_eq), against τ_chem = 4.1 ns. From T* = 1.15
+(f_d 0.024) the gas associated faster than the rate law (0.081 against
+0.049 at 2 ns; 54 % of the excess). One replica's f_d wanders by about
+2 √N_D / N = 0.013, correlated over τ_chem, so this is about 2σ. The
+pilot runs 2 replicas per side, and the collector reports the
+rate-law deviation next to the fit.
+
+Both sides approach the equilibrium composition within about 2 τ_chem (0.104 and 0.082 at 8 ns, against 0.084–0.089). The relaxation
+time of the composition is that of the reactions, not of the crossings
+(0.09 ns): the crossings do not relax the composition.
 
 The three independent estimates of the stabilized-dimer lifetime agree:
 the plateau of the event counts, the stable-state survival slope and

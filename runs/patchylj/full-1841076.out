@@ -1,0 +1,30 @@
+full.slurm (PatchyLJ): rounds a, job 1841076 on cmp139.ethernet.delftblue, 24 cores, Mon Dec 14 15:43:55 CET 2026
+binary /scratch/erietman/reactive-md-runs/bin/mc, runs under /scratch/erietman/reactive-md-runs/patchylj
+
+=== round a: generating the inputs, Mon Dec 14 15:43:55 CET 2026
+== task07-nve-validation: make_inputs.py prepare --root /scratch/erietman/reactive-md-runs/patchylj 
+/scratch/erietman/reactive-md-runs/patchylj/task07-prepare: 6 runs, the longest about 0.09 core-hours
+  submit:   /scratch/erietman/reactive-md/runs/submit.sh /scratch/erietman/reactive-md-runs/patchylj/task07-prepare
+  or local: /scratch/erietman/reactive-md/runs/run_local.sh <mc> <jobs> /scratch/erietman/reactive-md-runs/patchylj/task07-prepare
+== stage1-screening: make_inputs.py --series grid size --depths 4 6 --barriers 3 4 5 6 7 10 --densities 0.005 0.0075 0.01 0.0125 0.015 0.02 0.05 --root /scratch/erietman/reactive-md-runs/patchylj 
+/scratch/erietman/reactive-md-runs/patchylj/stage1-grid: 168 runs, the longest about 0.07 core-hours
+  submit:   /scratch/erietman/reactive-md/runs/submit.sh /scratch/erietman/reactive-md-runs/patchylj/stage1-grid
+  or local: /scratch/erietman/reactive-md/runs/run_local.sh <mc> <jobs> /scratch/erietman/reactive-md-runs/patchylj/stage1-grid
+/scratch/erietman/reactive-md-runs/patchylj/stage1-size: 84 runs, the longest about 0.28 core-hours
+  submit:   /scratch/erietman/reactive-md/runs/submit.sh /scratch/erietman/reactive-md-runs/patchylj/stage1-size
+  or local: /scratch/erietman/reactive-md/runs/run_local.sh <mc> <jobs> /scratch/erietman/reactive-md-runs/patchylj/stage1-size
+=== round a: 258 runs on 24 cores, Mon Dec 14 15:44:02 CET 2026
+=== round a: done, Mon Dec 14 16:07:41 CET 2026
+=== round a: collecting, Mon Dec 14 16:07:42 CET 2026
+== stage1: collect.py /scratch/erietman/reactive-md-runs/patchylj/stage1-grid /scratch/erietman/reactive-md-runs/patchylj/stage1-size --update-results --plots
+   ok: /scratch/erietman/reactive-md-runs/patchylj/collect-full/stage1.log
+
+campaign                             completed  failed
+task07-prepare                          6/6          0
+stage1-grid                           168/168        0
+stage1-size                            84/84         0
+
+             JOBID         NAME    STATE       TIME TIME_LIMIT NODELIST(REASON)
+           1841077     patchy-b  PENDING       0:00    4:00:00 (Dependency)
+           1841076     patchy-a  RUNNING      53:47    4:00:00 cmp139
+full.slurm: finished Mon Dec 14 16:37:39 CET 2026

@@ -82,8 +82,8 @@ def potential_name(model):
 
 def production_dt(model):
     """The production time step in fs of config.sh (task 7 fixes it:
-    PATCHY_TIME_STEP_FS)."""
-    return float(os.environ.get("PATCHY_TIME_STEP_FS", "0.5"))
+    PATCHY_TIME_STEP_FS, 0.214 fs)."""
+    return float(os.environ.get("PATCHY_TIME_STEP_FS", "0.214"))
 
 
 def temperature_k(model):

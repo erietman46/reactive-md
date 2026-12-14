@@ -103,9 +103,11 @@ slurm_common() {
     if [ ${#out[@]} -gt 0 ]; then printf '%s\n' "${out[@]}"; fi
 }
 
-# The production time step in fs of the PatchyLJ toys: 0.5 fs until task 7
-# (runs/patchylj/task07-nve-validation/RESULTS.md) justifies a step.
-PATCHY_TIME_STEP_FS="0.5"
+# The production time step in fs of the PatchyLJ toys: 0.214 fs
+# (dt* = 1.25e-4), the step task 7 justifies for all three tested toys
+# (runs/patchylj/task07-nve-validation/RESULTS.md; D = 4, B = 3 alone
+# passes up to 0.428 fs).
+PATCHY_TIME_STEP_FS="0.214"
 
 export CLUSTER ACCOUNT PARTITION CORES_PER_JOB MAX_JOB_HOURS PACK_HOURS RUNS_ROOT MC_BIN
 export FULL_PARTITION FULL_CORES BUILD_PARTITION BUILD_CPUS BUILD_RUSTFLAGS SLURM_CONSTRAINT

@@ -99,8 +99,8 @@ Every generator takes `--pilot`: N ≤ 128 and a tenth of the length,
 written to `<campaign>-pilot`. `--test` gives tiny runs, a check of the
 inputs only.
 
-After task 7, set `PATCHY_TIME_STEP_FS` in `runs/config.sh` to the
-justified step. Until then it is 0.5 fs.
+Task 7 fixed `PATCHY_TIME_STEP_FS` in `runs/config.sh` at 0.214 fs
+(dt* = 1.25e-4), the justified step of all three tested toys.
 
 ## Check without the cluster
 

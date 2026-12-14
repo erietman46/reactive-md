@@ -209,6 +209,15 @@ pub struct MolecularDynamicsInput {
     /// sets the temperature the production keeps (a NEMD run needs it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equilibration_thermostat: Option<ThermostatInput>,
+    /// Patchy monomers: at the end of the equilibration, scale the
+    /// translation and the rotations apart to exactly their
+    /// equipartition kinetic energies at `ExternalTemperature`, so that
+    /// an NVE production starts at the target temperature and not at the
+    /// last draw of the thermostat (whose kinetic energy fluctuates by
+    /// `(2 / f)^(1/2)`, 2 % of T for 1024 monomers). The change counts as
+    /// thermostat work in the conserved energy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rescale_at_production: bool,
 }
 
 impl MolecularDynamicsInput {
@@ -1529,6 +1538,18 @@ impl SimulationInput {
         if md.thermostat.is_some() && self.ensemble != EnsembleKind::Nvt {
             return Err(
                 "Error Thermostat !!! Only NVT runs the thermostat (NVE: EquilibrationThermostat)"
+                    .to_string(),
+            );
+        }
+        if md.rescale_at_production && !self.has_monomers() {
+            return Err(
+                "Error RescaleAtProduction !!! Only patchy monomers rescale their translation and rotations"
+                    .to_string(),
+            );
+        }
+        if md.rescale_at_production && self.number_of_equilibration_cycles == 0 {
+            return Err(
+                "Error RescaleAtProduction !!! It acts at the end of the equilibration: set NumberOfEquilibrationCycles"
                     .to_string(),
             );
         }

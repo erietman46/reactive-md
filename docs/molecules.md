@@ -103,6 +103,13 @@ the NVE production that follows, each replica keeps the split it ended
 with (a canonical fluctuation of about $(2/f)^{1/2}$, $f$ the degrees of
 freedom of the part) for the exchange time, and the reaction rates follow
 the translational temperature: average over replicas.
+`"RescaleAtProduction": true` in `MolecularDynamics` removes that
+fluctuation at the hand-over: at the end of the equilibration it scales
+the translation and the rotations to exactly their equipartition energies
+at `ExternalTemperature`. Without it, a replica's NVE energy is the
+thermostat's last draw, 2 % of T at 1024 monomers, which a strongly
+temperature-dependent equilibrium or rate (the K5 family: K changes by 9 %
+per 1 % of T) turns into a large replica scatter.
 
 ## The PatchyLJ potential
 

@@ -116,6 +116,32 @@ impl MoleculeStore {
         removed
     }
 
+    /// Scale the translation and the rotations apart to exactly their
+    /// equipartition kinetic energies at `temperature` (`(3 N - 3) / 2`
+    /// and `2 N / 2` times k T): the hand-over of an equilibration to an
+    /// NVE production at the target temperature rather than at the last
+    /// draw of the thermostat, whose kinetic energy fluctuates by
+    /// `(2 / f)^(1/2)` (2 % of T for N = 1024). Returns the kinetic energy
+    /// removed (K), as the SVR steps do. A part without kinetic energy
+    /// stays as it is.
+    pub fn rescale_to_temperature(&mut self, temperature: f64) -> f64 {
+        let n = self.len();
+        let translation = self.translational_kinetic_energy();
+        let rotation = self.rotational_kinetic_energy();
+        let mut removed = 0.0;
+        let target = 0.5 * (3 * n).saturating_sub(3) as f64 * temperature;
+        if translation > 0.0 {
+            self.scale_translation((target / translation).sqrt());
+            removed += translation - target;
+        }
+        let target = 0.5 * (2 * n) as f64 * temperature;
+        if rotation > 0.0 {
+            self.scale_rotation((target / rotation).sqrt());
+            removed += rotation - target;
+        }
+        removed
+    }
+
     /// [`System::svr_step`] for the patchy monomers, with their `5 N -
     /// 3` degrees of freedom.
     pub fn svr_step<R: RngExt + ?Sized>(
@@ -276,6 +302,29 @@ mod tests {
             (var / var_ref - 1.0).abs() < 0.08,
             "variance {var} vs {var_ref}"
         );
+        let p = store.total_momentum();
+        assert!(p.iter().all(|x| x.abs() < 1e-12), "momentum {p:?}");
+    }
+
+    #[test]
+    fn the_rescale_sets_each_part_to_its_equipartition_energy() {
+        // 27 monomers at 600 K with the rotations a hundred times slower:
+        // after the rescale to 300 K the translation holds (3N - 3) kT / 2,
+        // the rotations 2N kT / 2, the removed energy is the change of the
+        // kinetic energy and the momentum stays zero.
+        let mut store = lattice_gas(3, 600.0, 7);
+        store.scale_rotation(0.01);
+        let before = store.kinetic_energy();
+        let removed = store.rescale_to_temperature(300.0);
+        let n = store.len() as f64;
+        let t = store.translational_kinetic_energy();
+        let r = store.rotational_kinetic_energy();
+        assert!(
+            (t / (0.5 * (3.0 * n - 3.0) * 300.0) - 1.0).abs() < 1e-12,
+            "{t}"
+        );
+        assert!((r / (0.5 * 2.0 * n * 300.0) - 1.0).abs() < 1e-12, "{r}");
+        assert!((before - removed - store.kinetic_energy()).abs() < 1e-9 * before);
         let p = store.total_momentum();
         assert!(p.iter().all(|x| x.abs() < 1e-12), "momentum {p:?}");
     }

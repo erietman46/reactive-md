@@ -185,11 +185,11 @@ def md(args, series):
 
 #: The chemical relaxation times tau_chem (ns) at rho* = 0.01 (about twice
 #: at 0.005, the low-pressure regime): B = 1.5 from the reactive events of
-#: the local test (3 ns; every crossing counted gives 0.09 ns, the
-#: transients); the others scaled by the low-pressure (Lindemann) rate
+#: the local test (2 x 5 ns: 4.1 ns; every crossing counted gives 0.09 ns,
+#: the transients); the others scaled by the low-pressure (Lindemann) rate
 #: exp(-E_0/kT) (E_0/kT)^(s-1) over the dissociation barriers, s = 2 ... 3:
 #: estimates for the sizes, which the pilot replaces.
-TAU_R_NS = {1.5: 3.0, 3.0: 10.0, 5.0: 50.0, 7.0: 300.0, 10.0: 5000.0}
+TAU_R_NS = {1.5: 4.0, 3.0: 15.0, 5.0: 75.0, 7.0: 450.0, 10.0: 7500.0}
 
 
 def start_points(args):

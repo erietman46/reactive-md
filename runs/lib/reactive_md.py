@@ -132,6 +132,10 @@ def production_input(model, rho, n, t_star, seed, ns, dt, start=None, test=False
     for key in ("Thermostat", "EquilibrationThermostat"):
         if key in md:
             md[key]["SeparateRotation"] = True
+    # NVE starts at the target temperature, not at the thermostat's last
+    # draw (2 % of T at N = 1024, and K changes ~9 % per 1 % of T).
+    if ensemble == "NVE" and nvt > 0:
+        md["RescaleAtProduction"] = True
     if start is not None:
         if check_start and not test and not Path(start).exists():
             sys.exit(f"{start} is missing: run the states series first")

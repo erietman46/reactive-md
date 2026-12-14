@@ -159,7 +159,7 @@ run). Rounds:
    4 x 5 ns, B = 3: 4 x 10 ns, B = 5: 4 x 25 ns, B = 7 and 10:
    8 x 25 ns), `stage2-size` (N = 256 and 4096) and `stage2-relax` (NVT
    relaxation from off-equilibrium compositions, B = 1.5 and 3). Then
-   `collect-s2`. About 270 core-hours by the cost model, ~110 measured.
+   `collect-s2`. About 280 core-hours by the cost model, 110–170 measured.
 
 The local checks found the dilute gas in the low-pressure regime: almost
 every barrier crossing is a transient that leaves again within ps, and a

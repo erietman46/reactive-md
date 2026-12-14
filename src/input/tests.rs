@@ -1490,3 +1490,36 @@ fn patchy_monomers_sample_clusters_within_the_reach_of_the_core_list() {
         expect_error(&monomer_with(MD, MONOMER, &sampling), needle);
     }
 }
+
+#[test]
+fn the_rescale_at_production_is_for_patchy_monomers_with_an_equilibration() {
+    let rescale = r#"{ "MolecularDynamics": { "RescaleAtProduction": true } }"#;
+    let s = settings(&monomer_with(MD, MONOMER, rescale));
+    assert!(s.input.md().rescale_at_production);
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert_eq!(
+        record["MolecularDynamics"]["RescaleAtProduction"],
+        serde_json::json!(true)
+    );
+    // Absent: off, and not recorded.
+    let s = settings(&monomer_with(MD, MONOMER, "{}"));
+    assert!(!s.input.md().rescale_at_production);
+    let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
+    assert!(
+        record["MolecularDynamics"]
+            .get("RescaleAtProduction")
+            .is_none()
+    );
+    expect_error(
+        &with(MD, rescale),
+        "Error RescaleAtProduction !!! Only patchy monomers",
+    );
+    expect_error(
+        &monomer_with(
+            MD,
+            MONOMER,
+            r#"{ "NumberOfEquilibrationCycles": 0, "MolecularDynamics": { "RescaleAtProduction": true } }"#,
+        ),
+        "Error RescaleAtProduction !!! It acts at the end of the equilibration",
+    );
+}

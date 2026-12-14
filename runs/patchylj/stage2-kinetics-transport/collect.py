@@ -367,9 +367,9 @@ def durations(r, args):
 
 def recommend(rows, args):
     """Stage 3: per (rho, B) at N = 1024 the replicas, ns per replica and
-    core-hours for the targets (k_d 2 %, transport 5 %, D 2 %; lambda_R and
-    eta_V 10 %), at least 20 tau_r per replica (B = 10: many replicas from
-    independent MC states instead)."""
+    core-hours for the targets (k_d 2 % from the reactions, eta and lambda
+    5 %, D 2 %, lambda_R 10 %), 20 tau_chem per replica where that fits
+    --max-ns-per-replica, else more replicas from independent MC states."""
     out = []
     cost = [r["core_s_per_ns_per_molecule"] for r in rows if np.isfinite(r["core_s_per_ns_per_molecule"])]
     per_ns_mol = float(np.median(cost)) if cost else 2.336e6 * 2.5e-7  # s per ns per molecule
@@ -377,8 +377,10 @@ def recommend(rows, args):
         if r["series"] != "md":
             continue
         d = r["durations"]
+        # f_d to 1 % is a stage 2 check (MD against MC), not a stage 3 target:
+        # the composition comes from Monte Carlo.
         need = [d.get(k) for k in ("k_d_2pc_ns", "D_E_2pc_ns", "eta_mPa_s_5pc_ns", "lambda_W_m_K_5pc_ns",
-                                   "lambda_R_10pc_ns", "f_d_1pc_ns")]
+                                   "lambda_R_10pc_ns")]
         need = [x for x in need if x is not None and np.isfinite(x)]
         total = max(need) if need else float("nan")
         reps = max(args.stage3_replicas, r["replicas"])
@@ -393,7 +395,9 @@ def recommend(rows, args):
         hours = reps * per * r["n"] * per_ns_mol / 3600.0 if np.isfinite(per) else float("nan")
         out.append({"B": r["B"], "rho": r["rho"], "n": r["n"], "replicas": reps, "ns_per_replica": per,
                     "total_ns": reps * per if np.isfinite(per) else float("nan"), "core_hours": hours,
-                    "limited_by": max(((k, v) for k, v in d.items() if np.isfinite(v) and k != "20_tau_r_ns_per_replica"),
+                    "limited_by": max(((k, v) for k, v in d.items() if np.isfinite(v) and k not in
+                                       ("20_tau_r_ns_per_replica", "f_d_1pc_ns", "reactive_dissociations_per_ns",
+                                        "eta_V_mPa_s_10pc_ns", "k_d_5pc_ns")),
                                       key=lambda kv: kv[1], default=("none", 0))[0],
                     "dt_fs": r["dt_fs"],
                     "statistics_sufficient": r["events"]["reactive_dissociations"] >= args.min_events,

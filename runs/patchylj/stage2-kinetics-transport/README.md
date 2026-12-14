@@ -74,6 +74,19 @@ The results go to `runs/patchylj-k5/stage2/`:
   - `SeparateRotation` gives each a thermostat. The joint distribution is
     still canonical (`MoleculeStore::svr_step_separate`; tested).
   - Every stage 2 MD run uses it.
+- **The NVE hand-over** (`MolecularDynamics.RescaleAtProduction`).
+  - The problem: NVE starts at the thermostat's last kinetic energy,
+    which fluctuates by 2 % of T at N = 1024. In the local 5 ns runs the
+    two replicas ran at 1.5 % and 2.6 % below the target in total
+    energy (mean T 258 K against 262 K). With K changing 9 % per 1 % of
+    T, and k_d by E_a/kT = 10–30 % per 1 %, that is a large replica
+    scatter.
+  - At the end of the equilibration the translation and the rotations
+    are scaled to exactly their equipartition energies; the change
+    counts as thermostat work (tested; a 50 + 20 ps check starts the
+    production at 262.17 K in both parts and averages 261.8 K, against
+    254.2 K without it).
+  - Every stage 2 NVE run uses it.
 - **Stable states inside the well.**
   - The default `DimerCutoff` (= `BondCutoff` = r_top) is the transition
     state itself, so recrossings over the barrier top counted as events
@@ -104,7 +117,7 @@ MD run restarts from its own MC state.
 | starts | the same at T* = 0.9 and 1.15, rho* = 0.01, B = 1.5 and 3 (f_d about 0.19 and 0.03, against 0.085 at T* = 1; homogeneous gases) | the two sides of the composition check |
 | md | 250 ps SVR (tau = 1 ps, translation and rotation apart), then NVE with every sampler, N = 1024; per replica B = 1.5: 4 x 5 ns, B = 3: 4 x 10 ns, B = 5: 4 x 25 ns, B = 7 and 10: 8 x 25 ns | the pilot: kinetics, MD vs MC, transport, durations |
 | size | N = 256 (4 x 10 ns) and 4096 (2 x 10 ns) at B = 1.5 and 5 (rho* = 0.01) and B = 5 (0.005) | finite size; L / mean free path = 1.3, 2.1, 3.3 at rho* = 0.01 |
-| relax | NVT at T* = 1 from the starts: 20 ps thermal equilibration, then 6 estimated tau_chem (B = 1.5: 18 ns, B = 3: 60 ns) | MD reaches the MC composition from both sides; tau_relax from f_d(t) against tau_chem of the events |
+| relax | NVT at T* = 1 from the starts: 20 ps thermal equilibration, then 6 estimated tau_chem (B = 1.5: 24 ns, B = 3: 80 ns, the cap) | MD reaches the MC composition from both sides; tau_relax from f_d(t) against tau_chem of the events |
 
 ### Sampling
 
@@ -155,18 +168,19 @@ The analysis therefore separates them (`reacting.reactive_rates`):
   with tau_relax of the relax series. Without a reaction it is a lower
   bound from the Poisson upper limit of k_d.
 
-kappa = k_d / k_TST is then about 1.3e-3 at B = 1.5 (0.045 with every
+kappa = k_d / k_TST is then about 1e-3 at B = 1.5 (0.04 with every
 crossing): the falloff ratio k_0 [M] / k_inf.
 
 ### Durations
 
 The reactions, not the crossings, set the durations.
-- **Rates.** B = 1.5: k_d ≈ 0.3 per ns, tau_chem ≈ 3 ns, and about 12
-  reactions per ns at N = 1024, rho* = 0.01.
+- **Rates.** B = 1.5 (local, 2 x 5 ns): k_d = 0.20 per ns (89
+  reactions; 0.22 from the stable-state survival), tau_chem = 4.1 ns,
+  about 9 reactions per ns at N = 1024, rho* = 0.01.
 - **The other barriers** are estimated with the low-pressure rate,
   exp(-E_0/kT) (E_0/kT)^(s-1) over the dissociation barriers
   (3.2 … 12.4 kT), s = 2 … 3:
-  - tau_chem ≈ 10, 50, 300 and 5000 ns for B = 3, 5, 7 and 10
+  - tau_chem ≈ 15, 75, 450 and 7500 ns for B = 3, 5, 7 and 10
     (`make_inputs.TAU_R_NS`);
   - about twice that at rho* = 0.005.
   The pilot measures them.
@@ -175,11 +189,11 @@ Per barrier (N = 1024, both densities):
 
 | B | replicas x ns | reactions expected (rho* = 0.01) | role |
 |---|---|---|---|
-| 1.5 | 4 x 5 | ~240 | rates, tau_chem, transport |
-| 3 | 4 x 10 | ~150 | rates, transport |
-| 5 | 4 x 25 | 40–130 | rates (or bounds), transport |
-| 7 | 8 x 25 | 20–50 | bounds or first values, transport at frozen composition |
-| 10 | 8 x 25 | 1–4 | Poisson bound, transport at frozen composition |
+| 1.5 | 4 x 5 | ~180 | rates, tau_chem, transport |
+| 3 | 4 x 10 | ~100 | rates, transport |
+| 5 | 4 x 25 | ~50 (20–150) | rates (or bounds), transport |
+| 7 | 8 x 25 | ~15 (5–50) | bounds or first values, transport at frozen composition |
+| 10 | 8 x 25 | ~1 | Poisson bound, transport at frozen composition |
 
 Every replica starts in equilibrium from its own MC state, so the
 replica mean samples the composition even when a replica is far shorter
@@ -187,11 +201,12 @@ than tau_chem. More replicas count as more events, exactly like longer
 replicas. collect.py prices the extension from the measured rates.
 
 **Cost.**
-- About 270 core-hours by the cost model (`reactive_md.MD_SECONDS` =
+- About 280 core-hours by the cost model (`reactive_md.MD_SECONDS` =
   2.5e-7 s per molecule and step, 2.5 times the 1.0e-7 measured locally
-  with every sampler): MD 186, size 46, relax 26, MC 9.
-- About 110 at the measured speed.
-- The longest run (relax, B = 3, 60 ns) is about 10 h by the model.
+  with every sampler): MD 186, size 46, relax 35, MC 9.
+- About 110–170 at the measured local speeds (0.067 core-h per ns at
+  N = 1024 alone, 0.10 with four jobs sharing the cores).
+- The longest run (relax, B = 3, 80 ns) is about 13 h by the model.
 
 ## The checks (collect.py)
 

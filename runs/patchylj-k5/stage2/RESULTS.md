@@ -61,19 +61,25 @@ What was missing or wrong, and was changed for stage 2:
    and broken within t_c, with a scan over t_c = 1 … 1000 ps. The
    reactive rate constants and τ_chem use t_c = 100 ps; the stable-state
    survival slope and the relax series are independent checks.
-4. **Stable-state cutoffs.** With `DimerCutoff = r_top` most "completed
+4. **The NVE hand-over** (`"RescaleAtProduction": true`). NVE started
+   at the thermostat's last kinetic energy, 2 % of T at N = 1024: the
+   local 5 ns replicas ran at 258 K against 262 K. With K changing 9 %
+   per 1 % of T, that is a large scatter between replicas. At the end
+   of the equilibration the translation and the rotations are now scaled
+   to exactly the target; the change counts as thermostat work.
+5. **Stable-state cutoffs.** With `DimerCutoff = r_top` most "completed
    lifetimes" were about 1 ps: barrier recrossings. The dimer stable
    state is now the bottom of the well (the right edge of the 1 kT well,
    `well_right_1kT`, 0.86–0.90 sigma), the monomer stable state r_out =
    1.123 sigma. Both are read from the family table.
-5. **Starting compositions.** Starting from a pure dimer gas or from
+6. **Starting compositions.** Starting from a pure dimer gas or from
    random monomers takes several chemical relaxation times (500 ns for
    B = 10). The relaxation series starts instead from MC states at
    T* = 0.9 (f_d ≈ 0.18) and T* = 1.15 (f_d ≈ 0.03), both homogeneous
    (S(k_min) 1.1–1.3, no trimers), and runs NVT at T* = 1. A 20 ps
    thermal equilibration, then about 6 τ_chem of production; τ_relax
    comes from the f_d(t) trace.
-6. **Python.** `runs/lib/reactive_md.py` (inputs), `runs/lib/reacting.py`
+7. **Python.** `runs/lib/reactive_md.py` (inputs), `runs/lib/reacting.py`
    (per-run analysis: events, rates, lifetimes, relaxation, transport,
    Chapman–Enskog references), the stage 2 generator and collector.
 
@@ -85,11 +91,11 @@ What was missing or wrong, and was changed for stage 2:
 | starts | MC at T* = 0.9 and 1.15 for the relaxation runs (B = 1.5, 3) | 4 | 0.4 |
 | md | N = 1024 at rho* 0.01 and 0.005; per replica B = 1.5: 4 x 5 ns, B = 3: 4 x 10 ns, B = 5: 4 x 25 ns, B = 7 and 10: 8 x 25 ns | 56 | 186 |
 | size | N = 256 (4 replicas) and 4096 (2 replicas), 10 ns, for B = 1.5 and 5 at 0.01 and B = 5 at 0.005 | 18 | 46 |
-| relax | NVT at T* = 1 from the T* = 0.9 and 1.15 states, B = 1.5 (18 ns) and 3 (60 ns) | 4 | 26 |
+| relax | NVT at T* = 1 from the T* = 0.9 and 1.15 states, B = 1.5 (24 ns) and 3 (80 ns) | 4 | 35 |
 
-The estimates use 2.5 × 10⁻⁷ s per molecule-step; the measured local
-speed is 1.0 × 10⁻⁷, so the real cost should be about 110 core-h. The
-longest run is about 10 h. The durations differ per barrier: the
+The estimates use 2.5 × 10⁻⁷ s per molecule-step (about 280 core-h in
+total). The measured local speed is 1.0–1.5 × 10⁻⁷, so the real cost
+should be 110–170 core-h. The longest run is about 13 h. The durations differ per barrier: the
 reactions (not the crossings, section 3) set them. B = 1.5 gets about
 240 reactions; B = 3 and 5 get tens to a hundred or more; B = 7 and 10
 get Poisson bounds or first values (8 replicas each). Every replica
@@ -224,28 +230,32 @@ _Not collected yet: run `./full.sh submit-s2` on the cluster, then `./full.sh co
 The recommendation proper comes from the collected pilot (the "Stage 3"
 table of the block above and `stage3_recommendation.json`). Until then,
 this is a **provisional projection, not a result**. It takes the local
-B = 1.5 rate (k_d ≈ 0.3 per ns, 12 reactions per ns at N = 1024,
-rho* = 0.01) and the low-pressure scaling over the dissociation barriers
-(`make_inputs.TAU_R_NS`, uncertain by a factor of about 3 for B ≥ 5),
-with k_d ∝ rho and a quarter of the reactions at rho* = 0.005.
+B = 1.5 rate (2 x 5 ns: k_d = 0.20 per ns, 8.9 reactions per ns at
+N = 1024, rho* = 0.01) and scales the other barriers by the low-pressure
+rate over the dissociation barriers (`make_inputs.TAU_R_NS`, uncertain
+by a factor of about 3 for B ≥ 5). It assumes k_d ∝ rho, so a quarter of
+the reactions at rho* = 0.005. The cost uses 0.10 core-h per ns at
+N = 1024 (the local runs, 4 jobs sharing the cores) and the cost model's
+0.17.
 
 | B | rho* | reactions per ns (est.) | k_d target | total ns | replicas x ns | core-h (measured speed) | core-h (cost model) |
 |---|---|---|---|---|---|---|---|
-| 1.5 | 0.01 | 12 | 2 % | 200 | 8 x 25 | 13 | 33 |
-| 1.5 | 0.005 | 3 | 2 % | 800 | 16 x 50 | 54 | 133 |
-| 3 | 0.01 | 3.7 | 2 % | 640 | 16 x 40 | 43 | 106 |
-| 3 | 0.005 | 0.9 | 5 % | 480 | 16 x 30 | 32 | 80 |
-| 5 | 0.01 | 0.7 | 5 % | 560 | 16 x 35 | 37 | 93 |
-| 5 | 0.005 | 0.18 | 5 % | 2200 | 32 x 70 | 150 | 370 |
-| 7 | 0.01 | 0.12 | 10 % | 830 | 32 x 25 | 56 | 140 |
-| 7 | 0.005 | 0.03 | 10 % | 3300 | 64 x 50 | 220 | 550 |
-| 10 | 0.01 | 0.007 | 20 % (25 reactions) | 3400 | 64 x 50 | 230 | 570 |
-| 10 | 0.005 | 0.002 | 20 % (25 reactions) | 14000 | 128 x 110 | 940 | 2300 |
+| 1.5 | 0.01 | 8.9 (measured) | 2 % | 280 | 8 x 35 | 28 | 46 |
+| 1.5 | 0.005 | 2.2 | 2 % | 1140 | 16 x 72 | 114 | 189 |
+| 3 | 0.01 | 2.5 | 2 % | 1000 | 16 x 63 | 100 | 166 |
+| 3 | 0.005 | 0.63 | 5 % | 630 | 16 x 40 | 63 | 105 |
+| 5 | 0.01 | 0.5 | 5 % | 800 | 16 x 50 | 80 | 133 |
+| 5 | 0.005 | 0.12 | 5 % | 3300 | 32 x 100 | 330 | 548 |
+| 7 | 0.01 | 0.08 | 10 % | 1250 | 16 x 80 | 125 | 208 |
+| 7 | 0.005 | 0.02 | 10 % | 5000 | 64 x 80 | 500 | 830 |
+| 10 | 0.01 | 0.005 | 20 % (25 reactions) | 5000 | 64 x 80 | 500 | 830 |
+| 10 | 0.005 | 0.0012 | 20 % (25 reactions) | 21000 | 210 x 100 | 2100 | 3490 |
 
-Total: about 1800 core-h at the measured speed (4400 by the cost model),
-of which B = 10 at rho* = 0.005 is half. Without that point: about
-840 (2100). The transport targets (D 2 %, η and λ 5 %: 1–10 ns in total
-in the local test) are met on the way; the kinetics dominate everything.
+Total: about 3900 core-h at the measured speed (6500 by the cost model).
+B = 10 at rho* = 0.005 is more than half of that; without it the total is
+about 1800 (3100). The transport targets are met on the way: in the
+local 2 x 5 ns, D needed 1.3 ns in total for 2 %, η 14 ns for 5 % and
+λ 78 ns for 5 %. The kinetics dominate everything.
 
 What this means before stage 3:
 - B ≤ 5 at both densities and B = 7 at 0.01 are affordable by plain

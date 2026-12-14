@@ -532,6 +532,10 @@
           ],
           "format": "double"
         },
+        "RescaleAtProduction": {
+          "description": "Patchy monomers: at the end of the equilibration, scale the\ntranslation and the rotations apart to exactly their\nequipartition kinetic energies at `ExternalTemperature`, so that\nan NVE production starts at the target temperature and not at the\nlast draw of the thermostat (whose kinetic energy fluctuates by\n`(2 / f)^(1/2)`, 2 % of T for 1024 monomers). The change counts as\nthermostat work in the conserved energy.",
+          "type": "boolean"
+        },
         "Thermostat": {
           "description": "The SVR thermostat of an NVT run after every time step (an error\nin NVE). Absent: its defaults.",
           "anyOf": [

@@ -1178,6 +1178,11 @@ impl MolecularRun<'_> {
         let equilibration_cycles = input.number_of_equilibration_cycles;
         if cycle == equilibration_cycles && equilibration_cycles > 0 {
             self.output.equilibration_end(&self.state);
+            if input.md().rescale_at_production {
+                let temperature = self.state.temperature;
+                self.state.thermostat_removed +=
+                    self.state.store.rescale_to_temperature(temperature);
+            }
         }
         let starts = [
             (

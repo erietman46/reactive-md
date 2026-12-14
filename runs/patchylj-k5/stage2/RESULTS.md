@@ -136,12 +136,8 @@ the fixes. They are too short to quote; they decided the design:
 - **Relaxation.** NVT from the T* = 0.9 (f_d 0.21) and 1.15 (f_d 0.025)
   states barely moved in 0.3 ns (0.20 and 0.04, against 0.085), as
   τ_chem ≈ 3 ns predicts. The relax series now runs about 6 τ_chem.
-- **Transport, order of magnitude.** η ≈ 11–12 µPa s (Chapman–Enskog
-  13), λ ≈ 11–14 mW/m/K (CE + Eucken 12), D_E ≈ 0.085–0.09 ×
-  10⁻⁵ m²/s (D_CE 0.12, the monomer gas). D_E / D_VACF = 1.09–1.3, and
-  the halves of η and λ differ by 15–25 %: 0.4 ns is too short for any
-  of them. The bulk viscosity is 0.3–0.9 µPa s and not converged: its
-  slow parts relax with τ_rot and τ_chem.
+- **Transport at 0.4 ns** was not converged: D_E / D_VACF = 1.09–1.3
+  and the halves of η and λ differed by 15–25 %.
 - **Equilibrium.** f_d of MD agrees with MC once the error includes the
   canonical composition fluctuation over the finite trajectory
   (2 √N_D / N, reduced by the number of chemical relaxation times
@@ -150,6 +146,42 @@ the fixes. They are too short to quote; they decided the design:
 - **Temperatures.** With the split thermostat, T_trans and T_rot of the
   NVE runs agree within their errors (B = 1.5: 256 ± 5 and 260 ± 3 K,
   target 262 K).
+
+**The validation at the corrected scale** (B = 1.5, rho* = 0.01,
+N = 1024, 2 x 5 ns NVE; relaxation runs of 9 ns NVT from both sides;
+still local and short, so a check rather than a result):
+
+| quantity | value |
+|---|---|
+| crossings (assoc. / dissoc.) | 4056 / 4052 (k_d all crossings 9.1 per ns) |
+| k_d at t_c = 1, 10, 100, 1000 ps (reactions) | 1.34 (593), 0.44 (193), 0.204 (89), 0.164 (71) per ns |
+| k_d, stable-state survival slope | 0.221 ± 0.015 per ns |
+| reactive k_d [95 %] | 0.204 [0.163, 0.250] per ns; transient fraction 97.8 % |
+| k_a | 1.09 σ³/ns (all crossings: 49) |
+| K_kin / K_committed | 5.36 / 5.19 = 1.03 (detailed balance) |
+| τ_chem = 1/(k_d + 4 k_a [M]) | 4.1 ± 0.4 ns (all crossings: 0.09 ns) |
+| τ_stable (integral of the stable-state survival) | 3.1 ns |
+| κ = k_d / k_TST | 9.4 × 10⁻⁴ (all crossings 0.042) |
+| f_d MD vs MC | 0.0857 ± 0.009 vs 0.095 ± 0.03 (z = −0.3); stage 1 N = 1024: 0.0842 |
+| τ_rot | 0.20 ± 0.08 ns |
+| D_E, D_E / D_VACF | 0.118 × 10⁻⁵ m²/s, 0.985 (D_CE 0.119) |
+| η | 12.7 ± 0.8 µPa s (CE 13.2), halves 1.00 |
+| λ, λ_0, λ_R | 14.1 ± 2, 7.5, 6.6 ± 0.5 mW/m/K (CE + Eucken 12.2), halves 0.86; λ_R / λ_BB = 1.26 |
+| η_V | 16 ± 7 µPa s, not converged (its chemical part needs many τ_chem) |
+| durations for the targets (total ns) | k_d 2 %: 280; D 2 %: 1.3; η 5 %: 14; λ 5 %: 78; λ_R 10 %: 5.4 |
+
+The relaxation runs from both sides (9 ns NVT) are being analysed; their τ_relax goes here.
+
+The three independent estimates of the stabilized-dimer lifetime agree:
+the plateau of the event counts, the stable-state survival slope and
+its integral. Detailed balance holds for the reactions. At 5 ns the
+transport converges: D agrees with Chapman–Enskog and between MSD and
+VACF, and η is within 4 % of CE. λ is the slowest of the transport
+coefficients (78 ns for 5 %), and its reactive part is about half of it
+at B = 1.5.
+
+Before the fix of point 4 (section 1), the two replicas ran at 258 K in
+NVE, against 262 K.
 
 ## 4. Thermodynamic differences across the family
 

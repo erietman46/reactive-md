@@ -108,8 +108,13 @@ slurm_common() {
 # (runs/patchylj/task07-nve-validation/RESULTS.md; D = 4, B = 3 alone
 # passes up to 0.428 fs).
 PATCHY_TIME_STEP_FS="0.214"
+# The production time step in fs of the constant-K family K = 5 sigma^3
+# (models/patchy_lj/K5): 0.428 fs (dt* = 2.5e-4), the step task 7 of the
+# family justifies for all five barriers (runs/patchylj-k5/task07/RESULTS.md;
+# B = 1.5, 3, 7, 10 pass up to 0.856 fs, B = 5 up to 0.428 fs).
+PATCHY_K5_TIME_STEP_FS="0.428"
 
 export CLUSTER ACCOUNT PARTITION CORES_PER_JOB MAX_JOB_HOURS PACK_HOURS RUNS_ROOT MC_BIN
 export FULL_PARTITION FULL_CORES BUILD_PARTITION BUILD_CPUS BUILD_RUSTFLAGS SLURM_CONSTRAINT
 export PYTHON_MODULES PYTHON_VENV
-export PATCHY_TIME_STEP_FS
+export PATCHY_TIME_STEP_FS PATCHY_K5_TIME_STEP_FS

@@ -231,6 +231,7 @@ overwrites an existing family:
 ```bash
 python3 scripts/patchylj_family.py verify            # the old K checked from scratch
 python3 scripts/patchylj_family.py solve --K 5 --barriers 1.5 3 5 7 10
+python3 scripts/patchylj_family.py temperature --K 5   # K(T), dW(T), dU, dS at T* = 0.95 ... 1.05, no refit
 python3 scripts/patchylj_model.py list --family 5
 python3 scripts/patchylj_model.py input patchy:K=5,B=5 md.json
 ```
@@ -240,7 +241,9 @@ parameters explicitly (`BondEpsilon`, `BondWidth`, ..., `BondCutoff` =
 $r_{top}$) instead of a `PatchModel`. The family $K = 5\,\sigma^3$
 ([models/patchy_lj/K5](../models/patchy_lj/K5/REPORT.md),
 [runs/patchylj-k5](../runs/patchylj-k5/README.md)) has
-$\epsilon_b \approx 10\,\epsilon$ and barriers of 1.5 to 10 $k_BT$.
+$\epsilon_b \approx 10\,\epsilon$ and barriers of 1.5 to 10 $k_BT$. Its
+production time step is 0.428 fs (`PATCHY_K5_TIME_STEP_FS`, task 7 of
+the family).
 
 ## Molecular dynamics
 

@@ -152,6 +152,8 @@ def collect(campaigns, args):
     for camp in campaigns:
         man = an.manifest(camp)
         for run, meta in man["runs"].items():
+            if meta["rho"] > getattr(args, "rho_max", math.inf) + 1e-12:  # dilute.py: the dilute points only
+                continue
             d = Path(camp) / run
             if an.status(d) not in ("completed", "interrupted"):
                 continue
@@ -314,6 +316,18 @@ def write_g(rows, out_dir):
             an.write_csv(out_dir / name, ["R_sigma", "g"], list(zip(*r["_g"])))
 
 
+def options(ap):
+    """The screening criteria and the trajectory switch (shared with dilute.py)."""
+    ap.add_argument("--match-tol", type=float, default=0.10)
+    ap.add_argument("--fd-range", type=float, nargs=2, default=[0.1, 0.9])
+    ap.add_argument("--agg-max", type=float, default=0.05)
+    ap.add_argument("--s-max", type=float, default=structure.THRESHOLDS["S_k1"])
+    ap.add_argument("--dispersion-max", type=float, default=structure.THRESHOLDS["dispersion"])
+    ap.add_argument("--drift-max", type=float, default=structure.THRESHOLDS["S_k1_drift"])
+    ap.add_argument("--bond-energy-eps", type=float, default=-3.0,
+                    help="the chemical threshold the distance series is judged by (epsilon)")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("campaigns", nargs="+")
@@ -322,16 +336,9 @@ def main():
                     help="write RESULTS.md and runs/patchylj/stage1-screening/screening_database.json")
     ap.add_argument("--plots", action="store_true")
     ap.add_argument("--no-frames", action="store_true", help="skip the trajectory analysis (fast)")
-    ap.add_argument("--match-tol", type=float, default=0.10)
-    ap.add_argument("--fd-range", type=float, nargs=2, default=[0.1, 0.9])
-    ap.add_argument("--agg-max", type=float, default=0.05)
-    ap.add_argument("--s-max", type=float, default=structure.THRESHOLDS["S_k1"])
-    ap.add_argument("--dispersion-max", type=float, default=structure.THRESHOLDS["dispersion"])
-    ap.add_argument("--drift-max", type=float, default=structure.THRESHOLDS["S_k1_drift"])
+    options(ap)
     ap.add_argument("--results-dir", help="where --update-results writes RESULTS.md and the database "
                                           "(default: next to this script)")
-    ap.add_argument("--bond-energy-eps", type=float, default=-3.0,
-                    help="the chemical threshold the distance series is judged by (epsilon)")
     args = ap.parse_args()
     camps = [Path(c) for c in args.campaigns]
     rows = collect(camps, args)

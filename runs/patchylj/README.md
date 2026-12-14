@@ -9,7 +9,7 @@ with the PatchyLJ pair potential. They use the shared cluster scripts of
 | folder | does |
 |---|---|
 | `task07-nve-validation/` | NVE runs of 2 monomers and of fluids at 6 time steps: the conservation checks and the justified time step |
-| `stage1-screening/` | NVT Monte Carlo with AVBMC on the D × B × ρ* grid: homogeneity, composition, the screening database |
+| `stage1-screening/` | NVT Monte Carlo with AVBMC on the D × B × ρ* grid: homogeneity, composition, the screening database; `dilute.py`, the dilute-gas validation (K against the pair K, Z, sampling, selection) |
 | `full.sh`, `full.slurm` | both in two rounds on DelftBlue or HAL |
 
 Every campaign goes to `$RUNS_ROOT/patchylj/<campaign>`.
@@ -107,7 +107,10 @@ written to `<campaign>-pilot`. `--test` gives tiny runs, a check of the
 inputs only.
 
 Task 7 fixed `PATCHY_TIME_STEP_FS` in `runs/config.sh` at 0.214 fs
-(dt* = 1.25e-4), the justified step of all three tested toys.
+(dt* = 1.25e-4), the justified step of all three tested toys. The
+constant-K family K = 5 σ³ has its own step, `PATCHY_K5_TIME_STEP_FS` =
+0.428 fs (dt* = 2.5e-4, runs/patchylj-k5/task07/RESULTS.md);
+`common.production_dt(model)` picks the step of the model's group.
 
 ## Check without the cluster
 

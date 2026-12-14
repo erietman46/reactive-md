@@ -5,6 +5,7 @@ set of PMF barriers, and the diagnostics of every member.
     python3 patchylj_family.py verify                      # the K of the old table, checked from scratch
     python3 patchylj_family.py solve [--K 5] [--barriers 1.5 3 5 7 10] [--out models/patchy_lj/K5]
     python3 patchylj_family.py depths [--K 5] [--barrier 5]  # eps_b against the patch angle at fixed K
+    python3 patchylj_family.py temperature [--K 5] [--temps 0.95 0.975 1 1.025 1.05]  # K(T), no refit
 
 The pair energy is that of scripts/patchylj_model.py (one Lennard-Jones
 sphere with one angular patch per monomer):
@@ -39,6 +40,17 @@ largest radial force and torque, the thermal crossing times of the
 switches, the steric one-bond-per-patch criterion and a Monte Carlo
 estimate of the trimer suppression: of the bonding volume of a patch,
 the fraction left once it holds a partner.
+
+`temperature` evaluates the members of an existing family table, as they
+are (no refit), at other temperatures by the same pair quadrature: K(T)
+with the bond criterion of the runs held fixed (R < R_c = r_top(T* = 1)
+and, for K_chem, U < -3 eps), the PMF barrier dW(T) and the reaction
+thermodynamics of association M + M -> D in the standard state
+c = 1 sigma^-3: dA = -kT ln K, dU = -d ln K / d(1/kT) (van 't Hoff of
+the concentration K, checked against the Boltzmann-weighted bond
+energy), dS = (dU - dA)/T, dH = dU - kT and dCv = d dU/dT; and the
+split of the barrier free energy into its energy and entropy parts. It
+writes into <family>/temperature/ (refuses to overwrite without --force).
 
 `solve` writes, into --out (it refuses to overwrite an existing table
 unless --force): the table (patchyLJ_K<K>_family.csv), the diagnostics
@@ -860,6 +872,178 @@ def cmd_solve(args):
     print(f"wrote {table}, {out / 'diagnostics.json'}, {out / 'REPORT.md'} and {len(files)} plots ({time.time() - t0:.0f} s)")
 
 
+# --- the temperature dependence of an existing family (no refit) ---
+
+
+def table_members(K):
+    """The rows of the family table patchyLJ_K<K>_family.csv as floats."""
+    path = plm.MODELS / f"K{K:g}" / f"patchyLJ_K{K:g}_family.csv"
+    if not path.exists():
+        sys.exit(f"{path} is missing: run `solve --K {K:g}` first")
+    with open(path) as fh:
+        return [{k: float(v) for k, v in r.items() if v not in ("", None)} for r in csv.DictReader(fh)]
+
+
+def lnk_fixed(pair, rc, T):
+    """ln K and ln K_chem with the run criterion held fixed (R < rc, U < -3)."""
+    k, kc = bonded_integral(pair, rc, T)
+    return math.log(k), math.log(kc)
+
+
+def thermo_at(pair, patch, rc, T, h=0.002):
+    """K, K_chem, the PMF extrema and the reaction thermodynamics at T
+    (energies in epsilon, the d ln K derivatives by central differences
+    in beta = 1/T of the quadrature itself)."""
+    lk, lkc = lnk_fixed(pair, rc, T)
+    lo, hi = lnk_fixed(pair, rc, T / (1 + h)), lnk_fixed(pair, rc, T / (1 - h))  # beta (1 + h), beta (1 - h)
+    beta = 1.0 / T
+    dU = -(hi[0] - lo[0]) / (-2 * h * beta)  # -d lnK / d beta; hi is at the smaller beta
+    dU_chem = -(hi[1] - lo[1]) / (-2 * h * beta)
+    res = analyse(patch, T)
+    out = {"T_star": T, "K": math.exp(lk), "K_chem": math.exp(lkc), "lnK": lk, "lnK_chem": lkc,
+           "dA_assoc": -T * lk, "dU_assoc": dU, "dS_assoc": (dU + T * lk) / T, "dH_assoc": dU - T,
+           "dA_assoc_chem": -T * lkc, "dU_assoc_chem": dU_chem, "dS_assoc_chem": (dU_chem + T * lkc) / T}
+    ib = pi.integrals(pair, T, rc)  # the Boltzmann-weighted bond energy (R < rc, every orientation)
+    out["U_bond"] = ib["U_bond"]
+    out["B2_nb"] = ib["B2_nb"]
+    if res is not None:
+        out.update({"r_top_T": res["r_top"], "w1_kT": res["w1"], "w_top_kT": res["w_top"], "w_out_kT": res["w_out"],
+                    "dW_kT": res["dW"], "break_barrier_kT": res["break_barrier"], "K_pmf": res["K"]})
+        # the barrier free energy F = T dW(T): its energy E = d(F/T)/d beta and entropy part -T S = F - E
+        a, b = analyse(patch, T / (1 + 5 * h)), analyse(patch, T / (1 - 5 * h))
+        if a is not None and b is not None:
+            e = (a["dW"] - b["dW"]) / (2 * 5 * h * beta)
+            out.update({"dW_energy": e, "dW_minus_TS": T * res["dW"] - e,
+                        "break_energy": (a["break_barrier"] - b["break_barrier"]) / (2 * 5 * h * beta)})
+    return out
+
+
+TEMP_COLUMNS = ["B", "T_star", "K", "K_chem", "K_over_K1", "dA_assoc", "dU_assoc", "U_bond", "dH_assoc", "dS_assoc",
+                "dCv_assoc", "dU_assoc_chem", "dS_assoc_chem", "dW_kT", "dW_energy", "dW_minus_TS", "break_barrier_kT",
+                "break_energy", "w1_kT", "w_top_kT", "w_out_kT", "r_top_T", "K_pmf", "B2_nb", "fd_rho0.01",
+                "fd_rho0.05"]
+
+
+def temperature_scan(K, temps):
+    rows = []
+    for m in table_members(K):
+        patch = patch_of(m["eps_b"], m["w_b"], {"r_b": m["r_b"], "theta_max_deg": m["theta_max_deg"],
+                                                "dtheta_deg": m["dtheta_deg"]})
+        pair = Pair(patch)
+        rc = m["r_top"]
+        member_rows = [dict(thermo_at(pair, patch, rc, T), B=m["B"]) for T in temps]
+        ref = next((r for r in member_rows if abs(r["T_star"] - 1.0) < 1e-9), None)
+        ref_k = ref["K_chem"] if ref else thermo_at(pair, patch, rc, 1.0)["K_chem"]
+        for r in member_rows:
+            r["K_over_K1"] = r["K_chem"] / ref_k
+            r["fd_rho0.01"] = ideal_fd(r["K_chem"], 0.01)
+            r["fd_rho0.05"] = ideal_fd(r["K_chem"], 0.05)
+        # dCv = d dU / dT by a quadratic through the scan (at least three temperatures)
+        if len(temps) >= 3:
+            ts = np.array([r["T_star"] for r in member_rows])
+            c = np.polyfit(ts, [r["dU_assoc"] for r in member_rows], 2)
+            for r in member_rows:
+                r["dCv_assoc"] = float(2 * c[0] * r["T_star"] + c[1])
+        rows += member_rows
+        print(f"B = {m['B']:g}: K_chem(T) = " + ", ".join(f"{r['K_chem']:.3f}" for r in member_rows)
+              + f"; dU = {ref['dU_assoc'] if ref else float('nan'):.3f} eps")
+    return rows
+
+
+def temperature_plots(rows, out):
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return []
+    out.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(1, 3, figsize=(13, 4))
+    for b in sorted({r["B"] for r in rows}):
+        g = sorted((r for r in rows if r["B"] == b), key=lambda r: r["T_star"])
+        t = [r["T_star"] for r in g]
+        axes[0].plot([1 / x for x in t], [r["lnK_chem"] for r in g], "o-", label=f"B = {b:g} kT")
+        axes[1].plot(t, [r["dW_kT"] for r in g], "o-", label=f"B = {b:g}")
+        axes[2].plot(t, [r["fd_rho0.05"] for r in g], "o-", label=f"B = {b:g}")
+    axes[0].set_xlabel("1 / T*")
+    axes[0].set_ylabel("ln (K_chem / sigma^3)")
+    axes[1].set_xlabel("T*")
+    axes[1].set_ylabel("PMF barrier dW (kT)")
+    axes[2].set_xlabel("T*")
+    axes[2].set_ylabel("ideal f_d at rho* = 0.05")
+    axes[0].legend(fontsize=8)
+    fig.tight_layout()
+    path = out / "K_of_T.png"
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    return [path]
+
+
+def temperature_report(K, temps, rows, files, out):
+    f = lambda v, d=4: "" if v is None or (isinstance(v, float) and not math.isfinite(v)) else f"{v:.{d}g}"  # noqa: E731
+    lines = [f"# The family K = {K:g} sigma^3 at T* = {', '.join(f'{t:g}' for t in temps)} (pair quadrature, no refit)",
+             "",
+             "Generated by `python3 scripts/patchylj_family.py temperature`. Every member as tabled "
+             "(patchyLJ_K5_family.csv: eps_b, w_b and the geometry fixed), evaluated at other temperatures with "
+             "the bond criterion of the runs held fixed: R < R_c = r_top(T* = 1) and U < -3 eps (K_chem; K without "
+             "the energy cut). Energies in epsilon (= kT at T* = 1); the standard state of the association "
+             "M + M -> D is c = 1 sigma^-3:",
+             "",
+             "- dA = -kT ln K (the standard Helmholtz energy of association),",
+             "- dU = -d ln K / d(1/kT) (van 't Hoff of the concentration K; U_bond, the Boltzmann-weighted pair "
+             "energy of R < R_c, is the independent check: for a pair, dU = U_bond),",
+             "- dS = (dU - dA) / T, dH = dU - kT (one molecule fewer), dCv = d dU / dT,",
+             "- dW: the PMF barrier W(r_top) - W(r_out) in kT at T, split into its energy part "
+             "(d dW/d(1/kT), epsilon) and its entropy part -T dS = T dW - energy.",
+             "", "## K and the association thermodynamics (chemical criterion)", ""]
+    hdr = ["B (kT at T*=1)", "T*", "K_chem", "K_chem / K_chem(1)", "K (R < R_c)", "dA", "dU (vH)", "U_bond",
+           "dH", "dS (k)", "dCv (k)", "ideal f_d, rho*=0.01", "ideal f_d, rho*=0.05"]
+    body = [[f(r["B"]), f(r["T_star"]), f(r["K_chem"]), f(r["K_over_K1"]), f(r["K"]), f(r["dA_assoc_chem"]),
+             f(r["dU_assoc_chem"]), f(r["U_bond"]), f(r["dU_assoc_chem"] - r["T_star"]), f(r["dS_assoc_chem"]),
+             f(r.get("dCv_assoc")), f(r["fd_rho0.01"], 3), f(r["fd_rho0.05"], 3)] for r in rows]
+    lines += [md_table(hdr, body), "", "## The PMF barrier", ""]
+    hdr = ["B", "T*", "dW (kT)", "energy part (eps)", "-T dS part (eps)", "break barrier W_top - W_1 (kT)",
+           "its energy part (eps)", "W_1 (kT)", "W_top (kT)", "W_out (kT)", "r_top(T) (sigma)"]
+    body = [[f(r["B"]), f(r["T_star"]), f(r.get("dW_kT")), f(r.get("dW_energy")), f(r.get("dW_minus_TS")),
+             f(r.get("break_barrier_kT")), f(r.get("break_energy")), f(r.get("w1_kT")), f(r.get("w_top_kT")),
+             f(r.get("w_out_kT")), f(r.get("r_top_T"))] for r in rows]
+    lines += [md_table(hdr, body), ""]
+    # the summary across barriers
+    lines += ["## Across the barriers", ""]
+    hdr = ["B", "K_chem(0.95) / K_chem(1.05)", "dU at T*=1 (eps)", "dS at T*=1 (k)", "dW(0.95) - dW(1.05) (kT)",
+           "barrier energy part at T*=1 (eps)"]
+    body = []
+    for b in sorted({r["B"] for r in rows}):
+        g = {round(r["T_star"], 6): r for r in rows if r["B"] == b}
+        lo, hi, one = g.get(round(min(temps), 6)), g.get(round(max(temps), 6)), g.get(1.0)
+        body.append([f(b), f(lo["K_chem"] / hi["K_chem"]) if lo and hi else "",
+                     f(one["dU_assoc_chem"]) if one else "", f(one["dS_assoc_chem"]) if one else "",
+                     f(lo.get("dW_kT", float("nan")) - hi.get("dW_kT", float("nan"))) if lo and hi else "",
+                     f(one.get("dW_energy")) if one else ""])
+    lines += [md_table(hdr, body), ""]
+    if files:
+        lines += ["## Plot", ""] + [f"![{p.stem}]({p.relative_to(out).as_posix()})" for p in files] + [""]
+    (out / "REPORT.md").write_text("\n".join(lines))
+
+
+def cmd_temperature(args):
+    out = Path(args.out) if args.out else plm.MODELS / f"K{args.K:g}" / "temperature"
+    table = out / "K_of_T.csv"
+    if table.exists() and not args.force:
+        sys.exit(f"{table} exists: not overwritten (--force, or --out elsewhere)")
+    out.mkdir(parents=True, exist_ok=True)
+    temps = sorted(set(args.temps))
+    rows = temperature_scan(args.K, temps)
+    with open(table, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(TEMP_COLUMNS)
+        for r in rows:
+            w.writerow([fmt(r.get(c), 10) for c in TEMP_COLUMNS])
+    files = temperature_plots(rows, out)
+    temperature_report(args.K, temps, rows, files, out)
+    print(f"wrote {table}, {out / 'REPORT.md'} and {len(files)} plot(s)")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -879,7 +1063,15 @@ def main(argv=None):
     d.add_argument("--K", type=float, default=5.0)
     d.add_argument("--barrier", type=float, default=5.0)
     d.add_argument("--angles", type=float, nargs="+", default=[15.0, 20.0, 25.0, 28.0])
+    t = sub.add_parser("temperature")
+    t.add_argument("--K", type=float, default=5.0)
+    t.add_argument("--temps", type=float, nargs="+", default=[0.95, 0.975, 1.0, 1.025, 1.05])
+    t.add_argument("--out", help="default models/patchy_lj/K<K>/temperature")
+    t.add_argument("--force", action="store_true")
     args = ap.parse_args(argv)
+    if args.cmd == "temperature":
+        cmd_temperature(args)
+        return
     if args.cmd == "verify":
         verify(args)
     elif args.cmd == "solve":

@@ -84,6 +84,7 @@ EOF
     echo "=== round $round: collecting, $(date)"
     case $round in
         b) ./full.sh collect-b ;;
+        dilute-*) ./full.sh collect-dilute ;;
         *) ./full.sh collect-stage1 ;;
     esac
 done

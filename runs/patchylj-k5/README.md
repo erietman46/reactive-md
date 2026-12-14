@@ -59,6 +59,8 @@ the old campaigns and results stay as they are.
 | `stage1-grid` | NVT Monte Carlo with AVBMC, the five members × ρ* = 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, N = 256, 2 replicas, 50 000 + 200 000 cycles (70 runs) |
 | `stage1-size` | the same points at N = 1024, 1 replica (35 runs) |
 | `stage1-grid-pilot` | optional: ρ* = 0.1, 0.2, 0.4, 0.6, N = 128, 2 replicas, 5 000 + 20 000 cycles |
+| `stage1-grid-dilute` | the dilute screening: the five members × ρ* = 0.005, 0.01, 0.02, 0.03, 0.04, N = 256, 2 replicas, 100 000 + 1 000 000 cycles (50 runs); ρ* = 0.05 is reused from `stage1-grid` |
+| `stage1-size-dilute` | N = 1024, 1 replica, at the densities the dilute analysis selects (recommended and reference) that `stage1-size` does not already hold |
 
 The task 7 systems per member:
 - free, pair, encounter: 20 ps;
@@ -77,6 +79,63 @@ dimer populations? The production grid and size series then give the
 screening database (homogeneous, matched, useful; the criteria of
 `runs/patchylj/stage1-screening`).
 
+## Results so far and the decisions
+
+- **Task 7** (`task07/RESULTS.md`): every member passes at 0.428 fs
+  (dt* = 2.5 × 10⁻⁴). That is the family's production step,
+  `PATCHY_K5_TIME_STEP_FS` in `runs/config.sh`. The 200 ps dimers show
+  bounded oscillations, not secular drift.
+- **Stage 1** (`stage1/RESULTS.md`): K is matched across the barriers
+  at every density. At ρ* = 0.05 it is within 5–8 % of the pair K, but
+  at T* = 1 the fluid phase-separates for ρ* = 0.1 … 0.5.
+- **The decisions.** The study is of dilute reactive gases, so the K5
+  family stays as it is: K = 5 σ³ at T* = 1, B = 1.5, 3, 5, 7 and 10 kT.
+  No dense-liquid screening, no repulsive core, no higher temperature.
+  The dilute screening below ρ* = 0.05 picks the state points. Stages 2
+  and 3 wait for it.
+- **K(T)** (pair quadrature at T* = 0.95 … 1.05, no refit):
+  `models/patchy_lj/K5/temperature/` and the family README. K is
+  matched at T* = 1; the association energies differ by 0.9 ε across
+  the barriers; K changes by about 9 % per 1 % of T.
+
+## The dilute screening
+
+`./full.sh submit-dilute` sends two jobs:
+
+1. **dilute-a.** `stage1-grid-dilute`: 50 runs of a few minutes each.
+   Afterwards the collect writes `stage1-dilute/` (RESULTS.md,
+   dilute_database.json, plots/dilute.png).
+2. **dilute-b**, after the first. It reads the selection, then runs
+   `stage1-size-dilute`: N = 1024 at the recommended and reference
+   densities of the strict and relaxed selections, unless `stage1-size`
+   already has them. At most 20 runs, about half an hour each. Then it
+   collects again.
+
+A dilute campaign that exists is never generated again: the same submit
+only finishes its missing runs.
+
+The analysis, `runs/patchylj/stage1-screening/dilute.py`, builds on
+stage 1's collect.py. Per state point it reports:
+- f_d and K against the pair theory;
+- the canonical estimator K = V⟨N_D⟩/⟨N_M(N_M−1)⟩ (the ratio of means
+  is biased by O(1/N));
+- block and jackknife errors and the correlation time;
+- the replica χ², the equilibration and production-half tests, and the
+  class of each deviation (unresolved, nonideal or sampling);
+- Z = pV/(N_species kT) against 1 + B₂,nb ρ_species;
+- S(k_min) against 1 + f_d, trimers and aggregates;
+- a linear extrapolation of K/K_th to ρ* → 0;
+- transition-state estimates of the MD reaction events.
+
+Monte Carlo has no event counts.
+
+Its selection takes the highest density where every barrier is
+homogeneous, dilute (|K/K_th − 1| ≤ 5 % and |Z − 1| ≤ 5 %; relaxed
+10 %), within the 10 % acceptance of K, matched, populated (f_d ≥ 0.05),
+with enough estimated events, consistent and equilibrated. It also
+keeps a lower reference density. Every tolerance is a command-line
+option of dilute.py.
+
 ## Run
 
 On DelftBlue or HAL, from `runs/patchylj-k5` (after `git pull` and
@@ -87,6 +146,8 @@ On DelftBlue or HAL, from `runs/patchylj-k5` (after `git pull` and
 ./full.sh status
 ./full.sh collect       # again by hand
 ./full.sh submit-pilot  # optional: the stage 1 pilot alone
+./full.sh submit-dilute # the dilute screening (dilute-a, then dilute-b)
+./full.sh collect-dilute
 ```
 
 Round a is about 18 core-hours (one 24-core job, about an hour on
@@ -98,4 +159,6 @@ DelftBlue, limit 4 h); round b a few core-hours. Without a cluster:
 The results go here:
 - `task07/RESULTS.md`;
 - `stage1/RESULTS.md` and `stage1/screening_database.json`;
-- the pilot: `stage1-pilot/RESULTS.md` and `stage1-pilot/screening_database-pilot.json`.
+- the pilot: `stage1-pilot/RESULTS.md` and `stage1-pilot/screening_database-pilot.json`;
+- the dilute screening: `stage1-dilute/RESULTS.md`, `stage1-dilute/dilute_database.json` and
+  `stage1-dilute/plots/`.

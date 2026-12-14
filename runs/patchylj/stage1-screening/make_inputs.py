@@ -36,6 +36,8 @@ to 1 at every density of the grid (see README.md).
     python3 make_inputs.py --series size distance minimum
     python3 make_inputs.py --family 5 --barriers 1.5 3 5 7 10 --densities 0.1 0.2 0.4 0.6 --pilot \
         --root $RUNS_ROOT/patchylj-k5          # the constant-K family (runs/patchylj-k5)
+    python3 make_inputs.py --family 5 --barriers 1.5 3 5 7 10 --densities 0.005 0.01 0.02 0.03 0.04 \
+        --suffix dilute --eq-cycles 100000 --cycles 1000000 --root $RUNS_ROOT/patchylj-k5   # stage1-grid-dilute
     python3 collect.py $RUNS_ROOT/patchylj/stage1-grid [$RUNS_ROOT/patchylj/stage1-size ...] --update-results
 """
 
@@ -103,7 +105,8 @@ def series_points(series, args):
 
 
 def make(series, args):
-    camp = c.Campaign(c.campaign_name(f"stage1-{series}", args), args.root, args.test)
+    name = f"stage1-{series}" + (f"-{args.suffix}" if args.suffix else "")
+    camp = c.Campaign(c.campaign_name(name, args), args.root, args.test)
     for model, n, rho, kelvin, seed, t_star, depth, barrier in series_points(series, args):
         inp, hours, extra = run_input(model, n, rho, kelvin, seed, args, chemical=series != "distance")
         spec = model.get("spec") or (f"patchy:D={depth:g},B={barrier:g}" if depth is not None
@@ -125,6 +128,8 @@ def main():
     ap.add_argument("--minimum-barriers", type=float, nargs="+", default=[2.0])
     ap.add_argument("--densities", type=float, nargs="+",
                     default=[0.005, 0.0075, 0.01, 0.0125, 0.015, 0.02, 0.05])
+    ap.add_argument("--suffix", help="campaigns stage1-<series>-SUFFIX (the dilute screening: dilute), so that "
+                                     "existing campaigns are never rewritten")
     ap.add_argument("--tfactors", type=float, nargs="+", default=[1.0], help="T / T* of the toys (default 1)")
     ap.add_argument("--n", type=int, default=256)
     ap.add_argument("--size-n", type=int, default=1024)

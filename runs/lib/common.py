@@ -80,10 +80,19 @@ def potential_name(model):
     return plm.potential_name(model)
 
 
+#: The production time steps in fs that task 7 justifies, per model group:
+#: the toys of the controlled-barrier table (runs/patchylj/task07-nve-validation)
+#: and the constant-K family K = 5 sigma^3 (runs/patchylj-k5/task07).
+PRODUCTION_DT_FS = {None: ("PATCHY_TIME_STEP_FS", "0.214"), "K5": ("PATCHY_K5_TIME_STEP_FS", "0.428")}
+
+
 def production_dt(model):
-    """The production time step in fs of config.sh (task 7 fixes it:
-    PATCHY_TIME_STEP_FS, 0.214 fs)."""
-    return float(os.environ.get("PATCHY_TIME_STEP_FS", "0.214"))
+    """The production time step in fs of config.sh for `model`: 0.214 fs
+    (PATCHY_TIME_STEP_FS) for the toys, 0.428 fs (PATCHY_K5_TIME_STEP_FS)
+    for the members of the K5 family."""
+    family = model.get("family") if isinstance(model, dict) else None
+    var, default = PRODUCTION_DT_FS.get(family, PRODUCTION_DT_FS[None])
+    return float(os.environ.get(var, default))
 
 
 def temperature_k(model):

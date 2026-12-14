@@ -9,6 +9,8 @@
 #     ./full.sh status        # completed runs per campaign, the queue
 #     ./full.sh collect       # collect everything again
 #     ./full.sh submit-pilot  # optional: the small stage 1 pilot alone
+#     ./full.sh submit-dilute # the dilute stage 1 (rounds dilute-a, then dilute-b)
+#     ./full.sh collect-dilute
 #
 # or by hand: ./full.sh a, ./full.sh b, then submit.sh each campaign.
 # LOCAL=JOBS ./full.sh local runs the pilot and task 7 here, JOBS at a
@@ -33,6 +35,18 @@
 # Round pilot (optional, no prerequisites):
 #   stage1-grid-pilot   rho* = 0.1, 0.2, 0.4, 0.6, N = 128, 2 replicas, a tenth
 #                       of the cycles (40 runs)
+# Round dilute-a (the dilute screening, no prerequisites), about 15 core-hours
+# by the cost model (a few in practice):
+#   stage1-grid-dilute  the 5 members x rho* = 0.005, 0.01, 0.02, 0.03, 0.04,
+#                       N = 256, 2 replicas, 100 000 + 1 000 000 cycles (50
+#                       runs); rho* = 0.05 is reused from stage1-grid
+# Round dilute-b (needs dilute-a; its collect picks the densities):
+#   stage1-size-dilute  N = 1024, 1 replica, at the recommended and reference
+#                       densities of the strict and relaxed selections of
+#                       dilute.py that lack an N = 1024 point (rho* = 0.05 is
+#                       reused from stage1-size); at most 20 runs
+# A dilute campaign that exists is not generated again (only its missing
+# runs are run): the results stay reproducible.
 #
 # SUBMIT=echo ./full.sh a   prints the submissions instead of sending them.
 # QUEUE=FILE ./full.sh a    appends the campaign directories to FILE.
@@ -50,7 +64,9 @@ MODELS=(patchy:K=5,B=1.5 patchy:K=5,B=3 patchy:K=5,B=5 patchy:K=5,B=7 patchy:K=5
 FAMILY_ARGS=(--family 5 --barriers 1.5 3 5 7 10)
 STAGE1_ARGS=("${FAMILY_ARGS[@]}" --series grid size --densities 0.05 0.1 0.2 0.3 0.4 0.5 0.6)
 PILOT_ARGS=("${FAMILY_ARGS[@]}" --densities 0.1 0.2 0.4 0.6 --pilot --replicas 2)
-CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage1-grid-pilot)
+CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage1-grid-pilot stage1-grid-dilute stage1-size-dilute)
+DILUTE_DENSITIES=(0.005 0.01 0.02 0.03 0.04)
+DILUTE_ARGS=("${FAMILY_ARGS[@]}" --suffix dilute --eq-cycles 100000 --cycles 1000000 --frames 200)
 
 failed=()
 
@@ -96,17 +112,69 @@ round_pilot() {
     gen stage1-screening stage1-grid-pilot -- "${PILOT_ARGS[@]}"
 }
 
+# once CAMPAIGN DIR -- ARGS: gen, unless CAMPAIGN exists: then only queue or
+# submit it again (its completed runs are skipped).
+once() {
+    local camp=$1
+    if [ -f "$ROOT/$camp/manifest.json" ]; then
+        echo "== $camp exists: not generated again"
+        if [ -n "${QUEUE:-}" ]; then echo "$ROOT/$camp" >> "$QUEUE"; else "$SUBMIT" "$ROOT/$camp" || failed+=("submit $camp"); fi
+        return
+    fi
+    shift
+    gen "$@"
+}
+
+round_dilute_a() {
+    once stage1-grid-dilute stage1-screening stage1-grid-dilute -- "${DILUTE_ARGS[@]}" --series grid \
+        --densities "${DILUTE_DENSITIES[@]}"
+}
+
+# The N = 1024 check of the densities the dilute collect recommends.
+round_dilute_b() {
+    if [ -f "$ROOT/stage1-size-dilute/manifest.json" ]; then
+        once stage1-size-dilute
+        return
+    fi
+    local dens
+    dens=$(cd "$GEN/stage1-screening" && python3 dilute.py $(dilute_campaigns) --print-validate) || {
+        failed+=("dilute.py --print-validate"); return; }
+    if [ -z "$dens" ]; then
+        echo "== dilute-b: no density to check at N = 1024 (see runs/patchylj-k5/stage1-dilute/RESULTS.md)"
+        return
+    fi
+    echo "== dilute-b: N = 1024 at rho* = $dens"
+    # shellcheck disable=SC2086
+    gen stage1-screening stage1-size-dilute -- "${DILUTE_ARGS[@]}" --series size --densities $dens
+}
+
+dilute_campaigns() {
+    local c
+    for c in stage1-grid-dilute stage1-size-dilute stage1-grid stage1-size; do
+        if [ -f "$ROOT/$c/manifest.json" ]; then echo "$ROOT/$c"; fi
+    done
+}
+
+collect_dilute() {
+    if [ ! -f "$ROOT/stage1-grid-dilute/manifest.json" ]; then echo "== dilute: no stage1-grid-dilute under $ROOT"; return; fi
+    # shellcheck disable=SC2046
+    COLLECTOR=dilute.py collect_one stage1-dilute stage1-screening $(dilute_campaigns) --rho-max 0.05 --plots \
+        --results-dir "$here/stage1-dilute"
+    echo "Results: runs/patchylj-k5/stage1-dilute/ (RESULTS.md, dilute_database.json, plots/)"
+}
+
 round_b() {
     gen task07-nve-validation task07-sweep -- sweep --models "${MODELS[@]}" --durations dimer=200
 }
 
 logs="$ROOT/collect-full"
+# collect_one NAME DIR ARGS: DIR's collect.py (COLLECTOR=dilute.py: that script) with ARGS.
 collect_one() {
-    local name=$1 dir=$2
+    local name=$1 dir=$2 script=${COLLECTOR:-collect.py}
     shift 2
     mkdir -p "$logs"
-    echo "== $name: collect.py $*"
-    if (cd "$GEN/$dir" && python3 collect.py "$@" > "$logs/$name.log" 2>&1); then
+    echo "== $name: $script $*"
+    if (cd "$GEN/$dir" && python3 "$script" "$@" > "$logs/$name.log" 2>&1); then
         echo "   ok: $logs/$name.log"
     else
         tail -5 "$logs/$name.log" | sed 's/^/   /'
@@ -180,6 +248,29 @@ submit() {
     echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
 }
 
+submit_dilute() {
+    local a b
+    a=$(sb "$FULL_CORES" 2 --job-name=k5-dil-a ../patchylj/full.slurm dilute-a) || exit 1
+    b=$(sb "$FULL_CORES" 3 --job-name=k5-dil-b --dependency=afterany:"$a" ../patchylj/full.slurm dilute-b) || exit 1
+    echo "round dilute-a: job $a ($FULL_CORES cores of $FULL_PARTITION, $CLUSTER)"
+    echo "round dilute-b: job $b, starts when $a has ended (the N = 1024 check of the selected densities)"
+    echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
+}
+
+# The dilute rounds here, LOCAL (default 4) runs at a time.
+local_dilute() {
+    local jobs=${LOCAL:-4} camp
+    SUBMIT=true round_dilute_a
+    ../run_local.sh "$MC_BIN" "$jobs" "$ROOT/stage1-grid-dilute" || failed+=("local stage1-grid-dilute")
+    collect_dilute
+    SUBMIT=true round_dilute_b
+    camp="$ROOT/stage1-size-dilute"
+    if [ -f "$camp/manifest.json" ]; then
+        ../run_local.sh "$MC_BIN" "$jobs" "$camp" || failed+=("local stage1-size-dilute")
+        collect_dilute
+    fi
+}
+
 submit_pilot() {
     local a
     a=$(sb "$FULL_CORES" 1 --job-name=k5-pilot ../patchylj/full.slurm pilot) || exit 1
@@ -208,6 +299,11 @@ case ${1:-} in
     a) round_a ;;
     b) round_b ;;
     pilot) round_pilot ;;
+    dilute-a) round_dilute_a ;;
+    dilute-b) round_dilute_b ;;
+    submit-dilute) submit_dilute; exit 0 ;;
+    collect-dilute) collect_dilute ;;
+    local-dilute) local_dilute ;;
     submit) submit; exit 0 ;;
     submit-pilot) submit_pilot; exit 0 ;;
     status) status; exit 0 ;;
@@ -215,7 +311,8 @@ case ${1:-} in
     collect-stage1) collect_stage1 ;;
     collect-b) collect_b ;;
     local) local_run ;;
-    *) echo "usage: $0 submit | submit-pilot | a | b | pilot | status | collect | collect-stage1 | collect-b | local" >&2
+    *) echo "usage: $0 submit | submit-pilot | submit-dilute | a | b | pilot | dilute-a | dilute-b | status | collect |" \
+            "collect-stage1 | collect-b | collect-dilute | local | local-dilute" >&2
        exit 2 ;;
 esac
 if [ ${#failed[@]} -gt 0 ]; then

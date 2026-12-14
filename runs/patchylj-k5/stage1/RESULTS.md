@@ -92,3 +92,62 @@ Densities at which every barrier is suitable (homogeneous, matched, useful):
 - grid/K5/T*=1/N=256: [0.05, 0.5, 0.6]; recommended rho* = 0.6
 - size/K5/T*=1/N=1024: [0.05]; recommended rho* = 0.05
 <!-- auto:screening:end -->
+
+## Conclusions
+
+1. **The equilibrium constant is right and matched in the dilute
+   limit.** At ρ* = 0.05 the measured K is 5.24–5.39 σ³ (N = 256) and
+   5.28–5.40 σ³ (N = 1024) for every barrier. That is 5–8 % above the
+   pair K. f_d is 0.275–0.280, against 0.268 from ideal mass action.
+   Across the five barriers K varies by 3 % at most (2 % at N = 1024).
+   The family thus does what it was built for: one composition for every
+   barrier. The 5–8 % excess, and Z = 0.79–0.82 against the
+   second-virial estimate of 0.86, show that ρ* = 0.05 is already
+   measurably non-ideal. That is why the dilute screening below 0.05
+   (`../stage1-dilute/`) is needed.
+
+2. **K stays matched at every density, but it is no longer the pair K.**
+   From ρ* = 0.1 to 0.6 the measured K rises to 5.9–7.7 σ³ (N = 256) and
+   6.3–9.8 σ³ (N = 1024), 1.2–1.95 × K_pair. The spread across barriers
+   stays ≤ 11.3 % at N = 256. In this range, ideal mass action with the
+   pair K is no longer a good description, whatever the phase behaviour.
+
+3. **At T* = 1, ρ* = 0.1–0.5 is inside a gas–liquid coexistence
+   region.** S(k_min) reaches 5.6–20 at N = 256 and 18–119 at N = 1024. The
+   largest linked group holds 33–99.5 % of the molecules. The growth with
+   N shows a genuine phase separation, not a finite-size effect. The
+   cause is the core, which every member shares: the shifted-force
+   Lennard-Jones attraction at 2.5 σ alone puts T* = 1 close to its
+   critical temperature, and association (a sticky patch on every
+   monomer) adds attraction, which raises the critical temperature of an
+   associating fluid. Only the two ends of the grid are homogeneous:
+   - ρ* = 0.05 (gas), at both N;
+   - ρ* = 0.5–0.6 (liquid) at N = 256. At N = 1024 only 0.6 remains, with
+     S(k_min) 2.5–3.7, close to the liquid boundary; for B = 5 it misses
+     the drift threshold narrowly (1.51 against 1.5).
+
+4. **Why this is no obstacle to the dilute-gas study.**
+   - **The theory needs dilute densities anyway.** The equilibrium and
+     reaction thermodynamics are derived in the dilute-gas limit: ideal
+     mass action with the pair K and an ideal gas of species. Point 2
+     shows that this description fails at ρ* ≥ 0.1 even where the fluid
+     is homogeneous (ρ* = 0.5, 0.6). The coexistence region lies
+     entirely in that non-dilute range.
+   - **The dilute gas is a single phase.** ρ* = 0.05 is homogeneous at
+     both system sizes, so the gas side of the coexistence region lies
+     between 0.05 and 0.1. Every density of the dilute screening
+     (0.005–0.04) lies further from it. The dilute screening checks this
+     directly: S(k_min) against its ideal monomer–dimer value 1 + f_d,
+     which it should approach as the density falls.
+   - **It does not affect the barrier comparison.** The phase behaviour
+     comes from the shared core and from K, which are the same for every
+     member, not from the barrier. It neither changes with the barrier
+     nor biases the comparison at constant thermodynamics.
+   - **The dense liquid is a different question.** ρ* = 0.6 is
+     homogeneous and matched, but the study does not use it (decision
+     of 14 Dec 2026). Neither a different potential (a repulsive core)
+     nor a higher temperature is needed for the dilute study.
+
+5. **Next.** The dilute screening (ρ* = 0.005–0.04, plus 0.05 reused;
+   `../stage1-dilute/RESULTS.md`) picks the state points for stages 2
+   and 3. Stage 2 and 3 wait for it.

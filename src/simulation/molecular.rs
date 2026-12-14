@@ -197,6 +197,9 @@ pub struct Molecular {
     /// `ExternalTemperature` in Kelvin: of the initial velocities and the
     /// thermostat.
     temperature: f64,
+    /// The thermostat acts on the translation and the rotations apart
+    /// (`SeparateRotation`).
+    separate_rotation: bool,
     /// The potential energy of the last force pass in Kelvin.
     potential_energy: f64,
     /// The energy the thermostat removed since the start of the first
@@ -222,6 +225,7 @@ impl Molecular {
             forces: PatchyForces::new(potential, skin),
             rng: Generator::new(input.random_generator, seed),
             temperature: input.external_temperature,
+            separate_rotation: input.separate_rotation(),
             potential_energy: 0.0,
             thermostat_removed: 0.0,
         };
@@ -358,9 +362,13 @@ impl Molecular {
         let step = self.store.md_step(dt, &mut self.forces.force_field());
         self.potential_energy = step.potential_energy;
         if let Some(tau) = thermostat {
-            self.thermostat_removed +=
+            self.thermostat_removed += if self.separate_rotation {
                 self.store
-                    .svr_step(self.temperature, tau, dt, &mut self.rng);
+                    .svr_step_separate(self.temperature, tau, dt, &mut self.rng)
+            } else {
+                self.store
+                    .svr_step(self.temperature, tau, dt, &mut self.rng)
+            };
         }
     }
 

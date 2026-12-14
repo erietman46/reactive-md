@@ -233,6 +233,14 @@ pub struct ThermostatInput {
     /// `TimeStep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_constant: Option<f64>,
+    /// Patchy monomers: one SVR thermostat for the translation of the
+    /// centres (`3 N - 3` degrees of freedom) and one for the rotations
+    /// (`2 N`), each with the time constant, instead of one for the whole
+    /// kinetic energy. In a dilute gas the rotations exchange energy with
+    /// the translation only in the rare encounters of facing patches, so
+    /// one thermostat on the sum leaves their split as it found it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub separate_rotation: bool,
 }
 
 /// The settings of a MonteCarlo run.
@@ -1124,6 +1132,17 @@ impl SimulationInput {
         (self.ensemble == EnsembleKind::Nvt).then(|| md.tau(&md.thermostat.unwrap_or_default()))
     }
 
+    /// Whether the thermostat of the run (`Thermostat` or
+    /// `EquilibrationThermostat`) treats the translation and the rotations
+    /// of patchy monomers separately (`SeparateRotation`).
+    pub fn separate_rotation(&self) -> bool {
+        self.molecular_dynamics.as_ref().is_some_and(|md| {
+            md.thermostat
+                .or(md.equilibration_thermostat)
+                .is_some_and(|t| t.separate_rotation)
+        })
+    }
+
     /// The time constant in fs of the SVR thermostat of the
     /// equilibration cycles (NVT, or NVE with `EquilibrationThermostat`);
     /// `None`: no thermostat.
@@ -1513,6 +1532,12 @@ impl SimulationInput {
                     .to_string(),
             );
         }
+        if self.separate_rotation() && !self.has_monomers() {
+            return Err(
+                "Error SeparateRotation !!! Only patchy monomers have rotations to thermostat apart"
+                    .to_string(),
+            );
+        }
         if md.equilibration_thermostat.is_some() && self.ensemble != EnsembleKind::Nve {
             return Err(
                 "Error EquilibrationThermostat !!! Needs NVE molecular dynamics (NVT runs the thermostat in every cycle)"
@@ -1791,6 +1816,7 @@ impl SimulationInput {
             if self.ensemble == EnsembleKind::Nvt {
                 md.thermostat = Some(ThermostatInput {
                     time_constant: self.production_thermostat(),
+                    separate_rotation: self.separate_rotation(),
                 });
             }
             if let Some(t) = &mut md.equilibration_thermostat {

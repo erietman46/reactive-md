@@ -148,7 +148,9 @@ fn the_lennard_jones_viscosity_near_the_triple_point_matches_the_literature() {
             "time_fs",
             "correlations",
             "einstein_mPa_s_fs",
-            "viscosity_mPa_s"
+            "viscosity_mPa_s",
+            "bulk_einstein_mPa_s_fs",
+            "bulk_viscosity_mPa_s"
         ]
     );
     let linear: Vec<(f64, f64)> = rows

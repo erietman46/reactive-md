@@ -85,6 +85,8 @@ EOF
     case $round in
         b) ./full.sh collect-b ;;
         dilute-*) ./full.sh collect-dilute ;;
+        s2-a | s2-ext-a) ;;
+        s2-*) ./full.sh collect-s2 ;;
         *) ./full.sh collect-stage1 ;;
     esac
 done

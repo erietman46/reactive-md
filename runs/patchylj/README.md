@@ -10,6 +10,7 @@ with the PatchyLJ pair potential. They use the shared cluster scripts of
 |---|---|
 | `task07-nve-validation/` | NVE runs of 2 monomers and of fluids at 6 time steps: the conservation checks and the justified time step |
 | `stage1-screening/` | NVT Monte Carlo with AVBMC on the D × B × ρ* grid: homogeneity, composition, the screening database; `dilute.py`, the dilute-gas validation (K against the pair K, Z, sampling, selection) |
+| `stage2-kinetics-transport/` | stage 2 of the K5 family: MD from MC states, reaction events, rates, lifetimes, relaxation, MD vs MC, transport (D, η, η_V, λ) and finite size; `make_inputs.py`, `collect.py` |
 | `full.sh`, `full.slurm` | both in two rounds on DelftBlue or HAL |
 
 Every campaign goes to `$RUNS_ROOT/patchylj/<campaign>`.

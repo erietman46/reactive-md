@@ -11,6 +11,10 @@
 #     ./full.sh submit-pilot  # optional: the small stage 1 pilot alone
 #     ./full.sh submit-dilute # the dilute stage 1 (rounds dilute-a, then dilute-b)
 #     ./full.sh collect-dilute
+#     ./full.sh submit-s2     # stage 2 pilot: kinetics and transport (rounds s2-a, then s2-b)
+#     ./full.sh collect-s2
+#     S2_EXT="--only B=10,rho=0.01 --suffix ext1 --seed-offset 100" ./full.sh submit-s2-ext
+#                             # an adaptive extension (new replicas) where collect-s2 asks for one
 #
 # or by hand: ./full.sh a, ./full.sh b, then submit.sh each campaign.
 # LOCAL=JOBS ./full.sh local runs the pilot and task 7 here, JOBS at a
@@ -47,6 +51,22 @@
 #                       reused from stage1-size); at most 20 runs
 # A dilute campaign that exists is not generated again (only its missing
 # runs are run): the results stay reproducible.
+# Round s2-a (stage 2, no prerequisites; runs/patchylj/stage2-kinetics-
+# transport), about 9 core-hours by the cost model:
+#   stage2-states       the MC start states (the stage 1 protocol, new seeds):
+#                       one per MD replica, N = 1024 (and 256, 4096 for the
+#                       size series), rho* = 0.01 and 0.005, every member
+#   stage2-starts       MC at T* = 0.9 and 1.15, rho* = 0.01, B = 1.5, 3, 5: the
+#                       two sides of the composition check
+# Round s2-b (needs s2-a), about 260 core-hours by the cost model (about 100
+# at the speed measured locally; the longest run about 15 h, 6 h measured):
+#   stage2-md           the pilot: 250 ps SVR, then NVE, N = 1024, every sampler;
+#                       B = 1.5, 3, 5: 4 x 10 ns; B = 7, 10: 8 x 25 ns (56 runs)
+#   stage2-size         N = 256 (4 x 10 ns) and 4096 (2 x 10 ns) at B = 1.5 and 5
+#                       (rho* = 0.01) and B = 5 (0.005) (18 runs)
+#   stage2-relax        NVT at T* = 1 from the starts states, 10 + 30 tau_r (6 runs)
+# Round s2-ext-a, s2-ext-b: an extension, the arguments in S2_EXT (with a
+# --suffix, so that no campaign is rewritten): its MC states, then its MD.
 #
 # SUBMIT=echo ./full.sh a   prints the submissions instead of sending them.
 # QUEUE=FILE ./full.sh a    appends the campaign directories to FILE.
@@ -64,9 +84,12 @@ MODELS=(patchy:K=5,B=1.5 patchy:K=5,B=3 patchy:K=5,B=5 patchy:K=5,B=7 patchy:K=5
 FAMILY_ARGS=(--family 5 --barriers 1.5 3 5 7 10)
 STAGE1_ARGS=("${FAMILY_ARGS[@]}" --series grid size --densities 0.05 0.1 0.2 0.3 0.4 0.5 0.6)
 PILOT_ARGS=("${FAMILY_ARGS[@]}" --densities 0.1 0.2 0.4 0.6 --pilot --replicas 2)
-CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage1-grid-pilot stage1-grid-dilute stage1-size-dilute)
+CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage1-grid-pilot stage1-grid-dilute stage1-size-dilute
+           stage2-states stage2-starts stage2-md stage2-size stage2-relax)
 DILUTE_DENSITIES=(0.005 0.01 0.02 0.03 0.04)
 DILUTE_ARGS=("${FAMILY_ARGS[@]}" --suffix dilute --eq-cycles 100000 --cycles 1000000 --frames 200)
+STAGE2_ARGS=("${FAMILY_ARGS[@]}" --densities 0.01 0.005)
+read -r -a S2_EXT_ARGS <<< "${S2_EXT:-}"
 
 failed=()
 
@@ -161,6 +184,67 @@ collect_dilute() {
     COLLECTOR=dilute.py collect_one stage1-dilute stage1-screening $(dilute_campaigns) --rho-max 0.05 --plots \
         --results-dir "$here/stage1-dilute"
     echo "Results: runs/patchylj-k5/stage1-dilute/ (RESULTS.md, dilute_database.json, plots/)"
+}
+
+# Stage 2: the MC states (s2-a), then the MD (s2-b).
+round_s2_a() {
+    once stage2-states stage2-kinetics-transport stage2-states -- states "${STAGE2_ARGS[@]}"
+    once stage2-starts stage2-kinetics-transport stage2-starts -- starts "${STAGE2_ARGS[@]}"
+}
+
+round_s2_b() {
+    local s
+    for s in md size relax; do
+        once "stage2-$s" stage2-kinetics-transport "stage2-$s" -- "$s" "${STAGE2_ARGS[@]}"
+    done
+}
+
+# An extension: S2_EXT holds the generator arguments, with --suffix SUFFIX.
+s2_suffix() {
+    local next=0 a
+    for a in "${S2_EXT_ARGS[@]}"; do
+        if [ "$next" = 1 ]; then echo "$a"; return; fi
+        if [ "$a" = --suffix ]; then next=1; fi
+    done
+    echo "full.sh: S2_EXT needs --suffix SUFFIX (an extension never rewrites a campaign)" >&2
+    return 1
+}
+
+round_s2_ext_a() {
+    local suffix
+    suffix=$(s2_suffix) || { failed+=("S2_EXT"); return; }
+    once "stage2-states-$suffix" stage2-kinetics-transport "stage2-states-$suffix" -- states "${STAGE2_ARGS[@]}" \
+        "${S2_EXT_ARGS[@]}"
+}
+
+round_s2_ext_b() {
+    local suffix
+    suffix=$(s2_suffix) || { failed+=("S2_EXT"); return; }
+    once "stage2-md-$suffix" stage2-kinetics-transport "stage2-md-$suffix" -- md "${STAGE2_ARGS[@]}" "${S2_EXT_ARGS[@]}"
+}
+
+# The stage 2 campaigns (every extension too) and their MC states.
+s2_campaigns() {
+    local c
+    for c in "$ROOT"/stage2-md "$ROOT"/stage2-md-* "$ROOT"/stage2-size "$ROOT"/stage2-size-* "$ROOT"/stage2-relax; do
+        if [ -f "$c/manifest.json" ]; then echo "$c"; fi
+    done
+}
+
+s2_states() {
+    local c
+    for c in "$ROOT"/stage2-states "$ROOT"/stage2-states-* "$ROOT"/stage2-starts; do
+        if [ -f "$c/manifest.json" ]; then echo "$c"; fi
+    done
+}
+
+collect_s2() {
+    if [ ! -f "$ROOT/stage2-md/manifest.json" ]; then echo "== stage2: no stage2-md under $ROOT yet"; return; fi
+    # shellcheck disable=SC2046
+    collect_one stage2 stage2-kinetics-transport $(s2_campaigns) --states $(s2_states) --plots \
+        --results-dir "$here/stage2"
+    echo "Results: runs/patchylj-k5/stage2/ (RESULTS.md, kinetics_database.json, kinetics.csv, transport.csv," \
+        "stage3_recommendation.json, plots/)"
 }
 
 round_b() {
@@ -271,6 +355,26 @@ local_dilute() {
     fi
 }
 
+# Stage 2 as two jobs: s2-a (the MC states, about 1 h on the full node), then
+# s2-b (the MD, at most MAX_JOB_HOURS; a run still going at the limit stops
+# cleanly, and ./full.sh submit-s2 again finishes what is left).
+submit_s2() {
+    local a b
+    a=$(sb "$FULL_CORES" 2 --job-name=k5-s2-a ../patchylj/full.slurm s2-a) || exit 1
+    b=$(sb "$FULL_CORES" 24 --job-name=k5-s2-b --dependency=afterany:"$a" ../patchylj/full.slurm s2-b) || exit 1
+    echo "round s2-a: job $a ($FULL_CORES cores of $FULL_PARTITION, $CLUSTER): the MC start states"
+    echo "round s2-b: job $b, starts when $a has ended: the MD pilot, then collect-s2"
+    echo "progress: squeue --me; tail -f full-$b.out; ./full.sh status"
+}
+
+submit_s2_ext() {
+    local a b
+    s2_suffix > /dev/null || exit 1
+    a=$(sb "$FULL_CORES" 2 --job-name=k5-s2x-a ../patchylj/full.slurm s2-ext-a) || exit 1
+    b=$(sb "$FULL_CORES" 24 --job-name=k5-s2x-b --dependency=afterany:"$a" ../patchylj/full.slurm s2-ext-b) || exit 1
+    echo "extension ($S2_EXT): states job $a, MD job $b"
+}
+
 submit_pilot() {
     local a
     a=$(sb "$FULL_CORES" 1 --job-name=k5-pilot ../patchylj/full.slurm pilot) || exit 1
@@ -301,6 +405,13 @@ case ${1:-} in
     pilot) round_pilot ;;
     dilute-a) round_dilute_a ;;
     dilute-b) round_dilute_b ;;
+    s2-a) round_s2_a ;;
+    s2-b) round_s2_b ;;
+    s2-ext-a) round_s2_ext_a ;;
+    s2-ext-b) round_s2_ext_b ;;
+    submit-s2) submit_s2; exit 0 ;;
+    submit-s2-ext) submit_s2_ext; exit 0 ;;
+    collect-s2) collect_s2 ;;
     submit-dilute) submit_dilute; exit 0 ;;
     collect-dilute) collect_dilute ;;
     local-dilute) local_dilute ;;
@@ -312,7 +423,8 @@ case ${1:-} in
     collect-b) collect_b ;;
     local) local_run ;;
     *) echo "usage: $0 submit | submit-pilot | submit-dilute | a | b | pilot | dilute-a | dilute-b | status | collect |" \
-            "collect-stage1 | collect-b | collect-dilute | local | local-dilute" >&2
+            "collect-stage1 | collect-b | collect-dilute | local | local-dilute | s2-a | s2-b | submit-s2 |" \
+            "submit-s2-ext | s2-ext-a | s2-ext-b | collect-s2" >&2
        exit 2 ;;
 esac
 if [ ${#failed[@]} -gt 0 ]; then

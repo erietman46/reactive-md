@@ -302,6 +302,21 @@ events the stable states. The table holds one row:
 | `completed_waits`, `open_waits` | the monomer waiting times seen whole (freed by a dissociation and taken by an association in the stage), and the molecules still waiting at the end |
 | `mean_monomer_wait_fs` | the mean of the completed waits; for free molecules it estimates `1 / (2 k_a [M])` |
 
+**Events in a dilute gas.** The stable states remove the recrossings of
+the barrier top, but not the transient complexes. In a dilute gas a
+colliding pair can cross the barrier, reach the bottom of the well and
+leave again within one bond vibration, or after a few ps as an
+energized complex, before any collision takes its excess energy (the
+low-pressure regime of a unimolecular reaction). Each such pair is one
+association and one dissociation with almost no pair time, so `k_a` and
+`k_d` rise together (`k_a / k_d` is unchanged) and
+`rate_relaxation_time_fs` falls far below the time on which the
+composition really relaxes. The PatchyLJ gas at rho* = 0.01 has over
+95 % such events. The completed lifetimes of `cluster_waiting_times`
+separate them: dropping, pair by pair, the pairs formed and broken
+within a dwell time t_c gives the reactive rate constants, which reach a
+plateau in t_c (`runs/lib/reacting.py`, `reactive_rates`).
+
 ### Lifetime and waiting-time distributions: `cluster_waiting_times`
 
 A dimer lifetime runs from the association of a committed pair to its

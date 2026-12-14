@@ -92,6 +92,18 @@ Equilibrate with NVT for several hundred ps before NVE, and check that
 the `translational_temperature` and `rotational_temperature` columns of
 the samples agree.
 
+In a dilute gas the exchange is slower still: the core is isotropic, so
+only the collisions with facing patches turn the monomers (a few in a
+thousand at the 25 degree patches of the K5 family). `SeparateRotation`
+in the thermostat block (`Thermostat` or `EquilibrationThermostat`)
+gives the translation and the rotations a thermostat each, so both reach
+`ExternalTemperature` whatever the exchange; the product of the two
+canonical distributions is the canonical distribution of the whole. In
+the NVE production that follows, each replica keeps the split it ended
+with (a canonical fluctuation of about $(2/f)^{1/2}$, $f$ the degrees of
+freedom of the part) for the exchange time, and the reaction rates follow
+the translational temperature: average over replicas.
+
 ## The PatchyLJ potential
 
 For a pair with centre separation $\mathbf R = \mathbf c_j - \mathbf
@@ -271,7 +283,11 @@ angular velocity (`angular_velocity:R:3`, rad/fs).
 
 The transport samplers follow the molecules. `Sampling.Viscosity`
 correlates the pressure tensor of the centres (its symmetric part: the
-patches exert torques, so the virial is not symmetric). `Sampling.Diffusion`
+patches exert torques, so the virial is not symmetric), and its trace
+for the bulk viscosity (NVE: the moment of the scalar pressure about its
+mean; it collects the slow exchange of energy between the translation,
+the rotation and the bonds, so it needs lags well past the chemical
+relaxation time). `Sampling.Diffusion`
 follows the unwrapped centres, `Sampling.VelocityAutocorrelation` their
 velocities, and `Sampling.ThermalConductivity` the molecular heat
 current ([below](#the-heat-current-of-patchy-monomers)).

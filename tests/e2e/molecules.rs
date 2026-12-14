@@ -164,7 +164,9 @@ fn patchy_monomers_sample_the_viscosity_of_their_molecular_pressure() {
             "time_fs",
             "correlations",
             "einstein_mPa_s_fs",
-            "viscosity_mPa_s"
+            "viscosity_mPa_s",
+            "bulk_einstein_mPa_s_fs",
+            "bulk_viscosity_mPa_s"
         ]
     );
     let times: Vec<f64> = rows.iter().map(|row| row[0]).collect();

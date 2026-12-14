@@ -32,8 +32,23 @@
 //! (`crate::md::pressure`). Its virial is not symmetric (the patches
 //! exert torques on the monomers); the symmetric part enters, the
 //! antisymmetric one belongs to the rotational viscosity.
+//!
+//! **The bulk viscosity** comes from the same samples: the Helfand moment
+//! of the scalar pressure `P = tr p / 3` about its mean,
+//!
+//! ```text
+//! eta_V = lim_{t -> inf} V / (2 kB T t) < (G_P(t) - G_P(0) - <P> t)^2 >,
+//! ```
+//!
+//! the Einstein form of `V / (kB T) int_0^inf <dP(t) dP(0)> dt`, with the
+//! mean of the stage subtracted at its end ([`CenteredMoment`]). It holds
+//! in the microcanonical ensemble (NVE): a thermostat changes the
+//! fluctuations of the pressure. In a gas of reacting monomers it collects
+//! every slow exchange of energy with the translation, the rotation of the
+//! monomers and the association and dissociation of the bonds, so its
+//! plateau needs lags well past the chemical relaxation time.
 
-use super::helfand::HelfandMoments;
+use super::helfand::{CenteredMoment, HelfandMoments};
 use crate::io::table::Table;
 use crate::md::Tensor;
 use crate::sampling::Sampler;
@@ -62,6 +77,8 @@ pub fn shear_stresses(p: &Tensor) -> [f64; SHEARS] {
 /// The order-n correlations of the Helfand moments of box 1.
 pub struct Viscosity {
     moments: HelfandMoments<SHEARS>,
+    /// The moment of the scalar pressure (the bulk viscosity).
+    bulk: CenteredMoment,
     /// The volume of the box in Angstrom^3 (NVE or NVT: fixed).
     volume: f64,
 }
@@ -72,6 +89,7 @@ impl Viscosity {
     pub fn new(volume: f64, blocks: usize, elements: usize, interval: f64) -> Viscosity {
         Viscosity {
             moments: HelfandMoments::new(blocks, elements, interval),
+            bulk: CenteredMoment::new(blocks, elements, interval),
             volume,
         }
     }
@@ -87,28 +105,37 @@ impl Viscosity {
     /// sample and correlate them.
     pub fn add(&mut self, pressure: &Tensor, temperature: f64) {
         self.moments.add(shear_stresses(pressure), temperature);
+        self.bulk
+            .add((pressure[0][0] + pressure[1][1] + pressure[2][2]) / 3.0);
     }
 
     /// One row per lag: `time_fs`, the `correlations` behind it,
     /// `einstein_mPa_s_fs` (`V / (2 kB T) <dG^2>` averaged over the five
     /// shear stresses, whose slope is the viscosity) and the running
-    /// viscosity `viscosity_mPa_s` (that over the lag). `T` is the mean
-    /// temperature of the samples.
+    /// viscosity `viscosity_mPa_s` (that over the lag); the same of the
+    /// bulk viscosity, `bulk_einstein_mPa_s_fs` and `bulk_viscosity_mPa_s`
+    /// (`V / (2 kB T) <(dG_P - <P> t)^2>` and that over the lag). `T` is the
+    /// mean temperature of the samples.
     pub fn table(&self) -> Table {
         let names = [
             "time_fs",
             "correlations",
             "einstein_mPa_s_fs",
             "viscosity_mPa_s",
+            "bulk_einstein_mPa_s_fs",
+            "bulk_viscosity_mPa_s",
         ];
         // V <dG^2> / (2 T) is in Kelvin fs^2 / Angstrom^3: a pressure
         // times fs^2, in mPa s fs.
         let to_mpa_s_fs = units::kelvin_per_a3_to_pressure_pa(1.0) * units::FS * 1e3;
         let scale = self.volume / (2.0 * self.moments.mean_temperature()) * to_mpa_s_fs;
         let mut table = Table::new(&names, &["correlations"]);
-        for (time, n, msd) in self.moments.mean_squared_moments() {
+        let shear = self.moments.mean_squared_moments();
+        let bulk = self.bulk.mean_squared_moments();
+        for ((time, n, msd), (_, _, bulk)) in shear.into_iter().zip(bulk) {
             let einstein = scale * msd;
-            table.push_row(&[time, n, einstein, einstein / time]);
+            let bulk = scale * bulk;
+            table.push_row(&[time, n, einstein, einstein / time, bulk, bulk / time]);
         }
         table
     }
@@ -182,7 +209,9 @@ mod tests {
                 "time_fs",
                 "correlations",
                 "einstein_mPa_s_fs",
-                "viscosity_mPa_s"
+                "viscosity_mPa_s",
+                "bulk_einstein_mPa_s_fs",
+                "bulk_viscosity_mPa_s"
             ]
         );
         let p2: f64 = s.iter().map(|x| x * x).sum();
@@ -196,6 +225,49 @@ mod tests {
             );
         }
         assert_eq!(lags, [1.0, 2.0, 3.0, 4.0, 8.0, 12.0, 16.0]);
+        // A constant pressure does not fluctuate: no bulk viscosity.
+        let table = v.table();
+        for r in 0..table.rows() {
+            assert!(table.columns[4][r].abs() < 1e-12, "row {r}");
+        }
+    }
+
+    #[test]
+    fn an_ornstein_uhlenbeck_pressure_gives_the_bulk_viscosity() {
+        // The scalar pressure a large mean P0 plus an Ornstein-Uhlenbeck
+        // fluctuation of variance s2 and correlation time tau: the bulk
+        // viscosity V s2 tau / (kB T), whatever P0, from the slope of the
+        // centred moment between 10 and 20 tau (within 10%), and the
+        // moment at a lag of one sample the trapezoid of the fluctuation
+        // alone (within 2%), not the ballistic P0^2 t^2.
+        let (s2, tau, dt, p0) = (4.0_f64, 100.0_f64, 5.0_f64, 5.0e3_f64);
+        let (volume, temperature) = (2000.0, 120.0);
+        let decay = (-dt / tau).exp();
+        let kick = (s2 * (1.0 - decay * decay)).sqrt();
+        let mut rng = Mt::new(17);
+        let mut x = s2.sqrt() * standard_normal(&mut rng);
+        let mut v = Viscosity::new(volume, 3, 20, dt);
+        for _ in 0..400_000 {
+            let p = p0 + x;
+            v.add(&[[p, 0.0, 0.0], [0.0, p, 0.0], [0.0, 0.0, p]], temperature);
+            x = decay * x + kick * standard_normal(&mut rng);
+        }
+        let table = v.table();
+        let unit = units::kelvin_per_a3_to_pressure_pa(1.0) * units::FS * 1e3;
+        let rows: Vec<(f64, f64)> = (0..table.rows())
+            .map(|r| (table.columns[0][r], table.columns[4][r] / unit))
+            .collect();
+        let at = |lag: f64| rows.iter().find(|r| r.0 == lag).unwrap().1;
+        let scale = volume / (2.0 * temperature);
+        let first = scale * trapezoid_msd(1, decay, s2, dt);
+        assert!((at(dt) / first - 1.0).abs() < 0.02, "{} vs {first}", at(dt));
+        let slope = (at(2000.0) - at(1000.0)) / 1000.0;
+        let eta = volume * s2 * tau / temperature;
+        assert!((slope / eta - 1.0).abs() < 0.1, "slope {slope} vs {eta}");
+        // The shear stresses are zero throughout.
+        for r in 0..table.rows() {
+            assert!(table.columns[2][r].abs() < 1e-12, "row {r}");
+        }
     }
 
     /// The expected `<dG^2>` of the trapezoidal integral over `n`

@@ -126,6 +126,7 @@ in a MonteCarlo run). A MonteCarlo run may set the `MonteCarlo` block
 | `EquilibrationTimeStep` | `TimeStep` | the time step in fs of the equilibration cycles |
 | `Thermostat.TimeConstant` | 100 x `TimeStep` | NVT only: the time constant `tau` in fs of the SVR thermostat applied after every time step, the relaxation time of the kinetic energy towards `ExternalTemperature`. An NVT run uses the defaults when the block is absent |
 | `EquilibrationThermostat.TimeConstant` | 100 x `TimeStep` | NVE only: an SVR thermostat at `ExternalTemperature` after every equilibration time step, never in the production. NVE conserves the energy, so this sets the temperature of the production. A NEMD run needs it |
+| `Thermostat.SeparateRotation`, `EquilibrationThermostat.SeparateRotation` | `false` | patchy monomers only: one SVR thermostat for the translation of the centres (`3 N - 3` degrees of freedom) and one for the rotations (`2 N`), each with the `TimeConstant`, instead of one on the total kinetic energy, which leaves the split between translation and rotation as it found it ([molecules.md](molecules.md#the-monomer)) |
 | `AdjustMoveSizes` | `true` | MonteCarlo, equilibration only: scale every maximum step towards 50% acceptance (factor 2 x acceptance per window of 5000 trials, clamped to 0.5..2). |
 
 Molecular dynamics runs one velocity-Verlet time step per cycle. In NVT
@@ -386,6 +387,10 @@ so keep it well below the decay of the stress correlation (some 100 fs
 in a simple liquid). `OrderNBlocks` and `OrderNBlockElements` as for
 `Diffusion`. Every sample of point particles takes a pass over the pairs
 for the pressure tensor.
+The same samples give the bulk viscosity: the Helfand moment of the
+scalar pressure about its mean over the stage (subtracted at the end),
+in the columns `bulk_einstein_mPa_s_fs` and `bulk_viscosity_mPa_s`;
+take it from NVE, since a thermostat changes the pressure fluctuations.
 
 **`ThermalConductivity`.** The thermal conductivity of box 1 from the
 order-n mean squared Helfand moments of the three components of the heat

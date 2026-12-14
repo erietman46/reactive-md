@@ -6,7 +6,7 @@ or HAL, the profiles of `config.sh`):
 | folder / file | does |
 |---|---|
 | `patchylj/` | the PatchyLJ campaigns (the patchy Lennard-Jones toys of `models/patchy_lj`): task 7 and stage 1, `full.sh`; campaigns in `$RUNS_ROOT/patchylj` |
-| `patchylj-k5/` | the constant-K family K = 5 sigma^3 (`models/patchy_lj/K5`): task 7 with 200 ps dimers, stage 1 (with a pilot) and the dilute stage 1 (ρ* ≤ 0.05), `full.sh`, with the generators of `patchylj/`; campaigns in `$RUNS_ROOT/patchylj-k5` |
+| `patchylj-k5/` | the constant-K family K = 5 sigma^3 (`models/patchy_lj/K5`): task 7 with 200 ps dimers, stage 1 (with a pilot) the dilute stage 1 (ρ* ≤ 0.05) and the stage 2 kinetics and transport pilot, `full.sh`, with the generators of `patchylj/`; campaigns in `$RUNS_ROOT/patchylj-k5` |
 | `config.sh` | the cluster profiles (DelftBlue, HAL) and the production time step (`PATCHY_TIME_STEP_FS`) |
 | `setup.sh`, `build.slurm` | Rust and the optimised build on a compute node |
 | `submit.sh`, `pack.slurm`, `run_one.sh` | packing serial runs into array jobs; skip completed runs; SIGUSR1 to `mc` 10 minutes before the limit |

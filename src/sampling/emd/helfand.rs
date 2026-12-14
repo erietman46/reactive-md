@@ -107,3 +107,91 @@ impl<const K: usize> HelfandMoments<K> {
             .collect()
     }
 }
+
+/// The order-n correlations of the Helfand moment of one current whose
+/// mean is not zero and not known while sampling: the scalar pressure of
+/// the bulk viscosity. The Green-Kubo integral is that of the
+/// fluctuation `dj = j - <j>`, whose moment over a lag `t` is `dG - <j>
+/// t`. Every lag keeps the sums of `dG` and `dG^2`, and the end expands
+/// `<(dG - <j> t)^2> = <dG^2> - 2 <j> t <dG> + <j>^2 t^2` with the mean
+/// of the stage, `<j> = G / t_stage` (the trapezoidal mean, so that a
+/// constant current has no fluctuation at all). The moment is taken of
+/// `j - j_0`, `j_0` the first sample, which keeps the cancellation of the
+/// expansion small.
+pub struct CenteredMoment {
+    order: OrderN<f64>,
+    interval: f64,
+    /// The moment of `j - offset`, in the unit of the current times fs.
+    moment: f64,
+    /// The current of the first sample (none before it).
+    offset: Option<f64>,
+    last: Option<f64>,
+    samples: usize,
+    /// Per block and element: the summed `dG` and `dG^2`.
+    sums: Vec<Vec<(f64, f64)>>,
+}
+
+impl CenteredMoment {
+    /// `blocks` blocks of `elements` elements, one sample every
+    /// `interval` fs.
+    pub fn new(blocks: usize, elements: usize, interval: f64) -> CenteredMoment {
+        CenteredMoment {
+            order: OrderN::new(blocks, elements),
+            interval,
+            moment: 0.0,
+            offset: None,
+            last: None,
+            samples: 0,
+            sums: vec![vec![(0.0, 0.0); elements]; blocks],
+        }
+    }
+
+    /// Take the sample of the current `current`.
+    pub fn add(&mut self, current: f64) {
+        let offset = *self.offset.get_or_insert(current);
+        let j = current - offset;
+        if let Some(last) = self.last {
+            self.moment += 0.5 * self.interval * (last + j);
+        }
+        self.last = Some(j);
+        self.samples += 1;
+        let CenteredMoment {
+            order,
+            moment,
+            sums,
+            ..
+        } = self;
+        order.sample(moment, |i, k, origin| {
+            let d = *moment - origin;
+            sums[i][k].0 += d;
+            sums[i][k].1 += d * d;
+        });
+    }
+
+    /// The mean current of the samples (trapezoidal; 0 before two
+    /// samples).
+    pub fn mean(&self) -> f64 {
+        let offset = self.offset.unwrap_or(0.0);
+        if self.samples < 2 {
+            return offset;
+        }
+        offset + self.moment / ((self.samples - 1) as f64 * self.interval)
+    }
+
+    /// Every lag with a correlation, shortest first: `(lag in fs,
+    /// correlations, msd)` with `msd` the mean squared moment of the
+    /// fluctuation, `<(dG - <j> t)^2>`.
+    pub fn mean_squared_moments(&self) -> Vec<(f64, f64, f64)> {
+        let drift = self.mean() - self.offset.unwrap_or(0.0);
+        self.order
+            .lags()
+            .into_iter()
+            .map(|(i, k, lag, n)| {
+                let t = lag as f64 * self.interval;
+                let (s1, s2) = self.sums[i][k];
+                let msd = s2 / n - 2.0 * drift * t * s1 / n + drift * drift * t * t;
+                (t, n, msd)
+            })
+            .collect()
+    }
+}

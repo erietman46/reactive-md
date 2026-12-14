@@ -439,6 +439,20 @@ impl MoleculeStore {
         self.angular_velocities[i] = perpendicular(angular, self.orientations[i]);
     }
 
+    /// Scale every centre velocity by `alpha` (a zero total momentum stays zero).
+    pub fn scale_translation(&mut self, alpha: f64) {
+        for v in &mut self.velocities {
+            *v = v.map(|x| alpha * x);
+        }
+    }
+
+    /// Scale every angular velocity by `alpha`.
+    pub fn scale_rotation(&mut self, alpha: f64) {
+        for w in &mut self.angular_velocities {
+            *w = w.map(|x| alpha * x);
+        }
+    }
+
     /// Multiply every velocity and angular velocity by `alpha`.
     pub fn scale_velocities(&mut self, alpha: f64) {
         for v in self

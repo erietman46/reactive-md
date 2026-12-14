@@ -83,6 +83,39 @@ impl System {
 }
 
 impl MoleculeStore {
+    /// [`MoleculeStore::svr_step`] with one thermostat for the translation
+    /// of the centres (`3 N - 3` degrees of freedom) and one for the
+    /// rotations (`2 N`), each relaxing its own kinetic energy to its
+    /// canonical distribution with `tau` (the two are independent in the
+    /// canonical ensemble, so their product is canonical): the split of
+    /// the kinetic energy relaxes too. The total kinetic energy removed.
+    pub fn svr_step_separate<R: RngExt + ?Sized>(
+        &mut self,
+        temperature: f64,
+        tau: f64,
+        dt: f64,
+        rng: &mut R,
+    ) -> f64 {
+        let n = self.len();
+        let translation = self.translational_kinetic_energy();
+        let rotation = self.rotational_kinetic_energy();
+        let mut removed = 0.0;
+        let dof = (3 * n).saturating_sub(3);
+        if let Some(Rescaling { alpha, alpha2 }) =
+            svr_rescaling(translation, dof, temperature, tau, dt, rng)
+        {
+            self.scale_translation(alpha);
+            removed += translation * (1.0 - alpha2);
+        }
+        if let Some(Rescaling { alpha, alpha2 }) =
+            svr_rescaling(rotation, 2 * n, temperature, tau, dt, rng)
+        {
+            self.scale_rotation(alpha);
+            removed += rotation * (1.0 - alpha2);
+        }
+        removed
+    }
+
     /// [`System::svr_step`] for the patchy monomers, with their `5 N -
     /// 3` degrees of freedom.
     pub fn svr_step<R: RngExt + ?Sized>(
@@ -245,6 +278,55 @@ mod tests {
         );
         let p = store.total_momentum();
         assert!(p.iter().all(|x| x.abs() < 1e-12), "momentum {p:?}");
+    }
+
+    #[test]
+    fn the_separate_thermostats_relax_the_translation_and_the_rotations_apart() {
+        // The two thermostats alone (no time steps: no exchange between
+        // translation and rotation) on 27 monomers started at 600 K with
+        // the rotations a hundred times slower: each kinetic energy reaches
+        // its own canonical distribution, 3N - 3 = 78 and 2N = 54 degrees of
+        // freedom. The removed energy is the change of the kinetic energy;
+        // the momentum stays zero. A single thermostat on the sum keeps the
+        // split it found (here the rotations at 1e-4 of their share).
+        let cold = |seed| {
+            let mut store = lattice_gas(3, 600.0, seed);
+            store.scale_rotation(0.01);
+            store
+        };
+        let mut store = cold(12);
+        let mut rng = random(21);
+        let target = 300.0;
+        let (mut translation, mut rotation) = (Vec::new(), Vec::new());
+        for step in 0..60_000 {
+            let before = store.kinetic_energy();
+            let removed = store.svr_step_separate(target, 2.0, 1.0, &mut rng);
+            let after = store.kinetic_energy();
+            assert!((before - removed - after).abs() < 1e-9 * (1.0 + before));
+            if step >= 1000 {
+                translation.push(store.translational_kinetic_energy());
+                rotation.push(store.rotational_kinetic_energy());
+            }
+        }
+        for (samples, nf) in [(&translation, 78.0), (&rotation, 54.0)] {
+            let m = mean(samples);
+            let var = samples.iter().map(|k| (k - m).powi(2)).sum::<f64>() / samples.len() as f64;
+            let (mean_ref, var_ref) = (0.5 * nf * target, 0.5 * nf * target * target);
+            assert!((m / mean_ref - 1.0).abs() < 0.01, "mean {m} vs {mean_ref}");
+            assert!(
+                (var / var_ref - 1.0).abs() < 0.08,
+                "variance {var} vs {var_ref}"
+            );
+        }
+        let p = store.total_momentum();
+        assert!(p.iter().all(|x| x.abs() < 1e-12), "momentum {p:?}");
+        let mut store = cold(12);
+        let share = store.rotational_kinetic_energy() / store.kinetic_energy();
+        for _ in 0..1000 {
+            store.svr_step(target, 2.0, 1.0, &mut rng);
+        }
+        let after = store.rotational_kinetic_energy() / store.kinetic_energy();
+        assert!((after / share - 1.0).abs() < 1e-9, "{after} vs {share}");
     }
 
     #[test]

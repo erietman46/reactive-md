@@ -142,6 +142,38 @@ with enough estimated events, consistent and equilibrated. It also
 keeps a lower reference density. Every tolerance is a command-line
 option of dilute.py.
 
+## Stage 2: kinetics and transport
+
+The pilot of the reaction kinetics (2A) and the transport (2B) at
+T* = 1, rho* = 0.01 and 0.005, all five barriers, dt = 0.428 fs. The
+generator and collector are in `runs/patchylj/stage2-kinetics-transport/`
+(its README has the audit, every series, the checks and the adaptive
+extension); the results go to `stage2/RESULTS.md` (status: prepared, not
+run). Rounds:
+
+1. **s2-a** (2 h): `stage2-states` (independent MC configurations at
+   T* = 1, the stage 1 protocol) and `stage2-starts` (MC at T* = 0.9 and
+   1.15 for the relaxation runs).
+2. **s2-b** (24 h), after s2-a: `stage2-md` (N = 1024, SVR preparation
+   with a separate rotation thermostat, then NVE; per replica B = 1.5:
+   4 x 5 ns, B = 3: 4 x 10 ns, B = 5: 4 x 25 ns, B = 7 and 10:
+   8 x 25 ns), `stage2-size` (N = 256 and 4096) and `stage2-relax` (NVT
+   relaxation from off-equilibrium compositions, B = 1.5 and 3). Then
+   `collect-s2`. About 270 core-hours by the cost model, ~110 measured.
+
+The local checks found the dilute gas in the low-pressure regime: almost
+every barrier crossing is a transient that leaves again within ps, and a
+stabilized dimer lives about 3 ns at B = 1.5. The analysis therefore
+counts reactions (transients shorter than t_c = 100 ps dropped), and the
+durations follow the reactions (`stage2/RESULTS.md`, section 3).
+3. **s2-ext** (only on request): new independent replicas of the points
+   the collector flags, in new campaigns with a suffix, e.g.
+   `S2_EXT="--only B=10,rho=0.01 --suffix ext1 --seed-offset 100" ./full.sh submit-s2-ext`.
+   The collector pools them with the pilot.
+
+Stage 3 is not generated until stage 2 has enough events and converged
+transport.
+
 ## Run
 
 On DelftBlue or HAL, from `runs/patchylj-k5` (after `git pull` and
@@ -154,6 +186,8 @@ On DelftBlue or HAL, from `runs/patchylj-k5` (after `git pull` and
 ./full.sh submit-pilot  # optional: the stage 1 pilot alone
 ./full.sh submit-dilute # the dilute screening (dilute-a, then dilute-b)
 ./full.sh collect-dilute
+./full.sh submit-s2     # stage 2 pilot (s2-a, then s2-b)
+./full.sh collect-s2
 ```
 
 Round a is about 18 core-hours (one 24-core job, about an hour on
@@ -167,4 +201,7 @@ The results go here:
 - `stage1/RESULTS.md` and `stage1/screening_database.json`;
 - the pilot: `stage1-pilot/RESULTS.md` and `stage1-pilot/screening_database-pilot.json`;
 - the dilute screening: `stage1-dilute/RESULTS.md`, `stage1-dilute/dilute_database.json` and
-  `stage1-dilute/plots/`.
+  `stage1-dilute/plots/`;
+- stage 2: `stage2/RESULTS.md`, `stage2/kinetics_database.json`,
+  `stage2/kinetics.csv`, `stage2/transport.csv`,
+  `stage2/stage3_recommendation.json` and `stage2/plots/`.

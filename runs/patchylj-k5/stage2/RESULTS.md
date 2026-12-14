@@ -221,6 +221,44 @@ _Not collected yet: run `./full.sh submit-s2` on the cluster, then `./full.sh co
 
 ## 6. Stage 3 recommendation and cost
 
-Written from the collected pilot (the `stage3_recommendation.json` next
-to this file and the "Stage 3" section of the block above). Not yet
-available.
+The recommendation proper comes from the collected pilot (the "Stage 3"
+table of the block above and `stage3_recommendation.json`). Until then,
+this is a **provisional projection, not a result**. It takes the local
+B = 1.5 rate (k_d ≈ 0.3 per ns, 12 reactions per ns at N = 1024,
+rho* = 0.01) and the low-pressure scaling over the dissociation barriers
+(`make_inputs.TAU_R_NS`, uncertain by a factor of about 3 for B ≥ 5),
+with k_d ∝ rho and a quarter of the reactions at rho* = 0.005.
+
+| B | rho* | reactions per ns (est.) | k_d target | total ns | replicas x ns | core-h (measured speed) | core-h (cost model) |
+|---|---|---|---|---|---|---|---|
+| 1.5 | 0.01 | 12 | 2 % | 200 | 8 x 25 | 13 | 33 |
+| 1.5 | 0.005 | 3 | 2 % | 800 | 16 x 50 | 54 | 133 |
+| 3 | 0.01 | 3.7 | 2 % | 640 | 16 x 40 | 43 | 106 |
+| 3 | 0.005 | 0.9 | 5 % | 480 | 16 x 30 | 32 | 80 |
+| 5 | 0.01 | 0.7 | 5 % | 560 | 16 x 35 | 37 | 93 |
+| 5 | 0.005 | 0.18 | 5 % | 2200 | 32 x 70 | 150 | 370 |
+| 7 | 0.01 | 0.12 | 10 % | 830 | 32 x 25 | 56 | 140 |
+| 7 | 0.005 | 0.03 | 10 % | 3300 | 64 x 50 | 220 | 550 |
+| 10 | 0.01 | 0.007 | 20 % (25 reactions) | 3400 | 64 x 50 | 230 | 570 |
+| 10 | 0.005 | 0.002 | 20 % (25 reactions) | 14000 | 128 x 110 | 940 | 2300 |
+
+Total: about 1800 core-h at the measured speed (4400 by the cost model),
+of which B = 10 at rho* = 0.005 is half. Without that point: about
+840 (2100). The transport targets (D 2 %, η and λ 5 %: 1–10 ns in total
+in the local test) are met on the way; the kinetics dominate everything.
+
+What this means before stage 3:
+- B ≤ 5 at both densities and B = 7 at 0.01 are affordable by plain
+  MD with many independent replicas.
+- B = 7 at 0.005 and B = 10 are expensive by brute force. The options,
+  to decide after the pilot:
+  - accept the Poisson bounds at B = 10 (it is effectively a frozen
+    mixture on every transport time scale);
+  - run B = 10 at rho* = 0.01 only;
+  - or measure its rate with a rare-event method on the energy of the
+    bond (the reaction coordinate of the low-pressure regime). That is
+    new code and not part of stage 2.
+- N = 1024 is enough for the kinetics. Events scale with N × t, so
+  larger boxes buy nothing; the size series decides for transport.
+
+Stage 3 is not launched until the pilot has replaced this projection.

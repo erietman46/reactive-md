@@ -1267,6 +1267,10 @@
       "description": "The SVR thermostat (Bussi, Donadio and Parrinello).",
       "type": "object",
       "properties": {
+        "SeparateRotation": {
+          "description": "Patchy monomers: one SVR thermostat for the translation of the\ncentres (`3 N - 3` degrees of freedom) and one for the rotations\n(`2 N`), each with the time constant, instead of one for the whole\nkinetic energy. In a dilute gas the rotations exchange energy with\nthe translation only in the rare encounters of facing patches, so\none thermostat on the sum leaves their split as it found it.",
+          "type": "boolean"
+        },
         "TimeConstant": {
           "description": "The time constant `tau` in fs: the relaxation time of the\nkinetic energy towards `ExternalTemperature`. Absent: 100 x\n`TimeStep`.",
           "type": [

@@ -129,8 +129,14 @@ def run_values(run_dir, meta, args):
     return out
 
 
+def label(m):
+    """The model group of a run or row: the constant-K family (K5) or the
+    depth label of the toys (D=4)."""
+    return m.get("family") or f"D={m['D']:g}"
+
+
 def point_key(m):
-    return (m["series"], m["D"], m["B"], round(m["T_star"], 6), m["rho"], m["n"])
+    return (m["series"], label(m), m["B"], round(m["T_star"], 6), m["rho"], m["n"])
 
 
 def mean_err(values):
@@ -158,13 +164,14 @@ def collect(campaigns, args):
     rows = []
     for key, runs in sorted(points.items()):
         meta = meta_of[key]
-        row = {"series": key[0], "D": key[1], "B": key[2], "T_star": key[3], "rho": key[4], "n": key[5],
+        row = {"series": key[0], "group": key[1], "D": meta.get("D"), "family": meta.get("family"), "B": key[2],
+               "T_star": key[3], "rho": key[4], "n": key[5],
                "replicas": len(runs), "model": meta["model"], "spec": meta.get("spec")}
         for name in runs[0]:
             if name.startswith("_"):
                 continue
             row[name], row[name + "_err"] = mean_err([r.get(name) for r in runs])
-        pair = pair_prediction(meta.get("spec") or f"patchy:D={key[1]:g},B={key[2]:g}", key[3])
+        pair = pair_prediction(meta.get("spec") or f"patchy:D={meta['D']:g},B={key[2]:g}", key[3])
         row["K_pair"] = pair.get("K", float("nan"))
         row["K_over_K_pair"] = row["K"] / row["K_pair"] if row["K_pair"] else float("nan")
         row["B2_nb"] = pair.get("B2_nb", float("nan"))
@@ -183,7 +190,7 @@ def flag(rows, args):
     groups = defaultdict(list)
     for r in rows:
         series = "grid" if r["series"] == "minimum" else r["series"]
-        groups[(series, r["D"], r["T_star"], r["rho"], r["n"])].append(r)
+        groups[(series, r["group"], r["T_star"], r["rho"], r["n"])].append(r)
     for group in groups.values():
         ks = [r["K"] for r in group if np.isfinite(r["K"])]
         median = float(np.median(ks)) if ks else float("nan")
@@ -206,11 +213,13 @@ def selection(rows):
     for r in rows:
         if r["series"] in ("distance",):
             continue
-        by[(r["series"], r["D"], r["T_star"], r["n"])][r["rho"]].append(r)
-    for (series, depth, t_star, n), dens in sorted(by.items()):
+        by[(r["series"], r["group"], r["T_star"], r["n"])][r["rho"]].append(r)
+    for (series, group, t_star, n), dens in sorted(by.items()):
         ok = sorted(rho for rho, rs in dens.items() if rs and all(x["suitable"] for x in rs))
-        out[f"{series}/D={depth:g}/T*={t_star:g}/N={n}"] = {
-            "series": series, "D": depth, "T_star": t_star, "n": n, "suitable_densities": ok,
+        first = next(iter(dens.values()))[0]
+        out[f"{series}/{group}/T*={t_star:g}/N={n}"] = {
+            "series": series, "group": group, "D": first.get("D"), "family": first.get("family"), "T_star": t_star,
+            "n": n, "suitable_densities": ok,
             "recommended_density": ok[-1] if ok else None,
             "barriers": sorted({x["B"] for rs in dens.values() for x in rs}),
         }
@@ -233,7 +242,8 @@ def cell(r, name):
 
 
 def report(rows, sel):
-    lines = [results.md_table(COLUMNS, [[cell(r, c) for c in COLUMNS] for r in rows])]
+    cols = [("group" if c == "D" else c) for c in COLUMNS] if any(r.get("family") for r in rows) else COLUMNS
+    lines = [results.md_table(cols, [[cell(r, c) for c in cols] for r in rows])]
     lines.append("")
     lines.append("Densities at which every barrier is suitable (homogeneous, matched, useful):")
     lines.append("")
@@ -252,11 +262,11 @@ def plots(rows, out_dir):
     for series in sorted({r["series"] for r in grid}):
         rs = [r for r in grid if r["series"] == series]
         fig, axes = plt.subplots(1, 3, figsize=(13, 4))
-        for (depth, t_star), group in sorted(_by(rs, ("D", "T_star")).items()):
+        for (grp, t_star), group in sorted(_by(rs, ("group", "T_star")).items()):
             for b, g in sorted(_by(group, ("B",)).items()):
                 g = sorted(g, key=lambda r: r["rho"])
                 rho = [r["rho"] for r in g]
-                lab = f"D={depth:g} B={b[0]:g} T*={t_star:g}"
+                lab = f"{grp} B={b[0]:g} T*={t_star:g}"
                 axes[0].plot(rho, [r["f_d"] for r in g], "o-", label=lab)
                 axes[1].plot(rho, [r["K_over_K_pair"] for r in g], "o-", label=lab)
                 axes[2].plot(rho, [r.get("S_k1", np.nan) for r in g], "o-", label=lab)
@@ -276,9 +286,9 @@ def plots(rows, out_dir):
             ax.set_xlabel("R / sigma")
             ax.set_ylabel("g(R)")
             ax.set_yscale("log")
-            ax.set_title(f"{r['series']} D={r['D']:g} B={r['B']:g} rho*={r['rho']:g} N={r['n']}")
+            ax.set_title(f"{r['series']} {r['group']} B={r['B']:g} rho*={r['rho']:g} N={r['n']}")
             fig.tight_layout()
-            fig.savefig(out_dir / f"g-{r['series']}-D{r['D']:g}-B{r['B']:g}-T{r['T_star']:g}-rho{r['rho']:g}-n{r['n']}.png",
+            fig.savefig(out_dir / f"g-{r['series']}-{tag(r)}-B{r['B']:g}-T{r['T_star']:g}-rho{r['rho']:g}-n{r['n']}.png",
                         dpi=120)
             plt.close(fig)
 
@@ -291,11 +301,16 @@ def _by(rows, keys):
     return out
 
 
+def tag(r):
+    """The group in a file name: K5, or D4 for the toys."""
+    return r["group"].replace("=", "")
+
+
 def write_g(rows, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     for r in rows:
         if "_g" in r:
-            name = f"{r['series']}-D{r['D']:g}-B{r['B']:g}-T{r['T_star']:g}-rho{r['rho']:g}-n{r['n']}.csv"
+            name = f"{r['series']}-{tag(r)}-B{r['B']:g}-T{r['T_star']:g}-rho{r['rho']:g}-n{r['n']}.csv"
             an.write_csv(out_dir / name, ["R_sigma", "g"], list(zip(*r["_g"])))
 
 
@@ -313,6 +328,8 @@ def main():
     ap.add_argument("--s-max", type=float, default=structure.THRESHOLDS["S_k1"])
     ap.add_argument("--dispersion-max", type=float, default=structure.THRESHOLDS["dispersion"])
     ap.add_argument("--drift-max", type=float, default=structure.THRESHOLDS["S_k1_drift"])
+    ap.add_argument("--results-dir", help="where --update-results writes RESULTS.md and the database "
+                                          "(default: next to this script)")
     ap.add_argument("--bond-energy-eps", type=float, default=-3.0,
                     help="the chemical threshold the distance series is judged by (epsilon)")
     args = ap.parse_args()
@@ -340,8 +357,9 @@ def main():
     if args.update_results:
         pilot = first.name.endswith("-pilot")
         name = "screening_database-pilot.json" if pilot else "screening_database.json"
-        (HERE / name).write_text(json.dumps(database, indent=1, default=float) + "\n")
-        results.update(HERE / "RESULTS.md", "screening", text, first)
+        where = Path(args.results_dir) if args.results_dir else HERE
+        (where / name).write_text(json.dumps(database, indent=1, default=float) + "\n")
+        results.update(where / "RESULTS.md", "screening", text, first)
 
 
 if __name__ == "__main__":

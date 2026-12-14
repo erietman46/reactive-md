@@ -173,7 +173,8 @@ docs/molecules.md      patchy monomers: the PatchyLJ model, their MD and MC, the
 docs/cluster-sampling.md  the clusters sampler: every table and its definition
 docs/BUGGS.md          open scientific and statistical-mechanical issues
 scripts/               build-portable.sh and mc-launcher: one binary per x86-64 level and the `mc` that picks it;
-                       patchylj_model.py: the PatchyLJ toys to inputs; pair_integrals.py: their two-body K, B2 and PMF
+                       patchylj_model.py: the PatchyLJ toys to inputs; pair_integrals.py: their two-body K, B2 and PMF;
+                       patchylj_family.py: families of constant K (models/patchy_lj/K5)
 input.schema.json      the JSON Schema of input.json (generated)
 .vscode/settings.json  links input.schema.json to input.json and examples/*.json in the editor
 .cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build

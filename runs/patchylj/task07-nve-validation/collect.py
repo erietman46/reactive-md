@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PatchyLJ task 7: the NVE validation report from the sweep campaign.
 
-    python3 collect.py $RUNS_ROOT/patchylj/task07-sweep [--update-results] [--plots]
+    python3 collect.py $RUNS_ROOT/patchylj/task07-sweep [--update-results] [--plots] [--results FILE]
 
 Per model, system and time step (one run each):
 
@@ -13,7 +13,11 @@ Per model, system and time step (one run each):
 
 A time step passes a system when the run completed, rms e_E <= --rms-tol
 (1e-3), |drift| <= --drift-tol (1e-3 per ns), |P| / sqrt(N m kT) <= 1e-8 and
-the orientation residual <= 1e-8. The justified step of a model is the
+the orientation residual <= 1e-8. The drift comes with its standard error
+from 20 block means (the slope through them): a drift larger than three
+errors and than the detrended rms over the run is "secular", any other
+"bounded" (energy oscillations about a constant mean, which a short run
+can mistake for a drift). The justified step of a model is the
 largest dt that passes every system, with the convergence order of rms e_E
 from its halvings (2 for the velocity-Verlet step of the centres and its
 rotational twin). Writes
@@ -53,9 +57,14 @@ def one(run_dir, meta, args):
     k = s["kinetic_energy_per_particle_box1_K"][ok] / EPSILON_K
     u = s["potential_energy_per_particle_box1_K"][ok] / EPSILON_K
     err = e - e[0]
-    slope, _ = a.linear_fit(t, err, t[0], t[-1])
+    slope, intercept = a.linear_fit(t, err, t[0], t[-1])
+    slope_err = block_slope_error(t, err)
+    detrended = float(np.sqrt(np.mean((err - (intercept + slope * t)) ** 2)))
+    secular = bool(abs(slope) > 3.0 * slope_err and abs(slope) * (t[-1] - t[0]) > detrended)
     row.update(max_err=float(np.max(np.abs(err))), rms_err=float(np.sqrt(np.mean(err ** 2))),
-               drift_per_ns=slope * 1e6, t=t, err=err, kinetic=k, potential=u, total=e)
+               drift_per_ns=slope * 1e6, drift_err_per_ns=slope_err * 1e6, detrended_rms=detrended,
+               drift_kind="secular" if secular else "bounded",
+               t=t, err=err, kinetic=k, potential=u, total=e)
     c = a.table(run_dir / "conservation.production.csv")
     if c is not None and len(c["time_fs"]):
         n = max(int(meta["n"]), 2)
@@ -72,6 +81,19 @@ def one(run_dir, meta, args):
     return row
 
 
+def block_slope_error(t, y, blocks=20):
+    """The standard error of the slope of y(t) from the slope through
+    `blocks` block means (oscillations shorter than a block average out)."""
+    n = len(t) // blocks
+    if n < 2:
+        return float("nan")
+    tb = np.array([t[i * n:(i + 1) * n].mean() for i in range(blocks)])
+    yb = np.array([y[i * n:(i + 1) * n].mean() for i in range(blocks)])
+    p = np.polyfit(tb, yb, 1)
+    res = yb - np.polyval(p, tb)
+    return float(np.sqrt(np.sum(res ** 2) / (blocks - 2) / np.sum((tb - tb.mean()) ** 2)))
+
+
 def passes(row, args):
     return (row["status"] == "completed" and row.get("rms_err", math.inf) <= args.rms_tol
             and abs(row.get("drift_per_ns", math.inf)) <= args.drift_tol
@@ -86,6 +108,7 @@ def main():
     ap.add_argument("--drift-tol", type=float, default=1e-3)
     ap.add_argument("--update-results", action="store_true")
     ap.add_argument("--plots", action="store_true")
+    ap.add_argument("--results", help="the RESULTS.md to update (default the one next to this script)")
     args = ap.parse_args()
     camp = Path(args.campaign)
     m = a.manifest(camp)
@@ -93,12 +116,13 @@ def main():
     for run, meta in m["runs"].items():
         rows[run] = (meta, one(camp / run, meta, args))
 
-    header = ["model", "system", "dt_star", "dt_fs", "status", "max_abs_eE", "rms_eE", "drift_eE_per_ns",
-              "max_P_rel", "max_dL_rel", "orientation_res", "pass"]
+    header = ["model", "system", "dt_star", "dt_fs", "duration_ps", "status", "max_abs_eE", "rms_eE",
+              "drift_eE_per_ns", "drift_err_per_ns", "drift_kind", "max_P_rel", "max_dL_rel", "orientation_res", "pass"]
     table = []
     for run, (meta, r) in rows.items():
-        table.append([meta["model"], meta["system"], meta["dt_star"], meta["dt_fs"], r["status"],
-                      r.get("max_err"), r.get("rms_err"), r.get("drift_per_ns"), r.get("max_momentum"),
+        table.append([meta["model"], meta["system"], meta["dt_star"], meta["dt_fs"], meta.get("duration_ps"), r["status"],
+                      r.get("max_err"), r.get("rms_err"), r.get("drift_per_ns"), r.get("drift_err_per_ns"),
+                      r.get("drift_kind", "-"), r.get("max_momentum"),
                       r.get("max_dL") if meta["system"] in ("free", "pair", "dimer", "encounter") else None,
                       r.get("orientation"), "yes" if passes(r, args) else "no"])
     a.write_csv(camp / "task07_sweep.csv", header, table)
@@ -134,7 +158,7 @@ def main():
     if args.plots:
         plot(camp, rows, steps)
     if args.update_results:
-        md = HERE / "RESULTS.md"
+        md = Path(args.results) if args.results else HERE / "RESULTS.md"
         results.update(md, "timesteps", results.md_table(
             ["model", "justified dt*", "dt (fs)", "convergence order of rms e_E", "passing dt*"], steps), camp)
         results.update(md, "sweep", results.md_table(header, table), camp)

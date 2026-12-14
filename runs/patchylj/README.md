@@ -54,8 +54,15 @@ target of each depth D. For D = 4, B = 3: ln K = 16.65, K = 1.7 × 10⁷ σ³
 That is a property of the table, not of the code. The Rust kernel and
 `pair_integrals.py` both reproduce the table K: |Δ ln K| ≤ 2 × 10⁻⁴ for
 all 190 toys with the plain LJ core, and ≈ −8 % with the shifted-force
-tail of the runs. For a smaller K, solve the table again
-(`patchy_K_barrier.html`) for the target K.
+tail of the runs. Stage 1 confirmed it (f_d = 0.998 at every density).
+The table's K came from the anchored-site model (its `KA_lnK`), whose
+bonded wells were 18 to 25 kT deep, hence eps_b = 24 ... 31 eps.
+
+The constant-K family **K = 5 sigma³** (`models/patchy_lj/K5`,
+`scripts/patchylj_family.py`, its REPORT.md) replaces these targets for
+the barrier study: the same geometry and core, eps_b ≈ 10 eps, the
+barriers 1.5, 3, 5, 7 and 10 kT at the same K. Its campaigns are in
+`runs/patchylj-k5/`. The toys and their results here stay as they are.
 
 ## Run on HAL (or DelftBlue)
 

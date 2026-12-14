@@ -118,7 +118,7 @@ theorem, virial expansion, ideal-gas limits, energy conservation). See
 | `tests/`, `benches/` | end-to-end and memory tests; criterion benchmarks |
 | `examples/` | example inputs |
 | `runs/` | the cluster campaigns (DelftBlue, HAL): `runs/patchylj/` (task 7 and stage 1) ([runs/README.md](runs/README.md)) |
-| `models/`, `scripts/patchylj_model.py`, `scripts/pair_integrals.py` | the toy table (`models/patchy_lj`), the script that turns a model into an input, and its two-body integrals |
+| `models/`, `scripts/patchylj_model.py`, `scripts/pair_integrals.py`, `scripts/patchylj_family.py` | the toy table (`models/patchy_lj`), the script that turns a model into an input, its two-body integrals, and the families of constant K (`models/patchy_lj/K5`) |
 | `fits/` | the fits of the retired Anchor model (kept for the record) |
 | `docs/` | the detailed documentation |
 | `scripts/` | the portable build for clusters with mixed CPUs |

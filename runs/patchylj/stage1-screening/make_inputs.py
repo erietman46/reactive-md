@@ -34,6 +34,8 @@ to 1 at every density of the grid (see README.md).
     python3 make_inputs.py --pilot                 # grid only, N = 128, a tenth of the cycles
     python3 make_inputs.py                         # grid
     python3 make_inputs.py --series size distance minimum
+    python3 make_inputs.py --family 5 --barriers 1.5 3 5 7 10 --densities 0.1 0.2 0.4 0.6 --pilot \
+        --root $RUNS_ROOT/patchylj-k5          # the constant-K family (runs/patchylj-k5)
     python3 collect.py $RUNS_ROOT/patchylj/stage1-grid [$RUNS_ROOT/patchylj/stage1-size ...] --update-results
 """
 
@@ -85,16 +87,18 @@ def series_points(series, args):
     reps = args.replicas or (1 if pilot or series != "grid" else 2)
     barriers = args.minimum_barriers if series == "minimum" else args.barriers
     out = []
-    for depth in args.depths:
-        for barrier in barriers:
-            base = screening_model(f"patchy:D={depth:g},B={barrier:g}")
-            variants = [(base, f) for f in args.tfactors]
-            for model, t_star in variants:
-                size = c.pilot_n(args.size_n, pilot) if series == "size" else n
-                kelvin = round(t_star * c.EPSILON_K, 4)
-                for rho in args.densities:
-                    for s in range(1, reps + 1):
-                        out.append((model, size, rho, kelvin, s, t_star, depth, barrier))
+    if args.family is not None:  # the members of a constant-K family: no depth label
+        specs = [(None, b, f"patchy:K={args.family:g},B={b:g}") for b in barriers]
+    else:
+        specs = [(d, b, f"patchy:D={d:g},B={b:g}") for d in args.depths for b in barriers]
+    for depth, barrier, spec in specs:
+        model = screening_model(spec)
+        for t_star in args.tfactors:
+            size = c.pilot_n(args.size_n, pilot) if series == "size" else n
+            kelvin = round(t_star * c.EPSILON_K, 4)
+            for rho in args.densities:
+                for s in range(1, reps + 1):
+                    out.append((model, size, rho, kelvin, s, t_star, depth, barrier))
     return out
 
 
@@ -102,8 +106,9 @@ def make(series, args):
     camp = c.Campaign(c.campaign_name(f"stage1-{series}", args), args.root, args.test)
     for model, n, rho, kelvin, seed, t_star, depth, barrier in series_points(series, args):
         inp, hours, extra = run_input(model, n, rho, kelvin, seed, args, chemical=series != "distance")
-        spec = model.get("spec") or f"patchy:D={depth:g},B={barrier:g}"
-        meta = {**c.model_meta(model), "spec": spec, "series": series, "rho": rho, "n": n,
+        spec = model.get("spec") or (f"patchy:D={depth:g},B={barrier:g}" if depth is not None
+                                     else f"patchy:K={model['K_target']:g},B={barrier:g}")
+        meta = {**c.model_meta(model), "spec": spec, "family": model.get("family"), "series": series, "rho": rho, "n": n,
                 "seed": seed, "method": "mc",
                 "temperature_K": kelvin, "T_star": t_star, "D": depth, "B": barrier, **extra}
         camp.add(f"{model['name']}/rho{rho:g}/n{n}/T{t_star:g}/s{seed}", inp, meta, hours)
@@ -114,6 +119,8 @@ def main():
     ap = c.parser(__doc__, [])
     ap.add_argument("--series", nargs="+", default=["grid"], choices=SERIES)
     ap.add_argument("--depths", type=float, nargs="+", default=[4.0, 6.0])
+    ap.add_argument("--family", type=float, metavar="K",
+                    help="the members of the constant-K family K (sigma^3) at --barriers instead of the toys of --depths")
     ap.add_argument("--barriers", type=float, nargs="+", default=[3.0, 4.0, 5.0, 6.0, 7.0, 10.0])
     ap.add_argument("--minimum-barriers", type=float, nargs="+", default=[2.0])
     ap.add_argument("--densities", type=float, nargs="+",

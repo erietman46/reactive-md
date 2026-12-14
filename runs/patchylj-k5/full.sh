@@ -1,0 +1,191 @@
+#!/bin/bash
+# The constant-K PatchyLJ family K = 5 sigma^3 (models/patchy_lj/K5):
+# task 7 (the NVE validation and the time step, isolated dimers 200 ps)
+# and the stage 1 pilot (Monte Carlo at rho* = 0.1, 0.2, 0.4, 0.6), in
+# two rounds, on DelftBlue or HAL (../config.sh), with the generators and
+# collectors of runs/patchylj/. From runs/patchylj-k5/ on the login node:
+#
+#     ./full.sh submit     # both rounds as two jobs (../patchylj/full.slurm), b after a
+#     ./full.sh status     # completed runs per campaign, the queue
+#     ./full.sh collect    # collect both again
+#
+# or by hand: ./full.sh a, ./full.sh b, then submit.sh each campaign.
+# LOCAL=JOBS ./full.sh local runs both rounds here, JOBS at a time
+# (run_local.sh), then collects.
+#
+# Every campaign goes to $RUNS_ROOT/patchylj-k5: the campaigns and the
+# results of the old toys (runs/patchylj, $RUNS_ROOT/patchylj) stay as
+# they are. The results go to runs/patchylj-k5/task07/RESULTS.md and
+# runs/patchylj-k5/stage1-pilot/ (RESULTS.md, screening_database-pilot.json).
+#
+# Round a (no prerequisites):
+#   task07-prepare      the SVR start states of the task 7 fluids, every member
+#   stage1-grid-pilot   the 5 members x rho* = 0.1, 0.2, 0.4, 0.6, N = 128,
+#                       2 replicas, T* = 1 (40 runs)
+# Round b (needs round a):
+#   task07-sweep        6 time steps x 6 systems x 5 members: the pairs 20 ps,
+#                       the isolated dimer 200 ps, the fluids 100 ps
+#
+# SUBMIT=echo ./full.sh a   prints the submissions instead of sending them.
+# QUEUE=FILE ./full.sh a    appends the campaign directories to FILE.
+# EXTRA="--test" adds flags to every generator (tiny runs, a check of the inputs).
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here"
+source ../config.sh
+SUBMIT=${SUBMIT:-$here/../submit.sh}
+read -r -a extra <<< "${EXTRA:-}"
+ROOT="$RUNS_ROOT/patchylj-k5"
+GEN="$here/../patchylj"
+
+MODELS=(patchy:K=5,B=1.5 patchy:K=5,B=3 patchy:K=5,B=5 patchy:K=5,B=7 patchy:K=5,B=10)
+STAGE1_ARGS=(--family 5 --barriers 1.5 3 5 7 10 --densities 0.1 0.2 0.4 0.6 --pilot --replicas 2)
+CAMPAIGNS=(task07-prepare task07-sweep stage1-grid-pilot)
+
+failed=()
+
+sb() {
+    local cores=$1 hours=$2
+    shift 2
+    if [ "$cores" -gt "$FULL_CORES" ]; then cores=$FULL_CORES; fi
+    if [ "$CLUSTER" = hal ]; then hours=$((hours * 3)); fi
+    if [ "$hours" -gt "$MAX_JOB_HOURS" ]; then hours=$MAX_JOB_HOURS; fi
+    local common
+    mapfile -t common < <(slurm_common)
+    sbatch --parsable "${common[@]}" --partition="$FULL_PARTITION" --cpus-per-task="$cores" \
+        --time="$(printf '%02d:00:00' "$hours")" "$@"
+}
+
+# gen DIR CAMPAIGN... -- ARGS: the generator of runs/patchylj/DIR with ARGS
+# (campaigns under $ROOT), then submit.sh (or the QUEUE file) per CAMPAIGN.
+gen() {
+    local dir=$1; shift
+    local camps=()
+    while [ "$1" != "--" ]; do camps+=("$1"); shift; done
+    shift
+    echo "== $dir: make_inputs.py $* --root $ROOT ${extra[*]}"
+    if ! (cd "$GEN/$dir" && python3 make_inputs.py "$@" --root "$ROOT" "${extra[@]}"); then
+        failed+=("$dir $*")
+        return
+    fi
+    for camp in "${camps[@]}"; do
+        if [ -n "${QUEUE:-}" ]; then
+            echo "$ROOT/$camp" >> "$QUEUE"
+        else
+            "$SUBMIT" "$ROOT/$camp" || failed+=("submit $camp")
+        fi
+    done
+}
+
+round_a() {
+    gen task07-nve-validation task07-prepare -- prepare --models "${MODELS[@]}"
+    gen stage1-screening stage1-grid-pilot -- "${STAGE1_ARGS[@]}"
+}
+
+round_b() {
+    gen task07-nve-validation task07-sweep -- sweep --models "${MODELS[@]}" --durations dimer=200
+}
+
+logs="$ROOT/collect-full"
+collect_one() {
+    local name=$1 dir=$2
+    shift 2
+    mkdir -p "$logs"
+    echo "== $name: collect.py $*"
+    if (cd "$GEN/$dir" && python3 collect.py "$@" > "$logs/$name.log" 2>&1); then
+        echo "   ok: $logs/$name.log"
+    else
+        tail -5 "$logs/$name.log" | sed 's/^/   /'
+        failed+=("$name (see $logs/$name.log)")
+    fi
+}
+
+collect_stage1() {
+    if [ ! -f "$ROOT/stage1-grid-pilot/manifest.json" ]; then echo "== stage1: no pilot under $ROOT"; return; fi
+    collect_one stage1 stage1-screening "$ROOT/stage1-grid-pilot" --update-results --plots \
+        --results-dir "$here/stage1-pilot"
+}
+
+collect_b() {
+    if [ ! -f "$ROOT/task07-sweep/manifest.json" ]; then echo "== task07: no sweep under $ROOT"; return; fi
+    collect_one task07 task07-nve-validation "$ROOT/task07-sweep" --update-results --plots \
+        --results "$here/task07/RESULTS.md"
+    echo
+    echo "Results: runs/patchylj-k5/task07/RESULTS.md and runs/patchylj-k5/stage1-pilot/"
+}
+
+collect() {
+    collect_stage1
+    collect_b
+}
+
+status() {
+    printf "%-36s %9s %7s\n" campaign completed failed
+    for name in "${CAMPAIGNS[@]}"; do
+        local camp="$ROOT/$name"
+        [ -f "$camp/tasks.txt" ] || continue
+        local n done=0 bad=0
+        n=$(grep -c . "$camp/tasks.txt")
+        while read -r run; do
+            if grep -qs "status *: completed" "$camp/$run/stdout.txt"; then
+                done=$((done + 1))
+            elif [ -s "$camp/$run/stderr.txt" ]; then
+                bad=$((bad + 1))
+            fi
+        done < "$camp/tasks.txt"
+        printf "%-36s %4d/%-4d %7d\n" "$name" "$done" "$n" "$bad"
+    done
+    if command -v squeue > /dev/null; then
+        echo
+        squeue --me --format="%.18i %.12j %.8T %.10M %.10l %R"
+    fi
+}
+
+# Both rounds as two jobs of ../patchylj/full.slurm (it runs ./full.sh of
+# the submit directory, this one), b starting when a has ended. Round a:
+# about 1 core-hour; round b: about 3 core-hours, the longest run (256
+# monomers at dt* = 1.25e-4, 100 ps) about 0.5 h.
+submit() {
+    local a b
+    a=$(sb "$FULL_CORES" 2 --job-name=k5-a ../patchylj/full.slurm a) || exit 1
+    b=$(sb "$FULL_CORES" 3 --job-name=k5-b --dependency=afterany:"$a" ../patchylj/full.slurm b) || exit 1
+    echo "round a: job $a ($FULL_CORES cores of $FULL_PARTITION, $CLUSTER)"
+    echo "round b: job $b ($FULL_CORES cores), starts when $a has ended"
+    echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
+}
+
+# Both rounds here, LOCAL (default 4) runs at a time.
+local_run() {
+    local jobs=${LOCAL:-4}
+    if [ ! -x "$MC_BIN" ]; then
+        echo "full.sh local: no binary $MC_BIN (MC_BIN=... or ../setup.sh)" >&2
+        exit 1
+    fi
+    SUBMIT=true round_a
+    for camp in task07-prepare stage1-grid-pilot; do
+        ../run_local.sh "$MC_BIN" "$jobs" "$ROOT/$camp" || failed+=("local $camp")
+    done
+    collect_stage1
+    SUBMIT=true round_b
+    ../run_local.sh "$MC_BIN" "$jobs" "$ROOT/task07-sweep" || failed+=("local task07-sweep")
+    collect_b
+}
+
+case ${1:-} in
+    a) round_a ;;
+    b) round_b ;;
+    submit) submit; exit 0 ;;
+    status) status; exit 0 ;;
+    collect) collect ;;
+    collect-stage1) collect_stage1 ;;
+    collect-b) collect_b ;;
+    local) local_run ;;
+    *) echo "usage: $0 submit | a | b | status | collect | collect-stage1 | collect-b | local" >&2
+       exit 2 ;;
+esac
+if [ ${#failed[@]} -gt 0 ]; then
+    echo
+    echo "full.sh: these steps failed (see the messages above):"
+    printf '  %s\n' "${failed[@]}"
+    exit 1
+fi

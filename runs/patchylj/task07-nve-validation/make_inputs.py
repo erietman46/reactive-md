@@ -34,6 +34,10 @@ narrowest bond switch, w_b = 0.048 sigma, and the highest barrier) and
 D = 1, B = 10.
 
     python3 make_inputs.py prepare [--models ...] [--pilot | --test]
+    python3 make_inputs.py sweep --durations dimer=200      # a system's duration in ps
+
+--root puts the campaigns elsewhere (default RUNS_ROOT/patchylj; the
+constant-K family: RUNS_ROOT/patchylj-k5, runs/patchylj-k5/full.sh).
     ../../submit.sh $RUNS_ROOT/patchylj/task07-prepare          # wait for it, then:
     python3 make_inputs.py sweep [--models ...] [--pilot | --test]
     ../../submit.sh $RUNS_ROOT/patchylj/task07-sweep
@@ -88,8 +92,8 @@ def sweep(args):
         temperature = c.temperature_k(model)
         for dt_star in args.dt_star:
             dt = round(dt_star * c.tau_fs(), 6)
-            runs = [(s, 2, None, ps) for s, ps in PAIRS.items()]
-            runs += [(s, c.pilot_n(n, args.pilot), rho, ps) for s, (n, rho, ps) in FLUIDS.items()]
+            runs = [(s, 2, None, args.durations.get(s, ps)) for s, ps in PAIRS.items()]
+            runs += [(s, c.pilot_n(n, args.pilot), rho, args.durations.get(s, ps)) for s, (n, rho, ps) in FLUIDS.items()]
             for system, n, rho, ps in runs:
                 if args.test:
                     ps = ps / 100
@@ -134,7 +138,16 @@ def main():
     ap = c.parser(__doc__, MODELS)
     ap.add_argument("stage", choices=["prepare", "sweep"])
     ap.add_argument("--dt-star", type=float, nargs="+", default=DT_STAR)
+    ap.add_argument("--durations", nargs="+", default=[], metavar="SYSTEM=PS",
+                    help="the duration of a system in ps (default: 20 for the pairs, 100 for the fluids)")
     args = ap.parse_args()
+    try:
+        args.durations = {k: float(v) for k, v in (item.split("=") for item in args.durations)}
+    except ValueError:
+        sys.exit("--durations: SYSTEM=PS, e.g. dimer=200")
+    unknown = set(args.durations) - set(PAIRS) - set(FLUIDS)
+    if unknown:
+        sys.exit(f"--durations: unknown systems {sorted(unknown)}")
     args.root = args.root or str(c.family_root(FAMILY))
     prepare(args) if args.stage == "prepare" else sweep(args)
 

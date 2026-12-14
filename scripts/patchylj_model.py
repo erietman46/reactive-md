@@ -24,7 +24,16 @@ A model is given as one of
 
     patchy:D=4,B=3             a toy of the table (D = 1, 1.5, ... 10; B = 1, 2, ... 10),
     patchy-D4-B3               its name
+    patchy:K=5,B=3             a member of a constant-K family (models/patchy_lj/K5,
+                               scripts/patchylj_family.py): K = 5 sigma^3, the barrier
+                               B = 1.5, 3, 5, 7, 10 kT
+    patchy-K5-B3               its name
     path/to/model.json         a model file this script wrote (`save`)
+
+The families of constant K keep the geometry of the toys (r_b, theta_max,
+dtheta) and solve eps_b and w_b of every member for the target K and
+barrier with the potential as simulated (shifted-force core); their inputs
+give the parameters explicitly (no PatchModel).
 
 The table was solved so that each toy has the target association
 constant K of its depth label D (models/patchy_lj/patchy_K_barrier.html)
@@ -43,7 +52,7 @@ only, no effect on the equilibrium).
 
 Commands:
 
-    list   [--D 4] [--B 3]                       the toy table
+    list   [--D 4] [--B 3] [--family 5]          the toy table (or the family K = 5)
     show   MODEL                                  parameters, the facing extrema, tau
     save   MODEL OUT.json                         the model file (input blocks included)
     input  MODEL OUT.json [options]               a ready input of the model
@@ -84,7 +93,7 @@ PREFIX = "patchy:"
 def is_spec(spec):
     """Whether `spec` names a PatchyLJ model of this script."""
     s = str(spec).strip()
-    return s.startswith(PREFIX) or s.startswith("patchy-D")
+    return s.startswith(PREFIX) or s.startswith("patchy-D") or s.startswith("patchy-K")
 
 
 # --- the table ---
@@ -162,6 +171,63 @@ def model_dict(row, temperature=EPSILON_K, name=None):
     return m
 
 
+# --- the families of constant K (scripts/patchylj_family.py) ---
+
+
+def family_table(k):
+    """The table of the constant-K family K (sigma^3)."""
+    return MODELS / f"K{k:g}" / f"patchyLJ_K{k:g}_family.csv"
+
+
+def family_rows(k):
+    path = family_table(k)
+    if not path.exists():
+        raise SystemExit(f"no PatchyLJ family K = {k:g}: {path} is missing (scripts/patchylj_family.py solve --K {k:g})")
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            yield {key: (float(v) if v not in ("", None) else float("nan")) for key, v in row.items()}
+
+
+def family_name(k, barrier):
+    return f"patchy-K{k:g}-B{barrier:g}"
+
+
+def family_dict(row, temperature=EPSILON_K):
+    k, b = row["K_target"], row["B"]
+    m = {
+        "name": family_name(k, b),
+        "kind": "patchy",
+        "potential": "PatchyLJ",
+        "source": f"PatchyLJ family K = {k:g} sigma^3, barrier B = {b:g} kT (models/patchy_lj/K{k:g})",
+        "patch_model": None,
+        "family": f"K{k:g}",
+        "K_target": k,
+        "D": None,
+        "B": b,
+        "bond_cutoff_sigma": row["r_top"],
+        "temperature_K": float(temperature),
+        "T_star": float(temperature) / EPSILON_K,
+        "patch": {"eps_b": row["eps_b"], "w_b": row["w_b"], "r_b": row["r_b"],
+                  "theta_max_deg": row["theta_max_deg"], "dtheta_deg": row["dtheta_deg"]},
+        "observables": {
+            "K": row["K"], "lnK": row["lnK"], "dW_kT": row["dW"], "K_chem": row["K_chem"], "K_plain": row["K_plain"],
+            "D_pmf": -row["w1"], "B_pmf": row["dW"], "Rb_pmf": row["r1"], "Rh_pmf": row["r_top"],
+            "W_top_kT": row["w_top"], "break_barrier_kT": row["break_barrier"],
+        },
+    }
+    low, top = extrema(m)
+    m["axis_minimum"] = list(low)
+    m["axis_maximum"] = list(top) if top else None
+    return m
+
+
+def family_member(k, barrier):
+    for row in family_rows(k):
+        if math.isclose(row["B"], barrier):
+            return family_dict(row)
+    raise SystemExit(f"no member B = {barrier:g} in the PatchyLJ family K = {k:g} ({family_table(k)})")
+
+
 def toy(depth, barrier):
     for row in rows():
         if row["D"] == depth and row["B"] == barrier:
@@ -175,12 +241,18 @@ def load(spec):
     if body.startswith("D="):
         want = dict(item.strip().split("=") for item in body.split(","))
         return toy(float(want["D"]), float(want["B"]))
+    if body.startswith("K="):
+        want = dict(item.strip().split("=") for item in body.split(","))
+        return family_member(float(want["K"]), float(want["B"]))
     if body.startswith("patchy-D"):
         depth, barrier = body[8:].split("-B")
         return toy(float(depth), float(barrier))
+    if body.startswith("patchy-K"):
+        k, barrier = body[8:].split("-B")
+        return family_member(float(k), float(barrier))
     if Path(spec).exists():
         return json.loads(Path(spec).read_text())
-    raise SystemExit(f"unknown PatchyLJ model {spec!r}: patchy:D=<D>,B=<B> or a model file")
+    raise SystemExit(f"unknown PatchyLJ model {spec!r}: patchy:D=<D>,B=<B>, patchy:K=<K>,B=<B> or a model file")
 
 
 def all_toys():
@@ -376,6 +448,7 @@ def main(argv=None):
     ls = sub.add_parser("list")
     ls.add_argument("--D", type=float)
     ls.add_argument("--B", type=float)
+    ls.add_argument("--family", type=float, metavar="K", help="list the constant-K family K instead of the toys")
     sh = sub.add_parser("show")
     sh.add_argument("model")
     sv = sub.add_parser("save")
@@ -402,7 +475,12 @@ def main(argv=None):
     ip.add_argument("--restart")
     ip.add_argument("--pilot", action="store_true", help="a small, short run: " + json.dumps(PILOT))
     a = ap.parse_args(argv)
-    if a.command == "list":
+    if a.command == "list" and a.family is not None:
+        print(f"{'model':18s} {'K (sigma^3)':>12s} {'dW (kT)':>8s} {'eps_b':>8s} {'w_b':>7s} {'r_top':>7s} {'W_1 (kT)':>8s}")
+        for row in family_rows(a.family):
+            print(f"{family_name(a.family, row['B']):18s} {row['K']:12.4g} {row['dW']:8.3f} {row['eps_b']:8.4f} "
+                  f"{row['w_b']:7.4f} {row['r_top']:7.4f} {row['w1']:8.3f}")
+    elif a.command == "list":
         print(f"{'model':18s} {'K (sigma^3)':>12s} {'dW (kT)':>8s} {'eps_b':>8s} {'w_b':>7s} {'r_top':>7s}")
         for row in rows():
             if (a.D is not None and row["D"] != a.D) or (a.B is not None and row["B"] != a.B):

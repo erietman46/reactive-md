@@ -220,6 +220,28 @@ about 8 %. The $K$ of the table is large ($1.7\times10^7\,\sigma^3$ at
 $D = 4$), so the dimer fraction is close to 1 at the densities of stage 1
 ([runs/patchylj](../runs/patchylj/README.md)).
 
+**Families of constant $K$.** `scripts/patchylj_family.py` solves
+$\epsilon_b$ and $w_b$ of every member of a family for a target $K$ and
+a set of barriers, at the geometry of the toys ($r_b$, $\theta_{max}$,
+$\Delta\theta$) and with the core as simulated (shifted force). It writes
+the table, the diagnostics (well, widths, forces and torques, trimer
+suppression), plots and a report to `models/patchy_lj/K<K>`, and never
+overwrites an existing family:
+
+```bash
+python3 scripts/patchylj_family.py verify            # the old K checked from scratch
+python3 scripts/patchylj_family.py solve --K 5 --barriers 1.5 3 5 7 10
+python3 scripts/patchylj_model.py list --family 5
+python3 scripts/patchylj_model.py input patchy:K=5,B=5 md.json
+```
+
+A member is `patchy:K=5,B=5` (or `patchy-K5-B5`); its inputs give the
+parameters explicitly (`BondEpsilon`, `BondWidth`, ..., `BondCutoff` =
+$r_{top}$) instead of a `PatchModel`. The family $K = 5\,\sigma^3$
+([models/patchy_lj/K5](../models/patchy_lj/K5/REPORT.md),
+[runs/patchylj-k5](../runs/patchylj-k5/README.md)) has
+$\epsilon_b \approx 10\,\epsilon$ and barriers of 1.5 to 10 $k_BT$.
+
 ## Molecular dynamics
 
 The force pass runs over a half Verlet list of the centres with the

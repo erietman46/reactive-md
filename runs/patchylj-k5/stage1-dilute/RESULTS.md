@@ -253,4 +253,104 @@ Densities at which every barrier is suitable (relaxed):
 
 ## Conclusions
 
-To be written from the block above once the cluster results are in.
+**Stage 1 is complete.** The dilute screening finds state points that
+meet every criterion, at both system sizes. Recommended:
+**ρ* = 0.01** (production), with **ρ* = 0.005** as the lower reference
+(point 7).
+
+1. **K converges to the pair K.** The linear extrapolation gives
+   K/K_th → a0 = 0.997–1.000 (± 0.0015–0.0024) as ρ* → 0, within
+   2 errors of 1 for every barrier. The measured equilibrium constant
+   therefore tends to the dilute-limit K of the pair quadrature to
+   within 0.3 %. The non-ideal slope, a1 = 1.3–1.6 σ³, is the same for
+   every barrier.
+
+2. **The deviations are real non-ideality, not sampling.** The excess of
+   K over K_th grows with density:
+
+   | ρ* | 0.005 | 0.01 | 0.02 | 0.03 | 0.04 | 0.05 |
+   |---|---|---|---|---|---|---|
+   | K/K_th − 1 (%) | 0.5–1.3 | 1.2–1.8 | 2.4–2.8 | 4.2–4.4 | 5.8–6.2 | 7.2–8.3 |
+
+   The errors are only 0.15–0.3 % of K, so these excesses are resolved
+   (z up to 39). Everything else says they are thermodynamic, not
+   statistical:
+   - the two replicas agree (χ² ≤ 8.4, against 10.8 at the 0.1 % level);
+   - the end of the equilibration agrees with the production (|z| ≤ 2.6),
+     and so do the two production halves (|z| ≤ 2.2);
+   - the composition reached its production value in the first window of
+     the equilibration in every run;
+   - N_D decorrelates in 20–80 cycles, giving 10⁴–2.6 × 10⁴ independent
+     samples per run at ρ* ≤ 0.04;
+   - every point lies on the linear density trend;
+   - N = 1024 agrees with N = 256 at every point checked.
+
+   The concern about low densities (few dimers, slow chemical
+   equilibration) does not arise in Monte Carlo. AVBMC equilibrates the
+   composition at once, even with about six dimers per box at
+   ρ* = 0.005. The only rows marked "sampling" are N = 1024 at
+   ρ* = 0.05 (B = 1.5, 3, 10). They lie 3.3–4.1 errors off the linear
+   fit, which is the curvature of K(ρ) at the densest, most precise
+   point, and they agree with N = 256. They are not a sampling problem.
+
+3. **Equation of state.** Z = 0.982–0.984 at ρ* = 0.005 and 0.965–0.967
+   at 0.01, against the second-virial values 0.984 and 0.969. Up to
+   0.01 the gas is in the second-virial regime: weakly non-ideal and
+   described by the pair. From 0.02 on, Z falls below the second-virial
+   value, 0.923–0.930 against 0.939 (0.85 against 0.885 at 0.04). That
+   is where higher-order non-ideality begins.
+
+4. **Homogeneity.** Every point is a homogeneous gas. Compared with an
+   ideal monomer–dimer gas (S = 1 + f_d), S(k_min) is 0.99–1.04 × that
+   value at ρ* = 0.005, 1.05–1.13 × at 0.01 and 1.10–1.20 × at 0.02. It
+   rises to 1.56–1.71 × at 0.05: the attraction-driven density
+   fluctuations grow towards the coexistence region (stage 1 grid), but
+   stay well inside the thresholds.
+
+5. **Matched across barriers; no aggregates.** The spread of K across
+   the five barriers is ≤ 1.0 % at every density (0.4–1.0 %), ten times
+   inside the 10 % tolerance. No trimers or larger clusters occur
+   (x_3 = x_agg = 0). f_d agrees with ideal mass action within 1–2 %
+   (0.0457 against 0.0453–0.0455 at ρ* = 0.005; 0.0845 against
+   0.0835–0.0839 at 0.01).
+
+6. **The selection.**
+   - **Strict** (|K/K_th − 1| and |Z − 1| ≤ 5 %): ρ* = 0.01, with
+     reference 0.005. ρ* = 0.005 fails only the population threshold,
+     f_d = 0.0456 against 0.05.
+   - **Relaxed** (|Z − 1| ≤ 10 %): ρ* = 0.02, with reference 0.01.
+   - ρ* ≥ 0.03 fails both: Z deviates by more than 10 % and K by more
+     than 4 %.
+
+   Both selections hold at N = 1024.
+
+7. **Recommendation: ρ* = 0.01 for stages 2 and 3, with ρ* = 0.005 as
+   the dilute reference.** ρ* = 0.01 is the highest density that is
+   genuinely dilute:
+   - K is within 1.2–1.8 % of the pair K;
+   - Z agrees with the second virial to 0.4 %;
+   - S(k_min) is within 13 % of the ideal value;
+   - f_d = 0.085, which is 43 dimers in 1024 molecules.
+
+   ρ* = 0.02 halves the cost per event, but there the pressure is already
+   beyond the second-virial description, so it is better kept as an
+   optional third point for the density dependence of transport than
+   used as the reference state.
+
+8. **What this means for the MD (stage 2): reaction-event statistics.**
+   - **Event rates.** The transition-state estimates, upper bounds, set
+     the run lengths. At ρ* = 0.01 in 1024 molecules: about 1.9 × 10⁴
+     events per ns at B = 1.5, 4 × 10³ (B = 3), 520 (B = 5), 67 (B = 7)
+     and **3 per ns at B = 10**. B = 10 therefore needs about 30 ns per
+     run for about 100 events (about 40 core-hours by the cost model). It
+     is feasible, but it is the bottleneck.
+   - **Collision-limited low barriers.** The transition-state rate of
+     B = 1.5 exceeds the monomer collision frequency at every dilute
+     density, and so does B = 3 at ρ* ≤ 0.01. The exchange of energy in
+     collisions, not the barrier, may then set the rate (the low-pressure
+     regime of unimolecular kinetics). The rates of the low barriers need
+     not follow exp(−ΔW). Stage 2 should measure them directly (the MD
+     cluster lifetimes).
+   - **Temperature control.** K changes by about 9 % per 1 % of T
+     (`models/patchy_lj/K5/temperature/`). The MD must keep its mean
+     temperature within a few tenths of a percent.

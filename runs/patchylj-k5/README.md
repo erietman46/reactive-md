@@ -93,6 +93,12 @@ screening database (homogeneous, matched, useful; the criteria of
   No dense-liquid screening, no repulsive core, no higher temperature.
   The dilute screening below ρ* = 0.05 picks the state points. Stages 2
   and 3 wait for it.
+- **Dilute stage 1** (`stage1-dilute/RESULTS.md`): K converges to the
+  pair K (intercept 0.997–1.000) and is matched across the barriers
+  within 1 %. The deviations at finite density are genuine non-ideality
+  (K +1.2–1.8 % at ρ* = 0.01), not sampling. Recommended: ρ* = 0.01 for
+  stages 2 and 3, with ρ* = 0.005 as the reference; ρ* = 0.02 under the
+  relaxed criterion. Task 7 and stage 1 are complete.
 - **K(T)** (pair quadrature at T* = 0.95 … 1.05, no refit):
   `models/patchy_lj/K5/temperature/` and the family README. K is
   matched at T* = 1; the association energies differ by 0.9 ε across

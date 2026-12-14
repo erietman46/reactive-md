@@ -1,30 +1,38 @@
 #!/bin/bash
 # The constant-K PatchyLJ family K = 5 sigma^3 (models/patchy_lj/K5):
 # task 7 (the NVE validation and the time step, isolated dimers 200 ps)
-# and the stage 1 pilot (Monte Carlo at rho* = 0.1, 0.2, 0.4, 0.6), in
-# two rounds, on DelftBlue or HAL (../config.sh), with the generators and
-# collectors of runs/patchylj/. From runs/patchylj-k5/ on the login node:
+# and stage 1 (the Monte Carlo screening), full production, in two rounds,
+# on DelftBlue or HAL (../config.sh), with the generators and collectors
+# of runs/patchylj/. From runs/patchylj-k5/ on the login node:
 #
-#     ./full.sh submit     # both rounds as two jobs (../patchylj/full.slurm), b after a
-#     ./full.sh status     # completed runs per campaign, the queue
-#     ./full.sh collect    # collect both again
+#     ./full.sh submit        # both rounds as two jobs (../patchylj/full.slurm), b after a
+#     ./full.sh status        # completed runs per campaign, the queue
+#     ./full.sh collect       # collect everything again
+#     ./full.sh submit-pilot  # optional: the small stage 1 pilot alone
 #
 # or by hand: ./full.sh a, ./full.sh b, then submit.sh each campaign.
-# LOCAL=JOBS ./full.sh local runs both rounds here, JOBS at a time
-# (run_local.sh), then collects.
+# LOCAL=JOBS ./full.sh local runs the pilot and task 7 here, JOBS at a
+# time (run_local.sh), then collects.
 #
 # Every campaign goes to $RUNS_ROOT/patchylj-k5: the campaigns and the
 # results of the old toys (runs/patchylj, $RUNS_ROOT/patchylj) stay as
-# they are. The results go to runs/patchylj-k5/task07/RESULTS.md and
-# runs/patchylj-k5/stage1-pilot/ (RESULTS.md, screening_database-pilot.json).
+# they are. The results go to runs/patchylj-k5/task07/RESULTS.md,
+# runs/patchylj-k5/stage1/ (RESULTS.md, screening_database.json) and, for
+# the pilot, runs/patchylj-k5/stage1-pilot/.
 #
-# Round a (no prerequisites):
+# Round a (no prerequisites), about 18 core-hours:
 #   task07-prepare      the SVR start states of the task 7 fluids, every member
-#   stage1-grid-pilot   the 5 members x rho* = 0.1, 0.2, 0.4, 0.6, N = 128,
-#                       2 replicas, T* = 1 (40 runs)
-# Round b (needs round a):
+#                       (100 ps at 0.25 fs)
+#   stage1-grid         the 5 members x rho* = 0.05, 0.1, 0.2, 0.3, 0.4, 0.5,
+#                       0.6, N = 256, 2 replicas, T* = 1, 50 000 + 200 000
+#                       cycles (70 runs)
+#   stage1-size         the same points at N = 1024, 1 replica (35 runs)
+# Round b (needs round a), a few core-hours:
 #   task07-sweep        6 time steps x 6 systems x 5 members: the pairs 20 ps,
-#                       the isolated dimer 200 ps, the fluids 100 ps
+#                       the isolated dimer 200 ps, the fluids 100 ps (180 runs)
+# Round pilot (optional, no prerequisites):
+#   stage1-grid-pilot   rho* = 0.1, 0.2, 0.4, 0.6, N = 128, 2 replicas, a tenth
+#                       of the cycles (40 runs)
 #
 # SUBMIT=echo ./full.sh a   prints the submissions instead of sending them.
 # QUEUE=FILE ./full.sh a    appends the campaign directories to FILE.
@@ -39,8 +47,10 @@ ROOT="$RUNS_ROOT/patchylj-k5"
 GEN="$here/../patchylj"
 
 MODELS=(patchy:K=5,B=1.5 patchy:K=5,B=3 patchy:K=5,B=5 patchy:K=5,B=7 patchy:K=5,B=10)
-STAGE1_ARGS=(--family 5 --barriers 1.5 3 5 7 10 --densities 0.1 0.2 0.4 0.6 --pilot --replicas 2)
-CAMPAIGNS=(task07-prepare task07-sweep stage1-grid-pilot)
+FAMILY_ARGS=(--family 5 --barriers 1.5 3 5 7 10)
+STAGE1_ARGS=("${FAMILY_ARGS[@]}" --series grid size --densities 0.05 0.1 0.2 0.3 0.4 0.5 0.6)
+PILOT_ARGS=("${FAMILY_ARGS[@]}" --densities 0.1 0.2 0.4 0.6 --pilot --replicas 2)
+CAMPAIGNS=(task07-prepare task07-sweep stage1-grid stage1-size stage1-grid-pilot)
 
 failed=()
 
@@ -79,7 +89,11 @@ gen() {
 
 round_a() {
     gen task07-nve-validation task07-prepare -- prepare --models "${MODELS[@]}"
-    gen stage1-screening stage1-grid-pilot -- "${STAGE1_ARGS[@]}"
+    gen stage1-screening stage1-grid stage1-size -- "${STAGE1_ARGS[@]}"
+}
+
+round_pilot() {
+    gen stage1-screening stage1-grid-pilot -- "${PILOT_ARGS[@]}"
 }
 
 round_b() {
@@ -101,9 +115,19 @@ collect_one() {
 }
 
 collect_stage1() {
-    if [ ! -f "$ROOT/stage1-grid-pilot/manifest.json" ]; then echo "== stage1: no pilot under $ROOT"; return; fi
-    collect_one stage1 stage1-screening "$ROOT/stage1-grid-pilot" --update-results --plots \
-        --results-dir "$here/stage1-pilot"
+    local camps=()
+    for c in stage1-grid stage1-size; do
+        if [ -f "$ROOT/$c/manifest.json" ]; then camps+=("$ROOT/$c"); fi
+    done
+    if [ ${#camps[@]} -gt 0 ]; then
+        collect_one stage1 stage1-screening "${camps[@]}" --update-results --plots --results-dir "$here/stage1"
+    else
+        echo "== stage1: no production campaigns under $ROOT"
+    fi
+    if [ -f "$ROOT/stage1-grid-pilot/manifest.json" ]; then
+        collect_one stage1-pilot stage1-screening "$ROOT/stage1-grid-pilot" --update-results --plots \
+            --results-dir "$here/stage1-pilot"
+    fi
 }
 
 collect_b() {
@@ -111,7 +135,7 @@ collect_b() {
     collect_one task07 task07-nve-validation "$ROOT/task07-sweep" --update-results --plots \
         --results "$here/task07/RESULTS.md"
     echo
-    echo "Results: runs/patchylj-k5/task07/RESULTS.md and runs/patchylj-k5/stage1-pilot/"
+    echo "Results: runs/patchylj-k5/task07/RESULTS.md, runs/patchylj-k5/stage1/ (and stage1-pilot/)"
 }
 
 collect() {
@@ -143,25 +167,34 @@ status() {
 
 # Both rounds as two jobs of ../patchylj/full.slurm (it runs ./full.sh of
 # the submit directory, this one), b starting when a has ended. Round a:
-# about 1 core-hour; round b: about 3 core-hours, the longest run (256
-# monomers at dt* = 1.25e-4, 100 ps) about 0.5 h.
+# about 18 core-hours, the longest runs (N = 1024 at rho* = 0.6) about
+# 0.5 h; round b: a few core-hours, the longest run (256 monomers at
+# dt* = 1.25e-4, 100 ps) about 0.5 h. A run still going 10 minutes before
+# the limit stops cleanly; the same submit finishes what is left.
 submit() {
     local a b
-    a=$(sb "$FULL_CORES" 2 --job-name=k5-a ../patchylj/full.slurm a) || exit 1
-    b=$(sb "$FULL_CORES" 3 --job-name=k5-b --dependency=afterany:"$a" ../patchylj/full.slurm b) || exit 1
+    a=$(sb "$FULL_CORES" 4 --job-name=k5-a ../patchylj/full.slurm a) || exit 1
+    b=$(sb "$FULL_CORES" 4 --job-name=k5-b --dependency=afterany:"$a" ../patchylj/full.slurm b) || exit 1
     echo "round a: job $a ($FULL_CORES cores of $FULL_PARTITION, $CLUSTER)"
     echo "round b: job $b ($FULL_CORES cores), starts when $a has ended"
     echo "progress: squeue --me; tail -f full-$a.out; ./full.sh status"
 }
 
-# Both rounds here, LOCAL (default 4) runs at a time.
+submit_pilot() {
+    local a
+    a=$(sb "$FULL_CORES" 1 --job-name=k5-pilot ../patchylj/full.slurm pilot) || exit 1
+    echo "stage 1 pilot: job $a; progress: squeue --me; tail -f full-$a.out; ./full.sh status"
+}
+
+# The pilot and task 7 here, LOCAL (default 4) runs at a time.
 local_run() {
     local jobs=${LOCAL:-4}
     if [ ! -x "$MC_BIN" ]; then
         echo "full.sh local: no binary $MC_BIN (MC_BIN=... or ../setup.sh)" >&2
         exit 1
     fi
-    SUBMIT=true round_a
+    SUBMIT=true round_pilot
+    SUBMIT=true gen task07-nve-validation task07-prepare -- prepare --models "${MODELS[@]}"
     for camp in task07-prepare stage1-grid-pilot; do
         ../run_local.sh "$MC_BIN" "$jobs" "$ROOT/$camp" || failed+=("local $camp")
     done
@@ -174,13 +207,15 @@ local_run() {
 case ${1:-} in
     a) round_a ;;
     b) round_b ;;
+    pilot) round_pilot ;;
     submit) submit; exit 0 ;;
+    submit-pilot) submit_pilot; exit 0 ;;
     status) status; exit 0 ;;
     collect) collect ;;
     collect-stage1) collect_stage1 ;;
     collect-b) collect_b ;;
     local) local_run ;;
-    *) echo "usage: $0 submit | a | b | status | collect | collect-stage1 | collect-b | local" >&2
+    *) echo "usage: $0 submit | submit-pilot | a | b | pilot | status | collect | collect-stage1 | collect-b | local" >&2
        exit 2 ;;
 esac
 if [ ${#failed[@]} -gt 0 ]; then

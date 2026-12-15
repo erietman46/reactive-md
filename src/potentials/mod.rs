@@ -28,8 +28,8 @@ pub mod wangfrenkel;
 pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};
 pub use patchy_lj::{
-    CoreTail, GeneralizedPair, LJ_MINIMUM, PatchyLj, PatchyLjParams, PatchyModel, PatchyPair,
-    TOY_EPSILON, TOY_SIGMA,
+    CoreTail, GeneralizedPair, LJ_MINIMUM, MODEL_EPSILON, MODEL_SIGMA, PatchyLj, PatchyLjParams,
+    PatchyModel, PatchyPair,
 };
 pub use wangfrenkel::{WangFrenkel, WfKernel};
 

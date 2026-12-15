@@ -6,10 +6,10 @@ potential (2 M <-> D, at the size, energy and mass scales of NO2), run by
 molecular dynamics or by Monte Carlo. The input keys are in the
 [input reference](input-reference.md) (`Monomer`, the `PatchyLJ`
 potential, the moves `Rotation`, `Reorientation` and `AVBMC`, and the
-samplers); this page explains what they do. A table of 190 toy models
-(well depth $D$, barrier $B$) is built in, and
+samplers); this page explains what they do. The 16 single-bond models
+of Table 2 (PMF well $w_1$, barrier $\Delta W$) are built in, and
 `scripts/patchylj_model.py` writes the inputs of any of them
-([below](#models-the-toys)).
+([below](#models-table-2)).
 
 The three simulation methods are NVT Monte Carlo with AVBMC, NVT
 molecular dynamics (SVR thermostat) and NVE molecular dynamics (after an
@@ -19,7 +19,7 @@ Contents:
 
 - [The monomer](#the-monomer)
 - [The PatchyLJ potential](#the-patchylj-potential)
-- [Models: the toys](#models-the-toys)
+- [Models: Table 2](#models-table-2)
 - [Molecular dynamics](#molecular-dynamics)
 - [The stress tensor](#the-stress-tensor)
 - [Monte Carlo](#monte-carlo)
@@ -62,7 +62,7 @@ freedom; the SVR thermostat of NVT acts on all of them.
 
 `Monomer.MomentOfInertia` sets $I$ in amu A$^2$; by default it is that of
 a uniform sphere of diameter `Sigma` of the core, $I = 0.1\,m\sigma^2$
-(63.905 amu A$^2$ for the toys). $I$ only changes the dynamics: the
+(63.905 amu A$^2$ for every model). $I$ only changes the dynamics: the
 configurational distribution, and so every equilibrium property, does
 not depend on it.
 
@@ -80,21 +80,23 @@ keeps $|\mathbf n| = 1$ and $\boldsymbol\omega\perp\mathbf n$ to
 rounding.
 
 **Equilibrate long.** Only the patch switch turns the monomers: a pair
-feels a torque only within the bond range $r_b + w_b$ and with a patch
-angle inside the switch of $g$ (17 to 33 degrees for the toys). Free
+feels a torque only within $r_0 = 2^{1/6}\sigma$ and with a patch
+angle inside the switch of $g$ (24 to 30 degrees). Free
 monomers, and bonded ones inside the cone where $g = 1$, turn freely, so
 rotation and translation exchange energy over hundreds of picoseconds.
 A thermostat acts on the total kinetic energy: while a random start
 associates, its bond energy goes to the translations and the thermostat
-drains the rotations with them (at 450 K some 540 K translational and
-320 K rotational after 150 ps; the old two-bead rods behaved the same).
+drains the rotations with them (in the NVT test of
+`src/md/patchy_forces/tests.rs` a single SVR thermostat at 450 K leaves
+the rotations near 310 K after 2 ps; `SeparateRotation` brings both
+parts to 450 K).
 Equilibrate with NVT for several hundred ps before NVE, and check that
 the `translational_temperature` and `rotational_temperature` columns of
 the samples agree.
 
 In a dilute gas the exchange is slower still: the core is isotropic, so
-only the collisions with facing patches turn the monomers (a few in a
-thousand at the 25 degree patches of the K5 family). `SeparateRotation`
+only the collisions with a patch angle inside the narrow switch turn the
+monomers (a few in a thousand). `SeparateRotation`
 in the thermostat block (`Thermostat` or `EquilibrationThermostat`)
 gives the translation and the rotations a thermostat each, so both reach
 `ExternalTemperature` whatever the exchange; the product of the two
@@ -108,8 +110,9 @@ fluctuation at the hand-over: at the end of the equilibration it scales
 the translation and the rotations to exactly their equipartition energies
 at `ExternalTemperature`. Without it, a replica's NVE energy is the
 thermostat's last draw, 2 % of T at 1024 monomers, which a strongly
-temperature-dependent equilibrium or rate (the K5 family: K changes by 9 %
-per 1 % of T) turns into a large replica scatter.
+temperature-dependent equilibrium or rate (the model $w_1 = -3$,
+$\Delta W = 7$: $K$ changes by 9 % per 1 % of T) turns into a large
+replica scatter.
 
 ## The PatchyLJ potential
 
@@ -120,60 +123,81 @@ cosines $c_i = \cos\theta_i = \mathbf n_i\cdot\hat{\mathbf R}$, $c_j =
 when $\mathbf n_i$ points to $j$ and $\mathbf n_j$ to $i$),
 
 $$
-U = U_0(r) + g(c_i)\,g(c_j)\,B(r)\,[U_b(r) - U_0(r)],
+U = U_0(r) + g(c_i)\,g(c_j)\,[U_b(r) - U_0(r)],
 $$
 
-- $U_0$: Lennard-Jones ($\sigma$, $\epsilon$), with the `Tail`
-  treatment at the cut-off (on $U_0$ only);
-- $U_b$: the bond Lennard-Jones, $\sigma_b = r_b/2^{1/6}$ and
-  $\epsilon_b$: its minimum $-\epsilon_b$ at $r_b$;
-- $B(r) = 1 - S((r - r_b)/w_b)$: the bond inside $r_b$, none beyond
-  $r_b + w_b$;
+- $U_0$: the Lennard-Jones core ($\sigma$, $\epsilon$), with the `Tail`
+  treatment at the cut-off $r_c$ (default `Shifted`: truncated and
+  shifted);
 - $g(c) = S((c - c_\text{out})/(c_\text{in} - c_\text{out}))$, $c_\text{out}
   = \cos(\theta_\max + \Delta\theta)$, $c_\text{in} =
   \cos(\max(0, \theta_\max - \Delta\theta))$;
-- $S(x) = x^3(10 - 15x + 6x^2)$ on $[0, 1]$ (smootherstep, $C^2$).
+- $S(x) = x^3(10 - 15x + 6x^2)$ on $[0, 1]$ (smootherstep, $C^2$);
+- $U_b$: the bond, a $C^2$ double well that joins $U_0$ at $r_0 =
+  2^{1/6}\sigma$, $u_0 = U_0(r_0)$:
 
-Facing patches inside $r_b$ feel $U_b$ alone; the pair energy depends
-on $r$, $c_i$ and $c_j$ only. The force on centre $i$ is $-\partial
-U/\partial\mathbf c_i$, with $\partial U/\partial\mathbf R =
-U_r\hat{\mathbf R} + U_{c_i}(\mathbf n_i - c_i \hat{\mathbf R})/r +
-U_{c_j}(-\mathbf n_j - c_j\hat{\mathbf R})/r$ ($-\mathbf F$ on $j$);
-the orientations take the generalized forces $\mathbf t_i =
--U_{c_i}\hat{\mathbf R}$, $\mathbf t_j = U_{c_j}\hat{\mathbf R}$ and the
-torques $\mathbf n\times\mathbf t$. The virial is that of the centres;
-the heat current takes the orientation power $\mathbf t\cdot\dot{\mathbf
-n}$.
+| range | $U_b(r)$ |
+|---|---|
+| $r \le r_b$ | Lennard-Jones with $\sigma_b = r_b/2^{1/6}$, $\epsilon_b$: the bond, $-\epsilon_b$ at $r_b$ |
+| $r_b < r \le r_h$ | $-\epsilon_b + \Delta U_1 f(x;\alpha_1)$, $x = (r - r_b)/(r_h - r_b)$, $\Delta U_1 = u_h + \epsilon_b$ |
+| $r_h < r < r_0$ | $u_0 + \Delta U_2 f(z;\alpha_2)$, $z = (r_0 - r)/(r_0 - r_h)$, $\Delta U_2 = u_h - u_0$ |
+| $r \ge r_0$ | $U_0$ |
 
-| Input key | Symbol | toy D = 4, B = 3 (reduced) | input units |
+with $f(x;\alpha) = S(x) + \tfrac{\alpha}{2}x^2(1 - x)^3$, whose
+curvature at $x = 0$ is $\alpha$: $\alpha_1 = 72\epsilon_b (r_h -
+r_b)^2/(r_b^2\Delta U_1)$ and $\alpha_2 = 72\epsilon (r_0 - r_h)^2/(r_0^2
+\Delta U_2)$ match the curvatures of the two Lennard-Jones wells, so
+$U_b$ is $C^2$ at $r_b$, $r_h$ and $r_0$; $f$ rises monotonically for
+$\alpha < 20$, which the potential requires. $u_h$ is the bond energy at
+the hump $r_h$, the energetic barrier. With `Shifted` or `Truncated`,
+$u_0 = -\epsilon - U_\text{LJ}(r_c)$ is the core as cut, so $\epsilon_b$
+and $u_h$ are the exact facing energies; `ShiftedForce` adds its small
+linear term to $U_0$ and so to the outer branch.
+
+Facing patches ($g_i = g_j = 1$) feel $U_b$ alone; beyond $r_0$ the
+patches do nothing. A patch angle $\theta_\max + \Delta\theta = 30°$
+admits at most one partner: a third monomer at the bond distance
+$r_b = 0.6\sigma$ would sit inside the core of the second one ($2 r_b
+\sin 30° = 0.6\sigma$ apart at most, far up the repulsive wall), so the
+model has dimers and no trimers.
+
+The force on centre $i$ is $-\partial U/\partial\mathbf c_i$, with
+$\partial U/\partial\mathbf R = U_r\hat{\mathbf R} + U_{c_i}(\mathbf n_i -
+c_i \hat{\mathbf R})/r + U_{c_j}(-\mathbf n_j - c_j\hat{\mathbf R})/r$
+($-\mathbf F$ on $j$); the orientations take the generalized forces
+$\mathbf t_i = -U_{c_i}\hat{\mathbf R}$, $\mathbf t_j = U_{c_j}\hat{\mathbf
+R}$ and the torques $\mathbf n\times\mathbf t$. The virial is that of the
+centres; the heat current takes the orientation power $\mathbf
+t\cdot\dot{\mathbf n}$.
+
+| Input key | Symbol | model $w_1 = -3$, $\Delta W = 7$ (reduced) | input units |
 |-----------|--------|---------------|-------------------|
 | `Sigma`, `Epsilon` | $\sigma$, $\epsilon$ | 1, 1 | 3.727 A, 262.17 K |
-| `BondEpsilon` | $\epsilon_b$ | 25.4469 | K |
-| `BondDistance` | $r_b$ | 0.85 | A |
-| `BondWidth` | $w_b$ | 0.1521 | A |
-| `PatchAngle` | $\theta_\max$ | 25 | degrees |
-| `PatchWidth` | $\Delta\theta$ | 8 | degrees |
-| `BondCutoff` | $R_c$ | 0.9475 ($r_\text{top}$) | A (default: $r_\text{top}$ of the model, else $r_b + w_b$) |
+| `BondEpsilon` | $\epsilon_b$ | 9.2444 | K |
+| `BondDistance` | $r_b$ | 0.6 | A |
+| `BarrierDistance` | $r_h$ | 0.85 | A |
+| `BarrierEnergy` | $u_h$ | -0.09 | K |
+| `PatchAngle` | $\theta_\max$ | 27 | degrees |
+| `PatchWidth` | $\Delta\theta$ | 3 | degrees |
+| `BondCutoff` | $R_c$ | 0.8366 ($\bar r$) | A (default: $\bar r$ of the model, else $r_h$) |
 | `Cutoff` | $r_c$ | 2.5 | A |
 
-`"PatchModel": "D=4,B=3"` takes every parameter but `Sigma`, `Epsilon`
-and `Cutoff` from the table of `models/patchy_lj/` (190 toys, $D = 1,
-1.5, \dots 10$, $B = 1, \dots 10$, solved by its page
-`patchy_K_barrier.html` for the association constant $K$ and the PMF
-barrier $\Delta W$ at $k_BT = \epsilon$, with $\theta_\max = 25°$,
-$\Delta\theta = 8°$, $r_b = 0.85\sigma$); any parameter given as well
-overrides the table, and without `PatchModel` the bond parameters are
-required. The bond criterion of the toys is $R < R_c = r_\text{top}$,
-the PMF barrier top ($0.885 \dots 0.997\sigma$): set it as `BondCutoff`
-of `Clusters` and `BondedRadius` of `AVBMC`. `PatchContacts` classes a
-bond by its bond weight $\phi = g_i g_j B$: chemical ($\phi \ge 1/2$),
-outer ($0 < \phi < 1/2$) or apart. Examples:
-[examples/md-nvt-nve-patchylj-toy.json](../examples/md-nvt-nve-patchylj-toy.json),
-[examples/mc-nvt-patchylj-toy.json](../examples/mc-nvt-patchylj-toy.json).
+`"PatchModel": "W1=-3,DW=7"` takes every parameter but `Sigma`,
+`Epsilon` and `Cutoff` from Table 2 (16 models; the next section); any
+parameter given as well overrides the table, and without `PatchModel`
+the bond parameters (`BondEpsilon`, `BondDistance`, `BarrierDistance`,
+`BarrierEnergy`, `PatchAngle`, `PatchWidth`) are required. The bond
+criterion of the models is $R < R_c = \bar r$, the PMF barrier top
+($0.835 \dots 0.841\,\sigma$): set it as `BondCutoff` of `Clusters` and
+`BondedRadius` of `AVBMC`. `PatchContacts` classes a contact by its bond
+weight $\phi = g_i g_j$ within $r_0$: chemical ($\phi \ge 1/2$), outer
+($0 < \phi < 1/2$) or apart. Examples:
+[examples/md-nvt-nve-patchylj.json](../examples/md-nvt-nve-patchylj.json),
+[examples/mc-nvt-patchylj.json](../examples/mc-nvt-patchylj.json).
 
 ```json
 "ForceField": {
-  "Potential": "PatchyLJ", "Tail": "ShiftedForce", "PatchModel": "D=4,B=3",
+  "Potential": "PatchyLJ", "Tail": "Shifted", "PatchModel": "W1=-3,DW=7",
   "Parameters": { "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 }
 }
 ```
@@ -181,88 +205,60 @@ outer ($0 < \phi < 1/2$) or apart. Examples:
 The bond criterion is $R < R_c$ of the centres; the patch contacts
 report the patch angle $\max(\theta_i, \theta_j)$ of a bond.
 
-The kernel (`src/potentials/patchy_lj.rs`) is tested against finite
-differences of the energy (forces, torques, the virials of the force
-pass), for energy conservation in NVE, the heat-current identity, the
-Monte Carlo energy (against the exact orientational average) and the
-$K$ of the table.
+The kernel (`src/potentials/patchy_lj.rs`, tests in
+`src/potentials/patchy_lj/tests.rs`) is tested for the $C^2$ joins of
+$U_b$, against finite differences of the energy (forces, torques, the
+virials of the force pass; every tail), for energy conservation in NVE,
+the heat-current identity, the Monte Carlo energy (against the exact
+orientational average), the absence of trimers, and the PMF extrema and
+$K$ of Table 2.
 
-## Models: the toys
+## Models: Table 2
 
-`models/patchy_lj/` holds the table of 190 toys and the page that
-solved it. `scripts/patchylj_model.py` (Python 3, standard library
-only) lists and shows the toys and writes the inputs of the three
-methods:
+`models/patchy_lj/` holds the model note ([README](../models/patchy_lj/README.md))
+and Table 2 (`single_bond_models.csv`): 16 models at the geometry $r_b =
+0.6\sigma$, $r_h = 0.85\sigma$, $\theta_\max = 27°$, $\Delta\theta =
+3°$, solved for the PMF well $w_1 = -2, -3, -4, -10\,k_BT$ (set by
+$\epsilon_b$) and the barrier $\Delta W = w(\bar r) - w(r_0) = 6.5, 7,
+8, 9\,k_BT$ (set by $u_h$) at $k_BT = \epsilon$ with the `Shifted` core.
+The PMF $w(r) = -k_BT\ln\langle e^{-U/k_BT}\rangle$ averages over two
+independent uniform orientations: the cosines are then independent and
+uniform, so the average is exact (48-point Gauss-Legendre over the
+switch). $K = 2\pi\int_0^{\bar r} r^2 e^{-w/k_BT}\,dr$ is the dilute
+association constant $\rho_D/\rho_M^2$, 1 to 2200 $\sigma^3$ (2.692
+$\sigma^3$ for $w_1 = -3$, $\Delta W = 7$).
+
+`scripts/patchylj_model.py` (Python 3 with numpy) lists the models,
+computes their PMF and $K$, solves new ones and writes the inputs of the
+three methods:
 
 ```bash
-python3 scripts/patchylj_model.py list --D 4
-python3 scripts/patchylj_model.py show patchy:D=4,B=3
+python3 scripts/patchylj_model.py list --W1 -3
+python3 scripts/patchylj_model.py show patchy:W1=-3,DW=7
+python3 scripts/patchylj_model.py pmf patchy:W1=-3,DW=7 --out pmf.csv
+# eps_b and u_h of a new target, at any geometry
+python3 scripts/patchylj_model.py solve --W1 -3 --DW 7.5 --out model.json
 # NVT (SVR) equilibration -> NVE production
-python3 scripts/patchylj_model.py input patchy:D=4,B=3 nve.json --method md \
+python3 scripts/patchylj_model.py input patchy:W1=-3,DW=7 nve.json --method md \
     --rho 0.4 --n 256 --nvt-ps 100 --nve-ps 100
 # NVT molecular dynamics
-python3 scripts/patchylj_model.py input patchy:D=4,B=3 nvt.json --method nvt-md
+python3 scripts/patchylj_model.py input patchy:W1=-3,DW=7 nvt.json --method nvt-md
 # NVT Monte Carlo with AVBMC
-python3 scripts/patchylj_model.py input patchy:D=4,B=3 mc.json --method mc
+python3 scripts/patchylj_model.py input patchy:W1=-3,DW=7 mc.json --method mc
 # any of them as a pilot: small box, short run
-python3 scripts/patchylj_model.py input patchy:D=4,B=3 pilot.json --method md --pilot
+python3 scripts/patchylj_model.py input patchy:W1=-3,DW=7 pilot.json --method md --pilot
 ```
 
-A model is `patchy:D=4,B=3` (or `D=4,B=3`, `patchy-D4-B3`) or a model
-file written by `save`. Every model has $\sigma$ = 3.727 A, $\epsilon/k_B$
-= 262.17 K and $m$ = 46.0055 amu (the NO2 scales). The toys are
-designed at $T^* = 1$ (262.17 K), where $D$ sets the association
-constant and $B$ the barrier of the PMF in $k_BT^*$. Take the time step
-from task 7 ([runs/patchylj](../runs/patchylj/README.md)).
+A model is `patchy:W1=-3,DW=7` (or `W1=-3,DW=7`, `patchy-W3-DW7`) or a
+model file written by `solve --out` or `save` (its inputs give the
+parameters explicitly). Every model has $\sigma$ = 3.727 A,
+$\epsilon/k_B$ = 262.17 K and $m$ = 46.0055 amu (the NO2 scales).
 
-`scripts/pair_integrals.py` (needs numpy) computes the two-body
-quantities of a model without a simulation. The pair energy depends on
-$r$, $c_i$ and $c_j$ only, and the cosines of independent, uniformly
-oriented monomers are independent and uniform, so the orientational average
-at each $r$ is exact (Gauss-Legendre over the patch switch). It gives:
-- the dilute association constant $K$, and $B_2$ with its bonded /
-  nonbonded split;
-- the association energy and the dissociation enthalpy;
-- the depth and barrier of the PMF;
-
-for the tail treatments of the runs.
-
-```bash
-python3 scripts/pair_integrals.py show patchy:D=4,B=3
-python3 scripts/pair_integrals.py table --toys D=2 D=4 D=6 --csv toys.csv
-python3 scripts/pair_integrals.py check      # the 190 toys against the table K
-```
-
-`check` agrees with the table to $|\Delta\ln K| \le 2\times10^{-4}$
-with the plain core; the shifted-force tail of the runs lowers $K$ by
-about 8 %. The $K$ of the table is large ($1.7\times10^7\,\sigma^3$ at
-$D = 4$), so the dimer fraction is close to 1 at the densities of stage 1
-([runs/patchylj](../runs/patchylj/README.md)).
-
-**Families of constant $K$.** `scripts/patchylj_family.py` solves
-$\epsilon_b$ and $w_b$ of every member of a family for a target $K$ and
-a set of barriers, at the geometry of the toys ($r_b$, $\theta_{max}$,
-$\Delta\theta$) and with the core as simulated (shifted force). It writes
-the table, the diagnostics (well, widths, forces and torques, trimer
-suppression), plots and a report to `models/patchy_lj/K<K>`, and never
-overwrites an existing family:
-
-```bash
-python3 scripts/patchylj_family.py verify            # the old K checked from scratch
-python3 scripts/patchylj_family.py solve --K 5 --barriers 1.5 3 5 7 10
-python3 scripts/patchylj_family.py temperature --K 5   # K(T), dW(T), dU, dS at T* = 0.95 ... 1.05, no refit
-python3 scripts/patchylj_model.py list --family 5
-python3 scripts/patchylj_model.py input patchy:K=5,B=5 md.json
-```
-
-A member is `patchy:K=5,B=5` (or `patchy-K5-B5`); its inputs give the
-parameters explicitly (`BondEpsilon`, `BondWidth`, ..., `BondCutoff` =
-$r_{top}$) instead of a `PatchModel`. The family $K = 5\,\sigma^3$
-([models/patchy_lj/K5](../models/patchy_lj/K5/REPORT.md),
-[runs/patchylj-k5](../runs/patchylj-k5/README.md)) has
-$\epsilon_b \approx 10\,\epsilon$ and barriers of 1.5 to 10 $k_BT$. Its
-production time step is 0.428 fs (`PATCHY_K5_TIME_STEP_FS`, task 7 of
-the family).
+**The time step** is 0.4 fs ($\Delta t^* = 2.3\times10^{-4}$): the NVE
+energy drift stays second order in $\Delta t$ up to 0.4 fs and not at
+0.5 fs (the steep inner wall at $r_b = 0.6\sigma$ and the 6° switch set
+it). `PATCHY_TIME_STEP_FS` of `runs/config.sh` and the inputs of the
+script default to it.
 
 ## Molecular dynamics
 
@@ -326,14 +322,15 @@ traceless normal differences) for the shear viscosity.
 ## Monte Carlo
 
 NVT Monte Carlo of patchy monomers (`SimulationType` `MonteCarlo`,
-[examples/mc-nvt-patchylj-toy.json](../examples/mc-nvt-patchylj-toy.json))
+[examples/mc-nvt-patchylj.json](../examples/mc-nvt-patchylj.json))
 runs the `Translation`, `Rotation`, `Reorientation` and `AVBMC`
 moves of its box, a cycle being $N$ trial moves; the moves
-are documented in `src/moves/molecule_mc/mod.rs`. A toy bond is some
-25 $\epsilon$ deep and narrow in orientation, so the local moves rarely
-make or break one: the AVBMC moves do, moving a monomer into the bonded
+are documented in `src/moves/molecule_mc/mod.rs`. A bond of the models
+is 8 to 16 $\epsilon$ deep, behind a barrier of 6.5 to 9 $k_BT$, and
+narrow in orientation (an entropic barrier of about 6 $k_BT$ at the
+30° patch), so the local moves rarely make or break one: the AVBMC moves do, moving a monomer into the bonded
 region of a target (the centre within `BondedRadius`, default the bond
-criterion of the potential, $r_\text{top}$ for a toy; the direction and
+criterion of the potential, $\bar r$ of a model; the direction and
 the orientation biased towards facing patches) or out of it. The
 acceptance of an AVBMC move is low; give it the weight to match.
 

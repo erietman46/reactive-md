@@ -1,5 +1,5 @@
 # The settings of every cluster script in runs/ (DelftBlue or HAL), for
-# the PatchyLJ campaigns (runs/patchylj, under $RUNS_ROOT/patchylj): edit
+# the PatchyLJ campaigns (under $RUNS_ROOT/patchylj): edit
 # them once, here.
 # setup.sh, build.slurm, submit.sh and pack.slurm read this file; the
 # Python generators read the variables it exports (and fall back to the
@@ -32,9 +32,6 @@ hal)
     CORES_PER_JOB=1
     MAX_JOB_HOURS=168
     PACK_HOURS=0
-    # full.sh rounds (full.slurm): one whole 28-core node, 168 h.
-    FULL_PARTITION="parallel-28"
-    FULL_CORES=28
     # The build (setup.sh, build.slurm).
     BUILD_PARTITION="parallel-short"
     BUILD_CPUS=6
@@ -65,8 +62,6 @@ hal)
     # submit.sh packs runs one after another into an array element up to
     # this many hours.
     PACK_HOURS=24
-    FULL_PARTITION="compute-p1"
-    FULL_CORES=24
     BUILD_PARTITION="compute-p1"
     BUILD_CPUS=16
     BUILD_RUSTFLAGS="-C target-cpu=native"
@@ -103,18 +98,14 @@ slurm_common() {
     if [ ${#out[@]} -gt 0 ]; then printf '%s\n' "${out[@]}"; fi
 }
 
-# The production time step in fs of the PatchyLJ toys: 0.214 fs
-# (dt* = 1.25e-4), the step task 7 justifies for all three tested toys
-# (runs/patchylj/task07-nve-validation/RESULTS.md; D = 4, B = 3 alone
-# passes up to 0.428 fs).
-PATCHY_TIME_STEP_FS="0.214"
-# The production time step in fs of the constant-K family K = 5 sigma^3
-# (models/patchy_lj/K5): 0.428 fs (dt* = 2.5e-4), the step task 7 of the
-# family justifies for all five barriers (runs/patchylj-k5/task07/RESULTS.md;
-# B = 1.5, 3, 7, 10 pass up to 0.856 fs, B = 5 up to 0.428 fs).
-PATCHY_K5_TIME_STEP_FS="0.428"
+# The production time step in fs of the PatchyLJ models (Table 2,
+# models/patchy_lj): 0.4 fs (dt* = 2.3e-4). The NVE energy drift stays
+# second order in dt up to 0.4 fs and not at 0.5 fs: the steep inner wall
+# of the double well (r_b = 0.6 sigma) and the 6-degree patch switch set it
+# (src/md/patchy_forces/tests.rs).
+PATCHY_TIME_STEP_FS="0.4"
 
 export CLUSTER ACCOUNT PARTITION CORES_PER_JOB MAX_JOB_HOURS PACK_HOURS RUNS_ROOT MC_BIN
-export FULL_PARTITION FULL_CORES BUILD_PARTITION BUILD_CPUS BUILD_RUSTFLAGS SLURM_CONSTRAINT
+export BUILD_PARTITION BUILD_CPUS BUILD_RUSTFLAGS SLURM_CONSTRAINT
 export PYTHON_MODULES PYTHON_VENV
-export PATCHY_TIME_STEP_FS PATCHY_K5_TIME_STEP_FS
+export PATCHY_TIME_STEP_FS

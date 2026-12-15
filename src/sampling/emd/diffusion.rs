@@ -294,7 +294,7 @@ mod tests {
         // 20 A through a 12 A box), and the velocity autocorrelation is
         // <|V|^2> at every lag.
         let mut store = cubic_gas(2, 12.0, 300.0, 4);
-        let forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let forces = PatchyForces::new(PatchyLj::model(-3.0, 7.0).unwrap(), 2.0);
         let mut free = |_: &MoleculeStore, _: &mut MonomerForces| 0.0;
         store.compute_forces(&mut free);
         let n = store.len();

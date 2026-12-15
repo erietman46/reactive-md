@@ -12,13 +12,13 @@ works in physical units (Angstrom, amu, Kelvin).
 The research goal is to develop and test a cheap anisotropic model of a
 reactive dimerising fluid (2 M <-> D, at the scales of NO2): the PatchyLJ
 model, monomers of one Lennard-Jones sphere with one switched angular
-bonding patch each (a centre and a patch orientation). The 190 toy models of its controlled-barrier
-table (well depth D, barrier B, `models/patchy_lj`) are built in. The
-campaign picks a model, samples it with AVBMC Monte Carlo, NVT molecular
-dynamics and NVE molecular dynamics, and measures its equilibrium,
-kinetics and transport, pilots first; task 7 and stage 1 are set up in
-[runs/patchylj/](runs/patchylj/README.md). This branch holds those
-models and the engine they build on.
+bonding patch each (a centre and a patch orientation) and a C2 double-well
+bond. The 16 single-bond models of its Table 2 (PMF well w_1, barrier dW;
+[models/patchy_lj](models/patchy_lj/README.md)) are built in. A campaign
+picks a model, samples it with AVBMC Monte Carlo, NVT molecular dynamics
+and NVE molecular dynamics, and measures its equilibrium, kinetics and
+transport, pilots first ([runs/](runs/README.md)). This branch holds
+those models and the engine they build on.
 
 ## Quick start
 
@@ -86,9 +86,9 @@ One input per use case in [examples/](examples/). Its
 | `nemd-viscosity-staggered.json` | the same, with staggered swaps |
 | `nemd-tconductivity.json` | thermal conductivity by eHEX/a |
 | `emd-viscosity-argon.json`, `emd-thermal-conductivity-argon.json` | Einstein-Helfand viscosity and thermal conductivity of the LJ fluid |
-| `md-nvt-nve-patchylj-toy.json`, `mc-nvt-patchylj-toy.json` | the PatchyLJ toy D = 4, B = 3 by MD (NVT then NVE, with the stress tensor) and by MC with AVBMC |
-| `md-nve-patchylj-toy.json` | the PatchyLJ toy by MD with the clusters sampler |
-| `emd-viscosity-patchylj-toy.json`, `emd-thermal-conductivity-patchylj-toy.json`, `emd-diffusion-patchylj-toy.json` | the transport of the PatchyLJ monomers |
+| `md-nvt-nve-patchylj.json`, `mc-nvt-patchylj.json` | the PatchyLJ model W1 = -3, DW = 7 by MD (NVT then NVE, with the stress tensor) and by MC with AVBMC |
+| `md-nve-patchylj.json` | the PatchyLJ model by MD with the clusters sampler |
+| `emd-viscosity-patchylj.json`, `emd-thermal-conductivity-patchylj.json`, `emd-diffusion-patchylj.json` | the transport of the PatchyLJ monomers |
 
 ## Tests
 
@@ -117,8 +117,8 @@ theorem, virial expansion, ideal-gas limits, energy conservation). See
 | `src/io/` | coordinate files, tables, `output.h5` |
 | `tests/`, `benches/` | end-to-end and memory tests; criterion benchmarks |
 | `examples/` | example inputs |
-| `runs/` | the cluster campaigns (DelftBlue, HAL): `runs/patchylj/` (task 7 and stage 1) ([runs/README.md](runs/README.md)) |
-| `models/`, `scripts/patchylj_model.py`, `scripts/pair_integrals.py`, `scripts/patchylj_family.py` | the toy table (`models/patchy_lj`), the script that turns a model into an input, its two-body integrals, and the families of constant K (`models/patchy_lj/K5`) |
+| `runs/` | the cluster scripts and the run library for the campaigns (DelftBlue, HAL) ([runs/README.md](runs/README.md)) |
+| `models/`, `scripts/patchylj_model.py` | the PatchyLJ model note and Table 2 (`models/patchy_lj`), and the script that computes a model's PMF and K, solves new models and turns a model into an input |
 | `fits/` | the fits of the retired Anchor model (kept for the record) |
 | `docs/` | the detailed documentation |
 | `scripts/` | the portable build for clusters with mixed CPUs |
@@ -132,7 +132,7 @@ The full layout is in [development.md](docs/development.md#code-layout).
 | [docs/running.md](docs/running.md) | building (native and portable), running, stopping early, restarting |
 | [docs/input-reference.md](docs/input-reference.md) | every input key, units and conventions |
 | [docs/outputs.md](docs/outputs.md) | every output file and column, `output.h5`, the stdout report |
-| [docs/molecules.md](docs/molecules.md) | patchy monomers: the PatchyLJ model, the toy models, their MD and MC, the stress tensor, restarts, the heat current |
+| [docs/molecules.md](docs/molecules.md) | patchy monomers: the PatchyLJ model, the models of Table 2, their MD and MC, the stress tensor, restarts, the heat current |
 | [docs/cluster-sampling.md](docs/cluster-sampling.md) | the clusters sampler: every table and its definition |
 | [docs/nemd.md](docs/nemd.md) | the reverse NEMD methods, their energy drift and their validation |
 | [docs/development.md](docs/development.md) | origins, testing, benchmarks, lints and hooks, code layout, design notes, TODO |

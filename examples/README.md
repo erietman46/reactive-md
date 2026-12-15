@@ -27,15 +27,15 @@ final coordinates and the stdout report (see the
 | [md-nve-wf.json](md-nve-wf.json) | MD NVE | the Wang-Frenkel potential, a separate equilibration time step |
 | [md-nve-morse.json](md-nve-morse.json) | MD NVE | a Morse fluid with the Lennard-Jones well of argon, `EquilibrationThermostat` |
 | [md-nvt.json](md-nvt.json) | MD NVT | the SVR thermostat |
-| [md-nve-patchylj-toy.json](md-nve-patchylj-toy.json) | MD NVT -> NVE | patchy monomers (`Monomer`: one Lennard-Jones sphere with one angular patch, a linear rotor with I = 0.1 m sigma^2) with the `PatchyLJ` dimerisation potential (the toy D = 4, B = 3 of `models/patchy_lj`, `PatchModel`) at rho* = 0.4 and T* = 1 (262.17 K), dt = 0.5 fs, with the clusters sampler |
-| [md-nvt-nve-patchylj-toy.json](md-nvt-nve-patchylj-toy.json) | MD NVT -> NVE | the same toy written by `scripts/patchylj_model.py input`: clusters and the `stress_tensor` table |
-| [mc-nvt-patchylj-toy.json](mc-nvt-patchylj-toy.json) | MC NVT | the same monomers by Monte Carlo: translations, rotations of the patch axis, reorientations and the AVBMC moves that make and break the dimer bonds; the dimer fraction and the acceptance of every move |
+| [md-nve-patchylj.json](md-nve-patchylj.json) | MD NVT -> NVE | patchy monomers (`Monomer`: one Lennard-Jones sphere with one angular patch, a linear rotor with I = 0.1 m sigma^2) with the `PatchyLJ` dimerisation potential (the model W1 = -3, DW = 7 of `models/patchy_lj`, `PatchModel`) at rho* = 0.4 and T* = 1 (262.17 K), dt = 0.4 fs, with the clusters sampler |
+| [md-nvt-nve-patchylj.json](md-nvt-nve-patchylj.json) | MD NVT -> NVE | the same model written by `scripts/patchylj_model.py input`: clusters and the `stress_tensor` table |
+| [mc-nvt-patchylj.json](mc-nvt-patchylj.json) | MC NVT | the same monomers by Monte Carlo: translations, rotations of the patch axis, reorientations and the AVBMC moves that make and break the dimer bonds; the dimer fraction and the acceptance of every move |
 | [md-nvt-diffusion.json](md-nvt-diffusion.json) | MD NVT | self-diffusion and Onsager coefficients of an argon-xenon mixture (`Sampling.Diffusion`) |
 | [emd-viscosity-argon.json](emd-viscosity-argon.json) | MD NVE | the shear viscosity of the Lennard-Jones fluid near its triple point from the Helfand moments of the pressure tensor (`Sampling.Viscosity`) |
-| [emd-viscosity-patchylj-toy.json](emd-viscosity-patchylj-toy.json) | MD NVE | the same for the PatchyLJ monomers, from the pressure tensor of their centres |
+| [emd-viscosity-patchylj.json](emd-viscosity-patchylj.json) | MD NVE | the same for the PatchyLJ monomers, from the pressure tensor of their centres |
 | [emd-thermal-conductivity-argon.json](emd-thermal-conductivity-argon.json) | MD NVE | the thermal conductivity of the Lennard-Jones fluid near its triple point from the Helfand moments of the heat current (`Sampling.ThermalConductivity`), with the self-diffusion and its velocity autocorrelation |
-| [emd-thermal-conductivity-patchylj-toy.json](emd-thermal-conductivity-patchylj-toy.json) | MD NVE | the thermal conductivity of the PatchyLJ monomers from the molecular heat current (with its torque term) |
-| [emd-diffusion-patchylj-toy.json](emd-diffusion-patchylj-toy.json) | MD NVE | the self-diffusion of the PatchyLJ monomers: the mean squared displacement of their centres (`Sampling.Diffusion`) and the Green-Kubo integral of their velocity autocorrelation (`Sampling.VelocityAutocorrelation`) |
+| [emd-thermal-conductivity-patchylj.json](emd-thermal-conductivity-patchylj.json) | MD NVE | the thermal conductivity of the PatchyLJ monomers from the molecular heat current (with its torque term) |
+| [emd-diffusion-patchylj.json](emd-diffusion-patchylj.json) | MD NVE | the self-diffusion of the PatchyLJ monomers: the mean squared displacement of their centres (`Sampling.Diffusion`) and the Green-Kubo integral of their velocity autocorrelation (`Sampling.VelocityAutocorrelation`) |
 | [nemd-viscosity.json](nemd-viscosity.json) | MD NVE | the shear viscosity of an argon-xenon liquid by reverse NEMD (Müller-Plathe: x momentum, `MomentumComponent`, exchanged across a gradient along z, `GradientAxis`; the profile sampled every 10 steps, `ProfileFrequency`, as LAMMPS `fix ave/chunk` Nevery; `ShadowEnergyCorrection` or `SwapPlacement` `Staggered` in the `MullerPlathe` block remove the energy drift of the swaps) |
 | [nemd-viscosity-corrected.json](nemd-viscosity-corrected.json) | MD NVE | the same run with the per-swap correction (`ShadowEnergyCorrection`): every swap gives its shadow-energy change back, so the swaps make no energy drift |
 | [nemd-viscosity-staggered.json](nemd-viscosity-staggered.json) | MD NVE | the same run with the staggered swaps (`SwapPlacement` `Staggered`): one swap in three at the end of its time step, two in the middle of the drift, so the energy drift of the swaps cancels |
@@ -63,7 +63,7 @@ row gives the mean over the seeds of its comparison with Brick in the
 | md-nve-wf | T = 94.7(2) K, P = 56(5) bar, U/N = -684.1 K (83.6 to 94.7 K over four seeds) |
 | md-nve-morse | T = 84.6(2) K, P = 68(7) bar, U/N = -527.9 K |
 | md-nvt | T = 87.7(8) K, P = 67(24) bar, U/N = -583.5 K |
-| md-nve-patchylj-toy | not yet run |
+| md-nve-patchylj | not yet run |
 | md-nvt-diffusion | T = 99.9(4) K; D(Ar) = 2.9e-9 and D(Xe) = 2.1e-9 m^2/s from the slope of the MSDs |
 | nemd-viscosity | shear viscosity 0.242 mPa s (T = 99.5 K) |
 | nemd-viscosity-corrected | shear viscosity 0.230 mPa s (T = 100.5 K); the swaps logged -0.014 K per particle, given back |

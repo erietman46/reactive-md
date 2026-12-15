@@ -5,8 +5,8 @@
 //! [`ClusterSites::patch_pair`].
 //!
 //! Every bond of box 1 is classed by its PatchyLJ bond weight `phi = g_i
-//! g_j B(r)` ([`Contact`]): chemical for `phi >= 1/2` (the patches face
-//! each other within the bond range), outer for `0 < phi < 1/2` (the
+//! g_j` within the bond reach `2^(1/6) sigma` ([`Contact`]): chemical for
+//! `phi >= 1/2` (the patches face each other), outer for `0 < phi < 1/2` (the
 //! bond term acts in part), apart for `phi = 0` (plain Lennard-Jones).
 //! Its patch angle `theta = max(theta_i, theta_j)` is the larger of the
 //! angles between each patch and the direction to the partner
@@ -78,7 +78,7 @@ impl Contact {
 /// the PatchyLJ potential.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactSpec {
-    /// The bond reach `r_b + w_b` in Angstrom.
+    /// The bond reach `r_0 = 2^(1/6) sigma` in Angstrom.
     pub patch_reach: f64,
     /// The range of the energy histogram in Kelvin: from 5% below the
     /// bonded minimum to a quarter of its depth above zero; the end bins
@@ -433,7 +433,7 @@ impl PatchContacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::molecule_testing::{monomer, toy_fluid};
+    use crate::md::molecule_testing::{model_fluid, monomer};
     use crate::md::{MoleculeStore, PatchyForces};
     use crate::potentials::PatchyLj;
     use crate::sampling::clusters::sites::MoleculeCores;
@@ -443,14 +443,14 @@ mod tests {
     /// The edge of the test box in Angstrom.
     const BOX: f64 = 32.0;
 
-    /// The bond cut-off: the bond criterion of the toy D = 4, B = 3, its
-    /// barrier top 0.9475 sigma.
-    const RC: f64 = 3.531_332_5;
+    /// The bond cut-off: the bond criterion of the model `w_1 = -3`,
+    /// `Delta W = 7`, its PMF barrier top 0.8366 sigma.
+    const RC: f64 = 0.8366 * 3.727;
 
     /// The contacts of `store` sampled once with the bond cut-off
     /// `cutoff`, keeping up to 5 snapshots.
     fn sampled(store: &mut MoleculeStore, cutoff: f64) -> PatchContacts {
-        let mut forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let mut forces = PatchyForces::new(PatchyLj::model(-3.0, 7.0).unwrap(), 2.0);
         store.compute_forces(&mut forces.force_field());
         let spec = ContactSpec::of(forces.kernel());
         let mut contacts = PatchContacts::new(spec, 4, 50, 5);
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn the_classes_follow_the_bond_weight() {
-        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+        let kernel = PatchyLj::model(-3.0, 7.0).unwrap();
         let spec = ContactSpec::of(&kernel);
         assert_eq!(Contact::of_weight(1.0), Contact::Chemical);
         assert_eq!(Contact::of_weight(0.5), Contact::Chemical);
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn a_third_molecule_without_patch_contact_is_a_false_positive_trimer() {
-        let r = PatchyLj::toy(4.0, 3.0).unwrap().params().bond_distance;
+        let r = PatchyLj::model(-3.0, 7.0).unwrap().params().bond_distance;
         let mut store = MoleculeStore::new([BOX; 3], vec![monomer()]);
         // A chemical dimer, the patches facing along x at the bond length
         // `r_b` (U = U_b(r_b) = -epsilon_b).
@@ -505,7 +505,7 @@ mod tests {
         // A third monomer within the cut-off of both centres, its patch
         // turned away and outside the patches of the dimer: a radial
         // trimer of one chemical bond and two contacts apart.
-        store.push([5.0 + r / 2.0, 7.9, 5.0], [0.0, 1.0, 0.0], 0);
+        store.push([5.0 + r / 2.0, 7.7, 5.0], [0.0, 1.0, 0.0], 0);
         // A chemical dimer across the x face.
         store.push([31.0, 20.0, 20.0], [1.0, 0.0, 0.0], 0);
         store.push([31.0 + r - BOX, 20.0, 20.0], [-1.0, 0.0, 0.0], 0);
@@ -521,7 +521,7 @@ mod tests {
             dimer[4].abs() < 1e-6,
             "the patches face each other: {dimer:?}"
         );
-        assert!(dimer[5] < -6000.0, "a bond about epsilon_b deep: {dimer:?}");
+        assert!(dimer[5] < -2000.0, "a bond about epsilon_b deep: {dimer:?}");
         assert_eq!(row(&table, "chemical", 3)[1], 1.0);
         let apart = row(&table, "apart", 3);
         assert_eq!(apart[1], 2.0);
@@ -562,12 +562,12 @@ mod tests {
         // A dense fluid and the cut-off of its first shell: clusters of
         // every size.
         let cutoff = 4.2;
-        let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 5);
+        let (mut store, mut forces) = model_fluid(256, 0.4, 300.0, 5);
         for _ in 0..20 {
             store.md_step(0.5, &mut forces.force_field());
         }
         let contacts = sampled(&mut store, cutoff);
-        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+        let kernel = PatchyLj::model(-3.0, 7.0).unwrap();
         // The clusters by relabelling until no bond joins two labels.
         let n = store.len();
         let r_of = |i: usize, j: usize| store.core_displacement(j, i);

@@ -8,11 +8,11 @@ submit.sh and run_local.sh), `jobs.json` (the estimated wall time of the
 longest run) and `manifest.json` (what every run is: the model, the
 state point, the parameters collect.py groups by).
 
-The models are the PatchyLJ toys of the controlled-barrier table
-(`patchy:D=4,B=3`, ...; scripts/patchylj_model.py). The generators of
-runs/patchylj/ share everything here; their campaigns live under
-RUNS_ROOT/patchylj (`family_root`). Everything here uses the standard
-library only.
+The models are the single-bond PatchyLJ models of Table 2
+(`patchy:W1=-3,DW=7`, ...; scripts/patchylj_model.py,
+models/patchy_lj/README.md); their campaigns live under
+RUNS_ROOT/patchylj (`family_root`). The generators need numpy (the
+model tool computes the PMF of a model).
 
 Every generator takes --pilot: the same runs, small (N <= 128) and short
 (a tenth or less of the production), with real numbers: a check of the
@@ -56,19 +56,10 @@ def family_root(family="patchylj"):
     return runs_root() / family
 
 
-#: The barriers of the campaigns: the toy table without B = 1, whose shelf
-#: contacts are not chemical bonds. The table itself
-#: (scripts/patchylj_model.py) keeps B = 1.
-TOY_BARRIERS = [b for b in plm.TOY_BARRIERS if b != 1.0]
-
-
 def load_model(spec):
-    """A model of scripts/patchylj_model.py (patchy:D=..,B=.. or a model
-    file); a B = 1 toy stops the generator: no campaign runs one."""
-    model = plm.load(spec)
-    if model.get("B") == 1.0:
-        raise SystemExit(f"{spec}: B = 1 is left out of every campaign (its shelf contacts are not chemical bonds)")
-    return model
+    """A model of scripts/patchylj_model.py (patchy:W1=..,DW=.. or a model
+    file)."""
+    return plm.load(spec)
 
 
 def is_patchy(model):
@@ -80,28 +71,21 @@ def potential_name(model):
     return plm.potential_name(model)
 
 
-#: The production time steps in fs that task 7 justifies, per model group:
-#: the toys of the controlled-barrier table (runs/patchylj/task07-nve-validation)
-#: and the constant-K family K = 5 sigma^3 (runs/patchylj-k5/task07).
-PRODUCTION_DT_FS = {None: ("PATCHY_TIME_STEP_FS", "0.214"), "K5": ("PATCHY_K5_TIME_STEP_FS", "0.428")}
-
-
-def production_dt(model):
-    """The production time step in fs of config.sh for `model`: 0.214 fs
-    (PATCHY_TIME_STEP_FS) for the toys, 0.428 fs (PATCHY_K5_TIME_STEP_FS)
-    for the members of the K5 family."""
-    family = model.get("family") if isinstance(model, dict) else None
-    var, default = PRODUCTION_DT_FS.get(family, PRODUCTION_DT_FS[None])
-    return float(os.environ.get(var, default))
+def production_dt(model=None):
+    """The production time step in fs: PATCHY_TIME_STEP_FS of config.sh,
+    0.4 fs by default (the NVE energy drift stays second order up to
+    0.4 fs for every model; src/md/patchy_forces/tests.rs)."""
+    return float(os.environ.get("PATCHY_TIME_STEP_FS", plm.DEFAULT_DT_FS))
 
 
 def temperature_k(model):
-    """The temperature of the model: T* epsilon = 262.17 K for a toy."""
+    """The temperature of the model: T* epsilon = 262.17 K for Table 2."""
     return plm.physical(model)["TemperatureK"]
 
 
 def bond_cutoff_a(model):
-    """The bond criterion R_c in Angstrom (r_top = 0.885 ... 0.997 sigma)."""
+    """The bond criterion R_c in Angstrom: the PMF barrier top r_bar
+    (0.80 ... 0.84 sigma)."""
     return plm.physical(model)["BondCutoffA"]
 
 
@@ -115,7 +99,7 @@ def cutoff_a(model, cutoff_sigma=2.5):
 
 
 def md_input(model, n, rho, dt, nvt_steps, nve_steps, temperature=None, seed=1,
-             sample_every=None, clusters=False, tail="ShiftedForce", thermostat_fs=100.0, ensemble="NVE"):
+             sample_every=None, clusters=False, tail="Shifted", thermostat_fs=100.0, ensemble="NVE"):
     """A production of `nve_steps` steps of dt fs in `ensemble` (NVE, or
     NVT with the SVR thermostat) of `model` after `nvt_steps` SVR (NVT)
     steps.
@@ -162,7 +146,7 @@ def add_clusters(d, model, every, lifetime=False, fraction=False, contacts=False
 
 
 def mc_input(model, n, rho, cycles, eq_cycles, temperature=None, seed=1, sample_every=10,
-             bonded_radius=None, avbmc=0.25, tail="ShiftedForce"):
+             bonded_radius=None, avbmc=0.25, tail="Shifted"):
     """NVT Monte Carlo of `model`: translations, rotations, reorientations
     and AVBMC (weights `avbmc`, 0 for none). No samplers but the averages."""
     d = plm.mc_input(model, n, rho, cycles, eq_cycles, temperature, seed, sample_every, bonded_radius, avbmc,
@@ -269,25 +253,25 @@ def campaign_name(name, args):
     return f"{name}-pilot" if getattr(args, "pilot", False) else name
 
 
-def toy_specs(selection, prefix="patchy"):
-    """The toy models of `selection` (a list): `all` (the 171 of the
-    table with B >= 2), `D=<D>` (every B >= 2 of that depth), `B=<B>`
-    (every D of that barrier) or single models `D=<D>,B=<B>` /
-    `patchy:D=..,B=..`."""
+def model_specs(selection, prefix="patchy"):
+    """The models of `selection` (a list): `all` (the 16 of Table 2),
+    `W1=<w_1>` (every barrier of that well), `DW=<dW>` (every well of that
+    barrier) or single models `W1=<w_1>,DW=<dW>` / `patchy:W1=..,DW=..`."""
     specs = []
     for item in selection:
         if item.startswith(plm.PREFIX):
             item = item[len(plm.PREFIX):]
+        key = item.upper()
         if item == "all":
-            specs += [f"{prefix}:D={d:g},B={b:g}" for d in plm.TOY_DEPTHS for b in TOY_BARRIERS]
+            specs += [f"{prefix}:W1={w:g},DW={b:g}" for w in plm.WELLS for b in plm.BARRIERS]
         elif "," in item:
-            specs.append(f"{prefix}:{item}")
-        elif item.startswith("D="):
-            specs += [f"{prefix}:{item},B={b:g}" for b in TOY_BARRIERS]
-        elif item.startswith("B="):
-            specs += [f"{prefix}:D={d:g},{item}" for d in plm.TOY_DEPTHS]
+            specs.append(f"{prefix}:{key}")
+        elif key.startswith("W1="):
+            specs += [f"{prefix}:{key},DW={b:g}" for b in plm.BARRIERS]
+        elif key.startswith("DW="):
+            specs += [f"{prefix}:W1={w:g},{key}" for w in plm.WELLS]
         else:
-            raise SystemExit(f"unknown toy selection {item!r}: all, D=<D>, B=<B> or D=<D>,B=<B>")
+            raise SystemExit(f"unknown model selection {item!r}: all, W1=<w_1>, DW=<dW> or W1=<w_1>,DW=<dW>")
     return list(dict.fromkeys(specs))
 
 
@@ -298,7 +282,7 @@ def deep(d):
 def model_meta(model):
     return {"model": model["name"], "kind": model["kind"], "potential": potential_name(model),
             "patch_model": model.get("patch_model"),
-            "D": model.get("D"), "B": model.get("B"), "T_star": model["T_star"],
+            "W1": model.get("W1"), "DW": model.get("DW"), "T_star": model["T_star"],
             "axis_minimum": model["axis_minimum"], "axis_maximum": model["axis_maximum"],
             "bond_cutoff_A": bond_cutoff_a(model), "observables": model.get("observables", {})}
 

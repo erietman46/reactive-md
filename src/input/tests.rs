@@ -1104,14 +1104,14 @@ fn thermal_conductivity_needs_equilibrium_dynamics_of_one_pair_potential() {
     );
 }
 
-/// The toy monomer with the default moment of inertia, a uniform
+/// The model monomer with the default moment of inertia, a uniform
 /// sphere of diameter `Sigma`.
 const MONOMER: &str = "{}";
 
-/// The PatchyLJ toy D = 4, B = 3 in Angstrom and Kelvin
-/// (`PatchyLj::toy`): the bond criterion defaults to its barrier top,
-/// 0.9475 sigma.
-const PATCHY_POTENTIAL: &str = r#"{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {
+/// The PatchyLJ model `w_1 = -3`, `Delta W = 7` in Angstrom and Kelvin
+/// (`PatchyLj::model`): the bond criterion defaults to its PMF barrier
+/// top, 0.8366 sigma.
+const PATCHY_POTENTIAL: &str = r#"{ "Potential": "PatchyLJ", "PatchModel": "W1=-3,DW=7", "Parameters": {
     "Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175 } }"#;
 
 /// `base` with its component made a patchy monomer of 46.0055 amu with
@@ -1138,7 +1138,7 @@ fn patchy_monomers_take_the_mass_and_the_moment_of_inertia() {
     let sphere = 0.1 * 46.0055 * 3.727 * 3.727;
     assert!((model.moment_of_inertia - sphere).abs() < 1e-12);
     assert!((sphere - 63.905).abs() < 1e-3);
-    assert!((molecules.potential.bond_cutoff() - 0.9475 * 3.727).abs() < 1e-12);
+    assert!((molecules.potential.bond_cutoff() - 0.8366 * 3.727).abs() < 1e-12);
     assert_eq!(molecules.potential.cutoff(), 9.3175);
     // The record fills in the default.
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
@@ -1239,11 +1239,11 @@ fn patchy_monomers_run_monte_carlo_with_their_moves() {
     let rotation = system.rotation.unwrap();
     assert_eq!((rotation.probability, rotation.maximum_angle), (1.0, 0.3));
     assert_eq!(system.reorientation.unwrap().probability, 0.25);
-    // The record names the bonded radius (R_c = 0.9475 sigma) and the
+    // The record names the bonded radius (R_c = 0.8366 sigma) and the
     // concentration the run uses.
     let avbmc = system.avbmc.unwrap();
     assert_eq!((avbmc.in_probability, avbmc.out_probability), (0.5, 1.0));
-    assert!((avbmc.bonded_radius.unwrap() - 0.9475 * 3.727).abs() < 1e-12);
+    assert!((avbmc.bonded_radius.unwrap() - 0.8366 * 3.727).abs() < 1e-12);
     assert_eq!(avbmc.concentration, Some(100.0));
     let record: serde_json::Value = serde_json::from_str(&s.input.record(1)).unwrap();
     assert_eq!(record["Systems"][0]["AVBMC"]["Concentration"], 100.0);
@@ -1314,7 +1314,7 @@ fn patchy_monomers_need_a_valid_patchy_potential() {
         ),
         (patchy(r#"{ "Parameters": { "Sigma": null } }"#), "Sigma"),
         (
-            patchy(r#"{ "PatchModel": "D=4,B=11" }"#),
+            patchy(r#"{ "PatchModel": "W1=-3,DW=11" }"#),
             "No tabulated patchy model",
         ),
         (
@@ -1345,10 +1345,7 @@ fn patchy_monomers_need_a_valid_patchy_potential() {
     assert_eq!(s.molecules.unwrap().potential.tail(), CoreTail::Truncated);
     let record: serde_json::Value =
         serde_json::from_str(&settings(&patchy("{}")).input.record(1)).unwrap();
-    assert_eq!(
-        record["Components"][0]["ForceField"]["Tail"],
-        "ShiftedForce"
-    );
+    assert_eq!(record["Components"][0]["ForceField"]["Tail"], "Shifted");
 }
 
 /// `base` with the `Clusters` sampler `clusters` (a JSON object, the

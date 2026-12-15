@@ -4,7 +4,7 @@
 //! the momentum of NVE runs, and the temperatures of an NVT run.
 
 use super::super::integrator::rotate;
-use super::super::molecule_testing::{patchy_fluid, random, toy_fluid};
+use super::super::molecule_testing::{model_fluid, patchy_fluid, random};
 use super::*;
 use crate::system::displacement;
 
@@ -119,7 +119,7 @@ fn the_list_pass_is_the_brute_force_of_its_pairs_along_a_trajectory() {
     // 256 monomers at rho* = 0.4, 300 K: the list built at the start,
     // kept while the centres drift, rebuilt once they may have left the
     // skin.
-    let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 3);
+    let (mut store, mut forces) = model_fluid(256, 0.4, 300.0, 3);
     assert!(forces.list.valid, "a box of 32 A takes the list");
     let energy = store.compute_forces(&mut forces.force_field());
     assert_brute_force(&store, &forces, energy);
@@ -141,7 +141,7 @@ fn pairs_across_the_box_faces_take_the_minimum_image_of_their_centres() {
     let mut store = MoleculeStore::new([20.0; 3], vec![crate::md::molecule_testing::monomer()]);
     for (core, n) in [
         ([0.3, 0.2, 0.1], [-1.0, 0.0, 0.0]),
-        ([19.6, 19.9, 19.8], [1.0, 0.0, 0.0]),
+        ([18.3, 19.3, 19.6], [1.0, 0.0, 0.0]),
         ([19.7, 0.4, 10.0], [0.0, -0.6, 0.8]),
         ([0.5, 19.5, 10.4], [0.0, 0.6, -0.8]),
         ([10.0, 19.8, 0.2], [0.0, 0.0, -1.0]),
@@ -152,7 +152,7 @@ fn pairs_across_the_box_faces_take_the_minimum_image_of_their_centres() {
         store.push(core, n, 0);
     }
     for skin in [2.0, 0.5] {
-        let mut forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), skin);
+        let mut forces = PatchyForces::new(PatchyLj::model(-3.0, 7.0).unwrap(), skin);
         let energy = store.compute_forces(&mut forces.force_field());
         assert!(energy.abs() > 1.0, "the pairs interact: {energy}");
         assert_brute_force(&store, &forces, energy);
@@ -247,7 +247,7 @@ fn assert_gradients(store: &MoleculeStore, kernel: &PatchyLj, checked: &[usize])
 #[test]
 fn the_forces_and_torques_are_minus_the_gradient_of_the_energy() {
     // 128 monomers at rho* = 0.4 after a few steps.
-    let (mut store, mut forces) = toy_fluid(128, 0.4, 300.0, 5);
+    let (mut store, mut forces) = model_fluid(128, 0.4, 300.0, 5);
     for _ in 0..20 {
         store.md_step(1.0, &mut forces.force_field());
     }
@@ -288,7 +288,7 @@ fn assert_strain_derivatives(store: &MoleculeStore, kernel: &PatchyLj, virials: 
 
 #[test]
 fn the_virial_is_minus_the_strain_derivative_of_the_energy() {
-    let (mut store, mut forces) = toy_fluid(128, 0.4, 300.0, 9);
+    let (mut store, mut forces) = model_fluid(128, 0.4, 300.0, 9);
     for _ in 0..20 {
         store.md_step(1.0, &mut forces.force_field());
     }
@@ -301,8 +301,8 @@ fn the_virial_is_minus_the_strain_derivative_of_the_energy() {
 fn a_box_too_small_for_the_list_takes_every_pair() {
     // 20 A is below the 2 (r_c + skin) of a 2 A skin: the pass falls
     // back to all pairs and still matches the brute force.
-    let (mut store, mut forces) = toy_fluid(60, 0.4, 300.0, 11);
-    assert!(store.length()[0] < 2.0 * (PatchyLj::toy(4.0, 3.0).unwrap().cutoff() + 2.0));
+    let (mut store, mut forces) = model_fluid(60, 0.4, 300.0, 11);
+    assert!(store.length()[0] < 2.0 * (PatchyLj::model(-3.0, 7.0).unwrap().cutoff() + 2.0));
     let energy = store.compute_forces(&mut forces.force_field());
     assert!(!forces.list.valid);
     assert_brute_force(&store, &forces, energy);
@@ -329,15 +329,15 @@ fn slope(y: &[f64]) -> f64 {
     sxy / sxx
 }
 
-/// 256 toy monomers at rho* = 0.4 brought to 300 K by 0.5 ps of SVR
-/// dynamics (0.5 fs steps, time constant 50 fs), with the forces of
+/// 256 model monomers at rho* = 0.4 brought to 300 K by 0.4 ps of SVR
+/// dynamics (0.4 fs steps, time constant 50 fs), with the forces of
 /// their positions.
 fn equilibrated_monomers() -> (MoleculeStore, PatchyForces) {
-    let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 21);
+    let (mut store, mut forces) = model_fluid(256, 0.4, 300.0, 21);
     let mut rng = random(22);
     for _ in 0..1000 {
-        store.md_step(0.5, &mut forces.force_field());
-        store.svr_step(300.0, 50.0, 0.5, &mut rng);
+        store.md_step(0.4, &mut forces.force_field());
+        store.svr_step(300.0, 50.0, 0.4, &mut rng);
     }
     (store, forces)
 }
@@ -392,31 +392,41 @@ fn nve_runs_conserve_energy_and_momentum() {
 
 #[test]
 fn nvt_dynamics_brings_the_temperature_to_the_target() {
-    // The state heated to 450 K by the SVR thermostat (0.5 fs steps,
+    // The state heated to 450 K by the SVR thermostat (0.4 fs steps,
     // time constant 50 fs): over the second picosecond the temperature
     // of all 5N - 3 degrees of freedom averages to the target. The
     // translations and the rotations share it only over hundreds of
     // picoseconds (only the patch switch turns the monomers), see the
-    // ignored test below.
-    let (mut store, mut forces) = equilibrated_monomers();
-    let mut rng = random(23);
-    let target = 450.0;
-    let (mut total, mut translational, mut rotational) = (Vec::new(), Vec::new(), Vec::new());
-    for step in 0..4000 {
-        store.md_step(0.5, &mut forces.force_field());
-        store.svr_step(target, 50.0, 0.5, &mut rng);
-        if step >= 2000 {
-            total.push(store.temperature());
-            translational.push(store.translational_temperature());
-            rotational.push(store.rotational_temperature());
+    // ignored test below; the separate thermostats of the two bring each
+    // to the target.
+    for separate in [false, true] {
+        let (mut store, mut forces) = equilibrated_monomers();
+        let mut rng = random(23);
+        let target = 450.0;
+        let (mut total, mut translational, mut rotational) = (Vec::new(), Vec::new(), Vec::new());
+        for step in 0..5000 {
+            store.md_step(0.4, &mut forces.force_field());
+            if separate {
+                store.svr_step_separate(target, 50.0, 0.4, &mut rng);
+            } else {
+                store.svr_step(target, 50.0, 0.4, &mut rng);
+            }
+            if step >= 2500 {
+                total.push(store.temperature());
+                translational.push(store.translational_temperature());
+                rotational.push(store.rotational_temperature());
+            }
         }
-    }
-    let (mean, _) = mean_and_spread(&total);
-    assert!((mean / target - 1.0).abs() < 0.01, "T: {mean}");
-    for (what, samples) in [("T_trans", &translational), ("T_rot", &rotational)] {
-        let (mean, _) = mean_and_spread(samples);
-        eprintln!("NVT at {target} K: mean {what} {mean:.1} K");
-        assert!((mean / target - 1.0).abs() < 0.3, "{what}: {mean}");
+        // Over about 20 thermostat times: some 1% of statistical error.
+        let (mean, _) = mean_and_spread(&total);
+        eprintln!("NVT at {target} K (separate {separate}): mean T {mean:.1} K");
+        assert!((mean / target - 1.0).abs() < 0.025, "T: {mean}");
+        for (what, samples) in [("T_trans", &translational), ("T_rot", &rotational)] {
+            let (mean, _) = mean_and_spread(samples);
+            eprintln!("NVT at {target} K (separate {separate}): mean {what} {mean:.1} K");
+            let band = if separate { 0.04 } else { 0.5 };
+            assert!((mean / target - 1.0).abs() < band, "{what}: {mean}");
+        }
     }
 }
 
@@ -425,11 +435,11 @@ fn nvt_dynamics_brings_the_temperature_to_the_target() {
 fn translations_and_rotations_exchange_energy_slowly() {
     // The random start heated to 450 K: over 50 to 150 ps of NVT the
     // temperature of all 5N - 3 degrees of freedom sits at the target,
-    // but the translations stay hotter than the rotations (some 540 and
-    // 320 K). Only a pair within the bond range r_b + w_b with a patch
-    // angle in the switch of g (17 to 33 degrees for the toys) feels a
-    // torque: a free monomer, and a bonded one inside the 17-degree cone
-    // where g = 1, turns freely, so rotation and translation exchange
+    // but the translations stay hotter than the rotations. Only a pair
+    // within the bond reach 2^(1/6) sigma with a patch angle in the
+    // switch of g (24 to 30 degrees for the models) feels a torque: a
+    // free monomer, and a bonded one inside the 24-degree cone where g =
+    // 1, turns freely, so rotation and translation exchange
     // energy over hundreds of picoseconds; meanwhile the association of
     // the random start releases its bond energy into the translations,
     // and the thermostat drains the rotations with them. The old
@@ -459,17 +469,20 @@ fn translations_and_rotations_exchange_energy_slowly() {
     assert!(t_trans > target && t_rot < target, "{t_trans} {t_rot}");
 }
 
-/// 128 monomers at rho* = 0.4 under the PatchyLJ toy D = 4, B = 3 after
-/// a few steps at its temperature (kT = epsilon): the first state from
-/// the seeds `seed, seed + 1, ...` with a bonded pair.
+/// 128 monomers at rho* = 0.4 under the PatchyLJ model `w_1 = -3`,
+/// `Delta W = 7` after a few steps at its temperature (kT = epsilon):
+/// the first state from the seeds `seed, seed + 1, ...` with a bonded
+/// pair that feels a torque (a patch in the switch of `g`).
 fn patchy_state(seed: u32) -> (MoleculeStore, PatchyForces) {
     for seed in seed..seed + 50 {
-        let (mut store, mut forces) = patchy_fluid(4.0, 3.0, 128, 0.4, 262.17, seed);
+        let (mut store, mut forces) = patchy_fluid(-3.0, 7.0, 128, 0.4, 262.17, seed);
         for _ in 0..40 {
             store.md_step(0.5, &mut forces.force_field());
         }
         store.compute_forces(&mut forces.force_field());
-        if !bonded_monomers(&store, &forces).is_empty() {
+        if !bonded_monomers(&store, &forces).is_empty()
+            && largest(&store.forces().orientation) > 0.0
+        {
             return (store, forces);
         }
     }
@@ -532,7 +545,7 @@ fn patchy_lj_virial_is_minus_the_strain_derivative_of_the_energy() {
 
 #[test]
 fn patchy_lj_list_pass_is_the_pass_over_all_pairs() {
-    let (mut store, mut forces) = patchy_fluid(4.0, 3.0, 256, 0.4, 262.17, 3);
+    let (mut store, mut forces) = patchy_fluid(-3.0, 7.0, 256, 0.4, 262.17, 3);
     assert!(forces.list.valid, "a box of 32 A takes the list");
     let mut energy = 0.0;
     for _ in 0..200 {
@@ -561,8 +574,10 @@ fn patchy_lj_list_pass_is_the_pass_over_all_pairs() {
 
 #[test]
 fn patchy_lj_nve_runs_conserve_energy_and_momentum() {
-    // 1 ps of NVE of the bonding toy at two time steps: second-order
-    // scatter, no drift, zero momentum.
-    let spreads = nve_spreads(&patchy_state(21), 1000.0, &[0.25, 0.5]);
+    // 1 ps of NVE of the bonding model at three time steps: second-order
+    // scatter, no drift, zero momentum (the stiff bond, k_b = 200
+    // epsilon_b / sigma^2, and the narrow patch switch keep the steps at
+    // 0.4 fs and below in the second-order regime).
+    let spreads = nve_spreads(&patchy_state(21), 1000.0, &[0.1, 0.2, 0.4]);
     assert!(spreads[0] < 5e-2, "{spreads:?}");
 }

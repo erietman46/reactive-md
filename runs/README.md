@@ -5,37 +5,36 @@ or HAL, the profiles of `config.sh`):
 
 | folder / file | does |
 |---|---|
-| `patchylj/` | the PatchyLJ campaigns (the patchy Lennard-Jones toys of `models/patchy_lj`): task 7 and stage 1, `full.sh`; campaigns in `$RUNS_ROOT/patchylj` |
-| `patchylj-k5/` | the constant-K family K = 5 sigma^3 (`models/patchy_lj/K5`): task 7 with 200 ps dimers, stage 1 (with a pilot) the dilute stage 1 (ρ* ≤ 0.05) and the stage 2 kinetics and transport pilot, `full.sh`, with the generators of `patchylj/`; campaigns in `$RUNS_ROOT/patchylj-k5` |
 | `config.sh` | the cluster profiles (DelftBlue, HAL) and the production time step (`PATCHY_TIME_STEP_FS`) |
 | `setup.sh`, `build.slurm` | Rust and the optimised build on a compute node |
 | `submit.sh`, `pack.slurm`, `run_one.sh` | packing serial runs into array jobs; skip completed runs; SIGUSR1 to `mc` 10 minutes before the limit |
 | `run_local.sh` | the same without Slurm |
 | `check_phase.py` | one uniform fluid or a drop plus vapour, from the final configurations |
-| `lib/common.py` | the models and toy selections (`scripts/patchylj_model.py`), unit constants, MD and MC input builders, the cost model, `--pilot` / `--test` sizing, `Campaign` |
-| `lib/states.py` | hand-built two-monomer start states (task 7) |
+| `lib/common.py` | the models and model selections (`scripts/patchylj_model.py`), unit constants, MD and MC input builders, the cost model, `--pilot` / `--test` sizing, `Campaign` |
 | `lib/analysis.py` | readers, block averages, autocorrelations, Green-Kubo, fits, reduced units |
 | `lib/results.py` | Markdown tables and the update of the `RESULTS.md` blocks |
 | `lib/structure.py` | trajectory frames: g(R), S(k_min), cell dispersion, largest linked group, the homogeneity test |
+| `lib/reacting.py` | one MD run of the reacting gas: energy and temperatures, composition, association and dissociation rates, the PMF transition-state estimate, transport coefficients |
 
-The campaigns, the model and the commands are described in
-`patchylj/README.md`. Each task folder has
+The campaigns of the earlier PatchyLJ toys and of the constant-K family
+(task 7, stage 1, stage 2) were removed with that potential; their
+generators, results and reports stay in the git history. A new campaign
+of the current models is a task folder with
 
 | file | does |
 |---|---|
-| `make_inputs.py` | writes the run directories (one `input.json` each) of a campaign under `$RUNS_ROOT/patchylj`, its `tasks.txt`, `jobs.json` (time estimate) and `manifest.json` (metadata for collect.py) |
-| `collect.py` | reads the finished runs of a campaign, prints the tables, writes CSV files into the campaign and, with `--update-results`, the tables of `RESULTS.md` |
+| `make_inputs.py` | writes the run directories (one `input.json` each) of a campaign under `$RUNS_ROOT/patchylj`, its `tasks.txt`, `jobs.json` (time estimate) and `manifest.json` (metadata for collect.py), with `lib/common.py` |
+| `collect.py` | reads the finished runs of a campaign, prints the tables, writes CSV files into the campaign and, with `--update-results`, the tables of `RESULTS.md` (`lib/results.py`) |
 | `README.md` | the physics, the series, the commands |
 | `RESULTS.md` | the results file: generated tables between `<!-- auto:...-->` markers, written conclusions around them |
 
-Models are named as in `scripts/patchylj_model.py`: `patchy:D=4,B=3`
-(well depth D = 1, 1.5, ... 10 and barrier B = 2, ... 10 in k_B T* at
-the design temperature T* = 1 = 262.17 K), or `patchy:K=5,B=3` for a
-member of a constant-K family (`scripts/patchylj_family.py`). Toy selections for
-table-wide series: `all` (171 toys), `D=4` (a row), `B=3` (a column).
-The toys with B = 1 are left out of every campaign: their shelf contacts
-are not chemical bonds, and the generators stop on one (`lib/common.py`).
-The model table itself still has them.
+Models are named as in `scripts/patchylj_model.py` and
+`models/patchy_lj/README.md`: `patchy:W1=-3,DW=7` (the single-bond models
+of Table 2: PMF well w_1 = -2, -3, -4, -10 k_B T and barrier
+dW = 6.5, 7, 8, 9 k_B T at T* = 1 = 262.17 K) or a model file that
+`patchylj_model.py save` writes. Selections for table-wide series
+(`lib/common.py`, `model_specs`): `all` (16 models), `W1=-3` (a row),
+`DW=7` (a column).
 
 ## Pilots first
 
@@ -54,8 +53,6 @@ samplers and directory layout, a check of the inputs only.
 Slurm, no modules or account, jobs up to 168 h.
 - **Campaigns:** `submit.sh` sends each as job arrays to the `serial`
   queue, one run per core and element.
-- **Rounds:** `patchylj/full.sh` sends its rounds to one 28-core
-  `parallel-28` node, with three times DelftBlue's time limits.
 - **Build:** for AVX2 (`x86-64-v3`, the nodes differ), and every job asks
   for AVX2 nodes (`--constraint=AVX2`).
 - **Data:** the runs and the binary go to `$RUNS_ROOT` =
@@ -100,15 +97,15 @@ and leaves `stderr.txt` in its directory.
 
 ## Order
 
-1. **Task 7** first: it fixes the production time step. Write it into
-   `PATCHY_TIME_STEP_FS` of `config.sh` (and `source config.sh` again)
-   before generating any later MD campaign.
-2. **Stage 1**: the Monte Carlo screening (no MD, so it does not wait for
-   task 7).
+1. The production time step is `PATCHY_TIME_STEP_FS` of `config.sh`
+   (0.4 fs). Check it for a new kind of run with a short NVE series at
+   0.1-0.4 fs before a production campaign.
+2. Monte Carlo (with AVBMC) for the composition and the equilibrated start
+   states; MD restarts from them.
 3. `collect.py ... --update-results --plots`, look at the plots, write
    the conclusions in `RESULTS.md`, commit.
 
 ## Check without the cluster
 
 `run_local.sh MC JOBS CAMPAIGN` runs a campaign without Slurm, exactly as
-`pack.slurm` does; `patchylj/README.md` ends with the commands.
+`pack.slurm` does.

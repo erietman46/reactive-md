@@ -6,7 +6,7 @@ use super::*;
 /// The monomer example (256 PatchyLJ monomers at rho* = 0.4) with
 /// `patch` merged in.
 fn monomers(patch: &Value) -> Value {
-    example("md-nve-patchylj-toy.json", patch)
+    example("md-nve-patchylj.json", patch)
 }
 
 /// The NVT run of the example over `cycles` production cycles of 1 fs
@@ -317,7 +317,7 @@ fn a_blown_up_molecular_run_closes_at_its_restart_point() {
 /// `patch` merged in.
 fn monomers_mc(patch: &Value) -> Value {
     let mut value = example(
-        "mc-nvt-patchylj-toy.json",
+        "mc-nvt-patchylj.json",
         &json!({ "NumberOfCycles": 200, "NumberOfEquilibrationCycles": 100, "RandomSeed": 4,
             "Output": { "PrintFrequency": 50, "Trajectory": { "Frequency": 100 } } }),
     );
@@ -470,11 +470,11 @@ fn an_nve_molecular_run_writes_every_cluster_table() {
     }
     let molecules = r.column("clusters.production.csv", "molecules");
     assert_eq!(molecules[0], 256.0);
-    // 200 samples, one per time step of the example (0.5 fs), from the
+    // 200 samples, one per time step of the example (0.4 fs), from the
     // first to the last.
     let time = r.column("cluster_events.production.csv", "time_fs");
     assert_eq!(time.len(), 1);
-    assert!((time[0] - 99.5).abs() < 1e-6, "{time:?}");
+    assert!((time[0] - 79.6).abs() < 1e-6, "{time:?}");
 }
 
 /// The clusters of 1, 2, 3 and 4 or more of the cores `cores` in a
@@ -778,7 +778,7 @@ fn patchy_monomers_write_the_stress_tensor_by_term_and_the_conservation_checks()
         }
     }
     let times = r.column("stress_tensor.production.csv", "time_fs");
-    assert_eq!((times[0], times[1]), (0.0, 0.5));
+    assert_eq!((times[0], times[1]), (0.0, 0.4));
     // The NVE production conserves the momentum (zero from the start) and
     // keeps every orientation a unit vector.
     let (header, rows) = r.csv("conservation.production.csv");

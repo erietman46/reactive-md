@@ -12,7 +12,7 @@
 //! | `LennardJones` | `Epsilon`, `Sigma`, `Cutoff` (optional: 1 K, 1 A, 2.5 A) |
 //! | `WangFrenkel`  | `Epsilon`, `Sigma`, `Cutoff` (as above; `Cutoff` > `Sigma`) |
 //! | `Morse`        | `Epsilon` (the depth), `BondDistance` (the minimum), `BondBeta`, `Cutoff` (> `BondDistance`) |
-//! | `PatchyLJ` | `Sigma`, `Epsilon`, `Cutoff`; with `PatchModel` nothing more, else `BondEpsilon`, `BondDistance`, `BondWidth`, `PatchAngle`, `PatchWidth` (degrees); optional `BondCutoff` |
+//! | `PatchyLJ` | `Sigma`, `Epsilon`, `Cutoff`; with `PatchModel` nothing more, else `BondEpsilon`, `BondDistance`, `BarrierDistance`, `BarrierEnergy`, `PatchAngle`, `PatchWidth` (degrees); optional `BondCutoff` |
 //!
 //! A parameter the potential does not take is an error. Units: energies
 //! in Kelvin, distances in Angstrom, `BondBeta` in 1/Angstrom.
@@ -21,18 +21,22 @@
 //! the patchy monomers, and only theirs: its component needs `Monomer`,
 //! and `Monomer` needs it ([`ForceFieldInput::to_patchy_lj`]). It is a
 //! Lennard-Jones core (`Sigma`, `Epsilon`, `Cutoff`) of the monomer
-//! centres with one angular patch about the orientation of each. Its bond is given by `"PatchModel":
-//! "D=4,B=3"`, one of the 190 toys of the patchy controlled-barrier
-//! generator (reduced, scaled by `Sigma` and `Epsilon`; the bond criterion
-//! its PMF barrier top), or by the parameters `BondEpsilon` (Kelvin),
-//! `BondDistance` `r_b` and `BondWidth` `w_b` (Angstrom), `PatchAngle`
+//! centres with one angular patch about the orientation of each and a
+//! C2 double-well bond. Its bond is given by `"PatchModel": "W1=-3,DW=7"`,
+//! one of the 16 single-bond models of Table 2 of the note (`w_1` = -2,
+//! -3, -4, -10 and `Delta W` = 6.5, 7, 8, 9 in `k_B T` at `k_B T =
+//! epsilon`; reduced, scaled by `Sigma` and `Epsilon`; the bond criterion
+//! its PMF barrier top), or by the parameters `BondEpsilon` `epsilon_b`
+//! (Kelvin), `BondDistance` `r_b` and `BarrierDistance` `r_h` (Angstrom),
+//! `BarrierEnergy` `u_h` (Kelvin, may be negative), `PatchAngle`
 //! `theta_max` and `PatchWidth` `dtheta` (degrees), with the bond
-//! criterion `BondCutoff` (default `r_b + w_b`). Given parameters override
+//! criterion `BondCutoff` (default `r_h`). Given parameters override
 //! those of the model.
 //!
 //! The moment of inertia of a monomer is `Monomer.MomentOfInertia`
-//! (mechanics only). The optional `Tail` (`ShiftedForce`, the default, `Shifted` or
-//! `Truncated`) treats the cut-off of the centre distance.
+//! (mechanics only). The optional `Tail` (`Shifted`, the default, as in
+//! the models, `ShiftedForce` or `Truncated`) treats the cut-off of the
+//! centre distance.
 
 use super::enums::PotentialKind;
 use crate::potentials::{
@@ -50,11 +54,11 @@ pub struct ForceFieldInput {
     #[serde(default)]
     pub parameters: Parameters,
     /// PatchyLJ: the treatment of the core at the cut-off (default
-    /// `ShiftedForce`).
+    /// `Shifted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<CoreTail>,
-    /// PatchyLJ: the tabulated patchy toy model `D=<D>,B=<B>` (the patchy
-    /// controlled-barrier generator).
+    /// PatchyLJ: the tabulated single-bond model `W1=<w_1>,DW=<Delta W>`
+    /// (Table 2 of the note, e.g. `W1=-3,DW=7`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch_model: Option<String>,
 }
@@ -95,9 +99,12 @@ pub struct Parameters {
     /// PatchyLJ: the bond depth `epsilon_b` in Kelvin.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bond_epsilon: Option<f64>,
-    /// PatchyLJ: the radial switching width `w_b` of the bond in Angstrom.
+    /// PatchyLJ: the position `r_h` of the bond barrier in Angstrom.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bond_width: Option<f64>,
+    pub barrier_distance: Option<f64>,
+    /// PatchyLJ: the energy `u_h` of the bond barrier in Kelvin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub barrier_energy: Option<f64>,
     /// PatchyLJ: the patch half-angle `theta_max` in degrees.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch_angle: Option<f64>,
@@ -112,7 +119,7 @@ pub struct Parameters {
 
 impl Parameters {
     /// The parameters by input name.
-    fn named(&self) -> [(&'static str, Option<f64>); 10] {
+    fn named(&self) -> [(&'static str, Option<f64>); 11] {
         [
             ("Epsilon", self.epsilon),
             ("Sigma", self.sigma),
@@ -120,7 +127,8 @@ impl Parameters {
             ("BondDistance", self.bond_distance),
             ("BondBeta", self.bond_beta),
             ("BondEpsilon", self.bond_epsilon),
-            ("BondWidth", self.bond_width),
+            ("BarrierDistance", self.barrier_distance),
+            ("BarrierEnergy", self.barrier_energy),
             ("PatchAngle", self.patch_angle),
             ("PatchWidth", self.patch_width),
             ("BondCutoff", self.bond_cutoff),
@@ -170,7 +178,8 @@ impl ForceFieldInput {
                 "Cutoff",
                 "BondEpsilon",
                 "BondDistance",
-                "BondWidth",
+                "BarrierDistance",
+                "BarrierEnergy",
                 "PatchAngle",
                 "PatchWidth",
                 "BondCutoff",
@@ -269,7 +278,7 @@ impl ForceFieldInput {
     }
 
     /// The PatchyLJ kernel of the patchy monomers. The `Tail` is
-    /// `ShiftedForce` unless given.
+    /// `Shifted` unless given.
     ///
     /// # Errors
     ///
@@ -304,17 +313,20 @@ impl ForceFieldInput {
                 .map_or_else(|| self.required(name, None), Ok)
         };
         let bond_distance = pick("BondDistance", p.bond_distance, |m| m.bond_distance)?;
-        let bond_width = pick("BondWidth", p.bond_width, |m| m.bond_width)?;
+        let barrier_distance = pick("BarrierDistance", p.barrier_distance, |m| {
+            m.barrier_distance
+        })?;
         let bond_cutoff = p
             .bond_cutoff
             .or_else(|| model.as_ref().map(|m| m.bond_cutoff))
-            .unwrap_or(bond_distance + bond_width);
+            .unwrap_or(barrier_distance);
         PatchyLj::new(PatchyLjParams {
             sigma,
             epsilon,
             bond_epsilon: pick("BondEpsilon", p.bond_epsilon, |m| m.bond_epsilon)?,
             bond_distance,
-            bond_width,
+            barrier_distance,
+            barrier_energy: pick("BarrierEnergy", p.barrier_energy, |m| m.barrier_energy)?,
             patch_angle: pick("PatchAngle", p.patch_angle, |m| m.patch_angle)?,
             patch_width: pick("PatchWidth", p.patch_width, |m| m.patch_width)?,
             bond_cutoff,
@@ -416,32 +428,34 @@ mod tests {
     fn patchy_lj_takes_a_tabulated_model_or_its_parameters() {
         let base = r#""Sigma": 3.727, "Epsilon": 262.17, "Cutoff": 9.3175"#;
         let patchy = |json: &str| parse(json).to_patchy_lj();
-        let toy = patchy(&format!(
-            r#"{{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {{ {base} }} }}"#
+        let from_model = patchy(&format!(
+            r#"{{ "Potential": "PatchyLJ", "PatchModel": "W1=-3,DW=7", "Parameters": {{ {base} }} }}"#
         ))
         .unwrap();
-        let want = PatchyLj::toy(4.0, 3.0).unwrap();
-        let mut got = *toy.params();
+        let want = PatchyLj::model(-3.0, 7.0).unwrap();
+        let mut got = *from_model.params();
         assert!((got.cutoff - want.params().cutoff).abs() < 1e-12);
         got.cutoff = want.params().cutoff;
         assert_eq!(got, *want.params());
-        assert!((toy.bond_cutoff() - 0.9475 * 3.727).abs() < 1e-12);
+        assert!((from_model.bond_cutoff() - 0.8366 * 3.727).abs() < 1e-12);
+        assert_eq!(from_model.tail(), CoreTail::Shifted);
         // The same by its parameters; a given one overrides the model.
         let m = want.params();
         let explicit = patchy(&format!(
-            r#"{{ "Potential": "patchylj", "Tail": "Shifted", "Parameters": {{ {base}, "BondEpsilon": {}, "BondDistance": {}, "BondWidth": {}, "PatchAngle": 25, "PatchWidth": 8 }} }}"#,
-            m.bond_epsilon, m.bond_distance, m.bond_width
+            r#"{{ "Potential": "patchylj", "Tail": "ShiftedForce", "Parameters": {{ {base}, "BondEpsilon": {}, "BondDistance": {}, "BarrierDistance": {}, "BarrierEnergy": {}, "PatchAngle": 25, "PatchWidth": 5 }} }}"#,
+            m.bond_epsilon, m.bond_distance, m.barrier_distance, m.barrier_energy
         ))
         .unwrap();
         let p = *explicit.params();
-        assert_eq!(p.tail, CoreTail::Shifted);
+        assert_eq!(p.tail, CoreTail::ShiftedForce);
         assert_eq!(p.bond_epsilon, m.bond_epsilon);
-        assert!((p.bond_cutoff - (m.bond_distance + m.bond_width)).abs() < 1e-12);
+        assert_eq!(p.barrier_energy, m.barrier_energy);
+        assert!((p.bond_cutoff - m.barrier_distance).abs() < 1e-12);
         let wider = patchy(&format!(
-            r#"{{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {{ {base}, "PatchAngle": 30 }} }}"#
+            r#"{{ "Potential": "PatchyLJ", "PatchModel": "W1=-3,DW=7", "Parameters": {{ {base}, "PatchAngle": 25 }} }}"#
         ))
         .unwrap();
-        assert_eq!(wider.params().patch_angle, 30.0);
+        assert_eq!(wider.params().patch_angle, 25.0);
         let error = |json: &str| patchy(json).unwrap_err();
         assert!(
             error(&format!(
@@ -451,7 +465,7 @@ mod tests {
         );
         assert!(
             error(&format!(
-                r#"{{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=0", "Parameters": {{ {base} }} }}"#
+                r#"{{ "Potential": "PatchyLJ", "PatchModel": "W1=-3,DW=0", "Parameters": {{ {base} }} }}"#
             ))
             .contains("No tabulated patchy model")
         );
@@ -469,14 +483,14 @@ mod tests {
         );
         assert!(
             parse(&format!(
-                r#"{{ "Potential": "PatchyLJ", "PatchModel": "D=4,B=3", "Parameters": {{ {base} }} }}"#
+                r#"{{ "Potential": "PatchyLJ", "PatchModel": "W1=-3,DW=7", "Parameters": {{ {base} }} }}"#
             ))
             .to_force_field()
             .unwrap_err()
             .contains("its component needs Monomer")
         );
         assert!(
-            parse(r#"{ "Potential": "LennardJones", "PatchModel": "D=4,B=3" }"#)
+            parse(r#"{ "Potential": "LennardJones", "PatchModel": "W1=-3,DW=7" }"#)
                 .to_force_field()
                 .unwrap_err()
                 .contains("does not take PatchModel")

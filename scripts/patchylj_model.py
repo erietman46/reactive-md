@@ -1,71 +1,73 @@
 #!/usr/bin/env python3
-"""PatchyLJ models for `mc`: the 190 toy models of the patchy
-controlled-barrier table (models/patchy_lj/), converted to the input
-blocks of a run and to ready inputs (`load`, `physical`, `md_input`,
-`mc_input`): NVT -> NVE molecular dynamics, NVT molecular dynamics, or
-NVT Monte Carlo with AVBMC.
+"""PatchyLJ models for `mc`: the single-bond patchy Lennard-Jones
+potential with the C2 double-well bond (models/patchy_lj/README.md), its
+potential of mean force, association constant and parameter design, and
+ready inputs of a run (`load`, `physical`, `md_input`, `mc_input`):
+NVT -> NVE molecular dynamics, NVT molecular dynamics, or NVT Monte Carlo
+with AVBMC.
 
 A monomer is one Lennard-Jones sphere with one angular patch: a centre
-and a unit orientation vector (the patch direction); the patch is no
-site of its own. The PatchyLJ pair energy of two monomers (centres c_i,
-c_j, orientations e_i, e_j, R = c_j - c_i, r = |R|, c_i = e_i . R/r, c_j =
--e_j . R/r: the cosines of the two patch angles) is
+and a unit orientation vector (the patch direction). The pair energy of
+two monomers (R = c_j - c_i, r = |R|, c_i = n_i . R/r, c_j = -n_j . R/r:
+the cosines of the two patch angles) is
 
-    U = U0(r) + g(c_i) g(c_j) B(r) [Ub(r) - U0(r)]
+    U = U0(r) + g(c_i) g(c_j) [Ub(r) - U0(r)]
 
-with U0 the Lennard-Jones core (sigma, epsilon; the tail acts on U0
-only), Ub the bond Lennard-Jones (sigma_b = r_b / 2^(1/6), eps_b), B(r) =
-1 - S((r - r_b) / w_b) the radial switch and g(c) = S((c - c_out) / (c_in
-- c_out)) the patch switch between the cosines of theta_max + dtheta and
-theta_max - dtheta; S is the smootherstep x^3 (10 - 15 x + 6 x^2). The
-patches face when e_i points to j and e_j to i.
+with U0 the Lennard-Jones core (sigma, epsilon, truncated and shifted at
+r_c = 2.5 sigma), g(c) = S((c - c_out) / (c_in - c_out)) the patch switch
+between the cosines of theta_max + dtheta and theta_max - dtheta, S the
+smootherstep x^3 (10 - 15 x + 6 x^2), and Ub the double well, C2 in r:
+
+    r <= r_b         LJ(sigma_b = r_b / 2^(1/6), eps_b): the bond, -eps_b at r_b
+    r_b < r <= r_h   -eps_b + dU1 f(x; a1),  x = (r - r_b) / (r_h - r_b),  dU1 = u_h + eps_b
+    r_h < r < r_0    u_0 + dU2 f(z; a2),     z = (r_0 - r) / (r_0 - r_h),  dU2 = u_h - u_0
+    r >= r_0         U0
+
+with r_0 = 2^(1/6) sigma, u_0 = U0(r_0), f(x; a) = S(x) + (a/2) x^2 (1 -
+x)^3 and a1 = 72 eps_b (r_h - r_b)^2 / (r_b^2 dU1), a2 = 72 eps (r_0 -
+r_h)^2 / (r_0^2 dU2) (each below 20: a monotonic S-curve).
+
+The PMF w(r) = -kT ln <exp(-U/kT)> averages over two independent
+uniform orientations (Gauss-Legendre over the switch); K = 2 pi
+int_0^{R_c} r^2 exp(-w/kT) dr = rho_D / rho_M^2, R_c the PMF barrier
+top r_bar. The barrier dW = w(r_bar) - w(r_0), the well w_1 = w(r_1),
+r_1 the inner minimum near r_b.
 
 A model is given as one of
 
-    patchy:D=4,B=3             a toy of the table (D = 1, 1.5, ... 10; B = 1, 2, ... 10),
-    patchy-D4-B3               its name
-    patchy:K=5,B=3             a member of a constant-K family (models/patchy_lj/K5,
-                               scripts/patchylj_family.py): K = 5 sigma^3, the barrier
-                               B = 1.5, 3, 5, 7, 10 kT
-    patchy-K5-B3               its name
-    path/to/model.json         a model file this script wrote (`save`)
+    patchy:W1=-3,DW=7          a model of Table 2 of the note (W1 = -2, -3, -4, -10;
+                               DW = 6.5, 7, 8, 9; r_b = 0.6, r_h = 0.85, theta_max = 27,
+                               dtheta = 3; kT = epsilon): the input names its PatchModel
+    patchy-W3-DW7              its name
+    path/to/model.json         a model file this script wrote (`solve --out`, `save`):
+                               the input gives its parameters
 
-The families of constant K keep the geometry of the toys (r_b, theta_max,
-dtheta) and solve eps_b and w_b of every member for the target K and
-barrier with the potential as simulated (shifted-force core); their inputs
-give the parameters explicitly (no PatchModel).
-
-The table was solved so that each toy has the target association
-constant K of its depth label D (models/patchy_lj/patchy_K_barrier.html)
-and the barrier of the PMF in k_B T* of B (dW: W at the barrier top r_top
-less W at the outer Lennard-Jones contact): theta_max = 25 deg, dtheta =
-8 deg, r_b = 0.85 sigma for every toy; eps_b and w_b set K and dW. The
-bond criterion is R < R_c = r_top (0.885 ... 0.997 sigma), the PMF
-barrier top of the toy.
-
-Units: sigma = 3.727 A, eps/k_B = 262.17 K and m = 46.0055 amu (the
-NO2 scales), so tau = sigma sqrt(m/eps) = 1712.2 fs; the toys are
-designed at k_B T* = eps (262.17 K). A monomer turns as a linear rotor
-with the moment of inertia of a uniform sphere of diameter sigma, I =
-0.1 m sigma^2 = 63.905 amu A^2 (`mc`'s default for `Monomer`; mechanics
-only, no effect on the equilibrium).
+Units: sigma = 3.727 A, eps/k_B = 262.17 K and m = 46.0055 amu (the NO2
+scales), so tau = sigma sqrt(m/eps) = 1712.2 fs; the models are designed
+at k_B T* = eps (262.17 K). A monomer turns as a linear rotor with the
+moment of inertia of a uniform sphere of diameter sigma, I = 0.1 m
+sigma^2 = 63.905 amu A^2 (`mc`'s default for `Monomer`; mechanics only).
 
 Commands:
 
-    list   [--D 4] [--B 3] [--family 5]          the toy table (or the family K = 5)
-    show   MODEL                                  parameters, the facing extrema, tau
-    save   MODEL OUT.json                         the model file (input blocks included)
-    input  MODEL OUT.json [options]               a ready input of the model
+    list   [--W1 -3] [--DW 7]                      the models of Table 2
+    show   MODEL [--kT 1]                          parameters, curvatures, w_1, dW, r_bar, K
+    pmf    MODEL [--kT 1] [--out pmf.csv]          the facing pair energy and the PMF
+    solve  --W1 -3 --DW 7.5 [--kT 1] [--rb 0.6] [--rh 0.85] [--theta 27] [--dtheta 3] [--out m.json]
+                                                    eps_b and u_h of a target well and barrier
+    save   MODEL OUT.json                          the model file (input blocks included)
+    input  MODEL OUT.json [options]                a ready input of the model
 
 `input` options: --method md (NVT -> NVE, default) | nvt-md (NVT MD
 production) | mc (NVT Monte Carlo with AVBMC); --n 256, --rho 0.4 (rho* =
 N sigma^3 / V), --temperature-K (default the model's), --dt-fs (default
-0.5; task 7 fixes it), --nvt-ps 100, --nve-ps 1000, --mc-cycles 20000,
---mc-eq-cycles 10000, --tail ShiftedForce, --seed, --no-clusters,
---transport (diffusion, VACF, viscosity, thermal conductivity), --stress
-(the stress_tensor table), --restart FILE, --pilot (N = 128, 10 ps NVT +
-20 ps NVE or 2000 + 2000 MC cycles: a check of a model and the costs
-before a production run).
+0.4), --nvt-ps 100, --nve-ps 1000, --mc-cycles 20000, --mc-eq-cycles
+10000, --tail Shifted, --seed, --no-clusters, --transport (diffusion,
+VACF, viscosity, thermal conductivity), --stress (the stress_tensor
+table), --restart FILE, --pilot (N = 128, 10 ps NVT + 20 ps NVE or 2000 +
+2000 MC cycles).
+
+Needs numpy.
 """
 
 import argparse
@@ -74,9 +76,11 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models" / "patchy_lj"
-TABLE = MODELS / "toy_patchyLJ_controlled_barrier_D1-10_B1-10.csv"
+TABLE = MODELS / "single_bond_models.csv"
 
 SIGMA_A = 3.727
 EPSILON_K = 262.17
@@ -85,178 +89,235 @@ MASS_AMU = 46.0055
 #: sigma: 0.1 m sigma^2 in amu A^2 (the default of `Monomer`).
 INERTIA_AMU_A2 = 0.1 * MASS_AMU * SIGMA_A ** 2
 TW = 2.0 ** (1.0 / 6.0)
-TOY_DEPTHS = [1.0 + 0.5 * k for k in range(19)]
-TOY_BARRIERS = [float(b) for b in range(1, 11)]
+CUTOFF_SIGMA = 2.5
+WELLS = [-2.0, -3.0, -4.0, -10.0]
+BARRIERS = [6.5, 7.0, 8.0, 9.0]
+#: The geometry of the models of Table 2 (reduced units, degrees).
+GEOMETRY = {"r_b": 0.6, "r_h": 0.85, "theta_max_deg": 27.0, "dtheta_deg": 3.0}
+#: The largest dimensionless curvature of a monotonic S-curve.
+ALPHA_MAX = 20.0
 PREFIX = "patchy:"
+#: The production time step in fs: the NVE scatter stays second order up
+#: to 0.4 fs (src/md/patchy_forces/tests.rs).
+DEFAULT_DT_FS = 0.4
 
 
 def is_spec(spec):
     """Whether `spec` names a PatchyLJ model of this script."""
     s = str(spec).strip()
-    return s.startswith(PREFIX) or s.startswith("patchy-D") or s.startswith("patchy-K")
+    return s.startswith(PREFIX) or s.startswith("patchy-W")
 
 
-# --- the table ---
+# --- the potential (reduced units: sigma = epsilon = 1) ---
+
+
+def smootherstep(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * x * (10.0 - 15.0 * x + 6.0 * x * x)
+
+
+def s_curve(x, alpha):
+    """f(x; a) = S(x) + (a/2) x^2 (1 - x)^3 on [0, 1]."""
+    return smootherstep(x) + 0.5 * alpha * x * x * (1.0 - x) ** 3
+
+
+def lj(r, sigma=1.0, eps=1.0):
+    x = (sigma / np.asarray(r, dtype=float)) ** 6
+    return 4.0 * eps * (x * x - x)
+
+
+def shift(tail="Shifted", cutoff=CUTOFF_SIGMA):
+    """The energy shift of the core: U_LJ(r_c) unless truncated."""
+    return 0.0 if tail == "Truncated" else float(lj(cutoff))
+
+
+def core(r, tail="Shifted", cutoff=CUTOFF_SIGMA):
+    """U0: the LJ core, shifted (or truncated) at r_c (no force shift)."""
+    r = np.asarray(r, dtype=float)
+    return np.where(r < cutoff, lj(r) - shift(tail, cutoff), 0.0)
+
+
+def alphas(p, tail="Shifted"):
+    """The dimensionless curvatures (a1, a2) of the two S-curves."""
+    u0 = -1.0 - shift(tail)
+    du1, du2 = p["u_h"] + p["eps_b"], p["u_h"] - u0
+    a1 = 72.0 * p["eps_b"] * (p["r_h"] - p["r_b"]) ** 2 / (p["r_b"] ** 2 * du1)
+    a2 = 72.0 * (TW - p["r_h"]) ** 2 / (TW ** 2 * du2)
+    return a1, a2
+
+
+def check(p, tail="Shifted"):
+    """The conditions of PatchyLj::new on the bond: r_b < r_h < r_0, u_h
+    above both minima, both S-curves monotonic."""
+    u0 = -1.0 - shift(tail)
+    if not (0.0 < p["r_b"] < p["r_h"] < TW):
+        raise ValueError(f"r_b = {p['r_b']}, r_h = {p['r_h']}: need r_b < r_h < 2^(1/6)")
+    if not (p["u_h"] > -p["eps_b"] and p["u_h"] > u0):
+        raise ValueError(f"u_h = {p['u_h']} must lie above -eps_b = {-p['eps_b']} and u_0 = {u0}")
+    a1, a2 = alphas(p, tail)
+    if max(a1, a2) >= ALPHA_MAX:
+        raise ValueError(f"alpha_1 = {a1:.3f}, alpha_2 = {a2:.3f}: both must lie below {ALPHA_MAX}")
+
+
+def bond(r, p, tail="Shifted"):
+    """The double well Ub(r)."""
+    r = np.asarray(r, dtype=float)
+    u0 = -1.0 - shift(tail)
+    a1, a2 = alphas(p, tail)
+    rb, rh, eb, uh = p["r_b"], p["r_h"], p["eps_b"], p["u_h"]
+    x = np.clip((r - rb) / (rh - rb), 0.0, 1.0)
+    z = np.clip((TW - r) / (TW - rh), 0.0, 1.0)
+    return np.select(
+        [r <= rb, r <= rh, r < TW],
+        [lj(np.maximum(r, 1e-3), rb / TW, eb), -eb + (uh + eb) * s_curve(x, a1), u0 + (uh - u0) * s_curve(z, a2)],
+        core(r, tail),
+    )
+
+
+def facing(r, p, tail="Shifted"):
+    """The pair energy of facing patches (c_i = c_j = 1): Ub."""
+    return bond(r, p, tail)
+
+
+def orientation_nodes(p, n=48):
+    """(g, probability) of one cosine uniform on [-1, 1]: inside the
+    patch, turned away, and the Gauss-Legendre nodes of the switch."""
+    c_out = math.cos(math.radians(p["theta_max_deg"] + p["dtheta_deg"]))
+    c_in = math.cos(math.radians(max(0.0, p["theta_max_deg"] - p["dtheta_deg"])))
+    x, w = np.polynomial.legendre.leggauss(n)
+    c = c_out + (c_in - c_out) * (1.0 + x) / 2.0
+    g = np.concatenate([[1.0, 0.0], smootherstep((c - c_out) / (c_in - c_out))])
+    prob = np.concatenate([[(1.0 - c_in) / 2.0, (1.0 + c_out) / 2.0], (c_in - c_out) / 4.0 * w])
+    return g, prob
+
+
+def pmf(r, p, kT=1.0, tail="Shifted"):
+    """The PMF w(r) in epsilon at k_B T = kT epsilon."""
+    r = np.atleast_1d(np.asarray(r, dtype=float))
+    g, prob = orientation_nodes(p)
+    u0 = core(r, tail)
+    delta = np.where(r < TW, bond(r, p, tail) - u0, 0.0)
+    gg, pp = np.outer(g, g).ravel(), np.outer(prob, prob).ravel()
+    e = -(u0[:, None] + gg[None, :] * delta[:, None]) / kT
+    top = e.max(axis=1)
+    return -kT * (top + np.log((pp[None, :] * np.exp(e - top[:, None])).sum(axis=1)))
+
+
+def extrema(p, kT=1.0, tail="Shifted"):
+    """The PMF well (r_1, w_1 / kT) near r_b, the barrier top (r_bar,
+    w_bar / kT) and dW = (w(r_bar) - w(r_0)) / kT."""
+    r = np.linspace(p["r_b"] - 0.08, p["r_b"] + 0.12, 4001)
+    w = pmf(r, p, kT, tail)
+    i = int(np.argmin(w))
+    r2 = np.linspace(p["r_b"] + 0.05, TW, 4001)
+    w2 = pmf(r2, p, kT, tail)
+    j = int(np.argmax(w2))
+    w0 = float(pmf(TW, p, kT, tail)[0])
+    return (float(r[i]), float(w[i]) / kT), (float(r2[j]), float(w2[j]) / kT), (float(w2[j]) - w0) / kT
+
+
+def association_constant(p, kT=1.0, r_c=None, tail="Shifted"):
+    """K = 2 pi int_0^{R_c} r^2 exp(-w/kT) dr in sigma^3 (R_c: the PMF
+    barrier top unless given)."""
+    if r_c is None:
+        r_c = extrema(p, kT, tail)[1][0]
+    n = 8000
+    r = np.linspace(0.5 * p["r_b"], r_c, n + 1)
+    f = r * r * np.exp(-pmf(r, p, kT, tail) / kT)
+    weights = np.ones(n + 1)
+    weights[1:-1:2], weights[2:-1:2] = 4.0, 2.0
+    return 2.0 * math.pi * (r[1] - r[0]) / 3.0 * float((weights * f).sum())
+
+
+def solve(well, barrier, kT=1.0, geometry=None, tail="Shifted", start=None):
+    """eps_b and u_h (epsilon) of the PMF well w_1 = `well` kT and the
+    barrier dW = `barrier` kT at k_B T = kT (Newton on the two targets;
+    eps_b sets the well, u_h the barrier, nearly independently)."""
+    p = dict(GEOMETRY if geometry is None else geometry)
+    p["eps_b"], p["u_h"] = start or (abs(well) + 6.24, barrier - 7.09)
+    for _ in range(30):
+        def miss(q):
+            (_, w1), _, dw = extrema(q, kT, tail)
+            return np.array([w1 - well, dw - barrier])
+        f = miss(p)
+        if np.abs(f).max() < 1e-6:
+            break
+        jac = np.empty((2, 2))
+        for k, key in enumerate(["eps_b", "u_h"]):
+            q = dict(p)
+            q[key] += 1e-5
+            jac[:, k] = (miss(q) - f) / 1e-5
+        step = np.linalg.solve(jac, -f)
+        p["eps_b"] += float(step[0])
+        p["u_h"] += float(step[1])
+    check(p, tail)
+    return p
+
+
+# --- the models ---
 
 
 def rows():
-    """The rows of the table as dicts of floats."""
+    """Table 2 of the note as dicts of floats."""
     with open(TABLE) as f:
         for row in csv.DictReader(f):
             yield {k: float(v) for k, v in row.items()}
 
 
-def toy_name(depth, barrier):
-    return f"patchy-D{depth:g}-B{barrier:g}"
+def model_name(well, barrier):
+    return f"patchy-W{abs(well):g}-DW{barrier:g}"
 
 
-# --- the pair energy (reduced units), for `show` and the integrals ---
-
-
-def smootherstep(x):
-    x = min(max(x, 0.0), 1.0)
-    return x * x * x * (10.0 - 15.0 * x + 6.0 * x * x)
-
-
-def lj(r, sigma=1.0, eps=1.0):
-    x = (sigma / r) ** 6
-    return 4.0 * eps * (x * x - x)
-
-
-def facing(model, r):
-    """The pair energy of facing patches (c_i = c_j = 1) at the centre
-    distance r, plain LJ core (no tail): the on-axis profile."""
-    p = model["patch"]
-    b = 1.0 - smootherstep((r - p["r_b"]) / p["w_b"])
-    u0 = lj(r)
-    ub = lj(r, p["r_b"] / TW, p["eps_b"])
-    return u0 + b * (ub - u0)
-
-
-def extrema(model):
-    """The facing minimum (at r_b, -eps_b) and the maximum beyond it."""
-    p = model["patch"]
-    lo, hi = p["r_b"], p["r_b"] + p["w_b"] + 0.3
-    rs = [lo + (hi - lo) * k / 4000 for k in range(4001)]
-    us = [facing(model, r) for r in rs]
-    peaks = [j for j in range(1, len(us) - 1) if us[j] >= us[j - 1] and us[j] >= us[j + 1]]
-    top = (rs[peaks[0]], us[peaks[0]]) if peaks else None
-    return (p["r_b"], facing(model, p["r_b"])), top
-
-
-def model_dict(row, temperature=EPSILON_K, name=None):
-    d, b = row["D"], row["B"]
-    m = {
-        "name": name or toy_name(d, b),
+def model_dict(patch, name, source, patch_model=None, temperature=EPSILON_K, well=None, barrier=None):
+    kT = float(temperature) / EPSILON_K
+    (r1, w1), (r_bar, w_bar), dw = extrema(patch, kT)
+    a1, a2 = alphas(patch)
+    return {
+        "name": name,
         "kind": "patchy",
         "potential": "PatchyLJ",
-        "source": f"patchy controlled-barrier table D = {d:g}, B = {b:g}",
-        "patch_model": f"D={d:g},B={b:g}",
-        "D": d,
-        "B": b,
-        "bond_cutoff_sigma": row["toy_r_top"],
+        "source": source,
+        "patch_model": patch_model,
+        "W1": well,
+        "DW": barrier,
+        "bond_cutoff_sigma": round(r_bar, 4),
         "temperature_K": float(temperature),
-        "T_star": float(temperature) / EPSILON_K,
-        "patch": {"eps_b": row["eps_b"], "w_b": row["w_b"], "r_b": row["r_b"],
-                  "theta_max_deg": row["theta_max_deg"], "dtheta_deg": row["dtheta_deg"]},
-        "observables": {
-            "K": row["K_sigma3"], "lnK": row["lnK"], "dW_kT": row["dW_kT"],
-            "D_pmf": -row["toy_w1"], "B_pmf": row["dW_kT"], "Rb_pmf": row["toy_r1"], "Rh_pmf": row["toy_r_top"],
-            "W_top_kT": row["toy_w_top"], "break_barrier_kT": row["toy_break_barrier"],
-        },
+        "T_star": kT,
+        "patch": dict(patch),
+        "observables": {"K": association_constant(patch, kT, r_bar), "w1_kT": w1, "r1": r1, "dW_kT": dw,
+                        "r_bar": r_bar, "w_bar_kT": w_bar, "alpha_1": a1, "alpha_2": a2},
+        "axis_minimum": [patch["r_b"], -patch["eps_b"]],
+        "axis_maximum": [patch["r_h"], patch["u_h"]],
     }
-    low, top = extrema(m)
-    m["axis_minimum"] = list(low)
-    m["axis_maximum"] = list(top) if top else None
-    return m
 
 
-# --- the families of constant K (scripts/patchylj_family.py) ---
-
-
-def family_table(k):
-    """The table of the constant-K family K (sigma^3)."""
-    return MODELS / f"K{k:g}" / f"patchyLJ_K{k:g}_family.csv"
-
-
-def family_rows(k):
-    path = family_table(k)
-    if not path.exists():
-        raise SystemExit(f"no PatchyLJ family K = {k:g}: {path} is missing (scripts/patchylj_family.py solve --K {k:g})")
-    with open(path) as f:
-        for row in csv.DictReader(f):
-            yield {key: (float(v) if v not in ("", None) else float("nan")) for key, v in row.items()}
-
-
-def family_name(k, barrier):
-    return f"patchy-K{k:g}-B{barrier:g}"
-
-
-def family_dict(row, temperature=EPSILON_K):
-    k, b = row["K_target"], row["B"]
-    m = {
-        "name": family_name(k, b),
-        "kind": "patchy",
-        "potential": "PatchyLJ",
-        "source": f"PatchyLJ family K = {k:g} sigma^3, barrier B = {b:g} kT (models/patchy_lj/K{k:g})",
-        "patch_model": None,
-        "family": f"K{k:g}",
-        "K_target": k,
-        "D": None,
-        "B": b,
-        "bond_cutoff_sigma": row["r_top"],
-        "temperature_K": float(temperature),
-        "T_star": float(temperature) / EPSILON_K,
-        "patch": {"eps_b": row["eps_b"], "w_b": row["w_b"], "r_b": row["r_b"],
-                  "theta_max_deg": row["theta_max_deg"], "dtheta_deg": row["dtheta_deg"]},
-        "observables": {
-            "K": row["K"], "lnK": row["lnK"], "dW_kT": row["dW"], "K_chem": row["K_chem"], "K_plain": row["K_plain"],
-            "D_pmf": -row["w1"], "B_pmf": row["dW"], "Rb_pmf": row["r1"], "Rh_pmf": row["r_top"],
-            "W_top_kT": row["w_top"], "break_barrier_kT": row["break_barrier"],
-        },
-    }
-    low, top = extrema(m)
-    m["axis_minimum"] = list(low)
-    m["axis_maximum"] = list(top) if top else None
-    return m
-
-
-def family_member(k, barrier):
-    for row in family_rows(k):
-        if math.isclose(row["B"], barrier):
-            return family_dict(row)
-    raise SystemExit(f"no member B = {barrier:g} in the PatchyLJ family K = {k:g} ({family_table(k)})")
-
-
-def toy(depth, barrier):
+def tabulated(well, barrier):
     for row in rows():
-        if row["D"] == depth and row["B"] == barrier:
-            return model_dict(row)
-    raise SystemExit(f"no PatchyLJ toy D = {depth}, B = {barrier}: D = 1, 1.5, ... 10 and B = 1, 2, ... 10")
+        if math.isclose(row["W1"], well) and math.isclose(row["DW"], barrier):
+            patch = dict(GEOMETRY, eps_b=row["eps_b"], u_h=row["u_h"])
+            m = model_dict(patch, model_name(well, barrier), f"Table 2 single-bond model W1 = {well:g}, DW = {barrier:g}",
+                           f"W1={well:g},DW={barrier:g}", well=well, barrier=barrier)
+            m["bond_cutoff_sigma"] = row["r_bar"]  # the PatchModel's bond criterion in mc
+            return m
+    raise SystemExit(f"no PatchyLJ model W1 = {well:g}, DW = {barrier:g}: W1 = -2, -3, -4, -10 and DW = 6.5, 7, 8, 9")
 
 
 def load(spec):
     spec = str(spec).strip()
     body = spec[len(PREFIX):] if spec.startswith(PREFIX) else spec
-    if body.startswith("D="):
-        want = dict(item.strip().split("=") for item in body.split(","))
-        return toy(float(want["D"]), float(want["B"]))
-    if body.startswith("K="):
-        want = dict(item.strip().split("=") for item in body.split(","))
-        return family_member(float(want["K"]), float(want["B"]))
-    if body.startswith("patchy-D"):
-        depth, barrier = body[8:].split("-B")
-        return toy(float(depth), float(barrier))
-    if body.startswith("patchy-K"):
-        k, barrier = body[8:].split("-B")
-        return family_member(float(k), float(barrier))
+    if body.upper().startswith("W1="):
+        want = {k.strip().upper(): float(v) for k, v in (item.split("=") for item in body.split(","))}
+        return tabulated(want["W1"], want["DW"])
+    if body.startswith("patchy-W"):
+        well, barrier = body[8:].split("-DW")
+        return tabulated(-float(well), float(barrier))
     if Path(spec).exists():
         return json.loads(Path(spec).read_text())
-    raise SystemExit(f"unknown PatchyLJ model {spec!r}: patchy:D=<D>,B=<B>, patchy:K=<K>,B=<B> or a model file")
+    raise SystemExit(f"unknown PatchyLJ model {spec!r}: patchy:W1=<w_1>,DW=<dW> or a model file")
 
 
-def all_toys():
-    return [model_dict(row) for row in rows()]
+def all_models():
+    return [tabulated(w, b) for w in WELLS for b in BARRIERS]
 
 
 # --- the inputs ---
@@ -277,7 +338,7 @@ def potential_name(model):
     return "PatchyLJ"
 
 
-def physical(model, tail="ShiftedForce", cutoff_sigma=2.5):
+def physical(model, tail="Shifted", cutoff_sigma=CUTOFF_SIGMA):
     """The ForceField and Monomer blocks of an input in Angstrom and Kelvin
     (the Monomer block empty: the default moment of inertia
     INERTIA_AMU_A2)."""
@@ -285,11 +346,12 @@ def physical(model, tail="ShiftedForce", cutoff_sigma=2.5):
     ff = {"Potential": "PatchyLJ", "Tail": tail}
     if model.get("patch_model"):
         ff["PatchModel"] = model["patch_model"]
-    else:  # a refitted or hand-made model: its parameters
+    else:  # a solved or hand-made model: its parameters
         p = model["patch"]
         params.update(BondEpsilon=round(p["eps_b"] * EPSILON_K, 6), BondDistance=round(p["r_b"] * SIGMA_A, 9),
-                      BondWidth=round(p["w_b"] * SIGMA_A, 9), PatchAngle=p["theta_max_deg"],
-                      PatchWidth=p["dtheta_deg"], BondCutoff=round(model["bond_cutoff_sigma"] * SIGMA_A, 9))
+                      BarrierDistance=round(p["r_h"] * SIGMA_A, 9), BarrierEnergy=round(p["u_h"] * EPSILON_K, 6),
+                      PatchAngle=p["theta_max_deg"], PatchWidth=p["dtheta_deg"],
+                      BondCutoff=round(model["bond_cutoff_sigma"] * SIGMA_A, 9))
     ff["Parameters"] = params
     return {
         "ForceField": ff,
@@ -305,7 +367,7 @@ def box_edge(n, rho):
 
 
 def default_dt(model):
-    return 0.5  # the production step of the toys (runs/patchylj/task07-nve-validation)
+    return DEFAULT_DT_FS
 
 
 def component(model, n, tail, name="N"):
@@ -325,7 +387,7 @@ def add_transport(d, dt, sample):
 
 
 def md_input(model, n=256, rho=0.4, temperature=None, dt_fs=None, nvt_ps=100.0, nve_ps=1000.0,
-             tail="ShiftedForce", seed=None, clusters=True, transport=False, stress=False,
+             tail="Shifted", seed=None, clusters=True, transport=False, stress=False,
              restart=None, name="N", ensemble="NVE", thermostat_fs=100.0):
     """Molecular dynamics of `model`: `nvt_ps` of SVR (NVT) equilibration,
     then `nve_ps` of production in `ensemble` (NVE, or NVT with the same
@@ -380,7 +442,7 @@ def md_input(model, n=256, rho=0.4, temperature=None, dt_fs=None, nvt_ps=100.0, 
 
 
 def mc_input(model, n=256, rho=0.4, cycles=20000, eq_cycles=10000, temperature=None, seed=None,
-             sample_every=10, bonded_radius=None, avbmc=0.25, tail="ShiftedForce", clusters=True):
+             sample_every=10, bonded_radius=None, avbmc=0.25, tail="Shifted", clusters=True):
     """NVT Monte Carlo of `model`: translations, axis rotations,
     reorientations and the AVBMC moves (weights `avbmc`, 0 for none) that
     make and break the bonds in R < R_c."""
@@ -421,20 +483,19 @@ def mc_input(model, n=256, rho=0.4, cycles=20000, eq_cycles=10000, temperature=N
 
 def describe(model):
     p = physical(model)
-    (rmin, umin), top = model["axis_minimum"], model["axis_maximum"]
-    pt = model["patch"]
+    pt, ob = model["patch"], model["observables"]
     lines = [
         f"{model['name']}: {model['source']}",
         f"  PatchModel {model.get('patch_model') or '(parameters)'}; eps_b = {pt['eps_b']:.6g} eps, "
-        f"r_b = {pt['r_b']:g} sigma, w_b = {pt['w_b']:.6g} sigma, theta_max = {pt['theta_max_deg']:g} deg, "
-        f"dtheta = {pt['dtheta_deg']:g} deg",
-        f"  R_c = r_top = {model['bond_cutoff_sigma']:g} sigma = {p['BondCutoffA']} A, "
-        f"I = {INERTIA_AMU_A2:.6g} amu A^2 (0.1 m sigma^2)",
-        f"  facing minimum {umin:.6g} eps at r = {rmin:.6g} sigma"
-        + (f"; maximum {top[1]:.6g} eps at {top[0]:.6g} sigma" if top else "; no maximum beyond it"),
-        f"  T = {p['TemperatureK']} K (T* = {model['T_star']:.6g}), tau = {tau_fs():.2f} fs",
+        f"u_h = {pt['u_h']:.6g} eps, r_b = {pt['r_b']:g} sigma, r_h = {pt['r_h']:g} sigma, "
+        f"theta_max = {pt['theta_max_deg']:g} deg, dtheta = {pt['dtheta_deg']:g} deg",
+        f"  alpha_1 = {ob['alpha_1']:.3f}, alpha_2 = {ob['alpha_2']:.3f} (monotonic below {ALPHA_MAX:g})",
+        f"  PMF at T* = {model['T_star']:.6g}: w_1 = {ob['w1_kT']:.4f} kT at {ob['r1']:.4f} sigma; "
+        f"barrier top {ob['w_bar_kT']:.4f} kT at r_bar = {ob['r_bar']:.4f} sigma; dW = {ob['dW_kT']:.4f} kT",
+        f"  K = {ob['K']:.6g} sigma^3 (rho_D / rho_M^2, R < r_bar)",
+        f"  R_c = {model['bond_cutoff_sigma']:g} sigma = {p['BondCutoffA']} A, I = {INERTIA_AMU_A2:.6g} amu A^2",
+        f"  T = {p['TemperatureK']} K, tau = {tau_fs():.2f} fs",
         "  ForceField: " + json.dumps(p["ForceField"]),
-        "  observables: " + json.dumps(model["observables"]),
     ]
     return "\n".join(lines)
 
@@ -446,15 +507,28 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     ls = sub.add_parser("list")
-    ls.add_argument("--D", type=float)
-    ls.add_argument("--B", type=float)
-    ls.add_argument("--family", type=float, metavar="K", help="list the constant-K family K instead of the toys")
+    ls.add_argument("--W1", type=float)
+    ls.add_argument("--DW", type=float)
     sh = sub.add_parser("show")
     sh.add_argument("model")
+    sh.add_argument("--kT", type=float, default=1.0)
+    pm = sub.add_parser("pmf")
+    pm.add_argument("model")
+    pm.add_argument("--kT", type=float, default=1.0)
+    pm.add_argument("--out")
+    so = sub.add_parser("solve")
+    so.add_argument("--W1", type=float, required=True)
+    so.add_argument("--DW", type=float, required=True)
+    so.add_argument("--kT", type=float, default=1.0)
+    so.add_argument("--rb", type=float, default=GEOMETRY["r_b"])
+    so.add_argument("--rh", type=float, default=GEOMETRY["r_h"])
+    so.add_argument("--theta", type=float, default=GEOMETRY["theta_max_deg"])
+    so.add_argument("--dtheta", type=float, default=GEOMETRY["dtheta_deg"])
+    so.add_argument("--out")
     sv = sub.add_parser("save")
     sv.add_argument("model")
     sv.add_argument("out")
-    sv.add_argument("--tail", default="ShiftedForce")
+    sv.add_argument("--tail", default="Shifted")
     ip = sub.add_parser("input")
     ip.add_argument("model")
     ip.add_argument("out")
@@ -467,7 +541,7 @@ def main(argv=None):
     ip.add_argument("--nve-ps", type=float)
     ip.add_argument("--mc-cycles", type=int)
     ip.add_argument("--mc-eq-cycles", type=int)
-    ip.add_argument("--tail", default="ShiftedForce", choices=["Truncated", "Shifted", "ShiftedForce"])
+    ip.add_argument("--tail", default="Shifted", choices=["Truncated", "Shifted", "ShiftedForce"])
     ip.add_argument("--seed", type=int)
     ip.add_argument("--no-clusters", action="store_true")
     ip.add_argument("--transport", action="store_true")
@@ -475,20 +549,41 @@ def main(argv=None):
     ip.add_argument("--restart")
     ip.add_argument("--pilot", action="store_true", help="a small, short run: " + json.dumps(PILOT))
     a = ap.parse_args(argv)
-    if a.command == "list" and a.family is not None:
-        print(f"{'model':18s} {'K (sigma^3)':>12s} {'dW (kT)':>8s} {'eps_b':>8s} {'w_b':>7s} {'r_top':>7s} {'W_1 (kT)':>8s}")
-        for row in family_rows(a.family):
-            print(f"{family_name(a.family, row['B']):18s} {row['K']:12.4g} {row['dW']:8.3f} {row['eps_b']:8.4f} "
-                  f"{row['w_b']:7.4f} {row['r_top']:7.4f} {row['w1']:8.3f}")
-    elif a.command == "list":
-        print(f"{'model':18s} {'K (sigma^3)':>12s} {'dW (kT)':>8s} {'eps_b':>8s} {'w_b':>7s} {'r_top':>7s}")
+    if a.command == "list":
+        print(f"{'model':16s} {'W1':>6s} {'DW':>5s} {'eps_b':>8s} {'u_h':>8s} {'r_bar':>7s} {'K (sigma^3)':>12s}")
         for row in rows():
-            if (a.D is not None and row["D"] != a.D) or (a.B is not None and row["B"] != a.B):
+            if (a.W1 is not None and row["W1"] != a.W1) or (a.DW is not None and row["DW"] != a.DW):
                 continue
-            print(f"{toy_name(row['D'], row['B']):18s} {row['K_sigma3']:12.4g} {row['dW_kT']:8.3f} "
-                  f"{row['eps_b']:8.4f} {row['w_b']:7.4f} {row['toy_r_top']:7.4f}")
+            k = association_constant(dict(GEOMETRY, eps_b=row["eps_b"], u_h=row["u_h"]), 1.0, row["r_bar"])
+            print(f"{model_name(row['W1'], row['DW']):16s} {row['W1']:6g} {row['DW']:5g} {row['eps_b']:8.4f} "
+                  f"{row['u_h']:8.4f} {row['r_bar']:7.4f} {k:12.5g}")
     elif a.command == "show":
-        print(describe(load(a.model)))
+        m = load(a.model)
+        if a.kT != 1.0:
+            m = model_dict(m["patch"], m["name"], m["source"], m.get("patch_model"), a.kT * EPSILON_K,
+                           m.get("W1"), m.get("DW"))
+        print(describe(m))
+    elif a.command == "pmf":
+        m = load(a.model)
+        r = np.round(np.arange(0.5, 2.5001, 0.0025), 6)
+        w = pmf(r, m["patch"], a.kT)
+        u = facing(r, m["patch"])
+        lines = ["r_sigma,U_facing_eps,w_kT"] + [f"{x:.4f},{y:.8g},{z / a.kT:.8g}" for x, y, z in zip(r, u, w)]
+        if a.out:
+            Path(a.out).write_text("\n".join(lines) + "\n")
+            print(f"wrote {a.out}")
+        else:
+            print("\n".join(lines))
+    elif a.command == "solve":
+        geometry = {"r_b": a.rb, "r_h": a.rh, "theta_max_deg": a.theta, "dtheta_deg": a.dtheta}
+        patch = solve(a.W1, a.DW, a.kT, geometry)
+        m = model_dict(patch, f"patchy-W{abs(a.W1):g}-DW{a.DW:g}-solved",
+                       f"solved for W1 = {a.W1:g}, DW = {a.DW:g} kT at kT = {a.kT:g} epsilon",
+                       temperature=a.kT * EPSILON_K, well=a.W1, barrier=a.DW)
+        print(describe(m))
+        if a.out:
+            Path(a.out).write_text(json.dumps(m, indent=2) + "\n")
+            print(f"wrote {a.out}")
     elif a.command == "save":
         m = load(a.model)
         m["input_blocks"] = physical(m, a.tail)

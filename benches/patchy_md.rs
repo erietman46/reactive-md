@@ -1,5 +1,5 @@
 //! Criterion benchmarks of the molecular dynamics of patchy monomers
-//! under the PatchyLJ toy D = 4, B = 3 (`cargo bench --bench patchy_md`):
+//! under the PatchyLJ model w_1 = -3, Delta W = 7 (`cargo bench --bench patchy_md`):
 //! one force pass over the half list of the centres, and one time step
 //! (two half kicks, the drift of the centres and the turn of the
 //! orientations, the force pass with its share of the list rebuilds),
@@ -14,25 +14,25 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use mc::input::RandomGenerator;
 use mc::md::{MoleculeStore, MonomerModel, PatchyForces};
 use mc::neighbors::MD_SKIN;
-use mc::potentials::{PatchyLj, TOY_SIGMA};
+use mc::potentials::{MODEL_SIGMA, PatchyLj};
 use mc::random::Generator;
 
 /// The reduced density `N sigma^3 / V` of the example.
 const DENSITY: f64 = 0.4;
 /// The time step in fs.
-const DT: f64 = 0.5;
+const DT: f64 = 0.4;
 
 /// `count` monomers at [`DENSITY`] and 300 K, placed as a run
 /// places them and relaxed by 0.5 ps of SVR dynamics, with the forces
 /// of their positions.
 fn fluid(count: usize) -> (MoleculeStore, PatchyForces) {
-    let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
-    let edge = (count as f64 / DENSITY).cbrt() * TOY_SIGMA;
-    let model = MonomerModel::sphere(46.0055, TOY_SIGMA);
+    let kernel = PatchyLj::model(-3.0, 7.0).unwrap();
+    let edge = (count as f64 / DENSITY).cbrt() * MODEL_SIGMA;
+    let model = MonomerModel::sphere(46.0055, MODEL_SIGMA);
     let mut store = MoleculeStore::new([edge; 3], vec![model]);
     let mut rng = Generator::new(RandomGenerator::Mt19937, 42);
     store
-        .insert_random_apart(count, 0, 0.9 * TOY_SIGMA, &mut rng)
+        .insert_random_apart(count, 0, 0.9 * MODEL_SIGMA, &mut rng)
         .expect("room for the molecules");
     store.init_velocities(300.0, &mut rng);
     let mut forces = PatchyForces::new(kernel, MD_SKIN);

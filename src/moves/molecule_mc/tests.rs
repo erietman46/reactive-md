@@ -6,40 +6,48 @@ use super::*;
 use crate::md::MonomerModel;
 use crate::md::molecule_testing::{monomer, random};
 use crate::md::molecules::random_orientation;
-use crate::potentials::{PatchyLjParams, TOY_EPSILON, TOY_SIGMA};
+use crate::potentials::{MODEL_EPSILON, MODEL_SIGMA, PatchyLjParams};
 use crate::random::uniform;
 use crate::system::norm2;
 use std::f64::consts::PI;
 
-/// The PatchyLJ toy D = 4, B = 3 cut at 1.5 sigma (plain Lennard-Jones
-/// from its bond reach, about 1 sigma, on), so that a box of 12 Angstrom
-/// holds every interacting pair in the minimum image.
+/// The PatchyLJ model `w_1 = -3`, `Delta W = 7` cut at 1.5 sigma (plain
+/// Lennard-Jones from its bond reach, 2^(1/6) sigma, on), so that a box
+/// of 12 Angstrom holds every interacting pair in the minimum image.
 fn short_params() -> PatchyLjParams {
     PatchyLjParams {
-        cutoff: 1.5 * TOY_SIGMA,
-        ..PatchyLjParams::toy(4.0, 3.0).unwrap()
+        cutoff: 1.5 * MODEL_SIGMA,
+        ..PatchyLjParams::model(-3.0, 7.0).unwrap()
     }
 }
 
 /// The temperature in K at which two molecules of [`short_params`] in a
-/// 12 A box are bonded about 40% of the time (`k_B T = 2.3 epsilon`).
-const SHORT_T: f64 = 2.3 * TOY_EPSILON;
+/// 12 A box are bonded about 14% of the time (`k_B T = epsilon`, the
+/// design temperature: `K` = 2.69 sigma^3).
+const SHORT_T: f64 = MODEL_EPSILON;
 
-/// A weaker bond: the toy D = 1, B = 1 (the lowest barrier) cut at 1.5
-/// sigma like [`short_params`], at [`WEAK_T`]: two molecules in a 12 A
-/// box are bonded about 24% of the time, and the local moves make and
-/// break the bond.
+/// A weaker bond of a wide patch (`theta_max` = 65 degrees, `dtheta` =
+/// 10, `epsilon_b` = 4 epsilon, `u_h` = -0.4 epsilon, 0.28 epsilon above
+/// the core minimum of the cut at 1.5 sigma) cut at 1.5 sigma
+/// like [`short_params`], at [`WEAK_T`]: the PMF barrier is 3.3 `k_B T`
+/// (the narrow patches of the models cost 6 `k_B T` of orientational
+/// entropy alone), two molecules in a 12 A box are bonded about 14% of
+/// the time, and the local moves make and break the bond.
 fn weak_params() -> PatchyLjParams {
     PatchyLjParams {
-        cutoff: 1.5 * TOY_SIGMA,
-        ..PatchyLjParams::toy(1.0, 1.0).unwrap()
+        cutoff: 1.5 * MODEL_SIGMA,
+        patch_angle: 65.0,
+        patch_width: 10.0,
+        bond_epsilon: 4.0 * MODEL_EPSILON,
+        barrier_energy: -0.4 * MODEL_EPSILON,
+        ..PatchyLjParams::model(-3.0, 7.0).unwrap()
     }
 }
 
-/// The temperature of [`weak_params`] in K (`k_B T = 2.4 epsilon`).
-const WEAK_T: f64 = 2.4 * TOY_EPSILON;
+/// The temperature of [`weak_params`] in K (`k_B T = 0.7 epsilon`).
+const WEAK_T: f64 = 0.7 * MODEL_EPSILON;
 
-/// `n` toy monomers uniform in a cubic box of edge `box_len`, random
+/// `n` model monomers uniform in a cubic box of edge `box_len`, random
 /// orientations.
 pub(super) fn random_store(n: usize, box_len: f64, seed: u32) -> MoleculeStore {
     random_store_of(monomer(), n, box_len, seed)
@@ -188,7 +196,7 @@ fn exact_distance_bins(
         .windows(2)
         .map(|w| {
             // Panels of at most 0.02 sigma: the bonded well is narrow in R.
-            let panels = ((w[1] - w[0]) / (0.02 * TOY_SIGMA)).ceil() as usize;
+            let panels = ((w[1] - w[0]) / (0.02 * MODEL_SIGMA)).ceil() as usize;
             composite(&even_edges(w[0], w[1], panels), &rule)
                 .into_iter()
                 .map(|(r, wt)| wt * 4.0 * PI * r * r * g(r))
@@ -277,15 +285,21 @@ fn two_molecules_sample_the_exact_distance_distribution() {
     // The bins of the centre-centre distance: bonded (below R_in, the
     // bond criterion), four shells up to the cut-off, and beyond it.
     let box_len = 12.0;
-    // The bond D = 4, B = 3 with the biased in-move and the weak bond
+    // The model bond with the biased in-move and the weak bond
     // with the uniform one, each at a temperature where the pair is
     // bonded a good part of the time; the AVBMC moves make and break the
     // bond.
     for (params, temperature, kappa, what) in [
-        (short_params(), SHORT_T, 100.0, "D = 4, B = 3, kappa 100"),
+        (
+            short_params(),
+            SHORT_T,
+            100.0,
+            "model W1=-3,DW=7, kappa 100",
+        ),
         (weak_params(), WEAK_T, 0.0, "weak bond, kappa 0"),
     ] {
-        let edges = [params.bond_cutoff / TOY_SIGMA, 1.1, 1.2, 1.35, 1.5].map(|x| x * TOY_SIGMA);
+        let edges =
+            [params.bond_cutoff / MODEL_SIGMA, 1.1, 1.2, 1.35, 1.5].map(|x| x * MODEL_SIGMA);
         let edges = [&[0.0][..], &edges].concat();
         let bin = |_: &MoleculeMc, s: &MoleculeStore| {
             let r = norm2(s.core_displacement(0, 1)).sqrt();
@@ -384,7 +398,7 @@ fn the_running_energy_stays_the_full_recomputation() {
     }
     mc.refresh(&store);
     mc.reset_move_counts();
-    for _ in 0..300_000 {
+    for _ in 0..800_000 {
         mc.step(&mut store, &mut rng);
     }
     for m in [
@@ -513,7 +527,9 @@ fn the_settings_are_checked() {
         );
     }
     // The full cut-off of 2.5 sigma does not fit a 12 A box.
-    assert!(rejected(good, &store, PatchyLj::toy(4.0, 3.0).unwrap()).contains("twice the cutoff"));
+    assert!(
+        rejected(good, &store, PatchyLj::model(-3.0, 7.0).unwrap()).contains("twice the cutoff")
+    );
     let mut mixed = MoleculeStore::new([12.0; 3], vec![monomer(), MonomerModel::new(46.0, 80.0)]);
     mixed.push([1.0; 3], [1.0, 0.0, 0.0], 0);
     mixed.push([6.0; 3], [1.0, 0.0, 0.0], 1);
@@ -536,14 +552,14 @@ fn lattice(cells: usize, basis: &[[f64; 3]], box_len: f64) -> Vec<[f64; 3]> {
 
 /// 256 monomers at `rho sigma^3 = 0.4`: all free on an fcc lattice
 /// (random orientations), or 128 dimers on a bcc lattice, their patches
-/// facing at the bond length `r_b` of the toy D = 4, B = 3 along a
+/// facing at the bond length `r_b` of the model W1=-3, DW=7 along a
 /// random axis.
 fn lattice_fluid(dimers: bool, seed: u32) -> MoleculeStore {
-    let box_len = (256.0 / 0.4_f64).cbrt() * TOY_SIGMA;
+    let box_len = (256.0 / 0.4_f64).cbrt() * MODEL_SIGMA;
     let mut store = MoleculeStore::new([box_len; 3], vec![monomer()]);
     let mut rng = random(seed);
     if dimers {
-        let bond = PatchyLj::toy(4.0, 3.0).unwrap().params().bond_distance;
+        let bond = PatchyLj::model(-3.0, 7.0).unwrap().params().bond_distance;
         for centre in lattice(4, &[[0.0; 3], [0.5; 3]], box_len) {
             let n = random_orientation(&mut rng);
             for sign in [-1.0, 1.0] {
@@ -564,13 +580,13 @@ fn lattice_fluid(dimers: bool, seed: u32) -> MoleculeStore {
 #[ignore = "the dimer study (a minute in release): cargo test --release -- --ignored --nocapture dimer_fraction_converges"]
 fn dimer_fraction_converges_from_monomers_and_dimers() {
     use std::time::Instant;
-    // Where the toy D = 4, B = 3 is partly bonded at rho* = 0.4.
-    let temperature = 2.6 * TOY_EPSILON;
+    // Where the model W1=-3, DW=7 is partly bonded at rho* = 0.4.
+    let temperature = MODEL_EPSILON;
     let (equilibration, production) = (5_000, 10_000);
     let mut finals = Vec::new();
     for (dimers, what) in [(false, "all monomers"), (true, "all dimers")] {
         let mut store = lattice_fluid(dimers, 3);
-        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+        let kernel = PatchyLj::model(-3.0, 7.0).unwrap();
         let settings = MoleculeMcSettings::of(&kernel, temperature);
         let mut mc = MoleculeMc::new(kernel, settings, &store).unwrap();
         let mut rng = random(17);
@@ -685,11 +701,11 @@ fn per_move_cost() {
     // The cost of each move on monomers at rho* = 0.4 and 300 K after a short
     // warm-up from the random start, with the cell list and with the
     // loop over all molecules; rough on a busy machine.
-    use crate::md::molecule_testing::toy_fluid;
+    use crate::md::molecule_testing::model_fluid;
     use std::time::Instant;
     for n in [256, 2048] {
-        let (mut store, _) = toy_fluid(n, 0.4, 300.0, 3);
-        let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
+        let (mut store, _) = model_fluid(n, 0.4, 300.0, 3);
+        let kernel = PatchyLj::model(-3.0, 7.0).unwrap();
         let settings = MoleculeMcSettings::of(&kernel, 300.0);
         let mut mc = MoleculeMc::new(kernel, settings, &store).unwrap();
         let mut rng = random(5);
@@ -729,11 +745,11 @@ fn per_move_cost() {
     }
 }
 
-/// The moves of `store` under the PatchyLJ toy D = 4, B = 3 at its
+/// The moves of `store` under the PatchyLJ model W1=-3, DW=7 at its
 /// design temperature, the bonded radius at its bond criterion.
 fn patchy_mc(store: &MoleculeStore) -> MoleculeMc {
-    let kernel = PatchyLj::toy(4.0, 3.0).unwrap();
-    let settings = MoleculeMcSettings::of(&kernel, TOY_EPSILON);
+    let kernel = PatchyLj::model(-3.0, 7.0).unwrap();
+    let settings = MoleculeMcSettings::of(&kernel, MODEL_EPSILON);
     MoleculeMc::new(kernel, settings, store).unwrap()
 }
 

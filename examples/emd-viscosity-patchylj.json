@@ -1,18 +1,18 @@
 {
   "SimulationType": "MolecularDynamics",
-  "Description": "The self-diffusion of patchy monomers (the PatchyLJ toy D = 4, B = 3 of md-nve-patchylj-toy.json) at rho* = 0.4 and T* = 1 (262.17 K): the order-n mean squared displacement of the unwrapped centres (D = slope / 6) and, as the independent check, the Green-Kubo integral of their velocity autocorrelation (lags to 5 ps); NVE molecular dynamics after an SVR equilibration with steps of 0.5 fs (runs/patchylj/task07-nve-validation validates the step)",
+  "Description": "The shear viscosity of patchy monomers (the PatchyLJ model W1=-3, DW=7 of md-nve-patchylj.json) at rho* = 0.4 and T* = 1 (262.17 K) from the Helfand moments of the molecular (centre) pressure tensor: NVE molecular dynamics after an SVR equilibration, sampled every 2 time steps of 0.4 fs (order-n, 5 blocks of 10 elements: lags from 0.8 fs to 80 ps)",
   "Ensemble": "NVE",
   "ExternalTemperature": 262.17,
-  "NumberOfCycles": 200000,
-  "NumberOfEquilibrationCycles": 20000,
+  "NumberOfCycles": 250000,
+  "NumberOfEquilibrationCycles": 25000,
   "MolecularDynamics": {
-    "TimeStep": 0.5,
+    "TimeStep": 0.4,
     "EquilibrationThermostat": {
       "TimeConstant": 100.0
     }
   },
   "Output": {
-    "PrintFrequency": 10000,
+    "PrintFrequency": 12500,
     "EquilibrationSamples": {
       "Frequency": 50
     },
@@ -21,15 +21,10 @@
     }
   },
   "Sampling": {
-    "Diffusion": {
-      "Frequency": 10,
+    "Viscosity": {
+      "Frequency": 2,
       "OrderNBlocks": 5,
       "OrderNBlockElements": 10
-    },
-    "VelocityAutocorrelation": {
-      "Frequency": 2,
-      "MaxLag": 5000,
-      "OriginInterval": 50
     }
   },
   "Systems": [
@@ -49,8 +44,8 @@
       "Monomer": {},
       "ForceField": {
         "Potential": "PatchyLJ",
-        "Tail": "ShiftedForce",
-        "PatchModel": "D=4,B=3",
+        "Tail": "Shifted",
+        "PatchModel": "W1=-3,DW=7",
         "Parameters": {
           "Sigma": 3.727,
           "Epsilon": 262.17,

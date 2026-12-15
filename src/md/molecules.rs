@@ -572,7 +572,7 @@ mod tests {
     use crate::md::molecule_testing::{BOX, monomer, random};
 
     #[test]
-    fn the_toy_monomer_is_a_uniform_sphere_of_diameter_sigma() {
+    fn the_model_monomer_is_a_uniform_sphere_of_diameter_sigma() {
         let model = monomer();
         assert!((model.mass - 46.0055).abs() < 1e-12);
         let sigma = 3.727;

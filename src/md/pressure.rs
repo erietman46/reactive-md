@@ -65,13 +65,13 @@ impl MolecularPressure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::md::molecule_testing::{argon_molecules, toy_fluid};
+    use crate::md::molecule_testing::{argon_molecules, model_fluid};
     use crate::system::testing::{argon, assert_close, ensemble};
 
     #[test]
     fn the_scalar_pressure_is_the_kinetic_and_the_virial_term() {
         // 128 monomers at rho* = 0.4 after a few steps.
-        let (mut store, mut forces) = toy_fluid(128, 0.4, 300.0, 7);
+        let (mut store, mut forces) = model_fluid(128, 0.4, 300.0, 7);
         for _ in 0..50 {
             store.md_step(1.0, &mut forces.force_field());
         }

@@ -184,7 +184,7 @@ impl ClusterSites for MoleculeCores<'_> {
 mod tests {
     use super::*;
     use crate::md::MonomerModel;
-    use crate::md::molecule_testing::{monomer, toy_fluid};
+    use crate::md::molecule_testing::{model_fluid, monomer};
     use crate::potentials::PatchyLj;
     use crate::sampling::clusters::graph::BondGraph;
     use crate::sampling::clusters::states::Cutoffs;
@@ -213,10 +213,10 @@ mod tests {
         store
     }
 
-    /// The force pass of the PatchyLJ toy D = 4, B = 3 after its pass over
+    /// The force pass of the PatchyLJ model w_1 = -3, Delta W = 7 after its pass over
     /// `store`: its list covers the cores.
     fn listed(store: &mut MoleculeStore) -> PatchyForces {
-        let mut forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let mut forces = PatchyForces::new(PatchyLj::model(-3.0, 7.0).unwrap(), 2.0);
         store.compute_forces(&mut forces.force_field());
         forces
     }
@@ -255,7 +255,7 @@ mod tests {
         let expected = ([3.0, 2.0, 1.0, 0.0], 4);
         assert_eq!(counts(&store, &forces), expected, "the list");
         // A pass that never ran has no list: every pair, the same graph.
-        let unlisted = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let unlisted = PatchyForces::new(PatchyLj::model(-3.0, 7.0).unwrap(), 2.0);
         assert_eq!(unlisted.list_reach(&store), 0.0);
         assert_eq!(counts(&store, &unlisted), expected, "every pair");
     }
@@ -317,7 +317,7 @@ mod tests {
         // 256 monomers at rho* = 0.4 and 300 K, 5 fs per snapshot;
         // the bond cut-off of the first shell gives clusters of every
         // size.
-        let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 3);
+        let (mut store, mut forces) = model_fluid(256, 0.4, 300.0, 3);
         let mut graph = BondGraph::new(
             Cutoffs {
                 bond: 4.2,
@@ -353,7 +353,7 @@ mod tests {
         // pair energy of the pairs within it as the bond energy: the
         // criterion keeps exactly the pairs within the cut-off whose pair
         // energy lies below it.
-        let (mut store, mut forces) = toy_fluid(256, 0.4, 300.0, 3);
+        let (mut store, mut forces) = model_fluid(256, 0.4, 300.0, 3);
         for _ in 0..20 {
             store.md_step(0.5, &mut forces.force_field());
         }
@@ -418,7 +418,7 @@ mod tests {
         let mut store = MoleculeStore::new([BOX; 3], vec![model]);
         store.push([32.25, 4.0, 4.0], [1.0, 0.0, 0.0], 0);
         store.push([-2.5, 8.0, 40.0], [0.0, -1.0, 0.0], 0);
-        let forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let forces = PatchyForces::new(PatchyLj::model(-3.0, 7.0).unwrap(), 2.0);
         let mut points = Vec::new();
         MoleculeCores::new(&store, &forces).diffusion_points(&mut points);
         let spacing = store.spacing();

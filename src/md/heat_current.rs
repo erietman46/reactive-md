@@ -395,7 +395,7 @@ mod tests {
         // A droplet of 27 monomers: the centres on a cubic lattice of
         // spacing 4.2 A (about 1.13 sigma) in the middle of a 60 A box,
         // random orientations and the velocities of 300 K, under the
-        // PatchyLJ toy D = 4, B = 3, after 200 steps of 0.5 fs. In a box
+        // PatchyLJ model w_1 = -3, Delta W = 7, after 200 steps of 0.4 fs. In a box
         // that large no pair within the cut-off straddles a face, so the
         // unwrapped positions and the minimum images agree.
         let mut rng = random(17);
@@ -406,10 +406,10 @@ mod tests {
             store.push(core, random_orientation(&mut rng), 0);
         }
         store.init_velocities(300.0, &mut rng);
-        let mut forces = PatchyForces::new(PatchyLj::toy(4.0, 3.0).unwrap(), 2.0);
+        let mut forces = PatchyForces::new(PatchyLj::model(-3.0, 7.0).unwrap(), 2.0);
         store.compute_forces(&mut forces.force_field());
         for _ in 0..200 {
-            store.md_step(0.5, &mut forces.force_field());
+            store.md_step(0.4, &mut forces.force_field());
         }
         store.compute_forces(&mut forces.force_field());
         assert_rate_of_the_moment(&store, &forces, [0.2, 0.1, 0.05], true);
@@ -417,25 +417,25 @@ mod tests {
 
     #[test]
     fn the_patchy_lj_current_holds_the_torque_term() {
-        // Deep bonds (the toy D = 10, B = 10) with torques on the
-        // orientations: 14 dimers at the bond length with their patches
-        // facing, each tilted 25 degrees in a random direction, on a
+        // Deep bonds (the model w_1 = -10, Delta W = 9) with torques on
+        // the orientations: 14 dimers at the bond length with their
+        // patches facing, each tilted 27 degrees in a random direction, on a
         // loose lattice. Without the
         // torque term `t . dn/dt` the current misses the rate.
         let mut rng = random(29);
         let mut store = MoleculeStore::new([60.0; 3], vec![monomer()]);
-        let kernel = PatchyLj::toy(10.0, 10.0).unwrap();
+        let kernel = PatchyLj::model(-10.0, 9.0).unwrap();
         let bond_length = kernel.params().bond_distance;
         for n in 0..14 {
             let at = |k: usize| 30.0 + 4.4 * (k as f64 - 1.0);
             let base = [at(n / 9), at(n / 3 % 3), at(n % 3) + 0.4 * at(n / 9) - 12.0];
             let axis = random_orientation(&mut rng);
-            // Tilted by 25 degrees, inside the switching window 17 to 33
-            // degrees of the patch, where g has a slope (within 17
+            // Tilted by 27 degrees, inside the switching window 24 to 30
+            // degrees of the patch, where g has a slope (within 24
             // degrees g = 1 and the torque vanishes).
             let mut tilt = |e: [f64; 3]| {
                 let side = unit(cross(e, random_orientation(&mut rng)));
-                add_scaled(e, 25f64.to_radians().tan(), side)
+                add_scaled(e, 27f64.to_radians().tan(), side)
             };
             let half = 0.5 * bond_length;
             store.push(add_scaled(base, -half, axis), tilt(axis), 0);
@@ -457,7 +457,7 @@ mod tests {
             }
         }
         assert!(bonded > 0, "the droplet holds bonds");
-        let rate = assert_rate_of_the_moment(&store, &forces, [0.05, 0.025, 0.0125], false);
+        let rate = assert_rate_of_the_moment(&store, &forces, [0.001, 0.0005, 0.00025], false);
         // The torque term matters: the current without it misses the
         // rate by far more than the current does.
         let current = forces.heat_current(&store);

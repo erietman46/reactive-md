@@ -1,47 +1,71 @@
 //! The patchy Lennard-Jones pair potential (PatchyLJ) of the patchy
 //! monomers: an isotropic Lennard-Jones core with one bonding patch per
-//! monomer, the controlled-barrier patchy model of
-//! `models/patchy_lj/patchy_K_barrier.html`.
+//! monomer and a C2 double-well bond (T. J. H. Vlugt, "A modified
+//! single-bond patchy Lennard-Jones potential with a double-well bond
+//! interaction", 2026; `models/patchy_lj/README.md`).
 //!
 //! Each monomer (`crate::md::molecules`) is one spherical bead: its
 //! centre `c` carries the Lennard-Jones core and its unit orientation
-//! vector `n` the patch. The patch is not a site of its own: it is the
-//! cone of half-angle `theta_max` about `n` within which bonding is
-//! possible, defined through the angular switch `g(cos theta)`. A pair
-//! `i, j` with the centre displacement `R = c_j - c_i`, `r = |R|`, `R^ =
-//! R / r`, interacts through
+//! vector `n` the patch. A pair `i, j` with the centre displacement `R =
+//! c_j - c_i`, `r = |R|`, `R^ = R / r`, interacts through
 //!
 //! ```text
-//! U = U_0(r) + g(c_i) g(c_j) B(r) [U_b(r) - U_0(r)],     c_i = n_i . R^,   c_j = -n_j . R^,
+//! U = U_0(r) + g(c_i) g(c_j) [U_b(r) - U_0(r)],     c_i = n_i . R^,   c_j = -n_j . R^,
 //! ```
 //!
 //! (`c_i = cos theta_i`, `theta_i` the angle between the patch of `i` and
-//! the direction to `j`):
+//! the direction to `j`; there is no radial switch, `B(r) = 1`):
 //!
-//! - `U_0`: Lennard-Jones of `sigma`, `epsilon` (the core; the tail
-//!   treatment acts on it, [`CoreTail`]);
-//! - `U_b`: Lennard-Jones of depth `epsilon_b` with its minimum at the
-//!   bond length `r_b` (`sigma_b = r_b / 2^(1/6)`), plain;
-//! - `B(r) = 1 - S((r - r_b) / w_b)`: 1 inside `r_b`, 0 beyond `r_b +
-//!   w_b`;
+//! - `U_0`: Lennard-Jones of `sigma`, `epsilon`, cut at `r_c` (the tail
+//!   treatment acts on it, [`CoreTail`]); its minimum `u_0 = -epsilon -
+//!   U_shift` lies at `r_0 = 2^(1/6) sigma` (`U_shift` the energy shift
+//!   of the tail, `U_LJ(r_c)` unless truncated);
+//! - `U_b`: the double well, C2 in `r`, of the bond length `r_b`, the bond
+//!   depth `epsilon_b`, the barrier position `r_h` and the barrier energy
+//!   `u_h` (`r_b < r_h < r_0`, `u_h > max(-epsilon_b, u_0)`):
+//!
+//!   ```text
+//!   r <= r_b         U_b = LJ(sigma_b, epsilon_b),   sigma_b = r_b / 2^(1/6)
+//!   r_b < r <= r_h   U_b = -epsilon_b + dU_1 f(x; alpha_1),   x = (r - r_b) / L_1
+//!   r_h < r < r_0    U_b = u_0 + dU_2 f(z; alpha_2),          z = (r_0 - r) / L_2
+//!   r >= r_0         U_b = U_0
+//!   ```
+//!
+//!   with `L_1 = r_h - r_b`, `dU_1 = u_h + epsilon_b`, `L_2 = r_0 - r_h`,
+//!   `dU_2 = u_h - u_0`, the quintic Hermite S-curve `f(x; a) = S(x) + (a
+//!   / 2) x^2 (1 - x)^3` (value 0, slope 0 and curvature `a` at 0; value
+//!   1, slope 0 and curvature 0 at 1) and `alpha_1 = k_b L_1^2 / dU_1`,
+//!   `alpha_2 = k_0 L_2^2 / dU_2`, the curvatures `k_b = 72 epsilon_b /
+//!   r_b^2` and `k_0 = 72 epsilon / r_0^2` of the two LJ minima: value,
+//!   slope and curvature of `U_b` are continuous at `r_b`, `r_h` and
+//!   `r_0`. Each S-curve is monotonic (one inflection point) for `alpha <
+//!   20`, which [`PatchyLj::new`] demands;
 //! - `g(c) = S((c - c_out) / (c_in - c_out))`, `c_out = cos(theta_max +
 //!   dtheta)`, `c_in = cos(max(0, theta_max - dtheta))`: 1 when the patch
-//!   points within `theta_max - dtheta` of the partner, 0 beyond
-//!   `theta_max + dtheta`;
+//!   points within `theta_in = theta_max - dtheta` of the partner, 0
+//!   beyond `theta_out = theta_max + dtheta`;
 //! - `S(x) = x^3 (10 - 15 x + 6 x^2)` on `[0, 1]` (0 below, 1 above): the
-//!   C2 smootherstep, so `U` is C2 everywhere.
+//!   C2 smootherstep, so `U` is C2 everywhere (but at the cut-off).
 //!
-//! Only the centre-to-centre distance `r` and the two angles enter: no
-//! distance between displaced sites. Since `0 <= g_i g_j B <= 1`, `U`
-//! interpolates between the core and the bond: two facing patches inside
-//! `r_b` feel `U_b` alone. Every pair at `r >= r_b + w_b` (the *bond
-//! reach*) or with a patch turned away (`c <= c_out`) is plain
-//! Lennard-Jones.
+//! `U_b - U_0` vanishes to C2 order at `r_0`, so every pair at `r >= r_0`
+//! (the *bond reach*) or with a patch turned away (`c <= c_out`) is plain
+//! Lennard-Jones; two facing patches feel `U_b` alone. The outer branch
+//! of `U_b` is built on the core as cut (`u_0` includes the energy shift
+//! of the tail), so with the `Shifted` (default) and `Truncated` tails
+//! `epsilon_b` and `u_h` are the exact pair energies of two facing
+//! patches at `r_b` and `r_h`; `ShiftedForce` adds its small linear term
+//! of the core to every pair.
 //!
-//! **Forces.** With `phi = g_i g_j B`, `Delta = U_b - U_0` (plain) and the
-//! partial derivatives at fixed cosines `U_r = U_0' + g_i g_j (B' Delta + B
-//! Delta')`, `U_ci = g_i' g_j B Delta`, `U_cj = g_i g_j' B Delta`, the
-//! gradient of `U` with respect to `R` is
+//! **No trimers.** With `theta_out <= 30` degrees at `r_b = 0.6 sigma` no
+//! patch can face two partners at once (an equilateral triangle needs a
+//! patch angle of 30 degrees at one corner at least, and an open V of
+//! two bonds puts the two partners within `2 r_b sin 30 = r_b` of each
+//! other, deep in their LJ wall): the monomers bond at most once.
+//!
+//! **Forces.** With `Delta = U_b - U_0` (the core as cut) and the partial
+//! derivatives at fixed cosines `U_r = U_0' + g_i g_j Delta'`, `U_ci =
+//! g_i' g_j Delta`, `U_cj = g_i g_j' Delta`, the gradient of `U` with
+//! respect to `R` is
 //!
 //! ```text
 //! G = U_r R^ + U_ci (n_i - c_i R^) / r + U_cj (-n_j - c_j R^) / r,
@@ -59,32 +83,40 @@
 //! is not symmetric: the bond exerts torques. `R (x) (-G) + n_i (x) t_i +
 //! n_j (x) t_j` is (the energy is invariant under rotations).
 //!
-//! **The models.** `PatchModel: "D=4,B=3"` takes `epsilon_b`, `w_b`,
-//! `r_b`, `theta_max` and `dtheta` of one of the 190 toys of the
-//! controlled-barrier patchy generator
-//! (`models/patchy_lj/toy_patchyLJ_controlled_barrier_D1-10_B1-10.csv`:
-//! `D = 1, 1.5, ... 10`, `B = 1 ... 10`, designed at `k_B T = epsilon`
-//! with the tabulated association constant `K` of its well depth label
-//! `D` and the barrier label `B`), in reduced units scaled by `sigma` and
-//! `epsilon`; the bond criterion of a model is its PMF barrier top
-//! `r_top`.
+//! **The models.** `PatchModel: "W1=-3,DW=7"` takes `epsilon_b` and `u_h`
+//! of one of the 16 optimized single-bond models (Table 2 of the note:
+//! the PMF inner minimum `w_1` in -2, -3, -4, -10 and the PMF barrier
+//! `Delta W` in 6.5, 7, 8, 9, both in `k_B T` at `k_B T = epsilon`) with
+//! `r_b = 0.6`, `r_h = 0.85`, `theta_max = 27`, `dtheta = 3` and the
+//! truncated and shifted core at `r_c = 2.5`, in reduced units scaled by
+//! `sigma` and `epsilon`; the bond criterion of a model is its PMF
+//! barrier top `r_bar`.
+//!
+//! **PMF and association constant.** [`PatchyLj::pmf`] is the pair
+//! potential of mean force `w(r) = -k_B T ln <exp(-U / k_B T)>` over the
+//! two orientations (`c_i`, `c_j` independent and uniform on `[-1, 1]`)
+//! and [`PatchyLj::association_constant`] `K = 2 pi int_0^{R_c} r^2
+//! exp(-w / k_B T) dr = rho_D / rho_M^2` of the dilute gas, `R_c` the
+//! bond criterion.
 //!
 //! Units: lengths in Angstrom, energies in Kelvin, angles in degrees in
 //! the parameters.
 
 use crate::system::{dot, norm2};
-use std::sync::OnceLock;
 
-/// The length scale `sigma` of the toys in Angstrom: the NO2 size of
+/// The length scale `sigma` of the models in Angstrom: the NO2 size of
 /// Polat et al. (2024).
-pub const TOY_SIGMA: f64 = 3.727;
+pub const MODEL_SIGMA: f64 = 3.727;
 
-/// The energy scale `epsilon / k_B` of the toys in Kelvin: the NO2 well
-/// depth of Polat et al. (2024), the design temperature of the toys.
-pub const TOY_EPSILON: f64 = 262.17;
+/// The energy scale `epsilon / k_B` of the models in Kelvin: the NO2 well
+/// depth of Polat et al. (2024), the design temperature of the models.
+pub const MODEL_EPSILON: f64 = 262.17;
 
 /// `2^(1/6)`: the LJ minimum in units of `sigma`.
 pub const LJ_MINIMUM: f64 = 1.122_462_048_309_373;
+
+/// The largest dimensionless curvature `alpha` of a monotonic S-curve.
+pub const ALPHA_MAX: f64 = 20.0;
 
 crate::input::input_enum! {
     /// The treatment of the Lennard-Jones tail of the core at the cut-off
@@ -94,18 +126,14 @@ crate::input::input_enum! {
         /// Cut at `r_c`: the energy jumps there.
         Truncated = "Truncated",
         /// Shifted by `u_LJ(r_c)`: the energy is continuous, the force
-        /// jumps.
+        /// jumps (the truncated and shifted core of the models).
+        #[default]
         Shifted = "Shifted",
         /// Shifted by `u_LJ(r_c) + (R - r_c) u_LJ'(r_c)`: energy and force
         /// are continuous at `r_c`.
-        #[default]
         ShiftedForce = "ShiftedForce",
     }
 }
-
-/// The 190 toy models of the controlled-barrier patchy generator.
-const PATCHY_MODELS_CSV: &str =
-    include_str!("../../models/patchy_lj/toy_patchyLJ_controlled_barrier_D1-10_B1-10.csv");
 
 /// The smootherstep `S(x) = x^3 (10 - 15 x + 6 x^2)` clamped to `[0, 1]`
 /// and its derivative.
@@ -124,115 +152,98 @@ fn smootherstep(x: f64) -> (f64, f64) {
     }
 }
 
-/// A tabulated toy model of the patchy generator, reduced units
-/// (`sigma = epsilon = 1`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PatchyModel {
-    /// The well depth label `D` (it sets the design `K`).
-    pub depth: f64,
-    /// The barrier label `B`.
-    pub barrier: f64,
-    /// The design association constant `K` in `sigma^3` (plain LJ, no tail).
-    pub k: f64,
-    /// The PMF barrier `Delta W = w(r_top) - w(outer minimum)` in `k_B T`.
-    pub delta_w: f64,
-    /// `epsilon_b`.
-    pub bond_epsilon: f64,
-    /// `w_b`.
-    pub bond_width: f64,
-    /// `r_b`.
-    pub bond_distance: f64,
-    /// `theta_max` in degrees.
-    pub patch_angle: f64,
-    /// `dtheta` in degrees.
-    pub patch_width: f64,
-    /// The inner PMF minimum `(r_1, w_1 / k_B T)`.
-    pub inner_minimum: (f64, f64),
-    /// The PMF barrier top `(r_top, w_top / k_B T)`: the bond criterion.
-    pub barrier_top: (f64, f64),
+/// The quintic Hermite S-curve `f(x; a) = S(x) + (a / 2) x^2 (1 - x)^3`
+/// on `[0, 1]` and its slope `f' = x (1 - x)^2 [a (1 - x) + (30 - 3 a /
+/// 2) x]`.
+#[inline]
+fn s_curve(x: f64, alpha: f64) -> (f64, f64) {
+    let y = 1.0 - x;
+    let f = x * x * x * (10.0 + x * (6.0 * x - 15.0)) + 0.5 * alpha * x * x * y * y * y;
+    let df = x * y * y * (alpha * y + (30.0 - 1.5 * alpha) * x);
+    (f, df)
 }
 
+/// A single-bond model of Table 2 of the note, reduced units (`sigma =
+/// epsilon = k_B T = 1`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PatchyModel {
+    /// The target PMF inner minimum `w_1` in `k_B T`.
+    pub well: f64,
+    /// The target PMF barrier `Delta W = w(r_bar) - w(r_0)` in `k_B T`.
+    pub barrier: f64,
+    /// `epsilon_b`.
+    pub bond_epsilon: f64,
+    /// `u_h`.
+    pub barrier_energy: f64,
+    /// The inner PMF minimum `r_1`.
+    pub inner_minimum: f64,
+    /// The PMF barrier top `r_bar`: the bond criterion.
+    pub barrier_top: f64,
+}
+
+/// The bond length `r_b` of the models.
+pub const MODEL_BOND_DISTANCE: f64 = 0.6;
+/// The barrier position `r_h` of the models.
+pub const MODEL_BARRIER_DISTANCE: f64 = 0.85;
+/// The patch half-angle `theta_max` of the models, degrees.
+pub const MODEL_PATCH_ANGLE: f64 = 27.0;
+/// The half-width `dtheta` of the angular switch of the models, degrees.
+pub const MODEL_PATCH_WIDTH: f64 = 3.0;
+
+/// Table 2 of the note: `(w_1, Delta W, epsilon_b, u_h, r_1, r_bar)`.
+const MODELS: [(f64, f64, f64, f64, f64, f64); 16] = [
+    (-2.0, 6.5, 8.2444, -0.5929, 0.6002, 0.8348),
+    (-2.0, 7.0, 8.2444, -0.0907, 0.6002, 0.8358),
+    (-2.0, 8.0, 8.2444, 0.9136, 0.6002, 0.8372),
+    (-2.0, 9.0, 8.2444, 1.9179, 0.6002, 0.8380),
+    (-3.0, 6.5, 9.2444, -0.5922, 0.6001, 0.8358),
+    (-3.0, 7.0, 9.2444, -0.0900, 0.6001, 0.8366),
+    (-3.0, 8.0, 9.2444, 0.9141, 0.6001, 0.8377),
+    (-3.0, 9.0, 9.2444, 1.9183, 0.6001, 0.8385),
+    (-4.0, 6.5, 10.2444, -0.5916, 0.6001, 0.8366),
+    (-4.0, 7.0, 10.2444, -0.0895, 0.6001, 0.8372),
+    (-4.0, 8.0, 10.2444, 0.9145, 0.6001, 0.8382),
+    (-4.0, 9.0, 10.2444, 1.9186, 0.6001, 0.8388),
+    (-10.0, 6.5, 16.2445, -0.5893, 0.6001, 0.8396),
+    (-10.0, 7.0, 16.2445, -0.0875, 0.6001, 0.8399),
+    (-10.0, 8.0, 16.2445, 0.9162, 0.6001, 0.8402),
+    (-10.0, 9.0, 16.2445, 1.9201, 0.6001, 0.8405),
+];
+
 impl PatchyModel {
-    /// The 190 models, in the order of the table (by `D`, then `B`).
-    ///
-    /// # Panics
-    ///
-    /// Never: the embedded table is checked by the tests.
-    pub fn all() -> &'static [PatchyModel] {
-        static MODELS: OnceLock<Vec<PatchyModel>> = OnceLock::new();
-        MODELS.get_or_init(|| {
-            let mut lines = PATCHY_MODELS_CSV.lines().filter(|l| !l.trim().is_empty());
-            let header: Vec<&str> = lines
-                .next()
-                .expect("a header")
-                .split(',')
-                .map(str::trim)
-                .collect();
-            let col = |name: &str| {
-                header
-                    .iter()
-                    .position(|h| *h == name)
-                    .unwrap_or_else(|| panic!("column {name} of the patchy model table"))
-            };
-            let cols = [
-                "D",
-                "B",
-                "K_sigma3",
-                "dW_kT",
-                "eps_b",
-                "w_b",
-                "r_b",
-                "theta_max_deg",
-                "dtheta_deg",
-                "toy_r1",
-                "toy_w1",
-                "toy_r_top",
-                "toy_w_top",
-            ]
-            .map(col);
-            lines
-                .map(|l| {
-                    let row: Vec<f64> = l
-                        .split(',')
-                        .map(|x| x.trim().parse::<f64>().expect("a number in a model table"))
-                        .collect();
-                    let v = cols.map(|c| row[c]);
-                    PatchyModel {
-                        depth: v[0],
-                        barrier: v[1],
-                        k: v[2],
-                        delta_w: v[3],
-                        bond_epsilon: v[4],
-                        bond_width: v[5],
-                        bond_distance: v[6],
-                        patch_angle: v[7],
-                        patch_width: v[8],
-                        inner_minimum: (v[9], v[10]),
-                        barrier_top: (v[11], v[12]),
-                    }
-                })
-                .collect()
-        })
+    /// The 16 models, by `w_1`, then `Delta W`.
+    pub fn all() -> Vec<PatchyModel> {
+        MODELS
+            .iter()
+            .map(|&(well, barrier, eb, uh, r1, rbar)| PatchyModel {
+                well,
+                barrier,
+                bond_epsilon: eb,
+                barrier_energy: uh,
+                inner_minimum: r1,
+                barrier_top: rbar,
+            })
+            .collect()
     }
 
-    /// The model of well depth `depth` and barrier `barrier`.
+    /// The model of PMF well `well` (`w_1`) and barrier `barrier` (`Delta
+    /// W`).
     ///
     /// # Errors
     ///
     /// `Error PatchyLJ !!! ...` when the table has no such model.
-    pub fn toy(depth: f64, barrier: f64) -> Result<PatchyModel, String> {
+    pub fn model(well: f64, barrier: f64) -> Result<PatchyModel, String> {
         PatchyModel::all()
-            .iter()
-            .find(|m| (m.depth - depth).abs() < 1e-9 && (m.barrier - barrier).abs() < 1e-9)
-            .copied()
+            .into_iter()
+            .find(|m| (m.well - well).abs() < 1e-9 && (m.barrier - barrier).abs() < 1e-9)
             .ok_or_else(|| {
                 format!(
-                    "Error PatchyLJ !!! No tabulated patchy model D = {depth}, B = {barrier}: D = 1, 1.5, ... 10 and B = 1, 2, ... 10"
+                    "Error PatchyLJ !!! No tabulated patchy model W1 = {well}, DW = {barrier}: W1 = -2, -3, -4, -10 and DW = 6.5, 7, 8, 9"
                 )
             })
     }
 
-    /// The model called `name`, `D=<D>,B=<B>`.
+    /// The model called `name`, `W1=<w_1>,DW=<Delta W>`.
     ///
     /// # Errors
     ///
@@ -240,39 +251,42 @@ impl PatchyModel {
     pub fn named(name: &str) -> Result<PatchyModel, String> {
         let clean: String = name.chars().filter(|c| !c.is_whitespace()).collect();
         let bad = || {
-            format!("Error PatchyLJ !!! Unknown PatchModel {name:?}: D=<D>,B=<B> (e.g. D=4,B=3)")
+            format!(
+                "Error PatchyLJ !!! Unknown PatchModel {name:?}: W1=<w_1>,DW=<Delta W> (e.g. W1=-3,DW=7)"
+            )
         };
-        let mut depth = None;
+        let mut well = None;
         let mut barrier = None;
         for part in clean.split(',') {
             let (key, value) = part.split_once('=').ok_or_else(bad)?;
             let value: f64 = value.parse().map_err(|_| bad())?;
-            match key {
-                "D" | "d" => depth = Some(value),
-                "B" | "b" => barrier = Some(value),
+            match key.to_ascii_uppercase().as_str() {
+                "W1" => well = Some(value),
+                "DW" => barrier = Some(value),
                 _ => return Err(bad()),
             }
         }
-        let (Some(d), Some(b)) = (depth, barrier) else {
+        let (Some(w), Some(b)) = (well, barrier) else {
             return Err(bad());
         };
-        PatchyModel::toy(d, b)
+        PatchyModel::model(w, b)
     }
 
-    /// The reduced parameters of the model (cut-off `2.5 sigma`,
-    /// shifted-force tail; bond criterion its barrier top).
+    /// The reduced parameters of the model (the truncated and shifted core
+    /// at `2.5 sigma`; bond criterion its barrier top).
     pub fn params(&self) -> PatchyLjParams {
         PatchyLjParams {
             sigma: 1.0,
             epsilon: 1.0,
             bond_epsilon: self.bond_epsilon,
-            bond_distance: self.bond_distance,
-            bond_width: self.bond_width,
-            patch_angle: self.patch_angle,
-            patch_width: self.patch_width,
-            bond_cutoff: self.barrier_top.0,
+            bond_distance: MODEL_BOND_DISTANCE,
+            barrier_distance: MODEL_BARRIER_DISTANCE,
+            barrier_energy: self.barrier_energy,
+            patch_angle: MODEL_PATCH_ANGLE,
+            patch_width: MODEL_PATCH_WIDTH,
+            bond_cutoff: self.barrier_top,
             cutoff: 2.5,
-            tail: CoreTail::ShiftedForce,
+            tail: CoreTail::Shifted,
         }
     }
 }
@@ -285,12 +299,14 @@ pub struct PatchyLjParams {
     pub sigma: f64,
     /// `epsilon`: the core Lennard-Jones depth.
     pub epsilon: f64,
-    /// `epsilon_b`: the depth of the bond.
+    /// `epsilon_b`: the depth of the bond (`U_b(r_b) = -epsilon_b`).
     pub bond_epsilon: f64,
-    /// `r_b`: the bond length (the minimum of `U_b`).
+    /// `r_b`: the bond length (the inner minimum of `U_b`).
     pub bond_distance: f64,
-    /// `w_b`: the radial switching width of the bond beyond `r_b`.
-    pub bond_width: f64,
+    /// `r_h`: the position of the barrier of `U_b`.
+    pub barrier_distance: f64,
+    /// `u_h`: the barrier energy `U_b(r_h)` (may be negative).
+    pub barrier_energy: f64,
     /// `theta_max`: the patch half-angle, degrees.
     pub patch_angle: f64,
     /// `dtheta`: the half-width of the angular switch, degrees.
@@ -304,23 +320,24 @@ pub struct PatchyLjParams {
 }
 
 impl PatchyLjParams {
-    /// The toy `D`, `B` in reduced units.
+    /// The model `w_1`, `Delta W` in reduced units.
     ///
     /// # Errors
     ///
     /// No such tabulated model.
-    pub fn toy_reduced(depth: f64, barrier: f64) -> Result<PatchyLjParams, String> {
-        Ok(PatchyModel::toy(depth, barrier)?.params())
+    pub fn model_reduced(well: f64, barrier: f64) -> Result<PatchyLjParams, String> {
+        Ok(PatchyModel::model(well, barrier)?.params())
     }
 
-    /// The toy `D`, `B` with [`TOY_SIGMA`] and [`TOY_EPSILON`] (Angstrom
-    /// and Kelvin; the design temperature is `epsilon / k_B` = 262.17 K).
+    /// The model `w_1`, `Delta W` with [`MODEL_SIGMA`] and
+    /// [`MODEL_EPSILON`] (Angstrom and Kelvin; the design temperature is
+    /// `epsilon / k_B` = 262.17 K).
     ///
     /// # Errors
     ///
     /// No such tabulated model.
-    pub fn toy(depth: f64, barrier: f64) -> Result<PatchyLjParams, String> {
-        Ok(PatchyLjParams::toy_reduced(depth, barrier)?.scaled(TOY_SIGMA, TOY_EPSILON))
+    pub fn model(well: f64, barrier: f64) -> Result<PatchyLjParams, String> {
+        Ok(PatchyLjParams::model_reduced(well, barrier)?.scaled(MODEL_SIGMA, MODEL_EPSILON))
     }
 
     /// Every length times `length`, every energy times `energy` (the
@@ -332,17 +349,18 @@ impl PatchyLjParams {
             epsilon: self.epsilon * energy,
             bond_epsilon: self.bond_epsilon * energy,
             bond_distance: self.bond_distance * length,
-            bond_width: self.bond_width * length,
+            barrier_distance: self.barrier_distance * length,
+            barrier_energy: self.barrier_energy * energy,
             bond_cutoff: self.bond_cutoff * length,
             cutoff: self.cutoff * length,
             ..self
         }
     }
 
-    /// The bond reach `r_b + w_b`: at and beyond it every pair is plain
-    /// Lennard-Jones.
+    /// The bond reach `r_0 = 2^(1/6) sigma`: at and beyond it every pair
+    /// is plain Lennard-Jones.
     pub fn bond_reach(&self) -> f64 {
-        self.bond_distance + self.bond_width
+        LJ_MINIMUM * self.sigma
     }
 }
 
@@ -355,8 +373,8 @@ pub struct PatchyPair {
     /// `U_0'(r) / r` (tail included) in Kelvin/Angstrom^2: the core force
     /// on centre `i` is this times `R`.
     pub u_r_over_r: f64,
-    /// Whether the bond term acts (`phi > 0`); without it every patch
-    /// field below is zero.
+    /// Whether the bond term acts (`phi > 0` or a patch in its switch);
+    /// without it every patch field below is zero.
     pub bonded: bool,
     /// The patch part of the force on centre `i` (the bond term of `G`),
     /// Kelvin/Angstrom.
@@ -366,7 +384,8 @@ pub struct PatchyPair {
     pub t_i: [f64; 3],
     /// The generalized force `t_j = -dU/dn_j` on the orientation of `j`.
     pub t_j: [f64; 3],
-    /// The bond weight `phi = g_i g_j B` in `[0, 1]`.
+    /// The bond weight `phi = g_i g_j` in `[0, 1]` (0 at and beyond the
+    /// bond reach).
     pub weight: f64,
 }
 
@@ -379,19 +398,81 @@ pub struct PatchyLj {
     /// `4 epsilon sigma^12` and `4 epsilon sigma^6` of the core.
     lj12: f64,
     lj6: f64,
-    /// `4 epsilon_b sigma_b^12` and `4 epsilon_b sigma_b^6` of the bond.
+    /// `4 epsilon_b sigma_b^12` and `4 epsilon_b sigma_b^6` of the inner
+    /// wall.
     b12: f64,
     b6: f64,
     /// The tail of the core.
     energy_shift: f64,
     force_shift: f64,
     rb: f64,
-    inv_wb: f64,
-    /// The bond reach `r_b + w_b` squared.
+    rh: f64,
+    r0: f64,
+    /// The core minimum `u_0` (energy shift included).
+    u0: f64,
+    /// `L_1`, `dU_1`, `alpha_1` and `L_2`, `dU_2`, `alpha_2`.
+    l1: f64,
+    du1: f64,
+    alpha1: f64,
+    l2: f64,
+    du2: f64,
+    alpha2: f64,
+    /// The bond reach `r_0` squared.
     reach2: f64,
     /// `c_out` and `1 / (c_in - c_out)`.
     c_out: f64,
     inv_dc: f64,
+}
+/// The checks of the parameters that need no kernel: finite and
+/// positive values, the patch below 180 degrees, `r_b < r_h < r_0`
+/// and a cut-off beyond `r_0`.
+fn check_geometry(p: &PatchyLjParams) -> Result<(), String> {
+    let err = |msg: String| Err(format!("Error PatchyLJ !!! {msg}"));
+    let named = [
+        ("sigma", p.sigma),
+        ("epsilon", p.epsilon),
+        ("bond_epsilon", p.bond_epsilon),
+        ("bond_distance", p.bond_distance),
+        ("barrier_distance", p.barrier_distance),
+        ("patch_angle", p.patch_angle),
+        ("patch_width", p.patch_width),
+        ("bond_cutoff", p.bond_cutoff),
+        ("cutoff", p.cutoff),
+    ];
+    for (name, value) in named {
+        if !value.is_finite() {
+            return err(format!("{name} must be a finite number, not {value}"));
+        }
+        if value <= 0.0 {
+            return err(format!("{name} must be positive, not {value}"));
+        }
+    }
+    if !p.barrier_energy.is_finite() {
+        return err(format!(
+            "barrier_energy must be a finite number, not {}",
+            p.barrier_energy
+        ));
+    }
+    if p.patch_angle + p.patch_width >= 180.0 {
+        return err(format!(
+            "patch_angle + patch_width must lie below 180 degrees, not {}",
+            p.patch_angle + p.patch_width
+        ));
+    }
+    let r0 = p.bond_reach();
+    if !(p.bond_distance < p.barrier_distance && p.barrier_distance < r0) {
+        return err(format!(
+            "The bond length r_b = {}, the barrier r_h = {} and the core minimum r_0 = 2^(1/6) sigma = {r0} must be ordered r_b < r_h < r_0",
+            p.bond_distance, p.barrier_distance
+        ));
+    }
+    if p.cutoff <= r0 {
+        return err(format!(
+            "The cutoff {} must lie beyond the core minimum 2^(1/6) sigma ({r0})",
+            p.cutoff
+        ));
+    }
+    Ok(())
 }
 
 impl PatchyLj {
@@ -400,49 +481,18 @@ impl PatchyLj {
     /// # Errors
     ///
     /// `Error PatchyLJ !!! ...`: a non-finite parameter; `sigma`,
-    /// `epsilon`, `epsilon_b`, `r_b`, `w_b`, `theta_max`, `dtheta` or the
-    /// bond criterion not positive; `theta_max + dtheta` beyond 180
-    /// degrees; a cut-off not beyond the bond reach `r_b + w_b` and the
-    /// core minimum `2^(1/6) sigma`.
+    /// `epsilon`, `epsilon_b`, `r_b`, `r_h`, `theta_max`, `dtheta`, the
+    /// bond criterion or the cut-off not positive; `theta_max + dtheta` at
+    /// or beyond 180 degrees; not `r_b < r_h < r_0 = 2^(1/6) sigma`; `u_h`
+    /// not above both minima `-epsilon_b` and `u_0`; an S-curve that is
+    /// not monotonic (`alpha_1` or `alpha_2` at or above 20: the barrier
+    /// too low or too close to a minimum); a cut-off not beyond `r_0`.
     pub fn new(p: PatchyLjParams) -> Result<PatchyLj, String> {
         let err = |msg: String| Err(format!("Error PatchyLJ !!! {msg}"));
-        let named = [
-            ("sigma", p.sigma),
-            ("epsilon", p.epsilon),
-            ("bond_epsilon", p.bond_epsilon),
-            ("bond_distance", p.bond_distance),
-            ("bond_width", p.bond_width),
-            ("patch_angle", p.patch_angle),
-            ("patch_width", p.patch_width),
-            ("bond_cutoff", p.bond_cutoff),
-            ("cutoff", p.cutoff),
-        ];
-        for (name, value) in named {
-            if !value.is_finite() {
-                return err(format!("{name} must be a finite number, not {value}"));
-            }
-            if value <= 0.0 {
-                return err(format!("{name} must be positive, not {value}"));
-            }
-        }
-        if p.patch_angle + p.patch_width >= 180.0 {
-            return err(format!(
-                "patch_angle + patch_width must lie below 180 degrees, not {}",
-                p.patch_angle + p.patch_width
-            ));
-        }
-        let reach = p.bond_reach().max(LJ_MINIMUM * p.sigma);
-        if p.cutoff <= reach {
-            return err(format!(
-                "The cutoff {} must lie beyond the bond reach r_b + w_b and 2^(1/6) sigma ({reach})",
-                p.cutoff
-            ));
-        }
-        let deg = std::f64::consts::PI / 180.0;
-        let c_out = ((p.patch_angle + p.patch_width) * deg).cos();
-        let c_in = ((p.patch_angle - p.patch_width).max(0.0) * deg).cos();
-        let sigma_b = p.bond_distance / LJ_MINIMUM;
+        check_geometry(&p)?;
+        let r0 = p.bond_reach();
         let s6 = p.sigma.powi(6);
+        let sigma_b = p.bond_distance / LJ_MINIMUM;
         let b6 = sigma_b.powi(6);
         let mut kernel = PatchyLj {
             params: p,
@@ -455,10 +505,18 @@ impl PatchyLj {
             energy_shift: 0.0,
             force_shift: 0.0,
             rb: p.bond_distance,
-            inv_wb: 1.0 / p.bond_width,
-            reach2: p.bond_reach() * p.bond_reach(),
-            c_out,
-            inv_dc: 1.0 / (c_in - c_out),
+            rh: p.barrier_distance,
+            r0,
+            u0: -p.epsilon,
+            l1: p.barrier_distance - p.bond_distance,
+            du1: 0.0,
+            alpha1: 0.0,
+            l2: r0 - p.barrier_distance,
+            du2: 0.0,
+            alpha2: 0.0,
+            reach2: r0 * r0,
+            c_out: 0.0,
+            inv_dc: 0.0,
         };
         let (u_rc, du_rc) = kernel.core_plain(p.cutoff);
         if p.tail != CoreTail::Truncated {
@@ -467,16 +525,41 @@ impl PatchyLj {
         if p.tail == CoreTail::ShiftedForce {
             kernel.force_shift = du_rc;
         }
+        kernel.u0 = -p.epsilon - kernel.energy_shift;
+        kernel.du1 = p.barrier_energy + p.bond_epsilon;
+        kernel.du2 = p.barrier_energy - kernel.u0;
+        if kernel.du1 <= 0.0 || kernel.du2 <= 0.0 {
+            return err(format!(
+                "The barrier energy u_h = {} must lie above the bond minimum -epsilon_b = {} and the core minimum u_0 = {}",
+                p.barrier_energy, -p.bond_epsilon, kernel.u0
+            ));
+        }
+        let k_b = 72.0 * p.bond_epsilon / (p.bond_distance * p.bond_distance);
+        let k_0 = 72.0 * p.epsilon / (r0 * r0);
+        kernel.alpha1 = k_b * kernel.l1 * kernel.l1 / kernel.du1;
+        kernel.alpha2 = k_0 * kernel.l2 * kernel.l2 / kernel.du2;
+        for (name, alpha) in [("inner", kernel.alpha1), ("outer", kernel.alpha2)] {
+            if alpha >= ALPHA_MAX {
+                return err(format!(
+                    "The {name} slope of the bond is not monotonic: alpha = {alpha} must lie below {ALPHA_MAX} (raise the barrier energy or move the barrier away from the minimum)"
+                ));
+            }
+        }
+        let deg = std::f64::consts::PI / 180.0;
+        kernel.c_out = ((p.patch_angle + p.patch_width) * deg).cos();
+        let c_in = ((p.patch_angle - p.patch_width).max(0.0) * deg).cos();
+        kernel.inv_dc = 1.0 / (c_in - kernel.c_out);
         Ok(kernel)
     }
 
-    /// The toy `D`, `B` in Angstrom and Kelvin ([`PatchyLjParams::toy`]).
+    /// The model `w_1`, `Delta W` in Angstrom and Kelvin
+    /// ([`PatchyLjParams::model`]).
     ///
     /// # Errors
     ///
     /// No such tabulated model.
-    pub fn toy(depth: f64, barrier: f64) -> Result<PatchyLj, String> {
-        PatchyLj::new(PatchyLjParams::toy(depth, barrier)?)
+    pub fn model(well: f64, barrier: f64) -> Result<PatchyLj, String> {
+        PatchyLj::new(PatchyLjParams::model(well, barrier)?)
     }
 
     /// The parameters.
@@ -504,9 +587,15 @@ impl PatchyLj {
         self.params.bond_cutoff
     }
 
-    /// The bond reach `r_b + w_b` in Angstrom.
+    /// The bond reach `r_0 = 2^(1/6) sigma` in Angstrom.
     pub fn bond_reach(&self) -> f64 {
-        self.params.bond_reach()
+        self.r0
+    }
+
+    /// The dimensionless curvatures `(alpha_1, alpha_2)` of the two
+    /// S-curves (each below 20).
+    pub fn alphas(&self) -> (f64, f64) {
+        (self.alpha1, self.alpha2)
     }
 
     /// The pair energy in Kelvin of two facing patches at the bond length
@@ -516,7 +605,7 @@ impl PatchyLj {
         self.energy([r, 0.0, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0])
     }
 
-    /// The plain core `U_0` and its slope at `r`.
+    /// The plain core `U_LJ` and its slope at `r`.
     #[inline]
     fn core_plain(&self, r: f64) -> (f64, f64) {
         let inv2 = 1.0 / (r * r);
@@ -527,14 +616,41 @@ impl PatchyLj {
         )
     }
 
-    /// `U_b - U_0` (plain) and its slope at `r`.
+    /// The double well `U_b` and its slope at `r` (the energy shift of the
+    /// tail in its outer branch, no force shift).
+    pub fn bond_potential(&self, r: f64) -> (f64, f64) {
+        if r <= self.rb {
+            let inv2 = 1.0 / (r * r);
+            let inv6 = inv2 * inv2 * inv2;
+            (
+                inv6 * (self.b12 * inv6 - self.b6),
+                -6.0 * inv6 * (2.0 * self.b12 * inv6 - self.b6) / r,
+            )
+        } else if r <= self.rh {
+            let (f, df) = s_curve((r - self.rb) / self.l1, self.alpha1);
+            (
+                -self.params.bond_epsilon + self.du1 * f,
+                self.du1 * df / self.l1,
+            )
+        } else if r < self.r0 {
+            let (f, df) = s_curve((self.r0 - r) / self.l2, self.alpha2);
+            (self.u0 + self.du2 * f, -self.du2 * df / self.l2)
+        } else {
+            let (u, du) = self.core_plain(r);
+            (u - self.energy_shift, du)
+        }
+    }
+
+    /// `Delta = U_b - U_0` (the core with its energy shift) and its slope
+    /// at `r`; zero at and beyond `r_0`.
     #[inline]
     fn bond_difference(&self, r: f64) -> (f64, f64) {
-        let inv2 = 1.0 / (r * r);
-        let inv6 = inv2 * inv2 * inv2;
-        let u = inv6 * ((self.b12 - self.lj12) * inv6 - (self.b6 - self.lj6));
-        let du = -6.0 * inv6 * (2.0 * (self.b12 - self.lj12) * inv6 - (self.b6 - self.lj6)) / r;
-        (u, du)
+        if r >= self.r0 {
+            return (0.0, 0.0);
+        }
+        let (ub, dub) = self.bond_potential(r);
+        let (u0, du0) = self.core_plain(r);
+        (ub - (u0 - self.energy_shift), dub - du0)
     }
 
     /// The angular switch `g(c)` and its slope.
@@ -542,13 +658,6 @@ impl PatchyLj {
     pub fn patch_switch(&self, c: f64) -> (f64, f64) {
         let (s, ds) = smootherstep((c - self.c_out) * self.inv_dc);
         (s, ds * self.inv_dc)
-    }
-
-    /// The radial switch `B(r)` and its slope.
-    #[inline]
-    pub fn radial_switch(&self, r: f64) -> (f64, f64) {
-        let (s, ds) = smootherstep((r - self.rb) * self.inv_wb);
-        (1.0 - s, -ds * self.inv_wb)
     }
 
     /// The core energy and `U_0'/r` (tail included, zero beyond the
@@ -569,8 +678,8 @@ impl PatchyLj {
         (u * inside, u_r_over_r * inside)
     }
 
-    /// The bond weight `phi = g_i g_j B(r)` of the pair (0 beyond the bond
-    /// reach), arguments as in [`PatchyLj::pair`].
+    /// The bond weight `phi = g_i g_j` of the pair (0 at and beyond the
+    /// bond reach `r_0`), arguments as in [`PatchyLj::pair`].
     pub fn bond_weight(&self, r: [f64; 3], e_i: [f64; 3], e_j: [f64; 3]) -> f64 {
         let r2 = norm2(r);
         if r2 >= self.reach2 || r2 <= 0.0 {
@@ -578,7 +687,7 @@ impl PatchyLj {
         }
         let d = r2.sqrt();
         let (ci, cj) = (dot(e_i, r) / d, -dot(e_j, r) / d);
-        self.patch_switch(ci).0 * self.patch_switch(cj).0 * self.radial_switch(d).0
+        self.patch_switch(ci).0 * self.patch_switch(cj).0
     }
 
     /// The pair energy alone (Monte Carlo) of the centre displacement `r
@@ -595,8 +704,7 @@ impl PatchyLj {
             if ci > self.c_out && cj > self.c_out {
                 let gi = self.patch_switch(ci).0;
                 let gj = self.patch_switch(cj).0;
-                let b = self.radial_switch(d).0;
-                u += gi * gj * b * self.bond_difference(d).0;
+                u += gi * gj * self.bond_difference(d).0;
             }
         }
         u
@@ -628,17 +736,15 @@ impl PatchyLj {
         }
         let (gi, dgi) = self.patch_switch(ci);
         let (gj, dgj) = self.patch_switch(cj);
-        let (b, db) = self.radial_switch(d);
         let (delta, delta_slope) = self.bond_difference(d);
-        let gg = gi * gj;
-        let weight = gg * b;
+        let weight = gi * gj;
         if weight <= 0.0 && dgi * gj <= 0.0 && gi * dgj <= 0.0 {
             return out;
         }
         out.upot += weight * delta;
-        let u_r = gg * (db * delta + b * delta_slope);
-        let u_ci = dgi * gj * b * delta;
-        let u_cj = gi * dgj * b * delta;
+        let u_r = weight * delta_slope;
+        let u_ci = dgi * gj * delta;
+        let u_cj = gi * dgj * delta;
         out.bonded = true;
         out.weight = weight;
         out.f_patch = std::array::from_fn(|k| {
@@ -667,6 +773,103 @@ impl PatchyLj {
             t_j: p.t_j,
         }
     }
+
+    /// The pair potential of mean force `w(r)` in Kelvin at the
+    /// temperature `temperature` (Kelvin): `-T ln <exp(-U / T)>` over two
+    /// independent uniform orientations (48-point Gauss-Legendre over the
+    /// patch switch). `w = U_0` at and beyond the bond reach.
+    pub fn pmf(&self, r: f64, temperature: f64) -> f64 {
+        self.pmf_over(&self.orientation_nodes(), r, temperature)
+    }
+
+    /// [`PatchyLj::pmf`] over the cosine nodes `nodes`.
+    fn pmf_over(&self, nodes: &[(f64, f64)], r: f64, temperature: f64) -> f64 {
+        let (u0, _) = self.core_terms(r * r);
+        if r >= self.r0 {
+            return u0;
+        }
+        let delta = self.bond_difference(r).0;
+        let mut terms = Vec::with_capacity(nodes.len() * nodes.len());
+        for &(gi, pi) in nodes {
+            for &(gj, pj) in nodes {
+                terms.push((pi * pj, -(u0 + gi * gj * delta) / temperature));
+            }
+        }
+        let top = terms.iter().map(|t| t.1).fold(f64::NEG_INFINITY, f64::max);
+        let sum: f64 = terms.iter().map(|&(p, e)| p * (e - top).exp()).sum();
+        -temperature * (top + sum.ln())
+    }
+
+    /// The `(g, probability)` nodes of one cosine uniform on `[-1, 1]`:
+    /// inside the patch, turned away, and the Gauss-Legendre nodes of the
+    /// switch.
+    fn orientation_nodes(&self) -> Vec<(f64, f64)> {
+        let c_in = self.c_out + 1.0 / self.inv_dc;
+        let (x, w) = gauss_legendre(48);
+        let mut nodes = vec![
+            (1.0, (1.0 - c_in) / 2.0),
+            (0.0, f64::midpoint(1.0, self.c_out)),
+        ];
+        for (xi, wi) in x.iter().zip(&w) {
+            let c = self.c_out + (c_in - self.c_out) * (1.0 + xi) / 2.0;
+            nodes.push((self.patch_switch(c).0, (c_in - self.c_out) / 4.0 * wi));
+        }
+        nodes
+    }
+
+    /// The association constant `K = 2 pi int_0^{R_c} r^2 exp(-w(r) / T)
+    /// dr` in Angstrom^3 at the temperature `temperature` (Kelvin), `R_c`
+    /// the bond criterion: `rho_D / rho_M^2` of the dilute gas (Simpson,
+    /// from `r_b / 2`, where the inner wall leaves nothing).
+    pub fn association_constant(&self, temperature: f64) -> f64 {
+        let (a, b) = (0.5 * self.rb, self.params.bond_cutoff);
+        let nodes = self.orientation_nodes();
+        let panels = 8000;
+        let h = (b - a) / f64::from(panels);
+        let integral: f64 = (0..=panels)
+            .map(|i| {
+                let r = a + f64::from(i) * h;
+                let weight = if i == 0 || i == panels {
+                    1.0
+                } else if i % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                weight * r * r * (-self.pmf_over(&nodes, r, temperature) / temperature).exp()
+            })
+            .sum::<f64>()
+            * h
+            / 3.0;
+        2.0 * std::f64::consts::PI * integral
+    }
+}
+
+/// The nodes and weights of the `n`-point Gauss-Legendre rule on `[-1,
+/// 1]`.
+fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut x = vec![0.0; n];
+    let mut w = vec![0.0; n];
+    for i in 0..n {
+        let mut z = (std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5)).cos();
+        loop {
+            let (mut p1, mut p2) = (1.0, 0.0);
+            for j in 1..=n {
+                let p3 = p2;
+                p2 = p1;
+                p1 = ((2 * j - 1) as f64 * z * p2 - (j - 1) as f64 * p3) / j as f64;
+            }
+            let pp = n as f64 * (z * p1 - p2) / (z * z - 1.0);
+            let dz = p1 / pp;
+            z -= dz;
+            if dz.abs() < 1e-15 {
+                x[i] = z;
+                w[i] = 2.0 / ((1.0 - z * z) * pp * pp);
+                break;
+            }
+        }
+    }
+    (x, w)
 }
 
 /// The energy and generalized forces of one pair of monomers (see
@@ -684,292 +887,4 @@ pub struct GeneralizedPair {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The generalized forces are the gradients of the energy with
-    /// respect to the centre displacement and the orientations.
-    #[test]
-    fn the_generalized_forces_are_gradients() {
-        let model = PatchyLj::toy(4.0, 3.0).unwrap();
-        let s = model.sigma();
-        let r = [0.84 * s, 0.05 * s, -0.03 * s];
-        let n = r.map(|x| x / norm2(r).sqrt());
-        // Tilted into the patch switch, where the orientations feel the pair.
-        let e_i = unit([n[0], n[1] + 0.45, n[2] + 0.1]);
-        let e_j = unit([-n[0] + 0.07, -n[1] - 0.1, -n[2] + 0.4]);
-        let g = model.generalized_forces(r, e_i, e_j);
-        assert!(norm2(g.t_i) > 0.0, "the orientations feel the pair");
-        let h = 1e-6 * s;
-        for axis in 0..3 {
-            let at = |which: usize, step: f64| {
-                let mut v = [r, e_i, e_j];
-                v[which][axis] += step;
-                model.energy(v[0], v[1], v[2])
-            };
-            let grad = |which| (at(which, h) - at(which, -h)) / (2.0 * h);
-            let scale = 1e-5 * (1.0 + g.upot.abs()) / s;
-            assert!((g.f[axis] - grad(0)).abs() < scale);
-            assert!((g.t_i[axis] + grad(1)).abs() < scale * s);
-            assert!((g.t_j[axis] + grad(2)).abs() < scale * s);
-        }
-    }
-
-    fn unit(v: [f64; 3]) -> [f64; 3] {
-        let n = norm2(v).sqrt();
-        v.map(|x| x / n)
-    }
-
-    fn reduced(depth: f64, barrier: f64) -> PatchyLj {
-        PatchyLj::new(PatchyLjParams::toy_reduced(depth, barrier).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn the_table_holds_the_190_models() {
-        let all = PatchyModel::all();
-        assert_eq!(all.len(), 190);
-        let m = PatchyModel::named("D=4, B=3").unwrap();
-        assert_eq!((m.depth, m.barrier), (4.0, 3.0));
-        assert!((m.bond_epsilon - 25.4469).abs() < 1e-12);
-        assert!((m.barrier_top.0 - 0.9475).abs() < 1e-12);
-        assert!(PatchyModel::named("D=4,B=11").is_err());
-        assert!(PatchyModel::named("X=4").is_err());
-        for m in all {
-            assert!(PatchyLj::new(m.params()).is_ok(), "{m:?}");
-        }
-    }
-
-    #[test]
-    fn facing_patches_inside_the_bond_length_feel_the_bond_alone() {
-        let k = PatchyLj::new(PatchyLjParams {
-            tail: CoreTail::Truncated,
-            ..PatchyLjParams::toy_reduced(4.0, 3.0).unwrap()
-        })
-        .unwrap();
-        let rb = k.params().bond_distance;
-        let eb = k.params().bond_epsilon;
-        let u = k.energy([rb, 0.0, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
-        assert!((u + eb).abs() < 1e-10, "{u} vs {}", -eb);
-        // Turned away: plain LJ.
-        let lj = |r: f64| 4.0 * (r.powi(-12) - r.powi(-6));
-        let away = k.energy([rb, 0.0, 0.0], [-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
-        assert!((away - lj(rb)).abs() < 1e-10);
-        // Beyond the bond reach: plain LJ, whatever the orientations.
-        let r = k.bond_reach() + 1e-9;
-        let far = k.energy([0.0, r, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]);
-        assert!((far - lj(r)).abs() < 1e-12);
-        assert_eq!(k.bond_minimum(), u);
-    }
-
-    /// The energy at `r`, `e_i`, `e_j` displaced by `h` along `axis` of
-    /// the variable `which` (0: R, 1: e_i, 2: e_j).
-    fn shifted(k: &PatchyLj, v: [[f64; 3]; 3], which: usize, axis: usize, h: f64) -> f64 {
-        let mut w = v;
-        w[which][axis] += h;
-        k.energy(w[0], w[1], w[2])
-    }
-
-    #[allow(clippy::needless_range_loop)]
-    #[test]
-    fn the_forces_are_the_gradients_of_the_energy() {
-        let mut rng_state = 12345u64;
-        let mut next = || {
-            rng_state = rng_state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (rng_state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-        };
-        for (depth, barrier) in [(4.0, 3.0), (10.0, 10.0), (1.0, 1.0)] {
-            let k = reduced(depth, barrier);
-            let mut tested = 0;
-            for _ in 0..4000 {
-                let dist = 0.7 + 0.5 * (next() + 0.5);
-                let n = unit([next(), next(), next()]);
-                let r = n.map(|x| dist * x);
-                // Patches near the bond direction, so the bond term acts.
-                let e_i = unit(std::array::from_fn(|q| n[q] + 0.8 * next()));
-                let e_j = unit(std::array::from_fn(|q| -n[q] + 0.8 * next()));
-                let p = k.pair(r, e_i, e_j);
-                if !p.bonded {
-                    continue;
-                }
-                tested += 1;
-                let v = [r, e_i, e_j];
-                let h = 1e-6;
-                for axis in 0..3 {
-                    let grad = |which| {
-                        (shifted(&k, v, which, axis, h) - shifted(&k, v, which, axis, -h))
-                            / (2.0 * h)
-                    };
-                    let scale = 1.0 + p.upot.abs() + norm2(p.f_patch).sqrt();
-                    // Force on centre i = dU/dR.
-                    let f_centre = p.u_r_over_r * r[axis] + p.f_patch[axis];
-                    assert!(
-                        (f_centre - grad(0)).abs() < 1e-5 * scale,
-                        "{f_centre} {}",
-                        grad(0)
-                    );
-                    assert!((p.t_i[axis] + grad(1)).abs() < 1e-5 * scale);
-                    assert!((p.t_j[axis] + grad(2)).abs() < 1e-5 * scale);
-                }
-                assert!((p.upot - k.energy(r, e_i, e_j)).abs() < 1e-12 * (1.0 + p.upot.abs()));
-                // Rotational invariance: R (x) (-G) + n_i (x) t_i + n_j (x)
-                // t_j is symmetric, so the net torque of the pair on the
-                // two monomers and their orbit is zero.
-                let g = p.f_patch;
-                let w = |a: usize, b: usize| -r[a] * g[b] + e_i[a] * p.t_i[b] + e_j[a] * p.t_j[b];
-                for a in 0..3 {
-                    for b in 0..3 {
-                        let scale = 1.0 + w(a, b).abs() + w(b, a).abs();
-                        assert!((w(a, b) - w(b, a)).abs() < 1e-9 * scale, "{a}{b}");
-                    }
-                }
-            }
-            assert!(tested > 200, "{tested} bonded pairs");
-        }
-    }
-
-    #[test]
-    fn the_energy_is_continuous_at_the_switches() {
-        let k = reduced(4.0, 3.0);
-        let p = *k.params();
-        let deg = std::f64::consts::PI / 180.0;
-        let rb = p.bond_distance;
-        // Across the outer angle and the bond reach.
-        for theta in [p.patch_angle + p.patch_width, p.patch_angle - p.patch_width] {
-            let at = |t: f64| {
-                k.energy(
-                    [rb, 0.0, 0.0],
-                    [(t * deg).cos(), (t * deg).sin(), 0.0],
-                    [-1.0, 0.0, 0.0],
-                )
-            };
-            assert!((at(theta - 1e-7) - at(theta + 1e-7)).abs() < 1e-6);
-        }
-        let reach = k.bond_reach();
-        let at = |r: f64| k.energy([r, 0.0, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
-        assert!((at(reach - 1e-9) - at(reach + 1e-9)).abs() < 1e-6);
-        // The cut-off: shifted-force, so zero there.
-        assert!(at(2.5 - 1e-9).abs() < 1e-8);
-        assert_eq!(at(2.5), 0.0);
-    }
-
-    #[test]
-    fn the_parameters_are_checked() {
-        let good = PatchyLjParams::toy_reduced(4.0, 3.0).unwrap();
-        for bad in [
-            PatchyLjParams {
-                bond_epsilon: -1.0,
-                ..good
-            },
-            PatchyLjParams {
-                cutoff: 1.0,
-                ..good
-            },
-            PatchyLjParams {
-                patch_angle: 175.0,
-                ..good
-            },
-            PatchyLjParams {
-                bond_width: f64::NAN,
-                ..good
-            },
-        ] {
-            assert!(
-                PatchyLj::new(bad)
-                    .unwrap_err()
-                    .starts_with("Error PatchyLJ !!!")
-            );
-        }
-    }
-
-    /// `K = 2 pi int_0^{r_top} r^2 <exp(-U/kT)>_orientations dr` of the
-    /// plain-LJ kernel (no tail) reproduces the generator's `K` (the
-    /// table's `K_sigma3`) at `k_B T = epsilon`.
-    #[test]
-    fn the_association_constant_matches_the_generator() {
-        for (depth, barrier) in [(4.0, 3.0), (1.0, 10.0), (10.0, 1.0)] {
-            let m = PatchyModel::toy(depth, barrier).unwrap();
-            let k = PatchyLj::new(PatchyLjParams {
-                tail: CoreTail::Truncated,
-                cutoff: 50.0,
-                ..m.params()
-            })
-            .unwrap();
-            // The orientation average: c_i, c_j uniform on [-1, 1]
-            // (independent), by Gauss-Legendre per switch region.
-            let p = *k.params();
-            let deg = std::f64::consts::PI / 180.0;
-            let ca = ((p.patch_angle + p.patch_width) * deg).cos();
-            let cb = ((p.patch_angle - p.patch_width).max(0.0) * deg).cos();
-            let (x, w) = gauss_legendre(24);
-            let mut nodes = vec![(0.0, 1.0 + ca), (1.0, 1.0 - cb)];
-            for (xi, wi) in x.iter().zip(&w) {
-                let c = ca + (cb - ca) * (1.0 + xi) / 2.0;
-                nodes.push((k.patch_switch(c).0, (cb - ca) / 2.0 * wi));
-            }
-            let average = |r: f64| {
-                let (u0, _) = k.core_plain(r);
-                let (delta, _) = k.bond_difference(r);
-                let b = k.radial_switch(r).0;
-                let mut s = 0.0;
-                for &(gi, wi) in &nodes {
-                    for &(gj, wj) in &nodes {
-                        s += wi * wj * (-(u0 + gi * gj * b * delta)).exp();
-                    }
-                }
-                s / 4.0
-            };
-            let top = m.barrier_top.0;
-            let steps = 20_000;
-            let h = (top - 0.5) / f64::from(steps);
-            let integral: f64 = (0..=steps)
-                .map(|i| {
-                    let r = 0.5 + f64::from(i) * h;
-                    let wgt = if i == 0 || i == steps {
-                        1.0
-                    } else if i % 2 == 1 {
-                        4.0
-                    } else {
-                        2.0
-                    };
-                    wgt * r * r * average(r)
-                })
-                .sum::<f64>()
-                * h
-                / 3.0;
-            let kk = 2.0 * std::f64::consts::PI * integral;
-            assert!(
-                (kk.ln() - m.k.ln()).abs() < 5e-3,
-                "D = {depth}, B = {barrier}: ln K {} vs {}",
-                kk.ln(),
-                m.k.ln()
-            );
-        }
-    }
-
-    fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
-        let mut x = vec![0.0; n];
-        let mut w = vec![0.0; n];
-        for i in 0..n {
-            let mut z = (std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5)).cos();
-            loop {
-                let (mut p1, mut p2) = (1.0, 0.0);
-                for j in 1..=n {
-                    let p3 = p2;
-                    p2 = p1;
-                    p1 = ((2 * j - 1) as f64 * z * p2 - (j - 1) as f64 * p3) / j as f64;
-                }
-                let pp = n as f64 * (z * p1 - p2) / (z * z - 1.0);
-                let dz = p1 / pp;
-                z -= dz;
-                if dz.abs() < 1e-15 {
-                    x[i] = z;
-                    w[i] = 2.0 / ((1.0 - z * z) * pp * pp);
-                    break;
-                }
-            }
-        }
-        (x, w)
-    }
-}
+mod tests;

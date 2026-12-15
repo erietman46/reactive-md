@@ -412,7 +412,7 @@ fn hundred() -> usize {
     100
 }
 
-/// The default bond cut-off in Angstrom: `0.86 sigma` of the toy scale
+/// The default bond cut-off in Angstrom: `0.86 sigma` of the model scale
 /// (`sigma` = 3.727 A).
 fn default_bond_cutoff() -> f64 {
     3.20522
@@ -434,8 +434,8 @@ pub struct ClustersInput {
     pub frequency: usize,
     /// Two molecules whose cores lie closer than this (Angstrom) are
     /// bonded. At most the largest pair cut-off. Default 3.20522 (0.86
-    /// sigma of the toy scale); for the PatchyLJ toys their bond
-    /// criterion, the barrier top `r_top`.
+    /// sigma of the model scale); for the PatchyLJ models their bond
+    /// criterion, the PMF barrier top `r_bar`.
     #[serde(default = "default_bond_cutoff")]
     pub bond_cutoff: f64,
     /// Patchy monomers: the chemical bond criterion. A pair within
@@ -948,7 +948,8 @@ pub struct AvbmcInput {
     /// The radius `R_in` of the bonded region in Angstrom, a core-core
     /// distance: also the bond criterion of the reported dimer fraction.
     /// Absent: the bond criterion `R_c` of the PatchyLJ potential
-    /// (`BondCutoff`; a `PatchModel`: its barrier top `r_top`).
+    /// (`BondCutoff`; a `PatchModel`: its PMF barrier top `r_bar`; else
+    /// the barrier position `r_h`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bonded_radius: Option<f64>,
     /// The concentration `kappa` of the von Mises-Fisher bias of the
@@ -1038,7 +1039,7 @@ impl ComponentInput {
 pub struct MonomerInput {
     /// The moment of inertia `I` in amu Angstrom^2 about every axis
     /// through the centre perpendicular to the patch axis. Default: a uniform sphere of diameter `Sigma`
-    /// of the PatchyLJ core, `I = 0.1 Mass Sigma^2` (the toys: 63.905
+    /// of the PatchyLJ core, `I = 0.1 Mass Sigma^2` (the models: 63.905
     /// amu A^2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moment_of_inertia: Option<f64>,

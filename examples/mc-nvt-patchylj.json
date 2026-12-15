@@ -1,6 +1,6 @@
 {
   "SimulationType": "MonteCarlo",
-  "Description": "PatchyLJ monomers (one sphere with one angular patch), toy model D = 4, B = 3 of the patchy table (models/patchy_lj), in NVT Monte Carlo at rho* = 0.4 and T* = 1 (262.17 K): translations, rotations of the patch axis, reorientations and the AVBMC moves within the bond criterion R < r_top = 0.9475 sigma, which make and break the patch bonds",
+  "Description": "PatchyLJ monomers (one sphere with one angular patch), model W1=-3, DW=7 of the single-bond table (models/patchy_lj: w_1 = -3 k_B T, Delta W = 7 k_B T at k_B T = epsilon), in NVT Monte Carlo at rho* = 0.4 and T* = 1 (262.17 K): translations, rotations of the patch axis, reorientations and the AVBMC moves within the bond criterion R < r_bar = 0.8366 sigma, the PMF barrier top, which make and break the patch bonds",
   "Ensemble": "NVT",
   "ExternalTemperature": 262.17,
   "NumberOfCycles": 10000,
@@ -56,8 +56,8 @@
       "Monomer": {},
       "ForceField": {
         "Potential": "PatchyLJ",
-        "Tail": "ShiftedForce",
-        "PatchModel": "D=4,B=3",
+        "Tail": "Shifted",
+        "PatchModel": "W1=-3,DW=7",
         "Parameters": {
           "Sigma": 3.727,
           "Epsilon": 262.17,

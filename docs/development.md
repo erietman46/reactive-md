@@ -90,7 +90,7 @@ cargo bench -- --test                       # one smoke iteration each
 systems are argon at liquid density (1024 and 2048 particles; 256 in a
 40 A box, where the Verlet list is on). `benches/patchy_md.rs` (`cargo
 bench --bench patchy_md`) times one force pass and one time step of 256
-and 2048 PatchyLJ monomers (the toy D = 4, B = 3) at $\rho^* = 0.4$,
+and 2048 PatchyLJ monomers (the model W1 = -3, DW = 7) at $\rho^* = 0.4$,
 per element one pair of centres within the cut-off.
 
 | Group | Benchmarks |
@@ -133,7 +133,7 @@ src/
 │                      report.rs stdout, status.rs how a run ends (completed, interrupted, failed) and the stop requests
 ├── input/             input.json: mod.rs keys and validation, enums.rs enumerated values, forcefield.rs potentials, tests.rs
 ├── system/            the state: Ensemble, System, Particle/Component, SimulationBox; testing.rs fixtures
-├── potentials/        one module per potential: parameters + precomputed kernel (patchy_lj.rs the PatchyLJ potential of the monomers: the patchy Lennard-Jones kernel and its 190 toys)
+├── potentials/        one module per potential: parameters + precomputed kernel (patchy_lj.rs the PatchyLJ potential of the monomers: the double-well patchy Lennard-Jones kernel and the 16 models of Table 2)
 ├── neighbors/         Verlet lists, cell grid, every pair walk (walk.rs), maintenance.rs, tests.rs
 ├── energy/            epart.rs one particle (epart.f), etot.rs one box (etot.f), forces.rs the forces of a box (MD)
 ├── md/                molecular dynamics: nve_verlet.rs the NVE velocity-Verlet integrator and its split step
@@ -165,16 +165,15 @@ src/
 tests/                 e2e/ (main.rs and one module per topic), memory.rs
 benches/               mc.rs, patchy_md.rs
 fits/                  the fits of the retired Anchor model (kept for the record; not used by PatchyLJ)
-models/                patchy_lj/: the 190 PatchyLJ toy models and the page that solved them (compiled in)
-runs/                  the cluster campaigns (DelftBlue, HAL): runs/patchylj, task 7 and stage 1 (runs/README.md)
+models/                patchy_lj/: the PatchyLJ model note and Table 2 (single_bond_models.csv; compiled into patchy_lj.rs)
+runs/                  the cluster scripts and run library for the campaigns (DelftBlue, HAL; runs/README.md)
 examples/              example inputs and their README
 docs/                  the detailed documentation (this file, the input reference, outputs, NEMD, ...)
 docs/molecules.md      patchy monomers: the PatchyLJ model, their MD and MC, the stress tensor, restarts, the heat current
 docs/cluster-sampling.md  the clusters sampler: every table and its definition
 docs/BUGGS.md          open scientific and statistical-mechanical issues
 scripts/               build-portable.sh and mc-launcher: one binary per x86-64 level and the `mc` that picks it;
-                       patchylj_model.py: the PatchyLJ toys to inputs; pair_integrals.py: their two-body K, B2 and PMF;
-                       patchylj_family.py: families of constant K (models/patchy_lj/K5)
+                       patchylj_model.py: the PatchyLJ models: PMF, K, the solver of new models, inputs
 input.schema.json      the JSON Schema of input.json (generated)
 .vscode/settings.json  links input.schema.json to input.json and examples/*.json in the editor
 .cargo/config.toml     the `cargo clippy-all` alias, the native-CPU build

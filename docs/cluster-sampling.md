@@ -91,7 +91,7 @@ centre of a dimer is the midpoint of the two centres, the dimer's COM.
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `Frequency` | 1 | sample every N cycles (time steps); the shortest lag |
-| `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond (0.86 sigma); for a PatchyLJ toy take its $R_c = r_\text{top}$ (0.885 ... 0.997 sigma) |
+| `BondCutoff` | 3.20522 | a centre-centre distance below this (Angstrom) is a bond (0.86 sigma); for a PatchyLJ model take its $R_c = \bar r$, the PMF barrier top (0.835 ... 0.841 sigma) |
 | `BondEnergy` | none | patchy monomers (PatchyLJ): the chemical bond criterion, a pair within `BondCutoff` is bonded only when its pair energy is below this (K); see below |
 | `MaxClusterSize` | 4 | the largest size counted on its own, the larger clusters with it (at least 3) |
 | `BondLengthBins` | 100 | the bins of the bond-length histogram over `[0, BondCutoff)` |
@@ -118,10 +118,10 @@ dimer well ends and `MonomerCutoff` past the barrier.
 ### The chemical bond criterion: `BondEnergy`
 
 The distance criterion counts every pair inside $R_c$, whatever the
-orientations. A PatchyLJ pair inside $R_c = r_\text{top}$ without its
+orientations. A PatchyLJ pair inside $R_c = \bar r$ without its
 patches facing feels the repulsive core ($U > 0$) and is not chemically
-bonded; a bonded pair lies near $-\epsilon_b$ ($-24 \dots -31\,\epsilon$
-for the toys). With `BondEnergy` (in K; for example $-3\,\epsilon$ =
+bonded; a bonded pair lies near $-\epsilon_b$ ($-8.2 \dots -16.2\,\epsilon$
+for the models of Table 2). With `BondEnergy` (in K; for example $-3\,\epsilon$ =
 −786.51 K), a pair within `BondCutoff` is a bond only when its PatchyLJ
 pair energy is below `BondEnergy`. The pair energy is read from the same patch-pair
 evaluation as `PatchContacts`.
@@ -137,8 +137,8 @@ Everything built on the bonds follows the criterion:
 - the dimer current of `ThermalConductivity`.
 
 It needs patchy monomers (`Monomer`). A value of `f64::MAX` reproduces the
-distance criterion. `scripts/pair_integrals.py` gives the pair energies
-and the bonded / nonbonded split of $B_2$ that motivate the threshold.
+distance criterion. `scripts/patchylj_model.py pmf` gives the facing pair
+energy and the PMF that motivate the threshold.
 
 ## 1. Clusters
 
@@ -166,7 +166,7 @@ error (`src/sampling/blocks.rs`) of
 `cluster_bond_lengths` holds one row per bin of box 1: `r_A` (the bin
 centre), `bonds` (counted over the stage) and `probability_density_per_A`
 (normalized to 1 over `[0, BondCutoff)`). The bonded pairs of a PatchyLJ
-toy sit near $r_b = 0.85\,\sigma$ = 3.168 A, to compare with
+model sit near $r_b = 0.6\,\sigma$ = 2.236 A, to compare with
 `mean_bond_length_A`.
 
 ## 3. Patch contacts: the trimer check (patchy monomers, box 1)
@@ -174,21 +174,22 @@ toy sit near $r_b = 0.85\,\sigma$ = 3.168 A, to compare with
 The bond criterion is radial: a third molecule whose centre merely comes
 within `BondCutoff` of a dimer makes a "trimer", whether or not its
 patch touches anything. `PatchContacts` classes every bond by the bond
-weight $\phi = g(c_i)\,g(c_j)\,B(r)$ of the pair (`contacts.rs`), so the
+weight $\phi = g(c_i)\,g(c_j)$ of the pair within $r_0 = 2^{1/6}\sigma$
+(0 beyond; `contacts.rs`), so the
 classes need no threshold of their own:
 
 | Class | Bond weight | The pair |
 |-------|-------------|----------|
 | `chemical` | $\phi \ge 1/2$ | the patches face and the bond acts: a chemical bond |
-| `outer` | $0 < \phi < 1/2$ | the bond acts in part: the patches at the edge of their switch, or the centres in the switch of $B$ |
+| `outer` | $0 < \phi < 1/2$ | the bond acts in part: the patches at the edge of their switch |
 | `apart` | $\phi = 0$ | plain Lennard-Jones: the centres close, no patch contact |
 
 The patch angle of a bond is the larger of its two patch angles,
 $\theta = \max(\theta_i, \theta_j)$, with $\cos\theta_i = \mathbf
 n_i\cdot\hat{\mathbf R}$ and $\cos\theta_j = -\mathbf n_j\cdot\hat{\mathbf
 R}$: 0 for patches that point along the bond at each other, at most
-$\theta_\max - \Delta\theta$ (17° for the toys) where $g = 1$ on both
-sides, beyond $\theta_\max + \Delta\theta$ (33°) where a patch is off.
+$\theta_\max - \Delta\theta$ (24° for the models) where $g = 1$ on both
+sides, beyond $\theta_\max + \Delta\theta$ (30°) where a patch is off.
 
 A trimer of two chemical bonds is a doubly bonded unit; one of a single
 chemical bond is a dimer with a false-positive third molecule. The

@@ -169,7 +169,7 @@
       "type": "object",
       "properties": {
         "BondedRadius": {
-          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: the bond criterion `R_c` of the PatchyLJ potential\n(`BondCutoff`; a `PatchModel`: its barrier top `r_top`).",
+          "description": "The radius `R_in` of the bonded region in Angstrom, a core-core\ndistance: also the bond criterion of the reported dimer fraction.\nAbsent: the bond criterion `R_c` of the PatchyLJ potential\n(`BondCutoff`; a `PatchModel`: its PMF barrier top `r_bar`; else\nthe barrier position `r_h`).",
           "type": [
             "number",
             "null"
@@ -224,7 +224,7 @@
       "type": "object",
       "properties": {
         "BondCutoff": {
-          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 3.20522 (0.86\nsigma of the toy scale); for the PatchyLJ toys their bond\ncriterion, the barrier top `r_top`.",
+          "description": "Two molecules whose cores lie closer than this (Angstrom) are\nbonded. At most the largest pair cut-off. Default 3.20522 (0.86\nsigma of the model scale); for the PatchyLJ models their bond\ncriterion, the PMF barrier top `r_bar`.",
           "type": "number",
           "format": "double",
           "default": 3.20522
@@ -392,7 +392,7 @@
           "const": "Truncated"
         },
         {
-          "description": "Shifted by `u_LJ(r_c)`: the energy is continuous, the force\njumps.",
+          "description": "Shifted by `u_LJ(r_c)`: the energy is continuous, the force\njumps (the truncated and shifted core of the models).",
           "type": "string",
           "const": "Shifted"
         },
@@ -468,7 +468,7 @@
           "default": {}
         },
         "PatchModel": {
-          "description": "PatchyLJ: the tabulated patchy toy model `D=<D>,B=<B>` (the patchy\ncontrolled-barrier generator).",
+          "description": "PatchyLJ: the tabulated single-bond model `W1=<w_1>,DW=<Delta W>`\n(Table 2 of the note, e.g. `W1=-3,DW=7`).",
           "type": [
             "string",
             "null"
@@ -479,7 +479,7 @@
           "$ref": "#/$defs/PotentialKind"
         },
         "Tail": {
-          "description": "PatchyLJ: the treatment of the core at the cut-off (default\n`ShiftedForce`).",
+          "description": "PatchyLJ: the treatment of the core at the cut-off (default\n`Shifted`).",
           "anyOf": [
             {
               "$ref": "#/$defs/CoreTail"
@@ -563,7 +563,7 @@
       "type": "object",
       "properties": {
         "MomentOfInertia": {
-          "description": "The moment of inertia `I` in amu Angstrom^2 about every axis\nthrough the centre perpendicular to the patch axis. Default: a uniform sphere of diameter `Sigma`\nof the PatchyLJ core, `I = 0.1 Mass Sigma^2` (the toys: 63.905\namu A^2).",
+          "description": "The moment of inertia `I` in amu Angstrom^2 about every axis\nthrough the centre perpendicular to the patch axis. Default: a uniform sphere of diameter `Sigma`\nof the PatchyLJ core, `I = 0.1 Mass Sigma^2` (the models: 63.905\namu A^2).",
           "type": [
             "number",
             "null"
@@ -841,6 +841,22 @@
       "description": "The parameters of every potential; each potential takes its own\nsubset.",
       "type": "object",
       "properties": {
+        "BarrierDistance": {
+          "description": "PatchyLJ: the position `r_h` of the bond barrier in Angstrom.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "BarrierEnergy": {
+          "description": "PatchyLJ: the energy `u_h` of the bond barrier in Kelvin.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "BondBeta": {
           "description": "Morse: the width in 1/Angstrom.",
           "type": [
@@ -867,14 +883,6 @@
         },
         "BondEpsilon": {
           "description": "PatchyLJ: the bond depth `epsilon_b` in Kelvin.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "BondWidth": {
-          "description": "PatchyLJ: the radial switching width `w_b` of the bond in Angstrom.",
           "type": [
             "number",
             "null"

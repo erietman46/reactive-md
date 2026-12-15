@@ -1,42 +1,42 @@
-//! The fixtures of the patchy-monomer tests: the toy monomer, a lattice
-//! of monomers and a soft anisotropic force field that stands in for the
-//! real pair potential; a fluid of monomers under a PatchyLJ toy, as a
-//! run starts it; argon as monomers under the Lennard-Jones limit of the
-//! PatchyLJ potential.
+//! The fixtures of the patchy-monomer tests: the model monomer, a
+//! lattice of monomers and a soft anisotropic force field that stands in
+//! for the real pair potential; a fluid of monomers under a PatchyLJ
+//! model, as a run starts it; argon as monomers under the Lennard-Jones
+//! limit of the PatchyLJ potential.
 
 use super::molecules::{
     MoleculeStore, MonomerForces, MonomerModel, add_scaled, random_orientation,
 };
 use super::patchy_forces::PatchyForces;
 use crate::input::RandomGenerator;
-use crate::potentials::{CoreTail, LJ_MINIMUM, PatchyLj, PatchyLjParams, TOY_SIGMA};
+use crate::potentials::{CoreTail, LJ_MINIMUM, MODEL_SIGMA, PatchyLj, PatchyLjParams};
 use crate::random::Generator;
 use crate::system::{Ensemble, dot, norm2};
 
 /// The edge in Angstrom of the box of `count` monomers at the reduced
-/// density `density` (`rho* = N sigma^3 / V`, `sigma` of the toys).
-pub fn toy_box(count: usize, density: f64) -> f64 {
-    (count as f64 / density).cbrt() * TOY_SIGMA
+/// density `density` (`rho* = N sigma^3 / V`, `sigma` of the models).
+pub fn model_box(count: usize, density: f64) -> f64 {
+    (count as f64 / density).cbrt() * MODEL_SIGMA
 }
 
-/// `count` toy monomers at the reduced density `density`, placed as a
+/// `count` model monomers at the reduced density `density`, placed as a
 /// run places them (centres at least 0.9 sigma apart, uniform
 /// orientations), with the initial velocities of `temperature`, and the
-/// force pass of the PatchyLJ toy D = 4, B = 3 (skin 2 A) with the forces
-/// of their positions.
-pub fn toy_fluid(
+/// force pass of the PatchyLJ model `w_1 = -3`, `Delta W = 7` (skin 2 A)
+/// with the forces of their positions.
+pub fn model_fluid(
     count: usize,
     density: f64,
     temperature: f64,
     seed: u32,
 ) -> (MoleculeStore, PatchyForces) {
-    patchy_fluid(4.0, 3.0, count, density, temperature, seed)
+    patchy_fluid(-3.0, 7.0, count, density, temperature, seed)
 }
 
-/// [`toy_fluid`] under the PatchyLJ toy `(depth, barrier)` of the
-/// tabulated family (sigma and epsilon of the toys).
+/// [`model_fluid`] under the PatchyLJ model `(well, barrier)` of the
+/// table (sigma and epsilon of the models).
 pub fn patchy_fluid(
-    depth: f64,
+    well: f64,
     barrier: f64,
     count: usize,
     density: f64,
@@ -44,12 +44,12 @@ pub fn patchy_fluid(
     seed: u32,
 ) -> (MoleculeStore, PatchyForces) {
     let mut rng = random(seed);
-    let mut store = MoleculeStore::new([toy_box(count, density); 3], vec![monomer()]);
+    let mut store = MoleculeStore::new([model_box(count, density); 3], vec![monomer()]);
     store
-        .insert_random_apart(count, 0, 0.9 * TOY_SIGMA, &mut rng)
+        .insert_random_apart(count, 0, 0.9 * MODEL_SIGMA, &mut rng)
         .expect("room for the molecules");
     store.init_velocities(temperature, &mut rng);
-    let kernel = PatchyLj::toy(depth, barrier).expect("a tabulated toy");
+    let kernel = PatchyLj::model(well, barrier).expect("a tabulated model");
     let mut forces = PatchyForces::new(kernel, 2.0);
     store.compute_forces(&mut forces.force_field());
     (store, forces)
@@ -59,10 +59,10 @@ pub fn patchy_fluid(
 /// soft cut-off.
 pub const BOX: f64 = 14.0;
 
-/// The toy monomer: 46.0055 amu (NO2), a uniform sphere of diameter
+/// The model monomer: 46.0055 amu (NO2), a uniform sphere of diameter
 /// sigma = 3.727 A.
 pub fn monomer() -> MonomerModel {
-    MonomerModel::sphere(46.0055, TOY_SIGMA)
+    MonomerModel::sphere(46.0055, MODEL_SIGMA)
 }
 
 /// The MT19937 generator seeded with `seed`.
@@ -70,7 +70,7 @@ pub fn random(seed: u32) -> Generator {
     Generator::new(RandomGenerator::Mt19937, seed)
 }
 
-/// `per_edge^3` toy monomers with their centres on a simple cubic
+/// `per_edge^3` model monomers with their centres on a simple cubic
 /// lattice filling a box of edge [`BOX`], random orientations and the
 /// initial velocities of `temperature`.
 pub fn lattice_gas(per_edge: usize, temperature: f64, seed: u32) -> MoleculeStore {
@@ -177,23 +177,23 @@ impl SoftPatches {
 
 /// The PatchyLJ potential in its Lennard-Jones limit with the
 /// parameters of [`crate::system::testing::argon`] (epsilon 119.8 K,
-/// sigma 3.405 A, cut at 8.5 A and shifted there): the bond is the core
-/// itself (`epsilon_b = epsilon`, `r_b = 2^(1/6) sigma`), so every pair
-/// is plain Lennard-Jones of the centres (up to rounding) and the
-/// orientations feel no torque.
+/// sigma 3.405 A, cut at 8.5 A and shifted there): the bond of the model
+/// `w_1 = -3`, `Delta W = 7` on a patch of half a degree, so two patches
+/// practically never face each other (a pair falls inside both cones
+/// with probability `((1 - cos 0.75 deg) / 2)^2 ~ 2e-9`), every pair is
+/// plain Lennard-Jones of the centres and the orientations feel no
+/// torque.
 pub fn lennard_jones_monomers() -> PatchyLj {
     let (sigma, epsilon) = (3.405, 119.8);
     PatchyLj::new(PatchyLjParams {
-        sigma,
-        epsilon,
-        bond_epsilon: epsilon,
-        bond_distance: LJ_MINIMUM * sigma,
-        bond_width: 0.3 * sigma,
-        patch_angle: 30.0,
-        patch_width: 10.0,
+        patch_angle: 0.5,
+        patch_width: 0.25,
         bond_cutoff: LJ_MINIMUM * sigma,
         cutoff: 8.5,
         tail: CoreTail::Shifted,
+        ..PatchyLjParams::model_reduced(-3.0, 7.0)
+            .expect("a tabulated model")
+            .scaled(sigma, epsilon)
     })
     .expect("valid parameters")
 }

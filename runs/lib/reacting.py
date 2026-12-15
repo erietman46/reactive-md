@@ -13,13 +13,13 @@ docs/cluster-sampling.md, d[D]/dt = k_a [M]^2 - k_d [D]):
                the imbalance of the association and dissociation counts),
                so the consistent kinetic test is K_kin against K_committed;
                K_committed / K_hard is the effect of the state definition,
-               and K_hard is the K of the Monte Carlo (stage 1)
+               and K_hard is the K of the Monte Carlo
   recrossing   tau_stable / tau_hard_continuous: the integral of the stable-
                state survival over that of the continuous hard survival, the
                hard bond breaks per committed dissociation (rapid barrier
                recrossings are hard breaks, not reactions)
   kappa        k_d / k_d(TST): the transmission coefficient against the PMF
-               transition-state estimate (stage 1, dilute.py)
+               transition-state estimate (tst_per_ns)
 
 Transient crossings. In the dilute gas most committed events are not
 reactions: a colliding pair crosses the barrier, reaches the bottom of the
@@ -600,48 +600,26 @@ def chapman_enskog(t_star, rho, mass_amu, sigma_a, eps_k):
             "mean_free_path_sigma": 1.0 / (math.sqrt(2.0) * math.pi * rho)}
 
 
-# --- the family's pair thermodynamics ---
-
-def family_thermo(k=5.0, t_star=1.0):
-    """Per barrier: the table of the family (eps_b, w_b, the PMF extrema) and
-    the pair thermodynamics of K(T) at T* (models/patchy_lj/K5)."""
-    import csv
-    base = ROOT / "models" / "patchy_lj" / f"K{k:g}"
-    out = {}
-    for r in csv.DictReader(open(base / f"patchyLJ_K{k:g}_family.csv")):
-        out[float(r["B"])] = {key: float(r[key]) for key in r if r[key] not in ("", None) and _num(r[key])}
-    path = base / "temperature" / "K_of_T.csv"
-    if path.exists():
-        for r in csv.DictReader(open(path)):
-            if abs(float(r["T_star"]) - t_star) < 1e-9 and float(r["B"]) in out:
-                out[float(r["B"])].update({f"T_{key}": float(r[key]) for key in r if _num(r[key])})
-    return out
-
-
-def _num(x):
-    try:
-        float(x)
-        return True
-    except ValueError:
-        return False
-
+# --- the transition-state estimate ---
 
 _TST = {}
 
 
 def tst_per_ns(spec, tau_ps):
-    """The PMF transition-state k_d of a model in 1/ns (stage 1 dilute.py)."""
+    """The PMF transition-state k_d of a model in 1/ns: the flux over the
+    PMF barrier top r_bar out of the bonded well r < r_bar
+    (scripts/patchylj_model.py)."""
     if spec not in _TST:
-        import patchylj_family as fam
         import patchylj_model as plm
         model = plm.load(spec)
-        res = fam.analyse(model["patch"], model["T_star"], full=True)
-        R, W = res["_R"], res["_W"]
-        inside = R <= res["r_top"]
+        p, kT = model["patch"], model["T_star"]
+        r_bar = model["observables"]["r_bar"]
+        R = np.linspace(0.5 * p["r_b"], r_bar, 8001)
+        W = plm.pmf(R, p, kT) / kT
         trapezoid = getattr(np, "trapezoid", None) or np.trapz
-        integral = float(trapezoid(R[inside] ** 2 * np.exp(-W[inside]), R[inside]))
-        flux = math.sqrt(model["T_star"] / (2.0 * math.pi * 0.5))  # mu = m / 2, m = 1
-        per_tau = flux * res["r_top"] ** 2 * math.exp(-res["w_top"]) / integral
+        integral = float(trapezoid(R ** 2 * np.exp(-W), R))
+        flux = math.sqrt(kT / (2.0 * math.pi * 0.5))  # mu = m / 2, m = 1
+        per_tau = flux * r_bar ** 2 * math.exp(-W[-1]) / integral
         _TST[spec] = per_tau / (tau_ps / 1000.0)
     return _TST[spec]
 

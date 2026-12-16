@@ -1,6 +1,6 @@
 # Stage 3: transport against the barrier (Tasks 3.1-3.3)
 
-The production matrix $\rho^*$ = 0.005, 0.01, 0.02, 0.05 x the K5 family x
+The production matrix $\rho^*$ = 0.005, 0.01, 0.02, 0.025 x the K5 family x
 5 replicas (`make_inputs.py`, on Snellius), collected by `collect.py`
 ([../README.md](../README.md)).
 

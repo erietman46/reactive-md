@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage 3 (Tasks 3.1-3.3): the production matrix of the reacting gas.
 
-rho* = 0.005, 0.01, 0.02, 0.05 x the K5 family (dW = 6.5, 7, 8, 9, 10 kT,
+rho* = 0.005, 0.01, 0.02, 0.025 x the K5 family (dW = 6.5, 7, 8, 9, 10 kT,
 K = 5 sigma^3 at T* = 1) x 5 replicas, on Snellius (runs/config.sh,
 CLUSTER=snellius). Along the family T, rho, K, r_b, r_h, the patch
 geometry, the core U0 and the moment of inertia I = m l^2 / 4 stay fixed;
@@ -37,14 +37,15 @@ sys.path.insert(0, str(HERE.parents[1] / "lib"))
 import common as c  # noqa: E402
 import reactive_md as rmd  # noqa: E402
 
-DENSITIES = [0.005, 0.01, 0.02, 0.05]
+#: 0.025, not 0.05: the gas condenses at rho* = 0.05 and T* = 1 (Stage 1).
+DENSITIES = [0.005, 0.01, 0.02, 0.025]
 #: The NVE production per replica (ns) by density: the transport
 #: correlations of the dilute gas last some mean free times (the mean free
 #: path is 45 sigma at rho* = 0.005), so the dilute points run longest. To
 #: be set from the Stage 2 pilots.
-DURATION_NS = {0.005: 20.0, 0.01: 10.0, 0.02: 10.0, 0.05: 5.0}
+DURATION_NS = {0.005: 20.0, 0.01: 10.0, 0.02: 10.0, 0.025: 8.0}
 #: The longest VACF lag (ps) by density: several velocity correlation times.
-VACF_PS = {0.005: 4000.0, 0.01: 2000.0, 0.02: 1000.0, 0.05: 500.0}
+VACF_PS = {0.005: 4000.0, 0.01: 2000.0, 0.02: 1000.0, 0.025: 800.0}
 
 
 def points(args):

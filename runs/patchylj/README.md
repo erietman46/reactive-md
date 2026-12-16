@@ -12,7 +12,7 @@ core. All code is Rust (`mc`) and Python; no Fortran.
 
 | folder | stage, tasks | does |
 |---|---|---|
-| [stage1-equilibrium](stage1-equilibrium) | 1.3, 1.4 | Monte Carlo (AVBMC) of every member at rho* = 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05: K_n against the quadrature, the bonded-well PMF, Z, trimers, g(R), homogeneity |
+| [stage1-equilibrium](stage1-equilibrium) | 1.3, 1.4 | Monte Carlo (AVBMC) of every member at rho* = 0.001, 0.0025, 0.005, 0.01, 0.02, 0.025, 0.05: K_n against the quadrature, the bonded-well PMF, Z, trimers, g(R), homogeneity |
 | [stage2-md](stage2-md) | 2.3, 2.4, 2.5 | MD of the two-site (LINCS) monomers: the NVE validation (dt, rotor against LINCS, the two core tails, the dilute gas), MD against MC, the kinetics and transport pilots |
 | [stage3-transport](stage3-transport) | 3.1, 3.2, 3.3 | the production matrix (4 densities x 5 barriers x 5 replicas) on Snellius; transport against dW and Chapman-Enskog; the residual change of the bonded basin |
 
@@ -96,9 +96,12 @@ Stage 1 MC is unaffected by the mechanical representation and can run.
   binds two partners ($K_3 \approx 50\,\sigma^3$). At 27 degrees the
   single-bond floor is 6.3 kT and no trimers form
   ([analysis](../../models/patchy_lj/analysis/README.md#3-barriers-at-k--5-what-is-feasible)).
-- **$\rho^* = 0.05$.** Condenses in Stage 1 MC at $T^* = 1$
-  ([stage1-equilibrium/RESULTS.md](stage1-equilibrium/RESULTS.md)). Drop it
-  or replace it by 0.025 in Stages 2 and 3.
+- **$\rho^* = 0.05$: decided (2026-12-16).** It condenses in Stage 1 MC
+  at $T^* = 1$ ([stage1-equilibrium/RESULTS.md](stage1-equilibrium/RESULTS.md)).
+  Stages 2 and 3 use $\rho^*$ = 0.005, 0.01, 0.02, 0.025 instead.
+  Stage 1 keeps 0.05 to map the edge of the gas, and holds 0.02 and 0.025
+  for the Stage 2 starts. Whether 0.025 is homogeneous is shown by Stage 1
+  at the new densities.
 - **Monte Carlo.** The equilibrium reference is the Rust Monte Carlo with
   AVBMC (Thijs's Fortran MC stays out of the repository); its dilute limit
   was checked against the quadrature K (Stage 1).

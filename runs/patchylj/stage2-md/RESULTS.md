@@ -8,7 +8,7 @@ from the Stage 1 Monte Carlo states: `make_inputs.py`, `collect.py`
 
 ## Task 2.3: NVE validation of production-size boxes
 
-1024 monomers at $\rho^* = 0.05$, 20 ps of NVE after 20 ps of SVR, the
+1024 monomers at $\rho^* = 0.025$, 20 ps of NVE after 20 ps of SVR, the
 rotor and LINCS, both core tails. A second-order integrator has RMS /
 RMS(dt/2) = 4.
 

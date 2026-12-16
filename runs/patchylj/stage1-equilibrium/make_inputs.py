@@ -4,9 +4,11 @@
 NVT Monte Carlo with AVBMC of every member of a constant-K family (default
 the K5 family of models/patchy_lj/K5: K = 5 sigma^3 at T* = 1, dW = 6.5,
 7, 8, 9, 10 kT, ShiftedForce core) at the dilute densities rho* = 0.001,
-0.0025, 0.005, 0.01, 0.025 and 0.05 (default 4 replicas of 1024 monomers,
-4096 below rho* = 0.005: at rho* = 0.001 only 1 % of the monomers are
-bonded, about 20 dimers in 4096). Every run
+0.0025, 0.005, 0.01, 0.02, 0.025 and 0.05. The states of Stage 2 are
+among them; 0.05 condenses at T* = 1 and maps the edge of the gas.
+Default: 4 replicas of 1024 monomers, 4096 below rho* = 0.005 (at
+rho* = 0.001 only 1 % of the monomers are bonded, about 20 dimers in
+4096). Every run
 samples
 
 - the dimer fraction and the cluster sizes up to 5 (`Clusters`), with the
@@ -37,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 import common as c  # noqa: E402
 
 NAME = "stage1-equilibrium"
-DENSITIES = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05]
+DENSITIES = [0.001, 0.0025, 0.005, 0.01, 0.02, 0.025, 0.05]
 #: The box below rho* = 0.005 (enough dimers to count).
 N_DILUTE = 4096
 

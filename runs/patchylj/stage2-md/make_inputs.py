@@ -12,8 +12,9 @@ at T. Series (campaigns `stage2-<series>` under RUNS_ROOT/patchylj):
     nve       Task 2.3, the MD validation of production-size boxes: NVE
               (after 20 ps of SVR) at dt = 0.1, 0.2, 0.4, 0.8 fs, the
               rotor and LINCS, the ShiftedForce and the Shifted core
-              (`--nve-models`, default dW = 7 and 10), at rho* = 0.05 (the
-              most collisions): the energy drift and noise against dt, the
+              (`--nve-models`, default dW = 7 and 10), at rho* = 0.025 (the
+              most collisions of the gas; 0.05 condenses at T* = 1): the
+              energy drift and noise against dt, the
               temperatures; and one long NVE run per model at rho* = 0.005
               (`--dilute-ns`), the stability of the periodic dilute gas.
               The unit checks (forces against finite differences, momenta,
@@ -135,18 +136,18 @@ def main():
     ap = c.parser(__doc__, ["K5"])
     ap.add_argument("series", nargs="+", choices=["nve", "compare", "kinetics"])
     ap.add_argument("--states", help=f"the Stage 1 campaign (default RUNS_ROOT/patchylj/{STAGE1})")
-    ap.add_argument("--densities", type=float, nargs="+", default=[0.005, 0.01, 0.02, 0.05])
+    ap.add_argument("--densities", type=float, nargs="+", default=[0.005, 0.01, 0.02, 0.025])
     ap.add_argument("--n", type=int, default=1024, help="monomers (the Stage 1 states have 1024)")
     ap.add_argument("--nve-models", nargs="+", default=["K=5,DW=7", "K=5,DW=10"],
                     help="the members of the dt scan; each also with the Shifted core")
-    ap.add_argument("--nve-density", type=float, default=0.05)
+    ap.add_argument("--nve-density", type=float, default=0.025)
     ap.add_argument("--nve-ps", type=float, default=20.0, help="the NVE of each dt, ps")
     ap.add_argument("--dts", type=float, nargs="+", default=[0.1, 0.2, 0.4, 0.8])
     ap.add_argument("--integrators", nargs="+", default=["Rotor", "Lincs"], choices=["Rotor", "Lincs"])
     ap.add_argument("--dilute-ns", type=float, default=1.0, help="the dilute-gas stability run, ns")
     ap.add_argument("--compare-ns", type=float, default=2.0, help="the NVT MD against MC, ns per replica")
     ap.add_argument("--kinetics-ns", type=float, default=5.0, help="the NVE kinetics pilot, ns per replica")
-    ap.add_argument("--kinetics-densities", type=float, nargs="+", default=[0.01, 0.05])
+    ap.add_argument("--kinetics-densities", type=float, nargs="+", default=[0.01, 0.025])
     args = ap.parse_args()
     args.root = args.root or c.family_root()
     args.states = args.states or str(Path(args.root) / STAGE1)

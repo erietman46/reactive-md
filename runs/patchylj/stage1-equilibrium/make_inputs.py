@@ -3,8 +3,10 @@
 
 NVT Monte Carlo with AVBMC of every member of a constant-K family (default
 the K5 family of models/patchy_lj/K5: K = 5 sigma^3 at T* = 1, dW = 6.5,
-7, 8, 9, 10 kT, ShiftedForce core) at the dilute densities rho* = 0.005,
-0.01, 0.02 and 0.05 (default 4 replicas of 1024 monomers). Every run
+7, 8, 9, 10 kT, ShiftedForce core) at the dilute densities rho* = 0.001,
+0.0025, 0.005, 0.01, 0.025 and 0.05 (default 4 replicas of 1024 monomers,
+4096 below rho* = 0.005: at rho* = 0.001 only 1 % of the monomers are
+bonded, about 20 dimers in 4096). Every run
 samples
 
 - the dimer fraction and the cluster sizes up to 5 (`Clusters`), with the
@@ -35,13 +37,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 import common as c  # noqa: E402
 
 NAME = "stage1-equilibrium"
-DENSITIES = [0.005, 0.01, 0.02, 0.05]
+DENSITIES = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05]
+#: The box below rho* = 0.005 (enough dimers to count).
+N_DILUTE = 4096
 
 
 def main():
     ap = c.parser(__doc__, ["K5"])
     ap.add_argument("--densities", type=float, nargs="+", default=DENSITIES, help="rho* = N sigma^3 / V")
-    ap.add_argument("--n", type=int, default=1024, help="monomers per box")
+    ap.add_argument("--n", type=int, help=f"monomers per box (default 1024, {N_DILUTE} below rho* = 0.005)")
     ap.add_argument("--cycles", type=int, default=500_000, help="production cycles")
     ap.add_argument("--eq-cycles", type=int, default=100_000, help="equilibration cycles")
     ap.add_argument("--sample", type=int, default=20, help="cycles between samples")
@@ -56,7 +60,8 @@ def main():
             for s in range(replicas):
                 cycles = c.shrink(args.cycles, args.test, 200, args.pilot)
                 eq = c.shrink(args.eq_cycles, args.test, 100, args.pilot)
-                n = min(args.n, 64) if args.test else args.n
+                n = args.n or (N_DILUTE if rho < 0.005 else 1024)
+                n = min(n, 64) if args.test else n
                 seed = 1 + s + 100 * ir + 10_000 * im
                 inp = c.mc_input(model, n, rho, cycles, eq, seed=seed, sample_every=args.sample)
                 c.add_clusters(inp, model, args.sample, contacts=True)

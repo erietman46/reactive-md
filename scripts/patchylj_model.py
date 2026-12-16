@@ -224,9 +224,11 @@ def pmf(r, p, kT=1.0, tail="Shifted"):
     r = np.atleast_1d(np.asarray(r, dtype=float))
     g, prob = orientation_nodes(p)
     u0 = core(r, tail)
-    delta = np.where(r < TW, bond(r, p, tail) - u0, 0.0)
+    ub = np.where(r < TW, bond(r, p, tail), u0)
     gg, pp = np.outer(g, g).ravel(), np.outer(prob, prob).ravel()
-    e = -(u0[:, None] + gg[None, :] * delta[:, None]) / kT
+    # The weighted form (1 - w) U0 + w Ub: the steep core is multiplied by
+    # 1 - w before the sum, no difference of two large numbers.
+    e = -((1.0 - gg[None, :]) * u0[:, None] + gg[None, :] * ub[:, None]) / kT
     top = e.max(axis=1)
     return -kT * (top + np.log((pp[None, :] * np.exp(e - top[:, None])).sum(axis=1)))
 

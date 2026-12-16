@@ -29,7 +29,7 @@ pub use lennardjones::{LennardJones, LjKernel};
 pub use morse::{Morse, MorseKernel};
 pub use patchy_lj::{
     CoreTail, GeneralizedPair, LJ_MINIMUM, MODEL_EPSILON, MODEL_SIGMA, PatchyLj, PatchyLjParams,
-    PatchyModel, PatchyPair,
+    PatchyModel, PatchyPair, SitePair,
 };
 pub use wangfrenkel::{WangFrenkel, WfKernel};
 

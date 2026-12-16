@@ -31,12 +31,13 @@
 //! [`PatchyForces::for_each_listed_pair`]).
 //!
 //! **Virials.** With `f = f_core + f_patch` the force of the pair on
-//! centre `i` (`f_core = (U_0'/R) R` the Lennard-Jones core, `f_patch`
-//! the bond term), the pass accumulates
+//! centre `i` (`f_core = (1 - w) (U_0'/R) R` the Lennard-Jones core
+//! suppressed by the bond weight `w`, `f_patch` the bond term with the
+//! radial force `w U_b'` and the angular forces), the pass accumulates
 //!
 //! ```text
 //! W_mol   = sum_pairs R ⊗ (-f) = W_LJ + W_patch     (the centres are the COMs)
-//! W_LJ    = -sum_pairs R ⊗ f_core = -sum (U_0' / R) R ⊗ R       ("core" term)
+//! W_LJ    = -sum_pairs R ⊗ f_core = -sum (1 - w) (U_0' / R) R ⊗ R ("core" term)
 //! W_patch = sum_pairs R ⊗ (-f_patch)                            ("patch" term)
 //! ```
 //!

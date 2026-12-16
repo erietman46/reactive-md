@@ -115,6 +115,40 @@ the angular momentum of an isolated cluster to rounding
 (`src/md/integrator/two_site_tests.rs`). The default stays the rotor
 (`"Integrator": "Rotor"`).
 
+**The A/B form of the note's drawing (not yet integrated).** The
+correction of December 2026 puts the Lennard-Jones centre on one site:
+$A$ is the centre (mass $m/2$), $B$ a dummy site at $|\mathbf r_B -
+\mathbf r_A| = l = 1\,\sigma$ (mass $m/2$) that marks the patch, $\mathbf
+n = (\mathbf r_B - \mathbf r_A)/l$ and $R = |\mathbf r_{2A} - \mathbf
+r_{1A}|$. `PatchyLj::site_forces` returns the four Cartesian forces of a
+pair in that form (`src/potentials/patchy_lj.rs`, checked against finite
+differences in `the_site_forces_are_the_gradients_of_the_site_energy`):
+with $\mathbf F = -\partial U/\partial\mathbf c_1$ and $\mathbf t_i =
+-\partial U/\partial\mathbf n_i$ of the rotor and $P_i = 1 - \mathbf
+n_i\mathbf n_i$,
+$$\mathbf F_{1B} = P_1\mathbf t_1/l,\quad \mathbf F_{1A} = \mathbf F -
+\mathbf F_{1B},\quad \mathbf F_{2B} = P_2\mathbf t_2/l,\quad \mathbf
+F_{2A} = -\mathbf F - \mathbf F_{2B},$$
+the same as the Fortran `Patchforce` of the toy-model generator page
+(which writes $\partial U/\partial c_i$ times the projected unit vectors). They
+sum to zero and exert no net torque. Two differences from the symmetric
+sites above, to settle with Thijs before the MD changes:
+
+- the centre of mass is $(\mathbf r_A + \mathbf r_B)/2 = \mathbf r_A +
+  \tfrac l2\mathbf n$, half a $\sigma$ outside the Lennard-Jones centre,
+  in the patch direction: a collision on the core exerts a torque about
+  the COM, the rotation couples to the translation of every collision
+  (not only through the patch switch), and the pressure and the heat
+  current need the site virial (or the molecular virial about the COM);
+  the transport coefficients belong to a different mechanical model
+  than the symmetric one;
+- $I = m l^2/4 = 0.25\,m\sigma^2$ (against $0.1\,m\sigma^2$, the default
+  here, a uniform sphere): every rotational period is $\sqrt{2.5} = 1.58$
+  times longer, which relaxes the angular time-step limit by the same
+  factor ([models/patchy_lj/analysis](../models/patchy_lj/analysis/README.md)).
+  The symmetric sites give the same $I$ with $\ell = l = 1\,\sigma$
+  (`Monomer.SiteDistance` 3.73 A) and keep the COM on the core.
+
 Both schemes are limited by the same stiffness. The bond stretch is soft
 enough ($k_b = 200\,\varepsilon_b/\sigma^2$, the curvature of the LJ well at $r_b$: a period of about 180 fs);
 the steepest force is the patch switch, $3^\circ$ wide, which turns the
@@ -167,8 +201,15 @@ cosines $c_i = \cos\theta_i = \mathbf n_i\cdot\hat{\mathbf R}$, $c_j =
 when $\mathbf n_i$ points to $j$ and $\mathbf n_j$ to $i$),
 
 $$
-U = U_0(r) + g(c_i)\,g(c_j)\,[U_b(r) - U_0(r)],
+U = [1 - w]\,U_0(r) + w\,U_b(r),\qquad w = g(c_i)\,g(c_j),
 $$
+
+the same as $U_0 + w\,[U_b - U_0]$ but evaluated in this weighted form
+(with $1 - w = q_i + g_i q_j$, $q = 1 - g$ computed as $S(1 - t)$): the
+steep core is multiplied by $1 - w$ and vanishes exactly for facing
+patches; no difference of two large numbers is taken. The angular forces
+still carry $U_b - U_0$, which makes the patch switch the stiffest force
+of the model (below);
 
 - $U_0$: the Lennard-Jones core ($\sigma$, $\epsilon$), with the `Tail`
   treatment at the cut-off $r_c$ (default `Shifted`: truncated and

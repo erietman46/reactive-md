@@ -10,9 +10,13 @@
 //! c_j - c_i`, `r = |R|`, `R^ = R / r`, interacts through
 //!
 //! ```text
-//! U = U_0(r) + g(c_i) g(c_j) [U_b(r) - U_0(r)],     c_i = n_i . R^,   c_j = -n_j . R^,
+//! U = [1 - w] U_0(r) + w U_b(r),   w = g(c_i) g(c_j),   c_i = n_i . R^,   c_j = -n_j . R^,
 //! ```
 //!
+//! (the same as `U_0 + w [U_b - U_0]`, evaluated in the weighted form:
+//! the steep core is multiplied by `1 - w` and vanishes exactly for
+//! facing patches, no difference of two large numbers; the angular
+//! forces carry `U_b - U_0`)
 //! (`c_i = cos theta_i`, `theta_i` the angle between the patch of `i` and
 //! the direction to `j`; there is no radial switch, `B(r) = 1`):
 //!
@@ -641,16 +645,16 @@ impl PatchyLj {
         }
     }
 
-    /// `Delta = U_b - U_0` (the core with its energy shift) and its slope
-    /// at `r`; zero at and beyond `r_0`.
+    /// The facing-pair energy `U_b` as the pair sees it (the energy shift
+    /// of the tail and, shifted-force, its linear term) and its slope at
+    /// `r < r_0`.
     #[inline]
-    fn bond_difference(&self, r: f64) -> (f64, f64) {
-        if r >= self.r0 {
-            return (0.0, 0.0);
-        }
+    fn bond_terms(&self, r: f64) -> (f64, f64) {
         let (ub, dub) = self.bond_potential(r);
-        let (u0, du0) = self.core_plain(r);
-        (ub - (u0 - self.energy_shift), dub - du0)
+        (
+            ub - (r - self.rc) * self.force_shift,
+            dub - self.force_shift,
+        )
     }
 
     /// The angular switch `g(c)` and its slope.
@@ -658,6 +662,19 @@ impl PatchyLj {
     pub fn patch_switch(&self, c: f64) -> (f64, f64) {
         let (s, ds) = smootherstep((c - self.c_out) * self.inv_dc);
         (s, ds * self.inv_dc)
+    }
+
+    /// `1 - g(c)`, computed as `S(1 - t)` (`1 - S(t) = S(1 - t)`): no
+    /// difference of nearly equal numbers near an aligned patch.
+    #[inline]
+    fn patch_complement(&self, c: f64) -> f64 {
+        smootherstep(1.0 - (c - self.c_out) * self.inv_dc).0
+    }
+
+    /// `1 - g_i g_j = q_i + g_i q_j` with `q = 1 - g` ([`Self::patch_complement`]).
+    #[inline]
+    fn unbonded_weight(&self, ci: f64, cj: f64, gi: f64) -> f64 {
+        self.patch_complement(ci) + gi * self.patch_complement(cj)
     }
 
     /// The core energy and `U_0'/r` (tail included, zero beyond the
@@ -703,8 +720,10 @@ impl PatchyLj {
             let cj = -dot(e_j, r) / d;
             if ci > self.c_out && cj > self.c_out {
                 let gi = self.patch_switch(ci).0;
-                let gj = self.patch_switch(cj).0;
-                u += gi * gj * self.bond_difference(d).0;
+                let w = gi * self.patch_switch(cj).0;
+                // the weighted form: the core is multiplied by 1 - w, no
+                // difference of two large numbers
+                u = self.unbonded_weight(ci, cj, gi) * u + w * self.bond_terms(d).0;
             }
         }
         u
@@ -736,13 +755,19 @@ impl PatchyLj {
         }
         let (gi, dgi) = self.patch_switch(ci);
         let (gj, dgj) = self.patch_switch(cj);
-        let (delta, delta_slope) = self.bond_difference(d);
         let weight = gi * gj;
         if weight <= 0.0 && dgi * gj <= 0.0 && gi * dgj <= 0.0 {
             return out;
         }
-        out.upot += weight * delta;
-        let u_r = weight * delta_slope;
+        // The weighted form U = (1 - w) U_0 + w U_b: the core and its force
+        // are multiplied by 1 - w, the bond's by w; the angular forces
+        // carry U_b - U_0.
+        let (ub, ub_slope) = self.bond_terms(d);
+        let delta = ub - u;
+        let rest = self.unbonded_weight(ci, cj, gi);
+        out.upot = rest * u + weight * ub;
+        out.u_r_over_r = rest * u_r_over_r;
+        let u_r = weight * ub_slope;
         let u_ci = dgi * gj * delta;
         let u_cj = gi * dgj * delta;
         out.bonded = true;
@@ -774,6 +799,39 @@ impl PatchyLj {
         }
     }
 
+    /// The energy and the forces of the pair in the two-site form of the
+    /// monomers: each monomer is its Lennard-Jones centre `A` and a dummy
+    /// site `B` that marks the patch, `n = (B - A) / |B - A|` (the
+    /// distance `|B - A|` held by a constraint). Arguments: `A_j - A_i`
+    /// (minimum image) and the bond vectors `d_i = B_i - A_i`, `d_j = B_j
+    /// - A_j`. With `f`, `t_i`, `t_j` of [`PatchyLj::generalized_forces`]
+    /// and `P_i = 1 - n_i n_i`:
+    ///
+    /// ```text
+    /// F_Bi = P_i t_i / |d_i|,   F_Ai = f - F_Bi,
+    /// F_Bj = P_j t_j / |d_j|,   F_Aj = -f - F_Bj,
+    /// ```
+    ///
+    /// the exact gradients `-dU/dr` of the four site positions: they sum
+    /// to zero and exert no net torque.
+    pub fn site_forces(&self, r: [f64; 3], d_i: [f64; 3], d_j: [f64; 3]) -> SitePair {
+        let (li, lj) = (norm2(d_i).sqrt(), norm2(d_j).sqrt());
+        let (n_i, n_j) = (d_i.map(|x| x / li), d_j.map(|x| x / lj));
+        let g = self.generalized_forces(r, n_i, n_j);
+        let project = |t: [f64; 3], n: [f64; 3], l: f64| -> [f64; 3] {
+            let tn = dot(t, n);
+            std::array::from_fn(|k| (t[k] - tn * n[k]) / l)
+        };
+        let dummy = [project(g.t_i, n_i, li), project(g.t_j, n_j, lj)];
+        SitePair {
+            upot: g.upot,
+            f_ai: std::array::from_fn(|k| g.f[k] - dummy[0][k]),
+            f_bi: dummy[0],
+            f_aj: std::array::from_fn(|k| -g.f[k] - dummy[1][k]),
+            f_bj: dummy[1],
+        }
+    }
+
     /// The pair potential of mean force `w(r)` in Kelvin at the
     /// temperature `temperature` (Kelvin): `-T ln <exp(-U / T)>` over two
     /// independent uniform orientations (48-point Gauss-Legendre over the
@@ -788,11 +846,12 @@ impl PatchyLj {
         if r >= self.r0 {
             return u0;
         }
-        let delta = self.bond_difference(r).0;
+        let ub = self.bond_terms(r).0;
         let mut terms = Vec::with_capacity(nodes.len() * nodes.len());
         for &(gi, pi) in nodes {
             for &(gj, pj) in nodes {
-                terms.push((pi * pj, -(u0 + gi * gj * delta) / temperature));
+                let w = gi * gj;
+                terms.push((pi * pj, -((1.0 - w) * u0 + w * ub) / temperature));
             }
         }
         let top = terms.iter().map(|t| t.1).fold(f64::NEG_INFINITY, f64::max);
@@ -884,6 +943,22 @@ pub struct GeneralizedPair {
     pub t_i: [f64; 3],
     /// `-dU/dn_j` in Kelvin.
     pub t_j: [f64; 3],
+}
+
+/// The energy and the forces on the four sites of a pair of two-site
+/// monomers (see [`PatchyLj::site_forces`]); Kelvin and Kelvin/Angstrom.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SitePair {
+    /// The pair energy.
+    pub upot: f64,
+    /// The force on the Lennard-Jones centre `A_i`.
+    pub f_ai: [f64; 3],
+    /// The force on the dummy site `B_i`.
+    pub f_bi: [f64; 3],
+    /// The force on `A_j`.
+    pub f_aj: [f64; 3],
+    /// The force on `B_j`.
+    pub f_bj: [f64; 3],
 }
 
 #[cfg(test)]

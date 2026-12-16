@@ -437,3 +437,81 @@ fn the_k5_family_has_k_5_and_its_barriers() {
     }
     assert_eq!(members, 10, "five barriers for each of two tails");
 }
+
+/// The four site forces of the two-site form (centre `A` and dummy site
+/// `B` at unit distance, as in the note's drawing) are the gradients of
+/// the energy with respect to the site positions, sum to zero and exert
+/// no torque; across the patch switch, in the well and at the barrier.
+#[test]
+fn the_site_forces_are_the_gradients_of_the_site_energy() {
+    let k = reduced(-3.0, 7.0);
+    let energy = |s: &[[f64; 3]; 4]| {
+        let d_i = std::array::from_fn(|q| s[1][q] - s[0][q]);
+        let d_j = std::array::from_fn(|q| s[3][q] - s[2][q]);
+        let r = std::array::from_fn(|q| s[2][q] - s[0][q]);
+        k.energy(r, unit(d_i), unit(d_j))
+    };
+    let mut checked = 0;
+    for (dist, tilt_i, tilt_j) in [
+        (0.6, 0.1_f64, 0.2_f64),
+        (0.62, 0.45, 0.1),
+        (0.7, 0.47, 0.5),
+        (0.84, 0.2, 0.48),
+        (1.0, 0.3, 0.46),
+    ] {
+        let a_i = [0.1, -0.2, 0.3];
+        let a_j = [a_i[0] + dist, a_i[1] + 0.01, a_i[2] - 0.02];
+        let b_i = [
+            a_i[0] + tilt_i.cos(),
+            a_i[1] + tilt_i.sin() * 0.6,
+            a_i[2] + tilt_i.sin() * 0.8,
+        ];
+        let n_i = unit([b_i[0] - a_i[0], b_i[1] - a_i[1], b_i[2] - a_i[2]]);
+        let b_i = [a_i[0] + n_i[0], a_i[1] + n_i[1], a_i[2] + n_i[2]];
+        let n_j = unit([-tilt_j.cos(), -tilt_j.sin() * 0.8, tilt_j.sin() * 0.6]);
+        let b_j = [a_j[0] + n_j[0], a_j[1] + n_j[1], a_j[2] + n_j[2]];
+        let sites = [a_i, b_i, a_j, b_j];
+        let r = std::array::from_fn(|q| a_j[q] - a_i[q]);
+        let d_i = std::array::from_fn(|q| b_i[q] - a_i[q]);
+        let d_j = std::array::from_fn(|q| b_j[q] - a_j[q]);
+        let p = k.site_forces(r, d_i, d_j);
+        assert!((p.upot - energy(&sites)).abs() <= 1e-12 * (1.0 + p.upot.abs()));
+        let forces = [p.f_ai, p.f_bi, p.f_aj, p.f_bj];
+        let scale = 1.0 + forces.iter().map(|f| norm2(*f).sqrt()).fold(0.0, f64::max);
+        let h = 1e-6;
+        for (site, f) in forces.iter().enumerate() {
+            for axis in 0..3 {
+                let mut up = sites;
+                up[site][axis] += h;
+                let mut down = sites;
+                down[site][axis] -= h;
+                let fd = -(energy(&up) - energy(&down)) / (2.0 * h);
+                assert!(
+                    (fd - f[axis]).abs() <= 1e-5 * scale,
+                    "R = {dist}, site {site}, axis {axis}: {fd} against {}",
+                    f[axis]
+                );
+            }
+        }
+        let net: [f64; 3] = std::array::from_fn(|q| forces.iter().map(|f| f[q]).sum());
+        assert!(norm2(net).sqrt() <= 1e-9 * scale);
+        let torque: [f64; 3] = sites.iter().zip(&forces).fold([0.0; 3], |t, (x, f)| {
+            [
+                t[0] + x[1] * f[2] - x[2] * f[1],
+                t[1] + x[2] * f[0] - x[0] * f[2],
+                t[2] + x[0] * f[1] - x[1] * f[0],
+            ]
+        });
+        assert!(
+            norm2(torque).sqrt() <= 1e-9 * scale,
+            "R = {dist}: torque {torque:?}"
+        );
+        if norm2(p.f_bi) + norm2(p.f_bj) > 0.0 {
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 3,
+        "the angular forces were exercised only {checked} times"
+    );
+}

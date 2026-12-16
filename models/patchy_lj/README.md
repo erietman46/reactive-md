@@ -19,7 +19,7 @@ Two monomers $i$, $j$ with centre separation $\mathbf r_{ij} = \mathbf r_j -
 unit patch directions $\hat{\mathbf n}_i$, $\hat{\mathbf n}_j$:
 
 $$
-U = U_0(r) + g(\cos\theta_i)\,g(\cos\theta_j)\,[U_b(r) - U_0(r)],\qquad
+U = [1 - w]\,U_0(r) + w\,U_b(r),\quad w = g(\cos\theta_i)\,g(\cos\theta_j),\qquad
 \cos\theta_i = \hat{\mathbf n}_i\cdot\hat{\mathbf r},\quad
 \cos\theta_j = -\hat{\mathbf n}_j\cdot\hat{\mathbf r}.
 $$

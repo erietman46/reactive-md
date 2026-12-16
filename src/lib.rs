@@ -34,6 +34,7 @@ pub mod moves;
 pub mod neighbors;
 pub mod potentials;
 pub mod random;
+pub mod rattle;
 pub mod sampling;
 pub mod simulation;
 pub mod system;

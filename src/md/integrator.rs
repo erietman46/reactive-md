@@ -37,8 +37,50 @@
 //! are reversed. The rotation keeps `|n| = 1` and `w . n = 0` to
 //! rounding; after every turn `n` is renormalized and the rounding of `w`
 //! along `n` taken off.
+//!
+//! **The two-site integrator** ([`RigidBody::Lincs`]). The same rigid
+//! body as two point masses `m / 2` at `r+- = c +- (l / 2) n`, `l = 2
+//! (I / m)^(1/2)` (so `I = m l^2 / 4`), held at the distance `l` by a
+//! constraint: velocity Verlet of the sites with LINCS for the positions
+//! and a projection for the velocities (RATTLE's second stage). The
+//! potential depends on the centre `c = (r+ + r-) / 2` and `n = (r+ -
+//! r-) / |r+ - r-|`, so by the chain rule (`dn/dr+- = +-(1 - n n) / l`)
+//! the site forces are
+//!
+//! ```text
+//! F+- = F / 2 +- (1 - n n) t / l,
+//! ```
+//!
+//! whose sum is the centre force `F` and whose torque about the centre is
+//! `n x t`. One step of `dt`:
+//!
+//! 1. half kick of the sites, `v+- += dt/2 F+- / (m / 2)`; in the centre
+//!    and relative velocities `V += dt/2 F / m`, `v = v+ - v- = l w x n
+//!    + 2 dt (1 - n n) t / (m l)`;
+//! 2. unconstrained drift: `c += dt V`, `d = l n + dt v`;
+//! 3. LINCS (B. Hess et al., J. Comput. Chem. 18, 1463 (1997)) along the
+//!    old direction `B = n`: the projection `d -= (B . d - l) B`, then
+//!    `iterations` corrections for the rotational lengthening, `p = (2
+//!    l^2 - |d|^2)^(1/2)`, `d -= (B . d - p) B`. A monomer has one
+//!    constraint and no coupling to others (the LINCS matrix `A` is
+//!    zero, so the expansion order does not enter), and one correction
+//!    restores `|d| = l` exactly; the equal masses leave the centre where
+//!    the drift put it. Then `v = (d - l n) / dt` and `n = d / |d|`;
+//! 4. the forces of the new positions;
+//! 5. half kick, `V += dt/2 F / m`, `v += 2 dt (1 - n n) t / (m l)`;
+//! 6. the velocity constraint: `v -= (v . n) n` (no stretch rate), and
+//!    `w = n x v / l`.
+//!
+//! The kinetic energy of the sites is `m |V|^2 / 2 + I |w|^2 / 2`, the
+//! same as the rotor's, so the thermostats and every sampler act on
+//! `(c, n, V, w)` alike. Both integrators are symplectic, time-reversible
+//! and of second order for the same equations of motion; the rotor turns
+//! `n` exactly over a free step, the two-site scheme along the chord, so
+//! their trajectories differ by `O(dt^2)`.
 
-use super::molecules::{MoleculeStore, MonomerForces, add_scaled, cross, perpendicular, unit};
+use super::molecules::{
+    MoleculeStore, MonomerForces, RigidBody, add_scaled, cross, perpendicular, unit,
+};
 use crate::system::{dot, drift_lattice, norm2};
 
 /// What one [`MoleculeStore::md_step`] reports.
@@ -130,14 +172,123 @@ impl MoleculeStore {
             self.len(),
             "the time step needs the forces of the current positions"
         );
-        self.half_kick(dt);
-        let max_core_drift = self.flight(dt)?;
+        let max_core_drift = match self.rigid_body {
+            RigidBody::Rotor => {
+                self.half_kick(dt);
+                self.flight(dt)?
+            }
+            RigidBody::Lincs { iterations } => self.two_site_drift(dt, iterations)?,
+        };
         let potential_energy = self.compute_forces(force_field);
-        self.half_kick(dt);
+        match self.rigid_body {
+            RigidBody::Rotor => self.half_kick(dt),
+            RigidBody::Lincs { .. } => self.two_site_kick(dt),
+        }
         Ok(MdStep {
             potential_energy,
             max_core_drift,
         })
+    }
+
+    /// The integrator of the orientations.
+    pub fn rigid_body(&self) -> RigidBody {
+        self.rigid_body
+    }
+
+    /// Use `rigid_body` from the next time step on.
+    pub fn set_rigid_body(&mut self, rigid_body: RigidBody) {
+        self.rigid_body = rigid_body;
+    }
+
+    /// The two-site integrator: the largest relative deviation `| |d| -
+    /// l | / l` of a site distance after LINCS in the last step (before
+    /// the orientation is renormalized); 0 for the rotor.
+    pub fn constraint_residual(&self) -> f64 {
+        self.constraint_residual
+    }
+
+    /// The two-site integrator, steps 1-3 (see the module documentation):
+    /// the half kick, the drift and LINCS. Returns the largest per-axis
+    /// centre drift, or `Err(i)` for the first molecule `i` whose
+    /// velocities are not finite.
+    fn two_site_drift(&mut self, dt: f64, iterations: u32) -> Result<f64, usize> {
+        let h = 0.5 * dt;
+        let inv_length = self.length.map(|l| 1.0 / l);
+        let inv_spacing = self.spacing.map(|s| 1.0 / s);
+        self.relative_velocities.resize(self.len(), [0.0; 3]);
+        let (mut max_drift, mut residual) = (0.0_f64, 0.0_f64);
+        for i in 0..self.len() {
+            let c = self.constants[self.species[i] as usize];
+            let l = c.site_distance;
+            let n = self.orientations[i];
+            let v_centre = add_scaled(
+                self.velocities[i],
+                h * c.acceleration,
+                self.forces.centre[i],
+            );
+            let t_perp = perpendicular(self.forces.orientation[i], n);
+            let v_rel = add_scaled(
+                cross(self.angular_velocities[i], n).map(|x| l * x),
+                2.0 * dt * c.acceleration / l,
+                t_perp,
+            );
+            if !(v_centre.iter().chain(&v_rel).all(|x| x.is_finite())) {
+                return Err(i);
+            }
+            self.velocities[i] = v_centre;
+            for k in 0..3 {
+                let dx = v_centre[k] * dt;
+                max_drift = max_drift.max(dx.abs());
+                drift_lattice(
+                    &mut self.cores[i][k],
+                    &mut self.images[i][k],
+                    dx,
+                    self.length[k],
+                    inv_length[k],
+                    inv_spacing[k],
+                );
+            }
+            let start = n.map(|x| l * x);
+            let mut d = add_scaled(start, dt, v_rel);
+            // LINCS along the old direction: the projection, then the
+            // corrections for the rotational lengthening.
+            d = add_scaled(d, -(dot(n, d) - l), n);
+            for _ in 0..iterations {
+                let p = (2.0 * l * l - norm2(d)).max(0.0).sqrt();
+                d = add_scaled(d, -(dot(n, d) - p), n);
+            }
+            residual = residual.max((norm2(d).sqrt() - l).abs() / l);
+            self.relative_velocities[i] = add_scaled(d, -1.0, start).map(|x| x / dt);
+            self.orientations[i] = unit(d);
+        }
+        self.core_drift += max_drift;
+        self.constraint_residual = residual;
+        Ok(max_drift)
+    }
+
+    /// The two-site integrator, steps 5-6: the half kick with the forces
+    /// of the new positions, the velocity constraint and the angular
+    /// velocity `w = n x v / l`.
+    fn two_site_kick(&mut self, dt: f64) {
+        let h = 0.5 * dt;
+        for i in 0..self.len() {
+            let c = self.constants[self.species[i] as usize];
+            let l = c.site_distance;
+            let n = self.orientations[i];
+            self.velocities[i] = add_scaled(
+                self.velocities[i],
+                h * c.acceleration,
+                self.forces.centre[i],
+            );
+            let t_perp = perpendicular(self.forces.orientation[i], n);
+            let v_rel = add_scaled(
+                self.relative_velocities[i],
+                2.0 * dt * c.acceleration / l,
+                t_perp,
+            );
+            let v_rel = perpendicular(v_rel, n);
+            self.angular_velocities[i] = cross(n, v_rel).map(|x| x / l);
+        }
     }
 
     /// Steps 1 and 4: `V += dt/2 F / m`, `w += dt/2 (n x t) / I`.
@@ -195,6 +346,9 @@ impl MoleculeStore {
         Ok(max_drift)
     }
 }
+
+#[cfg(test)]
+mod two_site_tests;
 
 #[cfg(test)]
 mod tests {

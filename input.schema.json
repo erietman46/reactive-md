@@ -532,6 +532,19 @@
           ],
           "format": "double"
         },
+        "Integrator": {
+          "description": "Patchy monomers: how the time step moves the orientations.\n`Rotor` (the default): the linear rotor, the orientation turned\nexactly about the angular velocity. `Lincs`: the monomer as two\npoint masses `Mass / 2` a distance `l = 2 (I / Mass)^(1/2)` apart\nabout its centre (`Monomer.SiteDistance`), held by LINCS and a\nvelocity projection: the same rigid body (`I = Mass l^2 / 4`), the\nsame equilibrium, a trajectory that differs by `O(dt^2)`.",
+          "$ref": "#/$defs/MonomerIntegrator"
+        },
+        "LincsIterations": {
+          "description": "`Integrator: Lincs`: the corrections for the rotational\nlengthening after the LINCS projection (`nIter`). Default 1, which\nis exact for the single constraint of a monomer; 0 leaves the\n`O(dt^2)` stretch of the projection (renormalized afterwards).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "RescaleAtProduction": {
           "description": "Patchy monomers: at the end of the equilibration, scale the\ntranslation and the rotations apart to exactly their\nequipartition kinetic energies at `ExternalTemperature`, so that\nan NVE production starts at the target temperature and not at the\nlast draw of the thermostat (whose kinetic energy fluctuates by\n`(2 / f)^(1/2)`, 2 % of T for 1024 monomers). The change counts as\nthermostat work in the conserved energy.",
           "type": "boolean"
@@ -569,9 +582,32 @@
             "null"
           ],
           "format": "double"
+        },
+        "SiteDistance": {
+          "description": "Instead of `MomentOfInertia`: the distance `l` in Angstrom of two\npoint masses `Mass / 2` about the centre, `I = Mass l^2 / 4` (the\ntwo-site picture of `MolecularDynamics.Integrator: Lincs`, which\ntakes `l = 2 (I / Mass)^(1/2)` from either key).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false
+    },
+    "MonomerIntegrator": {
+      "description": "The integrator of the orientations of patchy monomers.",
+      "oneOf": [
+        {
+          "description": "The linear rotor (Rodrigues' rotation).",
+          "type": "string",
+          "const": "Rotor"
+        },
+        {
+          "description": "Two point masses held by LINCS.",
+          "type": "string",
+          "const": "Lincs"
+        }
+      ]
     },
     "MonteCarloInput": {
       "description": "The settings of a MonteCarlo run.",

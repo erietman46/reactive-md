@@ -218,9 +218,56 @@ pub struct MolecularDynamicsInput {
     /// thermostat work in the conserved energy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rescale_at_production: bool,
+    /// Patchy monomers: how the time step moves the orientations.
+    /// `Rotor` (the default): the linear rotor, the orientation turned
+    /// exactly about the angular velocity. `Lincs`: the monomer as two
+    /// point masses `Mass / 2` a distance `l = 2 (I / Mass)^(1/2)` apart
+    /// about its centre (`Monomer.SiteDistance`), held by LINCS and a
+    /// velocity projection: the same rigid body (`I = Mass l^2 / 4`), the
+    /// same equilibrium, a trajectory that differs by `O(dt^2)`.
+    #[serde(default, skip_serializing_if = "MonomerIntegrator::is_rotor")]
+    pub integrator: MonomerIntegrator,
+    /// `Integrator: Lincs`: the corrections for the rotational
+    /// lengthening after the LINCS projection (`nIter`). Default 1, which
+    /// is exact for the single constraint of a monomer; 0 leaves the
+    /// `O(dt^2)` stretch of the projection (renormalized afterwards).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lincs_iterations: Option<u32>,
+}
+
+/// The integrator of the orientations of patchy monomers.
+#[derive(
+    Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default,
+)]
+pub enum MonomerIntegrator {
+    /// The linear rotor (Rodrigues' rotation).
+    #[default]
+    Rotor,
+    /// Two point masses held by LINCS.
+    Lincs,
+}
+
+impl MonomerIntegrator {
+    #[allow(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    fn is_rotor(&self) -> bool {
+        *self == MonomerIntegrator::Rotor
+    }
 }
 
 impl MolecularDynamicsInput {
+    /// The integrator of the orientations of patchy monomers.
+    pub fn rigid_body(&self) -> crate::md::RigidBody {
+        match self.integrator {
+            MonomerIntegrator::Rotor => crate::md::RigidBody::Rotor,
+            MonomerIntegrator::Lincs => crate::md::RigidBody::Lincs {
+                iterations: self.lincs_iterations.unwrap_or(1),
+            },
+        }
+    }
+
     /// The time step in fs of the equilibration cycles.
     pub fn equilibration_dt(&self) -> f64 {
         self.equilibration_time_step.unwrap_or(self.time_step)
@@ -1043,6 +1090,12 @@ pub struct MonomerInput {
     /// amu A^2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moment_of_inertia: Option<f64>,
+    /// Instead of `MomentOfInertia`: the distance `l` in Angstrom of two
+    /// point masses `Mass / 2` about the centre, `I = Mass l^2 / 4` (the
+    /// two-site picture of `MolecularDynamics.Integrator: Lincs`, which
+    /// takes `l = 2 (I / Mass)^(1/2)` from either key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_distance: Option<f64>,
 }
 
 impl MonomerInput {
@@ -1054,12 +1107,20 @@ impl MonomerInput {
     /// `Error Monomer.MomentOfInertia !!! ...` for a moment of inertia
     /// that is not positive.
     pub fn monomer_model(&self, mass: f64, sigma: f64) -> Result<MonomerModel, String> {
-        match self.moment_of_inertia {
-            Some(inertia) => {
+        match (self.moment_of_inertia, self.site_distance) {
+            (Some(_), Some(_)) => Err(
+                "Error Monomer.SiteDistance !!! Give MomentOfInertia or SiteDistance, not both"
+                    .to_string(),
+            ),
+            (Some(inertia), None) => {
                 positive("Monomer.MomentOfInertia", inertia)?;
                 Ok(MonomerModel::new(mass, inertia))
             }
-            None => Ok(MonomerModel::sphere(mass, sigma)),
+            (None, Some(l)) => {
+                positive("Monomer.SiteDistance", l)?;
+                Ok(MonomerModel::two_site(mass, l))
+            }
+            (None, None) => Ok(MonomerModel::sphere(mass, sigma)),
         }
     }
 }
@@ -1554,6 +1615,15 @@ impl SimulationInput {
                     .to_string(),
             );
         }
+        if md.integrator != MonomerIntegrator::Rotor && !self.has_monomers() {
+            return Err(
+                "Error Integrator !!! Only patchy monomers have orientations to integrate"
+                    .to_string(),
+            );
+        }
+        if md.lincs_iterations.is_some() && md.integrator != MonomerIntegrator::Lincs {
+            return Err("Error LincsIterations !!! Needs Integrator: Lincs".to_string());
+        }
         if self.separate_rotation() && !self.has_monomers() {
             return Err(
                 "Error SeparateRotation !!! Only patchy monomers have rotations to thermostat apart"
@@ -1913,6 +1983,7 @@ impl SimulationInput {
                 comp.force_field.tail = Some(potential.tail());
                 comp.monomer = Some(MonomerInput {
                     moment_of_inertia: Some(model.moment_of_inertia),
+                    site_distance: None,
                 });
                 molecules = Some(Molecules {
                     name: comp.name.clone(),

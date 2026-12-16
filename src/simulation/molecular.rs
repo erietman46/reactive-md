@@ -247,6 +247,9 @@ impl Molecular {
                 .store
                 .init_velocities(state.temperature, &mut state.rng);
         }
+        if let Some(md) = &input.molecular_dynamics {
+            state.store.set_rigid_body(md.rigid_body());
+        }
         state.refresh_forces();
         state
     }

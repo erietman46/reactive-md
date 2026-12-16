@@ -1,4 +1,5 @@
 use super::*;
+use crate::md::RigidBody;
 use crate::potentials::{CoreTail, ForceField};
 
 /// A minimal NVT input.
@@ -1225,6 +1226,60 @@ fn patchy_monomers_refuse_what_they_cannot_run_yet() {
         ),
     ] {
         expect_error(&text, &needle);
+    }
+}
+
+#[test]
+fn patchy_monomers_integrate_as_two_sites_held_by_lincs() {
+    // Integrator: Lincs with the default single correction; SiteDistance
+    // l sets I = m l^2 / 4 (and MomentOfInertia the l of the sites).
+    let lincs = r#"{ "MolecularDynamics": { "TimeStep": 0.5, "Integrator": "Lincs" } }"#;
+    let s = settings(&monomer_with(MD, r#"{ "SiteDistance": 2.0 }"#, lincs));
+    let md = s.input.molecular_dynamics.as_ref().unwrap();
+    assert_eq!(md.rigid_body(), RigidBody::Lincs { iterations: 1 });
+    let model = s.molecules.unwrap().model;
+    assert!((model.moment_of_inertia - 0.25 * 46.0055 * 4.0).abs() < 1e-12);
+    assert!((model.site_distance() - 2.0).abs() < 1e-12);
+    let three = r#"{ "MolecularDynamics": { "TimeStep": 0.5, "Integrator": "Lincs", "LincsIterations": 3 } }"#;
+    let s = settings(&monomer_with(MD, MONOMER, three));
+    assert_eq!(
+        s.input.molecular_dynamics.as_ref().unwrap().rigid_body(),
+        RigidBody::Lincs { iterations: 3 }
+    );
+    // The rotor stays the default, and is not written to the record.
+    let s = settings(&monomer_with(MD, MONOMER, "{}"));
+    assert_eq!(
+        s.input.molecular_dynamics.as_ref().unwrap().rigid_body(),
+        RigidBody::Rotor
+    );
+    assert!(!s.input.record(1).contains("Integrator"));
+    for (text, needle) in [
+        (
+            with(MD, lincs),
+            "Error Integrator !!! Only patchy monomers have orientations to integrate",
+        ),
+        (
+            monomer_with(
+                MD,
+                MONOMER,
+                r#"{ "MolecularDynamics": { "TimeStep": 0.5, "LincsIterations": 2 } }"#,
+            ),
+            "Error LincsIterations !!! Needs Integrator: Lincs",
+        ),
+        (
+            monomer_with(
+                MD,
+                r#"{ "SiteDistance": 2.0, "MomentOfInertia": 25.0 }"#,
+                lincs,
+            ),
+            "Error Monomer.SiteDistance !!! Give MomentOfInertia or SiteDistance, not both",
+        ),
+        (
+            monomer_with(MD, r#"{ "SiteDistance": -1.0 }"#, lincs),
+            "Error Monomer.SiteDistance !!! Must be positive",
+        ),
+    ] {
+        expect_error(&text, needle);
     }
 }
 

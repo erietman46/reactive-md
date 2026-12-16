@@ -27,6 +27,6 @@ pub mod patchy_forces;
 pub mod pressure;
 
 pub use integrator::MdStep;
-pub use molecules::{MoleculeStore, MonomerForces, MonomerModel};
+pub use molecules::{MoleculeStore, MonomerForces, MonomerModel, RigidBody};
 pub use patchy_forces::{PatchyForces, Tensor, Virials};
 pub use pressure::MolecularPressure;

@@ -79,6 +79,50 @@ exactly, the angular momentum of an isolated cluster to rounding, and
 keeps $|\mathbf n| = 1$ and $\boldsymbol\omega\perp\mathbf n$ to
 rounding.
 
+**Two mass points held by LINCS.** `"Integrator": "Lincs"` in
+`MolecularDynamics` integrates the same five coordinates as two point
+masses $m/2$ at $\mathbf r_\pm = \mathbf c \pm \tfrac{\ell}{2}\mathbf n$,
+held at the distance $\ell$ by one LINCS constraint
+$|\mathbf r_+ - \mathbf r_-|^2 = \ell^2$. Their centre of mass is the
+centre $\mathbf c$ of the Lennard-Jones core and the patch axis is the
+site axis, so the potential, the pressure, the heat current and every
+sampler are those of the rotor; the moment of inertia is $I = m\ell^2/4$
+about every perpendicular axis. `Monomer.SiteDistance` sets $\ell$ (A;
+then $I$ follows), or `Monomer.MomentOfInertia` sets $I$ (then $\ell =
+2\sqrt{I/m}$; the default $I = 0.1\,m\sigma^2$ gives $\ell = 0.632\,\sigma
+= 2.357$ A). Holding $I$ fixed across a family of models holds $\ell$.
+
+The site forces are the gradient of the pair energy through $\mathbf c =
+(\mathbf r_+ + \mathbf r_-)/2$ and $\mathbf n = (\mathbf r_+ - \mathbf
+r_-)/|\mathbf r_+ - \mathbf r_-|$:
+$$\mathbf F_\pm = \tfrac12\mathbf F \pm \tfrac1\ell(1 - \mathbf n\mathbf
+n)\,\mathbf t,$$
+with $\mathbf F = -\partial U/\partial\mathbf c$ and $\mathbf t =
+-\partial U/\partial\mathbf n$; they sum to $\mathbf F$ and their torque
+about the centre is $\mathbf n\times\mathbf t$. The step is velocity
+Verlet of the two sites: a half kick, the drift of both sites, the LINCS
+projection of the site vector $\mathbf d = \mathbf r_+ - \mathbf r_-$
+onto $|\mathbf d| = \ell$ along the old bond direction with
+`LincsIterations` corrections for the rotational lengthening (default 1,
+exact for a single constraint: the residual $\big||\mathbf d| -
+\ell\big|/\ell$ stays below $10^{-15}$; with 0 it is of order $(\Delta
+t\,\omega)^2$ before the renormalization), the forces and a second half
+kick with the constraint force removed from the relative velocity
+(RATTLE). The centre moves exactly as in the rotor; the orientations
+agree with the rotor's to $O(\Delta t^2)$. Like the rotor it is
+symplectic and of second order and conserves the momentum exactly and
+the angular momentum of an isolated cluster to rounding
+(`src/md/integrator/two_site_tests.rs`). The default stays the rotor
+(`"Integrator": "Rotor"`).
+
+Both schemes are limited by the same stiffness. The bond stretch is soft
+enough ($k_b = 200\,\varepsilon_b/\sigma^2$, the curvature of the LJ well at $r_b$: a period of about 180 fs);
+the steepest force is the patch switch, $3^\circ$ wide, which turns the
+bond energy $\sim\varepsilon_b$ on and off. An isolated dimer at 262 K
+whose patch angle reaches $24.4^\circ$ (inside the switch) has a largest
+energy error of 23, 4.9 and 1.2 K at 0.4, 0.2 and 0.1 fs with LINCS
+(27, 6.9 and 1.0 K with the rotor), against a bond energy $\varepsilon_b \approx 2400$ K.
+
 **Equilibrate long.** Only the patch switch turns the monomers: a pair
 feels a torque only within $r_0 = 2^{1/6}\sigma$ and with a patch
 angle inside the switch of $g$ (24 to 30 degrees). Free

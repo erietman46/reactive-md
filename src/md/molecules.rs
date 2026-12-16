@@ -68,6 +68,19 @@ impl MonomerModel {
     pub fn sphere(mass: f64, diameter: f64) -> MonomerModel {
         MonomerModel::new(mass, SPHERE_INERTIA * mass * diameter * diameter)
     }
+
+    /// Two point masses `mass / 2` a distance `site_distance` Angstrom
+    /// apart, at `c -+ (l / 2) n` about the centre: `I = m l^2 / 4`.
+    pub fn two_site(mass: f64, site_distance: f64) -> MonomerModel {
+        MonomerModel::new(mass, 0.25 * mass * site_distance * site_distance)
+    }
+
+    /// The distance `l = 2 (I / m)^(1/2)` in Angstrom of the two point
+    /// masses `m / 2` with the moment of inertia of this monomer: the
+    /// constraint length of the two-site (LINCS) integrator.
+    pub fn site_distance(&self) -> f64 {
+        2.0 * (self.moment_of_inertia / self.mass).sqrt()
+    }
 }
 
 /// The constants of a [`MonomerModel`] the time step uses, computed once.
@@ -79,6 +92,9 @@ pub(super) struct StepConstants {
     /// The angular acceleration in rad/fs^2 per Kelvin of torque, `1 / I`
     /// in these units.
     pub(super) angular_acceleration: f64,
+    /// The distance `l` of the two point masses of the two-site
+    /// integrator in Angstrom ([`MonomerModel::site_distance`]).
+    pub(super) site_distance: f64,
 }
 
 impl StepConstants {
@@ -86,8 +102,28 @@ impl StepConstants {
         StepConstants {
             acceleration: units::acceleration(1.0, model.mass),
             angular_acceleration: units::acceleration(1.0, model.moment_of_inertia),
+            site_distance: model.site_distance(),
         }
     }
+}
+
+/// How the time step moves the orientations (`integrator.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RigidBody {
+    /// The linear rotor: the orientation turns about the angular velocity
+    /// by Rodrigues' rotation, exact for the free rotor.
+    #[default]
+    Rotor,
+    /// Two point masses `m / 2` at `c -+ (l / 2) n` held at the distance
+    /// `l` by LINCS (with `iterations` corrections for the rotational
+    /// lengthening) and a velocity projection: velocity Verlet of the two
+    /// sites with the constraint.
+    Lincs {
+        /// The corrections for the rotational lengthening after the
+        /// projection (LINCS `nIter`); one is exact for the single
+        /// constraint of a monomer.
+        iterations: u32,
+    },
 }
 
 /// The forces of a force pass, one per molecule (see
@@ -137,6 +173,15 @@ pub struct MoleculeStore {
     /// The forces of the last force pass; empty before it and after an
     /// insertion.
     pub(super) forces: MonomerForces,
+    /// The integrator of the orientations.
+    pub(super) rigid_body: RigidBody,
+    /// The two-site integrator: the relative velocity `v+ - v-` of the
+    /// two sites at the half step, between the drift and the second kick.
+    pub(super) relative_velocities: Vec<[f64; 3]>,
+    /// The two-site integrator: the largest relative deviation
+    /// `| |d| - l | / l` of a site distance after LINCS in the last step,
+    /// before the orientation is renormalized.
+    pub(super) constraint_residual: f64,
     /// The sum of the largest per-axis drifts of a core in the time
     /// steps since the last force pass in Angstrom: the force pass reads
     /// it to tell whether its neighbor list of the cores is still fresh,
@@ -202,6 +247,9 @@ impl MoleculeStore {
             velocities: Vec::new(),
             angular_velocities: Vec::new(),
             forces: MonomerForces::default(),
+            rigid_body: RigidBody::default(),
+            relative_velocities: Vec::new(),
+            constraint_residual: 0.0,
             core_drift: 0.0,
             length,
             spacing,

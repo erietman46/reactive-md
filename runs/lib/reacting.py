@@ -615,7 +615,7 @@ def tst_per_ns(spec, tau_ps):
         p, kT = model["patch"], model["T_star"]
         r_bar = model["observables"]["r_bar"]
         R = np.linspace(0.5 * p["r_b"], r_bar, 8001)
-        W = plm.pmf(R, p, kT) / kT
+        W = plm.pmf(R, p, kT, plm.model_tail(model)) / kT
         trapezoid = getattr(np, "trapezoid", None) or np.trapz
         integral = float(trapezoid(R ** 2 * np.exp(-W), R))
         flux = math.sqrt(kT / (2.0 * math.pi * 0.5))  # mu = m / 2, m = 1

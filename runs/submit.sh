@@ -26,7 +26,7 @@ limit=$(python3 -c "import sys; m=max(30, round(60*2.5*float(sys.argv[1])*int(sy
 mapfile -t common < <(slurm_common)
 echo "$n runs of $campaign: $elements array elements of $per_job runs ($CORES_PER_JOB cores, $waves waves), time limit $limit"
 cd "$campaign"
-sbatch "${common[@]}" --partition="$PARTITION" --cpus-per-task="$CORES_PER_JOB" \
+sbatch "${common[@]}" --partition="$PARTITION" --cpus-per-task="$CORES_PER_JOB" --mem-per-cpu="${MEM_PER_CPU:-2G}" \
     --array=0-$((elements - 1)) --time="$limit" \
     --export=ALL,MC_BIN="$MC_BIN",RUNS_DIR="$here" \
     "$here/pack.slurm" "$campaign" "$tasks" "$per_job"

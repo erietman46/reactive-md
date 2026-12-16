@@ -99,7 +99,7 @@ def cutoff_a(model, cutoff_sigma=2.5):
 
 
 def md_input(model, n, rho, dt, nvt_steps, nve_steps, temperature=None, seed=1,
-             sample_every=None, clusters=False, tail="Shifted", thermostat_fs=100.0, ensemble="NVE"):
+             sample_every=None, clusters=False, tail=None, thermostat_fs=100.0, ensemble="NVE"):
     """A production of `nve_steps` steps of dt fs in `ensemble` (NVE, or
     NVT with the SVR thermostat) of `model` after `nvt_steps` SVR (NVT)
     steps.
@@ -146,7 +146,7 @@ def add_clusters(d, model, every, lifetime=False, fraction=False, contacts=False
 
 
 def mc_input(model, n, rho, cycles, eq_cycles, temperature=None, seed=1, sample_every=10,
-             bonded_radius=None, avbmc=0.25, tail="Shifted"):
+             bonded_radius=None, avbmc=0.25, tail=None):
     """NVT Monte Carlo of `model`: translations, rotations, reorientations
     and AVBMC (weights `avbmc`, 0 for none). No samplers but the averages."""
     d = plm.mc_input(model, n, rho, cycles, eq_cycles, temperature, seed, sample_every, bonded_radius, avbmc,
@@ -256,13 +256,22 @@ def campaign_name(name, args):
 def model_specs(selection, prefix="patchy"):
     """The models of `selection` (a list): `all` (the 16 of Table 2),
     `W1=<w_1>` (every barrier of that well), `DW=<dW>` (every well of that
-    barrier) or single models `W1=<w_1>,DW=<dW>` / `patchy:W1=..,DW=..`."""
+    barrier), single models `W1=<w_1>,DW=<dW>` / `patchy:W1=..,DW=..`, a
+    constant-K family `K5` (every barrier of models/patchy_lj/K5, its
+    default tail) or `K5:Shifted` (that tail), or one member
+    `K=5,DW=7[,TAIL=Shifted]` / `patchy-K5-DW7`."""
     specs = []
     for item in selection:
         if item.startswith(plm.PREFIX):
             item = item[len(plm.PREFIX):]
         key = item.upper()
-        if item == "all":
+        family = item.split(":")[0]
+        if family[:1] == "K" and family[1:].replace(".", "", 1).isdigit():
+            tail = item.split(":")[1] if ":" in item else plm.FAMILY_TAIL
+            specs += plm.family_specs(float(family[1:]), tail=tail)
+        elif key.startswith("K=") or item.startswith("patchy-"):
+            specs.append(f"{prefix}:{item}" if key.startswith("K=") else item)
+        elif item == "all":
             specs += [f"{prefix}:W1={w:g},DW={b:g}" for w in plm.WELLS for b in plm.BARRIERS]
         elif "," in item:
             specs.append(f"{prefix}:{key}")
@@ -284,7 +293,9 @@ def model_meta(model):
             "patch_model": model.get("patch_model"),
             "W1": model.get("W1"), "DW": model.get("DW"), "T_star": model["T_star"],
             "axis_minimum": model["axis_minimum"], "axis_maximum": model["axis_maximum"],
-            "bond_cutoff_A": bond_cutoff_a(model), "observables": model.get("observables", {})}
+            "bond_cutoff_A": bond_cutoff_a(model), "observables": model.get("observables", {}),
+            "tail": plm.model_tail(model), "family": model.get("family"), "K_target": model.get("K_target"),
+            "eps_b": model["patch"]["eps_b"], "u_h": model["patch"]["u_h"]}
 
 
 def steps_for(ps, dt):

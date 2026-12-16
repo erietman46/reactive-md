@@ -1,0 +1,47 @@
+{
+ "time": "2026-12-16T20:26:53",
+ "git_commit": "c2442ce001cda2c44851c24bae1ba7bf37301008",
+ "suites": {
+  "cargo_rattle": {
+   "command": "cargo test --release --lib rattle",
+   "returncode": 0,
+   "seconds": 1.9245834350585938,
+   "tail": [
+    "test rattle::potential::tests::smoothness_at_the_boundaries_and_the_cutoff_step ... ok",
+    "test rattle::potential::tests::energy_is_invariant_under_translation_rotation_and_relabeling ... ok",
+    "test rattle::potential::tests::forces_are_minus_the_gradient_everywhere ... ok",
+    "test rattle::potential::tests::the_complement_form_is_stable_near_full_alignment ... ok",
+    "test rattle::potential::tests::the_test_configurations_of_tasks_3_and_4 ... ok",
+    "test rattle::potential::tests::the_nonreactive_limit_is_plain_lj ... ok",
+    "test rattle::tests::a_free_monomer_rotates_rigidly_and_conserves_everything ... ok",
+    "test rattle::potential::tests::random_pairs_in_the_switch_match_finite_differences ... ok",
+    "test rattle::tests::neighbor_list_matches_all_pairs ... ok",
+    "test rattle::tests::order_n_msd_is_exact_for_ballistic_motion ... ok",
+    "test rattle::tests::an_isolated_cluster_conserves_momentum_and_angular_momentum ... ok",
+    "test rattle::tests::point_particles_are_a_conservative_lennard_jones_gas ... ok",
+    "test rattle::tests::shake_and_the_velocity_constraint_are_exact_with_unequal_masses ... ok",
+    "test rattle::tests::reversed_velocities_retrace_the_path ... ok",
+    "test rattle::tests::the_dimer_energy_error_is_second_order_and_the_bond_holds ... ok",
+    "test rattle::tests::site_and_molecular_pressure_differ_by_a_time_derivative ... ok",
+    "test rattle::tests::the_energy_current_is_the_rate_of_the_energy_moment ... ok",
+    "test rattle::tests::multitau_matches_the_direct_autocorrelation ... ok",
+    "test rattle::tests::two_monomer_monte_carlo_gives_the_exact_bonded_probability ... ok",
+    "test rattle::tests::langevin_gives_equipartition_and_the_constraints_hold ... ok",
+    "",
+    "test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 410 filtered out; finished in 1.80s",
+    "",
+    "    Finished `release` profile [optimized + debuginfo] target(s) in 0.07s",
+    "     Running unittests src/lib.rs (target/release/deps/mc-fa780408c73961d0)"
+   ]
+  },
+  "pytest": {
+   "command": "/usr/local/bin/python3 -m pytest -q pipeline/tests",
+   "returncode": 0,
+   "seconds": 20.358141899108887,
+   "tail": [
+    "............................                                             [100%]",
+    "28 passed in 20.12s"
+   ]
+  }
+ }
+}

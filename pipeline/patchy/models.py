@@ -26,14 +26,13 @@ Thermodynamic derivatives use fixed potential parameters (no refit with T).
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
 
-from .potential import Params, U0, Ub, g_switch, h_switch, dUb, TWO_SIXTH
+from .potential import Params, U0, Ub, g_switch, h_switch, dUb
 
 REF_BARRIER = 7.0
 R_MIN_SEARCH = (0.58, 0.64)

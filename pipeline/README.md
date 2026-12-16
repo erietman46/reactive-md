@@ -54,6 +54,9 @@ pipeline/
     figures.py                 figures 1–16 (+ CSV of every plotted number)
   stage1.py, stage2.py, stage3.py   the three independently executable stages
   gates/stage1.json, gates/stage2.json   the approval files written by the gates (version-controlled)
+  IMPLEMENTATION_REPORT.md the implementation status, local test and pilot results, open questions, costs
+  local_pilots/            reports, summaries and figures of the short local pilots (not results)
+  models/cost_estimate.csv per-state cost estimate (stage2.py estimate)
   slurm/env.sh, run_task.sh, build.sh   cluster environment, task runner, build
   reference/               the generator (HTML), its JS core and Fortran routine (cross-checks)
   tests/                   pytest suite
@@ -122,8 +125,10 @@ Defaults: families D = 2, 3, 4 (`--families 1 2 3 4 5 6` for all), barriers
 6.5, 7, 8, 9, densities 0.005–0.05, N = 1000 plus the finite-size series 256,
 512, 2000 on D3/ΔW = 7, 4 MC replicas of 2·10⁵ cycles; time steps 5e-5 … 5e-4,
 8 initial conditions per few-body scenario (odd ones aimed at the patch
-edge), fluid scenario from the densest MC state, 50 τ per few-body run and
-per fluid run. `prepare-timestep` needs the MC states (it leaves the fluid
+edge), fluid scenario from the densest MC state that `collect` marked
+homogeneous (`--fluid-rho` to choose), 50 τ per few-body run and 1000 τ
+per fluid run (shorter fluid slopes are dominated by the energy
+fluctuations: locally, 200 τ × 4 replicas could not decide Δt = 1e-4). `prepare-timestep` needs the MC states (it leaves the fluid
 scenario out otherwise). The gate writes approved/rejected (model, ρ)
 combinations with reasons, the common time step and the criteria used.
 
@@ -134,7 +139,11 @@ python3 pipeline/stage2.py bench
 ```
 
 ```bash
-python3 pipeline/stage2.py prepare --dt-check 0.5 2
+python3 pipeline/stage2.py estimate --families 1 2 3 4 5 6
+```
+
+```bash
+python3 pipeline/stage2.py prepare --dt-check 0.5 2 --tau-scale 15
 ```
 
 ```bash
@@ -149,7 +158,11 @@ python3 pipeline/stage2.py collect
 python3 pipeline/stage2.py gate --write
 ```
 
-`prepare` refuses to run without a Stage-1 gate that is `ready_for_stage2`
+`estimate` is the a-priori cost of the whole matrix (before any pilot):
+database estimates of τ_chem (with an *assumed* transmission coefficient),
+the GK error scaling measured in the LJ benchmark and the slow chemical tail
+of the bulk viscosity; it writes `models/cost_estimate.csv`. The gate
+replaces it with pilot-based numbers. `prepare` refuses to run without a Stage-1 gate that is `ready_for_stage2`
 (`--allow-ungated` exists for local tests and is recorded in each run's
 provenance). Pilots start from independent Stage-1 MC states (equilibrium
 composition), Langevin preparation (γ = 1, 20 τ), unthermostatted NVE
@@ -158,6 +171,18 @@ classifies each state (resolved / marginal / rare-events / unresolved) and
 writes the production matrix with durations and core-hours; it is written
 with `"reviewed": false` — set it to true after reviewing the costs and the
 pilot convergence. Finite-size pilots: `--N 256 512 1000 2000`.
+
+Two kinds of committed bond. The pilots showed that most committed
+formations at ρ = 0.01 are collision complexes that break again within a few
+τ (a two-body encounter cannot keep the energy it gains in the well); only
+some become stable dimers that live ≫ the collision time. `collect`
+therefore reports (i) the rates of every committed event — these measure the
+barrier-crossing flux and are compared with TST — and (ii) lag-filtered
+rates k_f(L), k_b(L) of bonds that survive at least L, with the plateau lag
+chosen by a nested Poisson test (no excess dissociations at ages ≥ L).
+τ_chem, the resolution class, the gate and Stage 3 use (ii); the database
+τ estimates use (i)-type TST rates and underestimate τ_chem (by 15× for
+D3/ΔW = 7 at ρ = 0.01). Fig. 5b shows k(L).
 
 ## Stage 3 — production and transport
 

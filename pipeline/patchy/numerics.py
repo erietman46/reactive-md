@@ -6,8 +6,11 @@ file, so a decision can always be traced to the numbers):
 * no SHAKE failure or non-finite step in any run at that time step;
 * few-body runs: largest |E - E0| below `fewbody_max_de` (k_B T), drift times
   duration below `fewbody_drift`;
-* fluid runs: energy drift per particle below `fluid_drift_per_particle`
-  (k_B T per unit time), RMS fluctuation per particle below
+* fluid runs: systematic energy drift per particle below
+  `fluid_drift_per_particle` (k_B T per unit time). The statistic is
+  |mean| + 2 SE of the signed drifts of the replicas: a single short run's
+  slope is dominated by the energy fluctuations (its noise falls as
+  duration^-3/2), a systematic drift has one sign. RMS fluctuation per particle below
   `fluid_rms_per_particle`, mean temperature within `fluid_temperature_rel`
   of the reference (smallest) time step;
 * constraint errors below `constraint`;
@@ -63,6 +66,8 @@ def analyse(scan: dict, criteria=None) -> dict:
             drift = max(abs(r["drift"]) for r in rs)
             drift_pp = max(abs(r["drift"]) / r["n"] for r in rs)
             rms_pp = max(r["rms"] / r["n"] for r in rs)
+            sd = np.array([r["drift"] / r["n"] for r in rs], float)
+            drift_sys = (abs(sd.mean()) + 2 * sd.std(ddof=1) / math.sqrt(len(sd))) if len(sd) > 1 else abs(sd[0])
             cons = max(max(r["constraint"]) for r in rs)
             form = sum(r["formations"] for r in rs)
             diss = sum(r["dissociations"] for r in rs)
@@ -73,6 +78,7 @@ def analyse(scan: dict, criteria=None) -> dict:
             T = float(np.mean([r["mean_t"] for r in rs]))
             T0 = float(np.mean([r["mean_t"] for r in rr])) if rr else T
             s = {"runs": len(rs), "max_abs_de": maxde, "max_drift": drift, "drift_per_particle": drift_pp,
+                 "drift_per_particle_mean": float(sd.mean()), "drift_per_particle_systematic": float(drift_sys),
                  "rms_per_particle": rms_pp, "constraint": cons, "formations": form, "dissociations": diss,
                  "formations_ref": form0, "dissociations_ref": diss0, "z_formations": z_f,
                  "z_dissociations": z_d, "mean_T": T, "mean_T_ref": T0, "failed": fails,
@@ -82,8 +88,8 @@ def analyse(scan: dict, criteria=None) -> dict:
             if fails:
                 reasons.append(f"{sc}: {len(fails)} failed runs")
             if sc == "fluid":
-                if drift_pp > c["fluid_drift_per_particle"]:
-                    reasons.append(f"fluid: drift/particle {drift_pp:.2e}")
+                if drift_sys > c["fluid_drift_per_particle"]:
+                    reasons.append(f"fluid: drift/particle |mean|+2SE {drift_sys:.2e} (mean {sd.mean():.2e})")
                 if rms_pp > c["fluid_rms_per_particle"]:
                     reasons.append(f"fluid: rms/particle {rms_pp:.2e}")
                 if abs(T / T0 - 1) > c["fluid_temperature_rel"]:

@@ -137,3 +137,53 @@ def test_stage1_gate_rejects_bad_states():
     assert g["rejected"][0]["rho"] == 0.05
     assert any("inhomogeneous" in r for r in g["rejected"][0]["reasons"])
     assert g["dt"] == 1e-4
+
+
+def test_timestep_fluid_is_the_densest_homogeneous_state(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("stage1", os.path.join(io.PIPELINE, "stage1.py"))
+    s1 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(s1)
+    monkeypatch.setattr(wf, "ROOT", str(tmp_path))
+    for rho in (0.01, 0.05):
+        d = tmp_path / "stage1" / "mc" / wf.mc_id("D3_dW7", rho, 1000, 0)
+        d.mkdir(parents=True)
+        (d / "state.json").write_text("{}")
+    eq = [{"model": "D3_dW7", "rho": 0.01, "N": 1000, "homogeneous": True},
+          {"model": "D3_dW7", "rho": 0.05, "N": 1000, "homogeneous": True},
+          {"model": "D3_dW7", "rho": 0.05, "N": 1000, "homogeneous": False}]
+    (tmp_path / "stage1" / "summary.json").write_text(json.dumps({"equilibrium": eq}))
+    assert s1.main(["prepare-timestep", "--families", "3", "--barriers", "7", "--campaign", "t"]) == 0
+    scan = json.loads((tmp_path / "stage1" / "timestep" / "D3_dW7" / "scan.json").read_text())
+    assert "rho0.01_" in scan["fluid_state"] and "fluid" in scan["scenarios"]
+
+
+def test_lag_filtered_rates_separate_complexes_from_stable_bonds():
+    """Synthetic event list: per unit time a fraction of formations are
+    complexes that break within ~0.3 tau, the rest are stable bonds with
+    rate k_b. The plateau of k_b(L) must recover k_b, and k_f(L) the stable
+    formation rate."""
+    from patchy import kinetics as kin
+    rng = np.random.default_rng(3)
+    V, N, T, t0 = 1e5, 1000, 20000.0, 0.0
+    kb_true, nf_rate, p_stable = 2e-3, 0.2, 0.2
+    t_f = np.sort(rng.uniform(t0, T, rng.poisson(nf_rate * T)))
+    stable = rng.random(len(t_f)) < p_stable
+    life = np.where(stable, rng.exponential(1 / kb_true, len(t_f)), rng.exponential(0.3, len(t_f)))
+    t_end = t_f + life
+    done = t_end <= T
+    ev = {"t": np.concatenate([t_end[done], np.full((~done).sum(), T)]),
+          "kind": np.concatenate([-np.ones(done.sum()), np.zeros((~done).sum())]),
+          "lifetime": np.concatenate([life[done], T - t_f[~done]]),
+          "left_censored": np.zeros(len(t_f))}
+    m = np.ones(len(ev["t"]), bool)
+    t = np.linspace(t0, T, 2001)
+    nm = np.full_like(t, N - 2 * 20.0)  # constant monomer count: P = (N_M (N_M - 1)) T
+    c = kin.stable_counts(ev, m, t0, T, t, nm, V)
+    s = kin.stable_from_counts(c, rho_M=nm[0] / V)
+    assert s["plateau_lag"] is not None and s["plateau_lag"] >= 2.0
+    assert abs(s["kb"] / kb_true - 1) < 3 * s["kb_rel"]
+    kf_stable_true = V * nf_rate * p_stable / (nm[0] * (nm[0] - 1))
+    assert abs(s["kf"] / kf_stable_true - 1) < 3 * s["kf_rel"] + 0.05
+    assert s["rows"][0]["kb"] > 3 * kb_true  # all events: dominated by the complexes (expected ~5x)
+    assert 0.1 < s["stabilised_fraction"] < 0.3

@@ -33,7 +33,7 @@ import os
 
 import numpy as np
 
-from .stats import replica_ci, t95, acf_fft
+from .stats import replica_ci
 
 
 def _pair_index(res, name):

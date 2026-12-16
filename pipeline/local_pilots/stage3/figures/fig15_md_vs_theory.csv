@@ -1,0 +1,4 @@
+key,model,D,dW,rho,N,dt_value,coef,value,ci95,converged,t_cut,duration,replicas,tau_chem,theory,baseline,f_units,tau_chem_over_tau_coll,conv
+LJ_point_rho0.01_N1000_dt0.005_ljpoint,LJ_point,1,nan,0.01,1000,0.005,eta,0.11770337993465564,0.015475389346146088,True,46.08,20000.0,4,nan,0.11155603515848203,0.11155603515848203,,nan,
+LJ_point_rho0.01_N1000_dt0.005_ljpoint,LJ_point,1,nan,0.01,1000,0.005,lambda,0.4508113474800156,0.05933630394735917,True,71.68,20000.0,4,nan,0.4183352935905918,0.4183352935905918,,nan,
+LJ_point_rho0.01_N1000_dt0.005_ljpoint,LJ_point,1,nan,0.01,1000,0.005,D,14.562253017060637,0.8364241800928753,True,,20000.0,4,nan,14.829391340063113,14.829391340063113,,nan,

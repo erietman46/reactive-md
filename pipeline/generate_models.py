@@ -34,7 +34,6 @@ from concurrent.futures import ProcessPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from patchy.potential import Params  # noqa: E402
 from patchy import models as M  # noqa: E402
 from patchy import theory as TH  # noqa: E402
 

@@ -211,7 +211,11 @@ def state_transport(dirs, db):
             out["kinetics"] = {kk: k[kk] for kk in ["kf", "kb", "tau_chem", "K_kin", "K_eq_rt"]}
             out["kinetics"]["formations"] = k["formations"]
             out["kinetics"]["dissociations"] = k["dissociations"]
-            tau_chem = k["tau_chem"]["mean"]
+            st = k.get("stable") or {}
+            out["kinetics"]["stable"] = {kk: st.get(kk) for kk in ["plateau_lag", "kf", "kb", "nf", "nd", "tau_chem",
+                                                                   "K_kin", "K_eq", "stabilised_fraction"]}
+            # the composition relaxes with the stable bonds; the ACF value is the fallback
+            tau_chem = st.get("tau_chem") or k["tau_chem"]["mean"]
         except Exception as e:
             out["kinetics_error"] = repr(e)
     for coef, kind, form in [("eta", "shear", "mol"), ("eta_site", "shear", "site"), ("eta_V", "bulk", "mol"),
@@ -299,7 +303,13 @@ def theory_for(state, db):
     if m is None:
         return {}
     k = state.get("kinetics")
-    kk = {"kf": k["kf"]["mean"]} if k and k["kf"]["mean"] == k["kf"]["mean"] else None
+    kk = None
+    if k:
+        kf_st = (k.get("stable") or {}).get("kf")
+        if kf_st is not None and kf_st == kf_st:
+            kk = {"kf": kf_st}  # stable-bond rate: the one that relaxes the composition
+        elif k["kf"]["mean"] == k["kf"]["mean"]:
+            kk = {"kf": k["kf"]["mean"]}
     t = theory.reactive_transport_theory(m, state["rho"], kk)
     ce = t["chapman_enskog_monomer"]
     return {"eta": ce["eta0"], "lambda": ce["lambda_trans"] + ce["lambda_rot_eucken"] + t["lambda_reactive_equilibrium"],
@@ -374,7 +384,9 @@ def transport_rows(states, db):
         except KeyError:
             D, dW = 0, float("nan")
         k = st.get("kinetics", {})
-        tau = k.get("tau_chem", {}).get("mean", float("nan")) if k else float("nan")
+        tau = float("nan")
+        if k:
+            tau = (k.get("stable") or {}).get("tau_chem") or k.get("tau_chem", {}).get("mean", float("nan"))
         th = st["theory"]
         st_db = None
         if D:

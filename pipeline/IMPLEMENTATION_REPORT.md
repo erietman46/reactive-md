@@ -1,0 +1,380 @@
+# Implementation report — reactive patchy-gas transport pipeline
+
+Status at commit time (December 2026). This report separates three things
+strictly: (A) code that is implemented, (B) tests and calculations that were
+actually run and passed in the development container (4 cores, no cluster),
+(C) everything that requires Snellius and has **not** been run. No production
+result exists yet; every number quoted under (B) is a local test or a short
+pilot, labelled as such. The physical model was not modified: the potential,
+the switching function, the cutoff convention and the model database are
+those of the generator and of Tasks 3/4, cross-checked against the generator's
+own JavaScript and Fortran code.
+
+## 1. What is implemented
+
+| Requirement (request section) | Implementation |
+|---|---|
+| Exact single-bond double-well patchy LJ, complement form H1 + G1H2, quintic switch 24–30°, C² double well, LJ truncated-shifted at 2.5 | `src/rattle/potential.rs` (+ unit tests), numpy reference `pipeline/patchy/potential.py`, model generator port `pipeline/patchy/models.py`, `pipeline/generate_models.py` |
+| Rigid two-site monomers with RATTLE, m_A = m_B = m/2 | `src/rattle/integrator.rs`: velocity Verlet + RATTLE (exact quadratic SHAKE root, velocity projection), OBABO Langevin for preparation only; point-particle mode (m_B = 0) for the monatomic benchmark |
+| Constant-K families D = 1…6 × ΔW = 6.5, 7, 8, 9 | `pipeline/models/database.json` (24 valid models, K reproduced to < 1e-11; residual differences D_act, ΔW_diss, r_t, ΔU_rxn, B2 recorded per model) |
+| Stage 1: PMF, MC equilibrium with finite-N estimator, unit vs particle fractions, trimer bounds, homogeneity, bond-definition sensitivity, time-step scan over six scenarios incl. patch-edge encounters | `src/rattle/mc.rs` (Metropolis + AVBMC), `src/rattle/timestep.rs`, `pipeline/patchy/equilibrium.py`, `pipeline/patchy/numerics.py`, `pipeline/stage1.py` (verify / prepare-mc / prepare-timestep / status / collect / gate) |
+| Stage 2: MC-initialised pilots, constrained velocities, zero momentum, Langevin prep → NVE, committed-state kinetics with censoring, convention dρ_D/dt = k_f ρ_M² − k_b ρ_D, 1/τ_chem = k_b + 4 k_f ρ_M, TST audit on the A-site coordinate, feasibility, classification | `src/rattle/kinetics.rs`, `pipeline/patchy/kinetics.py`, `pipeline/stage2.py` (bench / estimate / prepare / status / collect / gate) |
+| Stage 3: derived currents, GK + Einstein–Helfand for λ, η, η_V, D from MSD and VACF, validation and UQ | `src/rattle/observables.rs`, `correlate.rs`, `run.rs` (running integrals of all 30 current channels for Helfand), `pipeline/patchy/transport.py`, `pipeline/patchy/collision.py`, `pipeline/stage3.py`, derivation in `docs/rattle-transport.md` |
+| Snellius workflow: independent stages, SLURM arrays, gates, deterministic ids/seeds, checkpoint/restart without duplication, failed-job detection, provenance | `pipeline/patchy/workflow.py`, `pipeline/slurm/{env.sh,run_task.sh,build.sh}`, gate files in `pipeline/gates/` |
+| Figures 1–16 with uncertainties + machine-readable data | `pipeline/patchy/figures.py` (every figure also written as CSV) |
+
+Design decisions worth knowing:
+
+* **Bulk viscosity**: NVE, only the mean is subtracted; no projection of the
+  chemical composition is applied (as requested). The frequency-dependent
+  η_V(ω) is computed from the same ACF (`transport.bulk_viscosity_omega`).
+* **Heat current**: the total energy current J of the one-component system
+  (zero total momentum enforced at the start of every NVE stage) — no
+  enthalpy subtraction is needed or applied. The A-site-localised current
+  J_A is a second, equivalent definition used as a consistency check.
+* **Site vs molecular pressure tensor**: both are accumulated; their scalar
+  parts are identical, the off-diagonal parts differ by dΘ/dt (derivation in
+  `docs/rattle-transport.md`) and therefore give the same GK integral; the
+  code reports both.
+* **Window selection**: the GK cut t_c is the first lag where the ACF is
+  within 2.5 SE of zero and the running integral is flat within 2 SE over
+  [t_c, 3 t_c]; otherwise the coefficient is reported as *unresolved* and
+  not given a value. A t^{-3/2} tail estimate is reported separately.
+* **Kinetics: collision complexes vs stable dimers** (added after the
+  Stage-2 pilots, §3.4): rates are reported for every committed event (the
+  barrier-crossing flux, compared with TST) and for bonds surviving a lag L
+  (plateau chosen by a nested Poisson test). τ_chem, the classes and the
+  production planning use the stable-bond rates.
+
+## 2. Tests that passed locally
+
+Commands (from the repository root):
+
+```bash
+cargo test --release --lib rattle
+```
+
+```bash
+python3 -m pytest -q pipeline/tests
+```
+
+| Suite | Result | What it checks |
+|---|---|---|
+| `cargo test --release --lib rattle` | **21 passed** | forces = −∇U everywhere and in the switch region (finite differences), translation/rotation/relabelling invariance, smoothness at the switch boundaries and the cutoff step, nonreactive limit = plain LJ, stability of the complement form near full alignment, refusal of bad parameters; free rigid rotor, second-order energy error of a bonded dimer, momentum and angular momentum of an isolated cluster, time reversibility, exact SHAKE/velocity constraints with unequal masses, Langevin equipartition, energy current = d/dt of the energy moment, site vs molecular pressure differ by a time derivative, multiple-tau correlator vs direct ACF, order-n MSD, neighbour list vs all pairs, two-monomer MC vs the exact bonded probability, point-particle LJ gas |
+| `pipeline/tests/test_potential.py` | **5 passed** | numpy vs Rust `pair` (1e-10), vs the generator's JavaScript core (1e-12), vs the generator's Fortran `patchforce.f` (1e-9, gfortran), Task 3/4 reference values, finite-difference forces on 300 random configurations |
+| `pipeline/tests/test_models_theory.py` | **11 passed** | database validity and constant K, the plan's K values, reproduction of D3/ΔW = 8, composition identities, finite-N estimator, relaxation and bulk moduli, AR(1) blocking, Kaplan–Meier/Poisson bounds, Neufeld Ω fits, hard-sphere limit of the collision integrals, Eucken relation |
+| `pipeline/tests/test_analysis.py` | **10 passed** | GK window selection on a known exponential, unresolved detection, Helfand of an OU process vs its GK integral, monotone time-step selection, deterministic ids/seeds, refusal to overwrite run inputs, task states and resubmission lists, Stage-1 gate rejections, fluid-state selection for the time-step scan, lag-filtered rates on synthetic complex + stable-bond events |
+| `pipeline/tests/test_engine_integration.py` | **2 passed** | SIGTERM → checkpoint → restart gives bit-identical series, state and correlators; NVE zero momentum, energy conservation, stored Helfand moments consistent with the currents |
+
+The full-crate `cargo test --release` (also the pre-push hook) passed:
+427 + 56 + 1 tests, 0 failures; the 6 ignored tests are slow or
+file-writing tests of the existing crate, unchanged by this work.
+
+## 3. Local pilots (short, NOT production; for code-path validation only)
+
+### 3.1 Monatomic LJ benchmark (Stage-3 validation group, run locally)
+
+Point particles, same truncated-shifted cutoff 2.5, ρ = 0.01, T = 1, N = 1000,
+4 replicas × 20 000 τ, Δt = 0.005. Reference: Chapman–Enskog second
+approximation of the *truncated-shifted* potential computed by direct
+classical scattering (`collision.py`; full-LJ Ω(2,2)* = 1.5929 vs Neufeld
+1.5931 as a check).
+
+| coefficient | MD (95 % CI, 4 replicas) | dilute-gas reference | GK vs Helfand |
+|---|---|---|---|
+| η | 0.1177 ± 0.015 | 0.1116 | −0.5 % |
+| λ | 0.451 ± 0.059 | 0.418 | −1.0 % |
+| η_V | 3.8e-4 ± 0.7e-4 | 0 in the dilute limit | +1.3 % |
+| D | 14.56 ± 0.84 (MSD), 14.73 ± 0.70 (VACF) | 14.83 | — |
+
+All four agree with the reference within their 95 % intervals; the residual
+total momentum was 8e-12. This benchmark exposed and fixed two bugs
+(residual Langevin momentum in NVE; a factor 2 in the λ reference). The
+nonzero η_V is expected at finite density (second virial-order effects) and
+is small (0.3 % of η); it has not been compared with an Enskog-type estimate.
+
+### 3.2 Stage-1 MC (D3/ΔW = 7 and 9, ρ = 0.01 and 0.05, N = 1000, 2 replicas, 2·10⁴ cycles)
+
+| state | K_comb/K − 1 | trimer bound per unit | S(k_min)/(1+f) | homogeneous |
+|---|---|---|---|---|
+| ρ = 0.01 (4 runs) | −3 % … +4 % (within 1–2 SE) | 1–2·10⁻⁴ | 1.06–1.13 | yes |
+| ρ = 0.05 (4 runs) | +8 % … +22 % | 4–7·10⁻⁴ | 1.8–2.65 | 3 of 4 no |
+
+At ρ = 0.05 the potential energy was still drifting and the low-k structure
+factor is 2–2.7× the ideal value: the state clusters at T* = 1. These runs
+are far too short for the gate (n_eff ≈ 20 < 200); they only show that the
+gate logic flags the problem. See §6.
+
+### 3.3 Time-step scan (D3/ΔW = 7 and 9)
+
+Few-body scenarios (8 initial conditions, odd ones aimed at the patch edge,
+50 τ each): max |ΔE| ≤ 0.0024 at Δt = 5e-5, 0.006–0.011 at 1e-4,
+0.015–0.06 at 2e-4 (fails the 0.02 k_BT criterion), 0.07–0.15 at 3e-4,
+0.2–1.0 at 5e-4. There was no SHAKE failure at any Δt, and no isolated dimer
+or dimer pair broke artificially at any Δt. Fluid scenario (ρ = 0.01 MC state):
+see the table below.
+
+Fluid scenario: 4 replicas × 200 τ from the ρ = 0.01 MC state, N = 1000.
+"Systematic" is |mean| + 2 SE of the signed per-replica drifts (criterion
+2e-7 k_BT per particle per τ); the temperature criterion is 0.5 % and the
+event counts must agree with the smallest Δt within 2 Poisson σ.
+
+| Δt | D3/ΔW = 7: drift mean / systematic | rms/particle | D3/ΔW = 9: drift mean / systematic | rms/particle | verdict |
+|---|---|---|---|---|---|
+| 5e-5 | −1.1e-8 / 2.6e-8 | 1.6e-6 | −0.8e-8 / 1.4e-8 | 1.0e-6 | pass (both) |
+| 1e-4 | −7.3e-8 / **2.8e-7** | 2.3e-5 | +2.6e-8 / 1.2e-7 | 1.1e-5 | ΔW = 7 fails on the statistical bound only |
+| 2e-4 | +4.5e-7 / 9.0e-7 | 8.0e-5 | −3.6e-7 / 1.3e-6 | 9.5e-5 | fail (also few-body max ΔE 0.03–0.06) |
+| 3e-4 | −0.7e-7 / 3.4e-6 | 3.0e-4 | +1.4e-6 / 3.3e-6 | 2.8e-4 | fail |
+| 5e-4 | +3.1e-6 / 2.1e-5 | 1.8e-3 | +1.9e-5 / 3.8e-5 | 2.8e-3 | fail |
+
+No Δt changed the temperature by more than 0.3 % or the event counts
+beyond 2σ. The Stage-1 gate logic therefore selects **Δt = 5e-5** as the
+common time step from this local evidence. The signed mean drift at 1e-4 is
+consistent with zero, and the 1500 τ NVE pilots at Δt = 1e-4 drifted by
+only 2.5e-8 and 7e-8 per particle per τ. Deciding 1e-4 needs longer fluid
+runs; the default is now 1000 τ per fluid replica, which is about
+2 core-hours per model on the cluster. (An earlier 50 τ scan was
+fluctuation-dominated and was replaced.)
+
+### 3.4 Stage-2 kinetics pilots (D3/ΔW = 7 and 9, ρ = 0.01, N = 1000, 2 replicas × 1500 τ production, Δt = 1e-4)
+
+Every committed event (pooled, Poisson 95 %):
+
+| model | k_f | k_b | k_f / k_f,TST | K_kin / K_eq | events f/d |
+|---|---|---|---|---|---|
+| D3/ΔW = 7 | 0.00644 ± 0.00095 | 0.00237 ± 0.00036 | 1.06 | 1.03 | 175/171 |
+| D3/ΔW = 9 | 0.00040 ± 0.00024 | 0.00021 ± 0.00011 | 0.48 | 0.81 | 11/13 |
+
+The crossing flux at ΔW = 7 agrees with TST on the A-site coordinate
+within 6 %, and K_kin = k_f/k_b reproduces the equilibrium K. **But** the
+lifetimes of the bonds formed during the run are bimodal: at ΔW = 7, of the
+175 bonds formed during production 87 broke within 0.5 τ and 149 within 5 τ
+(collision complexes),
+whereas the bonds present at the start of production mostly survived the
+whole 1500 τ. Lag-filtered rates (bonds surviving ≥ L) reach a plateau at
+L = 20 τ:
+
+| model | plateau lag | k_f (rel. err.) | k_b (rel. err.) | stabilised fraction | K_kin/K_eq | τ_chem | events f/d | class |
+|---|---|---|---|---|---|---|---|---|
+| D3/ΔW = 7 | 20 τ | 6.3e-4 (0.24) | 2.0e-4 (0.27) | 0.10 | 1.23 (±0.36) | ≈ 4.5·10³ τ | 17/14 | marginal |
+| D3/ΔW = 9 | none | — | — | — | — | ≳ 10⁴ τ | 2 stable dissociations, 0 stable formations | rare-events |
+
+Consequences: (i) the composition relaxes ~15× slower than the database
+estimate (TST rates count complexes); (ii) the pilots were far too short
+(run/τ_chem = 0.3), so no state passes the Stage-2 gate — as it should; (iii)
+the barrier controls the crossing flux as TST predicts, but whether a
+crossing becomes a dimer depends on energy removal (rotation or a third
+body), which is a separate mechanism (§6). Energy drift in these pilots:
+2.5e-8 and 7e-8 k_BT per particle per τ.
+
+### 3.5 Computational benchmark
+
+`stage2.py bench` (this container, measured while two other runs shared
+the 4 cores, so pessimistic): N = 1000 at ρ = 0.01: 3.3e-5 s/step
+(5.7e-5 with every-step current sampling); the pilots ran at 4.1e-5 s/step
+with production sampling. Scaling is ~linear in N from 256 to 4000.
+
+## 4. What requires the cluster (not run)
+
+* Stage 1 at full statistics: 2·10⁵ MC cycles × 4 replicas for D = 2, 3, 4 ×
+  4 barriers × 4 densities, the finite-size series (256, 512, 1000, 2000) and
+  the gate (n_eff ≥ 200, |K/K_db − 1| ≤ 5 %, trimer bound ≤ 10⁻³, homogeneity).
+* Time-step scans for every model (only D3/ΔW = 7, 9 were run locally).
+* Stage-2 pilots long enough to resolve τ_chem (≥ 20 τ_chem ≈ 10⁵ τ at
+  ΔW = 7, more at higher barriers), finite-size pilots, the Δt check of the
+  rates (`--dt-check 0.5 2`).
+* The nonreactive two-site benchmark and the reactive sampling/Δt checks of
+  the Stage-3 validation group.
+* All Stage-3 production, the replica/multi-tau/bootstrap UQ on production
+  data, isotropy, finite-size and long-time-tail analyses, figures 8–16 with
+  real data and the theory comparison.
+* Snellius specifics (partition and module names, account, scratch policy)
+  were not verified on Snellius.
+
+## 5. Exact execution commands
+
+From the repository root, on a Snellius login node (after editing
+`PATCHY_MODULES`/account in `pipeline/slurm/env.sh` if needed):
+
+```bash
+pipeline/slurm/build.sh
+```
+
+```bash
+python3 pipeline/stage1.py verify
+```
+
+Stage 1:
+
+```bash
+python3 pipeline/stage1.py prepare-mc
+```
+
+```bash
+sbatch $PATCHY_RUNS/stage1/tasks/mc.sbatch
+```
+
+```bash
+python3 pipeline/stage1.py collect
+```
+
+```bash
+python3 pipeline/stage1.py prepare-timestep
+```
+
+```bash
+sbatch $PATCHY_RUNS/stage1/tasks/timestep.sbatch
+```
+
+```bash
+python3 pipeline/stage1.py status --resubmit
+```
+
+```bash
+python3 pipeline/stage1.py collect
+```
+
+```bash
+python3 pipeline/stage1.py gate --write
+```
+
+Stage 2:
+
+```bash
+python3 pipeline/stage2.py bench
+```
+
+```bash
+python3 pipeline/stage2.py estimate --families 2 3 4 --tau-scale 15
+```
+
+```bash
+python3 pipeline/stage2.py prepare --dt-check 0.5 2 --tau-scale 15
+```
+
+```bash
+sbatch $PATCHY_RUNS/stage2/tasks/pilot.sbatch
+```
+
+```bash
+python3 pipeline/stage2.py status --resubmit
+```
+
+```bash
+python3 pipeline/stage2.py collect
+```
+
+```bash
+python3 pipeline/stage2.py gate --write
+```
+
+Review `pipeline/gates/stage2.json` and set `"reviewed": true`. Then Stage 3:
+
+```bash
+python3 pipeline/stage3.py reference
+```
+
+```bash
+python3 pipeline/stage3.py prepare-validation --reactive D3_dW7:0.01
+```
+
+```bash
+sbatch $PATCHY_RUNS/stage3/tasks/validation.sbatch
+```
+
+```bash
+python3 pipeline/stage3.py collect --group validation
+```
+
+```bash
+python3 pipeline/stage3.py prepare-production
+```
+
+```bash
+sbatch $PATCHY_RUNS/stage3/tasks/production.sbatch
+```
+
+```bash
+python3 pipeline/stage3.py status --resubmit
+```
+
+```bash
+python3 pipeline/stage3.py collect --group production
+```
+
+Every `sbatch` script can be resubmitted unchanged: completed runs return
+immediately, interrupted runs continue bit-for-bit from their checkpoint.
+
+## 6. Outstanding scientific questions
+
+1. **Stabilisation vs barrier crossing.** The pilots show that the barrier
+   sets the crossing flux (TST holds within 6 % at ΔW = 7), but only ~10 %
+   of crossings become stable dimers at ρ = 0.01. If stabilisation needs a
+   third body, the stable k_f and k_b grow with ρ (fall-off kinetics) while K
+   stays fixed, and τ_chem ∝ 1/ρ. That changes the interpretation "the
+   barrier controls the chemistry": it controls the attempt flux, and energy
+   transfer controls the fraction that sticks. Needed: pilots at 2–3
+   densities per model to measure k(ρ). An energy-based definition of a
+   stable dimer (pair energy below 0 after the crossing) would be a sharper
+   alternative to the lag filter; the engine does not yet record pair
+   energies at events.
+2. **ρ = 0.05 at T* = 1** clusters in the local MC (S(k_min) 2–2.7× ideal,
+   K 8–22 % high). T* = 1 is below the critical temperature of the
+   truncated-shifted LJ fluid (≈ 1.08 for r_c = 2.5 in the literature —
+   quoted from memory, to be checked) and dimerisation adds attraction.
+   Long, larger-N MC will decide whether ρ = 0.05 is excluded.
+3. **Time step**: Δt = 5e-5 passes everywhere; Δt = 1e-4 is undecided
+   (§3.3) and halves the cost if it passes the 1000 τ cluster scans. Independently
+   of Δt, a drift of 2e-7 per particle per τ would heat a 10⁶ τ production by
+   ~8 %. The Stage-2 gate now converts the pilots' measured drift into the
+   temperature change over each planned production and warns above 0.5 %;
+   long productions may have to be split into NVE segments with a rescale
+   in between (not automated yet).
+4. **Bulk viscosity cost**: a slow chemical tail with relaxation time τ
+   needs T·replicas ≈ 6 τ/ε² for a relative error ε. With τ_chem ≈ 4.5·10³ τ
+   (ΔW = 7) and ε = 5 %, that is ~10⁷ τ in total per state; ΔW = 9 is ~10×
+   worse. The zero-frequency η_V at high barriers is likely unreachable by
+   GK at acceptable cost; η_V(ω) above 1/τ_chem plus the measured τ_chem and
+   relaxation strength (Mandelstam–Leontovich) is the feasible
+   alternative. This decision belongs to the Stage-2 review.
+5. **Which λ is compared with theory**: the code reports λ from the total
+   energy current at k = 0. Whether that equals frozen + Butler–Brokaw
+   (equilibrium-chemistry) conductivity, and on which time scale the
+   reactive part appears in the ACF, has to be settled before the
+   theory comparison. The reactive dilute-gas theory "supplied with the
+   research project" was not available here; `theory.reactive_transport_theory`
+   is a clearly labelled baseline (Chapman–Enskog monomer + Eucken + Butler–Brokaw
+   + Mandelstam–Leontovich), to be replaced or extended by that theory.
+6. **TST at ΔW = 9**: k_f/k_f,TST = 0.48 from only 11 events; needs the
+   longer pilots.
+7. **Fortran cross-check**: the generator listing lacks the `Sstep`
+   function; a driver implementing it from the HTML was used for the
+   Fortran comparison (agreement 1e-9).
+
+## 7. Estimated computational requirements
+
+From `stage2.py estimate` with the measured per-step cost (container
+timings; Snellius `rome` cores are expected to be comparable or faster —
+re-run `bench` there), N = 1000, 5 replicas, Δt = 1e-4 (rows at 5e-5 —
+the step the local Stage-1 evidence selects — cost twice as much), families D = 2, 3, 4
+× 4 barriers × 4 densities (48 states). Production length is the largest of
+50 τ_chem, the GK statistics measured in the LJ benchmark, and the
+chemical-tail term of η_V:
+
+| scenario | total core-hours |
+|---|---|
+| database τ_chem (TST, assumed κ), ε = 5 % | 1.5·10³ (D2) + 2.6·10³ (D3) + 3.8·10³ (D4) ≈ 8·10³ |
+| τ_chem × 15 (pilot-measured at D3/ΔW = 7), ε = 5 % | ≈ 1.2·10⁵ |
+| τ_chem × 15, ε = 10 % | ≈ 3·10⁴ |
+| τ_chem × 15, ε = 5 %, Δt = 5e-5 | ≈ 2.4·10⁵ |
+| all six families, database τ, ε = 5 % | ≈ 2.2·10⁴ |
+
+Single states (τ × 15, ε = 10 %): D3/ΔW = 7, ρ = 0.01: T ≈ 5·10⁵ τ, ~45
+core-hours per replica, ~4 GB per replica; D3/ΔW = 9, ρ = 0.01: T ≈ 4·10⁶ τ,
+~320 core-hours and ~28 GB per replica. Stage 1 (MC + scans) is
+≈ 10²–10³ core-hours; Stage-2 pilots that resolve τ_chem are ≈ 10 core-hours
+per replica at ΔW = 7 and ≈ 10² at ΔW = 9. The η_V chemical term dominates
+the high-barrier states (question 4); dropping the ε = 5 % requirement for
+the zero-frequency η_V alone removes most of the cost.
+`models/cost_estimate.csv` holds the per-state numbers of the τ × 15,
+ε = 5 % scenario.

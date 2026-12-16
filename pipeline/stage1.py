@@ -112,13 +112,31 @@ def cmd_prepare_timestep(a):
     models = select_models(db, a.families, a.barriers)
     tasks = []
     for m in models:
-        # the fluid: the densest MC state of this model at N = a.n (replica 0)
+        # the fluid: an equilibrated MC state of this model at N = a.n
+        # (replica 0): --fluid-rho if given, else the densest state that the
+        # collected Stage-1 summary marks homogeneous (a condensing state is
+        # not the fluid the production runs simulate), else the densest one
         fluid = None
-        for rho in sorted(a.densities, reverse=True):
+        homogeneous = {}
+        sp = sdir("summary.json")
+        if os.path.exists(sp):
+            for e in io.read_json(sp).get("equilibrium", []):
+                key = (e["model"], e["rho"], e["N"])
+                homogeneous[key] = homogeneous.get(key, True) and bool(e.get("homogeneous", False))
+        rhos = [a.fluid_rho] if a.fluid_rho else sorted(a.densities, reverse=True)
+        candidates = []
+        for rho in rhos:
             cand = sdir("mc", wf.mc_id(m["id"], rho, a.n, 0), "state.json")
             if os.path.exists(cand):
+                candidates.append((rho, cand))
+        for rho, cand in candidates:
+            if a.fluid_rho or homogeneous.get((m["id"], rho, a.n), False):
                 fluid = cand
                 break
+        if fluid is None and candidates:
+            fluid = candidates[0][1]
+            print(f"{m['id']}: no MC state is known to be homogeneous; using rho = {candidates[0][0]} "
+                  "(run stage1.py collect first or pass --fluid-rho)")
         scen = ["monomer", "dimer", "monomer_monomer", "monomer_dimer", "dimer_dimer"]
         if fluid:
             scen.append("fluid")
@@ -378,7 +396,10 @@ def main(argv=None):
     p.add_argument("--dts", type=float, nargs="+", default=DTS)
     p.add_argument("--replicas", type=int, default=8)
     p.add_argument("--duration", type=float, default=50.0)
-    p.add_argument("--fluid-duration", type=float, default=50.0)
+    p.add_argument("--fluid-duration", type=float, default=1000.0,
+                   help="per fluid replica; the slope noise falls as duration^-3/2 (200 tau did not decide 1e-4)")
+    p.add_argument("--fluid-rho", type=float, default=None,
+                   help="density of the MC state for the fluid scenario (default: densest homogeneous)")
     p.add_argument("--n", type=int, default=1000)
     p.add_argument("--campaign", default="timestep")
     p = sub.add_parser("status", parents=[common])

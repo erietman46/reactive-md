@@ -24,6 +24,7 @@ import numpy as np
 
 FAMILY = {1: "#257de0", 2: "#f47230", 3: "#00b894", 4: "#f2a600", 5: "#ee7fac", 6: "#008a17"}
 BARRIER_RAMP = ["#9ecbf5", "#5fa3ea", "#257de0", "#16529b"]  # light -> dark, single hue
+BARRIERS = [6.5, 7.0, 8.0, 9.0]  # the ramp step of each barrier, fixed (never by rank)
 MARKERS = {0.005: "o", 0.01: "s", 0.02: "^", 0.05: "D"}
 INK = "#191919"
 INK2 = "#666666"
@@ -184,7 +185,7 @@ def _vs_barrier(rows, keys, ylabels, title, name, outdir, logy=True, ref=None):
     """rows: dicts with D, dW, rho and value/ci95 columns named by keys."""
     plt = _plt()
     dens = sorted({r["rho"] for r in rows})
-    fig, axes = plt.subplots(len(keys), max(1, len(dens)), figsize=(2.4 * max(1, len(dens)), 2.3 * len(keys)),
+    fig, axes = plt.subplots(len(keys), max(1, len(dens)), figsize=(max(4.0, 2.4 * len(dens)), 2.0 * len(keys) + 0.6),
                              squeeze=False, sharex=True)
     for i, key in enumerate(keys):
         for k, rho in enumerate(dens):
@@ -201,7 +202,8 @@ def _vs_barrier(rows, keys, ylabels, title, name, outdir, logy=True, ref=None):
                 if ref and ref.get(key):
                     rk = ref[key]
                     rp = [p for p in pts if np.isfinite(p.get(rk, np.nan))]
-                    ax.plot([p["dW"] for p in rp], [p[rk] for p in rp], ls="--", color=FAMILY[D], lw=1)
+                    ax.plot([p["dW"] for p in rp], [p[rk] for p in rp], ls="--", marker="o", mfc="none", ms=4,
+                            color=FAMILY[D], lw=1)
             if logy:
                 ax.set_yscale("log")
             if i == 0:
@@ -211,25 +213,63 @@ def _vs_barrier(rows, keys, ylabels, title, name, outdir, logy=True, ref=None):
             if i == len(keys) - 1:
                 ax.set_xlabel("ΔW / k_BT")
     axes[0][0].legend(fontsize=7)
-    fig.suptitle(title, x=0.01, ha="left")
+    import textwrap
+    fig.suptitle("\n".join(textwrap.wrap(title, 70)), x=0.01, ha="left", fontsize=9)
+    fig.tight_layout()
     return _save(fig, outdir, name, rows)
 
 
 def fig5_rates(kin_rows, outdir):
-    return _vs_barrier(kin_rows, ["kf", "kb"], ["k_f / σ0³ τ⁻¹", "k_b / τ⁻¹"],
-                       "Fig. 5  Association and dissociation rates (dashed: TST, A-site coordinate)",
+    return _vs_barrier(kin_rows, ["kf", "kb", "kf_stable", "kb_stable"],
+                       ["k_f, all events", "k_b, all events", "k_f, stable bonds", "k_b, stable bonds"],
+                       "Fig. 5  Rates (σ0³/τ and 1/τ; pooled Poisson 95 % CI). Rows 1-2: every committed event "
+                       "(open/dashed: TST, A-site coordinate); rows 3-4: bonds surviving the plateau lag",
                        "fig05_rates_vs_barrier", outdir, ref={"kf": "kf_tst", "kb": "kb_tst"})
 
 
+def fig5b_rates_vs_lag(kin_rows, outdir):
+    """k_f(L) and k_b(L) of bonds that survive at least L: the fast decay is
+    the collision-complex population, the plateau the stable bonds."""
+    plt = _plt()
+    fig, axes = plt.subplots(1, 2, figsize=(6.4, 2.6), squeeze=False)
+    out = []
+    for r in kin_rows:
+        rows = (r.get("kinetics", {}).get("stable") or {}).get("rows", [])
+        pts = [q for q in rows if q["lag"] > 0]
+        if not pts:
+            continue
+        D = int(r["D"])
+        col = BARRIER_RAMP[BARRIERS.index(r["dW"])] if r["dW"] in BARRIERS else FAMILY[D]
+        for ax, k in zip(axes[0], ("kf", "kb")):
+            x = [q["lag"] for q in pts if q[k] > 0]
+            y = [q[k] for q in pts if q[k] > 0]
+            e = [1.96 * q[k] * q[k + "_rel"] for q in pts if q[k] > 0]
+            ax.errorbar(x, y, yerr=e, fmt=MARKERS.get(r["rho"], "o") + "-", color=col, ms=4, lw=1.2,
+                        label=f"{r['model']} ρ={r['rho']:g}")
+            if r.get("stable_lag"):
+                ax.axvline(r["stable_lag"], color=col, lw=0.8, ls=":")
+        for q in pts:
+            out.append({"model": r["model"], "rho": r["rho"], **{k: q[k] for k in ("lag", "nf", "nd", "kf", "kb")}})
+    for ax, lab in zip(axes[0], ("k_f(L) / σ0³ τ⁻¹", "k_b(L) / τ⁻¹")):
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("minimum bond lifetime L / τ")
+        ax.set_ylabel(lab)
+    axes[0][0].legend(fontsize=6)
+    fig.suptitle("Fig. 5b  Lag-filtered rates (dotted: plateau lag)", x=0.01, ha="left")
+    return _save(fig, outdir, "fig05b_rates_vs_lag", out)
+
+
 def fig6_lifetime(kin_rows, outdir):
-    return _vs_barrier(kin_rows, ["lifetime"], ["mean dimer lifetime / τ"], "Fig. 6  Dimer lifetime",
-                       "fig06_lifetime_vs_barrier", outdir)
+    return _vs_barrier(kin_rows, ["lifetime_stable"], ["stable-dimer lifetime 1/k_b / τ"],
+                       "Fig. 6  Lifetime of stable dimers", "fig06_lifetime_vs_barrier", outdir)
 
 
 def fig7_tau_chem(kin_rows, outdir):
-    return _vs_barrier(kin_rows, ["tau_chem"], ["τ_chem / τ"],
-                       "Fig. 7  Chemical relaxation time (dashed: 1/(k_b + 4 k_f ρ_M))",
-                       "fig07_tau_chem_vs_barrier", outdir, ref={"tau_chem": "tau_chem_rates"})
+    return _vs_barrier(kin_rows, ["tau_chem_stable"], ["τ_chem / τ"],
+                       "Fig. 7  Chemical relaxation 1/(k_b + 4 k_f ρ_M), stable bonds "
+                       "(open/dashed: database TST estimate)",
+                       "fig07_tau_chem_vs_barrier", outdir, ref={"tau_chem_stable": "tau_chem_estimate"})
 
 
 # ------------------------------------------------------- figures 8 - 11

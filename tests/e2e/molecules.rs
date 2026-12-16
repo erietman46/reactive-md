@@ -737,7 +737,7 @@ fn patchy_monomers_write_the_stress_tensor_by_term_and_the_conservation_checks()
         ),
     );
     let (header, rows) = r.csv("stress_tensor.production.csv");
-    assert_eq!(header.len(), 1 + 4 * 9, "{header:?}");
+    assert_eq!(header.len(), 1 + 5 * 9, "{header:?}");
     assert_eq!(rows.len(), 100);
     let column = |name: &str| header.iter().position(|h| h == name).unwrap();
     // The samples start with the state before the first step, the stress
@@ -745,12 +745,14 @@ fn patchy_monomers_write_the_stress_tensor_by_term_and_the_conservation_checks()
     let pressure = r.column("samples.production.csv", "pressure_box1_Pa");
     assert_eq!(pressure.len(), rows.len() + 1);
     for (row, p) in rows.iter().zip(&pressure[1..]) {
-        // The molecular virial is the core plus the patch term, and a
-        // third of the trace of kinetic plus molecular virial is the
+        // The molecular virial is the core plus the patch term (the
+        // offset term is zero with the centres at the centres of mass),
+        // and a third of the trace of kinetic plus molecular virial is the
         // pressure of the samples.
         for c in TENSOR {
             let name = |term: &str| row[column(&format!("{term}_{c}_Pa"))];
             let (core, patch, virial) = (name("core"), name("patch"), name("molecular_virial"));
+            assert_eq!(name("offset"), 0.0);
             assert!(
                 (core + patch - virial).abs() <= 1e-6 * virial.abs().max(1.0) + 2e-6,
                 "{c}: {core} + {patch} vs {virial}"

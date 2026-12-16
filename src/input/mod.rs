@@ -1096,6 +1096,38 @@ pub struct MonomerInput {
     /// takes `l = 2 (I / Mass)^(1/2)` from either key).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site_distance: Option<f64>,
+    /// Where the Lennard-Jones centre lies. `Symmetric` (the default):
+    /// at the centre of mass, between the two sites `c -+ (l / 2) n`.
+    /// `CoreAndDummy`: on site `A`, with the dummy site `B = A + l n`
+    /// marking the patch, both of mass `Mass / 2`; the centre of mass is
+    /// `A + (l / 2) n` and `l` defaults to `Sigma` (`I = Mass Sigma^2 /
+    /// 4`). Only the dynamics depends on it (both integrators), not the
+    /// equilibrium.
+    #[serde(default, skip_serializing_if = "MonomerSites::is_symmetric")]
+    pub sites: MonomerSites,
+}
+
+/// Where the Lennard-Jones centre of a patchy monomer lies
+/// (`Monomer.Sites`).
+#[derive(
+    Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default,
+)]
+pub enum MonomerSites {
+    /// At the centre of mass.
+    #[default]
+    Symmetric,
+    /// On site `A`, a dummy site `B` at `A + l n`, both of mass `Mass / 2`.
+    CoreAndDummy,
+}
+
+impl MonomerSites {
+    #[allow(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    fn is_symmetric(&self) -> bool {
+        *self == MonomerSites::Symmetric
+    }
 }
 
 impl MonomerInput {
@@ -1107,6 +1139,19 @@ impl MonomerInput {
     /// `Error Monomer.MomentOfInertia !!! ...` for a moment of inertia
     /// that is not positive.
     pub fn monomer_model(&self, mass: f64, sigma: f64) -> Result<MonomerModel, String> {
+        if self.sites == MonomerSites::CoreAndDummy {
+            let model = match (self.moment_of_inertia, self.site_distance) {
+                (None, None) => MonomerModel::two_site(mass, sigma),
+                _ => self.symmetric_model(mass, sigma)?,
+            };
+            return Ok(model.with_core_on_a_site());
+        }
+        self.symmetric_model(mass, sigma)
+    }
+
+    /// The mass and moment of inertia of [`MonomerInput::monomer_model`]
+    /// with the centre at the centre of mass.
+    fn symmetric_model(&self, mass: f64, sigma: f64) -> Result<MonomerModel, String> {
         match (self.moment_of_inertia, self.site_distance) {
             (Some(_), Some(_)) => Err(
                 "Error Monomer.SiteDistance !!! Give MomentOfInertia or SiteDistance, not both"
@@ -1984,6 +2029,7 @@ impl SimulationInput {
                 comp.monomer = Some(MonomerInput {
                     moment_of_inertia: Some(model.moment_of_inertia),
                     site_distance: None,
+                    sites: monomer.sites,
                 });
                 molecules = Some(Molecules {
                     name: comp.name.clone(),

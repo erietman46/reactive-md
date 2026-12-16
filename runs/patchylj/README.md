@@ -53,7 +53,7 @@ python3 stage3-transport/collect.py $RUNS_ROOT/patchylj/stage3-md --update-resul
 | 1.3 | MC equilibrium: PMF, K_n, f_d, g(R), bond lengths, trimers, pressure, K sampled against the quadrature | local campaign: [stage1-equilibrium/RESULTS.md](stage1-equilibrium/RESULTS.md) |
 | 1.4 | densities 0.001-0.05, K_n = f_d / (2 rho (1 - f_d)^2), homogeneity | local campaign: same |
 | 2.1 | analytical forces against finite differences | done: Rust tests (`src/potentials/patchy_lj/tests.rs`: the forces and torques of every tail; `src/md/integrator/two_site_tests.rs`: the site forces) |
-| 2.2 | two mass points with LINCS, $I = m\ell^2/4$ fixed across the family | done: `"Integrator": "Lincs"` ([docs/molecules.md](../../docs/molecules.md#the-monomer)); the centre is the centre of mass of the two sites (the LJ core), to be confirmed with Thijs |
+| 2.2 | two mass points with LINCS, $I = m\ell^2/4$ fixed across the family | done: `"Integrator": "Lincs"` with `"Monomer": {"Sites": "CoreAndDummy"}` (decided 2026-12-16): the LJ centre on site $A$, the dummy $B$ at $A + \sigma\mathbf n$, both $m/2$, $I = 0.25\,m\sigma^2$ ([docs/molecules.md](../../docs/molecules.md#the-monomer)); every MD input of `runs/lib/reactive_md.py` |
 | 2.3 | MD validation checklist | unit checks done (Rust tests: forces, NVE second order, momentum, angular momentum, constraint to 1e-15, rotor against LINCS, isolated dimer, the exact association probability of two monomers, the dilute periodic gas); production-size checks: [stage2-md/RESULTS.md](stage2-md/RESULTS.md); the core tail (Shifted against ShiftedForce) to be agreed with Thijs |
 | 2.4 | MD against MC | local pilot: stage2-md |
 | 2.5 | kinetics pilots (rates, lifetimes, events, relaxation, recrossings) | local pilot: stage2-md |
@@ -68,7 +68,8 @@ representation are final. Done since:
 - the weighted form $(1 - w)U_0 + wU_b$ in the kernel;
 - the alignment, stiffness, trimer and barrier-feasibility analyses of
   [models/patchy_lj/analysis](../../models/patchy_lj/analysis/README.md);
-- the four A/B site forces (`PatchyLj::site_forces`);
+- the four A/B site forces (`PatchyLj::site_forces`) and the A/B
+  (core-and-dummy) monomer in both integrators;
 - the Stage 1 densities 0.001-0.05.
 
 Stage 1 MC is unaffected by the mechanical representation and can run.
@@ -79,16 +80,14 @@ Stage 1 MC is unaffected by the mechanical representation and can run.
   default) or Shifted (a force step of $0.039\,\epsilon/\sigma$ at $r_c$).
   The family exists for both; Stage 2 `nve` measures the energy
   conservation of both.
-- **The two-site geometry.** `"Integrator": "Lincs"` puts the two masses
-  $m/2$ at $\mathbf c \pm (\ell/2)\mathbf n$, symmetric about the LJ
-  centre: the centre of mass is the LJ centre and every sampler is
-  unchanged. The correction's drawing puts the LJ centre on site $A$ and
-  a dummy site $B$ at $l = \sigma$. That moves the centre of mass
-  $\sigma/2$ off the core and gives $I = 0.25\,m\sigma^2$. It changes the
-  dynamics and the transport, not the equilibrium
-  ([docs/molecules.md](../../docs/molecules.md#the-monomer)). The site
-  forces of both forms exist. Symmetric sites at $\ell = \sigma$ give the
-  same $I$ with the COM on the core.
+- **The two-site geometry: decided (2026-12-16).** A and B each $m/2$:
+  the LJ centre on site $A$, the dummy site $B$ at $l = \sigma$ along
+  the patch, so the centre of mass lies $\sigma/2$ off the core and $I =
+  0.25\,m\sigma^2$ (`"Monomer": {"Sites": "CoreAndDummy"}`, both
+  integrators). It changes the dynamics and the transport, not the
+  equilibrium; the momenta, the virial and the heat current refer to the
+  centres of mass ([docs/molecules.md](../../docs/molecules.md#the-monomer)).
+  The Stage 1 Monte Carlo keeps `"Monomer": {}`.
 - **The barrier range: decided (2026-12-16).** The family stays the K5
   family at $\theta_\max = 27^\circ$, $\Delta W$ = 6.5, 7, 8, 9, 10 kT
   (`models/patchy_lj/K5`). 1.5 and 3 kT are infeasible at $K = 5$ with this

@@ -23,6 +23,24 @@
 //! `w` (rad/fs, kept perpendicular to `n`), and the force on the centre
 //! and the generalized force on the orientation of the last force pass.
 //!
+//! **The core-and-dummy form** ([`MonomerModel::core_and_dummy`], input
+//! `Monomer.Sites = CoreAndDummy`): the Lennard-Jones centre is site `A`
+//! of two point masses `m / 2`, the dummy site `B = A + l n` marks the
+//! patch, so the centre of mass is `X = A + h n` with `h = l / 2`
+//! ([`MonomerModel::core_offset`]) and `I = m l^2 / 4`. The store still
+//! keeps the core `A` (the potential, the lists and the bond criteria
+//! refer to it) with `n`, while `V` and `w` are the velocity of the
+//! centre of mass and the angular velocity about it. The mechanics runs
+//! on `(X, n)`: the force on `X` is the force `F` on the core, and at a
+//! fixed `X` a turn `dn` moves the core by `-h dn`, so the generalized
+//! force on the orientation is `t - h F` and the torque about the centre
+//! of mass `n x (t - h F)` ([`MoleculeStore::torque`]). The time step
+//! moves the core by `dt V - h (n_new - n_old)`. The kinetic energy keeps
+//! its form, the momenta are those of the centres of mass
+//! ([`MoleculeStore::total_angular_momentum`]), and the virial and the
+//! heat current refer to the centres of mass (`patchy_forces.rs`,
+//! `heat_current.rs`). The equilibrium does not depend on `h`.
+//!
 //! The kinetic energy `sum m |V|^2 / 2 + I |w|^2 / 2` and its `5 N - 3`
 //! degrees of freedom are in `kinetic.rs`, the time step in
 //! `integrator.rs`, the SVR thermostat in `nvt_svr.rs`.
@@ -43,14 +61,21 @@ pub const PLACEMENT_ATTEMPTS: usize = 10_000;
 /// `m d^2`: `(2/5) m (d/2)^2 = m d^2 / 10`.
 pub const SPHERE_INERTIA: f64 = 0.1;
 
-/// The mass and the moment of inertia of one species of patchy monomer.
+/// The mass and the moment of inertia of one species of patchy monomer,
+/// and where its Lennard-Jones centre lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MonomerModel {
     /// The mass `m` in amu.
     pub mass: f64,
-    /// The moment of inertia `I` in amu Angstrom^2, the same about every
-    /// axis through the centre.
+    /// The moment of inertia `I` in amu Angstrom^2 about every axis
+    /// through the centre of mass perpendicular to the patch axis.
     pub moment_of_inertia: f64,
+    /// The distance `h` in Angstrom from the centre of mass to the
+    /// Lennard-Jones centre, which lies at `COM - h n`: 0 for a monomer
+    /// whose centre is its centre of mass (the sphere, the symmetric two
+    /// sites), `l / 2` for the core-and-dummy form (site `A` the centre,
+    /// site `B` at `A + l n`, both of mass `m / 2`).
+    pub core_offset: f64,
 }
 
 impl MonomerModel {
@@ -60,6 +85,7 @@ impl MonomerModel {
         MonomerModel {
             mass,
             moment_of_inertia,
+            core_offset: 0.0,
         }
     }
 
@@ -73,6 +99,24 @@ impl MonomerModel {
     /// apart, at `c -+ (l / 2) n` about the centre: `I = m l^2 / 4`.
     pub fn two_site(mass: f64, site_distance: f64) -> MonomerModel {
         MonomerModel::new(mass, 0.25 * mass * site_distance * site_distance)
+    }
+
+    /// Two point masses `mass / 2`, the Lennard-Jones centre `A` and a
+    /// dummy site `B = A + l n` that marks the patch, `l = site_distance`
+    /// Angstrom: `I = m l^2 / 4` about the centre of mass `A + (l / 2) n`.
+    pub fn core_and_dummy(mass: f64, site_distance: f64) -> MonomerModel {
+        MonomerModel::two_site(mass, site_distance).with_core_on_a_site()
+    }
+
+    /// This monomer with its Lennard-Jones centre on one of its two
+    /// sites (`A`) instead of at their centre of mass: `core_offset = l /
+    /// 2` with `l` = [`MonomerModel::site_distance`].
+    #[must_use]
+    pub fn with_core_on_a_site(self) -> MonomerModel {
+        MonomerModel {
+            core_offset: 0.5 * self.site_distance(),
+            ..self
+        }
     }
 
     /// The distance `l = 2 (I / m)^(1/2)` in Angstrom of the two point
@@ -95,6 +139,8 @@ pub(super) struct StepConstants {
     /// The distance `l` of the two point masses of the two-site
     /// integrator in Angstrom ([`MonomerModel::site_distance`]).
     pub(super) site_distance: f64,
+    /// [`MonomerModel::core_offset`] in Angstrom.
+    pub(super) core_offset: f64,
 }
 
 impl StepConstants {
@@ -103,6 +149,7 @@ impl StepConstants {
             acceleration: units::acceleration(1.0, model.mass),
             angular_acceleration: units::acceleration(1.0, model.moment_of_inertia),
             site_distance: model.site_distance(),
+            core_offset: model.core_offset,
         }
     }
 }
@@ -404,9 +451,31 @@ impl MoleculeStore {
         self.images[i] = image;
     }
 
-    /// The unwrapped COM of molecule `i`: its centre.
+    /// The unwrapped COM of molecule `i`: its centre, or `core_offset`
+    /// further along the patch for the core-and-dummy form.
     pub fn centre_of_mass_unwrapped(&self, i: usize) -> [f64; 3] {
-        self.core_unwrapped(i)
+        add_scaled(
+            self.core_unwrapped(i),
+            self.core_offset(i),
+            self.orientations[i],
+        )
+    }
+
+    /// [`MonomerModel::core_offset`] of molecule `i` in Angstrom.
+    pub fn core_offset(&self, i: usize) -> f64 {
+        self.constants[self.species[i] as usize].core_offset
+    }
+
+    /// The generalized force on the orientation at a fixed centre of mass,
+    /// `t - h F` of the last force pass (`t = -dU/dn` at a fixed
+    /// Lennard-Jones centre, `F` the force on it, `h` the core offset):
+    /// its torque `n x (t - h F)` is the torque about the centre of mass.
+    pub(super) fn orientation_force(&self, i: usize) -> [f64; 3] {
+        add_scaled(
+            self.forces.orientation[i],
+            -self.core_offset(i),
+            self.forces.centre[i],
+        )
     }
 
     /// The minimum-image centre-centre displacement `c_i - c_j`.
@@ -522,8 +591,8 @@ impl MoleculeStore {
     }
 
     /// The total angular momentum in amu Angstrom^2/fs about the COM of
-    /// the box, from the unwrapped centres: the orbital part `sum m (c -
-    /// X) x (V - V_box)` plus the rotations `sum I w`. Conserved without
+    /// the box, from the unwrapped centres of mass: the orbital part `sum m
+    /// (x - X) x (V - V_box)` plus the rotations `sum I w`. Conserved without
     /// periodic images in play (an isolated pair or cluster in a large
     /// box).
     pub fn total_angular_momentum(&self) -> [f64; 3] {
@@ -532,7 +601,7 @@ impl MoleculeStore {
         for i in 0..n {
             let m = self.model(i).mass;
             mass += m;
-            x0 = add_scaled(x0, m, self.core_unwrapped(i));
+            x0 = add_scaled(x0, m, self.centre_of_mass_unwrapped(i));
         }
         if mass <= 0.0 {
             return [0.0; 3];
@@ -542,7 +611,7 @@ impl MoleculeStore {
         let mut l = [0.0; 3];
         for i in 0..n {
             let model = self.model(i);
-            let r = add_scaled(self.core_unwrapped(i), -1.0, x0);
+            let r = add_scaled(self.centre_of_mass_unwrapped(i), -1.0, x0);
             let u = add_scaled(self.velocities[i], -1.0, v0);
             l = add_scaled(l, model.mass, cross(r, u));
             l = add_scaled(l, model.moment_of_inertia, self.angular_velocities[i]);
@@ -555,10 +624,11 @@ impl MoleculeStore {
         &self.forces
     }
 
-    /// The torque `n x t` on molecule `i` in Kelvin of the last force
-    /// pass.
+    /// The torque about the centre of mass on molecule `i` in Kelvin of
+    /// the last force pass: `n x t`, and `n x (t - h F)` with the core
+    /// offset `h` ([`MonomerModel::core_offset`]).
     pub fn torque(&self, i: usize) -> [f64; 3] {
-        cross(self.orientations[i], self.forces.orientation[i])
+        cross(self.orientations[i], self.orientation_force(i))
     }
 
     /// The initial velocities at `temperature` Kelvin: every COM velocity

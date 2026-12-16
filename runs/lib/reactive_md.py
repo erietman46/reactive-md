@@ -35,6 +35,12 @@ MC_SECONDS = 1.2e-6
 #: The integrator of the orientations of every MD run: the two mass points
 #: held by LINCS (Task 2.2; docs/molecules.md). "Rotor" for the linear rotor.
 INTEGRATOR = "Lincs"
+#: The monomer of every MD run (decided 2026-12-16): the Lennard-Jones centre
+#: on site A, the dummy site B = A + sigma n, both of mass m / 2, so the
+#: centre of mass is A + (sigma / 2) n and I = m sigma^2 / 4
+#: (docs/molecules.md). The Monte Carlo keeps "Monomer": {} (the equilibrium
+#: does not depend on it).
+MONOMER = {"Sites": "CoreAndDummy"}
 
 
 def md_hours(n, steps):
@@ -101,7 +107,7 @@ def production_input(model, rho, n, t_star, seed, ns, dt, start=None, test=False
     `thermostat_fs` throughout) at dt fs; returns (input, meta, core-hours).
     The thermostat acts on the translation and the rotations apart
     (`SeparateRotation`); `integrator` turns the orientations (Lincs: two
-    mass points, Rotor).
+    mass points, Rotor) of the core-and-dummy monomers (`MONOMER`).
 
     With `sampling`: the clusters by the bond criterion with the
     lifetimes, the committed events, the waiting times, the dimer-fraction
@@ -124,6 +130,8 @@ def production_input(model, rho, n, t_star, seed, ns, dt, start=None, test=False
     # encounters of facing patches (a few in a thousand collisions in the
     # dilute gas): one thermostat for each, or their split stays as drawn.
     md = inp["MolecularDynamics"]
+    for comp in inp["Components"]:
+        comp["Monomer"] = dict(MONOMER)
     if integrator != "Rotor":
         md["Integrator"] = integrator
     for key in ("Thermostat", "EquilibrationThermostat"):
@@ -154,7 +162,7 @@ def production_input(model, rho, n, t_star, seed, ns, dt, start=None, test=False
                                        "Unwrapped": False}
     inp["Description"] += f" ({label})"
     meta = meta_of(model, rho, n, t_star, seed, method="md", dt_fs=dt, ensemble=ensemble, ns=prod * dt / 1e6,
-                   equil_ps=nvt * dt / 1e3, integrator=integrator,
+                   equil_ps=nvt * dt / 1e3, integrator=integrator, sites=MONOMER["Sites"],
                    start=str(start) if start is not None else "random")
     return inp, meta, md_hours(n, nvt + prod)
 

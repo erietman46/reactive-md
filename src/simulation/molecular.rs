@@ -21,7 +21,9 @@
 //! and rotational (`2 N`) parts. The time correlations of the transport
 //! coefficients (`TransportSampler`) follow the monomers:
 //! `Sampling.Diffusion` the unwrapped centres (those of the clusters
-//! sampler), `Sampling.VelocityAutocorrelation` their velocities,
+//! sampler: the cores, which in the core-and-dummy form stay within `l /
+//! 2` of the centres of mass, so the diffusion coefficient is the same),
+//! `Sampling.VelocityAutocorrelation` the velocities of the centres of mass,
 //! `Sampling.Viscosity` the Helfand moments of the pressure tensor
 //! (`crate::sampling::emd::viscosity`) and `Sampling.ThermalConductivity`
 //! those of the heat current with its torque term
@@ -734,7 +736,7 @@ fn dimer_current(state: &Molecular, cutoff: f64, energy: Option<f64>) -> [f64; 3
 
 /// The terms of the stress table (`Sampling.StressTensor`), in the order
 /// of its columns.
-const STRESS_TERMS: [&str; 4] = ["kinetic", "core", "patch", "molecular_virial"];
+const STRESS_TERMS: [&str; 5] = ["kinetic", "core", "patch", "offset", "molecular_virial"];
 
 /// The components of a tensor, row by row.
 const TENSOR_COMPONENTS: [&str; 9] = ["xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz"];
@@ -748,11 +750,15 @@ const TENSOR_COMPONENTS: [&str; 9] = ["xx", "xy", "xz", "yx", "yy", "yz", "zx", 
 /// kinetic           sum_i m V_i ⊗ V_i / V              (kinetic tensor of the centres)
 /// core              -sum_pairs R ⊗ f_c / V             (Lennard-Jones of the centres)
 /// patch             -sum_pairs R ⊗ f_p / V             (the bond term)
-/// molecular_virial  -sum_pairs R ⊗ f / V = core + patch
+/// offset            sum_i h n_i ⊗ F_i / V             (the centres of mass off the cores)
+/// molecular_virial  sum_i x_i ⊗ F_i / V = core + patch + offset
 /// ```
 ///
 /// The pressure is `kinetic + molecular_virial` (`crate::md::pressure`);
-/// the patch term is not symmetric (the patches exert torques).
+/// the patch term is not symmetric (the patches exert torques). The
+/// offset term is zero unless the Lennard-Jones centres lie off the
+/// centres of mass `x_i = c_i + h n_i` (`Monomer.Sites = CoreAndDummy`);
+/// its average vanishes in equilibrium.
 struct StressTensor {
     table: Table,
     /// The time between samples in fs.
@@ -783,6 +789,7 @@ impl TransportSampler for StressTensor {
             store.translational_kinetic_tensor(),
             virials.lennard_jones,
             virials.patch,
+            virials.offset,
             virials.molecular,
         ];
         let mut row = Vec::with_capacity(1 + 9 * terms.len());
@@ -809,8 +816,8 @@ impl TransportSampler for StressTensor {
 /// ```text
 /// time_fs
 /// momentum_{x,y,z}_amu_A_per_fs          P = sum_i m V_i
-/// angular_momentum_{x,y,z}_amu_A2_per_fs L = sum_i [m (c_i - X) x (V_i - V) + I w_i]
-///                                        of the unwrapped centres about the COM X
+/// angular_momentum_{x,y,z}_amu_A2_per_fs L = sum_i [m (x_i - X) x (V_i - V) + I w_i]
+///                                        of the unwrapped centres of mass x_i about the COM X
 /// orientation_residual_max               max_i | |n_i| - 1 |
 /// ```
 ///

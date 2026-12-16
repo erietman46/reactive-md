@@ -5,12 +5,12 @@
 //! P V = sum_i m V_i ⊗ V_i + W_mol        (V_i the centre velocities)
 //! ```
 //!
-//! with the virial `W_mol = sum_pairs R ⊗ (-f)` of the force pass
-//! (`crate::md::patchy_forces`), split there into its Lennard-Jones
-//! ("core") and bond ("patch") terms. Every monomer is one sphere whose
-//! centre is its centre of mass: the pair forces act on the centres,
-//! and the rotations (the angular velocities and the torques) do not
-//! enter the pressure. The scalar pressure is a third of the trace, `P =
+//! with the virial `W_mol = sum_i x_i ⊗ F_i` about the centres of mass
+//! `x_i` of the force pass (`crate::md::patchy_forces`), split there into
+//! its Lennard-Jones ("core"), bond ("patch") and offset terms (the last
+//! only for cores off the centres of mass, the core-and-dummy form). The
+//! rotations (the angular velocities and the torques) do not enter the
+//! pressure. The scalar pressure is a third of the trace, `P =
 //! (2 K_trans + tr W_mol) / 3V`. The tensor is not symmetric when the
 //! patches exert torques; its off-diagonal elements are the
 //! conventional molecular stress of the Green-Kubo viscosity. The

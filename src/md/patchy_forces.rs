@@ -36,11 +36,19 @@
 //! radial force `w U_b'` and the angular forces), the pass accumulates
 //!
 //! ```text
-//! W_mol   = sum_pairs R ⊗ (-f) = W_LJ + W_patch     (the centres are the COMs)
+//! W_mol   = sum_pairs R ⊗ (-f) + W_offset = W_LJ + W_patch + W_offset
 //! W_LJ    = -sum_pairs R ⊗ f_core = -sum (1 - w) (U_0' / R) R ⊗ R ("core" term)
 //! W_patch = sum_pairs R ⊗ (-f_patch)                            ("patch" term)
+//! W_offset = sum_i h_i n_i ⊗ F_i                                ("offset" term)
 //! ```
 //!
+//! `W_mol = sum_i x_i ⊗ F_i` with the centres of mass `x_i = c_i + h_i
+//! n_i`: `R` is the separation of the Lennard-Jones centres, and
+//! `W_offset` adds the offset `h_i` of the centre of mass along the patch
+//! (the core-and-dummy form, `crate::md::molecules`; `F_i` the total
+//! force on molecule `i`); it vanishes when the centres are the centres
+//! of mass. Its average vanishes in equilibrium (`<n_i . F_i> = 0`), so it
+//! changes the instantaneous stress, not the mean pressure.
 //! `W_mol` is the virial of the pressure (`crate::md::pressure`). `W_LJ`
 //! is symmetric; `W_patch` is not (the bond term exerts torques). The
 //! traces follow the convention of `crate::energy::forces` (`-R dU/dR`
@@ -71,12 +79,16 @@ pub fn trace(t: &Tensor) -> f64 {
 /// documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Virials {
-    /// `W_mol = W_LJ + W_patch`: the virial of the pressure.
+    /// `W_mol = W_LJ + W_patch + W_offset`: the virial of the pressure.
     pub molecular: Tensor,
     /// `W_LJ`: the Lennard-Jones term of the centres ("core").
     pub lennard_jones: Tensor,
     /// `W_patch`: the bond term ("patch").
     pub patch: Tensor,
+    /// `W_offset = sum_i h_i n_i ⊗ F_i`: the centres of mass `c + h n`
+    /// off the Lennard-Jones centres (the core-and-dummy form); zero
+    /// when every centre is its centre of mass.
+    pub offset: Tensor,
 }
 
 impl Virials {
@@ -86,10 +98,11 @@ impl Virials {
         let lennard_jones = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
         Virials {
             molecular: std::array::from_fn(|k| {
-                std::array::from_fn(|l| lennard_jones[k][l] + sums.patch[k][l])
+                std::array::from_fn(|l| lennard_jones[k][l] + sums.patch[k][l] + sums.offset[k][l])
             }),
             lennard_jones,
             patch: sums.patch,
+            offset: sums.offset,
         }
     }
 }
@@ -103,6 +116,25 @@ struct Sums {
     energy: f64,
     lennard_jones: [f64; 6],
     patch: Tensor,
+    offset: Tensor,
+}
+
+impl Sums {
+    /// Add `W_offset = sum_i h_i n_i ⊗ F_i` of the complete forces
+    /// `forces` of `store` (nothing when no centre is off its centre of
+    /// mass).
+    fn add_offset(&mut self, store: &MoleculeStore, forces: &MonomerForces) {
+        for i in 0..store.len() {
+            let h = store.core_offset(i);
+            if h != 0.0 {
+                add_outer(
+                    &mut self.offset,
+                    store.orientation(i).map(|x| h * x),
+                    forces.centre[i],
+                );
+            }
+        }
+    }
 }
 
 /// The force pass of the PatchyLJ potential with its neighbor list of
@@ -171,11 +203,12 @@ impl PatchyForces {
     /// Kelvin; keeps the virials for [`PatchyForces::virials`].
     pub fn add_forces(&mut self, store: &MoleculeStore, forces: &mut MonomerForces) -> f64 {
         self.refresh_list(store);
-        let sums = if self.list.valid {
+        let mut sums = if self.list.valid {
             self.list_pass(store, forces)
         } else {
             self.all_pairs_pass(store, forces)
         };
+        sums.add_offset(store, forces);
         self.sums = sums;
         sums.energy
     }
@@ -219,7 +252,8 @@ impl PatchyForces {
     pub fn full_scan(&self, store: &MoleculeStore) -> (f64, Virials) {
         let mut forces = MonomerForces::default();
         forces.reset(store.len());
-        let sums = self.all_pairs_pass(store, &mut forces);
+        let mut sums = self.all_pairs_pass(store, &mut forces);
+        sums.add_offset(store, &forces);
         (sums.energy, Virials::of(&sums))
     }
 

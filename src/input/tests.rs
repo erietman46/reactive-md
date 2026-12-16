@@ -1159,6 +1159,33 @@ fn patchy_monomers_take_the_mass_and_the_moment_of_inertia() {
 }
 
 #[test]
+fn core_and_dummy_monomers_put_the_centre_of_mass_half_way_to_the_dummy() {
+    // "Sites": "CoreAndDummy": the Lennard-Jones centre on site A, the
+    // dummy B at A + l n, both of mass m / 2, l = Sigma by default, so I
+    // = m Sigma^2 / 4 and the centre of mass sits Sigma / 2 off the core.
+    let s = settings(&monomer_with(MD, r#"{ "Sites": "CoreAndDummy" }"#, "{}"));
+    let model = s.molecules.expect("patchy monomers").model;
+    let inertia = 0.25 * 46.0055 * 3.727 * 3.727;
+    assert!((model.moment_of_inertia - inertia).abs() < 1e-12 * inertia);
+    assert!((model.core_offset - 0.5 * 3.727).abs() < 1e-12);
+    // The record keeps the layout and the moment of inertia, and reads
+    // back to the same monomer.
+    let record = s.input.record(1);
+    let value: serde_json::Value = serde_json::from_str(&record).unwrap();
+    assert_eq!(value["Components"][0]["Monomer"]["Sites"], "CoreAndDummy");
+    assert_eq!(settings(&record).molecules.unwrap().model, model);
+    // A given site distance sets l, and the default layout is symmetric.
+    let s = settings(&monomer_with(
+        MD,
+        r#"{ "Sites": "CoreAndDummy", "SiteDistance": 2.0 }"#,
+        "{}",
+    ));
+    assert!((s.molecules.unwrap().model.core_offset - 1.0).abs() < 1e-12);
+    let s = settings(&monomer_with(MD, MONOMER, "{}"));
+    assert_eq!(s.molecules.unwrap().model.core_offset, 0.0);
+}
+
+#[test]
 fn patchy_monomers_refuse_what_they_cannot_run_yet() {
     let nvt_md = MD.replace("NVE", "NVT");
     let not = "Error Monomer !!! Patchy monomers run NVT Monte Carlo or NVE and NVT molecular dynamics only, not";

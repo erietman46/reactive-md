@@ -71,6 +71,17 @@
 //! 6. the velocity constraint: `v -= (v . n) n` (no stretch rate), and
 //!    `w = n x v / l`.
 //!
+//! **The core on a site** ([`MonomerModel::core_offset`] `h != 0`, the
+//! core-and-dummy form of `molecules.rs`). The equations above hold for
+//! the centre of mass `X = c + h n` in place of `c`, with the generalized
+//! force `t - h F` in place of `t` (the force on the orientation at a
+//! fixed `X`): both integrators take them as they are, and the core
+//! follows as `c += dt V - h (n_new - n_old)`. For LINCS the sites are
+//! then `A = c` and `B = c + l n` (`h = l / 2`): the scheme is velocity
+//! Verlet of `A` and `B` with the site forces of
+//! `PatchyLj::site_forces` and exact RATTLE (the part of `F` along `n`
+//! that `t - h F` differs by is taken off by the constraint).
+//!
 //! The kinetic energy of the sites is `m |V|^2 / 2 + I |w|^2 / 2`, the
 //! same as the rotor's, so the thermostats and every sampler act on
 //! `(c, n, V, w)` alike. Both integrators are symplectic, time-reversible
@@ -78,6 +89,8 @@
 //! `n` exactly over a free step, the two-site scheme along the chord, so
 //! their trajectories differ by `O(dt^2)`.
 
+#[cfg(doc)]
+use super::molecules::MonomerModel;
 use super::molecules::{
     MoleculeStore, MonomerForces, RigidBody, add_scaled, cross, perpendicular, unit,
 };
@@ -226,7 +239,7 @@ impl MoleculeStore {
                 h * c.acceleration,
                 self.forces.centre[i],
             );
-            let t_perp = perpendicular(self.forces.orientation[i], n);
+            let t_perp = perpendicular(self.orientation_force(i), n);
             let v_rel = add_scaled(
                 cross(self.angular_velocities[i], n).map(|x| l * x),
                 2.0 * dt * c.acceleration / l,
@@ -236,18 +249,6 @@ impl MoleculeStore {
                 return Err(i);
             }
             self.velocities[i] = v_centre;
-            for k in 0..3 {
-                let dx = v_centre[k] * dt;
-                max_drift = max_drift.max(dx.abs());
-                drift_lattice(
-                    &mut self.cores[i][k],
-                    &mut self.images[i][k],
-                    dx,
-                    self.length[k],
-                    inv_length[k],
-                    inv_spacing[k],
-                );
-            }
             let start = n.map(|x| l * x);
             let mut d = add_scaled(start, dt, v_rel);
             // LINCS along the old direction: the projection, then the
@@ -259,7 +260,22 @@ impl MoleculeStore {
             }
             residual = residual.max((norm2(d).sqrt() - l).abs() / l);
             self.relative_velocities[i] = add_scaled(d, -1.0, start).map(|x| x / dt);
-            self.orientations[i] = unit(d);
+            let turned = unit(d);
+            self.orientations[i] = turned;
+            // The centre of mass drifts by dt V; the Lennard-Jones centre
+            // `COM - h n` also follows the turn.
+            for k in 0..3 {
+                let dx = v_centre[k] * dt - c.core_offset * (turned[k] - n[k]);
+                max_drift = max_drift.max(dx.abs());
+                drift_lattice(
+                    &mut self.cores[i][k],
+                    &mut self.images[i][k],
+                    dx,
+                    self.length[k],
+                    inv_length[k],
+                    inv_spacing[k],
+                );
+            }
         }
         self.core_drift += max_drift;
         self.constraint_residual = residual;
@@ -280,7 +296,7 @@ impl MoleculeStore {
                 h * c.acceleration,
                 self.forces.centre[i],
             );
-            let t_perp = perpendicular(self.forces.orientation[i], n);
+            let t_perp = perpendicular(self.orientation_force(i), n);
             let v_rel = add_scaled(
                 self.relative_velocities[i],
                 2.0 * dt * c.acceleration / l,
@@ -301,7 +317,7 @@ impl MoleculeStore {
                 h * c.acceleration,
                 self.forces.centre[i],
             );
-            let torque = cross(self.orientations[i], self.forces.orientation[i]);
+            let torque = self.torque(i);
             self.angular_velocities[i] = add_scaled(
                 self.angular_velocities[i],
                 h * c.angular_acceleration,
@@ -326,8 +342,13 @@ impl MoleculeStore {
             if !(v.iter().chain(&w).all(|x| x.is_finite())) {
                 return Err(i);
             }
+            let old = self.orientations[i];
+            let n = rotate(old, w.map(|x| x * dt));
+            let h = self.core_offset(i);
+            // The centre of mass drifts by dt V; the Lennard-Jones centre
+            // `COM - h n` also follows the turn.
             for k in 0..3 {
-                let dx = v[k] * dt;
+                let dx = v[k] * dt - h * (n[k] - old[k]);
                 max_drift = max_drift.max(dx.abs());
                 drift_lattice(
                     &mut self.cores[i][k],
@@ -338,7 +359,6 @@ impl MoleculeStore {
                     inv_spacing[k],
                 );
             }
-            let n = rotate(self.orientations[i], w.map(|x| x * dt));
             self.orientations[i] = n;
             self.angular_velocities[i] = perpendicular(w, n);
         }
@@ -347,6 +367,8 @@ impl MoleculeStore {
     }
 }
 
+#[cfg(test)]
+mod core_dummy_tests;
 #[cfg(test)]
 mod two_site_tests;
 

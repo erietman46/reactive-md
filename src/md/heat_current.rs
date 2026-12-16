@@ -4,9 +4,8 @@
 //! [`MoleculeStore`] under the PatchyLJ potential: what the thermal
 //! conductivity correlates (`crate::sampling::emd::thermal_conductivity`).
 //!
-//! **The energy of a monomer.** Monomer `i` is one sphere of mass `m`
-//! and moment of inertia `I` whose centre `x_i` is its centre of mass
-//! (and its Lennard-Jones centre), moving with the velocity `V_i` and
+//! **The energy of a monomer.** Monomer `i` is one rigid body of mass
+//! `m` and moment of inertia `I` whose centre of mass `x_i` moves with the velocity `V_i` and
 //! turning with the angular velocity `w_i` perpendicular to its patch
 //! direction `n_i` (a linear rotor), which turns at `dn_i/dt = w_i x
 //! n_i`. Its energy is
@@ -42,7 +41,12 @@
 //!   = sum_i V_i e_i - 1/2 sum_{i<j} X_ij [f . (V_i + V_j) + t_i . dn_i/dt - t_j . dn_j/dt],
 //! ```
 //!
-//! with `X_ij = x_j - x_i` the centre displacement. This is the
+//! with `X_ij = x_j - x_i` the displacement of the centres of mass.
+//! In the core-and-dummy form (`crate::md::molecules`) the Lennard-Jones
+//! centre `c_i = x_i - h n_i` is off the centre of mass: the force `f`
+//! acts on `c_i`, which moves at `V_i - h dn_i/dt`, so that velocity
+//! takes the place of `V_i` in the power (the convective term keeps
+//! `V_i`), and `X_ij = c_j - c_i + h (n_j - n_i)`. This is the
 //! molecular heat flux of rigid bodies with its torque term (Evans and
 //! Murad; Marechal and Ryckaert), which [`PatchyForces::heat_current`]
 //! evaluates. It is exact: `J` is the time derivative of `sum_i x_i e_i`
@@ -155,6 +159,12 @@ impl PatchyForces {
         let velocities: Vec<[f64; 3]> = (0..n).map(|i| store.centre_of_mass_velocity(i)).collect();
         // The rates dn/dt = w x n of the orientations.
         let turns: Vec<[f64; 3]> = (0..n).map(|i| store.orientation_rate(i)).collect();
+        // The core-and-dummy form: the Lennard-Jones centre `x - h n` moves
+        // at `V - h dn/dt`, and the centres of mass lie `h n` from it.
+        let offsets: Vec<f64> = (0..n).map(|i| store.core_offset(i)).collect();
+        let core_velocities: Vec<[f64; 3]> = (0..n)
+            .map(|i| add_scaled(velocities[i], -offsets[i], turns[i]))
+            .collect();
         let mut sums = CurrentSums::default();
         for (i, &v) in velocities.iter().enumerate() {
             sums.add_molecule(monomer_kinetic_energy(store, i), v);
@@ -164,10 +174,16 @@ impl PatchyForces {
             if forces == crate::potentials::GeneralizedPair::default() {
                 return;
             }
-            let centres = add_scaled(velocities[i], 1.0, velocities[j]);
+            let centres = add_scaled(core_velocities[i], 1.0, core_velocities[j]);
             let power =
                 dot(forces.f, centres) + dot(forces.t_i, turns[i]) - dot(forces.t_j, turns[j]);
-            let term = r.map(|x| -0.5 * power * x);
+            // The separation of the centres of mass.
+            let x_ij = add_scaled(
+                add_scaled(r, offsets[j], store.orientation(j)),
+                -offsets[i],
+                store.orientation(i),
+            );
+            let term = x_ij.map(|x| -0.5 * power * x);
             sums.add_pair(forces.upot, velocities[i], velocities[j], term);
         };
         if self.list_reach(store) >= self.kernel().cutoff() {
@@ -310,12 +326,12 @@ mod tests {
         potential
     }
 
-    /// `sum_i x_i e_i` with the unwrapped centres.
+    /// `sum_i x_i e_i` with the unwrapped centres of mass.
     fn moment(store: &MoleculeStore, kernel: &PatchyLj) -> [f64; 3] {
         let mut moment = [0.0; 3];
         for (i, u) in pair_energies(store, kernel).iter().enumerate() {
             let e = u + monomer_kinetic_energy(store, i);
-            moment = add_scaled(moment, e, store.core_unwrapped(i));
+            moment = add_scaled(moment, e, store.centre_of_mass_unwrapped(i));
         }
         moment
     }
@@ -491,5 +507,43 @@ mod tests {
             without_error > 5.0 * with_error,
             "{without_error} vs {with_error}"
         );
+    }
+
+    #[test]
+    fn the_core_and_dummy_current_is_the_rate_of_the_energy_weighted_centres_of_mass() {
+        // The bonded droplet of the torque test with the core-and-dummy
+        // monomers (site A the Lennard-Jones centre, B at A + sigma n,
+        // both of mass m / 2): the centres of mass lie sigma / 2 off the
+        // cores, the core moves at V - h dn/dt, and the current is still
+        // the rate of sum_i x_i e_i with x_i the centres of mass, through
+        // the turning bonds and the collisions of the off-centre cores.
+        use crate::md::MonomerModel;
+        use crate::potentials::MODEL_SIGMA;
+        let mut rng = random(31);
+        let model = MonomerModel::core_and_dummy(monomer().mass, MODEL_SIGMA);
+        let mut store = MoleculeStore::new([60.0; 3], vec![model]);
+        let kernel = PatchyLj::model(-10.0, 9.0).unwrap();
+        let bond_length = kernel.params().bond_distance;
+        for n in 0..14 {
+            let at = |k: usize| 30.0 + 4.4 * (k as f64 - 1.0);
+            let base = [at(n / 9), at(n / 3 % 3), at(n % 3) + 0.4 * at(n / 9) - 12.0];
+            let axis = random_orientation(&mut rng);
+            let mut tilt = |e: [f64; 3]| {
+                let side = unit(cross(e, random_orientation(&mut rng)));
+                add_scaled(e, 27f64.to_radians().tan(), side)
+            };
+            let half = 0.5 * bond_length;
+            store.push(add_scaled(base, -half, axis), tilt(axis), 0);
+            store.push(add_scaled(base, half, axis), tilt(axis.map(|x| -x)), 0);
+        }
+        assert!((store.core_offset(0) - 0.5 * MODEL_SIGMA).abs() < 1e-12);
+        store.init_velocities(262.17, &mut rng);
+        let mut forces = PatchyForces::new(kernel, 2.0);
+        store.compute_forces(&mut forces.force_field());
+        for _ in 0..40 {
+            store.md_step(0.25, &mut forces.force_field());
+        }
+        store.compute_forces(&mut forces.force_field());
+        assert_rate_of_the_moment(&store, &forces, [0.008, 0.004, 0.002], false);
     }
 }

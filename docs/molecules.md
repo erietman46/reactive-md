@@ -115,39 +115,71 @@ the angular momentum of an isolated cluster to rounding
 (`src/md/integrator/two_site_tests.rs`). The default stays the rotor
 (`"Integrator": "Rotor"`).
 
-**The A/B form of the note's drawing (not yet integrated).** The
-correction of December 2026 puts the Lennard-Jones centre on one site:
-$A$ is the centre (mass $m/2$), $B$ a dummy site at $|\mathbf r_B -
-\mathbf r_A| = l = 1\,\sigma$ (mass $m/2$) that marks the patch, $\mathbf
-n = (\mathbf r_B - \mathbf r_A)/l$ and $R = |\mathbf r_{2A} - \mathbf
-r_{1A}|$. `PatchyLj::site_forces` returns the four Cartesian forces of a
-pair in that form (`src/potentials/patchy_lj.rs`, checked against finite
-differences in `the_site_forces_are_the_gradients_of_the_site_energy`):
-with $\mathbf F = -\partial U/\partial\mathbf c_1$ and $\mathbf t_i =
--\partial U/\partial\mathbf n_i$ of the rotor and $P_i = 1 - \mathbf
-n_i\mathbf n_i$,
+**The core-and-dummy form (A/B, the note's drawing).** The correction
+of December 2026 puts the Lennard-Jones centre on one site: $A$ is the
+centre (mass $m/2$), $B$ a dummy site at $|\mathbf r_B - \mathbf r_A| =
+l = 1\,\sigma$ (mass $m/2$) that marks the patch, $\mathbf n =
+(\mathbf r_B - \mathbf r_A)/l$ and $R = |\mathbf r_{2A} - \mathbf
+r_{1A}|$. `"Monomer": { "Sites": "CoreAndDummy" }` selects it
+($l$ = `Sigma` unless `SiteDistance` or `MomentOfInertia` is given, so
+$I = m l^2/4 = 0.25\,m\sigma^2$). `PatchyLj::site_forces` returns the
+four Cartesian forces of a pair in that form (`src/potentials/patchy_lj.rs`,
+checked against finite differences in
+`the_site_forces_are_the_gradients_of_the_site_energy`): with $\mathbf F
+= -\partial U/\partial\mathbf c_1$ and $\mathbf t_i = -\partial
+U/\partial\mathbf n_i$ of the rotor and $P_i = 1 - \mathbf n_i\mathbf
+n_i$,
 $$\mathbf F_{1B} = P_1\mathbf t_1/l,\quad \mathbf F_{1A} = \mathbf F -
 \mathbf F_{1B},\quad \mathbf F_{2B} = P_2\mathbf t_2/l,\quad \mathbf
 F_{2A} = -\mathbf F - \mathbf F_{2B},$$
 the same as the Fortran `Patchforce` of the toy-model generator page
-(which writes $\partial U/\partial c_i$ times the projected unit vectors). They
-sum to zero and exert no net torque. Two differences from the symmetric
-sites above, to settle with Thijs before the MD changes:
+(which writes $\partial U/\partial c_i$ times the projected unit
+vectors). They sum to zero and exert no net torque.
 
-- the centre of mass is $(\mathbf r_A + \mathbf r_B)/2 = \mathbf r_A +
-  \tfrac l2\mathbf n$, half a $\sigma$ outside the Lennard-Jones centre,
-  in the patch direction: a collision on the core exerts a torque about
-  the COM, the rotation couples to the translation of every collision
-  (not only through the patch switch), and the pressure and the heat
-  current need the site virial (or the molecular virial about the COM);
-  the transport coefficients belong to a different mechanical model
-  than the symmetric one;
-- $I = m l^2/4 = 0.25\,m\sigma^2$ (against $0.1\,m\sigma^2$, the default
-  here, a uniform sphere): every rotational period is $\sqrt{2.5} = 1.58$
-  times longer, which relaxes the angular time-step limit by the same
-  factor ([models/patchy_lj/analysis](../models/patchy_lj/analysis/README.md)).
-  The symmetric sites give the same $I$ with $\ell = l = 1\,\sigma$
-  (`Monomer.SiteDistance` 3.73 A) and keep the COM on the core.
+The centre of mass is $\mathbf X = (\mathbf r_A + \mathbf r_B)/2 =
+\mathbf r_A + h\mathbf n$, $h = l/2$: half a $\sigma$ outside the
+Lennard-Jones centre, in the patch direction. The store keeps the core
+$\mathbf r_A$ (the potential, the neighbor lists and the bond criteria
+refer to it) with $\mathbf n$; $\mathbf V$ and $\boldsymbol\omega$ are
+the velocity of $\mathbf X$ and the angular velocity about it. Both
+integrators run the rigid body on $(\mathbf X, \mathbf n)$: the force on
+$\mathbf X$ is $\mathbf F$, the generalized force on $\mathbf n$ at a
+fixed $\mathbf X$ is $\mathbf t - h\mathbf F$ (a turn $d\mathbf n$
+moves the core by $-h\,d\mathbf n$), so the torque about the centre of
+mass is $\mathbf n\times(\mathbf t - h\mathbf F)$, and the core moves
+by $\mathbf V\,dt - h(\mathbf n_\text{new} - \mathbf n_\text{old})$.
+With `Integrator: Lincs` this is velocity Verlet of $A$ and $B$ with the
+site forces above and exact RATTLE: the test
+`lincs_of_the_core_and_dummy_is_velocity_verlet_of_its_two_sites`
+(`src/md/integrator/core_dummy_tests.rs`) runs both side by side and
+finds them equal to $3\times10^{-13}$ after 250 steps. A collision on
+the core now exerts a torque about the COM, so rotation and translation
+exchange energy at every collision, not only through the patch switch.
+
+What refers to the centres of mass: the momenta and the angular
+momentum (`Sampling.Conservation`), the molecular virial $W_\text{mol} =
+\sum_i \mathbf x_i\otimes\mathbf F_i = W_\text{LJ} + W_\text{patch} +
+W_\text{offset}$ with $W_\text{offset} = \sum_i h\,\mathbf
+n_i\otimes\mathbf F_i$ (zero on average in equilibrium, so the mean
+pressure is unchanged; the instantaneous stress, and with it the
+viscosity, is not), the heat current (the separation of the centres of
+mass in the collisional term, the core velocity $\mathbf V -
+h\dot{\mathbf n}$ in the power), and the velocity autocorrelation.
+`Diffusion` follows the cores, which stay within $l/2$ of the centres of
+mass: the same diffusion coefficient. The equilibrium (the Monte Carlo,
+$K$, the PMF) does not depend on $h$. With the default truncated-and-shifted
+core the force jumps at the cut-off; the cores move faster with the
+offset (by $h\omega$, as fast as the centre of mass), and that jump sets
+a floor of the energy scatter of about $3\times10^{-4}$ K per monomer
+in a dense fluid (against $10^{-4}$ at 0.4 fs with `ShiftedForce`, where
+it falls as $dt^2$).
+
+The symmetric sites give the same $I$ with $\ell = l = 1\,\sigma$
+(`Monomer.SiteDistance` 3.73 A) and keep the COM on the core; every
+rotational period at $I = 0.25\,m\sigma^2$ is $\sqrt{2.5} = 1.58$ times
+longer than at $0.1\,m\sigma^2$ (a uniform sphere, the default), which
+relaxes the angular time-step limit by the same factor
+([models/patchy_lj/analysis](../models/patchy_lj/analysis/README.md)).
 
 Both schemes are limited by the same stiffness. The bond stretch is soft
 enough ($k_b = 200\,\varepsilon_b/\sigma^2$, the curvature of the LJ well at $r_b$: a period of about 180 fs);
@@ -396,7 +428,8 @@ Each term is a tensor over the volume:
 | `kinetic` | $\sum_i m\,\mathbf V_i\otimes\mathbf V_i$, the centres |
 | `core` | $-\sum_{i<j} \mathbf R_{ij}\otimes\mathbf f_c$, the Lennard-Jones core $U_0$ |
 | `patch` | $-\sum_{i<j} \mathbf R_{ij}\otimes\mathbf f_p$, the patch term $g_ig_jB(U_b - U_0)$ |
-| `molecular_virial` | $W = $ `core` + `patch`, the pair forces on the centres |
+| `offset` | $\sum_i h\,\mathbf n_i\otimes\mathbf F_i$, the centres of mass $h\mathbf n_i$ off the cores (`Monomer.Sites = CoreAndDummy`; zero otherwise, zero on average) |
+| `molecular_virial` | $W = \sum_i\mathbf x_i\otimes\mathbf F_i$ = `core` + `patch` + `offset`, about the centres of mass $\mathbf x_i$ |
 
 The pressure tensor is `kinetic + molecular_virial`. The `kinetic` and
 `core` terms are symmetric; the `patch` term is not (the patch forces
@@ -472,7 +505,7 @@ used) must lie within the `Cutoff`; the state-gated displacements of
 monomer carries the energy $e_i = k_i + \frac12\sum_{j\ne i} U_{ij}$:
 its kinetic energy $k_i = m|\mathbf V_i|^2/2 + I|\boldsymbol\omega_i|^2/2$
 and half of each of its pair energies (the PatchyLJ energy $U(r, c_i,
-c_j)$ has no site-site split). With $\mathbf x_i$ the centre and
+c_j)$ has no site-site split). With $\mathbf x_i$ the centre of mass and
 $P_{ij} = \mathbf F\cdot\mathbf V_i + \mathbf t_i\cdot\dot{\mathbf n}_i$
 the power of pair $ij$ on monomer $i$ (the force on its centre and the
 torque on its rotation, $\boldsymbol\tau_i\cdot\boldsymbol\omega_i =
@@ -490,7 +523,13 @@ with $\mathbf X_{ij} = \mathbf x_j - \mathbf x_i$ the minimum-image
 centre separation, $\mathbf F$ the force of the pair on centre $i$
 ($-\mathbf F$ on $j$), $\mathbf t_i$, $\mathbf t_j$ the generalized
 forces on the orientations and $\dot{\mathbf n} = \boldsymbol\omega\times
-\mathbf n$: the molecular heat flux with its torque term. One component
+\mathbf n$: the molecular heat flux with its torque term. In the
+core-and-dummy form the centre of mass is $\mathbf x_i = \mathbf c_i +
+h\mathbf n_i$: $\mathbf X_{ij}$ is the separation of the centres of mass,
+and the pair force does its work on the cores, so $\mathbf V_i$ in
+$\mathbf F\cdot(\mathbf V_i + \mathbf V_j)$ becomes the core velocity
+$\mathbf V_i - h\dot{\mathbf n}_i$ (the convective term keeps the
+velocities of the centres of mass). One component
 with zero total momentum has no mass current, $\sum_i\mathbf V_i = 0$, so
 the enthalpy correction vanishes and the heat current is the energy
 current; $\bar e$ (the mean energy per monomer) only makes it

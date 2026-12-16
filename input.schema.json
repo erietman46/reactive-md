@@ -590,6 +590,10 @@
             "null"
           ],
           "format": "double"
+        },
+        "Sites": {
+          "description": "Where the Lennard-Jones centre lies. `Symmetric` (the default):\nat the centre of mass, between the two sites `c -+ (l / 2) n`.\n`CoreAndDummy`: on site `A`, with the dummy site `B = A + l n`\nmarking the patch, both of mass `Mass / 2`; the centre of mass is\n`A + (l / 2) n` and `l` defaults to `Sigma` (`I = Mass Sigma^2 /\n4`). Only the dynamics depends on it (both integrators), not the\nequilibrium.",
+          "$ref": "#/$defs/MonomerSites"
         }
       },
       "additionalProperties": false
@@ -606,6 +610,21 @@
           "description": "Two point masses held by LINCS.",
           "type": "string",
           "const": "Lincs"
+        }
+      ]
+    },
+    "MonomerSites": {
+      "description": "Where the Lennard-Jones centre of a patchy monomer lies\n(`Monomer.Sites`).",
+      "oneOf": [
+        {
+          "description": "At the centre of mass.",
+          "type": "string",
+          "const": "Symmetric"
+        },
+        {
+          "description": "On site `A`, a dummy site `B` at `A + l n`, both of mass `Mass / 2`.",
+          "type": "string",
+          "const": "CoreAndDummy"
         }
       ]
     },

@@ -167,9 +167,11 @@ another geometry changes ε_b and ⟨U⟩_bonded (−7.5 ε at 40°), so a famil
 spanning 1.5–10 kT could not keep the reaction enthalpy fixed even where
 it exists.
 
-**Options for the low barriers (decide with Thijs):**
+**Decision (2026-12-16): keep θ = 27°, ΔW = 6.5–10 kT**, the K5 family
+of `models/patchy_lj/K5` as it is. It is single-bond (K₃ ≈ 10⁻¹¹ σ³), and
+its bond length, bonded-state distribution and dissociation energy
+change by less than 1 % across the barriers. The options not taken:
 
-- keep θ = 27° and ΔW = 6.5–10 (the K5 family as it is);
 - θ = 35°, ΔW = 5.5–10: still single-bond, at a smaller ε_b;
 - change the outer branch of U_b, e.g. join U₀ beyond r₀ so u_h can lie
   below u₀. The barrier then becomes partly energetic, and ⟨R⟩ and the

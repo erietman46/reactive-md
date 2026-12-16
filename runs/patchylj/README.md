@@ -89,10 +89,12 @@ Stage 1 MC is unaffected by the mechanical representation and can run.
   ([docs/molecules.md](../../docs/molecules.md#the-monomer)). The site
   forces of both forms exist. Symmetric sites at $\ell = \sigma$ give the
   same $I$ with the COM on the core.
-- **The barrier range.** 1.5 and 3 kT are infeasible at $K = 5$ with this
-  $U_b$. 5 kT needs patches of about 40 degrees, where one patch binds
-  two partners ($K_3 \approx 50\,\sigma^3$). The single-bond floor is
-  6.3 kT at 27 degrees and 5.2-5.5 kT at 35 degrees
+- **The barrier range: decided (2026-12-16).** The family stays the K5
+  family at $\theta_\max = 27^\circ$, $\Delta W$ = 6.5, 7, 8, 9, 10 kT
+  (`models/patchy_lj/K5`). 1.5 and 3 kT are infeasible at $K = 5$ with this
+  $U_b$. 5 kT would need patches of about 40 degrees, where one patch
+  binds two partners ($K_3 \approx 50\,\sigma^3$). At 27 degrees the
+  single-bond floor is 6.3 kT and no trimers form
   ([analysis](../../models/patchy_lj/analysis/README.md#3-barriers-at-k--5-what-is-feasible)).
 - **$\rho^* = 0.05$.** Condenses in Stage 1 MC at $T^* = 1$
   ([stage1-equilibrium/RESULTS.md](stage1-equilibrium/RESULTS.md)). Drop it

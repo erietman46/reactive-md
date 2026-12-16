@@ -152,6 +152,7 @@ impl Kinetics {
                 closed.push((key, *o));
             }
         }
+        closed.sort_unstable_by_key(|c| c.0); // deterministic event order
         for (key, o) in closed {
             self.open.remove(&key);
             self.dissociations += 1;

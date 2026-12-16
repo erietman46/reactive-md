@@ -456,3 +456,103 @@ fn two_monomer_monte_carlo_gives_the_exact_bonded_probability() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn point_particles_are_a_conservative_lennard_jones_gas() {
+    // The monatomic benchmark mode (m_b = 0, nonreactive model): energy and
+    // momentum are conserved, the temperature counts 3N - 3 degrees of
+    // freedom, there is no rotational energy and J = d/dt sum X e still holds.
+    let mut p = ModelParams::new(9.244_413_891_1, -0.090_044_491_5);
+    p.nonreactive = true;
+    let m = Model::new(p).unwrap();
+    let mech = Mechanics {
+        m_a: 1.0,
+        m_b: 0.0,
+        l: 1.0,
+    };
+    let mut r = rng(31);
+    let mut s = State::new(40.0, mech);
+    let mut placed: Vec<[f64; 3]> = Vec::new();
+    while placed.len() < 12 {
+        let q = [
+            18.0 + 4.0 * uniform(&mut r),
+            18.0 + 4.0 * uniform(&mut r),
+            18.0 + 4.0 * uniform(&mut r),
+        ];
+        if placed.iter().all(|x| dot(sub(*x, q), sub(*x, q)) > 1.0) {
+            placed.push(q);
+            s.push(q, super::run::random_unit(&mut r));
+        }
+    }
+    init_velocities(&mut s, 1.0, &mut r);
+    assert!((temperature(&s, true) - 1.0).abs() < 1e-12);
+    let mut list = NeighborList::new(m.params.r_c, 0.3);
+    list.build(&s);
+    let mut f = Forces::new(s.len());
+    compute(&s, &m, &list, &mut f, true);
+    let e = |s: &State, f: &Forces| {
+        let (a, b) = s.kinetic_energies();
+        assert!(b.abs() < 1e-14, "rotational energy {b}");
+        f.energy + a
+    };
+    let e0 = e(&s, &f);
+    let dt = 1e-3;
+    let mut worst: f64 = 0.0;
+    for k in 0..4000 {
+        if k % 500 == 0 {
+            let m0 = energy_moment(&s, &f);
+            let h = 1e-5;
+            step(
+                &mut s,
+                &mut f,
+                &m,
+                &mut list,
+                h,
+                Thermostat::None,
+                &mut rng(0),
+                true,
+            )
+            .unwrap();
+            let c = currents(&s, &f);
+            step(
+                &mut s,
+                &mut f,
+                &m,
+                &mut list,
+                h,
+                Thermostat::None,
+                &mut rng(0),
+                true,
+            )
+            .unwrap();
+            let m2 = energy_moment(&s, &f);
+            for q in 0..3 {
+                let fd = (m2[q] - m0[q]) / (2.0 * h);
+                assert!(
+                    (fd - c.j[q]).abs() < 1e-4 * (1.0 + c.j[q].abs()),
+                    "J {fd} vs {}",
+                    c.j[q]
+                );
+                assert!(c.constraint_virial.abs() < 1e-14);
+            }
+        }
+        step(
+            &mut s,
+            &mut f,
+            &m,
+            &mut list,
+            dt,
+            Thermostat::None,
+            &mut rng(0),
+            true,
+        )
+        .unwrap();
+        worst = worst.max((e(&s, &f) - e0).abs());
+        for i in 0..s.len() {
+            assert_eq!(s.vel_b[i], s.vel_a[i]);
+        }
+    }
+    assert!(worst < 2e-3, "energy error {worst}");
+    let p = s.momentum();
+    assert!(dot(p, p).sqrt() < 1e-12);
+}

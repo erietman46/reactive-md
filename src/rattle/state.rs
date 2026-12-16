@@ -33,7 +33,14 @@ impl Default for Mechanics {
 }
 
 impl Mechanics {
-    /// The monomer mass.
+    /// Point particles (`m_b = 0`): the monatomic benchmark mode, in which
+    /// B is a massless marker carried along with A (no rotation, no
+    /// constraint). Only meaningful with a nonreactive model, where no force
+    /// acts on B.
+    pub fn point(&self) -> bool {
+        self.m_b == 0.0
+    }
+    /// The total mass.
     pub fn mass(&self) -> f64 {
         self.m_a + self.m_b
     }

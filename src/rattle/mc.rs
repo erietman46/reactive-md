@@ -180,6 +180,9 @@ pub fn run_mc(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
         .mc
         .clone()
         .ok_or("the configuration has no \"mc\" block")?;
+    if cfg.mechanics.point() {
+        return Err("the MC sampler is for two-site monomers (m_b > 0)".into());
+    }
     if mc.primary >= mc.bond_cutoffs.len() {
         return Err("mc.primary out of range".into());
     }
@@ -209,7 +212,7 @@ pub fn run_mc(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
             stats: MoveStats::default(),
             window: MoveStats::default(),
             rows: 0,
-            structure: Structure::new(cfg.n, box_l, (box_l / 2.0).min(cfg.model.r_c + 0.25), 0.005),
+            structure: Structure::new(cfg.n, box_l, (box_l / 2.0).min(cfg.model.r_c), 0.005),
             wall_seconds: 0.0,
             energy: 0.0,
         }

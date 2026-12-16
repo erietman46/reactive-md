@@ -73,6 +73,14 @@ impl NeighborList {
             }
             return;
         }
+        self.build_cells(s, nc, r2);
+        // A canonical order: the forces are summed in the same order whatever
+        // the history of rebuilds, so a restarted run continues bit for bit.
+        self.pairs.sort_unstable();
+    }
+
+    fn build_cells(&mut self, s: &State, nc: usize, r2: f64) {
+        let n = s.len();
         let cell = s.box_l / nc as f64;
         let ncell = nc * nc * nc;
         self.head.clear();

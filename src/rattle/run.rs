@@ -8,7 +8,7 @@
 //! | `status.json` | `running`, `incomplete` (stopped cleanly, restartable), `completed` or `failed`, with the time reached |
 //! | `checkpoint.json` | the full restart state (positions, velocities, RNG, every accumulator, series row counts) |
 //! | `thermo.bin` | energies, temperatures, pressures, constraint errors, bonds (every `thermo_every` steps, all stages) |
-//! | `currents.bin` | pressure tensors and energy currents (production, every `currents_every * series_every` steps) |
+//! | `currents.bin` | pressure tensors, energy currents and the running time integrals `G_*` of the correlator channels (Helfand moments; production, every `currents_every * series_every` steps) |
 //! | `bonds.bin` | bond counts at every cutoff, cluster sizes (production) |
 //! | `events.bin` | committed formation/dissociation events with lifetimes (production) |
 //! | `results.json` | the correlators (multiple-tau currents, MSD, VACF, intermittent bonds), structure, kinetics counters, timing |
@@ -129,6 +129,14 @@ pub struct Accumulators {
     pub sums: [f64; 10],
     /// Steps sampled in production.
     pub production_steps: u64,
+    /// Running time integrals (trapezoid over the current samples) of the
+    /// channels: the Helfand moments, stored in `currents.bin` so that the
+    /// Einstein-Helfand cross-check is exact at any storage interval.
+    #[serde(default)]
+    pub integral: Vec<f64>,
+    /// The channel values of the previous current sample.
+    #[serde(default)]
+    pub previous: Option<Vec<f64>>,
 }
 
 impl Accumulators {
@@ -150,10 +158,12 @@ impl Accumulators {
             vacf: Vacf::new(s.vacf_lags, s.vacf_stride, dt_dif),
             kinetics: Kinetics::new(s.r_in, s.bond_cutoffs[s.primary], s.r_out),
             intermittent: Intermittent::new(s.intermittent_lags, cfg.dt * s.bonds_every as f64),
-            structure: Structure::new(cfg.n, box_l, (box_l / 2.0).min(cfg.model.r_c + 0.25), 0.005),
+            structure: Structure::new(cfg.n, box_l, (box_l / 2.0).min(cfg.model.r_c), 0.005),
             current_samples: 0,
             sums: [0.0; 10],
             production_steps: 0,
+            integral: vec![0.0; CHANNELS],
+            previous: None,
         }
     }
 }
@@ -355,6 +365,9 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
     }
     cur_cols.push("N_bonds".into());
     cur_cols.push("E_tot".into());
+    for name in CHANNEL_NAMES {
+        cur_cols.push(format!("G_{name}"));
+    }
     let mut bond_cols: Vec<String> = vec!["t".into()];
     for c in &cfg.sampling.bond_cutoffs {
         bond_cols.push(format!("pairs_r<{c}"));
@@ -399,6 +412,12 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
         let stage = cfg.stages[ck.stage].clone();
         let nsteps = (stage.time / cfg.dt).round() as u64;
         let thermostat = stage.thermostat(cfg.temperature);
+        if ck.stage_step == 0 && matches!(stage.kind, StageKind::Nve) && !stage.rescale_at_start {
+            // NVE conserves the total momentum, so a residual left by a
+            // thermostatted stage would persist as a drift of the centre of
+            // mass (a constant energy current, a ballistic MSD): remove it.
+            remove_momentum(&mut ck.state);
+        }
         if ck.stage_step == 0 && stage.rescale_at_start {
             remove_momentum(&mut ck.state);
             let t = temperature(&ck.state, true);
@@ -535,6 +554,16 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
                     x[29] = nb - refs[2];
                     acc.multitau.add(&x);
                     acc.current_samples += 1;
+                    if acc.integral.len() != CHANNELS {
+                        acc.integral = vec![0.0; CHANNELS];
+                    }
+                    if let Some(prev) = &acc.previous {
+                        let h = 0.5 * cfg.dt * smp.currents_every as f64;
+                        for k in 0..CHANNELS {
+                            acc.integral[k] += h * (prev[k] + x[k]);
+                        }
+                    }
+                    acc.previous = Some(x.to_vec());
                     let v = s.volume();
                     let pm = pressure(&c.pv_mol, v);
                     let ps = pressure(&c.pv_site, v);
@@ -566,6 +595,7 @@ pub fn run_md(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
                         }
                         row.push(nb);
                         row.push(etot);
+                        row.extend_from_slice(&acc.integral);
                         cur.push(&row).map_err(io)?;
                     }
                 }
@@ -666,6 +696,14 @@ fn validate(cfg: &RunConfig) -> Result<(), String> {
     let s = &cfg.sampling;
     if cfg.n < 2 || cfg.density <= 0.0 {
         return Err("need n >= 2 and density > 0".into());
+    }
+    if cfg.mechanics.m_a <= 0.0 || cfg.mechanics.m_b < 0.0 || cfg.mechanics.l <= 0.0 {
+        return Err("need m_a > 0, m_b >= 0 and l > 0".into());
+    }
+    if cfg.mechanics.point() && !cfg.model.nonreactive {
+        return Err(
+            "point particles (m_b = 0) need a nonreactive model: B would carry forces".into(),
+        );
     }
     if !cfg.stages.is_empty() && cfg.dt <= 0.0 {
         return Err("need dt > 0".into());

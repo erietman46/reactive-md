@@ -22,3 +22,6 @@ OCTP*
 lionanalysis*
 
 __pycache__/
+
+# pipeline run directories (large; PATCHY_RUNS)
+/pipeline/runs/

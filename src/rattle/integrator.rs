@@ -86,6 +86,10 @@ impl std::fmt::Display for StepError {
 /// Velocity constraint of monomer `i`.
 #[inline]
 fn project_velocity(s: &mut State, i: usize) {
+    if s.mech.point() {
+        s.vel_b[i] = s.vel_a[i];
+        return;
+    }
     let (ma, mb, mu) = (s.mech.m_a, s.mech.m_b, s.mech.mu());
     let d = s.bond[i];
     let u = sub(s.vel_b[i], s.vel_a[i]);
@@ -99,7 +103,11 @@ fn project_velocity(s: &mut State, i: usize) {
 /// The OU step of the sites with the projection.
 fn ornstein_uhlenbeck<R: Rng + ?Sized>(s: &mut State, c: f64, temperature: f64, rng: &mut R) {
     let sa = ((1.0 - c * c) * temperature / s.mech.m_a).sqrt();
-    let sb = ((1.0 - c * c) * temperature / s.mech.m_b).sqrt();
+    let sb = if s.mech.point() {
+        0.0
+    } else {
+        ((1.0 - c * c) * temperature / s.mech.m_b).sqrt()
+    };
     for i in 0..s.len() {
         for q in 0..3 {
             s.vel_a[i][q] = c * s.vel_a[i][q] + sa * standard_normal(rng);
@@ -112,7 +120,9 @@ fn ornstein_uhlenbeck<R: Rng + ?Sized>(s: &mut State, c: f64, temperature: f64, 
 /// `v += h f / m` for every site.
 #[inline]
 fn kick(s: &mut State, f: &Forces, h: f64) {
-    let (ia, ib) = (h / s.mech.m_a, h / s.mech.m_b);
+    let ia = h / s.mech.m_a;
+    // point particles: B is a massless marker that moves with A
+    let ib = if s.mech.point() { 0.0 } else { h / s.mech.m_b };
     for i in 0..s.len() {
         for q in 0..3 {
             s.vel_a[i][q] += ia * f.fa[i][q];
@@ -123,6 +133,16 @@ fn kick(s: &mut State, f: &Forces, h: f64) {
 
 /// Steps 2-3: drift and SHAKE.
 fn drift_shake(s: &mut State, dt: f64, info: &mut StepInfo) -> Result<(), StepError> {
+    if s.mech.point() {
+        for i in 0..s.len() {
+            let va = s.vel_a[i];
+            if !va.iter().all(|x| x.is_finite()) {
+                return Err(StepError::NonFinite(i));
+            }
+            s.move_a(i, [dt * va[0], dt * va[1], dt * va[2]]);
+        }
+        return Ok(());
+    }
     let (ma, mb, mu, l) = (s.mech.m_a, s.mech.m_b, s.mech.mu(), s.mech.l);
     let l2 = l * l;
     for i in 0..s.len() {
@@ -211,17 +231,30 @@ pub fn degrees_of_freedom(n: usize, momentum_removed: bool) -> f64 {
     5.0 * n as f64 - if momentum_removed { 3.0 } else { 0.0 }
 }
 
+/// The degrees of freedom of the state: 5 per rigid two-site monomer, 3
+/// per point particle (the monatomic benchmark), minus 3 when the total
+/// momentum is removed.
+pub fn state_degrees_of_freedom(s: &State, momentum_removed: bool) -> f64 {
+    let per = if s.mech.point() { 3.0 } else { 5.0 };
+    per * s.len() as f64 - if momentum_removed { 3.0 } else { 0.0 }
+}
+
 /// The kinetic temperature `2 K / f`.
 pub fn temperature(s: &State, momentum_removed: bool) -> f64 {
     let (kt, kr) = s.kinetic_energies();
-    2.0 * (kt + kr) / degrees_of_freedom(s.len(), momentum_removed)
+    2.0 * (kt + kr) / state_degrees_of_freedom(s, momentum_removed)
 }
 
 /// Draw velocities from the constrained Maxwell-Boltzmann distribution at
 /// `t`, remove the total momentum and scale to exactly `t` (with the
 /// `5N - 3` degrees of freedom).
 pub fn init_velocities<R: Rng + ?Sized>(s: &mut State, t: f64, rng: &mut R) {
-    let (sa, sb) = ((t / s.mech.m_a).sqrt(), (t / s.mech.m_b).sqrt());
+    let sa = (t / s.mech.m_a).sqrt();
+    let sb = if s.mech.point() {
+        0.0
+    } else {
+        (t / s.mech.m_b).sqrt()
+    };
     for i in 0..s.len() {
         for q in 0..3 {
             s.vel_a[i][q] = sa * standard_normal(rng);
@@ -266,6 +299,9 @@ pub fn scale_velocities(s: &mut State, f: f64) {
 ///
 /// `G_B = -mu [ |u|^2 + d . (f_B/m_B - f_A/m_A) ] d / |d|^2`.
 pub fn constraint_forces(s: &State, f: &Forces) -> Vec<[f64; 3]> {
+    if s.mech.point() {
+        return vec![[0.0; 3]; s.len()];
+    }
     let (ma, mb, mu) = (s.mech.m_a, s.mech.m_b, s.mech.mu());
     (0..s.len())
         .map(|i| {

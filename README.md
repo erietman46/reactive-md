@@ -20,6 +20,16 @@ and NVE molecular dynamics, and measures its equilibrium, kinetics and
 transport, pilots first ([runs/](runs/README.md)). This branch holds
 those models and the engine they build on.
 
+## The single-bond double-well patchy model with RATTLE (reduced units)
+
+The current research pipeline for the new potential — U = (1 - G1G2) U0 +
+G1G2 Ub on rigid two-site monomers integrated with RATTLE, constant-K model
+families, Monte Carlo and time-step validation, reaction kinetics, and
+Green-Kubo transport with uncertainty quantification, in three gated
+Snellius stages — lives in [pipeline/](pipeline/README.md) (Python) and
+[src/rattle](src/rattle/mod.rs) (engine, binary `patchy_md`). The derivation
+of the microscopic currents is in [docs/rattle-transport.md](docs/rattle-transport.md).
+
 ## Quick start
 
 You need a Rust toolchain (edition 2024). No C libraries are needed.

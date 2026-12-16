@@ -39,6 +39,11 @@ A model is given as one of
                                DW = 6.5, 7, 8, 9; r_b = 0.6, r_h = 0.85, theta_max = 27,
                                dtheta = 3; kT = epsilon): the input names its PatchModel
     patchy-W3-DW7              its name
+    patchy:K=5,DW=7            a member of the constant-K family K = 5 sigma^3
+                               (models/patchy_lj/K5/family.csv, `family`; the
+                               shifted-force core; patchy:K=5,DW=7,TAIL=Shifted
+                               the same family solved for the shifted core)
+    patchy-K5-DW7              its name (patchy-K5-DW7-Shifted)
     path/to/model.json         a model file this script wrote (`solve --out`, `save`):
                                the input gives its parameters
 
@@ -51,10 +56,12 @@ sigma^2 = 63.905 amu A^2 (`mc`'s default for `Monomer`; mechanics only).
 Commands:
 
     list   [--W1 -3] [--DW 7]                      the models of Table 2
+    family [--K 5] [--DW 6.5 7 8 9 10] [--tails ShiftedForce Shifted] [--plot-only]
+                                                    solve a constant-K family into models/patchy_lj/K<K>/
     show   MODEL [--kT 1]                          parameters, curvatures, w_1, dW, r_bar, K
     pmf    MODEL [--kT 1] [--out pmf.csv]          the facing pair energy and the PMF
-    solve  --W1 -3 --DW 7.5 [--kT 1] [--rb 0.6] [--rh 0.85] [--theta 27] [--dtheta 3] [--out m.json]
-                                                    eps_b and u_h of a target well and barrier
+    solve  (--W1 -3 | --K 5) --DW 7.5 [--kT 1] [--tail Shifted] [--rb 0.6] [--rh 0.85] [--theta 27] [--dtheta 3]
+           [--out m.json]                          eps_b and u_h of a target well (or K) and barrier
     save   MODEL OUT.json                          the model file (input blocks included)
     input  MODEL OUT.json [options]                a ready input of the model
 
@@ -105,7 +112,7 @@ DEFAULT_DT_FS = 0.4
 def is_spec(spec):
     """Whether `spec` names a PatchyLJ model of this script."""
     s = str(spec).strip()
-    return s.startswith(PREFIX) or s.startswith("patchy-W")
+    return s.startswith(PREFIX) or s.startswith("patchy-W") or s.startswith("patchy-K")
 
 
 # --- the potential (reduced units: sigma = epsilon = 1) ---
@@ -126,15 +133,35 @@ def lj(r, sigma=1.0, eps=1.0):
     return 4.0 * eps * (x * x - x)
 
 
+TAILS = ("Shifted", "ShiftedForce", "Truncated")
+
+
 def shift(tail="Shifted", cutoff=CUTOFF_SIGMA):
     """The energy shift of the core: U_LJ(r_c) unless truncated."""
     return 0.0 if tail == "Truncated" else float(lj(cutoff))
 
 
-def core(r, tail="Shifted", cutoff=CUTOFF_SIGMA):
-    """U0: the LJ core, shifted (or truncated) at r_c (no force shift)."""
+def lj_slope(r):
+    x = (1.0 / float(r)) ** 6
+    return -24.0 * (2.0 * x * x - x) / float(r)
+
+
+def linear(r, tail="Shifted", cutoff=CUTOFF_SIGMA):
+    """The linear term of the shifted-force tail, (r - r_c) U_LJ'(r_c)
+    inside r_c (zero for the other tails). As in the Rust kernel it is
+    part of the core and so of the whole pair energy: U_b - U_0 does not
+    change with the tail's force shift."""
     r = np.asarray(r, dtype=float)
-    return np.where(r < cutoff, lj(r) - shift(tail, cutoff), 0.0)
+    if tail != "ShiftedForce":
+        return np.zeros_like(r)
+    return np.where(r < cutoff, (r - cutoff) * lj_slope(cutoff), 0.0)
+
+
+def core(r, tail="Shifted", cutoff=CUTOFF_SIGMA):
+    """U0: the LJ core cut at r_c with the tail's shift (and the linear
+    term of ShiftedForce)."""
+    r = np.asarray(r, dtype=float)
+    return np.where(r < cutoff, lj(r) - shift(tail, cutoff), 0.0) - linear(r, tail, cutoff)
 
 
 def alphas(p, tail="Shifted"):
@@ -160,7 +187,8 @@ def check(p, tail="Shifted"):
 
 
 def bond(r, p, tail="Shifted"):
-    """The double well Ub(r)."""
+    """The facing pair energy Ub(r): the double well built on the core
+    with its energy shift, plus the tail's linear term (ShiftedForce)."""
     r = np.asarray(r, dtype=float)
     u0 = -1.0 - shift(tail)
     a1, a2 = alphas(p, tail)
@@ -170,8 +198,8 @@ def bond(r, p, tail="Shifted"):
     return np.select(
         [r <= rb, r <= rh, r < TW],
         [lj(np.maximum(r, 1e-3), rb / TW, eb), -eb + (uh + eb) * s_curve(x, a1), u0 + (uh - u0) * s_curve(z, a2)],
-        core(r, tail),
-    )
+        core(r, tail) + linear(r, tail),
+    ) - linear(r, tail)
 
 
 def facing(r, p, tail="Shifted"):
@@ -254,7 +282,150 @@ def solve(well, barrier, kT=1.0, geometry=None, tail="Shifted", start=None):
     return p
 
 
+def solve_k(k_target, barrier, kT=1.0, geometry=None, tail="Shifted", start=None):
+    """eps_b and u_h of the association constant K = `k_target` sigma^3
+    (R < r_bar) and the PMF barrier dW = `barrier` kT at k_B T = kT:
+    Newton on (ln K - ln K_target, dW - dW_target). eps_b sets K (ln K
+    rises by about 0.93 per epsilon of eps_b), u_h the barrier (dW ~ u_h
+    + 7.09), nearly independently."""
+    p = dict(GEOMETRY if geometry is None else geometry)
+    p["eps_b"], p["u_h"] = start or (9.2444 + math.log(k_target / 2.692) / 0.93, barrier - 7.09)
+
+    def miss(q):
+        (_, _), (r_bar, _), dw = extrema(q, kT, tail)
+        return np.array([math.log(association_constant(q, kT, r_bar, tail) / k_target), dw - barrier])
+
+    for _ in range(40):
+        f = miss(p)
+        if np.abs(f).max() < 1e-9:
+            break
+        jac = np.empty((2, 2))
+        for k, key in enumerate(["eps_b", "u_h"]):
+            q = dict(p)
+            q[key] += 1e-6
+            jac[:, k] = (miss(q) - f) / 1e-6
+        step = np.linalg.solve(jac, -f)
+        p["eps_b"] += float(step[0])
+        p["u_h"] += float(step[1])
+    else:
+        raise SystemExit(f"solve_k: no convergence for K = {k_target}, dW = {barrier} (miss {f})")
+    check(p, tail)
+    return p
+
+
 # --- the models ---
+
+#: The tail the constant-K families are solved for by default: the
+#: shifted-force core, whose force is continuous at the cut-off (molecular
+#: dynamics). `family --tail Shifted` solves the same family for Thijs's
+#: shifted core; a model's K and dW hold only for the tail it was solved
+#: for.
+FAMILY_TAIL = "ShiftedForce"
+#: The barriers of the K = 5 family (Stage 1, task 1.2).
+FAMILY_BARRIERS = [6.5, 7.0, 8.0, 9.0, 10.0]
+FAMILY_COLUMNS = ["K_target", "DW_target", "tail", "eps_b", "u_h", "alpha_1", "alpha_2", "r1", "w1_kT",
+                  "r_bar", "w_bar_kT", "K", "dW_kT", "r_b", "r_h", "theta_max_deg", "dtheta_deg"]
+
+
+def family_dir(k):
+    return MODELS / f"K{k:g}"
+
+
+def family_name(k, barrier, tail=FAMILY_TAIL):
+    suffix = "" if tail == FAMILY_TAIL else f"-{tail}"
+    return f"patchy-K{k:g}-DW{barrier:g}{suffix}"
+
+
+def family_rows(k):
+    path = family_dir(k) / "family.csv"
+    if not path.exists():
+        raise SystemExit(f"{path} is missing: python3 scripts/patchylj_model.py family --K {k:g}")
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            yield {key: (v if key == "tail" else float(v)) for key, v in row.items()}
+
+
+def family_member(k, barrier, tail=FAMILY_TAIL):
+    for row in family_rows(k):
+        if math.isclose(row["DW_target"], barrier) and row["tail"] == tail:
+            patch = {key: row[key] for key in ("r_b", "r_h", "theta_max_deg", "dtheta_deg", "eps_b", "u_h")}
+            m = model_dict(patch, family_name(k, barrier, tail),
+                           f"constant-K family K = {k:g} sigma^3, dW = {barrier:g} kT ({tail} core)",
+                           barrier=barrier, tail=tail, family=f"K{k:g}")
+            m["K_target"] = k
+            return m
+    raise SystemExit(f"no member dW = {barrier:g} ({tail}) of the family K = {k:g} in {family_dir(k)}/family.csv")
+
+
+def family_specs(k, barriers=None, tail=FAMILY_TAIL):
+    """The specs of the members of family K (all barriers of its table
+    unless `barriers`)."""
+    have = sorted({row["DW_target"] for row in family_rows(k) if row["tail"] == tail})
+    use = have if barriers is None else [b for b in barriers if any(math.isclose(b, h) for h in have)]
+    suffix = "" if tail == FAMILY_TAIL else f",TAIL={tail}"
+    return [f"{PREFIX}K={k:g},DW={b:g}{suffix}" for b in use]
+
+
+def plot_family(k, tail=FAMILY_TAIL, kT=1.0):
+    """models/patchy_lj/K<k>/pmf.png: the facing energy Ub and the PMF of
+    every member (needs matplotlib)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    rows_ = [r for r in family_rows(k) if r["tail"] == tail]
+    r = np.linspace(0.5, 1.8, 2601)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), constrained_layout=True)
+    colors = plt.cm.viridis(np.linspace(0.0, 0.85, len(rows_)))
+    for row, color in zip(rows_, colors):
+        p = {key: row[key] for key in ("r_b", "r_h", "theta_max_deg", "dtheta_deg", "eps_b", "u_h")}
+        label = f"dW = {row['DW_target']:g} kT"
+        axes[0].plot(r, bond(r, p, tail), color=color, label=label)
+        axes[1].plot(r, pmf(r, p, kT, tail) / kT, color=color, label=label)
+    axes[0].plot(r, core(r, tail), "k--", lw=1, label="U_0 (core)")
+    axes[1].plot(r, core(r, tail) / kT, "k--", lw=1, label="U_0 / kT")
+    axes[0].set(xlabel="r / sigma", ylabel="U_b / epsilon (facing patches)", ylim=(-11, 6),
+                title=f"Facing pair energy, K = {k:g} sigma^3 family ({tail})")
+    axes[1].set(xlabel="r / sigma", ylabel="w(r) / k_B T", ylim=(-4.5, 11),
+                title=f"PMF at k_B T = {kT:g} epsilon")
+    for ax in axes:
+        ax.axhline(0, color="grey", lw=0.5)
+        ax.legend(fontsize=8)
+    out = family_dir(k) / "pmf.png"
+    fig.savefig(out, dpi=150)
+    print(f"wrote {out}")
+
+
+def write_family(k, barriers, tails, kT=1.0, geometry=None):
+    """Solve the family K = k for every barrier and tail and write
+    models/patchy_lj/K<k>/family.csv (never over an existing file)."""
+    out = family_dir(k)
+    path = out / "family.csv"
+    if path.exists():
+        raise SystemExit(f"{path} exists: the family is fixed once written (remove it by hand to re-solve)")
+    out.mkdir(parents=True, exist_ok=True)
+    rows_out, start = [], None
+    for tail in tails:
+        for b in barriers:
+            p = solve_k(k, b, kT, geometry, tail, start)
+            start = (p["eps_b"], p["u_h"] + 1.0)
+            (r1, w1), (r_bar, w_bar), dw = extrema(p, kT, tail)
+            a1, a2 = alphas(p, tail)
+            row = {"K_target": k, "DW_target": b, "tail": tail, "eps_b": p["eps_b"], "u_h": p["u_h"],
+                   "alpha_1": a1, "alpha_2": a2, "r1": r1, "w1_kT": w1, "r_bar": r_bar, "w_bar_kT": w_bar,
+                   "K": association_constant(p, kT, r_bar, tail), "dW_kT": dw,
+                   **{key: p[key] for key in ("r_b", "r_h", "theta_max_deg", "dtheta_deg")}}
+            rows_out.append(row)
+            print(f"  {tail:12s} dW = {b:5g}: eps_b = {p['eps_b']:.6f}, u_h = {p['u_h']:.6f}, "
+                  f"K = {row['K']:.6f}, dW = {dw:.6f}, w_1 = {w1:.4f}, r_bar = {r_bar:.4f}, alphas {a1:.2f} {a2:.2f}")
+        start = None
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FAMILY_COLUMNS)
+        w.writeheader()
+        for row in rows_out:
+            w.writerow({key: (f"{v:.10g}" if isinstance(v, float) else v) for key, v in row.items()})
+    print(f"wrote {path}")
+    return rows_out
+
 
 
 def rows():
@@ -268,10 +439,11 @@ def model_name(well, barrier):
     return f"patchy-W{abs(well):g}-DW{barrier:g}"
 
 
-def model_dict(patch, name, source, patch_model=None, temperature=EPSILON_K, well=None, barrier=None):
+def model_dict(patch, name, source, patch_model=None, temperature=EPSILON_K, well=None, barrier=None,
+               tail="Shifted", family=None):
     kT = float(temperature) / EPSILON_K
-    (r1, w1), (r_bar, w_bar), dw = extrema(patch, kT)
-    a1, a2 = alphas(patch)
+    (r1, w1), (r_bar, w_bar), dw = extrema(patch, kT, tail)
+    a1, a2 = alphas(patch, tail)
     return {
         "name": name,
         "kind": "patchy",
@@ -284,7 +456,9 @@ def model_dict(patch, name, source, patch_model=None, temperature=EPSILON_K, wel
         "temperature_K": float(temperature),
         "T_star": kT,
         "patch": dict(patch),
-        "observables": {"K": association_constant(patch, kT, r_bar), "w1_kT": w1, "r1": r1, "dW_kT": dw,
+        "tail": tail,
+        "family": family,
+        "observables": {"K": association_constant(patch, kT, r_bar, tail), "w1_kT": w1, "r1": r1, "dW_kT": dw,
                         "r_bar": r_bar, "w_bar_kT": w_bar, "alpha_1": a1, "alpha_2": a2},
         "axis_minimum": [patch["r_b"], -patch["eps_b"]],
         "axis_maximum": [patch["r_h"], patch["u_h"]],
@@ -305,6 +479,19 @@ def tabulated(well, barrier):
 def load(spec):
     spec = str(spec).strip()
     body = spec[len(PREFIX):] if spec.startswith(PREFIX) else spec
+    if body.upper().startswith("K="):
+        want = {k.strip().upper(): v.strip() for k, v in (item.split("=") for item in body.split(","))}
+        tail = want.get("TAIL", FAMILY_TAIL)
+        tail = next((t for t in TAILS if t.lower() == tail.lower()), tail)
+        return family_member(float(want["K"]), float(want["DW"]), tail)
+    if body.startswith("patchy-K"):
+        rest = body[8:]
+        tail = FAMILY_TAIL
+        for t in TAILS:
+            if rest.endswith("-" + t):
+                rest, tail = rest[: -len(t) - 1], t
+        k, barrier = rest.split("-DW")
+        return family_member(float(k), float(barrier), tail)
     if body.upper().startswith("W1="):
         want = {k.strip().upper(): float(v) for k, v in (item.split("=") for item in body.split(","))}
         return tabulated(want["W1"], want["DW"])
@@ -313,7 +500,8 @@ def load(spec):
         return tabulated(-float(well), float(barrier))
     if Path(spec).exists():
         return json.loads(Path(spec).read_text())
-    raise SystemExit(f"unknown PatchyLJ model {spec!r}: patchy:W1=<w_1>,DW=<dW> or a model file")
+    raise SystemExit(f"unknown PatchyLJ model {spec!r}: patchy:W1=<w_1>,DW=<dW>, patchy:K=<K>,DW=<dW>[,TAIL=<tail>] "
+                     "or a model file")
 
 
 def all_models():
@@ -328,6 +516,15 @@ def tau_fs():
     return SIGMA_A * 1e-10 * math.sqrt(MASS_AMU * amu / (EPSILON_K * kb)) * 1e15
 
 
+def model_tail(model, tail=None):
+    """The core tail of the inputs of `model`: `tail` if given, else the
+    tail the model was solved for (Shifted for Table 2)."""
+    if tail is not None and model.get("tail") and tail != model["tail"]:
+        raise SystemExit(f"model {model['name']} was solved for the tail {model['tail']}, not {tail}: "
+                         "its K and dW hold for that tail only")
+    return tail or model.get("tail", "Shifted")
+
+
 def is_patchy(model):
     """Whether `model` is a PatchyLJ model of this script (every model is)."""
     return model.get("kind") == "patchy"
@@ -338,10 +535,11 @@ def potential_name(model):
     return "PatchyLJ"
 
 
-def physical(model, tail="Shifted", cutoff_sigma=CUTOFF_SIGMA):
+def physical(model, tail=None, cutoff_sigma=CUTOFF_SIGMA):
     """The ForceField and Monomer blocks of an input in Angstrom and Kelvin
     (the Monomer block empty: the default moment of inertia
     INERTIA_AMU_A2)."""
+    tail = model_tail(model, tail)
     params = {"Sigma": SIGMA_A, "Epsilon": EPSILON_K, "Cutoff": round(cutoff_sigma * SIGMA_A, 9)}
     ff = {"Potential": "PatchyLJ", "Tail": tail}
     if model.get("patch_model"):
@@ -387,7 +585,7 @@ def add_transport(d, dt, sample):
 
 
 def md_input(model, n=256, rho=0.4, temperature=None, dt_fs=None, nvt_ps=100.0, nve_ps=1000.0,
-             tail="Shifted", seed=None, clusters=True, transport=False, stress=False,
+             tail=None, seed=None, clusters=True, transport=False, stress=False,
              restart=None, name="N", ensemble="NVE", thermostat_fs=100.0):
     """Molecular dynamics of `model`: `nvt_ps` of SVR (NVT) equilibration,
     then `nve_ps` of production in `ensemble` (NVE, or NVT with the same
@@ -442,7 +640,7 @@ def md_input(model, n=256, rho=0.4, temperature=None, dt_fs=None, nvt_ps=100.0, 
 
 
 def mc_input(model, n=256, rho=0.4, cycles=20000, eq_cycles=10000, temperature=None, seed=None,
-             sample_every=10, bonded_radius=None, avbmc=0.25, tail="Shifted", clusters=True):
+             sample_every=10, bonded_radius=None, avbmc=0.25, tail=None, clusters=True):
     """NVT Monte Carlo of `model`: translations, axis rotations,
     reorientations and the AVBMC moves (weights `avbmc`, 0 for none) that
     make and break the bonds in R < R_c."""
@@ -517,18 +715,27 @@ def main(argv=None):
     pm.add_argument("--kT", type=float, default=1.0)
     pm.add_argument("--out")
     so = sub.add_parser("solve")
-    so.add_argument("--W1", type=float, required=True)
+    target = so.add_mutually_exclusive_group(required=True)
+    target.add_argument("--W1", type=float, help="the PMF well w_1 / kT (Thijs's targets)")
+    target.add_argument("--K", type=float, help="the association constant K / sigma^3 (constant-K families)")
     so.add_argument("--DW", type=float, required=True)
     so.add_argument("--kT", type=float, default=1.0)
+    so.add_argument("--tail", default="Shifted", choices=list(TAILS))
     so.add_argument("--rb", type=float, default=GEOMETRY["r_b"])
     so.add_argument("--rh", type=float, default=GEOMETRY["r_h"])
     so.add_argument("--theta", type=float, default=GEOMETRY["theta_max_deg"])
     so.add_argument("--dtheta", type=float, default=GEOMETRY["dtheta_deg"])
     so.add_argument("--out")
+    fa = sub.add_parser("family")
+    fa.add_argument("--K", type=float, default=5.0)
+    fa.add_argument("--DW", type=float, nargs="+", default=FAMILY_BARRIERS)
+    fa.add_argument("--tails", nargs="+", default=[FAMILY_TAIL, "Shifted"], choices=list(TAILS))
+    fa.add_argument("--kT", type=float, default=1.0)
+    fa.add_argument("--plot-only", action="store_true", help="only redraw pmf.png of the existing family")
     sv = sub.add_parser("save")
     sv.add_argument("model")
     sv.add_argument("out")
-    sv.add_argument("--tail", default="Shifted")
+    sv.add_argument("--tail", default=None, choices=list(TAILS))
     ip = sub.add_parser("input")
     ip.add_argument("model")
     ip.add_argument("out")
@@ -541,7 +748,7 @@ def main(argv=None):
     ip.add_argument("--nve-ps", type=float)
     ip.add_argument("--mc-cycles", type=int)
     ip.add_argument("--mc-eq-cycles", type=int)
-    ip.add_argument("--tail", default="Shifted", choices=["Truncated", "Shifted", "ShiftedForce"])
+    ip.add_argument("--tail", default=None, choices=list(TAILS))
     ip.add_argument("--seed", type=int)
     ip.add_argument("--no-clusters", action="store_true")
     ip.add_argument("--transport", action="store_true")
@@ -576,14 +783,24 @@ def main(argv=None):
             print("\n".join(lines))
     elif a.command == "solve":
         geometry = {"r_b": a.rb, "r_h": a.rh, "theta_max_deg": a.theta, "dtheta_deg": a.dtheta}
-        patch = solve(a.W1, a.DW, a.kT, geometry)
-        m = model_dict(patch, f"patchy-W{abs(a.W1):g}-DW{a.DW:g}-solved",
-                       f"solved for W1 = {a.W1:g}, DW = {a.DW:g} kT at kT = {a.kT:g} epsilon",
-                       temperature=a.kT * EPSILON_K, well=a.W1, barrier=a.DW)
+        if a.K is not None:
+            patch = solve_k(a.K, a.DW, a.kT, geometry, a.tail)
+            m = model_dict(patch, f"patchy-K{a.K:g}-DW{a.DW:g}-solved",
+                           f"solved for K = {a.K:g} sigma^3, DW = {a.DW:g} kT at kT = {a.kT:g} epsilon ({a.tail} core)",
+                           temperature=a.kT * EPSILON_K, barrier=a.DW, tail=a.tail)
+        else:
+            patch = solve(a.W1, a.DW, a.kT, geometry, a.tail)
+            m = model_dict(patch, f"patchy-W{abs(a.W1):g}-DW{a.DW:g}-solved",
+                           f"solved for W1 = {a.W1:g}, DW = {a.DW:g} kT at kT = {a.kT:g} epsilon ({a.tail} core)",
+                           temperature=a.kT * EPSILON_K, well=a.W1, barrier=a.DW, tail=a.tail)
         print(describe(m))
         if a.out:
             Path(a.out).write_text(json.dumps(m, indent=2) + "\n")
             print(f"wrote {a.out}")
+    elif a.command == "family":
+        if not a.plot_only:
+            write_family(a.K, a.DW, a.tails, a.kT)
+        plot_family(a.K, a.tails[0], a.kT)
     elif a.command == "save":
         m = load(a.model)
         m["input_blocks"] = physical(m, a.tail)

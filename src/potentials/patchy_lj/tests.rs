@@ -391,3 +391,49 @@ fn the_scaled_model_is_the_reduced_one_in_units() {
     }
     assert_eq!(k.bond_cutoff(), 0.8366 * MODEL_SIGMA);
 }
+
+/// The constant-K family of `models/patchy_lj/K5/family.csv` (solved by
+/// `scripts/patchylj_model.py family`, numpy) checked with the Rust
+/// quadrature: every member, for both tails it was solved for, has `K` =
+/// 5 sigma^3 within the bond criterion `r_bar` and the barrier `Delta W`
+/// of its row at `k_B T = epsilon`.
+#[test]
+fn the_k5_family_has_k_5_and_its_barriers() {
+    let table = include_str!("../../../models/patchy_lj/K5/family.csv");
+    let mut lines = table.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let col = |name: &str| header.iter().position(|&h| h == name).unwrap();
+    let mut members = 0;
+    for line in lines {
+        let f: Vec<&str> = line.split(',').collect();
+        let num = |name: &str| f[col(name)].parse::<f64>().unwrap();
+        let tail = match f[col("tail")] {
+            "Shifted" => CoreTail::Shifted,
+            "ShiftedForce" => CoreTail::ShiftedForce,
+            "Truncated" => CoreTail::Truncated,
+            other => panic!("tail {other}"),
+        };
+        let params = PatchyLjParams {
+            bond_epsilon: num("eps_b"),
+            barrier_energy: num("u_h"),
+            bond_distance: num("r_b"),
+            barrier_distance: num("r_h"),
+            patch_angle: num("theta_max_deg"),
+            patch_width: num("dtheta_deg"),
+            bond_cutoff: num("r_bar"),
+            tail,
+            ..PatchyLjParams::model_reduced(-3.0, 7.0).unwrap()
+        };
+        let k = PatchyLj::new(params).unwrap();
+        let kn = k.association_constant(1.0);
+        assert!((kn / 5.0 - 1.0).abs() < 2e-5, "{line}: K {kn}");
+        let w0 = k.pmf(k.bond_reach(), 1.0);
+        let top = (0..=2000)
+            .map(|i| k.pmf(0.75 + 0.25 * f64::from(i) / 2000.0, 1.0))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let dw = num("DW_target");
+        assert!((top - w0 - dw).abs() < 1e-4, "{line}: dW {}", top - w0);
+        members += 1;
+    }
+    assert_eq!(members, 10, "five barriers for each of two tails");
+}

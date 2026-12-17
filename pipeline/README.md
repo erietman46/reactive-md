@@ -233,8 +233,12 @@ cd /scratch/$USER/reactive-md && git pull && ./full.sh submit-s1
 ```
 
 The first time, `runs/setup.sh` must have run once (it installs Rust in the
-home directory). `submit-s1` checks Python (numpy from the modules; pytest
-and matplotlib are installed with `pip install --user` if missing), fetches
+home directory). `submit-s1` checks Python: numpy comes from the modules;
+pytest and matplotlib, if missing, from the modules `py-pytest` /
+`py-matplotlib`, else pip into `$RUNS_ROOT/patchy-pipeline/pylib`, else (pytest
+only; DelftBlue's python module has no pip) the pure-Python wheels from
+PyPI (`slurm/fetch_wheels.py`). Without matplotlib the figures are skipped
+and everything else runs. It then fetches
 the crates on the login node, and submits one chain of jobs, then returns:
 
 1. the build of `patchy_md` on a compute node (`BUILD_PARTITION`,

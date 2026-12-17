@@ -42,6 +42,15 @@ if [ -n "$PATCHY_MODULES" ] && type module > /dev/null 2>&1; then
     # shellcheck disable=SC2086
     module load $PATCHY_MODULES > /dev/null 2>&1 || echo "env.sh: module load $PATCHY_MODULES failed (set PATCHY_MODULES)" >&2
 fi
+# Python packages installed without pip (full.sh: pytest from PyPI's wheels)
+: "${PATCHY_PYLIB:=${PATCHY_RUNS:+$PATCHY_RUNS/pylib}}"
+if [ -n "$PATCHY_PYLIB" ] && [ -d "$PATCHY_PYLIB" ]; then
+    export PATCHY_PYLIB
+    case ":${PYTHONPATH:-}:" in
+        *":$PATCHY_PYLIB:"*) ;;
+        *) export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$PATCHY_PYLIB" ;;
+    esac
+fi
 # cargo installed with rustup in the home directory
 [ -d "$HOME/.cargo/bin" ] && case ":$PATH:" in *":$HOME/.cargo/bin:"*) ;; *) export PATH="$HOME/.cargo/bin:$PATH" ;; esac
 export OMP_NUM_THREADS=1

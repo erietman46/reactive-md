@@ -56,7 +56,7 @@ python3 -c "import numpy" 2> /dev/null || {
     exit 1
 }
 python3 -c "import matplotlib" 2> /dev/null ||
-    echo "warning: python3 lacks matplotlib: the figures are skipped (pip install --user matplotlib)" >&2
+    echo "warning: python3 lacks matplotlib: the figures are skipped (./full.sh tries the module py-matplotlib and pip)" >&2
 python3 -c "import pytest" 2> /dev/null || {
     echo "python3 lacks pytest (needed by the verification job): pip install --user pytest" >&2
     exit 1

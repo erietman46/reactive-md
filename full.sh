@@ -50,24 +50,49 @@ export PATCHY_RUNS="$RUNS_ROOT/patchy-pipeline"
 export PATCHY_MD="$RUNS_ROOT/bin/patchy_md"
 export CARGO_TARGET_DIR="$RUNS_ROOT/cargo-target"
 export CARGO_NET_OFFLINE=true  # the jobs build and test from the crates fetched here
+export PATCHY_PYLIB="$PATCHY_RUNS/pylib"  # Python packages installed here (env.sh: PYTHONPATH)
+mkdir -p "$PATCHY_PYLIB"
 source pipeline/slurm/env.sh
 S1="$PATCHY_RUNS/stage1"
 RESULTS="$here/pipeline/results/stage1"
 
-# Python packages the stage drivers and the verification need beyond numpy
+# Python packages the stage drivers and the verification need beyond numpy:
+# pytest (required) and matplotlib (the figures; skipped without it). Tried
+# in turn: the cluster's module py-NAME, pip into $PATCHY_PYLIB, and for
+# pytest its pure-Python wheels from PyPI (pipeline/slurm/fetch_wheels.py:
+# the python module of DelftBlue's 2026 stack has no pip).
+have() { python3 -c "import $1" 2> /dev/null; }
+get_pkg() {
+    local pkg=$1
+    if type module > /dev/null 2>&1 && module load "py-$pkg" > /dev/null 2>&1; then
+        if have "$pkg" && have numpy; then
+            export PATCHY_MODULES="$PATCHY_MODULES py-$pkg"  # the jobs load it too
+            echo "full.sh: $pkg from the module py-$pkg"
+            return 0
+        fi
+        module unload "py-$pkg" > /dev/null 2>&1
+    fi
+    if python3 -m pip --version > /dev/null 2>&1; then
+        python3 -m pip install --quiet --target "$PATCHY_PYLIB" "$pkg" && have "$pkg" &&
+            { echo "full.sh: $pkg installed with pip into $PATCHY_PYLIB"; return 0; }
+    fi
+    if [ "$pkg" = pytest ]; then
+        python3 pipeline/slurm/fetch_wheels.py "$PATCHY_PYLIB" pytest && have pytest && return 0
+    fi
+    return 1
+}
 python_ok() {
-    python3 -c "import numpy" 2> /dev/null || {
-        echo "full.sh: python3 has no numpy (PYTHON_MODULES in runs/config.sh)" >&2
+    have numpy || {
+        echo "full.sh: python3 ($(command -v python3)) has no numpy (PYTHON_MODULES in runs/config.sh)" >&2
         return 1
     }
-    local pkg
-    for pkg in pytest matplotlib; do
-        if ! python3 -c "import $pkg" 2> /dev/null; then
-            echo "full.sh: installing $pkg for this user (python3 -m pip install --user $pkg)"
-            python3 -m pip install --user --quiet "$pkg" ||
-                { echo "full.sh: could not install $pkg" >&2; [ "$pkg" = matplotlib ] || return 1; }
-        fi
-    done
+    have pytest || get_pkg pytest || {
+        echo "full.sh: could not install pytest (needed by the verification job)" >&2
+        return 1
+    }
+    have matplotlib || get_pkg matplotlib ||
+        echo "full.sh: no matplotlib (no module py-matplotlib, no pip): the figures are skipped; the reports and summaries are complete" >&2
+    return 0
 }
 
 common_opts() {

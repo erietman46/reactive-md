@@ -24,8 +24,8 @@ fi
 export PATCHY_CLUSTER
 case $PATCHY_CLUSTER in
     delftblue)
-        : "${PATCHY_RUNS:=/scratch/${USER:-x}/patchy-runs}"
-        : "${PATCHY_MODULES=2024r1 python py-numpy py-matplotlib}"
+        : "${PATCHY_RUNS:=/scratch/${USER:-x}/reactive-md-runs/patchy-pipeline}"
+        : "${PATCHY_MODULES=2026 cpu python py-numpy}"
         ;;
     snellius)
         : "${PATCHY_RUNS:=/scratch-shared/${USER:-x}/patchy-runs}"

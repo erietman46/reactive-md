@@ -38,10 +38,17 @@ def cluster_profile(name=None):
     'local'. The returned dict carries its own name under 'name'."""
     with open(CLUSTERS_PATH) as f:
         profiles = {k: v for k, v in json.load(f).items() if not k.startswith("_")}
+    explicit = name is not None
     name = name or os.environ.get("PATCHY_CLUSTER") or "local"
     if name not in profiles:
         raise SystemExit(f"unknown cluster profile {name!r} (known: {', '.join(sorted(profiles))})")
-    return dict(profiles[name], name=name)
+    prof = dict(profiles[name], name=name)
+    if not explicit:  # the environment (./full.sh, from runs/config.sh) overrides the profile
+        for key, var, conv in [("partition", "PATCHY_PARTITION", str), ("cores", "PATCHY_CORES", int),
+                               ("max_hours", "PATCHY_MAX_HOURS", float), ("mem_per_cpu", "PATCHY_MEM_PER_CPU", str)]:
+            if os.environ.get(var):
+                prof[key] = conv(os.environ[var])
+    return prof
 
 
 CLUSTER = cluster_profile()

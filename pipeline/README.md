@@ -223,56 +223,66 @@ matrix.
 
 ## Cluster profiles and DelftBlue
 
-`slurm/clusters.json` holds the SLURM defaults per cluster (partition,
-cores per array element, memory, wall-time cap, whether `--account` is
-mandatory, scratch root, modules); `slurm/env.sh` picks the profile from the
-host name (`*delftblue*`, `*snellius*`, else `local`) or from
-`PATCHY_CLUSTER`. **The DelftBlue and Snellius values were written without
-access to the machines or their documentation** (listed under
-`unverified` in the file): check `sinfo`, `module avail` and the cluster
-docs once and correct the file if needed.
-
-Stage 1 on DelftBlue, from a login node:
+**Stage 1 on DelftBlue (or HAL, Snellius)**, from the repository root on a
+login node, with the settings of `runs/config.sh` (account, partition,
+cores per job, job-time limit, Python modules, `RUNS_ROOT`), the same file
+the PatchyLJ campaigns use:
 
 ```bash
-git clone -b claude/gifted-newton-ga9n6v https://github.com/erietman46/reactive-md.git
+cd /scratch/$USER/reactive-md && git pull && ./full.sh submit-s1
+```
+
+The first time, `runs/setup.sh` must have run once (it installs Rust in the
+home directory). `submit-s1` checks Python (numpy from the modules; pytest
+and matplotlib are installed with `pip install --user` if missing), fetches
+the crates on the login node, and submits one chain of jobs, then returns:
+
+1. the build of `patchy_md` on a compute node (`BUILD_PARTITION`,
+   `BUILD_CPUS`, `BUILD_RUSTFLAGS`; `slurm/build_patchy.slurm`) into
+   `$RUNS_ROOT/bin/patchy_md`;
+2. the verification (Rust RATTLE tests and the Python test suite), after 1;
+3. the MC array, after 2: 240 runs (D = 2, 3, 4 × ΔW = 6.5, 7, 8, 9 ×
+   ρ* = 0.005, 0.01, 0.02, 0.05 × 4 replicas at N = 1000, plus the
+   finite-size series), `CORES_PER_JOB` runs side by side per element
+   (about 26 core-hours in all);
+4. a follow-up job (`slurm/stage1_next.sh`): resubmits unfinished runs (up
+   to 3 arrays, continuing from checkpoints), collects, submits the 12
+   time-step scans, and after them collects again, *evaluates* the gate
+   and copies report, summaries, gate evaluation and figures into
+   `pipeline/results/stage1/` (commit them: scratch is cleaned).
+
+```bash
+./full.sh status-s1
 ```
 
 ```bash
-cd reactive-md && source pipeline/slurm/env.sh
+./full.sh collect-s1
 ```
 
 ```bash
-pipeline/slurm/build.sh
+./full.sh gate-s1 --write
 ```
 
-```bash
-pipeline/slurm/launch_stage1.sh --account research-FACULTY-DEPARTMENT --dry-run
-```
+`status-s1` lists the runs per campaign, the launch log and the queue;
+`collect-s1` collects again and copies the results; `gate-s1` evaluates the
+gate (with `--write`, after reviewing the report, it records the approval
+that Stage 2 requires). `./full.sh dry-s1` prepares the inputs and job
+scripts and submits nothing. Running `submit-s1` again is safe: completed
+runs are skipped and unfinished ones continue. A smaller first test:
+`S1_MC_ARGS="--families 3 --barriers 7 9" ./full.sh submit-s1`.
 
-```bash
-pipeline/slurm/launch_stage1.sh --account research-FACULTY-DEPARTMENT
-```
+Runs go to `$RUNS_ROOT/patchy-pipeline` (DelftBlue:
+`/scratch/$USER/reactive-md-runs/patchy-pipeline`), the build to
+`$RUNS_ROOT/cargo-target`.
 
-`env.sh` loads `2024r1 python py-numpy py-matplotlib` (override with
-`PATCHY_MODULES`); the verification job also needs `pytest`
-(`pip install --user pytest`) and the build needs cargo (`module load rust`
-if available, else rustup in the home directory; `build.sh` says so).
-`build.sh` fetches every crate first, so jobs can build offline, and
-compiles for x86-64-v3 so a login-node build runs on any compute node.
-
-`launch_stage1.sh` submits a verification job (the test suites), the MC
-array (only if verification passed) and a follow-up job
-(`slurm/stage1_next.sh`) that resubmits unfinished runs (up to 3 arrays,
-continuing from checkpoints), then runs `collect`, prepares and submits
-the time-step scans, and finally collects again and *evaluates* the gate
-into `$PATCHY_RUNS/stage1/gate_evaluation.txt`. Writing the gate
-(`stage1.py gate --write`) is left to the reviewer. Progress:
-`$PATCHY_RUNS/stage1/tasks/launch.log`. Runs go to
-`/scratch/$USER/patchy-runs` on DelftBlue (scratch is not backed up; copy
-`stage1/report.md`, `summary.json` and `figures/` home). Defaults: 240 MC
-runs (~26 core-hours, 5 array jobs of 48 cores) and 12 time-step scans
-(~2 core-hours each).
+Without `full.sh`: `slurm/clusters.json` holds the SLURM defaults per
+cluster (the DelftBlue profile copies `runs/config.sh`; the Snellius
+values were written without access to the machine and are listed under
+`unverified`); `slurm/env.sh` picks the profile from the host name or
+`PATCHY_CLUSTER`, and `PATCHY_PARTITION`, `PATCHY_CORES`,
+`PATCHY_MAX_HOURS`, `PATCHY_MEM_PER_CPU`, `PATCHY_ACCOUNT` override it.
+Then `pipeline/slurm/build.sh` and `pipeline/slurm/launch_stage1.sh
+[--account A] [--dry-run]` do steps 1–4 (the build on the login node).
 
 ## Cluster notes (Snellius)
 

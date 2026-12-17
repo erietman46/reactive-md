@@ -194,11 +194,17 @@ def test_cluster_profiles_render_and_match_env_sh(tmp_path, monkeypatch):
     p = wf.write_tasks("s", "c", [{"kind": "mc", "dir": str(tmp_path / f"r{k}"), "input": "config.json",
                                    "hours": 0.1} for k in range(100)])
     db = wf.cluster_profile("delftblue")
+    txt = open(wf.render_sbatch(p, "test", cluster=db, account="education-x")).read()
+    assert "#SBATCH --partition=compute-p1" in txt and "#SBATCH --account=education-x" in txt
+    assert "#SBATCH --cpus-per-task=24" in txt and "#SBATCH --array=0-4" in txt
+    sn = dict(wf.cluster_profile("snellius"), account_required=True, name="x")
     with pytest.raises(SystemExit, match="account is required"):
-        wf.render_sbatch(p, "test", cluster=db)
-    txt = open(wf.render_sbatch(p, "test", cluster=db, account="research-x-y")).read()
-    assert "#SBATCH --partition=compute" in txt and "#SBATCH --account=research-x-y" in txt
-    assert "#SBATCH --cpus-per-task=48" in txt and "#SBATCH --array=0-2" in txt
+        wf.render_sbatch(p, "test", cluster=sn)
+    # environment overrides apply to the implicit profile only
+    monkeypatch.setenv("PATCHY_CLUSTER", "delftblue")
+    monkeypatch.setenv("PATCHY_CORES", "8")
+    monkeypatch.setenv("PATCHY_MAX_HOURS", "24")
+    assert wf.cluster_profile()["cores"] == 8 and wf.cluster_profile("delftblue")["cores"] == 24
     loc = open(wf.render_sbatch(p, "test", cluster=wf.cluster_profile("local"))).read()
     assert "--partition" not in loc and "--account" not in loc
     # env.sh holds the same run roots and modules as clusters.json

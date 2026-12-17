@@ -20,12 +20,15 @@
 #   --mc-args "..."    extra arguments for stage1.py prepare-mc
 #                      (e.g. "--families 3 --barriers 7 9" for a first test)
 #   --timestep-args "..."  extra arguments for stage1.py prepare-timestep
+#   --after JOBID      the verification waits for this job (the build of
+#                      ./full.sh submit-s1); the binary may not exist yet
 #   --dry-run          prepare the task lists and scripts, submit nothing
 set -eu
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 source "$HERE/env.sh"
 DRY=0
+AFTER=""
 MC_ARGS=""
 TIMESTEP_ARGS=""
 while [ $# -gt 0 ]; do
@@ -35,19 +38,25 @@ while [ $# -gt 0 ]; do
         --cores) PATCHY_CORES=$2; shift 2 ;;
         --mc-args) MC_ARGS=$2; shift 2 ;;
         --timestep-args) TIMESTEP_ARGS=$2; shift 2 ;;
+        --after) AFTER=$2; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
         *) echo "launch_stage1: unknown option $1" >&2; exit 1 ;;
     esac
 done
 export PATCHY_ACCOUNT="${PATCHY_ACCOUNT:-}"
+export PATCHY_REPO="$REPO"
 cd "$REPO"
 echo "cluster profile: $PATCHY_CLUSTER; runs: ${PATCHY_RUNS:-pipeline/runs}; binary: $PATCHY_MD"
-[ -x "$PATCHY_MD" ] || { echo "no binary $PATCHY_MD: run pipeline/slurm/build.sh first" >&2; exit 1; }
-python3 -c "import numpy, matplotlib" 2> /dev/null || {
-    echo "python3 lacks numpy/matplotlib: set PATCHY_MODULES (see pipeline/slurm/env.sh) or pip install --user numpy matplotlib" >&2
+if [ -z "$AFTER" ]; then
+    [ -x "$PATCHY_MD" ] || { echo "no binary $PATCHY_MD: run pipeline/slurm/build.sh first" >&2; exit 1; }
+fi
+python3 -c "import numpy" 2> /dev/null || {
+    echo "python3 lacks numpy: set PATCHY_MODULES (see pipeline/slurm/env.sh) or pip install --user numpy" >&2
     exit 1
 }
+python3 -c "import matplotlib" 2> /dev/null ||
+    echo "warning: python3 lacks matplotlib: the figures are skipped (pip install --user matplotlib)" >&2
 python3 -c "import pytest" 2> /dev/null || {
     echo "python3 lacks pytest (needed by the verification job): pip install --user pytest" >&2
     exit 1
@@ -82,11 +91,13 @@ fi
 OPTS=()
 [ -n "$PATCHY_ACCOUNT" ] && OPTS+=(--account="$PATCHY_ACCOUNT")
 [ -n "${PATCHY_PARTITION:-}" ] && OPTS+=(--partition="$PATCHY_PARTITION")
-jv=$(sbatch --parsable ${OPTS[@]+"${OPTS[@]}"} --job-name=patchy_s1_verify --time=01:00:00 --ntasks=1 \
-    --cpus-per-task=4 --mem-per-cpu=2G --output="$TASKDIR/logs/verify_%j.out" "$HERE/stage1_next.sh" verify)
+DEP=()
+[ -n "$AFTER" ] && DEP=(--kill-on-invalid-dep=yes --dependency=afterok:"$AFTER")
+jv=$(sbatch --parsable ${OPTS[@]+"${OPTS[@]}"} ${DEP[@]+"${DEP[@]}"} --job-name=patchy_s1_verify --time=02:00:00 --ntasks=1 \
+    --cpus-per-task=8 --mem-per-cpu=2G --output="$TASKDIR/logs/verify_%j.out" "$HERE/stage1_next.sh" verify)
 jm=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:"$jv" "$TASKDIR/mc.sbatch")
 jn=$(sbatch --parsable ${OPTS[@]+"${OPTS[@]}"} --dependency=afterany:"$jm" --job-name=patchy_s1_next \
     --time=04:00:00 --ntasks=1 --cpus-per-task=1 --mem-per-cpu=8G --output="$TASKDIR/logs/next_%j.out" \
     "$HERE/stage1_next.sh" mc 1)
-echo "$(date +%FT%T) launch: verify $jv, mc $jm, follow-up $jn (commit $(git rev-parse --short HEAD 2> /dev/null || echo ?))" | tee -a "$TASKDIR/launch.log"
+echo "$(date +%FT%T) launch: ${AFTER:+build $AFTER, }verify $jv, mc $jm, follow-up $jn (commit $(git rev-parse --short HEAD 2> /dev/null || echo ?))" | tee -a "$TASKDIR/launch.log"
 echo "follow progress: squeue -u \$USER; tail -f $TASKDIR/launch.log; python3 pipeline/stage1.py status"

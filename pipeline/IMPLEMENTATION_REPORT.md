@@ -188,21 +188,28 @@ with production sampling. Scaling is ~linear in N from 256 to 4000.
 * All Stage-3 production, the replica/multi-tau/bootstrap UQ on production
   data, isotropy, finite-size and long-time-tail analyses, figures 8–16 with
   real data and the theory comparison.
-* Snellius and DelftBlue specifics (partition and module names, account
-  format, scratch policy) were not verified on the machines; the profiles
-  in `pipeline/slurm/clusters.json` list the unverified values. The Stage-1
+* The DelftBlue profile takes the values of `runs/config.sh` (in use
+  there for the PatchyLJ campaigns); the Snellius values were not verified
+  on the machine (`pipeline/slurm/clusters.json` lists them). No job has
+  run on a cluster yet. The Stage-1
   launch chain (verification → MC → resubmission → collect → time-step
   scans → gate evaluation) was tested end to end in the container with a
-  stand-in `sbatch`, including the resubmission of an unfinished run.
+  stand-in `sbatch`, including the resubmission of an unfinished run, and
+  `./full.sh submit-s1` (build job → chain) with the DelftBlue settings of
+  `runs/config.sh`.
 
 ## 5. Exact execution commands
 
-Stage 1 in one command (DelftBlue or Snellius login node; see
-`pipeline/README.md`, "Cluster profiles and DelftBlue"):
+Stage 1 in one command (DelftBlue, HAL or Snellius login node, settings
+from `runs/config.sh`; see `pipeline/README.md`, "Cluster profiles and
+DelftBlue"):
 
 ```bash
-pipeline/slurm/launch_stage1.sh --account ACCOUNT
+cd /scratch/$USER/reactive-md && git pull && ./full.sh submit-s1
 ```
+
+then `./full.sh status-s1`, `./full.sh collect-s1` and, after reviewing
+`pipeline/results/stage1/report.md`, `./full.sh gate-s1 --write`.
 
 Step by step, from the repository root on a login node (after checking
 the cluster profile in `pipeline/slurm/clusters.json`):

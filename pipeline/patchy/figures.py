@@ -459,3 +459,29 @@ def fig_timestep(analyses, outdir):
     axes[0].legend(fontsize=6, loc="upper left", bbox_to_anchor=(0.0, -0.32), ncol=3)
     fig.suptitle("Time-step validation (dashed: acceptance thresholds)", x=0.01, ha="left")
     return _save(fig, outdir, "stage1_timestep", rows)
+
+
+# Without matplotlib (a cluster module set with numpy only) the collectors
+# still write every summary, report and gate: each figure is skipped with
+# one warning instead of stopping the collection.
+def _optional(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ModuleNotFoundError as e:
+            if not (e.name or "").startswith("matplotlib"):
+                raise
+            if not _optional.warned:
+                print("figures: matplotlib is not available, figures skipped "
+                      "(python3 -m pip install --user matplotlib)")
+                _optional.warned = True
+            return None
+    return wrapper
+
+
+_optional.warned = False
+for _name in [n for n in list(globals()) if n.startswith("fig") and callable(globals()[n])]:
+    globals()[_name] = _optional(globals()[_name])

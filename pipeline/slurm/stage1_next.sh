@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -l
 # Follow-up jobs of Stage 1, submitted by launch_stage1.sh (never by hand
 # needed, but it can be run by hand: stage1_next.sh PHASE [ATTEMPT]).
 #   verify          the local test suites (stage1.py verify): the MC array
@@ -13,8 +13,8 @@
 # Failed runs (exit 3: a blown-up step) are never rerun automatically; they
 # are listed in the task directory's *_failed.tsv by `stage1.py status --resubmit`.
 set -u
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd "$HERE/../.." && pwd)"
+REPO="${PATCHY_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+HERE="$REPO/pipeline/slurm"
 source "$HERE/env.sh"
 TASKDIR="$PATCHY_RUNS/stage1/tasks"
 # shellcheck disable=SC1091
@@ -81,7 +81,14 @@ case $phase in
         else
             python3 pipeline/stage1.py collect || { log "collect failed"; exit 1; }
             python3 pipeline/stage1.py gate | tee "$PATCHY_RUNS/stage1/gate_evaluation.txt"
-            log "Stage 1 finished: review $PATCHY_RUNS/stage1/report.md and gate_evaluation.txt, then run: python3 pipeline/stage1.py gate --write"
+            # the small outputs into the repository (scratch is cleaned): commit them
+            res="$REPO/pipeline/results/stage1"
+            mkdir -p "$res/figures"
+            for f in report.md summary.json verification.json gate_evaluation.txt; do
+                [ -f "$PATCHY_RUNS/stage1/$f" ] && cp "$PATCHY_RUNS/stage1/$f" "$res/"
+            done
+            cp "$PATCHY_RUNS"/stage1/figures/*.png "$PATCHY_RUNS"/stage1/figures/*.csv "$res/figures/" 2> /dev/null || true
+            log "Stage 1 finished: review pipeline/results/stage1/report.md and gate_evaluation.txt, then: ./full.sh gate-s1 --write"
         fi
         ;;
     *)

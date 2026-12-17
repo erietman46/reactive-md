@@ -29,6 +29,8 @@ Green-Kubo transport with uncertainty quantification, in three gated
 Snellius stages — lives in [pipeline/](pipeline/README.md) (Python) and
 [src/rattle](src/rattle/mod.rs) (engine, binary `patchy_md`). The derivation
 of the microscopic currents is in [docs/rattle-transport.md](docs/rattle-transport.md).
+Stage 1 on the cluster of `runs/config.sh` (DelftBlue by default), from the
+repository root on a login node: `git pull && ./full.sh submit-s1`.
 
 ## Quick start
 

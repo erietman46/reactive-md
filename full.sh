@@ -9,6 +9,7 @@
 #     ./full.sh collect-s1                # collect again, copy the results into pipeline/results/stage1
 #     ./full.sh gate-s1                   # evaluate the gate; ./full.sh gate-s1 --write to approve
 #     ./full.sh dry-s1                    # prepare the inputs and scripts, submit nothing
+#     ./full.sh cancel-s1                 # cancel the queued Stage 1 jobs (not the PatchyLJ ones)
 #
 # submit-s1 sends one chain of jobs and returns at once:
 #   1. the build of patchy_md on a compute node (BUILD_PARTITION, BUILD_CPUS,
@@ -124,7 +125,23 @@ submit_s1() {  # extra arguments go to launch_stage1.sh (e.g. --dry-run)
         --output="$S1/tasks/logs/build_%j.out" pipeline/slurm/build_patchy.slurm) ||
         { echo "full.sh: the build job was not accepted" >&2; exit 1; }
     echo "== build job $jb"
-    "${launch[@]}" --after "$jb" "$@"
+    "${launch[@]}" --after "$jb" "$@" || {
+        # launch_stage1.sh cancels what it queued; the build is ours
+        scancel "$jb" 2> /dev/null
+        echo "full.sh: the launch failed; build job $jb cancelled, nothing of Stage 1 is queued" >&2
+        exit 1
+    }
+}
+
+# the Stage 1 jobs of this user (by job name; the PatchyLJ jobs are not touched)
+S1_JOBS='^(patchy-build|patchy_s1_verify|patchy_s1_next|patchy_mc|patchy_timestep)$'
+cancel_s1() {
+    local ids
+    ids=$(squeue --me -h -o "%i %j" | awk -v re="$S1_JOBS" '$2 ~ re {print $1}')
+    if [ -z "$ids" ]; then echo "no Stage 1 jobs queued"; return; fi
+    echo "cancelling: $(echo "$ids" | tr '\n' ' ')"
+    # shellcheck disable=SC2086
+    scancel $ids
 }
 
 status_s1() {
@@ -150,10 +167,11 @@ case ${1:-} in
     submit-s1) shift; submit_s1 "$@" ;;
     dry-s1) shift; submit_s1 --dry-run "$@" ;;
     status-s1) status_s1 ;;
+    cancel-s1) cancel_s1 ;;
     collect-s1) python3 pipeline/stage1.py collect && copy_results ;;
     gate-s1) shift; python3 pipeline/stage1.py gate "$@" | tee "$S1/gate_evaluation.txt"; copy_results ;;
     *)
-        echo "usage: ./full.sh submit-s1 | dry-s1 | status-s1 | collect-s1 | gate-s1 [--write]" >&2
+        echo "usage: ./full.sh submit-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
         exit 1
         ;;
 esac

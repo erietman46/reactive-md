@@ -93,11 +93,14 @@ OPTS=()
 [ -n "${PATCHY_PARTITION:-}" ] && OPTS+=(--partition="$PATCHY_PARTITION")
 DEP=()
 [ -n "$AFTER" ] && DEP=(--kill-on-invalid-dep=yes --dependency=afterok:"$AFTER")
+# a refused submission cancels the jobs of the chain already queued
+abort() { echo "launch_stage1: $1 was not accepted: cancelling ${*:2}" >&2; [ $# -gt 1 ] && scancel "${@:2}"; exit 1; }
 jv=$(sbatch --parsable ${OPTS[@]+"${OPTS[@]}"} ${DEP[@]+"${DEP[@]}"} --job-name=patchy_s1_verify --time=02:00:00 --ntasks=1 \
-    --cpus-per-task=8 --mem-per-cpu=2G --output="$TASKDIR/logs/verify_%j.out" "$HERE/stage1_next.sh" verify)
-jm=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:"$jv" "$TASKDIR/mc.sbatch")
+    --cpus-per-task=8 --mem-per-cpu=2G --output="$TASKDIR/logs/verify_%j.out" "$HERE/stage1_next.sh" verify) || abort "the verification job" ${AFTER:+"$AFTER"}
+jm=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:"$jv" "$TASKDIR/mc.sbatch") ||
+    abort "the MC array" ${AFTER:+"$AFTER"} "$jv"
 jn=$(sbatch --parsable ${OPTS[@]+"${OPTS[@]}"} --dependency=afterany:"$jm" --job-name=patchy_s1_next \
-    --time=04:00:00 --ntasks=1 --cpus-per-task=1 --mem-per-cpu=8G --output="$TASKDIR/logs/next_%j.out" \
-    "$HERE/stage1_next.sh" mc 1)
+    --time=04:00:00 --ntasks=1 --cpus-per-task=1 --mem-per-cpu=3900M --output="$TASKDIR/logs/next_%j.out" \
+    "$HERE/stage1_next.sh" mc 1) || abort "the follow-up job" ${AFTER:+"$AFTER"} "$jv" "$jm"
 echo "$(date +%FT%T) launch: ${AFTER:+build $AFTER, }verify $jv, mc $jm, follow-up $jn (commit $(git rev-parse --short HEAD 2> /dev/null || echo ?))" | tee -a "$TASKDIR/launch.log"
 echo "follow progress: squeue -u \$USER; tail -f $TASKDIR/launch.log; python3 pipeline/stage1.py status"

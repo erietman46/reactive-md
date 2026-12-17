@@ -267,7 +267,14 @@ the crates on the login node, and submits one chain of jobs, then returns:
 ./full.sh gate-s1 --write
 ```
 
+```bash
+./full.sh cancel-s1
+```
+
 `status-s1` lists the runs per campaign, the launch log and the queue;
+`cancel-s1` cancels the queued Stage 1 jobs (by job name; the PatchyLJ
+jobs are left alone); a submission that DelftBlue refuses cancels the jobs
+of the chain already queued;
 `collect-s1` collects again and copies the results; `gate-s1` evaluates the
 gate (with `--write`, after reviewing the report, it records the approval
 that Stage 2 requires). `./full.sh dry-s1` prepares the inputs and job

@@ -228,3 +228,25 @@ def test_an_interrupted_timestep_scan_is_restartable(tmp_path):
     assert wf.task_state(t) == "incomplete"
     (d / "timestep_results.json").write_text("{}")
     assert wf.task_state(t) == "completed"
+
+
+def test_memory_requests_fit_delftblue():
+    """Every --mem-per-cpu of the job scripts and profiles fits compute-p1
+    (at most 3996M per core; a larger request is refused at submission)."""
+    import glob
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    def mb(v):
+        n, unit = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)", v).groups()
+        return float(n) * {"K": 1 / 1024, "": 1, "M": 1, "G": 1024, "T": 1024 ** 2}[unit]
+
+    found = []
+    for f in glob.glob(os.path.join(root, "pipeline", "slurm", "*")) + [os.path.join(root, "full.sh")]:
+        if f.endswith((".sh", ".slurm")):
+            found += [(f, v) for v in re.findall(r"--mem-per-cpu=([0-9.]+[KMGT]?)\b", open(f).read())]
+    profiles = json.load(open(os.path.join(root, "pipeline", "slurm", "clusters.json")))
+    found += [(name, p["mem_per_cpu"]) for name, p in profiles.items() if isinstance(p, dict)]
+    assert len(found) >= 6
+    for where, v in found:
+        assert mb(v) <= 3996, f"{where}: --mem-per-cpu={v} exceeds 3996M"

@@ -30,7 +30,7 @@ log() { echo "$(date +%FT%T) stage1_next $phase $attempt: $*" | tee -a "$TASKDIR
 
 submit_next() {  # submit_next PHASE ATTEMPT AFTER_JOB
     sbatch --parsable ${SBATCH_OPTS[@]+"${SBATCH_OPTS[@]}"} --dependency=afterany:"$3" --job-name=patchy_s1_next \
-        --time=04:00:00 --ntasks=1 --cpus-per-task=1 --mem-per-cpu=8G \
+        --time=04:00:00 --ntasks=1 --cpus-per-task=1 --mem-per-cpu=3900M \
         --output="$TASKDIR/logs/next_%j.out" "$HERE/stage1_next.sh" "$1" "$2"
 }
 

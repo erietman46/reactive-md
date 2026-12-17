@@ -1,27 +1,47 @@
+# shellcheck shell=bash
 # Environment of every patchy pipeline job (sourced by the generated
-# .sbatch scripts and by run_task.sh). Edit once per cluster.
+# .sbatch scripts, run_task.sh, build.sh and the launchers).
 #
-# Snellius (SURF): NOT VERIFIED on the machine yet. Before the first
-# submission check: the partition names (`sinfo`), the module names
-# (`module avail Python`), the budget (`accinfo`) and the scratch policy.
-#   - PATCHY_RUNS: the run directories (scratch-shared is not backed up;
-#     the stage drivers copy the collected summaries into the repository).
+# PATCHY_CLUSTER selects the profile in clusters.json (SLURM defaults of
+# the stage drivers); it is guessed from the host name and can be set by
+# hand. The run-root and module values below must match clusters.json
+# (pipeline/tests/test_analysis.py checks that they do).
+#
+# NOT verified on the clusters themselves: partition and module names, the
+# scratch locations. Check `sinfo`, `module avail`, the cluster docs.
+#   - PATCHY_RUNS: the run directories (scratch is not backed up; the stage
+#     drivers' summaries and reports are small and can be copied back).
 #   - PATCHY_MD: the binary, built once with pipeline/slurm/build.sh.
-if [ -z "${PATCHY_RUNS:-}" ]; then
-    if [ -d "/scratch-shared/${USER:-x}" ]; then
-        export PATCHY_RUNS="/scratch-shared/$USER/patchy-runs"
-    fi
+#   - PATCHY_MODULES: modules for Python + numpy + matplotlib (the stage
+#     drivers; the MD tasks need none). Set PATCHY_MODULES="" to skip.
+if [ -z "${PATCHY_CLUSTER:-}" ]; then
+    case $(hostname -f 2> /dev/null || hostname) in
+        *delftblue*) PATCHY_CLUSTER=delftblue ;;
+        *snellius*) PATCHY_CLUSTER=snellius ;;
+        *) PATCHY_CLUSTER=local ;;
+    esac
 fi
+export PATCHY_CLUSTER
+case $PATCHY_CLUSTER in
+    delftblue)
+        : "${PATCHY_RUNS:=/scratch/${USER:-x}/patchy-runs}"
+        : "${PATCHY_MODULES=2024r1 python py-numpy py-matplotlib}"
+        ;;
+    snellius)
+        : "${PATCHY_RUNS:=/scratch-shared/${USER:-x}/patchy-runs}"
+        : "${PATCHY_MODULES=2024 Python/3.12.3-GCCcore-13.3.0 SciPy-bundle/2024.05-gfbf-2024a matplotlib/3.9.2-gfbf-2024a}"
+        ;;
+    *)
+        : "${PATCHY_MODULES=}"
+        ;;
+esac
+[ -n "${PATCHY_RUNS:-}" ] && export PATCHY_RUNS
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export PATCHY_MD="${PATCHY_MD:-$REPO_DIR/target/release/patchy_md}"
-# Python with numpy/scipy/matplotlib for the stage drivers (not needed by
-# the MD tasks themselves). Override with PATCHY_MODULES="" to skip.
-case $(hostname -f 2> /dev/null || hostname) in
-    *snellius*) : "${PATCHY_MODULES=2024 Python/3.12.3-GCCcore-13.3.0 SciPy-bundle/2024.05-gfbf-2024a matplotlib/3.9.2-gfbf-2024a}" ;;
-    *) : "${PATCHY_MODULES=}" ;;
-esac
 if [ -n "$PATCHY_MODULES" ] && type module > /dev/null 2>&1; then
     # shellcheck disable=SC2086
-    module load $PATCHY_MODULES > /dev/null 2>&1 || echo "env.sh: module load $PATCHY_MODULES failed" >&2
+    module load $PATCHY_MODULES > /dev/null 2>&1 || echo "env.sh: module load $PATCHY_MODULES failed (set PATCHY_MODULES)" >&2
 fi
+# cargo installed with rustup in the home directory
+[ -d "$HOME/.cargo/bin" ] && case ":$PATH:" in *":$HOME/.cargo/bin:"*) ;; *) export PATH="$HOME/.cargo/bin:$PATH" ;; esac
 export OMP_NUM_THREADS=1

@@ -209,7 +209,7 @@ def cmd_prepare(a):
             hours = steps * wf.bench_seconds_per_step(n, rho) / 3600
             tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": hours})
     p = wf.write_tasks(STAGE, a.campaign, tasks)
-    sb = wf.render_sbatch(p, "stage2.py", cores_per_element=a.cores, partition=a.partition, account=a.account)
+    sb = wf.render_sbatch(p, "stage2.py", cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)
     tot = sum(t["hours"] for t in tasks)
     print(f"{len(tasks)} pilots, estimated {tot:.1f} core-hours -> {p}\nsubmit: sbatch {sb}")
     return 0
@@ -223,7 +223,7 @@ def cmd_status(a):
         if a.resubmit:
             rr, nr, ff, nf, _ = wf.resubmit_list(p)
             if nr:
-                print(f"  rerun {nr}: sbatch {wf.render_sbatch(rr, 'stage2.py', cores_per_element=a.cores, partition=a.partition, account=a.account)}")
+                print(f"  rerun {nr}: sbatch {wf.render_sbatch(rr, 'stage2.py', cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)}")
             if nf:
                 print(f"  {nf} failed runs listed in {ff}: inspect before rerunning")
     return 0
@@ -468,9 +468,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--cores", type=int, default=16)
-    common.add_argument("--partition", default="rome")
-    common.add_argument("--account", default="")
+    wf.add_cluster_args(common)
     p = sub.add_parser("bench")
     p.add_argument("--model", default="D3_dW7")
     p.add_argument("--N", type=int, nargs="+", default=[256, 512, 1000, 2000, 4000])

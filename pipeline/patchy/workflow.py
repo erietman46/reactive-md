@@ -29,6 +29,34 @@ from . import io
 
 ROOT = os.environ.get("PATCHY_RUNS", os.path.join(io.PIPELINE, "runs"))
 SCHEMA = 1
+CLUSTERS_PATH = os.path.join(io.PIPELINE, "slurm", "clusters.json")
+
+
+def cluster_profile(name=None):
+    """The SLURM defaults of a cluster (pipeline/slurm/clusters.json), chosen
+    by `name`, else $PATCHY_CLUSTER (env.sh sets it from the host name), else
+    'local'. The returned dict carries its own name under 'name'."""
+    with open(CLUSTERS_PATH) as f:
+        profiles = {k: v for k, v in json.load(f).items() if not k.startswith("_")}
+    name = name or os.environ.get("PATCHY_CLUSTER") or "local"
+    if name not in profiles:
+        raise SystemExit(f"unknown cluster profile {name!r} (known: {', '.join(sorted(profiles))})")
+    return dict(profiles[name], name=name)
+
+
+CLUSTER = cluster_profile()
+
+
+def add_cluster_args(parser):
+    """--cores/--partition/--account/--mem-per-cpu with the cluster defaults."""
+    c = CLUSTER
+    parser.add_argument("--cores", type=int, default=c["cores"],
+                        help=f"tasks (cores) per array element [{c['name']}: {c['cores']}]")
+    parser.add_argument("--partition", default=c["partition"], help=f"[{c['name']}: {c['partition'] or 'none'}]")
+    parser.add_argument("--account", default=os.environ.get("PATCHY_ACCOUNT", ""),
+                        help="SLURM account (default $PATCHY_ACCOUNT)" +
+                             (f"; required on {c['name']}: {c.get('account_hint', '')}" if c["account_required"] else ""))
+    parser.add_argument("--mem-per-cpu", default=c["mem_per_cpu"])
 
 
 def git_commit():
@@ -168,6 +196,8 @@ def task_state(t, stale_hours=2.0):
     if t["kind"] == "timestep":
         if os.path.exists(os.path.join(d, "timestep_results.json")):
             return "completed"
+        if os.path.exists(os.path.join(d, "INTERRUPTED")):
+            return "incomplete"
         if os.path.exists(os.path.join(d, "stderr.txt")) and os.path.getsize(os.path.join(d, "stderr.txt")) > 0 \
                 and not os.path.exists(os.path.join(d, "RUNNING")):
             return "failed"
@@ -221,7 +251,7 @@ SLURM_TEMPLATE = """#!/bin/bash
 # patchy_md checkpoints and exits 2, and the same script can be submitted
 # again (completed tasks are skipped).
 #SBATCH --job-name={jobname}
-#SBATCH --partition={partition}
+{partition}
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task={per}
@@ -248,8 +278,15 @@ wait
 """
 
 
-def render_sbatch(tasks_path, driver, cores_per_element=16, partition="rome", mem="1750M", hours=None,
-                  account="", throttle=0, signal_minutes=15):
+def render_sbatch(tasks_path, driver, cores_per_element=None, partition=None, mem=None, hours=None,
+                  account="", throttle=0, signal_minutes=15, cluster=None):
+    c = cluster or CLUSTER
+    cores_per_element = cores_per_element or c["cores"]
+    partition = c["partition"] if partition is None else partition
+    mem = mem or c["mem_per_cpu"]
+    if c.get("account_required") and not account:
+        raise SystemExit(f"{c['name']}: a SLURM account is required: pass --account or set PATCHY_ACCOUNT "
+                         f"({c.get('account_hint', '')})")
     tasks = read_tasks(tasks_path)
     if not tasks:
         raise RuntimeError(f"{tasks_path}: no tasks")
@@ -257,7 +294,7 @@ def render_sbatch(tasks_path, driver, cores_per_element=16, partition="rome", me
     per = min(cores_per_element, n)
     last = (n + per - 1) // per - 1
     longest = max(t["hours"] for t in tasks)
-    h = hours or min(120.0, max(0.5, 1.25 * longest + 0.25))
+    h = hours or min(float(c.get("max_hours", 120)), max(1.0, 1.25 * longest + 0.25))  # >= 1 h: TERM comes 15 min early
     hh = int(h)
     mm = int(round((h - hh) * 60))
     campaign = os.path.basename(tasks_path)[:-4]
@@ -265,7 +302,7 @@ def render_sbatch(tasks_path, driver, cores_per_element=16, partition="rome", me
     os.makedirs(logdir, exist_ok=True)
     txt = SLURM_TEMPLATE.format(
         driver=driver, campaign=campaign, ntasks=n, per=per, jobname=f"patchy_{campaign}"[:40],
-        partition=partition, mem=mem, walltime=f"{hh}:{mm:02d}:00", last=last,
+        partition=f"#SBATCH --partition={partition}" if partition else "", mem=mem, walltime=f"{hh}:{mm:02d}:00", last=last,
         throttle=f"%{throttle}" if throttle else "", signal_seconds=signal_minutes * 60,
         signal_minutes=signal_minutes, logdir=logdir, account=f"#SBATCH --account={account}" if account else "",
         repo=io.REPO, tasks=os.path.abspath(tasks_path))

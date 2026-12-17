@@ -13,11 +13,12 @@ set -u
 tasks=$1
 line=$2
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
-IFS=$'\t' read -r kind dir input hours < <(sed -n "${line}p" "$tasks")
+IFS=$'\t' read -r kind dir input _hours < <(sed -n "${line}p" "$tasks")
 [ -n "${kind:-}" ] || { echo "run_task: no line $line in $tasks" >&2; exit 1; }
 cd "$dir" || { echo "run_task: no directory $dir" >&2; exit 1; }
 if [ "$kind" = timestep ]; then
     [ -e timestep_results.json ] && exit 0
+    rm -f INTERRUPTED
     touch RUNNING
 fi
 if [ "$kind" != timestep ] && [ -e status.json ] && grep -q '"state": *"completed"' status.json; then
@@ -36,5 +37,9 @@ code=$?
 # a TERM during wait returns early: wait again for the clean checkpoint
 if kill -0 $pid 2> /dev/null; then wait $pid; code=$?; fi
 rm -f RUNNING
+# a scan has no checkpoint: one stopped by a signal starts again when resubmitted
+if [ "$kind" = timestep ] && [ ! -e timestep_results.json ] && { [ $code -eq 143 ] || [ $code -eq 130 ] || [ $code -eq 2 ]; }; then
+    touch INTERRUPTED
+fi
 echo -e "$(date -d @"$start" +%FT%T)\t$(date +%FT%T)\t$code\t$(hostname)\t${SLURM_JOB_ID:-local}" >> attempts.log
 exit $code

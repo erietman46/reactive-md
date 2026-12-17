@@ -188,13 +188,24 @@ with production sampling. Scaling is ~linear in N from 256 to 4000.
 * All Stage-3 production, the replica/multi-tau/bootstrap UQ on production
   data, isotropy, finite-size and long-time-tail analyses, figures 8–16 with
   real data and the theory comparison.
-* Snellius specifics (partition and module names, account, scratch policy)
-  were not verified on Snellius.
+* Snellius and DelftBlue specifics (partition and module names, account
+  format, scratch policy) were not verified on the machines; the profiles
+  in `pipeline/slurm/clusters.json` list the unverified values. The Stage-1
+  launch chain (verification → MC → resubmission → collect → time-step
+  scans → gate evaluation) was tested end to end in the container with a
+  stand-in `sbatch`, including the resubmission of an unfinished run.
 
 ## 5. Exact execution commands
 
-From the repository root, on a Snellius login node (after editing
-`PATCHY_MODULES`/account in `pipeline/slurm/env.sh` if needed):
+Stage 1 in one command (DelftBlue or Snellius login node; see
+`pipeline/README.md`, "Cluster profiles and DelftBlue"):
+
+```bash
+pipeline/slurm/launch_stage1.sh --account ACCOUNT
+```
+
+Step by step, from the repository root on a login node (after checking
+the cluster profile in `pipeline/slurm/clusters.json`):
 
 ```bash
 pipeline/slurm/build.sh

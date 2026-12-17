@@ -127,7 +127,7 @@ def cmd_prepare_validation(a):
                 add(cfg, (a.react_time + a.react_eq + 20) / dt * wf.bench_seconds_per_step(a.n, rho) / 3600,
                     f"reactive_{label}")
     p = wf.write_tasks(STAGE, a.campaign, tasks)
-    sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account)
+    sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)
     print(f"{len(tasks)} validation runs ({sum(t['hours'] for t in tasks):.1f} core-h) -> {p}\nsubmit: sbatch {sb}")
     return 0
 
@@ -161,7 +161,7 @@ def cmd_prepare_production(a):
                                              "t_eq": t_eq, "tau_chem_measured": tau})
             tasks.append({"kind": "md", "dir": d, "input": "config.json", "hours": e["core_hours_per_replica"]})
     p = wf.write_tasks(STAGE, a.campaign, tasks)
-    sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account)
+    sb = wf.render_sbatch(p, "stage3.py", cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)
     print(f"{len(tasks)} production replicas ({sum(t['hours'] for t in tasks):.0f} core-h) -> {p}\nsubmit: sbatch {sb}")
     return 0
 
@@ -174,7 +174,7 @@ def cmd_status(a):
         if a.resubmit:
             rr, nr, ff, nf, _ = wf.resubmit_list(p)
             if nr:
-                print(f"  rerun {nr}: sbatch {wf.render_sbatch(rr, 'stage3.py', cores_per_element=a.cores, partition=a.partition, account=a.account)}")
+                print(f"  rerun {nr}: sbatch {wf.render_sbatch(rr, 'stage3.py', cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)}")
             if nf:
                 print(f"  {nf} failed runs listed in {ff}: inspect before rerunning")
     return 0
@@ -413,9 +413,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--cores", type=int, default=16)
-    common.add_argument("--partition", default="rome")
-    common.add_argument("--account", default="")
+    wf.add_cluster_args(common)
     sub.add_parser("reference")
     p = sub.add_parser("prepare-validation", parents=[common])
     p.add_argument("--n", type=int, default=1000)

@@ -187,3 +187,38 @@ def test_lag_filtered_rates_separate_complexes_from_stable_bonds():
     assert abs(s["kf"] / kf_stable_true - 1) < 3 * s["kf_rel"] + 0.05
     assert s["rows"][0]["kb"] > 3 * kb_true  # all events: dominated by the complexes (expected ~5x)
     assert 0.1 < s["stabilised_fraction"] < 0.3
+
+
+def test_cluster_profiles_render_and_match_env_sh(tmp_path, monkeypatch):
+    monkeypatch.setattr(wf, "ROOT", str(tmp_path))
+    p = wf.write_tasks("s", "c", [{"kind": "mc", "dir": str(tmp_path / f"r{k}"), "input": "config.json",
+                                   "hours": 0.1} for k in range(100)])
+    db = wf.cluster_profile("delftblue")
+    with pytest.raises(SystemExit, match="account is required"):
+        wf.render_sbatch(p, "test", cluster=db)
+    txt = open(wf.render_sbatch(p, "test", cluster=db, account="research-x-y")).read()
+    assert "#SBATCH --partition=compute" in txt and "#SBATCH --account=research-x-y" in txt
+    assert "#SBATCH --cpus-per-task=48" in txt and "#SBATCH --array=0-2" in txt
+    loc = open(wf.render_sbatch(p, "test", cluster=wf.cluster_profile("local"))).read()
+    assert "--partition" not in loc and "--account" not in loc
+    # env.sh holds the same run roots and modules as clusters.json
+    env = open(os.path.join(io.PIPELINE, "slurm", "env.sh")).read()
+    for name in ("delftblue", "snellius"):
+        c = wf.cluster_profile(name)
+        assert c["modules"] in env
+        assert c["runs_root"].replace("$USER", "${USER:-x}") in env
+    with pytest.raises(SystemExit):
+        wf.cluster_profile("nonexistent")
+
+
+def test_an_interrupted_timestep_scan_is_restartable(tmp_path):
+    d = tmp_path / "scan"
+    d.mkdir()
+    t = {"kind": "timestep", "dir": str(d), "input": "scan.json", "hours": 1.0}
+    assert wf.task_state(t) == "pending"
+    (d / "stderr.txt").write_text("progress\n")
+    assert wf.task_state(t) == "failed"
+    (d / "INTERRUPTED").write_text("")
+    assert wf.task_state(t) == "incomplete"
+    (d / "timestep_results.json").write_text("{}")
+    assert wf.task_state(t) == "completed"

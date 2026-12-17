@@ -102,7 +102,7 @@ def cmd_prepare_mc(a):
                 hours = (a.equilibration + a.production) * n * 1.5e-6 * (1 + 10 * rho) / 3600
                 tasks.append({"kind": "mc", "dir": d, "input": "config.json", "hours": hours})
     p = wf.write_tasks(STAGE, a.campaign, tasks)
-    sb = wf.render_sbatch(p, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account)
+    sb = wf.render_sbatch(p, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)
     print(f"{len(tasks)} MC tasks -> {p}\nsubmit: sbatch {sb}")
     return 0
 
@@ -154,7 +154,12 @@ def cmd_prepare_timestep(a):
             steps += sum(a.fluid_duration / dt for dt in a.dts) * min(a.replicas, 4) * 4e-5 * a.n / 1000
         tasks.append({"kind": "timestep", "dir": d, "input": "scan.json", "hours": steps / 3600})
     p = wf.write_tasks(STAGE, a.campaign, tasks)
-    sb = wf.render_sbatch(p, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account)
+    # a scan cannot be checkpointed: give it 2.5x its estimate (an interrupted
+    # scan is restarted from the beginning by status --resubmit / stage1_next.sh)
+    longest = max(t["hours"] for t in tasks)
+    hours = min(float(wf.CLUSTER.get("max_hours", 120)), max(1.0, 2.5 * longest + 0.5))
+    sb = wf.render_sbatch(p, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account,
+                          mem=a.mem_per_cpu, hours=hours)
     print(f"{len(tasks)} time-step scans -> {p}\nsubmit: sbatch {sb}")
     return 0
 
@@ -168,7 +173,7 @@ def cmd_status(a):
             rr, nr, ff, nf, _ = wf.resubmit_list(p)
             if nr:
                 sb = wf.render_sbatch(rr, "stage1.py", cores_per_element=a.cores, partition=a.partition,
-                                      account=a.account)
+                                      account=a.account, mem=a.mem_per_cpu)
                 print(f"  rerun {nr}: sbatch {sb}")
             if nf:
                 print(f"  {nf} failed runs listed in {ff}: inspect before rerunning")
@@ -380,9 +385,7 @@ def main(argv=None):
     common.add_argument("--families", type=int, nargs="+", default=PRIORITY)
     common.add_argument("--barriers", type=float, nargs="+", default=BARRIERS)
     common.add_argument("--densities", type=float, nargs="+", default=DENSITIES)
-    common.add_argument("--cores", type=int, default=16, help="tasks per array element (cores)")
-    common.add_argument("--partition", default="rome")
-    common.add_argument("--account", default="")
+    wf.add_cluster_args(common)
     sub.add_parser("verify")
     p = sub.add_parser("prepare-mc", parents=[common])
     p.add_argument("--N", type=int, nargs="+", default=[1000])

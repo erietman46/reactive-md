@@ -59,11 +59,14 @@ fn main() -> ExitCode {
             let base = file
                 .parent()
                 .map_or_else(|| PathBuf::from("."), PathBuf::from);
-            let runs = scan(&cfg, &base)?;
             let out = flag(&args, "--out")
                 .map_or_else(|| base.join("timestep_results.json"), PathBuf::from);
+            // finished sub-runs, so that a scan killed at the time limit resumes
+            let partial = out.with_extension("partial.jsonl");
+            let runs = scan(&cfg, &base, Some(&partial))?;
             let v = serde_json::json!({"config": cfg, "runs": runs});
             write_json_atomic(&out, &v).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&partial);
             Ok(0)
         })(),
         "pair" => (|| {

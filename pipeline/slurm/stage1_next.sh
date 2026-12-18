@@ -65,7 +65,10 @@ case $phase in
                 log "unfinished $campaign runs after $attempt arrays: stopping; inspect with stage1.py status"
                 exit 1
             fi
-            jid=$(sbatch --parsable "$TASKDIR/$campaign.sbatch") || { log "sbatch failed"; exit 1; }
+            # an array of only the unfinished runs (they continue: MC from its
+            # checkpoint, a scan after its last finished sub-run)
+            sb=$(python3 pipeline/stage1.py rerun "$campaign") || { log "nothing to rerun?"; exit 1; }
+            jid=$(sbatch --parsable "$sb") || { log "sbatch failed"; exit 1; }
             nid=$(submit_next "$phase" $((attempt + 1)) "$jid")
             log "resubmitted $campaign (job $jid), next check job $nid"
             exit 0

@@ -362,13 +362,66 @@ pub fn run_one(
     out
 }
 
-/// The whole scan.
+/// The sub-runs already done, from the partial file of an interrupted scan
+/// (first line: the scan configuration; then one [`ScanRun`] per line). A
+/// file written for a different configuration is ignored; so is a line cut
+/// off by the kill.
+fn load_partial(cfg: &ScanConfig, path: &std::path::Path) -> Vec<ScanRun> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut lines = text.lines();
+    let same = lines
+        .next()
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .is_some_and(|v| serde_json::to_value(cfg).is_ok_and(|c| v == c));
+    if !same {
+        return Vec::new();
+    }
+    lines
+        .filter_map(|l| serde_json::from_str::<ScanRun>(l).ok())
+        .collect()
+}
+
+/// The whole scan. With `partial`, every finished sub-run (one scenario,
+/// replica and time step) is appended to that file, and a restarted scan
+/// takes the sub-runs found there instead of running them again: they are
+/// deterministic (fixed seeds, no thermostat), so the result is the same as
+/// that of an uninterrupted scan apart from `wall_seconds`. An interrupted
+/// scan loses only the sub-run in progress.
 ///
 /// # Errors
 ///
-/// A bad model or an unreadable fluid state.
-pub fn scan(cfg: &ScanConfig, base: &std::path::Path) -> Result<Vec<ScanRun>, String> {
+/// A bad model, an unreadable fluid state, or an unwritable partial file.
+pub fn scan(
+    cfg: &ScanConfig,
+    base: &std::path::Path,
+    partial: Option<&std::path::Path>,
+) -> Result<Vec<ScanRun>, String> {
+    use std::io::Write;
     let model = Model::new(cfg.model)?;
+    let done = partial.map(|p| load_partial(cfg, p)).unwrap_or_default();
+    let mut log = match partial {
+        Some(p) => {
+            let mut f = std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let header = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
+            writeln!(f, "{header}").map_err(|e| e.to_string())?;
+            for r in &done {
+                writeln!(
+                    f,
+                    "{}",
+                    serde_json::to_string(r).map_err(|e| e.to_string())?
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            f.flush().map_err(|e| e.to_string())?;
+            if !done.is_empty() {
+                eprintln!("resuming: {} sub-runs done before", done.len());
+            }
+            Some(f)
+        }
+        None => None,
+    };
     let mut runs = Vec::new();
     for &sc in &cfg.scenarios {
         let (reps, dur) = if sc == Scenario::Fluid {
@@ -377,7 +430,19 @@ pub fn scan(cfg: &ScanConfig, base: &std::path::Path) -> Result<Vec<ScanRun>, St
             (cfg.replicas, cfg.duration)
         };
         for rep in 0..reps {
-            let s0 = if sc == Scenario::Fluid {
+            let todo: Vec<f64> = cfg
+                .dts
+                .iter()
+                .copied()
+                .filter(|&dt| {
+                    !done.iter().any(|r| {
+                        r.scenario == sc && r.replica == rep && r.dt.to_bits() == dt.to_bits()
+                    })
+                })
+                .collect();
+            let s0 = if todo.is_empty() {
+                None
+            } else if sc == Scenario::Fluid {
                 let p = base.join(
                     cfg.fluid_state
                         .as_ref()
@@ -389,16 +454,23 @@ pub fn scan(cfg: &ScanConfig, base: &std::path::Path) -> Result<Vec<ScanRun>, St
                 s.time = 0.0;
                 s.step = 0;
                 init_velocities(&mut s, cfg.temperature, &mut rng);
-                s
+                Some(s)
             } else {
-                scenario_state(sc, rep, cfg.seed, cfg.temperature)
+                Some(scenario_state(sc, rep, cfg.seed, cfg.temperature))
             };
             for &dt in &cfg.dts {
-                let mut r = run_one(&model, &s0, dt, dur, cfg.surfaces, cfg.samples);
+                if let Some(r) = done.iter().find(|r| {
+                    r.scenario == sc && r.replica == rep && r.dt.to_bits() == dt.to_bits()
+                }) {
+                    runs.push(r.clone());
+                    continue;
+                }
+                let s0 = s0.as_ref().expect("a state for every sub-run to do");
+                let mut r = run_one(&model, s0, dt, dur, cfg.surfaces, cfg.samples);
                 r.scenario = sc;
                 r.replica = rep;
                 eprintln!(
-                    "{sc:?} replica {rep} dt {dt}: max|dE| {:.3e} drift {:.3e} diss {} form {}{}",
+                    "{sc:?} replica {rep} dt {dt}: max|dE| {:.3e} drift {:.3e} diss {} form {}{} ({:.0} s)",
                     r.max_abs_de,
                     r.drift,
                     r.dissociations,
@@ -406,8 +478,18 @@ pub fn scan(cfg: &ScanConfig, base: &std::path::Path) -> Result<Vec<ScanRun>, St
                     r.failed
                         .as_ref()
                         .map(|e| format!(" FAILED {e}"))
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    r.wall_seconds
                 );
+                if let Some(f) = log.as_mut() {
+                    writeln!(
+                        f,
+                        "{}",
+                        serde_json::to_string(&r).map_err(|e| e.to_string())?
+                    )
+                    .and_then(|()| f.flush())
+                    .map_err(|e| e.to_string())?;
+                }
                 runs.push(r);
             }
         }

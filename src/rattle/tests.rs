@@ -556,3 +556,64 @@ fn point_particles_are_a_conservative_lennard_jones_gas() {
     let p = s.momentum();
     assert!(dot(p, p).sqrt() < 1e-12);
 }
+
+#[test]
+fn an_interrupted_time_step_scan_resumes_to_the_same_result() {
+    use super::timestep::{ScanConfig, ScanRun, Scenario, scan};
+    let cfg = ScanConfig {
+        model: ModelParams::new(9.244_413_891_1, -0.090_044_491_5),
+        model_id: "D3_dW7".into(),
+        dts: vec![1e-3, 2e-3],
+        scenarios: vec![Scenario::Dimer, Scenario::MonomerMonomer],
+        replicas: 2,
+        duration: 0.5,
+        fluid_duration: 0.0,
+        fluid_state: None,
+        temperature: 1.0,
+        seed: 11,
+        surfaces: [0.70, 0.8366, 1.30],
+        samples: 50,
+    };
+    let dir = std::env::temp_dir().join(format!("rattle_scan_resume_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let partial = dir.join("timestep_results.partial.jsonl");
+    let _ = std::fs::remove_file(&partial);
+    let strip = |runs: &[ScanRun]| -> Vec<serde_json::Value> {
+        runs.iter()
+            .map(|r| {
+                let mut v = serde_json::to_value(r).unwrap();
+                v.as_object_mut().unwrap().remove("wall_seconds");
+                v
+            })
+            .collect()
+    };
+    let whole = scan(&cfg, &dir, None).unwrap();
+    assert_eq!(whole.len(), 8);
+    // a scan killed after three sub-runs, in the middle of writing the fourth
+    let first = scan(&cfg, &dir, Some(&partial)).unwrap();
+    assert_eq!(strip(&first), strip(&whole));
+    let text = std::fs::read_to_string(&partial).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 9, "the configuration and one line per sub-run");
+    let cut = format!(
+        "{}\n{}\n",
+        lines[..4].join("\n"),
+        &lines[4][..lines[4].len() / 2]
+    );
+    std::fs::write(&partial, cut).unwrap();
+    let resumed = scan(&cfg, &dir, Some(&partial)).unwrap();
+    assert_eq!(strip(&resumed), strip(&whole), "resumed = uninterrupted");
+    for k in 0..3 {
+        assert_eq!(
+            resumed[k].wall_seconds.to_bits(),
+            first[k].wall_seconds.to_bits(),
+            "sub-run {k} taken from the file"
+        );
+    }
+    // the partial file of another configuration is not used
+    let mut other = cfg.clone();
+    other.seed = 12;
+    let again = scan(&other, &dir, Some(&partial)).unwrap();
+    assert_ne!(strip(&again), strip(&whole));
+    let _ = std::fs::remove_dir_all(&dir);
+}

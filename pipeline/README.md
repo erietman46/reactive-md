@@ -271,9 +271,21 @@ the crates on the login node, and submits one chain of jobs, then returns:
 ./full.sh cancel-s1
 ```
 
+```bash
+./full.sh resume-s1
+```
+
 `status-s1` lists the runs per campaign, the launch log and the queue;
 `cancel-s1` cancels the queued Stage 1 jobs (by job name; the PatchyLJ
-jobs are left alone); a submission that DelftBlue refuses cancels the jobs
+jobs are left alone); `resume-s1` finishes a Stage 1 whose MC is complete
+but whose time-step scans are not (after the chain gave up): it rebuilds,
+submits an array of only the unfinished scans and the follow-up job that
+collects, evaluates the gate and copies the results. A scan keeps every
+finished sub-run (scenario × replica × Δt) in
+`timestep_results.partial.jsonl` and a restarted scan continues after the
+last one (the sub-runs are deterministic, so the result equals that of an
+uninterrupted scan; `rattle::tests::an_interrupted_time_step_scan_resumes_to_the_same_result`);
+the chain's resubmissions likewise contain only the unfinished runs; a submission that DelftBlue refuses cancels the jobs
 of the chain already queued;
 `collect-s1` collects again and copies the results; `gate-s1` evaluates the
 gate (with `--write`, after reviewing the report, it records the approval

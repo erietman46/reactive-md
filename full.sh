@@ -10,6 +10,7 @@
 #     ./full.sh gate-s1                   # evaluate the gate; ./full.sh gate-s1 --write to approve
 #     ./full.sh dry-s1                    # prepare the inputs and scripts, submit nothing
 #     ./full.sh cancel-s1                 # cancel the queued Stage 1 jobs (not the PatchyLJ ones)
+#     ./full.sh resume-s1                 # MC done: rebuild, rerun the unfinished time-step scans, finish
 #
 # submit-s1 sends one chain of jobs and returns at once:
 #   1. the build of patchy_md on a compute node (BUILD_PARTITION, BUILD_CPUS,
@@ -102,6 +103,51 @@ common_opts() {
     printf '%s\n' "${out[@]+"${out[@]}"}"
 }
 
+# the build of patchy_md on a compute node; prints the job id
+build_job() {
+    local opts
+    mapfile -t opts < <(common_opts)
+    sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$BUILD_PARTITION" --cpus-per-task="$BUILD_CPUS" \
+        --ntasks=1 --mem-per-cpu=2G --time=00:45:00 --job-name=patchy-build \
+        --output="$S1/tasks/logs/build_%j.out" pipeline/slurm/build_patchy.slurm ||
+        { echo "full.sh: the build job was not accepted" >&2; return 1; }
+}
+
+# Continue a Stage 1 whose MC is complete but whose time-step scans are not
+# (or must be redone): rebuild, prepare the scans again (finished ones are
+# kept, interrupted ones resume after their last finished sub-run), submit
+# them and the follow-up job that collects, evaluates the gate and copies
+# the results (as at the end of submit-s1).
+resume_s1() {
+    python_ok || exit 1
+    command -v cargo > /dev/null || { echo "full.sh: no cargo: run runs/setup.sh once (it installs Rust)" >&2; exit 1; }
+    [ -f "$S1/tasks/mc.tsv" ] && [ -f "$S1/tasks/launch.env" ] ||
+        { echo "full.sh: no Stage 1 launched under $S1: ./full.sh submit-s1" >&2; exit 1; }
+    python3 pipeline/slurm/pending.py "$S1/tasks/mc.tsv"
+    [ $? -eq 10 ] && { echo "full.sh: MC runs are unfinished: ./full.sh submit-s1 continues them" >&2; exit 1; }
+    local TIMESTEP_ARGS=""
+    # shellcheck disable=SC1091
+    source "$S1/tasks/launch.env"  # the cluster options of the launch (TIMESTEP_ARGS)
+    CARGO_NET_OFFLINE=false cargo fetch || { echo "full.sh: cargo fetch failed" >&2; exit 1; }
+    # shellcheck disable=SC2086
+    python3 pipeline/stage1.py prepare-timestep $TIMESTEP_ARGS || exit 1
+    python3 pipeline/slurm/pending.py "$S1/tasks/timestep.tsv"
+    local opts jb jt jn
+    mapfile -t opts < <(common_opts)
+    jb=$(build_job) || exit 1
+    local sb
+    sb=$(python3 pipeline/stage1.py rerun timestep) || { echo "full.sh: no unfinished time-step scans" >&2; exit 1; }
+    grep "#SBATCH --time\|#SBATCH --array\|#SBATCH --cpus" "$sb"
+    jt=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:"$jb" "$sb") ||
+        { scancel "$jb"; echo "full.sh: the scans were not accepted; build $jb cancelled" >&2; exit 1; }
+    jn=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --dependency=afterany:"$jt" \
+        --job-name=patchy_s1_next --time=04:00:00 --ntasks=1 --cpus-per-task=1 --mem-per-cpu=3900M \
+        --output="$S1/tasks/logs/next_%j.out" pipeline/slurm/stage1_next.sh timestep 1) ||
+        { scancel "$jb" "$jt"; echo "full.sh: the follow-up job was not accepted; build and scans cancelled" >&2; exit 1; }
+    echo "$(date +%FT%T) resume: build $jb, time-step scans $jt, follow-up $jn (commit $(git rev-parse --short HEAD))" |
+        tee -a "$S1/tasks/launch.log"
+}
+
 submit_s1() {  # extra arguments go to launch_stage1.sh (e.g. --dry-run)
     python_ok || exit 1
     command -v cargo > /dev/null || { echo "full.sh: no cargo: run runs/setup.sh once (it installs Rust)" >&2; exit 1; }
@@ -118,12 +164,8 @@ submit_s1() {  # extra arguments go to launch_stage1.sh (e.g. --dry-run)
         "${launch[@]}" --after none --dry-run
         return
     fi
-    local opts jb
-    mapfile -t opts < <(common_opts)
-    jb=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$BUILD_PARTITION" --cpus-per-task="$BUILD_CPUS" \
-        --ntasks=1 --mem-per-cpu=2G --time=00:45:00 --job-name=patchy-build \
-        --output="$S1/tasks/logs/build_%j.out" pipeline/slurm/build_patchy.slurm) ||
-        { echo "full.sh: the build job was not accepted" >&2; exit 1; }
+    local jb
+    jb=$(build_job) || exit 1
     echo "== build job $jb"
     "${launch[@]}" --after "$jb" "$@" || {
         # launch_stage1.sh cancels what it queued; the build is ours
@@ -134,7 +176,7 @@ submit_s1() {  # extra arguments go to launch_stage1.sh (e.g. --dry-run)
 }
 
 # the Stage 1 jobs of this user (by job name; the PatchyLJ jobs are not touched)
-S1_JOBS='^(patchy-build|patchy_s1_verify|patchy_s1_next|patchy_mc|patchy_timestep)$'
+S1_JOBS='^(patchy-build|patchy_s1_verify|patchy_s1_next|patchy_(mc|timestep)(_rerun)?)$'
 cancel_s1() {
     local ids
     ids=$(squeue --me -h -o "%i %j" | awk -v re="$S1_JOBS" '$2 ~ re {print $1}')
@@ -165,13 +207,14 @@ copy_results() {
 
 case ${1:-} in
     submit-s1) shift; submit_s1 "$@" ;;
+    resume-s1) resume_s1 ;;
     dry-s1) shift; submit_s1 --dry-run "$@" ;;
     status-s1) status_s1 ;;
     cancel-s1) cancel_s1 ;;
     collect-s1) python3 pipeline/stage1.py collect && copy_results ;;
     gate-s1) shift; python3 pipeline/stage1.py gate "$@" | tee "$S1/gate_evaluation.txt"; copy_results ;;
     *)
-        echo "usage: ./full.sh submit-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
+        echo "usage: ./full.sh submit-s1 | resume-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
         exit 1
         ;;
 esac

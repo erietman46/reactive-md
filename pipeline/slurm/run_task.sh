@@ -4,7 +4,8 @@
 #     run_task.sh TASKS.tsv LINE
 # kind md|mc: patchy_md md|mc INPUT --out DIR (continues from the
 # checkpoint; a completed run returns at once). kind timestep: patchy_md
-# timestep INPUT (skipped when DIR/timestep_results.json exists).
+# timestep INPUT (skipped when DIR/timestep_results.json exists; resumes
+# from DIR/timestep_results.partial.jsonl).
 # stdout/stderr are appended to DIR/stdout.txt, DIR/stderr.txt and every
 # attempt is logged in DIR/attempts.log (start, end, exit code, host).
 # Exit code of patchy_md: 0 completed, 2 stopped cleanly (rerun to
@@ -37,7 +38,7 @@ code=$?
 # a TERM during wait returns early: wait again for the clean checkpoint
 if kill -0 $pid 2> /dev/null; then wait $pid; code=$?; fi
 rm -f RUNNING
-# a scan has no checkpoint: one stopped by a signal starts again when resubmitted
+# a scan stopped by a signal resumes after its last finished sub-run when resubmitted
 if [ "$kind" = timestep ] && [ ! -e timestep_results.json ] && { [ $code -eq 143 ] || [ $code -eq 130 ] || [ $code -eq 2 ]; }; then
     touch INTERRUPTED
 fi

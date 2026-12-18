@@ -132,8 +132,9 @@ beyond 2σ. The Stage-1 gate logic therefore selects **Δt = 5e-5** as the
 common time step from this local evidence. The signed mean drift at 1e-4 is
 consistent with zero, and the 1500 τ NVE pilots at Δt = 1e-4 drifted by
 only 2.5e-8 and 7e-8 per particle per τ. Deciding 1e-4 needs longer fluid
-runs; the default is now 1000 τ per fluid replica, which is about
-2 core-hours per model on the cluster. (An earlier 50 τ scan was
+runs; the default is now 1000 τ per fluid replica: 2–5 core-hours per
+model, depending on the fluid density (measured fluid cost at N = 1000:
+3.6e-5 s per step at ρ* = 0.01, 7.8e-5 s at 0.05). (An earlier 50 τ scan was
 fluctuation-dominated and was replaced.)
 
 ### 3.4 Stage-2 kinetics pilots (D3/ΔW = 7 and 9, ρ = 0.01, N = 1000, 2 replicas × 1500 τ production, Δt = 1e-4)
@@ -190,8 +191,16 @@ with production sampling. Scaling is ~linear in N from 256 to 4000.
   real data and the theory comparison.
 * The DelftBlue profile takes the values of `runs/config.sh` (in use
   there for the PatchyLJ campaigns); the Snellius values were not verified
-  on the machine (`pipeline/slurm/clusters.json` lists them). No job has
-  run on a cluster yet. The Stage-1
+  on the machine (`pipeline/slurm/clusters.json` lists them).
+* First DelftBlue run of Stage 1 (December 2026): the build, the
+  verification and all 240 MC runs completed; 7 of the 12 time-step scans
+  completed, and 5 (D2_dW7 and the D4 models) ran past the 5.1 h job limit
+  three times. The estimate had assumed 4e-5 s per fluid step at any
+  density, and a scan restarted from zero. Fixed: the estimate uses the
+  measured density dependence; a scan resumes after its last finished
+  sub-run; resubmissions contain only the unfinished runs; `./full.sh
+  resume-s1` finishes the stage. The Stage-1 results are not in the
+  repository yet. The Stage-1
   launch chain (verification → MC → resubmission → collect → time-step
   scans → gate evaluation) was tested end to end in the container with a
   stand-in `sbatch`, including the resubmission of an unfinished run, and

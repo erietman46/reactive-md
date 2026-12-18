@@ -107,6 +107,41 @@ def cmd_prepare_mc(a):
     return 0
 
 
+def fluid_step_seconds(rho, n):
+    """Seconds per MD step of the fluid (N monomers at rho*), measured with
+    patchy_md on one core (N = 1000: 3.6e-5 s at rho* = 0.01, 7.8e-5 s at
+    0.05), times 1.3 for a node shared by many runs (DelftBlue Stage 1:
+    scans with a rho* = 0.05 fluid ran past 4.9 h, against 1.9 h estimated
+    with the old 4e-5 s per step)."""
+    return 1.3 * (2.5e-5 + 1.06e-3 * rho) * n / 1000
+
+
+def timestep_hours(tasks):
+    """The time limit of a time-step array. A scan resumes after its last
+    finished sub-run (patchy_md keeps them in timestep_results.partial.jsonl),
+    so the limit need not cover the whole scan; 1.5x the estimate lets most
+    scans finish in one job."""
+    longest = max(t["hours"] for t in tasks)
+    return min(float(wf.CLUSTER.get("max_hours", 120)), max(1.0, 1.5 * longest + 0.5))
+
+
+def cmd_rerun(a):
+    """An array of only the unfinished runs of a campaign (incomplete, stale,
+    pending; failed ones are listed apart and not rerun): prints the .sbatch
+    path, or nothing (exit 1) when there is nothing to rerun."""
+    rr, nr, ff, nf, _ = wf.resubmit_list(sdir("tasks", a.campaign + ".tsv"))
+    if nf:
+        print(f"{nf} failed runs listed in {ff}: inspect before rerunning", file=sys.stderr)
+    if not nr:
+        return 1
+    hours = timestep_hours(wf.read_tasks(rr)) if a.campaign.startswith("timestep") else None
+    sb = wf.render_sbatch(rr, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account,
+                          mem=a.mem_per_cpu, hours=hours)
+    print(f"{nr} {a.campaign} runs to rerun", file=sys.stderr)
+    print(sb)
+    return 0
+
+
 def cmd_prepare_timestep(a):
     db = io.load_db()
     models = select_models(db, a.families, a.barriers)
@@ -116,7 +151,7 @@ def cmd_prepare_timestep(a):
         # (replica 0): --fluid-rho if given, else the densest state that the
         # collected Stage-1 summary marks homogeneous (a condensing state is
         # not the fluid the production runs simulate), else the densest one
-        fluid = None
+        fluid, fluid_rho = None, None
         homogeneous = {}
         sp = sdir("summary.json")
         if os.path.exists(sp):
@@ -131,10 +166,10 @@ def cmd_prepare_timestep(a):
                 candidates.append((rho, cand))
         for rho, cand in candidates:
             if a.fluid_rho or homogeneous.get((m["id"], rho, a.n), False):
-                fluid = cand
+                fluid, fluid_rho = cand, rho
                 break
         if fluid is None and candidates:
-            fluid = candidates[0][1]
+            fluid_rho, fluid = candidates[0]
             print(f"{m['id']}: no MC state is known to be homogeneous; using rho = {candidates[0][0]} "
                   "(run stage1.py collect first or pass --fluid-rho)")
         scen = ["monomer", "dimer", "monomer_monomer", "monomer_dimer", "dimer_dimer"]
@@ -149,17 +184,13 @@ def cmd_prepare_timestep(a):
                 "fluid_state": os.path.relpath(fluid, d) if fluid else None, "temperature": 1.0,
                 "seed": io.seed_of(m["id"], "timestep"), "surfaces": [0.70, m["rt"], 1.30], "samples": 400}
         wf.write_run(d, scan, name="scan.json", provenance={"stage": STAGE, "campaign": a.campaign})
-        steps = sum(a.duration / dt for dt in a.dts) * len(scen[:5]) * a.replicas * 3e-6
+        seconds = sum(a.duration / dt for dt in a.dts) * len(scen[:5]) * a.replicas * 3e-6
         if fluid:
-            steps += sum(a.fluid_duration / dt for dt in a.dts) * min(a.replicas, 4) * 4e-5 * a.n / 1000
-        tasks.append({"kind": "timestep", "dir": d, "input": "scan.json", "hours": steps / 3600})
+            seconds += sum(a.fluid_duration / dt for dt in a.dts) * min(a.replicas, 4) * fluid_step_seconds(fluid_rho, a.n)
+        tasks.append({"kind": "timestep", "dir": d, "input": "scan.json", "hours": seconds / 3600})
     p = wf.write_tasks(STAGE, a.campaign, tasks)
-    # a scan cannot be checkpointed: give it 2.5x its estimate (an interrupted
-    # scan is restarted from the beginning by status --resubmit / stage1_next.sh)
-    longest = max(t["hours"] for t in tasks)
-    hours = min(float(wf.CLUSTER.get("max_hours", 120)), max(1.0, 2.5 * longest + 0.5))
     sb = wf.render_sbatch(p, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account,
-                          mem=a.mem_per_cpu, hours=hours)
+                          mem=a.mem_per_cpu, hours=timestep_hours(tasks))
     print(f"{len(tasks)} time-step scans -> {p}\nsubmit: sbatch {sb}")
     return 0
 
@@ -407,6 +438,8 @@ def main(argv=None):
     p.add_argument("--campaign", default="timestep")
     p = sub.add_parser("status", parents=[common])
     p.add_argument("--resubmit", action="store_true")
+    p = sub.add_parser("rerun", parents=[common])
+    p.add_argument("campaign")
     p = sub.add_parser("run-local")
     p.add_argument("campaign")
     p.add_argument("--jobs", type=int, default=None)
@@ -415,7 +448,7 @@ def main(argv=None):
     p.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
     return {"verify": cmd_verify, "prepare-mc": cmd_prepare_mc, "prepare-timestep": cmd_prepare_timestep,
-            "status": cmd_status, "run-local": cmd_run_local, "collect": cmd_collect, "gate": cmd_gate}[a.cmd](a)
+            "status": cmd_status, "rerun": cmd_rerun, "run-local": cmd_run_local, "collect": cmd_collect, "gate": cmd_gate}[a.cmd](a)
 
 
 if __name__ == "__main__":

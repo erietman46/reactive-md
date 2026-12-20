@@ -1,0 +1,47 @@
+{
+ "time": "2026-12-17T20:49:00",
+ "git_commit": "4f502d89be51695be3201b994f8af3adb31b015d",
+ "suites": {
+  "cargo_rattle": {
+   "command": "cargo test --release --lib rattle",
+   "returncode": 0,
+   "seconds": 235.52352952957153,
+   "tail": [
+    "   Compiling num-rational v0.4.2",
+    "   Compiling half v2.7.1",
+    "   Compiling itertools v0.13.0",
+    "   Compiling cast v0.3.0",
+    "   Compiling cargo-husky v1.5.0",
+    "   Compiling ciborium-ll v0.2.2",
+    "   Compiling same-file v1.0.6",
+    "   Compiling tng-rs v0.2.1",
+    "   Compiling criterion-plot v0.8.2",
+    "   Compiling walkdir v2.5.0",
+    "   Compiling ciborium v0.2.2",
+    "   Compiling regex v1.13.1",
+    "   Compiling clap v4.6.7",
+    "   Compiling rayon v1.12.0",
+    "   Compiling plotters v0.3.7",
+    "   Compiling tinytemplate v1.2.1",
+    "   Compiling page_size v0.6.0",
+    "   Compiling nalgebra v0.35.0",
+    "   Compiling anes v0.1.6",
+    "   Compiling oorandom v11.1.5",
+    "   Compiling criterion v0.8.2",
+    "   Compiling molio v0.4.2",
+    "   Compiling mc v0.1.0 (/scratch/erietman/reactive-md)",
+    "    Finished `release` profile [optimized + debuginfo] target(s) in 3m 51s",
+    "     Running unittests src/lib.rs (/scratch/erietman/reactive-md-runs/cargo-target/release/build/mc/e0cb685c2270a6fe/out/mc-e0cb685c2270a6fe)"
+   ]
+  },
+  "pytest": {
+   "command": "/apps/2026/cpu/software/linux-x86_64_v3/python-3.13.18-z3yhqcr4ztxcm3qfsjibahscjzjlfca6/bin/python3 -m pytest -q /scratch/erietman/reactive-md/pipeline/tests",
+   "returncode": 0,
+   "seconds": 78.07481217384338,
+   "tail": [
+    "............................ss.                                          [100%]",
+    "29 passed, 2 skipped in 57.40s"
+   ]
+  }
+ }
+}

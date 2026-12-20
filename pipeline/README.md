@@ -132,6 +132,38 @@ fluctuations: locally, 200 τ × 4 replicas could not decide Δt = 1e-4). `prepa
 scenario out otherwise). The gate writes approved/rejected (model, ρ)
 combinations with reasons, the common time step and the criteria used.
 
+### Revised validation (2026-12-20)
+
+After the first DelftBlue campaign the single criterion (every replica
+within max(5 %, 3 SE) of the dilute-limit K) was replaced by two separate
+validations (`patchy/gate1.py`, report `validation_report.md`):
+
+1. **Potential design**, per model: K/K_design − 1 extrapolated to ρ* = 0
+   (weighted fit over ρ* = 0.005, 0.01, 0.02; cross-check divided by the
+   second-virial density dependence), accepted when its 90 % CI lies within
+   ±3 %; and **barrier matching** within each family at each density: all
+   six pairwise differences equivalent within ±3 % (90 % CI), with the
+   chi-squared test reported alongside. Equivalence is shown by an
+   interval, never by a non-significant difference.
+2. **Dilute gas**, per state point: K_app/K − 1 and Z/Z_ideal − 1 within
+   ±5 % (90 % CI), against the second-virial theory of the associating
+   monomer–dimer gas (`patchy/virial.py`, `models/virial_mixture.json`:
+   B_MM, B_MD, B_DD); S(k_min) against 1 + f_units and the second-virial
+   S(0). ρ* = 0.005 is the dilute reference, 0.01 the primary candidate,
+   0.02 an optional finite-density sensitivity study, 0.05 excluded.
+
+Plus convergence (≥ 200 effective samples per replica, equilibration
+halves, replica consistency, error-estimate agreement), homogeneity, finite
+size (D2_dW7, D3_dW7, D4_dW7) and the unchanged time-step criteria.
+`stage1.py extend-mc` brings the MC there: runs below 200 effective samples
+continue from their checkpoints with a longer production (bit-identical to
+a longer run, `rattle::tests::an_extended_monte_carlo_production_equals_a_longer_run`,
+recorded in each run's `provenance.json`), states with a pooled error
+above 0.005 get more replicas, and the finite-size series are added.
+`stage1.py gate` writes `validation_report.md`, `validation.json` and
+`equilibrium_reference.json` (the measured K_app(ρ), the reference of the
+Stage-2 MD validation); `--write` records the approved production states.
+
 ## Stage 2 — kinetics, benchmarks and pilots
 
 ```bash
@@ -275,6 +307,10 @@ the crates on the login node, and submits one chain of jobs, then returns:
 ./full.sh resume-s1
 ```
 
+```bash
+./full.sh extend-s1
+```
+
 `status-s1` lists the runs per campaign, the launch log and the queue;
 `cancel-s1` cancels the queued Stage 1 jobs (by job name; the PatchyLJ
 jobs are left alone); `resume-s1` finishes a Stage 1 whose MC is complete
@@ -287,6 +323,11 @@ last one (the sub-runs are deterministic, so the result equals that of an
 uninterrupted scan; `rattle::tests::an_interrupted_time_step_scan_resumes_to_the_same_result`);
 the chain's resubmissions likewise contain only the unfinished runs; a submission that DelftBlue refuses cancels the jobs
 of the chain already queued;
+`extend-s1` runs the revised validation on a finished Stage 1: rebuild,
+verify, then up to four rounds of `stage1.py extend-mc` (each an array of
+the runs to extend or add and a check job), then collect, the two-part
+evaluation and the copy of the results (`S1_EXTEND_ARGS` adds arguments to
+`extend-mc`, e.g. `--max-replicas 8`);
 `collect-s1` collects again and copies the results; `gate-s1` evaluates the
 gate (with `--write`, after reviewing the report, it records the approval
 that Stage 2 requires). `./full.sh dry-s1` prepares the inputs and job

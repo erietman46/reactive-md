@@ -189,9 +189,18 @@ pub fn run_mc(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join("mc_checkpoint.json");
     let mut ck: McCheckpoint = if path.exists() {
-        let c: McCheckpoint = read_json(&path).map_err(|e| e.to_string())?;
+        let mut c: McCheckpoint = read_json(&path).map_err(|e| e.to_string())?;
         if c.config != *cfg {
-            return Err("the MC checkpoint was written with a different configuration".into());
+            if !is_extension(&c.config, cfg) {
+                return Err("the MC checkpoint was written with a different configuration".into());
+            }
+            // a longer production of the same run: continue the chain where it stopped
+            eprintln!(
+                "extending the production from {} to {} cycles",
+                c.config.mc.as_ref().map_or(0, |m| m.production_cycles),
+                mc.production_cycles
+            );
+            c.config = cfg.clone();
         }
         c
     } else {
@@ -437,6 +446,24 @@ pub fn run_mc(cfg: &RunConfig, dir: &Path, stop: &Stop) -> Result<i32, String> {
         status(dir, "incomplete", &msg, ck.cycle, ck.wall_seconds);
     }
     Ok(exit)
+}
+
+/// `new` differs from `old` only by a production at least as long: the same
+/// Markov chain continued (equilibration, step sizes, sampling and every
+/// other setting unchanged), so the extended run equals a run started with
+/// the longer production.
+fn is_extension(old: &RunConfig, new: &RunConfig) -> bool {
+    let (Some(a), Some(b)) = (old.mc.as_ref(), new.mc.as_ref()) else {
+        return false;
+    };
+    if b.production_cycles < a.production_cycles {
+        return false;
+    }
+    let mut same = old.clone();
+    if let Some(m) = same.mc.as_mut() {
+        m.production_cycles = b.production_cycles;
+    }
+    same == *new
 }
 
 fn s_half(s: &State) -> f64 {

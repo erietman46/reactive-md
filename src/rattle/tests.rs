@@ -617,3 +617,48 @@ fn an_interrupted_time_step_scan_resumes_to_the_same_result() {
     assert_ne!(strip(&again), strip(&whole));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_extended_monte_carlo_production_equals_a_longer_run() {
+    // A finished run whose production is lengthened continues its Markov
+    // chain: samples and final state equal those of a run started with the
+    // longer production. Any other change of the configuration is refused.
+    let base = std::env::temp_dir().join(format!("rattle_mc_extend_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cfg = |production: u64, seed: u64| -> super::config::RunConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": "ext", "model": {"eps_b": 9.244_413_891_1, "u_h": -0.090_044_491_5},
+            "n": 64, "density": 0.02, "seed": seed,
+            "mc": {"equilibration_cycles": 100, "production_cycles": production, "sample_every": 1,
+                   "structure_every": 5, "bond_cutoffs": [0.8366], "primary": 0,
+                   "probabilities": [0.4, 0.2, 0.2, 0.2]}
+        }))
+        .unwrap()
+    };
+    let stop = crate::simulation::status::Stop::new();
+    let (short, long) = (base.join("short"), base.join("long"));
+    assert_eq!(super::mc::run_mc(&cfg(300, 5), &short, &stop).unwrap(), 0);
+    assert_eq!(
+        super::mc::run_mc(&cfg(700, 5), &short, &stop).unwrap(),
+        0,
+        "extension"
+    );
+    assert_eq!(super::mc::run_mc(&cfg(700, 5), &long, &stop).unwrap(), 0);
+    for f in ["mc_samples.bin", "state.json"] {
+        let (a, b) = (
+            std::fs::read(short.join(f)).unwrap(),
+            std::fs::read(long.join(f)).unwrap(),
+        );
+        assert!(!a.is_empty() && a == b, "{f} differs");
+    }
+    let structure = |d: &std::path::Path| -> serde_json::Value {
+        let v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(d.join("mc_results.json")).unwrap()).unwrap();
+        v["structure"].clone()
+    };
+    assert_eq!(structure(&short), structure(&long));
+    // a shorter production or another seed is not an extension
+    assert!(super::mc::run_mc(&cfg(500, 5), &short, &stop).is_err());
+    assert!(super::mc::run_mc(&cfg(900, 6), &short, &stop).is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}

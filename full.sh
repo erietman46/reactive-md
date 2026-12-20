@@ -11,6 +11,8 @@
 #     ./full.sh dry-s1                    # prepare the inputs and scripts, submit nothing
 #     ./full.sh cancel-s1                 # cancel the queued Stage 1 jobs (not the PatchyLJ ones)
 #     ./full.sh resume-s1                 # MC done: rebuild, rerun the unfinished time-step scans, finish
+#     ./full.sh extend-s1                 # revised validation: extend undersampled MC, more replicas,
+#                                         # finite-size series of D2/D4, then the two-part evaluation
 #
 # submit-s1 sends one chain of jobs and returns at once:
 #   1. the build of patchy_md on a compute node (BUILD_PARTITION, BUILD_CPUS,
@@ -148,6 +150,39 @@ resume_s1() {
         tee -a "$S1/tasks/launch.log"
 }
 
+# The revised Stage 1 validation (2026-12-20): rebuild (the MC extension needs
+# the current patchy_md), verify, then rounds of stage1.py extend-mc (runs with
+# fewer than 200 effective samples continue from their checkpoints, states
+# with a large pooled error get more replicas, the finite-size series of
+# D2_dW7 and D4_dW7 are added; rho* = 0.05 is not extended), each followed by
+# a check job; after the last round: collect, the two-part evaluation, the
+# results copied to pipeline/results/stage1 (the gate is NOT written).
+# S1_EXTEND_ARGS adds arguments to extend-mc (e.g. "--max-replicas 8").
+extend_s1() {
+    python_ok || exit 1
+    command -v cargo > /dev/null || { echo "full.sh: no cargo: run runs/setup.sh once (it installs Rust)" >&2; exit 1; }
+    [ -f "$S1/tasks/mc.tsv" ] && [ -f "$S1/tasks/launch.env" ] ||
+        { echo "full.sh: no Stage 1 launched under $S1: ./full.sh submit-s1" >&2; exit 1; }
+    python3 pipeline/slurm/pending.py "$S1/tasks/mc.tsv"
+    [ $? -eq 10 ] && { echo "full.sh: MC runs of the first campaign are unfinished: ./full.sh submit-s1 continues them" >&2; exit 1; }
+    CARGO_NET_OFFLINE=false cargo fetch || { echo "full.sh: cargo fetch failed" >&2; exit 1; }
+    export EXTEND_ARGS="${S1_EXTEND_ARGS:-}"  # the jobs inherit the environment
+    local opts jb jv jx
+    mapfile -t opts < <(common_opts)
+    jb=$(build_job) || exit 1
+    jv=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --kill-on-invalid-dep=yes \
+        --dependency=afterok:"$jb" --job-name=patchy_s1_verify --time=02:00:00 --ntasks=1 --cpus-per-task=8 \
+        --mem-per-cpu=2G --output="$S1/tasks/logs/verify_%j.out" pipeline/slurm/stage1_next.sh verify) ||
+        { scancel "$jb"; echo "full.sh: the verification job was not accepted; build $jb cancelled" >&2; exit 1; }
+    jx=$(sbatch --parsable ${opts[@]+"${opts[@]}"} --partition="$PARTITION" --kill-on-invalid-dep=yes \
+        --dependency=afterok:"$jv" --job-name=patchy_s1_next --time=04:00:00 --ntasks=1 --cpus-per-task=1 \
+        --mem-per-cpu=3900M --output="$S1/tasks/logs/next_%j.out" pipeline/slurm/stage1_next.sh extend 1) ||
+        { scancel "$jb" "$jv"; echo "full.sh: the extension job was not accepted; build and verification cancelled" >&2; exit 1; }
+    echo "$(date +%FT%T) extend: build $jb, verify $jv, extension round 1 $jx (commit $(git rev-parse --short HEAD))" |
+        tee -a "$S1/tasks/launch.log"
+    echo "follow: ./full.sh status-s1; the plan of each round is in $S1/tasks/logs/next_*.out"
+}
+
 submit_s1() {  # extra arguments go to launch_stage1.sh (e.g. --dry-run)
     python_ok || exit 1
     command -v cargo > /dev/null || { echo "full.sh: no cargo: run runs/setup.sh once (it installs Rust)" >&2; exit 1; }
@@ -176,7 +211,7 @@ submit_s1() {  # extra arguments go to launch_stage1.sh (e.g. --dry-run)
 }
 
 # the Stage 1 jobs of this user (by job name; the PatchyLJ jobs are not touched)
-S1_JOBS='^(patchy-build|patchy_s1_verify|patchy_s1_next|patchy_(mc|timestep)(_rerun)?)$'
+S1_JOBS='^(patchy-build|patchy_s1_verify|patchy_s1_next|patchy_(mc|mc2r[0-9]+|timestep)(_rerun)?)$'
 cancel_s1() {
     local ids
     ids=$(squeue --me -h -o "%i %j" | awk -v re="$S1_JOBS" '$2 ~ re {print $1}')
@@ -198,7 +233,8 @@ status_s1() {
 copy_results() {
     mkdir -p "$RESULTS"
     local f
-    for f in report.md summary.json verification.json gate_evaluation.txt; do
+    for f in report.md summary.json verification.json gate_evaluation.txt validation_report.md validation.json \
+        equilibrium_reference.json; do
         [ -f "$S1/$f" ] && cp "$S1/$f" "$RESULTS/"
     done
     [ -d "$S1/figures" ] && mkdir -p "$RESULTS/figures" && cp "$S1"/figures/*.{png,csv} "$RESULTS/figures/" 2> /dev/null
@@ -208,13 +244,14 @@ copy_results() {
 case ${1:-} in
     submit-s1) shift; submit_s1 "$@" ;;
     resume-s1) resume_s1 ;;
+    extend-s1) extend_s1 ;;
     dry-s1) shift; submit_s1 --dry-run "$@" ;;
     status-s1) status_s1 ;;
     cancel-s1) cancel_s1 ;;
     collect-s1) python3 pipeline/stage1.py collect && copy_results ;;
     gate-s1) shift; python3 pipeline/stage1.py gate "$@" | tee "$S1/gate_evaluation.txt"; copy_results ;;
     *)
-        echo "usage: ./full.sh submit-s1 | resume-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
+        echo "usage: ./full.sh submit-s1 | resume-s1 | extend-s1 | dry-s1 | status-s1 | cancel-s1 | collect-s1 | gate-s1 [--write]" >&2
         exit 1
         ;;
 esac

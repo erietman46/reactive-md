@@ -175,6 +175,46 @@ the 4 cores, so pessimistic): N = 1000 at ρ = 0.01: 3.3e-5 s/step
 (5.7e-5 with every-step current sampling); the pilots ran at 4.1e-5 s/step
 with production sampling. Scaling is ~linear in N from 256 to 4000.
 
+### 3.6 Stage 1 on DelftBlue: first campaign and revised validation (December 2026)
+
+The first DelftBlue campaign (240 MC runs, 12 time-step scans; commit
+011d6b5, archived unchanged in `results/stage1/archive/2026-12-19_initial/`)
+gave, under the original single criterion, 5 approved and 43 rejected
+(model, ρ) combinations and the common time step Δt* = 5e-5. Re-analysis of
+the same data (`archive/.../revised_criteria_preliminary.md`):
+
+* **Design.** K_app/K_design − 1 extrapolates to zero density consistently
+  with 0 for all 12 models (intercepts −0.027 … +0.008, SE 0.011–0.017);
+  7 of 12 intervals already lie within ±3 %, the rest are too wide, not
+  displaced. Within each family the barriers agree at every density
+  (chi-squared p 0.20–0.90), but with four replicas the pairwise 90 % CIs
+  (up to ±0.06) do not yet show equivalence within ±3 %.
+* **Dilute gas.** The second-virial theory of the associating gas (B_MM ≈
+  −4.17, B_MD ≈ −10.2, B_DD ≈ −28.3 for every model; limiting slope of
+  K_app/K: 4B_MM − 2B_MD ≈ +3.7) reproduces the measured Z within 1 % and S(k_min) within 3 % at
+  ρ* ≤ 0.02, and K_app/K within 2 SE at ρ* ≤ 0.02 (2.9–6.5 SE above it at 0.05). Nonideality:
+  ≈ 2 % at ρ* = 0.005, 4–5 % at 0.01 (Z/Z_ideal − 1 = −4.3 % (D2), −4.5 %
+  (D3), −4.9 % (D4)), 8–11 % at 0.02; ρ* = 0.05 condenses (S(k_min) grows
+  with N) and is excluded. ρ* = 0.01 is therefore at 86–97 % of the 5 %
+  dilute-gas margin by theory: D4 at ρ* = 0.01 cannot be shown dilute
+  within 5 % by more sampling, D2 and D3 only with pooled errors ≲ 0.005.
+* **Convergence.** Many replicas, chiefly D3 and D4 at ρ* ≥ 0.01, have
+  fewer than 200 effective samples (D4, ρ* = 0.02: 13–62). `stage1.py
+  extend-mc` / `./full.sh extend-s1` extends them from their checkpoints,
+  adds replicas where the pooled error exceeds 0.005 and adds the finite-size
+  series of D2_dW7 and D4_dW7 (≈ 85 core-hours at the first campaign's
+  error levels).
+* **Time step.** Δt* = 1e-4 fails deterministic few-body energy criteria
+  (max |ΔE| over fixed trajectories, the same initial conditions at every
+  Δt) for D2_dW7, D3_dW8 and D4_dW8, i.e. in every family; longer runs cannot
+  lower that maximum, so no extended 1e-4 runs were made and Δt* = 5e-5 is
+  kept with unchanged criteria (1e-4 would have halved the MD cost).
+
+Every change of criterion is listed with its reason in section 10 of
+`validation_report.md` (`patchy/report1.py`, `CHANGES`). Stage 2 is not
+prepared until `stage1.py gate` on the extended campaign reports
+`ready_for_stage2`; Stage 3 is not started.
+
 ## 4. What requires the cluster (not run)
 
 * Stage 1 at full statistics: 2·10⁵ MC cycles × 4 replicas for D = 2, 3, 4 ×

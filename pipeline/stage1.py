@@ -5,6 +5,7 @@
     python3 pipeline/stage1.py prepare-mc [options]     # MC equilibrium runs (task list + SLURM array)
     python3 pipeline/stage1.py prepare-timestep [opt]   # time-step scans (needs the MC states for the fluid)
     python3 pipeline/stage1.py status                   # completed / incomplete / failed / stale per task list
+    python3 pipeline/stage1.py extend-mc [--dry-run]    # extend MC runs with < 200 effective samples, finite-size series
     python3 pipeline/stage1.py run-local CAMPAIGN       # run a task list on this machine (pilots)
     python3 pipeline/stage1.py collect                  # analysis -> stage1/summary.json, figures, report.md
     python3 pipeline/stage1.py gate [--write]           # approved/rejected model-state combinations
@@ -12,17 +13,21 @@
 The model database (pipeline/models/database.json) is produced by
 pipeline/generate_models.py and is the single source of parameters.
 
-Gate criteria (all recorded in pipeline/gates/stage1.json):
-* the model is valid in the database (K within 1e-6, PMF shape, alpha bounds);
-* MC: K_comb at the r_t bond definition within `k_tol` (relative) of the
-  database K, or within 3 standard errors; the blocking analysis reached a
-  plateau; at least `min_neff` effective samples;
-* trimers: 95 % upper bound on clusters > 2 per unit below `trimer_max`;
-  no unit with two partners above the same bound;
-* homogeneity: S(k_min) and the sub-cell dispersion index below twice the
-  ideal-mixture value 1 + f_units;
-* the time step: the largest common dt passing the scan criteria
-  (patchy/numerics.py) for all approved models.
+Validation (revised 2026-12-20; stage1.py gate, patchy/gate1.py, the report
+validation_report.md lists every criterion and every change):
+* potential design: K/K_design - 1 extrapolated to zero density per model and
+  the barrier matching within each family at each density, both shown by
+  equivalence (90 % CI inside the margin), not by a non-significant test;
+* dilute gas, per state point: K_app/K - 1 and Z/Z_ideal - 1 within +-5 %
+  (90 % CI), compared with the second-virial theory of the associating gas
+  (patchy/virial.py, models/virial_mixture.json); rho* = 0.005 reference,
+  0.01 primary candidate, 0.02 sensitivity, 0.05 excluded;
+* convergence: >= 200 effective samples per replica (extend-mc extends the
+  runs below it), equilibration, replica consistency, stable errors;
+* homogeneity, finite size (D2_dW7, D3_dW7, D4_dW7), the time step (the
+  largest common dt passing patchy/numerics.py, unchanged criteria).
+The original single criterion (CRITERIA, evaluate_gate) is still evaluated
+and reported as superseded.
 """
 
 from __future__ import annotations
@@ -30,7 +35,9 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -38,7 +45,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from patchy import io, workflow as wf, equilibrium as eq, numerics, theory, figures  # noqa: E402
+from patchy import io, workflow as wf, equilibrium as eq, numerics, theory, figures, gate1, report1  # noqa: E402
 
 STAGE = "stage1"
 PRIORITY = [2, 3, 4]
@@ -46,6 +53,7 @@ BARRIERS = [6.5, 7.0, 8.0, 9.0]
 DENSITIES = [0.005, 0.01, 0.02, 0.05]
 DTS = [5e-5, 1e-4, 2e-4, 3e-4, 5e-4]
 GATE_PATH = os.path.join(HERE, "gates", "stage1.json")
+VIRIAL_PATH = os.path.join(HERE, "models", "virial_mixture.json")
 CRITERIA = {"k_tol": 0.05, "min_neff": 200, "trimer_max": 1e-3, "homogeneity_factor": 2.0}
 
 
@@ -97,6 +105,8 @@ def cmd_prepare_mc(a):
             for rep in range(a.replicas):
                 cfg = wf.mc_config(m, rho, n, rep, a.equilibration, a.production)
                 d = sdir("mc", cfg["id"])
+                if extended_input(d, cfg):
+                    continue  # its production was extended (extend-mc): it belongs to that campaign now
                 wf.write_run(d, cfg, provenance={"stage": STAGE, "campaign": a.campaign})
                 # 1000 moves per cycle at N=1000 ~ 0.7-1.3 ms on a laptop core
                 hours = (a.equilibration + a.production) * n * 1.5e-6 * (1 + 10 * rho) / 3600
@@ -104,6 +114,216 @@ def cmd_prepare_mc(a):
     p = wf.write_tasks(STAGE, a.campaign, tasks)
     sb = wf.render_sbatch(p, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account, mem=a.mem_per_cpu)
     print(f"{len(tasks)} MC tasks -> {p}\nsubmit: sbatch {sb}")
+    return 0
+
+
+def extended_input(d, cfg):
+    """True when the run in d is cfg with a longer production (extend-mc)."""
+    p = os.path.join(d, "config.json")
+    if not os.path.exists(p):
+        return False
+    old = io.read_json(p)
+    if old == cfg or not old.get("mc") or not cfg.get("mc"):
+        return False
+    same = json.loads(json.dumps(old))
+    same["mc"]["production_cycles"] = cfg["mc"]["production_cycles"]
+    return same == cfg and old["mc"]["production_cycles"] > cfg["mc"]["production_cycles"]
+
+
+# Extension of undersampled MC runs (criteria revision 2026-12-20, see the report)
+EXTEND = {"target_neff": 200, "safety": 1.3, "min_factor": 1.25, "max_factor": 30.0,
+          # pooled standard error of K_app/K_design per state: ~90 % power to show equivalence of
+          # two barriers within the 3 % margin (0.03 / ((1.7 + 1.28) sqrt 2) = 0.007 gives 80 %) and
+          # ~50 % to show K_app/K - 1 = +0.04 (second virial, rho* = 0.01) below 5 %; about 85
+          # core-hours for the whole extension at the first campaign's errors
+          "target_se": 0.005, "max_replicas": 24,
+          "densities": [0.005, 0.01, 0.02], "fs_models": ["D2_dW7", "D4_dW7"], "fs_sizes": [512, 2000],
+          "replicas": 4, "equilibration": 20000}
+
+
+def run_convergence(d):
+    """(n_eff, relative block error of K_comb) of a finished MC run; n_eff is
+    the smaller of the autocorrelation and the blocking estimates."""
+    comp = eq.composition(d)
+    if "error" in comp:
+        return None, None
+    p = comp["by_cutoff"][0]
+    return min(p["n_eff"], p["n_eff_block"]), p["K_comb_sem"] / p["K_comb"] if p["K_comb"] > 0 else float("nan")
+
+
+def seconds_per_cycle(d, cfg):
+    """Measured wall time per MC cycle of a run (status.json), else the estimate."""
+    st = io.status(d)
+    if st.get("cycle") and st.get("wall_seconds"):
+        return st["wall_seconds"] / st["cycle"]
+    return cfg["n"] * 1.5e-6 * (1 + 10 * cfg["density"])
+
+
+def _near(x, xs):
+    return any(abs(x - y) < 1e-12 for y in xs)
+
+
+def _extend_run(d, cfg, prod, new, neff, campaign, target):
+    """Raise the production of a finished run in place (the chain continues
+    from its checkpoint); record it in provenance.json, keep the previous
+    mc_results.json, mark the run incomplete so that run_task.sh continues it."""
+    p = os.path.join(d, "config.json")
+    prov_p = os.path.join(d, "provenance.json")
+    prov = io.read_json(prov_p) if os.path.exists(prov_p) else {}
+    k = len(prov.get("extensions", []))
+    if os.path.exists(os.path.join(d, "mc_results.json")):
+        shutil.copy(os.path.join(d, "mc_results.json"), os.path.join(d, f"mc_results.before_extension{k + 1}.json"))
+    prov.setdefault("extensions", []).append({
+        "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(), "campaign": campaign,
+        "from_production_cycles": prod, "to_production_cycles": new, "n_eff": neff, "target_neff": target,
+        "reason": "effective sample size below target"})
+    cfg["mc"]["production_cycles"] = new
+    with open(p, "w") as fh:
+        json.dump(cfg, fh, indent=1)
+    with open(prov_p, "w") as fh:
+        json.dump(prov, fh, indent=1)
+    stv = io.status(d)
+    stv.update({"state": "incomplete", "message": f"production extended from {prod} to {new} cycles"})
+    with open(os.path.join(d, "status.json"), "w") as fh:
+        json.dump(stv, fh)
+
+
+def cmd_extend_mc(a):
+    """One round of the MC extension at the densities given (default 0.005,
+    0.01, 0.02; 0.05 is excluded from Stages 2 and 3):
+
+    1. convergence: every finished run with fewer than target_neff effective
+       samples is extended (production x safety x target / n_eff, within
+       [min_factor, max_factor], rounded up to 10^4 cycles; the chain continues
+       from its checkpoint, bit-identical to a longer run);
+    2. precision: a state whose replicas are all converged and whose pooled
+       block error of K_app/K_design is above target_se gets more replicas
+       (new seeds, the production of its longest replica), up to
+       max_replicas;
+    3. finite size: the series of the representative models (fs_models x
+       fs_sizes x the densities), 4 replicas with the production of their
+       N = 1000 replicas, then steps 1-2 like every state.
+
+    States with unfinished runs are left alone until they finish. Writes the
+    task list and the SLURM array of --campaign; prints the .sbatch path, or
+    nothing (exit 1) when nothing needs to run. --dry-run: the plan only."""
+    db = io.load_db()
+    E = dict(EXTEND)
+    E.update({k: v for k, v in [("target_neff", a.target), ("max_factor", a.max_factor), ("target_se", a.target_se),
+                                ("max_replicas", a.max_replicas), ("densities", a.densities),
+                                ("fs_models", a.fs_models), ("fs_sizes", a.fs_sizes)] if v is not None})
+    tasks, plan = [], []
+    states = {}  # (model, rho, N) -> list of replica records
+    planned = {}  # (model, rho, N) -> the longest production after this round
+    for d in sorted(glob.glob(sdir("mc", "*"))):
+        p = os.path.join(d, "config.json")
+        if not os.path.exists(p):
+            continue
+        cfg = io.read_json(p)
+        if not _near(cfg["density"], E["densities"]):
+            continue
+        st = io.status(d)
+        r = {"dir": d, "cfg": cfg, "prod": cfg["mc"]["production_cycles"], "state": st.get("state", "missing"),
+             "spc": seconds_per_cycle(d, cfg)}
+        if r["state"] == "completed":
+            r["neff"], r["rel_sem"] = run_convergence(d)
+        states.setdefault((cfg["model_id"], cfg["density"], cfg["n"]), []).append(r)
+
+    def add_task(d, cycles, spc, what, neff, p0, p1):
+        tasks.append({"kind": "mc", "dir": d, "input": "config.json", "hours": max(cycles, 0) * spc * 1.3 / 3600})
+        plan.append((os.path.basename(d), what, neff, p0, p1))
+
+    for (mid, rho, n), reps in sorted(states.items()):
+        unfinished = [r for r in reps if r["state"] != "completed"]
+        planned[(mid, rho, n)] = max(r["prod"] for r in reps)
+        if unfinished:
+            for r in unfinished:
+                c = r["cfg"]
+                left = c["mc"]["equilibration_cycles"] + r["prod"] - io.status(r["dir"]).get("cycle", 0)
+                add_task(r["dir"], left, r["spc"], "unfinished: continue", None, r["prod"], r["prod"])
+            continue
+        # 1. per-replica convergence
+        after = []
+        for r in reps:
+            neff = r["neff"]
+            if neff is None or neff >= E["target_neff"]:
+                plan.append((os.path.basename(r["dir"]), "converged", neff, r["prod"], r["prod"]))
+                after.append((r, r["prod"], neff))
+                continue
+            if not os.path.exists(os.path.join(r["dir"], "mc_checkpoint.json")):
+                plan.append((os.path.basename(r["dir"]), "NO CHECKPOINT: cannot extend", neff, r["prod"], r["prod"]))
+                after.append((r, r["prod"], neff))
+                continue
+            f = min(E["max_factor"], max(E["min_factor"], E["safety"] * E["target_neff"] / max(neff, 1.0)))
+            new = int(math.ceil(r["prod"] * f / 1e4) * 1e4)
+            if not a.dry_run:
+                _extend_run(r["dir"], r["cfg"], r["prod"], new, neff, a.campaign, E["target_neff"])
+            add_task(r["dir"], new - r["prod"], r["spc"], "extend (n_eff)", neff, r["prod"], new)
+            after.append((r, new, neff * new / r["prod"]))
+            planned[(mid, rho, n)] = max(planned[(mid, rho, n)], new)
+        # 2. pooled precision, once every replica is converged (the block
+        # error of an undersampled run is itself unreliable)
+        R = len(reps)
+        if any(p1 != r["prod"] for r, p1, _ in after):
+            continue
+        terms = [r["rel_sem"] ** 2 for r in reps if r.get("rel_sem") is not None and math.isfinite(r["rel_sem"])]
+        if len(terms) < R:
+            continue
+        se_pred = math.sqrt(sum(terms)) / R
+        if se_pred <= E["target_se"] or R >= E["max_replicas"]:
+            continue
+        R_new = min(E["max_replicas"], int(math.ceil(R * (se_pred / E["target_se"]) ** 2)))
+        prod = max(r["prod"] for r in reps)
+        m = io.model(db, mid)
+        spc = min(r["spc"] for r in reps)
+        for rep in range(R, R_new):
+            cfg = wf.mc_config(m, rho, n, rep, E["equilibration"], prod)
+            d = sdir("mc", cfg["id"])
+            if not a.dry_run:
+                wf.write_run(d, cfg, provenance={"stage": STAGE, "campaign": a.campaign, "purpose":
+                                                 f"precision: pooled error {se_pred:.4f} > {E['target_se']}"})
+            add_task(d, E["equilibration"] + prod, spc, f"new replica (se {se_pred:.4f})", None, 0, prod)
+
+    # finite-size series that do not exist yet, with the production planned
+    # for their N = 1000 replicas (the next round treats them like every state)
+    for mid in E["fs_models"]:
+        m = io.model(db, mid)
+        for rho in E["densities"]:
+            ref = states.get((mid, rho, 1000), [])
+            for n in E["fs_sizes"]:
+                if n < wf.min_n(rho) or (mid, rho, n) in states:
+                    continue
+                prod = planned.get((mid, rho, 1000)) or max([r["prod"] for r in ref] or [200000])
+                spc = (min(r["spc"] for r in ref) if ref else 1.5e-6 * 1000 * (1 + 10 * rho)) * n / 1000
+                for rep in range(E["replicas"]):
+                    cfg = wf.mc_config(m, rho, n, rep, E["equilibration"], prod)
+                    d = sdir("mc", cfg["id"])
+                    if not a.dry_run:
+                        wf.write_run(d, cfg, provenance={"stage": STAGE, "campaign": a.campaign,
+                                                         "purpose": "finite-size validation"})
+                    add_task(d, E["equilibration"] + prod, spc, "new finite-size run", None, 0, prod)
+
+    counts = {}
+    for row in plan:
+        key = row[1].split(" (")[0]
+        counts[key] = counts.get(key, 0) + 1
+    for name, what, neff, p0, p1 in plan:
+        if what != "converged" or a.verbose:
+            ne = f"{neff:7.0f}" if neff is not None else "      -"
+            print(f"  {name:42s} {what:28s} n_eff {ne}  production {p0} -> {p1}", file=sys.stderr)
+    print(f"{a.campaign}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), file=sys.stderr)
+    if not tasks:
+        return 1
+    total = sum(t["hours"] for t in tasks)
+    if a.dry_run:
+        print(f"dry run: {len(tasks)} tasks, longest {max(t['hours'] for t in tasks):.1f} h, total {total:.0f} "
+              "core-hours (estimate; nothing written)", file=sys.stderr)
+        return 0
+    p = wf.write_tasks(STAGE, a.campaign, tasks)
+    sb = wf.render_sbatch(p, "stage1.py", cores_per_element=a.cores, partition=a.partition, account=a.account,
+                          mem=a.mem_per_cpu)
+    print(f"{len(tasks)} MC tasks ({total:.0f} core-hours) -> {p}", file=sys.stderr)
+    print(sb)
     return 0
 
 
@@ -243,6 +463,9 @@ def collect_equilibrium(db):
             "x_D": p["x_D"], "x_D_ideal": ideal["x_dimer_particles"],
             "K_comb": p["K_comb"], "K_comb_sem": p["K_comb_sem"], "K_naive": p["K_naive"], "K_db": m["K"],
             "K_rel_dev": p["K_comb"] / m["K"] - 1, "n_eff": p["n_eff"], "plateau": p["plateau"],
+            "n_eff_block": p["n_eff_block"], "equil_z": p["equil_z"], "sem_ratio": p["sem_ratio"],
+            "K_first": p["K_first"], "K_second": p["K_second"], "samples": comp["samples"],
+            "production_cycles": cfg["mc"]["production_cycles"],
             "K_by_cutoff": [{"cutoff": c["cutoff"], "K_comb": c["K_comb"], "K_pmf": c.get("K_pmf"),
                              "rel": c.get("K_rel_dev")} for c in comp["by_cutoff"]],
             "trimer_upper95_per_unit": comp["trimer_upper95_per_unit"],
@@ -346,25 +569,86 @@ def evaluate_gate(summary, db, crit):
             "models_without_timestep_scan": missing_ts}
 
 
+def legacy_gate(summary, db):
+    """The original single criterion (superseded 2026-12-20), kept for comparison."""
+    return evaluate_gate(summary, db, dict(CRITERIA))
+
+
+def stage2_states(v):
+    """The (model, rho, N) combinations the revised gate approves for Stage 2:
+    every barrier of a family at its recommended production density and
+    size, and at rho* = 0.02 as the finite-density sensitivity study when
+    that state point is accepted."""
+    out = []
+    for fam, r in v["recommendation"].items():
+        if r["density"] is None:
+            continue
+        D = int(fam[1:])
+        for b in gate1.BARRIERS:
+            mid = f"D{D}_dW{b:g}"
+            out.append({"model": mid, "rho": r["density"], "N": r["N"], "role": "production",
+                        "size_validated": r["size_validated"]})
+            if r["sensitivity_density"]:
+                out.append({"model": mid, "rho": r["sensitivity_density"], "N": gate1.N_REF,
+                            "role": "finite-density sensitivity", "size_validated": False})
+    return out
+
+
 def cmd_gate(a):
+    """Evaluate the revised two-part Stage-1 validation (patchy/gate1.py) and
+    the superseded criterion; write validation.json, equilibrium_reference.json
+    and validation_report.md under the runs; --write: the gate file."""
     db = io.load_db()
     summary = io.read_json(sdir("summary.json"))
-    crit = dict(CRITERIA)
-    g = evaluate_gate(summary, db, crit)
-    g.update({"criteria": crit, "timestep_criteria": numerics.CRITERIA, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-              "git_commit": wf.git_commit(), "summary": os.path.relpath(sdir("summary.json"), io.REPO),
-              "verification_passed": bool(summary.get("verification") and all(
-                  s["returncode"] == 0 for s in summary["verification"]["suites"].values()))})
-    print(f"approved {len(g['approved'])}, rejected {len(g['rejected'])}, common dt {g['dt']}")
-    for e in g["rejected"]:
-        print(f"  REJECT {e['model']} rho {e['rho']}: {e['reasons'][0]}" + (" ..." if len(e["reasons"]) > 1 else ""))
-    if g["models_without_timestep_scan"]:
-        print(f"  no time-step scan for: {', '.join(g['models_without_timestep_scan'])}")
-    if not g["verification_passed"]:
-        print("  the verification suites have not passed (run: stage1.py verify)")
-    ready = g["dt"] is not None and g["verification_passed"] and not g["models_without_timestep_scan"]
-    g["ready_for_stage2"] = bool(ready and g["approved"])
+    coeffs = io.read_json(VIRIAL_PATH)["models"]
+    ver_ok = bool(summary.get("verification") and all(
+        s["returncode"] == 0 for s in summary["verification"]["suites"].values()))
+    v = gate1.evaluate(summary["equilibrium"], {m["id"]: m for m in db["models"]}, coeffs,
+                       summary.get("common_dt"), ver_ok)
+    legacy = legacy_gate(summary, db)
+    stamp = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": wf.git_commit(),
+             "summary": os.path.relpath(sdir("summary.json"), io.REPO), "virial": os.path.relpath(VIRIAL_PATH, io.REPO)}
+    with open(sdir("validation.json"), "w") as f:
+        json.dump(dict(v, **stamp), f, indent=1, default=float)
+    with open(sdir("equilibrium_reference.json"), "w") as f:
+        json.dump(dict(stamp, note="measured K_app(rho) = rho_D/rho_M^2 (N = 1000, pooled replicas): the "
+                       "equilibrium reference of the Stage-2 MD validation", models=v["equilibrium_reference"]),
+                  f, indent=1, default=float)
+    with open(sdir("validation_report.md"), "w") as f:
+        f.write(report1.markdown(v, legacy, summary))
+    # the console summary (stage1_next.sh keeps it as gate_evaluation.txt)
+    print("Stage 1 validation (revised criteria, patchy/gate1.py)")
+    print("1. potential design: zero-density K/K_design - 1 (90 %% CI, margin +-%.0f %%)" % (100 * gate1.MARGINS["design"]))
+    for m, d in v["design"].items():
+        i = d.get("intercept")
+        print(f"   {m:10s} " + (f"{i['est']:+.4f} [{i['ci90'][0]:+.4f}, {i['ci90'][1]:+.4f}]  {d['verdict']}" if i else d.get("error", "")))
+    print("   barrier matching (all six pairs equivalent within +-%.0f %%):" % (100 * gate1.MARGINS["match"]))
+    for k, mt in v["matching"].items():
+        neq = sum(p["verdict"] == "equivalent" for p in mt.get("pairs", []))
+        print(f"   {k:14s} pairs equivalent {neq}/{len(mt.get('pairs', []))}, chi2 p {mt.get('chi2_p', float('nan')):.2f}"
+              f"  {'passed' if mt['passed'] else 'not shown'}")
+    print("2. state points (design, matching, convergence, homogeneity, dilute gas +-%.0f %%):" % (100 * gate1.MARGINS["dilute"]))
+    for sp in v["statepoints"]:
+        print(f"   D{sp['D']} rho {sp['rho']:<6g} {sp['role']:27s} {sp['verdict']}"
+              + (f"  (not shown: {', '.join(sp['blocking'])})" if sp["blocking"] and sp["verdict"] != "excluded" else ""))
+    print("3. recommendation:")
+    for fam, r in v["recommendation"].items():
+        print(f"   {fam}: rho* {r['density']}, N {r['N']} ({r['note']})")
+    print(f"time step: {v['dt']}; verification passed: {ver_ok}")
+    print(f"superseded single criterion: approved {len(legacy['approved'])}, rejected {len(legacy['rejected'])}")
+    print(f"ready for Stage 2: {v['ready_for_stage2']}")
+    print(f"report -> {sdir('validation_report.md')}")
     if a.write:
+        g = {"criteria_version": "2026-12-20 (two-part validation)", "margins": v["margins"],
+             "convergence_criteria": v["convergence_criteria"], "homogeneity_criteria": v["homogeneity_criteria"],
+             "timestep_criteria": numerics.CRITERIA, "dt": v["dt"], "dt_detail": summary.get("common_dt"),
+             "verification_passed": ver_ok, "ready_for_stage2": v["ready_for_stage2"],
+             "approved": stage2_states(v) if v["ready_for_stage2"] else [],
+             "recommendation": v["recommendation"], "statepoints": v["statepoints"],
+             "design": {m: {"verdict": d.get("verdict"), "intercept": d.get("intercept")} for m, d in v["design"].items()},
+             "equilibrium_reference": os.path.relpath(sdir("equilibrium_reference.json"), io.REPO),
+             "superseded": {"criteria": CRITERIA, "approved": len(legacy["approved"]), "rejected": len(legacy["rejected"])}}
+        g.update(stamp)
         os.makedirs(os.path.dirname(GATE_PATH), exist_ok=True)
         with open(GATE_PATH, "w") as f:
             json.dump(g, f, indent=1, default=float)
@@ -404,7 +688,10 @@ def write_report(summary, db):
             if row["reasons"]:
                 L.append(f"  * Δt* = {dt}: " + "; ".join(row["reasons"][:4]))
     L.append(f"* common time step: {summary['common_dt'].get('dt')}")
-    L += ["", "Figures: `figures/` (PDF, PNG and the plotted data as CSV).", ""]
+    L += ["", "Figures: `figures/` (PDF, PNG and the plotted data as CSV).", "",
+          "The acceptance decisions (design and dilute-gas validation, convergence, finite size, the equilibrium "
+          "reference K_app(rho) and the recommended production states) are in `validation_report.md`, written "
+          "by `stage1.py gate`.", ""]
     with open(sdir("report.md"), "w") as f:
         f.write("\n".join(L))
 
@@ -440,6 +727,19 @@ def main(argv=None):
     p.add_argument("--resubmit", action="store_true")
     p = sub.add_parser("rerun", parents=[common])
     p.add_argument("campaign")
+    p = sub.add_parser("extend-mc")
+    wf.add_cluster_args(p)
+    p.add_argument("--densities", type=float, nargs="+", default=None,
+                   help=f"densities to extend ({' '.join(map(str, EXTEND['densities']))}; 0.05 is excluded)")
+    p.add_argument("--campaign", default="mc2r1")
+    p.add_argument("--target", type=int, default=None, help=f"effective samples per replica ({EXTEND['target_neff']})")
+    p.add_argument("--max-factor", type=float, default=None, help=f"largest extension per round ({EXTEND['max_factor']})")
+    p.add_argument("--target-se", type=float, default=None, help=f"pooled error of K_app/K per state ({EXTEND['target_se']})")
+    p.add_argument("--max-replicas", type=int, default=None, help=f"replicas per state at most ({EXTEND['max_replicas']})")
+    p.add_argument("--fs-models", nargs="*", default=None, help=f"finite-size series ({' '.join(EXTEND['fs_models'])})")
+    p.add_argument("--fs-sizes", type=int, nargs="*", default=None, help=f"N of the series ({EXTEND['fs_sizes']})")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--verbose", action="store_true")
     p = sub.add_parser("run-local")
     p.add_argument("campaign")
     p.add_argument("--jobs", type=int, default=None)
@@ -448,7 +748,7 @@ def main(argv=None):
     p.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
     return {"verify": cmd_verify, "prepare-mc": cmd_prepare_mc, "prepare-timestep": cmd_prepare_timestep,
-            "status": cmd_status, "rerun": cmd_rerun, "run-local": cmd_run_local, "collect": cmd_collect, "gate": cmd_gate}[a.cmd](a)
+            "status": cmd_status, "rerun": cmd_rerun, "extend-mc": cmd_extend_mc, "run-local": cmd_run_local, "collect": cmd_collect, "gate": cmd_gate}[a.cmd](a)
 
 
 if __name__ == "__main__":

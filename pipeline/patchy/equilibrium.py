@@ -74,10 +74,13 @@ def composition(run_dir, model=None, skip_fraction=0.0):
         Kc = V * nd.mean() / nmm.mean()
         # error of K_comb from blocks of the ratio estimator
         kb = _block_ratio(nd, nmm, V)
-        out["by_cutoff"].append({
+        row = {
             "cutoff": rc, "N_D": ba["mean"], "N_D_sem": ba["sem"], "g": g, "n_eff": len(nd) / g,
+            "n_eff_block": ba["n_eff"],
             "f_units": 2 * ba["mean"] / N, "x_D": ba["mean"] / (N - ba["mean"]),
-            "K_naive": Kn, "K_comb": Kc, "K_comb_sem": kb, "plateau": ba["plateau_found"]})
+            "K_naive": Kn, "K_comb": Kc, "K_comb_sem": kb, "plateau": ba["plateau_found"]}
+        row.update(_convergence(nd, nmm, V, N, Kc, kb, ba))
+        out["by_cutoff"].append(row)
     clus = [io.column(x, cols, f"clusters_{k}") for k in range(1, 9)]
     multi = io.column(x, cols, "multi_bonded")
     big = sum(clus[2:])
@@ -98,6 +101,34 @@ def composition(run_dir, model=None, skip_fraction=0.0):
             row["K_rel_dev"] = row["K_comb"] / k - 1
             row["K_z"] = (row["K_comb"] - k) / row["K_comb_sem"] if row["K_comb_sem"] > 0 else float("nan")
         out["K_database"] = model["K"]
+    return out
+
+
+def _convergence(nd, nmm, V, N, Kc, kb, ba):
+    """Equilibration and error-stability diagnostics of K_comb:
+    * equil_z: K_comb of the first against the second half of the production,
+      in units of their combined (8-block ratio) error; a drift of the
+      composition during production (incomplete equilibration) shows as
+      |z| > 3;
+    * sem_ratio: the 16-block ratio error of K_comb divided by the error that
+      follows from the Flyvbjerg-Petersen plateau of N_D (delta method,
+      dlnK/dN_D = 1/N_D + 2(2N_M - 1)/(N_M(N_M - 1))); two independent error
+      estimates agree within a factor 2 when the blocks are long enough."""
+    out = {"K_first": float("nan"), "K_second": float("nan"), "equil_z": float("nan"), "sem_ratio": float("nan")}
+    h = len(nd) // 2
+    if h >= 16:
+        k1 = V * nd[:h].mean() / nmm[:h].mean()
+        k2 = V * nd[h:2 * h].mean() / nmm[h:2 * h].mean()
+        s1 = _block_ratio(nd[:h], nmm[:h], V, nblocks=8)
+        s2 = _block_ratio(nd[h:2 * h], nmm[h:2 * h], V, nblocks=8)
+        se = math.hypot(s1, s2)
+        out.update({"K_first": float(k1), "K_second": float(k2),
+                    "equil_z": float((k1 - k2) / se) if se > 0 else float("nan")})
+    nd_m = ba["mean"]
+    nm = N - 2 * nd_m
+    if nd_m > 0 and nm > 1 and ba["sem"] > 0 and kb == kb:
+        dl = 1 / nd_m + 2 * (2 * nm - 1) / (nm * (nm - 1))
+        out["sem_ratio"] = float(kb / (Kc * dl * ba["sem"]))
     return out
 
 
